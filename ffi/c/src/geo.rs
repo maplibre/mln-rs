@@ -3,24 +3,28 @@
 //! core's types.
 
 use geo_types::Geometry;
+#[cfg(not(target_family = "wasm"))]
 use geojson::GeoJson;
 use mln_engine::geo::{EdgeInsets, ScreenCoordinate};
 use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::tile_id::CanonicalTileID;
 
-use crate::error::Error;
+use crate::error::{Error, c_err, c_fmt};
 use crate::generated::types::{
     mln_canonical_tile_id, mln_edge_insets, mln_lat_lng, mln_lat_lng_bounds, mln_screen_point,
 };
+#[cfg(not(target_family = "wasm"))]
 use crate::parse_thread;
 
 /// A coordinate with a finite latitude from -90 to 90 and a finite longitude,
 /// which keeps the copy of the world that the longitude names.
+#[inline(never)]
 pub(crate) fn lat_lng(coordinate: mln_lat_lng) -> Result<LatLng, Error> {
     let mln_lat_lng { latitude, longitude } = coordinate;
     if !(-90.0..=90.0).contains(&latitude) || !longitude.is_finite() {
-        return Err(Error::invalid_argument(
-            "latitude must be finite and within [-90, 90], and longitude must be finite",
+        return Err(c_err!(
+            InvalidArgument,
+            "latitude must be finite and within [-90, 90], and longitude must be finite"
         ));
     }
     Ok(LatLng::new(latitude, longitude)?)
@@ -36,24 +40,30 @@ pub(crate) fn from_lat_lng(coordinate: LatLng) -> mln_lat_lng {
 /// # Safety
 ///
 /// `coordinates` is null or points to `count` readable coordinates.
+#[inline(never)]
 pub(crate) unsafe fn lat_lngs(coordinates: *const mln_lat_lng, count: usize) -> Result<Vec<LatLng>, Error> {
     if count == 0 {
         return Ok(Vec::new());
     }
     if coordinates.is_null() {
-        return Err(Error::invalid_argument("coordinates must not be null"));
+        return Err(c_err!(InvalidArgument, "coordinates must not be null"));
     }
     // SAFETY: non-null, and the caller's contract.
     let coordinates = unsafe { core::slice::from_raw_parts(coordinates, count) };
-    coordinates.iter().copied().map(lat_lng).collect()
+    let mut out = Vec::with_capacity(coordinates.len());
+    for &coord in coordinates {
+        out.push(lat_lng(coord)?);
+    }
+    Ok(out)
 }
 
 /// Bounds whose corners are coordinates, with the southwest corner south and
 /// west of the northeast one.
+#[inline(never)]
 pub(crate) fn lat_lng_bounds(bounds: mln_lat_lng_bounds) -> Result<LatLngBounds, Error> {
     let (southwest, northeast) = (lat_lng(bounds.southwest)?, lat_lng(bounds.northeast)?);
     if southwest.latitude() > northeast.latitude() || southwest.longitude() > northeast.longitude() {
-        return Err(Error::invalid_argument("bounds southwest must be less than or equal to northeast"));
+        return Err(c_err!(InvalidArgument, "bounds southwest must be less than or equal to northeast"));
     }
     Ok(LatLngBounds::hull(southwest, northeast))
 }
@@ -64,28 +74,53 @@ pub(crate) fn from_lat_lng_bounds(bounds: LatLngBounds) -> mln_lat_lng_bounds {
 
 /// The GeoJSON geometry object that `json` holds, parsed on the parse
 /// thread. `name` names it in diagnostics.
+#[inline]
 pub(crate) fn geometry(json: &str, name: &'static str) -> Result<Geometry<f64>, Error> {
+    #[cfg(target_family = "wasm")]
+    let _ = name;
+    geometry_inner(
+        json,
+        #[cfg(not(target_family = "wasm"))]
+        name,
+    )
+}
+
+#[inline(never)]
+fn geometry_inner(json: &str, #[cfg(not(target_family = "wasm"))] name: &'static str) -> Result<Geometry<f64>, Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
     if json.is_empty() {
-        return Err(Error::invalid_argument(format!("{name} must not be empty")));
+        return Err(c_fmt!(InvalidArgument, "{name} must not be empty"));
     }
-    let json = json.to_owned();
-    parse_thread::run(move || {
-        let geojson: GeoJson = serde_json::from_str(&json).map_err(|error| {
-            let what = if error.is_data() { "is invalid" } else { "is not valid JSON" };
-            Error::invalid_argument(format!("{name} {what}: {error}"))
-        })?;
-        let GeoJson::Geometry(geometry) = geojson else {
-            return Err(Error::invalid_argument(format!("{name} must contain one GeoJSON Geometry")));
+    #[cfg(target_family = "wasm")]
+    {
+        mln_style::feature::geojson::parse_geometry_direct(json)
+            .map_err(|_| c_err!(InvalidArgument, "geometry is invalid"))
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let parse = move |json: &str| {
+            let geojson = mln_style::feature::geojson::parse_str(json).map_err(|error| {
+                let what = if error.is_data() { "is invalid" } else { "is not valid JSON" };
+                c_fmt!(InvalidArgument, "{name} {what}: {error}")
+            })?;
+            let GeoJson::Geometry(geometry) = geojson else {
+                return Err(c_fmt!(InvalidArgument, "{name} must contain one GeoJSON Geometry"));
+            };
+            mln_style::feature::geojson::geometry(geometry).map_err(|error| {
+                c_fmt!(InvalidArgument, "{name} is invalid: {}", mln_style::feature::geojson::format_error(&error))
+            })
         };
-        mln_style::feature::geojson::geometry(geometry)
-            .map_err(|error| Error::invalid_argument(format!("{name} is invalid: {error}")))
-    })?
+        let json = json.to_owned();
+        parse_thread::run(move || parse(&json))?
+    }
 }
 
 /// A screen point with finite members.
+#[inline(never)]
 pub(crate) fn screen_point(point: mln_screen_point) -> Result<ScreenCoordinate, Error> {
     if !point.x.is_finite() || !point.y.is_finite() {
-        return Err(Error::invalid_argument("screen point values must be finite"));
+        return Err(c_err!(InvalidArgument, "screen point values must be finite"));
     }
     Ok(ScreenCoordinate::new(point.x, point.y))
 }
@@ -100,6 +135,7 @@ pub(crate) fn from_screen_point(point: ScreenCoordinate) -> mln_screen_point {
 /// # Safety
 ///
 /// `points` is null or points to `count` readable points.
+#[inline(never)]
 pub(crate) unsafe fn screen_points(
     points: *const mln_screen_point,
     count: usize,
@@ -108,18 +144,39 @@ pub(crate) unsafe fn screen_points(
         return Ok(Vec::new());
     }
     if points.is_null() {
-        return Err(Error::invalid_argument("points must not be null"));
+        return Err(c_err!(InvalidArgument, "points must not be null"));
     }
     // SAFETY: non-null, and the caller's contract.
     let points = unsafe { core::slice::from_raw_parts(points, count) };
-    points.iter().copied().map(screen_point).collect()
+    let mut out = Vec::with_capacity(points.len());
+    for &point in points {
+        out.push(screen_point(point)?);
+    }
+    Ok(out)
 }
 
 /// Insets that are finite and at least 0. `name` names them in diagnostics.
+#[inline]
 pub(crate) fn edge_insets(insets: mln_edge_insets, name: &str) -> Result<EdgeInsets, Error> {
+    #[cfg(target_family = "wasm")]
+    let _ = name;
+    edge_insets_inner(
+        insets,
+        #[cfg(not(target_family = "wasm"))]
+        name,
+    )
+}
+
+#[inline(never)]
+fn edge_insets_inner(
+    insets: mln_edge_insets,
+    #[cfg(not(target_family = "wasm"))] name: &str,
+) -> Result<EdgeInsets, Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
     let mln_edge_insets { top, left, bottom, right } = insets;
     if ![top, left, bottom, right].iter().all(|value| value.is_finite() && *value >= 0.0) {
-        return Err(Error::invalid_argument(format!("{name} values must be finite and greater than or equal to 0")));
+        return Err(c_fmt!(InvalidArgument, "{name} values must be finite and greater than or equal to 0"));
     }
     Ok(EdgeInsets { top, left, bottom, right })
 }
@@ -129,13 +186,30 @@ pub(crate) fn from_edge_insets(insets: EdgeInsets) -> mln_edge_insets {
 }
 
 /// A tile ID at a zoom from 0 to 32 whose `x` and `y` are within the zoom.
+#[inline]
 pub(crate) fn canonical_tile_id(tile: mln_canonical_tile_id, name: &str) -> Result<CanonicalTileID, Error> {
+    #[cfg(target_family = "wasm")]
+    let _ = name;
+    canonical_tile_id_inner(
+        tile,
+        #[cfg(not(target_family = "wasm"))]
+        name,
+    )
+}
+
+#[inline(never)]
+fn canonical_tile_id_inner(
+    tile: mln_canonical_tile_id,
+    #[cfg(not(target_family = "wasm"))] name: &str,
+) -> Result<CanonicalTileID, Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
     let Some(z) = u8::try_from(tile.z).ok().filter(|z| *z <= 32) else {
-        return Err(Error::invalid_argument(format!("{name}.z must be within [0, 32]")));
+        return Err(c_fmt!(InvalidArgument, "{name}.z must be within [0, 32]"));
     };
     let limit = 1u64 << z;
     if u64::from(tile.x) >= limit || u64::from(tile.y) >= limit {
-        return Err(Error::invalid_argument(format!("{name}.x and {name}.y must be less than 2^{name}.z")));
+        return Err(c_fmt!(InvalidArgument, "{name}.x and {name}.y must be less than 2^{name}.z"));
     }
     Ok(CanonicalTileID::new(z, tile.x, tile.y))
 }

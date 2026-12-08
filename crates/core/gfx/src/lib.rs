@@ -51,6 +51,56 @@ mod log_target {
     pub(crate) const RENDER: &str = "mln_gfx::render";
 }
 
+/// Compact `wasm32` log sink mirroring `mln_style::log`, so `mln_gfx` and
+/// browser backends report errors to the host log callback without linking
+/// `tracing_core`, `once_cell`, or per-callsite metadata into Wasm builds.
+#[cfg(target_family = "wasm")]
+pub mod log {
+    use core::cell::Cell;
+
+    pub const LEVEL_ERROR: u8 = 0;
+    pub const LEVEL_WARN: u8 = 1;
+    pub const LEVEL_INFO: u8 = 2;
+
+    /// Callback installed by the C API host logger on `wasm32`.
+    pub type WasmLogSink = fn(level: u8, target: &'static str, msg: &str);
+
+    struct SinkCell(Cell<Option<WasmLogSink>>);
+
+    #[expect(unsafe_code, reason = "wasm32 without atomics is single-threaded")]
+    // SAFETY: `wasm32-unknown-unknown` without atomics has a single thread.
+    unsafe impl Sync for SinkCell {}
+
+    static SINK: SinkCell = SinkCell(Cell::new(None));
+
+    /// Installs the `wasm32` log sink.
+    pub fn set_wasm_log_sink(sink: WasmLogSink) {
+        SINK.0.set(Some(sink));
+    }
+
+    /// Emits a log event directly to the installed `wasm32` sink.
+    #[inline(never)]
+    pub fn emit_wasm(level: u8, target: &'static str, msg: &str) {
+        if let Some(sink) = SINK.0.get() {
+            sink(level, target, msg);
+        }
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+macro_rules! gfx_log_error {
+    ($($tt:tt)+) => {
+        tracing::error!($($tt)+)
+    };
+}
+
+#[cfg(target_family = "wasm")]
+macro_rules! gfx_log_error {
+    (target: $target:expr, $($rest:tt)+) => {{
+        $crate::log::emit_wasm($crate::log::LEVEL_ERROR, $target, $target);
+    }};
+}
+
 pub use cull_face_mode::CullFaceMode;
 pub use depth_mode::DepthMode;
 pub use draw_mode::DrawMode;
@@ -60,6 +110,7 @@ pub use export::{
     ExportedFrame, ExportedImage, ExportedRing, FrameDepth, NativeTexture,
 };
 pub use frame::{ConsumerSync, FrameImage, FramePixels, FrameTarget, GpuSync, Handoff, SyncKind, SyncKinds, SyncPlan};
+pub(crate) use gfx_log_error;
 pub use gfx_types::{AttributeDataType, DrawModeType, PrimitiveType};
 pub use renderer_backend::RendererBackend;
 pub use size::Size;

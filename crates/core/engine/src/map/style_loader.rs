@@ -299,6 +299,10 @@ impl StyleLoader {
                 }
                 match &result {
                     Ok(_) => entry.loaded = true,
+                    #[cfg_attr(
+                        target_family = "wasm",
+                        expect(clippy::clone_on_copy, reason = "Error is !Copy on native")
+                    )]
                     Err(error) => self.last_error = Some(error.clone()),
                 }
                 events.push(LoadEvent::SourceDescribed { load, result });
@@ -397,7 +401,10 @@ impl StyleLoader {
         if let Err(error) = error_streak(&mut entry.failing, &res) {
             if let Some(error) = error {
                 let error = Error::failed(error.message.clone());
-                self.last_error = Some(error.clone());
+                #[cfg_attr(target_family = "wasm", expect(clippy::clone_on_copy, reason = "Error is !Copy on native"))]
+                {
+                    self.last_error = Some(error.clone());
+                }
                 events.push(LoadEvent::SourceDescribed { load, result: Err(error) });
             }
             return;
@@ -458,8 +465,8 @@ impl StyleLoader {
         // style.
         if let Err(error) = error_streak(&mut self.failing, res) {
             if let Some(error) = error {
-                let message = format!("loading style failed: {}", error.message);
-                tracing::error!(target: log_target::SETUP, error = %error.message, "Loading the style failed");
+                let message = crate::eng_msg!("loading style failed: {}", error.message);
+                crate::log_error!(target: log_target::SETUP, error = %error.message, "Loading the style failed");
                 if !self.delivered {
                     events.push(LoadEvent::Failed(StyleLoadError::Load(message)));
                 }
@@ -477,10 +484,10 @@ impl StyleLoader {
             } else {
                 "the style request returned not modified, but no earlier response delivered the style"
             };
-            let message = format!("loading style failed: {error}");
-            tracing::error!(target: log_target::SETUP, error, "Loading the style failed");
+            let message = crate::eng_msg!("loading style failed: {error}");
+            crate::log_error!(target: log_target::SETUP, error, "Loading the style failed");
             events.push(LoadEvent::Failed(StyleLoadError::Load(message)));
-            events.push(LoadEvent::ResourceError(Error::failed(error)));
+            events.push(LoadEvent::ResourceError(crate::eng_err!(Failed, error)));
         }
         if !empty && let Some(data) = &res.data {
             self.delivered = true;
@@ -494,8 +501,8 @@ impl StyleLoader {
         let parsed = match Style::from_json(registry, json) {
             Ok(parsed) => parsed,
             Err(error) => {
-                let message = format!("Failed to parse style: {error}");
-                tracing::error!(target: log_target::PARSE_STYLE, error = %error, "Failed to parse the style");
+                let message = crate::eng_msg!("Failed to parse style: {error}");
+                crate::log_error!(target: log_target::PARSE_STYLE, error = %error, "Failed to parse the style");
                 events.push(LoadEvent::Failed(StyleLoadError::Parse(message)));
                 events.push(LoadEvent::ResourceError(error));
                 return;
@@ -510,7 +517,7 @@ impl StyleLoader {
             self.sprites.push(SpriteLoad::new(None, 0));
             self.sprite_failed(
                 None,
-                Error::failed("Unable to find resource provider for sprite url."),
+                crate::eng_err!(Failed, "Unable to find resource provider for sprite url."),
                 &mut sprite_events,
             );
         } else if self.sprite_list.is_empty() {
@@ -607,9 +614,10 @@ impl StyleLoader {
 
     /// Records that `sprite` failed with `error`, which counts as loaded
     /// for a sprite the document names.
+    #[cfg_attr(target_family = "wasm", expect(clippy::clone_on_copy, reason = "Error is !Copy on native"))]
     fn sprite_failed(&mut self, sprite: Option<Sprite>, error: Error, events: &mut Vec<LoadEvent>) {
         self.last_error = Some(error.clone());
-        tracing::error!(target: log_target::STYLE, error = %error, "Failed to load the sprite");
+        crate::log_error!(target: log_target::STYLE, error = %error, "Failed to load the sprite");
         let id = sprite.as_ref().map_or(DEFAULT_SPRITE, |sprite| sprite.id.as_str());
         if let Some(entry) = self.sprites.iter_mut().find(|entry| entry.id() == id) {
             entry.loaded = sprite.is_some();
@@ -701,7 +709,7 @@ fn error_streak<'r>(failing: &mut bool, res: &'r Response) -> Result<(), Option<
 /// platform decodes images asynchronously (the browser), later.
 fn describe_image(data: Option<Data>, describe: DescribeImageJob, respond: Respond<Described<ErasedDescription>>) {
     let Some(data) = data else {
-        respond(Err(Error::failed("unexpectedly empty image url")));
+        respond(Err(crate::eng_err!(Failed, "unexpectedly empty image url")));
         return;
     };
     decoder::decode(&data, move |result| {

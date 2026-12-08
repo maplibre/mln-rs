@@ -13,7 +13,7 @@ pub(crate) const K_FORMATTED_SECTION_VERTICAL_ALIGN: &str = "vertical-align";
 /// A list of font names.
 pub(crate) type FontStack = Vec<String>;
 
-#[derive(Clone, Debug, Default, PartialEq, mln_wire::Wire)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct FormattedSection {
     pub text: String,
     pub image: Option<Image>,
@@ -42,7 +42,7 @@ impl FormattedSection {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, mln_wire::Wire)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Formatted {
     pub sections: Vec<FormattedSection>,
 }
@@ -69,6 +69,15 @@ impl Formatted {
     }
 
     #[must_use]
+    pub(crate) fn to_plain_string(&self) -> String {
+        let mut out = String::new();
+        for section in &self.sections {
+            out.push_str(&section.text);
+        }
+        out
+    }
+
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         if self.sections.is_empty() {
             return true;
@@ -87,7 +96,7 @@ pub fn convert_formatted(value: &Convertible<'_>, error: &mut Error) -> Option<F
     if let Some(result) = value.to_string() {
         Some(Formatted::from_plain(&result))
     } else {
-        error.message = "value must be a string".to_owned();
+        error.set("value must be a string");
         None
     }
 }

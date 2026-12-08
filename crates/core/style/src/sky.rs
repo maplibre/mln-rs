@@ -46,7 +46,9 @@ impl Sky {
         match table::set_property(&mut InPlace(self), name, None, value, functions) {
             Ok(()) => None,
             Err(SetPropertyError::Invalid(error)) => Some(error),
-            Err(SetPropertyError::Unknown) => Some(Error::new("sky doesn't support this property")),
+            Err(SetPropertyError::Unknown) => {
+                Some(Error::new(crate::error::diag_str!("unknown property", "sky doesn't support this property")))
+            }
         }
     }
 
@@ -59,7 +61,7 @@ impl Sky {
 /// Converts the style's `sky`, whose expressions parse against `functions`.
 pub fn convert_sky(value: &Convertible<'_>, functions: &Arc<Functions>, error: &mut Error) -> Option<Sky> {
     if !value.is_object() {
-        error.message = "sky must be an object".to_owned();
+        error.set(crate::error::diag_str!("invalid sky", "sky must be an object"));
         return None;
     }
 

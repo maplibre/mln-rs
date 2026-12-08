@@ -18,9 +18,10 @@ use std::sync::Arc;
 
 use clip::clip as clip_axis;
 use geometry::{Bbox, Feature, X, Y};
+use mln_engine::exec::sync::{Mutex, RwLock};
 use mln_style::hash::HashMap;
+use mln_style::tile_id::CanonicalTileID;
 use output::Tile;
-use parking_lot::{Mutex, RwLock};
 
 use crate::sources::geojson::TileFeatures;
 
@@ -74,43 +75,53 @@ impl Default for Options {
 pub const MAX_ZOOM: u8 = 31;
 
 /// Why a tile can't be cut.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
-    #[error("tile zoom {0} is past the maximum zoom")]
     ZoomPastMax(u8),
-    #[error("tile row {y} is past the last row of zoom {z}")]
     RowPastEnd { z: u8, y: u32 },
 }
 
-/// A tile's position.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct TileId {
-    z: u8,
-    x: u32,
-    y: u32,
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        #[cfg(target_family = "wasm")]
+        {
+            f.write_str("invalid tile")
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            match self {
+                Error::ZoomPastMax(z) => write!(f, "tile zoom {z} is past the maximum zoom"),
+                Error::RowPastEnd { z, y } => write!(f, "tile row {y} is past the last row of zoom {z}"),
+            }
+        }
+    }
 }
 
-impl TileId {
-    const ROOT: TileId = TileId { z: 0, x: 0, y: 0 };
+impl std::error::Error for Error {}
 
-    fn parent(self) -> Option<TileId> {
-        (self.z > 0).then(|| TileId { z: self.z - 1, x: self.x / 2, y: self.y / 2 })
-    }
+/// A tile's position, reusing [`CanonicalTileID`] so `TileIndex::tiles` shares
+/// its map key monomorphization with the rest of the renderer.
+type TileId = CanonicalTileID;
 
-    fn child(self, dx: u32, dy: u32) -> TileId {
-        TileId { z: self.z + 1, x: self.x * 2 + dx, y: self.y * 2 + dy }
-    }
+const ROOT_TILE: TileId = CanonicalTileID { z: 0, x: 0, y: 0 };
 
-    /// The tile below `self` on the way to `other`, which is below it.
-    fn child_toward(self, other: TileId) -> TileId {
-        let shift = other.z - self.z - 1;
-        TileId { z: self.z + 1, x: other.x >> shift, y: other.y >> shift }
-    }
+fn tile_parent(id: TileId) -> Option<TileId> {
+    (id.z > 0).then(|| CanonicalTileID { z: id.z - 1, x: id.x / 2, y: id.y / 2 })
+}
 
-    /// Whether `self` is `other` or above it.
-    fn contains(self, other: TileId) -> bool {
-        self.z <= other.z && other.x >> (other.z - self.z) == self.x && other.y >> (other.z - self.z) == self.y
-    }
+fn tile_child(id: TileId, dx: u32, dy: u32) -> TileId {
+    CanonicalTileID { z: id.z + 1, x: id.x * 2 + dx, y: id.y * 2 + dy }
+}
+
+/// The tile below `id` on the way to `other`, which is below it.
+fn tile_child_toward(id: TileId, other: TileId) -> TileId {
+    let shift = other.z - id.z - 1;
+    CanonicalTileID { z: id.z + 1, x: other.x >> shift, y: other.y >> shift }
+}
+
+/// Whether `id` is `other` or above it.
+fn tile_contains(id: TileId, other: TileId) -> bool {
+    id.z <= other.z && other.x >> (other.z - id.z) == id.x && other.y >> (other.z - id.z) == id.y
 }
 
 /// A tile that the index cut.
@@ -131,7 +142,14 @@ pub struct TileIndex {
 
 impl std::fmt::Debug for TileIndex {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TileIndex").field("options", &self.options).finish_non_exhaustive()
+        #[cfg(target_family = "wasm")]
+        {
+            f.write_str("TileIndex")
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            f.debug_struct("TileIndex").field("options", &self.options).finish_non_exhaustive()
+        }
     }
 }
 
@@ -149,11 +167,11 @@ impl TileIndex {
         let features = if options.wrap {
             clip::wrap(features, buffer, tile.line_metrics)
         } else {
-            clip::clip_to_world::<X>(features, buffer, tile.line_metrics)
+            clip::clip_to_world(X, features, buffer, tile.line_metrics)
         };
-        let features = clip::clip_to_world::<Y>(features, buffer, tile.line_metrics);
+        let features = clip::clip_to_world(Y, features, buffer, tile.line_metrics);
         let index = TileIndex { options, tiles: RwLock::new(HashMap::default()) };
-        index.add(&features, TileId::ROOT, None);
+        index.add(&features, ROOT_TILE, None);
         index
     }
 
@@ -181,9 +199,16 @@ impl TileIndex {
                     return Ok(Arc::clone(&node.features));
                 }
                 // The root tile is always there.
-                let Some(nearest) = std::iter::successors(id.parent(), |t| t.parent())
-                    .find_map(|t| tiles.get(&t).map(|node| (t, Arc::clone(node))))
-                else {
+                let mut cur = tile_parent(id);
+                let mut nearest = None;
+                while let Some(t) = cur {
+                    if let Some(node) = tiles.get(&t) {
+                        nearest = Some((t, Arc::clone(node)));
+                        break;
+                    }
+                    cur = tile_parent(t);
+                }
+                let Some(nearest) = nearest else {
                     return Ok(Arc::default());
                 };
                 nearest
@@ -191,7 +216,7 @@ impl TileIndex {
             let mut source = node.source.lock();
             // Another request may have cut the tiles below while this one
             // waited for the lock: then it starts over from them.
-            if self.tiles.read().contains_key(&ancestor.child_toward(id)) {
+            if self.tiles.read().contains_key(&tile_child_toward(ancestor, id)) {
                 continue;
             }
             let features = std::mem::take(&mut *source);
@@ -222,7 +247,7 @@ impl TileIndex {
         let cut_below = deeper
             && match target {
                 None => id.z < options.index_max_zoom && tile.num_points > options.index_max_points,
-                Some(target) => id.z < target.z && id.contains(target),
+                Some(target) => id.z < target.z && tile_contains(id, target),
             };
         let source = if deeper && !cut_below { features.to_vec() } else { Vec::new() };
         let node = Arc::new(Node { features: Arc::new(tile.features), bbox, source: Mutex::new(source) });
@@ -244,13 +269,12 @@ impl TileIndex {
         let p = 0.5 * f64::from(self.options.tile.buffer) / f64::from(self.options.tile.extent);
         for dx in 0..2 {
             let x = f64::from(id.x) + 0.5 * f64::from(dx);
-            let column =
-                clip_axis::<X>(features, (x - p) / z2, (x + 0.5 + p) / z2, bbox.min.x, bbox.max.x, line_metrics);
+            let column = clip_axis(X, features, (x - p) / z2, (x + 0.5 + p) / z2, bbox.min.x, bbox.max.x, line_metrics);
             for dy in 0..2 {
                 let y = f64::from(id.y) + 0.5 * f64::from(dy);
                 let quadrant =
-                    clip_axis::<Y>(&column, (y - p) / z2, (y + 0.5 + p) / z2, bbox.min.y, bbox.max.y, line_metrics);
-                self.add(&quadrant, id.child(dx, dy), target);
+                    clip_axis(Y, &column, (y - p) / z2, (y + 0.5 + p) / z2, bbox.min.y, bbox.max.y, line_metrics);
+                self.add(&quadrant, tile_child(id, dx, dy), target);
             }
         }
     }
@@ -280,8 +304,8 @@ pub fn cut_tile(
     if clip || options.line_metrics {
         let (x, y) = (f64::from(x), f64::from(y));
         let column =
-            clip_axis::<X>(&features, (x - buffer) / z2, (x + 1.0 + buffer) / z2, -1.0, 2.0, options.line_metrics);
-        features = clip_axis::<Y>(&column, (y - buffer) / z2, (y + 1.0 + buffer) / z2, -1.0, 2.0, options.line_metrics)
+            clip_axis(X, &features, (x - buffer) / z2, (x + 1.0 + buffer) / z2, -1.0, 2.0, options.line_metrics);
+        features = clip_axis(Y, &column, (y - buffer) / z2, (y + 1.0 + buffer) / z2, -1.0, 2.0, options.line_metrics)
             .into_owned();
     }
     Tile::new(&features, TileId { z, x, y }, options.extent, tolerance, options.line_metrics).features

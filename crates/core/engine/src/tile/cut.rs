@@ -15,8 +15,8 @@ use mln_style::geometry::{FeatureType, Point};
 use mln_style::hash::HashMap;
 use mln_style::tile_id::CanonicalTileID;
 use mln_wire::{Reader, Wire, Writer, shared};
-use parking_lot::Mutex;
 
+use crate::exec::sync::Mutex;
 use crate::tile::TileError;
 use crate::tile::tile_data::{TileData, TileLayer};
 
@@ -72,23 +72,27 @@ impl Cut {
     pub(crate) fn geometry(&self, kind: FeatureType, geometry: &GeometryCollection, extent: u32) -> GeometryCollection {
         let scale = (1u64 << self.dz) as f64;
         let offset = [f64::from(self.x) * f64::from(EXTENT), f64::from(self.y) * f64::from(EXTENT)];
-        let rings: Vec<Vec<P>> = geometry
-            .iter()
-            .map(|ring| {
-                ring.iter().map(|p| [f64::from(p.x) * scale - offset[0], f64::from(p.y) * scale - offset[1]]).collect()
-            })
-            .collect();
+        let mut rings = Vec::with_capacity(geometry.len());
+        for ring in geometry.iter() {
+            let mut scaled = Vec::with_capacity(ring.len());
+            for p in ring {
+                scaled.push([f64::from(p.x) * scale - offset[0], f64::from(p.y) * scale - offset[1]]);
+            }
+            rings.push(scaled);
+        }
         let buffer = buffer(extent);
         let (start, end) = (-buffer as f64, (i64::from(EXTENT) + buffer) as f64);
         let clipped = clip_on_axis(clip_on_axis(rings, kind, start, end, 0), kind, start, end, 1);
         // Every coordinate is within the buffer, so an `i16`.
-        let round = |p: P| Point::new(p[0].round() as i16, p[1].round() as i16);
-        GeometryCollection::from(
-            clipped
-                .into_iter()
-                .map(|ring| ring.into_iter().map(round).collect::<GeometryCoordinates>())
-                .collect::<Vec<_>>(),
-        )
+        let mut out = Vec::with_capacity(clipped.len());
+        for ring in clipped {
+            let mut coords: GeometryCoordinates = Vec::with_capacity(ring.len());
+            for p in ring {
+                coords.push(Point::new(p[0].round() as i16, p[1].round() as i16));
+            }
+            out.push(coords);
+        }
+        GeometryCollection::from(out)
     }
 }
 
@@ -97,22 +101,40 @@ type P = [f64; 2];
 
 /// Clips `rings` to `start..=end` on `axis` (0 for `x`).
 fn clip_on_axis(rings: Vec<Vec<P>>, kind: FeatureType, start: f64, end: f64, axis: usize) -> Vec<Vec<P>> {
+    let mut out = Vec::new();
     match kind {
         FeatureType::Point => {
-            rings.into_iter().flatten().filter(|p| (start..=end).contains(&p[axis])).map(|p| vec![p]).collect()
+            for ring in rings {
+                for p in ring {
+                    if (start..=end).contains(&p[axis]) {
+                        out.push(vec![p]);
+                    }
+                }
+            }
         }
-        FeatureType::LineString => rings.iter().flat_map(|line| clip_line(line, start, end, axis, false)).collect(),
-        FeatureType::Polygon => rings.iter().flat_map(|ring| clip_line(ring, start, end, axis, true)).collect(),
-        FeatureType::Unknown => Vec::new(),
+        FeatureType::LineString | FeatureType::Polygon => {
+            let polygon = kind == FeatureType::Polygon;
+            for line in &rings {
+                clip_line_into(line, start, end, axis, polygon, &mut out);
+            }
+        }
+        FeatureType::Unknown => {}
     }
+    out
 }
 
 /// The parts of `line` within `start..=end` on `axis`; for a `polygon`'s
 /// ring, the one ring that runs along the bounds where it left them.
+#[cfg(feature = "sqlite-cache")]
 pub(crate) fn clip_line(line: &[P], start: f64, end: f64, axis: usize, polygon: bool) -> Vec<Vec<P>> {
-    let Some(&last) = line.last() else { return Vec::new() };
-    let mut slice: Vec<P> = Vec::new();
     let mut parts = Vec::new();
+    clip_line_into(line, start, end, axis, polygon, &mut parts);
+    parts
+}
+
+fn clip_line_into(line: &[P], start: f64, end: f64, axis: usize, polygon: bool, parts: &mut Vec<Vec<P>>) {
+    let Some(&last) = line.last() else { return };
+    let mut slice: Vec<P> = Vec::new();
     for pair in line.windows(2) {
         let (p1, p2) = (pair[0], pair[1]);
         let (a, b) = (p1[axis], p2[axis]);
@@ -152,10 +174,10 @@ pub(crate) fn clip_line(line: &[P], start: f64, end: f64, axis: usize, polygon: 
     if !slice.is_empty() {
         parts.push(slice);
     }
-    parts
 }
 
 /// The point of `p1`–`p2` whose `axis` coordinate is `at`.
+#[cfg_attr(target_family = "wasm", inline(never))]
 fn intersection(p1: P, p2: P, at: f64, axis: usize) -> P {
     let other = 1 - axis;
     let t = (at - p1[axis]) / (p2[axis] - p1[axis]);
@@ -179,16 +201,20 @@ impl Bounds {
         let first = points.next()?;
         let mut bounds = Bounds { min: [first.x.into(), first.y.into()], max: [first.x.into(), first.y.into()] };
         for p in points {
-            for (axis, at) in [i64::from(p.x), i64::from(p.y)].into_iter().enumerate() {
-                bounds.min[axis] = bounds.min[axis].min(at);
-                bounds.max[axis] = bounds.max[axis].max(at);
-            }
+            let (x, y) = (i64::from(p.x), i64::from(p.y));
+            bounds.min[0] = bounds.min[0].min(x);
+            bounds.max[0] = bounds.max[0].max(x);
+            bounds.min[1] = bounds.min[1].min(y);
+            bounds.max[1] = bounds.max[1].max(y);
         }
         Some(bounds)
     }
 
     fn overlaps(&self, other: &Bounds) -> bool {
-        (0..2).all(|axis| self.min[axis] <= other.max[axis] && other.min[axis] <= self.max[axis])
+        self.min[0] <= other.max[0]
+            && other.min[0] <= self.max[0]
+            && self.min[1] <= other.max[1]
+            && other.min[1] <= self.max[1]
     }
 }
 
@@ -246,19 +272,19 @@ impl Ancestor {
 
 impl AncestorLayer {
     fn decode(layer: &TileLayer<'_>) -> Result<AncestorLayer, TileError> {
-        let features = (0..layer.len())
-            .map(|index| {
-                let feature = layer.feature(index)?;
-                let geometry = feature.geometry()?.into_owned();
-                Ok(AncestorFeature {
-                    kind: feature.feature_type(),
-                    id: feature.id(),
-                    properties: Arc::new(feature.properties().into_owned()),
-                    bounds: Bounds::of(&geometry),
-                    geometry,
-                })
-            })
-            .collect::<Result<_, TileError>>()?;
+        let len = layer.len();
+        let mut features = Vec::with_capacity(len);
+        for index in 0..len {
+            let feature = layer.feature(index)?;
+            let geometry = feature.geometry()?.into_owned();
+            features.push(AncestorFeature {
+                kind: feature.feature_type(),
+                id: feature.id(),
+                properties: Arc::new(feature.properties().into_owned()),
+                bounds: Bounds::of(&geometry),
+                geometry,
+            });
+        }
         Ok(AncestorLayer { name: layer.name().to_owned(), extent: layer.extent(), features })
     }
 }
@@ -428,11 +454,13 @@ impl CutData {
         CutData { ancestor, cut, layers: Mutex::default() }
     }
 
+    #[cfg(not(target_family = "wasm"))]
     #[must_use]
     pub(crate) fn ancestor(&self) -> &Arc<Ancestor> {
         &self.ancestor
     }
 
+    #[cfg(not(target_family = "wasm"))]
     #[must_use]
     pub(crate) fn cut(&self) -> Cut {
         self.cut
@@ -449,22 +477,22 @@ impl CutData {
     /// The features of the ancestor's `layer` that reach the cut tile.
     fn cut_layer(&self, layer: &Arc<AncestorLayer>) -> CutLayer {
         let reach = self.cut.reach(buffer(layer.extent));
-        let features = layer
-            .features
-            .iter()
-            .enumerate()
-            .filter(|(_, feature)| feature.bounds.is_some_and(|bounds| bounds.overlaps(&reach)))
-            .filter_map(|(ancestor_index, feature)| {
-                let geometry = self.cut.geometry(feature.kind, &feature.geometry, layer.extent);
-                (!geometry.is_empty()).then(|| CutFeature {
+        let mut features = Vec::new();
+        for (ancestor_index, feature) in layer.features.iter().enumerate() {
+            if !feature.bounds.is_some_and(|bounds| bounds.overlaps(&reach)) {
+                continue;
+            }
+            let geometry = self.cut.geometry(feature.kind, &feature.geometry, layer.extent);
+            if !geometry.is_empty() {
+                features.push(CutFeature {
                     kind: feature.kind,
                     id: feature.id.clone(),
                     properties: Arc::clone(&feature.properties),
                     geometry,
                     ancestor_index,
-                })
-            })
-            .collect();
+                });
+            }
+        }
         CutLayer { name: layer.name.clone(), features, ancestor: Arc::clone(layer), cut: self.cut }
     }
 

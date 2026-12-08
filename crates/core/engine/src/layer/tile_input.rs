@@ -204,12 +204,14 @@ pub(crate) mod input {
     use std::sync::Arc;
 
     use mln_style::error::Error;
+    #[cfg(not(target_family = "wasm"))]
     use mln_wire::Reader;
 
     use super::{
         DemTiles, Features, LayerBucket, NoTiles, RasterTile, RasterTiles, SourceKind, StyleLayerType, TileContent,
         TileInput, ViewPlace,
     };
+    #[cfg(not(target_family = "wasm"))]
     use crate::layer::bucket::{ErasedBucket, Stored};
     use crate::layer::layer_drawing::MadeFrom;
     use crate::layer::layer_type::{self, ErasedEvaluatedLayer, ErasedLayout};
@@ -245,6 +247,7 @@ pub(crate) mod input {
         }
 
         /// Reads a bucket of the input's layout.
+        #[cfg(not(target_family = "wasm"))]
         fn read_bucket(r: &mut Reader<'_>) -> Option<Box<dyn ErasedBucket>> {
             r.fail("a bucket of a layer type that doesn't lay out")
         }
@@ -309,6 +312,7 @@ pub(crate) mod input {
             layer_type::create_layout::<T, L>(group, parameters).map(Some)
         }
 
+        #[cfg(not(target_family = "wasm"))]
         fn read_bucket(r: &mut Reader<'_>) -> Option<Box<dyn ErasedBucket>> {
             Some(Box::new(Stored::new(<L::Bucket as mln_wire::Wire>::read(r)?)))
         }

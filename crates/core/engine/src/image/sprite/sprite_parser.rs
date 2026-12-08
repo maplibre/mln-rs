@@ -5,12 +5,14 @@
 use std::sync::Arc;
 
 use mln_style::bitmap::PremultipliedImage;
+use mln_style::conversion::json_write::{
+    BorrowedJson as JSValue, BorrowedJsonObject as Map, borrowed_members, parse_borrowed,
+};
 use mln_style::error::Error;
 use mln_style::geometry::Point;
 use mln_style::image::{ImageContent, ImageStretches, StyleImage, TextFit};
 use mln_style::size::Size;
 use mln_style::string::to_string_double;
-use serde_json::{Map, Value as JSValue};
 
 use crate::exec::pool::Respond;
 use crate::image::decoder;
@@ -49,7 +51,7 @@ pub(crate) fn create_style_image(id: &str, image: &PremultipliedImage, spec: Spr
         || i64::from(spec.x) + i64::from(spec.width) > i64::from(image.size.width)
         || i64::from(spec.y) + i64::from(spec.height) > i64::from(image.size.height)
     {
-        tracing::error!(
+        crate::log_error!(
             target: log_target::SPRITE,
             width = spec.width,
             height = spec.height,
@@ -74,7 +76,7 @@ pub(crate) fn create_style_image(id: &str, image: &PremultipliedImage, spec: Spr
         Point::new(0, 0),
         size,
     ) {
-        tracing::error!(target: log_target::SPRITE, error = %err, "Can't copy sprite image");
+        crate::log_error!(target: log_target::SPRITE, error = %err, "Can't copy sprite image");
         return None;
     }
 
@@ -91,25 +93,25 @@ pub(crate) fn create_style_image(id: &str, image: &PremultipliedImage, spec: Spr
     ) {
         Ok(image) => Some(image),
         Err(ex) => {
-            tracing::error!(target: log_target::SPRITE, error = %ex, "Can't create an image with invalid metadata");
+            crate::log_error!(target: log_target::SPRITE, error = %ex, "Can't create an image with invalid metadata");
             None
         }
     }
 }
 
 fn warn(name: &str, message: std::fmt::Arguments<'_>) {
-    tracing::warn!(target: log_target::SPRITE, name, error = %message, "Invalid sprite image");
+    crate::log_warn!(target: log_target::SPRITE, name, error = %message, "Invalid sprite image");
 }
 
 /// The member `property` of the sprite entry `name`, as `read` takes it. A
 /// member that `read` rejects is logged as one that `must` hold something
 /// else, and treated as absent.
-fn member<'a, T>(
-    entry: &'a Map<String, JSValue>,
+fn member<'a, 's, T>(
+    entry: &'a Map<'s>,
     name: &str,
     property: &str,
     must: &str,
-    read: impl FnOnce(&'a JSValue) -> Option<T>,
+    read: impl FnOnce(&'a JSValue<'s>) -> Option<T>,
 ) -> Option<T> {
     let value = read(entry.get(property)?);
     if value.is_none() {
@@ -118,7 +120,7 @@ fn member<'a, T>(
     value
 }
 
-fn integer(entry: &Map<String, JSValue>, name: &str, property: &str) -> u16 {
+fn integer(entry: &Map<'_>, name: &str, property: &str) -> u16 {
     member(entry, name, property, "an integer between 0 and 65535", |value| {
         let value = value.as_u64()?;
         u16::try_from(value).ok()
@@ -126,14 +128,14 @@ fn integer(entry: &Map<String, JSValue>, name: &str, property: &str) -> u16 {
     .unwrap_or(0)
 }
 
-fn stretches(entry: &Map<String, JSValue>, name: &str, property: &str) -> ImageStretches {
+fn stretches(entry: &Map<'_>, name: &str, property: &str) -> ImageStretches {
     let Some(pairs) = member(entry, name, property, "an array", JSValue::as_array) else {
         return ImageStretches::new();
     };
     pairs
         .iter()
         .filter_map(|pair| {
-            let stretch = match pair.as_array().map(Vec::as_slice) {
+            let stretch = match pair.as_array() {
                 Some([start, end]) => start.as_f64().zip(end.as_f64()),
                 _ => None,
             };
@@ -145,15 +147,15 @@ fn stretches(entry: &Map<String, JSValue>, name: &str, property: &str) -> ImageS
         .collect()
 }
 
-fn content(entry: &Map<String, JSValue>, name: &str, property: &str) -> Option<ImageContent> {
+fn content(entry: &Map<'_>, name: &str, property: &str) -> Option<ImageContent> {
     member(entry, name, property, "an array of four numbers", |value| {
-        let [left, top, right, bottom] = value.as_array()?.as_slice() else { return None };
-        let side = |value: &JSValue| value.as_f64().map(|value| value as f32);
+        let [left, top, right, bottom] = value.as_array()? else { return None };
+        let side = |value: &JSValue<'_>| value.as_f64().map(|value| value as f32);
         Some(ImageContent { left: side(left)?, top: side(top)?, right: side(right)?, bottom: side(bottom)? })
     })
 }
 
-fn text_fit(entry: &Map<String, JSValue>, name: &str, property: &str) -> Option<TextFit> {
+fn text_fit(entry: &Map<'_>, name: &str, property: &str) -> Option<TextFit> {
     let value = member(entry, name, property, "a string", JSValue::as_str)?;
     let text_fit = match value {
         "stretchOrShrink" => Some(TextFit::StretchOrShrink),
@@ -182,15 +184,16 @@ pub fn load_sprite(id: String, image: Data, json: Data, respond: Respond<Result<
 /// wrong type is logged and treated as absent, and an image whose metrics
 /// don't fit the sheet is logged and skipped.
 pub fn parse_sprite(id: &str, image: &PremultipliedImage, json: &[u8]) -> Result<Vec<Arc<StyleImage>>, Error> {
-    let doc: JSValue = serde_json::from_slice(json).map_err(|e| Error::failed(format!("Failed to parse JSON: {e}")))?;
+    let text = core::str::from_utf8(json).map_err(|e| crate::eng_fmt!(Failed, "Failed to parse JSON: {e}"))?;
+    let doc = parse_borrowed(text).map_err(|e| crate::eng_fmt!(Failed, "Failed to parse JSON: {e}"))?;
     let JSValue::Object(entries) = doc else {
-        return Err(Error::failed("Sprite JSON root must be an object"));
+        return Err(crate::eng_err!(Failed, "Sprite JSON root must be an object"));
     };
 
     let mut images = Vec::with_capacity(entries.len());
-    for (name, value) in &entries {
+    for (name, value) in borrowed_members(&entries) {
         let Some(entry) = value.as_object() else { continue };
-        let complete_name = if id == "default" { name.clone() } else { format!("{id}:{name}") };
+        let complete_name = if id == "default" { name.to_owned() } else { [id, ":", name].concat() };
         // The members are read, and their warnings logged, in this order.
         let spec = SpriteImageSpec {
             x: i32::from(integer(entry, name, "x")),

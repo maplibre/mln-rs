@@ -233,7 +233,7 @@ impl RegistryBuilder {
                 Place::Root => "root",
                 Place::Layer => "layer",
             };
-            return Err(RegisterError::Duplicate(format!("{place} member {}", member.name())));
+            return Err(RegisterError::Duplicate(crate::eng_msg!("{place} member {}", member.name())));
         }
         self.members.push(member);
         Ok(())
@@ -242,7 +242,7 @@ impl RegistryBuilder {
     /// Registers an [`mln_plugin::StyleMember`] directly in-process.
     pub fn add_member_plugin<M: mln_plugin::StyleMember>(&mut self, member: M) -> mln_plugin::Result<()> {
         let erased = crate::plugin::build_member_plugin(member)?;
-        self.add_erased_member(erased).map_err(|err| mln_plugin::Error::already_exists(err.to_string()))
+        self.add_erased_member(erased).map_err(|err| mln_plugin::Error::already_exists(crate::eng_msg!("{err}")))
     }
 
     /// Adds `router`, which declares the shared targets of the frames of

@@ -1,28 +1,28 @@
 //! Rendered-feature query host calls (`HitCx` and `FrameQueryCx`, `0x0A00`).
 
+#[cfg(not(target_family = "wasm"))]
 use geojson::GeoJson;
 use glam::Vec2;
 use mln_engine::layer::QueryRegion;
 use mln_engine::layer::dynamic::{DynamicEvaluatedLayer, DynamicFrameQuery, DynamicLayerValues};
 use mln_engine::query::translate_query_geometry;
 use mln_engine::tile::feature::Feature;
+use mln_plugin_abi::pod;
 use mln_plugin_abi::wire::{
-    BoolReply, FrameQueryCxInfoReply, GroundHeightF32Req, GroundVisibilityReq, HitCxInfoReply, HitEvalPropertyReq,
-    HitPitchScaledSizeReq, HitPlaneGeometryReq, HitPoint3Req, HitTranslatedGeometryReq, HitValueKind,
-    PropertyValueReply, U32Req, WireAlignment, WireLatLng, WirePointI16, WirePropertyScope, WireScreenPoint, WireVec2,
+    FrameQueryCxInfoReply, GroundHeightF32Req, GroundVisibilityReq, HitCxInfoReply, HitEvalPropertyReq,
+    HitPitchScaledSizeReq, HitPlaneGeometryReq, HitPoint3Req, HitTranslatedGeometryReq, HitValueKind, LayoutValueKind,
+    PropertyValueReply, WireAlignment, WirePointI16, WirePropertyScope, WireScreenPoint, WireVec2,
 };
-use mln_plugin_abi::{decode_wire, pod};
-use mln_style::expression::{EvaluationContext, ValueConverter};
+use mln_style::expression::EvaluationContext;
 use mln_style::feature::{FeatureState, GeometryCollection, GeometryCoordinate, GeometryTileFeature};
-use mln_style::geo::LatLng;
 use mln_style::geometry::Point;
 use mln_style::layer::dynamic::{DynamicDefault, DynamicPropertyValue};
-use mln_style::property::value::PropertyValue;
 use mln_style::types::{AlignmentType, CirclePitchScaleType};
 
 use crate::error::Error;
 use crate::plugin_host::{
-    BorrowedEntry, HostReply, abi_error, from_color, from_unwrapped_tile_id, lookup_borrowed, push_borrowed,
+    BorrowedEntry, BorrowedKind, HostReply, ReplyBytes, append_coords_i16, borrow_ptr, decode_req, decode_u32_req,
+    eval_layout_property, from_color, from_unwrapped_tile_id, invalid_slot_type, push_borrowed, slot_out_of_range,
     to_translate_anchor_wire, unwrapped_tile_id,
 };
 
@@ -40,6 +40,20 @@ pub(crate) struct HostHitCx<'a> {
     feature_rings: Vec<Vec<[i16; 2]>>,
 }
 
+fn encode_coords_i16(coords: &[GeometryCoordinate]) -> Vec<u8> {
+    let mut out = Vec::new();
+    append_coords_i16(coords, &mut out);
+    out
+}
+
+fn convert_screen_points(points: &[mln_engine::geo::ScreenCoordinate]) -> Vec<WireScreenPoint> {
+    let mut out = Vec::with_capacity(points.len());
+    for p in points {
+        out.push(WireScreenPoint { x: p.x, y: p.y });
+    }
+    out
+}
+
 impl<'a> HostHitCx<'a> {
     pub(crate) fn new(
         values: &'a DynamicLayerValues,
@@ -48,9 +62,19 @@ impl<'a> HostHitCx<'a> {
         geometry: &'a GeometryCollection,
         feature_state: &'a FeatureState,
     ) -> Self {
-        let query_geometry = region.geometry.iter().map(|p| WirePointI16 { x: p.x, y: p.y }).collect();
-        let screen_geometry = region.screen.iter().map(|p| WireScreenPoint { x: p.x, y: p.y }).collect();
-        let feature_rings = geometry.iter().map(|ring| ring.iter().map(|p| [p.x, p.y]).collect()).collect();
+        let mut query_geometry = Vec::with_capacity(region.geometry.len());
+        for p in region.geometry {
+            query_geometry.push(WirePointI16 { x: p.x, y: p.y });
+        }
+        let screen_geometry = convert_screen_points(region.screen);
+        let mut feature_rings = Vec::with_capacity(geometry.len());
+        for ring in geometry.iter() {
+            let mut pts = Vec::with_capacity(ring.len());
+            for p in ring {
+                pts.push([p.x, p.y]);
+            }
+            feature_rings.push(pts);
+        }
         Self {
             evaluated: values.evaluated.as_ref(),
             region,
@@ -66,6 +90,7 @@ impl<'a> HostHitCx<'a> {
         self.eval_context_at(self.region.view.zoom())
     }
 
+    #[inline(never)]
     fn eval_context_at(&self, zoom: f64) -> EvaluationContext<'_> {
         EvaluationContext::with_zoom_feature_state(zoom, Some(self.feature), Some(self.feature_state))
             .with_global_state(self.region.global_state)
@@ -73,32 +98,13 @@ impl<'a> HostHitCx<'a> {
             .with_world(Some(self.region.view.world()))
     }
 
-    fn eval_layout_value<T>(
-        &self,
-        slot: u32,
-        extract: impl for<'p> FnOnce(&'p DynamicPropertyValue, &'p DynamicDefault) -> Option<(&'p PropertyValue<T>, T)>,
-    ) -> Result<T, Error>
-    where
-        T: Clone + Default + std::fmt::Debug + ValueConverter + 'static,
-    {
+    #[inline(never)]
+    fn layout_slot(&self, slot: u32) -> Result<(&DynamicPropertyValue, &DynamicDefault), Error> {
         let idx = slot as usize;
         let style = &self.evaluated.style;
-        let prop =
-            style.layout.get(idx).ok_or_else(|| Error::invalid_argument(format!("layout slot {slot} out of range")))?;
-        let desc = style
-            .dynamic_type()
-            .layout_property(idx)
-            .ok_or_else(|| Error::invalid_argument(format!("layout slot {slot} out of range")))?;
-        let (pv, default) = extract(prop, &desc.default)
-            .ok_or_else(|| Error::invalid_argument(format!("layout slot {slot} has mismatched property type")))?;
-        match pv {
-            PropertyValue::Undefined => Ok(default),
-            PropertyValue::Constant(val) => Ok(val.clone()),
-            PropertyValue::Expression(expr) => {
-                let eval_cx = self.eval_context_at(f64::from(self.region.tile_id.overscaled_z));
-                Ok(expr.evaluate(&eval_cx, default))
-            }
-        }
+        let prop = style.layout.get(idx).ok_or_else(|| slot_out_of_range!("layout", slot))?;
+        let desc = style.dynamic_type().layout_property(idx).ok_or_else(|| slot_out_of_range!("layout", slot))?;
+        Ok((prop, &desc.default))
     }
 }
 
@@ -111,25 +117,19 @@ pub(crate) struct HostFrameQueryCx<'a> {
 
 impl<'a> HostFrameQueryCx<'a> {
     pub(crate) fn new(query: &'a DynamicFrameQuery<'a>, hits: &'a mut Vec<Feature>) -> Self {
-        let screen_geometry = query.geometry().iter().map(|p| WireScreenPoint { x: p.x, y: p.y }).collect();
+        let screen_geometry = convert_screen_points(query.geometry());
         Self { evaluated: query.values().evaluated.as_ref(), query, screen_geometry, hits }
     }
 }
 
-fn borrow_hit_cx<'a>(handle: u64) -> Result<&'a HostHitCx<'a>, Error> {
-    match lookup_borrowed(handle) {
-        // SAFETY: borrowed handle is valid for the enclosing synchronous `LayerHit` call.
-        Some(BorrowedEntry::HitCx(ptr)) => Ok(unsafe { &*ptr.cast::<HostHitCx<'a>>() }),
-        _ => Err(Error::invalid_argument(format!("invalid hit_cx handle {handle}"))),
-    }
+pub(crate) fn borrow_hit_cx<'a>(handle: u64) -> Result<&'a HostHitCx<'a>, Error> {
+    // SAFETY: borrowed handle is valid for the enclosing synchronous `LayerHit` call.
+    Ok(unsafe { &*borrow_ptr(handle, BorrowedKind::HitCx)?.cast::<HostHitCx<'a>>() })
 }
 
-fn borrow_frame_query_cx<'a>(handle: u64) -> Result<&'a mut HostFrameQueryCx<'a>, Error> {
-    match lookup_borrowed(handle) {
-        // SAFETY: borrowed handle is valid for the enclosing synchronous `LayerHitFrame` call.
-        Some(BorrowedEntry::FrameQueryCx(ptr)) => Ok(unsafe { &mut *ptr.cast::<HostFrameQueryCx<'a>>() }),
-        _ => Err(Error::invalid_argument(format!("invalid frame_query_cx handle {handle}"))),
-    }
+pub(crate) fn borrow_frame_query_cx<'a>(handle: u64) -> Result<&'a mut HostFrameQueryCx<'a>, Error> {
+    // SAFETY: borrowed handle is valid for the enclosing synchronous `LayerHitFrame` call.
+    Ok(unsafe { &mut *borrow_ptr(handle, BorrowedKind::FrameQueryCx)?.cast::<HostFrameQueryCx<'a>>() })
 }
 
 fn to_alignment_type(a: WireAlignment) -> AlignmentType {
@@ -150,11 +150,11 @@ fn to_pitch_scale_type(a: WireAlignment) -> CirclePitchScaleType {
 // HitCx host calls
 // ---------------------------------------------------------------------------
 
-pub(crate) fn hit_cx_info(handle: u64) -> Result<HostReply, Error> {
-    let cx = borrow_hit_cx(handle)?;
-    let evaluated_handle = push_borrowed(BorrowedEntry::EvaluatedLayer(core::ptr::from_ref(cx.evaluated)))?;
-    let view_handle = push_borrowed(BorrowedEntry::View(core::ptr::from_ref(cx.region.view)))?;
-    HostReply::wire(&HitCxInfoReply {
+pub(crate) fn hit_cx_info(cx: &HostHitCx<'_>, out: &mut HostReply) -> Result<(), Error> {
+    let evaluated_handle =
+        push_borrowed(BorrowedEntry::const_ptr(BorrowedKind::EvaluatedLayer, core::ptr::from_ref(cx.evaluated)))?;
+    let view_handle = push_borrowed(BorrowedEntry::const_ptr(BorrowedKind::View, core::ptr::from_ref(cx.region.view)))?;
+    out.set_wire(&HitCxInfoReply {
         evaluated_handle,
         view_handle,
         tile_id: from_unwrapped_tile_id(*cx.region.projector.tile_id()),
@@ -166,52 +166,44 @@ pub(crate) fn hit_cx_info(handle: u64) -> Result<HostReply, Error> {
     })
 }
 
-pub(crate) fn hit_cx_feature_ring(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
-    let cx = borrow_hit_cx(handle)?;
-    let U32Req { value: ring_index } = decode_wire(req).map_err(abi_error)?;
+pub(crate) fn hit_cx_feature_ring(cx: &HostHitCx<'_>, req: &[u8], out: &mut HostReply) -> Result<(), Error> {
+    let ring_index = decode_u32_req(req)?;
     let Some(ring) = cx.feature_rings.get(ring_index as usize) else {
-        return HostReply::wire(&BoolReply { value: false });
+        out.set_bool_wire(false);
+        return Ok(());
     };
-    HostReply::wire_with_payload(&BoolReply { value: true }, pod::encode_i16_pairs(ring))
+    out.set_true_with_payload(ReplyBytes::Owned(pod::encode_i16_pairs(ring)));
+    Ok(())
 }
 
-pub(crate) fn hit_cx_eval_property(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
-    let cx = borrow_hit_cx(handle)?;
-    let HitEvalPropertyReq { scope, slot, kind } = decode_wire(req).map_err(abi_error)?;
+#[inline(never)]
+pub(crate) fn hit_cx_eval_property(cx: &HostHitCx<'_>, req: &[u8], out: &mut HostReply) -> Result<(), Error> {
+    let HitEvalPropertyReq { scope, slot, kind } = decode_req(req)?;
     let idx = slot as usize;
 
     let reply = match scope {
         WirePropertyScope::Paint => {
             let eval_cx = cx.eval_context();
-            let prop = cx
-                .evaluated
-                .paint
-                .get(idx)
-                .ok_or_else(|| Error::invalid_argument(format!("paint slot {slot} out of range")))?;
+            let prop = cx.evaluated.paint.get(idx).ok_or_else(|| slot_out_of_range!("paint", slot))?;
             match kind {
                 HitValueKind::F32 => PropertyValueReply::F32(
-                    prop.evaluate_float(&eval_cx)
-                        .ok_or_else(|| Error::invalid_argument(format!("paint slot {slot} is not a float property")))?,
+                    prop.evaluate_float(&eval_cx).ok_or_else(|| invalid_slot_type!("paint", slot, "float"))?,
                 ),
                 HitValueKind::Bool => PropertyValueReply::Bool(
-                    prop.evaluate_bool(&eval_cx)
-                        .ok_or_else(|| Error::invalid_argument(format!("paint slot {slot} is not a bool property")))?,
+                    prop.evaluate_bool(&eval_cx).ok_or_else(|| invalid_slot_type!("paint", slot, "bool"))?,
                 ),
-                HitValueKind::Color => {
-                    PropertyValueReply::Color(from_color(prop.evaluate_color(&eval_cx).ok_or_else(|| {
-                        Error::invalid_argument(format!("paint slot {slot} is not a color property"))
-                    })?))
-                }
+                HitValueKind::Color => PropertyValueReply::Color(from_color(
+                    prop.evaluate_color(&eval_cx).ok_or_else(|| invalid_slot_type!("paint", slot, "color"))?,
+                )),
                 HitValueKind::Vec2 => {
-                    let [x, y] = prop
-                        .evaluate_vec2(&eval_cx)
-                        .ok_or_else(|| Error::invalid_argument(format!("paint slot {slot} is not a vec2 property")))?;
+                    let [x, y] =
+                        prop.evaluate_vec2(&eval_cx).ok_or_else(|| invalid_slot_type!("paint", slot, "vec2"))?;
                     PropertyValueReply::Vec2(WireVec2 { x, y })
                 }
                 HitValueKind::RotationDegrees => {
-                    let rot = prop.evaluate_rotation(&eval_cx).ok_or_else(|| {
-                        Error::invalid_argument(format!("paint slot {slot} is not a rotation property"))
-                    })?;
+                    let rot = prop
+                        .evaluate_rotation(&eval_cx)
+                        .ok_or_else(|| invalid_slot_type!("paint", slot, "rotation"))?;
                     PropertyValueReply::F32(rot.angle() as f32)
                 }
                 HitValueKind::Enum => {
@@ -220,96 +212,49 @@ pub(crate) fn hit_cx_eval_property(handle: u64, req: &[u8]) -> Result<HostReply,
                         .style
                         .dynamic_type()
                         .paint_property(idx)
-                        .ok_or_else(|| Error::invalid_argument(format!("paint slot {slot} out of range")))?;
+                        .ok_or_else(|| slot_out_of_range!("paint", slot))?;
                     let DynamicDefault::Enum { variants, default } = &desc.default else {
-                        return Err(Error::invalid_argument(format!("paint slot {slot} is not an enum property")));
+                        return Err(invalid_slot_type!("paint", slot, "enum"));
                     };
                     let val = prop
                         .evaluate_enum_index(&eval_cx, variants, *default)
-                        .ok_or_else(|| Error::invalid_argument(format!("paint slot {slot} is not an enum property")))?;
+                        .ok_or_else(|| invalid_slot_type!("paint", slot, "enum"))?;
                     PropertyValueReply::Enum(val)
                 }
-                HitValueKind::String => {
-                    PropertyValueReply::String(prop.evaluate_string(&eval_cx).ok_or_else(|| {
-                        Error::invalid_argument(format!("paint slot {slot} is not a string/enum property"))
-                    })?)
-                }
+                HitValueKind::String => PropertyValueReply::String(
+                    prop.evaluate_string(&eval_cx).ok_or_else(|| invalid_slot_type!("paint", slot, "string/enum"))?,
+                ),
             }
         }
-        WirePropertyScope::Layout => match kind {
-            HitValueKind::F32 => {
-                PropertyValueReply::F32(cx.eval_layout_value(slot, |prop, def| match (prop, def) {
-                    (DynamicPropertyValue::Float(pv), DynamicDefault::Float(d)) => Some((pv, *d)),
-                    _ => None,
-                })?)
-            }
-            HitValueKind::Bool => {
-                PropertyValueReply::Bool(cx.eval_layout_value(slot, |prop, def| match (prop, def) {
-                    (DynamicPropertyValue::Bool(pv), DynamicDefault::Bool(d)) => Some((pv, *d)),
-                    _ => None,
-                })?)
-            }
-            HitValueKind::Color => {
-                let c = cx.eval_layout_value(slot, |prop, def| match (prop, def) {
-                    (DynamicPropertyValue::Color(pv), DynamicDefault::Color(d)) => Some((pv, *d)),
-                    _ => None,
-                })?;
-                PropertyValueReply::Color(from_color(c))
-            }
-            HitValueKind::Vec2 => {
-                let [x, y] = cx.eval_layout_value(slot, |prop, def| match (prop, def) {
-                    (DynamicPropertyValue::Vec2(pv), DynamicDefault::Vec2(d)) => Some((pv, *d)),
-                    _ => None,
-                })?;
-                PropertyValueReply::Vec2(WireVec2 { x, y })
-            }
-            HitValueKind::RotationDegrees => {
-                let rot = cx.eval_layout_value(slot, |prop, def| match (prop, def) {
-                    (DynamicPropertyValue::Rotation(pv), DynamicDefault::Rotation(d)) => Some((pv, *d)),
-                    _ => None,
-                })?;
-                PropertyValueReply::F32(rot.angle() as f32)
-            }
-            HitValueKind::Enum => {
-                let desc = cx
-                    .evaluated
-                    .style
-                    .dynamic_type()
-                    .layout_property(idx)
-                    .ok_or_else(|| Error::invalid_argument(format!("layout slot {slot} out of range")))?;
-                let DynamicDefault::Enum { variants, default } = desc.default else {
-                    return Err(Error::invalid_argument(format!("layout slot {slot} is not an enum property")));
-                };
-                let val = cx.eval_layout_value(slot, |prop, def| match (prop, def) {
-                    (DynamicPropertyValue::Enum(pv), DynamicDefault::Enum { variants, default }) => {
-                        let s = variants.get(*default as usize).copied().unwrap_or_default();
-                        Some((pv, s.to_owned()))
-                    }
-                    _ => None,
-                })?;
-                let resolved = variants.iter().position(|v| *v == val.as_str()).map_or(default, |i| i as u32);
-                PropertyValueReply::Enum(resolved)
-            }
-            HitValueKind::String => {
-                PropertyValueReply::String(cx.eval_layout_value(slot, |prop, def| match (prop, def) {
-                    (DynamicPropertyValue::String(pv), DynamicDefault::String(d)) => Some((pv, (*d).to_owned())),
-                    _ => None,
-                })?)
-            }
-        },
+        WirePropertyScope::Layout => {
+            let (prop, default) = cx.layout_slot(slot)?;
+            let eval_cx = cx.eval_context_at(f64::from(cx.region.tile_id.overscaled_z));
+            let layout_kind = match kind {
+                HitValueKind::F32 => LayoutValueKind::F32,
+                HitValueKind::Bool => LayoutValueKind::Bool,
+                HitValueKind::Color => LayoutValueKind::Color,
+                HitValueKind::Vec2 => LayoutValueKind::Vec2,
+                HitValueKind::RotationDegrees => LayoutValueKind::RotationDegrees,
+                HitValueKind::Enum => LayoutValueKind::Enum,
+                HitValueKind::String => LayoutValueKind::String,
+            };
+            eval_layout_property(prop, default, slot, layout_kind, &eval_cx)?
+        }
     };
-    HostReply::wire(&reply)
+    out.set_wire(&reply)
 }
 
-pub(crate) fn hit_cx_ground_height(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
-    let cx = borrow_hit_cx(handle)?;
-    let p: WirePointI16 = decode_wire(req).map_err(abi_error)?;
-    HostReply::wire(&cx.region.ground_height(GeometryCoordinate::new(p.x, p.y)))
+pub(crate) fn hit_cx_ground_height(cx: &HostHitCx<'_>, req: &[u8], out: &mut HostReply) -> Result<(), Error> {
+    let p: WirePointI16 = decode_req(req)?;
+    out.set_f64_wire(cx.region.ground_height(GeometryCoordinate::new(p.x, p.y)))
 }
 
-pub(crate) fn hit_cx_translated_query_geometry(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
-    let cx = borrow_hit_cx(handle)?;
-    let HitTranslatedGeometryReq { translate, anchor } = decode_wire(req).map_err(abi_error)?;
+pub(crate) fn hit_cx_translated_query_geometry(
+    cx: &HostHitCx<'_>,
+    req: &[u8],
+    out: &mut HostReply,
+) -> Result<(), Error> {
+    let HitTranslatedGeometryReq { translate, anchor } = decode_req(req)?;
     let anchor = to_translate_anchor_wire(anchor);
     let bearing = cx.region.view.angle() as f32;
     let translated = translate_query_geometry(
@@ -320,36 +265,31 @@ pub(crate) fn hit_cx_translated_query_geometry(handle: u64, req: &[u8]) -> Resul
         cx.region.pixels_to_tile_units,
     );
     let src = translated.as_deref().unwrap_or(cx.region.geometry);
-    let pairs: Vec<[i16; 2]> = src.iter().map(|p| [p.x, p.y]).collect();
-    Ok(HostReply::payload(pod::encode_i16_pairs(&pairs)))
+    out.set_payload(encode_coords_i16(src));
+    Ok(())
 }
 
-pub(crate) fn hit_cx_plane_geometry(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
-    let cx = borrow_hit_cx(handle)?;
-    let HitPlaneGeometryReq { elevation_m, translate, anchor } = decode_wire(req).map_err(abi_error)?;
+pub(crate) fn hit_cx_plane_geometry(cx: &HostHitCx<'_>, req: &[u8], out: &mut HostReply) -> Result<(), Error> {
+    let HitPlaneGeometryReq { elevation_m, translate, anchor } = decode_req(req)?;
     let anchor = to_translate_anchor_wire(anchor);
     let plane = cx.region.plane_geometry(elevation_m, [translate.x, translate.y], anchor);
-    let pairs: Vec<[i16; 2]> = plane.iter().map(|p| [p.x, p.y]).collect();
-    Ok(HostReply::payload(pod::encode_i16_pairs(&pairs)))
+    out.set_payload(encode_coords_i16(&plane));
+    Ok(())
 }
 
-pub(crate) fn hit_cx_viewport_point(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
-    let cx = borrow_hit_cx(handle)?;
-    let HitPoint3Req { x, y, elevation_m } = decode_wire(req).map_err(abi_error)?;
+pub(crate) fn hit_cx_viewport_point(cx: &HostHitCx<'_>, req: &[u8], out: &mut HostReply) -> Result<(), Error> {
+    let HitPoint3Req { x, y, elevation_m } = decode_req(req)?;
     let p = cx.region.viewport_point(Point::new(x, y), elevation_m);
-    HostReply::wire(&Some(WireVec2 { x: p.x, y: p.y }))
+    out.set_wire(&Some(WireVec2 { x: p.x, y: p.y }))
 }
 
-pub(crate) fn hit_cx_map_aligned_scale_at(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
-    let cx = borrow_hit_cx(handle)?;
-    let (x, y): (f64, f64) = decode_wire(req).map_err(abi_error)?;
-    HostReply::wire(&cx.region.projector.map_aligned_scale_at(&Point::new(x, y)))
+pub(crate) fn hit_cx_map_aligned_scale_at(cx: &HostHitCx<'_>, req: &[u8], out: &mut HostReply) -> Result<(), Error> {
+    let (x, y): (f64, f64) = decode_req(req)?;
+    out.set_f64_wire(cx.region.projector.map_aligned_scale_at(&Point::new(x, y)))
 }
 
-pub(crate) fn hit_cx_pitch_scaled_size(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
-    let cx = borrow_hit_cx(handle)?;
-    let HitPitchScaledSizeReq { size, point, elevation_m, pitch_scale, pitch_alignment } =
-        decode_wire(req).map_err(abi_error)?;
+pub(crate) fn hit_cx_pitch_scaled_size(cx: &HostHitCx<'_>, req: &[u8], out: &mut HostReply) -> Result<(), Error> {
+    let HitPitchScaledSizeReq { size, point, elevation_m, pitch_scale, pitch_alignment } = decode_req(req)?;
     let val = cx.region.pitch_scaled_size(
         size,
         GeometryCoordinate::new(point.x, point.y),
@@ -357,25 +297,26 @@ pub(crate) fn hit_cx_pitch_scaled_size(handle: u64, req: &[u8]) -> Result<HostRe
         to_pitch_scale_type(pitch_scale),
         to_alignment_type(pitch_alignment),
     );
-    HostReply::wire(&val)
+    out.set_f32_wire(val)
 }
 
-pub(crate) fn hit_cx_shows(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
-    let cx = borrow_hit_cx(handle)?;
-    let HitPoint3Req { x, y, elevation_m } = decode_wire(req).map_err(abi_error)?;
-    HostReply::wire(&BoolReply { value: cx.region.shows(Point::new(x, y), elevation_m) })
+pub(crate) fn hit_cx_shows(cx: &HostHitCx<'_>, req: &[u8], out: &mut HostReply) -> Result<(), Error> {
+    let HitPoint3Req { x, y, elevation_m } = decode_req(req)?;
+    out.set_bool_wire(cx.region.shows(Point::new(x, y), elevation_m));
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
 // FrameQueryCx host calls
 // ---------------------------------------------------------------------------
 
-pub(crate) fn frame_query_cx_info(handle: u64) -> Result<HostReply, Error> {
-    let cx = borrow_frame_query_cx(handle)?;
-    let evaluated_handle = push_borrowed(BorrowedEntry::EvaluatedLayer(core::ptr::from_ref(cx.evaluated)))?;
-    let view_handle = push_borrowed(BorrowedEntry::View(core::ptr::from_ref(cx.query.view())))?;
+pub(crate) fn frame_query_cx_info(cx: &HostFrameQueryCx<'_>, out: &mut HostReply) -> Result<(), Error> {
+    let evaluated_handle =
+        push_borrowed(BorrowedEntry::const_ptr(BorrowedKind::EvaluatedLayer, core::ptr::from_ref(cx.evaluated)))?;
+    let view_handle =
+        push_borrowed(BorrowedEntry::const_ptr(BorrowedKind::View, core::ptr::from_ref(cx.query.view())))?;
     let has_ground = cx.query.ground(mln_engine::tile::UnwrappedTileID::new(0, 0, 0)).is_some();
-    HostReply::wire(&FrameQueryCxInfoReply {
+    out.set_wire(&FrameQueryCxInfoReply {
         evaluated_handle,
         view_handle,
         has_ground,
@@ -383,44 +324,62 @@ pub(crate) fn frame_query_cx_info(handle: u64) -> Result<HostReply, Error> {
     })
 }
 
-pub(crate) fn frame_query_cx_ground_height(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
-    let cx = borrow_frame_query_cx(handle)?;
-    let GroundHeightF32Req { tile_id, x, y } = decode_wire(req).map_err(abi_error)?;
+pub(crate) fn frame_query_cx_ground_height(
+    cx: &HostFrameQueryCx<'_>,
+    req: &[u8],
+    out: &mut HostReply,
+) -> Result<(), Error> {
+    let GroundHeightF32Req { tile_id, x, y } = decode_req(req)?;
     let tile = unwrapped_tile_id(tile_id)?;
     let height = cx.query.ground(tile).map_or(0.0, |g| g.height(Vec2::new(x, y)));
-    HostReply::wire(&height)
+    out.set_f32_wire(height)
 }
 
-pub(crate) fn frame_query_cx_ground_visibility(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
-    let cx = borrow_frame_query_cx(handle)?;
-    let GroundVisibilityReq { tile_id, x, y, elevation_m } = decode_wire(req).map_err(abi_error)?;
+pub(crate) fn frame_query_cx_ground_visibility(
+    cx: &HostFrameQueryCx<'_>,
+    req: &[u8],
+    out: &mut HostReply,
+) -> Result<(), Error> {
+    let GroundVisibilityReq { tile_id, x, y, elevation_m } = decode_req(req)?;
     let tile = unwrapped_tile_id(tile_id)?;
     let vis = cx.query.ground(tile).map_or(1.0, |g| g.visibility(cx.query.view(), Point::new(x, y), elevation_m));
-    HostReply::wire(&vis)
+    out.set_f64_wire(vis)
 }
 
-pub(crate) fn frame_query_cx_push_feature_json(handle: u64, payload: &[u8]) -> Result<HostReply, Error> {
-    let cx = borrow_frame_query_cx(handle)?;
-    let json =
-        core::str::from_utf8(payload).map_err(|_| Error::invalid_argument("geojson_feature must be valid UTF-8"))?;
-    let parsed: GeoJson =
-        serde_json::from_str(json).map_err(|e| Error::invalid_argument(format!("invalid GeoJSON: {e}")))?;
-    let GeoJson::Feature(feat) = parsed else {
-        return Err(Error::invalid_argument("geojson_feature must be a GeoJSON Feature object"));
-    };
-    let mut features = mln_style::feature::geojson::features(GeoJson::Feature(feat))
-        .map_err(|e| Error::invalid_argument(format!("invalid GeoJSON feature: {e}")))?;
-    if let Some(converted) = features.pop() {
+pub(crate) fn frame_query_cx_push_feature_json(cx: &mut HostFrameQueryCx<'_>, payload: &[u8]) -> Result<(), Error> {
+    let json = core::str::from_utf8(payload)
+        .map_err(|_| crate::error::c_err!(InvalidArgument, "geojson_feature must be valid UTF-8"))?;
+    #[cfg(target_family = "wasm")]
+    {
+        let converted = mln_style::feature::geojson::parse_feature_direct(json)
+            .map_err(|_| crate::error::c_err!(InvalidArgument, "invalid GeoJSON feature"))?;
         cx.hits.push(Feature::from(converted));
+        Ok(())
     }
-    Ok(HostReply::empty())
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let parsed = mln_style::feature::geojson::parse_str(json)
+            .map_err(|e| crate::error::c_fmt!(InvalidArgument, "invalid GeoJSON: {e}"))?;
+        let GeoJson::Feature(feat) = parsed else {
+            return Err(crate::error::c_err!(InvalidArgument, "geojson_feature must be a GeoJSON Feature object"));
+        };
+        let mut features = mln_style::feature::geojson::features(GeoJson::Feature(feat)).map_err(|e| {
+            crate::error::c_fmt!(
+                InvalidArgument,
+                "invalid GeoJSON feature: {}",
+                mln_style::feature::geojson::format_error(&e)
+            )
+        })?;
+        if let Some(converted) = features.pop() {
+            cx.hits.push(Feature::from(converted));
+        }
+        Ok(())
+    }
 }
 
-pub(crate) fn frame_query_cx_push_point_feature(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
-    let cx = borrow_frame_query_cx(handle)?;
-    let pos: WireLatLng = decode_wire(req).map_err(abi_error)?;
-    let ll = LatLng::new(pos.latitude, pos.longitude).map_err(|e| Error::invalid_argument(e.to_string()))?;
+pub(crate) fn frame_query_cx_push_point_feature(cx: &mut HostFrameQueryCx<'_>, req: &[u8]) -> Result<(), Error> {
+    let ll = crate::plugin_host::context::decode_lat_lng(req)?;
     let point = geo_types::Point::new(ll.longitude(), ll.latitude());
     cx.hits.push(Feature { geometry: Some(point.into()), ..Feature::default() });
-    Ok(HostReply::empty())
+    Ok(())
 }

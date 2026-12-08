@@ -30,6 +30,40 @@ mod log_target {
     pub(crate) const STYLE: &str = "mln_builtins::style";
 }
 
+macro_rules! builtins_err {
+    ($kind:ident, $msg:expr) => {{
+        #[cfg(target_family = "wasm")]
+        {
+            if false {
+                let _ = $msg;
+            }
+            mln_engine::__private::wasm_err(mln_style::error::ErrorKind::$kind)
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            mln_style::error::Error::new(mln_style::error::ErrorKind::$kind, $msg)
+        }
+    }};
+}
+pub(crate) use builtins_err;
+
+macro_rules! builtins_msg {
+    ($($arg:tt)+) => {{
+        #[cfg(target_family = "wasm")]
+        {
+            if false {
+                let _ = format_args!($($arg)+);
+            }
+            mln_engine::__private::wasm_msg()
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            format!($($arg)+)
+        }
+    }};
+}
+pub(crate) use builtins_msg;
+
 /// Adds the style specification's expression functions, layer types and
 /// source types, and the `identity` projection
 /// ([`register_builtin_projections`]). Fails for a name that an earlier call

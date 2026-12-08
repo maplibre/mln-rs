@@ -12,7 +12,8 @@ use crate::conversion::{Convertible, Error, convert};
 use crate::expression::GlobalStateMap;
 use crate::font_face::{FontFace, FontFaceRange, FontFaces};
 use crate::geo::LatLng;
-use crate::hash::{HashMap, HashSet};
+#[cfg(not(target_family = "wasm"))]
+use crate::hash::HashMap;
 use crate::layer::{FontStack, InvalidProperty, Layer, convert_layer_with, set_paint_properties};
 use crate::light::{Light, convert_light};
 use crate::log_target;
@@ -105,11 +106,20 @@ fn number_or_zero(value: &Json<'_>) -> f64 {
     value.as_f64().unwrap_or(0.0)
 }
 
+#[inline(never)]
+fn read_opt_number(object: &JsonObject<'_>, key: &str, dst: &mut f64) {
+    if let Some(value) = member(object, key)
+        && is_number(value)
+    {
+        *dst = number_or_zero(value);
+    }
+}
+
 impl Parser {
     pub fn parse(&mut self, json: &str) -> StyleParseResult {
-        let document: Json<'_> = match serde_json::from_str(json) {
+        let document: Json<'_> = match mln_wire::json::parse(json) {
             Ok(document) => document,
-            Err(error) => return Err(crate::error::Error::invalid_argument(error.to_string())),
+            Err(error) => return Err(crate::error::Error::invalid_argument(error)),
         };
 
         let Some(object) = document.as_object() else {
@@ -124,7 +134,7 @@ impl Parser {
                 0
             };
             if version != 8 {
-                tracing::warn!(
+                crate::log_warn!(
                     target: log_target::PARSE_STYLE,
                     "current renderer implementation only supports style spec version 8; using an outdated style will cause rendering errors"
                 );
@@ -142,40 +152,16 @@ impl Parser {
             match convert::<LatLng>(&Convertible::from(value), &mut error) {
                 Some(lat_lng) => self.lat_lng = lat_lng,
                 None => {
-                    tracing::warn!(target: log_target::PARSE_STYLE, "center coordinate must be a longitude, latitude pair");
+                    crate::log_warn!(target: log_target::PARSE_STYLE, "center coordinate must be a longitude, latitude pair");
                 }
             }
         }
 
-        if let Some(value) = member(object, "centerAltitude")
-            && is_number(value)
-        {
-            self.center_altitude = number_or_zero(value);
-        }
-
-        if let Some(value) = member(object, "zoom")
-            && is_number(value)
-        {
-            self.zoom = number_or_zero(value);
-        }
-
-        if let Some(value) = member(object, "bearing")
-            && is_number(value)
-        {
-            self.bearing = number_or_zero(value);
-        }
-
-        if let Some(value) = member(object, "pitch")
-            && is_number(value)
-        {
-            self.pitch = number_or_zero(value);
-        }
-
-        if let Some(value) = member(object, "roll")
-            && is_number(value)
-        {
-            self.roll = number_or_zero(value);
-        }
+        read_opt_number(object, "centerAltitude", &mut self.center_altitude);
+        read_opt_number(object, "zoom", &mut self.zoom);
+        read_opt_number(object, "bearing", &mut self.bearing);
+        read_opt_number(object, "pitch", &mut self.pitch);
+        read_opt_number(object, "roll", &mut self.roll);
 
         if let Some(value) = member(object, "transition") {
             self.parse_transition(value);
@@ -236,75 +222,82 @@ impl Parser {
         Ok(())
     }
 
+    #[cfg_attr(not(target_family = "wasm"), inline(never))]
     fn parse_transition(&mut self, value: &Json<'_>) {
         let mut error = Error::default();
         let Some(converted) = convert::<PropertyTransition>(&Convertible::from(value), &mut error) else {
-            tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style transition is invalid");
+            crate::log_warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style transition is invalid");
             return;
         };
 
         self.transition = converted;
     }
 
+    #[cfg_attr(not(target_family = "wasm"), inline(never))]
     fn parse_light(&mut self, value: &Json<'_>) {
         let mut error = Error::default();
         let Some(converted) = convert_light(&Convertible::from(value), self.registry.functions(), &mut error) else {
-            tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style light is invalid");
+            crate::log_warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style light is invalid");
             return;
         };
 
         self.light = converted;
     }
 
+    #[cfg_attr(not(target_family = "wasm"), inline(never))]
     fn parse_sky(&mut self, value: &Json<'_>) {
         let mut error = Error::default();
         let Some(converted) = convert_sky(&Convertible::from(value), self.registry.functions(), &mut error) else {
-            tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style sky is invalid");
+            crate::log_warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style sky is invalid");
             return;
         };
 
         self.sky = Some(converted);
     }
 
+    #[cfg_attr(not(target_family = "wasm"), inline(never))]
     fn parse_terrain(&mut self, value: &Json<'_>) {
         let mut error = Error::default();
         let Some(converted) = convert_terrain(&Convertible::from(value), &mut error) else {
-            tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style terrain is invalid");
+            crate::log_warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style terrain is invalid");
             return;
         };
 
         self.terrain = Some(converted);
     }
 
+    #[cfg_attr(not(target_family = "wasm"), inline(never))]
     fn parse_projection(&mut self, value: &Json<'_>) {
         let mut error = Error::default();
         let Some(converted) = convert_projection(&Convertible::from(value), self.registry.functions(), &mut error)
         else {
-            tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style projection is invalid");
+            crate::log_warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style projection is invalid");
             return;
         };
 
         self.projection = converted;
     }
 
+    #[cfg_attr(not(target_family = "wasm"), inline(never))]
     fn parse_member(&mut self, name: &str, value: &Json<'_>) {
         match self.registry.member_value(Place::Root, name, &Convertible::from(value)) {
             Ok(value) => self.members.set(name, value),
             Err(error) => {
-                tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style member is invalid");
+                crate::log_warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style member is invalid");
             }
         }
     }
 
+    #[inline(never)]
     fn parse_state(&mut self, value: &Json<'_>) {
         let Some(object) = value.as_object() else {
-            tracing::warn!(target: log_target::PARSE_STYLE, "state must be an object");
+            crate::log_warn!(target: log_target::PARSE_STYLE, "state must be an object");
             return;
         };
 
         for (property_name, definition) in members(object) {
             let Some(member_object) = definition.as_object() else {
-                tracing::warn!(target: log_target::PARSE_STYLE, property = property_name, "state property must be an object");
+                crate::log_warn!(target: log_target::PARSE_STYLE, property = property_name, "state property must be an object");
                 continue;
             };
             let Some(default) = member(member_object, "default") else {
@@ -317,16 +310,17 @@ impl Parser {
         }
     }
 
+    #[inline(never)]
     fn parse_sources(&mut self, value: &Json<'_>) {
         let Some(object) = value.as_object() else {
-            tracing::warn!(target: log_target::PARSE_STYLE, "sources must be an object");
+            crate::log_warn!(target: log_target::PARSE_STYLE, "sources must be an object");
             return;
         };
 
         for (id, property) in members(object) {
             let mut error = Error::default();
             let Some(source) = convert_source(&Convertible::from(property), &mut error, id, &self.registry) else {
-                tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style source is invalid");
+                crate::log_warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style source is invalid");
                 continue;
             };
 
@@ -334,26 +328,27 @@ impl Parser {
         }
     }
 
+    #[inline(never)]
     fn parse_sprites(&mut self, value: &Json<'_>) {
         if let Some(url) = value.as_str() {
             let sprite = Sprite::new("default", url);
             self.sprites.push(sprite);
         } else if let Some(array) = value.as_array() {
-            let mut sprite_ids = HashSet::default();
+            let mut sprite_ids = VecSet::new();
             for sprite_value in array {
                 if !sprite_value.is_object() {
-                    tracing::warn!(target: log_target::PARSE_STYLE, "sprite child must be an object");
+                    crate::log_warn!(target: log_target::PARSE_STYLE, "sprite child must be an object");
                     continue;
                 }
 
                 let mut error = Error::default();
                 let Some(sprite) = convert::<Sprite>(&Convertible::from(sprite_value), &mut error) else {
-                    tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style sprite is invalid");
+                    crate::log_warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style sprite is invalid");
                     continue;
                 };
 
                 if sprite_ids.contains(&sprite.id) {
-                    tracing::warn!(target: log_target::PARSE_STYLE, "sprite ids must be unique");
+                    crate::log_warn!(target: log_target::PARSE_STYLE, "sprite ids must be unique");
                     continue;
                 }
 
@@ -361,63 +356,52 @@ impl Parser {
                 self.sprites.push(sprite);
             }
         } else {
-            tracing::warn!(target: log_target::PARSE_STYLE, "sprite must be an object or string");
+            crate::log_warn!(target: log_target::PARSE_STYLE, "sprite must be an object or string");
         }
     }
 
+    #[inline(never)]
     fn parse_layers(&mut self, value: &Json<'_>) {
-        let mut ids: Vec<String> = Vec::new();
-
         let Some(array) = value.as_array() else {
-            tracing::warn!(target: log_target::PARSE_STYLE, "layers must be an array");
+            crate::log_warn!(target: log_target::PARSE_STYLE, "layers must be an array");
             return;
         };
 
-        let mut layers_map: HashMap<String, LayerEntry<'_>> = HashMap::default();
+        let mut layers_map = LayerEntries::new();
 
         for layer_value in array {
             let Some(layer_object) = layer_value.as_object() else {
-                tracing::warn!(target: log_target::PARSE_STYLE, "layer must be an object");
+                crate::log_warn!(target: log_target::PARSE_STYLE, "layer must be an object");
                 continue;
             };
 
             let Some(id) = member(layer_object, "id") else {
-                tracing::warn!(target: log_target::PARSE_STYLE, "layer must have an id");
+                crate::log_warn!(target: log_target::PARSE_STYLE, "layer must have an id");
                 continue;
             };
 
             let Some(id) = id.as_str() else {
-                tracing::warn!(target: log_target::PARSE_STYLE, "layer id must be a string");
+                crate::log_warn!(target: log_target::PARSE_STYLE, "layer id must be a string");
                 continue;
             };
 
-            let layer_id = id.to_owned();
-            if layers_map.contains_key(&layer_id) {
-                tracing::warn!(target: log_target::PARSE_STYLE, layer_id = %layer_id, "duplicate layer id");
+            if layers_map.contains(id) {
+                crate::log_warn!(target: log_target::PARSE_STYLE, layer_id = %id, "duplicate layer id");
                 continue;
             }
 
-            layers_map.insert(layer_id.clone(), LayerEntry { value: layer_value, layer: None });
-            ids.push(layer_id);
+            layers_map.insert(id, LayerEntry { id, value: layer_value, layer: None });
         }
 
-        // Store a stack of layer IDs we're parsing right now. This is to
+        // Store a stack of layer indices we're parsing right now. This is to
         // prevent reference cycles.
-        let mut stack: Vec<String> = Vec::new();
+        let mut stack: Vec<usize> = Vec::new();
 
-        for id in &ids {
-            if layers_map.contains_key(id) {
-                parse_layer(&self.registry, id, &mut layers_map, &mut stack);
-            }
+        for i in 0..layers_map.len() {
+            parse_layer(&self.registry, i, &mut layers_map, &mut stack);
         }
 
-        for id in &ids {
-            if let Some(entry) = layers_map.get_mut(id)
-                && let Some(layer) = entry.layer.take()
-            {
-                self.layers.push(layer);
-            }
-        }
+        layers_map.drain_into(&mut self.layers);
     }
 
     /// Statically evaluate layer properties to determine what font stacks are used.
@@ -434,71 +418,115 @@ impl Parser {
     }
 }
 
-struct LayerEntry<'a> {
-    value: &'a Json<'a>,
+struct LayerEntry<'a, 'b> {
+    id: &'a str,
+    value: &'a Json<'b>,
     layer: Option<Layer>,
 }
 
-fn parse_layer(
-    registry: &StyleRegistry,
-    id: &str,
-    layers_map: &mut HashMap<String, LayerEntry<'_>>,
-    stack: &mut Vec<String>,
-) {
-    let Some(entry) = layers_map.get(id) else {
+struct LayerEntries<'a, 'b> {
+    entries: Vec<LayerEntry<'a, 'b>>,
+    #[cfg(not(target_family = "wasm"))]
+    by_id: HashMap<&'a str, usize>,
+}
+
+impl<'a, 'b> LayerEntries<'a, 'b> {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            #[cfg(not(target_family = "wasm"))]
+            by_id: HashMap::default(),
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn index_of(&self, id: &str) -> Option<usize> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.by_id.get(id).copied()
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.entries.iter().position(|entry| entry.id == id)
+        }
+    }
+
+    fn contains(&self, id: &str) -> bool {
+        self.index_of(id).is_some()
+    }
+
+    fn insert(&mut self, id: &'a str, entry: LayerEntry<'a, 'b>) {
+        #[cfg(not(target_family = "wasm"))]
+        self.by_id.insert(id, self.entries.len());
+        #[cfg(target_family = "wasm")]
+        let _ = id;
+        self.entries.push(entry);
+    }
+
+    fn drain_into(self, out: &mut Vec<Layer>) {
+        for entry in self.entries {
+            if let Some(layer) = entry.layer {
+                out.push(layer);
+            }
+        }
+    }
+}
+
+fn parse_layer(registry: &StyleRegistry, idx: usize, layers_map: &mut LayerEntries<'_, '_>, stack: &mut Vec<usize>) {
+    let Some(entry) = layers_map.entries.get(idx) else {
         return;
     };
     if entry.layer.is_some() {
         // Skip parsing this again. We already have a valid layer definition.
         return;
     }
+    let id = entry.id;
     let value = entry.value;
 
     // Make sure we have not previously attempted to parse this layer.
-    if stack.iter().any(|s| s == id) {
-        tracing::warn!(target: log_target::PARSE_STYLE, layer_id = id, "layer reference is circular");
+    if stack.contains(&idx) {
+        crate::log_warn!(target: log_target::PARSE_STYLE, layer_id = id, "layer reference is circular");
         return;
     }
 
     if let Some(ref_val) = value.as_object().and_then(|object| member(object, "ref")) {
         // This layer is referencing another layer. Recursively parse that layer.
         let Some(ref_) = ref_val.as_str() else {
-            tracing::warn!(target: log_target::PARSE_STYLE, layer_id = id, "layer ref must be a string");
+            crate::log_warn!(target: log_target::PARSE_STYLE, layer_id = id, "layer ref must be a string");
             return;
         };
 
-        if !layers_map.contains_key(ref_) {
-            tracing::warn!(target: log_target::PARSE_STYLE, layer_id = id, ref_layer_id = ref_, "layer references an unknown layer");
+        let Some(ref_idx) = layers_map.index_of(ref_) else {
+            crate::log_warn!(target: log_target::PARSE_STYLE, layer_id = id, ref_layer_id = ref_, "layer references an unknown layer");
             return;
-        }
+        };
 
         // Recursively parse the referenced layer.
-        stack.insert(0, id.to_owned());
-        parse_layer(registry, ref_, layers_map, stack);
-        stack.remove(0);
+        stack.push(idx);
+        parse_layer(registry, ref_idx, layers_map, stack);
+        stack.pop();
 
-        let Some(reference) = layers_map.get(ref_).and_then(|e| e.layer.as_ref()) else {
+        let Some(reference) = layers_map.entries.get(ref_idx).and_then(|e| e.layer.as_ref()) else {
             return;
         };
 
         let mut layer = reference.clone_ref(id);
         if let Some(error) = set_paint_properties(&mut layer, &Convertible::from(value), InvalidProperty::Skip) {
-            tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Layer paint properties are invalid");
+            crate::log_warn!(target: log_target::PARSE_STYLE, error = %error.message, "Layer paint properties are invalid");
         }
-        if let Some(entry) = layers_map.get_mut(id) {
-            entry.layer = Some(layer);
-        }
+        layers_map.entries[idx].layer = Some(layer);
     } else {
         let mut error = Error::default();
         let Some(converted) =
             convert_layer_with(registry, &Convertible::from(value), &mut error, InvalidProperty::Skip)
         else {
-            tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style layer is invalid");
+            crate::log_warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style layer is invalid");
             return;
         };
-        if let Some(entry) = layers_map.get_mut(id) {
-            entry.layer = Some(converted);
-        }
+        layers_map.entries[idx].layer = Some(converted);
     }
 }
 
@@ -539,8 +567,11 @@ fn parse_font_file(face_name: &str, font_file: &JsonObject<'_>, warnings: &mut V
                 };
                 match (parse(start), parse(end)) {
                     (Some(start), Some(end)) => font_face.ranges.push((start, end)),
-                    _ => warnings
-                        .push(format!("Invalid unicode-range in font-face: {}", String::from_utf8_lossy(range_string))),
+                    _ => warnings.push(crate::error::diag_owned!(
+                        "invalid unicode-range",
+                        "Invalid unicode-range in font-face: {}",
+                        String::from_utf8_lossy(range_string)
+                    )),
                 }
             }
         }
@@ -554,16 +585,21 @@ fn parse_font_file(face_name: &str, font_file: &JsonObject<'_>, warnings: &mut V
 /// [`ErrorKind::InvalidArgument`](crate::error::ErrorKind) if `json` isn't such an
 /// array.
 pub fn parse_fallback_font_faces(json: &str) -> Result<FontFaces, crate::error::Error> {
-    let document: Json<'_> =
-        serde_json::from_str(json).map_err(|error| crate::error::Error::invalid_argument(error.to_string()))?;
+    let document: Json<'_> = mln_wire::json::parse(json).map_err(crate::error::Error::invalid_argument)?;
     let Some(files) = document.as_array() else {
-        return Err(crate::error::Error::invalid_argument("fallback font faces must be an array"));
+        return Err(crate::error::Error::invalid_argument(crate::error::diag_str!(
+            "invalid font-faces",
+            "fallback font faces must be an array"
+        )));
     };
 
     let mut font_faces = FontFaces::new();
     for font_file in files {
         let Some(font_file) = font_file.as_object() else {
-            return Err(crate::error::Error::invalid_argument("each fallback font face must be an object"));
+            return Err(crate::error::Error::invalid_argument(crate::error::diag_str!(
+                "invalid font-faces",
+                "each fallback font face must be an object"
+            )));
         };
         let mut warnings = Vec::new();
         let font_face = parse_font_file("", font_file, &mut warnings);
@@ -571,10 +607,16 @@ pub fn parse_fallback_font_faces(json: &str) -> Result<FontFaces, crate::error::
             return Err(crate::error::Error::invalid_argument(warning));
         }
         if font_face.url.is_empty() {
-            return Err(crate::error::Error::invalid_argument("each fallback font face must have a url"));
+            return Err(crate::error::Error::invalid_argument(crate::error::diag_str!(
+                "invalid font-faces",
+                "each fallback font face must have a url"
+            )));
         }
         if font_face.ranges.is_empty() {
-            return Err(crate::error::Error::invalid_argument("each fallback font face must cover a unicode-range"));
+            return Err(crate::error::Error::invalid_argument(crate::error::diag_str!(
+                "invalid font-faces",
+                "each fallback font face must cover a unicode-range"
+            )));
         }
         font_faces.push(font_face);
     }
@@ -582,6 +624,7 @@ pub fn parse_fallback_font_faces(json: &str) -> Result<FontFaces, crate::error::
 }
 
 /// The "font-faces" block of `Parser::parse` (`MLN_TEXT_SHAPING_HARFBUZZ`).
+#[inline(never)]
 fn parse_font_faces(faces: &JsonObject<'_>) -> FontFaces {
     let mut font_faces = FontFaces::new();
     for (face_name, face_value) in members(faces) {
@@ -595,13 +638,13 @@ fn parse_font_faces(faces: &JsonObject<'_>) -> FontFaces {
                 let mut warnings = Vec::new();
                 let font_face = parse_font_file(face_name, font_file, &mut warnings);
                 for warning in warnings {
-                    tracing::warn!(target: log_target::PARSE_STYLE, warning = %warning, "Font-face definition is invalid");
+                    crate::log_warn!(target: log_target::PARSE_STYLE, warning = %warning, "Font-face definition is invalid");
                 }
 
                 if !font_face.name.is_empty() && !font_face.url.is_empty() && !font_face.ranges.is_empty() {
                     font_faces.push(font_face);
                 } else {
-                    tracing::warn!(target: log_target::PARSE_STYLE, font_face = face_name, "Invalid font-face definition");
+                    crate::log_warn!(target: log_target::PARSE_STYLE, font_face = face_name, "Invalid font-face definition");
                 }
             }
         } else if let Some(url) = face_value.as_str() {
@@ -611,7 +654,7 @@ fn parse_font_faces(faces: &JsonObject<'_>) -> FontFaces {
                 ranges: vec![ALL_CODE_POINTS],
             });
         } else {
-            tracing::warn!(target: log_target::PARSE_STYLE, "font-face must be an object or array");
+            crate::log_warn!(target: log_target::PARSE_STYLE, "font-face must be an object or array");
         }
     }
     font_faces

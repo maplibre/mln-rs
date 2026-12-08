@@ -10,13 +10,14 @@
 //! learns of new work through the queue's waker.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, VecDeque};
+use std::collections::BinaryHeap;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use mln_style::hash::HashMap;
 use mln_style::time::Instant;
-use parking_lot::{Condvar, Mutex};
+
+use crate::exec::sync::{Condvar, Fifo, Mutex};
 
 /// A task that runs with the queue's state.
 type Task<S> = Box<dyn FnOnce(&mut S) + Send>;
@@ -61,7 +62,7 @@ struct Inner<S> {
 }
 
 struct State<S> {
-    tasks: VecDeque<Entry<S>>,
+    tasks: Fifo<Entry<S>>,
     /// The timed tasks that wait, by key.
     timed: HashMap<u64, Task<S>>,
     /// The deadlines of the timed tasks, earliest first, and of those due
@@ -131,7 +132,7 @@ impl<S> Queue<S> {
         Queue {
             inner: Arc::new(Inner {
                 state: Mutex::new(State {
-                    tasks: VecDeque::new(),
+                    tasks: Fifo::new(),
                     timed: HashMap::default(),
                     deadlines: BinaryHeap::new(),
                     posted: 0,
@@ -154,6 +155,11 @@ impl<S> Queue<S> {
     /// passed, before the turn's other tasks, unless it's
     /// [`cancel`](Self::cancel)led first.
     pub fn post_at(&self, deadline: Instant, task: impl FnOnce(&mut S) + Send + 'static) -> TimedTask {
+        self.post_at_boxed(deadline, Box::new(task))
+    }
+
+    #[inline(never)]
+    fn post_at_boxed(&self, deadline: Instant, task: Task<S>) -> TimedTask {
         let mut state = self.inner.state.lock();
         let key = state.posted;
         state.posted += 1;
@@ -162,7 +168,7 @@ impl<S> Queue<S> {
             drop(task);
             return TimedTask(key);
         }
-        state.timed.insert(key, Box::new(task));
+        state.timed.insert(key, task);
         state.deadlines.push(Reverse((deadline, key)));
         drop(state);
         self.wake();
@@ -172,8 +178,13 @@ impl<S> Queue<S> {
     /// [`post_at`](Self::post_at) `delay` from now. A delay past what an
     /// `Instant` can hold never comes.
     pub fn post_after(&self, delay: Duration, task: impl FnOnce(&mut S) + Send + 'static) -> TimedTask {
+        self.post_after_boxed(delay, Box::new(task))
+    }
+
+    #[inline(never)]
+    fn post_after_boxed(&self, delay: Duration, task: Task<S>) -> TimedTask {
         if let Some(deadline) = Instant::now().checked_add(delay) {
-            return self.post_at(deadline, task);
+            return self.post_at_boxed(deadline, task);
         }
         let mut state = self.inner.state.lock();
         state.posted += 1;

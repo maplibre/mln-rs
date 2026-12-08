@@ -1,22 +1,38 @@
 //! Runtime-defined style source types and JSON-backed source data.
 
 use std::any::Any;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
-use crate::conversion::{Convertible, Error, value_to_json};
+use crate::conversion::{Convertible, Error, json_write};
 use crate::expression::Functions;
 use crate::feature::{Value, ValueObject};
+use crate::once::OnceCell;
 use crate::source::{ErasedDescription, ErasedSource, ErasedStyleSourceType, Source, SourceTypeInfo};
 
 /// Validates a dynamic source's style JSON object.
 pub type DynamicSourceParser = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 
 /// Why a dynamic source type description failed validation.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DynamicSourceError {
-    #[error("dynamic source type name must not be empty")]
     EmptySourceName,
 }
+
+impl std::fmt::Display for DynamicSourceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = self;
+            f.write_str("invalid source")
+        }
+        #[cfg(not(target_family = "wasm"))]
+        match self {
+            Self::EmptySourceName => f.write_str("dynamic source type name must not be empty"),
+        }
+    }
+}
+
+impl std::error::Error for DynamicSourceError {}
 
 /// Converts a [`Convertible`] tree recursively into a [`Value`].
 fn convertible_to_value(value: &Convertible<'_>) -> Result<Value, Error> {
@@ -40,7 +56,10 @@ fn convertible_to_value(value: &Convertible<'_>) -> Result<Value, Error> {
                 None
             }
             Err(e) => {
-                err = Some(e.clone());
+                #[cfg_attr(target_family = "wasm", expect(clippy::clone_on_copy, reason = "non-Copy on native"))]
+                {
+                    err = Some(e.clone());
+                }
                 Some(e)
             }
         });
@@ -56,7 +75,7 @@ fn convertible_to_value(value: &Convertible<'_>) -> Result<Value, Error> {
 pub struct DynamicStyleSourceType {
     info: SourceTypeInfo,
     parser: Option<DynamicSourceParser>,
-    self_ref: OnceLock<&'static Self>,
+    self_ref: OnceCell<&'static Self>,
 }
 
 impl std::fmt::Debug for DynamicStyleSourceType {
@@ -79,20 +98,18 @@ impl DynamicStyleSourceType {
             return Err(DynamicSourceError::EmptySourceName);
         }
         let leaked: &'static Self =
-            Box::leak(Box::new(DynamicStyleSourceType { info, parser, self_ref: OnceLock::new() }));
+            Box::leak(Box::new(DynamicStyleSourceType { info, parser, self_ref: OnceCell::new() }));
         let _ = leaked.self_ref.set(leaked);
         Ok(leaked)
     }
 
     fn static_ref(&self) -> &'static Self {
-        self.self_ref.get().copied().unwrap_or_else(|| {
-            static EMPTY: OnceLock<DynamicStyleSourceType> = OnceLock::new();
-            EMPTY.get_or_init(|| DynamicStyleSourceType {
-                info: SourceTypeInfo { name: "", layer_kind: crate::layer::SourceKind::None, from_json: false },
-                parser: None,
-                self_ref: OnceLock::new(),
-            })
-        })
+        static EMPTY: DynamicStyleSourceType = DynamicStyleSourceType {
+            info: SourceTypeInfo { name: "", layer_kind: crate::layer::SourceKind::None, from_json: false },
+            parser: None,
+            self_ref: OnceCell::new(),
+        };
+        self.self_ref.get().copied().unwrap_or(&EMPTY)
     }
 
     #[must_use]
@@ -197,17 +214,11 @@ impl ErasedStyleSourceType for DynamicStyleSourceType {
                 return None;
             }
         };
-        let json = match serde_json::to_string(&value_to_json(&val)) {
-            Ok(s) => s,
-            Err(e) => {
-                error.message = format!("failed to serialize source options: {e}");
-                return None;
-            }
-        };
+        let json = json_write::value_to_string(&val);
         if let Some(parser) = &self.parser
             && let Err(msg) = parser(&json)
         {
-            error.message = msg;
+            error.set(msg);
             return None;
         }
         Some(self.create_source(id, json))

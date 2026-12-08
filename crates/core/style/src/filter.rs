@@ -1,5 +1,5 @@
 use std::hash::Hasher;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use crate::conversion::{Convertible, Error};
 use crate::expression::{
@@ -7,27 +7,22 @@ use crate::expression::{
     feature_property_keys,
 };
 use crate::feature::Value;
-use crate::property::function::{conversion_errors, get, literal, matchable, number, op, owned};
-use crate::wire::optional_expression;
+use crate::once::OnceCell;
+use crate::property::function::{conversion_errors, get, literal, matchable, number, op_vec, op0, op1, op2, owned};
 
-#[derive(Clone, Debug, Default, mln_wire::Wire)]
+#[derive(Clone, Debug, Default)]
 pub struct Filter {
-    #[wire(with = "optional_expression")]
     pub expression: Option<Arc<Expr>>,
     legacy_filter: Option<Value>,
     /// [`Filter::property_keys`], found on first use.
-    #[wire(skip)]
-    property_keys: OnceLock<Option<Box<[String]>>>,
+    property_keys: OnceCell<Option<Box<[String]>>>,
     /// [`Filter::expression_hash`], found on first use.
-    #[wire(skip)]
-    expression_hash: OnceLock<u64>,
+    expression_hash: OnceCell<u64>,
     /// The hash of [`Filter::equality`]'s operand, found on first use.
-    #[wire(skip)]
-    operand_hash: OnceLock<Option<u64>>,
+    operand_hash: OnceCell<Option<u64>>,
     /// [`Filter::tile_filter`] and [`Filter::camera_expression`] of a filter
     /// that reads the camera, found on first use.
-    #[wire(skip)]
-    camera_split: OnceLock<Option<Box<CameraSplit>>>,
+    camera_split: OnceCell<Option<Box<CameraSplit>>>,
 }
 
 /// A filter that reads the camera, as tiles and placement evaluate it.
@@ -52,10 +47,10 @@ impl Filter {
         Filter {
             expression,
             legacy_filter,
-            property_keys: OnceLock::new(),
-            expression_hash: OnceLock::new(),
-            operand_hash: OnceLock::new(),
-            camera_split: OnceLock::new(),
+            property_keys: OnceCell::new(),
+            expression_hash: OnceCell::new(),
+            operand_hash: OnceCell::new(),
+            camera_split: OnceCell::new(),
         }
     }
 
@@ -106,11 +101,18 @@ impl Filter {
             };
             // `all` evaluates its operands in order, and fails, or is false,
             // where one is: in any order, as here, it is the same.
-            let (camera, tile): (Vec<&Expr>, Vec<&Expr>) =
-                operands.iter().partition(|operand| operand.has(Dependency::CAMERA));
-            let conjunction = |mut operands: Vec<&Expr>| match operands.len() {
-                1 => operands.pop().cloned(),
-                _ => Some(Expr::all(operands.into_iter().cloned().collect())),
+            let mut camera = Vec::new();
+            let mut tile = Vec::new();
+            for operand in operands {
+                if operand.has(Dependency::CAMERA) {
+                    camera.push(operand.clone());
+                } else {
+                    tile.push(operand.clone());
+                }
+            }
+            let conjunction = |mut operands: Vec<Expr>| match operands.len() {
+                1 => operands.pop(),
+                _ => Some(Expr::all(operands)),
             };
             let tile = if tile.is_empty() { None } else { conjunction(tile).map(Arc::new) };
             let camera = conjunction(camera).map_or_else(|| Arc::clone(expression), Arc::new);
@@ -137,7 +139,10 @@ impl Filter {
     /// are equal hash alike, whether or not they share them.
     pub fn expression_hash(&self) -> u64 {
         *self.expression_hash.get_or_init(|| {
+            #[cfg(not(target_family = "wasm"))]
             let mut state = std::hash::DefaultHasher::new();
+            #[cfg(target_family = "wasm")]
+            let mut state = std::hash::BuildHasher::build_hasher(&crate::hash::RandomState::default());
             if let Some(expression) = &self.expression {
                 expression.hash_structure(&mut state);
             }
@@ -152,7 +157,10 @@ impl Filter {
     pub fn equality(&self) -> Option<Equality<'_>> {
         let (operand, value) = self.expression.as_ref()?.as_equality()?;
         let operand_hash = (*self.operand_hash.get_or_init(|| {
+            #[cfg(not(target_family = "wasm"))]
             let mut state = std::hash::DefaultHasher::new();
+            #[cfg(target_family = "wasm")]
+            let mut state = std::hash::BuildHasher::build_hasher(&crate::hash::RandomState::default());
             operand.hash_structure(&mut state);
             Some(state.finish())
         }))?;
@@ -205,12 +213,18 @@ pub fn convert_filter_reading_camera(
         None => parsing_context.parse_expression(value, None),
     };
     let Some(parsed) = parsed else {
-        error.message =
-            if legacy.is_some() { conversion_errors(&parsing_context) } else { parsing_context.combined_errors() };
+        error.set(if legacy.is_some() {
+            conversion_errors(&parsing_context)
+        } else {
+            parsing_context.combined_errors()
+        });
         return None;
     };
     if !reads_camera && parsed.has(Dependency::CAMERA) {
-        error.message = "camera expressions are only supported in symbol layer filters".to_owned();
+        error.set(crate::error::diag_str!(
+            "invalid filter",
+            "camera expressions are only supported in symbol layer filters"
+        ));
         return None;
     }
     let legacy_filter = legacy.is_some().then(|| owned(value)).filter(|_| !value.is_undefined());
@@ -278,17 +292,25 @@ fn classify(filter: &Convertible<'_>) -> Syntax {
     }
 }
 
-fn fail(error: &mut Error, message: &str) -> Option<Value> {
-    error.message = message.to_owned();
+#[cold]
+#[inline(never)]
+fn fail_msg(error: &mut Error, message: &str) -> Option<Value> {
+    error.set(message);
     None
+}
+
+macro_rules! fail {
+    ($error:expr, $message:literal) => {
+        fail_msg($error, crate::error::diag_str!("invalid filter", $message))
+    };
 }
 
 /// What a legacy filter compares: the feature's geometry type, its id or
 /// one of its properties.
 fn operand(property: &str) -> Value {
     match property {
-        "$type" => op("geometry-type", []),
-        "$id" => op("id", []),
+        "$type" => op0("geometry-type"),
+        "$id" => op0("id"),
         key => get(key),
     }
 }
@@ -297,25 +319,25 @@ fn operand(property: &str) -> Value {
 /// only where the feature has it.
 fn equals(property: &str, value: Value) -> Value {
     if value == Value::Null && property != "$id" && property != "$type" {
-        return op("all", [op("has", [property.into()]), op("==", [get(property), Value::Null])]);
+        return op2("all", op1("has", property.into()), op2("==", get(property), Value::Null));
     }
-    op("==", [operand(property), literal(value)])
+    op2("==", operand(property), literal(value))
 }
 
 /// `["==", key, value]` and the other comparisons. An ordering holds only
 /// between two numbers or two strings, where an expression would fail.
 fn comparison(name: &str, filter: &Convertible<'_>, error: &mut Error) -> Option<Value> {
     let Some(property) = filter.array_member(1).to_string() else {
-        return fail(error, "filter property must be a string");
+        return fail!(error, "filter property must be a string");
     };
     if filter.array_length() != 3 {
-        return fail(error, "filter must compare a property with one value");
+        return fail!(error, "filter must compare a property with one value");
     }
     let value = owned(&filter.array_member(2));
     match name {
         "==" => Some(equals(&property, value)),
-        "!=" => Some(op("!", [equals(&property, value)])),
-        _ if property == "$type" => fail(error, "a geometry type can only be compared for equality"),
+        "!=" => Some(op1("!", equals(&property, value))),
+        _ if property == "$type" => fail!(error, "a geometry type can only be compared for equality"),
         _ => {
             let ty = match value {
                 Value::String(_) => "string",
@@ -323,24 +345,24 @@ fn comparison(name: &str, filter: &Convertible<'_>, error: &mut Error) -> Option
                 _ => return Some(false.into()),
             };
             let operand = operand(&property);
-            let is_type = op("==", [op("typeof", [operand.clone()]), ty.into()]);
-            Some(op("case", [is_type, op(name, [operand, value]), false.into()]))
+            let is_type = op2("==", op1("typeof", operand.clone()), ty.into());
+            Some(op_vec("case", vec![is_type, op2(name, operand, value), false.into()]))
         }
     }
 }
 
 fn has(filter: &Convertible<'_>, error: &mut Error) -> Option<Value> {
     match filter.array_member(1).to_string().as_deref() {
-        None => fail(error, "filter property must be a string"),
+        None => fail!(error, "filter property must be a string"),
         Some("$type") => Some(true.into()),
-        Some("$id") => Some(op("!=", [op("id", []), Value::Null])),
-        Some(key) => Some(op("has", [key.into()])),
+        Some("$id") => Some(op2("!=", op0("id"), Value::Null)),
+        Some(key) => Some(op1("has", key.into())),
     }
 }
 
 fn in_(filter: &Convertible<'_>, error: &mut Error) -> Option<Value> {
     let Some(property) = filter.array_member(1).to_string() else {
-        return fail(error, "filter property must be a string");
+        return fail!(error, "filter property must be a string");
     };
     let mut values: Vec<Value> = Vec::new();
     for i in 2..filter.array_length() {
@@ -354,9 +376,13 @@ fn in_(filter: &Convertible<'_>, error: &mut Error) -> Option<Value> {
         return Some(false.into());
     }
     if matchable(&values) {
-        return Some(op("match", [operand(&property), Value::Array(values), true.into(), false.into()]));
+        return Some(op_vec("match", vec![operand(&property), Value::Array(values), true.into(), false.into()]));
     }
-    Some(op("any", values.into_iter().map(|value| equals(&property, value))))
+    let mut eqs = Vec::with_capacity(values.len());
+    for value in values {
+        eqs.push(equals(&property, value));
+    }
+    Some(op_vec("any", eqs))
 }
 
 /// A legacy filter, as the expression the style specification defines it
@@ -370,28 +396,31 @@ fn legacy_filter_expression(filter: &Convertible<'_>, error: &mut Error) -> Opti
         return Some(value.into());
     }
     if !filter.is_array() || filter.array_length() == 0 {
-        return fail(error, "filter value must be a non empty array");
+        return fail!(error, "filter value must be a non empty array");
     }
     let Some(name) = filter.array_member(0).to_string() else {
-        return fail(error, "filter operator must be a string");
+        return fail!(error, "filter operator must be a string");
     };
     if filter.array_length() <= 1 {
         return Some((name != "any").into());
     }
-    let children = |error: &mut Error| -> Option<Vec<Value>> {
-        (1..filter.array_length()).map(|i| legacy_filter_expression(&filter.array_member(i), error)).collect()
+    let (negate, expr) = match name.as_str() {
+        "within" => (false, owned(filter)),
+        "==" | "!=" | "<" | ">" | "<=" | ">=" => (false, comparison(&name, filter, error)?),
+        "any" | "all" | "none" => {
+            let len = filter.array_length();
+            let mut children = Vec::with_capacity(len - 1);
+            for i in 1..len {
+                children.push(legacy_filter_expression(&filter.array_member(i), error)?);
+            }
+            let op = if name == "all" { "all" } else { "any" };
+            (name == "none", op_vec(op, children))
+        }
+        "in" | "!in" => (name.starts_with('!'), in_(filter, error)?),
+        "has" | "!has" => (name.starts_with('!'), has(filter, error)?),
+        _ => (false, true.into()),
     };
-    match name.as_str() {
-        "within" => Some(owned(filter)),
-        "==" | "!=" | "<" | ">" | "<=" | ">=" => comparison(&name, filter, error),
-        "any" | "all" => Some(op(&name, children(error)?)),
-        "none" => Some(op("!", [op("any", children(error)?)])),
-        "in" => in_(filter, error),
-        "!in" => Some(op("!", [in_(filter, error)?])),
-        "has" => has(filter, error),
-        "!has" => Some(op("!", [has(filter, error)?])),
-        _ => Some(true.into()),
-    }
+    Some(if negate { op1("!", expr) } else { expr })
 }
 
 #[cfg(test)]

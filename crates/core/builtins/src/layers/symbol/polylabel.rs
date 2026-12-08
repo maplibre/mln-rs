@@ -203,10 +203,9 @@ pub(crate) fn polylabel(polygon: &Polygon<f64>, precision: f64) -> Option<Point<
 
         // split the cell into four cells
         h = cell.h / 2.0;
-        cell_queue.push(QueuedCell(Cell::new(Point::new(cell.c.x - h, cell.c.y - h), h, polygon)));
-        cell_queue.push(QueuedCell(Cell::new(Point::new(cell.c.x + h, cell.c.y - h), h, polygon)));
-        cell_queue.push(QueuedCell(Cell::new(Point::new(cell.c.x - h, cell.c.y + h), h, polygon)));
-        cell_queue.push(QueuedCell(Cell::new(Point::new(cell.c.x + h, cell.c.y + h), h, polygon)));
+        for (dx, dy) in [(-h, -h), (h, -h), (-h, h), (h, h)] {
+            cell_queue.push(QueuedCell(Cell::new(Point::new(cell.c.x + dx, cell.c.y + dy), h, polygon)));
+        }
     }
 
     Some(best_cell.c)

@@ -112,6 +112,34 @@ pub fn wrap(value: f64, min: f64, max: f64) -> f64 {
     if value < min { wrapped + delta } else { wrapped }
 }
 
+/// Cube root, delegating to `Math.cbrt` on `wasm32` to avoid bundling `libm`'s `cbrt`.
+#[must_use]
+#[inline]
+pub(crate) fn cbrt(x: f64) -> f64 {
+    #[cfg(target_family = "wasm")]
+    {
+        js_sys::Math::cbrt(x)
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        x.cbrt()
+    }
+}
+
+/// Base-10 logarithm, delegating to `Math.log10` on `wasm32` to avoid bundling `libm`'s `log10`.
+#[must_use]
+#[inline]
+pub(crate) fn log10(x: f64) -> f64 {
+    #[cfg(target_family = "wasm")]
+    {
+        js_sys::Math::log10(x)
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        x.log10()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

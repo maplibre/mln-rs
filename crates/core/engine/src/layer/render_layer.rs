@@ -20,6 +20,7 @@ use mln_style::layer::{ErasedLayerStyle, LayerStyle, PaintSet, SourceKind, Style
 use mln_style::time::Instant;
 use mln_style::types::{LayerBlendType, TranslateAnchorType, VisibilityType};
 use mln_style::{PropertyEvaluationParameters, TransitionParameters};
+#[cfg(not(target_family = "wasm"))]
 use smallvec::SmallVec;
 
 use crate::camera::View;
@@ -72,8 +73,12 @@ pub struct FrameSourceTiles<'a> {
 }
 
 /// The tiles of a layer of the type `L` in a frame, each with what it shows
-/// the layer, which keeps up to 64 of them on the stack.
+/// the layer. On native targets up to 64 tiles live on the stack; on wasm32 a
+/// `Vec` avoids monomorphizing large `SmallVec` growth paths for every layer.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) type FrameTiles<'a, L> = SmallVec<[FrameTile<'a, L>; 64]>;
+#[cfg(target_family = "wasm")]
+pub(crate) type FrameTiles<'a, L> = Vec<FrameTile<'a, L>>;
 
 impl<'a> FrameSourceTiles<'a> {
     /// The render tiles `tiles`, which show `contents`, at their indexes,
@@ -105,7 +110,12 @@ impl<'a> FrameSourceTiles<'a> {
         for &index in order {
             let Some(tile) = self.tiles.get(index) else { continue };
             let (frame_tile, view) = FrameTile::find(tile, self.content(index), layer_id);
-            tiles.push(frame_tile.with_fade(self.fade(tile, layer_id)));
+            let frame_tile = if const { supports_fade::<L>() } {
+                frame_tile.with_fade(self.fade(tile, layer_id))
+            } else {
+                frame_tile
+            };
+            tiles.push(frame_tile);
             found.push(FoundTile { tile: index, view });
         }
         tiles
@@ -118,25 +128,30 @@ impl<'a> FrameSourceTiles<'a> {
 
     /// The tiles of `found`, as [`find`](Self::find) found them for the
     /// layer `layer_id` of the type `T` in the same frame.
-    pub(crate) fn at<'f, L: Layer>(
-        self,
-        found: impl IntoIterator<Item = &'f FoundTile>,
-        layer_id: &str,
-    ) -> FrameTiles<'a, L> {
-        found
-            .into_iter()
-            .filter_map(|&FoundTile { tile, view }| {
-                let render_tile = self.tiles.get(tile);
-                debug_assert!(render_tile.is_some(), "a tile found past the frame's render tiles");
-                let render_tile = render_tile?;
-                let fade = self.fade(render_tile, layer_id);
-                Some(FrameTile::at(render_tile, self.content(tile), layer_id, view).with_fade(fade))
-            })
-            .collect()
+    pub(crate) fn at<L: Layer>(self, found: &[FoundTile], layer_id: &str) -> FrameTiles<'a, L> {
+        let mut iter = FoundOrOverlap::Found { tiles: self.tiles, found: found.iter() };
+        self.collect_tiles::<L>(&mut iter, layer_id)
+    }
+
+    fn collect_tiles<L: Layer>(self, iter: &mut FoundOrOverlap<'a, '_>, layer_id: &str) -> FrameTiles<'a, L> {
+        let apply_fade = matches!(iter, FoundOrOverlap::Found { .. });
+        let mut tiles = FrameTiles::new();
+        for (entry, render_tile, wrap) in iter {
+            let mut frame_tile = FrameTile::at(render_tile, self.content(entry.tile), layer_id, entry.view);
+            if let Some(wrap) = wrap {
+                frame_tile = frame_tile.in_copy(wrap);
+            }
+            if const { supports_fade::<L>() } && apply_fade {
+                frame_tile = frame_tile.with_fade(self.fade(render_tile, layer_id));
+            }
+            tiles.push(frame_tile);
+        }
+        tiles
     }
 
     /// How `tile` fades for the layer `layer_id` of the type `L`, with what
     /// its parent holds for the layer.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn fade<L: Layer>(self, tile: &RenderTile, layer_id: &str) -> Option<TileFade<'a, L>> {
         let fade = tile.fade?;
         let parent = fade.parent.and_then(|index| {
@@ -160,12 +175,8 @@ impl<'a> FrameSourceTiles<'a> {
         tile: UnwrappedTileID,
         globe: bool,
     ) -> FrameTiles<'a, L> {
-        let found = self.found(found);
-        self.overlaps(found, tile, globe)
-            .map(|(&FoundTile { tile: index, view }, render_tile, wrap)| {
-                FrameTile::at(render_tile, self.content(index), layer_id, view).in_copy(wrap)
-            })
-            .collect()
+        let mut iter = FoundOrOverlap::Overlap(Overlaps::new(self, self.found(found), tile, globe));
+        self.collect_tiles::<L>(&mut iter, layer_id)
     }
 
     /// What a layer draws of the tiles that
@@ -177,9 +188,8 @@ impl<'a> FrameSourceTiles<'a> {
         tile: UnwrappedTileID,
         globe: bool,
     ) -> impl Iterator<Item = TileStamp> {
-        let found = self.found(found);
-        self.overlaps(found, tile, globe).map(move |(&FoundTile { tile: index, view }, render_tile, wrap)| {
-            let stamp = self.content(index).zip(view).and_then(|(content, place)| content.stamp(place));
+        Overlaps::new(self, self.found(found), tile, globe).map(move |(entry, render_tile, wrap)| {
+            let stamp = self.content(entry.tile).zip(entry.view).and_then(|(content, place)| content.stamp(place));
             TileStamp {
                 tile: OverscaledTileID { wrap, ..*render_tile.overscaled_tile_id() },
                 bucket: stamp.map(|(bucket, _)| bucket),
@@ -198,15 +208,82 @@ impl<'a> FrameSourceTiles<'a> {
         tile: UnwrappedTileID,
         globe: bool,
     ) -> impl Iterator<Item = (&'f FoundTile, &'a RenderTile, i16)> {
-        let found = found.iter().filter_map(move |found| Some((found, self.tiles.get(found.tile)?)));
-        found.flat_map(move |(found, render_tile)| {
-            let bounds = self.content(found.tile).map_or(TILE_BOUNDS, TileContent::bounds);
-            let canonical = render_tile.id.canonical;
-            let wraps = if globe { tile.wrap - 1..=tile.wrap + 1 } else { render_tile.id.wrap..=render_tile.id.wrap };
-            wraps
-                .filter(move |&wrap| overlaps(&UnwrappedTileID::with_wrap(wrap, canonical), bounds, &tile))
-                .map(move |wrap| (found, render_tile, wrap))
-        })
+        Overlaps::new(self, found, tile, globe)
+    }
+}
+
+struct Overlaps<'a, 'f> {
+    source: FrameSourceTiles<'a>,
+    found: std::slice::Iter<'f, FoundTile>,
+    tile: UnwrappedTileID,
+    globe: bool,
+    current: Option<(&'f FoundTile, &'a RenderTile)>,
+    next_wrap: i32,
+    end_wrap: i32,
+}
+
+impl<'a, 'f> Overlaps<'a, 'f> {
+    fn new(source: FrameSourceTiles<'a>, found: &'f [FoundTile], tile: UnwrappedTileID, globe: bool) -> Self {
+        Overlaps { source, found: found.iter(), tile, globe, current: None, next_wrap: 1, end_wrap: 0 }
+    }
+}
+
+impl<'a, 'f> Iterator for Overlaps<'a, 'f> {
+    type Item = (&'f FoundTile, &'a RenderTile, i16);
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some((entry, render_tile)) = self.current {
+                while self.next_wrap <= self.end_wrap {
+                    let wrap = self.next_wrap as i16;
+                    self.next_wrap += 1;
+                    let bounds = self.source.content(entry.tile).map_or(TILE_BOUNDS, TileContent::bounds);
+                    if overlaps(&UnwrappedTileID::with_wrap(wrap, render_tile.id.canonical), bounds, &self.tile) {
+                        return Some((entry, render_tile, wrap));
+                    }
+                }
+            }
+            let entry = self.found.next()?;
+            let Some(render_tile) = self.source.tiles.get(entry.tile) else {
+                self.current = None;
+                continue;
+            };
+            self.current = Some((entry, render_tile));
+            (self.next_wrap, self.end_wrap) = if self.globe {
+                (i32::from(self.tile.wrap - 1), i32::from(self.tile.wrap + 1))
+            } else {
+                (i32::from(render_tile.id.wrap), i32::from(render_tile.id.wrap))
+            };
+        }
+    }
+}
+
+enum FoundOrOverlap<'a, 'f> {
+    Found { tiles: &'a [RenderTile], found: std::slice::Iter<'f, FoundTile> },
+    Overlap(Overlaps<'a, 'f>),
+}
+
+impl<'a, 'f> Iterator for FoundOrOverlap<'a, 'f> {
+    type Item = (&'f FoundTile, &'a RenderTile, Option<i16>);
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            FoundOrOverlap::Found { tiles, found } => {
+                for entry in found.by_ref() {
+                    let render_tile = tiles.get(entry.tile);
+                    debug_assert!(render_tile.is_some(), "a tile found past the frame's render tiles");
+                    if let Some(render_tile) = render_tile {
+                        return Some((entry, render_tile, None));
+                    }
+                }
+                None
+            }
+            FoundOrOverlap::Overlap(overlaps) => {
+                overlaps.next().map(|(entry, render_tile, wrap)| (entry, render_tile, Some(wrap)))
+            }
+        }
     }
 }
 
@@ -481,18 +558,18 @@ pub enum OnTerrain {
 
 impl OnTerrain {
     /// Whether the layer drapes over terrain.
-    pub(crate) fn drapes(self) -> bool {
-        self == OnTerrain::Drapes
+    pub(crate) const fn drapes(self) -> bool {
+        matches!(self, OnTerrain::Drapes)
     }
 
     /// Whether the layer stands on terrain.
-    pub(crate) fn stands(self) -> bool {
+    pub(crate) const fn stands(self) -> bool {
         matches!(self, OnTerrain::Stands { .. })
     }
 
     /// Whether the layer hides behind the ground in front of it.
-    pub(crate) fn hides_behind_ground(self) -> bool {
-        self == OnTerrain::Stands { hides_behind_ground: true }
+    pub(crate) const fn hides_behind_ground(self) -> bool {
+        matches!(self, OnTerrain::Stands { hides_behind_ground: true })
     }
 }
 
@@ -564,6 +641,14 @@ pub struct UpdateCx<'a, 'p, L: Layer> {
     picked: &'a mut Vec<OverscaledTileID>,
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn set_picked_tiles(picked: &mut Vec<OverscaledTileID>, tiles: &mut dyn Iterator<Item = OverscaledTileID>) {
+    picked.clear();
+    picked.extend(tiles);
+    mln_style::sort::sort(picked);
+    picked.dedup();
+}
+
 impl<L: Layer> UpdateCx<'_, '_, L> {
     /// The deepest zoom the layer's source has tiles of; `None` for a layer
     /// without a source or a source without tiles.
@@ -576,10 +661,7 @@ impl<L: Layer> UpdateCx<'_, '_, L> {
     /// ([`Layer::PICKS_TILES`]) draws in the map's frame.
     pub fn pick_tiles(&mut self, tiles: impl IntoIterator<Item = OverscaledTileID>) {
         debug_assert!(L::PICKS_TILES, "a layer that doesn't pick its tiles picked some");
-        self.picked.clear();
-        self.picked.extend(tiles);
-        self.picked.sort();
-        self.picked.dedup();
+        set_picked_tiles(self.picked, &mut tiles.into_iter());
     }
 }
 
@@ -841,26 +923,245 @@ impl<'a, L: Layer> FrameQuery<'a, L> {
     }
 }
 
-/// A render layer of a [`Layer`] `L`: the layer, and what the engine
-/// keeps of it, its base, its values, its tile values and its draws of the
-/// map's frame.
-pub(crate) struct Hosted<L: Layer> {
+/// The layer-type-independent state of a [`Hosted`] render layer: its base,
+/// its picked tiles and its draws of the map's frame. Keeping all
+/// layer-independent bookkeeping on this non-generic struct avoids
+/// monomorphizing it for every [`Layer`] implementation.
+struct HostedCore {
     base: RenderLayerBase,
-    values: LayerValues<L::Style>,
-    tiles: TileMap<L::Tile>,
     /// The tiles that a layer that picks its tiles picked in its update,
     /// in id order, which it draws in the map's frame.
     picked: Vec<OverscaledTileID>,
     draws: Draws,
+}
+
+/// Non-generic iterator yielding each found tile's `OverscaledTileID`.
+struct FoundIds<'a> {
+    tiles: &'a [RenderTile],
+    found: std::slice::Iter<'a, FoundTile>,
+}
+
+impl Iterator for FoundIds<'_> {
+    type Item = OverscaledTileID;
+
+    fn next(&mut self) -> Option<OverscaledTileID> {
+        for entry in self.found.by_ref() {
+            if let Some(tile) = self.tiles.get(entry.tile) {
+                return Some(*tile.overscaled_tile_id());
+            }
+        }
+        None
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (0, Some(self.found.len()))
+    }
+}
+
+/// Non-generic source of clip tile ids for `Draws::finish`, eliminating
+/// per-layer closures and vtables across all `Hosted<L>` instantiations.
+#[derive(Clone, Copy)]
+enum ClipTiles<'a> {
+    Empty,
+    Found { tiles: &'a [RenderTile], found: &'a [FoundTile] },
+    Drape { source: FrameSourceTiles<'a>, found: &'a [FoundTile], tile: UnwrappedTileID, globe: bool },
+}
+
+enum ClipTilesIter<'a> {
+    Empty,
+    Found { tiles: &'a [RenderTile], found: std::slice::Iter<'a, FoundTile> },
+    Drape(Overlaps<'a, 'a>),
+}
+
+impl Iterator for ClipTilesIter<'_> {
+    type Item = UnwrappedTileID;
+
+    fn next(&mut self) -> Option<UnwrappedTileID> {
+        match self {
+            ClipTilesIter::Empty => None,
+            ClipTilesIter::Found { tiles, found } => {
+                for entry in found.by_ref() {
+                    if let Some(tile) = tiles.get(entry.tile) {
+                        return Some(UnwrappedTileID::with_wrap(tile.id.wrap, tile.overscaled_tile_id().canonical));
+                    }
+                }
+                None
+            }
+            ClipTilesIter::Drape(overlaps) => overlaps.next().map(|(_, render_tile, wrap)| {
+                UnwrappedTileID::with_wrap(wrap, render_tile.overscaled_tile_id().canonical)
+            }),
+        }
+    }
+}
+
+trait LendLayer {
+    fn lend_layer(&mut self, at: LendAt, lent: Lent<'_>);
+}
+
+impl<L: Layer> LendLayer for L {
+    fn lend_layer(&mut self, at: LendAt, lent: Lent<'_>) {
+        self.lend(at, lent);
+    }
+}
+
+impl HostedCore {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn new(base: RenderLayerBase) -> Self {
+        HostedCore { base, picked: Vec::new(), draws: Draws::default() }
+    }
+
+    /// Updates the projection variant; returns `true` if it changed. Callers
+    /// must retire tile values BEFORE calling `draws.clear()` so `draws.clear()`'s
+    /// buffer sweep frees buffers released by those tiles.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn use_projection_variant(&mut self, variant: ProjectionVariant) -> bool {
+        if variant == self.base.projection_variant {
+            false
+        } else {
+            self.base.projection_variant = variant;
+            true
+        }
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn update_projection_variant(&mut self, parameters: &PaintParameters<'_>, stands: bool) -> bool {
+        let stands = stands && parameters.ground.is_some();
+        self.use_projection_variant(ProjectionVariant::new(parameters.view.is_globe(), stands))
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn finish_evaluate(&mut self, evaluation: Evaluation) {
+        self.base.passes = evaluation.passes();
+        self.base.evaluation = evaluation;
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn begin_draw<'a, 'd>(
+        &'a mut self,
+        render_passes: Passes,
+        into: DrawsFor<'d>,
+    ) -> Option<(&'a RenderLayerBase, &'a [OverscaledTileID], &'a mut Draws, Option<&'d mut SharedTargets>)>
+    where
+        'd: 'a,
+    {
+        let HostedCore { base, picked, draws } = self;
+        let (draws, picked, targets) = match into {
+            DrawsFor::Map(targets) => (draws, &picked[..], Some(targets)),
+            DrawsFor::Drape(draws, tile) => (draws, std::slice::from_ref(tile), None),
+        };
+        draws.begin();
+        if render_passes.is_empty() {
+            return None;
+        }
+        Some((base, picked, draws, targets))
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn finish_draw(draws: &mut Draws, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>, clip: ClipTiles<'_>) {
+        let paint_params = parameters.own_paint_params();
+        let mut clip_tiles = match clip {
+            ClipTiles::Empty => ClipTilesIter::Empty,
+            ClipTiles::Found { tiles, found } => ClipTilesIter::Found { tiles, found: found.iter() },
+            ClipTiles::Drape { source, found, tile, globe } => {
+                ClipTilesIter::Drape(Overlaps::new(source, found, tile, globe))
+            }
+        };
+        draws.finish(gpu, parameters.context, paint_params.as_ref(), &mut clip_tiles);
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn set_renderable(&mut self, renderable: bool) -> bool {
+        self.base.is_renderable = renderable;
+        !renderable
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn visit_draw_groups<'a>(&'a self, visit: &mut dyn FnMut(&'a Group)) {
+        if self.base.is_renderable {
+            self.draws.visit_groups(visit);
+        }
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context, clip_depth: Option<ClipLayerDepth>) {
+        if self.base.is_renderable {
+            self.draws.upload(gpu, context, clip_depth);
+        }
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn render(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        parameters: &mut PaintParameters<'_>,
+        order: DrawOrder,
+        routed: bool,
+        layer: &mut dyn LendLayer,
+    ) {
+        if self.base.is_renderable && self.base.route.is_some() != routed {
+            self.draws.skip(parameters, order);
+        } else if self.base.is_renderable {
+            let lends = self.draws.lends(LendAt::Pass) && parameters.pass == Pass::Translucent;
+            let mut lend_pass = |gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>| {
+                lend_dyn(layer, gpu, parameters, LendAt::Pass);
+            };
+            self.draws.render(gpu, parameters, order, lends.then_some(&mut lend_pass));
+        }
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn before_passes(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>, layer: &mut dyn LendLayer) {
+        if self.base.is_renderable {
+            self.draws.render_targets(gpu, parameters);
+            if self.draws.lends(LendAt::BeforePasses) {
+                lend_dyn(layer, gpu, parameters, LendAt::BeforePasses);
+            }
+        }
+    }
+}
+
+/// Lends `layer` the backend's commands of `gpu` `at` its time in the frame
+/// of `parameters`, where the frame has them to lend: in a pass, the open
+/// one. A lend that fails fails the frame.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn lend_dyn(layer: &mut dyn LendLayer, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>, at: LendAt) {
+    let Some(projection) = parameters.lent_projection else { return };
+    let frame = parameters.frame();
+    let layer_depth = match at {
+        LendAt::BeforePasses => None,
+        LendAt::Pass if parameters.pass_target().is_some() => Some(f64::from(parameters.layer_depth())),
+        LendAt::Pass => return,
+    };
+    let after_gpu = parameters.context.after_gpu().handle();
+    let lent = gpu.lend(&mut |raw| {
+        layer.lend_layer(at, Lent { raw, frame: &frame, projection: &projection, layer_depth, after_gpu });
+    });
+    if let Err(error) = lent {
+        crate::render::orchestrator::fail_gpu!(
+            parameters.context,
+            "Lending a layer the frame's commands failed",
+            &error
+        );
+    }
+}
+
+/// A render layer of a [`Layer`] `L`: the layer, and what the engine
+/// keeps of it, its base, its values, its tile values and its draws of the
+/// map's frame.
+pub(crate) struct Hosted<L: Layer> {
+    core: HostedCore,
+    values: LayerValues<L::Style>,
+    tiles: TileMap<L::Tile>,
     layer: L,
 }
 
 impl<L: Layer> Hosted<L> {
     /// The render layer of the layer `style`, before its values transition.
+    #[inline]
     pub(crate) fn new(style: Arc<LayerStyle<L::Style>>) -> Self {
         let (base, values) = LayerValues::new(style, entry::<L>());
         let layer = L::new(&values);
-        Hosted { base, values, tiles: TileMap::default(), picked: Vec::new(), draws: Draws::default(), layer }
+        Hosted { core: HostedCore::new(base), values, tiles: TileMap::default(), layer }
     }
 
     /// [`new`](Self::new), boxed as a [`RenderLayer`].
@@ -878,8 +1179,7 @@ impl<L: Layer> Hosted<L> {
     /// Makes `variant` the projection the layer draws in: where its draws
     /// were of another, drops them and retires its tile values.
     fn use_projection_variant(&mut self, variant: ProjectionVariant) {
-        if variant != self.base.projection_variant {
-            self.base.projection_variant = variant;
+        if self.core.use_projection_variant(variant) {
             self.retire_draws();
         }
     }
@@ -889,54 +1189,15 @@ impl<L: Layer> Hosted<L> {
     /// layer's next draws are done, the draws keep what they kept for the
     /// retired values' meshes. The tiles stay.
     fn retire_draws(&mut self) {
-        self.tiles.retire();
-        self.draws.clear();
-    }
-
-    /// Readies the values of `tiles`, the tiles the layer draws, before the
-    /// layer makes its draws of them: retires each that was made from
-    /// something else than what its tile shows the layer, or that the layer
-    /// doesn't keep ([`Layer::keeps`]), and makes those the layer has
-    /// none of ([`Layer::tile`]), from their previous values. For a
-    /// layer that picks its tiles, retires those of its picked tiles that it
-    /// doesn't keep.
-    fn ready_tiles(
-        &mut self,
-        gpu: &mut dyn Gpu,
-        context: &mut Context,
-        frame: &LayerFrame<'_>,
-        tiles: &[FrameTile<'_, L>],
-    ) {
-        let Hosted { base, values, tiles: map, layer, .. } = self;
-        if !has_tiles::<L>() {
-            for (_, mut entry) in map.entries() {
-                if entry.value.as_ref().is_some_and(|value| !layer.keeps(values, value)) {
-                    entry.retire();
-                }
-            }
-            return;
+        if const { has_tiles::<L>() || L::PICKS_TILES } {
+            self.tiles.retire();
         }
-        for &tile in tiles {
-            let Some(mut entry) = map.entry(&tile.id()) else { continue };
-            entry.show(tile.made_from());
-            if entry.value.as_ref().is_some_and(|value| !layer.keeps(values, value)) {
-                entry.retire();
-            }
-            if entry.value.is_none()
-                && let Some(data) = tile.data()
-            {
-                // A new value copies its bucket as it is.
-                entry.take_changes();
-                let previous = entry.take_previous();
-                let res = Resources::new(&mut *gpu, &mut *context);
-                *entry.value = layer.tile(&mut TileCx { base, values, res, frame }, tile, data, previous);
-            }
-        }
+        self.core.draws.clear();
     }
 
     /// Makes the layer's draws of `into`'s frame, the map's or a drape's,
     /// if it draws in a pass: starts them, readies its tile values of
-    /// `tiles` ([`ready_tiles`](Self::ready_tiles)), runs its
+    /// `tiles` ([`ready_tiles_for`]), runs its
     /// [`Layer::prepare`] and writes the buffers of the draws it made,
     /// with the paint parameters of `parameters`' frame where it has its own
     /// (a drape's), and the masks of `tiles` where a draw clips. One that
@@ -948,53 +1209,76 @@ impl<L: Layer> Hosted<L> {
         parameters: &mut PaintParameters<'_>,
         tiles: &[FrameTile<'_, L>],
         into: DrawsFor<'_>,
+        clip: ClipTiles<'_>,
     ) {
-        if self.values.evaluated.render_passes.is_empty() {
-            match into {
-                DrawsFor::Map(_) => self.draws.begin(),
-                DrawsFor::Drape(draws, _) => draws.begin(),
-            }
+        let Hosted { core, values, tiles: map, layer } = self;
+        let Some((base, picked, draws, targets)) = core.begin_draw(values.evaluated.render_passes, into) else {
             return;
-        }
-        let frame = parameters.frame();
-        self.ready_tiles(gpu, parameters.context, &frame, tiles);
-        let Hosted { base, values, tiles: map, picked, draws, layer } = self;
-        let (draws, picked, targets) = match into {
-            DrawsFor::Map(targets) => (draws, &picked[..], Some(targets)),
-            DrawsFor::Drape(draws, tile) => (draws, std::slice::from_ref(tile), None),
         };
-        draws.begin();
+        let frame = parameters.frame();
+        ready_tiles_for(base, values, map, layer, gpu, parameters.context, &frame, tiles);
         let res = Resources::new(&mut *gpu, &mut *parameters.context);
         layer.prepare(&mut PrepareCx { base, values, tiles: map, picked, res, frame: &frame, targets }, tiles, draws);
-        let paint_params = parameters.own_paint_params();
-        let clip_tiles = tiles.iter().map(|tile| tile.draw_id().to_unwrapped());
-        draws.finish(gpu, parameters.context, paint_params.as_ref(), clip_tiles);
+        HostedCore::finish_draw(draws, gpu, parameters, clip);
     }
 }
 
-/// Lends `layer` the backend's commands of `gpu` `at` its time in the frame
-/// of `parameters`, where the frame has them to lend: in a pass, the open
-/// one. A lend that fails fails the frame.
-fn lend<L: Layer>(layer: &mut L, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>, at: LendAt) {
-    let Some(projection) = parameters.lent_projection else { return };
-    let frame = parameters.frame();
-    let layer_depth = match at {
-        LendAt::BeforePasses => None,
-        LendAt::Pass if parameters.pass_target().is_some() => Some(f64::from(parameters.layer_depth())),
-        LendAt::Pass => return,
-    };
-    let after_gpu = parameters.context.after_gpu().handle();
-    let lent = gpu
-        .lend(&mut |raw| layer.lend(at, Lent { raw, frame: &frame, projection: &projection, layer_depth, after_gpu }));
-    if let Err(error) = lent {
-        parameters.context.fail(format!("Lending a layer the frame's commands failed: {error}"));
+/// Readies the values of `tiles`, the tiles the layer draws, before the
+/// layer makes its draws of them: retires each that was made from
+/// something else than what its tile shows the layer, or that the layer
+/// doesn't keep ([`Layer::keeps`]), and makes those the layer has
+/// none of ([`Layer::tile`]), from their previous values. For a
+/// layer that picks its tiles, retires those of its picked tiles that it
+/// doesn't keep.
+#[expect(clippy::too_many_arguments, reason = "borrow-split helper for Hosted::draw")]
+fn ready_tiles_for<L: Layer>(
+    base: &RenderLayerBase,
+    values: &LayerValues<L::Style>,
+    map: &mut TileMap<L::Tile>,
+    layer: &mut L,
+    gpu: &mut dyn Gpu,
+    context: &mut Context,
+    frame: &LayerFrame<'_>,
+    tiles: &[FrameTile<'_, L>],
+) {
+    if const { !has_tiles::<L>() } {
+        if const { L::PICKS_TILES } {
+            for (_, mut entry) in map.entries() {
+                if entry.value.as_ref().is_some_and(|value| !layer.keeps(values, value)) {
+                    entry.retire();
+                }
+            }
+        }
+        return;
+    }
+    for &tile in tiles {
+        let Some(mut entry) = map.entry(&tile.id()) else { continue };
+        entry.show(tile.made_from());
+        if entry.value.as_ref().is_some_and(|value| !layer.keeps(values, value)) {
+            entry.retire();
+        }
+        if entry.value.is_none()
+            && let Some(data) = tile.data()
+        {
+            // A new value copies its bucket as it is.
+            entry.take_changes();
+            let previous = entry.take_previous();
+            let res = Resources::new(&mut *gpu, &mut *context);
+            *entry.value = layer.tile(&mut TileCx { base, values, res, frame }, tile, data, previous);
+        }
     }
 }
 
 /// Whether layers of `L`'s type draw from their source's tiles: false for a
 /// type without a source.
-fn has_tiles<L: Layer>() -> bool {
-    <L::Input as Find<L::Style>>::KIND != SourceKind::None
+const fn has_tiles<L: Layer>() -> bool {
+    !matches!(<L::Input as Find<L::Style>>::KIND, SourceKind::None)
+}
+
+/// Whether layers of `L`'s type draw from raster tiles, the only source kind
+/// whose tiles produce cross-fade state (`SourceTiles::tile_fade`).
+const fn supports_fade<L: Layer>() -> bool {
+    matches!(<L::Input as Find<L::Style>>::KIND, SourceKind::Raster)
 }
 
 /// What the engine does with a render layer, whatever its type: its base,
@@ -1256,7 +1540,7 @@ pub trait RenderLayer {
 
 impl<L: Layer> RenderLayer for Hosted<L> {
     fn base(&self) -> &RenderLayerBase {
-        &self.base
+        &self.core.base
     }
 
     fn tile_order(&self) -> TileOrder {
@@ -1264,14 +1548,14 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     }
 
     fn restyle(&mut self, parameters: &TransitionParameters, style: &Arc<dyn ErasedLayerStyle>) {
-        if L::RESTYLE_KEEPS_TILES {
-            self.draws.clear();
+        if const { L::RESTYLE_KEEPS_TILES } {
+            self.core.draws.clear();
         } else {
             self.retire_draws();
         }
         if let Some(recovered) = LayerStyle::recover(style) {
             self.values.style = recovered;
-            self.base.style = Arc::clone(style);
+            self.core.base.style = Arc::clone(style);
         }
         self.transition(parameters);
     }
@@ -1280,7 +1564,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         let values = &mut self.values;
         let prior = std::mem::take(&mut values.transitioning);
         values.transitioning = values.style.paint.transitioned(parameters, prior);
-        self.base.style_dependencies =
+        self.core.base.style_dependencies =
             <L::Style as StyleLayerType>::PaintProperties::dependencies(&values.transitioning);
     }
 
@@ -1288,9 +1572,8 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         let mut evaluated = self.values.evaluate(parameters, L::crossfades(&self.values));
         let evaluation =
             self.layer.evaluate(EvaluateCx { values: &self.values, parameters, evaluated: &mut evaluated });
-        self.base.passes = evaluation.passes();
-        self.base.evaluation = evaluation;
-        self.values.set_evaluated(&mut self.base, evaluated);
+        self.core.finish_evaluate(evaluation);
+        self.values.set_evaluated(&mut self.core.base, evaluated);
     }
 
     fn has_transition(&self) -> bool {
@@ -1306,22 +1589,26 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     }
 
     fn update(&mut self, parameters: &mut LayerUpdateParameters<'_>) {
-        let Hosted { base, values, tiles: map, picked, layer, .. } = self;
-        if !has_tiles::<L>() {
+        let Hosted { core, values, tiles: map, layer } = self;
+        let HostedCore { base, picked, .. } = core;
+        if const { !has_tiles::<L>() } {
             layer.update(UpdateCx { values, parameters, picked }, &[]);
             return;
         }
         let start = parameters.found.len();
-        let tiles = match parameters.tiles(L::TILE_ORDER) {
-            Some((tiles, order)) => tiles.find::<L>(order, &base.style.base().id, parameters.found),
-            None => FrameTiles::new(),
+        let (source_tiles, tiles) = match parameters.tiles(L::TILE_ORDER) {
+            Some((source, order)) => (source.tiles, source.find::<L>(order, &base.style.base().id, parameters.found)),
+            None => (&[][..], FrameTiles::new()),
         };
-        base.found = start..parameters.found.len();
-        for data in tiles.iter().filter_map(|tile| tile.data()) {
-            base.passes |= <L::Input as Find<L::Style>>::passes(data);
+        let found_range = start..parameters.found.len();
+        base.found = found_range.clone();
+        for tile in &tiles {
+            if let Some(data) = tile.data() {
+                base.passes |= <L::Input as Find<L::Style>>::passes(data);
+            }
         }
         layer.update(UpdateCx { values, parameters, picked }, &tiles);
-        map.set_tiles(tiles.iter().map(|tile| tile.id()));
+        map.set_tiles_iter(&mut FoundIds { tiles: source_tiles, found: parameters.found[found_range].iter() });
     }
 
     fn update_draws(
@@ -1332,24 +1619,31 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         targets: &mut SharedTargets,
         _images: &ImageStore,
     ) {
-        let stands = L::TERRAIN.stands() && parameters.ground.is_some();
-        self.use_projection_variant(ProjectionVariant::new(parameters.view.is_globe(), stands));
-        if !has_tiles::<L>() {
+        if self.core.update_projection_variant(parameters, L::TERRAIN.stands()) {
+            self.retire_draws();
+        }
+        if const { !has_tiles::<L>() } {
             // A layer that picks tiles draws those its update picked.
-            if L::PICKS_TILES {
-                self.tiles.set_tiles(self.picked.iter().copied());
+            if const { L::PICKS_TILES } {
+                self.tiles.set_tiles_iter(&mut self.core.picked.iter().copied());
             }
-            if L::PICKS_TILES && self.tiles.is_empty() {
+            if const { L::PICKS_TILES } && self.tiles.is_empty() {
                 self.remove_all_draws();
             } else {
-                self.draw(gpu, parameters, &[], DrawsFor::Map(targets));
+                self.draw(gpu, parameters, &[], DrawsFor::Map(targets), ClipTiles::Empty);
             }
             return;
         }
-        match source.map(|source| (source, source.found(self.base.found.clone()))) {
+        match source.map(|source| (source, source.found(self.core.base.found.clone()))) {
             Some((source, found)) if !found.is_empty() => {
                 let tiles = source.at::<L>(found, self.id());
-                self.draw(gpu, parameters, &tiles, DrawsFor::Map(targets));
+                self.draw(
+                    gpu,
+                    parameters,
+                    &tiles,
+                    DrawsFor::Map(targets),
+                    ClipTiles::Found { tiles: source.tiles, found },
+                );
             }
             _ => self.remove_all_draws(),
         }
@@ -1368,15 +1662,15 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     }
 
     fn set_route(&mut self, route: Option<usize>) {
-        self.base.route = route;
+        self.core.base.route = route;
     }
 
     fn is_routed(&self) -> bool {
-        self.base.route.is_some()
+        self.core.base.route.is_some()
     }
 
     fn lends_in_pass(&self) -> bool {
-        self.base.is_renderable && self.draws.lends(LendAt::Pass)
+        self.core.base.is_renderable && self.core.draws.lends(LendAt::Pass)
     }
 
     fn reads_backdrop(&self) -> bool {
@@ -1392,7 +1686,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     }
 
     fn found(&self) -> Option<Range<usize>> {
-        has_tiles::<L>().then(|| self.base.found.clone())
+        has_tiles::<L>().then(|| self.core.base.found.clone())
     }
 
     fn update_drape_draws(
@@ -1405,89 +1699,87 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         _images: &ImageStore,
     ) {
         // Only a layer that drapes builds the code of its draws in a drape.
-        if !L::TERRAIN.drapes() {
+        if const { !L::TERRAIN.drapes() } {
             debug_assert!(false, "a layer that doesn't drape in a drape");
             return;
         }
         // A drape is flat: the layer's draws are Mercator's.
         self.use_projection_variant(ProjectionVariant::Mercator);
-        if !has_tiles::<L>() {
-            if L::PICKS_TILES {
-                self.tiles.set_tiles(drape.tiles.iter().copied());
+        if const { !has_tiles::<L>() } {
+            if const { L::PICKS_TILES } {
+                self.tiles.set_tiles_iter(&mut drape.tiles.iter().copied());
             }
-            self.draw(gpu, parameters, &[], DrawsFor::Drape(draws, &drape.tile));
+            self.draw(gpu, parameters, &[], DrawsFor::Drape(draws, &drape.tile), ClipTiles::Empty);
             return;
         }
-        let tiles = match source {
-            Some(source) => {
-                source.overlapping::<L>(self.base.found.clone(), self.id(), drape.tile.to_unwrapped(), drape.globe)
-            }
-            None => FrameTiles::new(),
+        let drape_unwrapped = drape.tile.to_unwrapped();
+        let Some(source) = source else {
+            draws.clear();
+            return;
         };
+        let found = source.found(self.core.base.found.clone());
+        let tiles = source.overlapping::<L>(self.core.base.found.clone(), self.id(), drape_unwrapped, drape.globe);
         if tiles.is_empty() {
             draws.clear();
         } else {
-            self.draw(gpu, parameters, &tiles, DrawsFor::Drape(draws, &drape.tile));
+            self.draw(
+                gpu,
+                parameters,
+                &tiles,
+                DrawsFor::Drape(draws, &drape.tile),
+                ClipTiles::Drape { source, found, tile: drape_unwrapped, globe: drape.globe },
+            );
         }
     }
 
     fn mark_changed(&mut self, changed: &ChangedBuckets) {
-        self.tiles.mark_changed(changed);
+        if const { has_tiles::<L>() || L::PICKS_TILES } {
+            self.tiles.mark_changed(changed);
+        }
     }
 
     fn handle_wrap_jump(&mut self, wrap_delta: i16) {
-        self.tiles.shift_wraps(wrap_delta);
+        if const { has_tiles::<L>() || L::PICKS_TILES } {
+            self.tiles.shift_wraps(wrap_delta);
+        }
     }
 
     fn set_renderable(&mut self, renderable: bool) {
-        self.base.is_renderable = renderable;
-        if !renderable {
-            self.tiles.clear_tiles();
-            self.draws.clear();
+        if self.core.set_renderable(renderable) {
+            if const { has_tiles::<L>() || L::PICKS_TILES } {
+                self.tiles.clear_tiles();
+            }
+            self.core.draws.clear();
         }
     }
 
     fn remove_all_draws(&mut self) {
-        self.tiles.clear();
-        self.draws.clear();
+        if const { has_tiles::<L>() || L::PICKS_TILES } {
+            self.tiles.clear();
+        }
+        self.core.draws.clear();
     }
 
     fn remove_frame_draws(&mut self) {
-        self.draws.clear();
+        self.core.draws.clear();
     }
 
     fn visit_draw_groups<'a>(&'a self, visit: &mut dyn FnMut(&'a Group)) {
-        if self.base.is_renderable {
-            self.draws.visit_groups(visit);
-        }
+        self.core.visit_draw_groups(visit);
     }
 
     fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context, clip_depth: Option<ClipLayerDepth>) {
-        if self.base.is_renderable {
-            self.draws.upload(gpu, context, clip_depth);
-        }
+        self.core.upload(gpu, context, clip_depth);
     }
 
     fn render(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>, order: DrawOrder, routed: bool) {
-        let Hosted { base, draws, layer, .. } = self;
-        if base.is_renderable && base.route.is_some() != routed {
-            draws.skip(parameters, order);
-        } else if base.is_renderable {
-            let lends = draws.lends(LendAt::Pass) && parameters.pass == Pass::Translucent;
-            let mut lend_pass = |gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>| {
-                lend(layer, gpu, parameters, LendAt::Pass);
-            };
-            draws.render(gpu, parameters, order, lends.then_some(&mut lend_pass));
-        }
+        let Hosted { core, layer, .. } = self;
+        core.render(gpu, parameters, order, routed, layer);
     }
 
     fn before_passes(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>) {
-        if self.base.is_renderable {
-            self.draws.render_targets(gpu, parameters);
-            if self.draws.lends(LendAt::BeforePasses) {
-                lend(&mut self.layer, gpu, parameters, LendAt::BeforePasses);
-            }
-        }
+        let Hosted { core, layer, .. } = self;
+        core.before_passes(gpu, parameters, layer);
     }
 
     fn hit(
@@ -1507,7 +1799,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         ground: Option<&TerrainElevation>,
         hits: &mut Vec<Feature>,
     ) {
-        if self.base.is_renderable {
+        if self.core.base.is_renderable {
             let ground = ground.filter(|_| L::TERRAIN != OnTerrain::Flat);
             self.layer.hit_frame(&FrameQuery { values: &self.values, view, geometry, ground }, hits);
         }

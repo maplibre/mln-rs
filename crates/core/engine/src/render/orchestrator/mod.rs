@@ -17,7 +17,11 @@ use mln_style::property::evaluation::ZoomHistory;
 use mln_style::time::Instant;
 use mln_style::{Source, Style};
 
-pub(crate) use self::draws::step_opaque_cutoff;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use self::draws::fail_gpu_inner;
+#[cfg(target_family = "wasm")]
+pub(crate) use self::draws::fail_gpu_wasm;
+pub(crate) use self::draws::{fail_gpu, step_opaque_cutoff};
 use crate::camera::View;
 use crate::draw::draws::SingleDraw;
 use crate::draw::projection::TileProjections;
@@ -42,6 +46,7 @@ use crate::tile_store::inbox::Waker;
 use crate::tile_store::source_tiles::SourceTiles;
 use crate::tile_store::store::{StoreEvent, TileStore};
 use crate::worker::tile_workers::PoolWorkers;
+#[cfg(not(target_family = "wasm"))]
 use crate::worker::worker_codec::RemoteWorkers;
 use crate::{Registry, log_target};
 
@@ -213,6 +218,7 @@ impl RenderOrchestrator {
 
     /// Runs the tiles' jobs in `workers` (by default on the thread
     /// pool). The jobs in flight elsewhere run again there.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn set_tile_workers(&mut self, workers: RemoteWorkers) {
         self.tile_store.set_workers(Box::new(workers));
     }
@@ -320,7 +326,7 @@ impl RenderOrchestrator {
         }
         let (store, render_sources) = (&self.tile_store, &self.render_sources);
         let dem = |id: &str| store.source(render_sources.get(id)?.tiles()?);
-        frame.terrain = self.terrain.update(update_parameters, dem).is_some();
+        frame.terrain = self.terrain.update(update_parameters, &dem).is_some();
         let will_render = self.update_sources(
             update_parameters,
             &layers,
@@ -334,7 +340,7 @@ impl RenderOrchestrator {
         }
         let (store, render_sources) = (&self.tile_store, &self.render_sources);
         let dem = |id: &str| store.source(render_sources.get(id)?.tiles()?);
-        let grounded = self.terrain.bind(dem, update_parameters, &mut self.events);
+        let grounded = self.terrain.bind(&dem, update_parameters, &mut self.events);
 
         #[cfg(feature = "bench")]
         crate::bench::observe_cover(&self.view, &self.tile_store);
@@ -472,7 +478,7 @@ impl RenderOrchestrator {
             match event {
                 StoreEvent::Changed => self.events.push(RendererEvent::Invalidate),
                 StoreEvent::Error { source, tile, error } => {
-                    tracing::error!(
+                    crate::log_error!(
                         target: log_target::STYLE,
                         tile = %tile,
                         source_id = %source,
@@ -652,6 +658,7 @@ fn layer_source_id(layer: &dyn RenderLayer) -> Option<&str> {
 /// `render_sources`: the source's render tiles with what `contents` finds
 /// they show in `tile_store`, among which it draws those of `found` its
 /// update found.
+#[cfg_attr(target_family = "wasm", inline(never))]
 fn layer_source<'a, 'c>(
     layer: &dyn RenderLayer,
     render_sources: &'a HashMap<String, Box<dyn RenderSource>>,

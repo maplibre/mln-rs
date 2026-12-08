@@ -7,7 +7,7 @@ use core::time::Duration;
 
 use mln_style::expression::CubicBezierInterpolator;
 
-use crate::error::Error;
+use crate::error::{Error, c_fmt};
 use crate::generated::types::mln_unit_bezier;
 
 /// A header struct that starts with a `uint32_t size`.
@@ -19,6 +19,7 @@ use crate::generated::types::mln_unit_bezier;
 /// structs of integers, pointers and nullable function pointers.
 pub(crate) unsafe trait Versioned: Copy {
     /// The C type's name, for diagnostics.
+    #[cfg_attr(target_family = "wasm", expect(dead_code, reason = "wasm32 uses compact static diagnostics"))]
     const NAME: &'static str;
     /// The smallest `size` that a caller may declare: the struct's size when
     /// the headers first published it.
@@ -35,14 +36,21 @@ pub(crate) unsafe trait Versioned: Copy {
 /// # Safety
 ///
 /// `pointer` is null, or aligned and initialized.
-unsafe fn declared_size(pointer: *const u32, name: &str, first_size: usize) -> Result<usize, Error> {
+#[inline(never)]
+unsafe fn declared_size(
+    pointer: *const u32,
+    #[cfg(not(target_family = "wasm"))] name: &str,
+    first_size: usize,
+) -> Result<usize, Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
     if pointer.is_null() {
-        return Err(Error::invalid_argument(format!("{name} must not be null")));
+        return Err(c_fmt!(InvalidArgument, "{name} must not be null"));
     }
     // SAFETY: non-null, and the caller's contract.
     let size = unsafe { pointer.read() } as usize;
     if size < first_size {
-        return Err(Error::invalid_argument(format!("{name}.size is too small")));
+        return Err(c_fmt!(InvalidArgument, "{name}.size is too small"));
     }
     Ok(size)
 }
@@ -55,7 +63,15 @@ unsafe fn declared_size(pointer: *const u32, name: &str, first_size: usize) -> R
 /// `pointer` is null, or points to a struct whose `size` is initialized.
 pub(crate) unsafe fn check_out_size<T: Versioned>(pointer: *const T) -> Result<(), Error> {
     // SAFETY: the caller's contract.
-    unsafe { declared_size(pointer.cast(), T::NAME, T::FIRST_SIZE) }.map(drop)
+    unsafe {
+        declared_size(
+            pointer.cast(),
+            #[cfg(not(target_family = "wasm"))]
+            T::NAME,
+            T::FIRST_SIZE,
+        )
+    }
+    .map(drop)
 }
 
 /// Copies the first `min(size, length)` bytes of the struct at `source` to
@@ -66,17 +82,31 @@ pub(crate) unsafe fn check_out_size<T: Versioned>(pointer: *const T) -> Result<(
 /// As [`declared_size`] for `source`, which is readable across the `size` it
 /// declares, and `target` is writable across `length` bytes and doesn't
 /// overlap it.
+#[inline(never)]
 unsafe fn read_prefix(
     source: *const u32,
-    name: &str,
+    #[cfg(not(target_family = "wasm"))] name: &str,
     first_size: usize,
     target: *mut u8,
     length: usize,
 ) -> Result<(), Error> {
     // SAFETY: the caller's contract.
-    let size = unsafe { declared_size(source, name, first_size) }?;
+    let size = unsafe {
+        declared_size(
+            source,
+            #[cfg(not(target_family = "wasm"))]
+            name,
+            first_size,
+        )
+    }?;
+    let copied = size.min(length);
     // SAFETY: the caller's contract.
-    unsafe { core::ptr::copy_nonoverlapping(source.cast::<u8>(), target, size.min(length)) };
+    unsafe {
+        core::ptr::copy_nonoverlapping(source.cast::<u8>(), target, copied);
+        if copied < length {
+            core::ptr::write_bytes(target.add(copied), 0, length - copied);
+        }
+    }
     Ok(())
 }
 
@@ -90,10 +120,19 @@ unsafe fn read_prefix(
 /// `pointer` is null, or points to a readable struct of the `size` it
 /// declares, with `size` initialized.
 pub(crate) unsafe fn read_sized_uninit<T: Versioned>(pointer: *const T) -> Result<core::mem::MaybeUninit<T>, Error> {
-    let mut value = core::mem::MaybeUninit::<T>::zeroed();
+    let mut value = core::mem::MaybeUninit::<T>::uninit();
     // SAFETY: the caller's contract; `value` is writable across
     // `size_of::<T>()` bytes and is a local the caller's struct can't overlap.
-    unsafe { read_prefix(pointer.cast(), T::NAME, T::FIRST_SIZE, value.as_mut_ptr().cast(), size_of::<T>()) }?;
+    unsafe {
+        read_prefix(
+            pointer.cast(),
+            #[cfg(not(target_family = "wasm"))]
+            T::NAME,
+            T::FIRST_SIZE,
+            value.as_mut_ptr().cast(),
+            size_of::<T>(),
+        )
+    }?;
     Ok(value)
 }
 
@@ -119,15 +158,23 @@ pub(crate) unsafe fn read_sized<T: Versioned>(pointer: *const T) -> Result<T, Er
 /// As [`declared_size`] for `target`, which is writable across the `size` it
 /// declares, and `source` is readable across `length` bytes and doesn't
 /// overlap it. `first_size` and `length` are at least `size_of::<u32>()`.
+#[inline(never)]
 unsafe fn write_prefix(
     target: *mut u32,
-    name: &str,
+    #[cfg(not(target_family = "wasm"))] name: &str,
     first_size: usize,
     source: *const u8,
     length: usize,
 ) -> Result<(), Error> {
     // SAFETY: the caller's contract.
-    let size = unsafe { declared_size(target, name, first_size) }?;
+    let size = unsafe {
+        declared_size(
+            target,
+            #[cfg(not(target_family = "wasm"))]
+            name,
+            first_size,
+        )
+    }?;
     let skip = size_of::<u32>();
     // SAFETY: the bytes after `size` up to `min(size, length)` are writable in
     // `target` and readable in `source`, and the two don't overlap.
@@ -145,7 +192,16 @@ unsafe fn write_prefix(
 pub(crate) unsafe fn write_sized<T: Versioned>(pointer: *mut T, value: &T) -> Result<(), Error> {
     // SAFETY: the caller's contract; `value` is a reference, so it is readable
     // across `size_of::<T>()` bytes and can't overlap the caller's struct.
-    unsafe { write_prefix(pointer.cast(), T::NAME, T::FIRST_SIZE, core::ptr::from_ref(value).cast(), size_of::<T>()) }
+    unsafe {
+        write_prefix(
+            pointer.cast(),
+            #[cfg(not(target_family = "wasm"))]
+            T::NAME,
+            T::FIRST_SIZE,
+            core::ptr::from_ref(value).cast(),
+            size_of::<T>(),
+        )
+    }
 }
 
 /// The `fields` bits of an option struct, which say which of its members are
@@ -155,9 +211,24 @@ pub(crate) struct Fields(u32);
 
 impl Fields {
     /// Checks that `bits` sets only bits of `known`.
+    #[inline]
     pub(crate) fn new(bits: u32, known: u32, name: &str) -> Result<Self, Error> {
+        #[cfg(target_family = "wasm")]
+        let _ = name;
+        Self::new_inner(
+            bits,
+            known,
+            #[cfg(not(target_family = "wasm"))]
+            name,
+        )
+    }
+
+    #[inline(never)]
+    fn new_inner(bits: u32, known: u32, #[cfg(not(target_family = "wasm"))] name: &str) -> Result<Self, Error> {
+        #[cfg(target_family = "wasm")]
+        let name = "";
         if bits & !known != 0 {
-            return Err(Error::invalid_argument(format!("{name} has unknown bits {:#x}", bits & !known)));
+            return Err(c_fmt!(InvalidArgument, "{name} has unknown bits {:#x}", bits & !known));
         }
         Ok(Self(bits))
     }
@@ -184,43 +255,124 @@ impl Fields {
     }
 }
 
+/// Checks that `value` is finite.
+#[inline]
+pub(crate) fn finite_f64(value: f64, name: &str) -> Result<f64, Error> {
+    #[cfg(target_family = "wasm")]
+    let _ = name;
+    finite_f64_inner(
+        value,
+        #[cfg(not(target_family = "wasm"))]
+        name,
+    )
+}
+
+#[inline(never)]
+fn finite_f64_inner(value: f64, #[cfg(not(target_family = "wasm"))] name: &str) -> Result<f64, Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
+    if value.is_finite() { Ok(value) } else { Err(c_fmt!(InvalidArgument, "{name} must be finite")) }
+}
+
 /// Checks that an enum value is one that the headers define.
+#[inline]
 pub(crate) fn enum_value(value: u32, valid: RangeInclusive<u32>, name: &str) -> Result<u32, Error> {
-    if valid.contains(&value) {
+    #[cfg(target_family = "wasm")]
+    let _ = name;
+    enum_value_inner(
+        value,
+        *valid.start(),
+        *valid.end(),
+        #[cfg(not(target_family = "wasm"))]
+        name,
+    )
+}
+
+#[inline(never)]
+fn enum_value_inner(
+    value: u32,
+    start: u32,
+    end: u32,
+    #[cfg(not(target_family = "wasm"))] name: &str,
+) -> Result<u32, Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
+    if (start..=end).contains(&value) {
         Ok(value)
     } else {
-        Err(Error::invalid_argument(format!("{name} {value} is out of range")))
+        Err(c_fmt!(InvalidArgument, "{name} {value} is out of range"))
     }
 }
 
 /// Converts `milliseconds` to a [`Duration`] of whole nanoseconds: finite, not
 /// negative, and below `u64::MAX` nanoseconds (which the nearest `f64` rounds
 /// up past).
+#[inline]
 pub(crate) fn duration_ms(milliseconds: f64, name: &str) -> Result<Duration, Error> {
-    let nanos = milliseconds * 1e6;
-    if milliseconds.is_finite() && milliseconds >= 0.0 && nanos < u64::MAX as f64 {
-        Ok(Duration::from_nanos(nanos.round() as u64))
-    } else {
-        Err(Error::invalid_argument(format!("{name} must be finite, not negative, and fit the native duration range")))
-    }
+    #[cfg(target_family = "wasm")]
+    let _ = name;
+    duration_ms_inner(
+        milliseconds,
+        false,
+        #[cfg(not(target_family = "wasm"))]
+        name,
+    )
 }
 
 /// As [`duration_ms`], rejecting zero as well.
+#[inline]
 pub(crate) fn positive_duration_ms(milliseconds: f64, name: &str) -> Result<Duration, Error> {
+    #[cfg(target_family = "wasm")]
+    let _ = name;
+    duration_ms_inner(
+        milliseconds,
+        true,
+        #[cfg(not(target_family = "wasm"))]
+        name,
+    )
+}
+
+#[inline(never)]
+fn duration_ms_inner(
+    milliseconds: f64,
+    positive: bool,
+    #[cfg(not(target_family = "wasm"))] name: &str,
+) -> Result<Duration, Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
     let nanos = milliseconds * 1e6;
-    if milliseconds.is_finite() && milliseconds > 0.0 && nanos < u64::MAX as f64 {
+    let in_range = if positive { milliseconds > 0.0 } else { milliseconds >= 0.0 };
+    if milliseconds.is_finite() && in_range && nanos < u64::MAX as f64 {
         Ok(Duration::from_nanos(nanos.round() as u64))
+    } else if positive {
+        Err(c_fmt!(InvalidArgument, "{name} must be positive and fit the native duration range"))
     } else {
-        Err(Error::invalid_argument(format!("{name} must be positive and fit the native duration range")))
+        Err(c_fmt!(InvalidArgument, "{name} must be finite, not negative, and fit the native duration range"))
     }
 }
 
 /// The cubic Bézier curve through `bezier`'s control points, if
 /// [`CubicBezierInterpolator::try_new`] takes them.
+#[inline]
 pub(crate) fn unit_bezier(bezier: mln_unit_bezier, name: &str) -> Result<CubicBezierInterpolator, Error> {
-    CubicBezierInterpolator::try_new(bezier.x1, bezier.y1, bezier.x2, bezier.y2).ok_or_else(|| {
-        Error::invalid_argument(format!("{name} x values must be within [0, 1] and all values must be finite"))
-    })
+    #[cfg(target_family = "wasm")]
+    let _ = name;
+    unit_bezier_inner(
+        bezier,
+        #[cfg(not(target_family = "wasm"))]
+        name,
+    )
+}
+
+#[inline(never)]
+fn unit_bezier_inner(
+    bezier: mln_unit_bezier,
+    #[cfg(not(target_family = "wasm"))] name: &str,
+) -> Result<CubicBezierInterpolator, Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
+    CubicBezierInterpolator::try_new(bezier.x1, bezier.y1, bezier.x2, bezier.y2)
+        .ok_or_else(|| c_fmt!(InvalidArgument, "{name} x values must be within [0, 1] and all values must be finite"))
 }
 
 #[cfg(test)]

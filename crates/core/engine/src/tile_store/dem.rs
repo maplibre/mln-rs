@@ -88,20 +88,27 @@ impl Offset {
 /// antimeridian is in the next world copy. Rows above the first and below
 /// the last have no tiles; at zoom 0, the tile's neighbours east and west
 /// are itself, which it has no border from.
-pub(crate) fn neighbors(id: &OverscaledTileID) -> impl Iterator<Item = (Offset, OverscaledTileID)> + '_ {
+pub(crate) fn neighbors(id: &OverscaledTileID) -> Vec<(Offset, OverscaledTileID)> {
     let canonical = id.canonical;
     let dim = 1i64 << canonical.z;
-    (-1i8..=1).flat_map(move |dy| (-1i8..=1).map(move |dx| Offset { dx, dy })).filter_map(move |offset| {
-        let y = i64::from(canonical.y) + i64::from(offset.dy);
-        if offset == (Offset { dx: 0, dy: 0 }) || !(0..dim).contains(&y) || (offset.dx != 0 && dim == 1) {
-            return None;
+    let mut out = Vec::with_capacity(8);
+    for dy in -1i8..=1 {
+        let y = i64::from(canonical.y) + i64::from(dy);
+        if !(0..dim).contains(&y) {
+            continue;
         }
-        let x = i64::from(canonical.x) + i64::from(offset.dx);
-        let wrap = id.wrap + x.div_euclid(dim) as i16;
-        let neighbor =
-            OverscaledTileID::with_zxy(id.overscaled_z, wrap, canonical.z, x.rem_euclid(dim) as u32, y as u32);
-        Some((offset, neighbor))
-    })
+        for dx in -1i8..=1 {
+            if (dx == 0 && dy == 0) || (dx != 0 && dim == 1) {
+                continue;
+            }
+            let x = i64::from(canonical.x) + i64::from(dx);
+            let wrap = id.wrap + x.div_euclid(dim) as i16;
+            let neighbor =
+                OverscaledTileID::with_zxy(id.overscaled_z, wrap, canonical.z, x.rem_euclid(dim) as u32, y as u32);
+            out.push((Offset { dx, dy }, neighbor));
+        }
+    }
+    out
 }
 
 /// Backfills the DEM of `tile`, a raster-dem tile's contents, from the edge

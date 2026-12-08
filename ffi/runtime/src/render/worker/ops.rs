@@ -10,11 +10,13 @@ use mln_style::source::SourceData;
 use mln_style::sources::GeoJsonSourceType;
 
 use super::frames::RingPick;
-use super::{Worker, post, target_lost};
+use super::{Worker, WorkerTask, post, target_lost};
 use crate::render::frame::FrameDisposition;
 use crate::render::session::{Published, RenderSessionState, physical_size};
 use crate::render::target::{BorrowedRing, Surface};
 use crate::runtime::Outbox;
+
+type ClusterData = (Arc<dyn GeoJSONData>, Vec<mln_style::feature::Feature<f64>>);
 
 impl Worker {
     // MARK: - Borrowed rings
@@ -74,7 +76,7 @@ impl Worker {
                 return self.pump(outbox);
             }
             Some(gfx) => gfx.target.release_slot(slot, consumer),
-            None => Err(Error::target_lost("the render session lost its renderer")),
+            None => Err(crate::rt_err!(TargetLost, "the render session lost its renderer")),
         };
         let failure = {
             let mut state = self.shared.state.lock();
@@ -118,53 +120,60 @@ impl Worker {
         ring: &BorrowedRing,
         outbox: &mut Outbox,
     ) -> Result<GpuSync, Error> {
-        self.set_scale_factor(scale_factor)?;
-        let same_size = self.size() == size;
-        let gfx = self.gfx.as_mut().ok_or_else(target_lost)?;
-        // The ring it has already: nothing changes, and the frames it holds
-        // stay.
-        if self.ring.as_ref() == Some(ring) && !gfx.target.ring_released() && same_size {
-            // The demands that wait keep waiting for an update past the
-            // replacement's resize.
-            let latest = self.latest_generation();
-            for (_, seen) in &mut self.waiting {
-                *seen = latest;
-            }
-            return Ok(GpuSync::of(SyncKind::CpuComplete));
-        }
-        let sync = gfx.target.set_ring(ring.clone())?;
-        let old = self.ring.replace(ring.clone());
+        #[cfg(all(target_family = "wasm", not(has_webgl)))]
         {
-            let mut state = self.shared.state.lock();
-            // The host's GPU may still read a texture it gave up, wherever it
-            // is in the new ring.
-            let quarantined: Vec<bool> = (0..state.ring.len())
-                .map(|slot| {
-                    old.as_ref().is_some_and(|old| {
-                        state
-                            .ring
-                            .iter()
-                            .enumerate()
-                            .any(|(old_slot, entry)| entry.quarantined && ring.same_texture(slot, old, old_slot))
-                    })
-                })
-                .collect();
-            for (entry, quarantined) in state.ring.iter_mut().zip(quarantined) {
-                entry.frame = None;
-                entry.quarantined = quarantined;
-            }
+            let _ = (size, scale_factor, ring, outbox);
+            Err(crate::rt_err!(Unsupported, "the target has no ring"))
         }
-        self.target_changed(size, Some(true));
-        self.wake_for_redraw(outbox);
-        // The demands that wait for an update find a new target, which they
-        // render to.
-        let waiting: Vec<_> = self.waiting.drain(..).map(|(pending, _)| pending).collect();
-        self.parked.extend(waiting);
-        self.pump(outbox);
-        // A still image that waits for a target gets its demand again, once
-        // the replacement no longer counts as on its way.
-        post(&self.shared.queue, Worker::still_image_changed);
-        Ok(sync)
+        #[cfg(any(not(target_family = "wasm"), has_webgl))]
+        {
+            self.set_scale_factor(scale_factor)?;
+            let same_size = self.size() == size;
+            let gfx = self.gfx.as_mut().ok_or_else(target_lost)?;
+            // The ring it has already: nothing changes, and the frames it holds
+            // stay.
+            if self.ring.as_ref() == Some(ring) && !gfx.target.ring_released() && same_size {
+                // The demands that wait keep waiting for an update past the
+                // replacement's resize.
+                let latest = self.latest_generation();
+                for (_, seen) in &mut self.waiting {
+                    *seen = latest;
+                }
+                return Ok(GpuSync::of(SyncKind::CpuComplete));
+            }
+            let sync = gfx.target.set_ring(ring.clone())?;
+            let old = self.ring.replace(ring.clone());
+            {
+                let mut state = self.shared.state.lock();
+                // The host's GPU may still read a texture it gave up, wherever it
+                // is in the new ring.
+                let quarantined: Vec<bool> =
+                    (0..state.ring.len())
+                        .map(|slot| {
+                            old.as_ref().is_some_and(|old| {
+                                state.ring.iter().enumerate().any(|(old_slot, entry)| {
+                                    entry.quarantined && ring.same_texture(slot, old, old_slot)
+                                })
+                            })
+                        })
+                        .collect();
+                for (entry, quarantined) in state.ring.iter_mut().zip(quarantined) {
+                    entry.frame = None;
+                    entry.quarantined = quarantined;
+                }
+            }
+            self.target_changed(size, Some(true));
+            self.wake_for_redraw(outbox);
+            // The demands that wait for an update find a new target, which they
+            // render to.
+            let waiting: Vec<_> = self.waiting.drain(..).map(|(pending, _)| pending).collect();
+            self.parked.extend(waiting);
+            self.pump(outbox);
+            // A still image that waits for a target gets its demand again, once
+            // the replacement no longer counts as on its way.
+            post(&self.shared.queue, WorkerTask::StillImageChanged);
+            Ok(sync)
+        }
     }
 
     // MARK: - Target and renderer operations
@@ -257,7 +266,7 @@ impl Worker {
         let waiting: Vec<_> = self.waiting.drain(..).map(|(pending, _)| pending).collect();
         self.parked.extend(waiting);
         self.pump(outbox);
-        post(&self.shared.queue, Worker::still_image_changed);
+        post(&self.shared.queue, WorkerTask::StillImageChanged);
         Ok(())
     }
 
@@ -321,7 +330,7 @@ impl Worker {
     ) -> Result<(), Error> {
         let target = &self.gfx.as_ref().ok_or_else(target_lost)?.target;
         if target.is_offscreen() || target.is_borrowed() {
-            return Err(Error::unsupported("only a surface session presents to another surface"));
+            return Err(crate::rt_err!(Unsupported, "only a surface session presents to another surface"));
         }
         let physical = physical_size(size, scale_factor)?;
         self.set_scale_factor(scale_factor)?;
@@ -340,7 +349,7 @@ impl Worker {
         if replaced.is_ok() {
             self.wake_for_redraw(outbox);
             // A still image that waits for a target gets its demand again.
-            post(&self.shared.queue, Worker::still_image_changed);
+            post(&self.shared.queue, WorkerTask::StillImageChanged);
         }
         replaced
     }
@@ -357,7 +366,7 @@ impl Worker {
         // The renderer loads what the image needs again, once it tries.
         if let Some(still) = self.still.as_mut() {
             still.tried = None;
-            post(&self.shared.queue, Worker::still_image_changed);
+            post(&self.shared.queue, WorkerTask::StillImageChanged);
         }
         self.wake_for_redraw(outbox);
         Ok(())
@@ -378,12 +387,49 @@ impl Worker {
     pub(crate) fn read_texture(&mut self) -> Result<PremultipliedImage, Error> {
         let gfx = self.gfx.as_mut().ok_or_else(target_lost)?;
         if !gfx.target.is_offscreen() {
-            return Err(Error::unsupported("a surface session can't read its frames back"));
+            return Err(crate::rt_err!(Unsupported, "a surface session can't read its frames back"));
         }
         if !self.has_frame {
-            return Err(Error::invalid_state("the render session has no rendered frame since it attached or resized"));
+            return Err(crate::rt_err!(
+                InvalidState,
+                "the render session has no rendered frame since it attached or resized"
+            ));
         }
         gfx.target.read_image()
+    }
+
+    /// Looks up the clustered GeoJSON source `source_id` of the last render
+    /// and the children of its cluster `cluster_id`. The data it returns has
+    /// [`clusters`](GeoJSONData::clusters).
+    #[inline(never)]
+    fn cluster_data(&mut self, source_id: &str, cluster_id: u32) -> Result<ClusterData, Error> {
+        // A cluster's ID holds its zoom plus one in its low five bits, so an
+        // ID without them names no cluster, though it would find the points
+        // at zoom 0 as children. An index of no points has no clusters.
+        const ZOOM_BITS: u32 = 0x1F;
+
+        self.renderer()?;
+        let source = self
+            .sources
+            .as_ref()
+            .and_then(|sources| sources.get(source_id))
+            .ok_or_else(|| crate::rt_err!(NotFound, "the session's last render has no source named {source_id}"))?;
+        let geojson = SourceData::<GeoJsonSourceType>::recover(source)
+            .ok_or_else(|| crate::rt_err!(InvalidArgument, "source {source_id} is not a GeoJSON source"))?;
+        if !geojson.options.options.cluster {
+            return Err(crate::rt_err!(InvalidArgument, "GeoJSON source {source_id} does not cluster"));
+        }
+        let data = geojson.description::<Arc<dyn GeoJSONData>>().cloned();
+        let children = data
+            .as_deref()
+            .and_then(|data| data.clusters())
+            .filter(|_| cluster_id & ZOOM_BITS != 0)
+            .and_then(|clusters| clusters.children(cluster_id).ok())
+            .filter(|children| !children.is_empty());
+        match (data, children) {
+            (Some(data), Some(children)) => Ok((data, children)),
+            _ => Err(no_cluster(cluster_id)),
+        }
     }
 
     /// Runs `read` on the clusters of the clustered GeoJSON source `source_id`
@@ -394,28 +440,16 @@ impl Worker {
         cluster_id: u32,
         read: impl FnOnce(&dyn ClusterQueries, Vec<mln_style::feature::Feature<f64>>) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        // A cluster's ID holds its zoom plus one in its low five bits, so an
-        // ID without them names no cluster, though it would find the points
-        // at zoom 0 as children. An index of no points has no clusters.
-        const ZOOM_BITS: u32 = 0x1F;
-
-        self.renderer()?;
-        let source =
-            self.sources.as_ref().and_then(|sources| sources.get(source_id)).ok_or_else(|| {
-                Error::not_found(format!("the session's last render has no source named {source_id}"))
-            })?;
-        let geojson = SourceData::<GeoJsonSourceType>::recover(source)
-            .ok_or_else(|| Error::invalid_argument(format!("source {source_id} is not a GeoJSON source")))?;
-        if !geojson.options.options.cluster {
-            return Err(Error::invalid_argument(format!("GeoJSON source {source_id} does not cluster")));
-        }
-        let data = geojson.description::<Arc<dyn GeoJSONData>>().cloned();
-        let clusters = data.as_deref().and_then(|data| data.clusters()).filter(|_| cluster_id & ZOOM_BITS != 0);
-        let children =
-            clusters.and_then(|clusters| clusters.children(cluster_id).ok()).filter(|children| !children.is_empty());
-        match (clusters, children) {
-            (Some(clusters), Some(children)) => read(clusters, children),
-            _ => Err(Error::not_found(format!("the source has no cluster with ID {cluster_id}"))),
+        let (data, children) = self.cluster_data(source_id, cluster_id)?;
+        match data.clusters() {
+            Some(clusters) => read(clusters, children),
+            None => Err(no_cluster(cluster_id)),
         }
     }
+}
+
+#[cold]
+#[inline(never)]
+fn no_cluster(cluster_id: u32) -> Error {
+    crate::rt_err!(NotFound, "the source has no cluster with ID {cluster_id}")
 }

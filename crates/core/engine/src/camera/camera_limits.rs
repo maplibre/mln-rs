@@ -49,16 +49,16 @@ impl CameraLimits {
     /// bounds. Infinite bounds become `None`.
     pub(crate) fn validated(self) -> Result<Self, Error> {
         if ![self.min_zoom, self.max_zoom, self.min_pitch, self.max_pitch].iter().all(|value| value.is_finite()) {
-            return Err(Error::invalid_argument("camera limits must be finite"));
+            return Err(crate::eng_err!(InvalidArgument, "camera limits must be finite"));
         }
         if self.bounds.is_some_and(|bounds| !bounds.valid()) {
-            return Err(Error::invalid_argument("camera bounds are invalid"));
+            return Err(crate::eng_err!(InvalidArgument, "camera bounds are invalid"));
         }
         if self.min_zoom > self.max_zoom {
-            return Err(Error::invalid_argument("the minimum zoom must be at most the maximum zoom"));
+            return Err(crate::eng_err!(InvalidArgument, "the minimum zoom must be at most the maximum zoom"));
         }
         if self.min_pitch > self.max_pitch {
-            return Err(Error::invalid_argument("the minimum pitch must be at most the maximum pitch"));
+            return Err(crate::eng_err!(InvalidArgument, "the minimum pitch must be at most the maximum pitch"));
         }
         Ok(CameraLimits {
             bounds: self.bounds.filter(|bounds| *bounds != LatLngBounds::infinite()),

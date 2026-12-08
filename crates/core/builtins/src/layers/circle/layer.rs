@@ -6,7 +6,7 @@ use mln_engine::draw::{
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
-    QueryRegion, TileCx, TileData, bucket_indexes, bucket_vertices, paint_vertices,
+    QueryRegion, TileCx, TileData, bucket_vertices, paint_vertices,
 };
 use mln_engine::tile::OverscaledTileID;
 use mln_gfx::shaders::bindings::TextureSlot;
@@ -28,7 +28,7 @@ use crate::layers::point_grid::{
     GRID_VERTICES, MAX_QUAD_SAG_PX, PointDraw, PointGridTemplate, compact_quad_bytes, needs_compact_quad_paint,
     needs_globe_grid, per_quad,
 };
-use crate::layers::segments::SegmentBase;
+use crate::layers::segments::point_tile_draw;
 
 /// The slots of the programs' textures that the draws bind.
 const GROUND_DEPTH_SLOT: TextureSlot = programs::CIRCLE.texture_slot("ground_depth");
@@ -51,7 +51,11 @@ fn viewport_geometry(
     size: mln_style::size::Size,
 ) -> mln_style::feature::GeometryCoordinates {
     let height = f64::from(size.height);
-    screen.iter().map(|p| mln_style::feature::GeometryCoordinate::new(p.x as i16, (height - p.y) as i16)).collect()
+    let mut out = Vec::with_capacity(screen.len());
+    for p in screen {
+        out.push(mln_style::feature::GeometryCoordinate::new(p.x as i16, (height - p.y) as i16));
+    }
+    out
 }
 
 /// Builds the per-instance paint binding for `CIRCLE_GRID`: reuses the quad
@@ -216,27 +220,22 @@ impl Layer for RenderCircleLayer {
         if bucket.vertices.is_empty() {
             return None;
         }
-        let (vertices, indexes) =
-            (bucket_vertices(geometry, &bucket.vertices)?, bucket_indexes(geometry, &bucket.triangles)?);
         let res = &mut cx.res;
         let buffer = &binders.interleaved_vertex_buffer;
         let paint = paint_vertices(res, geometry, buffer, binders.depends_on_feature_state());
         let paint = binders.paint(&cx.values.evaluated.paint, paint.as_ref());
-        let vertex_count = if bucket.segments.is_empty() { 0 } else { bucket.vertices.len() };
         let shader = res.shader_key(&programs::CIRCLE, paint.uniforms, cx.base.projection_variant);
-        let mesh = res.mesh(MeshDesc {
+        point_tile_draw(
+            res,
+            geometry,
+            &bucket.vertices,
+            &bucket.triangles,
+            &bucket.segments,
             shader,
-            color_mode: ColorMode::alpha_blended(),
-            cull_face_mode: CullFaceMode::disabled(),
-            mode: DrawMode::Triangles(),
-            vertices: [VertexBinding::of::<CircleLayoutVertex>(&vertices)].into_iter().chain(paint.vertices).collect(),
-            vertex_count,
-            instances: None,
-            indexes,
-            ranges: bucket.segments.iter().map(SegmentBase::range).collect(),
-            textures: Textures::default(),
-        });
-        Some(PointDraw::new(mesh))
+            ColorMode::alpha_blended(),
+            paint.vertices,
+        )
+        .map(PointDraw::new)
     }
 
     /// Pushes the frame's draws of the layer: the segments of all its tiles'
@@ -364,7 +363,7 @@ impl Layer for RenderCircleLayer {
             let ranges = first.segment..first.segment + run;
             out.main().push_ranges_at(mesh, ranges, *tile_id, projection, Draw::DEFAULT, *block);
         }
-        out.main().block(&Self::props(layer));
+        crate::layers::push_block(out.main(), &Self::props(layer));
         tiles.clear();
         segments.clear();
     }
@@ -395,16 +394,9 @@ impl Layer for RenderCircleLayer {
         let translated_query_geometry = translated.as_ref().unwrap_or(query_geometry);
 
         // Evaluate functions
-        let radius = evaluated.circle_radius.evaluate(&EvaluationContext::with_zoom_feature_state(
-            zoom,
-            Some(feature),
-            Some(feature_state),
-        ));
-        let stroke = evaluated.circle_stroke_width.evaluate(&EvaluationContext::with_zoom_feature_state(
-            zoom,
-            Some(feature),
-            Some(feature_state),
-        ));
+        let eval_cx = EvaluationContext::with_zoom_feature_state(zoom, Some(feature), Some(feature_state));
+        let radius = evaluated.circle_radius.evaluate(&eval_cx);
+        let stroke = evaluated.circle_stroke_width.evaluate(&eval_cx);
         let size = radius + stroke;
 
         // For pitch-alignment: map, compare feature geometry to query geometry in
@@ -427,9 +419,11 @@ impl Layer for RenderCircleLayer {
             projected = if ground.is_some() {
                 viewport_geometry(screen, view.size())
             } else {
-                let tile_point =
-                    |p: &mln_style::feature::GeometryCoordinate| Point::new(f64::from(p.x), f64::from(p.y));
-                translated_query_geometry.iter().map(|p| project_point(region, tile_point(p), 0.0)).collect()
+                let mut out = Vec::with_capacity(translated_query_geometry.len());
+                for p in translated_query_geometry {
+                    out.push(project_point(region, Point::new(f64::from(p.x), f64::from(p.y)), 0.0));
+                }
+                out
             };
             &projected
         };

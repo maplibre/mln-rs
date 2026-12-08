@@ -10,7 +10,6 @@
 
 use std::sync::Arc;
 
-use geo_index::kdtree::{KDTree, KDTreeBuilder, KDTreeIndex};
 use geo_types::{Coord, Geometry, Point};
 use mln_style::crs::WorldMapping;
 use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
@@ -55,15 +54,31 @@ pub trait Aggregate {
 }
 
 /// Why points can't be clustered, or a cluster can't be found.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
-    #[error("feature {0} is not a point")]
     NotAPoint(usize),
-    #[error("more than {MAX_POINTS} points to cluster")]
     TooManyPoints,
-    #[error("no cluster with the specified id")]
     NoSuchCluster,
 }
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        #[cfg(target_family = "wasm")]
+        {
+            f.write_str("cluster error")
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            match self {
+                Error::NotAPoint(index) => write!(f, "feature {index} is not a point"),
+                Error::TooManyPoints => write!(f, "more than {MAX_POINTS} points to cluster"),
+                Error::NoSuchCluster => f.write_str("no cluster with the specified id"),
+            }
+        }
+    }
+}
+
+impl std::error::Error for Error {}
 
 /// A cluster's ID: the zoom of its children, and the index there of the
 /// child it started from.
@@ -119,41 +134,187 @@ impl Node {
     }
 }
 
+const KD_NODE_SIZE: usize = 64;
+
+/// Partitions `[left..=right]` so index `k` holds the `k`-th smallest value in `primary`.
+fn select_axis(
+    primary: &mut [f64],
+    secondary: &mut [f64],
+    ids: &mut [u32],
+    k: usize,
+    mut left: usize,
+    mut right: usize,
+) {
+    let swap = |p: &mut [f64], s: &mut [f64], ids: &mut [u32], i: usize, j: usize| {
+        p.swap(i, j);
+        s.swap(i, j);
+        ids.swap(i, j);
+    };
+    while right > left {
+        #[cfg(not(target_family = "wasm"))]
+        if right - left > 600 {
+            let n = (right - left + 1) as f64;
+            let m = (k - left + 1) as f64;
+            let z = n.ln();
+            let s = 0.5 * (2.0 * z / 3.0).exp();
+            let sd = 0.5 * (z * s * (n - s) / n).sqrt() * if m - n / 2.0 < 0.0 { -1.0 } else { 1.0 };
+            let new_left = left.max((k as f64 - m * s / n + sd).floor() as usize);
+            let new_right = right.min((k as f64 + (n - m) * s / n + sd).floor() as usize);
+            select_axis(primary, secondary, ids, k, new_left, new_right);
+        }
+        let t = primary[k];
+        let mut i = left;
+        let mut j = right;
+        swap(primary, secondary, ids, left, k);
+        if primary[right] > t {
+            swap(primary, secondary, ids, left, right);
+        }
+        while i < j {
+            swap(primary, secondary, ids, i, j);
+            i += 1;
+            j -= 1;
+            while primary[i] < t {
+                i += 1;
+            }
+            while primary[j] > t {
+                j -= 1;
+            }
+        }
+        if primary[left] == t {
+            swap(primary, secondary, ids, left, j);
+        } else {
+            j += 1;
+            swap(primary, secondary, ids, j, right);
+        }
+        if j <= k {
+            left = j + 1;
+        }
+        if k <= j {
+            right = j.saturating_sub(1);
+        }
+    }
+}
+
+/// Static 2D k-d tree over `f64` point coordinates (kdbush layout).
+struct KdTree {
+    xs: Vec<f64>,
+    ys: Vec<f64>,
+    ids: Vec<u32>,
+}
+
+impl KdTree {
+    fn new(nodes: &[Node]) -> Self {
+        let n = nodes.len();
+        let mut xs = Vec::with_capacity(n);
+        let mut ys = Vec::with_capacity(n);
+        let mut ids = Vec::with_capacity(n);
+        for (i, node) in nodes.iter().enumerate() {
+            xs.push(node.pos.x);
+            ys.push(node.pos.y);
+            ids.push(i as u32);
+        }
+        let mut tree = KdTree { xs, ys, ids };
+        if n > KD_NODE_SIZE {
+            tree.sort_kd(0, n - 1, false);
+        }
+        tree
+    }
+
+    fn sort_kd(&mut self, left: usize, right: usize, axis_y: bool) {
+        if right - left <= KD_NODE_SIZE {
+            return;
+        }
+        let m = usize::midpoint(left, right);
+        if axis_y {
+            select_axis(&mut self.ys, &mut self.xs, &mut self.ids, m, left, right);
+        } else {
+            select_axis(&mut self.xs, &mut self.ys, &mut self.ids, m, left, right);
+        }
+        self.sort_kd(left, m - 1, !axis_y);
+        self.sort_kd(m + 1, right, !axis_y);
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn query(
+        &self,
+        min_x: f64,
+        min_y: f64,
+        max_x: f64,
+        max_y: f64,
+        circle: Option<(f64, f64, f64)>,
+        out: &mut Vec<u32>,
+    ) {
+        out.clear();
+        if self.ids.is_empty() {
+            return;
+        }
+        let matches = |x: f64, y: f64| match circle {
+            Some((qx, qy, r2)) => {
+                let (dx, dy) = (x - qx, y - qy);
+                dx * dx + dy * dy <= r2
+            }
+            None => x >= min_x && x <= max_x && y >= min_y && y <= max_y,
+        };
+        let mut stack = vec![(0usize, self.ids.len() - 1, false)];
+        while let Some((left, right, axis_y)) = stack.pop() {
+            if right - left <= KD_NODE_SIZE {
+                for i in left..=right {
+                    if matches(self.xs[i], self.ys[i]) {
+                        out.push(self.ids[i]);
+                    }
+                }
+                continue;
+            }
+            let m = usize::midpoint(left, right);
+            let (x, y) = (self.xs[m], self.ys[m]);
+            if matches(x, y) {
+                out.push(self.ids[m]);
+            }
+            let (lo, hi, mid) = if axis_y { (min_y, max_y, y) } else { (min_x, max_x, x) };
+            if lo <= mid {
+                stack.push((left, m - 1, !axis_y));
+            }
+            if hi >= mid {
+                stack.push((m + 1, right, !axis_y));
+            }
+        }
+    }
+}
+
 /// The nodes of one zoom, and their index.
 struct Level {
     nodes: Vec<Node>,
-    /// Indexes `nodes` by position; `None` when there are none.
-    tree: Option<KDTree<f64>>,
+    /// Indexes `nodes` by position.
+    tree: KdTree,
 }
 
 impl Level {
     fn new(nodes: Vec<Node>) -> Self {
-        let tree = (!nodes.is_empty()).then(|| {
-            // `nodes` has at most MAX_POINTS nodes.
-            let mut builder = KDTreeBuilder::new(nodes.len() as u32);
-            for node in &nodes {
-                builder.add(node.pos.x, node.pos.y);
-            }
-            builder.finish()
-        });
+        let tree = KdTree::new(&nodes);
         Level { nodes, tree }
     }
 
-    /// The indices of the nodes within `r` of `pos`.
-    fn within(&self, pos: Coord, r: f64) -> Vec<u32> {
-        self.tree.as_ref().map_or_else(Vec::new, |tree| tree.within(pos.x, pos.y, r))
+    /// Appends the indices of the nodes within `r` of `pos` into `out` (cleared first).
+    fn within_into(&self, pos: Coord, r: f64, out: &mut Vec<u32>) {
+        self.tree.query(pos.x - r, pos.y - r, pos.x + r, pos.y + r, Some((pos.x, pos.y, r * r)), out);
     }
 
-    /// The indices of the nodes in the box from `min` to `max`.
-    fn range(&self, min: Coord, max: Coord) -> Vec<u32> {
-        self.tree.as_ref().map_or_else(Vec::new, |tree| tree.range(min.x, min.y, max.x, max.y))
+    /// Appends the indices of the nodes in the box from `min` to `max` into `out` (cleared first).
+    fn range_into(&self, min: Coord, max: Coord, out: &mut Vec<u32>) {
+        self.tree.query(min.x, min.y, max.x, max.y, None, out);
     }
+}
+
+struct InputPoint {
+    point: Point<f64>,
+    properties: Arc<PropertyMap>,
+    id: Identifier,
 }
 
 /// Points, clustered for each zoom in the world square that a mapping puts
 /// them in.
 pub struct Clusters {
-    features: Vec<Feature<f64, Arc<PropertyMap>>>,
+    features: Vec<InputPoint>,
     options: Options,
     /// How the points' lng/lat maps to the world square they cluster in.
     world: WorldMapping,
@@ -164,10 +325,17 @@ pub struct Clusters {
 
 impl std::fmt::Debug for Clusters {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Clusters")
-            .field("points", &self.features.len())
-            .field("options", &self.options)
-            .finish_non_exhaustive()
+        #[cfg(target_family = "wasm")]
+        {
+            f.write_str("Clusters")
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            f.debug_struct("Clusters")
+                .field("points", &self.features.len())
+                .field("options", &self.options)
+                .finish_non_exhaustive()
+        }
     }
 }
 
@@ -186,38 +354,32 @@ impl Clusters {
             return Err(Error::TooManyPoints);
         }
         let options = Options { max_zoom: options.max_zoom.min(MAX_ZOOM), ..options };
-        let features: Vec<_> = features
-            .into_iter()
-            .map(|f| Feature { geometry: f.geometry, properties: Arc::new(f.properties), id: f.id })
-            .collect();
-
-        let coords = features
-            .iter()
-            .enumerate()
-            .map(|(i, f)| match f.geometry {
-                Some(Geometry::Point(p)) => Ok(mln_style::crs::CrsLatLng::new(p.y(), p.x())),
-                _ => Err(Error::NotAPoint(i)),
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut wrapped = Vec::with_capacity(features.len());
+        let mut coords = Vec::with_capacity(features.len());
+        for (i, f) in features.into_iter().enumerate() {
+            let Some(Geometry::Point(p)) = f.geometry else {
+                return Err(Error::NotAPoint(i));
+            };
+            coords.push(mln_style::crs::CrsLatLng::new(p.y(), p.x()));
+            wrapped.push(InputPoint { point: p, properties: Arc::new(f.properties), id: f.id });
+        }
+        let features = wrapped;
         let mut places = vec![[0.0; 2]; coords.len()];
         world.world_from_lat_lngs(&coords, &mut places);
         let valid = world.valid_world_box();
-        let points = places
-            .into_iter()
-            .zip(&features)
-            .enumerate()
-            .filter_map(|(i, ([x, y], f))| {
-                let pos = Coord { x, y };
-                let placed = pos.x.is_finite()
-                    && pos.y.is_finite()
-                    && (world.wraps() || (valid.min.x..=valid.max.x).contains(&pos.x))
-                    && (valid.min.y..=valid.max.y).contains(&pos.y);
-                placed.then(|| {
-                    let properties = aggregate.map(|a| Arc::new(a.map(&f.properties)));
-                    Node { pos, kind: Kind::Point(i as u32), parent: None, properties }
-                })
-            })
-            .collect();
+        let wraps = world.wraps();
+        let mut points = Vec::with_capacity(places.len());
+        for (i, ([x, y], f)) in places.into_iter().zip(&features).enumerate() {
+            let pos = Coord { x, y };
+            let placed = pos.x.is_finite()
+                && pos.y.is_finite()
+                && (wraps || (valid.min.x..=valid.max.x).contains(&pos.x))
+                && (valid.min.y..=valid.max.y).contains(&pos.y);
+            if placed {
+                let properties = aggregate.map(|a| Arc::new(a.map(&f.properties)));
+                points.push(Node { pos, kind: Kind::Point(i as u32), parent: None, properties });
+            }
+        }
 
         let mut levels = Vec::with_capacity(usize::from(options.max_zoom) + 2);
         let mut above = Level::new(points);
@@ -249,9 +411,20 @@ impl Clusters {
         let (top, bottom) = ((y - r) / z2, (y + 1.0 + r) / z2);
 
         let mut features = TileFeatures::new();
-        // Adds the nodes `ids` of tile column `tile_x`.
-        let mut add = |ids: Vec<u32>, tile_x: f64| {
-            for id in ids {
+        let mut ids = Vec::new();
+        let mut spans = [((x - r) / z2, (x + 1.0 + r) / z2, x); 3];
+        let mut count = 1;
+        if wrap && x == 0.0 {
+            spans[count] = (1.0 - r / z2, 1.0, z2);
+            count += 1;
+        }
+        if wrap && x == z2 - 1.0 {
+            spans[count] = (0.0, r / z2, -1.0);
+            count += 1;
+        }
+        for &(min_x, max_x, tile_x) in &spans[..count] {
+            level.range_into(Coord { x: min_x, y: top }, Coord { x: max_x, y: bottom }, &mut ids);
+            for &id in &ids {
                 let node = &level.nodes[id as usize];
                 let point = Point::new(
                     (extent * (node.pos.x * z2 - tile_x)).round() as i16,
@@ -259,14 +432,6 @@ impl Clusters {
                 );
                 features.push(self.tile_feature(node, point));
             }
-        };
-
-        add(level.range(Coord { x: (x - r) / z2, y: top }, Coord { x: (x + 1.0 + r) / z2, y: bottom }), x);
-        if wrap && x == 0.0 {
-            add(level.range(Coord { x: 1.0 - r / z2, y: top }, Coord { x: 1.0, y: bottom }), z2);
-        }
-        if wrap && x == z2 - 1.0 {
-            add(level.range(Coord { x: 0.0, y: top }, Coord { x: r / z2, y: bottom }), -1.0);
         }
         features
     }
@@ -274,7 +439,12 @@ impl Clusters {
     /// The points and clusters that cluster `cluster_id` took at the zoom
     /// above its own.
     pub fn children(&self, cluster_id: u32) -> Result<Vec<Feature<f64>>, Error> {
-        Ok(self.child_nodes(ClusterId(cluster_id))?.into_iter().map(|node| self.geojson(node)).collect())
+        let nodes = self.child_nodes(ClusterId(cluster_id))?;
+        let mut out = Vec::with_capacity(nodes.len());
+        for node in nodes {
+            out.push(self.geojson(node));
+        }
+        Ok(out)
     }
 
     /// Up to `limit` of the points in cluster `cluster_id`, after skipping
@@ -309,12 +479,15 @@ impl Clusters {
         let level = self.levels.get(zoom).filter(|_| zoom > 0).ok_or(Error::NoSuchCluster)?;
         let origin = level.nodes.get(id.origin()).ok_or(Error::NoSuchCluster)?;
         let r = self.options.radius / (f64::from(self.options.extent) * 2f64.powi(zoom as i32 - 1));
-        let children: Vec<&Node> = level
-            .within(origin.pos, r)
-            .into_iter()
-            .map(|i| &level.nodes[i as usize])
-            .filter(|node| node.parent == Some(id))
-            .collect();
+        let mut ids = Vec::new();
+        level.within_into(origin.pos, r, &mut ids);
+        let mut children = Vec::new();
+        for i in ids {
+            let node = &level.nodes[i as usize];
+            if node.parent == Some(id) {
+                children.push(node);
+            }
+        }
         if children.is_empty() { Err(Error::NoSuchCluster) } else { Ok(children) }
     }
 
@@ -382,7 +555,7 @@ impl Clusters {
             Kind::Point(i) => {
                 let f = &self.features[i as usize];
                 Feature {
-                    geometry: f.geometry.clone(),
+                    geometry: Some(Geometry::Point(f.point)),
                     properties: PropertyMap::clone(&f.properties),
                     id: f.id.clone(),
                 }
@@ -400,22 +573,33 @@ impl Clusters {
 fn cluster(above: &mut Level, zoom: u8, r: f64, min_points: usize, aggregate: Option<&dyn Aggregate>) -> Level {
     let mut taken = vec![false; above.nodes.len()];
     let mut nodes = Vec::new();
+    let mut raw_neighbors = Vec::new();
     for i in 0..above.nodes.len() {
         if taken[i] {
             continue;
         }
         taken[i] = true;
         let origin = &above.nodes[i];
-        let neighbors: Vec<usize> =
-            above.within(origin.pos, r).into_iter().map(|n| n as usize).filter(|&n| !taken[n]).collect();
-        let num_points = origin.num_points() + neighbors.iter().map(|&n| above.nodes[n].num_points()).sum::<u32>();
+        above.within_into(origin.pos, r, &mut raw_neighbors);
+        let mut num_points = origin.num_points();
+        let mut neighbor_count = 0usize;
+        for &n in &raw_neighbors {
+            let n = n as usize;
+            if !taken[n] {
+                num_points += above.nodes[n].num_points();
+                neighbor_count += 1;
+            }
+        }
 
-        if neighbors.is_empty() || (num_points as usize) < min_points {
+        if neighbor_count == 0 || (num_points as usize) < min_points {
             // Nothing to merge, or too few points: they stay as they are.
             nodes.push(Node { parent: None, ..origin.clone() });
-            for n in neighbors {
-                taken[n] = true;
-                nodes.push(Node { parent: None, ..above.nodes[n].clone() });
+            for &n in &raw_neighbors {
+                let n = n as usize;
+                if !taken[n] {
+                    taken[n] = true;
+                    nodes.push(Node { parent: None, ..above.nodes[n].clone() });
+                }
             }
             continue;
         }
@@ -424,7 +608,11 @@ fn cluster(above: &mut Level, zoom: u8, r: f64, min_points: usize, aggregate: Op
         let mut weighted = origin.pos * f64::from(origin.num_points());
         let mut properties = aggregate.map(|_| origin.properties.as_deref().cloned().unwrap_or_default());
         above.nodes[i].parent = Some(id);
-        for n in neighbors {
+        for &n in &raw_neighbors {
+            let n = n as usize;
+            if taken[n] {
+                continue;
+            }
             taken[n] = true;
             let node = &mut above.nodes[n];
             node.parent = Some(id);
@@ -451,23 +639,52 @@ fn cluster_properties(id: ClusterId, num_points: u32, aggregated: Option<&Proper
     properties.insert("cluster_id".to_owned(), Value::Uint(u64::from(id.0)));
     properties.insert("point_count".to_owned(), Value::Uint(u64::from(num_points)));
     properties.insert("point_count_abbreviated".to_owned(), abbreviate(num_points));
-    for (key, value) in aggregated.into_iter().flatten() {
-        properties.entry(key.clone()).or_insert_with(|| value.clone());
+    if let Some(aggregated) = aggregated {
+        for (key, value) in aggregated {
+            if !properties.contains_key(key) {
+                properties.insert(key.clone(), value.clone());
+            }
+        }
     }
     properties
+}
+
+fn push_u32(out: &mut String, mut n: u32) {
+    let mut buf = [0u8; 10];
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    for &b in &buf[i..] {
+        out.push(b as char);
+    }
 }
 
 /// `count` for a label, `point_count_abbreviated`: the number below 1,000, then
 /// text such as "1.2k" and, from 10,000 on, "12k".
 fn abbreviate(count: u32) -> Value {
-    let thousands = f64::from(count) / 1000.0;
-    if count >= 10_000 {
-        Value::String(format!("{}k", thousands.round()))
-    } else if count >= 1000 {
-        Value::String(format!("{}k", (thousands * 10.0).round() / 10.0))
-    } else {
-        Value::Uint(u64::from(count))
+    if count < 1000 {
+        return Value::Uint(u64::from(count));
     }
+    let mut s = String::with_capacity(8);
+    if count >= 10_000 {
+        push_u32(&mut s, ((u64::from(count) + 500) / 1000) as u32);
+    } else {
+        let tenths = (count + 50) / 100;
+        push_u32(&mut s, tenths / 10);
+        let rem = tenths % 10;
+        if rem != 0 {
+            s.push('.');
+            s.push((b'0' + rem as u8) as char);
+        }
+    }
+    s.push('k');
+    Value::String(s)
 }
 
 #[cfg(test)]

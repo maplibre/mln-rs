@@ -3,7 +3,6 @@
 // change its `state` in the frame's update.
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use glam::Vec2;
@@ -14,6 +13,7 @@ use mln_style::color::Color;
 use mln_style::expression::{EvaluationContext, GlobalStateMap};
 use mln_style::feature::{GeometryCoordinate, GeometryCoordinates, GeometryTileFeature};
 use mln_style::filter::Filter;
+use mln_style::layer::{ErasedLayerStyle, LayerStyle};
 use mln_style::layers::Symbol;
 use mln_style::layers::symbol_layer::SymbolLayerPaintPropertyOverrides;
 use mln_style::layers::symbol_layer_properties::{SymbolLayoutProperties, SymbolPaintProperties};
@@ -23,7 +23,9 @@ use mln_style::property::value::PropertyValue;
 use mln_style::range::Range;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::{AlignmentType, SymbolPlacementType, TextWritingModeType};
+use mln_style::wire::SharedLayer;
 use mln_wire::payload::pod;
+use mln_wire::{Reader, Wire, Writer, shared};
 
 use crate::layers::segments::SegmentBase;
 use crate::layers::symbol::instance::{SymbolInstance, SymbolInstancePools, WritingMode};
@@ -157,6 +159,18 @@ pub(crate) enum SymbolSizeBinder {
         layout_zoom: f64,
         covering_zoom_stops: Range<f64>,
     },
+}
+
+impl Default for SymbolSizeBinder {
+    fn default() -> Self {
+        SymbolSizeBinder::Constant {
+            layout_size: 0.0,
+            covering_ranges: None,
+            expression: None,
+            default_value: 0.0,
+            canonical: None,
+        }
+    }
 }
 
 impl SymbolSizeBinder {
@@ -316,7 +330,8 @@ impl SymbolSizeBinder {
 
 /// A run of a buffer's quads that shows together: the glyphs of a symbol's
 /// text at one justification or orientation, or its icon.
-#[derive(Clone, Debug, mln_wire::Wire)]
+#[derive(Clone, Debug, Default, mln_wire::Wire)]
+#[wire(default)]
 pub(crate) struct PlacedSymbol {
     pub(crate) anchor_point: Vec2,
     pub(crate) segment: usize,
@@ -345,6 +360,7 @@ pub(crate) struct PlacedSymbol {
 }
 
 #[derive(Clone, Debug, Default, mln_wire::Wire)]
+#[wire(default)]
 pub(crate) struct Buffer {
     pub(crate) attribute_data: GeometryVec<SymbolLayoutVertex>,
     #[wire(with = "pod")]
@@ -355,7 +371,7 @@ pub(crate) struct Buffer {
     /// to these. Placement makes them once the bucket is on the
     /// map side, so they don't cross with it from a worker.
     #[wire(skip)]
-    pub(crate) layer_dynamic_attribute_data: BTreeMap<String, Vec<SymbolDynamicLayoutVertex>>,
+    pub(crate) layer_dynamic_attribute_data: Vec<(String, Vec<SymbolDynamicLayoutVertex>)>,
     #[wire(with = "pod")]
     pub(crate) opacity_attribute_data: Vec<SymbolOpacityVertex>,
     /// The height above sea level, in meters, of each vertex's symbol, where
@@ -381,6 +397,7 @@ pub(crate) struct Buffer {
 
 /// Triangles over a buffer's vertices, and the segments that draw them.
 #[derive(Clone, Debug, Default, mln_wire::Wire)]
+#[wire(default)]
 pub(crate) struct Triangles {
     /// Three indices per triangle.
     #[wire(with = "pod")]
@@ -390,6 +407,7 @@ pub(crate) struct Triangles {
 
 /// The geometry of a buffer's placed symbols, which they hold ranges of.
 #[derive(Clone, Debug, Default, mln_wire::Wire)]
+#[wire(default)]
 pub(crate) struct PlacedSymbolPools {
     pub(crate) lines: GeometryCoordinates,
     #[wire(with = "pod")]
@@ -416,7 +434,10 @@ impl Buffer {
     /// The positions `layer_id` draws: its own when it has them, the
     /// leader's otherwise.
     pub(crate) fn dynamic_attribute_data_for(&self, layer_id: &str) -> &Vec<SymbolDynamicLayoutVertex> {
-        self.layer_dynamic_attribute_data.get(layer_id).unwrap_or(&self.dynamic_attribute_data)
+        self.layer_dynamic_attribute_data
+            .iter()
+            .find(|(id, _)| id == layer_id)
+            .map_or(&self.dynamic_attribute_data, |(_, data)| data)
     }
 
     /// The positions placement lays out, the leader's or, with a layer ID,
@@ -428,7 +449,15 @@ impl Buffer {
     ) -> (&mut Vec<SymbolDynamicLayoutVertex>, &[PlacedSymbol], &PlacedSymbolPools) {
         let positions = match layer_id {
             None => &mut self.dynamic_attribute_data,
-            Some(layer_id) => self.layer_dynamic_attribute_data.entry(layer_id.to_owned()).or_default(),
+            Some(layer_id) => {
+                if let Some(pos) = self.layer_dynamic_attribute_data.iter().position(|(id, _)| id == layer_id) {
+                    &mut self.layer_dynamic_attribute_data[pos].1
+                } else {
+                    self.layer_dynamic_attribute_data.push((layer_id.to_owned(), Vec::new()));
+                    let last = self.layer_dynamic_attribute_data.len() - 1;
+                    &mut self.layer_dynamic_attribute_data[last].1
+                }
+            }
         };
         (positions, &self.placed_symbols, &self.pools)
     }
@@ -475,7 +504,8 @@ impl Buffer {
 }
 
 /// The paint property binders of one layer.
-#[derive(Clone, Debug, mln_wire::Wire)]
+#[derive(Clone, Debug, Default, mln_wire::Wire)]
+#[wire(default)]
 pub(crate) struct PaintProperties {
     pub(crate) icon_binders: SymbolIconBinders,
     pub(crate) text_binders: SymbolTextBinders,
@@ -484,6 +514,7 @@ pub(crate) struct PaintProperties {
 /// The state of a `SymbolBucket` that placement, cross-tile indexing and
 /// sorting change on the render thread.
 #[derive(Clone, Debug, Default, mln_wire::Wire)]
+#[wire(default)]
 pub(crate) struct SymbolBucketState {
     pub(crate) sorted_angle: f32,
     // Set and used by placement.
@@ -502,7 +533,7 @@ pub(crate) struct SymbolBucketState {
     #[wire(skip)]
     pub(crate) positions_stamp: Option<PositionsStamp>,
     #[wire(skip)]
-    pub(crate) layer_positions_stamps: BTreeMap<String, PositionsStamp>,
+    pub(crate) layer_positions_stamps: Vec<(String, PositionsStamp)>,
 
     pub(crate) symbol_instances: Vec<SymbolInstance>,
     pub(crate) symbol_instance_pools: SymbolInstancePools,
@@ -516,16 +547,16 @@ pub(crate) struct SymbolBucketState {
 
 impl SymbolBucketState {
     pub(crate) fn has_layer_dynamic_attribute_data(&self, layer_id: &str) -> bool {
-        self.text.layer_dynamic_attribute_data.contains_key(layer_id)
-            || self.icon.layer_dynamic_attribute_data.contains_key(layer_id)
-            || self.sdf_icon.layer_dynamic_attribute_data.contains_key(layer_id)
+        self.text.layer_dynamic_attribute_data.iter().any(|(id, _)| id == layer_id)
+            || self.icon.layer_dynamic_attribute_data.iter().any(|(id, _)| id == layer_id)
+            || self.sdf_icon.layer_dynamic_attribute_data.iter().any(|(id, _)| id == layer_id)
     }
 }
 
 /// The filter of a bucket's layers that reads the camera, which placement
 /// evaluates the rest of ([`Filter::camera_expression`]) on the features of
 /// the bucket's symbols, as layout evaluated its tile part.
-#[derive(Clone, Debug, mln_wire::Wire)]
+#[derive(Clone, Debug)]
 pub(crate) struct CameraFilter {
     pub(crate) filter: Filter,
     /// The source layer the symbols' features are in.
@@ -534,9 +565,22 @@ pub(crate) struct CameraFilter {
     pub(crate) global_state: Option<Arc<GlobalStateMap>>,
 }
 
+/// The inputs that produced a symbol bucket's evaluated layout (and camera
+/// filter), so the bucket crosses the wire via a shared layer reference
+/// instead of serializing every evaluated symbol layout property.
+#[derive(Clone)]
+pub(crate) struct SymbolLayoutSource {
+    pub(crate) leader: Arc<LayerStyle<Symbol>>,
+    pub(crate) zoom: f64,
+    pub(crate) canonical: CanonicalTileID,
+    pub(crate) global_state: Option<Arc<GlobalStateMap>>,
+}
+
 /// The style of a bucket's symbol layers at its tile's zoom.
 pub(crate) struct SymbolBucketStyle<'a> {
     pub(crate) layout: Arc<SymbolLayoutProperties<PossiblyEvaluated>>,
+    pub(crate) leader_style: Arc<LayerStyle<Symbol>>,
+    pub(crate) global_state: Option<Arc<GlobalStateMap>>,
     pub(crate) paint_properties: &'a VecMap<String, Arc<EvaluatedLayer<Symbol>>>,
     pub(crate) text_size: &'a PropertyValue<f32>,
     pub(crate) icon_size: &'a PropertyValue<f32>,
@@ -557,9 +601,10 @@ pub(crate) struct SymbolLayoutFlags {
     pub(crate) placement_modes: Vec<TextWritingModeType>,
 }
 
-#[derive(Clone, mln_wire::Wire)]
+#[derive(Clone)]
 pub(crate) struct SymbolBucket {
     pub(crate) layout: Arc<SymbolLayoutProperties<PossiblyEvaluated>>,
+    pub(crate) layout_source: SymbolLayoutSource,
     pub(crate) bucket_leader_id: Arc<str>,
 
     // Flags
@@ -580,7 +625,6 @@ pub(crate) struct SymbolBucket {
     /// The id by which the cross-tile index and placement tell symbol
     /// buckets apart, which the index gives the bucket the first time it
     /// indexes it; 0 until then.
-    #[wire(skip)]
     pub(crate) bucket_instance_id: u32,
     pub(crate) allow_vertical_placement: bool,
     pub(crate) placement_modes: Vec<TextWritingModeType>,
@@ -589,6 +633,98 @@ pub(crate) struct SymbolBucket {
 
     /// What placement, cross-tile indexing and sorting change.
     pub(crate) state: SymbolBucketState,
+}
+
+impl Wire for SymbolBucket {
+    #[inline(never)]
+    fn write(&self, w: &mut Writer<'_>) {
+        let leader: Arc<dyn ErasedLayerStyle> = Arc::<LayerStyle<Symbol>>::clone(&self.layout_source.leader);
+        shared::write::<SharedLayer>(&leader, w);
+        self.layout_source.zoom.write(w);
+        self.layout_source.canonical.write(w);
+        self.layout_source.global_state.write(w);
+        self.bucket_leader_id.write(w);
+        self.icons_need_linear.write(w);
+        self.sort_features_by_y.write(w);
+        self.icons_in_text.write(w);
+        self.sort_key_ranges.write(w);
+        self.paint_properties.write(w);
+        self.text_size_binder.write(w);
+        self.icon_size_binder.write(w);
+        self.tile_pixel_ratio.write(w);
+        self.max_height_offset.write(w);
+        self.allow_vertical_placement.write(w);
+        self.placement_modes.write(w);
+        match &self.camera_filter {
+            Some(cf) => {
+                true.write(w);
+                cf.source_layer.write(w);
+            }
+            None => false.write(w),
+        }
+        self.state.write(w);
+    }
+
+    #[inline(never)]
+    fn read(r: &mut Reader<'_>) -> Option<Self> {
+        let style = shared::read::<SharedLayer>(r)?;
+        let Some(leader) = LayerStyle::<Symbol>::recover(&style) else {
+            return r.fail("symbol bucket leader is not a symbol layer");
+        };
+        let zoom = f64::read(r)?;
+        let canonical = CanonicalTileID::read(r)?;
+        let global_state = Option::<Arc<GlobalStateMap>>::read(r)?;
+        let layout = Arc::new(crate::layers::symbol::layout::create_layout(
+            &leader.layout,
+            zoom,
+            canonical,
+            global_state.clone(),
+        ));
+        let mut bucket = SymbolBucket {
+            layout,
+            layout_source: SymbolLayoutSource { leader, zoom, canonical, global_state },
+            bucket_leader_id: Arc::from(""),
+            icons_need_linear: false,
+            sort_features_by_y: false,
+            icons_in_text: false,
+            sort_key_ranges: Vec::new(),
+            paint_properties: VecMap::new(),
+            text_size_binder: SymbolSizeBinder::default(),
+            icon_size_binder: SymbolSizeBinder::default(),
+            tile_pixel_ratio: 0.0,
+            max_height_offset: 0.0,
+            bucket_instance_id: 0,
+            allow_vertical_placement: false,
+            placement_modes: Vec::new(),
+            camera_filter: None,
+            state: SymbolBucketState::default(),
+        };
+        mln_wire::read_into(&mut bucket.bucket_leader_id, r);
+        mln_wire::read_into(&mut bucket.icons_need_linear, r);
+        mln_wire::read_into(&mut bucket.sort_features_by_y, r);
+        mln_wire::read_into(&mut bucket.icons_in_text, r);
+        mln_wire::read_into(&mut bucket.sort_key_ranges, r);
+        mln_wire::read_into(&mut bucket.paint_properties, r);
+        mln_wire::read_into(&mut bucket.text_size_binder, r);
+        mln_wire::read_into(&mut bucket.icon_size_binder, r);
+        mln_wire::read_into(&mut bucket.tile_pixel_ratio, r);
+        mln_wire::read_into(&mut bucket.max_height_offset, r);
+        mln_wire::read_into(&mut bucket.allow_vertical_placement, r);
+        mln_wire::read_into(&mut bucket.placement_modes, r);
+        let mut has_camera_filter = false;
+        mln_wire::read_into(&mut has_camera_filter, r);
+        if has_camera_filter {
+            let mut source_layer: Arc<str> = Arc::from("");
+            mln_wire::read_into(&mut source_layer, r);
+            bucket.camera_filter = Some(Box::new(CameraFilter {
+                filter: bucket.layout_source.leader.filter.clone(),
+                source_layer,
+                global_state: bucket.layout_source.global_state.clone(),
+            }));
+        }
+        mln_wire::read_into(&mut bucket.state, r);
+        r.finish(bucket)
+    }
 }
 
 impl std::fmt::Debug for SymbolBucket {
@@ -608,6 +744,8 @@ impl SymbolBucket {
     ) -> Self {
         let SymbolBucketStyle {
             layout,
+            leader_style,
+            global_state,
             paint_properties,
             text_size,
             icon_size,
@@ -630,6 +768,7 @@ impl SymbolBucket {
         let max_height_offset = max_height_offset(&symbol_instances);
         SymbolBucket {
             layout,
+            layout_source: SymbolLayoutSource { leader: leader_style, zoom: f64::from(zoom), canonical, global_state },
             bucket_leader_id: leader_id,
             icons_need_linear: flags.icons_need_linear || icon_size_data_driven_or_zoom,
             sort_features_by_y: flags.sort_features_by_y,
@@ -851,8 +990,8 @@ pub(crate) fn max_height_offset(symbol_instances: &[SymbolInstance]) -> f32 {
 fn add_placed_symbol(triangles: &mut Vec<u16>, placed_symbol: &PlacedSymbol) {
     let start = placed_symbol.start_index;
     for quad in (start..start + placed_symbol.glyph_offsets.len() * 4).step_by(4) {
-        let [a, b, c, d] = [quad, quad + 1, quad + 2, quad + 3].map(|i| i as u16);
-        triangles.extend_from_slice(&[a, b, c, b, c, d]);
+        let a = quad as u16;
+        triangles.extend_from_slice(&[a, a + 1, a + 2, a + 1, a + 2, a + 3]);
     }
 }
 
@@ -874,10 +1013,16 @@ pub(crate) fn symbols_by_viewport_y_into(symbol_instances: &[SymbolInstance], an
     let cos = angle.cos();
     // Ties keep the symbols' order, as a stable sort would, without its
     // buffer.
-    result.sort_unstable_by_key(|&i| {
-        let s = &symbol_instances[i];
-        let p = s.anchor.point;
-        ((sin * p.x + cos * p.y).round() as i64, Reverse(s.data_feature_index), i)
+    mln_style::sort::sort_indices_by(result, |a, b| {
+        let sa = &symbol_instances[a];
+        let sb = &symbol_instances[b];
+        let pa = sa.anchor.point;
+        let pb = sb.anchor.point;
+        (((sin * pa.x + cos * pa.y).round() as i64), Reverse(sa.data_feature_index), a).cmp(&(
+            ((sin * pb.x + cos * pb.y).round() as i64),
+            Reverse(sb.data_feature_index),
+            b,
+        ))
     });
 }
 

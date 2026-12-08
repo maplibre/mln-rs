@@ -2,25 +2,31 @@
 //! a raster or raster-dem tile that its mask keeps, and their grids on the
 //! globe, which the layers that draw whole tiles share.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use mln_engine::draw::globe::{NORTH_POLE_Y, SOUTH_POLE_Y, tile_mesh};
-use mln_engine::draw::{DrawRange, IndexBuffer, Resources, VertexAttribute, VertexBinding, VertexBuffer};
+use mln_engine::draw::{
+    DrawRange, IndexBuffer, Mesh, Resources, Textures, VertexAttribute, VertexBinding, VertexBuffer,
+};
 use mln_engine::layer::RasterLayoutVertex;
-use mln_gfx::AttributeDataType;
+use mln_gfx::gpu::ShaderKey;
 use mln_gfx::projection_variant::ProjectionVariant;
+use mln_gfx::{AttributeDataType, ColorMode};
+use mln_style::collections::VecSet;
 use mln_style::constants::EXTENT;
 use mln_style::geometry::Point;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 
-use crate::layers::segments::{Indexed, MAX_SEGMENT_VERTICES, SegmentBase};
+#[cfg(not(target_family = "wasm"))]
+use crate::layers::segments::MAX_SEGMENT_VERTICES;
+use crate::layers::segments::{Indexed, SegmentBase};
+use crate::layers::triangle_mesh;
 
 /// The parts of a raster or raster-dem tile's extent that it draws: the
 /// whole tile's, `(0, 0, 0)`, unless better tiles cover some of it.
-pub(crate) type TileMask = BTreeSet<CanonicalTileID>;
+pub(crate) type TileMask = VecSet<CanonicalTileID>;
 
 /// The most quads a segment draws: as many as its 16-bit indices reach.
+#[cfg(not(target_family = "wasm"))]
 const SEGMENT_QUADS: usize = MAX_SEGMENT_VERTICES / 4;
 
 /// The attributes of position-only vertices, `[i16; 2]` each.
@@ -34,28 +40,22 @@ pub(crate) fn positions(buffer: &VertexBuffer) -> VertexBinding {
 }
 
 /// The tile's four corners, as position-only vertices (`a_pos`).
-#[must_use]
-pub(crate) fn tile_vertices() -> Vec<[i16; 2]> {
-    let extent = EXTENT as i16;
-    vec![[0, 0], [extent, 0], [0, extent], [extent, extent]]
-}
+pub(crate) const TILE_VERTICES: [[i16; 2]; 4] =
+    [[0, 0], [EXTENT as i16, 0], [0, EXTENT as i16], [EXTENT as i16, EXTENT as i16]];
 
 /// The two triangles of a quad of four vertices: top left, top right,
 /// bottom left, bottom right.
-#[must_use]
-pub(crate) fn quad_triangle_indices() -> Vec<u16> {
-    vec![0, 1, 2, 1, 2, 3]
-}
+pub(crate) const QUAD_TRIANGLE_INDICES: [u16; 6] = [0, 1, 2, 1, 2, 3];
 
 /// The draw call of a quad's two triangles.
 pub(crate) const QUAD_RANGE: DrawRange = DrawRange::indexes(6);
 
 /// The quad of a whole tile that samples a whole image.
 #[must_use]
-fn raster_vertices() -> Vec<RasterLayoutVertex> {
+fn raster_vertices() -> [RasterLayoutVertex; 4] {
     let e = EXTENT as i16;
     let t = EXTENT as u16;
-    vec![
+    [
         RasterLayoutVertex::new(Point::new(0, 0), Point::new(0, 0)),
         RasterLayoutVertex::new(Point::new(e, 0), Point::new(t, 0)),
         RasterLayoutVertex::new(Point::new(0, e), Point::new(0, t)),
@@ -66,27 +66,32 @@ fn raster_vertices() -> Vec<RasterLayoutVertex> {
 /// The draw calls that draw `quads` quads that are in the vertex buffer,
 /// one after the other, from the shared quad indexes
 /// ([`Resources::quad_indexes`]).
+#[cfg(not(target_family = "wasm"))]
 #[must_use]
 pub(crate) fn quads_ranges(quads: usize) -> Vec<DrawRange> {
-    (0..quads)
-        .step_by(SEGMENT_QUADS)
-        .map(|first| {
-            let count = SEGMENT_QUADS.min(quads - first);
-            SegmentBase::with_lengths(4 * first, 0, 4 * count, 6 * count).range()
-        })
-        .collect()
+    let mut out = Vec::with_capacity(quads.div_ceil(SEGMENT_QUADS));
+    let mut first = 0;
+    while first < quads {
+        let count = SEGMENT_QUADS.min(quads - first);
+        out.push(SegmentBase::with_lengths(4 * first, 0, 4 * count, 6 * count).range());
+        first += SEGMENT_QUADS;
+    }
+    out
 }
 
 /// The draw calls that draw `quads` quads from the shared quad indexes
 /// ([`Resources::quad_indexes`]), for a shader that reads each quad from
 /// storage buffers by its number: the instance index plus the vertex index
 /// over four. Each call starts at its first quad's instance, not vertex.
+#[cfg(not(target_family = "wasm"))]
 #[must_use]
 pub(crate) fn pulled_quads_ranges(quads: usize) -> Vec<DrawRange> {
-    quads_ranges(quads)
-        .into_iter()
-        .map(|range| DrawRange { base_vertex: 0, first_instance: range.base_vertex as u32 / 4, ..range })
-        .collect()
+    let mut ranges = quads_ranges(quads);
+    for range in &mut ranges {
+        range.first_instance = range.base_vertex as u32 / 4;
+        range.base_vertex = 0;
+    }
+    ranges
 }
 
 /// The vertices, indices and segments of a quad for each tile of `mask`,
@@ -106,7 +111,7 @@ fn mask_quads(mask: &TileMask) -> (Vec<RasterLayoutVertex>, Vec<u16>, Vec<Segmen
             vertices.push(RasterLayoutVertex::new(Point::new(x as i16, y as i16), Point::new(x as u16, y as u16)));
         }
         let mut triangles = Indexed { indexes: &mut indices, segments: &mut segments };
-        triangles.add(&mut vertices, first, [[0, 1, 2], [1, 2, 3]]);
+        triangles.add_slice(&mut vertices, first, &[[0, 1, 2], [1, 2, 3]]);
     }
     (vertices, indices, segments)
 }
@@ -148,9 +153,30 @@ fn globe_mesh_data(canonical: &CanonicalTileID, mask: &TileMask) -> GlobeMeshDat
             vertices.push(RasterLayoutVertex::new(position, texture));
         }
         let mut triangles = Indexed { indexes: &mut indices, segments: &mut segments };
-        triangles.add(&mut vertices, first, mesh.triangles.iter().map(|t| t.map(u32::from)));
+        triangles.add_u16_triangles(&mut vertices, first, &mesh.triangles);
     }
     GlobeMeshData { vertices, indices, segments }
+}
+
+/// Shared mesh constructor for raster, hillshade, and color-relief tile draws.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn raster_tile_mesh(
+    res: &mut Resources<'_>,
+    shader: ShaderKey,
+    color_mode: ColorMode,
+    geometry: TileGeometry,
+    textures: Textures,
+) -> Mesh {
+    triangle_mesh(
+        res,
+        shader,
+        color_mode,
+        vec![VertexBinding::of::<RasterLayoutVertex>(&geometry.vertices)],
+        geometry.vertex_count,
+        geometry.indexes,
+        geometry.ranges,
+        textures,
+    )
 }
 
 /// The geometry of a raster or raster-dem tile's draw: `vertex_count`
@@ -176,7 +202,7 @@ impl TileGeometry {
             vertices: res.vertices(vertices),
             vertex_count: vertices.len(),
             indexes: res.indexes(indices),
-            ranges: segments.iter().map(SegmentBase::range).collect(),
+            ranges: crate::layers::segments::segment_ranges(segments),
         }
     }
 }
@@ -197,7 +223,7 @@ impl MaskedTileGeometry {
     /// The whole tile's quad, made through `res` the first time.
     pub(crate) fn quad(&mut self, res: &mut Resources<'_>) -> TileGeometry {
         let (vertices, indexes) =
-            self.quad.get_or_insert_with(|| (res.vertices(&raster_vertices()), res.indexes(&quad_triangle_indices())));
+            self.quad.get_or_insert_with(|| (res.vertices(&raster_vertices()), res.indexes(&QUAD_TRIANGLE_INDICES)));
         TileGeometry { vertices: vertices.clone(), vertex_count: 4, indexes: indexes.clone(), ranges: vec![QUAD_RANGE] }
     }
 
@@ -242,7 +268,7 @@ struct Entry {
 /// mesh depends on nothing else.
 struct GlobeTileMeshCache {
     uses: u64,
-    meshes: BTreeMap<(u8, bool, bool, TileMask), Entry>,
+    meshes: Vec<((u8, bool, bool, TileMask), Entry)>,
 }
 
 impl GlobeTileMeshCache {
@@ -251,29 +277,40 @@ impl GlobeTileMeshCache {
     /// An empty cache.
     #[must_use]
     fn new() -> Self {
-        GlobeTileMeshCache { uses: 0, meshes: BTreeMap::new() }
+        GlobeTileMeshCache { uses: 0, meshes: Vec::new() }
     }
 
     /// The globe grid of the parts of the tile `canonical` that `mask`
     /// keeps, made through `res`.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn get(&mut self, res: &mut Resources<'_>, canonical: &CanonicalTileID, mask: &TileMask) -> &TileGeometry {
-        let key = (canonical.z, canonical.y == 0, canonical.y == (1u32 << canonical.z) - 1, mask.clone());
+        let top = canonical.y == 0;
+        let bottom = canonical.y == (1u32 << canonical.z) - 1;
+        self.uses += 1;
+        if let Some(pos) =
+            self.meshes.iter().position(|((z, t, b, m), _)| *z == canonical.z && *t == top && *b == bottom && m == mask)
+        {
+            self.meshes[pos].1.last_use = self.uses;
+            return &self.meshes[pos].1.mesh;
+        }
         // Tiles that are loading go through many masks; the one used longest
         // ago makes room, so the meshes every frame draws stay. The draws share
         // the meshes' buffers, so they keep theirs.
-        if !self.meshes.contains_key(&key)
-            && self.meshes.len() >= Self::MAX_MESHES
-            && let Some(oldest) = self.meshes.iter().min_by_key(|(_, entry)| entry.last_use).map(|(key, _)| key.clone())
-        {
-            self.meshes.remove(&oldest);
+        if self.meshes.len() >= Self::MAX_MESHES {
+            let mut oldest = 0usize;
+            let mut min_use = self.meshes[0].1.last_use;
+            for (i, (_, entry)) in self.meshes.iter().enumerate().skip(1) {
+                if entry.last_use < min_use {
+                    min_use = entry.last_use;
+                    oldest = i;
+                }
+            }
+            self.meshes.swap_remove(oldest);
         }
-        self.uses += 1;
-        let entry = self.meshes.entry(key).or_insert_with(|| {
-            let GlobeMeshData { vertices, indices, segments } = globe_mesh_data(canonical, mask);
-            Entry { mesh: TileGeometry::new(res, &vertices, &indices, &segments), last_use: 0 }
-        });
-        entry.last_use = self.uses;
-        &entry.mesh
+        let GlobeMeshData { vertices, indices, segments } = globe_mesh_data(canonical, mask);
+        let entry = Entry { mesh: TileGeometry::new(res, &vertices, &indices, &segments), last_use: self.uses };
+        self.meshes.push(((canonical.z, top, bottom, mask.clone()), entry));
+        &self.meshes[self.meshes.len() - 1].1.mesh
     }
 
     /// Lets go of every mesh.

@@ -38,21 +38,35 @@ pub(super) struct GlyphTypeTable {
 
 impl GlyphTypeTable {
     fn new(stack: &[String], faces: &FontFaces, glyph_pbfs: bool) -> Self {
-        let named =
-            stack.iter().flat_map(|name| faces.iter().filter(move |face| !name.is_empty() && face.name == *name));
-        let fallbacks = faces.iter().filter(|face| face.name.is_empty());
-        let candidates: Vec<&FontFace> = named.chain(fallbacks).collect();
-        // The ranges as far as a code point reaches.
-        let ranges = || {
-            candidates.iter().flat_map(|face| &face.ranges).filter_map(|&(first, last)| {
-                let last = last.min(u32::from(char::MAX));
-                (first <= last).then_some((first, last))
-            })
-        };
+        let mut candidates: Vec<&FontFace> = Vec::new();
+        for name in stack {
+            if name.is_empty() {
+                continue;
+            }
+            for face in faces {
+                if face.name == *name {
+                    candidates.push(face);
+                }
+            }
+        }
+        for face in faces {
+            if face.name.is_empty() {
+                candidates.push(face);
+            }
+        }
         // Which face draws a code point stays the same between consecutive
         // bounds.
-        let mut bounds: Vec<u32> = ranges().flat_map(|(first, last)| [first, last + 1]).collect();
-        bounds.sort_unstable();
+        let mut bounds: Vec<u32> = Vec::new();
+        for face in &candidates {
+            for &(first, last) in &face.ranges {
+                let last = last.min(u32::from(char::MAX));
+                if first <= last {
+                    bounds.push(first);
+                    bounds.push(last + 1);
+                }
+            }
+        }
+        mln_style::sort::sort(&mut bounds);
         bounds.dedup();
         let mut spans: Vec<GlyphTypeSpan> = Vec::new();
         for pair in bounds.windows(2) {

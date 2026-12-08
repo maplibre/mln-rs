@@ -8,11 +8,11 @@ use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::Type;
 use crate::expression::value::{Value, from_expression_value, to_string};
 use crate::expression::{EvaluationContext, EvaluationError, EvaluationResult, Expr, Node};
-use crate::feature::{Value as FeatureValue, ValueObject};
+use crate::feature::Value as FeatureValue;
 use crate::types::VerticalAlign;
 
 /// A section of a `format` expression: its content and options.
-#[derive(Clone, PartialEq, mln_wire::Wire)]
+#[derive(Clone, PartialEq)]
 pub struct FormatExpressionSection {
     /// Content can be expression that evaluates to String or Image.
     pub(crate) content: Expr,
@@ -59,6 +59,7 @@ fn evaluate_vertical_align(
     let Some(vertical_align) = vertical_align else {
         return Ok(None);
     };
+    #[cfg(not(target_arch = "wasm32"))]
     if vertical_align.has_type(&Type::String) {
         return Ok(vertical_align.eval_str(params)?.parse().ok());
     }
@@ -69,7 +70,7 @@ fn evaluate_vertical_align(
 }
 
 /// `["format", content, options, ...]`.
-#[derive(Clone, PartialEq, mln_wire::Wire)]
+#[derive(Clone, PartialEq)]
 pub struct FormatExpression {
     sections: Vec<FormatExpressionSection>,
 }
@@ -88,12 +89,15 @@ impl FormatExpression {
     pub(crate) fn parse(value: &Convertible<'_>, ctx: &mut ParsingContext) -> ParseResult {
         let args_length = value.array_length();
         if args_length < 2 {
-            ctx.error("Expected at least one argument.".to_owned());
+            ctx.error_str(crate::error::diag_str!("invalid format", "Expected at least one argument."));
             return None;
         }
 
         if value.array_member(1).is_object() {
-            ctx.error("First argument must be an image or text section.".to_owned());
+            ctx.error_str(crate::error::diag_str!(
+                "invalid format",
+                "First argument must be an image or text section."
+            ));
             return None;
         }
 
@@ -125,7 +129,8 @@ impl FormatExpression {
                     if let Some(name) = option.to_string()
                         && name.parse::<VerticalAlign>().is_err()
                     {
-                        ctx.error(format!(
+                        ctx.error(crate::error::diag!(
+                            "invalid format",
                             "'vertical-align' must be one of: 'bottom', 'center', 'top' but found '{name}' instead."
                         ));
                         return None;
@@ -134,14 +139,17 @@ impl FormatExpression {
                 }
 
                 let Some(section) = sections.last_mut() else {
-                    ctx.error("First argument must be an image or text section.".to_owned());
+                    ctx.error_str(crate::error::diag_str!(
+                        "invalid format",
+                        "First argument must be an image or text section."
+                    ));
                     return None;
                 };
                 section.set_text_section_options(font_scale, text_font, text_color);
                 section.vertical_align = vertical_align;
             } else {
                 let Some(parsed_arg) = ctx.parse(&arg, 1, Some(Type::Value), None) else {
-                    ctx.error("Cannot parse formatted section.".to_owned());
+                    ctx.error_str(crate::error::diag_str!("invalid format", "Cannot parse formatted section."));
                     return None;
                 };
 
@@ -156,6 +164,7 @@ impl FormatExpression {
     pub(crate) fn evaluate(&self, params: &EvaluationContext<'_>) -> EvaluationResult {
         let mut evaluated_sections = Vec::with_capacity(self.sections.len());
         for section in &self.sections {
+            #[cfg(not(target_arch = "wasm32"))]
             let evaluated_text = if section.content.has_type(&Type::String) {
                 section.content.eval_str(params)?.into_owned()
             } else {
@@ -175,16 +184,23 @@ impl FormatExpression {
                     other => to_string(&other),
                 }
             };
+            #[cfg(target_arch = "wasm32")]
+            let evaluated_text = match section.content.evaluate(params)? {
+                Value::Image(image) => {
+                    if !image.id().is_empty() {
+                        evaluated_sections.push(FormattedSection {
+                            vertical_align: evaluate_vertical_align(section.vertical_align.as_ref(), params)?,
+                            ..FormattedSection::from_image(image)
+                        });
+                    }
+                    continue;
+                }
+                Value::String(s) => s,
+                other => to_string(&other),
+            };
 
             let evaluated_font_scale = match &section.font_scale {
-                Some(font_scale) if font_scale.has_type(&Type::Number) => Some(font_scale.eval_num(params)?),
-                Some(font_scale) => {
-                    let font_scale_result = font_scale.evaluate(params)?;
-                    let Some(font_scale_value) = font_scale_result.as_number() else {
-                        return Err(EvaluationError::type_mismatch(&Type::Number, &font_scale_result));
-                    };
-                    Some(font_scale_value)
-                }
+                Some(font_scale) => Some(font_scale.eval_num(params)?),
                 None => None,
             };
 
@@ -192,17 +208,24 @@ impl FormatExpression {
             if let Some(text_font) = &section.text_font {
                 let text_font_result = text_font.evaluate_ref(params)?;
                 let Some(text_font_value) = from_expression_value::<Vec<String>>(&text_font_result) else {
-                    return Err(EvaluationError::new("Format text-font option must evaluate to an array of strings"));
+                    return Err(EvaluationError::new(crate::error::diag_str!(
+                        "type error",
+                        "Format text-font option must evaluate to an array of strings"
+                    )));
                 };
                 evaluated_text_font = Some(text_font_value);
             }
 
             let evaluated_text_color = match &section.text_color {
+                #[cfg(not(target_arch = "wasm32"))]
                 Some(text_color) if text_color.has_type(&Type::Color) => Some(text_color.eval_color(params)?),
                 Some(text_color) => {
                     let text_color_result = text_color.evaluate_ref(params)?;
                     let Some(color) = from_expression_value::<Color>(&text_color_result) else {
-                        return Err(EvaluationError::new("Format text-color option must evaluate to Color"));
+                        return Err(EvaluationError::new(crate::error::diag_str!(
+                            "type error",
+                            "Format text-color option must evaluate to Color"
+                        )));
                     };
                     Some(color)
                 }
@@ -219,40 +242,24 @@ impl FormatExpression {
     pub(crate) fn each_child<'a>(&'a self, visit: &mut dyn FnMut(&'a Expr)) {
         for section in &self.sections {
             visit(&section.content);
-            if let Some(font_scale) = &section.font_scale {
-                visit(font_scale);
-            }
-            if let Some(text_font) = &section.text_font {
-                visit(text_font);
-            }
-            if let Some(text_color) = &section.text_color {
-                visit(text_color);
-            }
-            if let Some(vertical_align) = &section.vertical_align {
-                visit(vertical_align);
+            for expr in [&section.font_scale, &section.text_font, &section.text_color, &section.vertical_align]
+                .into_iter()
+                .flatten()
+            {
+                visit(expr);
             }
         }
     }
 
-    pub(crate) fn serialize(&self) -> FeatureValue {
-        let mut serialized = vec![FeatureValue::String("format".to_owned())];
+    pub(crate) fn serialize_args(&self, serialized: &mut Vec<FeatureValue>) {
         for section in &self.sections {
             serialized.push(section.content.serialize());
-            let mut options = ValueObject::new();
-            if let Some(font_scale) = &section.font_scale {
-                options.insert(K_FORMATTED_SECTION_FONT_SCALE.to_owned(), font_scale.serialize());
-            }
-            if let Some(text_font) = &section.text_font {
-                options.insert(K_FORMATTED_SECTION_TEXT_FONT.to_owned(), text_font.serialize());
-            }
-            if let Some(text_color) = &section.text_color {
-                options.insert(K_FORMATTED_SECTION_TEXT_COLOR.to_owned(), text_color.serialize());
-            }
-            if let Some(vertical_align) = &section.vertical_align {
-                options.insert(K_FORMATTED_SECTION_VERTICAL_ALIGN.to_owned(), vertical_align.serialize());
-            }
-            serialized.push(FeatureValue::Object(options));
+            serialized.push(crate::expression::node::serialize_options(&[
+                (K_FORMATTED_SECTION_FONT_SCALE, section.font_scale.as_ref()),
+                (K_FORMATTED_SECTION_TEXT_FONT, section.text_font.as_ref()),
+                (K_FORMATTED_SECTION_TEXT_COLOR, section.text_color.as_ref()),
+                (K_FORMATTED_SECTION_VERTICAL_ALIGN, section.vertical_align.as_ref()),
+            ]));
         }
-        FeatureValue::Array(serialized)
     }
 }

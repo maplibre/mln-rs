@@ -31,7 +31,7 @@ mod tests;
 mod type_;
 
 pub use convert::convert_layer;
-pub(crate) use convert::{InvalidProperty, convert_layer_with, set_paint_properties};
+pub(crate) use convert::{InvalidProperty, convert_layer_with, deserialize_layer_style, set_paint_properties};
 pub use list::LayerList;
 pub use type_::{
     ErasedLayerStyle, ErasedStyleLayerType, LayerBase, LayerStyle, LayerTypeEntry, LayerTypeInfo, LayoutSet,
@@ -86,10 +86,16 @@ impl Layer {
     /// object from the caller.
     pub fn new(registry: &StyleRegistry, kind: &str, id: &str, source: &str) -> Result<Layer, crate::error::Error> {
         let Some(layer_type) = registry.layer_type(kind) else {
-            return Err(crate::error::Error::invalid_argument(format!("unknown layer type '{kind}'")));
+            return Err(crate::error::Error::invalid_argument(crate::error::diag!(
+                "invalid layer",
+                "unknown layer type '{kind}'"
+            )));
         };
         if !layer_type.info().from_json {
-            return Err(crate::error::Error::invalid_argument(format!("layer type '{kind}' can't be created by name")));
+            return Err(crate::error::Error::invalid_argument(crate::error::diag!(
+                "invalid layer",
+                "layer type '{kind}' can't be created by name"
+            )));
         }
         Ok(Layer::from_style(layer_type.create(id, source), Arc::clone(registry.functions())))
     }
@@ -107,7 +113,7 @@ impl Layer {
     }
 
     /// Changes the base members, copying the style data if it is shared.
-    fn mutate_base(&mut self, f: &mut dyn FnMut(&mut LayerBase)) {
+    pub(crate) fn mutate_base(&mut self, f: &mut dyn FnMut(&mut LayerBase)) {
         self.style.layer_type().mutate_base(&mut self.style, f);
     }
 
@@ -125,41 +131,7 @@ impl Layer {
 
     #[must_use]
     pub fn serialize(&self) -> Value {
-        let mut result = ValueObject::new();
-        result.insert("id".to_owned(), Value::String(self.id().to_owned()));
-        result.insert("type".to_owned(), Value::String(self.info().name.to_owned()));
-
-        let source = self.source_id();
-        if !source.is_empty() {
-            result.insert("source".to_owned(), Value::String(source.to_owned()));
-        }
-
-        let source_layer = self.source_layer();
-        if !source_layer.is_empty() {
-            result.insert("source-layer".to_owned(), Value::String(source_layer.to_owned()));
-        }
-
-        if self.filter().is_set() {
-            result.insert("filter".to_owned(), self.filter().serialize());
-        }
-
-        if self.min_zoom() != f64::NEG_INFINITY {
-            result.insert("minzoom".to_owned(), Value::Double(self.min_zoom()));
-        }
-
-        if self.max_zoom() != f64::INFINITY {
-            result.insert("maxzoom".to_owned(), Value::Double(self.max_zoom()));
-        }
-
-        if let Some(visibility) = self.visibility_value() {
-            let mut layout = ValueObject::new();
-            layout.insert("visibility".to_owned(), visibility);
-            result.insert("layout".to_owned(), Value::Object(layout));
-        }
-
-        self.style.serialize_properties(&mut result);
-        self.style.base().members.serialize(&mut result);
-        Value::Object(result)
+        serialize_style(&*self.style, true)
     }
 
     /// The layer's extension members.
@@ -201,52 +173,53 @@ impl Layer {
         if name == "visibility" && scope != Some(PropertyScope::Paint) {
             return self.set_visibility_value(value);
         }
-        let mut error = Error::new(format!("layer '{}' doesn't support property '{}'", self.id(), name));
+        let mut error = Error::new(crate::error::diag!(
+            "invalid property",
+            "layer '{}' doesn't support property '{}'",
+            self.id(),
+            name
+        ));
         if scope.is_some() {
             return Some(error);
         }
-        if name == "minzoom" {
-            if let Some(zoom) = convert::<f64>(value, &mut error) {
-                self.set_min_zoom(zoom);
-                return None;
-            }
-        } else if name == "maxzoom" {
-            if let Some(zoom) = convert::<f64>(value, &mut error) {
-                self.set_max_zoom(zoom);
-                return None;
-            }
-        } else if name == "filter" {
-            let reads_camera = self.style.layer_type().filter_reads_camera();
-            if let Some(filter) = convert_filter_reading_camera(value, &self.functions, reads_camera, &mut error) {
-                self.set_filter(&filter);
-                return None;
-            }
-        } else if name == "source-layer" {
-            if let Some(source_layer) = convert::<String>(value, &mut error) {
-                if self.info().source == SourceKind::None {
-                    tracing::warn!(
-                        target: log_target::GENERAL,
-                        layer_id = %self.style.base().id,
-                        "'source-layer' property cannot be set on the layer"
-                    );
+        match name {
+            "minzoom" | "maxzoom" => {
+                if let Some(zoom) = convert::<f64>(value, &mut error) {
+                    if name == "minzoom" {
+                        self.set_min_zoom(zoom);
+                    } else {
+                        self.set_max_zoom(zoom);
+                    }
                     return None;
                 }
-                self.set_source_layer(&source_layer);
-                return None;
             }
-        } else if name == "source"
-            && let Some(source_id) = convert::<String>(value, &mut error)
-        {
-            if self.info().source == SourceKind::None {
-                tracing::warn!(
-                    target: log_target::GENERAL,
-                    layer_id = %self.style.base().id,
-                    "'source' property cannot be set on the layer"
-                );
-                return None;
+            "filter" => {
+                let reads_camera = self.style.layer_type().filter_reads_camera();
+                if let Some(filter) = convert_filter_reading_camera(value, &self.functions, reads_camera, &mut error) {
+                    self.set_filter(&filter);
+                    return None;
+                }
             }
-            self.set_source_id(&source_id);
-            return None;
+            "source" | "source-layer" => {
+                if let Some(val) = convert::<String>(value, &mut error) {
+                    if self.info().source == SourceKind::None {
+                        crate::log_warn!(
+                            target: log_target::GENERAL,
+                            layer_id = %self.style.base().id,
+                            property = name,
+                            "source property cannot be set on the layer"
+                        );
+                        return None;
+                    }
+                    if name == "source" {
+                        self.set_source_id(&val);
+                    } else {
+                        self.set_source_layer(&val);
+                    }
+                    return None;
+                }
+            }
+            _ => {}
         }
         Some(error)
     }
@@ -265,7 +238,10 @@ impl Layer {
             };
             let allowed = Dependency::GLOBAL_STATE | Dependency::BIND | Dependency::VAR;
             if (parsed.dependencies() | allowed) != allowed {
-                return Some(Error::new(r#"visibility expressions may only use the "global-state" expression"#));
+                return Some(Error::new(crate::error::diag_str!(
+                    "invalid property",
+                    r#"visibility expressions may only use the "global-state" expression"#
+                )));
             }
 
             // The layer may not belong to a style yet, so its global state is not
@@ -408,6 +384,53 @@ impl Layer {
     }
 }
 
+/// Serializes a layer's style data to a style-JSON [`Value`]. Extension
+/// members are included only when `include_members` is set (tile workers
+/// don't receive them).
+pub(crate) fn serialize_style(style: &dyn ErasedLayerStyle, include_members: bool) -> Value {
+    let base = style.base();
+    let mut result = ValueObject::new();
+    result.insert("id".to_owned(), Value::String(base.id.clone()));
+    result.insert("type".to_owned(), Value::String(style.info().name.to_owned()));
+
+    if !base.source.is_empty() {
+        result.insert("source".to_owned(), Value::String(base.source.clone()));
+    }
+
+    if !base.source_layer.is_empty() {
+        result.insert("source-layer".to_owned(), Value::String(base.source_layer.clone()));
+    }
+
+    if base.filter.is_set() {
+        result.insert("filter".to_owned(), base.filter.serialize());
+    }
+
+    if base.min_zoom != f64::NEG_INFINITY {
+        result.insert("minzoom".to_owned(), Value::Double(base.min_zoom));
+    }
+
+    if base.max_zoom != f64::INFINITY {
+        result.insert("maxzoom".to_owned(), Value::Double(base.max_zoom));
+    }
+
+    let visibility = if let Some(expression) = &base.visibility_expression {
+        Some(expression.serialize())
+    } else {
+        (base.visibility == VisibilityType::None).then(|| Value::String("none".to_owned()))
+    };
+    if let Some(visibility) = visibility {
+        let mut layout = ValueObject::new();
+        layout.insert("visibility".to_owned(), visibility);
+        result.insert("layout".to_owned(), Value::Object(layout));
+    }
+
+    style.serialize_properties(&mut result);
+    if include_members {
+        base.members.serialize(&mut result);
+    }
+    Value::Object(result)
+}
+
 fn evaluate_visibility_expression(expression: &Expr, global_state: &GlobalStateMap) -> VisibilityType {
     let result = expression.evaluate(&EvaluationContext::default().with_global_state(Some(global_state)));
     if let Ok(result) = result
@@ -416,7 +439,7 @@ fn evaluate_visibility_expression(expression: &Expr, global_state: &GlobalStateM
     {
         return visibility;
     }
-    tracing::warn!(
+    crate::log_warn!(
         target: log_target::PARSE_STYLE,
         r#"visibility expression did not evaluate to "visible" or "none"; defaulting to "visible""#
     );

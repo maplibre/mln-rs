@@ -1,12 +1,17 @@
 // The module is `in_` because `in` is a Rust keyword.
 
 use crate::conversion::Convertible;
-use crate::expression::functions::builtin::{feature_value_eq, feature_value_type_name, read_feature, value_type_name};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::expression::functions::builtin::value_type_name;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::expression::functions::builtin::{feature_value_eq, feature_value_type_name, read_feature};
 use crate::expression::parse::{ParseResult, ParsingContext};
-use crate::expression::type_::{self, Type};
+use crate::expression::type_::Type;
 use crate::expression::value::{Value, to_string};
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, Expr, Node};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::feature::ValueRef as FeatureValueRef;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::string::to_string_double;
 
 fn is_comparable_type(t: &Type) -> bool {
@@ -17,18 +22,18 @@ fn is_searchable_type(t: &Type) -> bool {
     *t == Type::String || t.is_array() || *t == Type::Null || *t == Type::Value
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn invalid_needle(found: &str) -> EvaluationError {
-    EvaluationError::new(format!(
-        "Expected first argument to be of type boolean, string, number or null, but found {found} instead."
-    ))
+    EvaluationError::expected_arg_type("first", "boolean, string, number or null", found)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn invalid_haystack(found: &str) -> EvaluationError {
-    EvaluationError::new(format!("Expected second argument to be of type array or string, but found {found} instead."))
+    EvaluationError::expected_arg_type("second", "array or string", found)
 }
 
 /// `["in", needle, haystack]`.
-#[derive(Clone, PartialEq, mln_wire::Wire)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct In {
     needle: Expr,
     haystack: Expr,
@@ -40,7 +45,7 @@ impl In {
 
         let length = value.array_length();
         if length != 3 {
-            ctx.error(format!("Expected 2 arguments, but found {} instead.", length - 1));
+            ctx.error_expected_args("2 arguments", length - 1);
             return None;
         }
 
@@ -51,26 +56,22 @@ impl In {
         let haystack_type = haystack.ty();
 
         if !is_comparable_type(&needle_type) {
-            ctx.error(format!(
-                "Expected first argument to be of type boolean, string, number or null, but found {} instead",
-                type_::to_string(&needle_type)
-            ));
+            ctx.error_expected_arg_type("first", "boolean, string, number or null", &needle_type, false);
             return None;
         }
 
         if !is_searchable_type(&haystack_type) {
-            ctx.error(format!(
-                "Expected second argument to be of type array or string, but found {} instead.",
-                type_::to_string(&haystack_type)
-            ));
+            ctx.error_expected_arg_type("second", "array or string", &haystack_type, true);
             return None;
         }
         Some(Expr::new(Node::In(Box::new(In { needle, haystack }))))
     }
 
+    #[inline(never)]
     pub(crate) fn eval_bool(&self, params: &EvaluationContext<'_>) -> EvalResult<bool> {
         let evaluated_haystack = self.haystack.evaluate_ref(params)?;
 
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(read) = read_feature(&self.needle, params, |needle| {
             if matches!(needle, Some(FeatureValueRef::Array(_) | FeatureValueRef::Object(_))) {
                 return Err(invalid_needle(&feature_value_type_name(needle)));
@@ -96,21 +97,32 @@ impl In {
 
         let evaluated_needle = self.needle.evaluate_ref(params)?;
         if !matches!(&*evaluated_needle, Value::Bool(_) | Value::String(_) | Value::Number(_) | Value::Null) {
-            return Err(invalid_needle(&value_type_name(&evaluated_needle)));
+            return Err(EvaluationError::expected_arg_type_of(
+                "first",
+                "boolean, string, number or null",
+                &evaluated_needle,
+            ));
         }
 
         // A null needle is found only in an array, and nothing is found in an
         // empty string.
         match (&*evaluated_haystack, &*evaluated_needle) {
             (Value::String(_), Value::Null) | (Value::Null, _) => Ok(false),
-            (Value::String(haystack_string), Value::String(needle_string)) => {
-                Ok(!haystack_string.is_empty() && haystack_string.contains(needle_string.as_str()))
-            }
             (Value::String(haystack_string), needle) => {
-                Ok(!haystack_string.is_empty() && haystack_string.contains(to_string(needle).as_str()))
+                if haystack_string.is_empty() {
+                    return Ok(false);
+                }
+                let owned;
+                let needle_str = if let Value::String(s) = needle {
+                    s.as_str()
+                } else {
+                    owned = to_string(needle);
+                    owned.as_str()
+                };
+                Ok(haystack_string.contains(needle_str))
             }
             (Value::Array(haystack_array), needle) => Ok(haystack_array.contains(needle)),
-            (other, _) => Err(invalid_haystack(&value_type_name(other))),
+            (other, _) => Err(EvaluationError::expected_arg_type_of("second", "array or string", other)),
         }
     }
 

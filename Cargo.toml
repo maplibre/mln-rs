@@ -109,11 +109,14 @@ bytes = { version = "1.10.1" }
 flate2 = { version = "1.1.11", default-features = false, features = [
   "zlib-rs",
 ] }
+# Pure-Rust deflate/zlib inflater used on wasm32 instead of zlib-rs to avoid
+# linking zlib-rs's 12 KiB CRC-32 braid lookup table.
+miniz_oxide = { version = "0.9.1", default-features = false, features = [
+  "with-alloc",
+] }
 # crates/backends/gl: OpenGL ES 3.0 and WebGL2 through one set of bindings.
 glow = { version = "0.17.0" }
 harfrust = { version = "0.15.0" }
-# HTTP dates (Expires, Last-Modified, Retry-After): mln_engine's parse_http_date.
-httpdate = { version = "1.0.3" }
 # Percent-decoding (mln_engine's file sources).
 percent-encoding = { version = "2.3.1" }
 # A local HTTP server, for the tests that load over HTTP.
@@ -623,6 +626,10 @@ workspace = true
 # Dependencies with a fix not yet released (patches/README.md).
 [patch.crates-io]
 fsst-rs = { path = "patches/fsst-rs" }
+mlt-core = { path = "patches/mlt-core" }
+unicode-bidi = { path = "patches/unicode-bidi" }
+unicode-linebreak = { path = "patches/unicode-linebreak" }
+unicode-properties = { path = "patches/unicode-properties" }
 
 # Debug builds, the tests' among them, keep line tables only: backtraces keep
 # their files and lines, but a debugger shows no variables

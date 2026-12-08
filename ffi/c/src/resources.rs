@@ -40,7 +40,7 @@ use crate::{abi, runtime};
 /// A request that the host holds a handle to, until it answers or releases
 /// it.
 struct RequestObject {
-    request: parking_lot::Mutex<Option<ResourceRequest>>,
+    request: mln_engine::exec::sync::Mutex<Option<ResourceRequest>>,
     /// Whether the request took a cancel callback, which it takes once.
     cancel_registered: AtomicBool,
 }
@@ -103,6 +103,7 @@ struct RequestInfo {
 }
 
 impl RequestInfo {
+    #[inline(never)]
     fn new(resource: &Resource) -> Self {
         let mut fields = 0;
         let mut flag = |set: bool, bit: u32| {
@@ -186,7 +187,7 @@ impl ResourceProvider for HostProvider {
     fn request(&self, request: ResourceRequest) {
         let info = RequestInfo::new(request.resource());
         let object = Arc::new(RequestObject {
-            request: parking_lot::Mutex::new(Some(request)),
+            request: mln_engine::exec::sync::Mutex::new(Some(request)),
             cancel_registered: AtomicBool::new(false),
         });
         // A full table drops the request, which fails it.
@@ -220,7 +221,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_resource_provider(
         // SAFETY: the caller's contract.
         let provider = unsafe { abi::read_sized(provider) }?;
         let Some(callback) = provider.callback else {
-            return Err(Error::invalid_argument("provider requires a callback"));
+            return Err(crate::error::c_err!(InvalidArgument, "provider requires a callback"));
         };
         let registration = Arc::new(Registration::new(
             "provider",
@@ -260,12 +261,15 @@ pub(crate) unsafe extern "C" fn mln_runtime_clear_resource_provider(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        let object = runtime::resolve(runtime)?;
-        // SAFETY: the caller's contract.
-        let pending = unsafe { PendingCompletion::optional(completion) }?;
-        runtime::complete_command(object.runtime.clear_resource_provider(), pending)
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        runtime::export_unit_command(
+            runtime,
+            completion,
+            out_diagnostic,
+            ::mln_runtime::Runtime::clear_resource_provider,
+        )
+    }
 }
 
 fn error_reason(reason: mln_resource_error_reason) -> Option<Reason> {
@@ -309,12 +313,12 @@ fn failed(message: &str) -> Response {
 /// `size` it declares, whose views are valid.
 unsafe fn host_response(response: *const mln_resource_response) -> Result<Response, Error> {
     if response.is_null() {
-        return Err(Error::invalid_argument("response must not be null"));
+        return Err(crate::error::c_err!(InvalidArgument, "response must not be null"));
     }
     // SAFETY: non-null, and the caller's contract.
     let size = unsafe { (&raw const (*response).size).read() } as usize;
     if size < size_of::<mln_resource_response>() {
-        return Err(Error::invalid_argument("mln_resource_response.size is too small"));
+        return Err(crate::error::c_err!(InvalidArgument, "mln_resource_response.size is too small"));
     }
     // The size covers every member, so each is readable. `must_revalidate`
     // is read as a byte, since a host may store any value in a C `bool`.
@@ -346,12 +350,21 @@ unsafe fn host_response(response: *const mln_resource_response) -> Result<Respon
     let error_message = unsafe { url_rules::c_text(error_message, "error_message") }?;
 
     if fields & !KNOWN_RESOURCE_RESPONSE_FIELDS != 0 {
+        #[cfg(target_family = "wasm")]
+        return Ok(failed("invalid fields"));
+        #[cfg(not(target_family = "wasm"))]
         return Ok(failed("mln_resource_response.fields contains unknown bits"));
     }
     if !(MLN_RESOURCE_RESPONSE_STATUS_OK..=MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED).contains(&status) {
+        #[cfg(target_family = "wasm")]
+        return Ok(failed("invalid status"));
+        #[cfg(not(target_family = "wasm"))]
         return Ok(failed("resource provider returned an unknown response status"));
     }
     if byte_count != 0 && bytes.is_null() {
+        #[cfg(target_family = "wasm")]
+        return Ok(failed("null buffer"));
+        #[cfg(not(target_family = "wasm"))]
         return Ok(failed("resource provider returned a null byte buffer"));
     }
     let set = |bit: u32, unix_ms: i64| (fields & bit != 0).then(|| timestamp(unix_ms));
@@ -365,7 +378,11 @@ unsafe fn host_response(response: *const mln_resource_response) -> Result<Respon
         ..Response::default()
     };
     if status == MLN_RESOURCE_RESPONSE_STATUS_ERROR {
-        let message = if error_message.is_empty() { "resource provider failed" } else { error_message };
+        #[cfg(target_family = "wasm")]
+        let default_msg = "failed";
+        #[cfg(not(target_family = "wasm"))]
+        let default_msg = "resource provider failed";
+        let message = if error_message.is_empty() { default_msg } else { error_message };
         let retry_after = set(MLN_RESOURCE_RESPONSE_RETRY_AFTER, retry_after);
         native.error = Some(Box::new(resource_error(reason, message.to_owned(), retry_after)));
     } else if status == MLN_RESOURCE_RESPONSE_STATUS_OK {
@@ -389,7 +406,7 @@ fn answer(
 ) -> Result<(), Error> {
     let object = REQUESTS.remove(handle)?;
     let request = object.request.lock().take();
-    let request = request.ok_or_else(|| Error::invalid_state("the resource request was answered"))?;
+    let request = request.ok_or_else(|| crate::error::c_err!(InvalidState, "the resource request was answered"))?;
     answer(request).map_err(Error::from)
 }
 
@@ -468,10 +485,10 @@ pub(crate) unsafe extern "C" fn mln_resource_request_set_cancel_callback(
         // SAFETY: the caller's contract.
         let handler = unsafe { abi::read_sized(handler) }?;
         if out_cancelled.is_null() {
-            return Err(Error::invalid_argument("out_cancelled must not be null"));
+            return Err(crate::error::c_err!(InvalidArgument, "out_cancelled must not be null"));
         }
         let Some(callback) = handler.callback else {
-            return Err(Error::invalid_argument("cancel handler requires a callback"));
+            return Err(crate::error::c_err!(InvalidArgument, "cancel handler requires a callback"));
         };
         let registration = Arc::new(Registration::new(
             "cancel handler",
@@ -482,7 +499,7 @@ pub(crate) unsafe extern "C" fn mln_resource_request_set_cancel_callback(
         )?);
         let object = REQUESTS.get(handle)?;
         if object.cancel_registered.swap(true, Ordering::AcqRel) {
-            return Err(Error::invalid_state("the resource request has a cancel callback already"));
+            return Err(crate::error::c_err!(InvalidState, "the resource request has a cancel callback already"));
         }
         let cancel = Arc::clone(&registration);
         let on_cancel = move || {
@@ -520,7 +537,9 @@ pub(crate) unsafe extern "C" fn mln_resource_request_set_cancel_callback(
 /// `mln_resource_request_release()`.
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn mln_resource_request_release(handle: mln_resource_request) {
-    crate::export::catch_and_log(|| drop(release(handle)));
+    crate::export::catch_and_log(|| {
+        let _ = release(handle);
+    });
 }
 
 #[cfg(test)]

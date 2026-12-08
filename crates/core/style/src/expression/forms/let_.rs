@@ -2,13 +2,15 @@
 
 use std::sync::Arc;
 
-use crate::conversion::{Convertible, json_type};
+use crate::conversion::Convertible;
+#[cfg(not(target_family = "wasm"))]
+use crate::conversion::json_type;
 use crate::expression::parse::{Bindings, ParseResult, ParsingContext};
 use crate::expression::{Expr, Node, SharedExpr};
 use crate::feature::Value as FeatureValue;
 
 /// `["let", name, value, ..., result]`.
-#[derive(Clone, PartialEq, mln_wire::Wire)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Let {
     bindings: Bindings,
     result: Expr,
@@ -25,7 +27,7 @@ impl Let {
         let length = value.array_length();
 
         if length < 4 {
-            ctx.error(format!("Expected at least 3 arguments, but found {} instead.", length - 1));
+            ctx.error_expected_args("at least 3 arguments", length - 1);
             return None;
         }
 
@@ -33,20 +35,35 @@ impl Let {
         let mut i = 1;
         while i < length - 1 {
             let Some(name) = value.array_member(i).to_string() else {
-                ctx.error_at(format!("Expected string, but found {} instead.", json_type(&value.array_member(i))), i);
+                ctx.error_at(
+                    crate::error::diag!(
+                        "invalid expression",
+                        "Expected string, but found {} instead.",
+                        json_type(&value.array_member(i))
+                    ),
+                    i,
+                );
                 return None;
             };
 
             let is_valid_name = name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
             if !is_valid_name {
-                ctx.error_at("Variable names must contain only alphanumeric characters or '_'.".to_owned(), 1);
+                ctx.error_str_at(
+                    crate::error::diag_str!(
+                        "invalid expression",
+                        "Variable names must contain only alphanumeric characters or '_'."
+                    ),
+                    1,
+                );
                 return None;
             }
 
             let binding_value = ctx.parse(&value.array_member(i + 1), i + 1, None, None)?;
 
             // The first binding of a name wins.
-            bindings.entry(name).or_insert_with(|| Arc::new(binding_value));
+            if !bindings.contains_key(&name) {
+                bindings.insert(name, Arc::new(binding_value));
+            }
             i += 2;
         }
 
@@ -62,20 +79,18 @@ impl Let {
         visit(&self.result);
     }
 
-    pub(crate) fn serialize(&self) -> FeatureValue {
-        let mut serialized = vec![FeatureValue::String("let".to_owned())];
+    pub(crate) fn serialize_args(&self, serialized: &mut Vec<FeatureValue>) {
         for (name, value) in &self.bindings {
             serialized.push(FeatureValue::String(name.clone()));
             serialized.push(value.serialize());
         }
         serialized.push(self.result.serialize());
-        FeatureValue::Array(serialized)
     }
 }
 
 /// `["var", name]`: the expression its enclosing `let` bound to the name,
 /// which it evaluates in its place.
-#[derive(Clone, PartialEq, mln_wire::Wire)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Var {
     name: String,
     value: SharedExpr,
@@ -95,13 +110,17 @@ impl Var {
 
         let name = if value.array_length() == 2 { value.array_member(1).to_string() } else { None };
         let Some(name) = name else {
-            ctx.error("'var' expression requires exactly one string literal argument.".to_owned());
+            ctx.error_str(crate::error::diag_str!(
+                "invalid expression",
+                "'var' expression requires exactly one string literal argument."
+            ));
             return None;
         };
 
         let Some(binding_value) = ctx.binding(&name) else {
             ctx.error_at(
-                format!(
+                crate::error::diag!(
+                    "invalid expression",
                     r#"Unknown variable "{name}". Make sure "{name}" has been bound in an enclosing "let" expression before using it."#
                 ),
                 1,
@@ -110,9 +129,5 @@ impl Var {
         };
 
         Some(Expr::new(Node::Var(Box::new(Var { name, value: binding_value }))))
-    }
-
-    pub(crate) fn serialize(&self) -> FeatureValue {
-        FeatureValue::Array(vec![FeatureValue::String("var".to_owned()), FeatureValue::String(self.name.clone())])
     }
 }

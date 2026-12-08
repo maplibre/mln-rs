@@ -7,12 +7,12 @@ use ::mln_engine::camera::MapProjection;
 use mln_engine::camera::{
     AxonometricMode, Camera, ConstrainMode, LogicalExtent, MapView, ProjectionMode, ViewProjection, Viewport,
 };
+use mln_engine::exec::sync::Mutex;
 use mln_engine::geo::NorthOrientation;
 use mln_engine::geo::projection::{ProjectedMeters, Projection};
 use mln_style::geo::WrapMode;
 use mln_style::size::Size;
 use mln_style::types::{ProjectionDefinition, ProjectionType};
-use parking_lot::Mutex;
 
 use crate::error::Error;
 use crate::generated::types::{
@@ -37,23 +37,23 @@ fn with_projection<R>(projection: mln_map_projection, call: impl FnOnce(&mut Map
     Ok(call(&mut projection))
 }
 
-fn north_orientation(value: u32) -> Result<NorthOrientation, Error> {
+pub(crate) fn north_orientation(value: u32) -> Result<NorthOrientation, Error> {
     Ok(match value {
         MLN_NORTH_ORIENTATION_UP => NorthOrientation::Upwards,
         MLN_NORTH_ORIENTATION_RIGHT => NorthOrientation::Rightwards,
         MLN_NORTH_ORIENTATION_DOWN => NorthOrientation::Downwards,
         MLN_NORTH_ORIENTATION_LEFT => NorthOrientation::Leftwards,
-        _ => return Err(Error::invalid_argument(format!("north_orientation {value} is invalid"))),
+        _ => return Err(crate::error::c_fmt!(InvalidArgument, "north_orientation {value} is invalid")),
     })
 }
 
-fn constrain_mode(value: u32) -> Result<ConstrainMode, Error> {
+pub(crate) fn constrain_mode(value: u32) -> Result<ConstrainMode, Error> {
     Ok(match value {
         MLN_CONSTRAIN_MODE_NONE => ConstrainMode::None,
         MLN_CONSTRAIN_MODE_HEIGHT_ONLY => ConstrainMode::HeightOnly,
         MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT => ConstrainMode::WidthAndHeight,
         MLN_CONSTRAIN_MODE_SCREEN => ConstrainMode::Screen,
-        _ => return Err(Error::invalid_argument(format!("constrain_mode {value} is invalid"))),
+        _ => return Err(crate::error::c_fmt!(InvalidArgument, "constrain_mode {value} is invalid")),
     })
 }
 
@@ -109,7 +109,7 @@ fn projection_type(value: u32) -> Result<ProjectionType, Error> {
         MLN_PROJECTION_TYPE_MERCATOR => ProjectionType::Mercator,
         MLN_PROJECTION_TYPE_VERTICAL_PERSPECTIVE => ProjectionType::VerticalPerspective,
         MLN_PROJECTION_TYPE_GLOBE => ProjectionType::Globe,
-        _ => return Err(Error::invalid_argument("view projection types must be known")),
+        _ => return Err(crate::error::c_err!(InvalidArgument, "view projection types must be known")),
     })
 }
 
@@ -134,6 +134,7 @@ fn projection_definition(definition: &mln_projection_definition) -> Result<Proje
 
 /// The `mln_map_view` of a map's view. A registered projection draws flat,
 /// which the C view records as Mercator.
+#[inline(never)]
 pub(crate) fn from_map_view(view: &MapView) -> mln_map_view {
     let viewport = &view.viewport;
     let mode = &view.projection_mode;
@@ -211,7 +212,9 @@ pub(crate) unsafe extern "C" fn mln_map_projection_create(
 /// `mln_map_projection_release()`.
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn mln_map_projection_release(projection: mln_map_projection) {
-    crate::export::catch_and_log(|| drop(release(projection)));
+    crate::export::catch_and_log(|| {
+        let _ = release(projection);
+    });
 }
 
 /// Releases `projection`, as `mln_map_projection_release()` does.
@@ -336,7 +339,7 @@ unsafe fn lat_lng_for_pixel(
     wrap_mode: WrapMode,
 ) -> Result<(), Error> {
     if out_coordinate.is_null() {
-        return Err(Error::invalid_argument("out_coordinate must not be null"));
+        return Err(crate::error::c_err!(InvalidArgument, "out_coordinate must not be null"));
     }
     let point = geo::screen_point(point)?;
     let coordinate = with_projection(projection, |projection| projection.lat_lng_for_pixel(&point, wrap_mode))??;
@@ -411,15 +414,19 @@ pub(crate) unsafe extern "C" fn mln_map_projection_pixels_for_lat_lngs(
 ) -> mln_status {
     export!(out_diagnostic, {
         if coordinate_count != 0 && out_points.is_null() {
-            return Err(Error::invalid_argument("out_points must not be null when coordinate_count is nonzero"));
+            return Err(crate::error::c_err!(
+                InvalidArgument,
+                "out_points must not be null when coordinate_count is nonzero"
+            ));
         }
         // SAFETY: the caller's contract.
         let coordinates = unsafe { geo::lat_lngs(coordinates, coordinate_count) }?;
         let points: Vec<mln_screen_point> = with_projection(projection, |projection| {
-            coordinates
-                .iter()
-                .map(|coordinate| geo::from_screen_point(projection.pixel_for_lat_lng(coordinate)))
-                .collect()
+            let mut out = Vec::with_capacity(coordinates.len());
+            for coordinate in &coordinates {
+                out.push(geo::from_screen_point(projection.pixel_for_lat_lng(coordinate)));
+            }
+            out
         })?;
         // SAFETY: the caller's contract: `out_points` has room for as many
         // points as there are coordinates.
@@ -442,15 +449,19 @@ unsafe fn lat_lngs_for_pixels(
     wrap_mode: WrapMode,
 ) -> Result<(), Error> {
     if point_count != 0 && out_coordinates.is_null() {
-        return Err(Error::invalid_argument("out_coordinates must not be null when point_count is nonzero"));
+        return Err(crate::error::c_err!(
+            InvalidArgument,
+            "out_coordinates must not be null when point_count is nonzero"
+        ));
     }
     // SAFETY: the caller's contract.
     let points = unsafe { geo::screen_points(points, point_count) }?;
-    let coordinates = with_projection(projection, |projection| {
-        points
-            .iter()
-            .map(|point| projection.lat_lng_for_pixel(point, wrap_mode).map(geo::from_lat_lng))
-            .collect::<Result<Vec<_>, _>>()
+    let coordinates = with_projection(projection, |projection| -> Result<Vec<mln_lat_lng>, Error> {
+        let mut out = Vec::with_capacity(points.len());
+        for point in &points {
+            out.push(geo::from_lat_lng(projection.lat_lng_for_pixel(point, wrap_mode)?));
+        }
+        Ok(out)
     })??;
     // SAFETY: the caller's contract.
     unsafe { write_all(&coordinates, out_coordinates) };
@@ -509,7 +520,7 @@ pub(crate) unsafe extern "C" fn mln_map_projection_meters_per_pixel_at_latitude(
 ) -> mln_status {
     export!(out_diagnostic, non_null(out_meters_per_pixel), {
         if !(-90.0..=90.0).contains(&latitude) {
-            return Err(Error::invalid_argument("latitude must be finite and within [-90, 90]"));
+            return Err(crate::error::c_err!(InvalidArgument, "latitude must be finite and within [-90, 90]"));
         }
         let meters = with_projection(projection, |projection| projection.meters_per_pixel_at_latitude(latitude))?;
         // SAFETY: non-null, and the caller's contract.
@@ -551,7 +562,7 @@ pub(crate) unsafe extern "C" fn mln_lat_lng_for_projected_meters(
 ) -> mln_status {
     export!(out_diagnostic, non_null(out_coordinate), {
         if !meters.northing.is_finite() || !meters.easting.is_finite() {
-            return Err(Error::invalid_argument("projected meter values must be finite"));
+            return Err(crate::error::c_err!(InvalidArgument, "projected meter values must be finite"));
         }
         let meters = ProjectedMeters::new(meters.northing, meters.easting)?;
         let coordinate = Projection::lat_lng_for_projected_meters(&meters);

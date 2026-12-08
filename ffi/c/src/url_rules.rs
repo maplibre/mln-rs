@@ -9,8 +9,6 @@
 //! in proportion to the pattern's tokens times the URL's bytes, whatever the
 //! pattern.
 
-use std::fmt::Write as _;
-
 use mln_engine::storage::resource::Kind;
 
 use crate::buffer;
@@ -48,14 +46,35 @@ pub(crate) fn abi_kind(kind: Kind) -> mln_resource_kind {
 /// # Safety
 ///
 /// As for [`buffer::bytes`].
+#[inline]
 pub(crate) unsafe fn c_bytes<'a>(view: mln_buffer_view, name: &str) -> Result<&'a [u8], Error> {
+    #[cfg(target_family = "wasm")]
+    let _ = name;
+    // SAFETY: the caller's contract.
+    unsafe {
+        c_bytes_inner(
+            view,
+            #[cfg(not(target_family = "wasm"))]
+            name,
+        )
+    }
+}
+
+#[inline(never)]
+unsafe fn c_bytes_inner<'a>(
+    view: mln_buffer_view,
+    #[cfg(not(target_family = "wasm"))] name: &str,
+) -> Result<&'a [u8], Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
+    #[cfg(not(target_family = "wasm"))]
     if view.size != 0 && view.data.is_null() {
-        return Err(Error::invalid_argument(format!("{name} has null data with a nonzero size")));
+        return Err(crate::error::c_fmt!(InvalidArgument, "{name} has null data with a nonzero size"));
     }
     // SAFETY: the caller's contract.
     let bytes = unsafe { buffer::bytes(view, name) }?;
     if bytes.contains(&0) {
-        return Err(Error::invalid_argument(format!("{name} contains embedded NUL")));
+        return Err(crate::error::c_fmt!(InvalidArgument, "{name} contains embedded NUL"));
     }
     Ok(bytes)
 }
@@ -65,10 +84,27 @@ pub(crate) unsafe fn c_bytes<'a>(view: mln_buffer_view, name: &str) -> Result<&'
 /// # Safety
 ///
 /// As for [`buffer::bytes`].
+#[inline]
 pub(crate) unsafe fn c_text<'a>(view: mln_buffer_view, name: &str) -> Result<&'a str, Error> {
+    #[cfg(target_family = "wasm")]
+    {
+        // SAFETY: the caller's contract. `buffer::text` enforces the same
+        // null-with-nonzero-size, embedded-NUL, and UTF-8 checks.
+        unsafe { buffer::text(view, name) }
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        // SAFETY: the caller's contract.
+        unsafe { c_text_inner(view, name) }
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[inline(never)]
+unsafe fn c_text_inner<'a>(view: mln_buffer_view, name: &str) -> Result<&'a str, Error> {
     // SAFETY: the caller's contract.
     let bytes = unsafe { c_bytes(view, name) }?;
-    core::str::from_utf8(bytes).map_err(|_| Error::invalid_argument(format!("{name} is not valid UTF-8")))
+    core::str::from_utf8(bytes).map_err(|_| crate::error::c_fmt!(InvalidArgument, "{name} is not valid UTF-8"))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,30 +125,15 @@ pub(crate) struct Glob {
 }
 
 impl Glob {
-    /// The tokens that `pattern` compiles into.
-    pub(crate) fn token_count(pattern: &[u8]) -> usize {
-        let mut count = 0;
+    /// Compiles `pattern` into at most `max_tokens` tokens, returning `None`
+    /// if the pattern exceeds the limit.
+    pub(crate) fn parse_bounded(pattern: &[u8], max_tokens: usize) -> Option<Self> {
+        let mut tokens = Vec::new();
         let mut index = 0;
         while index < pattern.len() {
-            match pattern[index] {
-                b'*' => {
-                    while pattern.get(index + 1) == Some(&b'*') {
-                        index += 1;
-                    }
-                }
-                b'\\' if index + 1 < pattern.len() => index += 1,
-                _ => {}
+            if tokens.len() == max_tokens {
+                return None;
             }
-            count += 1;
-            index += 1;
-        }
-        count
-    }
-
-    pub(crate) fn new(pattern: &[u8]) -> Self {
-        let mut tokens = Vec::with_capacity(Self::token_count(pattern));
-        let mut index = 0;
-        while index < pattern.len() {
             let token = match pattern[index] {
                 b'*' => {
                     let start = index;
@@ -131,9 +152,20 @@ impl Glob {
             tokens.push(token);
             index += 1;
         }
-        Self { tokens }
+        Some(Self { tokens })
     }
 
+    #[cfg(test)]
+    pub(crate) fn token_count(pattern: &[u8]) -> usize {
+        Self::parse_bounded(pattern, usize::MAX).map_or(0, |glob| glob.tokens.len())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new(pattern: &[u8]) -> Self {
+        Self::parse_bounded(pattern, usize::MAX).unwrap()
+    }
+
+    #[inline(never)]
     pub(crate) fn matches(&self, candidate: &[u8]) -> bool {
         let tokens = &self.tokens;
         // `states[i]` says whether the first `i` tokens match the bytes seen
@@ -190,8 +222,35 @@ impl UrlPattern {
     /// # Safety
     ///
     /// As for [`buffer::bytes`] on `url`.
+    #[inline]
     unsafe fn new(what: &str, index: usize, kinds: u32, flags: u32, url: mln_buffer_view) -> Result<Self, Error> {
-        let reject = |reason: &str| Error::invalid_argument(format!("{what} {index} {reason}"));
+        #[cfg(target_family = "wasm")]
+        let _ = (what, index);
+        // SAFETY: the caller's contract.
+        unsafe {
+            Self::new_inner(
+                #[cfg(not(target_family = "wasm"))]
+                what,
+                #[cfg(not(target_family = "wasm"))]
+                index,
+                kinds,
+                flags,
+                url,
+            )
+        }
+    }
+
+    #[inline(never)]
+    unsafe fn new_inner(
+        #[cfg(not(target_family = "wasm"))] what: &str,
+        #[cfg(not(target_family = "wasm"))] index: usize,
+        kinds: u32,
+        flags: u32,
+        url: mln_buffer_view,
+    ) -> Result<Self, Error> {
+        #[cfg(target_family = "wasm")]
+        let (what, index) = ("", 0usize);
+        let reject = |reason: &str| crate::error::c_fmt!(InvalidArgument, "{what} {index} {reason}");
         // SAFETY: the caller's contract.
         let url = unsafe { c_bytes(url, "url") }.map_err(|_| reject("has an invalid url"))?;
         if kinds & !KNOWN_RESOURCE_KIND_FLAGS != 0 {
@@ -201,10 +260,13 @@ impl UrlPattern {
             return Err(reject("has unknown flag bits"));
         }
         let matcher = if flags & MLN_URL_MATCH_GLOB != 0 {
-            if Glob::token_count(url) > MAX_GLOB_TOKENS {
-                return Err(reject(&format!("exceeds the glob limit of {MAX_GLOB_TOKENS} tokens")));
-            }
-            Matcher::Glob(Glob::new(url))
+            let Some(glob) = Glob::parse_bounded(url, MAX_GLOB_TOKENS) else {
+                return Err(crate::error::c_fmt!(
+                    InvalidArgument,
+                    "{what} {index} exceeds the glob limit of {MAX_GLOB_TOKENS} tokens"
+                ));
+            };
+            Matcher::Glob(glob)
         } else {
             Matcher::Exact(url.to_vec())
         };
@@ -236,44 +298,81 @@ const _: () = {
     assert!(core::mem::offset_of!(mln_resource_transform_rule, size) == 0);
 };
 
-/// Copies a caller's array of `count` sized elements, stepping by each one's
-/// declared size. An element smaller than this library's struct, or whose
-/// size would misalign the next, is rejected.
+/// Walks a caller's array of `count` sized elements, stepping by each one's
+/// declared size. An element smaller than `elem_size`, or whose size would
+/// misalign the next, is rejected.
 ///
 /// # Safety
 ///
-/// `elements` is null, or points to `count` readable elements, each of the
-/// size it declares.
-unsafe fn sized_elements<T: SizedElement>(
-    elements: *const T,
+/// `elements` is null, or points to `count` readable elements aligned to
+/// `elem_align`, each of the `size: u32` it declares at offset 0.
+#[inline(never)]
+unsafe fn for_each_sized_raw(
+    elements: *const u32,
     count: usize,
-    what: &str,
-    plural: &str,
-    count_name: &str,
-) -> Result<Vec<T>, Error> {
+    elem_size: usize,
+    elem_align: usize,
+    #[cfg(not(target_family = "wasm"))] names: (&str, &str, &str),
+    visit: &mut dyn FnMut(usize, *const u32) -> Result<(), Error>,
+) -> Result<(), Error> {
+    #[cfg(target_family = "wasm")]
+    let (what, plural, count_name) = ("", "", "");
+    #[cfg(not(target_family = "wasm"))]
+    let (what, plural, count_name) = names;
     if count == 0 {
-        return Ok(Vec::new());
+        return Ok(());
     }
     if elements.is_null() {
-        return Err(Error::invalid_argument(format!("{plural} must not be null with a nonzero {count_name}")));
+        return Err(crate::error::c_fmt!(InvalidArgument, "{plural} must not be null with a nonzero {count_name}"));
     }
-    let mut copied = Vec::with_capacity(count.min(1024));
     let mut cursor = elements;
     for index in 0..count {
         // SAFETY: the caller's contract makes the element readable, the
         // checks on the sizes before keep it aligned, and it starts with its
         // `size: u32`.
-        let size = unsafe { cursor.cast::<u32>().read() } as usize;
-        if size < size_of::<T>() || !size.is_multiple_of(align_of::<T>()) {
-            return Err(Error::invalid_argument(format!("{what} {index} has an invalid size")));
+        let size = unsafe { cursor.read() } as usize;
+        if size < elem_size || !size.is_multiple_of(elem_align) {
+            return Err(crate::error::c_fmt!(InvalidArgument, "{what} {index} has an invalid size"));
         }
-        // SAFETY: as above, and the element holds at least a `T`.
-        copied.push(unsafe { cursor.read() });
+        visit(index, cursor)?;
         // SAFETY: the next element starts `size` bytes on, within the
         // caller's array, or just past its end after the last.
         cursor = unsafe { cursor.byte_add(size) };
     }
-    Ok(copied)
+    Ok(())
+}
+
+/// Visits each element of a caller's sized array, without allocating a
+/// temporary `Vec<T>`.
+///
+/// # Safety
+///
+/// `elements` is null, or points to `count` readable elements, each of the
+/// size it declares.
+#[inline]
+unsafe fn for_each_sized<T: SizedElement>(
+    elements: *const T,
+    count: usize,
+    names: (&str, &str, &str),
+    mut visit: impl FnMut(usize, T) -> Result<(), Error>,
+) -> Result<(), Error> {
+    #[cfg(target_family = "wasm")]
+    let _ = names;
+    // SAFETY: the caller's contract, and `for_each_sized_raw` verified alignment and size.
+    unsafe {
+        for_each_sized_raw(
+            elements.cast(),
+            count,
+            size_of::<T>(),
+            align_of::<T>(),
+            #[cfg(not(target_family = "wasm"))]
+            names,
+            &mut |index, ptr| {
+                let value = ptr.cast::<T>().read();
+                visit(index, value)
+            },
+        )
+    }
 }
 
 /// The items of a caller's plain array.
@@ -301,16 +400,16 @@ impl Routes {
     ///
     /// # Safety
     ///
-    /// As for [`sized_elements`], and each route's `url` is a valid view.
+    /// As for [`for_each_sized`], and each route's `url` is a valid view.
     pub(crate) unsafe fn copy(routes: *const mln_resource_route, count: usize) -> Result<Self, Error> {
+        let mut patterns = Vec::with_capacity(count.min(1024));
         // SAFETY: the caller's contract.
-        let routes = unsafe { sized_elements(routes, count, "route", "routes", "route_count") }?;
-        let patterns = routes
-            .iter()
-            .enumerate()
-            // SAFETY: the caller's contract.
-            .map(|(index, route)| unsafe { UrlPattern::new("route", index, route.kinds, route.flags, route.url) })
-            .collect::<Result<_, _>>()?;
+        unsafe {
+            for_each_sized(routes, count, ("route", "routes", "route_count"), |index, route| {
+                patterns.push(UrlPattern::new("route", index, route.kinds, route.flags, route.url)?);
+                Ok(())
+            })?;
+        }
         Ok(Self(patterns))
     }
 
@@ -326,6 +425,7 @@ impl Routes {
 /// # Safety
 ///
 /// As for [`buffer::bytes`] on both views.
+#[inline(never)]
 pub(crate) unsafe fn http_header(name: mln_buffer_view, value: mln_buffer_view) -> Result<(String, String), Error> {
     // SAFETY: the caller's contract.
     let name = unsafe { c_bytes(name, "HTTP header name") }?;
@@ -333,19 +433,20 @@ pub(crate) unsafe fn http_header(name: mln_buffer_view, value: mln_buffer_view) 
     let value = unsafe { c_bytes(value, "HTTP header value") }?;
     let is_token = |byte: &u8| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(byte);
     if name.is_empty() || !name.iter().all(is_token) {
-        return Err(Error::invalid_argument("HTTP header name is not a valid field name"));
+        return Err(crate::error::c_err!(InvalidArgument, "HTTP header name is not a valid field name"));
     }
     if !value.iter().all(|&byte| byte == b'\t' || (byte >= 0x20 && byte != 0x7F)) {
-        return Err(Error::invalid_argument("HTTP header value contains a disallowed control byte"));
+        return Err(crate::error::c_err!(InvalidArgument, "HTTP header value contains a disallowed control byte"));
     }
-    let value =
-        core::str::from_utf8(value).map_err(|_| Error::invalid_argument("HTTP header value must be valid UTF-8"))?;
+    let value = core::str::from_utf8(value)
+        .map_err(|_| crate::error::c_err!(InvalidArgument, "HTTP header value must be valid UTF-8"))?;
     // A field name is ASCII.
     let name = String::from_utf8_lossy(name).into_owned();
     if mln_runtime::is_managed_http_header(&name) {
-        return Err(Error::invalid_argument(format!(
+        return Err(crate::error::c_fmt!(
+            InvalidArgument,
             "HTTP header \"{name}\" is managed by the library or the platform transport"
-        )));
+        ));
     }
     Ok((name, value.to_owned()))
 }
@@ -367,28 +468,30 @@ impl HeaderRules {
     ///
     /// # Safety
     ///
-    /// As for [`sized_elements`], and each rule's `url` and `headers` are
+    /// As for [`for_each_sized`], and each rule's `url` and `headers` are
     /// valid.
     pub(crate) unsafe fn copy(rules: *const mln_http_header_rule, count: usize) -> Result<Self, Error> {
+        let mut copied = Vec::with_capacity(count.min(1024));
         // SAFETY: the caller's contract.
-        let rules = unsafe { sized_elements(rules, count, "header rule", "rules", "rule_count") }?;
-        let mut copied = Vec::with_capacity(rules.len());
-        for (index, rule) in rules.iter().enumerate() {
-            // SAFETY: the caller's contract.
-            let pattern = unsafe { UrlPattern::new("header rule", index, rule.kinds, rule.flags, rule.url) }?;
-            // SAFETY: the caller's contract.
-            let headers: &[mln_http_header] = unsafe {
-                items(rule.headers, rule.header_count, || {
-                    Error::invalid_argument(format!("header rule {index} has null headers with a nonzero header_count"))
-                })
-            }?;
-            let headers = headers
-                .iter()
-                // SAFETY: the caller's contract.
-                .map(|header| unsafe { http_header(header.name, header.value) })
-                .collect::<Result<_, _>>()
-                .map_err(|error| Error::invalid_argument(format!("header rule {index}: {}", error.message())))?;
-            copied.push(HeaderRule { pattern, headers });
+        unsafe {
+            for_each_sized(rules, count, ("header rule", "rules", "rule_count"), |index, rule| {
+                let pattern = UrlPattern::new("header rule", index, rule.kinds, rule.flags, rule.url)?;
+                let headers: &[mln_http_header] = items(rule.headers, rule.header_count, || {
+                    crate::error::c_fmt!(
+                        InvalidArgument,
+                        "header rule {index} has null headers with a nonzero header_count"
+                    )
+                })?;
+                let mut parsed_headers = Vec::with_capacity(headers.len());
+                for header in headers {
+                    let pair = http_header(header.name, header.value).map_err(|error| {
+                        crate::error::c_fmt!(InvalidArgument, "header rule {index}: {}", error.message())
+                    })?;
+                    parsed_headers.push(pair);
+                }
+                copied.push(HeaderRule { pattern, headers: parsed_headers });
+                Ok(())
+            })?;
         }
         Ok(Self(copied))
     }
@@ -418,43 +521,41 @@ impl QueryRules {
     ///
     /// # Safety
     ///
-    /// As for [`sized_elements`], and each rule's `url` and `parameters` are
+    /// As for [`for_each_sized`], and each rule's `url` and `parameters` are
     /// valid.
     pub(crate) unsafe fn copy(rules: *const mln_resource_transform_rule, count: usize) -> Result<Self, Error> {
         const WHAT: &str = "resource transform rule";
+        let mut copied = Vec::with_capacity(count.min(1024));
         // SAFETY: the caller's contract.
-        let rules = unsafe { sized_elements(rules, count, WHAT, "rules", "rule_count") }?;
-        let mut copied = Vec::with_capacity(rules.len());
-        for (index, rule) in rules.iter().enumerate() {
-            // SAFETY: the caller's contract.
-            let pattern = unsafe { UrlPattern::new(WHAT, index, rule.kinds, rule.flags, rule.url) }?;
-            // SAFETY: the caller's contract.
-            let parameters: &[mln_url_query_parameter] = unsafe {
-                items(rule.parameters, rule.parameter_count, || {
-                    Error::invalid_argument(format!(
+        unsafe {
+            for_each_sized(rules, count, (WHAT, "rules", "rule_count"), |index, rule| {
+                let pattern = UrlPattern::new(WHAT, index, rule.kinds, rule.flags, rule.url)?;
+                let parameters: &[mln_url_query_parameter] = items(rule.parameters, rule.parameter_count, || {
+                    crate::error::c_fmt!(
+                        InvalidArgument,
                         "{WHAT} {index} has null parameters with a nonzero parameter_count"
-                    ))
-                })
-            }?;
-            let mut query = String::new();
-            for (number, parameter) in parameters.iter().enumerate() {
-                let reject =
-                    |reason: &str| Error::invalid_argument(format!("{WHAT} {index} parameter {number} has {reason}"));
-                if parameter.name.size == 0 {
-                    return Err(reject("an empty name"));
+                    )
+                })?;
+                let mut query = String::new();
+                for (number, parameter) in parameters.iter().enumerate() {
+                    let reject = |reason: &str| {
+                        crate::error::c_fmt!(InvalidArgument, "{WHAT} {index} parameter {number} has {reason}")
+                    };
+                    if parameter.name.size == 0 {
+                        return Err(reject("an empty name"));
+                    }
+                    let name = c_text(parameter.name, "name").map_err(|_| reject("an invalid name"))?;
+                    let value = c_text(parameter.value, "value").map_err(|_| reject("an invalid value"))?;
+                    if !query.is_empty() {
+                        query.push('&');
+                    }
+                    percent_encode(&mut query, name);
+                    query.push('=');
+                    percent_encode(&mut query, value);
                 }
-                // SAFETY: the caller's contract.
-                let name = unsafe { c_text(parameter.name, "name") }.map_err(|_| reject("an invalid name"))?;
-                // SAFETY: the caller's contract.
-                let value = unsafe { c_text(parameter.value, "value") }.map_err(|_| reject("an invalid value"))?;
-                if !query.is_empty() {
-                    query.push('&');
-                }
-                percent_encode(&mut query, name);
-                query.push('=');
-                percent_encode(&mut query, value);
-            }
-            copied.push(QueryRule { pattern, query });
+                copied.push(QueryRule { pattern, query });
+                Ok(())
+            })?;
         }
         Ok(Self(copied))
     }
@@ -471,12 +572,16 @@ impl QueryRules {
 
 /// Percent-encodes every byte of `text` but RFC 3986's unreserved
 /// characters.
+#[inline(never)]
 fn percent_encode(out: &mut String, text: &str) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
     for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
             out.push(byte as char);
         } else {
-            let _ = write!(out, "%{byte:02X}");
+            out.push('%');
+            out.push(HEX[(byte >> 4) as usize] as char);
+            out.push(HEX[(byte & 0x0f) as usize] as char);
         }
     }
 }

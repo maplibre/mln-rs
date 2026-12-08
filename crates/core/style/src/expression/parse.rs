@@ -1,9 +1,13 @@
+#[cfg(not(target_family = "wasm"))]
 use std::fmt::Write as _;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::collections::VecMap;
-use crate::conversion::{Convertible, json_type};
+use crate::color::ColorSpace;
+use crate::conversion::Convertible;
+#[cfg(not(target_family = "wasm"))]
+use crate::conversion::json_type;
 use crate::expression::forms::assertion::Assertion;
 use crate::expression::forms::at::At;
 use crate::expression::forms::boolean_operator::{parse_all, parse_any};
@@ -11,7 +15,7 @@ use crate::expression::forms::case::Case;
 use crate::expression::forms::coalesce::Coalesce;
 use crate::expression::forms::coercion::Coercion;
 use crate::expression::forms::collator::CollatorExpression;
-use crate::expression::forms::comparison::parse_comparison;
+use crate::expression::forms::comparison::{CmpOp, parse_comparison};
 use crate::expression::forms::compound::parse_compound_expression;
 use crate::expression::forms::distance::Distance;
 use crate::expression::forms::format::FormatExpression;
@@ -28,27 +32,46 @@ use crate::expression::forms::slice::Slice;
 use crate::expression::forms::step::Step;
 use crate::expression::forms::within::Within;
 use crate::expression::functions::Functions;
-use crate::expression::type_::{Type, TypeMismatch, check_subtype};
+use crate::expression::type_::Type;
+#[cfg(not(target_family = "wasm"))]
+use crate::expression::type_::check_subtype;
+#[cfg(target_family = "wasm")]
+use crate::expression::type_::is_subtype;
 use crate::expression::value::Value;
 use crate::expression::zoom_curve::find_zoom_curve;
 use crate::expression::{Dependency, EvaluationContext, Expr, Node};
 
 /// An expression parsing error. `Display` writes `key: message`, or the
 /// message alone when the key is empty.
+#[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Debug, Default, PartialEq, Eq, thiserror::Error)]
 pub struct ParsingError {
     pub message: String,
     pub key: String,
 }
 
+#[cfg(target_family = "wasm")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ParsingError;
+
 impl std::fmt::Display for ParsingError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if !self.key.is_empty() {
-            write!(f, "{}: ", self.key)?;
+        #[cfg(not(target_family = "wasm"))]
+        {
+            if !self.key.is_empty() {
+                write!(f, "{}: ", self.key)?;
+            }
+            f.write_str(&self.message)
         }
-        f.write_str(&self.message)
+        #[cfg(target_family = "wasm")]
+        {
+            f.write_str("parse error")
+        }
     }
 }
+
+#[cfg(target_family = "wasm")]
+impl std::error::Error for ParsingError {}
 
 pub type ParseResult = Option<Expr>;
 
@@ -103,10 +126,14 @@ pub enum TypeAnnotationOption {
 /// against, where in the expression it is, what type is expected there, the
 /// `let` bindings in scope and the errors so far.
 pub struct ParsingContext {
+    #[cfg(not(target_family = "wasm"))]
     key: String,
     expected: Option<Type>,
     scope: Option<Rc<Scope>>,
+    #[cfg(not(target_family = "wasm"))]
     errors: Vec<ParsingError>,
+    #[cfg(target_family = "wasm")]
+    has_error: bool,
     functions: Arc<Functions>,
 }
 
@@ -157,57 +184,101 @@ fn is_constant(expression: &Expr) -> bool {
     children_constant && !expression.has(EVALUATION_INPUTS)
 }
 
-type ParseFunction = fn(&Convertible<'_>, &mut ParsingContext) -> ParseResult;
-
-/// The parser of each expression that isn't a compound expression, by name.
-fn expression_registry(name: &str) -> Option<ParseFunction> {
-    Some(match name {
-        "==" | "!=" | ">" | "<" | ">=" | "<=" => parse_comparison,
-        "all" => parse_all,
-        "any" => parse_any,
-        "array" | "boolean" | "number" | "object" | "string" => Assertion::parse,
-        "at" => At::parse,
-        "in" => In::parse,
-        "case" => Case::parse,
-        "coalesce" => Coalesce::parse,
-        "collator" => CollatorExpression::parse,
-        "distance" => Distance::parse,
-        "format" => FormatExpression::parse,
-        "image" => ImageExpression::parse,
-        "interpolate" | "interpolate-hcl" | "interpolate-lab" | "interpolate-oklch" | "interpolate-oklab" => {
-            parse_interpolate
+macro_rules! special_forms_table {
+    ($(($name:literal, $variant:ident)),* $(,)?) => {
+        #[repr(u8)]
+        #[derive(Clone, Copy)]
+        enum SpecialForm {
+            $($variant,)*
         }
-        "length" => crate::expression::forms::length::parse,
-        "let" => Let::parse,
-        "literal" => Literal::parse,
-        "match" => parse_match,
-        "number-format" => NumberFormat::parse,
-        "step" => Step::parse,
-        "to-boolean" | "to-color" | "to-padding" | "to-number" | "to-string" => Coercion::parse,
-        "var" => Var::parse,
-        "within" => Within::parse,
-        "index-of" => IndexOf::parse,
-        "slice" => Slice::parse,
-        "semiliteral" => Semiliteral::parse,
-        _ => return None,
-    })
+
+        #[cfg(target_family = "wasm")]
+        const SPECIAL_FORM_NAMES: &str = concat!($($name, "\0",)*);
+        #[cfg(target_family = "wasm")]
+        const SPECIAL_FORMS: &[SpecialForm] = &[$(SpecialForm::$variant,)*];
+
+        /// The expression form named by `name`, if it isn't a compound expression.
+        fn special_form(name: &str) -> Option<SpecialForm> {
+            #[cfg(target_family = "wasm")]
+            {
+                let i = SPECIAL_FORM_NAMES.split_terminator('\0').position(|n| n == name)?;
+                SPECIAL_FORMS.get(i).copied()
+            }
+            #[cfg(not(target_family = "wasm"))]
+            {
+                match name {
+                    $($name => Some(SpecialForm::$variant),)*
+                    _ => None,
+                }
+            }
+        }
+    };
 }
+
+special_forms_table![
+    ("==", Eq),
+    ("!=", Ne),
+    (">", Gt),
+    ("<", Lt),
+    (">=", Ge),
+    ("<=", Le),
+    ("all", All),
+    ("any", Any),
+    ("array", AssertArray),
+    ("boolean", AssertBool),
+    ("number", AssertNum),
+    ("object", AssertObj),
+    ("string", AssertStr),
+    ("at", At),
+    ("in", In),
+    ("case", Case),
+    ("coalesce", Coalesce),
+    ("collator", Collator),
+    ("distance", Distance),
+    ("format", Format),
+    ("image", Image),
+    ("interpolate", InterpRgb),
+    ("interpolate-hcl", InterpHcl),
+    ("interpolate-lab", InterpLab),
+    ("interpolate-oklch", InterpOklch),
+    ("interpolate-oklab", InterpOklab),
+    ("length", Length),
+    ("let", Let),
+    ("literal", Literal),
+    ("match", Match),
+    ("number-format", NumberFormat),
+    ("step", Step),
+    ("to-boolean", ToBool),
+    ("to-color", ToColor),
+    ("to-padding", ToPadding),
+    ("to-number", ToNum),
+    ("to-string", ToStr),
+    ("var", Var),
+    ("within", Within),
+    ("index-of", IndexOf),
+    ("slice", Slice),
+    ("semiliteral", Semiliteral),
+];
 
 /// Whether `name` is an expression form, which parses its own arguments,
 /// rather than a function.
 #[must_use]
 pub(crate) fn is_special_form(name: &str) -> bool {
-    expression_registry(name).is_some()
+    special_form(name).is_some()
 }
 
 impl ParsingContext {
     #[must_use]
     pub fn new(functions: &Arc<Functions>) -> Self {
         ParsingContext {
+            #[cfg(not(target_family = "wasm"))]
             key: String::new(),
             expected: None,
             scope: None,
+            #[cfg(not(target_family = "wasm"))]
             errors: Vec::new(),
+            #[cfg(target_family = "wasm")]
+            has_error: false,
             functions: Arc::clone(functions),
         }
     }
@@ -224,6 +295,7 @@ impl ParsingContext {
     }
 
     /// A context at this one's key, with its functions and errors of its own.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn detached(&self) -> Self {
         ParsingContext { key: self.key.clone(), ..ParsingContext::new(&self.functions) }
     }
@@ -238,11 +310,18 @@ impl ParsingContext {
         scope: Option<Rc<Scope>>,
         type_annotation_option: Option<TypeAnnotationOption>,
     ) -> ParseResult {
-        let prev_key_len = self.key.len();
-        let _ = write!(self.key, "[{index}]");
+        #[cfg(not(target_family = "wasm"))]
+        let prev_key_len = {
+            let len = self.key.len();
+            let _ = write!(self.key, "[{index}]");
+            len
+        };
+        #[cfg(target_family = "wasm")]
+        let _ = index;
         let prev_expected = std::mem::replace(&mut self.expected, expected);
         let prev_scope = std::mem::replace(&mut self.scope, scope);
         let result = self.parse_value(value, type_annotation_option);
+        #[cfg(not(target_family = "wasm"))]
         self.key.truncate(prev_key_len);
         self.expected = prev_expected;
         self.scope = prev_scope;
@@ -259,18 +338,54 @@ impl ParsingContext {
     }
 
     #[must_use]
+    pub(crate) fn expected_non_value(&self) -> Option<Type> {
+        self.expected.as_ref().filter(|t| **t != Type::Value).cloned()
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn parse_args(&mut self, value: &Convertible<'_>, start: usize, expected: &Type) -> Option<Vec<Expr>> {
+        let length = value.array_length();
+        let mut parsed = Vec::with_capacity(length.saturating_sub(start));
+        for i in start..length {
+            parsed.push(self.parse(&value.array_member(i), i, Some(expected.clone()), None)?);
+        }
+        Some(parsed)
+    }
+
+    #[must_use]
     pub fn errors(&self) -> Vec<ParsingError> {
-        self.errors.clone()
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.errors.clone()
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            if self.has_error { vec![ParsingError] } else { Vec::new() }
+        }
     }
 
     #[must_use]
     pub(crate) fn has_errors(&self) -> bool {
-        !self.errors.is_empty()
+        #[cfg(not(target_family = "wasm"))]
+        {
+            !self.errors.is_empty()
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.has_error
+        }
     }
 
     #[must_use]
     pub fn combined_errors(&self) -> String {
-        self.errors.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.errors.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            if self.has_error { String::from("parse error") } else { String::new() }
+        }
     }
 
     /// Parse the given style-spec JSON value as an expression.
@@ -297,15 +412,21 @@ impl ParsingContext {
         {
             match find_zoom_curve(p) {
                 Err(err) => {
+                    #[cfg(not(target_family = "wasm"))]
                     self.error(err.message);
+                    #[cfg(target_family = "wasm")]
+                    {
+                        let _ = err;
+                        self.error_static();
+                    }
                     return None;
                 }
                 Ok(Some(_)) => {}
                 Ok(None) => {
-                    self.error(
+                    self.error_str(crate::error::diag_str!(
+                        "invalid zoom expression",
                         r#""zoom" expression may only be used as input to a top-level "step" or "interpolate" expression."#
-                            .to_owned(),
-                    );
+                    ));
                     return None;
                 }
             }
@@ -339,15 +460,41 @@ impl ParsingContext {
 
     /// Check whether `t` is a subtype of `expected`, collecting an error if
     /// not.
-    pub(crate) fn check_type(&mut self, t: &Type) -> Result<(), TypeMismatch> {
+    pub(crate) fn check_type(&mut self, t: &Type) {
         let Some(expected) = &self.expected else {
-            return Ok(());
+            return;
         };
-        let checked = check_subtype(expected, t);
-        if let Err(mismatch) = &checked {
+        #[cfg(target_family = "wasm")]
+        if !is_subtype(expected, t) {
+            self.error_static();
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if let Err(mismatch) = check_subtype(expected, t) {
             self.error(mismatch.to_string());
         }
-        checked
+    }
+
+    /// Check whether `actual` is a subtype of `expected`, recording an error
+    /// at `child` if not. Returns `true` when it is a subtype.
+    pub(crate) fn check_subtype_at(&mut self, expected: &Type, actual: &Type, child: usize) -> bool {
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = child;
+            if is_subtype(expected, actual) {
+                true
+            } else {
+                self.error_static();
+                false
+            }
+        }
+        #[cfg(not(target_family = "wasm"))]
+        match check_subtype(expected, actual) {
+            Err(mismatch) => {
+                self.error_at(mismatch.to_string(), child);
+                false
+            }
+            Ok(()) => true,
+        }
     }
 
     #[must_use]
@@ -355,24 +502,163 @@ impl ParsingContext {
         self.scope.as_ref()?.get(name)
     }
 
-    pub(crate) fn error(&mut self, message: String) {
-        self.errors.push(ParsingError { message, key: self.key.clone() });
+    #[cfg(target_family = "wasm")]
+    #[inline]
+    fn error_static(&mut self) {
+        self.has_error = true;
     }
 
-    pub(crate) fn error_at(&mut self, message: String, child: usize) {
-        self.errors.push(ParsingError { message, key: format!("{}[{}]", self.key, child) });
+    #[cfg_attr(target_family = "wasm", inline)]
+    #[cfg_attr(not(target_family = "wasm"), cold, inline(never))]
+    #[cfg_attr(
+        target_family = "wasm",
+        expect(clippy::needless_pass_by_value, reason = "signature matches native ParsingContext::error")
+    )]
+    pub(crate) fn error(&mut self, message: impl Into<String>) {
+        #[cfg(not(target_family = "wasm"))]
+        self.errors.push(ParsingError { message: message.into(), key: self.key.clone() });
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = message;
+            self.has_error = true;
+        }
     }
 
-    pub(crate) fn error_at2(&mut self, message: String, child: usize, grandchild: usize) {
-        self.errors.push(ParsingError { message, key: format!("{}[{}][{}]", self.key, child, grandchild) });
+    #[cfg(target_family = "wasm")]
+    #[inline]
+    pub(crate) fn error_str(&mut self, _message: &str) {
+        self.error_static();
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn error_str(&mut self, message: &str) {
+        self.error(message.to_owned());
+    }
+
+    #[cfg_attr(target_family = "wasm", inline)]
+    #[cfg_attr(not(target_family = "wasm"), cold, inline(never))]
+    pub(crate) fn error_at(&mut self, message: impl Into<String>, child: usize) {
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (message, child);
+            self.has_error = true;
+        }
+        #[cfg(not(target_family = "wasm"))]
+        self.errors.push(ParsingError { message: message.into(), key: format!("{}[{}]", self.key, child) });
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[inline]
+    pub(crate) fn error_str_at(&mut self, _message: &str, _child: usize) {
+        self.error_static();
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn error_str_at(&mut self, message: &str, child: usize) {
+        self.error_at(message.to_owned(), child);
+    }
+
+    #[cfg_attr(target_family = "wasm", inline)]
+    #[cfg_attr(not(target_family = "wasm"), cold, inline(never))]
+    pub(crate) fn error_at2(&mut self, message: impl Into<String>, child: usize, grandchild: usize) {
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (message, child, grandchild);
+            self.has_error = true;
+        }
+        #[cfg(not(target_family = "wasm"))]
+        self.errors
+            .push(ParsingError { message: message.into(), key: format!("{}[{}][{}]", self.key, child, grandchild) });
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[inline]
+    pub(crate) fn error_str_at2(&mut self, _message: &str, _child: usize, _grandchild: usize) {
+        self.error_static();
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn error_str_at2(&mut self, message: &str, child: usize, grandchild: usize) {
+        self.error_at2(message.to_owned(), child, grandchild);
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[inline]
+    pub(crate) fn error_expected_args(&mut self, _expected: &str, _found: usize) {
+        self.error_static();
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn error_expected_args(&mut self, expected: &str, found: usize) {
+        self.error(format!("Expected {expected}, but found {found} instead."));
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[inline]
+    pub(crate) fn error_expected_at_least(&mut self, _min: usize, _found: usize) {
+        self.error_static();
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn error_expected_at_least(&mut self, min: usize, found: usize) {
+        self.error(format!("Expected at least {min} arguments, but found only {found}."));
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[inline]
+    pub(crate) fn error_expected_type(&mut self, _expected: &str, _found: &Type) {
+        self.error_static();
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn error_expected_type(&mut self, expected: &str, found: &Type) {
+        self.error(format!(
+            "Expected argument of type {expected}, but found {} instead.",
+            crate::expression::type_::to_string(found)
+        ));
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[inline]
+    pub(crate) fn error_expected_arg_type(&mut self, _ordinal: &str, _expected: &str, _found: &Type, _dot: bool) {
+        self.error_static();
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn error_expected_arg_type(&mut self, ordinal: &str, expected: &str, found: &Type, dot: bool) {
+        self.error(format!(
+            "Expected {ordinal} argument to be of type {expected}, but found {} instead{}",
+            crate::expression::type_::to_string(found),
+            if dot { "." } else { "" }
+        ));
+    }
+
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn append_errors(&mut self, ctx: &mut ParsingContext) {
         self.errors.append(&mut ctx.errors);
     }
 
     pub(crate) fn clear_errors(&mut self) {
+        #[cfg(not(target_family = "wasm"))]
         self.errors.clear();
+        #[cfg(target_family = "wasm")]
+        {
+            self.has_error = false;
+        }
     }
 
     /// Parse the given style-spec JSON value as an expression: a literal, or
@@ -385,16 +671,17 @@ impl ParsingContext {
         let parsed = if value.is_array() {
             let length = value.array_length();
             if length == 0 {
-                self.error(
+                self.error_str(crate::error::diag_str!(
+                    "invalid expression",
                     r#"Expected an array with at least one element. If you wanted a literal array, use ["literal", []]."#
-                        .to_owned(),
-                );
+                ));
                 return None;
             }
 
             let Some(op) = value.array_member(0).to_string() else {
                 self.error_at(
-                    format!(
+                    crate::error::diag!(
+                        "invalid expression",
                         r#"Expression name must be a string, but found {} instead. If you wanted a literal array, use ["literal", [...]]."#,
                         json_type(&value.array_member(0))
                     ),
@@ -403,10 +690,95 @@ impl ParsingContext {
                 return None;
             };
 
-            if let Some(parse_function) = expression_registry(&op) {
-                parse_function(value, self)
-            } else {
-                parse_compound_expression(&op, value, self)
+            match special_form(&op) {
+                Some(
+                    form @ (SpecialForm::Eq
+                    | SpecialForm::Ne
+                    | SpecialForm::Gt
+                    | SpecialForm::Lt
+                    | SpecialForm::Ge
+                    | SpecialForm::Le),
+                ) => {
+                    let cmp_op = match form {
+                        SpecialForm::Eq => CmpOp::Eq,
+                        SpecialForm::Ne => CmpOp::Ne,
+                        SpecialForm::Gt => CmpOp::Gt,
+                        SpecialForm::Lt => CmpOp::Lt,
+                        SpecialForm::Ge => CmpOp::Ge,
+                        _ => CmpOp::Le,
+                    };
+                    parse_comparison(cmp_op, value, self)
+                }
+                Some(SpecialForm::All) => parse_all(value, self),
+                Some(SpecialForm::Any) => parse_any(value, self),
+                Some(
+                    form @ (SpecialForm::AssertArray
+                    | SpecialForm::AssertBool
+                    | SpecialForm::AssertNum
+                    | SpecialForm::AssertObj
+                    | SpecialForm::AssertStr),
+                ) => {
+                    let ty = match form {
+                        SpecialForm::AssertArray => None,
+                        SpecialForm::AssertBool => Some(Type::Boolean),
+                        SpecialForm::AssertNum => Some(Type::Number),
+                        SpecialForm::AssertObj => Some(Type::Object),
+                        _ => Some(Type::String),
+                    };
+                    Assertion::parse(ty, value, self)
+                }
+                Some(SpecialForm::At) => At::parse(value, self),
+                Some(SpecialForm::In) => In::parse(value, self),
+                Some(SpecialForm::Case) => Case::parse(value, self),
+                Some(SpecialForm::Coalesce) => Coalesce::parse(value, self),
+                Some(SpecialForm::Collator) => CollatorExpression::parse(value, self),
+                Some(SpecialForm::Distance) => Distance::parse(value, self),
+                Some(SpecialForm::Format) => FormatExpression::parse(value, self),
+                Some(SpecialForm::Image) => ImageExpression::parse(value, self),
+                Some(
+                    form @ (SpecialForm::InterpRgb
+                    | SpecialForm::InterpHcl
+                    | SpecialForm::InterpLab
+                    | SpecialForm::InterpOklch
+                    | SpecialForm::InterpOklab),
+                ) => {
+                    let space = match form {
+                        SpecialForm::InterpRgb => ColorSpace::Rgb,
+                        SpecialForm::InterpHcl => ColorSpace::Hcl,
+                        SpecialForm::InterpLab => ColorSpace::Lab,
+                        SpecialForm::InterpOklch => ColorSpace::Oklch,
+                        _ => ColorSpace::Oklab,
+                    };
+                    parse_interpolate(space, value, self)
+                }
+                Some(SpecialForm::Length) => crate::expression::forms::length::parse(value, self),
+                Some(SpecialForm::Let) => Let::parse(value, self),
+                Some(SpecialForm::Literal) => Literal::parse(value, self),
+                Some(SpecialForm::Match) => parse_match(value, self),
+                Some(SpecialForm::NumberFormat) => NumberFormat::parse(value, self),
+                Some(SpecialForm::Step) => Step::parse(value, self),
+                Some(
+                    form @ (SpecialForm::ToBool
+                    | SpecialForm::ToColor
+                    | SpecialForm::ToPadding
+                    | SpecialForm::ToNum
+                    | SpecialForm::ToStr),
+                ) => {
+                    let ty = match form {
+                        SpecialForm::ToBool => Type::Boolean,
+                        SpecialForm::ToColor => Type::Color,
+                        SpecialForm::ToPadding => Type::Padding,
+                        SpecialForm::ToNum => Type::Number,
+                        _ => Type::String,
+                    };
+                    Coercion::parse(ty, value, self)
+                }
+                Some(SpecialForm::Var) => Var::parse(value, self),
+                Some(SpecialForm::Within) => Within::parse(value, self),
+                Some(SpecialForm::IndexOf) => IndexOf::parse(value, self),
+                Some(SpecialForm::Slice) => Slice::parse(value, self),
+                Some(SpecialForm::Semiliteral) => Semiliteral::parse(value, self),
+                None => parse_compound_expression(&op, value, self),
             }
         } else {
             Literal::parse(value, self)
@@ -427,29 +799,22 @@ impl ParsingContext {
 
         if let Some(expected) = self.expected.clone() {
             let actual = expr.ty();
-            if (expected == Type::String
-                || expected == Type::Number
-                || expected == Type::Boolean
-                || expected == Type::Object
-                || expected.is_array())
-                && actual == Type::Value
+            if matches!(expected, Type::String | Type::Number | Type::Boolean | Type::Object | Type::Array(_))
+                && matches!(actual, Type::Value)
             {
                 expr = annotate(expr, expected, type_annotation_option.unwrap_or(TypeAnnotationOption::Assert));
-            } else if ((expected == Type::Color || expected == Type::Formatted || expected == Type::Image)
-                && (actual == Type::Value || actual == Type::String))
-                || (expected == Type::Padding && (actual == Type::Value || actual == Type::Number || actual.is_array()))
-                || (expected == Type::NumberArray
-                    && (actual == Type::Value || actual == Type::Number || actual.is_array()))
-                || (expected == Type::ColorArray
-                    && (actual == Type::Value || actual == Type::Color || actual == Type::String || actual.is_array()))
-                || (expected == Type::ProjectionDefinition
-                    && (actual == Type::Value || actual == Type::String || actual.is_array()))
-                || (expected == Type::VariableAnchorOffsetCollection && (actual == Type::Value || actual.is_array()))
-            {
+            } else if matches!(
+                (&expected, &actual),
+                (Type::Color | Type::Formatted | Type::Image, Type::Value | Type::String)
+                    | (Type::Padding | Type::NumberArray, Type::Value | Type::Number | Type::Array(_))
+                    | (Type::ColorArray, Type::Value | Type::Color | Type::String | Type::Array(_))
+                    | (Type::ProjectionDefinition, Type::Value | Type::String | Type::Array(_))
+                    | (Type::VariableAnchorOffsetCollection, Type::Value | Type::Array(_))
+            ) {
                 expr = annotate(expr, expected, type_annotation_option.unwrap_or(TypeAnnotationOption::Coerce));
             } else {
-                let t = expr.ty();
-                if self.check_type(&t).is_err() || !self.errors.is_empty() {
+                self.check_type(&actual);
+                if self.has_errors() {
                     return None;
                 }
             }
@@ -459,13 +824,19 @@ impl ParsingContext {
         // immediately and replace it with a literal value in the
         // parsed/compiled result. Expressions that expect an image should not
         // be resolved here so we can later get the available images.
-        if expr.literal_value().is_none() && expr.ty() != Type::Image && is_constant(&expr) {
+        if expr.literal_value().is_none() && !matches!(expr.ty(), Type::Image) && is_constant(&expr) {
             let params = EvaluationContext::from_feature(None);
             let evaluated = expr.evaluate(&params);
             let evaluated = match evaluated {
                 Ok(v) => v,
                 Err(e) => {
+                    #[cfg(not(target_family = "wasm"))]
                     self.error(e.message().to_owned());
+                    #[cfg(target_family = "wasm")]
+                    {
+                        let _ = e;
+                        self.error_static();
+                    }
                     return None;
                 }
             };
@@ -485,7 +856,7 @@ impl ParsingContext {
 /// Parses an expression from JSON text against `functions`.
 #[must_use]
 pub fn create_expression_from_str(expr: &str, functions: &Arc<Functions>) -> Option<Expr> {
-    let document: serde_json::Value = serde_json::from_str(expr).ok()?;
+    let document = crate::conversion::json_write::parse_borrowed(expr).ok()?;
     let mut ctx = ParsingContext::new(functions);
     ctx.parse_expression(&Convertible::from(&document), None)
 }

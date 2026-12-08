@@ -21,14 +21,12 @@ use mln_engine::layer::{BuildCx, EvaluatedLayer};
 use mln_engine::text::atlas::ImagePositions;
 use mln_engine::tile::TileLayer;
 use mln_gfx::AttributeDataType;
-use mln_gfx::texture2d::SamplerState;
-use mln_gfx::types::{TextureFilterType, TextureWrapType};
+use mln_gfx::types::TextureFilterType;
 use mln_style::bitmap::PremultipliedImage;
-use mln_style::collections::VecMap;
 use mln_style::color::Color;
 use mln_style::crs::WorldMapping;
 use mln_style::expression::{Dependency, EvaluationContext, Value, feature_property_keys};
-use mln_style::feature::GeometryTileFeature;
+use mln_style::feature::{GeometryTileFeature, Value as FeatureValue};
 use mln_style::layers::FillExtrusion;
 use mln_style::property::evaluated::Evaluated;
 use mln_style::property::expression::PropertyExpression;
@@ -67,7 +65,7 @@ struct Run {
 
 /// The colors of a `fill-extrusion-color` that reads `["elevation"]`, of the
 /// extrusions of a bucket.
-#[derive(Clone, Debug, mln_wire::Wire)]
+#[derive(Debug, mln_wire::Wire)]
 pub(crate) struct ElevationColors {
     expression: PropertyExpression<Color>,
     default: Color,
@@ -87,7 +85,23 @@ pub(crate) struct ElevationColors {
     keys: Option<Vec<String>>,
     /// The run of each of those values, by the values.
     #[wire(skip)]
-    shared: VecMap<String, Run>,
+    shared: Vec<(Vec<Option<FeatureValue>>, Run)>,
+}
+
+impl Clone for ElevationColors {
+    fn clone(&self) -> Self {
+        // `keys` and `shared` are layout-only deduplication state, matching `#[wire(skip)]`.
+        ElevationColors {
+            expression: self.expression.clone(),
+            default: self.default,
+            zoom: self.zoom,
+            zooms: self.zooms,
+            vertex_data: self.vertex_data.clone(),
+            texels: self.texels.clone(),
+            keys: None,
+            shared: Vec::new(),
+        }
+    }
 }
 
 impl ElevationColors {
@@ -105,8 +119,66 @@ impl ElevationColors {
             zooms,
             vertex_data: InterleavedVertexData::Uninitialized,
             texels: Vec::new(),
-            shared: VecMap::new(),
+            shared: Vec::new(),
         }
+    }
+
+    fn eval_color(
+        &self,
+        feature: &dyn GeometryTileFeature,
+        inputs: &EvaluationContext<'_>,
+        zoom: f32,
+        step: u32,
+        fraction: f32,
+    ) -> [f32; 3] {
+        let context = EvaluationContext {
+            zoom: Some(f64::from(zoom)),
+            feature: Some(feature),
+            elevation: Some((step as f32 + fraction) / STEPS_PER_METER),
+            ..*inputs
+        };
+        let [r, g, b, _] = self.expression.evaluate(&context, self.default).to_premultiplied();
+        [r, g, b]
+    }
+
+    /// Computes one step texel (premultiplied RGB + step-change alpha).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn step_texel(
+        &self,
+        feature: &dyn GeometryTileFeature,
+        inputs: &EvaluationContext<'_>,
+        zoom: f32,
+        step: u32,
+    ) -> [u8; 4] {
+        let distance = |a: [f32; 3], b: [f32; 3]| (a[0] - b[0]).abs().max((a[1] - b[1]).abs()).max((a[2] - b[2]).abs());
+        let here = self.eval_color(feature, inputs, zoom, step, 0.0);
+        let next = self.eval_color(feature, inputs, zoom, step, 1.0);
+        let span = distance(here, next);
+        let alpha = if span < 1.0 / 255.0 {
+            BLENDS
+        } else {
+            let blend =
+                [f32::midpoint(here[0], next[0]), f32::midpoint(here[1], next[1]), f32::midpoint(here[2], next[2])];
+            if distance(self.eval_color(feature, inputs, zoom, step, 0.5), blend) < span / 4.0 {
+                BLENDS
+            } else {
+                // Where the color changes: past `below`, up to `above`.
+                let (mut below, mut above) = (0.0f32, 1.0f32);
+                for _ in 0..8 {
+                    let fraction = f32::midpoint(below, above);
+                    let color = self.eval_color(feature, inputs, zoom, step, fraction);
+                    if distance(color, here) <= distance(color, next) {
+                        below = fraction;
+                    } else {
+                        above = fraction;
+                    }
+                }
+                // Down to a 254th, so that the color at the change is `next`'s, and at
+                // least one, since the color at the step is `here`.
+                (below * 254.0).floor().clamp(1.0, 254.0) as u8
+            }
+        };
+        [(here[0] * 255.0).round() as u8, (here[1] * 255.0).round() as u8, (here[2] * 255.0).round() as u8, alpha]
     }
 
     /// The texels of the steps `steps` of a run of `feature`'s colors, with
@@ -118,26 +190,10 @@ impl ElevationColors {
         inputs: &EvaluationContext<'_>,
     ) -> Vec<u8> {
         let zoom_constant = self.zooms.min == self.zooms.max;
-        let color = |zoom: f32, elevation: f32| {
-            let context = EvaluationContext {
-                zoom: Some(f64::from(zoom)),
-                feature: Some(feature),
-                elevation: Some(elevation),
-                ..*inputs
-            };
-            self.expression.evaluate(&context, self.default)
-        };
-        let step_texel = |zoom: f32, step: u32| {
-            let elevation = |step: f32| step / STEPS_PER_METER;
-            let at = |fraction: f32| color(zoom, elevation(step as f32 + fraction));
-            let (here, next) = (at(0.0), at(1.0));
-            let [r, g, b, _] = texel(&here);
-            [r, g, b, change(&at, &here, &next)]
-        };
         let mut texels = Vec::with_capacity(8 * steps.len());
         for step in steps {
-            let min = step_texel(self.zooms.min, step);
-            let max = if zoom_constant { min } else { step_texel(self.zooms.max, step) };
+            let min = self.step_texel(feature, inputs, self.zooms.min, step);
+            let max = if zoom_constant { min } else { self.step_texel(feature, inputs, self.zooms.max, step) };
             texels.extend_from_slice(&min);
             texels.extend_from_slice(&max);
         }
@@ -165,10 +221,14 @@ impl ElevationColors {
         let most = (MAX_TEXELS / 2) as f32 / STEPS_PER_METER;
         let steps = (top.clamp(0.0, most) * STEPS_PER_METER) as u32 + 2;
         let key = self.keys.as_ref().map(|keys| {
-            let values: Vec<_> = keys.iter().map(|key| feature.value(key)).collect();
-            format!("{values:?}")
+            let mut values = Vec::with_capacity(keys.len());
+            for key in keys {
+                values.push(feature.value(key));
+            }
+            values
         });
-        let shared = key.as_ref().and_then(|key| self.shared.get(key)).copied();
+        let shared_pos = key.as_ref().and_then(|key| self.shared.iter().position(|(k, _)| k == key));
+        let shared = shared_pos.map(|pos| self.shared[pos].1);
         let run = match shared {
             Some(run) if run.steps >= steps => run,
             // The last run grows in place.
@@ -189,8 +249,10 @@ impl ElevationColors {
                 if steps == 0 { Run { start: 0, steps: 1 } } else { Run { start, steps } }
             }
         };
-        if let Some(key) = key {
-            self.shared.insert(key, run);
+        if let Some(pos) = shared_pos {
+            self.shared[pos].1 = run;
+        } else if let Some(key) = key {
+            self.shared.push((key, run));
         }
         let value = [run.start as f32, run.steps as f32];
         buffer.fill(vertices, offset, bytemuck::cast_slice(&value));
@@ -205,54 +267,8 @@ impl ElevationColors {
         let mut data = self.texels.clone();
         data.resize(4 * width * height, 0);
         let image = PremultipliedImage::from_vec(Size::new(width as u32, height as u32), data);
-        let sampler = SamplerState {
-            filter: TextureFilterType::Nearest,
-            wrap_u: TextureWrapType::Clamp,
-            wrap_v: TextureWrapType::Clamp,
-            ..Default::default()
-        };
-        res.image_texture(Rc::new(image), sampler)
+        res.image_texture(Rc::new(image), crate::layers::clamp_sampler(TextureFilterType::Nearest))
     }
-}
-
-/// The premultiplied RGBA texel of `color`.
-fn texel(color: &Color) -> [u8; 4] {
-    color.to_premultiplied().map(|c| (c * 255.0).round() as u8)
-}
-
-/// The alpha of the texel of a step whose color is `here` and the next
-/// step's `next`, of the colors `at` a fraction of the step: [`BLENDS`] where
-/// the color in between is about the blend of the two, or else where it
-/// changes from nearer `here` to nearer `next`.
-fn change(at: &impl Fn(f32) -> Color, here: &Color, next: &Color) -> u8 {
-    let rgb = |color: &Color| {
-        let [r, g, b, _] = color.to_premultiplied();
-        [r, g, b]
-    };
-    let distance = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
-    let (here, next) = (rgb(here), rgb(next));
-    let span = distance(here, next);
-    if span < 1.0 / 255.0 {
-        return BLENDS;
-    }
-    let blend = [0, 1, 2].map(|i| f32::midpoint(here[i], next[i]));
-    if distance(rgb(&at(0.5)), blend) < span / 4.0 {
-        return BLENDS;
-    }
-    // Where the color changes: past `below`, up to `above`.
-    let (mut below, mut above) = (0.0f32, 1.0f32);
-    for _ in 0..8 {
-        let fraction = f32::midpoint(below, above);
-        let color = rgb(&at(fraction));
-        if distance(color, here) <= distance(color, next) {
-            below = fraction;
-        } else {
-            above = fraction;
-        }
-    }
-    // Down to a 254th, so that the color at the change is `next`'s, and at
-    // least one, since the color at the step is `here`.
-    (below * 254.0).floor().clamp(1.0, 254.0) as u8
 }
 
 /// The highest that an extrusion of `feature` in `layer` stands in a tile at
@@ -274,12 +290,15 @@ fn top(
         PropertyValue::Undefined => ends,
         PropertyValue::Constant(height) => ends.max(*height),
         PropertyValue::Expression(expression) => {
-            let stops = expression.zoom_stops().into_iter().map(|stop| stop as f32);
-            [zoom, zoom + 1.0]
-                .into_iter()
-                .chain(stops.filter(|stop| (zoom..zoom + 1.0).contains(stop)))
-                .map(|zoom| expression.evaluate(&context(zoom), 0.0))
-                .fold(ends, f32::max)
+            let mut best =
+                ends.max(expression.evaluate(&context(zoom), 0.0)).max(expression.evaluate(&context(zoom + 1.0), 0.0));
+            for stop in expression.zoom_stops() {
+                let stop = stop as f32;
+                if stop >= zoom && stop < zoom + 1.0 {
+                    best = best.max(expression.evaluate(&context(stop), 0.0));
+                }
+            }
+            best
         }
     }
 }
@@ -291,6 +310,12 @@ fn top(
 pub(crate) enum FillExtrusionColorBinder {
     Plain(PaintPropertyBinder<Color>),
     Elevation(ElevationColors),
+}
+
+impl Default for FillExtrusionColorBinder {
+    fn default() -> Self {
+        FillExtrusionColorBinder::Plain(PaintPropertyBinder::default())
+    }
 }
 
 impl FillExtrusionColorBinder {

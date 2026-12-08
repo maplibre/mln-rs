@@ -42,7 +42,11 @@ const GLYPH_RECT_BUFFER: f32 = 4.0;
 
 /// The total length of `stretches` within `min..max`.
 fn stretch_within(stretches: &[ImageStretch], min: f32, max: f32) -> f32 {
-    stretches.iter().map(|&(start, end)| end.clamp(min, max) - start.clamp(min, max)).sum()
+    let mut sum = 0.0;
+    for &(start, end) in stretches {
+        sum += end.clamp(min, max) - start.clamp(min, max);
+    }
+    sum
 }
 
 /// A position along one axis of an icon's image: `stretch` pixels of its
@@ -86,7 +90,10 @@ impl<'a> StretchAxis<'a> {
         icon_start: f32,
         icon_size: f32,
     ) -> Self {
-        let stretch_size: f32 = stretches.iter().map(|&(start, end)| end - start).sum();
+        let mut stretch_size = 0.0f32;
+        for &(start, end) in stretches {
+            stretch_size += end - start;
+        }
         let fixed_size = image_size - stretch_size;
         let (stretch_offset, stretch_content, fixed_offset, fixed_content) = match content {
             None => (0.0, stretch_size, 0.0, fixed_size),
@@ -203,11 +210,13 @@ pub(crate) fn icon_quads(
         )]
     } else {
         let (x_cuts, y_cuts) = (x.cuts(), y.cuts());
-        x_cuts
-            .windows(2)
-            .flat_map(|x| y_cuts.windows(2).map(move |y| (x, y)))
-            .map(|(x, y)| quad(x[0], y[0], x[1], y[1]))
-            .collect()
+        let mut quads = Vec::with_capacity(x_cuts.len().saturating_sub(1) * y_cuts.len().saturating_sub(1));
+        for x in x_cuts.windows(2) {
+            for y in y_cuts.windows(2) {
+                quads.push(quad(x[0], y[0], x[1], y[1]));
+            }
+        }
+        quads
     }
 }
 
@@ -301,15 +310,17 @@ pub(crate) fn glyph_quads(
                 let offset_correction =
                     Vec2::new(5.0 - Shaping::Y_OFFSET - x_half_width_offset_correction, -y_image_offset_correction);
 
-                corners = corners.map(|p| {
+                for p in &mut corners {
                     // A quarter turn counter-clockwise, with y down.
-                    let d = p - center;
-                    Vec2::new(d.y, -d.x) + center + offset_correction + verticalized_label_offset
-                });
+                    let d = *p - center;
+                    *p = Vec2::new(d.y, -d.x) + center + offset_correction + verticalized_label_offset;
+                }
             }
 
             if let Some(rotation) = text_rotation {
-                corners = corners.map(|p| rotation.rotate(p));
+                for p in &mut corners {
+                    *p = rotation.rotate(*p);
+                }
             }
 
             let [tl, tr, bl, br] = corners;

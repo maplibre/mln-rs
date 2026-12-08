@@ -6,9 +6,9 @@ use std::sync::Arc;
 use mln_style::geo::LatLng;
 use mln_style::range::Range;
 use mln_style::size::Size;
-use parking_lot::Mutex;
 
 use crate::camera::{CameraDelta, CameraOptions, CameraUpdate, TransformState, TransitionEnd};
+use crate::exec::sync::Mutex;
 use crate::geo::ScreenCoordinate;
 
 /// What the recognizer needs from a camera: to read it, and

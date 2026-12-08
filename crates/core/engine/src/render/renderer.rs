@@ -18,12 +18,13 @@ use crate::render::events::{RenderMode, RendererEvent, RendererEvents};
 use crate::render::frame::Frame;
 use crate::render::frame_projection;
 use crate::render::layer_composite::LayerComposite;
-use crate::render::orchestrator::RenderOrchestrator;
+use crate::render::orchestrator::{RenderOrchestrator, fail_gpu};
 use crate::render::paint_parameters::{OpenPass, PaintParameters};
 use crate::render::pass::Pass;
 use crate::render::update_parameters::UpdateParameters;
 use crate::text::GlyphCache;
 use crate::text::local_fonts::LocalGlyphs;
+#[cfg(not(target_family = "wasm"))]
 use crate::worker::worker_codec::RemoteWorkers;
 use crate::{Registry, log_target};
 
@@ -261,6 +262,7 @@ impl Renderer {
     /// Runs the tiles' jobs, and the raster tiles' workers, in
     /// `workers` (by default on the renderer's pool). Set it before the
     /// first render so that every tile uses it.
+    #[cfg(not(target_family = "wasm"))]
     pub fn set_tile_workers(&mut self, workers: RemoteWorkers) {
         self.orchestrator.set_tile_workers(workers);
     }
@@ -504,7 +506,7 @@ impl Renderer {
         self.orchestrator.reduce_memory_use();
         self.encoder.context.destroy_released(gpu);
         if let Err(error) = gpu.flush(true) {
-            tracing::error!(target: log_target::RENDER, error = %error, "Waiting for the GPU failed");
+            crate::log_error!(target: log_target::RENDER, error = %error, "Waiting for the GPU failed");
         }
         report(&mut self.orchestrator, self.events.as_ref());
     }
@@ -626,10 +628,9 @@ impl Encoder {
         parameters.context.destroy_released(gpu);
 
         // - DRAW UPLOAD ---------------------------------------------------
-        let draw_groups = DrawGroups::of(
-            |visit| orchestrator.visit_draw_groups(visit),
-            |tiles| parameters.stencil_clear_tiles(tiles),
-        );
+        let draw_groups = DrawGroups::of(&mut |visit| orchestrator.visit_draw_groups(visit), &mut |tiles| {
+            parameters.stencil_clear_tiles(tiles)
+        });
         parameters.stencil_clear.clone_from(&draw_groups.stencil_clear);
         let cutoffs = orchestrator.pass_cutoffs();
         parameters.depth_test_cutoff = cutoffs.depth_test;
@@ -638,9 +639,13 @@ impl Encoder {
             !frame.transform.view.is_globe() && !frame.transform.view.shows_horizon() && !frame.terrain;
         orchestrator.upload_draws(gpu, parameters.context, draw_groups.count, cutoffs, clip_layer_depth);
         let (proj_state, transform) = (parameters.view, parameters.transform_params);
-        parameters.clip_masks.update(gpu, parameters.context, proj_state.is_globe(), &draw_groups.clip_tiles, |tile| {
-            (transform.projection_data_for_tile(tile, false)).ubo()
-        });
+        parameters.clip_masks.update(
+            gpu,
+            parameters.context,
+            proj_state.is_globe(),
+            &draw_groups.clip_tiles,
+            &|tile| (transform.projection_data_for_tile(tile, false)).ubo(),
+        );
         orchestrator.terrain().upload_drapes(gpu, &mut parameters);
         parameters.layer_composite.update(
             gpu,
@@ -670,7 +675,7 @@ impl Encoder {
         let start_rendering = Instant::now();
         let submitted = parameters.end_pass(gpu).and_then(|()| gpu.flush(false));
         if let Err(error) = &submitted {
-            parameters.context.fail(format!("Submitting the frame failed: {error}"));
+            fail_gpu!(parameters.context, "Submitting the frame failed", error);
             // The writes the submission dropped, of dynamic vertices too,
             // which the next updates write only where they change.
             parameters.context.write_dynamic_vertices_again();
@@ -693,7 +698,13 @@ impl Encoder {
             crate::render::terrain::DrapeRepaint::Immediate => (true, None),
             crate::render::terrain::DrapeRepaint::At(at) => (false, Some(at)),
         };
-        let repaint_at = [frame.repaint_at, drape_repaint_at, prepare_repaint_at].into_iter().flatten().min();
+        let mut repaint_at = frame.repaint_at;
+        if let Some(at) = drape_repaint_at {
+            repaint_at = Some(repaint_at.map_or(at, |prev| prev.min(at)));
+        }
+        if let Some(at) = prepare_repaint_at {
+            repaint_at = Some(repaint_at.map_or(at, |prev| prev.min(at)));
+        }
         let (mode, needs_repaint) =
             (if frame.loaded { RenderMode::Full } else { RenderMode::Partial }, frame.needs_repaint);
         let (placement_changed, started, symbols_started) =
@@ -722,6 +733,10 @@ impl Encoder {
     /// The end of a frame that [`encode`](Self::encode) drew, once its
     /// target handed it off as `handoff`: destroys what the uploads and the
     /// passes replaced, and reports the frame with the rendering stats.
+    #[cfg_attr(
+        target_family = "wasm",
+        expect(clippy::needless_pass_by_value, reason = "DrawnFrame is non-Copy on native")
+    )]
     fn finish(
         &mut self,
         gpu: &mut dyn Gpu,
@@ -793,6 +808,7 @@ impl Encoder {
 /// `image` through `gpu`, which holds the frame's work until it is
 /// submitted, each pass drawing the `num_draw_groups` draw groups at depths
 /// below `depth_range_size`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn draw(
     orchestrator: &mut RenderOrchestrator,
     gpu: &mut dyn Gpu,
@@ -831,7 +847,7 @@ fn draw(
         targets: image.targets,
     };
     if let Err(error) = parameters.begin_pass(gpu, pass) {
-        parameters.context.fail(format!("Beginning the frame's pass failed: {error}"));
+        fail_gpu!(parameters.context, "Beginning the frame's pass failed", &error);
     }
 
     // The sky.
@@ -883,7 +899,7 @@ fn draw(
         targets: TargetFormats { color: image.targets.color, depth_stencil: None },
     };
     if let Err(error) = parameters.present_frame(gpu, present) {
-        parameters.context.fail(format!("Copying the frame into its target failed: {error}"));
+        fail_gpu!(parameters.context, "Copying the frame into its target failed", &error);
     }
 }
 

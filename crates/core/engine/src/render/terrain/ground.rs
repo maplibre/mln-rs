@@ -280,7 +280,7 @@ impl GroundDepth {
         let color = match made {
             Ok(color) => color,
             Err(error) => {
-                context.fail(format!("Making the ground's depth failed: {error}"));
+                context.fail(crate::eng_msg!("Making the ground's depth failed: {error}"));
                 return None;
             }
         };

@@ -2,8 +2,10 @@ use crate::color::{Color, ColorSpace};
 use crate::conversion::Convertible;
 use crate::expression::interpolator::{CubicBezierInterpolator, ExponentialInterpolator, Interpolator};
 use crate::expression::parse::{ParseResult, ParsingContext};
-use crate::expression::stops::{Stops, covering_stops};
-use crate::expression::type_::{self, Type};
+use crate::expression::stops::{Stops, covering_stops, parse_stop_pairs};
+#[cfg(not(target_family = "wasm"))]
+use crate::expression::type_;
+use crate::expression::type_::Type;
 use crate::expression::value::{Value, type_of};
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, EvaluationResult, Expr, Node};
 use crate::feature::Value as FeatureValue;
@@ -12,7 +14,7 @@ use crate::range::Range;
 use crate::types::{ColorArray, NumberArray, VariableAnchorOffsetCollection};
 
 /// The type of an interpolation's outputs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InterpolateOutput {
     Number,
     Color,
@@ -64,7 +66,7 @@ fn interpolate_double(a: f64, b: f64, t: f64) -> f64 {
 
 /// `["interpolate", interpolation, input, label, output, ...]` and its color
 /// space variants.
-#[derive(Clone, PartialEq, mln_wire::Wire)]
+#[derive(Clone, PartialEq)]
 pub struct Interpolate {
     ty: Type,
     interpolator: Interpolator,
@@ -130,18 +132,23 @@ impl Interpolate {
 
     pub(crate) fn each_child<'a>(&'a self, visit: &mut dyn FnMut(&'a Expr)) {
         visit(&self.input);
-        self.stops.values().for_each(visit);
+        for v in self.stops.values() {
+            visit(v);
+        }
     }
 
     /// The stop outputs the input selects, and how far it is between them.
     fn locate(&self, params: &EvaluationContext<'_>) -> EvalResult<Located<'_>> {
         let x = self.input.eval_num(params)?;
         if x.is_nan() {
-            return Err(EvaluationError::new("Input is not a number."));
+            return Err(EvaluationError::new(crate::error::diag_str!("invalid input", "Input is not a number.")));
         }
 
         if self.stops.is_empty() {
-            return Err(EvaluationError::new("No stops in exponential curve."));
+            return Err(EvaluationError::new(crate::error::diag_str!(
+                "invalid stops",
+                "No stops in exponential curve."
+            )));
         }
 
         let it = self.stops.upper_bound(x);
@@ -162,6 +169,7 @@ impl Interpolate {
         })
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn eval_num(&self, params: &EvaluationContext<'_>) -> EvalResult<f64> {
         match self.locate(params)? {
             Located::At(output) => output.eval_num(params),
@@ -171,6 +179,7 @@ impl Interpolate {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn eval_color(&self, params: &EvaluationContext<'_>) -> EvalResult<Color> {
         match self.locate(params)? {
             Located::At(output) => output.eval_color(params),
@@ -190,19 +199,10 @@ impl Interpolate {
         let upper = upper_expr.evaluate(params)?;
 
         if !self.output.holds(&lower) {
-            return Err(EvaluationError::new(format!(
-                "Expected value to be of type {}, but found {} instead.",
-                type_::to_string(&self.output.expression_type()),
-                type_::to_string(&type_of(&lower))
-            )));
+            return Err(EvaluationError::type_mismatch(&self.output.expression_type(), &lower));
         }
-
         if !self.output.holds(&upper) {
-            return Err(EvaluationError::new(format!(
-                "Expected value to be of type {}, but found {} instead.",
-                type_::to_string(&self.output.expression_type()),
-                type_::to_string(&type_of(&upper))
-            )));
+            return Err(EvaluationError::type_mismatch(&self.output.expression_type(), &upper));
         }
         self.interpolate_outputs(&lower, &upper, t)
     }
@@ -244,7 +244,8 @@ impl Interpolate {
                     return Ok(Value::Array(Vec::new()));
                 }
                 let mut result = Vec::with_capacity(a.len());
-                for (ai, bi) in a.iter().zip(b) {
+                for i in 0..a.len().min(b.len()) {
+                    let (ai, bi) = (&a[i], &b[i]);
                     let (Value::Number(ai), Value::Number(bi)) = (ai, bi) else {
                         let item = if matches!(ai, Value::Number(_)) { bi } else { ai };
                         return Err(EvaluationError::type_mismatch(&Type::Number, item));
@@ -257,167 +258,132 @@ impl Interpolate {
         })
     }
 
-    pub(crate) fn serialize(&self) -> FeatureValue {
-        let mut serialized = vec![FeatureValue::String(self.operator().to_owned())];
-
+    pub(crate) fn serialize_args(&self, serialized: &mut Vec<FeatureValue>) {
+        let mut interp = Vec::new();
         match &self.interpolator {
+            Interpolator::Exponential(exponential) if exponential.base == 1.0 => {
+                interp.push(FeatureValue::String("linear".to_owned()));
+            }
             Interpolator::Exponential(exponential) => {
-                if exponential.base == 1.0 {
-                    serialized.push(FeatureValue::Array(vec![FeatureValue::String("linear".to_owned())]));
-                } else {
-                    serialized.push(FeatureValue::Array(vec![
-                        FeatureValue::String("exponential".to_owned()),
-                        FeatureValue::Double(exponential.base),
-                    ]));
-                }
+                interp.push(FeatureValue::String("exponential".to_owned()));
+                interp.push(FeatureValue::Double(exponential.base));
             }
             Interpolator::CubicBezier(cubic_bezier) => {
-                let [x1, y1, x2, y2] = cubic_bezier.control_points();
-                serialized.push(FeatureValue::Array(vec![
-                    FeatureValue::String("cubic-bezier".to_owned()),
-                    FeatureValue::Double(x1),
-                    FeatureValue::Double(y1),
-                    FeatureValue::Double(x2),
-                    FeatureValue::Double(y2),
-                ]));
+                interp.push(FeatureValue::String("cubic-bezier".to_owned()));
+                for pt in cubic_bezier.control_points() {
+                    interp.push(FeatureValue::Double(pt));
+                }
             }
         }
+        serialized.push(FeatureValue::Array(interp));
         serialized.push(self.input.serialize());
         for (k, v) in self.stops.iter() {
             serialized.push(FeatureValue::Double(k));
             serialized.push(v.serialize());
         }
-        FeatureValue::Array(serialized)
     }
 }
 
-/// The label of an interpolate/step stop: a number.
-pub(crate) fn parse_stop_label(value: &Convertible<'_>) -> Option<f64> {
-    value.to_double()
-}
-
-pub(crate) fn parse_interpolate(value: &Convertible<'_>, ctx: &mut ParsingContext) -> ParseResult {
+pub(crate) fn parse_interpolate(
+    color_space: ColorSpace,
+    value: &Convertible<'_>,
+    ctx: &mut ParsingContext,
+) -> ParseResult {
     debug_assert!(value.is_array());
 
     let length = value.array_length();
 
     if length < 2 {
-        ctx.error("Expected an interpolation type expression.".to_owned());
+        ctx.error_str(crate::error::diag_str!("invalid expression", "Expected an interpolation type expression."));
         return None;
     }
 
     let interp = value.array_member(1);
     if !interp.is_array() || interp.array_length() == 0 {
-        ctx.error("Expected an interpolation type expression.".to_owned());
+        ctx.error_str(crate::error::diag_str!("invalid expression", "Expected an interpolation type expression."));
         return None;
     }
-
-    let op = value.array_member(0).to_string();
-    let color_space = match op.as_deref() {
-        Some("interpolate-lab") => ColorSpace::Lab,
-        Some("interpolate-hcl") => ColorSpace::Hcl,
-        Some("interpolate-oklch") => ColorSpace::Oklch,
-        Some("interpolate-oklab") => ColorSpace::Oklab,
-        _ => ColorSpace::Rgb,
-    };
-
-    let mut interpolator: Option<Interpolator> = None;
 
     let interp_name = interp.array_member(0).to_string();
-    if interp_name.as_deref() == Some("linear") {
-        interpolator = Some(ExponentialInterpolator::new(1.0).into());
-    } else if interp_name.as_deref() == Some("exponential") {
-        let mut base = None;
-        if interp.array_length() >= 2 {
-            base = interp.array_member(1).to_double();
+    let interpolator: Interpolator = match interp_name.as_deref() {
+        Some("linear") => ExponentialInterpolator::new(1.0).into(),
+        Some("exponential") => {
+            let base = (interp.array_length() >= 2).then(|| interp.array_member(1).to_double()).flatten();
+            let Some(base) = base else {
+                ctx.error_str_at2(
+                    crate::error::diag_str!("invalid expression", "Exponential interpolation requires a numeric base."),
+                    1,
+                    1,
+                );
+                return None;
+            };
+            ExponentialInterpolator::new(base).into()
         }
-        let Some(base) = base else {
-            ctx.error_at2("Exponential interpolation requires a numeric base.".to_owned(), 1, 1);
-            return None;
-        };
-        interpolator = Some(ExponentialInterpolator::new(base).into());
-    } else if interp_name.as_deref() == Some("cubic-bezier") {
-        let (mut x1, mut y1, mut x2, mut y2) = (None, None, None, None);
-        if interp.array_length() == 5 {
-            x1 = interp.array_member(1).to_double();
-            y1 = interp.array_member(2).to_double();
-            x2 = interp.array_member(3).to_double();
-            y2 = interp.array_member(4).to_double();
+        Some("cubic-bezier") => {
+            let mut pts = [0.0; 4];
+            let mut valid = interp.array_length() == 5;
+            if valid {
+                for (i, slot) in pts.iter_mut().enumerate() {
+                    if let Some(v) = interp.array_member(i + 1).to_double()
+                        && (0.0..=1.0).contains(&v)
+                    {
+                        *slot = v;
+                    } else {
+                        valid = false;
+                        break;
+                    }
+                }
+            }
+            if !valid {
+                ctx.error_str_at(
+                    crate::error::diag_str!(
+                        "invalid expression",
+                        "Cubic bezier interpolation requires four numeric arguments with values between 0 and 1."
+                    ),
+                    1,
+                );
+                return None;
+            }
+            CubicBezierInterpolator::new(pts[0], pts[1], pts[2], pts[3]).into()
         }
-        let in_unit = |v: Option<f64>| v.filter(|v| (0.0..=1.0).contains(v));
-        let (Some(x1), Some(y1), Some(x2), Some(y2)) = (in_unit(x1), in_unit(y1), in_unit(x2), in_unit(y2)) else {
-            ctx.error_at(
-                "Cubic bezier interpolation requires four numeric arguments with values between 0 and 1.".to_owned(),
+        _ => {
+            ctx.error_at2(
+                crate::error::diag!(
+                    "invalid expression",
+                    "Unknown interpolation type {}",
+                    interp_name.as_deref().unwrap_or("")
+                ),
                 1,
+                0,
             );
             return None;
-        };
-        interpolator = Some(CubicBezierInterpolator::new(x1, y1, x2, y2).into());
-    }
-
-    let Some(interpolator) = interpolator else {
-        ctx.error_at2(format!("Unknown interpolation type {}", interp_name.as_deref().unwrap_or("")), 1, 0);
-        return None;
+        }
     };
 
-    let min_args = 4;
-    if length - 1 < min_args {
-        ctx.error(format!("Expected at least 4 arguments, but found only {}.", length - 1));
+    if length - 1 < 4 {
+        ctx.error_expected_at_least(4, length - 1);
         return None;
     }
 
     // [interpolation, interp_type, input, 2 * (n pairs)...]
     if !(length - 1).is_multiple_of(2) {
-        ctx.error("Expected an even number of arguments.".to_owned());
+        ctx.error_str(crate::error::diag_str!("invalid argument count", "Expected an even number of arguments."));
         return None;
     }
 
     let input = ctx.parse(&value.array_member(2), 2, Some(Type::Number), None)?;
 
     let mut stops = Stops::new();
-    let mut output_type: Option<Type> = None;
-    if color_space != ColorSpace::Rgb {
-        output_type = Some(if ctx.expected() == Some(Type::ColorArray) { Type::ColorArray } else { Type::Color });
-    } else if let Some(expected) = ctx.expected()
-        && expected != Type::Value
-    {
-        output_type = Some(expected);
-    }
+    let mut output_type = if color_space == ColorSpace::Rgb {
+        ctx.expected_non_value()
+    } else {
+        Some(if ctx.expected() == Some(Type::ColorArray) { Type::ColorArray } else { Type::Color })
+    };
 
-    let mut previous = f64::NEG_INFINITY;
-
-    let mut i = 3;
-    while i + 1 < length {
-        let Some(label) = parse_stop_label(&value.array_member(i)) else {
-            ctx.error_at(
-                r#"Input/output pairs for "interpolate" expressions must be defined using literal numeric values (not computed expressions) for the input values."#
-                    .to_owned(),
-                i,
-            );
-            return None;
-        };
-
-        if label <= previous {
-            ctx.error_at(
-                r#"Input/output pairs for "interpolate" expressions must be arranged with input values in strictly ascending order."#
-                    .to_owned(),
-                i,
-            );
-            return None;
-        }
-        previous = label;
-
-        let output = ctx.parse(&value.array_member(i + 1), i + 1, output_type.clone(), None)?;
-        if output_type.is_none() {
-            output_type = Some(output.ty());
-        }
-
-        stops.emplace(label, output);
-        i += 2;
-    }
+    parse_stop_pairs(value, 3, "interpolate", &mut stops, &mut output_type, ctx)?;
 
     let Some(output_type) = output_type else {
-        ctx.error(format!("Expected at least 4 arguments, but found only {}.", length - 1));
+        ctx.error_expected_at_least(4, length - 1);
         return None;
     };
 
@@ -441,15 +407,11 @@ pub(crate) fn create_interpolate(
         Type::Padding => InterpolateOutput::Padding,
         Type::ProjectionDefinition => InterpolateOutput::ProjectionDefinition,
         Type::VariableAnchorOffsetCollection => InterpolateOutput::VariableAnchorOffsetCollection,
-        Type::Array(array_type) => {
-            if array_type.item_type != Type::Number || array_type.n.is_none() {
-                ctx.error(format!("Type {} is not interpolatable.", type_::to_string(&ty)));
-                return None;
-            }
+        Type::Array(array_type) if array_type.item_type == Type::Number && array_type.n.is_some() => {
             InterpolateOutput::Array
         }
         _ => {
-            ctx.error(format!("Type {} is not interpolatable.", type_::to_string(&ty)));
+            ctx.error(crate::error::diag!("type error", "Type {} is not interpolatable.", type_::to_string(&ty)));
             return None;
         }
     };

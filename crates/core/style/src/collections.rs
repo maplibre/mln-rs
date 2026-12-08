@@ -15,16 +15,85 @@ use std::borrow::Borrow;
 use std::fmt;
 use std::ops::Index;
 
-/// The position of `key` in the sorted `keys`, or where it would go.
-fn search<K: Borrow<Q>, Q: Ord + ?Sized>(keys: &[K], key: &Q) -> Result<usize, usize> {
-    // An insert past the last key is the common case of building a map in
-    // order, so check that first.
-    match keys.last() {
-        None => return Err(0),
-        Some(last) if last.borrow() < key => return Err(keys.len()),
-        _ => {}
+#[cfg(target_arch = "wasm32")]
+#[inline(never)]
+fn vec_insert<T>(v: &mut Vec<T>, i: usize, item: T) {
+    v.insert(i, item);
+}
+
+#[cfg(target_arch = "wasm32")]
+#[inline(never)]
+fn vec_remove<T>(v: &mut Vec<T>, i: usize) -> T {
+    v.remove(i)
+}
+
+#[cfg(target_arch = "wasm32")]
+#[inline(never)]
+fn vec_remove_drop<T>(v: &mut Vec<T>, i: usize) {
+    let _ = v.remove(i);
+}
+
+#[cfg(target_arch = "wasm32")]
+#[inline(never)]
+fn vec_search_or_insert<K: Ord>(keys: &mut Vec<K>, key: K) -> Result<usize, usize> {
+    let res = search(keys, &key);
+    if let Err(i) = res {
+        vec_insert(keys, i, key);
     }
-    keys.binary_search_by(|k| k.borrow().cmp(key))
+    res
+}
+
+#[cfg(target_arch = "wasm32")]
+#[inline(never)]
+fn vec_replace_or_insert<V>(values: &mut Vec<V>, pos: Result<usize, usize>, value: V) -> Option<V> {
+    match pos {
+        Ok(i) => Some(std::mem::replace(&mut values[i], value)),
+        Err(i) => {
+            vec_insert(values, i, value);
+            None
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[inline(never)]
+fn binary_search_idx(len: usize, cmp: &mut dyn FnMut(usize) -> std::cmp::Ordering) -> Result<usize, usize> {
+    let mut size = len;
+    let mut base = 0;
+    while size > 1 {
+        let half = size / 2;
+        let mid = base + half;
+        base = if cmp(mid) == std::cmp::Ordering::Greater { base } else { mid };
+        size -= half;
+    }
+    if size == 0 {
+        return Err(0);
+    }
+    match cmp(base) {
+        std::cmp::Ordering::Equal => Ok(base),
+        std::cmp::Ordering::Less => Err(base + 1),
+        std::cmp::Ordering::Greater => Err(base),
+    }
+}
+
+/// The position of `key` in the sorted `keys`, or where it would go.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn search<K: Borrow<Q>, Q: Ord + ?Sized>(keys: &[K], key: &Q) -> Result<usize, usize> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        binary_search_idx(keys.len(), &mut |i| keys[i].borrow().cmp(key))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // An insert past the last key is the common case of building a map in
+        // order, so check that first.
+        match keys.last() {
+            None => return Err(0),
+            Some(last) if last.borrow() < key => return Err(keys.len()),
+            _ => {}
+        }
+        keys.binary_search_by(|k| k.borrow().cmp(key))
+    }
 }
 
 /// An ordered map kept as sorted vectors of keys and of values (module docs).
@@ -42,6 +111,7 @@ pub(crate) type IterMut<'a, K, V> = std::iter::Zip<std::slice::Iter<'a, K>, std:
 pub type IntoIter<K, V> = std::iter::Zip<std::vec::IntoIter<K>, std::vec::IntoIter<V>>;
 
 impl<K, V> Default for VecMap<K, V> {
+    #[inline]
     fn default() -> Self {
         Self::new()
     }
@@ -54,9 +124,16 @@ impl<K: fmt::Debug, V: fmt::Debug> fmt::Debug for VecMap<K, V> {
 }
 
 impl<K, V> VecMap<K, V> {
+    #[inline]
     #[must_use]
     pub const fn new() -> Self {
         VecMap { keys: Vec::new(), values: Vec::new() }
+    }
+
+    #[must_use]
+    pub(crate) fn from_sorted_unique(keys: Vec<K>, values: Vec<V>) -> Self {
+        debug_assert_eq!(keys.len(), values.len());
+        VecMap { keys, values }
     }
 
     #[must_use]
@@ -78,7 +155,7 @@ impl<K, V> VecMap<K, V> {
         self.keys.iter().zip(self.values.iter())
     }
 
-    pub(crate) fn iter_mut(&mut self) -> IterMut<'_, K, V> {
+    pub fn iter_mut(&mut self) -> IterMut<'_, K, V> {
         self.keys.iter().zip(self.values.iter_mut())
     }
 
@@ -88,6 +165,11 @@ impl<K, V> VecMap<K, V> {
 
     pub fn values(&self) -> std::slice::Iter<'_, V> {
         self.values.iter()
+    }
+
+    #[must_use]
+    pub fn into_values(self) -> std::vec::IntoIter<V> {
+        self.values.into_iter()
     }
 
     /// The entry at `index` in key order.
@@ -108,6 +190,26 @@ impl<K, V> VecMap<K, V> {
     /// Keeps the entries for which `f` returns true, visiting them in key
     /// order.
     pub fn retain(&mut self, mut f: impl FnMut(&K, &mut V) -> bool) {
+        #[cfg(target_arch = "wasm32")]
+        self.retain_dyn(&mut f);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut kept = 0;
+            for i in 0..self.keys.len() {
+                if f(&self.keys[i], &mut self.values[i]) {
+                    self.keys.swap(kept, i);
+                    self.values.swap(kept, i);
+                    kept += 1;
+                }
+            }
+            self.keys.truncate(kept);
+            self.values.truncate(kept);
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    #[inline(never)]
+    fn retain_dyn(&mut self, f: &mut dyn FnMut(&K, &mut V) -> bool) {
         let mut kept = 0;
         for i in 0..self.keys.len() {
             if f(&self.keys[i], &mut self.values[i]) {
@@ -133,18 +235,20 @@ impl<K: Ord, V> VecMap<K, V> {
     where
         K: Borrow<Q>,
     {
-        self.search(key).ok().map(|i| &self.values[i])
+        self.values.get(self.search(key).ok()?)
     }
 
     pub fn get_mut<Q: Ord + ?Sized>(&mut self, key: &Q) -> Option<&mut V>
     where
         K: Borrow<Q>,
     {
-        self.search(key).ok().map(|i| &mut self.values[i])
+        let i = self.search(key).ok()?;
+        self.values.get_mut(i)
     }
 
     /// The position of `key`'s entry in key order, which stays its position
     /// until an entry is inserted or removed.
+    #[inline]
     #[must_use]
     pub fn index_of<Q: Ord + ?Sized>(&self, key: &Q) -> Option<usize>
     where
@@ -153,6 +257,7 @@ impl<K: Ord, V> VecMap<K, V> {
         self.search(key).ok()
     }
 
+    #[inline]
     pub fn contains_key<Q: Ord + ?Sized>(&self, key: &Q) -> bool
     where
         K: Borrow<Q>,
@@ -163,6 +268,12 @@ impl<K: Ord, V> VecMap<K, V> {
     /// Like `BTreeMap::insert`, keeps the key already in the map when there
     /// is one.
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let pos = vec_search_or_insert(&mut self.keys, key);
+            vec_replace_or_insert(&mut self.values, pos, value)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         match self.search(&key) {
             Ok(i) => Some(std::mem::replace(&mut self.values[i], value)),
             Err(i) => {
@@ -172,7 +283,14 @@ impl<K: Ord, V> VecMap<K, V> {
         }
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline)]
     fn insert_at(&mut self, i: usize, key: K, value: V) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            vec_insert(&mut self.keys, i, key);
+            vec_insert(&mut self.values, i, value);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         if i == self.keys.len() {
             self.keys.push(key);
             self.values.push(value);
@@ -186,9 +304,19 @@ impl<K: Ord, V> VecMap<K, V> {
     where
         K: Borrow<Q>,
     {
-        self.remove_entry(key).map(|(_, v)| v)
+        #[cfg(target_arch = "wasm32")]
+        {
+            let i = self.search(key).ok()?;
+            vec_remove_drop(&mut self.keys, i);
+            Some(vec_remove(&mut self.values, i))
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.remove_entry(key).map(|(_, v)| v)
+        }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn remove_entry<Q: Ord + ?Sized>(&mut self, key: &Q) -> Option<(K, V)>
     where
         K: Borrow<Q>,
@@ -226,9 +354,12 @@ impl<K: Ord, V> VecMap<K, V> {
 impl<K: Ord, V> Extend<(K, V)> for VecMap<K, V> {
     fn extend<I: IntoIterator<Item = (K, V)>>(&mut self, iter: I) {
         let iter = iter.into_iter();
-        let (additional, _) = iter.size_hint();
-        self.keys.reserve(additional);
-        self.values.reserve(additional);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (additional, _) = iter.size_hint();
+            self.keys.reserve(additional);
+            self.values.reserve(additional);
+        }
         for (k, v) in iter {
             self.insert(k, v);
         }
@@ -356,22 +487,20 @@ impl<K: Ord + Borrow<Q>, Q: Ord + ?Sized, V> Index<&Q> for VecMap<K, V> {
 }
 
 impl<K: mln_wire::Wire + Ord, V: mln_wire::Wire> mln_wire::Wire for VecMap<K, V> {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn write(&self, w: &mut mln_wire::Writer<'_>) {
-        self.len().write(w);
-        for (k, v) in self {
-            k.write(w);
-            v.write(w);
-        }
+        mln_wire::write_seq(w, &self.keys);
+        mln_wire::write_seq(w, &self.values);
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
-        let len = r.length()?;
-        let mut map = VecMap::new();
-        for _ in 0..len {
-            let k = K::read(r)?;
-            map.insert(k, V::read(r)?);
+        let keys = mln_wire::read_seq::<K>(r)?;
+        let values = mln_wire::read_seq::<V>(r)?;
+        if keys.len() != values.len() || keys.windows(2).any(|w| w[0] >= w[1]) {
+            return r.fail("invalid map");
         }
-        Some(map)
+        Some(VecMap { keys, values })
     }
 }
 
@@ -416,6 +545,15 @@ impl<T> VecSet<T> {
     pub fn iter(&self) -> std::slice::Iter<'_, T> {
         self.items.iter()
     }
+
+    #[must_use]
+    pub fn first(&self) -> Option<&T> {
+        self.items.first()
+    }
+
+    pub fn retain(&mut self, f: impl FnMut(&T) -> bool) {
+        self.items.retain(f);
+    }
 }
 
 impl<T: Ord> VecSet<T> {
@@ -429,6 +567,11 @@ impl<T: Ord> VecSet<T> {
     /// Like `BTreeSet::insert`, keeps the item already in the set when there
     /// is one, and returns whether `value` was new.
     pub fn insert(&mut self, value: T) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            vec_search_or_insert(&mut self.items, value).is_err()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         match search(&self.items, &value) {
             Ok(_) => false,
             Err(i) if i == self.items.len() => {
@@ -446,9 +589,19 @@ impl<T: Ord> VecSet<T> {
     where
         T: Borrow<Q>,
     {
-        self.take(value).is_some()
+        #[cfg(target_arch = "wasm32")]
+        {
+            let Some(i) = search(&self.items, value).ok() else { return false };
+            vec_remove_drop(&mut self.items, i);
+            true
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.take(value).is_some()
+        }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn take<Q: Ord + ?Sized>(&mut self, value: &Q) -> Option<T>
     where
         T: Borrow<Q>,
@@ -510,7 +663,11 @@ impl<T: mln_wire::Wire + Ord> mln_wire::Wire for VecSet<T> {
     }
 
     fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
-        Some(mln_wire::read_seq::<T>(r)?.into_iter().collect())
+        let items = mln_wire::read_seq::<T>(r)?;
+        if items.windows(2).any(|w| w[0] >= w[1]) {
+            return r.fail("invalid set");
+        }
+        Some(VecSet { items })
     }
 }
 

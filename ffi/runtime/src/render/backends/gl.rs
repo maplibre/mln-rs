@@ -13,11 +13,13 @@ use mln_style::error::Error;
 #[cfg(has_gl_device)]
 use super::adapter_index;
 use crate::render::gfx_error;
+#[cfg(any(not(target_family = "wasm"), all(has_webgl, has_wasm_webgpu)))]
+use crate::render::local::Borrowed;
 #[cfg(has_gl_exported)]
 use crate::render::local::Exported;
 #[cfg(has_gl_window)]
 use crate::render::local::overlay_of;
-use crate::render::local::{BackendRef, Borrowed, FramesInit, Gfx, LocalBackend, gfx, presenting};
+use crate::render::local::{BackendGfx, BackendRef, FramesInit, LocalBackend, gfx, presenting};
 #[cfg(any(has_gl_device, has_webgl, has_gl_exported))]
 use crate::render::target::Device;
 #[cfg(has_gl_device)]
@@ -62,7 +64,7 @@ impl Device {
     /// `context` isn't a `WebGL2RenderingContext`.
     pub fn web_gl(context: &wasm_bindgen::JsValue) -> Result<Device, Error> {
         let context = wasm_bindgen::JsCast::dyn_ref::<web_sys::WebGl2RenderingContext>(context)
-            .ok_or_else(|| Error::invalid_argument("a WebGL device wraps a WebGL2RenderingContext"))?;
+            .ok_or_else(|| crate::rt_err!(InvalidArgument, "a WebGL device wraps a WebGL2RenderingContext"))?;
         Ok(Device::WebGl(Some(mln_gl::WebGlDevice::new(context.clone()))))
     }
 }
@@ -131,7 +133,10 @@ pub(in super::super) fn create_device(options: DeviceOptions) -> Result<Device, 
 #[cfg(has_native_gl)]
 pub(in super::super) fn borrowed_sync_kinds_native(device: &mln_gl::Device) -> Result<SyncPlan, Error> {
     if !device.is_host() {
-        return Err(Error::unsupported("an OpenGL ring renders on a device in the share group of the host's context"));
+        return Err(crate::rt_err!(
+            Unsupported,
+            "an OpenGL ring renders on a device in the share group of the host's context"
+        ));
     }
     Ok(mln_gl::BorrowedTextures::sync_kinds())
 }
@@ -139,7 +144,7 @@ pub(in super::super) fn borrowed_sync_kinds_native(device: &mln_gl::Device) -> R
 #[cfg(has_webgl)]
 pub(in super::super) fn borrowed_sync_kinds_webgl(device: Option<&mln_gl::WebGlDevice>) -> Result<SyncPlan, Error> {
     if device.is_none() {
-        return Err(Error::unsupported("a WebGL ring renders on a device that wraps your WebGL2 context"));
+        return Err(crate::rt_err!(Unsupported, "a WebGL ring renders on a device that wraps your WebGL2 context"));
     }
     Ok(mln_gl::BorrowedTextures::sync_kinds())
 }
@@ -152,6 +157,10 @@ pub(in super::super) fn export_plan(device: &mln_gl::Device, ring: &ExportedRing
 
 impl LocalBackend for mln_gl::RendererBackend {
     type RingTextures = mln_gl::BorrowedTextures;
+    #[cfg(all(has_webgl, not(has_wasm_webgpu)))]
+    type SurfaceTarget = mln_gl::CanvasTarget;
+    #[cfg(all(has_webgl, not(has_wasm_webgpu)))]
+    type BorrowedTarget = mln_gl::BorrowedTarget;
 
     fn ring_textures(ring: RingKind) -> Option<Self::RingTextures> {
         match ring {
@@ -164,8 +173,14 @@ impl LocalBackend for mln_gl::RendererBackend {
         BackendRef::Gl(self)
     }
 
+    #[cfg(any(not(target_family = "wasm"), all(has_webgl, has_wasm_webgpu)))]
     fn borrowed(&mut self, textures: Self::RingTextures, producer: SyncKind) -> Result<Box<dyn Borrowed<Self>>, Error> {
         Ok(Box::new(mln_gl::BorrowedTarget::new(self, textures, producer).map_err(gfx_error)?))
+    }
+
+    #[cfg(all(has_webgl, not(has_wasm_webgpu)))]
+    fn borrowed(&mut self, textures: Self::RingTextures, producer: SyncKind) -> Result<Self::BorrowedTarget, Error> {
+        mln_gl::BorrowedTarget::new(self, textures, producer).map_err(gfx_error)
     }
 
     #[cfg(has_gl_exported)]
@@ -182,7 +197,10 @@ impl LocalBackend for mln_gl::RendererBackend {
 }
 
 #[cfg(has_native_gl)]
-pub(in super::super) fn new_gfx_native(device: &mln_gl::Device, init: FramesInit<'_>) -> Result<Box<dyn Gfx>, Error> {
+pub(in super::super) fn new_gfx_native(
+    device: &mln_gl::Device,
+    init: FramesInit<'_>,
+) -> Result<Box<BackendGfx<mln_gl::RendererBackend>>, Error> {
     gfx(mln_gl::RendererBackend::new(device).map_err(gfx_error)?, init)
 }
 
@@ -190,14 +208,17 @@ pub(in super::super) fn new_gfx_native(device: &mln_gl::Device, init: FramesInit
 pub(in super::super) fn new_gfx_webgl(
     device: Option<&mln_gl::WebGlDevice>,
     init: FramesInit<'_>,
-) -> Result<Box<dyn Gfx>, Error> {
+) -> Result<Box<BackendGfx<mln_gl::RendererBackend>>, Error> {
     if let Some(device) = device {
         gfx(mln_gl::RendererBackend::from_web_gl(device), init)
     } else if matches!(init, FramesInit::Offscreen(_)) {
         gfx(mln_gl::RendererBackend::offscreen_web_gl().map_err(gfx_error)?, init)
     } else {
         drop(init);
-        Err(Error::unsupported("WebGL2 renders into a canvas, or into borrowed textures on a wrapped WebGL2 context"))
+        Err(crate::rt_err!(
+            Unsupported,
+            "WebGL2 renders into a canvas, or into borrowed textures on a wrapped WebGL2 context"
+        ))
     }
 }
 
@@ -207,9 +228,9 @@ pub(in super::super) fn host_surface_gfx(
     host: mln_gl::HostSurface,
     overlay: Option<&SurfaceOverlay>,
     size: mln_gfx::Size,
-) -> Result<Box<dyn Gfx>, Error> {
+) -> Result<Box<BackendGfx<mln_gl::RendererBackend>>, Error> {
     if overlay.is_some() {
-        return Err(Error::unsupported("a host's EGL surface takes no overlay"));
+        return Err(crate::rt_err!(Unsupported, "a host's EGL surface takes no overlay"));
     }
     let (backend, target) = mln_gl::HostSurfaceTarget::with_backend(device, host, size).map_err(gfx_error)?;
     Ok(presenting(backend, target))
@@ -221,7 +242,7 @@ pub(in super::super) fn window_surface_gfx(
     overlay: Option<SurfaceOverlay>,
     size: mln_gfx::Size,
     cap_frame_rate: bool,
-) -> Result<Box<dyn Gfx>, Error> {
+) -> Result<Box<BackendGfx<mln_gl::RendererBackend>>, Error> {
     let overlay = overlay_of(overlay, |overlay| match overlay {
         SurfaceOverlay::Gl(overlay) => Ok(overlay),
         other => Err(other),
@@ -237,7 +258,7 @@ pub(in super::super) fn web_canvas_gfx(
     wrapped: Option<&mln_gl::WebGlDevice>,
     canvas: wasm_bindgen::JsValue,
     size: mln_gfx::Size,
-) -> Result<Box<dyn Gfx>, Error> {
+) -> Result<Box<BackendGfx<mln_gl::RendererBackend>>, Error> {
     use wasm_bindgen::JsCast as _;
     // WebGL draws no overlay.
     let canvas = match canvas.dyn_into::<web_sys::OffscreenCanvas>() {

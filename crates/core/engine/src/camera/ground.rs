@@ -7,6 +7,7 @@ use mln_style::error::Error;
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::geometry::Point;
 
+use crate::camera::mat::dmat4_project_point3;
 use crate::camera::vertical_perspective_projection::VerticalPerspectiveProjection;
 use crate::camera::{Elevation, View};
 use crate::geo::ScreenCoordinate;
@@ -143,8 +144,8 @@ impl View {
         // The line of sight from the near plane to the far plane.
         let inverse = self.inverse_globe_view_projection_matrix();
         let ndc = DVec2::new(point.x / f64::from(size.width) * 2.0 - 1.0, point.y / f64::from(size.height) * 2.0 - 1.0);
-        let near = inverse.project_point3(ndc.extend(-1.0));
-        let along = inverse.project_point3(ndc.extend(1.0)) - near;
+        let near = dmat4_project_point3(&inverse, ndc.extend(-1.0));
+        let along = dmat4_project_point3(&inverse, ndc.extend(1.0)) - near;
         if !(near.is_finite() && along.is_finite()) {
             return None;
         }
@@ -174,7 +175,7 @@ impl View {
             self.center(WrapMode::Unwrapped).latitude(),
         );
         let band_px = (point_at(start).normalize() - point_at(end).normalize()).length() * globe_radius;
-        march(start, end, band_px / STEP_PX, BISECTION_PX * (end - start) / band_px, sample)
+        march(start, end, band_px / STEP_PX, BISECTION_PX * (end - start) / band_px, &sample)
     }
 
     /// Where the line from `near` to `far`, each a Web Mercator point at
@@ -210,7 +211,7 @@ impl View {
             Some((point, ground.surface_at(point.truncate())?))
         };
         let length_px = along.truncate().length() * Projection::world_size(self.scale());
-        march(start, end, length_px * (end - start) / STEP_PX, BISECTION_PX / length_px, sample)
+        march(start, end, length_px * (end - start) / STEP_PX, BISECTION_PX / length_px, &sample)
     }
 }
 
@@ -221,14 +222,14 @@ impl View {
 /// was drawn. It samples the line `steps` times, at most 512, spaced closer
 /// toward `start` where it would take more, and bisects the first step that
 /// ends under the ground to within `tolerance` of the parameter.
+#[cfg_attr(target_family = "wasm", inline(never))]
 fn march(
     start: f64,
     end: f64,
     steps: f64,
     tolerance: f64,
-    sample: impl Fn(f64) -> Option<(DVec3, f64)>,
+    sample: &dyn Fn(f64) -> Option<(DVec3, f64)>,
 ) -> Option<GroundHit> {
-    let surface = |t: f64| sample(t).map(|(_, surface)| surface);
     let below = |t: f64| sample(t).is_some_and(|(point, surface)| point.z <= surface + HIT_EPSILON);
 
     let steps = steps.ceil();
@@ -261,10 +262,7 @@ fn march(
                 }
             }
             // `hi` is under drawn ground.
-            let height_at = |t: f64| sample(t).map_or(f64::NAN, |(point, _)| point.z);
-            let (t, height) =
-                refine(lo, hi, height_at, surface).unwrap_or_else(|| (hi, surface(hi).unwrap_or_default()));
-            let point = sample(t).map_or(DVec3::NAN, |(point, _)| point);
+            let (point, height) = refine(lo, hi, sample).unwrap_or_else(|| sample(hi).unwrap_or((DVec3::NAN, 0.0)));
             return Some(GroundHit { world: point.truncate(), height });
         }
         previous = t;
@@ -294,11 +292,13 @@ fn sphere_crossings(origin: DVec3, along: DVec3, radius: f64) -> Option<(f64, f6
 /// heights `z` crosses the `surface`, taking both as straight between them,
 /// and the surface's height there; `None` where the surface isn't drawn at
 /// `lo` or where it would be.
-fn refine(lo: f64, hi: f64, z: impl Fn(f64) -> f64, surface: impl Fn(f64) -> Option<f64>) -> Option<(f64, f64)> {
-    let over_lo = z(lo) - surface(lo)?;
-    let over_hi = z(hi) - surface(hi)?;
+fn refine(lo: f64, hi: f64, sample: &dyn Fn(f64) -> Option<(DVec3, f64)>) -> Option<(DVec3, f64)> {
+    let (p_lo, s_lo) = sample(lo)?;
+    let (p_hi, s_hi) = sample(hi)?;
+    let over_lo = p_lo.z - s_lo;
+    let over_hi = p_hi.z - s_hi;
     let t = if over_lo > over_hi { (lo + over_lo * (hi - lo) / (over_lo - over_hi)).clamp(lo, hi) } else { hi };
-    Some((t, surface(t)?))
+    sample(t)
 }
 
 #[cfg(test)]

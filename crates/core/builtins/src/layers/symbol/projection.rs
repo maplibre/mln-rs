@@ -3,11 +3,11 @@
 // instanced: each glyph has four dynamic vertices.
 
 use std::f32::consts::PI;
-use std::iter;
 
 use glam::{DMat4, DVec2, DVec3, DVec4, Vec2};
 use mln_engine::camera::{ProjectedTilePoint, TileProjector, View};
 use mln_engine::draw::ground::{TerrainElevation, TileGround};
+pub(crate) use mln_engine::placement::tile_skew_vectors;
 use mln_engine::text::constants::ONE_EM;
 use mln_engine::tile::UnwrappedTileID;
 use mln_style::feature::GeometryCoordinate;
@@ -20,26 +20,6 @@ use crate::layers::symbol::bucket::{
     PlacedSymbol, PlacedSymbolPools, SymbolBucket, SymbolDynamicLayoutVertex, SymbolSizeBinder, ZoomEvaluatedSize,
 };
 use crate::layers::symbol::instance::WritingMode;
-
-/// The directions on screen that a pitched, unrotated label's east and south
-/// axes take, as unit vectors, or zero where an axis is edge-on.
-pub(crate) fn tile_skew_vectors(state: &View) -> (DVec2, DVec2) {
-    let cos_roll = state.roll().cos();
-    let sin_roll = state.roll().sin();
-    let cos_pitch = state.pitch().cos();
-    let cos_bearing = (-state.angle()).cos();
-    let sin_bearing = (-state.angle()).sin();
-    let unit = |v: DVec2| if v.length() < 1.0e-9 { DVec2::ZERO } else { v / v.length() };
-    let vec_south = unit(DVec2::new(
-        -cos_bearing * cos_pitch * sin_roll - sin_bearing * cos_roll,
-        -sin_bearing * cos_pitch * sin_roll + cos_bearing * cos_roll,
-    ));
-    let vec_east = unit(DVec2::new(
-        cos_bearing * cos_pitch * cos_roll - sin_bearing * sin_roll,
-        sin_bearing * cos_pitch * cos_roll + cos_bearing * sin_roll,
-    ));
-    (vec_east, vec_south)
-}
 
 pub(crate) fn tile_skew_matrix(state: &View) -> DMat4 {
     let (vec_east, vec_south) = tile_skew_vectors(state);
@@ -129,7 +109,7 @@ pub(crate) fn add_dynamic_attributes(
     height: f32,
     vertices: &mut Vec<SymbolDynamicLayoutVertex>,
 ) {
-    vertices.extend([SymbolBucket::dynamic_layout_attributes(anchor, angle, height); 4]);
+    vertices.extend_from_slice(&[SymbolBucket::dynamic_layout_attributes(anchor, angle, height); 4]);
 }
 
 /// Appends the vertices of `glyph_count` glyphs placed where nothing draws.
@@ -519,11 +499,10 @@ impl LabelPlacer<'_, '_> {
         let distance = tile_distance.abs();
         let segment = self.label.segment;
         let line_len = self.label.line.len();
-        let first = if forward { segment + 1 } else { segment };
-        let vertices = iter::successors(Some(first), |&i| if forward { Some(i + 1) } else { i.checked_sub(1) })
-            .take_while(|&i| i < line_len);
+        let mut next = if forward { segment + 1 } else { segment };
         let (mut prev_distance, mut prev_height) = (0.0, self.anchor_height);
-        for index in vertices {
+        while next < line_len {
+            let index = next;
             let (label_plane, line) = (self.label_plane, self.label.line);
             let height = *self.heights[index].get_or_insert_with(|| label_plane.elevation(tile_point(line[index])));
             let vertex_distance = self.label.tile_distances.get(index).copied().unwrap_or_default();
@@ -533,6 +512,13 @@ impl LabelPlacer<'_, '_> {
                 return prev_height + (height - prev_height) * t;
             }
             (prev_distance, prev_height) = (vertex_distance, height);
+            if forward {
+                next += 1;
+            } else if let Some(prev) = next.checked_sub(1) {
+                next = prev;
+            } else {
+                break;
+            }
         }
         prev_height
     }
@@ -608,7 +594,7 @@ impl LabelPlacer<'_, '_> {
                         // Behind the camera, the vertex has no projection. A point
                         // far enough along the segment for the glyph stands in.
                         let min_length = (distance - distance_to_prev - start_extension).max(0.0) + 1.0;
-                        project_truncated_segment(prev_tile, current_tile, prev, min_length, |p| {
+                        project_truncated_segment(prev_tile, current_tile, prev, min_length, &|p| {
                             label_plane.project(p).point
                         })
                     };
@@ -627,7 +613,7 @@ impl LabelPlacer<'_, '_> {
                                     tile_point(line[next]),
                                     current,
                                     segment_length,
-                                    |p| label_plane.project(p).point,
+                                    &|p| label_plane.project(p).point,
                                 )
                             };
                             join_extension(prev, current, next_point, side)
@@ -786,7 +772,7 @@ impl LabelPlacer<'_, '_> {
         let end = if end.camera_distance > 0.0 {
             end.point
         } else {
-            project_truncated_segment(self.label.anchor, end_tile, anchor, 1.0, to_clip)
+            project_truncated_segment(self.label.anchor, end_tile, anchor, 1.0, &to_clip)
         };
         self.check_upright(anchor, end)
     }
@@ -820,7 +806,7 @@ fn project_truncated_segment(
     current_tile: Vec2,
     prev: Vec2,
     min_length: f32,
-    project: impl Fn(Vec2) -> Vec2,
+    project: &dyn Fn(Vec2) -> Vec2,
 ) -> Vec2 {
     let unit_back = project(prev_tile + (prev_tile - current_tile).normalize_or_zero());
     let unit_segment = prev - unit_back;
@@ -880,15 +866,16 @@ pub(crate) struct LineLabelProjection<'a> {
 }
 
 /// Replaces `vertices` with those of each glyph of the line labels
-/// `symbols`, placed along their lines by `projection`. A symbol that doesn't
-/// follow its line, by the index `follows_line` takes, draws at its anchor.
+/// `symbols`, placed along their lines by `projection`. When `follows_line`
+/// is non-empty, a symbol whose entry is `false` draws at its anchor instead.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn reproject_line_labels(
     vertices: &mut Vec<SymbolDynamicLayoutVertex>,
     symbols: &[PlacedSymbol],
     pools: &PlacedSymbolPools,
     projection: &LineLabelProjection<'_>,
     scratch: &mut LinePlacerScratch,
-    follows_line: impl Fn(usize) -> bool,
+    follows_line: &[bool],
 ) {
     let LineLabelProjection { projector: tile_projector, heights, size_binder, translation, alignment } = *projection;
     let view = tile_projector.view();
@@ -916,7 +903,7 @@ pub(crate) fn reproject_line_labels(
     let mut show_vertical = false;
     for (index, symbol) in symbols.iter().enumerate() {
         let glyph_count = symbol.glyph_offsets.len();
-        if !follows_line(index) {
+        if follows_line.get(index) == Some(&false) {
             for _ in 0..glyph_count {
                 add_dynamic_attributes(symbol.anchor_point, 0.0, 0.0, vertices);
             }
@@ -1058,7 +1045,7 @@ mod tests {
                 alignment,
             },
             &mut scratch,
-            |_| true,
+            &[],
         );
         let glyphs: Vec<Vec2> =
             vertices.iter().step_by(4).map(|vertex| Vec2::new(vertex.a1[0], vertex.a1[1])).collect();
@@ -1121,7 +1108,7 @@ mod tests {
                 alignment,
             },
             &mut scratch,
-            |_| true,
+            &[],
         );
         assert!(vertices.iter().all(|v| !v.a1[0].is_finite() && !v.a1[1].is_finite()), "glyphs should be hidden");
     }

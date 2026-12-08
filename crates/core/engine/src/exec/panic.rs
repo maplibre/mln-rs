@@ -1,7 +1,9 @@
 //! Panics that the library survives. A panic is a bug in the library: the
 //! work that hit it fails, with the panic's message, instead of the process.
 
+#[cfg(not(panic = "abort"))]
 use std::any::Any;
+#[cfg(not(panic = "abort"))]
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// Runs `work`, and returns the message of the panic that ended it instead
@@ -13,11 +15,21 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 /// # Errors
 ///
 /// Returns the panic's message when `work` panicked.
+#[cfg_attr(panic = "abort", expect(clippy::unnecessary_wraps, reason = "returns Result on unwinding targets"))]
+#[inline]
 pub fn catch<R>(work: impl FnOnce() -> R) -> Result<R, String> {
-    catch_unwind(AssertUnwindSafe(work)).map_err(|payload| message(&*payload))
+    #[cfg(panic = "abort")]
+    {
+        Ok(work())
+    }
+    #[cfg(not(panic = "abort"))]
+    {
+        catch_unwind(AssertUnwindSafe(work)).map_err(|payload| message(&*payload))
+    }
 }
 
 /// The message of a panic whose payload is `payload`.
+#[cfg(not(panic = "abort"))]
 #[must_use]
 pub(crate) fn message(payload: &(dyn Any + Send)) -> String {
     if let Some(message) = payload.downcast_ref::<&str>() {

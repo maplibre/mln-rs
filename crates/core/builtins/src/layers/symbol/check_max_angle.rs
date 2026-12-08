@@ -1,5 +1,3 @@
-use std::collections::VecDeque;
-
 use glam::Vec2;
 use mln_style::feature::GeometryCoordinate;
 
@@ -29,7 +27,8 @@ pub(crate) fn check_max_angle(
 
     // The corners within the window behind the current one, as their
     // distances from the anchor and turns, and the sum of those turns.
-    let mut corners: VecDeque<(f32, f32)> = VecDeque::new();
+    let mut corners: Vec<(f32, f32)> = Vec::new();
+    let mut head = 0usize;
     let mut window_turn = 0.0;
 
     let mut distance = -behind;
@@ -44,13 +43,13 @@ pub(crate) fn check_max_angle(
                 return true;
             }
             let turn = previous.perp_dot(direction).atan2(previous.dot(direction)).abs();
-            corners.push_back((distance, turn));
+            corners.push((distance, turn));
             window_turn += turn;
-            while let Some(&(corner_distance, corner_turn)) = corners.front()
+            while let Some(&(corner_distance, corner_turn)) = corners.get(head)
                 && distance - corner_distance > window_size
             {
                 window_turn -= corner_turn;
-                corners.pop_front();
+                head += 1;
             }
             if window_turn > max_angle {
                 return false;

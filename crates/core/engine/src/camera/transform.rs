@@ -21,13 +21,13 @@ use mln_style::geometry::Point;
 use mln_style::size::Size;
 use mln_style::time::Instant;
 use mln_style::types::ProjectionDefinition;
-use parking_lot::Mutex;
 
 use crate::camera::{
     AnimationOptions, CameraLimits, CameraOptions, CenterAndBearing, ConstrainMode, FreeCameraOptions,
     NorthOrientation, ProjectionMode, TransformState, TransitionEnd, VerticalPerspectiveProjection, View,
     ViewProjection,
 };
+use crate::exec::sync::Mutex;
 use crate::geo::constants::M2PI;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::log_target;
@@ -83,7 +83,7 @@ fn lat_lng(lat: f64, lon: f64) -> LatLng {
 /// interpolate to NaN): the frame keeps the insets it has.
 fn frame_edge_insets(top: f64, left: f64, bottom: f64, right: f64) -> Option<EdgeInsets> {
     if [top, left, bottom, right].iter().any(|value| value.is_nan()) {
-        tracing::error!(target: log_target::GENERAL, "an animation frame's insets are NaN");
+        crate::log_error!(target: log_target::GENERAL, "an animation frame's insets are NaN");
         return None;
     }
     Some(EdgeInsets::new(top, left, bottom, right))
@@ -94,7 +94,7 @@ fn frame_edge_insets(top: f64, left: f64, bottom: f64, right: f64) -> Option<Edg
 /// zoom, as [`frame_edge_insets`] does.
 fn frame_unproject(world: &WorldMapping, p: &Point<f64>, scale: f64, wrap_mode: WrapMode) -> Option<LatLng> {
     world.unproject(p, scale, wrap_mode).map_err(|e| {
-            tracing::error!(target: log_target::GENERAL, error = %e.message, "An animation frame's point has no location");
+            crate::log_error!(target: log_target::GENERAL, error = %e.message, "An animation frame's point has no location");
         })
         .ok()
 }
@@ -310,7 +310,7 @@ impl Transform {
 
     pub fn resize(&mut self, size: Size) -> Result<(), Error> {
         if size.is_empty() {
-            return Err(Error::invalid_argument("failed to resize: size is empty"));
+            return Err(crate::eng_err!(InvalidArgument, "failed to resize: size is empty"));
         }
 
         if self.state.view().size() == size {
@@ -434,10 +434,10 @@ impl Transform {
         let fling_duration = animation.duration.filter(|duration| *duration > Duration::ZERO);
         let globe = self.globe_on_screen();
         if globe && (offset.x.is_nan() || offset.y.is_nan()) {
-            return Err(Error::invalid_argument("offset must not be NaN"));
+            return Err(crate::eng_err!(InvalidArgument, "offset must not be NaN"));
         }
         if globe && (!offset.x.is_finite() || !offset.y.is_finite()) {
-            return Err(Error::invalid_argument("offset must not be infinite"));
+            return Err(crate::eng_err!(InvalidArgument, "offset must not be infinite"));
         }
         if globe
             && let Some(duration) = fling_duration

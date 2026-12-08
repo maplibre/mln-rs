@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 
 use mln_style::error::Error;
 
+use super::ServiceOutcome;
 use super::session::{Abandoner, RenderSessionState, SessionShared};
 use super::target::SurfaceOverlay;
 use super::worker::{self, Worker};
@@ -40,17 +41,6 @@ impl std::fmt::Debug for DriverWork {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DriverWork").field("finished", &self.finished.get()).finish_non_exhaustive()
     }
-}
-
-/// What a [`DriverWork::service`] found.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ServiceOutcome {
-    /// The service ran the session's work that was ready.
-    Ran,
-    /// The session ended before the call: its detach or release completed,
-    /// or it was abandoned. A service of an abandoned session lets go of its
-    /// graphics objects before it reports this.
-    Ended,
 }
 
 impl DriverWork {
@@ -92,7 +82,7 @@ impl DriverWork {
             return Ok(ServiceOutcome::Ended);
         }
         if self.servicing.replace(true) {
-            return Err(Error::busy("the render session's driver work is running on this thread"));
+            return Err(crate::rt_err!(Busy, "the render session's driver work is running on this thread"));
         }
         let abandoned = self.shared.state.lock().lifecycle == RenderSessionState::Abandoned;
         let armed = &self.shared.driver_armed;
@@ -148,11 +138,13 @@ impl DriverWork {
     fn end(&self) {
         self.finished.set(true);
         let mut outbox = Outbox::default();
+        #[cfg(not(target_family = "wasm"))]
         let gate = self.shared.gate.lock();
         let worker = self.worker.take();
         if let Some(worker) = worker {
             worker.close(&mut outbox);
         }
+        #[cfg(not(target_family = "wasm"))]
         drop(gate);
         self.shared.queue.set_waker(None);
         self.shared.wait_for_senders();

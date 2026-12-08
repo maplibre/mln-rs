@@ -85,7 +85,7 @@ fn update_terrain<'t>(terrain: &'t mut RenderTerrain, parameters: &UpdateParamet
             render_source.as_ref().filter(|render_source| render_source.base().style_source.id() == id)?;
         store.source(render_source.tiles()?)
     };
-    terrain.update(parameters, dem)
+    terrain.update(parameters, &dem)
 }
 
 /// The zoom levels of the terrain's tiles for `style`, or `None` where
@@ -307,7 +307,7 @@ impl TerrainLoad {
         // makes of its source as the style has it.
         self.render_source.update_origin(&mut self.store, &self.source, &parameters);
         let (store, render_source) = (&self.store, &self.render_source);
-        self.terrain.update(&parameters, |_| store.source(render_source.tiles()?));
+        self.terrain.update(&parameters, &|_| store.source(render_source.tiles()?));
         let tile_parameters = TileParameters {
             pixel_ratio: 1.0,
             view: &parameters.view,
@@ -332,7 +332,7 @@ impl TerrainLoad {
         let relayout = std::mem::take(&mut self.relayout);
         self.render_source.update(&mut self.store, self.source.clone(), &[], false, relayout, &tile_parameters);
         let (store, render_source) = (&self.store, &self.render_source);
-        self.grounded = self.terrain.bind(|_| store.source(render_source.tiles()?), &parameters, &mut self.events);
+        self.grounded = self.terrain.bind(&|_| store.source(render_source.tiles()?), &parameters, &mut self.events);
         self.store.drive();
         self.errors +=
             self.store.take_events().iter().filter(|event| matches!(event, StoreEvent::Error { .. })).count();

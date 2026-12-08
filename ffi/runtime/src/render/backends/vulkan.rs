@@ -8,7 +8,8 @@ use mln_style::error::Error;
 
 use crate::render::gfx_error;
 use crate::render::local::{
-    BackendRef, Borrowed, Exported, FramesInit, Gfx, LocalBackend, Target, gfx, no_surface, overlay_of, presenting,
+    BackendGfx, BackendRef, Borrowed, Exported, FramesInit, LocalBackend, Target, gfx, no_surface, overlay_of,
+    presenting,
 };
 use crate::render::target::{
     Adapter, BorrowedRing, DepthStencilFormat, Device, FrameDepth, FrameTexture, FrameTextureKind, NativeTexture,
@@ -181,7 +182,10 @@ impl LocalBackend for mln_vulkan::RendererBackend {
     }
 }
 
-pub(in super::super) fn new_gfx(device: &mln_vulkan::Device, init: FramesInit<'_>) -> Result<Box<dyn Gfx>, Error> {
+pub(in super::super) fn new_gfx(
+    device: &mln_vulkan::Device,
+    init: FramesInit<'_>,
+) -> Result<Box<BackendGfx<mln_vulkan::RendererBackend>>, Error> {
     gfx(mln_vulkan::RendererBackend::new(device).map_err(gfx_error)?, init)
 }
 
@@ -191,7 +195,7 @@ pub(in super::super) fn window_surface_gfx(
     surface_overlay: Option<SurfaceOverlay>,
     size: mln_gfx::Size,
     cap_frame_rate: bool,
-) -> Result<Box<dyn Gfx>, Error> {
+) -> Result<Box<BackendGfx<mln_vulkan::RendererBackend>>, Error> {
     let surface_overlay = overlay(surface_overlay)?;
     let (mut backend, mut target) =
         mln_vulkan::SurfaceTarget::with_backend(device, window, size, cap_frame_rate).map_err(gfx_error)?;
@@ -205,7 +209,7 @@ pub(in super::super) fn host_surface_gfx(
     surface_overlay: Option<SurfaceOverlay>,
     size: mln_gfx::Size,
     cap_frame_rate: bool,
-) -> Result<Box<dyn Gfx>, Error> {
+) -> Result<Box<BackendGfx<mln_vulkan::RendererBackend>>, Error> {
     gfx(
         mln_vulkan::RendererBackend::presenting(device).map_err(gfx_error)?,
         FramesInit::Surface(Surface { kind, cap_frame_rate }, surface_overlay, size),

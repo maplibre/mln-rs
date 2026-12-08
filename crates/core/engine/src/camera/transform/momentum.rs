@@ -200,18 +200,22 @@ impl MomentumState {
     pub(super) fn retain(&mut self, owned: u16) -> u16 {
         let mut needed = 0;
         let mut replaced = false;
-        for part in std::iter::once(&mut self.pan).chain(self.scalars.iter_mut()) {
+        let mut check = |part: &mut MomentumPart| {
             if !part.active() {
-                continue;
+                return;
             }
-            if part.fields & owned != part.fields {
+            if part.fields & owned == part.fields {
+                needed |= part.fields;
+            } else {
                 replaced |= part.moving || part.snap_delta.is_some();
                 part.moving = false;
                 part.snap_pending = false;
                 part.snap_delta = None;
-                continue;
             }
-            needed |= part.fields;
+        };
+        check(&mut self.pan);
+        for part in &mut self.scalars {
+            check(part);
         }
         self.replaced |= replaced;
         needed
@@ -527,7 +531,7 @@ impl Transform {
         match self.state.view().screen_coordinate_to_lat_lng_at(&point, height, WrapMode::Unwrapped) {
             Ok(lat_lng) => Some((point, lat_lng, height)),
             Err(e) => {
-                tracing::error!(target: log_target::GENERAL, error = %e.message, "Ignoring a momentum anchor that has no location");
+                crate::log_error!(target: log_target::GENERAL, error = %e.message, "Ignoring a momentum anchor that has no location");
                 None
             }
         }
@@ -543,7 +547,7 @@ impl Transform {
             return;
         }
         if let Err(e) = self.state.move_lat_lng_at(&lat_lng, &point, height) {
-            tracing::error!(target: log_target::GENERAL, error = %e.message, "Can't hold the momentum anchor at its location");
+            crate::log_error!(target: log_target::GENERAL, error = %e.message, "Can't hold the momentum anchor at its location");
         }
     }
 
@@ -578,7 +582,7 @@ impl Transform {
             let unwrapped = match self.center_panning_on_plane(&point, &center, self.view().center_altitude()) {
                 Ok(lat_lng) => lat_lng,
                 Err(e) => {
-                    tracing::error!(target: log_target::GENERAL, error = %e.message, "Stopping a momentum step that has no location");
+                    crate::log_error!(target: log_target::GENERAL, error = %e.message, "Stopping a momentum step that has no location");
                     break;
                 }
             };

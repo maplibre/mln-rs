@@ -31,10 +31,10 @@ pub struct HeatmapPaintProperties<S: Stage = Transitionable> {
 )]
 pub fn default_heatmap_color() -> ColorRampPropertyValue {
     let mut error = Error::default();
-    let raw_value = serde_json::json!(
-        ["interpolate", ["linear"], ["heatmap-density"], 0, "rgba(0, 0, 255, 0)", 0.1,
-        "royalblue", 0.3, "cyan", 0.5, "lime", 0.7, "yellow", 1, "red"]
-    );
+    let raw_value = crate::conversion::json_write::parse_borrowed(
+            "[\"interpolate\",[\"linear\"],[\"heatmap-density\"],0,\"rgba(0, 0, 255, 0)\",0.1,\"royalblue\",0.3,\"cyan\",0.5,\"lime\",0.7,\"yellow\",1,\"red\"]",
+        )
+        .expect("the heatmap-color default is valid JSON");
     convert_color_ramp_property_value(
             &Convertible::from(&raw_value),
             &mut error,

@@ -797,7 +797,7 @@ fn a_tile_lays_out_again_once_a_failed_glyph_range_loads() {
         let glyphs = &contents.answer.resolved.glyphs;
         glyphs
             .values()
-            .flat_map(|positions| positions.iter())
+            .flat_map(mln_style::collections::VecMap::iter)
             .any(|(id, position)| id.char() == Some('a') && position.is_some())
     };
 

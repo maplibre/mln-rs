@@ -2,12 +2,15 @@
 
 use crate::collections::VecMap;
 use crate::conversion::Convertible;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::expression::functions::builtin::read_feature;
 use crate::expression::parse::{ParseResult, ParsingContext};
-use crate::expression::type_::{Type, check_subtype};
+use crate::expression::type_::Type;
 use crate::expression::value::Value;
 use crate::expression::{EvalResult, EvaluationContext, Expr, Node, Output};
-use crate::feature::{Value as FeatureValue, ValueRef as FeatureValueRef};
+use crate::feature::Value as FeatureValue;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::feature::ValueRef as FeatureValueRef;
 
 /// A match label type: `i64` or `String`.
 pub trait MatchLabel: Ord + Clone + Send + Sync + 'static {
@@ -67,7 +70,7 @@ impl MatchLabel for i64 {
 }
 
 /// The index of each label's output, by label.
-#[derive(Clone, PartialEq, mln_wire::Wire)]
+#[derive(Clone, PartialEq)]
 #[doc(hidden)]
 pub enum Labels {
     Int(VecMap<i64, usize>),
@@ -75,7 +78,7 @@ pub enum Labels {
 }
 
 /// `["match", input, label, output, ..., otherwise]`.
-#[derive(Clone, PartialEq, mln_wire::Wire)]
+#[derive(Clone, PartialEq)]
 pub struct Match {
     ty: Type,
     input: Expr,
@@ -106,7 +109,18 @@ impl Match {
     }
 
     /// The output that the input selects.
+    #[inline(never)]
     fn select(&self, params: &EvaluationContext<'_>) -> EvalResult<&Expr> {
+        #[cfg(target_arch = "wasm32")]
+        let index = {
+            let value = self.input.evaluate_ref(params)?;
+            match (&self.labels, &*value) {
+                (Labels::Int(labels), Value::Number(n)) => int_label(*n).and_then(|key| labels.get(&key)),
+                (Labels::String(labels), Value::String(key)) => labels.get(key.as_str()),
+                _ => None,
+            }
+        };
+        #[cfg(not(target_arch = "wasm32"))]
         let index = match &self.labels {
             Labels::Int(labels) => {
                 let key = if self.input.has_type(&Type::Number) {
@@ -157,12 +171,14 @@ impl Match {
 
     /// Visits each output, the fallback last.
     pub(crate) fn each_output<'a>(&'a self, visit: &mut dyn FnMut(&'a Expr)) {
-        self.outputs.iter().for_each(&mut *visit);
+        for output in &self.outputs {
+            visit(output);
+        }
         visit(&self.otherwise);
     }
 
-    pub(crate) fn serialize(&self) -> FeatureValue {
-        let mut serialized = vec![FeatureValue::String("match".to_owned()), self.input.serialize()];
+    pub(crate) fn serialize_args(&self, serialized: &mut Vec<FeatureValue>) {
+        serialized.push(self.input.serialize());
 
         // Each output once, after the labels that select it, in the order of
         // its first label (labels are sorted, so the order is defined).
@@ -172,22 +188,24 @@ impl Match {
             None => grouped.push((output, vec![label])),
         };
         match &self.labels {
-            Labels::Int(labels) => labels.iter().for_each(|(label, &output)| group(label.to_feature_value(), output)),
+            Labels::Int(labels) => {
+                for (label, &output) in labels {
+                    group(label.to_feature_value(), output);
+                }
+            }
             Labels::String(labels) => {
-                labels.iter().for_each(|(label, &output)| group(label.to_feature_value(), output));
+                for (label, &output) in labels {
+                    group(label.to_feature_value(), output);
+                }
             }
         }
 
-        for (output, labels) in grouped {
-            match <[FeatureValue; 1]>::try_from(labels) {
-                Ok([label]) => serialized.push(label),
-                Err(labels) => serialized.push(FeatureValue::Array(labels)),
-            }
+        for (output, mut labels) in grouped {
+            serialized.push(if labels.len() == 1 { labels.swap_remove(0) } else { FeatureValue::Array(labels) });
             serialized.push(self.outputs[output].serialize());
         }
 
         serialized.push(self.otherwise.serialize());
-        FeatureValue::Array(serialized)
     }
 }
 
@@ -212,7 +230,13 @@ fn parse_input_value(
     let mut result: Option<InputType> = None;
     let mut ty: Option<Type> = None;
 
-    let not_safe = || format!("Branch labels must be integers no larger than {}.", Value::max_safe_integer());
+    let not_safe = || {
+        crate::error::diag!(
+            "invalid match",
+            "Branch labels must be integers no larger than {}.",
+            Value::max_safe_integer()
+        )
+    };
 
     match input.to_value() {
         Some(FeatureValue::Uint(n)) => {
@@ -235,7 +259,10 @@ fn parse_input_value(
             if !Value::is_safe_integer_f64(n) {
                 parent_context.error_at(not_safe(), index);
             } else if n != n.floor() {
-                parent_context.error_at("Numeric branch labels must be integer values.".to_owned(), index);
+                parent_context.error_str_at(
+                    crate::error::diag_str!("invalid match", "Numeric branch labels must be integer values."),
+                    index,
+                );
             } else {
                 ty = Some(Type::Number);
                 result = Some(InputType::Int(n as i64));
@@ -246,7 +273,10 @@ fn parse_input_value(
             result = Some(InputType::String(s));
         }
         Some(_) | None => {
-            parent_context.error_at("Branch labels must be numbers or strings.".to_owned(), index);
+            parent_context.error_str_at(
+                crate::error::diag_str!("invalid match", "Branch labels must be numbers or strings."),
+                index,
+            );
         }
     }
 
@@ -255,8 +285,7 @@ fn parse_input_value(
     };
 
     if let Some(it) = input_type {
-        if let Err(err) = check_subtype(it, &ty) {
-            parent_context.error_at(err.to_string(), index);
+        if !parent_context.check_subtype_at(it, &ty, index) {
             return None;
         }
     } else {
@@ -268,58 +297,52 @@ fn parse_input_value(
 
 type ParsedBranches = Vec<(Vec<InputType>, Expr)>;
 
-fn create<T: MatchLabel>(
-    output_type: Type,
-    input: Expr,
-    branches: ParsedBranches,
-    otherwise: Expr,
-    ctx: &mut ParsingContext,
-) -> ParseResult {
-    let mut labels = VecMap::<T, usize>::new();
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn build_labels(is_string: bool, branches: ParsedBranches, ctx: &mut ParsingContext) -> Option<(Labels, Vec<Expr>)> {
     let mut outputs = Vec::with_capacity(branches.len());
-
+    let mut int_labels = VecMap::<i64, usize>::new();
+    let mut str_labels = VecMap::<String, usize>::new();
     let mut index = 2;
 
     for (branch_labels, output) in branches {
-        for label in &branch_labels {
-            let Some(typed_label) = T::from_input_type(label) else {
-                debug_assert!(false, "mismatched match label type");
-                return None;
+        let out_idx = outputs.len();
+        for label in branch_labels {
+            let duplicate = match (is_string, label) {
+                (false, InputType::Int(k)) => int_labels.insert(k, out_idx).is_some(),
+                (true, InputType::String(k)) => str_labels.insert(k, out_idx).is_some(),
+                _ => {
+                    debug_assert!(false, "mismatched match label type");
+                    return None;
+                }
             };
-            if labels.contains_key(&typed_label) {
-                ctx.error_at("Branch labels must be unique.".to_owned(), index);
+            if duplicate {
+                ctx.error_str_at("Branch labels must be unique.", index);
                 return None;
             }
-            labels.insert(typed_label, outputs.len());
         }
         outputs.push(output);
-
         index += 2;
     }
-    Some(Match::with_labels(output_type, input, T::wrap(labels), outputs, otherwise))
+    let labels = if is_string { Labels::String(str_labels) } else { Labels::Int(int_labels) };
+    Some((labels, outputs))
 }
 
 pub(crate) fn parse_match(value: &Convertible<'_>, ctx: &mut ParsingContext) -> ParseResult {
     debug_assert!(value.is_array());
     let length = value.array_length();
     if length < 5 {
-        ctx.error(format!("Expected at least 4 arguments, but found only {}.", length - 1));
+        ctx.error_expected_at_least(4, length - 1);
         return None;
     }
 
     // Expect odd-length array: ["match", input, 2 * (n pairs)..., otherwise]
     if length % 2 != 1 {
-        ctx.error("Expected an even number of arguments.".to_owned());
+        ctx.error_str("Expected an even number of arguments.");
         return None;
     }
 
     let mut input_type: Option<Type> = None;
-    let mut output_type: Option<Type> = None;
-    if let Some(expected) = ctx.expected()
-        && expected != Type::Value
-    {
-        output_type = Some(expected);
-    }
+    let mut output_type = ctx.expected_non_value();
 
     let mut branches: ParsedBranches = Vec::with_capacity((length - 3) / 2);
     let mut i = 2;
@@ -332,7 +355,7 @@ pub(crate) fn parse_match(value: &Convertible<'_>, ctx: &mut ParsingContext) -> 
         if label.is_array() {
             let group_length = label.array_length();
             if group_length == 0 {
-                ctx.error_at("Expected at least one branch label.".to_owned(), i);
+                ctx.error_str_at("Expected at least one branch label.", i);
                 return None;
             }
 
@@ -361,27 +384,26 @@ pub(crate) fn parse_match(value: &Convertible<'_>, ctx: &mut ParsingContext) -> 
     let otherwise = ctx.parse(&value.array_member(length - 1), length - 1, output_type.clone(), None)?;
 
     let Some(input_type) = input_type else {
-        ctx.error(format!("Expected at least 4 arguments, but found only {}.", length - 1));
+        ctx.error_expected_at_least(4, length - 1);
         return None;
     };
     let output_type = output_type.unwrap_or_else(|| otherwise.ty());
 
     let actual_input_type = input.ty();
-    if actual_input_type != Type::Value
-        && let Err(err) = check_subtype(&input_type, &actual_input_type)
-    {
-        ctx.error_at(err.to_string(), 1);
+    if actual_input_type != Type::Value && !ctx.check_subtype_at(&input_type, &actual_input_type, 1) {
         return None;
     }
 
-    match input_type {
-        Type::Number => create::<i64>(output_type, input, branches, otherwise, ctx),
-        Type::String => create::<String>(output_type, input, branches, otherwise, ctx),
+    let is_string = match input_type {
+        Type::Number => false,
+        Type::String => true,
         _ => {
             // Unreachable: `parse_input_value` only gives string and integer
             // labels.
             debug_assert!(false);
-            None
+            return None;
         }
-    }
+    };
+    let (labels, outputs) = build_labels(is_string, branches, ctx)?;
+    Some(Match::with_labels(output_type, input, labels, outputs, otherwise))
 }

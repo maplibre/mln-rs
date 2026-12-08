@@ -60,6 +60,7 @@ mod handles;
 mod logging;
 mod map;
 mod offline;
+#[cfg(not(target_family = "wasm"))]
 mod parse_thread;
 mod plugin_host;
 mod plugin_source;
@@ -76,6 +77,8 @@ mod style_expression;
 mod texture;
 mod transforms;
 mod url_rules;
+#[cfg(target_arch = "wasm32")]
+mod wasm_math;
 mod web;
 #[cfg(test)]
 #[cfg(windows)]
@@ -112,6 +115,7 @@ pub fn extract_registry(handle: u64) -> Option<ExtractedRegistry> {
 /// `mln_c` reports it under (`mln_c::logging`).
 mod log_target {
     pub(crate) const GENERAL: &str = "mln_c::general";
+    #[cfg(not(panic = "abort"))]
     pub(crate) const CRASH: &str = "mln_c::crash";
 }
 

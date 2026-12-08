@@ -393,19 +393,8 @@ impl Symbols {
         }
 
         // A symbol still showing keeps where it was.
-        let showing = |opacities: &HashMap<NonZeroU32, JointOpacityState>, id| {
-            opacities.get(id).is_some_and(|opacity| !opacity.is_hidden())
-        };
-        for (id, offset) in &prev.variable_offsets {
-            if !self.variable_offsets.contains_key(id) && showing(&self.opacities, id) {
-                self.variable_offsets.insert(*id, *offset);
-            }
-        }
-        for (id, orientation) in &prev.placed_orientations {
-            if !self.placed_orientations.contains_key(id) && showing(&self.opacities, id) {
-                self.placed_orientations.insert(*id, *orientation);
-            }
-        }
+        keep_showing(&mut self.variable_offsets, &prev.variable_offsets, &self.opacities);
+        keep_showing(&mut self.placed_orientations, &prev.placed_orientations, &self.opacities);
 
         Placed { changed: placement_changed, settled: self.opacities.values().all(JointOpacityState::is_settled) }
     }
@@ -413,6 +402,18 @@ impl Symbols {
     fn static_commit(&mut self) {
         for (id, placement) in &self.placements {
             self.opacities.insert(*id, JointOpacityState::new(placement.text, placement.icon, placement.skip_fade));
+        }
+    }
+}
+
+fn keep_showing<V: Copy>(
+    dst: &mut HashMap<NonZeroU32, V>,
+    prev: &HashMap<NonZeroU32, V>,
+    opacities: &HashMap<NonZeroU32, JointOpacityState>,
+) {
+    for (id, value) in prev {
+        if !dst.contains_key(id) && opacities.get(id).is_some_and(|opacity| !opacity.is_hidden()) {
+            dst.insert(*id, *value);
         }
     }
 }

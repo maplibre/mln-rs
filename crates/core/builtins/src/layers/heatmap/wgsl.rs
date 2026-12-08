@@ -2,149 +2,118 @@
 
 use mln_gfx::shaders::source::WgslSource;
 
+/// The heatmaps' kernel vertex stage, with `$extrude` the expression of a
+/// vertex's corner of its kernel's unit square: decoded from the low bits of
+/// `pos` for a quad, or the grid template's `extrude` for an instanced grid.
 macro_rules! heatmap_vertex {
     ($extrude:literal) => {
         concat!(
             r"
-struct VertexOutput {
-    @builtin(position) position: vec4<f32>,
-#ifndef HAS_UNIFORM_u_weight
-    @location(0) weight: f32,
-#endif
-    @location(1) extrude: vec2<f32>,
-};
-
-const ZERO: f32 = 1.0 / 255.0 / 16.0;
-const GAUSS_COEF: f32 = 0.3989422804014327;
-
+const Z0: f32 = 1.0 / 255.0 / 16.0;
 @vertex
-fn main(in: VertexInput) -> VertexOutput {
-    var out: VertexOutput;
-
-    let drawable = drawableVector[globalIndex.value];
-
+fn main(in: VertexInput) -> V {
+    var o: V;
+    let i = globalIndex.value; let d = drawableVector[i]; let pj = projectionVector[i];
 #ifdef HAS_UNIFORM_u_weight
-    let weight = props.weight;
+    let w = props.weight;
 #else
-    let weight = unpack_mix_float(in.weight, drawable.weight_t);
+    let w = unpack_mix_float(in.weight, d.weight_t);
 #endif
-
 #ifdef HAS_UNIFORM_u_radius
-    let radius = props.radius;
+    let r = props.radius;
 #else
-    let radius = unpack_mix_float(in.radius, drawable.radius_t);
+    let r = unpack_mix_float(in.radius, d.radius_t);
 #endif
-
-    let pos = vec2<f32>(f32(in.pos.x), f32(in.pos.y));
-",
+    let p = vec2f(in.pos);
+    let ue = ",
             $extrude,
-            r"
-
-    let S = sqrt(-2.0 * log(ZERO / (max(weight, ZERO) * max(props.intensity, ZERO) * GAUSS_COEF))) / 3.0;
-    let extrude = S * unscaled_extrude;
-    let scaled_extrude = extrude * radius * drawable.extrude_scale;
-
-    let base = floor(pos * 0.5);
-    let projection = projectionVector[globalIndex.value];
-    // Over terrain, the kernel lies flat at the height of the ground under
-    // its center. The ground in front of it doesn't hide it: its density
-    // adds up in screen space.
+            r";
+    let s = sqrt(-2.0 * log(Z0 / (max(w, Z0) * max(props.intensity, Z0) * 0.3989422804014327))) / 3.0;
+    let ex = s * ue; let se = ex * r * d.extrude_scale; let cc = floor(p * 0.5);
 #ifdef TERRAIN
-    let ele = in.ground_height;
+    let el = in.ground_height;
 #else
-    let ele = 0.0;
+    let el = 0.0;
 #endif
 #ifdef PROJECTION_GLOBE
-    let center_vector = projectToSphere(base, vec2<f32>(0.0, 0.0), projection);
-    let corner_vector = globeRotateVector(center_vector, extrude * radius * drawable.globe_extrude_scale, projection);
-    out.position = interpolateProjection(base + scaled_extrude, corner_vector, ele, projection);
+    let cv = projectToSphere(cc, vec2f(0.0), pj);
+    o.position = interpolateProjection(cc + se, globeRotateVector(cv, ex * r * d.globe_extrude_scale, pj), el, pj);
 #else
-    out.position = drawable.matrix * vec4<f32>(base + scaled_extrude, ele, 1.0);
+    o.position = d.matrix * vec4f(cc + se, el, 1.0);
 #endif
 #ifndef HAS_UNIFORM_u_weight
-    out.weight = weight;
+    o.w = w;
 #endif
-    out.extrude = extrude;
-
-    return out;
+    o.e = ex;
+    return o;
 }
 ",
         )
     };
 }
 
-const HEATMAP_FRAGMENT: &str = r"
-struct FragmentInput {
+pub(crate) const HEATMAP: WgslSource = mln_gfx::wgsl_source! {
+    prelude: Some(
+        r"
+struct V {
+    @builtin(position) position: vec4f,
 #ifndef HAS_UNIFORM_u_weight
-    @location(0) weight: f32,
+    @location(0) w: f32,
 #endif
-    @location(1) extrude: vec2<f32>,
+    @location(1) e: vec2f,
 };
-
-const GAUSS_COEF: f32 = 0.3989422804014327;
-
+",
+    ),
+    vertex: Some(heatmap_vertex!("fma(vec2f(f32(in.pos.x & 1), f32(in.pos.y & 1)), vec2f(2.0), vec2f(-1.0))")),
+    fragment: Some(
+        r"
 @fragment
-fn main(in: FragmentInput) -> @location(0) vec4<f32> {
-    let d = -0.5 * 3.0 * 3.0 * dot(in.extrude, in.extrude);
+fn main(in: V) -> @location(0) vec4f {
 #ifdef HAS_UNIFORM_u_weight
-    let weight = props.weight;
+    let w = props.weight;
 #else
-    let weight = in.weight;
+    let w = in.w;
 #endif
-    let val = weight * props.intensity * GAUSS_COEF * exp(d);
-    return vec4<f32>(val, 1.0, 1.0, 1.0);
+    return vec4f(w * props.intensity * 0.3989422804014327 * exp(-4.5 * dot(in.e, in.e)), 1.0, 1.0, 1.0);
 }
-";
-
-pub(crate) const HEATMAP: WgslSource = WgslSource {
-    vertex: Some(heatmap_vertex!(
-        "    let unscaled_extrude = fma(vec2<f32>(f32(in.pos.x & 1), f32(in.pos.y & 1)), vec2<f32>(2.0, 2.0), vec2<f32>(-1.0, -1.0));"
-    )),
-    fragment: Some(HEATMAP_FRAGMENT),
-    prelude: None,
+",
+    ),
 };
 
+/// [`HEATMAP`] over an instanced grid: the same prelude and fragment stage.
 pub(crate) const HEATMAP_GRID: WgslSource = WgslSource {
-    vertex: Some(heatmap_vertex!("    let unscaled_extrude = in.extrude;")),
-    fragment: Some(HEATMAP_FRAGMENT),
-    prelude: None,
+    prelude: HEATMAP.prelude,
+    vertex: mln_gfx::shader_wgsl_opt!(Some(heatmap_vertex!("in.extrude"))),
+    fragment: HEATMAP.fragment,
 };
 
-pub(crate) const HEATMAP_TEXTURE: WgslSource = WgslSource {
+pub(crate) const HEATMAP_TEXTURE: WgslSource = mln_gfx::wgsl_source! {
+    prelude: Some(
+        r"
+struct V {
+    @builtin(position) position: vec4f,
+    @location(0) p: vec2f,
+};
+",
+    ),
     vertex: Some(
         r"
-struct VertexOutput {
-    @builtin(position) position: vec4<f32>,
-    @location(0) tex_coord: vec2<f32>,
-};
-
 @vertex
-fn main(in: VertexInput) -> VertexOutput {
-    var out: VertexOutput;
-
-    let quad_pos = vec2<f32>(f32(in.pos.x), f32(in.pos.y));
-    let scaled = quad_pos * paintParams.world_size;
-
-    out.position = ubo.matrix * vec4<f32>(scaled, 0.0, 1.0);
-    out.tex_coord = quad_pos;
-
-    return out;
+fn main(in: VertexInput) -> V {
+    var o: V;
+    let p = vec2f(in.pos);
+    o.position = ubo.matrix * vec4f(p * paintParams.world_size, 0.0, 1.0);
+    o.p = p;
+    return o;
 }
 ",
     ),
     fragment: Some(
         r"
-struct FragmentInput {
-    @location(0) tex_coord: vec2<f32>,
-};
-
 @fragment
-fn main(in: FragmentInput) -> @location(0) vec4<f32> {
-    let t = textureSample(image, image_sampler, in.tex_coord).r;
-    let color = textureSample(color_ramp, color_ramp_sampler, vec2<f32>(t, 0.5));
-    return color * ubo.opacity;
+fn main(in: V) -> @location(0) vec4f {
+    return textureSample(color_ramp, color_ramp_sampler, vec2f(textureSample(image, image_sampler, in.p).r, 0.5)) * ubo.opacity;
 }
 ",
     ),
-    prelude: None,
 };

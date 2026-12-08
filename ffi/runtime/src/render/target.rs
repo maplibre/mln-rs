@@ -13,6 +13,7 @@
 
 use std::sync::Arc;
 
+#[cfg(not(target_family = "wasm"))]
 use mln_gfx::Window;
 pub use mln_gfx::backend::Type as BackendType;
 pub use mln_gfx::{
@@ -22,7 +23,7 @@ pub use mln_gfx::{
 use mln_style::error::Error;
 use mln_style::size::Size;
 
-#[cfg(any(has_metal, has_vulkan, has_d3d12, feature = "webgpu", feature = "gl"))]
+#[cfg(any(has_metal, has_vulkan, has_d3d12, has_native_webgpu, feature = "gl"))]
 use super::backends;
 
 /// A callback that tells the host about something it should act on, such as
@@ -134,7 +135,7 @@ pub(crate) enum RingKind {
     Metal(mln_mtl::BorrowedTextures),
     #[cfg(feature = "gl")]
     Gl(mln_gl::BorrowedTextures),
-    #[cfg(feature = "webgpu")]
+    #[cfg(has_native_webgpu)]
     WebGpu(mln_webgpu::BorrowedTextures),
     #[cfg(has_d3d12)]
     D3d12(mln_d3d12::BorrowedTextures),
@@ -166,6 +167,7 @@ impl FrameTexture {
     }
 
     /// An exported ring's frame, of the session's `device`.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn exported(frame: mln_gfx::ExportedFrame, device: &Device) -> FrameTexture {
         FrameTexture {
             size: frame.size,
@@ -177,6 +179,7 @@ impl FrameTexture {
 }
 
 /// `texture`, which `device` drew into, with the device.
+#[cfg(not(target_family = "wasm"))]
 fn native_kind(texture: NativeTexture, device: &Device) -> Option<FrameTextureKind> {
     match (texture, device) {
         #[cfg(has_vulkan)]
@@ -231,7 +234,7 @@ impl BorrowedRing {
             RingKind::Metal(_) => BackendType::Metal,
             #[cfg(feature = "gl")]
             RingKind::Gl(_) => BackendType::OpenGL,
-            #[cfg(feature = "webgpu")]
+            #[cfg(has_native_webgpu)]
             RingKind::WebGpu(_) => BackendType::WebGPU,
             #[cfg(has_d3d12)]
             RingKind::D3d12(_) => BackendType::D3D12,
@@ -250,7 +253,7 @@ impl BorrowedRing {
             RingKind::Metal(textures) => textures.textures.len(),
             #[cfg(feature = "gl")]
             RingKind::Gl(textures) => textures.textures.len(),
-            #[cfg(feature = "webgpu")]
+            #[cfg(has_native_webgpu)]
             RingKind::WebGpu(textures) => textures.textures.len(),
             #[cfg(has_d3d12)]
             RingKind::D3d12(textures) => textures.textures.len(),
@@ -268,7 +271,7 @@ impl BorrowedRing {
             RingKind::Metal(textures) => textures.size,
             #[cfg(feature = "gl")]
             RingKind::Gl(textures) => textures.size,
-            #[cfg(feature = "webgpu")]
+            #[cfg(has_native_webgpu)]
             RingKind::WebGpu(textures) => textures.size,
             #[cfg(has_d3d12)]
             RingKind::D3d12(textures) => textures.size,
@@ -301,7 +304,7 @@ impl BorrowedRing {
             RingKind::Vulkan(images) => backends::vulkan::ring_depth_stencil_format(images),
             #[cfg(has_metal)]
             RingKind::Metal(textures) => backends::metal::ring_depth_stencil_format(textures),
-            #[cfg(feature = "webgpu")]
+            #[cfg(has_native_webgpu)]
             RingKind::WebGpu(textures) => backends::webgpu::ring_depth_stencil_format(textures),
             #[cfg(has_d3d12)]
             RingKind::D3d12(textures) => backends::d3d12::ring_depth_stencil_format(textures),
@@ -319,7 +322,7 @@ impl BorrowedRing {
             RingKind::Metal(textures) => !textures.depth_textures.is_empty(),
             #[cfg(feature = "gl")]
             RingKind::Gl(textures) => !textures.depth_textures.is_empty(),
-            #[cfg(feature = "webgpu")]
+            #[cfg(has_native_webgpu)]
             RingKind::WebGpu(textures) => !textures.depth_textures.is_empty(),
             #[cfg(has_d3d12)]
             RingKind::D3d12(textures) => !textures.depth_textures.is_empty(),
@@ -328,7 +331,9 @@ impl BorrowedRing {
     }
 
     /// Whether the texture at `slot` is the one at `other`'s `other_slot`.
+    #[cfg(any(not(target_family = "wasm"), has_webgl))]
     pub(crate) fn same_texture(&self, slot: usize, other: &BorrowedRing, other_slot: usize) -> bool {
+        let _ = (slot, other_slot);
         match (&self.kind, &other.kind) {
             #[cfg(has_vulkan)]
             (RingKind::Vulkan(images), RingKind::Vulkan(others)) => {
@@ -342,7 +347,7 @@ impl BorrowedRing {
             (RingKind::Gl(textures), RingKind::Gl(others)) => {
                 backends::gl::ring_same_texture(textures, slot, others, other_slot)
             }
-            #[cfg(feature = "webgpu")]
+            #[cfg(has_native_webgpu)]
             (RingKind::WebGpu(textures), RingKind::WebGpu(others)) => {
                 backends::webgpu::ring_same_texture(textures, slot, others, other_slot)
             }
@@ -357,6 +362,7 @@ impl BorrowedRing {
     /// The texture at `slot`, which sessions on `device` render into.
     #[must_use]
     pub fn texture(&self, slot: usize, device: &Device) -> Option<FrameTexture> {
+        let _ = slot;
         match (&self.kind, device) {
             #[cfg(has_vulkan)]
             (RingKind::Vulkan(images), Device::Vulkan(device)) => backends::vulkan::ring_texture(images, slot, device),
@@ -366,7 +372,7 @@ impl BorrowedRing {
             (RingKind::Gl(textures), Device::Gl(_)) => backends::gl::ring_texture_native(textures, slot),
             #[cfg(has_webgl)]
             (RingKind::Gl(textures), Device::WebGl(Some(_))) => backends::gl::ring_texture_webgl(textures, slot),
-            #[cfg(feature = "webgpu")]
+            #[cfg(has_native_webgpu)]
             (RingKind::WebGpu(textures), Device::WebGpu(_)) => backends::webgpu::ring_texture(textures, slot),
             #[cfg(has_d3d12)]
             (RingKind::D3d12(textures), Device::D3d12(device)) => backends::d3d12::ring_texture(textures, slot, device),
@@ -404,6 +410,7 @@ pub enum SurfaceOverlay {
 }
 
 pub(crate) enum SurfaceKind {
+    #[cfg(not(target_family = "wasm"))]
     Window(Arc<dyn Window>),
     #[cfg(has_metal)]
     MetalLayer(mln_mtl::Layer),
@@ -419,15 +426,13 @@ pub(crate) enum SurfaceKind {
     /// visual or a XAML `SwapChainPanel`, and the thread that made the
     /// surface, which a `SwapChainPanel` takes its swap chain on.
     #[cfg(has_d3d12)]
-    D3d12Composition {
-        composition: mln_d3d12::Composition,
-        thread: std::thread::ThreadId,
-    },
+    D3d12Composition { composition: mln_d3d12::Composition, thread: std::thread::ThreadId },
     /// In the browser, an `OffscreenCanvas` or an `HTMLCanvasElement`, on
     /// the instance's one thread.
     #[cfg(target_family = "wasm")]
     WebCanvas {
         canvas: wasm_bindgen::JsValue,
+        #[cfg_attr(not(has_wasm_webgpu), expect(dead_code, reason = "only used by the WebGPU backend"))]
         format: Option<CanvasFormat>,
     },
 }
@@ -481,6 +486,7 @@ impl Surface {
     /// puts in the window's view, which only the main thread may do: attach
     /// the window with [`Driver::CallerThread`], serviced there, or make the
     /// layer yourself and attach `Surface::metal_layer`.
+    #[cfg(not(target_family = "wasm"))]
     pub fn window(window: impl Window + 'static) -> Surface {
         Surface::of(SurfaceKind::Window(Arc::new(window)))
     }
@@ -512,7 +518,7 @@ impl Surface {
         if !canvas.is_instance_of::<web_sys::OffscreenCanvas>()
             && !canvas.is_instance_of::<web_sys::HtmlCanvasElement>()
         {
-            return Err(Error::invalid_argument("a web canvas is an OffscreenCanvas or an HTMLCanvasElement"));
+            return Err(crate::rt_err!(InvalidArgument, "a web canvas is an OffscreenCanvas or an HTMLCanvasElement"));
         }
         Ok(Surface::of(SurfaceKind::WebCanvas { canvas, format }))
     }
@@ -532,6 +538,7 @@ impl Surface {
 
     /// The surface again, if it is a window, or a surface that a new
     /// backend presents to.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn clone_window(&self) -> Option<Surface> {
         let kind = match &self.kind {
             SurfaceKind::Window(window) => SurfaceKind::Window(Arc::clone(window)),
@@ -545,11 +552,16 @@ impl Surface {
     /// Fails with [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) for a
     /// window that has no area to present to: a minimized Win32 window, or
     /// one whose client area is empty ([`mln_gfx::window::has_area`]).
+    #[cfg_attr(
+        target_family = "wasm",
+        expect(clippy::unused_self, clippy::unnecessary_wraps, reason = "only native windows check area")
+    )]
     pub(crate) fn check_area(&self) -> Result<(), Error> {
+        #[cfg(not(target_family = "wasm"))]
         if let SurfaceKind::Window(window) = &self.kind
             && !mln_gfx::window::has_area(&**window)
         {
-            return Err(Error::invalid_state("the window is minimized or has no client area"));
+            return Err(crate::rt_err!(InvalidState, "the window is minimized or has no client area"));
         }
         Ok(())
     }
@@ -577,6 +589,7 @@ impl Surface {
     }
 
     /// The window, for a surface of one.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn host_window(&self) -> Option<Arc<dyn Window>> {
         match &self.kind {
             SurfaceKind::Window(window) => Some(Arc::clone(window)),
@@ -587,6 +600,7 @@ impl Surface {
     /// Whether the session can make the surface without the host's device.
     pub(crate) fn needs_no_device(&self) -> bool {
         match self.kind {
+            #[cfg(not(target_family = "wasm"))]
             SurfaceKind::Window(_) => true,
             #[cfg(has_metal)]
             SurfaceKind::MetalLayer(_) => true,
@@ -606,67 +620,20 @@ impl Surface {
 
 /// A surface on its way to the worker of a session, which takes it on the
 /// session's thread.
-///
-/// In the browser, a canvas waits on the instance's thread, in the
-/// session's side there (`crate::web`), and the surface carries its key.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) struct SentSurface(Surface);
 
-/// A surface on its way to the worker of a session, which takes it on the
-/// session's thread.
-///
-/// In the browser, a canvas waits on the instance's thread, in the
-/// session's side there (`crate::web`), and the surface carries its key.
-#[cfg(target_family = "wasm")]
-pub(crate) enum SentSurface {
-    Window(Arc<dyn Window>),
-    WebCanvas { canvas: crate::web::HandedCanvas, format: Option<CanvasFormat> },
-}
-
+#[cfg(not(target_family = "wasm"))]
 impl SentSurface {
     /// `surface`, on its way to the worker of session `session`.
-    pub(crate) fn new(surface: Surface, session: super::SessionId) -> SentSurface {
-        #[cfg(not(target_family = "wasm"))]
-        {
-            let _ = session;
-            SentSurface(surface)
-        }
-        #[cfg(target_family = "wasm")]
-        match surface.kind {
-            SurfaceKind::Window(window) => SentSurface::Window(window),
-            SurfaceKind::WebCanvas { canvas, format } => {
-                SentSurface::WebCanvas { canvas: crate::web::hand_canvas(session, canvas), format }
-            }
-        }
+    pub(crate) fn new(surface: Surface, _session: super::SessionId) -> SentSurface {
+        SentSurface(surface)
     }
 
-    /// The surface, on the session's thread. In the browser, fails with
-    /// [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) when its canvas no
-    /// longer waits there.
-    #[cfg_attr(
-        not(target_family = "wasm"),
-        expect(clippy::unnecessary_wraps, reason = "only the browser's canvases wait for their session's thread")
-    )]
+    /// The surface, on the session's thread.
+    #[expect(clippy::unnecessary_wraps, reason = "matches Result return signature in session worker")]
     pub(crate) fn receive(self) -> Result<Surface, Error> {
-        #[cfg(not(target_family = "wasm"))]
-        {
-            Ok(self.0)
-        }
-        #[cfg(target_family = "wasm")]
-        match self {
-            SentSurface::Window(window) => Ok(Surface::of(SurfaceKind::Window(window))),
-            SentSurface::WebCanvas { canvas, format } => {
-                let canvas = canvas.take().ok_or_else(|| Error::invalid_state("the surface's canvas is gone"))?;
-                Ok(Surface::of(SurfaceKind::WebCanvas { canvas, format }))
-            }
-        }
-    }
-
-    /// In the browser, whether a session without a device presents to the
-    /// surface with WebGPU.
-    #[cfg(target_family = "wasm")]
-    pub(crate) fn presents_with_web_gpu(&self) -> bool {
-        matches!(self, SentSurface::WebCanvas { .. }) && cfg!(feature = "webgpu")
+        Ok(self.0)
     }
 }
 
@@ -898,8 +865,23 @@ impl Device {
     /// failure of the sessions that render on it.
     pub(crate) fn lost(&self) -> Option<Error> {
         match *self {
-            #[cfg(feature = "webgpu")]
+            #[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
             Device::WebGpu(ref device) => device.lost().map(|message| Error::target_lost(message.to_owned())),
+            #[cfg(all(feature = "webgpu", target_family = "wasm"))]
+            Device::WebGpu(ref device) => {
+                device.lost().map(|_| crate::err::kind(mln_style::error::ErrorKind::TargetLost))
+            }
+            _ => None,
+        }
+    }
+
+    /// The raw browser device-lost reason string on `wasm32`, for logging
+    /// without allocating an error message.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn lost_message(&self) -> Option<&str> {
+        match *self {
+            #[cfg(feature = "webgpu")]
+            Device::WebGpu(ref device) => device.lost(),
             _ => None,
         }
     }
@@ -945,11 +927,11 @@ impl Device {
         #[cfg(target_family = "wasm")]
         {
             let _ = options;
-            Err(Error::unsupported("the browser has no library devices"))
+            Err(crate::rt_err!(Unsupported, "the browser has no library devices"))
         }
         #[cfg(not(target_family = "wasm"))]
         {
-            let mut error = Error::unsupported("this build has no backend");
+            let mut error = crate::rt_err!(Unsupported, "this build has no backend");
             for backend in Self::native_order() {
                 match Self::with_backend(*backend, options) {
                     Ok(device) => return Ok(device),
@@ -984,8 +966,8 @@ impl Device {
             #[cfg(has_webgl)]
             BackendType::OpenGL if options.adapter.is_none() => Ok(Device::WebGl(None)),
             _ => {
-                let _ = options;
-                Err(Error::unsupported(format!("this build has no {backend:?} backend")))
+                let _ = (backend, options);
+                Err(crate::rt_err!(Unsupported, "this build has no {backend:?} backend"))
             }
         }
     }
@@ -1008,17 +990,18 @@ impl Device {
             (Device::Gl(device), RingKind::Gl(_)) => backends::gl::borrowed_sync_kinds_native(device),
             #[cfg(has_webgl)]
             (Device::WebGl(device), RingKind::Gl(_)) => backends::gl::borrowed_sync_kinds_webgl(device.as_ref()),
-            #[cfg(feature = "webgpu")]
+            #[cfg(has_native_webgpu)]
             (Device::WebGpu(_), RingKind::WebGpu(textures)) => backends::webgpu::borrowed_sync_kinds(textures),
             #[cfg(has_d3d12)]
             (Device::D3d12(device), RingKind::D3d12(textures)) => {
                 backends::d3d12::borrowed_sync_kinds(device, textures)
             }
-            _ => Err(Error::unsupported(format!(
+            _ => Err(crate::rt_err!(
+                Unsupported,
                 "a {:?} device renders into no ring of {:?} textures",
                 self.backend(),
                 ring.backend()
-            ))),
+            )),
         }
     }
 
@@ -1037,7 +1020,7 @@ impl Device {
             Device::Gl(_) => mln_gl::BorrowedTextures::depth_stencil_formats(),
             #[cfg(has_webgl)]
             Device::WebGl(Some(_)) => mln_gl::BorrowedTextures::depth_stencil_formats(),
-            #[cfg(feature = "webgpu")]
+            #[cfg(has_native_webgpu)]
             Device::WebGpu(ref device) => mln_webgpu::BorrowedTextures::depth_stencil_formats(device.device()),
             #[cfg(target_family = "wasm")]
             _ => DepthStencilFormats::NONE,
@@ -1093,7 +1076,7 @@ impl Device {
             Device::D3d12(device) => backends::d3d12::export_plan(device, ring),
             _ => {
                 let _ = ring;
-                Err(Error::unsupported(format!("a {:?} device exports no ring", self.backend())))
+                Err(crate::rt_err!(Unsupported, "a {:?} device exports no ring", self.backend()))
             }
         }
     }
@@ -1128,11 +1111,11 @@ impl Device {
         #[cfg(target_family = "wasm")]
         {
             let _ = ring;
-            Err(Error::unsupported("the browser has no library devices"))
+            Err(crate::rt_err!(Unsupported, "the browser has no library devices"))
         }
         #[cfg(not(target_family = "wasm"))]
         {
-            let mut error = Error::unsupported("no backend of this build exports the ring's kinds of image");
+            let mut error = crate::rt_err!(Unsupported, "no backend of this build exports the ring's kinds of image");
             for backend in Self::native_order() {
                 match Self::with_backend(*backend, DeviceOptions::default()) {
                     Ok(device) => match device.export_plan(ring) {

@@ -14,7 +14,7 @@ use std::sync::Arc;
 use mln_wire::{Reader, Wire, Writer};
 
 use crate::collections::VecSet;
-use crate::conversion::Convertible;
+use crate::conversion::{Convertible, Error};
 use crate::expression::{Dependency, Expr, Functions};
 use crate::feature::ValueObject;
 use crate::filter::Filter;
@@ -22,12 +22,12 @@ use crate::layer::{FontStack, PropertyScope};
 use crate::member::Members;
 use crate::property::evaluation::PropertyEvaluationParameters;
 use crate::property::table::{
-    self, OwnerSlot, Properties, PropertyTable, PropertyVisitor, SetPropertyError, SetTable, StyleProperty,
+    self, DiffChecks, FieldRef, OwnerSlot, Properties, PropertyInfo, PropertyTable, SetPropertyError, SetTable,
+    StyleProperty,
 };
-use crate::property::transition::TransitionParameters;
+use crate::property::transition::{PropertyTransition, TransitionParameters};
 use crate::property::value::PropertyValue;
 use crate::types::{LayerBlendType, VisibilityType};
-use crate::wire::optional_expression;
 
 /// Where a layer type's layers get their data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,16 +56,27 @@ pub struct LayerTypeInfo {
 }
 
 /// A set of layout properties as the style sets them, or [`NoProperties`].
-pub trait LayoutSet: Clone + Default + PartialEq + std::fmt::Debug + Wire + Send + Sync + 'static {
+pub trait LayoutSet: Clone + Default + PartialEq + std::fmt::Debug + Send + Sync + 'static {
     /// The set's properties.
     const TABLE: SetTable;
 
-    /// Calls `visitor` with the field of the property in `slot` of
-    /// [`TABLE`](Self::TABLE).
-    fn visit<L: StyleLayerType<LayoutProperties = Self>, V: PropertyVisitor<LayerStyle<L>>>(
+    /// Borrows the field of the property in `slot` of [`TABLE`](Self::TABLE).
+    #[doc(hidden)]
+    fn field(&self, slot: usize) -> Option<FieldRef<'_>>;
+
+    /// Converts and writes `value` into the property in `slot`.
+    #[doc(hidden)]
+    fn set_slot(
+        &mut self,
         slot: usize,
-        visitor: V,
-    ) -> Option<V::Output>;
+        value: &Convertible<'_>,
+        functions: &Arc<Functions>,
+        info: &PropertyInfo,
+    ) -> Result<(), Error>;
+
+    /// Compares `self` and `other` at `slot` under `checks`.
+    #[doc(hidden)]
+    fn slot_differs(&self, other: &Self, slot: usize, checks: DiffChecks) -> bool;
 
     /// The combined dependencies of the expressions.
     fn dependencies(&self) -> Dependency;
@@ -76,16 +87,31 @@ pub trait LayoutSet: Clone + Default + PartialEq + std::fmt::Debug + Wire + Send
 }
 
 /// A set of paint properties as the style sets them, or [`NoProperties`].
-pub trait PaintSet: Clone + Default + PartialEq + std::fmt::Debug + Wire + Send + Sync + 'static {
+pub trait PaintSet: Clone + Default + PartialEq + std::fmt::Debug + Send + Sync + 'static {
     /// The set's properties.
     const TABLE: SetTable;
 
-    /// Calls `visitor` with the field of the property in `slot` of
-    /// [`TABLE`](Self::TABLE).
-    fn visit<L: StyleLayerType<PaintProperties = Self>, V: PropertyVisitor<LayerStyle<L>>>(
+    /// Borrows the field of the property in `slot` of [`TABLE`](Self::TABLE).
+    #[doc(hidden)]
+    fn field(&self, slot: usize) -> Option<FieldRef<'_>>;
+
+    /// Converts and writes `value` into the property in `slot`.
+    #[doc(hidden)]
+    fn set_slot(
+        &mut self,
         slot: usize,
-        visitor: V,
-    ) -> Option<V::Output>;
+        value: &Convertible<'_>,
+        functions: &Arc<Functions>,
+        info: &PropertyInfo,
+    ) -> Result<(), Error>;
+
+    /// Writes `options` into the transition of the paint property in `slot`.
+    #[doc(hidden)]
+    fn set_transition_slot(&mut self, slot: usize, options: PropertyTransition);
+
+    /// Compares `self` and `other` at `slot` under `checks`.
+    #[doc(hidden)]
+    fn slot_differs(&self, other: &Self, slot: usize, checks: DiffChecks) -> bool;
 
     /// The set evaluated for a frame: a value per property, which for a
     /// data-driven one can still differ by feature.
@@ -130,6 +156,18 @@ pub trait PaintSet: Clone + Default + PartialEq + std::fmt::Debug + Wire + Send 
     /// Adds the host-dependent expression function names that the values in
     /// `evaluated` still call to `refs`.
     fn collect_evaluated_host_function_refs(evaluated: &Self::PossiblyEvaluated, refs: &mut VecSet<String>);
+
+    /// Writes the subset of `evaluated` that tile workers read (data-driven
+    /// properties). Non-data-driven properties are only read on the map side,
+    /// which recovers its own `EvaluatedLayer` by key.
+    fn write_evaluated_for_worker(evaluated: &Self::PossiblyEvaluated, w: &mut Writer<'_>) {
+        evaluated.write(w);
+    }
+
+    /// Reads the values written by [`write_evaluated_for_worker`](Self::write_evaluated_for_worker).
+    fn read_evaluated_for_worker(r: &mut Reader<'_>) -> Option<Self::PossiblyEvaluated> {
+        Self::PossiblyEvaluated::read(r)
+    }
 }
 
 /// The property set of a layer type that has no properties of a scope.
@@ -147,11 +185,22 @@ impl Wire for NoProperties {
 impl LayoutSet for NoProperties {
     const TABLE: SetTable = SetTable::EMPTY;
 
-    fn visit<L: StyleLayerType<LayoutProperties = Self>, V: PropertyVisitor<LayerStyle<L>>>(
-        _slot: usize,
-        _visitor: V,
-    ) -> Option<V::Output> {
+    fn field(&self, _slot: usize) -> Option<FieldRef<'_>> {
         None
+    }
+
+    fn set_slot(
+        &mut self,
+        _slot: usize,
+        _value: &Convertible<'_>,
+        _functions: &Arc<Functions>,
+        _info: &PropertyInfo,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn slot_differs(&self, _other: &Self, _slot: usize, _checks: DiffChecks) -> bool {
+        false
     }
 
     fn dependencies(&self) -> Dependency {
@@ -166,11 +215,24 @@ impl LayoutSet for NoProperties {
 impl PaintSet for NoProperties {
     const TABLE: SetTable = SetTable::EMPTY;
 
-    fn visit<L: StyleLayerType<PaintProperties = Self>, V: PropertyVisitor<LayerStyle<L>>>(
-        _slot: usize,
-        _visitor: V,
-    ) -> Option<V::Output> {
+    fn field(&self, _slot: usize) -> Option<FieldRef<'_>> {
         None
+    }
+
+    fn set_slot(
+        &mut self,
+        _slot: usize,
+        _value: &Convertible<'_>,
+        _functions: &Arc<Functions>,
+        _info: &PropertyInfo,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn set_transition_slot(&mut self, _slot: usize, _options: PropertyTransition) {}
+
+    fn slot_differs(&self, _other: &Self, _slot: usize, _checks: DiffChecks) -> bool {
+        false
     }
 
     type PossiblyEvaluated = NoProperties;
@@ -273,12 +335,11 @@ pub trait StyleLayerType: Sized + Send + Sync + 'static {
 }
 
 /// The members every layer has.
-#[derive(Clone, Debug, mln_wire::Wire)]
+#[derive(Debug)]
 pub struct LayerBase {
     // Backs an expression-valued "visibility" layout value; the evaluated
     // result is kept in `visibility` and re-evaluated by the style whenever
     // the global state changes.
-    #[wire(with = "optional_expression")]
     pub(crate) visibility_expression: Option<Arc<Expr>>,
 
     pub id: String,
@@ -289,11 +350,28 @@ pub struct LayerBase {
     pub max_zoom: f64,
     pub visibility: VisibilityType,
     /// The layer's extension members, which tile workers don't get.
-    #[wire(skip)]
     pub(crate) members: Members,
 }
 
+impl Clone for LayerBase {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn clone(&self) -> Self {
+        LayerBase {
+            visibility_expression: self.visibility_expression.clone(),
+            id: self.id.clone(),
+            source: self.source.clone(),
+            source_layer: self.source_layer.clone(),
+            filter: self.filter.clone(),
+            min_zoom: self.min_zoom,
+            max_zoom: self.max_zoom,
+            visibility: self.visibility,
+            members: self.members.clone(),
+        }
+    }
+}
+
 impl LayerBase {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     #[must_use]
     pub fn new(layer_id: String, source_id: String) -> Self {
         LayerBase {
@@ -333,18 +411,37 @@ impl LayerBase {
             crate::expression::collect_host_function_refs(expression.as_ref(), refs);
         }
     }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn clone_with_id(&self, id: &str) -> Self {
+        let mut base = self.clone();
+        base.id = id.to_owned();
+        base
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn collect_filter_and_paint_refs(
+        &self,
+        paint: Option<&VecSet<String>>,
+        refs: &mut VecSet<String>,
+        host: bool,
+    ) {
+        if host {
+            self.collect_filter_host_function_refs(refs);
+        } else {
+            self.collect_filter_global_state_refs(refs);
+        }
+        crate::property::set::extend_refs(refs, paint);
+    }
 }
 
 /// The style data of a layer of the type `T`: the members every layer has,
 /// and its type's properties.
-#[derive(mln_wire::Wire)]
-#[wire(bound = "")]
 pub struct LayerStyle<T: StyleLayerType> {
     pub(crate) base: LayerBase,
     pub layout: T::LayoutProperties,
     pub paint: T::PaintProperties,
     /// The type's data that isn't a property, which tile workers don't get.
-    #[wire(skip)]
     pub extra: T::Extra,
 }
 
@@ -353,8 +450,8 @@ impl<T: StyleLayerType> Clone for LayerStyle<T> {
     fn clone(&self) -> Self {
         LayerStyle {
             base: self.base.clone(),
-            layout: self.layout.clone(),
-            paint: self.paint.clone(),
+            layout: crate::property::set::clone_set(&self.layout),
+            paint: crate::property::set::clone_set(&self.paint),
             extra: self.extra.clone(),
         }
     }
@@ -378,8 +475,8 @@ impl<T: StyleLayerType> LayerStyle<T> {
     pub fn new(layer_id: String, source_id: String) -> Self {
         LayerStyle {
             base: LayerBase::new(layer_id, source_id),
-            layout: T::LayoutProperties::default(),
-            paint: T::PaintProperties::default(),
+            layout: crate::property::set::default_set(),
+            paint: crate::property::set::default_set(),
             extra: T::Extra::default(),
         }
     }
@@ -417,12 +514,39 @@ impl<T: StyleLayerType> Properties for LayerStyle<T> {
     const TABLE: &'static PropertyTable =
         &PropertyTable::joined(&<T::PaintProperties as PaintSet>::TABLE, &<T::LayoutProperties as LayoutSet>::TABLE);
 
-    fn visit<V: PropertyVisitor<Self>>(slot: usize, visitor: V) -> Option<V::Output> {
+    fn field(&self, slot: usize) -> Option<FieldRef<'_>> {
+        let paint = <T::PaintProperties as PaintSet>::TABLE.len();
+        if slot < paint { self.paint.field(slot) } else { self.layout.field(slot - paint) }
+    }
+
+    fn set_slot(
+        &mut self,
+        slot: usize,
+        value: &Convertible<'_>,
+        functions: &Arc<Functions>,
+        info: &PropertyInfo,
+    ) -> Result<(), Error> {
         let paint = <T::PaintProperties as PaintSet>::TABLE.len();
         if slot < paint {
-            <T::PaintProperties as PaintSet>::visit::<T, V>(slot, visitor)
+            self.paint.set_slot(slot, value, functions, info)
         } else {
-            <T::LayoutProperties as LayoutSet>::visit::<T, V>(slot - paint, visitor)
+            self.layout.set_slot(slot - paint, value, functions, info)
+        }
+    }
+
+    fn set_transition_slot(&mut self, slot: usize, options: PropertyTransition) {
+        let paint = <T::PaintProperties as PaintSet>::TABLE.len();
+        if slot < paint {
+            self.paint.set_transition_slot(slot, options);
+        }
+    }
+
+    fn slot_differs(&self, other: &Self, slot: usize, checks: DiffChecks) -> bool {
+        let paint = <T::PaintProperties as PaintSet>::TABLE.len();
+        if slot < paint {
+            self.paint.slot_differs(&other.paint, slot, checks)
+        } else {
+            self.layout.slot_differs(&other.layout, slot - paint, checks)
         }
     }
 }
@@ -479,9 +603,6 @@ pub trait ErasedLayerStyle: Any + Send + Sync {
 
     /// A copy named `id`, without the paint properties.
     fn copy_without_paint(&self, id: &str) -> Arc<dyn ErasedLayerStyle>;
-
-    /// Writes the value for its type's [`ErasedStyleLayerType::read_style`].
-    fn write(&self, w: &mut Writer<'_>);
 }
 
 impl<T: StyleLayerType> ErasedLayerStyle for LayerStyle<T> {
@@ -510,18 +631,12 @@ impl<T: StyleLayerType> ErasedLayerStyle for LayerStyle<T> {
 
     fn collect_layout_global_state_refs(&self, refs: &mut VecSet<String>) {
         self.layout.collect_global_state_refs(refs);
-        self.base.collect_filter_global_state_refs(refs);
-        if let Some(paint) = T::paint_layout_global_state_refs(self) {
-            refs.extend(paint.iter().cloned());
-        }
+        self.base.collect_filter_and_paint_refs(T::paint_layout_global_state_refs(self), refs, false);
     }
 
     fn collect_layout_host_function_refs(&self, refs: &mut VecSet<String>) {
         self.layout.collect_host_function_refs(refs);
-        self.base.collect_filter_host_function_refs(refs);
-        if let Some(paint) = T::paint_layout_host_function_refs(self) {
-            refs.extend(paint.iter().cloned());
-        }
+        self.base.collect_filter_and_paint_refs(T::paint_layout_host_function_refs(self), refs, true);
     }
 
     fn populate_font_stack(&self, out: &mut VecSet<FontStack>) {
@@ -544,15 +659,14 @@ impl<T: StyleLayerType> ErasedLayerStyle for LayerStyle<T> {
         table::serialize_properties(self, out);
     }
 
+    #[inline(never)]
     fn copy_without_paint(&self, id: &str) -> Arc<dyn ErasedLayerStyle> {
-        let mut copy = self.clone();
-        copy.base.id = id.to_owned();
-        copy.paint = T::PaintProperties::default();
-        Arc::new(copy)
-    }
-
-    fn write(&self, w: &mut Writer<'_>) {
-        Wire::write(self, w);
+        Arc::new(LayerStyle::<T> {
+            base: self.base.clone_with_id(id),
+            layout: crate::property::set::clone_set(&self.layout),
+            paint: crate::property::set::default_set(),
+            extra: self.extra.clone(),
+        })
     }
 }
 
@@ -599,10 +713,6 @@ pub trait ErasedStyleLayerType: Send + Sync + 'static {
     /// Calls `f` with the members every layer has of `style`, which must be
     /// of the type, copying it first if it is shared.
     fn mutate_base(&self, style: &mut Arc<dyn ErasedLayerStyle>, f: &mut dyn FnMut(&mut LayerBase));
-
-    /// Reads the value that [`ErasedLayerStyle::write`] wrote for a layer of
-    /// the type.
-    fn read_style(&self, r: &mut Reader<'_>) -> Option<Arc<dyn ErasedLayerStyle>>;
 }
 
 /// The [`ErasedStyleLayerType`] of `T`, which [`style_entry`] returns.
@@ -645,10 +755,18 @@ impl<T: StyleLayerType> ErasedStyleLayerType for LayerTypeEntry<T> {
             f(&mut style.base);
         }
     }
+}
 
-    fn read_style(&self, r: &mut Reader<'_>) -> Option<Arc<dyn ErasedLayerStyle>> {
-        Some(Arc::new(LayerStyle::<T>::read(r)?))
+#[inline(never)]
+fn make_mut_erased(
+    slot: &mut Arc<dyn ErasedLayerStyle>,
+    clone_erased: fn(&dyn ErasedLayerStyle) -> Option<Arc<dyn ErasedLayerStyle>>,
+) -> Option<&mut dyn Any> {
+    if Arc::strong_count(slot) > 1 || Arc::weak_count(slot) > 0 {
+        *slot = clone_erased(&**slot)?;
     }
+    let style: &mut dyn ErasedLayerStyle = Arc::get_mut(slot)?;
+    Some(style)
 }
 
 /// An erased style that is a `LayerStyle<T>`, as the slot that property
@@ -660,15 +778,17 @@ impl<T: StyleLayerType> OwnerSlot<LayerStyle<T>> for ErasedSlot<'_, T> {
         LayerStyle::recover_ref(&**self.0)
     }
 
+    fn is_shared(&self) -> bool {
+        Arc::strong_count(self.0) > 1 || Arc::weak_count(self.0) > 0
+    }
+
     #[inline(never)]
     fn make_mut(&mut self) -> Option<&mut LayerStyle<T>> {
-        if Arc::get_mut(self.0).is_none() {
-            let copy = self.get()?.clone();
-            *self.0 = Arc::new(copy);
-        }
-        let style: &mut dyn ErasedLayerStyle = Arc::get_mut(self.0)?;
-        let any: &mut dyn Any = style;
-        any.downcast_mut()
+        make_mut_erased(self.0, |style| {
+            let copy: Arc<dyn ErasedLayerStyle> = Arc::new(LayerStyle::<T>::recover_ref(style)?.clone());
+            Some(copy)
+        })?
+        .downcast_mut()
     }
 }
 

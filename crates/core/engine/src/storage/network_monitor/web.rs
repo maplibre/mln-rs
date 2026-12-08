@@ -5,21 +5,42 @@
 
 use std::sync::Arc;
 
-use wasm_bindgen::JsCast;
-use wasm_bindgen::closure::Closure;
-use wasm_bindgen::prelude::JsValue;
+use wasm_bindgen::prelude::*;
 
 use crate::storage::network_monitor::{MonitorCallback, PlatformMonitor};
 use crate::storage::network_status::Status;
 
+#[wasm_bindgen(inline_js = r#"
+export function nmOnline() {
+  return globalThis.navigator?.onLine ?? true;
+}
+export function nmListen(on, off) {
+  if (typeof globalThis.addEventListener !== "function") return false;
+  globalThis.addEventListener("online", on);
+  globalThis.addEventListener("offline", off);
+  return true;
+}
+export function nmUnlisten(on, off) {
+  globalThis.removeEventListener("online", on);
+  globalThis.removeEventListener("offline", off);
+}
+"#)]
+extern "C" {
+    #[wasm_bindgen(js_name = nmOnline)]
+    fn nm_online() -> bool;
+    #[wasm_bindgen(js_name = nmListen)]
+    fn nm_listen(on: &JsValue, off: &JsValue) -> bool;
+    #[wasm_bindgen(js_name = nmUnlisten)]
+    fn nm_unlisten(on: &JsValue, off: &JsValue);
+}
+
 struct WebMonitor {
-    target: web_sys::EventTarget,
     online: Closure<dyn Fn()>,
     offline: Closure<dyn Fn()>,
 }
 
 // SAFETY: the browser build (`wasm32-unknown-unknown` without atomics) runs on
-// a single thread, so `target` and the closures are only ever touched on it.
+// a single thread, so the closures are only ever touched on it.
 unsafe impl Send for WebMonitor {}
 // SAFETY: as for `Send`.
 unsafe impl Sync for WebMonitor {}
@@ -28,16 +49,12 @@ impl PlatformMonitor for WebMonitor {}
 
 impl Drop for WebMonitor {
     fn drop(&mut self) {
-        let _ = self.target.remove_event_listener_with_callback("online", self.online.as_ref().unchecked_ref());
-        let _ = self.target.remove_event_listener_with_callback("offline", self.offline.as_ref().unchecked_ref());
+        nm_unlisten(self.online.as_ref(), self.offline.as_ref());
     }
 }
 
 pub(super) fn start(callback: MonitorCallback) -> Option<Box<dyn PlatformMonitor>> {
-    let global = js_sys::global();
-    let target: web_sys::EventTarget = global.clone().dyn_into().ok()?;
-
-    let initial_online = is_navigator_online(&global);
+    let initial_online = nm_online();
     callback(if initial_online { Status::Online } else { Status::Offline }, false);
 
     let on_online_cb = Arc::clone(&callback);
@@ -49,26 +66,9 @@ pub(super) fn start(callback: MonitorCallback) -> Option<Box<dyn PlatformMonitor
         on_offline_cb(Status::Offline, true);
     });
 
-    if target.add_event_listener_with_callback("online", online.as_ref().unchecked_ref()).is_err() {
-        return None;
-    }
-    if target.add_event_listener_with_callback("offline", offline.as_ref().unchecked_ref()).is_err() {
-        let _ = target.remove_event_listener_with_callback("online", online.as_ref().unchecked_ref());
+    if !nm_listen(online.as_ref(), offline.as_ref()) {
         return None;
     }
 
-    Some(Box::new(WebMonitor { target, online, offline }))
-}
-
-fn is_navigator_online(global: &JsValue) -> bool {
-    let Ok(navigator) = js_sys::Reflect::get(global, &JsValue::from_str("navigator")) else {
-        return true;
-    };
-    if navigator.is_undefined() || navigator.is_null() {
-        return true;
-    }
-    let Ok(on_line) = js_sys::Reflect::get(&navigator, &JsValue::from_str("onLine")) else {
-        return true;
-    };
-    on_line.as_bool().unwrap_or(true)
+    Some(Box::new(WebMonitor { online, offline }))
 }

@@ -5,7 +5,7 @@ use mln_style::error::Error;
 
 use crate::render::gfx_error;
 use crate::render::local::{
-    BackendRef, Borrowed, Exported, FramesInit, Gfx, LocalBackend, Target, gfx, no_surface, overlay_of,
+    BackendGfx, BackendRef, Borrowed, Exported, FramesInit, LocalBackend, Target, gfx, no_surface, overlay_of,
 };
 use crate::render::target::{
     Adapter, BorrowedRing, DepthStencilFormat, Device, FrameDepth, FrameTexture, FrameTextureKind, NativeTexture,
@@ -178,6 +178,9 @@ impl LocalBackend for mln_d3d12::RendererBackend {
     }
 }
 
-pub(in super::super) fn new_gfx(device: &mln_d3d12::Device, init: FramesInit<'_>) -> Result<Box<dyn Gfx>, Error> {
+pub(in super::super) fn new_gfx(
+    device: &mln_d3d12::Device,
+    init: FramesInit<'_>,
+) -> Result<Box<BackendGfx<mln_d3d12::RendererBackend>>, Error> {
     gfx(mln_d3d12::RendererBackend::new(device).map_err(gfx_error)?, init)
 }

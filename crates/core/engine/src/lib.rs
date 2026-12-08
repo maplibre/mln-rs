@@ -52,7 +52,98 @@ pub mod __private {
     pub use mln_gfx;
     pub use mln_style;
     pub use mln_wire;
+
+    #[cfg(target_family = "wasm")]
+    #[inline]
+    #[must_use]
+    pub const fn wasm_err(kind: mln_style::error::ErrorKind) -> mln_style::error::Error {
+        mln_style::error::Error::from_kind(kind)
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[cold]
+    #[inline(never)]
+    #[must_use]
+    pub fn wasm_msg() -> String {
+        String::from("error")
+    }
 }
+
+/// Static-message [`mln_style::error::Error`]: full prose on native, compact
+/// non-empty static tag on `wasm32`.
+macro_rules! eng_err {
+    ($kind:ident, $msg:expr) => {{
+        #[cfg(target_family = "wasm")]
+        {
+            if false {
+                let _ = $msg;
+            }
+            $crate::__private::wasm_err(mln_style::error::ErrorKind::$kind)
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            mln_style::error::Error::new(mln_style::error::ErrorKind::$kind, $msg)
+        }
+    }};
+}
+pub(crate) use eng_err;
+
+/// Formatted-message [`mln_style::error::Error`]: full formatted prose on
+/// native, compact non-empty static tag on `wasm32` (skipping `core::fmt`).
+macro_rules! eng_fmt {
+    ($kind:ident, $($arg:tt)+) => {{
+        #[cfg(target_family = "wasm")]
+        {
+            if false {
+                let _ = format_args!($($arg)+);
+            }
+            $crate::__private::wasm_err(mln_style::error::ErrorKind::$kind)
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            mln_style::error::Error::new(mln_style::error::ErrorKind::$kind, format!($($arg)+))
+        }
+    }};
+}
+pub(crate) use eng_fmt;
+
+/// Diagnostic `String`: full formatted prose on native, compact static tag on
+/// `wasm32` (skipping `core::fmt`).
+macro_rules! eng_msg {
+    ($($arg:tt)+) => {{
+        #[cfg(target_family = "wasm")]
+        {
+            if false {
+                let _ = format_args!($($arg)+);
+            }
+            $crate::__private::wasm_msg()
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            format!($($arg)+)
+        }
+    }};
+}
+pub(crate) use eng_msg;
+
+/// Diagnostic [`mln_gfx::gpu::GpuError::Invalid`]: full formatted prose on
+/// native, compact static tag on `wasm32`.
+macro_rules! eng_gpu_invalid {
+    ($($arg:tt)+) => {{
+        #[cfg(target_family = "wasm")]
+        {
+            if false {
+                let _ = format_args!($($arg)+);
+            }
+            mln_gfx::gpu::GpuError::wasm_invalid()
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            mln_gfx::gpu::GpuError::Invalid(format!($($arg)+))
+        }
+    }};
+}
+pub(crate) use eng_gpu_invalid;
 
 /// The `tracing` targets of this crate's events. Each names the event that
 /// `mln_c` reports it under (`mln_c::logging`).
@@ -68,6 +159,7 @@ mod log_target {
     pub(crate) const RENDER: &str = "mln_engine::render";
     pub(crate) const STYLE: &str = "mln_engine::style";
     pub(crate) const GLYPH: &str = "mln_engine::glyph";
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) const TIMING: &str = "mln_engine::timing";
 }
 

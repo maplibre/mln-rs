@@ -8,7 +8,9 @@ use crate::crs::{MERCATOR, WorldMapping};
 use crate::expression::Expr;
 use crate::expression::forms::image::UnavailableImages;
 use crate::expression::type_::Type;
-use crate::expression::value::{Value, type_of};
+use crate::expression::value::Value;
+#[cfg(not(target_family = "wasm"))]
+use crate::expression::value::type_of;
 use crate::feature::geojson_feature::GeoJSONFeature;
 use crate::feature::{Feature, FeatureState, GeometryTileFeature, Value as FeatureValue, ValueObject};
 use crate::font_face::FontCoverage;
@@ -60,41 +62,142 @@ impl Default for CameraContext {
 
 pub type GlobalStateMap = ValueObject;
 
-/// Why an expression failed to evaluate. One pointer wide, so that a typed
-/// result such as `Result<f64, EvaluationError>` fits in two registers.
+/// Why an expression failed to evaluate. One pointer wide on native targets,
+/// and a zero-sized `Copy` marker on `wasm32` so `EvalResult<T>` has zero
+/// `Drop` glue and uses `T`'s niches.
+#[cfg(not(target_family = "wasm"))]
 #[derive(Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{}", .0.message)]
 pub struct EvaluationError(Box<ErrorMessage>);
 
+#[cfg(not(target_family = "wasm"))]
 #[derive(Clone, PartialEq, Eq)]
 struct ErrorMessage {
     message: String,
 }
 
+#[cfg(target_family = "wasm")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct EvaluationError;
+
+#[cfg(target_family = "wasm")]
+impl fmt::Display for EvaluationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("evaluation error")
+    }
+}
+
+#[cfg(target_family = "wasm")]
+impl std::error::Error for EvaluationError {}
+
 impl EvaluationError {
+    #[cfg_attr(target_family = "wasm", inline)]
+    #[cfg_attr(
+        target_family = "wasm",
+        expect(clippy::needless_pass_by_value, reason = "signature matches native EvaluationError::new")
+    )]
     pub fn new(message: impl Into<String>) -> Self {
-        EvaluationError(Box::new(ErrorMessage { message: message.into() }))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            Self::from_string(message.into())
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = message;
+            EvaluationError
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[cold]
+    #[inline(never)]
+    fn from_string(message: String) -> Self {
+        EvaluationError(Box::new(ErrorMessage { message }))
     }
 
     /// The error for a value whose type isn't the one parsing checked for.
+    #[cfg(target_family = "wasm")]
+    #[inline]
+    pub(crate) fn type_mismatch(_expected: &Type, _value: &Value) -> Self {
+        EvaluationError
+    }
+
+    /// The error for a value whose type isn't the one parsing checked for.
+    #[cfg(not(target_family = "wasm"))]
+    #[cold]
+    #[inline(never)]
     pub(crate) fn type_mismatch(expected: &Type, value: &Value) -> Self {
-        EvaluationError::new(format!(
-            "Expected value to be of type {}, but found {} instead.",
-            crate::expression::type_::to_string(expected),
-            crate::expression::type_::to_string(&type_of(value))
-        ))
+        Self::expected_type(
+            &crate::expression::type_::to_string(expected),
+            &crate::expression::type_::to_string(&type_of(value)),
+        )
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[inline]
+    pub(crate) fn expected_type_of(_expected: &str, _value: &Value) -> Self {
+        EvaluationError
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn expected_type_of(expected: &str, value: &Value) -> Self {
+        Self::expected_type(expected, &crate::expression::type_::to_string(&type_of(value)))
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[inline]
+    pub(crate) fn expected_arg_type_of(_which: &str, _expected: &str, _value: &Value) -> Self {
+        EvaluationError
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn expected_arg_type_of(which: &str, expected: &str, value: &Value) -> Self {
+        Self::expected_arg_type(which, expected, &crate::expression::type_::to_string(&type_of(value)))
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn expected_type(expected: &str, found: &str) -> Self {
+        Self::from_string(format!("Expected value to be of type {expected}, but found {found} instead."))
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn expected_arg_type(which: &str, expected: &str, found: &str) -> Self {
+        Self::from_string(format!("Expected {which} argument to be of type {expected}, but found {found} instead."))
     }
 
     /// The message the style specification's expression tests expect.
     #[must_use]
+    #[cfg_attr(target_family = "wasm", expect(clippy::unused_self, reason = "reads self.0.message on native"))]
     pub fn message(&self) -> &str {
-        &self.0.message
+        #[cfg(not(target_family = "wasm"))]
+        {
+            &self.0.message
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            "evaluation error"
+        }
     }
 }
 
 impl fmt::Debug for EvaluationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "EvaluationError({:?})", self.0.message)
+        #[cfg(not(target_family = "wasm"))]
+        {
+            write!(f, "EvaluationError({:?})", self.0.message)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            f.write_str("EvaluationError")
+        }
     }
 }
 

@@ -141,23 +141,35 @@ impl PositionedIcon {
         let text_bounds = text.bounds;
         let text_scale = font_scale * pixel_scale;
 
-        let (text_left, text_right) = (text_bounds.left * text_scale, text_bounds.right * text_scale);
-        if matches!(fit, IconTextFitType::Width | IconTextFitType::Both) {
-            self.bounds.left = offset[0] + text_left - left_padding;
-            self.bounds.right = offset[0] + text_right + right_padding;
-        } else {
-            self.bounds.left = offset[0] + (text_left + text_right - width) / 2.0;
-            self.bounds.right = self.bounds.left + width;
-        }
+        let fit_axis = |start: f32, end: f32, pad_before: f32, pad_after: f32, size: f32, off: f32, stretch: bool| {
+            let (s, e) = (start * text_scale, end * text_scale);
+            if stretch {
+                (off + s - pad_before, off + e + pad_after)
+            } else {
+                let first = off + (s + e - size) * 0.5;
+                (first, first + size)
+            }
+        };
 
-        let (text_top, text_bottom) = (text_bounds.top * text_scale, text_bounds.bottom * text_scale);
-        if matches!(fit, IconTextFitType::Height | IconTextFitType::Both) {
-            self.bounds.top = offset[1] + text_top - top_padding;
-            self.bounds.bottom = offset[1] + text_bottom + bottom_padding;
-        } else {
-            self.bounds.top = offset[1] + (text_top + text_bottom - height) / 2.0;
-            self.bounds.bottom = self.bounds.top + height;
-        }
+        let (left, right) = fit_axis(
+            text_bounds.left,
+            text_bounds.right,
+            left_padding,
+            right_padding,
+            width,
+            offset[0],
+            matches!(fit, IconTextFitType::Width | IconTextFitType::Both),
+        );
+        let (top, bottom) = fit_axis(
+            text_bounds.top,
+            text_bounds.bottom,
+            top_padding,
+            bottom_padding,
+            height,
+            offset[1],
+            matches!(fit, IconTextFitType::Height | IconTextFitType::Both),
+        );
+        self.bounds = Bounds { left, top, right, bottom };
 
         self.collision_padding = self.image.content.map_or_else(Padding::default, |content| {
             let pixel_ratio = self.image.pixel_ratio;
@@ -274,54 +286,57 @@ impl<'a> Line<'a> {
         self.styles.iter().map(|&style| self.sections[usize::from(style)].scale).fold(0.0, f32::max)
     }
 
-    fn chars(self) -> impl Iterator<Item = LineChar<'a>> {
-        // A shaped section's glyphs are contiguous, from its first character.
-        let mut section_start = 0;
-        (0..self.len()).map(move |i| {
-            let section_index = usize::from(self.styles[i]);
-            if i > 0 && self.styles[i - 1] != self.styles[i] {
-                section_start = i;
+    fn char_at(&self, i: usize, section_start: &mut usize) -> LineChar<'a> {
+        let section_index = usize::from(self.styles[i]);
+        if i > 0 && self.styles[i - 1] != self.styles[i] {
+            *section_start = i;
+        }
+        let section = &self.sections[section_index];
+        let c = self.text[i];
+        let (glyph, adjust) = match &section.shaped {
+            Some(shaped) => {
+                let offset = i - *section_start;
+                (shaped.glyphs.get(offset).copied(), shaped.adjusts.get(offset).copied())
             }
-            let section = &self.sections[section_index];
-            let c = self.text[i];
-            let (glyph, adjust) = match &section.shaped {
-                Some(shaped) => {
-                    let offset = i - section_start;
-                    (shaped.glyphs.get(offset).copied(), shaped.adjusts.get(offset).copied())
-                }
-                None => (GlyphID::from_char(c), None),
-            };
-            LineChar { c, section_index, section, glyph, adjust }
-        })
+            None => (GlyphID::from_char(c), None),
+        };
+        LineChar { c, section_index, section, glyph, adjust }
     }
 }
 
 /// How far each character of `text` moves the pen: a shaped glyph by its
 /// shaping, a glyph PBF glyph or an image by its size, with `spacing`.
-pub(crate) fn glyph_advances<'a>(
-    text: &'a TaggedString,
+pub(crate) fn glyph_advances(
+    text: &TaggedString,
     spacing: f32,
-    glyphs: &'a GlyphPositions,
-    images: &'a ImagePositions,
+    glyphs: &GlyphPositions,
+    images: &ImagePositions,
     text_size: f32,
-) -> impl Iterator<Item = f32> + 'a {
-    Line::new(text.styled_text(), text.sections()).chars().map(move |c| {
+) -> Vec<f32> {
+    let line = Line::new(text.styled_text(), text.sections());
+    let mut out = Vec::with_capacity(line.len());
+    let mut section_start = 0;
+    for i in 0..line.len() {
+        let c = line.char_at(i, &mut section_start);
         let section = c.section;
-        if section.shaped.is_some() {
+        let adv = if section.shaped.is_some() {
             // A glyph without an advance takes no spacing either.
             let advance = c.adjust.map_or(0.0, |adjust| adjust.advance);
-            return if advance > 0.01 { advance * section.scale + spacing } else { 0.0 };
-        }
-        match &section.image_id {
-            None => match c.glyph.and_then(|glyph| glyphs.get(&section.font_stack_hash)?.get(&glyph)) {
-                Some(Some(glyph)) => glyph.metrics.advance as f32 * section.scale + spacing,
-                _ => 0.0,
-            },
-            Some(image_id) => images
-                .get(image_id)
-                .map_or(0.0, |image| image.display_size()[0] * section.scale * ONE_EM / text_size + spacing),
-        }
-    })
+            if advance > 0.01 { advance * section.scale + spacing } else { 0.0 }
+        } else {
+            match &section.image_id {
+                None => match c.glyph.and_then(|glyph| glyphs.get(&section.font_stack_hash)?.get(&glyph)) {
+                    Some(Some(glyph)) => glyph.metrics.advance as f32 * section.scale + spacing,
+                    _ => 0.0,
+                },
+                Some(image_id) => images
+                    .get(image_id)
+                    .map_or(0.0, |image| image.display_size()[0] * section.scale * ONE_EM / text_size + spacing),
+            }
+        };
+        out.push(adv);
+    }
+    out
 }
 
 /// The room a line's content takes across the line: its largest glyph or
@@ -390,9 +405,11 @@ fn run_is_upright(run: &[char]) -> bool {
 #[must_use]
 pub fn upright_characters(text: &[char], allow_vertical_placement: bool, is_text: impl Fn(usize) -> bool) -> Vec<bool> {
     let mut upright = if allow_vertical_placement {
-        (0..text.len())
-            .map(|i| is_text(i) && !i18n::is_whitespace(text[i]) && !i18n::is_char_in_complex_shaping_script(text[i]))
-            .collect()
+        let mut upright = Vec::with_capacity(text.len());
+        for (i, &c) in text.iter().enumerate() {
+            upright.push(is_text(i) && !i18n::is_whitespace(c) && !i18n::is_char_in_complex_shaping_script(c));
+        }
+        upright
     } else {
         upright_runs(text, &is_text, |_| false)
     };
@@ -409,8 +426,10 @@ pub fn upright_characters(text: &[char], allow_vertical_placement: bool, is_text
 /// characters that `is_text` decides on, and those that already stand
 /// (`fixed`), which delimit runs. Keeps words and combining marks together.
 fn upright_runs(text: &[char], is_text: &impl Fn(usize) -> bool, fixed: impl Fn(usize) -> bool) -> Vec<bool> {
-    let mut upright: Vec<bool> =
-        (0..text.len()).map(|i| fixed(i) || (is_text(i) && i18n::has_upright_vertical_orientation(text[i]))).collect();
+    let mut upright = Vec::with_capacity(text.len());
+    for (i, &c) in text.iter().enumerate() {
+        upright.push(fixed(i) || (is_text(i) && i18n::has_upright_vertical_orientation(c)));
+    }
 
     let in_run = |upright: &[bool], i: usize| is_text(i) && !upright[i] && !i18n::is_whitespace(text[i]);
     let mut start = 0;
@@ -419,7 +438,10 @@ fn upright_runs(text: &[char], is_text: &impl Fn(usize) -> bool, fixed: impl Fn(
             start += 1;
             continue;
         }
-        let end = (start + 1..text.len()).find(|&i| !in_run(&upright, i)).unwrap_or(text.len());
+        let mut end = start + 1;
+        while end < text.len() && in_run(&upright, end) {
+            end += 1;
+        }
         if run_is_upright(&text[start..end]) {
             for i in start..end {
                 let c = text[i];
@@ -496,7 +518,9 @@ impl LineShaper<'_> {
         let mut glyphs = Vec::with_capacity(line.len());
         let mut x = 0.0;
         let mut image_overflow = 0.0_f32;
-        for (i, c) in line.chars().enumerate() {
+        let mut section_start = 0;
+        for i in 0..line.len() {
+            let c = line.char_at(i, &mut section_start);
             let Some(mut glyph) = c.glyph else { continue };
             let section = c.section;
             let vertical = match &upright {
@@ -651,11 +675,13 @@ fn shape_lines(
     let shift = Vec2::new((justify - alignment.x) * max_line_length, shift_y);
     let mut verticalizable = false;
     let mut icons_in_text = false;
-    for glyph in positioned_lines.iter_mut().flat_map(|line| &mut line.glyphs) {
-        glyph.x += shift.x;
-        glyph.y += shift.y;
-        verticalizable |= glyph.vertical;
-        icons_in_text |= glyph.image_id.is_some();
+    for line in &mut positioned_lines {
+        for glyph in &mut line.glyphs {
+            glyph.x += shift.x;
+            glyph.y += shift.y;
+            verticalizable |= glyph.vertical;
+            icons_in_text |= glyph.image_id.is_some();
+        }
     }
 
     let [x, y] = options.offset;
@@ -674,20 +700,19 @@ fn shape_lines(
 /// whole text, and sees each shaped section as characters of the section's
 /// direction, which it moves as a block without reversing them again.
 fn reorder_shaped_lines(text: &StyledText, sections: &[SectionOptions], line_breaks: VecSet<usize>) -> Vec<StyledText> {
-    let bidi_text: Vec<char> = text
-        .text
-        .iter()
-        .zip(&text.styles)
-        .map(|(&c, &style)| {
-            let section = &sections[usize::from(style)];
-            match (section.font, section.rtl) {
-                (GlyphFont::FontPBF, _) => c,
-                (_, true) => '\u{05D0}',
-                (_, false) => 'a',
-            }
-        })
-        .collect();
-    let block_styles: Vec<bool> = sections.iter().map(|section| section.font != GlyphFont::FontPBF).collect();
+    let mut bidi_text = Vec::with_capacity(text.text.len());
+    for (&c, &style) in text.text.iter().zip(&text.styles) {
+        let section = &sections[usize::from(style)];
+        bidi_text.push(match (section.font, section.rtl) {
+            (GlyphFont::FontPBF, _) => c,
+            (_, true) => '\u{05D0}',
+            (_, false) => 'a',
+        });
+    }
+    let mut block_styles = Vec::with_capacity(sections.len());
+    for section in sections {
+        block_styles.push(section.font != GlyphFont::FontPBF);
+    }
     bidi::reorder_styled_lines_with_blocks(text, line_breaks, &bidi_text, &block_styles)
 }
 
@@ -702,17 +727,24 @@ fn break_lines(
     if styled.text.is_empty() {
         return Vec::new();
     }
-    let line_breaks =
-        || determine_line_breaks(text, options.spacing, options.max_width, glyphs, images, options.text_size);
-    match text.sections() {
+    if let [section] = text.sections()
+        && section.font != GlyphFont::FontPBF
+    {
         // Text that one font face shaped stays on one line.
-        [section] if section.font != GlyphFont::FontPBF => vec![styled.clone()],
-        [_] => bidi::reorder_lines(&styled.text, line_breaks())
-            .into_iter()
-            .map(|text| StyledText { styles: vec![0; text.len()], text })
-            .collect(),
-        sections if text.has_font_sections() => reorder_shaped_lines(styled, sections, line_breaks()),
-        _ => bidi::reorder_styled_lines(styled, line_breaks()),
+        return vec![styled.clone()];
+    }
+    let breaks = determine_line_breaks(text, options.spacing, options.max_width, glyphs, images, options.text_size);
+    match text.sections() {
+        [_] => {
+            let reordered = bidi::reorder_lines(&styled.text, breaks);
+            let mut out = Vec::with_capacity(reordered.len());
+            for text in reordered {
+                out.push(StyledText { styles: vec![0; text.len()], text });
+            }
+            out
+        }
+        sections if text.has_font_sections() => reorder_shaped_lines(styled, sections, breaks),
+        _ => bidi::reorder_styled_lines(styled, breaks),
     }
 }
 

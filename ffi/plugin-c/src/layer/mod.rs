@@ -301,7 +301,7 @@ impl<P: LayerPlugin> GuestRegistration for LayerReg<P> {
 pub(crate) fn register_layer<P: LayerPlugin>(host: HostClient, mut plugin: P) -> Result<()> {
     let host_backend = AbiHost { host };
     plugin.init(&Host::from_backend(&host_backend))?;
-    let desc_json = mln_plugin_abi::encode_json(&layer_desc_to_json(&plugin.desc())).map_err(abi_err)?;
-    host.register(HostOp::RegisterLayer, &desc_json, Arc::new(LayerReg::new(plugin)))?;
+    let desc_bytes = mln_plugin_abi::encode_descriptor(&layer_desc_to_json(&plugin.desc())).map_err(abi_err)?;
+    host.register(HostOp::RegisterLayer, &desc_bytes, Arc::new(LayerReg::new(plugin)))?;
     Ok(())
 }

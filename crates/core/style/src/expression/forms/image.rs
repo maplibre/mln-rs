@@ -7,7 +7,6 @@ use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::Type;
 use crate::expression::value::{Value, to_string};
 use crate::expression::{EvaluationContext, EvaluationResult, Expr, Node};
-use crate::feature::Value as FeatureValue;
 
 /// Collects the images that `image` expressions find unavailable. An
 /// evaluation whose [`EvaluationContext`] carries both the available images
@@ -43,7 +42,7 @@ impl UnavailableImages {
 }
 
 /// `["image", id]`: the image of an id, and whether it is available.
-#[derive(Clone, PartialEq, mln_wire::Wire)]
+#[derive(Clone, PartialEq)]
 pub struct ImageExpression {
     image_id: Expr,
 }
@@ -51,7 +50,7 @@ pub struct ImageExpression {
 impl ImageExpression {
     #[must_use]
     pub fn new_expr(image_id: Expr) -> Expr {
-        Expr::new(Node::Image(Box::new(ImageExpression { image_id })))
+        Expr::new(Node::Image(ImageExpression { image_id }))
     }
 
     pub(crate) fn image_id(&self) -> &Expr {
@@ -60,7 +59,7 @@ impl ImageExpression {
 
     pub(crate) fn parse(value: &Convertible<'_>, ctx: &mut ParsingContext) -> ParseResult {
         if value.array_length() != 2 {
-            ctx.error("Expected two arguments.".to_owned());
+            ctx.error_str("Expected two arguments.");
             return None;
         }
 
@@ -92,10 +91,6 @@ impl ImageExpression {
             unavailable_images.record(&evaluated_image_id);
         }
         Ok(Value::Image(Image::with_available(evaluated_image_id, available)))
-    }
-
-    pub(crate) fn serialize(&self) -> FeatureValue {
-        FeatureValue::Array(vec![FeatureValue::String("image".to_owned()), self.image_id.serialize()])
     }
 }
 

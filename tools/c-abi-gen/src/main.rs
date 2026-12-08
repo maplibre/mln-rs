@@ -211,15 +211,18 @@ fn regex_escape(text: &str) -> String {
     escaped
 }
 
-/// The `#[unsafe(no_mangle)]` functions under `src_dir`, outside `skip_dir`,
-/// by name, with the module path that holds each.
+/// The `#[unsafe(no_mangle)]` functions under `src_dir`, outside `skip_dir`
+/// and `wasm_math.rs` (which overrides `compiler_builtins`' weak `libm`
+/// symbols on `wasm32`, not C API exports), by name, with the module path that
+/// holds each.
 fn defined_functions(src_dir: &Path, skip_dir: &Path) -> Result<BTreeMap<String, String>, Box<dyn Error>> {
+    let wasm_math = src_dir.join("wasm_math.rs");
     let mut defined = BTreeMap::new();
     let mut stack = vec![src_dir.to_path_buf()];
     while let Some(dir) = stack.pop() {
         for entry in fs::read_dir(&dir)? {
             let path = entry?.path();
-            if path == skip_dir {
+            if path == skip_dir || path == wasm_math {
                 continue;
             }
             if path.is_dir() {

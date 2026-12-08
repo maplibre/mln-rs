@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak as SyncWeak};
 
 use mln_gfx::gpu::Gpu;
-use parking_lot::Mutex;
 
+use crate::exec::sync::Mutex;
 use crate::log_target;
 
 /// Where a layer queues work that waits for the GPU: what runs once the GPU
@@ -177,7 +177,7 @@ impl AfterGpuQueue {
             return;
         }
         if let Err(error) = gpu.flush(true) {
-            tracing::error!(target: log_target::RENDER, error = %error, "Waiting for the GPU before the work after it failed");
+            crate::log_error!(target: log_target::RENDER, error = %error, "Waiting for the GPU before the work after it failed");
         }
         run_merged(pending, GpuEnd::Finished);
     }

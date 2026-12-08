@@ -58,6 +58,16 @@ pub struct TileOptions {
     pub lod_mode: Option<TileLodMode>,
 }
 
+/// Whether `geometry` contains no coordinates.
+#[doc(hidden)]
+#[inline(never)]
+#[must_use]
+pub fn geometry_is_empty(geometry: &Geometry<f64>) -> bool {
+    let mut empty = true;
+    for_each_point(geometry, &mut |_| empty = false);
+    empty
+}
+
 /// The camera that fits `area` in `map`'s view. Fails with
 /// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for an empty area,
 /// and for padding and margin that leave no room for it, for which the core
@@ -73,21 +83,20 @@ pub(crate) fn camera_for(
     if padding.left + margin.left + padding.right + margin.right >= f64::from(size.width)
         || padding.top + margin.top + padding.bottom + margin.bottom >= f64::from(size.height)
     {
-        return Err(Error::invalid_argument(
-            "camera fit padding and margin must be less than the map's width and height",
+        return Err(crate::rt_err!(
+            InvalidArgument,
+            "camera fit padding and margin must be less than the map's width and height"
         ));
     }
     match area {
         CameraFitArea::Bounds(bounds) => map.camera_for_lat_lng_bounds(bounds, options),
         CameraFitArea::Coordinates(coordinates) if coordinates.is_empty() => {
-            Err(Error::invalid_argument("coordinates must not be empty"))
+            Err(crate::rt_err!(InvalidArgument, "coordinates must not be empty"))
         }
         CameraFitArea::Coordinates(coordinates) => map.camera_for_lat_lngs(coordinates, options),
         CameraFitArea::Geometry(geometry) => {
-            let mut empty = true;
-            for_each_point(geometry, &mut |_| empty = false);
-            if empty {
-                return Err(Error::invalid_argument("geometry must contain at least one coordinate"));
+            if geometry_is_empty(geometry) {
+                return Err(crate::rt_err!(InvalidArgument, "geometry must contain at least one coordinate"));
             }
             map.camera_for_geometry(geometry, options)
         }

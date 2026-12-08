@@ -31,13 +31,13 @@ pub trait FontFaceShaper {
     /// Shapes a batch of `(text, direction)` runs in `language` in one call,
     /// returning one [`ShapedText`] per run in the same order.
     fn shape_batch(&self, runs: &[(&[char], ShapeDirection)], language: Option<&str>) -> Vec<ShapedText> {
-        runs.iter()
-            .map(|&(text, direction)| {
-                let mut shaped = ShapedText::default();
-                self.shape(text, direction, language, &mut shaped);
-                shaped
-            })
-            .collect()
+        let mut out = Vec::with_capacity(runs.len());
+        for &(text, direction) in runs {
+            let mut shaped = ShapedText::default();
+            self.shape(text, direction, language, &mut shaped);
+            out.push(shaped);
+        }
+        out
     }
 
     /// Rasterizes a batch of glyphs and converts each coverage bitmap into a
@@ -45,15 +45,14 @@ pub trait FontFaceShaper {
     /// order.
     fn rasterize_sdf_batch(&self, glyphs: &[GlyphID]) -> Vec<Glyph> {
         let mut scratch = SdfScratch::default();
-        glyphs
-            .iter()
-            .map(|&glyph_id| {
-                let mut glyph = self.rasterize(glyph_id);
-                let radius = if glyph.metrics.is_double_resolution { 16.0 } else { 8.0 };
-                glyph.bitmap = transform_raster_to_sdf_with(&glyph.bitmap, radius, 0.25, &mut scratch);
-                glyph
-            })
-            .collect()
+        let mut out = Vec::with_capacity(glyphs.len());
+        for &glyph_id in glyphs {
+            let mut glyph = self.rasterize(glyph_id);
+            let radius = if glyph.metrics.is_double_resolution { 16.0 } else { 8.0 };
+            glyph.bitmap = transform_raster_to_sdf_with(&glyph.bitmap, radius, 0.25, &mut scratch);
+            out.push(glyph);
+        }
+        out
     }
 }
 

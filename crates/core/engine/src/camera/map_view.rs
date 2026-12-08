@@ -13,6 +13,7 @@ use crate::camera::constants;
 use crate::camera::mode::ConstrainMode;
 use crate::camera::projection_mode::{AxonometricMode, ProjectionMode};
 use crate::camera::transform_state::TransformState;
+use crate::camera::vertical_perspective_projection::VerticalPerspectiveProjection;
 use crate::camera::view::{ViewParams, center_offset, zoom_scale};
 use crate::geo::{EdgeInsets, NorthOrientation};
 
@@ -203,10 +204,11 @@ impl MapView {
         let world = projection.world();
         let scale = zoom_scale(camera.zoom);
         let Some((x, y)) = center_offset(world, &camera.center, scale) else {
-            return Err(Error::invalid_argument(format!(
+            return Err(crate::eng_fmt!(
+                InvalidArgument,
                 "the projection \"{}\" has no place for the view's center",
                 world.name()
-            )));
+            ));
         };
         let params = ViewParams {
             size: self.extent.size,
@@ -245,40 +247,47 @@ impl MapView {
         let camera = &self.camera;
         let finite = [camera.center_altitude, camera.zoom, camera.bearing, camera.pitch, camera.roll, camera.fov];
         if !finite.iter().all(|value| value.is_finite()) {
-            return Err(Error::invalid_argument("view camera members must be finite"));
+            return Err(crate::eng_err!(InvalidArgument, "view camera members must be finite"));
         }
         let globe = match &self.projection {
             ViewProjection::BuiltIn(definition) => {
                 if !definition.transition.is_finite() {
-                    return Err(Error::invalid_argument("view projection transition must be finite"));
+                    return Err(crate::eng_err!(InvalidArgument, "view projection transition must be finite"));
                 }
                 definition.at_zoom(camera.zoom).transition_state() > 0.0
             }
             ViewProjection::Registered(_) => false,
         };
-        let limits = TransformState::default();
         // The globe lets the zoom fall below the minimum toward the poles.
-        let min_zoom = limits.min_zoom_at_latitude_with(camera.center.latitude(), globe);
+        let min_zoom = if globe {
+            constants::MIN_ZOOM + VerticalPerspectiveProjection::zoom_adjustment(0.0, camera.center.latitude())
+        } else {
+            constants::MIN_ZOOM
+        };
         if !(min_zoom..=constants::MAX_ZOOM).contains(&camera.zoom)
             || !(mln_style::math::rad2deg(constants::PITCH_MIN)..=mln_style::math::rad2deg(constants::PITCH_MAX))
                 .contains(&camera.pitch)
             || !(mln_style::math::rad2deg(MIN_FIELD_OF_VIEW)..=mln_style::math::rad2deg(MAX_FIELD_OF_VIEW))
                 .contains(&camera.fov)
         {
-            return Err(Error::invalid_argument(
-                "view camera zoom, pitch and field of view must be within the limits of a map",
+            return Err(crate::eng_err!(
+                InvalidArgument,
+                "view camera zoom, pitch and field of view must be within the limits of a map"
             ));
         }
         if !valid_insets(&camera.padding) || !valid_insets(&self.viewport.frustum_offset) {
-            return Err(Error::invalid_argument("view padding and frustum offset must be finite and at least 0"));
+            return Err(crate::eng_err!(
+                InvalidArgument,
+                "view padding and frustum offset must be finite and at least 0"
+            ));
         }
         let extent = &self.extent;
         if extent.size.is_empty() || !extent.scale_factor.is_finite() || extent.scale_factor <= 0.0 {
-            return Err(Error::invalid_argument("view extent dimensions and scale factor must be positive"));
+            return Err(crate::eng_err!(InvalidArgument, "view extent dimensions and scale factor must be positive"));
         }
         let mode = &self.projection_mode;
         if !mode.x_skew.is_none_or(f64::is_finite) || !mode.y_skew.is_none_or(f64::is_finite) {
-            return Err(Error::invalid_argument("view projection skews must be finite"));
+            return Err(crate::eng_err!(InvalidArgument, "view projection skews must be finite"));
         }
         Ok(())
     }

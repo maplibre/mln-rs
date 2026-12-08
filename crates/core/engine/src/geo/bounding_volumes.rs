@@ -255,7 +255,11 @@ impl Frustum {
         flipped_y: bool,
         horizon_plane: Option<DVec4>,
     ) -> Frustum {
-        let corners = Self::clip_corners(inv_proj).map(|corner| corner / world_size * 2.0f64.powf(zoom));
+        let scale = 2.0f64.powf(zoom) / world_size;
+        let mut corners = Self::clip_corners(inv_proj);
+        for corner in &mut corners {
+            *corner *= scale;
+        }
         Self::from_corners(corners, flipped_y, horizon_plane)
     }
 
@@ -266,18 +270,19 @@ impl Frustum {
     /// the same units.
     #[must_use]
     pub(crate) fn from_inv_proj_matrix_metres(inv_proj: &DMat4, world_size: f64, zoom: f64) -> Frustum {
-        let scale = 2.0f64.powf(zoom);
-        let corners = Self::clip_corners(inv_proj).map(|corner| {
-            let xy = corner / world_size * scale;
-            DVec3::new(xy.x, xy.y, corner.z)
-        });
+        let scale = 2.0f64.powf(zoom) / world_size;
+        let mut corners = Self::clip_corners(inv_proj);
+        for corner in &mut corners {
+            corner.x *= scale;
+            corner.y *= scale;
+        }
         Self::from_corners(corners, false, None)
     }
 
     /// The corners of clip space's cube through `inv_proj`.
     fn clip_corners(inv_proj: &DMat4) -> [DVec3; 8] {
         // The frustum's corners in normalized clip space.
-        let clip_corners = [
+        let mut corners = [
             DVec3::new(-1.0, 1.0, -1.0),
             DVec3::new(1.0, 1.0, -1.0),
             DVec3::new(1.0, -1.0, -1.0),
@@ -287,7 +292,10 @@ impl Frustum {
             DVec3::new(1.0, -1.0, 1.0),
             DVec3::new(-1.0, -1.0, 1.0),
         ];
-        clip_corners.map(|corner| inv_proj.project_point3(corner))
+        for corner in &mut corners {
+            *corner = inv_proj.project_point3(*corner);
+        }
+        corners
     }
 
     fn from_corners(mut corners: [DVec3; 8], flipped_y: bool, horizon_plane: Option<DVec4>) -> Frustum {
@@ -310,7 +318,10 @@ impl Frustum {
             adjust_far_plane_by_horizon_plane(&mut corners, frustum_plane_point_indices[4], horizon_plane);
         }
 
-        let planes = frustum_plane_point_indices.map(|[a, b, c]| plane_through(corners[a], corners[b], corners[c]));
+        let mut planes = [DVec4::ZERO; 6];
+        for (plane, [a, b, c]) in planes.iter_mut().zip(frustum_plane_point_indices) {
+            *plane = plane_through(corners[a], corners[b], corners[c]);
+        }
         Frustum::new(corners, planes)
     }
 
@@ -327,7 +338,10 @@ impl Frustum {
         }
 
         let corners = aabb.corners();
-        let aabb_points = corners.map(|corner| corner.extend(1.0));
+        let mut aabb_points = [DVec4::ZERO; 8];
+        for (dst, corner) in aabb_points.iter_mut().zip(corners) {
+            *dst = corner.extend(1.0);
+        }
         let aabb_points = &aabb_points[..aabb.corner_count()];
 
         let mut fully_inside = true;

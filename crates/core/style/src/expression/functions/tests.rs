@@ -106,7 +106,9 @@ fn a_compound_expression_decodes_only_with_arguments_its_overload_takes() {
     let expression = parse(&with_twice(Params::Fixed(vec![Type::Number])), r#"["twice", ["get", "x"]]"#).unwrap();
     let encoded = mln_wire::to_vec(&expression).unwrap();
 
-    let mismatch = Err("arguments that don't match their function's overload".to_owned());
+    // A decoded expression is parsed again, so a mismatch fails as an invalid
+    // expression.
+    let mismatch = Err("invalid expression".to_owned());
     let cases = [
         (Params::Varargs(Type::Number), Ok(())),
         (Params::Fixed(vec![]), mismatch.clone()),

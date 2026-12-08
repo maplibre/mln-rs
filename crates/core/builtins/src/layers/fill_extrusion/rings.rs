@@ -19,11 +19,14 @@ pub(crate) fn is_boundary_edge(a: Point<i16>, b: Point<i16>) -> bool {
 /// Whether all of `ring` lies beyond one edge of the tile, in its buffer.
 #[must_use]
 pub(crate) fn is_entirely_outside(ring: &[Point<i16>]) -> bool {
-    let extent = |v: i16| i32::from(v);
-    ring.iter().all(|p| p.x < 0)
-        || ring.iter().all(|p| extent(p.x) > EXTENT)
-        || ring.iter().all(|p| p.y < 0)
-        || ring.iter().all(|p| extent(p.y) > EXTENT)
+    let (mut neg_x, mut over_x, mut neg_y, mut over_y) = (true, true, true, true);
+    for p in ring {
+        neg_x &= p.x < 0;
+        over_x &= i32::from(p.x) > EXTENT;
+        neg_y &= p.y < 0;
+        over_y &= i32::from(p.y) > EXTENT;
+    }
+    neg_x || over_x || neg_y || over_y
 }
 
 /// Replaces each corner of the rings of `polygon` with an arc whose ends
@@ -39,7 +42,11 @@ pub(crate) fn is_entirely_outside(ring: &[Point<i16>]) -> bool {
 /// is kept as it is. Closed rings stay closed.
 #[must_use]
 pub(crate) fn round_polygon_corners(polygon: &GeometryCollection, corner_distance: f64) -> GeometryCollection {
-    GeometryCollection::from(polygon.iter().map(|ring| round_ring(ring, corner_distance)).collect::<Vec<_>>())
+    let mut rings = Vec::with_capacity(polygon.len());
+    for ring in polygon.iter() {
+        rings.push(round_ring(ring, corner_distance));
+    }
+    GeometryCollection::from(rings)
 }
 
 fn round_ring(ring: &GeometryCoordinates, corner_distance: f64) -> GeometryCoordinates {

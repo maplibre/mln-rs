@@ -2881,7 +2881,6 @@ dependencies = [
  "geojson",
  "glam",
  "harfrust 0.15.0",
- "httpdate",
  "httpmock",
  "i_overlay",
  "image-webp",
@@ -2890,6 +2889,7 @@ dependencies = [
  "libc",
  "libloading",
  "memmap2",
+ "miniz_oxide 0.9.1",
  "mln-rs-gfx",
  "mln-rs-plugin",
  "mln-rs-style",
@@ -3148,6 +3148,7 @@ dependencies = [
  "mln-rs-wire",
  "serde",
  "serde_json",
+ "serde_json_borrow",
 ]
 
 [[package]]
@@ -3244,7 +3245,6 @@ dependencies = [
  "mln-rs-style",
  "mln-rs-vulkan",
  "mln-rs-webgpu",
- "mln-rs-wire",
  "naga",
  "objc2 0.6.5",
  "objc2-core-foundation",
@@ -3393,6 +3393,7 @@ dependencies = [
  "parking_lot",
  "pollster",
  "tracing",
+ "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
  "web-time",
@@ -3426,8 +3427,6 @@ dependencies = [
 [[package]]
 name = "mlt-core"
 version = "0.26.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7661cb09e0b13515017c4379abe73f37d18348aaf40389e4744aa9cb8b2f9ac7"
 dependencies = [
  "bitvec",
  "bytemuck",
@@ -5779,8 +5778,6 @@ checksum = "eaea85b334db583fe3274d12b4cd1880032beab409c0d774be044d4480ab9a94"
 [[package]]
 name = "unicode-bidi"
 version = "0.3.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c1cb5db39152898a79168971543b1cb5020dff7fe43c8dc468b0885f5e29df5"
 
 [[package]]
 name = "unicode-general-category"
@@ -5797,14 +5794,10 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 [[package]]
 name = "unicode-linebreak"
 version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b09c83c3c29d37506a3e260c08c03743a6bb66a9cd432c6934ab501a190571f"
 
 [[package]]
 name = "unicode-properties"
 version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "993ad287eb20e8ba755312801cfe1413e0f25d604075863acaddca10b04c1833"
 
 [[package]]
 name = "unicode-segmentation"

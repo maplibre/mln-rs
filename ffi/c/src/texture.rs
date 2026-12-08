@@ -3,7 +3,7 @@
 
 use mln_style::bitmap::PremultipliedImage;
 
-use crate::completion::CompletionValue;
+use crate::completion::{self, CompletionValue};
 use crate::generated::types::{
     mln_buffer_view, mln_completion, mln_diagnostic, mln_render_session, mln_status, mln_texture_image_info,
     mln_texture_readback_result,
@@ -44,6 +44,10 @@ pub(crate) unsafe extern "C" fn mln_render_session_read_texture(
 ) -> mln_status {
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
-        unsafe { render_session::operation(session, completion, ::mln_runtime::RenderSession::read_texture, Readback) }
+        unsafe {
+            render_session::operation(session, completion, ::mln_runtime::RenderSession::read_texture, |boxed| {
+                completion::downcast_as::<PremultipliedImage, _>(boxed, Readback)
+            })
+        }
     })
 }

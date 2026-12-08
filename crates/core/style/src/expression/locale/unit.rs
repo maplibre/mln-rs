@@ -2,57 +2,57 @@
 
 use std::fmt;
 
-/// The simple units ECMA-402 sanctions, in sorted order.
-const SIMPLE_UNITS: [&str; 45] = [
-    "acre",
-    "bit",
-    "byte",
-    "celsius",
-    "centimeter",
-    "day",
-    "degree",
-    "fahrenheit",
-    "fluid-ounce",
-    "foot",
-    "gallon",
-    "gigabit",
-    "gigabyte",
-    "gram",
-    "hectare",
-    "hour",
-    "inch",
-    "kilobit",
-    "kilobyte",
-    "kilogram",
-    "kilometer",
-    "liter",
-    "megabit",
-    "megabyte",
-    "meter",
-    "microsecond",
-    "mile",
-    "mile-scandinavian",
-    "milliliter",
-    "millimeter",
-    "millisecond",
-    "minute",
-    "month",
-    "nanosecond",
-    "ounce",
-    "percent",
-    "petabyte",
-    "pound",
-    "second",
-    "stone",
-    "terabit",
-    "terabyte",
-    "week",
-    "yard",
-    "year",
-];
+/// The simple units ECMA-402 sanctions, in sorted order, NUL-delimited.
+const SIMPLE_UNITS: &str = concat!(
+    "acre\0",
+    "bit\0",
+    "byte\0",
+    "celsius\0",
+    "centimeter\0",
+    "day\0",
+    "degree\0",
+    "fahrenheit\0",
+    "fluid-ounce\0",
+    "foot\0",
+    "gallon\0",
+    "gigabit\0",
+    "gigabyte\0",
+    "gram\0",
+    "hectare\0",
+    "hour\0",
+    "inch\0",
+    "kilobit\0",
+    "kilobyte\0",
+    "kilogram\0",
+    "kilometer\0",
+    "liter\0",
+    "megabit\0",
+    "megabyte\0",
+    "meter\0",
+    "microsecond\0",
+    "mile\0",
+    "mile-scandinavian\0",
+    "milliliter\0",
+    "millimeter\0",
+    "millisecond\0",
+    "minute\0",
+    "month\0",
+    "nanosecond\0",
+    "ounce\0",
+    "percent\0",
+    "petabyte\0",
+    "pound\0",
+    "second\0",
+    "stone\0",
+    "terabit\0",
+    "terabyte\0",
+    "week\0",
+    "yard\0",
+    "year\0",
+);
 
 fn simple_unit(identifier: &str) -> Option<&'static str> {
-    SIMPLE_UNITS.binary_search(&identifier).ok().map(|index| SIMPLE_UNITS[index])
+    SIMPLE_UNITS.split_terminator('\0').find(|&u| u == identifier)
 }
 
 /// A unit `Intl.NumberFormat` takes: one of ECMA-402's sanctioned simple
@@ -83,7 +83,9 @@ impl Unit {
                 simple_unit(unit).zip(simple_unit(per)).map(|(unit, per)| Unit { unit, per: Some(per) })
             }
         };
-        unit.map(Some).ok_or_else(|| format!("{identifier} is not a unit that number-format supports"))
+        unit.map(Some).ok_or_else(|| {
+            crate::error::diag_owned!("invalid unit", "{identifier} is not a unit that number-format supports")
+        })
     }
 }
 
@@ -103,7 +105,7 @@ mod tests {
 
     #[test]
     fn simple_units_are_sorted() {
-        assert!(SIMPLE_UNITS.is_sorted());
+        assert!(SIMPLE_UNITS.split_terminator('\0').is_sorted());
     }
 
     #[test]

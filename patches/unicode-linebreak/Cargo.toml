@@ -1,0 +1,25 @@
+# unicode-linebreak 0.1.5 from crates.io, its library only, with compact
+# block-indexed RLE tables for `BreakClass` and a concrete `Linebreaks`
+# iterator. Exact UAX #14 parity across 0..=0x10FFFF.
+[package]
+edition = "2021"
+rust-version = "1.56"
+name = "unicode-linebreak"
+version = "0.1.5"
+publish = false
+authors = ["Axel Forsman <axelsfor@gmail.com>"]
+include = [
+    "src/**/*",
+    "LICENSE",
+]
+description = "Implementation of the Unicode Line Breaking Algorithm"
+homepage = "https://github.com/axelf4/unicode-linebreak"
+readme = "README.md"
+keywords = [
+    "unicode",
+    "text",
+    "layout",
+]
+categories = ["internationalization"]
+license = "Apache-2.0"
+repository = "https://github.com/axelf4/unicode-linebreak"

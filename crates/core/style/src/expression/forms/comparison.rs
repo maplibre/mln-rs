@@ -2,13 +2,17 @@ use std::cmp::Ordering;
 
 use crate::conversion::Convertible;
 use crate::expression::forms::assertion::Assertion;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::expression::functions::builtin::{feature_value_eq, read_feature};
 use crate::expression::locale::collator::Collator;
 use crate::expression::parse::{ParseResult, ParsingContext};
-use crate::expression::type_::{self, Type};
-use crate::expression::value::{Value, type_of};
+#[cfg(not(target_family = "wasm"))]
+use crate::expression::type_;
+use crate::expression::type_::Type;
+use crate::expression::value::Value;
+#[cfg(not(target_family = "wasm"))]
+use crate::expression::value::type_of;
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, Expr, Node};
-use crate::feature::Value as FeatureValue;
 
 fn is_comparable_type(op: CmpOp, t: &Type) -> bool {
     if matches!(op, CmpOp::Eq | CmpOp::Ne) {
@@ -19,7 +23,7 @@ fn is_comparable_type(op: CmpOp, t: &Type) -> bool {
 }
 
 /// A comparison operator.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, mln_wire::Wire)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum CmpOp {
     Eq,
     Ne,
@@ -30,18 +34,6 @@ pub(crate) enum CmpOp {
 }
 
 impl CmpOp {
-    fn parse(op: &str) -> Option<CmpOp> {
-        Some(match op {
-            "==" => CmpOp::Eq,
-            "!=" => CmpOp::Ne,
-            "<" => CmpOp::Lt,
-            ">" => CmpOp::Gt,
-            "<=" => CmpOp::Le,
-            ">=" => CmpOp::Ge,
-            _ => return None,
-        })
-    }
-
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             CmpOp::Eq => "==",
@@ -71,7 +63,8 @@ impl CmpOp {
 }
 
 /// How a comparison reads its operands, from their static types.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, mln_wire::Wire)]
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Operands {
     Numbers,
     Strings,
@@ -84,9 +77,10 @@ enum Operands {
 }
 
 /// `["==", a, b]` and the other comparisons, with an optional collator.
-#[derive(Clone, PartialEq, mln_wire::Wire)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Comparison {
     op: CmpOp,
+    #[cfg(not(target_arch = "wasm32"))]
     operands: Operands,
     lhs: Expr,
     rhs: Expr,
@@ -95,16 +89,26 @@ pub(crate) struct Comparison {
 
 impl Comparison {
     pub(crate) fn new_expr(op: CmpOp, lhs: Expr, rhs: Expr, collator: Option<Expr>) -> Expr {
-        let (lhs_type, rhs_type) = (lhs.ty(), rhs.ty());
-        debug_assert!(is_comparable_type(op, &lhs_type) && is_comparable_type(op, &rhs_type));
-        let operands = match (&lhs_type, &rhs_type) {
-            _ if collator.is_some() => Operands::Collated,
-            (Type::Number, Type::Number) => Operands::Numbers,
-            (Type::String, Type::String) => Operands::Strings,
-            (Type::Boolean, Type::Boolean) => Operands::Booleans,
-            _ => Operands::Values,
+        #[cfg(not(target_arch = "wasm32"))]
+        let operands = {
+            let (lhs_type, rhs_type) = (lhs.ty(), rhs.ty());
+            debug_assert!(is_comparable_type(op, &lhs_type) && is_comparable_type(op, &rhs_type));
+            match (&lhs_type, &rhs_type) {
+                _ if collator.is_some() => Operands::Collated,
+                (Type::Number, Type::Number) => Operands::Numbers,
+                (Type::String, Type::String) => Operands::Strings,
+                (Type::Boolean, Type::Boolean) => Operands::Booleans,
+                _ => Operands::Values,
+            }
         };
-        Expr::new(Node::Comparison(Box::new(Comparison { op, operands, lhs, rhs, collator })))
+        Expr::new(Node::Comparison(Box::new(Comparison {
+            op,
+            #[cfg(not(target_arch = "wasm32"))]
+            operands,
+            lhs,
+            rhs,
+            collator,
+        })))
     }
 
     /// The operand and the literal of an equality between an expression
@@ -132,15 +136,23 @@ impl Comparison {
         }
     }
 
-    pub(crate) fn serialize(&self) -> FeatureValue {
-        let mut serialized =
-            vec![FeatureValue::String(self.operator().to_owned()), self.lhs.serialize(), self.rhs.serialize()];
-        if let Some(collator) = &self.collator {
-            serialized.push(collator.serialize());
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn eval_bool(&self, params: &EvaluationContext<'_>) -> EvalResult<bool> {
+        let a = self.lhs.evaluate_ref(params)?;
+        let b = self.rhs.evaluate_ref(params)?;
+        if let Some(collator) = &self.collator
+            && let (Value::String(a_str), Value::String(b_str)) = (&*a, &*b)
+        {
+            let collator = collator.evaluate_ref(params)?;
+            let Value::Collator(collator_value) = &*collator else {
+                return Err(EvaluationError::type_mismatch(&Type::Collator, &collator));
+            };
+            return Ok(self.op.holds(Some(Collator::compare(collator_value, a_str, b_str))));
         }
-        FeatureValue::Array(serialized)
+        self.compare_values(&a, &b)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn eval_bool(&self, params: &EvaluationContext<'_>) -> EvalResult<bool> {
         match self.operands {
             Operands::Numbers => {
@@ -187,6 +199,7 @@ impl Comparison {
     /// For `==` or `!=` between a feature's property or id and a literal:
     /// whether the two are equal, reading a string property without copying
     /// it. `None` for another comparison.
+    #[cfg(not(target_arch = "wasm32"))]
     fn feature_equality(&self, params: &EvaluationContext<'_>) -> Option<EvalResult<bool>> {
         if !matches!(self.op, CmpOp::Eq | CmpOp::Ne) {
             return None;
@@ -206,7 +219,8 @@ impl Comparison {
             _ => match (a, b) {
                 (Value::Number(a), Value::Number(b)) => Ok(self.op.holds(a.partial_cmp(b))),
                 (Value::String(a), Value::String(b)) => Ok(self.op.holds(Some(a.cmp(b)))),
-                _ => Err(EvaluationError::new(format!(
+                _ => Err(EvaluationError::new(crate::error::diag!(
+                    "type error",
                     r#"Expected arguments for "{}" to be (string, string) or (number, number), but found ({}, {}) instead."#,
                     self.op.as_str(),
                     type_::to_string(&type_of(a)),
@@ -217,45 +231,38 @@ impl Comparison {
     }
 }
 
-pub(crate) fn parse_comparison(value: &Convertible<'_>, ctx: &mut ParsingContext) -> ParseResult {
+pub(crate) fn parse_comparison(op: CmpOp, value: &Convertible<'_>, ctx: &mut ParsingContext) -> ParseResult {
     let length = value.array_length();
 
     if length != 3 && length != 4 {
-        ctx.error("Expected two or three arguments.".to_owned());
+        ctx.error_str(crate::error::diag_str!("invalid argument count", "Expected two or three arguments."));
         return None;
     }
 
-    let Some(op_str) = value.array_member(0).to_string() else {
-        ctx.error("Expected the comparison operator to be a string.".to_owned());
-        return None;
+    let parse_side = |idx: usize, ctx: &mut ParsingContext| -> Option<(Expr, Type)> {
+        let side = ctx.parse(&value.array_member(idx), idx, Some(Type::Value), None)?;
+        let ty = side.ty();
+        if !is_comparable_type(op, &ty) {
+            ctx.error_at(
+                crate::error::diag!(
+                    "type error",
+                    r#""{}" comparisons are not supported for type '{}'."#,
+                    op.as_str(),
+                    type_::to_string(&ty)
+                ),
+                idx,
+            );
+            return None;
+        }
+        Some((side, ty))
     };
-    let Some(op) = CmpOp::parse(&op_str) else {
-        ctx.error(format!("Unknown comparison operator \"{op_str}\"."));
-        return None;
-    };
 
-    let mut lhs = ctx.parse(&value.array_member(1), 1, Some(Type::Value), None)?;
-    let lhs_type = lhs.ty();
-    if !is_comparable_type(op, &lhs_type) {
-        ctx.error_at(
-            format!(r#""{}" comparisons are not supported for type '{}'."#, op.as_str(), type_::to_string(&lhs_type)),
-            1,
-        );
-        return None;
-    }
-
-    let mut rhs = ctx.parse(&value.array_member(2), 2, Some(Type::Value), None)?;
-    let rhs_type = rhs.ty();
-    if !is_comparable_type(op, &rhs_type) {
-        ctx.error_at(
-            format!(r#""{}" comparisons are not supported for type '{}'."#, op.as_str(), type_::to_string(&rhs_type)),
-            2,
-        );
-        return None;
-    }
+    let (mut lhs, lhs_type) = parse_side(1, ctx)?;
+    let (mut rhs, rhs_type) = parse_side(2, ctx)?;
 
     if lhs_type != rhs_type && lhs_type != Type::Value && rhs_type != Type::Value {
-        ctx.error(format!(
+        ctx.error(crate::error::diag!(
+            "type error",
             "Cannot compare types '{}' and '{}'.",
             type_::to_string(&lhs_type),
             type_::to_string(&rhs_type)
@@ -276,7 +283,7 @@ pub(crate) fn parse_comparison(value: &Convertible<'_>, ctx: &mut ParsingContext
 
     if length == 4 {
         if lhs_type != Type::String && rhs_type != Type::String && lhs_type != Type::Value && rhs_type != Type::Value {
-            ctx.error("Cannot use collator to compare non-string types.".to_owned());
+            ctx.error_str(crate::error::diag_str!("type error", "Cannot use collator to compare non-string types."));
             return None;
         }
         let collator_parse_result = ctx.parse(&value.array_member(3), 3, Some(Type::Collator), None)?;

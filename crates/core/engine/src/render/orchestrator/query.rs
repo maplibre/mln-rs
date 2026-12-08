@@ -30,17 +30,21 @@ impl RenderOrchestrator {
     ) -> Result<Vec<Feature>, Error> {
         // A query answers from the layouts that arrived since the update.
         self.receive_tiles();
-        let render_layers: Vec<&dyn RenderLayer> = match &options.layer_ids {
-            Some(layer_ids) => layer_ids
-                .iter()
-                .filter_map(|id| self.layer_indexes.get(id))
-                .map(|&index| &*self.layers[index])
-                .collect(),
-            None => self.layers.iter().map(AsRef::as_ref).collect(),
-        };
         let mut layers = QueryLayers::default();
-        for layer in render_layers {
-            layers.entry(layer.id().to_owned()).or_insert(layer);
+        match &options.layer_ids {
+            Some(layer_ids) => {
+                for id in layer_ids {
+                    if let Some(&index) = self.layer_indexes.get(id) {
+                        let layer = &*self.layers[index];
+                        layers.entry(layer.id().to_owned()).or_insert(layer);
+                    }
+                }
+            }
+            None => {
+                for layer in &self.layers {
+                    layers.entry(layer.id().to_owned()).or_insert(layer.as_ref());
+                }
+            }
         }
 
         self.query_rendered_features_in(geometry, options, &layers)
@@ -57,11 +61,12 @@ impl RenderOrchestrator {
         layers: &QueryLayers<'_>,
         options: &RenderedQueryOptions,
     ) -> Result<(), Error> {
-        let symbol_layers: QueryLayers<'_> = layers
-            .iter()
-            .filter(|(_, layer)| layer.base().evaluated_properties.entry().places())
-            .map(|(id, layer)| (id.clone(), *layer))
-            .collect();
+        let mut symbol_layers = QueryLayers::default();
+        for (id, layer) in layers {
+            if layer.base().evaluated_properties.entry().places() {
+                symbol_layers.insert(id.clone(), *layer);
+            }
+        }
 
         if symbol_layers.is_empty() {
             return Ok(());
@@ -129,26 +134,22 @@ impl RenderOrchestrator {
     ) {
         let context = EvaluationContext::with_zoom_feature(self.view.zoom(), None)
             .with_global_state(self.global_state.as_deref());
-        let mut hits = Vec::new();
         for (id, layer) in layers {
+            let mut hits = Vec::new();
             layer.hit_frame(&self.view, geometry, ground, &mut hits);
-            if let Some(filter) = &options.filter {
-                hits.retain(|hit| {
+            let source = &layer.base().style.base().source;
+            for mut hit in hits {
+                if let Some(filter) = &options.filter {
                     let feature = hit.to_geojson_feature();
                     let tile = feature.geometry.as_ref().map(tile_holding);
                     let context = context.with_canonical_tile_id(tile.as_ref());
-                    with_geojson_feature(&feature, context, |cx| filter.evaluate(cx))
-                });
-            }
-            if hits.is_empty() {
-                continue;
-            }
-            let source = &layer.base().style.base().source;
-            for hit in &mut hits {
+                    if !with_geojson_feature(&feature, context, |cx| filter.evaluate(cx)) {
+                        continue;
+                    }
+                }
                 source.clone_into(&mut hit.source);
+                results_by_layer.entry(id.clone()).or_default().push(Found::from(hit));
             }
-            #[expect(clippy::iter_with_drain, reason = "the next layer reuses `hits`")]
-            results_by_layer.entry(id.clone()).or_default().extend(hits.drain(..).map(Found::from));
         }
     }
 
@@ -189,32 +190,34 @@ impl RenderOrchestrator {
         let mut results_by_layer = QueryResults::default();
         // Flat, draped, then standing; the 3D layers apart, as their queries
         // reach along the lines of sight.
-        let passes = [None, Some(false), Some(true)].into_iter().flat_map(|pass| [(pass, false), (pass, true)]);
-        for (pass, volume) in passes {
-            let layers: QueryLayers<'_> = filtered_layers
-                .iter()
-                .filter(|(_, layer)| {
-                    ground_of(**layer).map(|ground| ground.standing) == pass && layer.volume() == volume
-                })
-                .map(|(id, layer)| (id.clone(), *layer))
-                .collect();
-            if layers.is_empty() {
-                continue;
-            }
-            let ground = pass.and_then(|standing| elevation.map(|elevation| QueryGround { elevation, standing }));
-            let query = RenderedFeatureQuery {
-                screen: &traced,
-                ground,
-                view: &self.view,
-                layers: &layers,
-                options,
-                global_state: self.global_state.as_deref(),
-                proj_matrix: &proj_matrix,
-            };
-            for source_id in &source_ids {
-                if let Some(source) = self.source_tiles(source_id) {
-                    for (layer_id, features) in source.query_rendered_features(&query, volume)? {
-                        results_by_layer.entry(layer_id).or_insert(features);
+        let passes: &[Option<bool>] = if elevation.is_some() { &[None, Some(false), Some(true)] } else { &[None] };
+        let mut pass_layers = QueryLayers::default();
+        for &pass in passes {
+            for volume in [false, true] {
+                pass_layers.clear();
+                for (id, layer) in &filtered_layers {
+                    if ground_of(*layer).map(|ground| ground.standing) == pass && layer.volume() == volume {
+                        pass_layers.insert(id.clone(), *layer);
+                    }
+                }
+                if pass_layers.is_empty() {
+                    continue;
+                }
+                let ground = pass.and_then(|standing| elevation.map(|elevation| QueryGround { elevation, standing }));
+                let query = RenderedFeatureQuery {
+                    screen: &traced,
+                    ground,
+                    view: &self.view,
+                    layers: &pass_layers,
+                    options,
+                    global_state: self.global_state.as_deref(),
+                    proj_matrix: &proj_matrix,
+                };
+                for source_id in &source_ids {
+                    if let Some(source) = self.source_tiles(source_id) {
+                        for (layer_id, features) in source.query_rendered_features(&query, volume)? {
+                            results_by_layer.entry(layer_id).or_insert(features);
+                        }
                     }
                 }
             }
@@ -242,12 +245,14 @@ impl RenderOrchestrator {
             if is_volume(id)
                 && let Some(features) = results_by_layer.remove(id)
             {
-                volumes.extend(features.into_iter().map(|found| (index, id, found)));
+                for found in features {
+                    volumes.push((index, id, found));
+                }
             }
         }
         let distance = |found: &Found| found.distance.unwrap_or(f64::INFINITY);
         sort::sort_by(&mut volumes, |(.., a), (.., b)| distance(a).total_cmp(&distance(b)));
-        let mut volumes = volumes.into_iter().peekable();
+        volumes.reverse();
         let mut push = |id: &str, mut found: Found| {
             id.clone_into(&mut found.feature.layer);
             result.push(found.feature);
@@ -258,8 +263,10 @@ impl RenderOrchestrator {
                 continue;
             }
             if is_volume(id) {
-                while let Some((_, id, found)) = volumes.next_if(|(nearest, ..)| *nearest >= index) {
-                    push(id, found);
+                while volumes.last().is_some_and(|(nearest, ..)| *nearest >= index) {
+                    if let Some((_, id, found)) = volumes.pop() {
+                        push(id, found);
+                    }
                 }
             } else if let Some(features) = results_by_layer.remove(id) {
                 for found in features {

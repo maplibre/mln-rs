@@ -1,13 +1,12 @@
 // The browser package's entry (`mise run c-web:build`): the module's
 // bindings (maplibre_native_c.js), whose initialization also points the
-// library at the files that the package ships beside them, the tile
-// workers' script (tile_worker.js), the WebAssembly plugin bridge
-// (plugin_bridge.js), and the font-face shaper module (mln_web_shaper.js).
+// library at the files that the package ships beside them: the WebAssembly
+// plugin bridge (plugin_bridge.js) and the font-face shaper module
+// (mln_web_shaper.js). Tiles lay out directly in-process on `Pool::local()`.
 // Load the package through this file, not the bindings.
 
 import initBindings, {
   initSync as initBindingsSync,
-  mlnWebConfigureTileWorkers,
   mlnWebSetPluginBridge,
   mlnWebSetShaperLoader,
 } from "./maplibre_native_c.js";
@@ -25,13 +24,6 @@ function configure() {
   if (configured) return;
   configured = true;
   mlnWebSetPluginBridge(createPluginBridge(bindings));
-  mlnWebConfigureTileWorkers(
-    undefined,
-    () =>
-      new Worker(new URL("./tile_worker.js", import.meta.url), {
-        type: "module",
-      }),
-  );
   mlnWebSetShaperLoader(async () => {
     const shaper = await import("./mln_web_shaper.js");
     await shaper.default();

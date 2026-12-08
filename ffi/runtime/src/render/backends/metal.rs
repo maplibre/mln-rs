@@ -7,7 +7,7 @@ use objc2::rc::Retained;
 use super::adapter_index;
 use crate::render::gfx_error;
 use crate::render::local::{
-    BackendRef, Borrowed, Exported, FramesInit, Gfx, LocalBackend, Target, gfx, no_surface, overlay_of,
+    BackendGfx, BackendRef, Borrowed, Exported, FramesInit, LocalBackend, Target, gfx, no_surface, overlay_of,
 };
 use crate::render::target::{
     Adapter, BackendType, BorrowedRing, DepthStencilFormat, Device, FrameDepth, FrameTexture, FrameTextureKind,
@@ -145,6 +145,9 @@ impl LocalBackend for mln_mtl::RendererBackend {
     }
 }
 
-pub(in super::super) fn new_gfx(device: &mln_mtl::Device, init: FramesInit<'_>) -> Result<Box<dyn Gfx>, Error> {
+pub(in super::super) fn new_gfx(
+    device: &mln_mtl::Device,
+    init: FramesInit<'_>,
+) -> Result<Box<BackendGfx<mln_mtl::RendererBackend>>, Error> {
     gfx(mln_mtl::RendererBackend::new(device), init)
 }

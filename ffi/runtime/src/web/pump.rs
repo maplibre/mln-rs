@@ -14,7 +14,7 @@
 //! which arms one timeout, for the earliest such time.
 
 use std::cell::Cell;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,6 +22,8 @@ use mln_engine::exec::pool::Pool;
 use mln_engine::exec::queue::Queue;
 use mln_style::time::Instant;
 use wasm_bindgen::prelude::*;
+
+use super::rt_pump;
 
 const SLICE: Duration = Duration::from_millis(8);
 const POOL_SLICE: Duration = Duration::from_millis(4);
@@ -37,9 +39,8 @@ struct Entry {
 }
 
 struct Pump {
-    /// `None` where the browser gave none, which leaves the instance's work
-    /// to its host's frames.
-    channel: Option<web_sys::MessageChannel>,
+    /// Whether the browser gave us a `MessageChannel`.
+    has_channel: bool,
     /// A slice's message is on its way.
     scheduled: Cell<bool>,
     running: Cell<bool>,
@@ -51,75 +52,49 @@ struct Pump {
     steps: std::cell::RefCell<Vec<Rc<Entry>>>,
     #[expect(clippy::disallowed_types, reason = "single-threaded wasm32 pump pool list")]
     pools: std::cell::RefCell<Vec<Rc<Pool>>>,
-    /// The timeout armed for the earliest time that [`wake_at`] was given
-    /// since the last one fired: that time, and the timeout's id.
-    timeout: Cell<Option<(Instant, JsValue)>>,
-    _on_message: Closure<dyn FnMut()>,
-    on_timeout: Closure<dyn FnMut()>,
+    /// The deadline of the armed timeout, if any.
+    timeout: Cell<Option<Instant>>,
+    _on_event: Closure<dyn FnMut(u8)>,
 }
 
-#[wasm_bindgen]
-extern "C" {
-    /// The global `setTimeout`, a window's or a worker's.
-    #[wasm_bindgen(js_name = setTimeout)]
-    fn set_timeout(handler: &js_sys::Function, delay: i32) -> JsValue;
+static PUMP: super::WasmOnceCell<Pump> = super::WasmOnceCell::new();
 
-    /// The global `clearTimeout`.
-    #[wasm_bindgen(js_name = clearTimeout)]
-    fn clear_timeout(id: &JsValue);
-}
-
-thread_local! {
-    static PUMP: Rc<Pump> = Pump::new();
+#[inline(never)]
+fn pump() -> &'static Pump {
+    PUMP.get_or_init(Pump::new)
 }
 
 impl Pump {
-    fn new() -> Rc<Pump> {
-        Rc::new_cyclic(|pump: &Weak<Pump>| {
-            let channel = web_sys::MessageChannel::new()
-                .inspect_err(|error| {
-                    web_sys::console::error_2(&JsValue::from_str("the pump has no MessageChannel:"), error);
-                })
-                .ok();
-            let weak = Weak::clone(pump);
-            let on_message = Closure::<dyn FnMut()>::new(move || {
-                if let Some(pump) = weak.upgrade() {
+    fn new() -> Pump {
+        let on_event = Closure::<dyn FnMut(u8)>::new(|kind: u8| {
+            if let Some(pump) = PUMP.get() {
+                if kind == 0 {
                     pump.run_slice();
-                }
-            });
-            let weak = Weak::clone(pump);
-            let on_timeout = Closure::<dyn FnMut()>::new(move || {
-                if let Some(pump) = weak.upgrade() {
-                    pump.timeout.take();
+                } else {
+                    pump.timeout.set(None);
                     pump.wake();
                 }
-            });
-            if let Some(channel) = &channel {
-                channel.port1().set_onmessage(Some(on_message.as_ref().unchecked_ref()));
             }
-            Pump {
-                channel,
-                scheduled: Cell::new(false),
-                running: Cell::new(false),
-                stopped: Cell::new(false),
-                pool_time: Cell::new(Duration::ZERO),
-                #[expect(clippy::disallowed_types, reason = "single-threaded wasm32 pump step list")]
-                steps: std::cell::RefCell::new(Vec::new()),
-                #[expect(clippy::disallowed_types, reason = "single-threaded wasm32 pump pool list")]
-                pools: std::cell::RefCell::new(Vec::new()),
-                timeout: Cell::new(None),
-                _on_message: on_message,
-                on_timeout,
-            }
-        })
+        });
+        let has_channel = rt_pump(0, 0, on_event.as_ref()) != 0;
+        Pump {
+            has_channel,
+            scheduled: Cell::new(false),
+            running: Cell::new(false),
+            stopped: Cell::new(false),
+            pool_time: Cell::new(Duration::ZERO),
+            #[expect(clippy::disallowed_types, reason = "single-threaded wasm32 pump step list")]
+            steps: std::cell::RefCell::new(Vec::new()),
+            #[expect(clippy::disallowed_types, reason = "single-threaded wasm32 pump pool list")]
+            pools: std::cell::RefCell::new(Vec::new()),
+            timeout: Cell::new(None),
+            _on_event: on_event,
+        }
     }
 
     fn wake(&self) {
-        if let Some(channel) = &self.channel
-            && !self.stopped.get()
-            && !self.scheduled.replace(true)
-        {
-            let _ = channel.port2().post_message(&JsValue::NULL);
+        if self.has_channel && !self.stopped.get() && !self.scheduled.replace(true) {
+            let _ = rt_pump(1, 0, &JsValue::UNDEFINED);
         }
     }
 
@@ -129,18 +104,16 @@ impl Pump {
         if self.stopped.get() {
             return;
         }
-        match self.timeout.take() {
-            Some(armed) if armed.0 <= deadline => {
-                self.timeout.set(Some(armed));
-                return;
-            }
-            Some((_, id)) => clear_timeout(&id),
-            None => {}
+        if let Some(armed) = self.timeout.get()
+            && armed <= deadline
+        {
+            return;
         }
         // Rounded up, so that the slice comes once the time has passed.
         let delay = deadline.saturating_duration_since(Instant::now()).as_micros().div_ceil(1000);
         let delay = i32::try_from(delay).unwrap_or(i32::MAX);
-        self.timeout.set(Some((deadline, set_timeout(self.on_timeout.as_ref().unchecked_ref(), delay))));
+        self.timeout.set(Some(deadline));
+        let _ = rt_pump(2, delay, &JsValue::UNDEFINED);
     }
 
     fn run_slice(&self) {
@@ -182,7 +155,15 @@ impl Pump {
                 entry.live.set(false);
             }
         }
-        self.steps.borrow_mut().retain(|entry| entry.live.get());
+        let mut live = self.steps.borrow_mut();
+        let mut i = 0;
+        while i < live.len() {
+            if live[i].live.get() {
+                i += 1;
+            } else {
+                live.remove(i);
+            }
+        }
     }
 }
 
@@ -205,11 +186,12 @@ impl Drop for Step {
         if let Some(entry) = self.entry.take() {
             entry.live.set(false);
             // Not inside a slice, which retains the live steps after.
-            let _ = PUMP.try_with(|pump| {
-                if let Ok(mut steps) = pump.steps.try_borrow_mut() {
-                    steps.retain(|other| !Rc::ptr_eq(other, &entry));
-                }
-            });
+            if let Some(pump) = PUMP.get()
+                && let Ok(mut steps) = pump.steps.try_borrow_mut()
+                && let Some(idx) = steps.iter().position(|other| Rc::ptr_eq(other, &entry))
+            {
+                steps.remove(idx);
+            }
         }
     }
 }
@@ -218,17 +200,21 @@ impl Drop for Step {
 /// returns whether it should keep running. It runs on this thread and may
 /// add or drop steps, but must not run a slice itself.
 pub fn add(mut step: impl FnMut() -> bool + 'static) -> Step {
-    add_timed(move |_| step())
+    add_boxed(Box::new(move |_| step()))
 }
 
 /// A step that shares its slice's deadline with the other steps.
 pub(crate) fn add_timed(step: impl FnMut(Instant) -> bool + 'static) -> Step {
+    add_boxed(Box::new(step))
+}
+
+#[inline(never)]
+fn add_boxed(step: StepFn) -> Step {
     #[expect(clippy::disallowed_types, reason = "single-threaded wasm32 pump step closure")]
-    let entry = Rc::new(Entry { run: std::cell::RefCell::new(Box::new(step)), live: Cell::new(true) });
-    PUMP.with(|pump| {
-        pump.steps.borrow_mut().push(Rc::clone(&entry));
-        pump.wake();
-    });
+    let entry = Rc::new(Entry { run: std::cell::RefCell::new(step), live: Cell::new(true) });
+    let pump = pump();
+    pump.steps.borrow_mut().push(Rc::clone(&entry));
+    pump.wake();
     Step { entry: Some(entry) }
 }
 
@@ -241,13 +227,12 @@ pub(crate) fn run_queue<S>(queue: &Queue<S>, state: &mut S, deadline: Instant) {
 #[must_use = "the pool stops running when its guard drops"]
 pub fn add_pool(pool: Pool) -> PoolGuard {
     let pool = Rc::new(pool);
-    PUMP.with(|pump| {
-        // Never borrowed across a call out of the pump.
-        if let Ok(mut pools) = pump.pools.try_borrow_mut() {
-            pools.push(Rc::clone(&pool));
-        }
-        pump.wake();
-    });
+    let pump = pump();
+    // Never borrowed across a call out of the pump.
+    if let Ok(mut pools) = pump.pools.try_borrow_mut() {
+        pools.push(Rc::clone(&pool));
+    }
+    pump.wake();
     PoolGuard { pool }
 }
 
@@ -258,17 +243,18 @@ pub struct PoolGuard {
 
 impl Drop for PoolGuard {
     fn drop(&mut self) {
-        let _ = PUMP.try_with(|pump| {
-            if let Ok(mut pools) = pump.pools.try_borrow_mut() {
-                pools.retain(|other| !Rc::ptr_eq(other, &self.pool));
-            }
-        });
+        if let Some(pump) = PUMP.get()
+            && let Ok(mut pools) = pump.pools.try_borrow_mut()
+            && let Some(idx) = pools.iter().position(|other| Rc::ptr_eq(other, &self.pool))
+        {
+            pools.swap_remove(idx);
+        }
     }
 }
 
 /// Posts a slice, unless one is on its way.
 pub fn wake() {
-    PUMP.with(|pump| pump.wake());
+    pump().wake();
 }
 
 /// Posts a slice once `deadline` has passed, for work that waits for a
@@ -276,7 +262,7 @@ pub fn wake() {
 /// has such work asks again in each slice for the earliest time it waits
 /// for, as long as it waits.
 pub fn wake_at(deadline: Instant) {
-    PUMP.with(|pump| pump.wake_at(deadline));
+    pump().wake_at(deadline);
 }
 
 /// [`wake`], for `Queue::set_waker` and `Pool::set_waker`.
@@ -290,17 +276,16 @@ pub fn waker() -> Arc<dyn Fn() + Send + Sync> {
 /// a host that reports the instance's work between its frames.
 #[must_use]
 pub fn take_pool_time() -> Duration {
-    PUMP.with(|pump| pump.pool_time.take())
+    pump().pool_time.take()
 }
 
 /// Stops running slices, for good: for the JavaScript that runs an instance
 /// and gives up on it, such as once another instance it works with panicked.
 #[wasm_bindgen(js_name = mlnWebStopPump)]
 pub fn stop() {
-    PUMP.with(|pump| {
-        pump.stopped.set(true);
-        if let Some((_, id)) = pump.timeout.take() {
-            clear_timeout(&id);
-        }
-    });
+    let pump = pump();
+    pump.stopped.set(true);
+    if pump.timeout.take().is_some() {
+        let _ = rt_pump(3, 0, &JsValue::UNDEFINED);
+    }
 }

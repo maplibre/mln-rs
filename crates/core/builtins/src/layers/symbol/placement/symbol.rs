@@ -100,47 +100,53 @@ impl Placer<'_> {
         let icon_needs_text = symbol.has_text() && !*layout.text_optional.uniform();
         let mut place_text = text_result.placed;
         let mut place_icon = icon_result.placed;
-        if text_needs_icon && icon_needs_text {
+        if text_needs_icon {
             place_text &= place_icon;
-            place_icon = place_text;
-        } else if text_needs_icon {
-            place_text &= place_icon;
-        } else if icon_needs_text {
+        }
+        if icon_needs_text {
             place_icon &= place_text;
         }
 
         if let Some(tested) = self.tested.as_deref_mut() {
             for (boxes, placed) in [(&self.run.text_boxes, place_text), (&self.run.icon_boxes, place_icon)] {
-                let shapes = boxes.iter().flatten();
-                tested.extend(shapes.map(|&shape| TestedShape { shape: self.index.to_viewport(shape), placed }));
+                for shape in boxes.iter().flatten() {
+                    tested.push(TestedShape { shape: self.index.to_viewport(*shape), placed });
+                }
             }
         }
 
         // Screen-space symbols draw over the view, where the ground hides
         // none.
         let screen_space = *layout.symbol_screen_space.uniform();
-        let stands_at = |result: PlacedFeatureResult| result.stands_at.filter(|_| !screen_space);
-        if place_text && let Some(text) = &symbol.text {
-            collision::insert_feature(
-                self.index,
-                text.collision(text_vertical),
+        for (placed, feature, boxes, overlap, ignore, result) in [
+            (
+                place_text,
+                symbol.text.as_ref().map(|t| t.collision(text_vertical)),
                 &self.run.text_boxes,
                 ctx.text_overlap_mode,
                 *layout.text_ignore_placement.uniform(),
-                ctx,
-                stands_at(text_result),
-            );
-        }
-        if place_icon && let Some(icon) = &symbol.icon {
-            collision::insert_feature(
-                self.index,
-                icon.collision(icon_vertical),
+                text_result,
+            ),
+            (
+                place_icon,
+                symbol.icon.as_ref().map(|i| i.collision(icon_vertical)),
                 &self.run.icon_boxes,
                 ctx.icon_overlap_mode,
                 *layout.icon_ignore_placement.uniform(),
-                ctx,
-                stands_at(icon_result),
-            );
+                icon_result,
+            ),
+        ] {
+            if placed && let Some(feature) = feature {
+                collision::insert_feature(
+                    self.index,
+                    feature,
+                    boxes,
+                    overlap,
+                    ignore,
+                    ctx,
+                    result.stands_at.filter(|_| !screen_space),
+                );
+            }
         }
 
         // A symbol behind the planet's horizon stays hidden even where it
@@ -175,84 +181,72 @@ impl Placer<'_> {
             font_size: evaluate_size_for_feature(&ctx.text_size, run),
         };
         let anchors = text.anchors();
-        let placed = if anchors.is_empty() {
-            self.place_in_writing_modes(text, ctx, |this, vertical| {
-                if vertical && !(ctx.bucket.allow_vertical_placement && text.vertical_collision.is_some()) {
-                    return PlacedText::default();
-                }
-                let feature = text.collision(vertical);
-                let boxes = state.symbol_instance_pools.boxes(feature);
-                this.run.text_boxes.clear();
-                let result = collision::place_feature(
-                    &*this.index,
-                    &ctx.text_collision(),
-                    feature,
-                    boxes,
-                    &label,
-                    None,
-                    &mut this.run.text_boxes,
-                    &mut this.run.line_placer,
-                );
-                if result.placed {
-                    this.run.next.placed_orientations.entry(id).or_insert(orientation(vertical));
-                }
-                PlacedText { result, vertical, shift: None }
-            })
-        } else if !text.collision.along_line() && !state.symbol_instance_pools.boxes(&text.collision).is_empty() {
-            let anchors = self.anchors_in_order(id, anchors, ctx);
-            let placed = self.place_in_writing_modes(text, ctx, |this, vertical| {
-                if vertical && !(ctx.bucket.allow_vertical_placement && text.vertical_collision.is_some()) {
-                    return PlacedText::default();
-                }
+        let modes: &[TextWritingModeType] =
+            if ctx.bucket.allow_vertical_placement && text.runs.writing_modes().has_vertical() {
+                debug_assert_ne!(ctx.bucket.placement_modes.as_slice(), []);
+                &ctx.bucket.placement_modes
+            } else {
+                &[TextWritingModeType::Horizontal]
+            };
+        let variable = !anchors.is_empty();
+        if variable && (text.collision.along_line() || state.symbol_instance_pools.boxes(&text.collision).is_empty()) {
+            return None;
+        }
+        let ordered_anchors = variable.then(|| self.anchors_in_order(id, anchors, ctx));
+        let mut placed = PlacedText::default();
+        for &mode in modes {
+            let vertical = mode == TextWritingModeType::Vertical;
+            if vertical && text.vertical_collision.is_none() {
+                placed = PlacedText::default();
+                continue;
+            }
+            placed = if let Some(anchors) = &ordered_anchors {
                 // The box `place_icon` places the icon fitted to the text in.
                 let icon_feature = symbol
                     .icon
                     .as_ref()
                     .filter(|_| ctx.has_icon_text_fit && ctx.icon_overlap_mode == Overlap::Never)
                     .map(|icon| icon.collision(vertical));
-                let label = VariableLabel { id, text, icon_feature, anchors: &anchors, run: &label };
-                this.place_at_variable_anchors(&label, vertical, ctx)
-            });
+                let label = VariableLabel { id, text, icon_feature, anchors, run: &label };
+                self.place_at_variable_anchors(&label, vertical, ctx)
+            } else {
+                let feature = text.collision(vertical);
+                let boxes = state.symbol_instance_pools.boxes(feature);
+                self.run.text_boxes.clear();
+                let result = collision::place_feature(
+                    &*self.index,
+                    &ctx.text_collision(),
+                    feature,
+                    boxes,
+                    &label,
+                    None,
+                    &mut self.run.text_boxes,
+                    &mut self.run.line_placer,
+                );
+                if result.placed {
+                    self.run.next.placed_orientations.entry(id).or_insert(orientation(vertical));
+                }
+                PlacedText { result, vertical, shift: None }
+            };
+            if placed.result.placed {
+                break;
+            }
+        }
+        if !placed.result.placed {
+            placed.vertical = false;
             // A label that didn't place fades from where it was.
-            if !placed.result.placed
+            if variable
                 && let Some(offset) = self.run.prev.as_ref().and_then(|prev| prev.variable_offsets.get(&id)).copied()
             {
                 self.run.next.variable_offsets.insert(id, offset);
             }
-            placed
-        } else {
-            return None;
-        };
-        if ctx.bucket.allow_vertical_placement
-            && !placed.result.placed
-            && let Some(prev) = self.run.prev.as_ref().and_then(|prev| prev.placed_orientations.get(&id)).copied()
-        {
-            self.run.next.placed_orientations.insert(id, prev);
-        }
-        Some(placed)
-    }
-
-    /// Places text with `place`, which takes whether to place it vertically,
-    /// in each writing mode its bucket places in turn, until it places.
-    fn place_in_writing_modes(
-        &mut self,
-        text: &TextPart,
-        ctx: &PlacementContext<'_>,
-        mut place: impl FnMut(&mut Self, bool) -> PlacedText,
-    ) -> PlacedText {
-        let bucket = ctx.bucket;
-        if !bucket.allow_vertical_placement || !text.runs.writing_modes().has_vertical() {
-            return place(self, false);
-        }
-        debug_assert_ne!(bucket.placement_modes.as_slice(), []);
-        let mut placed = PlacedText::default();
-        for &mode in &bucket.placement_modes {
-            placed = place(self, mode == TextWritingModeType::Vertical);
-            if placed.result.placed {
-                return placed;
+            if ctx.bucket.allow_vertical_placement
+                && let Some(prev) = self.run.prev.as_ref().and_then(|prev| prev.placed_orientations.get(&id)).copied()
+            {
+                self.run.next.placed_orientations.insert(id, prev);
             }
         }
-        PlacedText { vertical: false, ..placed }
+        Some(placed)
     }
 
     /// `anchors` in the order to try them: a label placed before tries its
@@ -260,9 +254,9 @@ impl Placer<'_> {
     fn anchors_in_order(
         &self,
         id: NonZeroU32,
-        mut anchors: smallvec::SmallVec<[SymbolAnchorType; 9]>,
+        mut anchors: crate::layers::symbol::instance::VariableAnchors,
         ctx: &PlacementContext<'_>,
-    ) -> smallvec::SmallVec<[SymbolAnchorType; 9]> {
+    ) -> crate::layers::symbol::instance::VariableAnchors {
         let Some(prev_anchor) =
             self.run.prev.as_ref().and_then(|prev| prev.variable_offsets.get(&id)).map(|o| o.anchor)
         else {

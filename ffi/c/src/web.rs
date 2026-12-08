@@ -21,11 +21,9 @@ mod table {
         free: Vec<u32>,
     }
 
-    thread_local! {
-        #[expect(clippy::disallowed_types, reason = "thread-local !Send JS object table on single-threaded wasm32")]
-        static TABLE: std::cell::RefCell<Table> =
-            const { std::cell::RefCell::new(Table { objects: Vec::new(), free: Vec::new() }) };
-    }
+    #[expect(clippy::disallowed_types, reason = "single-threaded wasm32 JS object table")]
+    static TABLE: crate::export::WasmSync<std::cell::RefCell<Table>> =
+        crate::export::WasmSync(std::cell::RefCell::new(Table { objects: Vec::new(), free: Vec::new() }));
 
     /// Puts `value` in the table, and returns its handle: an
     /// `mln_web_object`, which `mln_web_object_release()` releases.
@@ -33,16 +31,14 @@ mod table {
     #[wasm_bindgen(js_name = mlnWebObjectInsert)]
     #[must_use]
     pub fn insert(value: JsValue) -> u32 {
-        TABLE.with(|table| {
-            let mut table = table.borrow_mut();
-            if let Some(handle) = table.free.pop() {
-                table.objects[handle as usize - 1] = Some(value);
-                handle
-            } else {
-                table.objects.push(Some(value));
-                table.objects.len() as u32
-            }
-        })
+        let mut table = TABLE.0.borrow_mut();
+        if let Some(handle) = table.free.pop() {
+            table.objects[handle as usize - 1] = Some(value);
+            handle
+        } else {
+            table.objects.push(Some(value));
+            table.objects.len() as u32
+        }
     }
 
     /// The object of a handle, or `undefined` for one that names none.
@@ -56,25 +52,29 @@ mod table {
     /// The object of `handle`, if it names one.
     pub(crate) fn object(handle: u32) -> Option<JsValue> {
         let index = (handle as usize).checked_sub(1)?;
-        TABLE.with(|table| table.borrow().objects.get(index).cloned().flatten())
+        TABLE.0.borrow().objects.get(index).cloned().flatten()
     }
 
     /// The object of a descriptor's `name`d handle, which must name one.
-    pub(crate) fn required(handle: u32, name: &str) -> Result<JsValue, Error> {
+    #[inline]
+    pub(crate) fn required(handle: u32, _name: &str) -> Result<JsValue, Error> {
+        required_inner(handle)
+    }
+
+    #[inline(never)]
+    fn required_inner(handle: u32) -> Result<JsValue, Error> {
         if handle == 0 {
-            return Err(Error::invalid_argument(format!("{name} must not be 0")));
+            return Err(Error::kind(mln_style::error::ErrorKind::InvalidArgument));
         }
-        object(handle).ok_or_else(|| Error::invalid_argument(format!("{name} names no object")))
+        object(handle).ok_or_else(|| Error::kind(mln_style::error::ErrorKind::InvalidArgument))
     }
 
     pub(crate) fn release(handle: u32) {
         let Some(index) = (handle as usize).checked_sub(1) else { return };
-        TABLE.with(|table| {
-            let mut table = table.borrow_mut();
-            if table.objects.get_mut(index).and_then(Option::take).is_some() {
-                table.free.push(handle);
-            }
-        });
+        let mut table = TABLE.0.borrow_mut();
+        if table.objects.get_mut(index).and_then(Option::take).is_some() {
+            table.free.push(handle);
+        }
     }
 }
 
@@ -94,26 +94,40 @@ pub(crate) use table::{release, required};
 #[cfg(target_family = "wasm")]
 mod upcalls {
     use std::cell::Cell;
-    use std::rc::Rc;
     use std::thread::LocalKey;
 
+    use mln_runtime::web::c_bridge;
     use wasm_bindgen::prelude::*;
 
     use crate::log_target;
 
-    thread_local! {
-        /// Counted so that an upcall holds the dispatcher without a
-        /// JavaScript reference of its own, even when the host replaces it
-        /// during the call.
-        static DISPATCHER: Cell<Option<Rc<js_sys::Function>>> = const { Cell::new(None) };
+    /// Cloned before each call so that replacing the dispatcher during an
+    /// upcall keeps the running one alive.
+    static DISPATCHER: crate::export::WasmSync<Cell<Option<JsValue>>> = crate::export::WasmSync(Cell::new(None));
+
+    /// Interned JS strings for callback typedef names, keyed by static string
+    /// pointer, avoiding per-trampoline `thread_local!` TLS overhead.
+    #[expect(clippy::disallowed_types, reason = "single-threaded wasm32 interned callback name cache")]
+    static NAMES: crate::export::WasmSync<std::cell::RefCell<Vec<(*const u8, JsValue)>>> =
+        crate::export::WasmSync(std::cell::RefCell::new(Vec::new()));
+
+    fn intern_name(name: &'static str) -> JsValue {
+        let ptr = name.as_ptr();
+        let mut names = NAMES.0.borrow_mut();
+        if let Some((_, val)) = names.iter().find(|(p, _)| *p == ptr) {
+            return val.clone();
+        }
+        let val = JsValue::from_str(name);
+        names.push((ptr, val.clone()));
+        val
     }
 
     /// Sets the function that the trampolines call: `dispatcher(name,
     /// ...arguments)`.
     #[expect(unreachable_pub, reason = "wasm-bindgen exports only `pub` functions")]
     #[wasm_bindgen(js_name = mlnWebSetUpcallDispatcher)]
-    pub fn set_dispatcher(dispatcher: js_sys::Function) {
-        DISPATCHER.with(|cell| cell.set(Some(Rc::new(dispatcher))));
+    pub fn set_dispatcher(dispatcher: JsValue) {
+        DISPATCHER.0.set(Some(dispatcher));
     }
 
     /// The address of the trampoline of the callback typedef `name`, such as
@@ -126,76 +140,45 @@ mod upcalls {
         crate::generated::trampolines::pointer(name).map_or(0, |pointer| pointer as u32)
     }
 
-    /// Calls the host's dispatcher with the callback typedef `name`, which
-    /// `interned` holds as a JavaScript string, and `arguments`. A dispatcher
-    /// that throws, or none, gives `undefined`, which a trampoline returns as
-    /// zero.
-    pub(crate) fn dispatch(name: &'static str, interned: &'static LocalKey<JsValue>, arguments: &[JsValue]) -> JsValue {
-        let Some(dispatcher) = DISPATCHER.with(|cell| {
-            let dispatcher = cell.take();
-            cell.set(dispatcher.clone());
-            dispatcher
-        }) else {
-            tracing::error!(target: log_target::GENERAL, name, "an upcall ran with no dispatcher set");
+    /// Calls the host's dispatcher with the callback typedef `name` and
+    /// `arguments`. A dispatcher that throws, or none, gives `undefined`,
+    /// which a trampoline returns as zero.
+    #[inline(never)]
+    pub(crate) fn dispatch(
+        name: &'static str,
+        _interned: &'static LocalKey<JsValue>,
+        arguments: &[JsValue],
+    ) -> JsValue {
+        let dispatcher = DISPATCHER.0.take();
+        DISPATCHER.0.set(dispatcher.clone());
+        let Some(dispatcher) = dispatcher else {
+            mln_engine::log_error!(target: log_target::GENERAL, name, "no upcall dispatcher");
             return JsValue::UNDEFINED;
         };
-        interned.with(|interned| call(&dispatcher, interned, arguments)).unwrap_or_else(|error| {
-            tracing::error!(target: log_target::GENERAL, name, ?error, "the upcall dispatcher threw");
+        let interned = intern_name(name);
+        c_bridge::push_arg(&interned);
+        for arg in arguments {
+            c_bridge::push_arg(arg);
+        }
+        c_bridge::call_upcall(&dispatcher).unwrap_or_else(|error| {
+            mln_engine::log_error!(target: log_target::GENERAL, name, error = ?error, "upcall threw");
             JsValue::UNDEFINED
         })
     }
-
-    /// Calls `dispatcher(name, ...arguments)`, passing the arguments as they
-    /// are rather than in an array.
-    fn call(dispatcher: &js_sys::Function, name: &JsValue, arguments: &[JsValue]) -> Result<JsValue, JsValue> {
-        let this = &JsValue::NULL;
-        match arguments {
-            [] => dispatcher.call1(this, name),
-            [a] => dispatcher.call2(this, name, a),
-            [a, b] => dispatcher.call3(this, name, a, b),
-            [a, b, c] => dispatcher.call4(this, name, a, b, c),
-            [a, b, c, d] => dispatcher.call5(this, name, a, b, c, d),
-            [a, b, c, d, e] => dispatcher.call6(this, name, a, b, c, d, e),
-            [a, b, c, d, e, f] => dispatcher.call7(this, name, a, b, c, d, e, f),
-            [a, b, c, d, e, f, g] => dispatcher.call8(this, name, a, b, c, d, e, f, g),
-            _ => {
-                let call = std::iter::once(name.clone()).chain(arguments.iter().cloned()).collect::<js_sys::Array>();
-                dispatcher.apply(this, &call)
-            }
-        }
-    }
 }
 
-/// The entry point of the tile workers' Web Workers, whose script the
-/// package ships.
+/// Compatibility shim for the legacy tile-worker Web Worker entry point.
+///
+/// Tiles now lay out in-process on the runtime's time-sliced `Pool::local()`,
+/// so no tile-worker Web Workers are spawned.
 #[cfg(target_family = "wasm")]
 mod tile_worker {
     use wasm_bindgen::prelude::*;
 
-    /// Runs tile workers for the map side at the other end of `port`.
-    ///
-    /// When `registry` is omitted or `0` (`MLN_HANDLE_NULL`), tile workers lay
-    /// out with the default built-in registry. Pass an `mln_registry` handle
-    /// built on this Web Worker instance when the map uses custom plugin layer
-    /// types, expression functions, or projections.
     #[expect(unreachable_pub, reason = "wasm-bindgen exports only `pub` functions")]
     #[wasm_bindgen(js_name = mlnWebServeTileWorker)]
-    pub fn serve(
-        port: &web_sys::MessagePort,
-        registry: Option<u64>,
-        data_cache_bytes: Option<u32>,
-    ) -> Result<(), JsValue> {
-        let (registry, keep_alive) = match registry {
-            None | Some(0) => (crate::registry::registry(), None),
-            Some(handle) => {
-                let entry = crate::registry::resolve(handle).map_err(|error| JsValue::from_str(error.message()))?;
-                let keep_alive = std::sync::Arc::clone(&entry.keep_alive);
-                let keep_alive: std::sync::Arc<dyn std::any::Any + Send + Sync> = keep_alive;
-                (std::sync::Arc::clone(&entry.registry), Some(keep_alive))
-            }
-        };
-        mln_runtime::web::tile_worker::serve_with_cache_bytes(port, registry, keep_alive, data_cache_bytes);
-        Ok(())
+    pub fn serve(port: &JsValue, _registry: Option<u64>, _data_cache_bytes: Option<u32>) {
+        mln_runtime::web::c_bridge::close_port(port);
     }
 }
 

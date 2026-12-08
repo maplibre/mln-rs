@@ -59,6 +59,7 @@ pub(crate) struct LineAnchor {
 /// fits and the line turns by at most `max_angle` radians under it. The
 /// first is placed so that labels in an overscaled tile line up with those
 /// of its parent.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn line_anchors(
     line: &[GeometryCoordinate],
@@ -67,10 +68,12 @@ pub(crate) fn line_anchors(
     max_angle: f32,
     overscaling: f32,
 ) -> Vec<Anchor> {
-    line_anchors_where(line, label, spacing, max_angle, overscaling, |_| true)
-        .into_iter()
-        .map(|found| found.anchor)
-        .collect()
+    let found = line_anchors_where(line, label, spacing, max_angle, overscaling, &|_| true);
+    let mut anchors = Vec::with_capacity(found.len());
+    for item in found {
+        anchors.push(item.anchor);
+    }
+    anchors
 }
 
 /// The anchors of [`line_anchors`] whose exact points, before rounding,
@@ -83,7 +86,7 @@ pub(crate) fn line_anchors_where(
     spacing: f32,
     max_angle: f32,
     overscaling: f32,
-    keep: impl Fn(Vec2) -> bool,
+    keep: &dyn Fn(Vec2) -> bool,
 ) -> Vec<LineAnchor> {
     let Some(&first) = line.first() else {
         return Vec::new();
@@ -235,12 +238,12 @@ mod tests {
 
     #[test]
     fn keeping_some_anchors_moves_none_and_adds_none() {
-        let all = line_anchors_where(&vertical(1), &LABEL, 3.0, PI, 1.0, |_| true);
-        let below = line_anchors_where(&vertical(1), &LABEL, 3.0, PI, 1.0, |p| p.y > 4.0);
+        let all = line_anchors_where(&vertical(1), &LABEL, 3.0, PI, 1.0, &|_| true);
+        let below = line_anchors_where(&vertical(1), &LABEL, 3.0, PI, 1.0, &|p| p.y > 4.0);
         assert_eq!(below, all[1..]);
         // A line whose labels all lie elsewhere takes no label at its
         // middle.
-        assert_eq!(line_anchors_where(&vertical(1), &LABEL, 3.0, PI, 1.0, |_| false), []);
+        assert_eq!(line_anchors_where(&vertical(1), &LABEL, 3.0, PI, 1.0, &|_| false), []);
     }
 
     #[test]

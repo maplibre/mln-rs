@@ -2,13 +2,14 @@
 // from the workers, so it is Send, and textures live on the render thread. A
 // backfill copies the image first if anything else holds it.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
 
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
 use mln_style::tileset::RasterEncoding;
 
+use crate::exec::sync::OnceLock;
 use crate::tile::dem::DemUnpack;
 
 fn next_image_id() -> u64 {
@@ -45,7 +46,7 @@ impl mln_wire::Wire for DEMData {
         let stride = i32::read(r)?;
         let encoding = RasterEncoding::read(r)?;
         let image = PremultipliedImage::read(r)?;
-        DEMData::from_parts(dim, stride, encoding, image).ok().or_else(|| r.fail("DEM data that `new` can't make"))
+        DEMData::from_parts(dim, stride, encoding, image).or_else(|| r.fail("DEM data that `new` can't make"))
     }
 }
 
@@ -110,22 +111,24 @@ impl DEMData {
     /// `stride == dim + 2` and `dim >= 0`, as `new` makes them. The sizes are
     /// checked without overflow: on wasm32 `Image::bytes` would wrap for a
     /// large stride.
-    fn from_parts(dim: i32, stride: i32, encoding: RasterEncoding, image: PremultipliedImage) -> Result<Self, String> {
-        let side = u32::try_from(stride).map_err(|_| format!("a DEM stride of {stride}"))?;
+    fn from_parts(dim: i32, stride: i32, encoding: RasterEncoding, image: PremultipliedImage) -> Option<Self> {
+        let side = u32::try_from(stride).ok()?;
         let bytes = u64::from(side).checked_mul(u64::from(side)).and_then(|n| n.checked_mul(4));
         if dim < 0
             || dim.checked_add(2) != Some(stride)
             || image.size != Size::new(side, side)
             || bytes != Some(image.data.len() as u64)
         {
-            return Err(format!(
-                "a {}x{} DEM image of {} bytes for dim {dim}, stride {stride}",
-                image.size.width,
-                image.size.height,
-                image.data.len()
-            ));
+            return None;
         }
-        Ok(DEMData { dim, stride, encoding, range: OnceLock::new(), image: Arc::new(image), image_id: next_image_id() })
+        Some(DEMData {
+            dim,
+            stride,
+            encoding,
+            range: OnceLock::new(),
+            image: Arc::new(image),
+            image_id: next_image_id(),
+        })
     }
 
     /// The lowest and highest elevation of the tile's own pixels, without
@@ -135,17 +138,17 @@ impl DEMData {
         *self.range.get_or_init(|| {
             let unpack = DemUnpack::of(self.encoding);
             let (dim, stride) = (self.dim as usize, self.stride as usize);
-            (0..dim)
-                .flat_map(|y| {
-                    let row = ((y + 1) * stride + 1) * 4;
-                    self.image.data[row..row + dim * 4].as_chunks::<4>().0
-                })
-                .map(|&texel| unpack.decode(texel))
-                .fold(None, |range: Option<(f32, f32)>, height| match range {
-                    Some((min, max)) => Some((min.min(height), max.max(height))),
-                    None => Some((height, height)),
-                })
-                .unwrap_or((0.0, 0.0))
+            let mut min = f32::INFINITY;
+            let mut max = f32::NEG_INFINITY;
+            for y in 0..dim {
+                let row = ((y + 1) * stride + 1) * 4;
+                for &texel in self.image.data[row..row + dim * 4].as_chunks::<4>().0 {
+                    let height = unpack.decode(texel);
+                    min = min.min(height);
+                    max = max.max(height);
+                }
+            }
+            if min <= max { (min, max) } else { (0.0, 0.0) }
         })
     }
 

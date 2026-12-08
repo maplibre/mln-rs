@@ -6,7 +6,6 @@ use core::ffi::c_void;
 #[cfg(target_os = "android")]
 pub(crate) use window::Window;
 
-use crate::error::Error;
 use crate::generated::types::{mln_diagnostic, mln_status};
 
 /// `mln_android_init()`: what the library needs of the app is the Java VM,
@@ -24,9 +23,16 @@ pub(crate) unsafe extern "C" fn mln_android_init(
     context: *mut c_void,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (jni_env, context);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     export!(out_diagnostic, {
         if jni_env.is_null() || context.is_null() {
-            return Err(Error::invalid_argument("jni_env and context must not be null"));
+            return Err(crate::error::c_err!(InvalidArgument, "jni_env and context must not be null"));
         }
         #[cfg(target_os = "android")]
         {
@@ -36,7 +42,7 @@ pub(crate) unsafe extern "C" fn mln_android_init(
             unsafe { mln_engine::storage::android::init(jni_env, context) }.map_err(Error::from)
         }
         #[cfg(not(target_os = "android"))]
-        Err(Error::new(mln_style::error::ErrorKind::Unsupported, "Android initialization is not supported"))
+        Err(crate::error::c_err!(Unsupported, "Android initialization is not supported"))
     })
 }
 

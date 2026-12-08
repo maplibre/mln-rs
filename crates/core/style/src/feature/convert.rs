@@ -121,24 +121,73 @@ pub fn convert_geometry(
 
 /// Calls `f` with every point of `geometry`, of the kinds that
 /// [`tile_geometry`] makes, in order.
-fn for_each_coord_mut(geometry: &mut Geometry<f64>, f: &mut impl FnMut(&mut Coord<f64>)) {
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn for_each_coord_mut(geometry: &mut Geometry<f64>, f: &mut dyn FnMut(&mut Coord<f64>)) {
     match geometry {
         Geometry::Point(point) => f(&mut point.0),
-        Geometry::MultiPoint(points) => points.iter_mut().for_each(|point| f(&mut point.0)),
-        Geometry::LineString(line) => line.0.iter_mut().for_each(f),
-        Geometry::MultiLineString(lines) => lines.iter_mut().for_each(|line| line.0.iter_mut().for_each(&mut *f)),
+        Geometry::Line(line) => {
+            f(&mut line.start);
+            f(&mut line.end);
+        }
+        Geometry::MultiPoint(points) => {
+            for point in &mut points.0 {
+                f(&mut point.0);
+            }
+        }
+        Geometry::LineString(line) => {
+            for coord in &mut line.0 {
+                f(coord);
+            }
+        }
+        Geometry::MultiLineString(lines) => {
+            for line in &mut lines.0 {
+                for coord in &mut line.0 {
+                    f(coord);
+                }
+            }
+        }
         Geometry::Polygon(polygon) => polygon_coords_mut(polygon, f),
-        Geometry::MultiPolygon(polygons) => polygons.iter_mut().for_each(|polygon| polygon_coords_mut(polygon, f)),
-        // The conversion makes none of these.
-        Geometry::Line(_) | Geometry::GeometryCollection(_) | Geometry::Rect(_) | Geometry::Triangle(_) => {}
+        Geometry::MultiPolygon(polygons) => {
+            for polygon in &mut polygons.0 {
+                polygon_coords_mut(polygon, f);
+            }
+        }
+        Geometry::GeometryCollection(geometries) => {
+            for geometry in &mut geometries.0 {
+                for_each_coord_mut(geometry, f);
+            }
+        }
+        Geometry::Rect(rect) => {
+            let (mut min, mut max) = (rect.min(), rect.max());
+            f(&mut min);
+            f(&mut max);
+            *rect = geo_types::Rect::new(min, max);
+        }
+        Geometry::Triangle(triangle) => {
+            let [mut a, mut b, mut c] = triangle.to_array();
+            f(&mut a);
+            f(&mut b);
+            f(&mut c);
+            *triangle = geo_types::Triangle::new(a, b, c);
+        }
     }
 }
 
 /// Calls `f` with every point of `polygon`'s exterior, then of its
 /// interiors.
-fn polygon_coords_mut(polygon: &mut Polygon<f64>, f: &mut impl FnMut(&mut Coord<f64>)) {
-    polygon.exterior_mut(|exterior| exterior.0.iter_mut().for_each(&mut *f));
-    polygon.interiors_mut(|interiors| interiors.iter_mut().for_each(|ring| ring.0.iter_mut().for_each(&mut *f)));
+fn polygon_coords_mut(polygon: &mut Polygon<f64>, f: &mut dyn FnMut(&mut Coord<f64>)) {
+    polygon.exterior_mut(|exterior| {
+        for coord in &mut exterior.0 {
+            f(coord);
+        }
+    });
+    polygon.interiors_mut(|interiors| {
+        for ring in interiors.iter_mut() {
+            for coord in &mut ring.0 {
+                f(coord);
+            }
+        }
+    });
 }
 
 /// `geometries`, the geometry of a feature of type `feature_type`, as a
@@ -149,7 +198,14 @@ fn tile_geometry(
     geometries: &GeometryCollection,
     point: impl Fn(&Point<i16>) -> Coord<f64>,
 ) -> Result<Geometry<f64>, OutOfRange> {
-    let line_string = |points: &[Point<i16>]| LineString(points.iter().map(&point).collect());
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn map_line<F: Fn(&Point<i16>) -> Coord<f64>>(points: &[Point<i16>], point: &F) -> LineString<f64> {
+        let mut out = Vec::with_capacity(points.len());
+        for p in points {
+            out.push(point(p));
+        }
+        LineString(out)
+    }
 
     match feature_type {
         FeatureType::Unknown => {
@@ -162,27 +218,38 @@ fn tile_geometry(
             if let [p] = first.as_slice() {
                 Ok(Geometry::Point(point(p).into()))
             } else {
-                Ok(Geometry::MultiPoint(first.iter().map(|p| geo_types::Point(point(p))).collect()))
+                let mut out = Vec::with_capacity(first.len());
+                for p in first {
+                    out.push(geo_types::Point(point(p)));
+                }
+                Ok(Geometry::MultiPoint(geo_types::MultiPoint(out)))
             }
         }
 
         FeatureType::LineString => {
             if let [g] = geometries.as_slice() {
-                Ok(Geometry::LineString(line_string(g)))
+                Ok(Geometry::LineString(map_line(g, &point)))
             } else {
-                Ok(Geometry::MultiLineString(MultiLineString(geometries.iter().map(|g| line_string(g)).collect())))
+                let mut out = Vec::with_capacity(geometries.len());
+                for g in geometries.iter() {
+                    out.push(map_line(g, &point));
+                }
+                Ok(Geometry::MultiLineString(MultiLineString(out)))
             }
         }
 
         FeatureType::Polygon => {
-            let mut multi_polygon: Vec<Polygon<f64>> = classify_rings(geometries)
-                .iter()
-                .map(|pg| {
-                    let mut rings = pg.iter().map(|r| line_string(r));
-                    let exterior = rings.next().unwrap_or_else(|| LineString(Vec::new()));
-                    Polygon::new(exterior, rings.collect())
-                })
-                .collect();
+            let classified = classify_rings(geometries);
+            let mut multi_polygon = Vec::with_capacity(classified.len());
+            for pg in &classified {
+                let mut iter = pg.iter();
+                let exterior = iter.next().map_or_else(|| LineString(Vec::new()), |r| map_line(r, &point));
+                let mut interiors = Vec::with_capacity(iter.len());
+                for r in iter {
+                    interiors.push(map_line(r, &point));
+                }
+                multi_polygon.push(Polygon::new(exterior, interiors));
+            }
             if multi_polygon.len() == 1 {
                 Ok(Geometry::Polygon(multi_polygon.swap_remove(0)))
             } else {
@@ -190,6 +257,13 @@ fn tile_geometry(
             }
         }
     }
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn lat_lon_to_tile_coord(c: Coord<f64>, size: f64, x0: f64, y0: f64) -> Point<i16> {
+    let x = (c.x + 180.0) * size / 360.0 - x0;
+    let y = (180.0 - (((c.y + 90.0) * PI / 360.0).tan().ln() * 180.0 / PI)) * size / 360.0 - y0;
+    Point::new(x as i16, y as i16)
 }
 
 /// Converts `geometry` from longitude/latitude to the coordinates of
@@ -200,49 +274,73 @@ pub fn convert_geometry_to_tile(geometry: &Geometry<f64>, tile_id: &CanonicalTil
     let x0 = f64::from(EXTENT) * f64::from(tile_id.x);
     let y0 = f64::from(EXTENT) * f64::from(tile_id.y);
 
-    let lat_lon_to_tile_coodinates = |c: Coord<f64>| {
-        let x = (c.x + 180.0) * size / 360.0 - x0;
-        let px = x as i16;
-
-        let y = (180.0 - (((c.y + 90.0) * PI / 360.0).tan().ln() * 180.0 / PI)) * size / 360.0 - y0;
-        let py = y as i16;
-
-        Point::new(px, py)
-    };
-
-    GeometryCollection::from(geometry_rings(geometry, lat_lon_to_tile_coodinates))
+    GeometryCollection::from(geometry_rings(geometry, &|c| lat_lon_to_tile_coord(c, size, x0, y0)))
 }
 
 /// The points of `geometry` as lines or rings: one for a point, its line
 /// for a line string, one per line, and a polygon's exterior then its
 /// interiors. A geometry collection has none.
-fn geometry_rings<T: CoordNum, U>(geometry: &Geometry<T>, point: impl Fn(Coord<T>) -> U) -> Vec<Vec<U>> {
-    let line = |coords: &[Coord<T>]| coords.iter().map(|&c| point(c)).collect::<Vec<_>>();
-    let polygon_rings = |polygon: &Polygon<T>| {
-        // A polygon of no rings has an empty exterior.
-        let exterior =
-            (!polygon.exterior().0.is_empty() || !polygon.interiors().is_empty()).then(|| polygon.exterior());
-        exterior.into_iter().chain(polygon.interiors()).map(|ring| line(&ring.0)).collect::<Vec<_>>()
-    };
-    match geometry {
-        Geometry::Point(p) => vec![vec![point(p.0)]],
-        Geometry::MultiPoint(points) => vec![points.iter().map(|p| point(p.0)).collect()],
-        Geometry::Line(l) => vec![vec![point(l.start), point(l.end)]],
-        Geometry::LineString(l) => vec![line(&l.0)],
-        Geometry::MultiLineString(lines) => lines.iter().map(|l| line(&l.0)).collect(),
-        Geometry::Polygon(p) => polygon_rings(p),
-        Geometry::MultiPolygon(polygons) => polygons.iter().flat_map(polygon_rings).collect(),
-        Geometry::Rect(r) => polygon_rings(&r.to_polygon()),
-        Geometry::Triangle(t) => polygon_rings(&t.to_polygon()),
-        Geometry::GeometryCollection(_) => Vec::new(),
+fn geometry_rings<T: CoordNum, U, F: Fn(Coord<T>) -> U>(geometry: &Geometry<T>, point: &F) -> Vec<Vec<U>> {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn map_coords<T: CoordNum, U, F: Fn(Coord<T>) -> U>(coords: &[Coord<T>], point: &F) -> Vec<U> {
+        let mut out = Vec::with_capacity(coords.len());
+        for &c in coords {
+            out.push(point(c));
+        }
+        out
     }
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn push_polygon<T: CoordNum, U, F: Fn(Coord<T>) -> U>(out: &mut Vec<Vec<U>>, polygon: &Polygon<T>, point: &F) {
+        // A polygon of no rings has an empty exterior.
+        if !polygon.exterior().0.is_empty() || !polygon.interiors().is_empty() {
+            out.push(map_coords(&polygon.exterior().0, point));
+        }
+        for ring in polygon.interiors() {
+            out.push(map_coords(&ring.0, point));
+        }
+    }
+    let mut out = Vec::new();
+    match geometry {
+        Geometry::Point(p) => out.push(map_coords(&[p.0], point)),
+        Geometry::MultiPoint(points) => {
+            let mut ring = Vec::with_capacity(points.0.len());
+            for p in &points.0 {
+                ring.push(point(p.0));
+            }
+            out.push(ring);
+        }
+        Geometry::Line(l) => out.push(map_coords(&[l.start, l.end], point)),
+        Geometry::LineString(l) => out.push(map_coords(&l.0, point)),
+        Geometry::MultiLineString(lines) => {
+            out.reserve(lines.0.len());
+            for l in &lines.0 {
+                out.push(map_coords(&l.0, point));
+            }
+        }
+        Geometry::Polygon(p) => push_polygon(&mut out, p, point),
+        Geometry::MultiPolygon(polygons) => {
+            for p in &polygons.0 {
+                push_polygon(&mut out, p, point);
+            }
+        }
+        Geometry::Rect(r) => {
+            let (min, max) = (r.min(), r.max());
+            out.push(map_coords(&[min, Coord { x: min.x, y: max.y }, max, Coord { x: max.x, y: min.y }, min], point));
+        }
+        Geometry::Triangle(t) => {
+            let [a, b, c] = t.to_array();
+            out.push(map_coords(&[a, b, c, a], point));
+        }
+        Geometry::GeometryCollection(_) => {}
+    }
+    out
 }
 
 /// The lines or rings of a tile feature's geometry; a null geometry has
 /// none.
 #[must_use]
 pub fn to_geometry_collection(geom: Option<&Geometry<i16>>) -> GeometryCollection {
-    geom.map_or_else(GeometryCollection::new, |geom| GeometryCollection::from(geometry_rings(geom, Point::from)))
+    geom.map_or_else(GeometryCollection::new, |geom| GeometryCollection::from(geometry_rings(geom, &Point::from)))
 }
 
 #[cfg(test)]

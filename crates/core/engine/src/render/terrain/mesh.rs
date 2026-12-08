@@ -68,7 +68,10 @@ impl TerrainMesh {
         let mut wall = |wall: Option<[i16; 2]>| {
             let [y, skirt] = wall?;
             let start = self.vertices.len() as u16;
-            self.vertices.extend((0..=size as i16).map(|x| [x * delta, y, skirt, 0]));
+            self.vertices.reserve(usize::from(size) + 1);
+            for x in 0..=size as i16 {
+                self.vertices.push([x * delta, y, skirt, 0]);
+            }
             Some(start)
         };
         let (top, bottom) = (wall(north), wall(south));

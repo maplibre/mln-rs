@@ -54,14 +54,16 @@ fn set_property<O: OwnerSlot<Light>>(
     match table::set_property(owner, name, None, value, functions) {
         Ok(()) => None,
         Err(SetPropertyError::Invalid(error)) => Some(error),
-        Err(SetPropertyError::Unknown) => Some(Error::new("light doesn't support this property")),
+        Err(SetPropertyError::Unknown) => {
+            Some(Error::new(crate::error::diag_str!("unknown property", "light doesn't support this property")))
+        }
     }
 }
 
 /// Converts the style's `light`, whose expressions parse against `functions`.
 pub fn convert_light(value: &Convertible<'_>, functions: &Arc<Functions>, error: &mut Error) -> Option<Light> {
     if !value.is_object() {
-        error.message = "light must be an object".to_owned();
+        error.set("light must be an object");
         return None;
     }
 

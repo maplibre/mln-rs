@@ -57,8 +57,10 @@ pub(crate) fn camera_for_lat_lng_bounds(
         return camera_for_lat_lngs(&corners, transform, padding, margin, max_zoom);
     }
     let samples = view.world().lng_lat_box_samples(bounds);
-    let pixels: Vec<ScreenCoordinate> =
-        samples.points.iter().map(|point| transform.world_to_screen_coordinate(point)).collect();
+    let mut pixels = Vec::with_capacity(samples.points.len());
+    for point in &samples.points {
+        pixels.push(transform.world_to_screen_coordinate(point));
+    }
     let bulge = samples.bulge * Projection::world_size(view.scale());
     camera_for_pixels(&pixels, bulge, transform, padding, margin, max_zoom)
 }
@@ -101,8 +103,10 @@ fn camera_for_lat_lngs_on_screen(
     margin: &EdgeInsets,
     max_zoom: f64,
 ) -> Result<CameraOptions, Error> {
-    let pixels: Vec<ScreenCoordinate> =
-        lat_lngs.iter().map(|lat_lng| transform.lat_lng_to_screen_coordinate(lat_lng)).collect();
+    let mut pixels = Vec::with_capacity(lat_lngs.len());
+    for lat_lng in lat_lngs {
+        pixels.push(transform.lat_lng_to_screen_coordinate(lat_lng));
+    }
     camera_for_pixels(&pixels, 0.0, transform, padding, margin, max_zoom)
 }
 
@@ -157,7 +161,7 @@ fn camera_for_pixels(
             transform.state().limits().max_zoom,
         );
     } else {
-        tracing::error!(
+        crate::log_error!(
             target: log_target::GENERAL,
             "Unable to calculate appropriate zoom level for bounds. Vertical or horizontal padding is greater than \
              map's height or width."
@@ -273,36 +277,35 @@ fn camera_for_lat_lngs_on_globe(
     let south = bounds.south();
     let mid_longitude = west + VerticalPerspectiveProjection::difference_of_angles_degrees(west, east) * 0.5;
     let mid_latitude = north + VerticalPerspectiveProjection::difference_of_angles_degrees(north, south) * 0.5;
-    let samples = [
-        LatLng::new(north, west)?,
-        LatLng::new(north, east)?,
-        LatLng::new(south, west)?,
-        LatLng::new(south, east)?,
-        LatLng::new(mid_latitude, east)?,
-        LatLng::new(mid_latitude, west)?,
-        LatLng::new(north, mid_longitude)?,
-        LatLng::new(south, mid_longitude)?,
+    let sample_coords = [
+        (north, west),
+        (north, east),
+        (south, west),
+        (south, east),
+        (mid_latitude, east),
+        (mid_latitude, west),
+        (north, mid_longitude),
+        (south, mid_longitude),
     ];
     let to_center = VerticalPerspectiveProjection::surface_vector(&fit_center);
+    let edges =
+        [(left < 0.0, true, left), (right > 0.0, true, right), (top > 0.0, false, top), (bottom < 0.0, false, bottom)];
 
     let mut smallest = f64::INFINITY;
-    for sample in &samples {
-        let vector = VerticalPerspectiveProjection::surface_vector(sample);
-        if left < 0.0 {
-            keep_smallest_scale(&mut smallest, globe_scale_for_clip_target(vector, to_center, &matrix, true, left));
-        }
-        if right > 0.0 {
-            keep_smallest_scale(&mut smallest, globe_scale_for_clip_target(vector, to_center, &matrix, true, right));
-        }
-        if top > 0.0 {
-            keep_smallest_scale(&mut smallest, globe_scale_for_clip_target(vector, to_center, &matrix, false, top));
-        }
-        if bottom < 0.0 {
-            keep_smallest_scale(&mut smallest, globe_scale_for_clip_target(vector, to_center, &matrix, false, bottom));
+    for (lat, lng) in sample_coords {
+        let sample = LatLng::new(lat, lng)?;
+        let vector = VerticalPerspectiveProjection::surface_vector(&sample);
+        for (active, x_axis, target) in edges {
+            if active {
+                keep_smallest_scale(
+                    &mut smallest,
+                    globe_scale_for_clip_target(vector, to_center, &matrix, x_axis, target),
+                );
+            }
         }
     }
     if !smallest.is_finite() || smallest == 0.0 {
-        tracing::warn!(target: log_target::GENERAL, "Unable to fit the bounds on the globe; keeping the flat fit.");
+        crate::log_warn!(target: log_target::GENERAL, "Unable to fit the bounds on the globe; keeping the flat fit.");
         return Ok(fit);
     }
     Ok(CameraOptions {
@@ -391,29 +394,23 @@ fn globe_bounds(transform: &Transform) -> Result<LatLngBounds, Error> {
     south += center.latitude();
     north += center.latitude();
 
-    let on_screen = |pole: &LatLng| {
+    for pole_lat in [90.0, -90.0] {
+        let pole = LatLng::new(pole_lat, 0.0)?;
         // In front of the camera and inside its depth range.
         let (_, clip) =
-            VerticalPerspectiveProjection::lat_lng_to_screen_coordinate(transform.state().view(), pole, 0.0);
-        if clip[3] <= 0.0 || (clip[2] / clip[3]).abs() >= 1.0 {
-            return false;
+            VerticalPerspectiveProjection::lat_lng_to_screen_coordinate(transform.state().view(), &pole, 0.0);
+        if clip[3] > 0.0 && (clip[2] / clip[3]).abs() < 1.0 && !transform.state().view().is_location_occluded(&pole) {
+            let point = transform.lat_lng_to_screen_coordinate(&pole);
+            if point.x > 0.0 && point.x < width && point.y > 0.0 && point.y < height {
+                if pole_lat > 0.0 {
+                    north = 90.0;
+                } else {
+                    south = -90.0;
+                }
+                west = -180.0;
+                east = 180.0;
+            }
         }
-        let point = transform.lat_lng_to_screen_coordinate(pole);
-        !transform.state().view().is_location_occluded(pole)
-            && point.x > 0.0
-            && point.x < width
-            && point.y > 0.0
-            && point.y < height
-    };
-    if on_screen(&LatLng::new(90.0, 0.0)?) {
-        north = 90.0;
-        west = -180.0;
-        east = 180.0;
-    }
-    if on_screen(&LatLng::new(-90.0, 0.0)?) {
-        south = -90.0;
-        west = -180.0;
-        east = 180.0;
     }
     Ok(LatLngBounds::hull(LatLng::new(south, west)?, LatLng::new(north, east)?))
 }

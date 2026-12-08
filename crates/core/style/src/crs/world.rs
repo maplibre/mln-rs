@@ -166,7 +166,7 @@ impl WorldMapping {
     pub fn world_from_lat_lngs(&self, coords: &[CrsLatLng], world: &mut [[f64; 2]]) {
         match &self.0 {
             Plane::Mercator => {
-                mercator_places(coords, world, mercator_latitude);
+                mercator_places(coords, world, true);
                 // `LATITUDE_MAX` is rounded to `f64`, so the forward formula
                 // lands ~5e-16 outside `[0, 1]` at the clamped latitude edges.
                 for point in world.iter_mut() {
@@ -186,7 +186,7 @@ impl WorldMapping {
     /// buffers of its edge tiles reach.
     pub fn places_from_lat_lngs(&self, coords: &[CrsLatLng], places: &mut [[f64; 2]]) {
         match &self.0 {
-            Plane::Mercator => mercator_places(coords, places, |latitude| latitude),
+            Plane::Mercator => mercator_places(coords, places, false),
             Plane::Crs(mapping) => mapping.world_from_lat_lngs(coords, places),
         }
     }
@@ -200,9 +200,10 @@ impl WorldMapping {
     pub fn lat_lngs_from_world(&self, world: &[[f64; 2]], coords: &mut [CrsLatLng]) {
         match &self.0 {
             Plane::Mercator => {
-                for (coord, point) in coords.iter_mut().zip(world) {
-                    let answer = mercator_lat_lng(*point);
-                    *coord = if answer.is_finite() { answer } else { CrsLatLng::INVALID };
+                let len = coords.len().min(world.len());
+                for i in 0..len {
+                    let answer = mercator_lat_lng(world[i]);
+                    coords[i] = if answer.is_finite() { answer } else { CrsLatLng::INVALID };
                 }
             }
             Plane::Crs(mapping) => mapping.lat_lngs_from_world(world, coords),
@@ -226,11 +227,12 @@ impl WorldMapping {
         let mut coords = [CrsLatLng::INVALID];
         self.lat_lngs_from_world(&[[world.x, world.y]], &mut coords);
         if !coords[0].is_finite() {
-            return Err(Error::invalid_argument(format!(
+            return Err(Error::invalid_argument(crate::error::diag!(
+                "invalid world position",
                 "the projection \"{}\" has no location at the world position {}, {}",
                 self.name(),
-                world.x,
-                world.y
+                crate::string::to_string_double(world.x),
+                crate::string::to_string_double(world.y)
             )));
         }
         LatLng::with_mode(coords[0].latitude, coords[0].longitude, WrapMode::Unwrapped)
@@ -413,7 +415,10 @@ impl Wire for WorldMapping {
         }
         let name = mln_wire::read_str(r)?;
         let world = match r.context::<crate::StyleRegistry>() {
-            None => Err("a projection without a registry to resolve it against"),
+            None => Err(crate::error::diag_str!(
+                "missing registry",
+                "a projection without a registry to resolve it against"
+            )),
             Some(registry) => registry.projection(name).cloned().ok_or("unknown projection"),
         };
         match world {
@@ -461,12 +466,14 @@ fn mercator_latitude_at(north: f64) -> f64 {
     rad2deg(north.sinh().atan())
 }
 
-/// Web Mercator's places of `coords` into `places`, each latitude through
-/// `latitude` first: NaN where a coordinate isn't finite.
-fn mercator_places(coords: &[CrsLatLng], places: &mut [[f64; 2]], latitude: impl Fn(f64) -> f64) {
+/// Web Mercator's places of `coords` into `places`, clamping each latitude to
+/// Web Mercator's limit when `clamp_lat` is set: NaN where a coordinate isn't
+/// finite.
+fn mercator_places(coords: &[CrsLatLng], places: &mut [[f64; 2]], clamp_lat: bool) {
     for (place, &coord) in places.iter_mut().zip(coords) {
         *place = if coord.is_finite() {
-            mercator_point(CrsLatLng::new(latitude(coord.latitude), coord.longitude))
+            let lat = if clamp_lat { mercator_latitude(coord.latitude) } else { coord.latitude };
+            mercator_point(CrsLatLng::new(lat, coord.longitude))
         } else {
             NO_WORLD
         };

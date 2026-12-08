@@ -4,12 +4,16 @@
 
 use core::ffi::c_void;
 use std::any::Any;
+#[cfg(not(target_family = "wasm"))]
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Weak};
+use std::sync::{Arc, Weak};
 
+#[cfg(not(target_family = "wasm"))]
 use geojson::GeoJson;
 use mln_builtins::sources::geojson::{TileFeatures, tile};
 use mln_engine::exec::pool::{Pool, TaskGroup};
+use mln_engine::exec::sync::Mutex;
 use mln_engine::map::MapMode;
 use mln_engine::source::dynamic::{
     DynamicLoadContext, DynamicOrigin, DynamicOriginUpdate, DynamicSourceHandler, DynamicSourceType, DynamicTileItem,
@@ -23,7 +27,9 @@ use mln_engine::tile::{MltTile, MvtTile, OverscaledTileID, TileData};
 use mln_style::crs::{WorldBox, WorldMapping};
 use mln_style::error::{Error as StyleError, ErrorKind};
 use mln_style::geo::{LatLng, LatLngBounds};
-use mln_style::hash::{HashMap, HashSet};
+use mln_style::hash::HashMap;
+#[cfg(not(target_family = "wasm"))]
+use mln_style::hash::HashSet;
 use mln_style::layer::SourceKind;
 use mln_style::range::Range;
 use mln_style::source::dynamic::{DynamicSourceData, DynamicSourceParser, DynamicStyleSourceType};
@@ -32,7 +38,6 @@ use mln_style::sources::geojson::features_to_world;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::{RasterEncoding, Scheme};
 use mln_style::{Source, constants};
-use parking_lot::Mutex;
 
 use crate::abi::{Fields, read_sized};
 use crate::buffer::{self, LentText};
@@ -84,22 +89,38 @@ impl Default for TileOptions {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
+type TileGeoJson = GeoJson;
+#[cfg(target_family = "wasm")]
+type TileGeoJson = Vec<mln_style::feature::Feature<f64>>;
+
 /// Cuts `geojson` for `tile_id` in the world square of `world`.
 pub(crate) fn tile_features(
-    geojson: GeoJson,
+    geojson: TileGeoJson,
     tile_id: &CanonicalTileID,
     options: &TileOptions,
     world: &WorldMapping,
 ) -> TileFeatures {
-    if !matches!(&geojson, GeoJson::FeatureCollection(c) if !c.features.is_empty()) {
-        return TileFeatures::new();
-    }
-    let features = match mln_style::feature::geojson::features(geojson) {
-        Ok(features) => features,
-        Err(e) => {
-            tracing::error!(target: log_target::GENERAL, error = %e, "Invalid plugin source GeoJSON tile data");
+    #[cfg(not(target_family = "wasm"))]
+    let features = {
+        if !matches!(&geojson, GeoJson::FeatureCollection(c) if !c.features.is_empty()) {
             return TileFeatures::new();
         }
+        match mln_style::feature::geojson::features(geojson) {
+            Ok(features) => features,
+            Err(e) => {
+                let msg = mln_style::feature::geojson::format_error(&e);
+                mln_engine::log_error!(target: log_target::GENERAL, error = %msg, "Invalid plugin source GeoJSON tile data");
+                return TileFeatures::new();
+            }
+        }
+    };
+    #[cfg(target_family = "wasm")]
+    let features = {
+        if geojson.is_empty() {
+            return TileFeatures::new();
+        }
+        geojson
     };
     let scale = f64::from(constants::EXTENT / i32::from(options.tile_size.max(1)));
     let tile_options = tile::TileOptions {
@@ -113,21 +134,30 @@ pub(crate) fn tile_features(
     tile::cut_tile(&features, tile_id.z, tile_id.x, tile_id.y, &tile_options, wrap, options.clip)
 }
 
-/// Parses UTF-8 GeoJSON text (`FeatureCollection`, Feature, or Geometry) into a
-/// `FeatureCollection`.
-fn parse_tile_geojson(json: &str) -> Result<GeoJson, Error> {
+/// Parses UTF-8 GeoJSON text (`FeatureCollection`, Feature, or Geometry) into
+/// tile-ready GeoJSON data.
+fn parse_tile_geojson(json: &str) -> Result<TileGeoJson, Error> {
     if json.is_empty() {
-        return Err(Error::invalid_argument("GeoJSON data must not be empty"));
+        return Err(crate::error::c_err!(InvalidArgument, "GeoJSON data must not be empty"));
     }
-    let geojson: GeoJson = serde_json::from_str(json).map_err(|error| {
-        let what = if error.is_data() { "invalid" } else { "not valid JSON" };
-        Error::invalid_argument(format!("GeoJSON data is {what}: {error}"))
-    })?;
-    Ok(match geojson {
-        GeoJson::FeatureCollection(_) => geojson,
-        GeoJson::Feature(feature) => GeoJson::from(vec![feature]),
-        GeoJson::Geometry(geometry) => GeoJson::from(vec![geojson::Feature::from(geometry)]),
-    })
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let geojson = mln_style::feature::geojson::parse_str(json).map_err(|error| {
+            let what = if error.is_data() { "invalid" } else { "not valid JSON" };
+            crate::error::c_fmt!(InvalidArgument, "GeoJSON data is {what}: {error}")
+        })?;
+        Ok(match geojson {
+            GeoJson::FeatureCollection(_) => geojson,
+            GeoJson::Feature(feature) => GeoJson::from(vec![feature]),
+            GeoJson::Geometry(geometry) => GeoJson::from(vec![geojson::Feature::from(geometry)]),
+        })
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let parsed = mln_style::feature::geojson::parse_str_direct(json)
+            .map_err(|_error| crate::error::c_err!(InvalidArgument, "GeoJSON data is invalid"))?;
+        Ok(parsed.into_features())
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -166,7 +196,7 @@ struct InstanceConfig {
 fn validate_tile_size(tile_size: u32) -> Result<u16, Error> {
     let extent = constants::EXTENT as u32;
     if !tile_size.is_power_of_two() || tile_size > extent {
-        return Err(Error::invalid_argument("tile_size must be a power of two within [1, 8192]"));
+        return Err(crate::error::c_err!(InvalidArgument, "tile_size must be a power of two within [1, 8192]"));
     }
     Ok(tile_size as u16)
 }
@@ -175,9 +205,10 @@ fn validate_buffer(buffer: u32, tile_size: u16) -> Result<u16, Error> {
     let extent = constants::EXTENT as u32;
     let max_buffer = u32::from(u16::MAX) / (extent / u32::from(tile_size));
     if buffer > max_buffer {
-        return Err(Error::invalid_argument(format!(
+        return Err(crate::error::c_fmt!(
+            InvalidArgument,
             "buffer must be at most {max_buffer} for a tile_size of {tile_size}"
-        )));
+        ));
     }
     Ok(buffer as u16)
 }
@@ -187,18 +218,154 @@ fn to_plugin_source_kind(kind: mln_plugin_source_kind) -> Result<SourceKind, Err
         MLN_PLUGIN_SOURCE_KIND_GEOMETRY => Ok(SourceKind::Geometry),
         MLN_PLUGIN_SOURCE_KIND_RASTER => Ok(SourceKind::Raster),
         MLN_PLUGIN_SOURCE_KIND_RASTER_DEM => Ok(SourceKind::RasterDem),
-        other => Err(Error::invalid_argument(format!("unknown mln_plugin_source_kind {other}"))),
+        other => Err(crate::error::c_fmt!(InvalidArgument, "unknown mln_plugin_source_kind {other}")),
     }
+}
+
+#[cfg(target_family = "wasm")]
+struct OptErr;
+#[cfg(not(target_family = "wasm"))]
+type OptErr = String;
+
+#[cfg(target_family = "wasm")]
+#[cold]
+#[inline(never)]
+fn bad_source_opt() -> String {
+    "invalid".to_owned()
+}
+
+macro_rules! opt_err {
+    ($($arg:tt)+) => {{
+        #[cfg(target_family = "wasm")]
+        {
+            if false {
+                let _ = format_args!($($arg)+);
+            }
+            OptErr
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            format!($($arg)+)
+        }
+    }};
+}
+
+#[inline(never)]
+fn opt_json_f64(
+    obj: &mln_style::conversion::json_write::BorrowedJsonObject<'_>,
+    key: &str,
+    #[cfg(not(target_family = "wasm"))] msg: &str,
+) -> Result<Option<f64>, OptErr> {
+    match obj.get(key) {
+        None => Ok(None),
+        Some(v) => match v.as_f64() {
+            Some(n) => Ok(Some(n)),
+            None => {
+                #[cfg(target_family = "wasm")]
+                return Err(OptErr);
+                #[cfg(not(target_family = "wasm"))]
+                Err(msg.to_owned())
+            }
+        },
+    }
+}
+
+#[inline(never)]
+fn opt_json_str<'a>(
+    obj: &'a mln_style::conversion::json_write::BorrowedJsonObject<'a>,
+    key: &str,
+    #[cfg(not(target_family = "wasm"))] msg: &str,
+) -> Result<Option<&'a str>, OptErr> {
+    match obj.get(key) {
+        None => Ok(None),
+        Some(v) => match v.as_str() {
+            Some(s) => Ok(Some(s)),
+            None => {
+                #[cfg(target_family = "wasm")]
+                return Err(OptErr);
+                #[cfg(not(target_family = "wasm"))]
+                Err(msg.to_owned())
+            }
+        },
+    }
+}
+
+#[inline(never)]
+fn opt_json_bool(
+    obj: &mln_style::conversion::json_write::BorrowedJsonObject<'_>,
+    key: &str,
+    #[cfg(not(target_family = "wasm"))] msg: &str,
+) -> Result<Option<bool>, OptErr> {
+    match obj.get(key) {
+        None => Ok(None),
+        Some(v) => match v.as_bool() {
+            Some(b) => Ok(Some(b)),
+            None => {
+                #[cfg(target_family = "wasm")]
+                return Err(OptErr);
+                #[cfg(not(target_family = "wasm"))]
+                Err(msg.to_owned())
+            }
+        },
+    }
+}
+
+#[inline(never)]
+fn opt_json_u32(
+    obj: &mln_style::conversion::json_write::BorrowedJsonObject<'_>,
+    key: &str,
+    #[cfg(not(target_family = "wasm"))] msg: &str,
+) -> Result<Option<u32>, OptErr> {
+    match obj.get(key) {
+        None => Ok(None),
+        Some(v) => {
+            if let Some(n) = v.as_f64()
+                && n.is_finite()
+                && n >= 0.0
+                && n.fract() == 0.0
+                && n <= f64::from(u32::MAX)
+            {
+                return Ok(Some(n as u32));
+            }
+            #[cfg(target_family = "wasm")]
+            return Err(OptErr);
+            #[cfg(not(target_family = "wasm"))]
+            Err(msg.to_owned())
+        }
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[cold]
+#[inline(never)]
+#[expect(clippy::needless_pass_by_value, reason = "used directly as Result::map_err callback")]
+fn err_msg(e: Error) -> OptErr {
+    e.message().to_owned()
+}
+
+#[cfg(target_family = "wasm")]
+#[inline]
+fn err_msg(_: Error) -> OptErr {
+    OptErr
 }
 
 /// Parses standard style-JSON overrides (`minzoom`, `maxzoom`, `tileSize`,
 /// `scheme`, `bounds`, `attribution`, `encoding`, `buffer`, `tolerance`,
 /// `clip`, `wrap`) on top of `defaults`.
+#[inline(never)]
 fn resolve_instance_config(defaults: &SourceTypeConfig, options_json: &str) -> Result<InstanceConfig, String> {
-    let value: serde_json::Value =
-        serde_json::from_str(options_json).map_err(|e| format!("source options are not valid JSON: {e}"))?;
+    let res = resolve_instance_config_inner(defaults, options_json);
+    #[cfg(target_family = "wasm")]
+    return res.map_err(|OptErr| bad_source_opt());
+    #[cfg(not(target_family = "wasm"))]
+    res
+}
+
+fn resolve_instance_config_inner(defaults: &SourceTypeConfig, options_json: &str) -> Result<InstanceConfig, OptErr> {
+    let value = mln_style::conversion::json_write::parse_borrowed(options_json)
+        .map_err(|e| opt_err!("source options are not valid JSON: {e}",))?;
     let Some(obj) = value.as_object() else {
-        return Err("source options must be a JSON object".to_owned());
+        return Err(opt_err!("source options must be a JSON object"));
     };
 
     let mut min_zoom = defaults.min_zoom;
@@ -206,108 +373,149 @@ fn resolve_instance_config(defaults: &SourceTypeConfig, options_json: &str) -> R
     let mut tile_size = defaults.tile_size;
     let mut scheme = defaults.scheme;
     let mut bounds = defaults.bounds;
-    let mut attribution = defaults.attribution.clone();
+    let mut attribution_override: Option<Option<&str>> = None;
     let mut dem_encoding = defaults.dem_encoding;
     let mut tile_options = defaults.tile_options.clone();
     let mut buffer_u32 = u32::from(defaults.tile_options.buffer);
     let mut explicit_buffer = defaults.explicit_buffer;
 
-    if let Some(v) = obj.get("minzoom") {
-        let n = v.as_f64().ok_or_else(|| "minzoom must be a number".to_owned())?;
-        min_zoom = style::whole_zoom(n, 32, "min_zoom").map_err(|e| e.message().to_owned())?;
+    if let Some(n) = opt_json_f64(
+        obj,
+        "minzoom",
+        #[cfg(not(target_family = "wasm"))]
+        "minzoom must be a number",
+    )? {
+        min_zoom = style::whole_zoom(n, 32, "min_zoom").map_err(err_msg)?;
     }
-    if let Some(v) = obj.get("maxzoom") {
-        let n = v.as_f64().ok_or_else(|| "maxzoom must be a number".to_owned())?;
-        max_zoom = style::whole_zoom(n, 32, "max_zoom").map_err(|e| e.message().to_owned())?;
+    if let Some(n) = opt_json_f64(
+        obj,
+        "maxzoom",
+        #[cfg(not(target_family = "wasm"))]
+        "maxzoom must be a number",
+    )? {
+        max_zoom = style::whole_zoom(n, 32, "max_zoom").map_err(err_msg)?;
     }
     if min_zoom > max_zoom {
-        return Err("min_zoom must be less than or equal to max_zoom".to_owned());
+        return Err(opt_err!("min_zoom must be less than or equal to max_zoom"));
     }
 
-    if let Some(v) = obj.get("tileSize") {
-        let n = v.as_f64().ok_or_else(|| "tileSize must be a number".to_owned())?;
-        if !n.is_finite() || n < 0.0 || n.fract() != 0.0 || n > f64::from(u32::MAX) {
-            return Err("tile_size must be a power of two within [1, 8192]".to_owned());
-        }
-        tile_size = validate_tile_size(n as u32).map_err(|e| e.message().to_owned())?;
+    if let Some(n) = opt_json_u32(
+        obj,
+        "tileSize",
+        #[cfg(not(target_family = "wasm"))]
+        "tile_size must be a power of two within [1, 8192]",
+    )? {
+        tile_size = validate_tile_size(n).map_err(err_msg)?;
         tile_options.tile_size = tile_size;
     }
 
-    if let Some(v) = obj.get("scheme") {
-        let s = v.as_str().ok_or_else(|| "scheme must be a string".to_owned())?;
+    if let Some(s) = opt_json_str(
+        obj,
+        "scheme",
+        #[cfg(not(target_family = "wasm"))]
+        "scheme must be a string",
+    )? {
         scheme = match s {
             "xyz" => Scheme::Xyz,
             "tms" => Scheme::Tms,
-            other => return Err(format!("unknown tile scheme \"{other}\"; expected \"xyz\" or \"tms\"")),
+            other => return Err(opt_err!("unknown tile scheme \"{other}\"; expected \"xyz\" or \"tms\"",)),
         };
     }
 
     if let Some(v) = obj.get("bounds") {
-        let arr = v.as_array().ok_or_else(|| "bounds must be an array of 4 numbers".to_owned())?;
-        if arr.len() != 4 {
-            return Err("bounds must be an array of 4 numbers [west, south, east, north]".to_owned());
-        }
+        let arr = v.as_array().ok_or_else(|| opt_err!("bounds must be an array of 4 numbers"))?;
+        let [a, b, c, d] = arr else {
+            return Err(opt_err!("bounds must be an array of 4 numbers [west, south, east, north]"));
+        };
         let mut coords = [0.0f64; 4];
-        for (slot, item) in coords.iter_mut().zip(arr) {
-            let n = item.as_f64().ok_or_else(|| "bounds entries must be finite numbers".to_owned())?;
-            if !n.is_finite() {
-                return Err("bounds entries must be finite numbers".to_owned());
-            }
+        for (slot, item) in coords.iter_mut().zip([a, b, c, d]) {
+            let n = item
+                .as_f64()
+                .filter(|n| n.is_finite())
+                .ok_or_else(|| opt_err!("bounds entries must be finite numbers"))?;
             *slot = n;
         }
         let [west, south, east, north] = coords;
-        let sw = LatLng::new(south, west).map_err(|e| format!("invalid bounds southwest: {e}"))?;
-        let ne = LatLng::new(north, east).map_err(|e| format!("invalid bounds northeast: {e}"))?;
+        let sw = LatLng::new(south, west).map_err(|e| opt_err!("invalid bounds southwest: {e}",))?;
+        let ne = LatLng::new(north, east).map_err(|e| opt_err!("invalid bounds northeast: {e}",))?;
         if sw.latitude() > ne.latitude() || sw.longitude() > ne.longitude() {
-            return Err("bounds southwest must be less than or equal to northeast".to_owned());
+            return Err(opt_err!("bounds southwest must be less than or equal to northeast"));
         }
         bounds = Some(LatLngBounds::hull(sw, ne));
     }
 
-    if let Some(v) = obj.get("attribution") {
-        let s = v.as_str().ok_or_else(|| "attribution must be a string".to_owned())?;
+    if let Some(s) = opt_json_str(
+        obj,
+        "attribution",
+        #[cfg(not(target_family = "wasm"))]
+        "attribution must be a string",
+    )? {
         if s.contains('\0') {
-            return Err("attribution must not contain NUL bytes".to_owned());
+            return Err(opt_err!("attribution must not contain NUL bytes"));
         }
-        attribution = (!s.is_empty()).then(|| s.to_owned());
+        attribution_override = Some((!s.is_empty()).then_some(s));
     }
 
-    if let Some(v) = obj.get("encoding") {
-        let s = v.as_str().ok_or_else(|| "encoding must be a string".to_owned())?;
+    if let Some(s) = opt_json_str(
+        obj,
+        "encoding",
+        #[cfg(not(target_family = "wasm"))]
+        "encoding must be a string",
+    )? {
         dem_encoding = match s {
             "mapbox" => RasterEncoding::Mapbox,
             "terrarium" => RasterEncoding::Terrarium,
             other => {
-                return Err(format!("unknown raster-dem encoding \"{other}\"; expected \"mapbox\" or \"terrarium\""));
+                return Err(opt_err!("unknown raster-dem encoding \"{other}\"; expected \"mapbox\" or \"terrarium\"",));
             }
         };
     }
 
-    if let Some(v) = obj.get("buffer") {
-        let n = v.as_f64().ok_or_else(|| "buffer must be a non-negative integer".to_owned())?;
-        if !n.is_finite() || n < 0.0 || n.fract() != 0.0 || n > f64::from(u32::MAX) {
-            return Err("buffer must be a non-negative integer".to_owned());
-        }
-        buffer_u32 = n as u32;
+    if let Some(n) = opt_json_u32(
+        obj,
+        "buffer",
+        #[cfg(not(target_family = "wasm"))]
+        "buffer must be a non-negative integer",
+    )? {
+        buffer_u32 = n;
         explicit_buffer = true;
     }
 
     if defaults.layer_kind == SourceKind::Geometry || explicit_buffer {
-        tile_options.buffer = validate_buffer(buffer_u32, tile_size).map_err(|e| e.message().to_owned())?;
+        tile_options.buffer = validate_buffer(buffer_u32, tile_size).map_err(err_msg)?;
     }
 
-    if let Some(v) = obj.get("tolerance") {
-        let n = v.as_f64().ok_or_else(|| "tolerance must be a number".to_owned())?;
-        tile_options.tolerance = style::tolerance(n).map_err(|e| e.message().to_owned())?;
+    if let Some(n) = opt_json_f64(
+        obj,
+        "tolerance",
+        #[cfg(not(target_family = "wasm"))]
+        "tolerance must be a number",
+    )? {
+        tile_options.tolerance = style::tolerance(n).map_err(err_msg)?;
     }
 
-    if let Some(v) = obj.get("clip") {
-        tile_options.clip = v.as_bool().ok_or_else(|| "clip must be a boolean".to_owned())?;
+    if let Some(b) = opt_json_bool(
+        obj,
+        "clip",
+        #[cfg(not(target_family = "wasm"))]
+        "clip must be a boolean",
+    )? {
+        tile_options.clip = b;
     }
 
-    if let Some(v) = obj.get("wrap") {
-        tile_options.wrap = v.as_bool().ok_or_else(|| "wrap must be a boolean".to_owned())?;
+    if let Some(b) = opt_json_bool(
+        obj,
+        "wrap",
+        #[cfg(not(target_family = "wasm"))]
+        "wrap must be a boolean",
+    )? {
+        tile_options.wrap = b;
     }
+
+    let attribution = match attribution_override {
+        Some(opt) => opt.map(str::to_owned),
+        None => defaults.attribution.clone(),
+    };
 
     Ok(InstanceConfig {
         zoom_range: Range::new(min_zoom, max_zoom),
@@ -381,12 +589,11 @@ impl Drop for PendingTileRequest {
         if !self.answered
             && let Some(provider) = self.provider.upgrade()
         {
-            provider.set_tile_error(
-                self.tile_id,
-                self.request_id,
-                StyleError::failed("tile request was released without an answer"),
-                false,
-            );
+            #[cfg(target_family = "wasm")]
+            let msg = "request dropped";
+            #[cfg(not(target_family = "wasm"))]
+            let msg = "tile request was released without an answer";
+            provider.set_tile_error(self.tile_id, self.request_id, StyleError::failed(msg), false);
         }
     }
 }
@@ -426,10 +633,11 @@ impl Drop for PendingTileHandle {
     }
 }
 
+#[inline(never)]
 fn take_pending_request(request: mln_tile_request) -> Result<PendingTileRequest, Error> {
     let object = TILE_REQUESTS.remove(request)?;
     let pending = object.pending.lock().take();
-    pending.ok_or_else(|| Error::invalid_state("the tile request was already answered"))
+    pending.ok_or_else(|| crate::error::c_err!(InvalidState, "the tile request was already answered"))
 }
 
 /// Reads optional `mln_plugin_tile_times`, validating size and fields mask.
@@ -437,6 +645,7 @@ fn take_pending_request(request: mln_tile_request) -> Result<PendingTileRequest,
 /// # Safety
 ///
 /// `times` is null or points to a readable sized `mln_plugin_tile_times`.
+#[inline(never)]
 fn read_tile_times(times: mln_plugin_tile_times) -> Result<TileTimes, Error> {
     let fields = Fields::new(times.fields, KNOWN_PLUGIN_TILE_TIMES_FIELDS, "mln_plugin_tile_times.fields")?;
     Ok(TileTimes {
@@ -521,6 +730,8 @@ struct TileState {
     subscribers: Vec<Subscriber>,
     /// Active fetch request ID if a fetch is in flight.
     active_request: Option<u64>,
+    /// Cached tile answer while any subscriber holds this canonical tile.
+    cached: Option<CachedTileAnswer>,
 }
 
 impl TileState {
@@ -562,14 +773,13 @@ enum HostCall {
 
 struct TileLoader {
     tile_states: HashMap<CanonicalTileID, TileState>,
-    data_cache: HashMap<CanonicalTileID, CachedTileAnswer>,
     next_request_id: u64,
     calls: Vec<HostCall>,
 }
 
 impl TileLoader {
     fn new() -> Self {
-        Self { tile_states: HashMap::default(), data_cache: HashMap::default(), next_request_id: 1, calls: Vec::new() }
+        Self { tile_states: HashMap::default(), next_request_id: 1, calls: Vec::new() }
     }
 
     fn alloc_request_id(&mut self) -> u64 {
@@ -596,7 +806,7 @@ impl TileLoader {
             state.subscribers.push(Subscriber { key, replier, active: true, necessity });
             state.subscribers.len() - 1
         };
-        if let Some(cached) = self.data_cache.get(&canonical) {
+        if let Some(cached) = &state.cached {
             let sub = &state.subscribers[index];
             sub.send(cached.to_reply());
         } else if state.active_request.is_none() {
@@ -638,7 +848,6 @@ impl TileLoader {
             self.cancel_if_unneeded(&canonical);
         }
         if now_empty {
-            self.data_cache.remove(&canonical);
             self.tile_states.remove(&canonical);
         }
     }
@@ -660,9 +869,13 @@ impl TileLoader {
         for sub in &state.subscribers {
             sub.send(answer.to_reply());
         }
-        self.data_cache.insert(*tile_id, answer);
+        state.cached = Some(answer);
     }
 
+    #[cfg_attr(
+        target_family = "wasm",
+        expect(clippy::trivially_copy_pass_by_ref, reason = "StyleError is non-Copy on native")
+    )]
     fn set_tile_error(&mut self, tile_id: &CanonicalTileID, request_id: u64, error: &StyleError, retrying: bool) {
         let Some(state) = self.tile_states.get_mut(tile_id) else {
             return;
@@ -672,13 +885,17 @@ impl TileLoader {
         }
         state.active_request = None;
         for sub in &state.subscribers {
-            sub.send(PluginReply::Error { error: error.clone(), retrying });
+            #[cfg_attr(
+                target_family = "wasm",
+                expect(clippy::clone_on_copy, reason = "StyleError is non-Copy on native")
+            )]
+            let error = error.clone();
+            sub.send(PluginReply::Error { error, retrying });
         }
-        self.data_cache.remove(tile_id);
+        state.cached = None;
     }
 
     fn invalidate_tile(&mut self, tile_id: &CanonicalTileID) -> bool {
-        self.data_cache.remove(tile_id);
         if let Some(state) = self.tile_states.remove(tile_id) {
             self.invalidate(tile_id, &state);
             true
@@ -688,18 +905,20 @@ impl TileLoader {
     }
 
     fn invalidate_region(&mut self, region: &Region<'_>) -> bool {
-        let mut tile_ranges: HashMap<u8, TileRange> = HashMap::default();
-        let intersecting: Vec<CanonicalTileID> = self
-            .tile_states
-            .keys()
-            .filter(|tile_id| {
-                tile_ranges.entry(tile_id.z).or_insert_with(|| region.tile_range(tile_id.z)).contains(tile_id)
-            })
-            .copied()
-            .collect();
-        self.data_cache.retain(|tile_id, _| {
-            !tile_ranges.entry(tile_id.z).or_insert_with(|| region.tile_range(tile_id.z)).contains(tile_id)
-        });
+        let mut tile_ranges: [Option<TileRange>; 32] = [None; 32];
+        let mut range_for = |z: u8| -> TileRange {
+            if let Some(slot) = tile_ranges.get_mut(usize::from(z)) {
+                *slot.get_or_insert_with(|| region.tile_range(z))
+            } else {
+                region.tile_range(z)
+            }
+        };
+        let mut intersecting = Vec::new();
+        for &tile_id in self.tile_states.keys() {
+            if range_for(tile_id.z).contains(&tile_id) {
+                intersecting.push(tile_id);
+            }
+        }
         let invalidated = !intersecting.is_empty();
         for tile_id in intersecting {
             self.invalidate_tile(&tile_id);
@@ -708,11 +927,13 @@ impl TileLoader {
     }
 
     fn invalidate_all(&mut self) {
-        let all: Vec<CanonicalTileID> = self.tile_states.keys().copied().collect();
+        let mut all = Vec::with_capacity(self.tile_states.len());
+        for &tile_id in self.tile_states.keys() {
+            all.push(tile_id);
+        }
         for tile_id in all {
             self.invalidate_tile(&tile_id);
         }
-        self.data_cache.clear();
     }
 
     fn invalidate(&mut self, tile_id: &CanonicalTileID, state: &TileState) {
@@ -722,7 +943,6 @@ impl TileLoader {
         if state.wants_fetch() {
             self.calls.push(HostCall::Cancel(*tile_id));
         }
-        self.data_cache.remove(tile_id);
     }
 
     fn cancel_if_unneeded(&mut self, tile_id: &CanonicalTileID) {
@@ -748,6 +968,44 @@ struct PluginProvider {
     loader: Mutex<TileLoader>,
     calls: TaskGroup,
     this: Weak<Self>,
+}
+
+struct GeoJsonDelivery {
+    tile_id: CanonicalTileID,
+    request_id: u64,
+    geojson: TileGeoJson,
+    times: TileTimes,
+    tile_options: Arc<TileOptions>,
+    world: WorldMapping,
+}
+
+enum ProviderOp {
+    FetchTile {
+        tile_id: OverscaledTileID,
+        key: SubscriberKey,
+        replier: Replier<Box<dyn Any + Send>>,
+        necessity: TileNecessity,
+    },
+    CancelTile {
+        tile_id: OverscaledTileID,
+        key: SubscriberKey,
+    },
+    RemoveTile {
+        tile_id: OverscaledTileID,
+        key: SubscriberKey,
+    },
+    DeliverAnswer {
+        tile_id: CanonicalTileID,
+        request_id: u64,
+        answer: CachedTileAnswer,
+    },
+    DeliverGeoJson(Box<GeoJsonDelivery>),
+    SetTileError {
+        tile_id: CanonicalTileID,
+        request_id: u64,
+        error: StyleError,
+        retrying: bool,
+    },
 }
 
 impl PluginProvider {
@@ -776,6 +1034,52 @@ impl PluginProvider {
         })
     }
 
+    #[inline(never)]
+    fn enqueue(&self, op: ProviderOp) {
+        let this = Weak::clone(&self.this);
+        self.calls.spawn(move || {
+            let Some(provider) = this.upgrade() else {
+                return;
+            };
+            provider.run_op(op);
+        });
+    }
+
+    #[inline(never)]
+    fn run_op(&self, op: ProviderOp) {
+        let calls = match op {
+            ProviderOp::DeliverGeoJson(d) => {
+                let GeoJsonDelivery { tile_id, request_id, geojson, times, tile_options, world } = *d;
+                if !self.loader.lock().is_active_request(&tile_id, request_id) {
+                    return;
+                }
+                let features = Arc::new(tile_features(geojson, &tile_id, &tile_options, &world));
+                let mut loader = self.loader.lock();
+                loader.deliver_answer(&tile_id, request_id, CachedTileAnswer::Features(features, times));
+                core::mem::take(&mut loader.calls)
+            }
+            other => {
+                let mut loader = self.loader.lock();
+                match other {
+                    ProviderOp::FetchTile { tile_id, key, replier, necessity } => {
+                        loader.fetch_tile(&tile_id, key, replier, necessity);
+                    }
+                    ProviderOp::CancelTile { tile_id, key } => loader.cancel_tile(&tile_id, key),
+                    ProviderOp::RemoveTile { tile_id, key } => loader.remove_tile(&tile_id, key),
+                    ProviderOp::DeliverAnswer { tile_id, request_id, answer } => {
+                        loader.deliver_answer(&tile_id, request_id, answer);
+                    }
+                    ProviderOp::SetTileError { tile_id, request_id, error, retrying } => {
+                        loader.set_tile_error(&tile_id, request_id, &error, retrying);
+                    }
+                    ProviderOp::DeliverGeoJson(_) => {}
+                }
+                core::mem::take(&mut loader.calls)
+            }
+        };
+        self.dispatch_calls(calls);
+    }
+
     fn fetch_tile(
         &self,
         tile_id: OverscaledTileID,
@@ -783,42 +1087,52 @@ impl PluginProvider {
         replier: Replier<Box<dyn Any + Send>>,
         necessity: TileNecessity,
     ) {
-        self.with_loader(move |loader| loader.fetch_tile(&tile_id, key, replier, necessity));
+        self.enqueue(ProviderOp::FetchTile { tile_id, key, replier, necessity });
     }
 
     fn cancel_tile(&self, tile_id: OverscaledTileID, key: SubscriberKey) {
-        self.with_loader(move |loader| loader.cancel_tile(&tile_id, key));
+        self.enqueue(ProviderOp::CancelTile { tile_id, key });
     }
 
     fn remove_tile(&self, tile_id: OverscaledTileID, key: SubscriberKey) {
-        self.with_loader(move |loader| loader.remove_tile(&tile_id, key));
+        self.enqueue(ProviderOp::RemoveTile { tile_id, key });
     }
 
     fn deliver_answer(&self, tile_id: CanonicalTileID, request_id: u64, answer: CachedTileAnswer) {
-        self.with_loader(move |loader| loader.deliver_answer(&tile_id, request_id, answer));
+        self.enqueue(ProviderOp::DeliverAnswer { tile_id, request_id, answer });
     }
 
-    fn deliver_answer_with(
+    fn deliver_geojson(
         &self,
         tile_id: CanonicalTileID,
         request_id: u64,
-        make: impl FnOnce() -> CachedTileAnswer + Send + 'static,
+        geojson: TileGeoJson,
+        times: TileTimes,
+        tile_options: Arc<TileOptions>,
+        world: WorldMapping,
     ) {
-        self.call(move |provider| {
-            if provider.loader.lock().is_active_request(&tile_id, request_id) {
-                let answer = make();
-                provider.locked(|loader| loader.deliver_answer(&tile_id, request_id, answer));
-            }
-        });
+        self.enqueue(ProviderOp::DeliverGeoJson(Box::new(GeoJsonDelivery {
+            tile_id,
+            request_id,
+            geojson,
+            times,
+            tile_options,
+            world,
+        })));
     }
 
     fn set_tile_error(&self, tile_id: CanonicalTileID, request_id: u64, error: StyleError, retrying: bool) {
-        self.with_loader(move |loader| loader.set_tile_error(&tile_id, request_id, &error, retrying));
+        self.enqueue(ProviderOp::SetTileError { tile_id, request_id, error, retrying });
     }
 
     fn invalidate_tile(self: &Arc<Self>, external_tile: CanonicalTileID) -> bool {
         let canonical = flip_y_if_tms(external_tile, self.scheme);
-        self.locked_async_calls(|loader| loader.invalidate_tile(&canonical))
+        let (result, calls) = {
+            let mut loader = self.loader.lock();
+            (loader.invalidate_tile(&canonical), core::mem::take(&mut loader.calls))
+        };
+        self.spawn_calls(calls);
+        result
     }
 
     fn invalidate_region(self: &Arc<Self>, bounds: LatLngBounds) -> bool {
@@ -827,7 +1141,12 @@ impl PluginProvider {
         } else {
             Region::World { world_box: self.world.lng_lat_box_to_world_box(&bounds), world: &self.world }
         };
-        self.locked_async_calls(|loader| loader.invalidate_region(&region))
+        let (result, calls) = {
+            let mut loader = self.loader.lock();
+            (loader.invalidate_region(&region), core::mem::take(&mut loader.calls))
+        };
+        self.spawn_calls(calls);
+        result
     }
 
     /// Invalidates every active tile synchronously and delivers any queued
@@ -835,36 +1154,20 @@ impl PluginProvider {
     /// finishes even if the origin has already dropped its provider reference
     /// on `clear_tiles()`.
     fn invalidate_all(self: &Arc<Self>) {
-        self.locked_async_calls(TileLoader::invalidate_all);
-    }
-
-    fn with_loader(&self, change: impl FnOnce(&mut TileLoader) + Send + 'static) {
-        self.call(move |provider| provider.locked(change));
-    }
-
-    /// Mutates the loader synchronously under the lock so tile-store replies
-    /// (`PluginReply::Stale`) are queued before the map command returns, while
-    /// dispatching any host callbacks asynchronously on `self.calls`.
-    fn locked_async_calls<R>(self: &Arc<Self>, change: impl FnOnce(&mut TileLoader) -> R) -> R {
-        let (result, calls) = {
+        let calls = {
             let mut loader = self.loader.lock();
-            let result = change(&mut loader);
-            (result, core::mem::take(&mut loader.calls))
+            loader.invalidate_all();
+            core::mem::take(&mut loader.calls)
         };
+        self.spawn_calls(calls);
+    }
+
+    #[inline(never)]
+    fn spawn_calls(self: &Arc<Self>, calls: Vec<HostCall>) {
         if !calls.is_empty() {
             let provider = Arc::clone(self);
             self.calls.spawn(move || provider.dispatch_calls(calls));
         }
-        result
-    }
-
-    fn locked(&self, change: impl FnOnce(&mut TileLoader)) {
-        let calls = {
-            let mut loader = self.loader.lock();
-            change(&mut loader);
-            core::mem::take(&mut loader.calls)
-        };
-        self.dispatch_calls(calls);
     }
 
     fn dispatch_calls(&self, calls: Vec<HostCall>) {
@@ -942,15 +1245,6 @@ impl PluginProvider {
             unsafe { cancel_fn(user_data.get(), &raw const info) };
         });
     }
-
-    fn call(&self, call: impl FnOnce(&Self) + Send + 'static) {
-        let this = Weak::clone(&self.this);
-        self.calls.spawn(move || {
-            if let Some(provider) = this.upgrade() {
-                call(&provider);
-            }
-        });
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1008,56 +1302,147 @@ impl SourceController {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 static CONTROLLERS: LazyLock<Mutex<HashMap<SourceInstance, Vec<Weak<SourceController>>>>> =
     LazyLock::new(Mutex::default);
+#[cfg(not(target_family = "wasm"))]
 static REGISTERED_SOURCE_TYPES: LazyLock<Mutex<HashSet<&'static str>>> = LazyLock::new(Mutex::default);
+
+#[cfg(target_family = "wasm")]
+static CONTROLLERS: Mutex<Vec<(SourceInstance, Vec<Weak<SourceController>>)>> = Mutex::new(Vec::new());
+#[cfg(target_family = "wasm")]
+static REGISTERED_SOURCE_TYPES: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+#[inline(never)]
+fn prune_controllers(
+    list: &mut Vec<Weak<SourceController>>,
+    remove: Option<&Weak<SourceController>>,
+    mut out_live: Option<&mut Vec<Arc<SourceController>>>,
+) {
+    let mut i = 0;
+    while i < list.len() {
+        let remove_entry = remove.is_some_and(|target| list[i].ptr_eq(target));
+        let keep = if remove_entry {
+            false
+        } else if let Some(live) = out_live.as_deref_mut() {
+            match list[i].upgrade() {
+                Some(c) => {
+                    live.push(c);
+                    true
+                }
+                None => false,
+            }
+        } else {
+            list[i].strong_count() > 0
+        };
+        if keep {
+            i += 1;
+        } else {
+            list.swap_remove(i);
+        }
+    }
+}
+
+#[cfg(target_family = "wasm")]
+#[inline(never)]
+fn find_controller_list(
+    map: &[(SourceInstance, Vec<Weak<SourceController>>)],
+    instance: SourceInstance,
+) -> Option<usize> {
+    map.iter().position(|(k, _)| *k == instance)
+}
 
 fn register_controller(instance: SourceInstance, controller: &Arc<SourceController>) {
     let mut map = CONTROLLERS.lock();
+    #[cfg(not(target_family = "wasm"))]
     let list = map.entry(instance).or_default();
-    list.retain(|w| w.strong_count() > 0);
-    if !list.iter().any(|w| w.ptr_eq(&Arc::downgrade(controller))) {
-        list.push(Arc::downgrade(controller));
+    #[cfg(target_family = "wasm")]
+    let list = if let Some(idx) = find_controller_list(&map, instance) {
+        &mut map[idx].1
+    } else {
+        map.push((instance, Vec::new()));
+        let last = map.len() - 1;
+        &mut map[last].1
+    };
+    prune_controllers(list, None, None);
+    let weak = Arc::downgrade(controller);
+    if !list.iter().any(|w| w.ptr_eq(&weak)) {
+        list.push(weak);
     }
 }
 
 fn unregister_controller(instance: SourceInstance, controller: &Arc<SourceController>) {
     let mut map = CONTROLLERS.lock();
+    #[cfg(not(target_family = "wasm"))]
     if let Some(list) = map.get_mut(&instance) {
         let target = Arc::downgrade(controller);
-        list.retain(|w| w.strong_count() > 0 && !w.ptr_eq(&target));
+        prune_controllers(list, Some(&target), None);
         if list.is_empty() {
             map.remove(&instance);
         }
     }
+    #[cfg(target_family = "wasm")]
+    if let Some(idx) = find_controller_list(&map, instance) {
+        let target = Arc::downgrade(controller);
+        prune_controllers(&mut map[idx].1, Some(&target), None);
+        if map[idx].1.is_empty() {
+            map.swap_remove(idx);
+        }
+    }
 }
 
-fn for_each_controller(instance: SourceInstance, mut f: impl FnMut(&SourceController)) {
+#[inline(never)]
+fn apply_invalidation(instance: SourceInstance, action: &SourceInvalidation) {
     let controllers: Vec<Arc<SourceController>> = {
         let mut map = CONTROLLERS.lock();
-        let Some(list) = map.get_mut(&instance) else {
-            return;
-        };
-        let mut live = Vec::with_capacity(list.len());
-        list.retain(|w| match w.upgrade() {
-            Some(c) => {
-                live.push(c);
-                true
+        #[cfg(not(target_family = "wasm"))]
+        let live = {
+            let Some(list) = map.get_mut(&instance) else {
+                return;
+            };
+            let mut live = Vec::with_capacity(list.len());
+            prune_controllers(list, None, Some(&mut live));
+            if list.is_empty() {
+                map.remove(&instance);
             }
-            None => false,
-        });
-        if list.is_empty() {
-            map.remove(&instance);
-        }
+            live
+        };
+        #[cfg(target_family = "wasm")]
+        let live = {
+            let Some(idx) = find_controller_list(&map, instance) else {
+                return;
+            };
+            let mut live = Vec::with_capacity(map[idx].1.len());
+            prune_controllers(&mut map[idx].1, None, Some(&mut live));
+            if map[idx].1.is_empty() {
+                map.swap_remove(idx);
+            }
+            live
+        };
         live
     };
     for controller in controllers {
-        f(&controller);
+        match *action {
+            SourceInvalidation::Tile(tile) => controller.invalidate_tile(tile),
+            SourceInvalidation::Region(bounds) => controller.invalidate_region(bounds),
+            SourceInvalidation::Clear => controller.clear_tiles(),
+        }
     }
 }
 
 fn is_plugin_source(source: &Source) -> bool {
-    DynamicSourceData::recover(source).is_some() && REGISTERED_SOURCE_TYPES.lock().contains(source.info().name)
+    let Some(_) = DynamicSourceData::recover(source) else {
+        return false;
+    };
+    #[cfg(not(target_family = "wasm"))]
+    {
+        REGISTERED_SOURCE_TYPES.lock().contains(source.info().name)
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let name = source.info().name;
+        REGISTERED_SOURCE_TYPES.lock().contains(&name)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1097,7 +1482,7 @@ struct PluginOrigin {
     defaults: Arc<SourceTypeConfig>,
     callbacks: Option<Arc<SourceCallbacks>>,
     source: Option<Source>,
-    config: Option<InstanceConfig>,
+    config: Option<Arc<InstanceConfig>>,
     options_json: Option<String>,
     provider: Option<Arc<PluginProvider>>,
     world: Option<WorldMapping>,
@@ -1176,13 +1561,16 @@ impl DynamicOrigin for PluginOrigin {
         let previous = self.source.replace(source.clone());
         let same = previous.as_ref().is_some_and(|p| Source::ptr_eq(p, source));
         let options_json = data.options_json();
-        let new_config = if same && self.config.is_some() {
-            self.config.clone()?
+        let new_config = if same && let Some(cfg) = &self.config {
+            Arc::clone(cfg)
         } else {
             match resolve_instance_config(&self.defaults, options_json) {
-                Ok(cfg) => cfg,
+                Ok(cfg) => Arc::new(cfg),
                 Err(msg) => {
-                    tracing::error!(
+                    #[cfg(target_family = "wasm")]
+                    mln_engine::log_error!(target: log_target::GENERAL, source_id = source.id(), error = %msg, "invalid options");
+                    #[cfg(not(target_family = "wasm"))]
+                    mln_engine::log_error!(
                         target: log_target::GENERAL,
                         source_id = source.id(),
                         error = %msg,
@@ -1192,7 +1580,7 @@ impl DynamicOrigin for PluginOrigin {
                 }
             }
         };
-        let differs = self.config.as_ref() != Some(&new_config);
+        let differs = self.config.as_deref() != Some(&*new_config);
         let options_changed = self.options_json.as_deref() != Some(options_json);
         let world = update.map().world.clone();
         let new_world = self.world.as_ref() != Some(&world);
@@ -1233,17 +1621,11 @@ impl DynamicOrigin for PluginOrigin {
         if self.defaults.layer_kind == SourceKind::RasterDem {
             update.set_encoding(new_config.dem_encoding);
         }
-        self.world = Some(world);
-        self.config = Some(new_config.clone());
-        if options_changed {
-            self.options_json = Some(options_json.to_owned());
-        }
-
         let (round_zoom, overscale) = match self.defaults.layer_kind {
             SourceKind::Geometry => (false, true),
             SourceKind::Raster | SourceKind::RasterDem | SourceKind::None | SourceKind::Any => (true, false),
         };
-        Some(Cover {
+        let cover = Cover {
             tile_size: new_config.tile_size,
             zoom_range: new_config.zoom_range,
             bounds: new_config.bounds,
@@ -1251,7 +1633,13 @@ impl DynamicOrigin for PluginOrigin {
             overscale,
             prefetch: true,
             synchronous: false,
-        })
+        };
+        self.world = Some(world);
+        self.config = Some(new_config);
+        if options_changed {
+            self.options_json = Some(options_json.to_owned());
+        }
+        Some(cover)
     }
 
     fn start(&mut self, _cx: &mut DynamicLoadContext<'_, '_>, _copy: Option<DynamicWorldCopy<'_>>) -> Box<dyn Any> {
@@ -1363,7 +1751,7 @@ unsafe fn validate_options(
     // SAFETY: caller's contract.
     let name = unsafe { buffer::text(options.name, "options.name") }?;
     if name.is_empty() {
-        return Err(Error::invalid_argument("options.name must not be empty"));
+        return Err(crate::error::c_err!(InvalidArgument, "options.name must not be empty"));
     }
     let layer_kind = to_plugin_source_kind(options.kind)?;
 
@@ -1376,7 +1764,7 @@ unsafe fn validate_options(
         None => DEFAULT_MAX_ZOOM,
     };
     if min_zoom > max_zoom {
-        return Err(Error::invalid_argument("min_zoom must be less than or equal to max_zoom"));
+        return Err(crate::error::c_err!(InvalidArgument, "min_zoom must be less than or equal to max_zoom"));
     }
 
     let defaults = TileOptions::default();
@@ -1388,7 +1776,7 @@ unsafe fn validate_options(
     let scheme = match fields.get(MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME, options.scheme) {
         None | Some(MLN_PLUGIN_TILE_SCHEME_XYZ) => Scheme::Xyz,
         Some(MLN_PLUGIN_TILE_SCHEME_TMS) => Scheme::Tms,
-        Some(other) => return Err(Error::invalid_argument(format!("unknown mln_plugin_tile_scheme {other}"))),
+        Some(other) => return Err(crate::error::c_fmt!(InvalidArgument, "unknown mln_plugin_tile_scheme {other}")),
     };
 
     let bounds = match fields.get(MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS, options.bounds) {
@@ -1448,7 +1836,7 @@ unsafe fn validate_options(
                 None | Some(MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX) => RasterEncoding::Mapbox,
                 Some(MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM) => RasterEncoding::Terrarium,
                 Some(other) => {
-                    return Err(Error::invalid_argument(format!("unknown mln_style_raster_dem_encoding {other}")));
+                    return Err(crate::error::c_fmt!(InvalidArgument, "unknown mln_style_raster_dem_encoding {other}"));
                 }
             };
         }
@@ -1480,7 +1868,7 @@ unsafe fn validate_handler(handler_ptr: *const mln_plugin_source_handler) -> Res
     // SAFETY: caller's contract.
     let handler = unsafe { read_sized(handler_ptr) }?;
     let Some(fetch_tile) = handler.fetch_tile else {
-        return Err(Error::invalid_argument("plugin source handler requires a fetch_tile callback"));
+        return Err(crate::error::c_err!(InvalidArgument, "plugin source handler requires a fetch_tile callback"));
     };
     let registration =
         Registration::new("plugin source handler", true, handler.user_data, handler.release_user_data, handler.queue)?;
@@ -1500,11 +1888,19 @@ fn leak_source_type(
         SourceTypeInfo { name: leaked_name, layer_kind: defaults.layer_kind, from_json: true },
         Some(parser),
     )
-    .map_err(|e| Error::invalid_argument(e.to_string()))?;
+    .map_err(|e| crate::error::c_fmt!(InvalidArgument, "{e}"))?;
     let handler = Arc::new(PluginSourceHandler { defaults, callbacks });
     let dynamic_type =
-        DynamicSourceType::leak(style_type, handler).map_err(|e| Error::invalid_argument(e.to_string()))?;
+        DynamicSourceType::leak(style_type, handler).map_err(|e| crate::error::c_fmt!(InvalidArgument, "{e}"))?;
+    #[cfg(not(target_family = "wasm"))]
     REGISTERED_SOURCE_TYPES.lock().insert(leaked_name);
+    #[cfg(target_family = "wasm")]
+    {
+        let mut names = REGISTERED_SOURCE_TYPES.lock();
+        if !names.contains(&leaked_name) {
+            names.push(leaked_name);
+        }
+    }
     Ok(dynamic_type)
 }
 
@@ -1528,13 +1924,10 @@ pub(crate) unsafe extern "C" fn mln_registry_builder_register_source_type(
         let callbacks = Arc::new(unsafe { validate_handler(handler) }?);
         registry::with_builder_and_keep_alive(builder, |inner, keep_alive| {
             if inner.has_source_type(&name) {
-                return Err(Error::new(
-                    ErrorKind::AlreadyExists,
-                    format!("source type '{name}' is already registered"),
-                ));
+                return Err(crate::error::c_fmt!(AlreadyExists, "source type '{name}' is already registered"));
             }
             let source_type = leak_source_type(name, Arc::new(config), Arc::downgrade(&callbacks))?;
-            inner.add_dynamic_source_type(source_type).map_err(|e| Error::invalid_argument(e.to_string()))?;
+            inner.add_dynamic_source_type(source_type).map_err(|e| crate::error::c_fmt!(InvalidArgument, "{e}"))?;
             // Accept ownership of `user_data` only once registration has succeeded.
             callbacks.registration.accept();
             keep_alive.push(callbacks);
@@ -1546,6 +1939,14 @@ pub(crate) unsafe extern "C" fn mln_registry_builder_register_source_type(
 // ---------------------------------------------------------------------------
 // Async tile request answers (`consumes=always`)
 // ---------------------------------------------------------------------------
+
+#[inline(never)]
+fn finish_answer(mut pending: PendingTileRequest, answer: CachedTileAnswer) {
+    pending.mark_answered();
+    if let Some(provider) = pending.provider.upgrade() {
+        provider.deliver_answer(pending.tile_id, pending.request_id, answer);
+    }
+}
 
 /// `mln_tile_request_deliver()`.
 ///
@@ -1561,7 +1962,7 @@ pub(crate) unsafe extern "C" fn mln_tile_request_deliver(
     let status = export!(out_diagnostic, {
         // SAFETY: caller's contract.
         let response = unsafe { read_sized(response) }?;
-        match response.kind {
+        let answer = match response.kind {
             MLN_PLUGIN_TILE_RESPONSE_GEOJSON => {
                 // SAFETY: `response.kind` selects `geojson`.
                 let payload = unsafe { response.data.geojson };
@@ -1570,55 +1971,38 @@ pub(crate) unsafe extern "C" fn mln_tile_request_deliver(
                 let json = unsafe { buffer::text(payload.json, "response.data.geojson.json") }?;
                 let mut pending = take_pending_request(request)?;
                 if pending.layer_kind != SourceKind::Geometry {
-                    return Err(Error::invalid_argument("tile request belongs to a non-geometry source"));
+                    return Err(crate::error::c_err!(InvalidArgument, "tile request belongs to a non-geometry source"));
                 }
                 let geojson = parse_tile_geojson(json)?;
                 pending.mark_answered();
                 if let Some(provider) = pending.provider.upgrade() {
-                    let tile_id = pending.tile_id;
-                    let request_id = pending.request_id;
-                    let tile_options = Arc::clone(&pending.tile_options);
-                    let world = pending.world.clone();
-                    provider.deliver_answer_with(tile_id, request_id, move || {
-                        let features = Arc::new(tile_features(geojson, &tile_id, &tile_options, &world));
-                        CachedTileAnswer::Features(features, times)
-                    });
+                    provider.deliver_geojson(
+                        pending.tile_id,
+                        pending.request_id,
+                        geojson,
+                        times,
+                        Arc::clone(&pending.tile_options),
+                        pending.world.clone(),
+                    );
                 }
-                Ok(())
+                return Ok(());
             }
-            MLN_PLUGIN_TILE_RESPONSE_MVT => {
-                // SAFETY: `response.kind` selects `mvt`.
-                let payload = unsafe { response.data.mvt };
+            MLN_PLUGIN_TILE_RESPONSE_MVT | MLN_PLUGIN_TILE_RESPONSE_MLT => {
+                let is_mlt = response.kind == MLN_PLUGIN_TILE_RESPONSE_MLT;
+                // SAFETY: `response.kind` selects `mvt` or `mlt`, both `mln_plugin_tile_bytes`.
+                let payload = unsafe { if is_mlt { response.data.mlt } else { response.data.mvt } };
                 let times = read_tile_times(payload.times)?;
+                let label = if is_mlt { "response.data.mlt.bytes" } else { "response.data.mvt.bytes" };
                 // SAFETY: caller's contract.
-                let slice = unsafe { buffer::bytes(payload.bytes, "response.data.mvt.bytes") }?;
-                let mut pending = take_pending_request(request)?;
+                let slice = unsafe { buffer::bytes(payload.bytes, label) }?;
+                let pending = take_pending_request(request)?;
                 if pending.layer_kind != SourceKind::Geometry {
-                    return Err(Error::invalid_argument("tile request belongs to a non-geometry source"));
+                    return Err(crate::error::c_err!(InvalidArgument, "tile request belongs to a non-geometry source"));
                 }
                 let data = (!slice.is_empty()).then(|| Arc::new(slice.to_vec()));
-                pending.mark_answered();
-                if let Some(provider) = pending.provider.upgrade() {
-                    provider.deliver_answer(pending.tile_id, pending.request_id, CachedTileAnswer::Mvt(data, times));
-                }
-                Ok(())
-            }
-            MLN_PLUGIN_TILE_RESPONSE_MLT => {
-                // SAFETY: `response.kind` selects `mlt`.
-                let payload = unsafe { response.data.mlt };
-                let times = read_tile_times(payload.times)?;
-                // SAFETY: caller's contract.
-                let slice = unsafe { buffer::bytes(payload.bytes, "response.data.mlt.bytes") }?;
-                let mut pending = take_pending_request(request)?;
-                if pending.layer_kind != SourceKind::Geometry {
-                    return Err(Error::invalid_argument("tile request belongs to a non-geometry source"));
-                }
-                let data = (!slice.is_empty()).then(|| Arc::new(slice.to_vec()));
-                pending.mark_answered();
-                if let Some(provider) = pending.provider.upgrade() {
-                    provider.deliver_answer(pending.tile_id, pending.request_id, CachedTileAnswer::Mlt(data, times));
-                }
-                Ok(())
+                let answer =
+                    if is_mlt { CachedTileAnswer::Mlt(data, times) } else { CachedTileAnswer::Mvt(data, times) };
+                (pending, answer)
             }
             MLN_PLUGIN_TILE_RESPONSE_ENCODED_IMAGE => {
                 // SAFETY: `response.kind` selects `encoded_image`.
@@ -1626,41 +2010,28 @@ pub(crate) unsafe extern "C" fn mln_tile_request_deliver(
                 let times = read_tile_times(payload.times)?;
                 // SAFETY: caller's contract.
                 let slice = unsafe { buffer::bytes(payload.bytes, "response.data.encoded_image.bytes") }?;
-                let mut pending = take_pending_request(request)?;
+                let pending = take_pending_request(request)?;
                 if slice.is_empty() {
-                    return Err(Error::invalid_argument("image bytes must not be empty"));
+                    return Err(crate::error::c_err!(InvalidArgument, "image bytes must not be empty"));
                 }
                 let answer = match pending.layer_kind {
                     SourceKind::Raster => CachedTileAnswer::Raster(Arc::new(slice.to_vec()), times),
                     SourceKind::RasterDem => CachedTileAnswer::Dem(Arc::new(slice.to_vec()), times),
                     SourceKind::Geometry | SourceKind::None | SourceKind::Any => {
-                        return Err(Error::invalid_argument("tile request belongs to a non-raster source"));
+                        return Err(crate::error::c_err!(
+                            InvalidArgument,
+                            "tile request belongs to a non-raster source"
+                        ));
                     }
                 };
-                pending.mark_answered();
-                if let Some(provider) = pending.provider.upgrade() {
-                    provider.deliver_answer(pending.tile_id, pending.request_id, answer);
-                }
-                Ok(())
+                (pending, answer)
             }
             MLN_PLUGIN_TILE_RESPONSE_EMPTY => {
                 // SAFETY: `response.kind` selects `empty`.
                 let times = read_tile_times(unsafe { response.data.empty })?;
-                let mut pending = take_pending_request(request)?;
-                pending.mark_answered();
-                if let Some(provider) = pending.provider.upgrade() {
-                    provider.deliver_answer(pending.tile_id, pending.request_id, CachedTileAnswer::Empty(times));
-                }
-                Ok(())
+                (take_pending_request(request)?, CachedTileAnswer::Empty(times))
             }
-            MLN_PLUGIN_TILE_RESPONSE_MISSING => {
-                let mut pending = take_pending_request(request)?;
-                pending.mark_answered();
-                if let Some(provider) = pending.provider.upgrade() {
-                    provider.deliver_answer(pending.tile_id, pending.request_id, CachedTileAnswer::Missing);
-                }
-                Ok(())
-            }
+            MLN_PLUGIN_TILE_RESPONSE_MISSING => (take_pending_request(request)?, CachedTileAnswer::Missing),
             MLN_PLUGIN_TILE_RESPONSE_ERROR => {
                 // SAFETY: `response.kind` selects `error`.
                 let err = unsafe { response.data.error };
@@ -1671,10 +2042,14 @@ pub(crate) unsafe extern "C" fn mln_tile_request_deliver(
                 if let Some(provider) = pending.provider.upgrade() {
                     provider.set_tile_error(pending.tile_id, pending.request_id, StyleError::failed(msg), err.retrying);
                 }
-                Ok(())
+                return Ok(());
             }
-            other => Err(Error::invalid_argument(format!("unknown mln_plugin_tile_response_kind {other}"))),
-        }
+            other => {
+                return Err(crate::error::c_fmt!(InvalidArgument, "unknown mln_plugin_tile_response_kind {other}"));
+            }
+        };
+        finish_answer(answer.0, answer.1);
+        Ok(())
     });
     if status != MLN_STATUS_OK {
         let _ = release_request(request);
@@ -1694,20 +2069,26 @@ pub(crate) extern "C" fn mln_tile_request_release(request: mln_tile_request) {
 // Map-level invalidation commands
 // ---------------------------------------------------------------------------
 
-/// Runs `act` against the plugin source named `id` in command order on `map`.
+enum SourceInvalidation {
+    Tile(CanonicalTileID),
+    Region(LatLngBounds),
+    Clear,
+}
+
+/// Runs `action` against the plugin source named `id` in command order on `map`.
 ///
 /// # Safety
 ///
 /// `completion` is null or valid for the header's use of it.
-unsafe fn source_command<T: Send + 'static>(
+#[inline(never)]
+unsafe fn source_command(
     map_handle: mln_map,
     id: String,
-    checked: Result<T, Error>,
+    checked: Result<SourceInvalidation, Error>,
     completion: *const mln_completion,
-    act: impl FnOnce(SourceInstance, T) + Send + 'static,
 ) -> Result<(), Error> {
-    let value = match checked {
-        Ok(value) => value,
+    let action = match checked {
+        Ok(action) => action,
         // SAFETY: caller's contract.
         Err(error) => return unsafe { style::fail_in_order(map_handle, completion, error) },
     };
@@ -1715,30 +2096,40 @@ unsafe fn source_command<T: Send + 'static>(
     // SAFETY: caller's contract.
     let pending = unsafe { PendingCompletion::optional(completion) }?;
     let run = move |core: &mut mln_engine::map::Map| -> Result<(), StyleError> {
-        let source = core
-            .source(&id)
-            .ok_or_else(|| StyleError::new(ErrorKind::NotFound, format!("source \"{id}\" does not exist")))?;
+        let source = core.source(&id).ok_or_else(|| {
+            #[cfg(target_family = "wasm")]
+            {
+                StyleError::new(ErrorKind::NotFound, "not found")
+            }
+            #[cfg(not(target_family = "wasm"))]
+            {
+                StyleError::new(ErrorKind::NotFound, format!("source \"{id}\" does not exist"))
+            }
+        })?;
         if !is_plugin_source(source) {
+            #[cfg(target_family = "wasm")]
+            return Err(StyleError::invalid_argument("invalid argument"));
+            #[cfg(not(target_family = "wasm"))]
             return Err(StyleError::invalid_argument(format!("source \"{id}\" is not a plugin source")));
         }
-        act(source.instance(), value);
+        apply_invalidation(source.instance(), &action);
         Ok(())
     };
-    let Some(pending) = pending else {
-        let sent = object.map.with_core(run)?;
-        sent.on_complete(|result| {
-            if let Err(error) = result.and_then(|inner| inner) {
-                completion::log_discarded(&error.into());
-            }
-        });
-        return Ok(());
-    };
     let sent = object.map.with_core(run)?;
+    let sink = pending.map(PendingCompletion::accept);
     let handle = object.map.clone();
-    completion::forward(sent, Some(pending.accept()), move |result| {
-        let result = result.and_then(|inner| inner).map_err(Error::from);
-        (result, map::snapshot_generations(&handle))
-    });
+    sent.on_complete_erased(Box::new(move |result: completion::ErasedResult| {
+        let outcome = match result {
+            Ok(boxed) => match boxed.downcast::<Result<(), StyleError>>() {
+                Ok(inner) => (*inner).map(|()| None).map_err(Error::from),
+                Err(_) => Err(crate::error::c_err!(Failed, "unexpected completion value")),
+            },
+            Err(error) => Err(Error::from(error)),
+        };
+        let generations =
+            if sink.is_some() { map::snapshot_generations(&handle) } else { completion::Generations::default() };
+        completion::complete_or_log_erased(sink, outcome, generations);
+    }));
     Ok(())
 }
 
@@ -1759,11 +2150,7 @@ pub(crate) unsafe extern "C" fn mln_map_invalidate_source_tile(
         // SAFETY: caller's contract.
         let id = unsafe { style::required_text(source_id, "source_id") }?;
         // SAFETY: caller's contract.
-        unsafe {
-            source_command(map, id, style::tile_id(tile_id), completion, |instance, tile| {
-                for_each_controller(instance, |c| c.invalidate_tile(tile));
-            })
-        }
+        unsafe { source_command(map, id, style::tile_id(tile_id).map(SourceInvalidation::Tile), completion) }
     })
 }
 
@@ -1784,11 +2171,7 @@ pub(crate) unsafe extern "C" fn mln_map_invalidate_source_region(
         // SAFETY: caller's contract.
         let id = unsafe { style::required_text(source_id, "source_id") }?;
         // SAFETY: caller's contract.
-        unsafe {
-            source_command(map, id, style::bounds(bounds), completion, |instance, bounds| {
-                for_each_controller(instance, |c| c.invalidate_region(bounds));
-            })
-        }
+        unsafe { source_command(map, id, style::bounds(bounds).map(SourceInvalidation::Region), completion) }
     })
 }
 
@@ -1808,11 +2191,7 @@ pub(crate) unsafe extern "C" fn mln_map_clear_source_tiles(
         // SAFETY: caller's contract.
         let id = unsafe { style::required_text(source_id, "source_id") }?;
         // SAFETY: caller's contract.
-        unsafe {
-            source_command(map, id, Ok(()), completion, |instance, ()| {
-                for_each_controller(instance, SourceController::clear_tiles);
-            })
-        }
+        unsafe { source_command(map, id, Ok(SourceInvalidation::Clear), completion) }
     })
 }
 

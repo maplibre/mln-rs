@@ -21,6 +21,7 @@ use std::sync::{Arc, Weak};
 use geojson::GeoJson;
 use mln_engine::MapMode;
 use mln_engine::exec::pool::TaskGroup;
+use mln_engine::exec::sync::Mutex;
 use mln_engine::query::FeatureExtensionValue;
 use mln_engine::source::{
     Cover, DataOrigin, Described, Fetch, GeometryTiles, Load, LoadContext, OfflineResources, OriginUpdate, Replier,
@@ -39,7 +40,6 @@ use mln_style::sources::GeoJsonSourceType;
 use mln_style::sources::geojson::{ClusterProperties, GeoJSONOptions, GeoJsonSourceOptions, features_to_world};
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::{Edit, Source, constants};
-use parking_lot::Mutex;
 
 /// The `tracing` targets of this module's events, which name the event that
 /// `mln_c` reports them under (`mln_c::logging`).
@@ -81,7 +81,7 @@ impl SourceType for GeoJsonSource {
         respond(match (data, &options.inline) {
             (Some(data), _) => Ok(build_geojson(&data, options, world)),
             (None, Some(inline)) => Ok(build_inline(inline, options, world)),
-            (None, None) => Err(Error::failed("unexpectedly empty GeoJSON")),
+            (None, None) => Err(crate::builtins_err!(Failed, "unexpectedly empty GeoJSON")),
         });
     }
 
@@ -126,7 +126,7 @@ impl SourceType for GeoJsonSource {
 /// is logged, and empty.
 fn tile_features(index: &tile::TileIndex, id: &CanonicalTileID) -> Arc<TileFeatures> {
     index.tile(id.z, id.x, id.y).unwrap_or_else(|e| {
-        tracing::error!(target: GENERAL, tile = %id, error = %e, "Failed to build GeoJSON tile data");
+        mln_engine::log_error!(target: GENERAL, tile = %id, error = %e, "Failed to build GeoJSON tile data");
         Arc::default()
     })
 }
@@ -170,6 +170,10 @@ impl std::fmt::Debug for ClusterData {
     }
 }
 
+fn cluster_not_found(e: cluster::Error) -> Error {
+    crate::builtins_err!(NotFound, e.to_string())
+}
+
 impl GeoJSONData for ClusterData {
     fn tile(&self, id: &CanonicalTileID) -> Arc<TileFeatures> {
         Arc::new(self.clusters.tile(id.z, id.x, id.y))
@@ -186,15 +190,15 @@ impl GeoJSONData for ClusterData {
 
 impl ClusterQueries for ClusterData {
     fn children(&self, cluster_id: u32) -> Result<Features, Error> {
-        self.clusters.children(cluster_id).map_err(|e| Error::not_found(e.to_string()))
+        self.clusters.children(cluster_id).map_err(cluster_not_found)
     }
 
     fn leaves(&self, cluster_id: u32, limit: u32, offset: u32) -> Result<Features, Error> {
-        self.clusters.leaves(cluster_id, limit as usize, offset as usize).map_err(|e| Error::not_found(e.to_string()))
+        self.clusters.leaves(cluster_id, limit as usize, offset as usize).map_err(cluster_not_found)
     }
 
     fn expansion_zoom(&self, cluster_id: u32) -> Result<u8, Error> {
-        self.clusters.expansion_zoom(cluster_id).map_err(|e| Error::not_found(e.to_string()))
+        self.clusters.expansion_zoom(cluster_id).map_err(cluster_not_found)
     }
 }
 
@@ -256,7 +260,7 @@ fn create(
         let aggregate: Option<&dyn cluster::Aggregate> =
             (!options.cluster_properties.is_empty()).then_some(&expressions);
         let clusters = cluster::Clusters::new(features, world, cluster_options, aggregate)
-            .map_err(|e| Error::invalid_argument(e.to_string()))?;
+            .map_err(|e| crate::builtins_err!(InvalidArgument, e.to_string()))?;
         return Ok(Arc::new(ClusterData { clusters, world: world.clone() }));
     }
 
@@ -336,10 +340,51 @@ pub fn create_geojson_data_in(
     world: &WorldMapping,
 ) -> Result<Arc<dyn GeoJSONData>, Error> {
     let collection = matches!(geojson, GeoJson::FeatureCollection(_));
-    let mut features =
-        mln_style::feature::geojson::features(geojson).map_err(|e| Error::invalid_argument(e.to_string()))?;
+    let features = mln_style::feature::geojson::features(geojson)
+        .map_err(|e| crate::builtins_err!(InvalidArgument, mln_style::feature::geojson::format_error(&e)))?;
+    finish_geojson_data(features, collection, options, world)
+}
+
+/// [`create_geojson_data_in`] from pre-parsed [`Features`] without requiring an
+/// intermediate `geojson::GeoJson` tree.
+pub fn create_geojson_data_from_features_in(
+    features: Features,
+    collection: bool,
+    options: &Arc<GeoJSONOptions>,
+    world: &WorldMapping,
+) -> Result<Arc<dyn GeoJSONData>, Error> {
+    finish_geojson_data(features, collection, options, world)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn create_geojson_data_in_ref(
+    geojson: &GeoJson,
+    options: &Arc<GeoJSONOptions>,
+    world: &WorldMapping,
+) -> Result<Arc<dyn GeoJSONData>, Error> {
+    let collection = matches!(geojson, GeoJson::FeatureCollection(_));
+    let features = mln_style::feature::geojson::features_ref(geojson)
+        .map_err(|e| crate::builtins_err!(InvalidArgument, mln_style::feature::geojson::format_error(&e)))?;
+    finish_geojson_data(features, collection, options, world)
+}
+
+fn finish_geojson_data(
+    mut features: Features,
+    collection: bool,
+    options: &Arc<GeoJSONOptions>,
+    world: &WorldMapping,
+) -> Result<Arc<dyn GeoJSONData>, Error> {
     if let Some(filter) = &options.filter {
-        features.retain(|feature| with_geojson_feature(feature, EvaluationContext::new(0.0), |cx| filter.evaluate(cx)));
+        let mut kept = 0;
+        for i in 0..features.len() {
+            if with_geojson_feature(&features[i], EvaluationContext::new(0.0), |cx| filter.evaluate(cx)) {
+                if kept != i {
+                    features.swap(kept, i);
+                }
+                kept += 1;
+            }
+        }
+        features.truncate(kept);
     }
     assign_ids(&mut features, options);
     create(features, collection, options, world)
@@ -362,10 +407,28 @@ fn assign_ids(features: &mut Features, options: &GeoJSONOptions) {
 /// The data of GeoJSON text `data`, built with `options`. Text that isn't
 /// GeoJSON, or GeoJSON that can't be built, is logged and builds nothing.
 fn build_geojson(data: &[u8], options: &GeoJsonSourceOptions, world: &WorldMapping) -> Option<Arc<dyn GeoJSONData>> {
-    match serde_json::from_slice(data) {
-        Ok(geojson) => build_logged(geojson, options, world),
+    #[cfg(not(target_family = "wasm"))]
+    match mln_style::feature::geojson::parse_slice(data) {
+        Ok(geojson) => build_logged_ref(&geojson, options, world),
         Err(e) => {
-            tracing::error!(target: PARSE_STYLE, error = %e, "Failed to parse GeoJSON data");
+            mln_engine::log_error!(target: PARSE_STYLE, error = %e, "Failed to parse GeoJSON data");
+            None
+        }
+    }
+    #[cfg(target_family = "wasm")]
+    match mln_style::feature::geojson::parse_slice_direct(data) {
+        Ok(parsed) => {
+            let collection = parsed.is_feature_collection();
+            match finish_geojson_data(parsed.into_features(), collection, &options.options, world) {
+                Ok(data) => Some(data),
+                Err(e) => {
+                    mln_engine::log_error!(target: PARSE_STYLE, error = %e, "Failed to parse GeoJSON data");
+                    None
+                }
+            }
+        }
+        Err(e) => {
+            mln_engine::log_error!(target: PARSE_STYLE, error = %e, "Failed to parse GeoJSON data");
             None
         }
     }
@@ -373,15 +436,41 @@ fn build_geojson(data: &[u8], options: &GeoJsonSourceOptions, world: &WorldMappi
 
 /// The data of `inline`, the GeoJSON a style gives, built with `options` in
 /// `world`, as [`build_geojson`] builds fetched GeoJSON.
+#[cfg(not(target_family = "wasm"))]
 fn build_inline(
     inline: &Result<GeoJson, String>,
     options: &GeoJsonSourceOptions,
     world: &WorldMapping,
 ) -> Option<Arc<dyn GeoJSONData>> {
     match inline {
-        Ok(geojson) => build_logged(geojson.clone(), options, world),
+        Ok(geojson) => build_logged_ref(geojson, options, world),
         Err(e) => {
-            tracing::error!(target: PARSE_STYLE, error = %e, "Failed to parse GeoJSON data");
+            mln_engine::log_error!(target: PARSE_STYLE, error = %e, "Failed to parse GeoJSON data");
+            None
+        }
+    }
+}
+
+/// The data of `inline`, the GeoJSON a style gives on `wasm32`.
+#[cfg(target_family = "wasm")]
+fn build_inline(
+    inline: &Result<mln_style::feature::geojson::ParsedGeoJson, String>,
+    options: &GeoJsonSourceOptions,
+    world: &WorldMapping,
+) -> Option<Arc<dyn GeoJSONData>> {
+    match inline {
+        Ok(parsed) => {
+            let collection = parsed.is_feature_collection();
+            match finish_geojson_data(parsed.clone().into_features(), collection, &options.options, world) {
+                Ok(data) => Some(data),
+                Err(e) => {
+                    mln_engine::log_error!(target: PARSE_STYLE, error = %e, "Failed to parse GeoJSON data");
+                    None
+                }
+            }
+        }
+        Err(e) => {
+            mln_engine::log_error!(target: PARSE_STYLE, error = %e, "Failed to parse GeoJSON data");
             None
         }
     }
@@ -389,15 +478,16 @@ fn build_inline(
 
 /// The data of `geojson` built with `options` in the world square of
 /// `world`, or `None`, logged, for GeoJSON that can't be built.
-fn build_logged(
-    geojson: GeoJson,
+#[cfg(not(target_family = "wasm"))]
+fn build_logged_ref(
+    geojson: &GeoJson,
     options: &GeoJsonSourceOptions,
     world: &WorldMapping,
 ) -> Option<Arc<dyn GeoJSONData>> {
-    match create_geojson_data_in(geojson, &options.options, world) {
+    match create_geojson_data_in_ref(geojson, &options.options, world) {
         Ok(data) => Some(data),
         Err(e) => {
-            tracing::error!(target: PARSE_STYLE, error = %e, "Failed to parse GeoJSON data");
+            mln_engine::log_error!(target: PARSE_STYLE, error = %e, "Failed to parse GeoJSON data");
             None
         }
     }
@@ -432,7 +522,7 @@ impl GeoJsonOrigin {
         }
         let warned = self.warned.as_ref().is_some_and(|warned| std::ptr::addr_eq(warned.as_ptr(), Arc::as_ptr(data)));
         if !options.tiles_again() && !warned {
-            tracing::warn!(
+            mln_engine::log_warn!(
                 target: GENERAL,
                 source_id = %id,
                 "GeoJSON source has data tiled for another projection and draws nothing; set its data again after \
@@ -641,7 +731,14 @@ pub fn set_data(id: impl Into<String>, geojson: Option<Arc<dyn GeoJSONData>>) ->
 // `impl Debug for dyn ErasedLayerStyle`.
 impl std::fmt::Debug for dyn GeoJSONData {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("GeoJSONData").finish_non_exhaustive()
+        #[cfg(target_family = "wasm")]
+        {
+            f.write_str("GeoJSONData")
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            f.debug_struct("GeoJSONData").finish_non_exhaustive()
+        }
     }
 }
 

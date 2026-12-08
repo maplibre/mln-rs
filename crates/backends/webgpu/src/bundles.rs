@@ -10,11 +10,10 @@
 //! `BindingsId`, and `GeometryId` they reference so `WebGpu::destroy` evicts
 //! invalidated bundles immediately rather than retaining GPU resources.
 
-use std::collections::VecDeque;
 use std::hash::{BuildHasher, Hash, Hasher};
 
 use mln_gfx::gpu::{BindingsId, Draw, GeometryId, PipelineId, ResourceId};
-use mln_gfx::util_hash::{HashMap, HashSet, RandomState};
+use mln_gfx::util_hash::RandomState;
 
 /// Minimum draws in a constant-dynamic-state run before bundling pays off.
 /// WebGPU is primarily targeted at browsers, where JS/IPC encoding overhead
@@ -27,11 +26,11 @@ const MAX_CACHED_BUNDLES: usize = 256;
 /// Maximum run hashes remembered for 2-hit promotion hysteresis.
 const MAX_SEEN_HASHES: usize = 512;
 
-/// Attachment formats a `wgpu::RenderBundle` is compatible with.
+/// Attachment formats a cached render bundle is compatible with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct BundleFormats {
-    pub(crate) color: Option<wgpu::TextureFormat>,
-    pub(crate) depth_stencil: Option<wgpu::TextureFormat>,
+pub(crate) struct BundleFormats<F> {
+    pub(crate) color: Option<F>,
+    pub(crate) depth_stencil: Option<F>,
 }
 
 /// The non-dynamic state of a single draw call inside a bundle run.
@@ -64,57 +63,45 @@ impl From<&Draw> for BundleDraw {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum BundleDep {
-    Pipeline(PipelineId),
-    Bindings(BindingsId),
-    Geometry(GeometryId),
+struct CachedBundle<F, B> {
+    hash: u64,
+    formats: BundleFormats<F>,
+    draws: Vec<BundleDraw>,
+    bundle: B,
+    last_used: u32,
 }
 
-impl BundleDep {
-    fn from_resource(resource: ResourceId) -> Option<Self> {
+impl<F, B> CachedBundle<F, B> {
+    fn references(&self, resource: ResourceId) -> bool {
         match resource {
-            ResourceId::Pipeline(id) => Some(Self::Pipeline(id)),
-            ResourceId::Bindings(id) => Some(Self::Bindings(id)),
-            ResourceId::Geometry(id) => Some(Self::Geometry(id)),
-            _ => None,
+            ResourceId::Pipeline(id) => self.draws.iter().any(|d| d.pipeline == id),
+            ResourceId::Bindings(id) => self.draws.iter().any(|d| d.bindings == id),
+            ResourceId::Geometry(id) => self.draws.iter().any(|d| d.geometry == id),
+            _ => false,
         }
     }
 }
 
-struct CachedBundle {
-    hash: u64,
-    formats: BundleFormats,
-    draws: Vec<BundleDraw>,
-    bundle: wgpu::RenderBundle,
-    last_used: u64,
-    deps: Vec<BundleDep>,
-}
-
 /// Result of looking up a draw run in [`BundleCache`].
-pub(crate) enum Lookup<'a> {
+pub(crate) enum Lookup<'a, B> {
     /// Cached bundle ready for `execute_bundles`.
-    Hit(&'a wgpu::RenderBundle),
+    Hit(&'a B),
     /// First time this run was seen; draw directly without recording a bundle.
     FirstSight,
-    /// Run has repeated; caller should record a `wgpu::RenderBundle` and pass
+    /// Run has repeated; caller should record a render bundle and pass
     /// it to [`BundleCache::insert`].
     Promote { hash: u64 },
 }
 
-/// Bounded LRU cache of `wgpu::RenderBundle`s with 2-hit promotion hysteresis
-/// and reverse-dependency eviction on resource destruction.
-#[derive(Default)]
-pub(crate) struct BundleCache {
+/// Bounded LRU cache of render bundles with 2-hit promotion hysteresis
+/// and dependency eviction on resource destruction.
+pub(crate) struct BundleCache<F, B> {
     hasher: RandomState,
-    tick: u64,
-    live: usize,
-    entries: Vec<Option<CachedBundle>>,
-    free: Vec<usize>,
-    buckets: HashMap<u64, Vec<usize>>,
-    dependents: HashMap<BundleDep, Vec<usize>>,
-    seen: HashSet<u64>,
-    seen_order: VecDeque<u64>,
+    tick: u32,
+    entries: Vec<CachedBundle<F, B>>,
+    seen: Vec<u64>,
+    seen_next: usize,
+    #[cfg(not(target_family = "wasm"))]
     disabled: bool,
     #[cfg(test)]
     pub(crate) hits: usize,
@@ -122,8 +109,30 @@ pub(crate) struct BundleCache {
     pub(crate) promotions: usize,
 }
 
-impl BundleCache {
-    fn hash_run(&self, formats: BundleFormats, draws: &[BundleDraw]) -> u64 {
+impl<F, B> Default for BundleCache<F, B> {
+    fn default() -> Self {
+        Self {
+            #[cfg_attr(
+                target_family = "wasm",
+                expect(clippy::default_constructed_unit_structs, reason = "RandomState is non-unit on native")
+            )]
+            hasher: RandomState::default(),
+            tick: 0,
+            entries: Vec::new(),
+            seen: Vec::new(),
+            seen_next: 0,
+            #[cfg(not(target_family = "wasm"))]
+            disabled: false,
+            #[cfg(test)]
+            hits: 0,
+            #[cfg(test)]
+            promotions: 0,
+        }
+    }
+}
+
+impl<F: Copy + Eq + Hash, B> BundleCache<F, B> {
+    fn hash_run(&self, formats: BundleFormats<F>, draws: &[BundleDraw]) -> u64 {
         let mut state = self.hasher.build_hasher();
         formats.hash(&mut state);
         draws.hash(&mut state);
@@ -133,164 +142,87 @@ impl BundleCache {
     /// Disables further bundle caching for this `WebGpu` instance and drops
     /// cached bundles, used after a native `wgpu` bundle recording panic so
     /// repeated runs do not retry promotion and leak registry entries.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn disable(&mut self) {
         self.disabled = true;
         self.clear();
     }
 
     /// Looks up `(formats, draws)` without heap allocation on a cache hit.
-    pub(crate) fn lookup(&mut self, formats: BundleFormats, draws: &[BundleDraw]) -> Lookup<'_> {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn lookup(&mut self, formats: BundleFormats<F>, draws: &[BundleDraw]) -> Lookup<'_, B> {
+        #[cfg(not(target_family = "wasm"))]
         if self.disabled {
             return Lookup::FirstSight;
         }
         let hash = self.hash_run(formats, draws);
         self.tick = self.tick.wrapping_add(1);
         let tick = self.tick;
-        let hit_slot = self.buckets.get(&hash).and_then(|slots| {
-            slots.iter().copied().find(|&slot| {
-                self.entries
-                    .get(slot)
-                    .and_then(Option::as_ref)
-                    .is_some_and(|entry| entry.formats == formats && entry.draws.as_slice() == draws)
-            })
-        });
-        if let Some(slot) = hit_slot {
-            if let Some(Some(entry)) = self.entries.get_mut(slot) {
-                entry.last_used = tick;
-                #[cfg(test)]
-                {
-                    self.hits += 1;
-                }
-                return Lookup::Hit(&entry.bundle);
+        if let Some(entry) =
+            self.entries.iter_mut().find(|e| e.hash == hash && e.formats == formats && e.draws.as_slice() == draws)
+        {
+            entry.last_used = tick;
+            #[cfg(test)]
+            {
+                self.hits += 1;
             }
-            Lookup::FirstSight
+            Lookup::Hit(&entry.bundle)
         } else if self.seen.contains(&hash) {
             Lookup::Promote { hash }
         } else {
-            self.remember_seen(hash);
+            if self.seen.len() < MAX_SEEN_HASHES {
+                self.seen.push(hash);
+            } else {
+                self.seen[self.seen_next] = hash;
+                self.seen_next = (self.seen_next + 1) % MAX_SEEN_HASHES;
+            }
             Lookup::FirstSight
         }
     }
 
     /// Stores a newly recorded bundle for `(formats, draws)` under `hash` and
     /// returns a reference to it for immediate `execute_bundles`.
-    pub(crate) fn insert(
-        &mut self,
-        hash: u64,
-        formats: BundleFormats,
-        draws: &[BundleDraw],
-        bundle: wgpu::RenderBundle,
-    ) -> &wgpu::RenderBundle {
-        if self.live >= MAX_CACHED_BUNDLES {
-            self.evict_lru();
-        }
-        let mut deps = Vec::new();
-        let mut seen_deps = HashSet::default();
-        for draw in draws {
-            for dep in [
-                BundleDep::Pipeline(draw.pipeline),
-                BundleDep::Bindings(draw.bindings),
-                BundleDep::Geometry(draw.geometry),
-            ] {
-                if seen_deps.insert(dep) {
-                    deps.push(dep);
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn insert(&mut self, hash: u64, formats: BundleFormats<F>, draws: &[BundleDraw], bundle: B) -> &B {
+        if self.entries.len() >= MAX_CACHED_BUNDLES {
+            let mut oldest = 0;
+            for i in 1..self.entries.len() {
+                if self.entries[i].last_used < self.entries[oldest].last_used {
+                    oldest = i;
                 }
             }
+            self.entries.swap_remove(oldest);
         }
-        let slot = if let Some(slot) = self.free.pop() {
-            slot
-        } else {
-            self.entries.push(None);
-            self.entries.len() - 1
-        };
-        for &dep in &deps {
-            self.dependents.entry(dep).or_default().push(slot);
-        }
-        self.buckets.entry(hash).or_default().push(slot);
-        self.live += 1;
         #[cfg(test)]
         {
             self.promotions += 1;
         }
-        let entry = CachedBundle { hash, formats, draws: draws.to_vec(), bundle, last_used: self.tick, deps };
-        &self.entries[slot].insert(entry).bundle
+        self.entries.push(CachedBundle { hash, formats, draws: draws.to_vec(), bundle, last_used: self.tick });
+        &self.entries[self.entries.len() - 1].bundle
     }
 
     /// Evicts every cached bundle that references `resource`.
     pub(crate) fn evict_resource(&mut self, resource: ResourceId) {
-        let Some(dep) = BundleDep::from_resource(resource) else {
-            return;
-        };
-        let Some(slots) = self.dependents.remove(&dep) else {
-            return;
-        };
-        for slot in slots {
-            self.remove_slot(slot, Some(dep));
+        if matches!(resource, ResourceId::Pipeline(_) | ResourceId::Bindings(_) | ResourceId::Geometry(_)) {
+            let mut i = self.entries.len();
+            while i > 0 {
+                i -= 1;
+                if self.entries[i].references(resource) {
+                    self.entries.swap_remove(i);
+                }
+            }
         }
     }
 
     /// Drops every cached bundle (e.g. when the global index table buffer grows).
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
-        self.free.clear();
-        self.buckets.clear();
-        self.dependents.clear();
         self.seen.clear();
-        self.seen_order.clear();
-        self.live = 0;
+        self.seen_next = 0;
     }
 
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.live
-    }
-
-    fn remember_seen(&mut self, hash: u64) {
-        if self.seen.insert(hash) {
-            self.seen_order.push_back(hash);
-            if self.seen_order.len() > MAX_SEEN_HASHES
-                && let Some(oldest) = self.seen_order.pop_front()
-            {
-                self.seen.remove(&oldest);
-            }
-        }
-    }
-
-    fn evict_lru(&mut self) {
-        let oldest = self
-            .entries
-            .iter()
-            .enumerate()
-            .filter_map(|(slot, entry)| entry.as_ref().map(|entry| (slot, entry.last_used)))
-            .min_by_key(|&(_, last_used)| last_used)
-            .map(|(slot, _)| slot);
-        if let Some(slot) = oldest {
-            self.remove_slot(slot, None);
-        }
-    }
-
-    fn remove_slot(&mut self, slot: usize, skip_dep: Option<BundleDep>) {
-        let Some(entry) = self.entries.get_mut(slot).and_then(Option::take) else {
-            return;
-        };
-        self.live = self.live.saturating_sub(1);
-        self.free.push(slot);
-        if let Some(slots) = self.buckets.get_mut(&entry.hash) {
-            slots.retain(|&s| s != slot);
-            if slots.is_empty() {
-                self.buckets.remove(&entry.hash);
-            }
-        }
-        for dep in entry.deps {
-            if Some(dep) == skip_dep {
-                continue;
-            }
-            if let Some(slots) = self.dependents.get_mut(&dep) {
-                slots.retain(|&s| s != slot);
-                if slots.is_empty() {
-                    self.dependents.remove(&dep);
-                }
-            }
-        }
+        self.entries.len()
     }
 }

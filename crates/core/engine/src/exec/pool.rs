@@ -9,13 +9,12 @@
 //! A pool without threads ([`Pool::local`]) is for a host with one thread,
 //! the browser: its tasks run when that thread calls [`Pool::run_until`].
 
-use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(target_family = "wasm"))]
 use std::thread::ThreadId;
 
-use parking_lot::{Condvar, Mutex};
-
+use crate::exec::sync::{Condvar, Fifo, Mutex};
 #[cfg(not(target_family = "wasm"))]
 use crate::exec::thread::Joined;
 
@@ -72,6 +71,7 @@ struct Shared {
     /// The most worker threads the pool starts: none for a local pool.
     max_threads: usize,
     /// The workers started so far.
+    #[cfg(not(target_family = "wasm"))]
     threads: Mutex<Threads>,
     /// Signalled when an in-progress join of the pool's workers finishes.
     #[cfg(not(target_family = "wasm"))]
@@ -81,12 +81,11 @@ struct Shared {
     stopped: AtomicBool,
 }
 
+#[cfg(not(target_family = "wasm"))]
 #[derive(Default)]
 struct Threads {
-    #[cfg(not(target_family = "wasm"))]
     joined: Vec<Joined>,
     ids: Vec<ThreadId>,
-    #[cfg(not(target_family = "wasm"))]
     joining: usize,
 }
 
@@ -95,7 +94,7 @@ struct Threads {
 /// start one (a waiting thread took its task); the workers drop it then.
 #[derive(Default)]
 struct Ring {
-    lanes: VecDeque<Arc<Lane>>,
+    lanes: Fifo<Arc<Lane>>,
     /// Serial lanes currently executing a task on a worker (and therefore out
     /// of `lanes`), so [`Shared::stop`] can drain tasks queued behind them
     /// before joining workers.
@@ -115,7 +114,7 @@ struct Lane {
 
 #[derive(Default)]
 struct LaneState {
-    tasks: VecDeque<Task>,
+    tasks: Fifo<Task>,
     running: usize,
     /// Whether the lane runs one task at a time. Fixed when it's made.
     serial: bool,
@@ -213,9 +212,19 @@ impl Pool {
     }
 
     /// Whether this thread is one of the pool's workers.
+    #[cfg(not(target_family = "wasm"))]
     #[must_use]
     pub fn is_worker(&self) -> bool {
         self.workers.shared.threads.lock().ids.contains(&std::thread::current().id())
+    }
+
+    /// Whether this thread is one of the pool's workers: never, in the
+    /// browser, whose pools start no worker threads.
+    #[cfg(target_family = "wasm")]
+    #[must_use]
+    #[expect(clippy::unused_self, reason = "the browser's pools start no worker threads")]
+    pub fn is_worker(&self) -> bool {
+        false
     }
 }
 
@@ -311,6 +320,7 @@ impl Shared {
             waker: Mutex::new(None),
             panic_handler: Mutex::new(None),
             max_threads,
+            #[cfg(not(target_family = "wasm"))]
             threads: Mutex::default(),
             #[cfg(not(target_family = "wasm"))]
             threads_done: Condvar::new(),
@@ -342,7 +352,7 @@ impl Shared {
                 // Every worker is busy: another starts, if the pool may run one.
                 let start = startable && ring.idle == 0 && ring.started < self.max_threads;
                 ring.started += usize::from(start);
-                (was_idle, start, VecDeque::new())
+                (was_idle, start, Fifo::new())
             }
         };
         drop(dropped);
@@ -417,7 +427,7 @@ impl Shared {
                     state.running -= 1;
                     // On a stopped pool, the tasks a serial lane held back
                     // behind this one drop rather than start.
-                    let dropped = if shared.is_stopped() { std::mem::take(&mut state.tasks) } else { VecDeque::new() };
+                    let dropped = if shared.is_stopped() { std::mem::take(&mut state.tasks) } else { Fifo::new() };
                     (state.join(), state.serial, dropped)
                 };
                 lane.ended.notify_all();
@@ -432,11 +442,11 @@ impl Shared {
                             ring.active_serial.retain(|active| !Arc::ptr_eq(active, lane));
                         }
                         if !joins {
-                            (false, VecDeque::new())
+                            (false, Fifo::new())
                         } else if shared.is_stopped() {
                             (false, std::mem::take(&mut lane.state.lock().tasks))
                         } else {
-                            (shared.enter(&mut ring, lane), VecDeque::new())
+                            (shared.enter(&mut ring, lane), Fifo::new())
                         }
                     };
                     drop(dropped);
@@ -474,8 +484,10 @@ impl Shared {
         self.work.notify_all();
         // Drop queued tasks before joining workers so a running worker waiting
         // on a channel whose sender is captured by a queued task can unblock.
-        let tasks: Vec<VecDeque<Task>> =
-            lanes.iter().chain(active_serial.iter()).map(|lane| std::mem::take(&mut lane.state.lock().tasks)).collect();
+        let mut tasks: Vec<Fifo<Task>> = Vec::with_capacity(lanes.len() + active_serial.len());
+        for lane in lanes.iter().chain(active_serial.iter()) {
+            tasks.push(std::mem::take(&mut lane.state.lock().tasks));
+        }
         drop(tasks);
         #[cfg(not(target_family = "wasm"))]
         {

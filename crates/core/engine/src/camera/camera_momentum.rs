@@ -126,6 +126,11 @@ impl MomentumDecay {
         if limits && model {
             Ok(())
         } else {
+            #[cfg(target_family = "wasm")]
+            {
+                Err(InvalidMomentum(""))
+            }
+            #[cfg(not(target_family = "wasm"))]
             Err(InvalidMomentum(
                 "a momentum decay needs positive speeds, distances and durations, a minimum speed that isn't \
                  negative, and a curve within [0, 1] that starts rising",
@@ -180,6 +185,11 @@ impl MomentumSnap {
         {
             Ok(())
         } else {
+            #[cfg(target_family = "wasm")]
+            {
+                Err(InvalidMomentum(""))
+            }
+            #[cfg(not(target_family = "wasm"))]
             Err(InvalidMomentum(
                 "a momentum snap needs a positive spacing, a finite offset, and a tolerance that isn't negative",
             ))

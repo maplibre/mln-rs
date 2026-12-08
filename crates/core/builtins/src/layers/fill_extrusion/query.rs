@@ -33,8 +33,10 @@ pub(crate) fn hit(
     offset: Vec2,
 ) -> Hit {
     let size = region.view.size();
-    let query: Vec<Vec2> =
-        region.screen.iter().map(|p| Vec2::new(p.x as f32, size.height as f32 - p.y as f32)).collect();
+    let mut query = Vec::with_capacity(region.screen.len());
+    for p in region.screen {
+        query.push(Vec2::new(p.x as f32, size.height as f32 - p.y as f32));
+    }
     let show = |p: &GeometryCoordinate, elevation: f64| {
         let point = Point::new(f64::from(p.x) + f64::from(offset.x), f64::from(p.y) + f64::from(offset.y));
         let projected = region.projector.project(&point, elevation);
@@ -44,22 +46,30 @@ pub(crate) fn hit(
         );
         Shown { at, distance: projected.signed_distance_from_camera }
     };
-    let positions = |ring: &[Shown]| ring.iter().map(|p| p.at).collect::<Vec<_>>();
 
     let mut nearest = f64::INFINITY;
+    let mut rings: Vec<(Vec<Shown>, Vec<Shown>)> = Vec::new();
+    let mut roof: Vec<Vec<Vec2>> = Vec::new();
     for polygon in classify_rings(geometry) {
         let [x, y] = polygon_centroid(&polygon);
         let ground = region.ground_height(GeometryCoordinate::new(x, y));
         let base = if region.ground.is_some() && base == 0.0 { -10.0 } else { base };
-        let rings: Vec<(Vec<Shown>, Vec<Shown>)> = polygon
-            .iter()
-            .map(|ring| {
-                let shown = |elevation| ring.iter().map(|p| show(p, ground + elevation)).collect::<Vec<_>>();
-                (shown(base), shown(height))
-            })
-            .collect();
+        rings.clear();
+        roof.clear();
+        for ring in polygon.iter() {
+            let mut bottom = Vec::with_capacity(ring.len());
+            let mut top = Vec::with_capacity(ring.len());
+            let mut roof_ring = Vec::with_capacity(ring.len());
+            for p in ring {
+                bottom.push(show(p, ground + base));
+                let s = show(p, ground + height);
+                roof_ring.push(s.at);
+                top.push(s);
+            }
+            rings.push((bottom, top));
+            roof.push(roof_ring);
+        }
 
-        let roof: Vec<Vec<Vec2>> = rings.iter().map(|(_, top)| positions(top)).collect();
         if meets_roof(&query, &roof)
             && let Some((_, outer)) = rings.first()
         {
@@ -72,7 +82,8 @@ pub(crate) fn hit(
                     continue;
                 }
                 let face = [top[i], top[j], bottom[j], bottom[i]];
-                if polygons_intersect(&query, &face.map(|p| p.at)) {
+                let face_pos = [face[0].at, face[1].at, face[2].at, face[3].at];
+                if polygons_intersect(&query, &face_pos) {
                     nearest = nearest.min(distance(&query, &face));
                 }
             }
@@ -88,8 +99,22 @@ fn meets_roof(query: &[Vec2], rings: &[Vec<Vec2>]) -> bool {
     let Some((outer, holes)) = rings.split_first() else {
         return false;
     };
-    polygons_intersect(query, outer)
-        && !holes.iter().any(|hole| query.iter().all(|&p| ring_contains(hole, p)) && !rings_cross(query, hole))
+    if !polygons_intersect(query, outer) {
+        return false;
+    }
+    for hole in holes {
+        let mut all_inside = true;
+        for &p in query {
+            if !ring_contains(hole, p) {
+                all_inside = false;
+                break;
+            }
+        }
+        if all_inside && !rings_cross(query, hole) {
+            return false;
+        }
+    }
+    true
 }
 
 /// How far from the camera `query` meets the flat `face`: for a point, where
@@ -98,7 +123,11 @@ fn meets_roof(query: &[Vec2], rings: &[Vec<Vec2>]) -> bool {
 /// with no span.
 fn distance(query: &[Vec2], face: &[Shown]) -> f64 {
     let [point] = query else {
-        return face.iter().map(|p| p.distance).fold(f64::INFINITY, f64::min);
+        let mut min_dist = f64::INFINITY;
+        for p in face {
+            min_dist = min_dist.min(p.distance);
+        }
+        return min_dist;
     };
     let Some((a, rest)) = face.split_first() else {
         return f64::INFINITY;

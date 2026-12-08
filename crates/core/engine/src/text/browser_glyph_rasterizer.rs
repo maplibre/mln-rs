@@ -7,13 +7,10 @@
 //! back from for a character the others lack. The weight and style come from
 //! the stack's first name ([`font_name`](crate::text::font_name)).
 
-use js_sys::Reflect;
 use mln_style::bitmap::AlphaImage;
 use mln_style::size::Size;
-use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{OffscreenCanvas, OffscreenCanvasRenderingContext2d};
+use wasm_bindgen::prelude::wasm_bindgen;
 
-use crate::log_target;
 use crate::text::constants::ONE_EM;
 use crate::text::font_stack::FontStack;
 use crate::text::glyph::{Glyph, GlyphID, GlyphMetrics};
@@ -21,45 +18,98 @@ use crate::text::local_fonts::LocalGlyphRasterizer;
 
 // 2x bitmap with 1x logical metrics.
 const TEXTURE_SCALE: u32 = 2;
-const FONT_SIZE: f64 = ONE_EM as f64 * TEXTURE_SCALE as f64;
 const LOGICAL_SIZE: u32 = 30;
 const BITMAP_SIZE: u32 = LOGICAL_SIZE * TEXTURE_SCALE;
-const RASTER_BUFFER: f64 = Glyph::BORDER_SIZE as f64 * TEXTURE_SCALE as f64;
 const TOP_ADJUSTMENT: f64 = 26.5;
 
 // Tiled batch grid: up to 128 glyphs (960 × 480) read back in one `getImageData`.
 const TILE_COLS: usize = 16;
 const TILE_ROWS: usize = 8;
 const BATCH_CAPACITY: usize = TILE_COLS * TILE_ROWS;
-const CANVAS_WIDTH: u32 = BITMAP_SIZE * TILE_COLS as u32;
-const CANVAS_HEIGHT: u32 = BITMAP_SIZE * TILE_ROWS as u32;
+
+#[wasm_bindgen(inline_js = r#"
+const BITMAP = 60, RASTER_BUF = 6, COLS = 16, ROWS = 8;
+let canvas, ctx, failed = false, lastFont = "";
+export function rasterizeGlyphChunk(font, codes, metricsOut, alphaOut) {
+  if (failed) return -1;
+  if (!ctx) {
+    try {
+      canvas = new OffscreenCanvas(BITMAP * COLS, BITMAP * ROWS);
+      ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) { failed = true; return -1; }
+      ctx.textBaseline = "alphabetic";
+      ctx.textAlign = "left";
+      ctx.fillStyle = "black";
+    } catch {
+      failed = true;
+      return -1;
+    }
+  }
+  if (lastFont !== font) {
+    ctx.font = font;
+    lastFont = font;
+  }
+  const n = codes.length;
+  const cols = Math.min(n, COLS);
+  const rows = Math.ceil(n / COLS);
+  const readW = cols * BITMAP;
+  const readH = rows * BITMAP;
+  ctx.clearRect(0, 0, readW, readH);
+  const placed = [];
+  for (let slot = 0; slot < n; slot++) {
+    const ch = String.fromCodePoint(codes[slot]);
+    const col = slot % COLS;
+    const row = (slot / COLS) | 0;
+    const x0 = col * BITMAP;
+    const y0 = row * BITMAP;
+    let m;
+    try { m = ctx.measureText(ch); } catch { continue; }
+    const rawTop = Math.ceil(m.actualBoundingBoxAscent);
+    const top = rawTop > 0 ? rawTop : 0;
+    const rawBot = Math.ceil(m.actualBoundingBoxDescent);
+    const bot = rawBot > 0 ? rawBot : 0;
+    const clip = m.actualBoundingBoxLeft > 0 || m.actualBoundingBoxRight > BITMAP || RASTER_BUF + top + bot > BITMAP;
+    if (clip) { ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, BITMAP, BITMAP); ctx.clip(); }
+    let ok = true;
+    try { ctx.fillText(ch, x0, y0 + RASTER_BUF + top); } catch { ok = false; }
+    if (clip) ctx.restore();
+    if (!ok) continue;
+    const base = slot * 2;
+    metricsOut[base] = top;
+    metricsOut[base + 1] = m.width;
+    placed.push(slot);
+  }
+  if (placed.length === 0) return 0;
+  let rgba;
+  try { rgba = ctx.getImageData(0, 0, readW, readH).data; } catch { return 0; }
+  const cellLen = BITMAP * BITMAP;
+  for (let p = 0; p < placed.length; p++) {
+    const slot = placed[p];
+    const col = slot % COLS;
+    const row = (slot / COLS) | 0;
+    const baseY = row * BITMAP;
+    const baseX = col * BITMAP;
+    let dst = slot * cellLen;
+    for (let y = 0; y < BITMAP; y++) {
+      let src = ((baseY + y) * readW + baseX) * 4 + 3;
+      for (let x = 0; x < BITMAP; x++, src += 4) {
+        alphaOut[dst++] = rgba[src];
+      }
+    }
+  }
+  return placed.length;
+}
+"#)]
+extern "C" {
+    #[wasm_bindgen(js_name = rasterizeGlyphChunk)]
+    fn rasterize_glyph_chunk(font: &str, codes: &[u32], metrics_out: &mut [f64], alpha_out: &mut [u8]) -> i32;
+}
 
 /// Draws glyphs with the browser's fonts.
 #[derive(Debug)]
 pub struct BrowserGlyphRasterizer {
     /// The CSS font family after the stack's own, such as `sans-serif`.
     font_family: String,
-}
-
-thread_local! {
-    /// The thread's canvas, created at its first glyph.
-    #[expect(clippy::disallowed_types, reason = "thread-local !Send OffscreenCanvas on single-threaded wasm32")]
-    static CANVAS: std::cell::RefCell<CanvasState> = const { std::cell::RefCell::new(CanvasState::Unmade) };
-}
-
-enum CanvasState {
-    Unmade,
-    Made(Canvas),
-    /// The canvas couldn't be created.
-    Failed,
-}
-
-struct Canvas {
-    // Kept alive with its context.
-    _canvas: OffscreenCanvas,
-    context: OffscreenCanvasRenderingContext2d,
-    /// The context's `font`, as last set.
-    font: String,
 }
 
 impl BrowserGlyphRasterizer {
@@ -71,17 +121,47 @@ impl BrowserGlyphRasterizer {
 
     /// The CSS font of the glyphs of `font_stack`.
     fn font(&self, font_stack: &FontStack) -> String {
+        const {
+            assert!((ONE_EM as u32) * TEXTURE_SCALE == 48);
+            assert!(BITMAP_SIZE == 60);
+            assert!(Glyph::BORDER_SIZE as u32 * TEXTURE_SCALE == 6);
+        }
         let first = crate::text::font_name::parse(font_stack.first().map_or("", String::as_str));
-        let style = if first.italic { "italic" } else { "normal" };
-        let mut families: Vec<String> = Vec::new();
-        for name in font_stack {
-            let family = format!("\"{}\"", crate::text::font_name::parse(name).family.replace(['"', '\\'], ""));
-            if !families.contains(&family) {
-                families.push(family);
+        let mut out = String::new();
+        out.push_str(if first.italic { "italic " } else { "normal " });
+        let mut digits = [0u8; 5];
+        let mut n = first.weight;
+        let mut pos = digits.len();
+        loop {
+            pos -= 1;
+            digits[pos] = b'0' + (n % 10) as u8;
+            n /= 10;
+            if n == 0 {
+                break;
             }
         }
-        families.push(self.font_family.clone());
-        format!("{style} {} {FONT_SIZE}px {}", first.weight, families.join(", "))
+        if let Ok(weight_str) = std::str::from_utf8(&digits[pos..]) {
+            out.push_str(weight_str);
+        }
+        out.push_str(" 48px ");
+        let mut seen: Vec<String> = Vec::new();
+        for name in font_stack {
+            let clean = crate::text::font_name::parse(name).family.replace(['"', '\\'], "");
+            if !seen.contains(&clean) {
+                if !seen.is_empty() {
+                    out.push_str(", ");
+                }
+                out.push('"');
+                out.push_str(&clean);
+                out.push('"');
+                seen.push(clean);
+            }
+        }
+        if !seen.is_empty() {
+            out.push_str(", ");
+        }
+        out.push_str(&self.font_family);
+        out
     }
 }
 
@@ -90,154 +170,65 @@ impl LocalGlyphRasterizer for BrowserGlyphRasterizer {
         self.rasterize_glyphs(font_stack, &[glyph_id]).into_iter().next().flatten()
     }
 
+    #[inline(never)]
     fn rasterize_glyphs(&self, font_stack: &FontStack, glyph_ids: &[GlyphID]) -> Vec<Option<Glyph>> {
         if glyph_ids.is_empty() {
             return Vec::new();
         }
         let font = self.font(font_stack);
-        CANVAS.with_borrow_mut(|state| {
-            if matches!(state, CanvasState::Unmade) {
-                *state = match Canvas::new() {
-                    Ok(canvas) => CanvasState::Made(canvas),
-                    Err(error) => {
-                        tracing::warn!(target: log_target::GLYPH, error = ?error, "Unable to create a canvas for local glyphs");
-                        CanvasState::Failed
-                    }
-                };
-            }
-            let CanvasState::Made(canvas) = state else {
-                return vec![None; glyph_ids.len()];
-            };
-            canvas.draw_batch(&font, glyph_ids)
-        })
-    }
-}
-
-impl Canvas {
-    fn new() -> Result<Self, JsValue> {
-        let canvas = OffscreenCanvas::new(CANVAS_WIDTH, CANVAS_HEIGHT)?;
-        let options = js_sys::Object::new();
-        Reflect::set(&options, &"willReadFrequently".into(), &true.into())?;
-        let context: OffscreenCanvasRenderingContext2d = canvas
-            .get_context_with_context_options("2d", &options)?
-            .ok_or_else(|| JsValue::from_str("no 2d context"))?
-            .dyn_into()?;
-        context.set_text_baseline("alphabetic");
-        context.set_text_align("left");
-        context.set_fill_style_str("black");
-        Ok(Canvas { _canvas: canvas, context, font: String::new() })
-    }
-
-    /// Draws `glyph_ids` in `font` in tiled batches of up to [`BATCH_CAPACITY`]
-    /// cells, issuing one `getImageData` readback per batch.
-    fn draw_batch(&mut self, font: &str, glyph_ids: &[GlyphID]) -> Vec<Option<Glyph>> {
-        if self.font != font {
-            self.context.set_font(font);
-            self.font = font.to_owned();
-        }
         let mut results: Vec<Option<Glyph>> = (0..glyph_ids.len()).map(|_| None).collect();
+        let cell_len = (BITMAP_SIZE * BITMAP_SIZE) as usize;
+        let scale = f64::from(TEXTURE_SCALE);
+        let mut codes: Vec<u32> = Vec::new();
+        let mut mapping: Vec<(usize, GlyphID)> = Vec::new();
+        let mut metrics_buf: Vec<f64> = Vec::new();
+        let mut alpha_buf: Vec<u8> = Vec::new();
+
         let mut base = 0;
         while base < glyph_ids.len() {
             let chunk = &glyph_ids[base..(base + BATCH_CAPACITY).min(glyph_ids.len())];
-            if let Err(error) = self.draw_chunk(chunk, &mut results[base..base + chunk.len()]) {
-                tracing::warn!(target: log_target::GLYPH, error = ?error, "Unable to draw a batch of local glyphs");
+            codes.clear();
+            mapping.clear();
+            for (offset, &glyph_id) in chunk.iter().enumerate() {
+                if char::from_u32(u32::from(glyph_id.code)).is_some() {
+                    codes.push(u32::from(glyph_id.code));
+                    mapping.push((base + offset, glyph_id));
+                }
+            }
+            if !codes.is_empty() {
+                metrics_buf.clear();
+                metrics_buf.resize(codes.len() * 2, -1.0);
+                alpha_buf.resize(codes.len() * cell_len, 0);
+                let placed = rasterize_glyph_chunk(&font, &codes, &mut metrics_buf, &mut alpha_buf);
+                if placed < 0 {
+                    break;
+                }
+                if placed > 0 {
+                    for (slot, &(orig_idx, glyph_id)) in mapping.iter().enumerate() {
+                        let top = metrics_buf[slot * 2];
+                        if top < 0.0 {
+                            continue;
+                        }
+                        let width = metrics_buf[slot * 2 + 1];
+                        let start = slot * cell_len;
+                        let alpha = alpha_buf[start..start + cell_len].to_vec();
+                        results[orig_idx] = Some(Glyph {
+                            id: glyph_id,
+                            bitmap: AlphaImage::from_vec(Size::new(BITMAP_SIZE, BITMAP_SIZE), alpha),
+                            metrics: GlyphMetrics {
+                                width: LOGICAL_SIZE,
+                                height: LOGICAL_SIZE,
+                                left: f32::from(Glyph::BORDER_SIZE) + 0.5,
+                                top: (top / scale - TOP_ADJUSTMENT) as f32,
+                                advance: (width / scale).round() as u32,
+                                is_double_resolution: true,
+                            },
+                        });
+                    }
+                }
             }
             base += chunk.len();
         }
         results
-    }
-
-    fn draw_chunk(&self, glyph_ids: &[GlyphID], out: &mut [Option<Glyph>]) -> Result<(), JsValue> {
-        let context = &self.context;
-        let valid: Vec<(usize, GlyphID, char)> = glyph_ids
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, &id)| char::from_u32(u32::from(id.code)).map(|ch| (idx, id, ch)))
-            .collect();
-        if valid.is_empty() {
-            return Ok(());
-        }
-        let cols = valid.len().min(TILE_COLS);
-        let rows = valid.len().div_ceil(TILE_COLS);
-        let read_w = cols as u32 * BITMAP_SIZE;
-        let read_h = rows as u32 * BITMAP_SIZE;
-        let size = f64::from(BITMAP_SIZE);
-        let scale = f64::from(TEXTURE_SCALE);
-
-        context.clear_rect(0.0, 0.0, f64::from(read_w), f64::from(read_h));
-
-        let mut placed: Vec<(usize, usize, usize, GlyphID, GlyphMetrics)> = Vec::with_capacity(valid.len());
-        let mut utf8_buf = [0u8; 4];
-        for (slot, (orig_idx, glyph_id, ch)) in valid.into_iter().enumerate() {
-            let col = slot % TILE_COLS;
-            let row = slot / TILE_COLS;
-            let x0 = f64::from(col as u32 * BITMAP_SIZE);
-            let y0 = f64::from(row as u32 * BITMAP_SIZE);
-            let text = ch.encode_utf8(&mut utf8_buf);
-            let measured = match context.measure_text(text) {
-                Ok(m) => m,
-                Err(error) => {
-                    tracing::warn!(target: log_target::GLYPH, glyph = glyph_id.code, error = ?error, "Unable to measure a glyph");
-                    continue;
-                }
-            };
-            let glyph_top = measured.actual_bounding_box_ascent().ceil().max(0.0);
-            let glyph_bottom = measured.actual_bounding_box_descent().ceil().max(0.0);
-            let needs_clip = measured.actual_bounding_box_left() > 0.0
-                || measured.actual_bounding_box_right() > size
-                || RASTER_BUFFER + glyph_top + glyph_bottom > size;
-            if needs_clip {
-                context.save();
-                context.begin_path();
-                context.rect(x0, y0, size, size);
-                context.clip();
-            }
-            let draw_result = context.fill_text(text, x0, y0 + RASTER_BUFFER + glyph_top);
-            if needs_clip {
-                context.restore();
-            }
-            if let Err(error) = draw_result {
-                tracing::warn!(target: log_target::GLYPH, glyph = glyph_id.code, error = ?error, "Unable to draw a glyph");
-                continue;
-            }
-            let metrics = GlyphMetrics {
-                width: LOGICAL_SIZE,
-                height: LOGICAL_SIZE,
-                left: f32::from(Glyph::BORDER_SIZE) + 0.5,
-                top: (glyph_top / scale - TOP_ADJUSTMENT) as f32,
-                advance: (measured.width() / scale).round() as u32,
-                is_double_resolution: true,
-            };
-            placed.push((orig_idx, col, row, glyph_id, metrics));
-        }
-
-        if placed.is_empty() {
-            return Ok(());
-        }
-
-        let rgba = context.get_image_data(0.0, 0.0, f64::from(read_w), f64::from(read_h))?.data().0;
-        let cell_w = BITMAP_SIZE as usize;
-        let cell_h = BITMAP_SIZE as usize;
-        let stride = read_w as usize;
-        for (orig_idx, col, row, glyph_id, metrics) in placed {
-            let mut alpha = Vec::with_capacity(cell_w * cell_h);
-            let base_y = row * cell_h;
-            let base_x = col * cell_w;
-            for y in 0..cell_h {
-                let row_start = ((base_y + y) * stride + base_x) * 4;
-                let row_end = row_start + cell_w * 4;
-                if let Some(slice) = rgba.get(row_start..row_end) {
-                    alpha.extend(slice.as_chunks::<4>().0.iter().map(|texel| texel[3]));
-                }
-            }
-            if alpha.len() == cell_w * cell_h {
-                out[orig_idx] = Some(Glyph {
-                    id: glyph_id,
-                    bitmap: AlphaImage::from_vec(Size::new(BITMAP_SIZE, BITMAP_SIZE), alpha),
-                    metrics,
-                });
-            }
-        }
-        Ok(())
     }
 }

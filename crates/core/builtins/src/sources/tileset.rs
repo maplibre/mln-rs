@@ -25,7 +25,7 @@ use mln_engine::tile::cut::{Ancestor, Cut, CutData};
 use mln_engine::tile::{OverscaledTileID, TileData};
 use mln_style::crs::{TileMatrixSet, WorldMapping};
 use mln_style::error::Error;
-use mln_style::hash::{HashMap, hash_bytes};
+use mln_style::hash::hash_bytes;
 use mln_style::layer::SourceKind;
 use mln_style::source::{SourceCommon, SourceData};
 use mln_style::sources::tileset::{PromoteId, TilesetSourceOptions, TilesetSourceType};
@@ -91,7 +91,7 @@ macro_rules! tileset_source_type {
             type Description = Tileset;
 
             fn load(source: &SourceData<Self::Style>) -> Load<Tileset> {
-                load(source)
+                load_options(&source.options)
             }
 
             fn describe(
@@ -100,7 +100,7 @@ macro_rules! tileset_source_type {
                 data: Option<Data>,
                 respond: Respond<Described<Tileset>>,
             ) {
-                describe::<$kind>(options, data, respond);
+                describe_kind(<$kind as TilesetKind>::INFO.layer_kind, options, data, respond);
             }
 
             fn metadata_changed(old: Option<&Tileset>, new: Option<&Tileset>) -> bool {
@@ -112,11 +112,15 @@ macro_rules! tileset_source_type {
             }
 
             fn summary(source: &SourceData<Self::Style>) -> SourceSummary {
-                summary(source)
+                summary_options(
+                    &source.options,
+                    source.description::<Tileset>(),
+                    <$kind as TilesetKind>::INFO.layer_kind == SourceKind::Geometry,
+                )
             }
 
             fn offline(source: &SourceData<Self::Style>) -> OfflineResources {
-                offline::<$kind>(source)
+                offline_options(&source.options, <$kind>::ROUND_ZOOM)
             }
 
             fn offline_tileset(source: &SourceData<Self::Style>, tilejson: &[u8]) -> Result<Tileset, String> {
@@ -135,26 +139,33 @@ tileset_source_type!(RasterKind, RasterTiles);
 tileset_source_type!(RasterDemKind, DemTiles);
 
 /// The TileJSON at the source's URL, or else the tileset the style lists.
-fn load<K: TilesetKind>(source: &SourceData<TilesetSourceType<K>>) -> Load<Tileset> {
-    match &source.options.url {
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn load_options(options: &TilesetSourceOptions) -> Load<Tileset> {
+    match &options.url {
         Some(url) => Load::Fetch(mln_engine::source::Fetch::Source(url.clone())),
-        None => Load::Ready(source.options.tileset.clone().into()),
+        None => Load::Ready(options.tileset.clone().into()),
     }
 }
 
 /// The tileset of the TileJSON `data`, with the style's members over its.
-fn describe<K: TilesetKind>(options: &TilesetSourceOptions, data: Option<Data>, respond: Respond<Described<Tileset>>) {
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn describe_kind(
+    layer_kind: SourceKind,
+    options: &TilesetSourceOptions,
+    data: Option<Data>,
+    respond: Respond<Described<Tileset>>,
+) {
     let tileset = match data {
-        None => Err("unexpectedly empty TileJSON".to_owned()),
-        Some(data) => options.tileset_with_tilejson(&data, K::INFO.layer_kind),
+        None => Err(crate::builtins_msg!("unexpectedly empty TileJSON")),
+        Some(data) => options.tileset_with_tilejson(&data, layer_kind),
     };
     respond(tileset.map(Some).map_err(Error::failed));
 }
 
-fn summary<K: TilesetKind>(source: &SourceData<TilesetSourceType<K>>) -> SourceSummary {
-    let options = &source.options;
-    let vector_encoding = (K::INFO.layer_kind == SourceKind::Geometry).then(|| {
-        let loaded = source.description::<Tileset>().and_then(|tileset| tileset.vector_encoding);
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn summary_options(options: &TilesetSourceOptions, loaded: Option<&Tileset>, is_geometry: bool) -> SourceSummary {
+    let vector_encoding = is_geometry.then(|| {
+        let loaded = loaded.and_then(|tileset| tileset.vector_encoding);
         loaded.or(options.tileset.vector_encoding).unwrap_or(VectorEncoding::Mapbox)
     });
     SourceSummary {
@@ -166,9 +177,9 @@ fn summary<K: TilesetKind>(source: &SourceData<TilesetSourceType<K>>) -> SourceS
     }
 }
 
-fn offline<K: TilesetTilesKind>(source: &SourceData<TilesetSourceType<K>>) -> OfflineResources {
-    let options = &source.options;
-    let (tile_size, round_zoom) = (options.tile_size, K::ROUND_ZOOM);
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn offline_options(options: &TilesetSourceOptions, round_zoom: bool) -> OfflineResources {
+    let tile_size = options.tile_size;
     match &options.url {
         Some(url) => OfflineResources::TileJson { url: url.clone(), tile_size, round_zoom },
         None => match options.inline_tileset() {
@@ -322,7 +333,7 @@ impl Tilesets {
     /// becomes optional.
     fn start_loading(&mut self, tile: &mut TilesetTile, cx: &mut LoadContext<'_, '_, Self>) {
         match self.data.as_ref().map(|data| data.file_source.as_ref()) {
-            Some(None) => fail(tile, Error::failed("Can't load tile."), cx),
+            Some(None) => fail(tile, crate::builtins_err!(Failed, "Can't load tile."), cx),
             Some(Some(file_source)) if file_source.supports_cache_only() => self.request(tile, Method::Cache, cx),
             Some(Some(_)) | None => {}
         }
@@ -340,7 +351,7 @@ impl Tilesets {
             method = Method::Network;
         }
         let Some(file_source) = self.data.as_ref().and_then(|data| data.file_source.clone()) else {
-            fail(tile, Error::failed("Can't load tile."), cx);
+            fail(tile, crate::builtins_err!(Failed, "Can't load tile."), cx);
             return;
         };
         cx.report(match method {
@@ -350,9 +361,10 @@ impl Tilesets {
         let replier = cx.begin_load_of::<Response>();
         // A cache-only request answers once; a network request stays open
         // while the tile is required.
+        let send = move |response| replier.send(response);
         let (request, responder) = match method {
-            Method::Cache => Request::once(move |response| replier.send(response)),
-            Method::Network => Request::new(move |response| replier.send(response)),
+            Method::Cache => Request::once(send),
+            Method::Network => Request::new(send),
         };
         let params = self.params;
         file_source.load(tile.resource_for(method, params), responder);
@@ -560,7 +572,7 @@ impl Tilesets {
                 // for the file source's retry.
                 if !std::mem::replace(&mut tile.failed, true) {
                     tile.drop_data();
-                    cx.fail_retrying(Error::failed(error.message.clone()));
+                    cx.fail_retrying(crate::builtins_err!(Failed, error.message.clone()));
                 }
                 return;
             }
@@ -704,17 +716,16 @@ impl TilesetData {
     ) -> (TileData, Option<Arc<Ancestor>>) {
         let loaded = loaded_tile(&self.tileset, id);
         let (encoding, promote_id) = (self.encoding, self.promote_id.as_ref());
-        let decode = |data| encoding.decode(data, promote_id);
         match Cut::of(&id.canonical, self.tileset.zoom_range.max) {
             Some(cut) => {
-                let ancestor = self.ancestors.get(loaded, url, data, decode, fetched);
+                let ancestor = self.ancestors.get(loaded, url, data, encoding, promote_id, fetched);
                 (TileData::Cut(Arc::new(CutData::new(ancestor, cut))), None)
             }
             None if loaded.z == self.tileset.zoom_range.max => {
-                let ancestor = self.ancestors.get(loaded, url, data, decode, fetched);
+                let ancestor = self.ancestors.get(loaded, url, data, encoding, promote_id, fetched);
                 (ancestor.data().clone(), Some(ancestor))
             }
-            None => (decode(data), None),
+            None => (encoding.decode(data, promote_id), None),
         }
     }
 
@@ -758,7 +769,7 @@ fn loaded_tile(tileset: &Tileset, id: &OverscaledTileID) -> CanonicalTileID {
 /// as it is; otherwise it loads the ancestor, and those whose loads bring
 /// the same data share it, decoded once.
 #[derive(Default)]
-struct Ancestors(HashMap<CanonicalTileID, Held>);
+struct Ancestors(Vec<(CanonicalTileID, Held)>);
 
 struct Held {
     ancestor: Weak<Ancestor>,
@@ -777,22 +788,39 @@ impl Ancestors {
         id: CanonicalTileID,
         url: &str,
         data: Data,
-        decode: impl FnOnce(Data) -> TileData,
+        encoding: VectorTileEncoding,
+        promote_id: Option<&Arc<PromoteId>>,
         fetched: Option<Fetched>,
     ) -> Arc<Ancestor> {
-        self.0.retain(|_, held| held.ancestor.strong_count() > 0);
-        let ancestor = match self.0.get(&id).and_then(|held| held.ancestor.upgrade()) {
+        let mut i = 0;
+        let mut existing = None;
+        while i < self.0.len() {
+            if self.0[i].1.ancestor.strong_count() == 0 {
+                self.0.swap_remove(i);
+            } else {
+                if self.0[i].0 == id {
+                    existing = Some(i);
+                }
+                i += 1;
+            }
+        }
+        let ancestor = match existing.and_then(|idx| self.0[idx].1.ancestor.upgrade()) {
             Some(ancestor) if encoded(ancestor.data()) == Some(data.as_slice()) => ancestor,
-            _ => Arc::new(Ancestor::new(decode(data))),
+            _ => Arc::new(Ancestor::new(encoding.decode(data, promote_id))),
         };
-        self.0.insert(id, Held { ancestor: Arc::downgrade(&ancestor), url: url.to_owned(), fetched });
+        let held = Held { ancestor: Arc::downgrade(&ancestor), url: url.to_owned(), fetched };
+        if let Some(idx) = existing {
+            self.0[idx].1 = held;
+        } else {
+            self.0.push((id, held));
+        }
         ancestor
     }
 
     /// Ancestor `id`, if it is held, its data came from `url`, and its data
     /// from the network hasn't expired at `now`.
     fn fresh(&self, id: CanonicalTileID, url: &str, now: Timestamp) -> Option<(Arc<Ancestor>, Fetched)> {
-        let held = self.0.get(&id).filter(|held| held.url == url)?;
+        let (_, held) = self.0.iter().find(|(k, h)| *k == id && h.url == url)?;
         let fetched = held.fetched.as_ref().filter(|fetched| fetched.caching.is_fresh(now))?;
         Some((held.ancestor.upgrade()?, fetched.clone()))
     }

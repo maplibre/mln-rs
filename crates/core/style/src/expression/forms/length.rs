@@ -3,15 +3,15 @@
 
 use crate::conversion::Convertible;
 use crate::expression::parse::{ParseResult, ParsingContext};
-use crate::expression::type_::{self, Type};
-use crate::expression::value::{Value, type_of};
+use crate::expression::type_::Type;
+use crate::expression::value::Value;
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, Expr, Node};
 
 pub(crate) fn parse(value: &Convertible<'_>, ctx: &mut ParsingContext) -> ParseResult {
     let length = value.array_length();
 
     if length != 2 {
-        ctx.error(format!("Expected one argument, but found {length} instead."));
+        ctx.error_expected_args("one argument", length);
         return None;
     }
 
@@ -19,11 +19,11 @@ pub(crate) fn parse(value: &Convertible<'_>, ctx: &mut ParsingContext) -> ParseR
 
     let t = &input.ty();
     if !t.is_array() && *t != Type::String && *t != Type::Value {
-        ctx.error(format!("Expected argument of type string or array, but found {} instead.", type_::to_string(t)));
+        ctx.error_expected_type("string or array", t);
         return None;
     }
 
-    Some(Expr::new(Node::Length(Box::new(input))))
+    Some(Expr::new(Node::Length(input)))
 }
 
 /// The length of `input`'s string or array.
@@ -32,10 +32,7 @@ pub(crate) fn evaluate(input: &Expr, params: &EvaluationContext<'_>) -> EvalResu
     match &*value {
         Value::String(s) => Ok(s.chars().count() as f64),
         Value::Array(v) => Ok(v.len() as f64),
-        _ => Err(EvaluationError::new(format!(
-            "Expected value to be of type string or array, but found {} instead.",
-            type_::to_string(&type_of(&value))
-        ))),
+        _ => Err(EvaluationError::expected_type_of("string or array", &value)),
     }
 }
 

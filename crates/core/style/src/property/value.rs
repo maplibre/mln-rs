@@ -4,18 +4,17 @@ use std::sync::Arc;
 use crate::collections::VecSet;
 use crate::conversion::to_value::{ValueFactory, make_style_property};
 use crate::conversion::{Converter, Convertible, Error};
-use crate::expression::{Dependency, Functions, Type, ValueConverter, global_state_refs_intersect};
-use crate::layer::PropertyScope;
-use crate::property::convert::{check_camera, check_elevation, check_tile, convert_property_value};
+use crate::expression::{Dependency, Functions, ValueConverter, global_state_refs_intersect};
+use crate::property::convert::convert_property_value_for_info;
 use crate::property::evaluated::{Evaluated, Evaluation};
 use crate::property::evaluation::PropertyEvaluationParameters;
 use crate::property::expression::PropertyExpression;
-use crate::property::table::{PropertyInfo, StyleProperty};
+use crate::property::table::{EnumValueRef, FieldValueRef, PropertyInfo, StyleProperty};
 use crate::property::transition::GlobalStateChange;
 
 /// A style property's value: undefined (the default), a constant or an
 /// expression.
-#[derive(Debug, Default, mln_wire::Wire)]
+#[derive(Debug, Default)]
 pub enum PropertyValue<T> {
     #[default]
     Undefined,
@@ -91,6 +90,45 @@ impl<T> PropertyValue<T> {
     }
 }
 
+impl<T: ValueConverter> PropertyValue<T> {
+    #[inline]
+    pub(crate) fn as_enum_ref(&self) -> EnumValueRef<'_> {
+        match self {
+            PropertyValue::Undefined => EnumValueRef::Undefined,
+            PropertyValue::Constant(v) => EnumValueRef::Constant(v.to_enum_u8()),
+            PropertyValue::Expression(ex) => EnumValueRef::Expression(ex.as_arc()),
+        }
+    }
+}
+
+#[inline(never)]
+pub(crate) fn expr_is_data_driven(base: &crate::property::expression::PropertyExpressionBase) -> bool {
+    !base.is_feature_constant() || base.dependencies().intersects(Dependency::ELEVATION | Dependency::TILE)
+}
+
+#[inline(never)]
+pub(crate) fn expr_transitions_on_global_state_change(
+    base: &crate::property::expression::PropertyExpressionBase,
+    is_image: bool,
+    changed_keys: Option<&VecSet<String>>,
+) -> bool {
+    !is_image
+        && !expr_is_data_driven(base)
+        && base.dependencies().intersects(Dependency::GLOBAL_STATE)
+        && global_state_refs_intersect(base.global_state_refs(), changed_keys)
+}
+
+#[inline(never)]
+pub(crate) fn expr_retain_prior_global_state(
+    base: &mut crate::property::expression::PropertyExpressionBase,
+    is_image: bool,
+    change: &GlobalStateChange,
+) {
+    if expr_transitions_on_global_state_change(base, is_image, Some(&change.changed_keys)) {
+        base.pin_global_state(Arc::clone(&change.prior_state));
+    }
+}
+
 /// A style value a property holds: a [`PropertyValue`], or a
 /// [`ColorRampPropertyValue`](crate::property::color_ramp::ColorRampPropertyValue).
 pub trait StyleValue: Clone + Default + Debug + PartialEq + 'static {
@@ -125,6 +163,16 @@ pub trait StyleValue: Clone + Default + Debug + PartialEq + 'static {
         None
     }
 
+    #[doc(hidden)]
+    fn value_refs(&self) -> crate::property::set::ValueRefs<'_> {
+        crate::property::set::ValueRefs::None
+    }
+
+    #[doc(hidden)]
+    fn as_field_value(&self) -> FieldValueRef<'_> {
+        FieldValueRef::Dyn(self)
+    }
+
     /// Whether the values differ and either may differ by feature.
     fn has_data_driven_property_difference(&self, other: &Self) -> bool {
         (self.is_data_driven() || other.is_data_driven()) && self != other
@@ -152,20 +200,9 @@ where
 {
     type Type = T;
 
+    #[inline]
     fn convert(value: &Convertible<'_>, info: &PropertyInfo, functions: &Arc<Functions>) -> Result<Self, Error> {
-        let mut error = Error::default();
-        let value =
-            convert_property_value::<T>(value, &mut error, info.data_driven, info.tokens, info.interpolated, functions)
-                .ok_or(error)?;
-        let deps = value.dependencies();
-        check_elevation(deps, info.elevation)?;
-        let defers_to_tile =
-            deps.intersects(Dependency::FEATURE | Dependency::IMAGE | Dependency::ELEVATION | Dependency::TILE);
-        let allow_camera = info.scope == PropertyScope::Paint && !info.cross_faded && !defers_to_tile;
-        check_camera(deps, allow_camera)?;
-        let allow_tile = info.scope == PropertyScope::Layout || info.data_driven;
-        check_tile(deps, allow_tile)?;
-        Ok(value)
+        convert_property_value_for_info(value, info, functions)
     }
 
     fn style_property(&self) -> StyleProperty {
@@ -188,9 +225,7 @@ where
     fn is_data_driven(&self) -> bool {
         match self {
             PropertyValue::Undefined | PropertyValue::Constant(_) => false,
-            PropertyValue::Expression(fn_) => {
-                !fn_.is_feature_constant() || fn_.dependencies().intersects(Dependency::ELEVATION | Dependency::TILE)
-            }
+            PropertyValue::Expression(fn_) => expr_is_data_driven(fn_),
         }
     }
 
@@ -215,6 +250,21 @@ where
         }
     }
 
+    fn value_refs(&self) -> crate::property::set::ValueRefs<'_> {
+        match self {
+            PropertyValue::Undefined | PropertyValue::Constant(_) => crate::property::set::ValueRefs::None,
+            PropertyValue::Expression(ex) => crate::property::set::ValueRefs::Expression(ex),
+        }
+    }
+
+    fn as_field_value(&self) -> FieldValueRef<'_> {
+        if let Some(names) = T::ENUM_NAMES {
+            FieldValueRef::Enum(self.as_enum_ref(), names)
+        } else {
+            FieldValueRef::Dyn(self)
+        }
+    }
+
     fn constant_differs(&self, other: &Self) -> bool {
         match (self, other) {
             (PropertyValue::Constant(a), PropertyValue::Constant(b)) => a != b,
@@ -226,17 +276,15 @@ where
     /// feature or is a pattern image: images are never interpolated, so a
     /// transition would only delay the image the tiles are laid out with.
     fn transitions_on_global_state_change(&self, changed_keys: Option<&VecSet<String>>) -> bool {
-        T::expression_type() != Type::Image
-            && !self.is_data_driven()
-            && self.dependencies().intersects(Dependency::GLOBAL_STATE)
-            && global_state_refs_intersect(self.global_state_refs(), changed_keys)
+        match self {
+            PropertyValue::Undefined | PropertyValue::Constant(_) => false,
+            PropertyValue::Expression(ex) => expr_transitions_on_global_state_change(ex, T::IS_IMAGE, changed_keys),
+        }
     }
 
     fn retain_prior_global_state(&mut self, change: &GlobalStateChange) {
-        if self.transitions_on_global_state_change(Some(&change.changed_keys))
-            && let Some(expression) = self.as_expression_mut()
-        {
-            expression.pin_global_state(Arc::clone(&change.prior_state));
+        if let PropertyValue::Expression(ex) = self {
+            expr_retain_prior_global_state(ex, T::IS_IMAGE, change);
         }
     }
 }

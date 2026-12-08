@@ -17,7 +17,7 @@ use super::collision::{icon_overlap, text_overlap};
 use super::context::translation;
 use super::{BucketPlacementData, JointOpacityState, PlacedTile, SymbolTranslate, Symbols, VariableOffset};
 use crate::layers::symbol::bucket::{Buffer, SymbolBucket, SymbolBucketState, icons_pitch_with_map};
-use crate::layers::symbol::instance::{Justification, SymbolInstance, TextPart};
+use crate::layers::symbol::instance::{Justification, TextPart};
 use crate::layers::symbol::projection::{
     LabelPlaneProjector, LineLabelAlignment, LineLabelProjection, LinePlacerScratch, SymbolHeights,
     add_dynamic_attributes, evaluate_size_for_feature, hide_glyphs, reproject_line_labels, tile_skew_vectors,
@@ -25,7 +25,24 @@ use crate::layers::symbol::projection::{
 
 /// Appends `n` copies of `value` to `v`.
 fn extend<T: Copy>(v: &mut Vec<T>, n: usize, value: T) {
-    v.extend(std::iter::repeat_n(value, n));
+    v.resize(v.len() + n, value);
+}
+
+/// Writes `count` dynamic layout vertices for `anchor` at `angle` (or hides them when `anchor` is `None`).
+fn write_dynamic_run(
+    positions: &mut Vec<crate::layers::symbol::bucket::SymbolDynamicLayoutVertex>,
+    count: usize,
+    anchor: Option<Vec2>,
+    angle: f32,
+) {
+    match anchor {
+        Some(anchor) => {
+            for _ in 0..count {
+                add_dynamic_attributes(anchor, angle, 0.0, positions);
+            }
+        }
+        None => hide_glyphs(count, positions),
+    }
 }
 
 /// What the current placement shows of the symbols, on the ground its
@@ -257,7 +274,7 @@ impl Shown<'_> {
         };
         let laid_out_from = match layer_id {
             None => state.positions_stamp,
-            Some(layer_id) => state.layer_positions_stamps.get(layer_id).copied(),
+            Some(layer_id) => state.layer_positions_stamps.iter().find(|(id, _)| id == layer_id).map(|(_, s)| *s),
         };
         if laid_out_from == Some(stamp) {
             return false;
@@ -270,10 +287,10 @@ impl Shown<'_> {
         let state = &mut bucket.state;
         match layer_id {
             None => state.positions_stamp = Some(stamp),
-            Some(layer_id) => match state.layer_positions_stamps.get_mut(layer_id) {
-                Some(laid_out_from) => *laid_out_from = stamp,
+            Some(layer_id) => match state.layer_positions_stamps.iter_mut().find(|(id, _)| id == layer_id) {
+                Some((_, laid_out_from)) => *laid_out_from = stamp,
                 None => {
-                    state.layer_positions_stamps.insert(layer_id.to_owned(), stamp);
+                    state.layer_positions_stamps.push((layer_id.to_owned(), stamp));
                 }
             },
         }
@@ -318,10 +335,14 @@ impl Shown<'_> {
                 let mut follows = Vec::new();
                 if !buffer.triangles.segments.is_empty() {
                     follows.resize(buffer.placed_symbols.len(), false);
-                    let icons = symbol_instances.iter().filter_map(|symbol| symbol.icon.as_ref());
-                    for icon in icons.filter(|icon| icon.sdf == sdf && icon.rotate_with_map) {
-                        for (run, _) in icon.runs() {
-                            follows[run] = true;
+                    for symbol in symbol_instances.iter() {
+                        if let Some(icon) = &symbol.icon
+                            && icon.sdf == sdf
+                            && icon.rotate_with_map
+                        {
+                            for (run, _) in icon.runs() {
+                                follows[run] = true;
+                            }
                         }
                     }
                 }
@@ -333,9 +354,7 @@ impl Shown<'_> {
                     translation: icon_translation,
                     alignment,
                 };
-                reproject_line_labels(positions, runs, pools, &projection, self.line_placer, |run| {
-                    follows.get(run).is_none_or(|&follows| follows)
-                });
+                reproject_line_labels(positions, runs, pools, &projection, self.line_placer, &follows);
                 laid_out = true;
             }
             let rotation_alignment = *layout.text_rotation_alignment.uniform();
@@ -355,7 +374,7 @@ impl Shown<'_> {
                         keep_upright: *layout.text_keep_upright.uniform(),
                     },
                 };
-                reproject_line_labels(positions, runs, pools, &projection, self.line_placer, |_| true);
+                reproject_line_labels(positions, runs, pools, &projection, self.line_placer, &[]);
                 laid_out = true;
             }
             laid_out
@@ -489,9 +508,7 @@ impl Shown<'_> {
                 if let Some(icon_anchor) = icon_anchors.get_mut(index) {
                     icon_anchor[orientation as usize].get_or_insert(anchor);
                 }
-                for _ in 0..glyphs {
-                    add_dynamic_attributes(anchor, run.angle, 0.0, positions);
-                }
+                write_dynamic_run(positions, glyphs, Some(anchor), run.angle);
             }
         }
         if layer_id.is_none() {
@@ -509,14 +526,8 @@ impl Shown<'_> {
                 };
                 for (run_index, orientation) in icon.runs() {
                     let run = &runs[run_index];
-                    match icon_anchors[index][orientation as usize].filter(|_| !run.hidden) {
-                        Some(anchor) => {
-                            for _ in 0..run.glyph_offsets.len() {
-                                add_dynamic_attributes(anchor, run.angle, 0.0, positions);
-                            }
-                        }
-                        None => hide_glyphs(run.glyph_offsets.len(), positions),
-                    }
+                    let anchor = icon_anchors[index][orientation as usize].filter(|_| !run.hidden);
+                    write_dynamic_run(positions, run.glyph_offsets.len(), anchor, run.angle);
                 }
             }
         }
@@ -528,47 +539,38 @@ impl Shown<'_> {
         let fit_icons = *bucket.layout.icon_text_fit.uniform() != IconTextFitType::None;
         let allow_vertical = bucket.allow_vertical_placement;
         let SymbolBucketState { symbol_instances: symbols, text, icon, sdf_icon, .. } = &mut bucket.state;
-        let shown = |symbol: &SymbolInstance| self.orientation_of(allow_vertical, symbol.cross_tile_id);
-        let write =
-            |buffer: &mut Buffer,
-             runs: &mut dyn Iterator<Item = (Option<TextWritingModeType>, usize, TextWritingModeType)>| {
-                let (positions, placed, _) = buffer.positions_and_symbols(layer_id);
-                positions.clear();
-                for (shown, run_index, orientation) in runs {
-                    let run = &placed[run_index];
-                    if run.hidden || shown != Some(orientation) {
-                        hide_glyphs(run.glyph_offsets.len(), positions);
-                    } else {
-                        for _ in 0..run.glyph_offsets.len() {
-                            add_dynamic_attributes(run.anchor_point, run.angle, 0.0, positions);
-                        }
+        let write_run = |positions: &mut Vec<_>,
+                         run: &crate::layers::symbol::bucket::PlacedSymbol,
+                         shown: Option<TextWritingModeType>,
+                         orientation: TextWritingModeType| {
+            let anchor = (!run.hidden && shown == Some(orientation)).then_some(run.anchor_point);
+            write_dynamic_run(positions, run.glyph_offsets.len(), anchor, run.angle);
+        };
+        {
+            let (positions, placed, _) = text.positions_and_symbols(layer_id);
+            positions.clear();
+            for symbol in symbols.iter() {
+                let shown = self.orientation_of(allow_vertical, symbol.cross_tile_id);
+                if let Some(text) = &symbol.text {
+                    for (run_index, orientation) in text.runs.all() {
+                        write_run(positions, &placed[run_index], shown, orientation);
                     }
                 }
-            };
-        write(
-            text,
-            &mut symbols.iter().flat_map(|symbol| {
-                let shown = shown(symbol);
-                symbol
-                    .text
-                    .iter()
-                    .flat_map(move |text| text.runs.all().map(move |(run, orientation)| (shown, run, orientation)))
-            }),
-        );
+            }
+        }
         // An icon fitted to its text turns with it.
         if fit_icons {
             for (buffer, sdf) in [(icon, false), (sdf_icon, true)] {
-                write(
-                    buffer,
-                    &mut symbols.iter().flat_map(|symbol| {
-                        let shown = shown(symbol);
-                        symbol
-                            .icon
-                            .iter()
-                            .filter(move |icon| icon.sdf == sdf)
-                            .flat_map(move |icon| icon.runs().map(move |(run, orientation)| (shown, run, orientation)))
-                    }),
-                );
+                let (positions, placed, _) = buffer.positions_and_symbols(layer_id);
+                positions.clear();
+                for symbol in symbols.iter() {
+                    let shown = self.orientation_of(allow_vertical, symbol.cross_tile_id);
+                    if let Some(icon) = symbol.icon.as_ref().filter(|icon| icon.sdf == sdf) {
+                        for (run_index, orientation) in icon.runs() {
+                            write_run(positions, &placed[run_index], shown, orientation);
+                        }
+                    }
+                }
             }
         }
     }
@@ -631,6 +633,8 @@ mod tests {
         let mut bucket = SymbolBucket::new(
             SymbolBucketStyle {
                 layout: Arc::new(layout),
+                leader_style: Arc::new(mln_style::layer::LayerStyle::new("test".to_owned(), String::new())),
+                global_state: None,
                 paint_properties: &VecMap::new(),
                 text_size: &PropertyValue::Constant(16.0),
                 icon_size: &PropertyValue::Constant(1.0),

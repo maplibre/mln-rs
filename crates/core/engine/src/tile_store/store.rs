@@ -42,7 +42,9 @@ use crate::tile_store::inbox::{Inbox, InboxSender, TileEvent, Waker};
 use crate::tile_store::layer_resources::{LayerResourceStore, LoadCx};
 use crate::tile_store::loading::Load;
 use crate::tile_store::pipeline::{Pipeline, Resume, Waiting};
-use crate::tile_store::source_tiles::{Slot, SourceTiles};
+#[cfg(not(target_family = "wasm"))]
+use crate::tile_store::source_tiles::Slot;
+use crate::tile_store::source_tiles::SourceTiles;
 use crate::tile_store::tile::{Tile, TileLoadOrder, TileOperation};
 use crate::worker::job::{JobId, SourceKey, TileKey};
 use crate::worker::tile_workers::{Jobs, TileWorkers};
@@ -171,12 +173,12 @@ impl StoreContext {
 
         let glyph_page = self.atlas.pack_glyphs(&glyphs.glyphs);
         let image_page = self.atlas.pack_images(&images.icons, &images.patterns);
-        let missing_images = needs
-            .images
-            .keys()
-            .filter(|id| !images.icons.contains_key(*id) && !images.patterns.contains_key(*id))
-            .cloned()
-            .collect();
+        let mut missing_images = mln_style::collections::VecSet::new();
+        for id in needs.images.keys() {
+            if !images.icons.contains_key(id) && !images.patterns.contains_key(id) {
+                missing_images.insert(id.clone());
+            }
+        }
         let atlases = TileAtlases {
             glyphs: glyph_page.lease,
             images: image_page.lease,
@@ -267,13 +269,13 @@ impl SourceInfo {
 
 /// The source of `key` and the id of its tile `is` holds for: `key`'s, or
 /// one that moved to another wrap since.
-fn find(
-    sources: &mut HashMap<SourceKey, SourceTiles>,
+fn find<'a>(
+    sources: &'a mut HashMap<SourceKey, SourceTiles>,
     key: TileKey,
-    is: impl Fn(&Tile) -> bool,
-) -> Option<(&mut SourceTiles, OverscaledTileID)> {
+    is: &dyn Fn(&Tile) -> bool,
+) -> Option<(&'a mut SourceTiles, OverscaledTileID)> {
     let source = sources.get_mut(&key.source)?;
-    if source.tile(&key.id).is_some_and(&is) {
+    if source.tile(&key.id).is_some_and(is) {
         return Some((source, key.id));
     }
     let id = source.slots().find(|slot| is(&slot.tile))?.tile.id;
@@ -355,6 +357,7 @@ impl TileStore {
     }
 
     /// Runs the tiles' jobs in `workers`, where those in flight run again.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn set_workers(&mut self, workers: Box<dyn TileWorkers>) {
         self.ctx.jobs.set_workers(workers, &self.ctx.inbox);
         self.ctx.layer_resources.workers_replaced();
@@ -387,7 +390,9 @@ impl TileStore {
         if let Some(mut source) = self.sources.remove(&key) {
             source.clear_all(&mut self.ctx);
         }
-        self.order.retain(|other| *other != key);
+        if let Some(pos) = self.order.iter().position(|&other| other == key) {
+            self.order.remove(pos);
+        }
     }
 
     pub(crate) fn clear(&mut self) {
@@ -444,17 +449,20 @@ impl TileStore {
         self.layer_resources_recovered();
     }
 
+    fn update_all(&mut self, active_only: bool, f: &mut dyn FnMut(&mut crate::tile_store::tile_mut::TileMut<'_>)) {
+        for key in &self.order {
+            if let Some(source) = self.sources.get_mut(key) {
+                source.update_each(&mut self.ctx, |slot| !active_only || !slot.place().is_cached(), &mut *f);
+            }
+        }
+    }
+
     /// Lays out again the tiles that lacked glyphs of a range that has
     /// loaded since it failed.
     fn glyphs_recovered(&mut self) {
         let recovered = self.ctx.glyphs.take_recovered();
-        if recovered.is_empty() {
-            return;
-        }
-        for key in &self.order {
-            if let Some(source) = self.sources.get_mut(key) {
-                source.update_each(&mut self.ctx, |_| true, |tile| tile.glyphs_recovered(&recovered));
-            }
+        if !recovered.is_empty() {
+            self.update_all(false, &mut |tile| tile.glyphs_recovered(&recovered));
         }
     }
 
@@ -462,13 +470,8 @@ impl TileStore {
     /// since it failed.
     fn layer_resources_recovered(&mut self) {
         let recovered = self.ctx.layer_resources.take_recovered();
-        if recovered.is_empty() {
-            return;
-        }
-        for key in &self.order {
-            if let Some(source) = self.sources.get_mut(key) {
-                source.update_each(&mut self.ctx, |_| true, |tile| tile.layer_resources_recovered(&recovered));
-            }
+        if !recovered.is_empty() {
+            self.update_all(false, &mut |tile| tile.layer_resources_recovered(&recovered));
         }
     }
 
@@ -476,7 +479,7 @@ impl TileStore {
     fn take(&mut self, event: TileEvent) {
         match event {
             TileEvent::Load { tile, load, reply } => {
-                if let Some((source, tile)) = find(&mut self.sources, tile, |tile| tile.load.awaits(load)) {
+                if let Some((source, tile)) = find(&mut self.sources, tile, &|tile| tile.load.awaits(load)) {
                     source.update(&tile, &mut self.ctx, |tile| tile.receive(reply));
                 }
             }
@@ -488,7 +491,7 @@ impl TileStore {
                 match id {
                     JobId::Tile { tile, .. } => {
                         let running = |tile: &Tile| tile.pipeline.in_flight().is_some_and(|job| job.id == id);
-                        match find(&mut self.sources, tile, running) {
+                        match find(&mut self.sources, tile, &running) {
                             Some((source, tile)) => {
                                 source.update(&tile, &mut self.ctx, |tile| tile.apply_reply(lane, id, body));
                             }
@@ -507,6 +510,7 @@ impl TileStore {
                     }
                 }
             }
+            #[cfg(not(target_family = "wasm"))]
             TileEvent::LaneLost(lane) => {
                 self.ctx.jobs.lost(lane);
                 self.ctx.layer_resources.lane_lost(lane);
@@ -515,6 +519,7 @@ impl TileStore {
                     source.update_each(&mut self.ctx, holds, |tile| tile.lane_lost(lane));
                 }
             }
+            #[cfg(not(target_family = "wasm"))]
             TileEvent::Remote(event) => {
                 if let Some(event) = self.ctx.jobs.receive(event) {
                     self.take(event);
@@ -524,6 +529,7 @@ impl TileStore {
                 self.ctx.glyphs.take_response(&font_stack, range, id, result);
                 self.ctx.collect_resource_events();
             }
+            #[cfg(not(target_family = "wasm"))]
             TileEvent::DeviceFonts { font_stack, faces } => {
                 self.ctx.glyphs.take_device_fonts(&font_stack, faces);
                 self.ctx.collect_resource_events();
@@ -546,12 +552,11 @@ impl TileStore {
         let mut tiles: Vec<(TileLoadOrder, usize, OverscaledTileID)> = Vec::new();
         for (index, key) in self.order.iter().enumerate() {
             if let Some(source) = self.sources.get(key) {
-                tiles.extend(
-                    source
-                        .slots()
-                        .filter(|slot| slot.tile.has_work())
-                        .map(|slot| (slot.place().order(), index, slot.tile.id)),
-                );
+                for slot in source.slots() {
+                    if slot.tile.has_work() {
+                        tiles.push((slot.place().order(), index, slot.tile.id));
+                    }
+                }
             }
         }
         sort::sort_by_key(&mut tiles, |(order, index, _)| (*order, *index));
@@ -574,34 +579,13 @@ impl TileStore {
     /// or resized, touch.
     pub(crate) fn images_changed(&mut self, changed: &HashSet<String>) {
         let available = Arc::clone(self.ctx.images.available_images());
-        for key in &self.order {
-            if let Some(source) = self.sources.get_mut(key) {
-                source.update_each(&mut self.ctx, |_| true, |tile| tile.images_changed(changed, &available));
-            }
-        }
+        self.update_all(false, &mut |tile| tile.images_changed(changed, &available));
     }
 
     /// Retries the failed glyph ranges and tile loads.
     pub(crate) fn retry_failed(&mut self) {
-        for key in &self.order {
-            if let Some(source) = self.sources.get_mut(key) {
-                // Not the methods' paths: those name one lifetime of `TileMut`.
-                source.update_each(
-                    &mut self.ctx,
-                    |_| true,
-                    |tile| {
-                        tile.retry_failed_glyphs();
-                    },
-                );
-                source.update_each(
-                    &mut self.ctx,
-                    |slot| !slot.place().is_cached(),
-                    |tile| {
-                        tile.retry_failed_load();
-                    },
-                );
-            }
-        }
+        self.update_all(false, &mut |tile| tile.retry_failed_glyphs());
+        self.update_all(true, &mut |tile| tile.retry_failed_load());
     }
 
     /// Updates whether the store is serving a still-image request so cached
@@ -614,18 +598,10 @@ impl TileStore {
     /// Retries failed layout and draw resources of tiles in the active cover,
     /// after `update_sources` has reconciled which tiles are active vs cached.
     pub(crate) fn retry_active_layer_resources(&mut self) {
-        for key in &self.order {
-            if let Some(source) = self.sources.get_mut(key) {
-                source.update_each(
-                    &mut self.ctx,
-                    |slot| !slot.place().is_cached(),
-                    |tile| {
-                        tile.retry_failed_layer_resources();
-                        tile.retry_failed_draw_resources();
-                    },
-                );
-            }
-        }
+        self.update_all(true, &mut |tile| {
+            tile.retry_failed_layer_resources();
+            tile.retry_failed_draw_resources();
+        });
     }
 
     pub(crate) fn images_used(&self) -> HashSet<String> {

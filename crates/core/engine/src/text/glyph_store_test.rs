@@ -5,7 +5,7 @@
 #![expect(clippy::disallowed_types, reason = "single-threaded test harness")]
 
 use std::cell::{RefCell, RefMut};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::num::NonZeroU16;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -1511,7 +1511,7 @@ fn font_face_batch_preserves_shaping_when_shape_cache_clears_mid_batch() {
     let first = fixture.answered(font_face_dependencies());
     assert_ne!(first.shaping[&test_stack()][&(FONT_FACE, TextOrientation::Horizontal)][&FACE_TEXT.to_vec()].glyphs, []);
 
-    let mut texts = BTreeSet::new();
+    let mut texts = VecSet::new();
     texts.insert(FACE_TEXT.to_vec());
     for i in 0..8200u32 {
         texts.insert(format!("l{i}").chars().collect());

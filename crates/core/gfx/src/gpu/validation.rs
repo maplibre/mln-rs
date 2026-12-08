@@ -14,10 +14,11 @@
 use super::{
     BindGroupEntry, BindingsDesc, BindingsId, BufferId, BufferUsage, Draw, GeometryDesc, GeometryId, GpuError,
     PassDesc, PipelineId, ResourceId, SamplerId, ShaderId, SlotMap, TargetFormats, TextureDesc, TextureFormat,
-    TextureId, TextureRegion, TextureUsage, VertexBufferLayout, VertexStep,
+    TextureId, TextureRegion, TextureUsage, VertexBufferLayout, VertexStep, gpu_invalid, gpu_unsupported,
 };
 use crate::shaders::bindings::{BufferBinding, TextureSlot};
 use crate::size::Size;
+#[cfg(debug_assertions)]
 use crate::util_hash::HashMap;
 
 /// What the checks read of a buffer.
@@ -76,14 +77,16 @@ impl ShaderBinding {
 
 /// An error for an operation `what` that requires an open render pass.
 #[must_use]
+#[cfg_attr(target_family = "wasm", inline)]
 pub fn no_pass(what: &str) -> GpuError {
-    GpuError::Invalid(format!("{what} outside a pass"))
+    gpu_invalid!("{what} outside a pass")
 }
 
 /// An error for an operation `what` that cannot run while a render pass is open.
 #[must_use]
+#[cfg_attr(target_family = "wasm", inline)]
 pub fn open_pass(what: &str) -> GpuError {
-    GpuError::Invalid(format!("{what} while a pass is open"))
+    gpu_invalid!("{what} while a pass is open")
 }
 
 /// A backend's resources, as the checks of bindings and geometry see them:
@@ -114,38 +117,42 @@ pub fn check_bindings(
     lookup: &Lookup<'_>,
 ) -> Result<u32, GpuError> {
     let label = desc.label;
+    let align = u64::from(alignment.max(1));
     for (index, entry) in desc.entries.iter().enumerate() {
-        if desc.entries[..index].iter().any(|earlier| same_id(earlier, entry)) {
-            return Err(GpuError::Invalid(format!("{label}: two entries bind {entry:?}'s id")));
+        let key = entry_key(entry);
+        if desc.entries[..index].iter().any(|earlier| entry_key(earlier) == key) {
+            return Err(gpu_invalid!("{label}: two entries bind {entry:?}'s id"));
         }
         match *entry {
             BindGroupEntry::Buffer { id, buffer, offset, size } => {
                 let info = (lookup.buffer)(buffer).ok_or(GpuError::UnknownId("buffer"))?;
-                let invalid = |problem: String| GpuError::Invalid(format!("{label}: buffer id {id}: {problem}"));
                 let binds = match info.usage {
                     BufferUsage::Uniform | BufferUsage::Storage => true,
                     BufferUsage::Vertex => vertex_buffers,
                     BufferUsage::Index => false,
                 };
                 if !binds {
-                    return Err(invalid(format!("a {:?} buffer", info.usage)));
+                    return Err(gpu_invalid!("{label}: buffer id {id}: a {:?} buffer", info.usage));
                 }
                 if size == 0 {
-                    return Err(invalid("an empty range".to_owned()));
+                    return Err(gpu_invalid!("{label}: buffer id {id}: an empty range"));
                 }
-                if !offset.is_multiple_of(u64::from(alignment.max(1))) {
-                    return Err(invalid(format!("an offset of {offset}, which {alignment} doesn't align")));
+                if !offset.is_multiple_of(align) {
+                    return Err(gpu_invalid!(
+                        "{label}: buffer id {id}: an offset of {offset}, which {alignment} doesn't align"
+                    ));
                 }
                 if offset.checked_add(size).is_none_or(|end| end > info.size) {
-                    return Err(invalid(format!("{size} bytes at {offset} of a buffer of {}", info.size)));
+                    return Err(gpu_invalid!(
+                        "{label}: buffer id {id}: {size} bytes at {offset} of a buffer of {}",
+                        info.size
+                    ));
                 }
             }
             BindGroupEntry::Texture { slot, texture, sampler } => {
                 let info = (lookup.texture)(texture).ok_or(GpuError::UnknownId("texture"))?;
                 if !info.usage.sampled {
-                    return Err(GpuError::Invalid(format!(
-                        "{label}: texture slot {slot}: a texture that isn't sampled"
-                    )));
+                    return Err(gpu_invalid!("{label}: texture slot {slot}: a texture that isn't sampled"));
                 }
                 if !(lookup.sampler)(sampler) {
                     return Err(GpuError::UnknownId("sampler"));
@@ -156,37 +163,38 @@ pub fn check_bindings(
 
     let mut elements = u32::MAX;
     for &binding in reads {
-        let entry = desc.entries.iter().find(|entry| match (binding, entry) {
-            (ShaderBinding::Buffer { id, .. }, BindGroupEntry::Buffer { id: entry, .. }) => id == *entry,
-            (ShaderBinding::Texture { slot }, BindGroupEntry::Texture { slot: entry, .. }) => slot == *entry,
-            _ => false,
-        });
-        let Some(&BindGroupEntry::Buffer { buffer, size, .. }) = entry else {
-            if entry.is_none() {
-                return Err(GpuError::Invalid(format!("{label}: the shader reads {binding:?}, which no entry binds")));
+        match binding {
+            ShaderBinding::Texture { slot } => {
+                if desc.texture(slot).is_none() {
+                    return Err(gpu_invalid!("{label}: the shader reads {binding:?}, which no entry binds"));
+                }
             }
-            continue;
-        };
-        let ShaderBinding::Buffer { id, min_size } = binding else { continue };
-        if size < min_size {
-            return Err(GpuError::Invalid(format!(
-                "{label}: the shader reads {min_size} bytes of buffer id {id}, which binds {size}"
-            )));
-        }
-        let usage = (lookup.buffer)(buffer).ok_or(GpuError::UnknownId("buffer"))?.usage;
-        if usage == BufferUsage::Storage && min_size > 0 {
-            elements = elements.min(u32::try_from(size / min_size).unwrap_or(u32::MAX));
+            ShaderBinding::Buffer { id, min_size } => {
+                let range = desc
+                    .buffer(id)
+                    .ok_or_else(|| gpu_invalid!("{label}: the shader reads {binding:?}, which no entry binds"))?;
+                if range.size < min_size {
+                    return Err(gpu_invalid!(
+                        "{label}: the shader reads {min_size} bytes of buffer id {id}, which binds {}",
+                        range.size
+                    ));
+                }
+                if min_size > 0
+                    && (lookup.buffer)(range.buffer).ok_or(GpuError::UnknownId("buffer"))?.usage == BufferUsage::Storage
+                {
+                    elements = elements.min(u32::try_from(range.size / min_size).unwrap_or(u32::MAX));
+                }
+            }
         }
     }
     Ok(elements)
 }
 
-/// Whether two entries bind the same id.
-fn same_id(a: &BindGroupEntry, b: &BindGroupEntry) -> bool {
-    match (a, b) {
-        (BindGroupEntry::Buffer { id: a, .. }, BindGroupEntry::Buffer { id: b, .. }) => a == b,
-        (BindGroupEntry::Texture { slot: a, .. }, BindGroupEntry::Texture { slot: b, .. }) => a == b,
-        _ => false,
+/// The id an entry binds: whether it's a texture slot, and its index.
+fn entry_key(entry: &BindGroupEntry) -> (bool, usize) {
+    match *entry {
+        BindGroupEntry::Buffer { id, .. } => (false, id.index()),
+        BindGroupEntry::Texture { slot, .. } => (true, slot.index()),
     }
 }
 
@@ -196,10 +204,10 @@ fn same_id(a: &BindGroupEntry, b: &BindGroupEntry) -> bool {
 pub fn check_write(offset: u64, len: usize, size: u64) -> Result<(), GpuError> {
     let len = len as u64;
     if !offset.is_multiple_of(4) || !len.is_multiple_of(4) {
-        return Err(GpuError::Invalid(format!("a write of {len} bytes at {offset}, not multiples of 4")));
+        return Err(gpu_invalid!("a write of {len} bytes at {offset}, not multiples of 4"));
     }
     if offset.checked_add(len).is_none_or(|end| end > size) {
-        return Err(GpuError::Invalid(format!("a write of {len} bytes at {offset} to a buffer of {size}")));
+        return Err(gpu_invalid!("a write of {len} bytes at {offset} to a buffer of {size}"));
     }
     Ok(())
 }
@@ -226,10 +234,10 @@ pub fn check_geometry(
         let (layout, offset) = (binding.layout, binding.slice.offset);
         let info = buffer(binding.slice.buffer).ok_or(GpuError::UnknownId("buffer"))?;
         if info.usage != BufferUsage::Vertex {
-            return Err(GpuError::Invalid(format!("a {:?} buffer in vertex buffer slot {slot}", info.usage)));
+            return Err(gpu_invalid!("a {:?} buffer in vertex buffer slot {slot}", info.usage));
         }
         if offset >= info.size {
-            return Err(GpuError::Invalid(format!("vertex buffer slot {slot} from {offset} of {} bytes", info.size)));
+            return Err(gpu_invalid!("vertex buffer slot {slot} from {offset} of {} bytes", info.size));
         }
         if layout.step == VertexStep::Instance {
             instances = instances.min(elements(layout, info.size - offset));
@@ -237,19 +245,17 @@ pub fn check_geometry(
     }
     let index = buffer(desc.index_buffer).ok_or(GpuError::UnknownId("buffer"))?;
     if index.usage != BufferUsage::Index {
-        return Err(GpuError::Invalid(format!("indices in a {:?} buffer", index.usage)));
+        return Err(gpu_invalid!("indices in a {:?} buffer", index.usage));
     }
     Ok(GeometryRanges { indices: u32::try_from(index.size / 2).unwrap_or(u32::MAX), instances })
 }
 
 /// How many elements of `layout` the `bytes` of a buffer hold.
 fn elements(layout: &VertexBufferLayout, bytes: u64) -> u32 {
-    let end = layout
-        .attributes
-        .iter()
-        .map(|attribute| u64::from(attribute.offset) + attribute.format.stride() as u64)
-        .max()
-        .unwrap_or(0);
+    let mut end = 0u64;
+    for attribute in &layout.attributes {
+        end = end.max(u64::from(attribute.offset) + attribute.format.stride() as u64);
+    }
     if end == 0 {
         return u32::MAX;
     }
@@ -268,8 +274,8 @@ fn elements(layout: &VertexBufferLayout, bytes: u64) -> u32 {
 /// tell theirs equal with one comparison.
 #[derive(Default)]
 pub struct LayoutTags {
-    /// The tag of each set of layouts, by shader.
-    tags: HashMap<ShaderId, Vec<(Vec<VertexBufferLayout>, u32)>>,
+    /// The tag of each `(shader, layouts)` pair.
+    tags: Vec<(ShaderId, Vec<VertexBufferLayout>, u32)>,
     next: u32,
 }
 
@@ -282,13 +288,14 @@ impl LayoutTags {
         I::IntoIter: Clone,
     {
         let layouts = layouts.into_iter();
-        let tags = self.tags.entry(shader).or_default();
-        if let Some(&(_, tag)) = tags.iter().find(|(made, _)| made.iter().eq(layouts.clone())) {
+        if let Some(&(_, _, tag)) =
+            self.tags.iter().find(|(s, made, _)| *s == shader && made.iter().eq(layouts.clone()))
+        {
             return tag;
         }
         let tag = self.next;
         self.next += 1;
-        tags.push((layouts.cloned().collect(), tag));
+        self.tags.push((shader, layouts.cloned().collect(), tag));
         tag
     }
 }
@@ -468,32 +475,33 @@ pub fn check_draw(
     geometry: &GeometryTags,
 ) -> Result<(), GpuError> {
     if targets != Some(pipeline.targets) {
-        return Err(GpuError::Invalid(format!("a pipeline for {:?} in a pass over {targets:?}", pipeline.targets)));
+        return Err(gpu_invalid!("a pipeline for {:?} in a pass over {targets:?}", pipeline.targets));
     }
     if bindings.shader != pipeline.shader {
-        return Err(GpuError::Invalid("bindings of another shader than the pipeline's".to_owned()));
+        return Err(gpu_invalid!("bindings of another shader than the pipeline's"));
     }
     if geometry.layout != pipeline.layout {
-        return Err(GpuError::Invalid("geometry of other vertex layouts than the pipeline's".to_owned()));
+        return Err(gpu_invalid!("geometry of other vertex layouts than the pipeline's"));
     }
     let past = |first: u32, count: u32, limit: u32| u64::from(first) + u64::from(count) > u64::from(limit);
     if draw.index_count > 0 && past(draw.first_index, draw.index_count, geometry.ranges.indices) {
-        return Err(GpuError::Invalid(format!(
+        return Err(gpu_invalid!(
             "{} indices from {} of {}",
-            draw.index_count, draw.first_index, geometry.ranges.indices
-        )));
+            draw.index_count,
+            draw.first_index,
+            geometry.ranges.indices
+        ));
     }
     if draw.instance_count > 0 && past(draw.first_instance, draw.instance_count, geometry.ranges.instances) {
-        return Err(GpuError::Invalid(format!(
+        return Err(gpu_invalid!(
             "{} instances from {} of {}",
-            draw.instance_count, draw.first_instance, geometry.ranges.instances
-        )));
+            draw.instance_count,
+            draw.first_instance,
+            geometry.ranges.instances
+        ));
     }
     if draw.global_index >= bindings.elements {
-        return Err(GpuError::Invalid(format!(
-            "global index {} of {} bound elements",
-            draw.global_index, bindings.elements
-        )));
+        return Err(gpu_invalid!("global index {} of {} bound elements", draw.global_index, bindings.elements));
     }
     Ok(())
 }
@@ -521,7 +529,7 @@ pub fn check_pass(
         let info = texture(attachment.texture).ok_or(GpuError::UnknownId("texture"))?;
         let color = info.format.is_none_or(|format| format.bytes_per_texel().is_some());
         if !info.usage.render_target || !color {
-            return Err(GpuError::Invalid(format!("{label}: the color attachment isn't a color render target")));
+            return Err(gpu_invalid!("{label}: the color attachment isn't a color render target"));
         }
         size = Some(info.size);
         known = info.format.is_some();
@@ -531,15 +539,15 @@ pub fn check_pass(
         let info = texture(attachment.texture).ok_or(GpuError::UnknownId("texture"))?;
         let format = info.format.filter(|format| format.bytes_per_texel().is_none());
         let Some(format) = format.filter(|_| info.usage.render_target) else {
-            return Err(GpuError::Invalid(format!("{label}: the depth attachment isn't a depth render target")));
+            return Err(gpu_invalid!("{label}: the depth attachment isn't a depth render target"));
         };
         if size.is_some_and(|size| size != info.size) {
-            return Err(GpuError::Invalid(format!("{label}: attachments of different sizes")));
+            return Err(gpu_invalid!("{label}: attachments of different sizes"));
         }
         size = Some(info.size);
         targets.depth_stencil = Some(format);
     }
-    let size = size.ok_or_else(|| GpuError::Invalid(format!("{label}: a pass without attachments")))?;
+    let size = size.ok_or_else(|| gpu_invalid!("{label}: a pass without attachments"))?;
     Ok(PassTarget { size, targets: known.then_some(targets) })
 }
 
@@ -554,10 +562,10 @@ pub fn check_mips(desc: &TextureDesc<'_>) -> Result<u32, GpuError> {
     }
     let label = desc.label;
     if !desc.usage.sampled {
-        return Err(GpuError::Invalid(format!("{label}: mips of a texture that isn't sampled")));
+        return Err(gpu_invalid!("{label}: mips of a texture that isn't sampled"));
     }
     if !desc.format.mipmappable() {
-        return Err(GpuError::Unsupported(format!("{label}: mips of a {:?} texture", desc.format)));
+        return Err(gpu_unsupported!("{label}: mips of a {:?} texture", desc.format));
     }
     Ok(desc.mip_level_count())
 }
@@ -589,12 +597,12 @@ impl Readback {
 /// `region` is inside it and not empty.
 pub fn check_readback(info: Option<TextureInfo>, region: TextureRegion) -> Result<Readback, GpuError> {
     let info = info.ok_or(GpuError::UnknownId("texture"))?;
-    let format = info.format.ok_or_else(|| GpuError::Invalid("a readback of a texture of no known format".into()))?;
+    let format = info.format.ok_or_else(|| gpu_invalid!("a readback of a texture of no known format"))?;
     if !info.usage.copy_src {
-        return Err(GpuError::Invalid(format!("a readback of a {format:?} texture that isn't copy_src")));
+        return Err(gpu_invalid!("a readback of a {format:?} texture that isn't copy_src"));
     }
     if region.size.width == 0 || region.size.height == 0 {
-        return Err(GpuError::Invalid(format!("a readback of an empty region, {region:?}")));
+        return Err(gpu_invalid!("a readback of an empty region, {region:?}"));
     }
     let bytes_per_row = region.bytes_per_row(info.size, format)?;
     Ok(Readback { format, bytes_per_row, region })

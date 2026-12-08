@@ -2,15 +2,15 @@
 //! programs.
 
 use mln_gfx::shaders::block::{Block, UniformBlock};
+use mln_gfx::shaders::source::GlslEsDeclarations;
 use mln_gfx::shaders::source::Precision::{self, Low, Medium};
-use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
 use super::ubo::{
     LineDrawableUBO, LineEvaluatedPropsUBO, LineGradientDrawableUBO, LinePatternDrawableUBO, LinePatternTilePropsUBO,
     LineSDFDrawableUBO,
 };
 
-/// The precisions of the members of the lines' evaluated properties.
+/// The precisions of the lines' evaluated properties.
 const LINE_PROPS: [(&Block, Precision, &[&str]); 2] = [
     (LineEvaluatedPropsUBO::BLOCK, Medium, &["gapwidth", "width"]),
     (LineEvaluatedPropsUBO::BLOCK, Low, &["blur", "opacity", "offset", "floorwidth"]),
@@ -90,1042 +90,487 @@ const LINE_GRADIENT_SDF_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
     ..GlslEsDeclarations::DEFAULT
 };
 
-/// The line programs' `LINE_NORMAL_SCALE`.
-macro_rules! line_constants {
+macro_rules! line_vertex_common {
     () => {
-        r#"
-// The maximum allowed miter limit is 2.0 at the moment. The extrude normal is stored
-// in a byte (-128..127). We scale regular normals up to length 63, but there are also
-// "special" normals that have a bigger length (of up to 126 in this case).
-#define LINE_NORMAL_SCALE (1.0 / 63.0)
-"#
+        r"
+#ifndef HAS_UNIFORM_u_blur
+    v_b = unpack_mix_float(a_blur, MLN_ELEM(drawableVector).blur_t);
+#endif
+#ifndef HAS_UNIFORM_u_opacity
+    v_o = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
+#endif
+#ifndef HAS_UNIFORM_u_gapwidth
+    mediump float gw = unpack_mix_float(a_gapwidth, MLN_ELEM(drawableVector).gapwidth_t) * 0.5;
+#else
+    mediump float gw = props.gapwidth * 0.5;
+#endif
+#ifndef HAS_UNIFORM_u_offset
+    mediump float of = -unpack_mix_float(a_offset, MLN_ELEM(drawableVector).offset_t);
+#else
+    lowp float of = -props.offset;
+#endif
+#ifndef HAS_UNIFORM_u_width
+    mediump float wi = unpack_mix_float(a_width, MLN_ELEM(drawableVector).width_t);
+#else
+    mediump float wi = props.width;
+#endif
+    vec4 da = vec4(a_data);
+    highp float tx;
+    gl_Position = LN_GEOM(gw, of, wi, tx);
+#ifdef PROJECTION_GLOBE
+    v_x = tx;
+#endif
+"
     };
 }
 
-pub(crate) const LINE: GlslSource = GlslSource {
-    vertex: concat!(
-        line_constants!(),
+macro_rules! line_sdf_tex_coords {
+    () => {
         r"
-
-MLN_LOC(0) out vec2 v_normal;
-MLN_LOC(1) out vec2 v_width2;
-MLN_LOC(2) out float v_gamma_scale;
-
-#if !defined(HAS_UNIFORM_u_color)
-MLN_LOC(3) out highp vec4 v_color;
+    float ls = line_dist(da);
+#ifdef HAS_UNIFORM_u_dasharray
+    highp vec2 sa = MLN_ELEM(drawableVector).patternscale_a, sb = MLN_ELEM(drawableVector).patternscale_b;
+    highp float ya = MLN_ELEM(drawableVector).tex_y_a, yb = MLN_ELEM(drawableVector).tex_y_b;
+#else
+    highp float ah = MLN_ELEM(drawableVector).atlas_height;
+    highp vec2 sa = vec2(MLN_ELEM(drawableVector).patternscale_a.x / a_dasharray.z, -a_dasharray.y * 0.5 / ah);
+    highp vec2 sb = vec2(MLN_ELEM(drawableVector).patternscale_b.x / a_dasharray.z, sa.y);
+    highp float ya = (a_dasharray.x + 0.5) / ah, yb = ya;
+    v_dw = a_dasharray.z;
 #endif
+    line_sdf_uv(ls, v_n.y, fw, sa, sb, ya, yb, v_ta, v_tb);
+"
+    };
+}
 
-#if !defined(HAS_UNIFORM_u_blur)
-MLN_LOC(4) out lowp float v_blur;
+mln_gfx::glsl_es_pair! {
+    LINE, LINE_ES,
+    vertex_helpers: mln_gfx::glsl_line_vertex!(),
+    vertex: concat!(
+        r"
+MLN_LOC(0) out vec2 v_n;
+MLN_LOC(1) out vec2 v_w;
+MLN_LOC(2) out float v_g;
+#ifndef HAS_UNIFORM_u_color
+MLN_LOC(3) out highp vec4 v_c;
 #endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(5) out lowp float v_opacity;
+#ifndef HAS_UNIFORM_u_blur
+MLN_LOC(4) out lowp float v_b;
 #endif
-
+#ifndef HAS_UNIFORM_u_opacity
+MLN_LOC(5) out lowp float v_o;
+#endif
 #ifdef PROJECTION_GLOBE
-MLN_LOC(6) out highp float v_tile_x;
+MLN_LOC(6) out highp float v_x;
 #endif
-
 void main() {
 #ifndef HAS_UNIFORM_u_color
-    v_color = unpack_mix_color(a_color, MLN_ELEM(drawableVector).color_t);
+    v_c = unpack_mix_color(a_color, MLN_ELEM(drawableVector).color_t);
 #endif
-
-#ifndef HAS_UNIFORM_u_blur
-    v_blur = unpack_mix_float(a_blur, MLN_ELEM(drawableVector).blur_t);
-#endif
-
-#ifndef HAS_UNIFORM_u_opacity
-    v_opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
-#endif
-
-#ifndef HAS_UNIFORM_u_gapwidth
-    mediump float gapwidth = unpack_mix_float(a_gapwidth, MLN_ELEM(drawableVector).gapwidth_t) / 2.0;
-#else
-    mediump float gapwidth = props.gapwidth / 2.0;
-#endif
-
-#ifndef HAS_UNIFORM_u_offset
-    lowp float offset = unpack_mix_float(a_offset, MLN_ELEM(drawableVector).offset_t) * -1.0;
-#else
-    lowp float offset = props.offset * -1.0;
-#endif
-
-#ifndef HAS_UNIFORM_u_width
-    mediump float width = unpack_mix_float(a_width, MLN_ELEM(drawableVector).width_t);
-#else
-    mediump float width = props.width;
-#endif
-
-    // the distance over which the line edge fades out.
-    // Retina devices need a smaller distance to avoid aliasing.
-    float ANTIALIASING = 1.0 / DEVICE_PIXEL_RATIO / 2.0;
-
-    vec2 a_extrude = vec2(a_data.xy) - 128.0;
-    vec2 pos_normal = vec2(a_pos_normal);
-    vec2 pos = floor(pos_normal * 0.5);
-
-    // x is 1 if it's a round cap, 0 otherwise
-    // y is 1 if the normal points up, and -1 if it points down
-    // We store these in the least significant bit of a_pos_normal
-    mediump vec2 normal = pos_normal - 2.0 * pos;
-    normal.y = normal.y * 2.0 - 1.0;
-    v_normal = normal;
-
-    float halfwidth = width / 2.0;
-
-    float inset = gapwidth + (gapwidth > 0.0 ? ANTIALIASING : 0.0);
-    float outset = gapwidth + halfwidth * (gapwidth > 0.0 ? 2.0 : 1.0) + (halfwidth == 0.0 ? 0.0 : ANTIALIASING);
-
-    // Scale the extrusion vector down to a normal and then up by the line width
-    // of this vertex.
-    mediump vec2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
-
-    // Offset the line to the side: along the miter vector of a join, which
-    // every vertex of the join shares, and the vertex's normal elsewhere.
-    mediump vec2 offset2 = offset * vec2(a_offset_normal) * LINE_NORMAL_SCALE * normal.y;
-
-    mediump float ratio = MLN_ELEM(drawableVector).ratio;
-#ifdef PROJECTION_GLOBE
-    float adjustedThickness = projectLineThickness(pos.y);
-    vec4 projected_no_extrude = projectTile(pos + offset2 / ratio * adjustedThickness);
-    vec2 extrudedPos = pos + (offset2 + dist) / ratio * adjustedThickness;
-    gl_Position = projectTile(extrudedPos);
-    v_tile_x = antimeridianClipX(extrudedPos);
-    vec4 projected_extrude = gl_Position - projected_no_extrude;
-#else
-    vec4 projected_extrude = MLN_ELEM(drawableVector).matrix * vec4(dist / ratio, 0.0, 0.0);
-    gl_Position = applyLayerDepth(MLN_ELEM(drawableVector).matrix * vec4(pos + offset2 / ratio, 0.0, 1.0) + projected_extrude);
-#endif
-
-    // calculate how much the perspective view squishes or stretches the extrude
-    float extrude_length_without_perspective = length(dist);
-    float extrude_length_with_perspective = length(projected_extrude.xy / gl_Position.w * paintParams.units_to_pixels);
-    v_gamma_scale = extrude_length_without_perspective / extrude_length_with_perspective;
-
-    v_width2 = vec2(outset, inset);
-}
 ",
+        line_vertex_common!(),
+        "}\n"
     ),
+    fragment_helpers: mln_gfx::glsl_line_fragment!(),
     fragment: r"
-
-MLN_LOC(0) in vec2 v_normal;
-MLN_LOC(1) in vec2 v_width2;
-MLN_LOC(2) in float v_gamma_scale;
-
-#if !defined(HAS_UNIFORM_u_color)
-MLN_LOC(3) in highp vec4 v_color;
+MLN_LOC(0) in vec2 v_n;
+MLN_LOC(1) in vec2 v_w;
+MLN_LOC(2) in float v_g;
+#ifndef HAS_UNIFORM_u_color
+MLN_LOC(3) in highp vec4 v_c;
 #endif
-
-#if !defined(HAS_UNIFORM_u_blur)
-MLN_LOC(4) in lowp float v_blur;
+#ifndef HAS_UNIFORM_u_blur
+MLN_LOC(4) in lowp float v_b;
 #endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(5) in lowp float v_opacity;
+#ifndef HAS_UNIFORM_u_opacity
+MLN_LOC(5) in lowp float v_o;
 #endif
-
 #ifdef PROJECTION_GLOBE
-MLN_LOC(6) in highp float v_tile_x;
+MLN_LOC(6) in highp float v_x;
 #endif
-
 void main() {
 #ifdef PROJECTION_GLOBE
-    if (clippedAtAntimeridian(v_tile_x)) {
-        discard;
-    }
+    if (clippedAtAntimeridian(v_x)) { discard; }
 #endif
-
 #ifdef HAS_UNIFORM_u_color
-    highp vec4 color = props.color;
+    highp vec4 c = props.color;
 #else
-    highp vec4 color = v_color;
+    highp vec4 c = v_c;
 #endif
-
 #ifdef HAS_UNIFORM_u_blur
-    lowp float blur = props.blur;
+    lowp float b = props.blur;
 #else
-    lowp float blur = v_blur;
+    lowp float b = v_b;
 #endif
-
 #ifdef HAS_UNIFORM_u_opacity
-    lowp float opacity = props.opacity;
+    lowp float o = props.opacity;
 #else
-    lowp float opacity = v_opacity;
+    lowp float o = v_o;
 #endif
-
-    // Calculate the distance of the pixel from the line in pixels.
-    float dist = length(v_normal) * v_width2.s;
-
-    // Calculate the antialiasing fade factor. This is either when fading in
-    // the line in case of an offset line (v_width2.t) or when fading out
-    // (v_width2.s)
-    float blur2 = (blur + 1.0 / DEVICE_PIXEL_RATIO) * v_gamma_scale;
-    float alpha = clamp(min(dist - (v_width2.t - blur2), v_width2.s - dist) / blur2, 0.0, 1.0);
-
-    fragColor = color * (alpha * opacity);
+    fragColor = c * (line_alpha(v_n, v_w, v_g, b, DEVICE_PIXEL_RATIO) * o);
 }
 ",
-};
+    declarations: &LINE_DECLARATIONS,
+}
 
-pub(crate) const LINE_ES: GlslEsSource = LINE.es(&LINE_DECLARATIONS);
-
-pub(crate) const LINE_GRADIENT: GlslSource = GlslSource {
+mln_gfx::glsl_es_pair! {
+    LINE_GRADIENT, LINE_GRADIENT_ES,
+    vertex_helpers: mln_gfx::glsl_line_vertex!(),
     vertex: concat!(
-        line_constants!(),
         r"
-
-MLN_LOC(0) out vec2 v_normal;
-MLN_LOC(1) out vec2 v_width2;
-MLN_LOC(2) out float v_gamma_scale;
+MLN_LOC(0) out vec2 v_n;
+MLN_LOC(1) out vec2 v_w;
+MLN_LOC(2) out float v_g;
 MLN_LOC(3) out highp vec2 v_uv;
-
-#if !defined(HAS_UNIFORM_u_blur)
-MLN_LOC(4) out lowp float v_blur;
-#endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(5) out lowp float v_opacity;
-#endif
-
-#ifdef PROJECTION_GLOBE
-MLN_LOC(6) out highp float v_tile_x;
-#endif
-
-void main() {
 #ifndef HAS_UNIFORM_u_blur
-    v_blur = unpack_mix_float(a_blur, MLN_ELEM(drawableVector).blur_t);
+MLN_LOC(4) out lowp float v_b;
 #endif
-
 #ifndef HAS_UNIFORM_u_opacity
-    v_opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
+MLN_LOC(5) out lowp float v_o;
 #endif
-
-#ifndef HAS_UNIFORM_u_gapwidth
-    mediump float gapwidth = unpack_mix_float(a_gapwidth, MLN_ELEM(drawableVector).gapwidth_t) / 2.0;
-#else
-    mediump float gapwidth = props.gapwidth / 2.0;
-#endif
-
-#ifndef HAS_UNIFORM_u_offset
-    lowp float offset = unpack_mix_float(a_offset, MLN_ELEM(drawableVector).offset_t) * -1.0;
-#else
-    lowp float offset = props.offset * -1.0;
-#endif
-
-#ifndef HAS_UNIFORM_u_width
-    mediump float width = unpack_mix_float(a_width, MLN_ELEM(drawableVector).width_t);
-#else
-    mediump float width = props.width;
-#endif
-
-    // the distance over which the line edge fades out.
-    // Retina devices need a smaller distance to avoid aliasing.
-    float ANTIALIASING = 1.0 / DEVICE_PIXEL_RATIO / 2.0;
-
-    vec4 data = vec4(a_data);
-    vec2 a_extrude = data.xy - 128.0;
-    vec2 pos_normal = vec2(a_pos_normal);
-    vec2 pos = floor(pos_normal * 0.5);
-    // Along the row of the tile's color ramp that covers the clipped line.
-    v_uv = vec2(a_progress.x, (a_progress.y + 0.5) / MLN_ELEM(drawableVector).ramp_height);
-
-    // x is 1 if it's a round cap, 0 otherwise
-    // y is 1 if the normal points up, and -1 if it points down
-    // We store these in the least significant bit of a_pos_normal
-    mediump vec2 normal = pos_normal - 2.0 * pos;
-    normal.y = normal.y * 2.0 - 1.0;
-    v_normal = normal;
-
-    float halfwidth = width / 2.0;
-
-    float inset = gapwidth + (gapwidth > 0.0 ? ANTIALIASING : 0.0);
-    float outset = gapwidth + halfwidth * (gapwidth > 0.0 ? 2.0 : 1.0) + (halfwidth == 0.0 ? 0.0 : ANTIALIASING);
-
-    // Scale the extrusion vector down to a normal and then up by the line width
-    // of this vertex.
-    mediump vec2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
-
-    // Offset the line to the side: along the miter vector of a join, which
-    // every vertex of the join shares, and the vertex's normal elsewhere.
-    mediump vec2 offset2 = offset * vec2(a_offset_normal) * LINE_NORMAL_SCALE * normal.y;
-
-    mediump float ratio = MLN_ELEM(drawableVector).ratio;
 #ifdef PROJECTION_GLOBE
-    float adjustedThickness = projectLineThickness(pos.y);
-    vec4 projected_no_extrude = projectTile(pos + offset2 / ratio * adjustedThickness);
-    vec2 extrudedPos = pos + (offset2 + dist) / ratio * adjustedThickness;
-    gl_Position = projectTile(extrudedPos);
-    v_tile_x = antimeridianClipX(extrudedPos);
-    vec4 projected_extrude = gl_Position - projected_no_extrude;
-#else
-    vec4 projected_extrude = MLN_ELEM(drawableVector).matrix * vec4(dist / ratio, 0.0, 0.0);
-    gl_Position = applyLayerDepth(MLN_ELEM(drawableVector).matrix * vec4(pos + offset2 / ratio, 0.0, 1.0) + projected_extrude);
+MLN_LOC(6) out highp float v_x;
 #endif
-
-    // calculate how much the perspective view squishes or stretches the extrude
-    float extrude_length_without_perspective = length(dist);
-    float extrude_length_with_perspective = length(projected_extrude.xy / gl_Position.w * paintParams.units_to_pixels);
-    v_gamma_scale = extrude_length_without_perspective / extrude_length_with_perspective;
-
-    v_width2 = vec2(outset, inset);
-}
+void main() {
 ",
+        line_vertex_common!(),
+        "v_uv = vec2(a_progress.x, (a_progress.y + 0.5) / MLN_ELEM(drawableVector).ramp_height); }\n"
     ),
+    fragment_helpers: mln_gfx::glsl_line_fragment!(),
     fragment: r"
-
-MLN_LOC(0) in vec2 v_normal;
-MLN_LOC(1) in vec2 v_width2;
-MLN_LOC(2) in float v_gamma_scale;
+MLN_LOC(0) in vec2 v_n;
+MLN_LOC(1) in vec2 v_w;
+MLN_LOC(2) in float v_g;
 MLN_LOC(3) in highp vec2 v_uv;
-
-#if !defined(HAS_UNIFORM_u_blur)
-MLN_LOC(4) in lowp float v_blur;
-#endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(5) in lowp float v_opacity;
-#endif
-
-#ifdef PROJECTION_GLOBE
-MLN_LOC(6) in highp float v_tile_x;
-#endif
-
-void main() {
-#ifdef PROJECTION_GLOBE
-    if (clippedAtAntimeridian(v_tile_x)) {
-        discard;
-    }
-#endif
-
-#ifdef HAS_UNIFORM_u_blur
-    lowp float blur = props.blur;
-#else
-    lowp float blur = v_blur;
-#endif
-
-#ifdef HAS_UNIFORM_u_opacity
-    lowp float opacity = props.opacity;
-#else
-    lowp float opacity = v_opacity;
-#endif
-
-    // Calculate the distance of the pixel from the line in pixels.
-    float dist = length(v_normal) * v_width2.s;
-
-    // Calculate the antialiasing fade factor. This is either when fading in
-    // the line in case of an offset line (v_width2.t) or when fading out
-    // (v_width2.s)
-    float blur2 = (blur + 1.0 / DEVICE_PIXEL_RATIO) * v_gamma_scale;
-    float alpha = clamp(min(dist - (v_width2.t - blur2), v_width2.s - dist) / blur2, 0.0, 1.0);
-
-    vec4 color = texture(u_image, v_uv);
-
-    fragColor = color * (alpha * opacity);
-}
-",
-};
-
-pub(crate) const LINE_GRADIENT_ES: GlslEsSource = LINE_GRADIENT.es(&LINE_GRADIENT_DECLARATIONS);
-
-pub(crate) const LINE_PATTERN: GlslSource = GlslSource {
-    vertex: concat!(
-        line_constants!(),
-        r"
-
-MLN_LOC(0) out vec2 v_normal;
-MLN_LOC(1) out vec2 v_width2;
-MLN_LOC(2) out float v_gamma_scale;
-MLN_LOC(3) out float v_linesofar;
-
-#if !defined(HAS_UNIFORM_u_blur)
-MLN_LOC(4) out lowp float v_blur;
-#endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(5) out lowp float v_opacity;
-#endif
-
-#if !defined(HAS_UNIFORM_u_pattern_from)
-MLN_LOC(6) flat out highp vec4 v_pattern_from;
-#endif
-
-#if !defined(HAS_UNIFORM_u_pattern_to)
-MLN_LOC(7) flat out highp vec4 v_pattern_to;
-#endif
-#if !defined(HAS_UNIFORM_u_width)
-MLN_LOC(8) out float v_floorwidth;
-#endif
-
-#ifdef PROJECTION_GLOBE
-MLN_LOC(9) out highp float v_tile_x;
-#endif
-
-void main() {
 #ifndef HAS_UNIFORM_u_blur
-    v_blur = unpack_mix_float(a_blur, MLN_ELEM(drawableVector).blur_t);
+MLN_LOC(4) in lowp float v_b;
 #endif
-
 #ifndef HAS_UNIFORM_u_opacity
-    v_opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
+MLN_LOC(5) in lowp float v_o;
 #endif
-
-#ifndef HAS_UNIFORM_u_gapwidth
-    mediump float gapwidth = unpack_mix_float(a_gapwidth, MLN_ELEM(drawableVector).gapwidth_t) / 2.0;
-#else
-    mediump float gapwidth = props.gapwidth / 2.0;
-#endif
-
-#ifndef HAS_UNIFORM_u_offset
-    lowp float offset = unpack_mix_float(a_offset, MLN_ELEM(drawableVector).offset_t) * -1.0;
-#else
-    lowp float offset = props.offset * -1.0;
-#endif
-
-#ifndef HAS_UNIFORM_u_width
-    mediump float width = unpack_mix_float(a_width, MLN_ELEM(drawableVector).width_t);
-#else
-    mediump float width = props.width;
-#endif
-
-#ifndef HAS_UNIFORM_u_pattern_from
-    v_pattern_from = vec4(a_pattern_from);
-#endif
-
-#ifndef HAS_UNIFORM_u_pattern_to
-    v_pattern_to = vec4(a_pattern_to);
-#endif
-#ifndef HAS_UNIFORM_u_width
-    v_floorwidth = unpack_mix_float(a_width, MLN_ELEM(drawableVector).floorwidth_t);
-#endif
-
-    // the distance over which the line edge fades out.
-    // Retina devices need a smaller distance to avoid aliasing.
-    float ANTIALIASING = 1.0 / DEVICE_PIXEL_RATIO / 2.0;
-    const float LINE_DISTANCE_SCALE = 2.0;
-
-    vec4 data = vec4(a_data);
-    vec2 a_extrude = data.xy - 128.0;
-    vec2 pos_normal = vec2(a_pos_normal);
-    vec2 pos = floor(pos_normal * 0.5);
-
-    // x is 1 if it's a round cap, 0 otherwise
-    // y is 1 if the normal points up, and -1 if it points down
-    // We store these in the least significant bit of a_pos_normal
-    mediump vec2 normal = pos_normal - 2.0 * pos;
-    normal.y = normal.y * 2.0 - 1.0;
-    v_normal = normal;
-
-    float halfwidth = width / 2.0;
-
-    float inset = gapwidth + (gapwidth > 0.0 ? ANTIALIASING : 0.0);
-    float outset = gapwidth + halfwidth * (gapwidth > 0.0 ? 2.0 : 1.0) + (halfwidth == 0.0 ? 0.0 : ANTIALIASING);
-
-    // Scale the extrusion vector down to a normal and then up by the line width
-    // of this vertex.
-    mediump vec2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
-
-    // Offset the line to the side: along the miter vector of a join, which
-    // every vertex of the join shares, and the vertex's normal elsewhere.
-    mediump vec2 offset2 = offset * vec2(a_offset_normal) * LINE_NORMAL_SCALE * normal.y;
-
-    mediump float ratio = MLN_ELEM(drawableVector).ratio;
 #ifdef PROJECTION_GLOBE
-    float adjustedThickness = projectLineThickness(pos.y);
-    vec4 projected_no_extrude = projectTile(pos + offset2 / ratio * adjustedThickness);
-    vec2 extrudedPos = pos + (offset2 + dist) / ratio * adjustedThickness;
-    gl_Position = projectTile(extrudedPos);
-    v_tile_x = antimeridianClipX(extrudedPos);
-    vec4 projected_extrude = gl_Position - projected_no_extrude;
-#else
-    vec4 projected_extrude = MLN_ELEM(drawableVector).matrix * vec4(dist / ratio, 0.0, 0.0);
-    gl_Position = applyLayerDepth(MLN_ELEM(drawableVector).matrix * vec4(pos + offset2 / ratio, 0.0, 1.0) + projected_extrude);
+MLN_LOC(6) in highp float v_x;
 #endif
-
-    // calculate how much the perspective view squishes or stretches the extrude
-    float extrude_length_without_perspective = length(dist);
-    float extrude_length_with_perspective = length(projected_extrude.xy / gl_Position.w * paintParams.units_to_pixels);
-    v_gamma_scale = extrude_length_without_perspective / extrude_length_with_perspective;
-
-    v_width2 = vec2(outset, inset);
-    v_linesofar = (floor(data.z / 4.0) + data.w * 64.0) * LINE_DISTANCE_SCALE;
+void main() {
+#ifdef PROJECTION_GLOBE
+    if (clippedAtAntimeridian(v_x)) { discard; }
+#endif
+#ifdef HAS_UNIFORM_u_blur
+    lowp float b = props.blur;
+#else
+    lowp float b = v_b;
+#endif
+#ifdef HAS_UNIFORM_u_opacity
+    lowp float o = props.opacity;
+#else
+    lowp float o = v_o;
+#endif
+    fragColor = texture(u_image, v_uv) * (line_alpha(v_n, v_w, v_g, b, DEVICE_PIXEL_RATIO) * o);
 }
 ",
+    declarations: &LINE_GRADIENT_DECLARATIONS,
+}
+
+mln_gfx::glsl_es_pair! {
+    LINE_PATTERN, LINE_PATTERN_ES,
+    vertex_helpers: mln_gfx::glsl_line_vertex!(),
+    vertex: concat!(
+        r"
+MLN_LOC(0) out vec2 v_n;
+MLN_LOC(1) out vec2 v_w;
+MLN_LOC(2) out float v_g;
+MLN_LOC(3) out float v_ls;
+#ifndef HAS_UNIFORM_u_blur
+MLN_LOC(4) out lowp float v_b;
+#endif
+#ifndef HAS_UNIFORM_u_opacity
+MLN_LOC(5) out lowp float v_o;
+#endif
+#ifndef HAS_UNIFORM_u_pattern_from
+MLN_LOC(6) flat out highp vec4 v_pf;
+#endif
+#ifndef HAS_UNIFORM_u_pattern_to
+MLN_LOC(7) flat out highp vec4 v_pt;
+#endif
+#ifndef HAS_UNIFORM_u_width
+MLN_LOC(8) out float v_fw;
+#endif
+#ifdef PROJECTION_GLOBE
+MLN_LOC(9) out highp float v_x;
+#endif
+void main() {
+#ifndef HAS_UNIFORM_u_pattern_from
+    v_pf = vec4(a_pattern_from);
+#endif
+#ifndef HAS_UNIFORM_u_pattern_to
+    v_pt = vec4(a_pattern_to);
+#endif
+#ifndef HAS_UNIFORM_u_width
+    v_fw = unpack_mix_float(a_width, MLN_ELEM(drawableVector).floorwidth_t);
+#endif
+",
+        line_vertex_common!(),
+        "v_ls = line_dist(da); }\n"
     ),
+    fragment_helpers: mln_gfx::glsl_line_fragment!(),
     fragment: r"#ifdef GL_ES
 precision highp float;
 #endif
-
-MLN_LOC(0) in vec2 v_normal;
-MLN_LOC(1) in vec2 v_width2;
-MLN_LOC(2) in float v_gamma_scale;
-MLN_LOC(3) in float v_linesofar;
-
-#if !defined(HAS_UNIFORM_u_blur)
-MLN_LOC(4) in lowp float v_blur;
+MLN_LOC(0) in vec2 v_n;
+MLN_LOC(1) in vec2 v_w;
+MLN_LOC(2) in float v_g;
+MLN_LOC(3) in float v_ls;
+#ifndef HAS_UNIFORM_u_blur
+MLN_LOC(4) in lowp float v_b;
 #endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(5) in lowp float v_opacity;
+#ifndef HAS_UNIFORM_u_opacity
+MLN_LOC(5) in lowp float v_o;
 #endif
-
-#if !defined(HAS_UNIFORM_u_pattern_from)
-MLN_LOC(6) flat in highp vec4 v_pattern_from;
+#ifndef HAS_UNIFORM_u_pattern_from
+MLN_LOC(6) flat in highp vec4 v_pf;
 #endif
-
-#if !defined(HAS_UNIFORM_u_pattern_to)
-MLN_LOC(7) flat in highp vec4 v_pattern_to;
+#ifndef HAS_UNIFORM_u_pattern_to
+MLN_LOC(7) flat in highp vec4 v_pt;
 #endif
-#if !defined(HAS_UNIFORM_u_width)
-MLN_LOC(8) in float v_floorwidth;
+#ifndef HAS_UNIFORM_u_width
+MLN_LOC(8) in float v_fw;
 #endif
-
 #ifdef PROJECTION_GLOBE
-MLN_LOC(9) in highp float v_tile_x;
+MLN_LOC(9) in highp float v_x;
 #endif
-
 void main() {
 #ifdef PROJECTION_GLOBE
-    if (clippedAtAntimeridian(v_tile_x)) {
-        discard;
-    }
+    if (clippedAtAntimeridian(v_x)) { discard; }
 #endif
-
 #ifdef HAS_UNIFORM_u_blur
-    lowp float blur = props.blur;
+    lowp float b = props.blur;
 #else
-    lowp float blur = v_blur;
+    lowp float b = v_b;
 #endif
-
 #ifdef HAS_UNIFORM_u_opacity
-    lowp float opacity = props.opacity;
+    lowp float o = props.opacity;
 #else
-    lowp float opacity = v_opacity;
+    lowp float o = v_o;
 #endif
-
 #ifdef HAS_UNIFORM_u_pattern_from
-    highp vec4 pattern_from = MLN_ELEM(tilePropsVector).pattern_from;
+    highp vec4 pf = MLN_ELEM(tilePropsVector).pattern_from;
 #else
-    highp vec4 pattern_from = v_pattern_from;
+    highp vec4 pf = v_pf;
 #endif
-
 #ifdef HAS_UNIFORM_u_pattern_to
-    highp vec4 pattern_to = MLN_ELEM(tilePropsVector).pattern_to;
+    highp vec4 pt = MLN_ELEM(tilePropsVector).pattern_to;
 #else
-    highp vec4 pattern_to = v_pattern_to;
+    highp vec4 pt = v_pt;
 #endif
-
-    vec2 pattern_tl_a = pattern_from.xy;
-    vec2 pattern_br_a = pattern_from.zw;
-    vec2 pattern_tl_b = pattern_to.xy;
-    vec2 pattern_br_b = pattern_to.zw;
-
-    vec4 tile_scale = MLN_ELEM(tilePropsVector).scale;
-    float pixelRatio = tile_scale.x;
-    float tileZoomRatio = tile_scale.y;
-    float fromScale = tile_scale.z;
-    float toScale = tile_scale.w;
-
-    vec2 display_size_a = vec2((pattern_br_a.x - pattern_tl_a.x) / pixelRatio, (pattern_br_a.y - pattern_tl_a.y) / pixelRatio);
-    vec2 display_size_b = vec2((pattern_br_b.x - pattern_tl_b.x) / pixelRatio, (pattern_br_b.y - pattern_tl_b.y) / pixelRatio);
-
-    vec2 pattern_size_a = vec2(display_size_a.x * fromScale / tileZoomRatio, display_size_a.y);
-    vec2 pattern_size_b = vec2(display_size_b.x * toScale / tileZoomRatio, display_size_b.y);
-
-#if defined(HAS_UNIFORM_u_width)
-    float floorwidth = props.floorwidth;
+#ifdef HAS_UNIFORM_u_width
+    float fw = props.floorwidth;
 #else
-    float floorwidth = v_floorwidth;
+    float fw = v_fw;
 #endif
-    float aspect_a = display_size_a.y / floorwidth;
-    float aspect_b = display_size_b.y / floorwidth;
-
-    // Calculate the distance of the pixel from the line in pixels.
-    float dist = length(v_normal) * v_width2.x;
-
-    // Calculate the antialiasing fade factor. This is either when fading in
-    // the line in case of an offset line (v_width2.y) or when fading out
-    // (v_width2.x)
-    float blur2 = (blur + 1.0 / DEVICE_PIXEL_RATIO) * v_gamma_scale;
-    float alpha = clamp(min(dist - (v_width2.y - blur2), v_width2.x - dist) / blur2, 0.0, 1.0);
-
-    float y = 0.5 * v_normal.y + 0.5;
-
-    vec2 texel_size = 1.0 / MLN_ELEM(tilePropsVector).texsize;
-    vec2 half_texel = 0.5 * texel_size;
-    float fade = MLN_ELEM(tilePropsVector).fade;
-    // A crossfade at 0 or 1 shows one pattern, so skip the other.
-    vec4 color_a = vec4(0.0);
-    if (fade < 1.0) {
-        float x_a = mod(v_linesofar / pattern_size_a.x * aspect_a, 1.0);
-        highp vec2 pos_a = atlas_pos((pattern_tl_a - 1.0) * texel_size, (pattern_br_a - pattern_tl_a + 2.0) * texel_size * vec2(x_a, y));
-        pos_a = clamp(pos_a, (pattern_tl_a - 1.0) * texel_size + half_texel, (pattern_br_a + 1.0) * texel_size - half_texel);
-        color_a = texture(u_image, pos_a);
-    }
-    vec4 color_b = vec4(0.0);
-    if (fade > 0.0) {
-        float x_b = mod(v_linesofar / pattern_size_b.x * aspect_b, 1.0);
-        highp vec2 pos_b = atlas_pos((pattern_tl_b - 1.0) * texel_size, (pattern_br_b - pattern_tl_b + 2.0) * texel_size * vec2(x_b, y));
-        pos_b = clamp(pos_b, (pattern_tl_b - 1.0) * texel_size + half_texel, (pattern_br_b + 1.0) * texel_size - half_texel);
-        color_b = texture(u_image, pos_b);
-    }
-
-    vec4 color = mix(color_a, color_b, fade);
-
-    fragColor = color * (alpha * opacity);
+    vec4 sc = MLN_ELEM(tilePropsVector).scale;
+    float y = 0.5 * v_n.y + 0.5, f = MLN_ELEM(tilePropsVector).fade;
+    vec2 ts = 1.0 / MLN_ELEM(tilePropsVector).texsize;
+    vec4 ca = vec4(0.0), cb = vec4(0.0);
+    if (f < 1.0) { ca = texture(u_image, line_pat_uv(v_ls, pf, y, sc.x, sc.y, sc.z, fw, ts)); }
+    if (f > 0.0) { cb = texture(u_image, line_pat_uv(v_ls, pt, y, sc.x, sc.y, sc.w, fw, ts)); }
+    fragColor = mix(ca, cb, f) * (line_alpha(v_n, v_w, v_g, b, DEVICE_PIXEL_RATIO) * o);
 }
 ",
-};
+    declarations: &LINE_PATTERN_DECLARATIONS,
+}
 
-pub(crate) const LINE_PATTERN_ES: GlslEsSource = LINE_PATTERN.es(&LINE_PATTERN_DECLARATIONS);
-
-pub(crate) const LINE_SDF: GlslSource = GlslSource {
+mln_gfx::glsl_es_pair! {
+    LINE_SDF, LINE_SDF_ES,
+    vertex_helpers: mln_gfx::glsl_line_vertex!(),
     vertex: concat!(
-        line_constants!(),
         r"
-
-MLN_LOC(0) out vec2 v_normal;
-MLN_LOC(1) out vec2 v_width2;
-MLN_LOC(2) out float v_gamma_scale;
-MLN_LOC(3) out highp vec2 v_tex_a;
-MLN_LOC(4) out highp vec2 v_tex_b;
-
-#if !defined(HAS_UNIFORM_u_color)
-MLN_LOC(5) out highp vec4 v_color;
+MLN_LOC(0) out vec2 v_n;
+MLN_LOC(1) out vec2 v_w;
+MLN_LOC(2) out float v_g;
+MLN_LOC(3) out highp vec2 v_ta;
+MLN_LOC(4) out highp vec2 v_tb;
+#ifndef HAS_UNIFORM_u_color
+MLN_LOC(5) out highp vec4 v_c;
 #endif
-
-#if !defined(HAS_UNIFORM_u_blur)
-MLN_LOC(6) out lowp float v_blur;
+#ifndef HAS_UNIFORM_u_blur
+MLN_LOC(6) out lowp float v_b;
 #endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(7) out lowp float v_opacity;
+#ifndef HAS_UNIFORM_u_opacity
+MLN_LOC(7) out lowp float v_o;
 #endif
-
-#if !defined(HAS_UNIFORM_u_floorwidth)
-MLN_LOC(8) out lowp float v_floorwidth;
+#ifndef HAS_UNIFORM_u_floorwidth
+MLN_LOC(8) out lowp float v_fw;
 #endif
-
 #ifdef PROJECTION_GLOBE
-MLN_LOC(9) out highp float v_tile_x;
+MLN_LOC(9) out highp float v_x;
 #endif
-
-#if !defined(HAS_UNIFORM_u_dasharray)
-MLN_LOC(10) flat out highp float v_dash_width;
+#ifndef HAS_UNIFORM_u_dasharray
+MLN_LOC(10) flat out highp float v_dw;
 #endif
-
 void main() {
 #ifndef HAS_UNIFORM_u_color
-    v_color = unpack_mix_color(a_color, MLN_ELEM(drawableVector).color_t);
+    v_c = unpack_mix_color(a_color, MLN_ELEM(drawableVector).color_t);
 #endif
-
-#ifndef HAS_UNIFORM_u_blur
-    v_blur = unpack_mix_float(a_blur, MLN_ELEM(drawableVector).blur_t);
-#endif
-
-#ifndef HAS_UNIFORM_u_opacity
-    v_opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
-#endif
-
 #ifndef HAS_UNIFORM_u_floorwidth
-    lowp float floorwidth = unpack_mix_float(a_floorwidth, MLN_ELEM(drawableVector).floorwidth_t);
-    v_floorwidth = floorwidth;
+    lowp float fw = unpack_mix_float(a_floorwidth, MLN_ELEM(drawableVector).floorwidth_t);
+    v_fw = fw;
 #else
-    lowp float floorwidth = props.floorwidth;
+    lowp float fw = props.floorwidth;
 #endif
-
-#ifndef HAS_UNIFORM_u_offset
-    lowp float offset = unpack_mix_float(a_offset, MLN_ELEM(drawableVector).offset_t) * -1.0;
-#else
-    lowp float offset = props.offset * -1.0;
-#endif
-
-#ifndef HAS_UNIFORM_u_width
-    mediump float width = unpack_mix_float(a_width, MLN_ELEM(drawableVector).width_t);
-#else
-    mediump float width = props.width;
-#endif
-
-#ifndef HAS_UNIFORM_u_gapwidth
-    mediump float gapwidth = unpack_mix_float(a_gapwidth, MLN_ELEM(drawableVector).gapwidth_t) / 2.0;
-#else
-    mediump float gapwidth = props.gapwidth / 2.0;
-#endif
-
-    // the distance over which the line edge fades out.
-    // Retina devices need a smaller distance to avoid aliasing.
-    float ANTIALIASING = 1.0 / DEVICE_PIXEL_RATIO / 2.0;
-    const float LINE_DISTANCE_SCALE = 2.0;
-
-    vec4 data = vec4(a_data);
-    vec2 a_extrude = data.xy - 128.0;
-    float linesofar = (floor(data.z / 4.0) + data.w * 64.0) * LINE_DISTANCE_SCALE;
-    vec2 pos_normal = vec2(a_pos_normal);
-    vec2 pos = floor(pos_normal * 0.5);
-
-    // x is 1 if it's a round cap, 0 otherwise
-    // y is 1 if the normal points up, and -1 if it points down
-    // We store these in the least significant bit of a_pos_normal
-    mediump vec2 normal = pos_normal - 2.0 * pos;
-    normal.y = normal.y * 2.0 - 1.0;
-    v_normal = normal;
-
-    float halfwidth = width / 2.0;
-
-    float inset = gapwidth + (gapwidth > 0.0 ? ANTIALIASING : 0.0);
-    float outset = gapwidth + halfwidth * (gapwidth > 0.0 ? 2.0 : 1.0) + (halfwidth == 0.0 ? 0.0 : ANTIALIASING);
-
-    // Scale the extrusion vector down to a normal and then up by the line width
-    // of this vertex.
-    mediump vec2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
-
-    // Offset the line to the side: along the miter vector of a join, which
-    // every vertex of the join shares, and the vertex's normal elsewhere.
-    mediump vec2 offset2 = offset * vec2(a_offset_normal) * LINE_NORMAL_SCALE * normal.y;
-
-    mediump float ratio = MLN_ELEM(drawableVector).ratio;
-#ifdef PROJECTION_GLOBE
-    float adjustedThickness = projectLineThickness(pos.y);
-    vec4 projected_no_extrude = projectTile(pos + offset2 / ratio * adjustedThickness);
-    vec2 extrudedPos = pos + (offset2 + dist) / ratio * adjustedThickness;
-    gl_Position = projectTile(extrudedPos);
-    v_tile_x = antimeridianClipX(extrudedPos);
-    vec4 projected_extrude = gl_Position - projected_no_extrude;
-#else
-    vec4 projected_extrude = MLN_ELEM(drawableVector).matrix * vec4(dist / ratio, 0.0, 0.0);
-    gl_Position = applyLayerDepth(MLN_ELEM(drawableVector).matrix * vec4(pos + offset2 / ratio, 0.0, 1.0) + projected_extrude);
-#endif
-
-    // calculate how much the perspective view squishes or stretches the extrude
-    float extrude_length_without_perspective = length(dist);
-    float extrude_length_with_perspective = length(projected_extrude.xy / gl_Position.w * paintParams.units_to_pixels);
-    v_gamma_scale = extrude_length_without_perspective / extrude_length_with_perspective;
-
-    v_width2 = vec2(outset, inset);
-
-#ifdef HAS_UNIFORM_u_dasharray
-    highp vec2 patternscale_a = MLN_ELEM(drawableVector).patternscale_a;
-    highp vec2 patternscale_b = MLN_ELEM(drawableVector).patternscale_b;
-    highp float tex_y_a = MLN_ELEM(drawableVector).tex_y_a;
-    highp float tex_y_b = MLN_ELEM(drawableVector).tex_y_b;
-#else
-    // The dash attribute: the pattern's middle row, row span and length.
-    highp float atlas_height = MLN_ELEM(drawableVector).atlas_height;
-    highp vec2 patternscale_a = vec2(MLN_ELEM(drawableVector).patternscale_a.x / a_dasharray.z, -a_dasharray.y / 2.0 / atlas_height);
-    highp vec2 patternscale_b = vec2(MLN_ELEM(drawableVector).patternscale_b.x / a_dasharray.z, patternscale_a.y);
-    highp float tex_y_a = (a_dasharray.x + 0.5) / atlas_height;
-    highp float tex_y_b = tex_y_a;
-    v_dash_width = a_dasharray.z;
-#endif
-    v_tex_a = vec2(linesofar * patternscale_a.x / floorwidth, normal.y * patternscale_a.y + tex_y_a);
-    v_tex_b = vec2(linesofar * patternscale_b.x / floorwidth, normal.y * patternscale_b.y + tex_y_b);
-}
 ",
+        line_vertex_common!(),
+        line_sdf_tex_coords!(),
+        "}\n"
     ),
+    fragment_helpers: mln_gfx::glsl_line_fragment!(),
     fragment: r"
-
-MLN_LOC(0) in vec2 v_normal;
-MLN_LOC(1) in vec2 v_width2;
-MLN_LOC(2) in float v_gamma_scale;
-MLN_LOC(3) in highp vec2 v_tex_a;
-MLN_LOC(4) in highp vec2 v_tex_b;
-
-#if !defined(HAS_UNIFORM_u_color)
-MLN_LOC(5) in highp vec4 v_color;
+MLN_LOC(0) in vec2 v_n;
+MLN_LOC(1) in vec2 v_w;
+MLN_LOC(2) in float v_g;
+MLN_LOC(3) in highp vec2 v_ta;
+MLN_LOC(4) in highp vec2 v_tb;
+#ifndef HAS_UNIFORM_u_color
+MLN_LOC(5) in highp vec4 v_c;
 #endif
-
-#if !defined(HAS_UNIFORM_u_blur)
-MLN_LOC(6) in lowp float v_blur;
+#ifndef HAS_UNIFORM_u_blur
+MLN_LOC(6) in lowp float v_b;
 #endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(7) in lowp float v_opacity;
+#ifndef HAS_UNIFORM_u_opacity
+MLN_LOC(7) in lowp float v_o;
 #endif
-
-#if !defined(HAS_UNIFORM_u_floorwidth)
-MLN_LOC(8) in lowp float v_floorwidth;
+#ifndef HAS_UNIFORM_u_floorwidth
+MLN_LOC(8) in lowp float v_fw;
 #endif
-
 #ifdef PROJECTION_GLOBE
-MLN_LOC(9) in highp float v_tile_x;
+MLN_LOC(9) in highp float v_x;
 #endif
-
-#if !defined(HAS_UNIFORM_u_dasharray)
-MLN_LOC(10) flat in highp float v_dash_width;
+#ifndef HAS_UNIFORM_u_dasharray
+MLN_LOC(10) flat in highp float v_dw;
 #endif
-
 void main() {
 #ifdef PROJECTION_GLOBE
-    if (clippedAtAntimeridian(v_tile_x)) {
-        discard;
-    }
+    if (clippedAtAntimeridian(v_x)) { discard; }
 #endif
-
 #ifdef HAS_UNIFORM_u_color
-    highp vec4 color = props.color;
+    highp vec4 c = props.color;
 #else
-    highp vec4 color = v_color;
+    highp vec4 c = v_c;
 #endif
-
 #ifdef HAS_UNIFORM_u_blur
-    lowp float blur = props.blur;
+    lowp float b = props.blur;
 #else
-    lowp float blur = v_blur;
+    lowp float b = v_b;
 #endif
-
 #ifdef HAS_UNIFORM_u_opacity
-    lowp float opacity = props.opacity;
+    lowp float o = props.opacity;
 #else
-    lowp float opacity = v_opacity;
+    lowp float o = v_o;
 #endif
-
 #ifdef HAS_UNIFORM_u_floorwidth
-    lowp float floorwidth = props.floorwidth;
+    lowp float fw = props.floorwidth;
 #else
-    lowp float floorwidth = v_floorwidth;
+    lowp float fw = v_fw;
 #endif
-
-    // Calculate the distance of the pixel from the line in pixels.
-    float dist = length(v_normal) * v_width2.x;
-
-    // Calculate the antialiasing fade factor. This is either when fading in the
-    // line in case of an offset line (`v_width2.y`) or when fading out (`v_width2.x`)
-    float blur2 = (blur + 1.0 / DEVICE_PIXEL_RATIO) * v_gamma_scale;
-
-    float sdfdist_a = texture(u_image, v_tex_a).a;
-    float sdfdist_b = texture(u_image, v_tex_b).a;
-    float sdfdist = mix(sdfdist_a, sdfdist_b, MLN_ELEM(tilePropsVector).mix);
 #ifdef HAS_UNIFORM_u_dasharray
-    highp float sdfgamma = MLN_ELEM(tilePropsVector).sdfgamma;
+    highp float sg = MLN_ELEM(tilePropsVector).sdfgamma;
 #else
-    highp float sdfgamma = MLN_ELEM(tilePropsVector).sdfgamma / v_dash_width;
+    highp float sg = MLN_ELEM(tilePropsVector).sdfgamma / v_dw;
 #endif
-    float alpha = clamp(min(dist - (v_width2.y - blur2), v_width2.x - dist) / blur2, 0.0, 1.0) *
-                  smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
-
-    fragColor = color * (alpha * opacity);
+    float a = line_sdf_a(v_n, v_w, v_g, b, DEVICE_PIXEL_RATIO, texture(u_image, v_ta).a, texture(u_image, v_tb).a, MLN_ELEM(tilePropsVector).mix, sg, fw);
+    fragColor = c * (a * o);
 }
 ",
-};
+    declarations: &LINE_SDF_DECLARATIONS,
+}
 
-pub(crate) const LINE_SDF_ES: GlslEsSource = LINE_SDF.es(&LINE_SDF_DECLARATIONS);
-
-pub(crate) const LINE_GRADIENT_SDF: GlslSource = GlslSource {
+mln_gfx::glsl_es_pair! {
+    LINE_GRADIENT_SDF, LINE_GRADIENT_SDF_ES,
+    vertex_helpers: mln_gfx::glsl_line_vertex!(),
     vertex: concat!(
-        line_constants!(),
         r"
-
-MLN_LOC(0) out vec2 v_normal;
-MLN_LOC(1) out vec2 v_width2;
-MLN_LOC(2) out float v_gamma_scale;
-MLN_LOC(3) out highp vec2 v_tex_a;
-MLN_LOC(4) out highp vec2 v_tex_b;
+MLN_LOC(0) out vec2 v_n;
+MLN_LOC(1) out vec2 v_w;
+MLN_LOC(2) out float v_g;
+MLN_LOC(3) out highp vec2 v_ta;
+MLN_LOC(4) out highp vec2 v_tb;
 MLN_LOC(5) out highp vec2 v_uv;
-
-#if !defined(HAS_UNIFORM_u_blur)
-MLN_LOC(6) out lowp float v_blur;
-#endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(7) out lowp float v_opacity;
-#endif
-
-#if !defined(HAS_UNIFORM_u_floorwidth)
-MLN_LOC(8) out lowp float v_floorwidth;
-#endif
-
-#ifdef PROJECTION_GLOBE
-MLN_LOC(9) out highp float v_tile_x;
-#endif
-
-#if !defined(HAS_UNIFORM_u_dasharray)
-MLN_LOC(10) flat out highp float v_dash_width;
-#endif
-
-void main() {
 #ifndef HAS_UNIFORM_u_blur
-    v_blur = unpack_mix_float(a_blur, MLN_ELEM(drawableVector).blur_t);
+MLN_LOC(6) out lowp float v_b;
 #endif
-
 #ifndef HAS_UNIFORM_u_opacity
-    v_opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
+MLN_LOC(7) out lowp float v_o;
 #endif
-
 #ifndef HAS_UNIFORM_u_floorwidth
-    lowp float floorwidth = unpack_mix_float(a_floorwidth, MLN_ELEM(drawableVector).floorwidth_t);
-    v_floorwidth = floorwidth;
-#else
-    lowp float floorwidth = props.floorwidth;
+MLN_LOC(8) out lowp float v_fw;
 #endif
-
-#ifndef HAS_UNIFORM_u_offset
-    mediump float offset = unpack_mix_float(a_offset, MLN_ELEM(drawableVector).offset_t) * -1.0;
-#else
-    lowp float offset = props.offset * -1.0;
-#endif
-
-#ifndef HAS_UNIFORM_u_width
-    mediump float width = unpack_mix_float(a_width, MLN_ELEM(drawableVector).width_t);
-#else
-    mediump float width = props.width;
-#endif
-
-#ifndef HAS_UNIFORM_u_gapwidth
-    mediump float gapwidth = unpack_mix_float(a_gapwidth, MLN_ELEM(drawableVector).gapwidth_t) / 2.0;
-#else
-    mediump float gapwidth = props.gapwidth / 2.0;
-#endif
-
-    // the distance over which the line edge fades out.
-    // Retina devices need a smaller distance to avoid aliasing.
-    float ANTIALIASING = 1.0 / DEVICE_PIXEL_RATIO / 2.0;
-    const float LINE_DISTANCE_SCALE = 2.0;
-
-    vec4 data = vec4(a_data);
-    vec2 a_extrude = data.xy - 128.0;
-    float linesofar = (floor(data.z / 4.0) + data.w * 64.0) * LINE_DISTANCE_SCALE;
-    // Along the row of the tile's color ramp that covers the clipped line.
-    v_uv = vec2(a_progress.x, (a_progress.y + 0.5) / MLN_ELEM(drawableVector).ramp_height);
-    vec2 pos_normal = vec2(a_pos_normal);
-    vec2 pos = floor(pos_normal * 0.5);
-
-    // x is 1 if it's a round cap, 0 otherwise
-    // y is 1 if the normal points up, and -1 if it points down
-    // We store these in the least significant bit of a_pos_normal
-    mediump vec2 normal = pos_normal - 2.0 * pos;
-    normal.y = normal.y * 2.0 - 1.0;
-    v_normal = normal;
-
-    float halfwidth = width / 2.0;
-
-    float inset = gapwidth + (gapwidth > 0.0 ? ANTIALIASING : 0.0);
-    float outset = gapwidth + halfwidth * (gapwidth > 0.0 ? 2.0 : 1.0) + (halfwidth == 0.0 ? 0.0 : ANTIALIASING);
-
-    // Scale the extrusion vector down to a normal and then up by the line width
-    // of this vertex.
-    mediump vec2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
-
-    // Offset the line to the side: along the miter vector of a join, which
-    // every vertex of the join shares, and the vertex's normal elsewhere.
-    mediump vec2 offset2 = offset * vec2(a_offset_normal) * LINE_NORMAL_SCALE * normal.y;
-
-    mediump float ratio = MLN_ELEM(drawableVector).ratio;
 #ifdef PROJECTION_GLOBE
-    float adjustedThickness = projectLineThickness(pos.y);
-    vec4 projected_no_extrude = projectTile(pos + offset2 / ratio * adjustedThickness);
-    vec2 extrudedPos = pos + (offset2 + dist) / ratio * adjustedThickness;
-    gl_Position = projectTile(extrudedPos);
-    v_tile_x = antimeridianClipX(extrudedPos);
-    vec4 projected_extrude = gl_Position - projected_no_extrude;
-#else
-    vec4 projected_extrude = MLN_ELEM(drawableVector).matrix * vec4(dist / ratio, 0.0, 0.0);
-    gl_Position = applyLayerDepth(MLN_ELEM(drawableVector).matrix * vec4(pos + offset2 / ratio, 0.0, 1.0) + projected_extrude);
+MLN_LOC(9) out highp float v_x;
 #endif
-
-    // calculate how much the perspective view squishes or stretches the extrude
-    float extrude_length_without_perspective = length(dist);
-    float extrude_length_with_perspective = length(projected_extrude.xy / gl_Position.w * paintParams.units_to_pixels);
-    v_gamma_scale = extrude_length_without_perspective / extrude_length_with_perspective;
-
-    v_width2 = vec2(outset, inset);
-
-#ifdef HAS_UNIFORM_u_dasharray
-    highp vec2 patternscale_a = MLN_ELEM(drawableVector).patternscale_a;
-    highp vec2 patternscale_b = MLN_ELEM(drawableVector).patternscale_b;
-    highp float tex_y_a = MLN_ELEM(drawableVector).tex_y_a;
-    highp float tex_y_b = MLN_ELEM(drawableVector).tex_y_b;
-#else
-    // The dash attribute: the pattern's middle row, row span and length.
-    highp float atlas_height = MLN_ELEM(drawableVector).atlas_height;
-    highp vec2 patternscale_a = vec2(MLN_ELEM(drawableVector).patternscale_a.x / a_dasharray.z, -a_dasharray.y / 2.0 / atlas_height);
-    highp vec2 patternscale_b = vec2(MLN_ELEM(drawableVector).patternscale_b.x / a_dasharray.z, patternscale_a.y);
-    highp float tex_y_a = (a_dasharray.x + 0.5) / atlas_height;
-    highp float tex_y_b = tex_y_a;
-    v_dash_width = a_dasharray.z;
+#ifndef HAS_UNIFORM_u_dasharray
+MLN_LOC(10) flat out highp float v_dw;
 #endif
-    v_tex_a = vec2(linesofar * patternscale_a.x / floorwidth, normal.y * patternscale_a.y + tex_y_a);
-    v_tex_b = vec2(linesofar * patternscale_b.x / floorwidth, normal.y * patternscale_b.y + tex_y_b);
-}
+void main() {
+#ifndef HAS_UNIFORM_u_floorwidth
+    lowp float fw = unpack_mix_float(a_floorwidth, MLN_ELEM(drawableVector).floorwidth_t);
+    v_fw = fw;
+#else
+    lowp float fw = props.floorwidth;
+#endif
 ",
+        line_vertex_common!(),
+        line_sdf_tex_coords!(),
+        "v_uv = vec2(a_progress.x, (a_progress.y + 0.5) / MLN_ELEM(drawableVector).ramp_height); }\n"
     ),
+    fragment_helpers: mln_gfx::glsl_line_fragment!(),
     fragment: r"
-
-MLN_LOC(0) in vec2 v_normal;
-MLN_LOC(1) in vec2 v_width2;
-MLN_LOC(2) in float v_gamma_scale;
-MLN_LOC(3) in highp vec2 v_tex_a;
-MLN_LOC(4) in highp vec2 v_tex_b;
+MLN_LOC(0) in vec2 v_n;
+MLN_LOC(1) in vec2 v_w;
+MLN_LOC(2) in float v_g;
+MLN_LOC(3) in highp vec2 v_ta;
+MLN_LOC(4) in highp vec2 v_tb;
 MLN_LOC(5) in highp vec2 v_uv;
-
-#if !defined(HAS_UNIFORM_u_blur)
-MLN_LOC(6) in lowp float v_blur;
+#ifndef HAS_UNIFORM_u_blur
+MLN_LOC(6) in lowp float v_b;
 #endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(7) in lowp float v_opacity;
+#ifndef HAS_UNIFORM_u_opacity
+MLN_LOC(7) in lowp float v_o;
 #endif
-
-#if !defined(HAS_UNIFORM_u_floorwidth)
-MLN_LOC(8) in lowp float v_floorwidth;
+#ifndef HAS_UNIFORM_u_floorwidth
+MLN_LOC(8) in lowp float v_fw;
 #endif
-
 #ifdef PROJECTION_GLOBE
-MLN_LOC(9) in highp float v_tile_x;
+MLN_LOC(9) in highp float v_x;
 #endif
-
-#if !defined(HAS_UNIFORM_u_dasharray)
-MLN_LOC(10) flat in highp float v_dash_width;
+#ifndef HAS_UNIFORM_u_dasharray
+MLN_LOC(10) flat in highp float v_dw;
 #endif
-
 void main() {
 #ifdef PROJECTION_GLOBE
-    if (clippedAtAntimeridian(v_tile_x)) {
-        discard;
-    }
+    if (clippedAtAntimeridian(v_x)) { discard; }
 #endif
-
 #ifdef HAS_UNIFORM_u_blur
-    lowp float blur = props.blur;
+    lowp float b = props.blur;
 #else
-    lowp float blur = v_blur;
+    lowp float b = v_b;
 #endif
-
 #ifdef HAS_UNIFORM_u_opacity
-    lowp float opacity = props.opacity;
+    lowp float o = props.opacity;
 #else
-    lowp float opacity = v_opacity;
+    lowp float o = v_o;
 #endif
-
 #ifdef HAS_UNIFORM_u_floorwidth
-    lowp float floorwidth = props.floorwidth;
+    lowp float fw = props.floorwidth;
 #else
-    lowp float floorwidth = v_floorwidth;
+    lowp float fw = v_fw;
 #endif
-
-    // Calculate the distance of the pixel from the line in pixels.
-    float dist = length(v_normal) * v_width2.x;
-
-    // Calculate the antialiasing fade factor. This is either when fading in the
-    // line in case of an offset line (`v_width2.y`) or when fading out (`v_width2.x`)
-    float blur2 = (blur + 1.0 / DEVICE_PIXEL_RATIO) * v_gamma_scale;
-
-    float sdfdist_a = texture(u_image_dash, v_tex_a).a;
-    float sdfdist_b = texture(u_image_dash, v_tex_b).a;
-    float sdfdist = mix(sdfdist_a, sdfdist_b, MLN_ELEM(tilePropsVector).mix);
 #ifdef HAS_UNIFORM_u_dasharray
-    highp float sdfgamma = MLN_ELEM(tilePropsVector).sdfgamma;
+    highp float sg = MLN_ELEM(tilePropsVector).sdfgamma;
 #else
-    highp float sdfgamma = MLN_ELEM(tilePropsVector).sdfgamma / v_dash_width;
+    highp float sg = MLN_ELEM(tilePropsVector).sdfgamma / v_dw;
 #endif
-    float alpha = clamp(min(dist - (v_width2.y - blur2), v_width2.x - dist) / blur2, 0.0, 1.0) *
-                  smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
-
-    vec4 color = texture(u_image, v_uv);
-
-    fragColor = color * (alpha * opacity);
+    float a = line_sdf_a(v_n, v_w, v_g, b, DEVICE_PIXEL_RATIO, texture(u_image_dash, v_ta).a, texture(u_image_dash, v_tb).a, MLN_ELEM(tilePropsVector).mix, sg, fw);
+    fragColor = texture(u_image, v_uv) * (a * o);
 }
 ",
-};
-
-pub(crate) const LINE_GRADIENT_SDF_ES: GlslEsSource = LINE_GRADIENT_SDF.es(&LINE_GRADIENT_SDF_DECLARATIONS);
+    declarations: &LINE_GRADIENT_SDF_DECLARATIONS,
+}

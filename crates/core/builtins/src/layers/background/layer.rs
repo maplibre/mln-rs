@@ -1,8 +1,6 @@
 use mln_engine::draw::globe::tile_mesh;
 use mln_engine::draw::projection::{TileTransform, tile_projection};
-use mln_engine::draw::{
-    Depth, Draw, DrawRange, Draws, LayerFrame, Mesh, MeshDesc, Pass, Passes, Resources, Textures, Uniforms,
-};
+use mln_engine::draw::{Depth, Draw, DrawRange, Draws, LayerFrame, Mesh, Pass, Passes, Resources, Textures, Uniforms};
 use mln_engine::layer::{
     EvaluateCx, Evaluation, FrameTile, Layer, LayerValues, NoTiles, OnTerrain, PrepareCx, UpdateCx,
 };
@@ -10,11 +8,8 @@ use mln_engine::tile::OverscaledTileID;
 use mln_engine::tile_store::tile_cover::{TileCoverParameters, tile_cover};
 use mln_gfx::gpu::ShaderKey;
 use mln_gfx::projection_variant::ProjectionVariant;
-use mln_gfx::shaders::layer_ubo::ProjectionUBO;
-use mln_gfx::texture2d::SamplerState;
-use mln_gfx::types::{TextureFilterType, TextureWrapType};
-use mln_gfx::{ColorMode, CullFaceMode, DepthMaskType, DrawMode};
-use mln_style::constants::TILE_SIZE_D;
+use mln_gfx::types::TextureFilterType;
+use mln_gfx::{ColorMode, DepthMaskType};
 use mln_style::layers::Background;
 use mln_style::range::Range;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
@@ -24,19 +19,14 @@ use crate::layers::background::programs;
 use crate::layers::background::ubo::{
     BackgroundDrawableUBO, BackgroundPatternDrawableUBO, BackgroundPatternPropsUBO, BackgroundPropsUBO,
 };
-use crate::layers::quads::{QUAD_RANGE, positions, quad_triangle_indices, tile_vertices};
+use crate::layers::quads::{QUAD_RANGE, QUAD_TRIANGLE_INDICES, TILE_VERTICES, positions};
+use crate::layers::{clamp_sampler, push_block, push_draw_at, triangle_mesh};
 
 /// What the layer keeps of a tile: its mesh, and the passes it was built
 /// for and whether with a pattern.
 pub(crate) struct BackgroundTile {
     mesh: Mesh,
     built_for: (Passes, bool),
-}
-
-/// The block of a tile's draw, of the program with or without a pattern.
-enum DrawableBlock {
-    Plain(BackgroundDrawableUBO),
-    Pattern(BackgroundPatternDrawableUBO),
 }
 
 pub(crate) struct RenderBackgroundLayer {
@@ -63,61 +53,56 @@ impl RenderBackgroundLayer {
         color_mode: ColorMode,
         variant: ProjectionVariant,
     ) -> Mesh {
-        let (vertices, indexes, range) = if variant == ProjectionVariant::Globe {
+        let (buffer, vertex_count, indexes, range) = if variant == ProjectionVariant::Globe {
             // The background is not depth tested, so it needs no tile border.
             let mesh = tile_mesh(&tile_id.canonical, false, SubdivisionGranularitySetting::globe().tile);
             let indexes = mesh.triangles.into_flattened();
             let range = DrawRange::indexes(indexes.len());
-            (mesh.vertices, indexes, range)
+            (res.vertices(&mesh.vertices), mesh.vertices.len(), res.indexes(&indexes), range)
         } else {
-            (tile_vertices(), quad_triangle_indices(), QUAD_RANGE)
+            (res.vertices(&TILE_VERTICES), TILE_VERTICES.len(), res.indexes(&QUAD_TRIANGLE_INDICES), QUAD_RANGE)
         };
-        let buffer = res.vertices(&vertices);
-        let indexes = res.indexes(&indexes);
-        res.mesh(MeshDesc {
+        triangle_mesh(
+            res,
             shader,
             color_mode,
-            cull_face_mode: CullFaceMode::disabled(),
-            mode: DrawMode::Triangles(),
-            vertices: vec![positions(&buffer)],
-            vertex_count: vertices.len(),
-            instances: None,
+            vec![positions(&buffer)],
+            vertex_count,
             indexes,
-            ranges: vec![range],
-            textures: Textures::default(),
-        })
+            vec![range],
+            Textures::default(),
+        )
     }
 
-    /// The block of the draw of `tile_id`, and its projection.
-    fn uniforms(tile_id: &OverscaledTileID, pattern: bool, frame: &LayerFrame<'_>) -> (DrawableBlock, ProjectionUBO) {
-        let tile_id = tile_id.to_unwrapped();
-        let projection = tile_projection(&tile_id, frame, TileTransform::NONE);
+    /// Pushes the draw of `tile_id` into `group`.
+    fn push_tile(
+        group: &mut mln_engine::draw::Group,
+        mesh: &Mesh,
+        tile_id: OverscaledTileID,
+        draw: Draw,
+        pattern: bool,
+        frame: &LayerFrame<'_>,
+    ) {
+        let unwrapped = tile_id.to_unwrapped();
+        let projection = tile_projection(&unwrapped, frame, TileTransform::NONE);
         let matrix = projection.fallback_matrix.as_mat4().to_cols_array();
-        let draw_ubo = if pattern {
-            let state = frame.view;
-            let int_zoom = state.integer_zoom();
-            let tile_size_at_nearest_zoom = (TILE_SIZE_D
-                * mln_engine::camera::zoom_scale(f64::from(int_zoom) - f64::from(tile_id.canonical.z)))
-                as i32;
-            let pixel_x = (f64::from(tile_size_at_nearest_zoom)
-                * (f64::from(tile_id.canonical.x)
-                    + f64::from(tile_id.wrap) * mln_engine::camera::zoom_scale(f64::from(tile_id.canonical.z))))
-                as i32;
-            let pixel_y = tile_size_at_nearest_zoom.wrapping_mul(tile_id.canonical.y as i32);
-            let pix_to_tile = tile_id.pixels_to_tile_units(1.0, f32::from(int_zoom));
-            DrawableBlock::Pattern(BackgroundPatternDrawableUBO {
+        let proj_ubo = projection.ubo();
+        if pattern {
+            let coords = crate::layers::pattern_tile_coords(&unwrapped, frame.view);
+            let block = BackgroundPatternDrawableUBO {
                 matrix,
-                pixel_coord_upper: [(pixel_x >> 16) as f32, (pixel_y >> 16) as f32],
-                pixel_coord_lower: [(pixel_x & 0xFFFF) as f32, (pixel_y & 0xFFFF) as f32],
-                tile_units_to_pixels: if pix_to_tile == 0.0 { 0.0 } else { 1.0 / pix_to_tile },
+                pixel_coord_upper: coords.pixel_coord_upper,
+                pixel_coord_lower: coords.pixel_coord_lower,
+                tile_units_to_pixels: coords.tile_units_to_pixels,
                 pad1: 0.0,
                 pad2: 0.0,
                 pad3: 0.0,
-            })
+            };
+            push_draw_at(group, mesh, tile_id, &proj_ubo, draw, &block);
         } else {
-            DrawableBlock::Plain(BackgroundDrawableUBO { matrix })
-        };
-        (draw_ubo, projection.ubo())
+            let block = BackgroundDrawableUBO { matrix };
+            push_draw_at(group, mesh, tile_id, &proj_ubo, draw, &block);
+        }
     }
 }
 
@@ -176,15 +161,7 @@ impl Layer for RenderBackgroundLayer {
         }
         let pattern_texture = patterns.texture().filter(|_| has_pattern);
         if let Some(texture) = pattern_texture {
-            res.set_sampler(
-                texture,
-                SamplerState {
-                    filter: TextureFilterType::Linear,
-                    wrap_u: TextureWrapType::Clamp,
-                    wrap_v: TextureWrapType::Clamp,
-                    ..Default::default()
-                },
-            );
+            res.set_sampler(texture, clamp_sampler(TextureFilterType::Linear));
         }
 
         let variant = base.projection_variant;
@@ -212,15 +189,7 @@ impl Layer for RenderBackgroundLayer {
                 depth: Depth::Layer { sub_layer: 0, mask: DepthMaskType::ReadWrite },
                 ..Draw::DEFAULT
             };
-            let group = out.main();
-            match Self::uniforms(&tile_id, has_pattern, frame) {
-                (DrawableBlock::Plain(block), projection) => {
-                    group.push_at(&cached.mesh, tile_id, &projection, draw, block);
-                }
-                (DrawableBlock::Pattern(block), projection) => {
-                    group.push_at(&cached.mesh, tile_id, &projection, draw, block);
-                }
-            }
+            Self::push_tile(out.main(), &cached.mesh, tile_id, draw, has_pattern, frame);
         }
 
         let texsize = patterns.pixel_size();
@@ -228,11 +197,12 @@ impl Layer for RenderBackgroundLayer {
         let group = out.main();
         if let Some((from, to)) = pattern_positions {
             let crossfade = &layer.crossfade;
+            let f2 = |[x, y]: [u16; 2]| [f32::from(x), f32::from(y)];
             let props = BackgroundPatternPropsUBO {
-                pattern_tl_a: from.tl().map(f32::from),
-                pattern_br_a: from.br().map(f32::from),
-                pattern_tl_b: to.tl().map(f32::from),
-                pattern_br_b: to.br().map(f32::from),
+                pattern_tl_a: f2(from.tl()),
+                pattern_br_a: f2(from.br()),
+                pattern_tl_b: f2(to.tl()),
+                pattern_br_b: f2(to.br()),
                 pattern_size_a: from.display_size(),
                 pattern_size_b: to.display_size(),
                 scale_a: crossfade.from_scale,
@@ -243,7 +213,7 @@ impl Layer for RenderBackgroundLayer {
                 pad1: 0.0,
                 pad2: 0.0,
             };
-            group.block(&props);
+            push_block(group, &props);
         } else {
             let props = BackgroundPropsUBO {
                 color: evaluated.background_color.uniform().to_premultiplied(),
@@ -252,7 +222,7 @@ impl Layer for RenderBackgroundLayer {
                 pad2: 0.0,
                 pad3: 0.0,
             };
-            group.block(&props);
+            push_block(group, &props);
         }
     }
 

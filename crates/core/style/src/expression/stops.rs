@@ -10,7 +10,7 @@ use crate::range::Range;
 
 /// The stops of a curve: outputs by input key, in key order. The keys are
 /// kept apart from the outputs, so that finding a stop reads only keys.
-#[derive(Clone, Default, PartialEq, mln_wire::Wire)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Stops {
     keys: Vec<f64>,
     outputs: Vec<Expr>,
@@ -110,4 +110,52 @@ pub(crate) fn covering_stops(stops: &Stops, lower: f64, upper: f64) -> Range<f64
         if min_it == end { last } else { stops.key(min_it) },
         if max_it == end { last } else { stops.key(max_it) },
     )
+}
+
+/// Parses `(numeric_label, output_expr)` stop pairs from `value[start..length]`
+/// into `stops`, validating strictly ascending literal labels and unifying
+/// `output_type`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn parse_stop_pairs(
+    value: &crate::conversion::Convertible<'_>,
+    start: usize,
+    op_name: &str,
+    stops: &mut Stops,
+    output_type: &mut Option<crate::expression::Type>,
+    ctx: &mut crate::expression::ParsingContext,
+) -> Option<()> {
+    let length = value.array_length();
+    let mut previous = f64::NEG_INFINITY;
+    let mut i = start;
+    let _ = op_name;
+    while i + 1 < length {
+        let Some(label) = value.array_member(i).to_double() else {
+            ctx.error_at(
+                crate::error::diag!(
+                    "invalid stops",
+                    r#"Input/output pairs for "{op_name}" expressions must be defined using literal numeric values (not computed expressions) for the input values."#
+                ),
+                i,
+            );
+            return None;
+        };
+        if label <= previous {
+            ctx.error_at(
+                crate::error::diag!(
+                    "invalid stops",
+                    r#"Input/output pairs for "{op_name}" expressions must be arranged with input values in strictly ascending order."#
+                ),
+                i,
+            );
+            return None;
+        }
+        previous = label;
+        let output = ctx.parse(&value.array_member(i + 1), i + 1, output_type.clone(), None)?;
+        if output_type.is_none() {
+            *output_type = Some(output.ty());
+        }
+        stops.emplace(label, output);
+        i += 2;
+    }
+    Some(())
 }

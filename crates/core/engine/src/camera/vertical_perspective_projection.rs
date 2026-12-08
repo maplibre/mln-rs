@@ -1,12 +1,16 @@
 use std::f64::consts::PI;
 
 use glam::dcamera::rh::proj::opengl::perspective;
-use glam::{DMat3, DMat4, DQuat, DVec3, DVec4, EulerRot, Vec3Swizzles, Vec4Swizzles};
+use glam::{DMat4, DQuat, DVec3, DVec4, EulerRot, Vec3Swizzles, Vec4Swizzles};
 use mln_style::constants::{EXTENT, LATITUDE_MAX, TILE_SIZE_D};
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::geometry::Point;
 use mln_style::interpolate::interpolate;
 
+use crate::camera::mat::{
+    dmat4_mul_rot_x, dmat4_mul_rot_y, dmat4_mul_rot_z, dmat4_mul_scale, dmat4_mul_translation, dmat4_mul_vec4,
+    dmat4_project_point3,
+};
 use crate::camera::projection::{ProjectedTilePoint, ProjectionData, mercator_tile_coords};
 use crate::camera::transform_state::TransformState;
 use crate::camera::view::{NorthOrientation, View};
@@ -18,16 +22,22 @@ use crate::tile::UnwrappedTileID;
 /// pole, with no longitude of its own: such a point takes longitude 0.
 const POLE_AXIS_DISTANCE: f64 = 1e-6;
 
+#[cfg_attr(target_family = "wasm", inline(never))]
 fn rotate_x(v: DVec3, rad: f64) -> DVec3 {
-    DMat3::from_rotation_x(rad) * v
+    let (s, c) = rad.sin_cos();
+    DVec3::new(v.x, v.y * c - v.z * s, v.y * s + v.z * c)
 }
 
+#[cfg_attr(target_family = "wasm", inline(never))]
 fn rotate_y(v: DVec3, rad: f64) -> DVec3 {
-    DMat3::from_rotation_y(rad) * v
+    let (s, c) = rad.sin_cos();
+    DVec3::new(v.x * c + v.z * s, v.y, -v.x * s + v.z * c)
 }
 
+#[cfg_attr(target_family = "wasm", inline(never))]
 fn rotate_z(v: DVec3, rad: f64) -> DVec3 {
-    DMat3::from_rotation_z(rad) * v
+    let (s, c) = rad.sin_cos();
+    DVec3::new(v.x * c - v.y * s, v.x * s + v.y * c, v.z)
 }
 
 /// Whether the planet stands between the camera and a point, both on the unit
@@ -73,7 +83,7 @@ fn ray_direction_from_pixel(view: &View, point: &ScreenCoordinate, inverse_view_
     let size = view.size();
     let clip =
         DVec3::new(point.x / f64::from(size.width) * 2.0 - 1.0, point.y / f64::from(size.height) * 2.0 - 1.0, 1.0);
-    (inverse_view_projection.project_point3(clip) - view.globe_camera_position()).normalize()
+    (dmat4_project_point3(inverse_view_projection, clip) - view.globe_camera_position()).normalize()
 }
 
 /// Angle to rotate the vector (x0, y0) onto the direction of (x1, y1).
@@ -216,18 +226,17 @@ impl VerticalPerspectiveProjection {
         projection.z_axis.y = offset.y * 2.0 / f64::from(size.height);
 
         if view.north_orientation() != NorthOrientation::Upwards {
-            projection *= DMat4::from_rotation_z(-view.north_orientation_angle());
+            projection = dmat4_mul_rot_z(projection, -view.north_orientation_angle());
         }
 
-        projection
-            * DMat4::from_translation(DVec3::new(0.0, 0.0, -camera_to_center_distance))
-            * DMat4::from_rotation_z(view.roll())
-            * DMat4::from_rotation_x(-view.pitch())
-            * DMat4::from_rotation_z(-view.angle())
-            * DMat4::from_translation(DVec3::new(0.0, 0.0, -radius * center_radius))
-            * DMat4::from_rotation_x(mln_style::math::deg2rad(center.latitude()))
-            * DMat4::from_rotation_y(-mln_style::math::deg2rad(center.longitude()))
-            * DMat4::from_scale(DVec3::splat(radius))
+        projection = dmat4_mul_translation(projection, DVec3::new(0.0, 0.0, -camera_to_center_distance));
+        projection = dmat4_mul_rot_z(projection, view.roll());
+        projection = dmat4_mul_rot_x(projection, -view.pitch());
+        projection = dmat4_mul_rot_z(projection, -view.angle());
+        projection = dmat4_mul_translation(projection, DVec3::new(0.0, 0.0, -radius * center_radius));
+        projection = dmat4_mul_rot_x(projection, mln_style::math::deg2rad(center.latitude()));
+        projection = dmat4_mul_rot_y(projection, -mln_style::math::deg2rad(center.longitude()));
+        dmat4_mul_scale(projection, DVec3::splat(radius))
     }
 
     /// The plane (as ax + by + cz + d) that separates the part of the
@@ -368,7 +377,7 @@ impl VerticalPerspectiveProjection {
         height: f64,
     ) -> (ScreenCoordinate, DVec4) {
         let sphere = Self::surface_vector(lat_lng) * (1.0 + height / Self::GLOBE_RADIUS_METERS);
-        let clip = view.globe_view_projection_matrix() * sphere.extend(1.0);
+        let clip = dmat4_mul_vec4(&view.globe_view_projection_matrix(), sphere.extend(1.0));
         let size = view.size();
         let point = Point::new(
             (clip.x / clip.w * 0.5 + 0.5) * f64::from(size.width),

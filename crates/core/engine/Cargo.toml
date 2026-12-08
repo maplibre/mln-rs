@@ -38,7 +38,7 @@ mlt = ["dep:mlt-core"]
 # source and offline downloads (`offline`). examples/web leaves it out and
 # relies on the browser's HTTP cache. Without it there are no mbtiles://
 # URLs, and no cache unless `memory-cache` is on.
-sqlite-cache = ["dep:rusqlite"]
+sqlite-cache = ["dep:i_overlay", "dep:rusqlite"]
 # MemoryCache, an in-memory ambient cache for native builds. Unused when
 # `sqlite-cache` is on too; does nothing in the browser.
 memory-cache = []
@@ -73,13 +73,12 @@ bytes.workspace = true
 etagere.workspace = true
 fast-mvt.workspace = true
 flate2.workspace = true
+miniz_oxide.workspace = true
 geo-types.workspace = true
 geo-index.workspace = true
 geojson.workspace = true
 glam.workspace = true
-httpdate.workspace = true
 harfrust.workspace = true
-i_overlay.workspace = true
 image-webp.workspace = true
 tracing.workspace = true
 mln_gfx.workspace = true
@@ -96,6 +95,7 @@ parking_lot.workspace = true
 percent-encoding.workspace = true
 pmtiles.workspace = true
 png.workspace = true
+i_overlay = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
 serde_json.workspace = true
 skrifa.workspace = true
@@ -159,9 +159,10 @@ ureq = { workspace = true, features = [
   "rustls-no-provider",
 ] }
 
-# JPEG decoding, which the browser does on wasm, and the system fonts' files
-# and the device's languages.
+# JPEG decoding, which the browser does on wasm, `i_overlay` polygon fixup /
+# offline clip, and the system fonts' files and the device's languages.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+i_overlay.workspace = true
 memmap2 = { workspace = true, optional = true }
 sys-locale = { workspace = true, optional = true }
 zune-jpeg.workspace = true

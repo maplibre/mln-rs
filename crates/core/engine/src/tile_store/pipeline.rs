@@ -89,6 +89,7 @@ pub(crate) struct Waiting {
 pub(crate) struct Resume {
     /// The lane whose worker kept what the first try discovered; `None`
     /// once a worker lacked the data.
+    #[cfg_attr(target_family = "wasm", expect(dead_code, reason = "only single local lane on wasm32"))]
     pub(crate) lane: Option<Lane>,
     pub(crate) known: Dependencies,
     pub(crate) answer: Answer,
@@ -205,6 +206,7 @@ impl Pipeline {
     }
 
     /// The lane the work holds a place on, or whose worker keeps its state.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn lane(&self) -> Option<Lane> {
         match self {
             Pipeline::Layout(layout) => match &layout.work {

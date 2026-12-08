@@ -9,25 +9,31 @@
 //! discovers again and builds. A raster or raster-dem tile's job decodes
 //! its image.
 
-use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, OnceLock};
+#[cfg(not(target_family = "wasm"))]
 use std::time::Duration;
 
 use mln_style::collections::VecSet;
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::GlobalStateMap;
+#[cfg(not(target_family = "wasm"))]
 use mln_style::hash::HashMap;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::RasterEncoding;
+#[cfg(not(target_family = "wasm"))]
 use mln_style::time::Instant;
-use mln_wire::payload::{self, Payload, shared_bytes};
+use mln_wire::payload::Payload;
+#[cfg(not(target_family = "wasm"))]
+use mln_wire::payload::{self, shared_bytes};
+#[cfg(not(target_family = "wasm"))]
 use mln_wire::shared;
-use parking_lot::Mutex;
 
+#[cfg(not(target_family = "wasm"))]
 use crate::Registry;
 use crate::exec::panic;
+use crate::exec::sync::{Mutex, OnceLock};
 use crate::image::decoder;
 use crate::layer::dynamic::DynamicLayerType;
 use crate::layer::group_by_layout::{LayerGroup, group_layers};
@@ -39,6 +45,7 @@ use crate::tile::dem_data::DEMData;
 use crate::tile::{OverscaledTileID, TileData, TileLayers};
 use crate::tile_store::contents::LayoutResult;
 use crate::tile_store::raster::RasterImage;
+#[cfg(not(target_family = "wasm"))]
 use crate::worker::worker_codec::fields::{SharedAvailableImages, SharedSourceStyle};
 
 /// A source, as the renderer numbers it. Never reused within a renderer, so
@@ -85,6 +92,7 @@ pub(crate) struct Reply {
     pub(crate) result: JobResult,
 }
 
+#[cfg(not(target_family = "wasm"))]
 mod resource_layer_type {
     use mln_wire::{Reader, Writer};
 
@@ -108,7 +116,7 @@ mod resource_layer_type {
     }
 }
 
-#[derive(mln_wire::Wire)]
+#[cfg_attr(not(target_family = "wasm"), derive(mln_wire::Wire))]
 pub(crate) enum Job {
     Layout(LayoutJob),
     /// Decodes a raster tile's image, whose encoded bytes a worker in
@@ -116,39 +124,39 @@ pub(crate) enum Job {
     /// they arrived in: to texels in memory if `pixels`, which a plugin
     /// layer reads, and otherwise to what the GPU uploads.
     Raster {
-        #[wire(with = "payload::raw")]
+        #[cfg_attr(not(target_family = "wasm"), wire(with = "payload::raw"))]
         data: Payload,
         pixels: bool,
     },
     /// Decodes a raster-dem tile's image into its DEM.
     Dem {
-        #[wire(with = "payload::raw")]
+        #[cfg_attr(not(target_family = "wasm"), wire(with = "payload::raw"))]
         data: Payload,
         encoding: RasterEncoding,
     },
     /// Decodes a plugin layer resource on a worker, producing wire-native
     /// layout and draw data.
     Resource {
-        #[wire(with = "resource_layer_type")]
+        #[cfg_attr(not(target_family = "wasm"), wire(with = "resource_layer_type"))]
         layer_type: &'static DynamicLayerType,
         kind: u32,
         url: String,
-        #[wire(with = "shared_bytes")]
+        #[cfg_attr(not(target_family = "wasm"), wire(with = "shared_bytes"))]
         bytes: Arc<Vec<u8>>,
     },
 }
 
 /// Everything a layout reads.
-#[derive(mln_wire::Wire)]
+#[cfg_attr(not(target_family = "wasm"), derive(mln_wire::Wire))]
 pub(crate) struct LayoutJob {
     /// The source's style at one version. Crosses once per worker, then by
     /// key; unchanged layers keep their keys.
-    #[wire(with = "shared::ByKey::<SharedSourceStyle>")]
+    #[cfg_attr(not(target_family = "wasm"), wire(with = "shared::ByKey::<SharedSourceStyle>"))]
     pub(crate) style: Arc<SourceStyle>,
     /// The images that exist, which `image` expressions branch on during
     /// discovery. Crosses by key like the style, but isn't part of its
     /// version: adding an image lays out only the tiles that name it.
-    #[wire(with = "shared::ByKey::<SharedAvailableImages>")]
+    #[cfg_attr(not(target_family = "wasm"), wire(with = "shared::ByKey::<SharedAvailableImages>"))]
     pub(crate) available_images: Arc<VecSet<String>>,
     pub(crate) data: DataInput,
     pub(crate) params: LayoutParams,
@@ -158,13 +166,17 @@ pub(crate) struct LayoutJob {
     pub(crate) resolved: Arc<Resolved>,
 }
 
-#[derive(mln_wire::Wire)]
+#[cfg_attr(not(target_family = "wasm"), derive(mln_wire::Wire))]
 pub(crate) enum DataInput {
     /// The worker should still have this data: a hint, which a worker
     /// without it answers with `NeedsData`.
-    Cached(DataKey),
+    Cached(#[cfg_attr(target_family = "wasm", expect(dead_code, reason = "DataCache is unused on wasm32"))] DataKey),
     /// The data itself; `None` for a tile without data.
-    Full { key: DataKey, data: Option<TileData> },
+    Full {
+        #[cfg_attr(target_family = "wasm", expect(dead_code, reason = "DataCache is unused on wasm32"))]
+        key: DataKey,
+        data: Option<TileData>,
+    },
 }
 
 /// One load of a source's data for one canonical tile. `load` comes from a
@@ -198,8 +210,14 @@ impl SourceStyle {
     /// `layers` grouped by their layouts, in group order. A group's layers
     /// share their zoom range.
     pub(crate) fn layer_groups(&self) -> &[LayerGroup] {
-        self.layer_groups
-            .get_or_init(|| group_layers(&self.layers).into_iter().map(|(_, layers)| layers.into()).collect())
+        self.layer_groups.get_or_init(|| {
+            let grouped = group_layers(&self.layers);
+            let mut out = Vec::with_capacity(grouped.len());
+            for (_, layers) in grouped {
+                out.push(layers.into());
+            }
+            out
+        })
     }
 
     /// Whether this style has these exact values.
@@ -227,7 +245,7 @@ impl SourceStyle {
     }
 }
 
-#[derive(mln_wire::Wire)]
+#[cfg_attr(not(target_family = "wasm"), derive(mln_wire::Wire))]
 pub(crate) enum JobResult {
     Laid(LayoutOutput),
     /// The full set this layout needs, of which `resolved` lacked some.
@@ -243,7 +261,7 @@ pub(crate) enum JobResult {
     Failed(Error),
 }
 
-#[derive(mln_wire::Wire)]
+#[cfg_attr(not(target_family = "wasm"), derive(mln_wire::Wire))]
 pub(crate) struct LayoutOutput {
     /// The buckets and the feature index, which crosses without its tile
     /// data: the tile attaches its own.
@@ -256,7 +274,9 @@ pub(crate) struct LayoutOutput {
 /// How long a job spent in each stage of its layout.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct JobTimes {
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) discover: Duration,
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) build: Duration,
 }
 
@@ -271,6 +291,16 @@ pub(crate) fn run_job(
     cache: Option<&mut DataCache>,
     memo: Option<&DiscoveryMemo>,
     done: impl FnOnce(Reply, JobTimes) + 'static,
+) {
+    run_job_boxed(run, cache, memo, Box::new(done));
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn run_job_boxed(
+    run: Run,
+    cache: Option<&mut DataCache>,
+    memo: Option<&DiscoveryMemo>,
+    done: Box<dyn FnOnce(Reply, JobTimes)>,
 ) {
     let Run { id, job, .. } = run;
     let guard = ReplyGuard { id, done: Some(done) };
@@ -294,24 +324,19 @@ pub(crate) fn run_job(
     }
 }
 
-fn decode_resource_job<F: FnOnce(Reply, JobTimes) + 'static>(
-    layer_type: &'static DynamicLayerType,
-    kind: u32,
-    url: &str,
-    bytes: &[u8],
-    guard: ReplyGuard<F>,
-) {
-    struct PendingImagesState<F: FnOnce(Reply, JobTimes)> {
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn decode_resource_job(layer_type: &'static DynamicLayerType, kind: u32, url: &str, bytes: &[u8], guard: ReplyGuard) {
+    struct PendingImagesState {
         remaining: usize,
         decoded: Option<DecodedResource>,
         images: Vec<Option<DecodedImage>>,
         error: Option<Error>,
-        guard: Option<ReplyGuard<F>>,
+        guard: Option<ReplyGuard>,
     }
 
     let mut out = ResourceDecodeBuilder::default();
     let decoded = panic::catch(|| layer_type.handler().decode_resource(kind, url, bytes, &mut out))
-        .unwrap_or_else(|message| Err(Error::failed(format!("decode_resource panicked: {message}"))));
+        .unwrap_or_else(|message| Err(crate::eng_fmt!(Failed, "decode_resource panicked: {message}")));
     if let Err(error) = decoded {
         guard.finish(JobResult::Failed(error), JobTimes::default());
         return;
@@ -323,7 +348,7 @@ fn decode_resource_job<F: FnOnce(Reply, JobTimes) + 'static>(
     }
 
     let count = pending_images.len();
-    let state = Arc::new(Mutex::new(PendingImagesState {
+    let state = std::rc::Rc::new(Mutex::new(PendingImagesState {
         remaining: count,
         decoded: Some(decoded),
         images: vec![None; count],
@@ -332,7 +357,7 @@ fn decode_resource_job<F: FnOnce(Reply, JobTimes) + 'static>(
     }));
 
     for (index, pending) in pending_images.into_iter().enumerate() {
-        let state = Arc::clone(&state);
+        let state = std::rc::Rc::clone(&state);
         let premultiplied = pending.premultiplied;
         decoder::decode_rgba(&pending.bytes, premultiplied, move |result| {
             let finished = {
@@ -372,12 +397,12 @@ fn decode_resource_job<F: FnOnce(Reply, JobTimes) + 'static>(
 
 /// Replies `Failed` if it drops before `finish`: a job that panics still
 /// replies, so the transport's count of jobs in flight stays right.
-struct ReplyGuard<F: FnOnce(Reply, JobTimes)> {
+struct ReplyGuard {
     id: JobId,
-    done: Option<F>,
+    done: Option<Box<dyn FnOnce(Reply, JobTimes)>>,
 }
 
-impl<F: FnOnce(Reply, JobTimes)> ReplyGuard<F> {
+impl ReplyGuard {
     fn finish(mut self, result: JobResult, times: JobTimes) {
         if let Some(done) = self.done.take() {
             done(Reply { id: self.id, result }, times);
@@ -385,15 +410,19 @@ impl<F: FnOnce(Reply, JobTimes)> ReplyGuard<F> {
     }
 }
 
-impl<F: FnOnce(Reply, JobTimes)> Drop for ReplyGuard<F> {
+impl Drop for ReplyGuard {
     fn drop(&mut self) {
         if let Some(done) = self.done.take() {
-            let result = JobResult::Failed(Error::failed("the tile's job panicked"));
+            let result = JobResult::Failed(crate::eng_err!(Failed, "the tile's job panicked"));
             done(Reply { id: self.id, result }, JobTimes::default());
         }
     }
 }
 
+#[cfg_attr(
+    target_family = "wasm",
+    expect(clippy::needless_pass_by_value, reason = "DataCache is uninhabited on wasm32")
+)]
 fn layout(
     id: JobId,
     job: LayoutJob,
@@ -401,7 +430,17 @@ fn layout(
     memo: Option<&DiscoveryMemo>,
 ) -> (JobResult, JobTimes) {
     let LayoutJob { style, available_images, data, params, resolved } = job;
+    #[cfg_attr(target_family = "wasm", expect(unused_mut, reason = "JobTimes is empty on wasm32"))]
     let mut times = JobTimes::default();
+    #[cfg(target_family = "wasm")]
+    let data = {
+        let _ = cache;
+        match data {
+            DataInput::Full { data, .. } => data,
+            DataInput::Cached(_) => return (JobResult::NeedsData, times),
+        }
+    };
+    #[cfg(not(target_family = "wasm"))]
     let data = match (data, cache) {
         (DataInput::Full { key, data }, Some(cache)) => {
             if let Some(data) = &data {
@@ -417,7 +456,7 @@ fn layout(
     };
 
     let Some(tile_key) = id.tile() else {
-        return (JobResult::Failed(Error::failed("layout job without a tile id")), times);
+        return (JobResult::Failed(crate::eng_err!(Failed, "layout job without a tile id")), times);
     };
     let tile_id = tile_key.id;
     let input = LayoutInput {
@@ -437,9 +476,13 @@ fn layout(
     let (discovered, mut deps) = if let Some(memoized) = memoized {
         memoized
     } else {
+        #[cfg(not(target_family = "wasm"))]
         let start = Instant::now();
         let discovered = discover(&input);
-        times.discover = start.elapsed();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            times.discover = start.elapsed();
+        }
         match discovered {
             Ok(mut discovered) => {
                 let deps = std::mem::take(&mut discovered.dependencies);
@@ -455,9 +498,13 @@ fn layout(
         return (JobResult::NeedsDeps(deps), times);
     }
 
+    #[cfg(not(target_family = "wasm"))]
     let start = Instant::now();
     let built = build(discovered, &input, &resolved);
-    times.build = start.elapsed();
+    #[cfg(not(target_family = "wasm"))]
+    {
+        times.build = start.elapsed();
+    }
     let result = match built {
         Ok(built) => {
             let mut missing_build_image = false;
@@ -501,7 +548,7 @@ fn layout(
 pub(crate) struct DiscoveryMemo {
     capacity: usize,
     /// Oldest first.
-    entries: Mutex<VecDeque<(JobId, Memoized)>>,
+    entries: Mutex<Vec<(JobId, Memoized)>>,
 }
 
 struct Memoized {
@@ -516,7 +563,7 @@ struct Memoized {
 impl DiscoveryMemo {
     /// A memo of the last `capacity` jobs that answered `NeedsDeps`.
     pub(crate) fn new(capacity: usize) -> Self {
-        DiscoveryMemo { capacity, entries: Mutex::new(VecDeque::new()) }
+        DiscoveryMemo { capacity, entries: Mutex::new(Vec::new()) }
     }
 
     /// Takes the entry of job `id`'s tile: what the job of the same
@@ -531,7 +578,7 @@ impl DiscoveryMemo {
         let (kept, memoized) = {
             let mut entries = self.entries.lock();
             let index = entries.iter().position(|(kept, _)| kept.tile() == id.tile())?;
-            entries.remove(index)?
+            entries.remove(index)
         };
         let same = kept == *id
             && Arc::ptr_eq(&memoized.style, style)
@@ -542,9 +589,11 @@ impl DiscoveryMemo {
     fn keep(&self, id: JobId, memoized: Memoized) {
         let evicted = {
             let mut entries = self.entries.lock();
-            entries.push_back((id, memoized));
-            let excess = entries.len().saturating_sub(self.capacity);
-            entries.drain(..excess).collect::<Vec<_>>()
+            if self.capacity == 0 {
+                return;
+            }
+            entries.push((id, memoized));
+            if entries.len() > self.capacity { Some(entries.remove(0)) } else { None }
         };
         // Freed outside the lock.
         drop(evicted);
@@ -556,11 +605,17 @@ impl DiscoveryMemo {
 mod tests;
 
 /// What a worker's data cache keeps by default.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) const DEFAULT_DATA_CACHE_BYTES: usize = 32 << 20;
+
+/// Remote-worker tile data cache (unused on single-process `wasm32`).
+#[cfg(target_family = "wasm")]
+pub(crate) enum DataCache {}
 
 /// A worker's tile data, by `DataKey`, up to a budget of bytes: the least
 /// recently used goes first. A tile without data has nothing to keep: its
 /// jobs always say so.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) struct DataCache {
     budget: usize,
     retained: usize,
@@ -569,12 +624,14 @@ pub(crate) struct DataCache {
     clock: u64,
 }
 
+#[cfg(not(target_family = "wasm"))]
 struct CachedData {
     data: TileData,
     bytes: usize,
     used: u64,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl DataCache {
     pub(crate) fn new(budget: usize) -> Self {
         DataCache { budget, retained: 0, entries: HashMap::default(), clock: 0 }
@@ -618,6 +675,7 @@ impl DataCache {
 
 /// About how many bytes `data` takes: its encoded bytes, or for features
 /// their structs and coordinates.
+#[cfg(not(target_family = "wasm"))]
 fn data_bytes(data: &TileData) -> usize {
     match data {
         TileData::Mvt(tile) => tile.bytes().len(),
@@ -637,6 +695,7 @@ fn data_bytes(data: &TileData) -> usize {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn coordinate_count(geometry: &geo_types::Geometry<i16>) -> usize {
     use geo_types::Geometry;
     let polygon = |polygon: &geo_types::Polygon<i16>| {

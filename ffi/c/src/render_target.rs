@@ -1,19 +1,28 @@
 //! `render_target.h`: the targets that sessions render into, and what every
 //! render target shares.
 
+#[cfg(not(target_family = "wasm"))]
 use core::ffi::c_void;
+#[cfg(not(target_family = "wasm"))]
 use core::ptr::NonNull;
 
-use ::mln_runtime::{
-    BorrowedRing, DmaBufFormat, ExportKind, ExportKinds, ExportedRing, RenderTarget, Surface, SurfaceType,
-};
+#[cfg(any(not(target_family = "wasm"), feature = "gl"))]
+use ::mln_runtime::BorrowedRing;
+#[cfg(not(target_family = "wasm"))]
+use ::mln_runtime::{DmaBufFormat, ExportKind, ExportKinds, ExportedRing, SurfaceType};
+use ::mln_runtime::{RenderTarget, Surface};
 use mln_style::error::ErrorKind;
 use mln_style::size::Size;
+#[cfg(not(target_family = "wasm"))]
 use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle, WindowHandle,
 };
 
-use crate::completion::{self, Generations, PendingCompletion, Plain};
+#[cfg(any(not(target_family = "wasm"), feature = "gl"))]
+use crate::acquired_frame;
+#[cfg(any(not(target_family = "wasm"), feature = "gl"))]
+use crate::completion::Plain;
+use crate::completion::{self, PendingCompletion};
 use crate::error::Error;
 use crate::generated::types::{
     MLN_RENDER_TARGET_KIND_ANDROID_WINDOW, MLN_RENDER_TARGET_KIND_D3D12_BORROWED_TEXTURES,
@@ -25,21 +34,21 @@ use crate::generated::types::{
     MLN_RENDER_TARGET_KIND_WAYLAND_SURFACE, MLN_RENDER_TARGET_KIND_WEB_CANVAS,
     MLN_RENDER_TARGET_KIND_WEB_GL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES,
     MLN_RENDER_TARGET_KIND_WIN32_WINDOW, MLN_RENDER_TARGET_KIND_XLIB_WINDOW, mln_completion, mln_diagnostic,
-    mln_gpu_device, mln_gpu_sync, mln_logical_extent, mln_logical_size, mln_map, mln_open_gl_context_provider_flags,
+    mln_gpu_device, mln_logical_extent, mln_logical_size, mln_map, mln_open_gl_context_provider_flags,
     mln_render_session, mln_render_session_attach_options, mln_render_target, mln_status,
 };
-use crate::{abi, acquired_frame, gpu_device, handles, map, render_session};
+use crate::{abi, gpu_device, handles, map, render_session};
 
 /// The pixels that a logical extent covers, by the rule the runtime sizes
 /// its targets by ([`LogicalExtent::physical_size`](::mln_runtime::LogicalExtent::physical_size)).
 pub(crate) fn physical_size(extent: mln_logical_extent) -> Result<(u32, u32), Error> {
     let mln_logical_extent { width, height, scale_factor } = extent;
     if width == 0 || height == 0 || !scale_factor.is_finite() || scale_factor <= 0.0 {
-        return Err(Error::invalid_argument("extent dimensions and scale_factor must be positive"));
+        return Err(crate::error::c_err!(InvalidArgument, "extent dimensions and scale_factor must be positive"));
     }
     let size = ::mln_runtime::LogicalExtent::new(Size::new(width, height), scale_factor)
         .physical_size()
-        .ok_or_else(|| Error::invalid_argument("scaled extent dimensions are too large"))?;
+        .ok_or_else(|| crate::error::c_err!(InvalidArgument, "scaled extent dimensions are too large"))?;
     Ok((size.width, size.height))
 }
 
@@ -49,6 +58,7 @@ pub(crate) fn physical_size(extent: mln_logical_extent) -> Result<(u32, u32), Er
 enum Target {
     Offscreen(Size),
     /// A window or layer, of a type that this library presents to.
+    #[cfg(not(target_family = "wasm"))]
     Surface {
         size: Size,
         kind: SurfaceType,
@@ -56,6 +66,7 @@ enum Target {
     },
     /// The host's surface, which only a device of the host's instance or
     /// share group presents to. Apple builds have neither kind.
+    #[cfg(not(target_family = "wasm"))]
     #[cfg_attr(
         not(any(backend_vulkan, backend_gl)),
         expect(dead_code, reason = "builds without Vulkan or EGL present to no host surface")
@@ -65,15 +76,13 @@ enum Target {
         surface: Surface,
     },
     /// A ring of the host's textures. The browser WebGPU build takes none yet.
-    #[cfg_attr(
-        all(target_family = "wasm", not(feature = "gl")),
-        expect(dead_code, reason = "the browser WebGPU build takes no ring of the host's textures")
-    )]
+    #[cfg(any(not(target_family = "wasm"), feature = "gl"))]
     Borrowed {
         size: Size,
         ring: PendingRing,
     },
     /// A ring of the library's images, which it exports.
+    #[cfg(not(target_family = "wasm"))]
     Exported {
         size: Size,
         ring: ExportedRing,
@@ -97,6 +106,7 @@ enum Target {
 /// A window or layer target's surface, which the call makes once the handles
 /// it names check out: until then, a window that a stale handle's call would
 /// never use may be no window at all.
+#[cfg(not(target_family = "wasm"))]
 enum WindowSurface {
     Ready(Surface),
     /// An Android window, which the surface takes its own reference to.
@@ -110,6 +120,7 @@ enum WindowSurface {
     MetalLayer(NonNull<c_void>),
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl WindowSurface {
     /// The surface.
     ///
@@ -142,19 +153,12 @@ impl WindowSurface {
 /// A borrowed ring, which the call takes once the handles it names check
 /// out: until then, textures that a stale handle's call would never use may
 /// be no textures at all.
-#[cfg_attr(
-    all(target_family = "wasm", not(feature = "gl")),
-    expect(dead_code, reason = "the browser WebGPU build takes no ring of the host's textures")
-)]
+#[cfg(any(not(target_family = "wasm"), feature = "gl"))]
 enum PendingRing {
     /// A ring of Vulkan images or OpenGL/WebGL2 textures, which are handles
     /// rather than native refcounted objects.
     #[cfg_attr(
-        all(
-            not(any(backend_vulkan, backend_gl)),
-            not(all(target_family = "wasm", feature = "gl")),
-            not(all(target_family = "wasm", not(feature = "gl")))
-        ),
+        all(not(any(backend_vulkan, backend_gl)), not(all(target_family = "wasm", feature = "gl"))),
         expect(
             dead_code,
             reason = "builds without Vulkan or OpenGL take only Metal textures or D3D12 resources, which the ring \
@@ -176,6 +180,7 @@ enum PendingRing {
     },
 }
 
+#[cfg(any(not(target_family = "wasm"), feature = "gl"))]
 impl PendingRing {
     /// The ring.
     ///
@@ -252,11 +257,13 @@ impl PendingComposition {
 impl Target {
     fn size(&self) -> Option<Size> {
         match self {
-            Target::Offscreen(size)
-            | Target::Surface { size, .. }
-            | Target::HostSurface { size, .. }
-            | Target::Borrowed { size, .. }
-            | Target::Exported { size, .. } => Some(*size),
+            Target::Offscreen(size) => Some(*size),
+            #[cfg(not(target_family = "wasm"))]
+            Target::Surface { size, .. } | Target::HostSurface { size, .. } | Target::Exported { size, .. } => {
+                Some(*size)
+            }
+            #[cfg(any(not(target_family = "wasm"), feature = "gl"))]
+            Target::Borrowed { size, .. } => Some(*size),
             #[cfg(target_family = "wasm")]
             Target::WebCanvas { size, .. } => Some(*size),
             #[cfg(backend_d3d12)]
@@ -272,6 +279,7 @@ impl Target {
 /// # Safety
 ///
 /// `textures` is null or points to `count` readable entries.
+#[cfg(not(target_family = "wasm"))]
 unsafe fn ring_textures<'a, T, K: PartialEq>(
     textures: *const T,
     count: usize,
@@ -281,19 +289,19 @@ unsafe fn ring_textures<'a, T, K: PartialEq>(
     key: impl Fn(&T) -> K,
 ) -> Result<&'a [T], Error> {
     if textures.is_null() || count == 0 {
-        return Err(Error::invalid_argument(format!("{name} needs at least one texture")));
+        return Err(crate::error::c_fmt!(InvalidArgument, "{name} needs at least one texture"));
     }
     if count > crate::generated::types::MLN_TEXTURE_RING_MAX_DEPTH as usize {
-        return Err(Error::invalid_argument(format!("{name} has more textures than MLN_TEXTURE_RING_MAX_DEPTH")));
+        return Err(crate::error::c_fmt!(InvalidArgument, "{name} has more textures than MLN_TEXTURE_RING_MAX_DEPTH"));
     }
     if width == 0 || height == 0 {
-        return Err(Error::invalid_argument(format!("{name} physical texture dimensions must be positive")));
+        return Err(crate::error::c_fmt!(InvalidArgument, "{name} physical texture dimensions must be positive"));
     }
     // SAFETY: the caller's contract.
     let textures = unsafe { core::slice::from_raw_parts(textures, count) };
     for (index, texture) in textures.iter().enumerate() {
         if textures[..index].iter().any(|earlier| key(earlier) == key(texture)) {
-            return Err(Error::invalid_argument(format!("{name} must name distinct textures")));
+            return Err(crate::error::c_fmt!(InvalidArgument, "{name} must name distinct textures"));
         }
     }
     Ok(textures)
@@ -305,6 +313,7 @@ unsafe fn ring_textures<'a, T, K: PartialEq>(
 /// # Safety
 ///
 /// `textures` is null or points to `count` readable entries.
+#[cfg(not(target_family = "wasm"))]
 unsafe fn depth_textures<'a, T, C>(
     textures: *const T,
     count: usize,
@@ -315,13 +324,14 @@ unsafe fn depth_textures<'a, T, C>(
         return Ok(&[]);
     }
     if textures.is_null() || count != colors.len() {
-        return Err(Error::invalid_argument(format!("{name} needs one depth texture for each texture, or none")));
+        return Err(crate::error::c_fmt!(InvalidArgument, "{name} needs one depth texture for each texture, or none"));
     }
     // SAFETY: the caller's contract.
     Ok(unsafe { core::slice::from_raw_parts(textures, count) })
 }
 
 /// The ring of a caller's Vulkan images.
+#[cfg(not(target_family = "wasm"))]
 fn vulkan_ring(
     target: &crate::generated::types::mln_vulkan_borrowed_textures_target,
     name: &str,
@@ -336,28 +346,28 @@ fn vulkan_ring(
         })
     }?;
     if textures.iter().any(|texture| texture.image == 0 || texture.image_view == 0) {
-        return Err(Error::invalid_argument(format!("{name} textures need an image and an image view")));
+        return Err(crate::error::c_fmt!(InvalidArgument, "{name} textures need an image and an image view"));
     }
     // VK_IMAGE_LAYOUT_UNDEFINED and VK_IMAGE_LAYOUT_PREINITIALIZED aren't
     // layouts that a render pass leaves.
     if target.format == 0 || target.final_layout == 0 || target.final_layout == 8 {
-        return Err(Error::invalid_argument(format!("{name} needs a format and final_layout")));
+        return Err(crate::error::c_fmt!(InvalidArgument, "{name} needs a format and final_layout"));
     }
     let owner = match target.owner {
         MLN_VULKAN_IMAGE_OWNER_GRAPHICS_QUEUE | MLN_VULKAN_IMAGE_OWNER_EXTERNAL | MLN_VULKAN_IMAGE_OWNER_FOREIGN => {
             target.owner
         }
-        _ => return Err(Error::invalid_argument(format!("{name}.owner is invalid"))),
+        _ => return Err(crate::error::c_fmt!(InvalidArgument, "{name}.owner is invalid")),
     };
     // SAFETY: the header's contract for the depth textures array.
     let depth_textures = unsafe { depth_textures(target.depth_textures, target.depth_texture_count, textures, name) }?;
     if depth_textures.iter().any(|texture| texture.image == 0 || texture.image_view == 0) {
-        return Err(Error::invalid_argument(format!("{name} depth textures need an image and an image view")));
+        return Err(crate::error::c_fmt!(InvalidArgument, "{name} depth textures need an image and an image view"));
     }
     if !depth_textures.is_empty()
         && (target.depth_format == 0 || target.depth_final_layout == 0 || target.depth_final_layout == 8)
     {
-        return Err(Error::invalid_argument(format!("{name} needs a depth_format and depth_final_layout")));
+        return Err(crate::error::c_fmt!(InvalidArgument, "{name} needs a depth_format and depth_final_layout"));
     }
     let size = Size::new(target.logical_size.width, target.logical_size.height);
     #[cfg(backend_vulkan)]
@@ -404,19 +414,22 @@ fn web_canvas(
     name: &str,
 ) -> Result<Target, Error> {
     // SAFETY: the header's contract for the view.
+    #[cfg(target_family = "wasm")]
+    let format = unsafe { crate::buffer::text(target.format, "") }?;
+    #[cfg(not(target_family = "wasm"))]
     let format = unsafe { crate::buffer::text(target.format, &format!("{name}.format")) }?;
     let format = match format {
         "" => None,
         format => Some(::mln_runtime::CanvasFormat::from_name(format).ok_or_else(|| {
-            Error::invalid_argument(format!("{name}.format {format:?} isn't a format that a canvas takes"))
+            crate::error::c_fmt!(InvalidArgument, "{name}.format {format:?} isn't a format that a canvas takes")
         })?),
     };
     if target.canvas == 0 {
-        return Err(Error::invalid_argument(format!("{name}.canvas must not be 0")));
+        return Err(crate::error::c_fmt!(InvalidArgument, "{name}.canvas must not be 0"));
     }
     #[cfg(target_family = "wasm")]
     {
-        let canvas = crate::web::required(target.canvas, &format!("{name}.canvas"))?;
+        let canvas = crate::web::required(target.canvas, "")?;
         Ok(Target::WebCanvas { size, surface: Surface::web_canvas(canvas, format)? })
     }
     #[cfg(not(target_family = "wasm"))]
@@ -427,12 +440,14 @@ fn web_canvas(
 }
 
 /// `pointer`, or an error that names it as `name` when it's null.
+#[cfg(not(target_family = "wasm"))]
 fn required<T>(pointer: *mut T, name: &str) -> Result<NonNull<T>, Error> {
-    NonNull::new(pointer).ok_or_else(|| Error::invalid_argument(format!("{name} must not be null")))
+    NonNull::new(pointer).ok_or_else(|| crate::error::c_fmt!(InvalidArgument, "{name} must not be null"))
 }
 
 /// A window by its handles, which the host keeps valid while a session uses
 /// them, as the header's `mln_render_target` says.
+#[cfg(not(target_family = "wasm"))]
 struct HostWindow {
     window: RawWindowHandle,
     display: RawDisplayHandle,
@@ -441,10 +456,13 @@ struct HostWindow {
 // SAFETY: the handles name the host's window and display, which the backends
 // use from the session's thread as the platforms allow; the host's contract
 // keeps them alive.
+#[cfg(not(target_family = "wasm"))]
 unsafe impl Send for HostWindow {}
 // SAFETY: as for `Send`; nothing here changes the handles.
+#[cfg(not(target_family = "wasm"))]
 unsafe impl Sync for HostWindow {}
 
+#[cfg(not(target_family = "wasm"))]
 impl HasWindowHandle for HostWindow {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
         // SAFETY: the host keeps the window alive while the session uses it.
@@ -452,6 +470,7 @@ impl HasWindowHandle for HostWindow {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl HasDisplayHandle for HostWindow {
     fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
         // SAFETY: the host keeps the display alive while the session uses it.
@@ -532,7 +551,7 @@ impl OhosWindow {
         // SAFETY: the host's window, which OpenHarmony checks is a native
         // object.
         if unsafe { OH_NativeWindow_NativeObjectReference(window.as_ptr()) } != 0 {
-            return Err(Error::invalid_argument("mln_ohos_window_target.window is no OHNativeWindow"));
+            return Err(crate::error::c_err!(InvalidArgument, "mln_ohos_window_target.window is no OHNativeWindow"));
         }
         Ok(OhosWindow(window))
     }
@@ -549,11 +568,13 @@ impl Drop for OhosWindow {
 /// An `OpenHarmony` window's target. The surface takes its own reference to
 /// the window, as the header says, once the call's handles check out.
 #[cfg(target_env = "ohos")]
+#[cfg(not(target_family = "wasm"))]
 fn ohos_window(size: Size, window: NonNull<c_void>) -> Target {
     Target::Surface { size, kind: SurfaceType::OhosNdk, surface: WindowSurface::Ohos(window) }
 }
 
 #[cfg(not(target_env = "ohos"))]
+#[cfg(not(target_family = "wasm"))]
 fn ohos_window(size: Size, window: NonNull<c_void>) -> Target {
     let _ = (size, window);
     Target::Unsupported("this platform has no OpenHarmony windows")
@@ -566,6 +587,7 @@ fn ohos_window(size: Size, window: NonNull<c_void>) -> Target {
 ///
 /// `target` is null or points to a readable struct of the size it declares,
 /// whose buffer views are readable.
+#[inline(never)]
 unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64>) -> Result<Target, Error> {
     // SAFETY: the caller's contract.
     let target = unsafe { abi::read_sized(target) }?;
@@ -573,66 +595,108 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
     let (size, name): (mln_logical_size, &str) = unsafe {
         match target.kind {
             MLN_RENDER_TARGET_KIND_OFFSCREEN => (target.data.offscreen.logical_size, "mln_offscreen_target"),
-            MLN_RENDER_TARGET_KIND_METAL_LAYER => (target.data.metal_layer.logical_size, "mln_metal_layer_target"),
-            MLN_RENDER_TARGET_KIND_WIN32_WINDOW => (target.data.win32_window.logical_size, "mln_win32_window_target"),
-            MLN_RENDER_TARGET_KIND_XLIB_WINDOW => (target.data.xlib_window.logical_size, "mln_xlib_window_target"),
-            MLN_RENDER_TARGET_KIND_WAYLAND_SURFACE => {
-                (target.data.wayland_surface.logical_size, "mln_wayland_surface_target")
-            }
-            MLN_RENDER_TARGET_KIND_ANDROID_WINDOW => {
-                (target.data.android_window.logical_size, "mln_android_window_target")
-            }
-            MLN_RENDER_TARGET_KIND_OHOS_WINDOW => (target.data.ohos_window.logical_size, "mln_ohos_window_target"),
             MLN_RENDER_TARGET_KIND_WEB_CANVAS => (target.data.web_canvas.logical_size, "mln_web_canvas_target"),
-            MLN_RENDER_TARGET_KIND_VULKAN_SURFACE => {
-                (target.data.vulkan_surface.logical_size, "mln_vulkan_surface_target")
-            }
-            MLN_RENDER_TARGET_KIND_OPEN_GL_SURFACE => {
-                (target.data.open_gl_surface.logical_size, "mln_open_gl_surface_target")
-            }
-            MLN_RENDER_TARGET_KIND_METAL_BORROWED_TEXTURES => {
-                (target.data.metal_borrowed_textures.logical_size, "mln_metal_borrowed_textures_target")
-            }
-            MLN_RENDER_TARGET_KIND_VULKAN_BORROWED_TEXTURES => {
-                (target.data.vulkan_borrowed_textures.logical_size, "mln_vulkan_borrowed_textures_target")
-            }
-            MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES => {
-                (target.data.open_gl_borrowed_textures.logical_size, "mln_open_gl_borrowed_textures_target")
-            }
+            #[cfg(any(not(target_family = "wasm"), feature = "gl"))]
             MLN_RENDER_TARGET_KIND_WEB_GL_BORROWED_TEXTURES => {
                 (target.data.web_gl_borrowed_textures.logical_size, "mln_web_gl_borrowed_textures_target")
             }
+            #[cfg(not(target_family = "wasm"))]
             MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES => {
                 (target.data.web_gpu_borrowed_textures.logical_size, "mln_web_gpu_borrowed_textures_target")
             }
+            #[cfg(target_family = "wasm")]
+            MLN_RENDER_TARGET_KIND_METAL_LAYER
+            | MLN_RENDER_TARGET_KIND_WIN32_WINDOW
+            | MLN_RENDER_TARGET_KIND_XLIB_WINDOW
+            | MLN_RENDER_TARGET_KIND_WAYLAND_SURFACE
+            | MLN_RENDER_TARGET_KIND_ANDROID_WINDOW
+            | MLN_RENDER_TARGET_KIND_OHOS_WINDOW
+            | MLN_RENDER_TARGET_KIND_VULKAN_SURFACE
+            | MLN_RENDER_TARGET_KIND_OPEN_GL_SURFACE
+            | MLN_RENDER_TARGET_KIND_METAL_BORROWED_TEXTURES
+            | MLN_RENDER_TARGET_KIND_VULKAN_BORROWED_TEXTURES
+            | MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES
+            | MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES
+            | MLN_RENDER_TARGET_KIND_EXPORTED_RING
+            | MLN_RENDER_TARGET_KIND_D3D12_BORROWED_TEXTURES
+            | MLN_RENDER_TARGET_KIND_D3D12_COMPOSITION => {
+                return Ok(Target::Unsupported("not supported on this platform"));
+            }
+            #[cfg(all(target_family = "wasm", not(feature = "gl")))]
+            MLN_RENDER_TARGET_KIND_WEB_GL_BORROWED_TEXTURES => {
+                return Ok(Target::Unsupported("not supported on this platform"));
+            }
+            #[cfg(not(target_family = "wasm"))]
+            MLN_RENDER_TARGET_KIND_METAL_LAYER => (target.data.metal_layer.logical_size, "mln_metal_layer_target"),
+            #[cfg(not(target_family = "wasm"))]
+            MLN_RENDER_TARGET_KIND_WIN32_WINDOW => (target.data.win32_window.logical_size, "mln_win32_window_target"),
+            #[cfg(not(target_family = "wasm"))]
+            MLN_RENDER_TARGET_KIND_XLIB_WINDOW => (target.data.xlib_window.logical_size, "mln_xlib_window_target"),
+            #[cfg(not(target_family = "wasm"))]
+            MLN_RENDER_TARGET_KIND_WAYLAND_SURFACE => {
+                (target.data.wayland_surface.logical_size, "mln_wayland_surface_target")
+            }
+            #[cfg(not(target_family = "wasm"))]
+            MLN_RENDER_TARGET_KIND_ANDROID_WINDOW => {
+                (target.data.android_window.logical_size, "mln_android_window_target")
+            }
+            #[cfg(not(target_family = "wasm"))]
+            MLN_RENDER_TARGET_KIND_OHOS_WINDOW => (target.data.ohos_window.logical_size, "mln_ohos_window_target"),
+            #[cfg(not(target_family = "wasm"))]
+            MLN_RENDER_TARGET_KIND_VULKAN_SURFACE => {
+                (target.data.vulkan_surface.logical_size, "mln_vulkan_surface_target")
+            }
+            #[cfg(not(target_family = "wasm"))]
+            MLN_RENDER_TARGET_KIND_OPEN_GL_SURFACE => {
+                (target.data.open_gl_surface.logical_size, "mln_open_gl_surface_target")
+            }
+            #[cfg(not(target_family = "wasm"))]
+            MLN_RENDER_TARGET_KIND_METAL_BORROWED_TEXTURES => {
+                (target.data.metal_borrowed_textures.logical_size, "mln_metal_borrowed_textures_target")
+            }
+            #[cfg(not(target_family = "wasm"))]
+            MLN_RENDER_TARGET_KIND_VULKAN_BORROWED_TEXTURES => {
+                (target.data.vulkan_borrowed_textures.logical_size, "mln_vulkan_borrowed_textures_target")
+            }
+            #[cfg(not(target_family = "wasm"))]
+            MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES => {
+                (target.data.open_gl_borrowed_textures.logical_size, "mln_open_gl_borrowed_textures_target")
+            }
+            #[cfg(not(target_family = "wasm"))]
             MLN_RENDER_TARGET_KIND_EXPORTED_RING => {
                 (target.data.exported_ring.logical_size, "mln_exported_ring_target")
             }
+            #[cfg(not(target_family = "wasm"))]
             MLN_RENDER_TARGET_KIND_D3D12_BORROWED_TEXTURES => {
                 (target.data.d3d12_borrowed_textures.logical_size, "mln_d3d12_borrowed_textures_target")
             }
+            #[cfg(not(target_family = "wasm"))]
             MLN_RENDER_TARGET_KIND_D3D12_COMPOSITION => {
                 (target.data.d3d12_composition.logical_size, "mln_d3d12_composition_target")
             }
-            _ => return Err(Error::invalid_argument("mln_render_target.kind is invalid")),
+            _ => return Err(crate::error::c_err!(InvalidArgument, "mln_render_target.kind is invalid")),
         }
     };
     if size.width == 0 || size.height == 0 {
-        return Err(Error::invalid_argument(format!("{name}.logical_size dimensions must be positive")));
+        return Err(crate::error::c_fmt!(InvalidArgument, "{name}.logical_size dimensions must be positive"));
     }
     if let Some(scale_factor) = scale_factor {
         physical_size(mln_logical_extent { width: size.width, height: size.height, scale_factor })?;
     }
     let size = Size::new(size.width, size.height);
+    #[cfg(not(target_family = "wasm"))]
     let field = |field: &str| format!("{name}.{field}");
     // SAFETY: each arm reads the variant that `kind` names.
     let target = unsafe {
         match target.kind {
             MLN_RENDER_TARGET_KIND_OFFSCREEN => Target::Offscreen(size),
+            MLN_RENDER_TARGET_KIND_WEB_CANVAS => web_canvas(size, &target.data.web_canvas, name)?,
+            #[cfg(not(target_family = "wasm"))]
             MLN_RENDER_TARGET_KIND_METAL_LAYER => {
                 let layer = required(target.data.metal_layer.layer, &field("layer"))?;
                 metal_layer(size, layer)
             }
+            #[cfg(not(target_family = "wasm"))]
             MLN_RENDER_TARGET_KIND_WIN32_WINDOW => {
                 let window = required(target.data.win32_window.window, &field("window"))?;
                 #[cfg(all(windows, target_pointer_width = "64"))]
@@ -644,11 +708,12 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                 };
                 target
             }
+            #[cfg(not(target_family = "wasm"))]
             MLN_RENDER_TARGET_KIND_XLIB_WINDOW => {
                 let xlib = target.data.xlib_window;
                 let display = required(xlib.display, &field("display"))?;
                 if xlib.window == 0 {
-                    return Err(Error::invalid_argument(format!("{} must not be null", field("window"))));
+                    return Err(crate::error::c_fmt!(InvalidArgument, "{} must not be null", field("window")));
                 }
                 let window = HostWindow {
                     window: RawWindowHandle::Xlib(raw_window_handle::XlibWindowHandle::new(
@@ -662,6 +727,7 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                     surface: WindowSurface::Ready(Surface::window(window)),
                 }
             }
+            #[cfg(not(target_family = "wasm"))]
             MLN_RENDER_TARGET_KIND_WAYLAND_SURFACE => {
                 let wayland = target.data.wayland_surface;
                 let display = required(wayland.display, &field("display"))?;
@@ -676,6 +742,7 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                     surface: WindowSurface::Ready(Surface::window(window)),
                 }
             }
+            #[cfg(not(target_family = "wasm"))]
             MLN_RENDER_TARGET_KIND_ANDROID_WINDOW => {
                 let window = required(target.data.android_window.window, &field("window"))?;
                 #[cfg(target_os = "android")]
@@ -688,14 +755,15 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                     Target::Unsupported("this platform has no Android windows")
                 }
             }
+            #[cfg(not(target_family = "wasm"))]
             MLN_RENDER_TARGET_KIND_OHOS_WINDOW => {
                 ohos_window(size, required(target.data.ohos_window.window, &field("window"))?)
             }
-            MLN_RENDER_TARGET_KIND_WEB_CANVAS => web_canvas(size, &target.data.web_canvas, name)?,
+            #[cfg(not(target_family = "wasm"))]
             MLN_RENDER_TARGET_KIND_VULKAN_SURFACE => {
                 let surface = target.data.vulkan_surface.surface;
                 if surface == 0 {
-                    return Err(Error::invalid_argument(format!("{} must not be null", field("surface"))));
+                    return Err(crate::error::c_fmt!(InvalidArgument, "{} must not be null", field("surface")));
                 }
                 #[cfg(backend_vulkan)]
                 {
@@ -709,6 +777,7 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                 #[cfg(not(backend_vulkan))]
                 Target::Unsupported("Vulkan targets are not supported by this build")
             }
+            #[cfg(not(target_family = "wasm"))]
             MLN_RENDER_TARGET_KIND_OPEN_GL_SURFACE => {
                 let surface = required(target.data.open_gl_surface.surface, &field("surface"))?;
                 #[cfg(all(backend_gl, unix))]
@@ -733,6 +802,7 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                     Target::Unsupported("OpenGL surfaces of the host's are not supported by this build")
                 }
             }
+            #[cfg(not(target_family = "wasm"))]
             MLN_RENDER_TARGET_KIND_METAL_BORROWED_TEXTURES => {
                 let ring = target.data.metal_borrowed_textures;
                 let textures = ring_textures(
@@ -745,7 +815,7 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                 )?;
                 let depth = depth_textures(ring.depth_textures, ring.depth_texture_count, textures, name)?;
                 if textures.iter().chain(depth).any(|texture| texture.texture.is_null()) {
-                    return Err(Error::invalid_argument(format!("{name} textures must not be null")));
+                    return Err(crate::error::c_fmt!(InvalidArgument, "{name} textures must not be null"));
                 }
                 #[cfg(backend_metal)]
                 {
@@ -763,9 +833,11 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                 #[cfg(not(backend_metal))]
                 Target::Unsupported("Metal textures are not supported by this build")
             }
+            #[cfg(not(target_family = "wasm"))]
             MLN_RENDER_TARGET_KIND_VULKAN_BORROWED_TEXTURES => {
                 vulkan_ring(&target.data.vulkan_borrowed_textures, name)?
             }
+            #[cfg(not(target_family = "wasm"))]
             MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES => {
                 let ring = target.data.open_gl_borrowed_textures;
                 let textures = ring_textures(
@@ -778,11 +850,11 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                 )?;
                 let depth = depth_textures(ring.depth_textures, ring.depth_texture_count, textures, name)?;
                 if textures.iter().chain(depth).any(|texture| texture.texture == 0) {
-                    return Err(Error::invalid_argument(format!("{name} textures must not be zero")));
+                    return Err(crate::error::c_fmt!(InvalidArgument, "{name} textures must not be zero"));
                 }
                 // GL_TEXTURE_2D.
                 if ring.target != 0x0DE1 {
-                    return Err(Error::invalid_argument(format!("{} must be GL_TEXTURE_2D", field("target"))));
+                    return Err(crate::error::c_fmt!(InvalidArgument, "{} must be GL_TEXTURE_2D", field("target")));
                 }
                 #[cfg(backend_gl)]
                 {
@@ -796,52 +868,73 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                 #[cfg(not(backend_gl))]
                 Target::Unsupported("OpenGL textures of the host's are not supported by this build")
             }
+            #[cfg(any(not(target_family = "wasm"), feature = "gl"))]
             MLN_RENDER_TARGET_KIND_WEB_GL_BORROWED_TEXTURES => {
                 let ring = target.data.web_gl_borrowed_textures;
-                let textures = ring_textures(
-                    ring.textures,
-                    ring.texture_count,
-                    ring.physical_width,
-                    ring.physical_height,
-                    name,
-                    |t| t.texture,
-                )?;
-                let depth = depth_textures(ring.depth_textures, ring.depth_texture_count, textures, name)?;
-                if textures.iter().chain(depth).any(|texture| texture.texture == 0) {
-                    return Err(Error::invalid_argument(format!("{name} textures must not be 0")));
-                }
-                for (index, texture) in depth.iter().enumerate() {
-                    if depth[..index].iter().any(|earlier| earlier.texture == texture.texture) {
-                        return Err(Error::invalid_argument(format!("{name} must name distinct depth textures")));
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    let textures = ring_textures(
+                        ring.textures,
+                        ring.texture_count,
+                        ring.physical_width,
+                        ring.physical_height,
+                        name,
+                        |t| t.texture,
+                    )?;
+                    let depth = depth_textures(ring.depth_textures, ring.depth_texture_count, textures, name)?;
+                    if textures.iter().chain(depth).any(|texture| texture.texture == 0) {
+                        return Err(crate::error::c_fmt!(InvalidArgument, "{name} textures must not be 0"));
                     }
+                    for (index, texture) in depth.iter().enumerate() {
+                        if depth[..index].iter().any(|earlier| earlier.texture == texture.texture) {
+                            return Err(crate::error::c_fmt!(
+                                InvalidArgument,
+                                "{name} must name distinct depth textures"
+                            ));
+                        }
+                    }
+                    Target::Unsupported("WebGL2 textures of the host's are not supported by this build")
                 }
                 #[cfg(all(target_family = "wasm", feature = "gl"))]
                 {
                     use wasm_bindgen::JsCast as _;
-                    let resolve = |entries: &[crate::generated::types::mln_web_gl_borrowed_texture], field: &str| {
-                        entries
-                            .iter()
-                            .map(|entry| {
-                                let value = crate::web::required(entry.texture, field)?;
-                                let texture = value.dyn_into::<web_sys::WebGlTexture>().map_err(|_| {
-                                    Error::invalid_argument(format!("{field} must name a WebGLTexture"))
-                                })?;
-                                Ok(mln_gl::WebTexture::new(texture))
-                            })
-                            .collect::<Result<Vec<_>, Error>>()
-                    };
-                    let color = resolve(textures, &field("textures"))?;
-                    for (index, texture) in color.iter().enumerate() {
-                        if color[..index].iter().any(|earlier| earlier == texture) {
-                            return Err(Error::invalid_argument(format!("{name} must name distinct textures")));
+                    #[inline(never)]
+                    fn resolve_webgl_textures(
+                        ptr: *const crate::generated::types::mln_web_gl_borrowed_texture,
+                        count: usize,
+                    ) -> Result<Vec<mln_gl::WebTexture>, Error> {
+                        if count == 0 {
+                            return Ok(Vec::new());
                         }
-                    }
-                    let depth_textures = resolve(depth, &field("depth_textures"))?;
-                    for (index, texture) in depth_textures.iter().enumerate() {
-                        if depth_textures[..index].iter().any(|earlier| earlier == texture) {
-                            return Err(Error::invalid_argument(format!("{name} must name distinct depth textures")));
+                        if ptr.is_null() {
+                            return Err(Error::kind(ErrorKind::InvalidArgument));
                         }
+                        // SAFETY: caller's contract for the borrowed texture array.
+                        let entries = unsafe { core::slice::from_raw_parts(ptr, count) };
+                        let mut out = Vec::with_capacity(count);
+                        for entry in entries {
+                            let value = crate::web::required(entry.texture, "")?;
+                            let texture = value
+                                .dyn_into::<web_sys::WebGlTexture>()
+                                .map_err(|_| Error::kind(ErrorKind::InvalidArgument))?;
+                            let web_tex = mln_gl::WebTexture::new(texture);
+                            if out.iter().any(|earlier| earlier == &web_tex) {
+                                return Err(Error::kind(ErrorKind::InvalidArgument));
+                            }
+                            out.push(web_tex);
+                        }
+                        Ok(out)
                     }
+                    if ring.texture_count == 0
+                        || ring.texture_count > crate::generated::types::MLN_TEXTURE_RING_MAX_DEPTH as usize
+                        || ring.physical_width == 0
+                        || ring.physical_height == 0
+                        || (ring.depth_texture_count != 0 && ring.depth_texture_count != ring.texture_count)
+                    {
+                        return Err(Error::kind(ErrorKind::InvalidArgument));
+                    }
+                    let color = resolve_webgl_textures(ring.textures, ring.texture_count)?;
+                    let depth_textures = resolve_webgl_textures(ring.depth_textures, ring.depth_texture_count)?;
                     let textures = mln_gl::BorrowedTextures {
                         textures: color,
                         size: mln_gfx::Size::new(ring.physical_width, ring.physical_height),
@@ -849,9 +942,8 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                     };
                     Target::Borrowed { size, ring: PendingRing::Ready(BorrowedRing::gl(textures)) }
                 }
-                #[cfg(not(all(target_family = "wasm", feature = "gl")))]
-                Target::Unsupported("WebGL2 textures of the host's are not supported by this build")
             }
+            #[cfg(not(target_family = "wasm"))]
             MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES => {
                 let ring = target.data.web_gpu_borrowed_textures;
                 let textures = ring_textures(
@@ -863,17 +955,19 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                     |t| t.texture,
                 )?;
                 if textures.iter().any(|texture| texture.texture == 0) {
-                    return Err(Error::invalid_argument(format!("{name} textures must not be 0")));
+                    return Err(crate::error::c_fmt!(InvalidArgument, "{name} textures must not be 0"));
                 }
                 if crate::buffer::text(ring.format, &field("format"))?.is_empty() {
-                    return Err(Error::invalid_argument(format!("{} must not be empty", field("format"))));
+                    return Err(crate::error::c_fmt!(InvalidArgument, "{} must not be empty", field("format")));
                 }
                 Target::Unsupported(
                     "WebGPU rings render on a wrapped GPUDevice, which this library's WebGPU can't wrap yet \
                      (https://github.com/maplibre/mln-rs/issues/263)",
                 )
             }
+            #[cfg(not(target_family = "wasm"))]
             MLN_RENDER_TARGET_KIND_EXPORTED_RING => exported_ring(size, &target.data.exported_ring, name)?,
+            #[cfg(not(target_family = "wasm"))]
             MLN_RENDER_TARGET_KIND_D3D12_BORROWED_TEXTURES => {
                 let ring = target.data.d3d12_borrowed_textures;
                 let textures = ring_textures(
@@ -886,7 +980,7 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                 )?;
                 let depth = depth_textures(ring.depth_textures, ring.depth_texture_count, textures, name)?;
                 if textures.iter().chain(depth).any(|texture| texture.resource.is_null()) {
-                    return Err(Error::invalid_argument(format!("{name} textures must not be null")));
+                    return Err(crate::error::c_fmt!(InvalidArgument, "{name} textures must not be null"));
                 }
                 #[cfg(backend_d3d12)]
                 {
@@ -906,6 +1000,7 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                 #[cfg(not(backend_d3d12))]
                 Target::Unsupported("D3D12 textures are not supported by this build")
             }
+            #[cfg(not(target_family = "wasm"))]
             MLN_RENDER_TARGET_KIND_D3D12_COMPOSITION => {
                 use crate::generated::types::{
                     MLN_D3D12_COMPOSITION_KIND_SWAP_CHAIN_PANEL, MLN_D3D12_COMPOSITION_KIND_VISUAL,
@@ -916,7 +1011,7 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                     composition.kind,
                     MLN_D3D12_COMPOSITION_KIND_VISUAL | MLN_D3D12_COMPOSITION_KIND_SWAP_CHAIN_PANEL
                 ) {
-                    return Err(Error::invalid_argument(format!("{} is invalid", field("kind"))));
+                    return Err(crate::error::c_fmt!(InvalidArgument, "{} is invalid", field("kind")));
                 }
                 #[cfg(backend_d3d12)]
                 {
@@ -928,13 +1023,14 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                     Target::Unsupported("D3D12 composition swap chains are not supported by this build")
                 }
             }
-            _ => return Err(Error::invalid_argument("mln_render_target.kind is invalid")),
+            _ => return Err(crate::error::c_err!(InvalidArgument, "mln_render_target.kind is invalid")),
         }
     };
     Ok(target)
 }
 
 /// The export kinds of a set of `mln_gpu_export_kind_flag` bits.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn export_kinds(flags: crate::generated::types::mln_gpu_export_kind_flags) -> ExportKinds {
     use crate::generated::types::{
         MLN_GPU_EXPORT_KIND_FLAG_ANDROID_HARDWARE_BUFFER, MLN_GPU_EXPORT_KIND_FLAG_DMA_BUF,
@@ -954,11 +1050,13 @@ pub(crate) fn export_kinds(flags: crate::generated::types::mln_gpu_export_kind_f
 }
 
 /// The `mln_gpu_export_kind_flag` bits of `kinds`.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn export_flags(kinds: ExportKinds) -> crate::generated::types::mln_gpu_export_kind_flags {
     kinds.iter().map(|kind| 1 << (export_kind_value(kind) - 1)).fold(0, |flags, bit| flags | bit)
 }
 
 /// The `mln_gpu_export_kind` of `kind`.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn export_kind_value(kind: ExportKind) -> crate::generated::types::mln_gpu_export_kind {
     use crate::generated::types::{
         MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER, MLN_GPU_EXPORT_KIND_DMA_BUF,
@@ -979,6 +1077,7 @@ pub(crate) fn export_kind_value(kind: ExportKind) -> crate::generated::types::ml
 ///
 /// `ring.dma_buf_formats` is null or points to `dma_buf_format_count`
 /// readable entries.
+#[cfg(not(target_family = "wasm"))]
 unsafe fn exported_ring(
     size: Size,
     ring: &crate::generated::types::mln_exported_ring_target,
@@ -986,24 +1085,25 @@ unsafe fn exported_ring(
 ) -> Result<Target, Error> {
     use crate::generated::types::{MLN_GPU_EXPORT_KIND_FLAG_DMA_BUF, MLN_TEXTURE_RING_MAX_DEPTH};
     if ring.texture_count == 0 || ring.texture_count > MLN_TEXTURE_RING_MAX_DEPTH {
-        return Err(Error::invalid_argument(format!(
+        return Err(crate::error::c_fmt!(
+            InvalidArgument,
             "{name}.texture_count must be from 1 to MLN_TEXTURE_RING_MAX_DEPTH"
-        )));
+        ));
     }
     let kinds = export_kinds(ring.export_kinds);
     if ring.export_kinds == 0 || export_flags(kinds) != ring.export_kinds {
-        return Err(Error::invalid_argument(format!("{name}.export_kinds must name known kinds of image")));
+        return Err(crate::error::c_fmt!(InvalidArgument, "{name}.export_kinds must name known kinds of image"));
     }
     let formats = if ring.dma_buf_format_count == 0 {
         &[][..]
     } else if ring.dma_buf_formats.is_null() {
-        return Err(Error::invalid_argument(format!("{name}.dma_buf_formats must not be null")));
+        return Err(crate::error::c_fmt!(InvalidArgument, "{name}.dma_buf_formats must not be null"));
     } else {
         // SAFETY: the caller's contract.
         unsafe { core::slice::from_raw_parts(ring.dma_buf_formats, ring.dma_buf_format_count) }
     };
     if ring.export_kinds & MLN_GPU_EXPORT_KIND_FLAG_DMA_BUF != 0 && formats.is_empty() {
-        return Err(Error::invalid_argument(format!("{name} needs dma_buf_formats to export dmabufs")));
+        return Err(crate::error::c_fmt!(InvalidArgument, "{name} needs dma_buf_formats to export dmabufs"));
     }
     let ring = ExportedRing {
         depth: ring.texture_count as usize,
@@ -1019,6 +1119,7 @@ unsafe fn exported_ring(
 }
 
 /// A `CAMetalLayer`'s target, on the platforms that have one.
+#[cfg(not(target_family = "wasm"))]
 fn metal_layer(size: Size, layer: NonNull<c_void>) -> Target {
     #[cfg(backend_metal)]
     {
@@ -1031,6 +1132,13 @@ fn metal_layer(size: Size, layer: NonNull<c_void>) -> Target {
     }
 }
 
+#[cfg(target_family = "wasm")]
+#[inline]
+fn unsupported(_message: impl Into<std::borrow::Cow<'static, str>>) -> Error {
+    Error::kind(ErrorKind::Unsupported)
+}
+
+#[cfg(not(target_family = "wasm"))]
 fn unsupported(message: impl Into<std::borrow::Cow<'static, str>>) -> Error {
     Error::new(ErrorKind::Unsupported, message)
 }
@@ -1061,14 +1169,20 @@ pub(crate) unsafe extern "C" fn mln_map_attach(
         let out_session = unsafe { handles::out_handle(out_session, "out_session") }?;
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
+        #[cfg(not(target_family = "wasm"))]
         if options.keep_depth && !matches!(target, Target::Exported { .. }) {
             return Err(unsupported("only an exported ring keeps depth for the host"));
+        }
+        #[cfg(target_family = "wasm")]
+        if options.keep_depth {
+            return Err(unsupported("not supported on this platform"));
         }
         let target = match target {
             Target::Offscreen(size) => {
                 options.require_core_worker("an offscreen session renders on a core worker")?;
                 RenderTarget::Offscreen { size, device }
             }
+            #[cfg(not(target_family = "wasm"))]
             Target::Surface { size, kind, surface } => {
                 let presents =
                     device.as_ref().map_or(kind.presents_without_device(), |device| device.presents_to(kind));
@@ -1084,6 +1198,7 @@ pub(crate) unsafe extern "C" fn mln_map_attach(
                 let surface = unsafe { surface.into_surface() }?;
                 RenderTarget::Surface { size, surface, device }
             }
+            #[cfg(not(target_family = "wasm"))]
             Target::HostSurface { size, surface } => {
                 let Some(device) = device.filter(|device| {
                     device.presents_to_host_surfaces() && surface.host_backend() == Some(device.backend())
@@ -1092,6 +1207,7 @@ pub(crate) unsafe extern "C" fn mln_map_attach(
                 };
                 RenderTarget::Surface { size, surface, device: Some(device) }
             }
+            #[cfg(any(not(target_family = "wasm"), feature = "gl"))]
             Target::Borrowed { size, ring } => {
                 let Some(device) = device else {
                     return Err(unsupported("a borrowed ring renders on the device of its textures"));
@@ -1103,6 +1219,7 @@ pub(crate) unsafe extern "C" fn mln_map_attach(
                 }
                 RenderTarget::Borrowed { size, ring, device }
             }
+            #[cfg(not(target_family = "wasm"))]
             Target::Exported { size, mut ring } => {
                 options.require_core_worker("an exported ring renders on a library thread, which owns its images")?;
                 ring.keep_depth = options.keep_depth;
@@ -1134,9 +1251,7 @@ pub(crate) unsafe extern "C" fn mln_map_attach(
             // The completion may run before this call returns, and the caller
             // may read the handle there.
             *out_session = handle;
-            completion::forward(attached, Some(pending.accept()), |result| {
-                (result.map_err(Error::from), Generations::default())
-            });
+            completion::forward_unit(attached, Some(pending.accept()));
         })
     })
 }
@@ -1169,6 +1284,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_set_target(
             physical_size(mln_logical_extent { width: size.width, height: size.height, scale_factor })?;
         }
         let (size, surface) = match target {
+            #[cfg(not(target_family = "wasm"))]
             Target::Surface { size, kind, surface } => {
                 if !kind.presents_with_any() {
                     return Err(unsupported(format!("this build presents to no {kind:?} surface")));
@@ -1176,6 +1292,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_set_target(
                 // SAFETY: the caller's contract.
                 (size, unsafe { surface.into_surface() }?)
             }
+            #[cfg(not(target_family = "wasm"))]
             Target::HostSurface { size, surface } => (size, surface),
             #[cfg(target_family = "wasm")]
             Target::WebCanvas { size, surface } => (size, surface),
@@ -1184,43 +1301,54 @@ pub(crate) unsafe extern "C" fn mln_render_session_set_target(
                 // SAFETY: the caller's contract.
                 (size, unsafe { composition.into_surface() }?)
             }
+            #[cfg(any(not(target_family = "wasm"), feature = "gl"))]
             Target::Borrowed { size, ring } => {
                 // SAFETY: the caller's contract.
                 let ring = unsafe { ring.into_ring() };
                 let map = object.map.clone();
-                return render_session::send_then(&object.session, |session| session.set_ring(size, ring), pending, {
-                    move |result| {
-                        let applied = result.as_ref().map(|(applied, _)| *applied).map_err(Clone::clone);
-                        let generations = map::generations(&map, &applied);
-                        let value = result.map(|(_, sync)| Some(Plain(acquired_frame::c_sync(sync))));
-                        (value.map_err(Error::from), generations)
-                    }
-                });
+                let scope = object.session.begin_send();
+                let sent = object.session.set_ring(size, ring)?;
+                let sink = pending.map(PendingCompletion::accept);
+                ::mln_runtime::RenderSession::finish_send(
+                    scope,
+                    sent.into_erased(),
+                    Box::new(move |result: completion::ErasedResult| {
+                        let parsed = match result {
+                            Ok(boxed) => boxed
+                                .downcast::<(::mln_runtime::Applied, ::mln_runtime::GpuSync)>()
+                                .map(|v| *v)
+                                .map_err(|_| crate::error::c_err!(Failed, "unexpected completion value")),
+                            Err(error) => Err(Error::from(error)),
+                        };
+                        let (value, generations) = match parsed {
+                            Ok((applied, sync)) => (
+                                Ok(completion::erase(Some(Plain(acquired_frame::c_sync(sync))))),
+                                completion::Generations {
+                                    snapshot: applied.generation,
+                                    render_update: applied.render_update_generation,
+                                },
+                            ),
+                            Err(error) => (Err(error), map::snapshot_generations(&map)),
+                        };
+                        completion::complete_or_log_erased(sink, value, generations);
+                    }),
+                );
+                return Ok(());
             }
+            #[cfg(not(target_family = "wasm"))]
             Target::Exported { size, ring } => {
                 let map = object.map.clone();
-                return render_session::send_then(
-                    &object.session,
-                    |session| session.set_exported(size, &ring),
-                    pending,
-                    {
-                        move |result| {
-                            let generations = map::generations(&map, &result);
-                            (result.map(|_| None::<Plain<mln_gpu_sync>>).map_err(Error::from), generations)
-                        }
-                    },
-                );
+                let scope = object.session.begin_send();
+                let sent = object.session.set_exported(size, &ring);
+                return render_session::finish_applied(scope, map, pending, sent);
             }
             Target::Unsupported(message) => return Err(unsupported(message)),
             Target::Offscreen(_) => return Err(unsupported("an offscreen target replaces no window")),
         };
         let map = object.map.clone();
-        render_session::send_then(&object.session, |session| session.set_surface(size, surface), pending, {
-            move |result| {
-                let generations = map::generations(&map, &result);
-                (result.map(|_| None::<Plain<mln_gpu_sync>>).map_err(Error::from), generations)
-            }
-        })
+        let scope = object.session.begin_send();
+        let sent = object.session.set_surface(size, surface);
+        render_session::finish_applied(scope, map, pending, sent)
     })
 }
 

@@ -467,7 +467,7 @@ impl Map {
                     self.emit(MapEvent::SpriteError(sprite, error));
                 }
                 LoadEvent::SourceDescribed { load, result: Err(error) } => {
-                    tracing::error!(target: log_target::STYLE, source_id = %load.id, error = %error, "Failed to load a source");
+                    crate::log_error!(target: log_target::STYLE, source_id = %load.id, error = %error, "Failed to load a source");
                     self.on_resource_error(error);
                 }
                 LoadEvent::SourceDescribed { load, result: Ok(description) } => {
@@ -610,6 +610,7 @@ impl Map {
             }
             self.repaint_at.get_or_insert(self.transform.clock_now() + RETRY_DELAY);
         } else if still_image_request_id != 0 && still_image_request_id == self.still_image_request_id {
+            #[cfg_attr(target_family = "wasm", expect(clippy::clone_on_copy, reason = "Error is !Copy on native"))]
             self.on_resource_error(error.clone());
         }
         self.emit(MapEvent::RenderError(error));
@@ -794,7 +795,7 @@ impl Map {
         if let Some(name) = self.style.projection().registered_name()
             && self.style.registry().projection(name).is_none()
         {
-            tracing::warn!(target: log_target::GENERAL, name, "The style's projection isn't registered: the map draws in Mercator");
+            crate::log_warn!(target: log_target::GENERAL, name, "The style's projection isn't registered: the map draws in Mercator");
         }
         let projection = (self.mode != MapMode::Tile).then(|| Arc::clone(self.style.projection()));
         self.transform.set_projection_for_zoom(Some(Rc::new(move |zoom: f64| match &projection {
@@ -815,12 +816,13 @@ impl Map {
     /// error when it failed to load.
     pub fn render_still(&mut self) -> Result<(), Error> {
         if self.mode != MapMode::Static && self.mode != MapMode::Tile {
-            return Err(Error::invalid_state("Map is not in static or tile image render modes"));
+            return Err(crate::eng_err!(InvalidState, "Map is not in static or tile image render modes"));
         }
         if self.still_image == StillImage::Pending {
-            return Err(Error::invalid_state("Map is currently rendering an image"));
+            return Err(crate::eng_err!(InvalidState, "Map is currently rendering an image"));
         }
         if let Some(error) = self.loader.last_error() {
+            #[cfg_attr(target_family = "wasm", expect(clippy::clone_on_copy, reason = "Error is !Copy on native"))]
             return Err(error.clone());
         }
         self.still_image = StillImage::Pending;
@@ -950,7 +952,18 @@ impl Map {
     /// reports [`MapEvent::SourceChanged`].
     pub fn edit_style<R, E>(&mut self, edit: impl FnOnce(&mut Style) -> Result<R, E>) -> Result<R, E> {
         let before = Arc::clone(&self.style);
-        let result = edit(Arc::make_mut(&mut self.style));
+        let result = edit(self.style_mut());
+        self.finish_style_edit(before);
+        result
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn style_mut(&mut self) -> &mut Style {
+        Arc::make_mut(&mut self.style)
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn finish_style_edit(&mut self, before: Arc<Style>) {
         let changed_sources = changed_sources(&before, &self.style);
         if self.react_to_change(before) {
             // A revalidated document no longer replaces the edited style.
@@ -959,7 +972,6 @@ impl Map {
         for source_id in changed_sources {
             self.emit(MapEvent::SourceChanged { source_id });
         }
-        result
     }
 
     /// As [`edit_style`](Self::edit_style), but fails with
@@ -969,10 +981,16 @@ impl Map {
     /// the parse replaces the whole style, so an edit made before it would
     /// be lost.
     pub fn edit_loaded_style<R>(&mut self, edit: impl FnOnce(&mut Style) -> Result<R, Error>) -> Result<R, Error> {
-        if !self.loader.document_loaded() {
-            return Err(Error::invalid_state("style is not loaded"));
-        }
+        self.ensure_style_loaded()?;
         self.edit_style(edit)
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn ensure_style_loaded(&self) -> Result<(), Error> {
+        if !self.loader.document_loaded() {
+            return Err(crate::eng_err!(InvalidState, "style is not loaded"));
+        }
+        Ok(())
     }
 
     /// Whether a style document parsed, and no
@@ -1039,17 +1057,17 @@ impl Map {
     /// or a layer that names `id` can't draw it.
     pub fn add_source_json(&mut self, id: &str, json: &str) -> Result<(), Error> {
         if !self.loader.document_loaded() {
-            return Err(Error::invalid_state("style is not loaded"));
+            return Err(crate::eng_err!(InvalidState, "style is not loaded"));
         }
         if self.style.source(id).is_some() {
-            return Err(Error::already_exists(format!("source \"{id}\" already exists")));
+            return Err(crate::eng_fmt!(AlreadyExists, "source \"{id}\" already exists"));
         }
-        let value: serde_json::Value = serde_json::from_str(json)
-            .map_err(|error| Error::invalid_argument(format!("style source \"{id}\" is not valid JSON: {error}")))?;
+        let value = mln_style::conversion::json_write::parse_borrowed(json)
+            .map_err(|error| crate::eng_fmt!(InvalidArgument, "style source \"{id}\" is not valid JSON: {error}"))?;
         let mut error = mln_style::conversion::Error::default();
         let registry = Arc::clone(self.style.registry());
         let Some(source) = convert_source(&Convertible::from(&value), &mut error, id, &registry) else {
-            return Err(Error::invalid_argument(format!("style source \"{id}\": {}", error.message)));
+            return Err(crate::eng_fmt!(InvalidArgument, "style source \"{id}\": {}", error.message));
         };
         self.add_source(source)
     }
@@ -1058,7 +1076,7 @@ impl Map {
     /// layer uses it, which logs a warning.
     pub fn remove_source(&mut self, id: &str) -> Option<Source> {
         if self.style.layers().any(|layer| layer.source_id() == id) {
-            tracing::warn!(target: log_target::GENERAL, source_id = %id, "Source is in use, cannot remove");
+            crate::log_warn!(target: log_target::GENERAL, source_id = %id, "Source is in use, cannot remove");
             return None;
         }
         let source = self.style.source(id)?.clone();
@@ -1112,7 +1130,11 @@ impl Map {
     /// them, as it ignores a style's `font-faces`.
     pub fn set_fallback_font_faces(&mut self, json: &str) -> Result<(), Error> {
         let faces = mln_style::parse_fallback_font_faces(json)?;
-        self.set_fallback_font_face_list(faces.iter().map(FontFace::from).collect());
+        let mut out = Vec::with_capacity(faces.len());
+        for face in &faces {
+            out.push(FontFace::from(face));
+        }
+        self.set_fallback_font_face_list(out);
         Ok(())
     }
 
@@ -1275,7 +1297,7 @@ impl Map {
         bounds: &LatLngBounds,
         options: &CameraFitOptions,
     ) -> Result<CameraOptions, Error> {
-        self.camera_fitting(options, |transform, padding, max_zoom| {
+        self.camera_fitting(options, &|transform, padding, max_zoom| {
             fit::camera_for_lat_lng_bounds(bounds, transform, padding, &options.margin, max_zoom)
         })
     }
@@ -1312,7 +1334,7 @@ impl Map {
         if lat_lngs.is_empty() {
             return Ok(CameraOptions::default());
         }
-        self.camera_fitting(options, |transform, padding, max_zoom| {
+        self.camera_fitting(options, &|transform, padding, max_zoom| {
             fit::camera_for_lat_lngs(lat_lngs, transform, padding, &options.margin, max_zoom)
         })
     }
@@ -1321,10 +1343,11 @@ impl Map {
     /// map's transform at `options`' bearing and pitch, given the fitted
     /// camera's padding and the highest zoom the fit may choose, and with
     /// that padding, bearing and pitch.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn camera_fitting(
         &self,
         options: &CameraFitOptions,
-        fit: impl FnOnce(&Transform, &EdgeInsets, f64) -> Result<CameraOptions, Error>,
+        fit: &dyn Fn(&Transform, &EdgeInsets, f64) -> Result<CameraOptions, Error>,
     ) -> Result<CameraOptions, Error> {
         let padding = options.padding.unwrap_or_else(|| self.end_padding());
         let transform = self.fitting_transform(&CameraOptions {
@@ -1353,7 +1376,10 @@ impl Map {
     ) -> Result<CameraOptions, Error> {
         let mut points = Vec::new();
         for_each_point(geometry, &mut |point| points.push(*point));
-        let lat_lngs = points.iter().map(|point| LatLng::new(point.y, point.x)).collect::<Result<Vec<_>, _>>()?;
+        let mut lat_lngs = Vec::with_capacity(points.len());
+        for point in &points {
+            lat_lngs.push(LatLng::new(point.y, point.x)?);
+        }
         self.camera_for_lat_lngs(&lat_lngs, options)
     }
 
@@ -1475,7 +1501,13 @@ impl Map {
     /// ratio that isn't finite and positive.
     pub fn set_pixel_ratio(&mut self, pixel_ratio: f32) -> Result<(), Error> {
         if !pixel_ratio.is_finite() || pixel_ratio <= 0.0 {
-            return Err(Error::invalid_argument(format!("pixel ratio {pixel_ratio} isn't finite and positive")));
+            #[cfg(target_family = "wasm")]
+            return Err(crate::eng_err!(InvalidArgument, "pixel ratio isn't finite and positive"));
+            #[cfg(not(target_family = "wasm"))]
+            {
+                let formatted = mln_style::string::to_string_double(f64::from(pixel_ratio));
+                return Err(Error::invalid_argument(format!("pixel ratio {formatted} isn't finite and positive")));
+            }
         }
         if pixel_ratio == self.pixel_ratio {
             return Ok(());
@@ -1561,10 +1593,11 @@ impl Map {
     ) -> Result<Vec<LatLng>, Error> {
         let ground = self.ground();
         let view = self.transform.view();
-        screen_coords
-            .iter()
-            .map(|pixel| crate::camera::map_projection::lat_lng_for_pixel(view, ground.as_deref(), pixel, wrap_mode))
-            .collect()
+        let mut out = Vec::with_capacity(screen_coords.len());
+        for pixel in screen_coords {
+            out.push(crate::camera::map_projection::lat_lng_for_pixel(view, ground.as_deref(), pixel, wrap_mode)?);
+        }
+        Ok(out)
     }
 
     /// Places the camera by its position and orientation, and cancels the
@@ -1616,7 +1649,7 @@ impl Map {
         if self.transform.follow_terrain() && still && grounded {
             self.ground_moves += 1;
             if self.ground_moves == MAX_GROUND_MOVES_PER_STILL {
-                tracing::warn!(
+                crate::log_warn!(
                     target: log_target::RENDER,
                     "The camera didn't settle on the terrain: the still image shows it where it last moved"
                 );
@@ -1716,17 +1749,17 @@ impl Map {
     /// values in its message rather than in fields.
     pub fn dump_debug_logs(&self) {
         let rule = "-".repeat(80);
-        tracing::info!(target: log_target::GENERAL, "{rule}");
-        tracing::info!(target: log_target::GENERAL, "styleURL: {}", self.loader.url().unwrap_or_default());
+        crate::log_info!(target: log_target::GENERAL, "{rule}");
+        crate::log_info!(target: log_target::GENERAL, "styleURL: {}", self.loader.url().unwrap_or_default());
         for source in self.style.sources().iter() {
-            tracing::info!(target: log_target::GENERAL, "Source::id: {}", source.id());
-            tracing::info!(
+            crate::log_info!(target: log_target::GENERAL, "Source::id: {}", source.id());
+            crate::log_info!(
                 target: log_target::GENERAL,
                 "Source::loaded: {}",
                 i32::from(self.loader.source_loaded(source.id()))
             );
         }
-        tracing::info!(target: log_target::GENERAL, "{rule}");
+        crate::log_info!(target: log_target::GENERAL, "{rule}");
     }
 }
 
@@ -1737,10 +1770,11 @@ fn changed_sources(before: &Style, after: &Style) -> Vec<String> {
     if Arc::ptr_eq(old, new) {
         return Vec::new();
     }
-    new.iter()
-        .filter(|source| {
-            old.get(source.id()).is_some_and(|old| old.instance() == source.instance() && !Source::ptr_eq(old, source))
-        })
-        .map(|source| source.id().to_owned())
-        .collect()
+    let mut out = Vec::new();
+    for source in new.iter() {
+        if old.get(source.id()).is_some_and(|old| old.instance() == source.instance() && !Source::ptr_eq(old, source)) {
+            out.push(source.id().to_owned());
+        }
+    }
+    out
 }

@@ -17,7 +17,7 @@ pub const fn encode_u32(value: u32) -> [u8; 4] {
 }
 
 pub fn decode_u32(bytes: &[u8]) -> Result<u32, AbiError> {
-    let arr: [u8; 4] = bytes.try_into().map_err(|_| AbiError::InvalidPodLength { expected: 4, actual: bytes.len() })?;
+    let arr: [u8; 4] = bytes.try_into().map_err(|_| AbiError::invalid_pod_length(4, bytes.len()))?;
     Ok(u32::from_le_bytes(arr))
 }
 
@@ -27,7 +27,7 @@ pub const fn encode_u64(value: u64) -> [u8; 8] {
 }
 
 pub fn decode_u64(bytes: &[u8]) -> Result<u64, AbiError> {
-    let arr: [u8; 8] = bytes.try_into().map_err(|_| AbiError::InvalidPodLength { expected: 8, actual: bytes.len() })?;
+    let arr: [u8; 8] = bytes.try_into().map_err(|_| AbiError::invalid_pod_length(8, bytes.len()))?;
     Ok(u64::from_le_bytes(arr))
 }
 
@@ -37,7 +37,7 @@ pub const fn encode_i64(value: i64) -> [u8; 8] {
 }
 
 pub fn decode_i64(bytes: &[u8]) -> Result<i64, AbiError> {
-    let arr: [u8; 8] = bytes.try_into().map_err(|_| AbiError::InvalidPodLength { expected: 8, actual: bytes.len() })?;
+    let arr: [u8; 8] = bytes.try_into().map_err(|_| AbiError::invalid_pod_length(8, bytes.len()))?;
     Ok(i64::from_le_bytes(arr))
 }
 
@@ -47,7 +47,7 @@ pub const fn encode_f32(value: f32) -> [u8; 4] {
 }
 
 pub fn decode_f32(bytes: &[u8]) -> Result<f32, AbiError> {
-    let arr: [u8; 4] = bytes.try_into().map_err(|_| AbiError::InvalidPodLength { expected: 4, actual: bytes.len() })?;
+    let arr: [u8; 4] = bytes.try_into().map_err(|_| AbiError::invalid_pod_length(4, bytes.len()))?;
     Ok(f32::from_le_bytes(arr))
 }
 
@@ -66,7 +66,7 @@ pub fn encode_f64_pairs(pairs: &[[f64; 2]]) -> Vec<u8> {
 pub fn decode_f64_pairs(bytes: &[u8]) -> Result<Vec<[f64; 2]>, AbiError> {
     let (chunks, rem) = bytes.as_chunks::<16>();
     if !rem.is_empty() {
-        return Err(AbiError::InvalidPayloadStride { stride: 16, actual: bytes.len() });
+        return Err(AbiError::invalid_payload_stride(16, bytes.len()));
     }
     let mut out = Vec::with_capacity(chunks.len());
     for chunk in chunks {
@@ -92,7 +92,7 @@ pub fn encode_i16_pairs(pairs: &[[i16; 2]]) -> Vec<u8> {
 pub fn decode_i16_pairs(bytes: &[u8]) -> Result<Vec<[i16; 2]>, AbiError> {
     let (chunks, rem) = bytes.as_chunks::<4>();
     if !rem.is_empty() {
-        return Err(AbiError::InvalidPayloadStride { stride: 4, actual: bytes.len() });
+        return Err(AbiError::invalid_payload_stride(4, bytes.len()));
     }
     let mut out = Vec::with_capacity(chunks.len());
     for chunk in chunks {
@@ -117,7 +117,7 @@ pub fn encode_u16_slice(values: &[u16]) -> Vec<u8> {
 pub fn decode_u16_slice(bytes: &[u8]) -> Result<Vec<u16>, AbiError> {
     let (chunks, rem) = bytes.as_chunks::<2>();
     if !rem.is_empty() {
-        return Err(AbiError::InvalidPayloadStride { stride: 2, actual: bytes.len() });
+        return Err(AbiError::invalid_payload_stride(2, bytes.len()));
     }
     let mut out = Vec::with_capacity(chunks.len());
     for chunk in chunks {
@@ -131,98 +131,108 @@ pub fn decode_u16_slice(bytes: &[u8]) -> Result<Vec<u16>, AbiError> {
 // ---------------------------------------------------------------------------
 
 #[inline]
+fn read_bytes<const N: usize>(buf: &[u8], offset: usize) -> [u8; N] {
+    buf.get(offset..offset + N).and_then(|s| s.try_into().ok()).unwrap_or([0u8; N])
+}
+
+#[inline]
+fn write_bytes<const N: usize>(buf: &mut [u8], offset: usize, bytes: [u8; N]) {
+    if let Some(dst) = buf.get_mut(offset..offset + N) {
+        dst.copy_from_slice(&bytes);
+    }
+}
+
+#[inline]
 fn read_u32(buf: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes([buf[offset], buf[offset + 1], buf[offset + 2], buf[offset + 3]])
+    u32::from_le_bytes(read_bytes(buf, offset))
 }
 
 #[inline]
 fn read_u64(buf: &[u8], offset: usize) -> u64 {
-    u64::from_le_bytes([
-        buf[offset],
-        buf[offset + 1],
-        buf[offset + 2],
-        buf[offset + 3],
-        buf[offset + 4],
-        buf[offset + 5],
-        buf[offset + 6],
-        buf[offset + 7],
-    ])
+    u64::from_le_bytes(read_bytes(buf, offset))
 }
 
 #[inline]
 fn read_i64(buf: &[u8], offset: usize) -> i64 {
-    i64::from_le_bytes([
-        buf[offset],
-        buf[offset + 1],
-        buf[offset + 2],
-        buf[offset + 3],
-        buf[offset + 4],
-        buf[offset + 5],
-        buf[offset + 6],
-        buf[offset + 7],
-    ])
+    i64::from_le_bytes(read_bytes(buf, offset))
 }
 
 #[inline]
 fn read_f32(buf: &[u8], offset: usize) -> f32 {
-    f32::from_le_bytes([buf[offset], buf[offset + 1], buf[offset + 2], buf[offset + 3]])
+    f32::from_le_bytes(read_bytes(buf, offset))
 }
 
 #[inline]
 fn read_f64(buf: &[u8], offset: usize) -> f64 {
-    f64::from_le_bytes([
-        buf[offset],
-        buf[offset + 1],
-        buf[offset + 2],
-        buf[offset + 3],
-        buf[offset + 4],
-        buf[offset + 5],
-        buf[offset + 6],
-        buf[offset + 7],
-    ])
+    f64::from_le_bytes(read_bytes(buf, offset))
 }
 
 #[inline]
 fn write_u32(buf: &mut [u8], offset: usize, value: u32) {
-    buf[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    write_bytes(buf, offset, value.to_le_bytes());
 }
 
 #[inline]
 fn write_u64(buf: &mut [u8], offset: usize, value: u64) {
-    buf[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    write_bytes(buf, offset, value.to_le_bytes());
 }
 
 #[inline]
 fn write_i64(buf: &mut [u8], offset: usize, value: i64) {
-    buf[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    write_bytes(buf, offset, value.to_le_bytes());
 }
 
 #[inline]
 fn write_f32(buf: &mut [u8], offset: usize, value: f32) {
-    buf[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    write_bytes(buf, offset, value.to_le_bytes());
 }
 
 #[inline]
 fn write_f64(buf: &mut [u8], offset: usize, value: f64) {
-    buf[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    write_bytes(buf, offset, value.to_le_bytes());
 }
 
+#[inline(never)]
+fn write_u32s(buf: &mut [u8], offset: usize, values: &[u32]) {
+    for (i, &v) in values.iter().enumerate() {
+        write_u32(buf, offset + i * 4, v);
+    }
+}
+
+#[inline(never)]
+fn write_u64s(buf: &mut [u8], offset: usize, values: &[u64]) {
+    for (i, &v) in values.iter().enumerate() {
+        write_u64(buf, offset + i * 8, v);
+    }
+}
+
+#[inline(never)]
+fn write_f64s(buf: &mut [u8], offset: usize, values: &[f64]) {
+    for (i, &v) in values.iter().enumerate() {
+        write_f64(buf, offset + i * 8, v);
+    }
+}
+
+#[inline(never)]
 fn write_fixed_cstr(buf: &mut [u8], offset: usize, cap: usize, text: &str) -> Result<(), AbiError> {
     let bytes = text.as_bytes();
     if bytes.len() >= cap || bytes.contains(&0) {
-        return Err(AbiError::InvalidValue("fixed C string exceeds capacity or contains NUL"));
+        return Err(crate::invalid_value("fixed C string exceeds capacity or contains NUL"));
     }
-    buf[offset..offset + cap].fill(0);
-    buf[offset..offset + bytes.len()].copy_from_slice(bytes);
+    if let Some(dst) = buf.get_mut(offset..offset + cap) {
+        dst.fill(0);
+        dst[..bytes.len()].copy_from_slice(bytes);
+    }
     Ok(())
 }
 
+#[inline(never)]
 fn read_fixed_cstr(buf: &[u8], offset: usize, cap: usize) -> Result<String, AbiError> {
-    let slice = &buf[offset..offset + cap];
-    let len = slice.iter().position(|&b| b == 0).unwrap_or(cap);
+    let slice = buf.get(offset..offset + cap).unwrap_or(&[]);
+    let len = slice.iter().position(|&b| b == 0).unwrap_or(slice.len());
     std::str::from_utf8(&slice[..len])
         .map(str::to_owned)
-        .map_err(|_| AbiError::InvalidValue("invalid UTF-8 in fixed C string"))
+        .map_err(|_| crate::invalid_value("invalid UTF-8 in fixed C string"))
 }
 
 // ---------------------------------------------------------------------------
@@ -324,7 +334,7 @@ impl LendAtPod {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, AbiError> {
         let raw = decode_u32(bytes)?;
-        Self::from_u32(raw).ok_or(AbiError::InvalidValue("unknown mln_plugin_lend_at value"))
+        Self::from_u32(raw).ok_or_else(|| crate::invalid_value("unknown mln_plugin_lend_at value"))
     }
 }
 
@@ -353,7 +363,7 @@ impl GpuEndPod {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, AbiError> {
         let raw = decode_u32(bytes)?;
-        Self::from_u32(raw).ok_or(AbiError::InvalidValue("unknown mln_plugin_gpu_end value"))
+        Self::from_u32(raw).ok_or_else(|| crate::invalid_value("unknown mln_plugin_gpu_end value"))
     }
 }
 
@@ -434,12 +444,12 @@ impl PlacementParamsPod {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, AbiError> {
         if bytes.len() < Self::BYTE_SIZE {
-            return Err(AbiError::InvalidPodLength { expected: Self::BYTE_SIZE, actual: bytes.len() });
+            return Err(AbiError::invalid_pod_length(Self::BYTE_SIZE, bytes.len()));
         }
         let overlap =
-            OverlapModePod::from_u32(read_u32(bytes, 4)).ok_or(AbiError::InvalidValue("unknown overlap mode"))?;
-        let translate_anchor =
-            AlignmentPod::from_u32(read_u32(bytes, 16)).ok_or(AbiError::InvalidValue("unknown translate anchor"))?;
+            OverlapModePod::from_u32(read_u32(bytes, 4)).ok_or_else(|| crate::invalid_value("unknown overlap mode"))?;
+        let translate_anchor = AlignmentPod::from_u32(read_u32(bytes, 16))
+            .ok_or_else(|| crate::invalid_value("unknown translate anchor"))?;
         let raw_scale = read_f32(bytes, 20);
         let box_scale = if raw_scale == 0.0 { 1.0 } else { raw_scale };
         Ok(Self {
@@ -502,11 +512,11 @@ impl EvaluationResultPod {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, AbiError> {
         if bytes.len() < Self::BYTE_SIZE {
-            return Err(AbiError::InvalidPodLength { expected: Self::BYTE_SIZE, actual: bytes.len() });
+            return Err(AbiError::invalid_pod_length(Self::BYTE_SIZE, bytes.len()));
         }
         let declared_size = read_u32(bytes, 0) as usize;
         if declared_size != 0 && declared_size > bytes.len() {
-            return Err(AbiError::InvalidPodLength { expected: declared_size, actual: bytes.len() });
+            return Err(AbiError::invalid_pod_length(declared_size, bytes.len()));
         }
         let solid_color = if bytes[32] != 0 {
             Some([read_f32(bytes, 16), read_f32(bytes, 20), read_f32(bytes, 24), read_f32(bytes, 28)])
@@ -555,25 +565,22 @@ pub struct LendFramePod {
 impl LendFramePod {
     pub const BYTE_SIZE: usize = 208;
 
-    fn write_into(&self, buf: &mut [u8]) {
-        write_f64(buf, 0, self.center_latitude);
-        write_f64(buf, 8, self.center_longitude);
-        write_f64(buf, 16, self.zoom);
-        write_f64(buf, 24, self.bearing_deg);
-        write_f64(buf, 32, self.pitch_deg);
-        for col in 0..4 {
-            for row in 0..4 {
-                let idx = col * 4 + row;
-                write_f64(buf, 40 + idx * 8, self.projection_matrix[col][row]);
-            }
+    #[inline(never)]
+    fn write_into(&self, buf: &mut [u8], base: usize) {
+        write_f64s(
+            buf,
+            base,
+            &[self.center_latitude, self.center_longitude, self.zoom, self.bearing_deg, self.pitch_deg],
+        );
+        for (col, column) in self.projection_matrix.iter().enumerate() {
+            write_f64s(buf, base + 40 + col * 32, column);
         }
-        write_f64(buf, 168, self.near_distance);
-        write_f64(buf, 176, self.far_distance);
-        write_f64(buf, 184, self.far_depth);
-        write_u32(buf, 192, self.width);
-        write_u32(buf, 196, self.height);
-        buf[200] = u8::from(self.clip_depth_zero_to_one);
-        buf[201] = u8::from(self.globe);
+        write_f64s(buf, base + 168, &[self.near_distance, self.far_distance, self.far_depth]);
+        write_u32s(buf, base + 192, &[self.width, self.height]);
+        if let Some(flags) = buf.get_mut(base + 200..base + 202) {
+            flags[0] = u8::from(self.clip_depth_zero_to_one);
+            flags[1] = u8::from(self.globe);
+        }
     }
 
     fn read_from(buf: &[u8]) -> Self {
@@ -617,14 +624,21 @@ pub struct VulkanContextPod {
 impl VulkanContextPod {
     pub const BYTE_SIZE: usize = 56;
 
-    fn write_into(&self, buf: &mut [u8]) {
-        write_u64(buf, 0, self.instance);
-        write_u64(buf, 8, self.physical_device);
-        write_u64(buf, 16, self.device);
-        write_u64(buf, 24, self.graphics_queue);
-        write_u64(buf, 32, self.get_instance_proc_addr);
-        write_u64(buf, 40, self.get_device_proc_addr);
-        write_u32(buf, 48, self.graphics_queue_family_index);
+    #[inline(never)]
+    fn write_into(&self, buf: &mut [u8], base: usize) {
+        write_u64s(
+            buf,
+            base,
+            &[
+                self.instance,
+                self.physical_device,
+                self.device,
+                self.graphics_queue,
+                self.get_instance_proc_addr,
+                self.get_device_proc_addr,
+            ],
+        );
+        write_u32(buf, base + 48, self.graphics_queue_family_index);
     }
 
     fn read_from(buf: &[u8]) -> Self {
@@ -797,74 +811,83 @@ impl LendParametersPod {
         }
     }
 
+    /// Encodes OpenGL / WebGL2 lend parameters directly without pulling other
+    /// backends' POD layouts into single-backend builds.
+    #[must_use]
+    pub fn to_opengl_bytes(
+        after_gpu: u64,
+        frame: &LendFramePod,
+        pass: Option<(f64, OpenGlPassPod)>,
+        encoder_web_context: u32,
+    ) -> [u8; Self::BYTE_SIZE] {
+        let mut buf = [0u8; Self::BYTE_SIZE];
+        let at = if pass.is_some() { LendAtPod::Pass } else { LendAtPod::BeforePasses };
+        write_u32s(&mut buf, 0, &[Self::BYTE_SIZE as u32, at as u32]);
+        write_u64(&mut buf, 8, after_gpu);
+        frame.write_into(&mut buf, 16);
+        write_u32(&mut buf, 224, RenderBackendPod::OpenGl as u32);
+        match pass {
+            None => write_u32(&mut buf, 232, encoder_web_context),
+            Some((layer_depth, g)) => {
+                write_f64(&mut buf, 232, layer_depth);
+                write_u32s(&mut buf, 240, &[g.framebuffer, g.web_context, g.web_framebuffer]);
+            }
+        }
+        buf
+    }
+
+    #[cfg_attr(target_family = "wasm", inline)]
     pub fn to_bytes(&self) -> Result<[u8; Self::BYTE_SIZE], AbiError> {
         let mut buf = [0u8; Self::BYTE_SIZE];
-        write_u32(&mut buf, 0, Self::BYTE_SIZE as u32);
-        write_u32(&mut buf, 4, self.at() as u32);
+        write_u32s(&mut buf, 0, &[Self::BYTE_SIZE as u32, self.at() as u32]);
         write_u64(&mut buf, 8, self.after_gpu);
-        self.frame.write_into(&mut buf[16..224]);
+        self.frame.write_into(&mut buf, 16);
         match &self.stage {
             LendStagePod::BeforePasses(enc) => {
                 write_u32(&mut buf, 224, enc.backend() as u32);
-                let u = &mut buf[232..296];
                 match *enc {
-                    LendEncoderPod::Metal(m) => write_u64(u, 0, m.command_buffer),
+                    LendEncoderPod::Metal(m) => write_u64(&mut buf, 232, m.command_buffer),
                     LendEncoderPod::Vulkan(v) => {
-                        v.context.write_into(&mut u[0..56]);
-                        write_u64(u, 56, v.command_buffer);
+                        v.context.write_into(&mut buf, 232);
+                        write_u64(&mut buf, 288, v.command_buffer);
                     }
-                    LendEncoderPod::OpenGl(g) => write_u32(u, 0, g.web_context),
-                    LendEncoderPod::WebGpu(w) => {
-                        write_u32(u, 0, w.device);
-                        write_u32(u, 4, w.encoder);
-                    }
-                    LendEncoderPod::D3d12(d) => {
-                        write_u64(u, 0, d.device);
-                        write_u64(u, 8, d.command_list);
-                    }
+                    LendEncoderPod::OpenGl(g) => write_u32(&mut buf, 232, g.web_context),
+                    LendEncoderPod::WebGpu(w) => write_u32s(&mut buf, 232, &[w.device, w.encoder]),
+                    LendEncoderPod::D3d12(d) => write_u64s(&mut buf, 232, &[d.device, d.command_list]),
                 }
             }
             LendStagePod::Pass { pass, layer_depth } => {
                 write_u32(&mut buf, 224, pass.backend() as u32);
                 write_f64(&mut buf, 232, *layer_depth);
-                let u = &mut buf[240..328];
                 match pass {
                     LendPassPod::Metal(m) => {
-                        write_u64(u, 0, m.encoder);
-                        write_u64(u, 8, m.command_buffer);
-                        write_u64(u, 16, m.color_format);
-                        write_u64(u, 24, m.depth_format);
-                        write_u64(u, 32, m.stencil_format);
-                        write_u32(u, 40, m.sample_count);
+                        write_u64s(
+                            &mut buf,
+                            240,
+                            &[m.encoder, m.command_buffer, m.color_format, m.depth_format, m.stencil_format],
+                        );
+                        write_u32(&mut buf, 280, m.sample_count);
                     }
                     LendPassPod::Vulkan(v) => {
-                        v.context.write_into(&mut u[0..56]);
-                        write_u64(u, 56, v.command_buffer);
-                        write_u64(u, 64, v.render_pass);
-                        write_u32(u, 72, v.subpass);
-                        write_u32(u, 76, v.sample_count);
-                        write_u32(u, 80, v.color_format);
-                        write_u32(u, 84, v.depth_stencil_format);
+                        v.context.write_into(&mut buf, 240);
+                        write_u64s(&mut buf, 296, &[v.command_buffer, v.render_pass]);
+                        write_u32s(&mut buf, 312, &[v.subpass, v.sample_count, v.color_format, v.depth_stencil_format]);
                     }
                     LendPassPod::OpenGl(g) => {
-                        write_u32(u, 0, g.framebuffer);
-                        write_u32(u, 4, g.web_context);
-                        write_u32(u, 8, g.web_framebuffer);
+                        write_u32s(&mut buf, 240, &[g.framebuffer, g.web_context, g.web_framebuffer]);
                     }
                     LendPassPod::WebGpu(w) => {
-                        write_u32(u, 0, w.device);
-                        write_u32(u, 4, w.encoder);
-                        write_u32(u, 8, w.sample_count);
-                        write_fixed_cstr(u, 16, 32, &w.color_format)?;
-                        write_fixed_cstr(u, 48, 32, &w.depth_stencil_format)?;
+                        write_u32s(&mut buf, 240, &[w.device, w.encoder, w.sample_count]);
+                        write_fixed_cstr(&mut buf, 256, 32, &w.color_format)?;
+                        write_fixed_cstr(&mut buf, 288, 32, &w.depth_stencil_format)?;
                     }
                     LendPassPod::D3d12(d) => {
-                        write_u64(u, 0, d.device);
-                        write_u64(u, 8, d.command_list);
-                        write_u64(u, 16, d.render_target_view);
-                        write_u64(u, 24, d.depth_stencil_view);
-                        write_u32(u, 32, d.color_format);
-                        write_u32(u, 36, d.depth_stencil_format);
+                        write_u64s(
+                            &mut buf,
+                            240,
+                            &[d.device, d.command_list, d.render_target_view, d.depth_stencil_view],
+                        );
+                        write_u32s(&mut buf, 272, &[d.color_format, d.depth_stencil_format]);
                     }
                 }
             }
@@ -874,17 +897,17 @@ impl LendParametersPod {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, AbiError> {
         if bytes.len() < Self::BYTE_SIZE {
-            return Err(AbiError::InvalidPodLength { expected: Self::BYTE_SIZE, actual: bytes.len() });
+            return Err(AbiError::invalid_pod_length(Self::BYTE_SIZE, bytes.len()));
         }
         let declared_size = read_u32(bytes, 0) as usize;
         if declared_size != 0 && declared_size > bytes.len() {
-            return Err(AbiError::InvalidPodLength { expected: declared_size, actual: bytes.len() });
+            return Err(AbiError::invalid_pod_length(declared_size, bytes.len()));
         }
-        let at = LendAtPod::from_u32(read_u32(bytes, 4)).ok_or(AbiError::InvalidValue("unknown lend_at"))?;
+        let at = LendAtPod::from_u32(read_u32(bytes, 4)).ok_or_else(|| crate::invalid_value("unknown lend_at"))?;
         let after_gpu = read_u64(bytes, 8);
         let frame = LendFramePod::read_from(&bytes[16..224]);
-        let backend =
-            RenderBackendPod::from_u32(read_u32(bytes, 224)).ok_or(AbiError::InvalidValue("unknown render_backend"))?;
+        let backend = RenderBackendPod::from_u32(read_u32(bytes, 224))
+            .ok_or_else(|| crate::invalid_value("unknown render_backend"))?;
         let stage = match at {
             LendAtPod::BeforePasses => {
                 let u = &bytes[232..296];
@@ -1003,7 +1026,7 @@ impl LayerEvaluateReqPod {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, AbiError> {
         if bytes.len() < Self::BYTE_SIZE {
-            return Err(AbiError::InvalidPodLength { expected: Self::BYTE_SIZE, actual: bytes.len() });
+            return Err(AbiError::invalid_pod_length(Self::BYTE_SIZE, bytes.len()));
         }
         Ok(Self {
             evaluate_cx: read_u64(bytes, 0),
@@ -1033,7 +1056,7 @@ impl LayerUpdateReqPod {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, AbiError> {
         if bytes.len() < Self::BYTE_SIZE {
-            return Err(AbiError::InvalidPodLength { expected: Self::BYTE_SIZE, actual: bytes.len() });
+            return Err(AbiError::invalid_pod_length(Self::BYTE_SIZE, bytes.len()));
         }
         Ok(Self { update_cx: read_u64(bytes, 0), evaluated: read_u64(bytes, 8) })
     }
@@ -1057,22 +1080,21 @@ impl LayerCreateTileResourcesReqPod {
     #[must_use]
     pub fn to_bytes(self) -> [u8; Self::BYTE_SIZE] {
         let mut buf = [0u8; Self::BYTE_SIZE];
-        write_u64(&mut buf, 0, self.tile_cx);
-        write_u64(&mut buf, 8, self.evaluated);
-        write_u64(&mut buf, 16, self.frame);
-        write_u64(&mut buf, 24, self.tile);
-        write_u64(&mut buf, 32, self.resources);
-        write_u64(&mut buf, 40, self.previous_tile_resources);
+        write_u64s(
+            &mut buf,
+            0,
+            &[self.tile_cx, self.evaluated, self.frame, self.tile, self.resources, self.previous_tile_resources],
+        );
         write_u32(&mut buf, 48, self.projection_variant as u32);
         buf
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, AbiError> {
         if bytes.len() < Self::BYTE_SIZE {
-            return Err(AbiError::InvalidPodLength { expected: Self::BYTE_SIZE, actual: bytes.len() });
+            return Err(AbiError::invalid_pod_length(Self::BYTE_SIZE, bytes.len()));
         }
         let projection_variant = ProjectionVariantPod::from_u32(read_u32(bytes, 48))
-            .ok_or(AbiError::InvalidValue("unknown projection_variant"))?;
+            .ok_or_else(|| crate::invalid_value("unknown projection_variant"))?;
         Ok(Self {
             tile_cx: read_u64(bytes, 0),
             evaluated: read_u64(bytes, 8),
@@ -1101,20 +1123,17 @@ impl LayerPrepareReqPod {
     #[must_use]
     pub fn to_bytes(self) -> [u8; Self::BYTE_SIZE] {
         let mut buf = [0u8; Self::BYTE_SIZE];
-        write_u64(&mut buf, 0, self.prepare_cx);
-        write_u64(&mut buf, 8, self.evaluated);
-        write_u64(&mut buf, 16, self.frame);
-        write_u64(&mut buf, 24, self.draws);
+        write_u64s(&mut buf, 0, &[self.prepare_cx, self.evaluated, self.frame, self.draws]);
         write_u32(&mut buf, 32, self.projection_variant as u32);
         buf
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, AbiError> {
         if bytes.len() < Self::BYTE_SIZE {
-            return Err(AbiError::InvalidPodLength { expected: Self::BYTE_SIZE, actual: bytes.len() });
+            return Err(AbiError::invalid_pod_length(Self::BYTE_SIZE, bytes.len()));
         }
         let projection_variant = ProjectionVariantPod::from_u32(read_u32(bytes, 32))
-            .ok_or(AbiError::InvalidValue("unknown projection_variant"))?;
+            .ok_or_else(|| crate::invalid_value("unknown projection_variant"))?;
         Ok(Self {
             prepare_cx: read_u64(bytes, 0),
             evaluated: read_u64(bytes, 8),
@@ -1145,7 +1164,7 @@ impl LayerBuildTileGeometryReqPod {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, AbiError> {
         if bytes.len() < Self::BYTE_SIZE {
-            return Err(AbiError::InvalidPodLength { expected: Self::BYTE_SIZE, actual: bytes.len() });
+            return Err(AbiError::invalid_pod_length(Self::BYTE_SIZE, bytes.len()));
         }
         Ok(Self { build_cx: read_u64(bytes, 0), geometry_builder: read_u64(bytes, 8) })
     }
@@ -1171,7 +1190,7 @@ impl LayerQueryRadiusReqPod {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, AbiError> {
         if bytes.len() < Self::BYTE_SIZE {
-            return Err(AbiError::InvalidPodLength { expected: Self::BYTE_SIZE, actual: bytes.len() });
+            return Err(AbiError::invalid_pod_length(Self::BYTE_SIZE, bytes.len()));
         }
         Ok(Self { geometry: read_u64(bytes, 0), evaluated: read_u64(bytes, 8) })
     }
@@ -1254,7 +1273,7 @@ impl RouterRouteReqPod {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, AbiError> {
         if bytes.len() < Self::BYTE_SIZE {
-            return Err(AbiError::InvalidPodLength { expected: Self::BYTE_SIZE, actual: bytes.len() });
+            return Err(AbiError::invalid_pod_length(Self::BYTE_SIZE, bytes.len()));
         }
         Ok(Self { style_view: read_u64(bytes, 0), routes: read_u64(bytes, 8) })
     }

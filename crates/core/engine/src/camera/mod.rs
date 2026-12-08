@@ -13,6 +13,7 @@ mod frame_projection;
 mod ground;
 pub(crate) mod map_projection;
 mod map_view;
+mod mat;
 mod mode;
 mod projection;
 mod projection_mode;

@@ -142,7 +142,7 @@ fn assert_glyphs_draw_in_circles(dem: fn() -> PremultipliedImage, pitch_with_map
         &pools,
         &LineLabelProjection { projector: &projector, heights, size_binder: &size, translation: Vec2::ZERO, alignment },
         &mut scratch,
-        |_| true,
+        &[],
     );
     let pixels_to_tile_units = unwrapped.pixels_to_tile_units(1.0, zoom);
     let label_plane =

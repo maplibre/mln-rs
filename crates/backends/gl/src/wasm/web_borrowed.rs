@@ -1,11 +1,5 @@
-// A wrapped browser WebGL2 context and a ring of the host's `WebGLTexture`s
-// in that context.
-//
-// WebGL has no share groups: the backend draws directly in the host's
-// `WebGL2RenderingContext`, so commands on both sides are ordered by the
-// context's stream (`SyncKind::QueueOrder`). Because the host uses the same
-// context between frames, every outermost entry resets both the GL state
-// cached in `State` and the WebGL2 state that `State` doesn't track.
+//! A wrapped browser WebGL2 context and a ring of the host's `WebGLTexture`s
+//! in that context.
 
 use std::convert::Infallible;
 
@@ -14,9 +8,9 @@ use mln_gfx::ring::{self, RingBackend, RingTextures};
 use mln_gfx::{ConsumerSync, DepthStencilFormat, DepthStencilFormats, Error, Size, SyncKind, SyncKinds, SyncPlan};
 use web_sys::{WebGl2RenderingContext, WebGlTexture};
 
-use crate::frame_image::{COLOR, DEPTH_STENCIL};
-use crate::gpu::GlGpu;
-use crate::renderer_backend::{PlatformContext, RendererBackend};
+use super::gpu::{COLOR, DEPTH_STENCIL, GlGpu, RendererBackend};
+use super::js;
+use crate::{gl_err, gl_fmt, gl_invalid};
 
 /// The host's `WebGL2RenderingContext`, shared with a backend on the browser's
 /// single thread.
@@ -47,54 +41,8 @@ impl WebGlDevice {
     /// Whether `canvas` is the canvas that backs the wrapped context.
     #[must_use]
     pub fn matches_canvas(&self, canvas: &wasm_bindgen::JsValue) -> bool {
-        self.context.canvas().is_some_and(|own| AsRef::<wasm_bindgen::JsValue>::as_ref(&own) == canvas)
+        js::matches_canvas(self.context.as_ref(), canvas)
     }
-}
-
-/// A host-owned `WebGL2RenderingContext`, whose state the host mutates between
-/// scopes.
-pub(crate) struct HostWebGlContext {
-    webgl2: WebGl2RenderingContext,
-}
-
-impl HostWebGlContext {
-    pub(crate) fn new(webgl2: WebGl2RenderingContext) -> HostWebGlContext {
-        HostWebGlContext { webgl2 }
-    }
-}
-
-impl PlatformContext for HostWebGlContext {
-    fn make_current(&mut self) {
-        reset_untracked_webgl_state(&self.webgl2);
-    }
-
-    fn done_current(&mut self) {}
-
-    fn take_state_lost(&mut self) -> bool {
-        true
-    }
-
-    fn shared_with_host(&self) -> bool {
-        true
-    }
-}
-
-/// Resets WebGL2 state that [`State`](crate::state::State) doesn't cache and a
-/// host sharing the context (such as Skiko/CanvasKit) may leave non-default.
-fn reset_untracked_webgl_state(gl: &WebGl2RenderingContext) {
-    gl.bind_buffer(WebGl2RenderingContext::PIXEL_UNPACK_BUFFER, None);
-    gl.bind_buffer(WebGl2RenderingContext::PIXEL_PACK_BUFFER, None);
-    gl.pixel_storei(WebGl2RenderingContext::UNPACK_ROW_LENGTH, 0);
-    gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_PIXELS, 0);
-    gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_ROWS, 0);
-    gl.pixel_storei(WebGl2RenderingContext::UNPACK_IMAGE_HEIGHT, 0);
-    gl.pixel_storei(WebGl2RenderingContext::UNPACK_SKIP_IMAGES, 0);
-    gl.pixel_storei(WebGl2RenderingContext::UNPACK_FLIP_Y_WEBGL, 0);
-    gl.pixel_storei(WebGl2RenderingContext::UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
-    gl.disable(WebGl2RenderingContext::POLYGON_OFFSET_FILL);
-    gl.disable(WebGl2RenderingContext::RASTERIZER_DISCARD);
-    gl.disable(WebGl2RenderingContext::SAMPLE_COVERAGE);
-    gl.disable(WebGl2RenderingContext::SAMPLE_ALPHA_TO_COVERAGE);
 }
 
 /// A host `WebGLTexture` handle that stays on the browser's single thread.
@@ -156,26 +104,22 @@ impl BorrowedTextures {
         DepthStencilFormats::of(&DepthStencilFormat::BY_PREFERENCE)
     }
 
-    /// Checks the textures against their ring.
-    ///
-    /// Fails with [`ErrorKind::InvalidArgument`](mln_gfx::ErrorKind) for an
-    /// empty ring, duplicate textures, or depth textures that aren't one
-    /// distinct texture for each color texture.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn check(&self) -> Result<(), Error> {
         if self.textures.is_empty() {
-            return Err(Error::invalid_argument("a ring needs at least one texture"));
+            return Err(gl_err!(InvalidArgument, "a ring needs at least one texture"));
         }
         if !self.depth_textures.is_empty() && self.depth_textures.len() != self.textures.len() {
-            return Err(Error::invalid_argument("a ring's depth textures must be one for each of its textures"));
+            return Err(gl_err!(InvalidArgument, "a ring's depth textures must be one for each of its textures"));
         }
         let has_duplicate = |list: &[WebTexture]| {
             list.iter().enumerate().any(|(index, texture)| list[..index].iter().any(|earlier| earlier == texture))
         };
         if has_duplicate(&self.textures) {
-            return Err(Error::invalid_argument("a ring must name distinct textures"));
+            return Err(gl_err!(InvalidArgument, "a ring must name distinct textures"));
         }
         if has_duplicate(&self.depth_textures) {
-            return Err(Error::invalid_argument("a ring must name distinct depth textures"));
+            return Err(gl_err!(InvalidArgument, "a ring must name distinct depth textures"));
         }
         Ok(())
     }
@@ -201,14 +145,6 @@ impl RingTextures for BorrowedTextures {
     }
 }
 
-/// Unbinds the target's framebuffer without clearing the default framebuffer
-/// (which belongs to the host's canvas).
-fn unbind_framebuffer(gpu: &mut GlGpu) {
-    let mut current = gpu.enter();
-    let (gl, state) = current.context_mut().parts();
-    state.bind_framebuffer(gl, None);
-}
-
 /// Frames drawn into the host's `WebGLTexture`s, each given back to the host.
 pub type BorrowedTarget = ring::BorrowedTarget<WebGlRing>;
 
@@ -223,24 +159,18 @@ impl RingBackend for WebGlRing {
     type Wait = Infallible;
     type Handed = Infallible;
 
-    /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) for a
-    /// producer kind the target can't hand over, and as
-    /// [`BorrowedTextures::check`] does.
     fn new(_backend: &mut RendererBackend, textures: &BorrowedTextures, producer: SyncKind) -> Result<Self, Error> {
         if !BorrowedTextures::sync_kinds().producer.contains(producer) {
-            return Err(Error::unsupported(format!("a WebGL target hands frames over with no {producer:?}")));
+            return Err(gl_fmt!(Unsupported, "a WebGL target hands frames over with no {producer:?}"));
         }
         textures.check()?;
         Ok(WebGlRing)
     }
 
-    /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) for depth
-    /// textures where the ring had none, or none where it had them, and as
-    /// [`BorrowedTextures::check`] does.
     fn check_replacement(&self, current: &BorrowedTextures, next: &BorrowedTextures) -> Result<(), Error> {
         next.check()?;
         if next.depth_textures.is_empty() != current.depth_textures.is_empty() {
-            return Err(Error::unsupported("a ring keeps its depth textures, or its lack of them"));
+            return Err(gl_err!(Unsupported, "a ring keeps its depth textures, or its lack of them"));
         }
         Ok(())
     }
@@ -251,7 +181,7 @@ impl RingBackend for WebGlRing {
 
     fn import(gpu: &mut GlGpu, textures: &BorrowedTextures, slot: usize, depth: bool) -> Result<TextureId, GpuError> {
         let list = if depth { &textures.depth_textures } else { &textures.textures };
-        let texture = list.get(slot).ok_or_else(|| GpuError::Invalid(format!("the ring has no slot {slot}")))?;
+        let texture = list.get(slot).ok_or_else(|| gl_invalid!("the ring has no slot {slot}"))?;
         let desc = TextureDesc {
             label: if depth { "borrowed depth" } else { "borrowed texture" },
             size: textures.size,
@@ -259,22 +189,22 @@ impl RingBackend for WebGlRing {
             usage: TextureUsage { render_target: true, ..TextureUsage::default() },
             mipmapped: false,
         };
-        Ok(gpu.import_web_texture(texture.0.clone(), &desc))
+        Ok(gpu.import_web_texture(&texture.0, &desc))
     }
 
     fn wait_for(&mut self, _gpu: &mut GlGpu, consumer: ConsumerSync) -> Result<Option<Infallible>, Error> {
         match consumer.sync.kind {
             SyncKind::QueueOrder | SyncKind::CpuComplete => Ok(None),
-            kind => Err(Error::unsupported(format!("the WebGL target waits for no {kind:?}"))),
+            kind => Err(gl_fmt!(Unsupported, "the WebGL target waits for no {kind:?}")),
         }
     }
 
     fn prepare_submit(&mut self, gpu: &mut GlGpu, _textures: &BorrowedTextures, _slot: Option<usize>) -> bool {
-        unbind_framebuffer(gpu);
+        gpu.unbind_framebuffer();
         true
     }
 
     fn tear_down(&mut self, gpu: &mut GlGpu) {
-        unbind_framebuffer(gpu);
+        gpu.unbind_framebuffer();
     }
 }

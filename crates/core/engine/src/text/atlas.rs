@@ -4,6 +4,7 @@ use mln_style::image::{ImageContent, ImageStretches, StyleImage, TextFit};
 
 /// A rectangle of an atlas, in pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[wire(default)]
 pub struct RectU16 {
     pub x: u16,
     pub y: u16,

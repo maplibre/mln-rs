@@ -4,6 +4,7 @@ use crate::math::deg2radf;
 /// A spherical position (radial, azimuthal, polar) with its cached cartesian
 /// form.
 #[derive(Clone, Copy, Debug, Default, mln_wire::Wire)]
+#[wire(default)]
 pub struct Position {
     radial: f32,
     azimuthal: f32,

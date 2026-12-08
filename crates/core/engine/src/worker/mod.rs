@@ -2,4 +2,5 @@
 
 pub(crate) mod job;
 pub(crate) mod tile_workers;
+#[cfg(not(target_family = "wasm"))]
 pub mod worker_codec;

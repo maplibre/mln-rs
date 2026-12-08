@@ -96,18 +96,11 @@ impl VertexBinding {
 
     /// Binds the attributes in `attrs`, in place of those of their names.
     pub(crate) fn bind(&self, attrs: &mut VertexAttributeArray) {
-        for (name, shared) in self.shared() {
-            attrs.set_shared(name, shared);
-        }
-    }
-
-    /// The attributes, as an attribute array holds them.
-    fn shared(&self) -> impl Iterator<Item = (&'static str, SharedAttribute)> + '_ {
-        self.attributes.iter().map(|attribute| {
+        for attribute in &*self.attributes {
             let shared = SharedAttribute::new(self.buffer.clone(), attribute.format, attribute.offset, self.stride)
                 .starting_at(self.first_vertex);
-            (attribute.name, shared)
-        })
+            attrs.set_shared(attribute.name, shared);
+        }
     }
 }
 
@@ -117,7 +110,7 @@ pub(crate) fn replace_attributes<'b>(
     attrs: &mut VertexAttributeArray,
     bindings: impl IntoIterator<Item = &'b VertexBinding>,
 ) {
-    attrs.replace(bindings.into_iter().flat_map(VertexBinding::shared));
+    attrs.replace_bindings(&mut bindings.into_iter());
 }
 
 /// The attributes of `bindings`.

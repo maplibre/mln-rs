@@ -10,7 +10,7 @@ use mln_style::geo::LatLngBounds;
 use mln_style::size::Size;
 
 use crate::buffer::LentText;
-use crate::completion::{self, CompletionValue, Generations, PendingCompletion};
+use crate::completion::{self, ErasedConverter, Generations, PendingCompletion};
 use crate::error::Error;
 use crate::generated::abi::{KNOWN_FEATURE_STATE_SELECTOR_FIELDS, KNOWN_MAP_OPTION_FIELDS};
 use crate::generated::types::{
@@ -25,8 +25,10 @@ use crate::generated::types::{
     mln_vec3,
 };
 use crate::handles::{self, HandleKind, HandleTable};
+#[cfg(not(target_family = "wasm"))]
+use crate::parse_thread;
 use crate::runtime::{self, MapHandles};
-use crate::{abi, buffer, geo, parse_thread, projection};
+use crate::{abi, buffer, geo, projection};
 
 pub(crate) struct MapObject {
     pub(crate) map: ::mln_runtime::Map,
@@ -57,6 +59,7 @@ pub(crate) fn resolve(map: mln_map) -> Result<Arc<MapObject>, Error> {
 
 /// The generations of the map's latest snapshot, which a query or a failed
 /// command reports, as do the failure's events.
+#[inline(never)]
 pub(crate) fn snapshot_generations(map: &::mln_runtime::Map) -> Generations {
     map.snapshot().map_or(Generations::default(), |snapshot| Generations {
         snapshot: snapshot.generation,
@@ -64,13 +67,32 @@ pub(crate) fn snapshot_generations(map: &::mln_runtime::Map) -> Generations {
     })
 }
 
-/// The generations that a command's completion reports: those it applied
-/// at, or for a failure, those of the map's latest snapshot.
-pub(crate) fn generations(map: &::mln_runtime::Map, result: &Result<Applied, mln_style::error::Error>) -> Generations {
-    match result {
-        Ok(applied) => Generations { snapshot: applied.generation, render_update: applied.render_update_generation },
-        Err(_) => snapshot_generations(map),
+#[inline(never)]
+unsafe fn prepare_command(
+    map: mln_map,
+    completion: *const mln_completion,
+) -> Result<(::mln_runtime::Map, Option<PendingCompletion>), Error> {
+    let object = resolve(map)?;
+    // SAFETY: the caller's contract.
+    let pending = unsafe { PendingCompletion::optional(completion) }?;
+    let handle = match &pending {
+        Some(_) => object.map.clone(),
+        None => object.map.discarding_results(|error| completion::log_discarded(&error.into())),
+    };
+    Ok((handle, pending))
+}
+
+#[inline(never)]
+fn complete_command(
+    map: ::mln_runtime::Map,
+    pending: Option<PendingCompletion>,
+    sent: Result<::mln_runtime::Completion<Applied>, mln_style::error::Error>,
+) -> Result<(), Error> {
+    let sent = sent?;
+    if let Some(pending) = pending {
+        sent.on_complete_erased(completion::applied_callback(map, Some(pending.accept())));
     }
+    Ok(())
 }
 
 /// Sends a map command, which takes an optional completion.
@@ -78,24 +100,105 @@ pub(crate) fn generations(map: &::mln_runtime::Map, result: &Result<Applied, mln
 /// # Safety
 ///
 /// `completion` is null or valid for the header's use of it.
+#[inline]
 pub(crate) unsafe fn command(
     map: mln_map,
     completion: *const mln_completion,
     send: impl FnOnce(&::mln_runtime::Map) -> Result<::mln_runtime::Completion<Applied>, mln_style::error::Error>,
 ) -> Result<(), Error> {
+    // SAFETY: the caller's contract.
+    let (handle, pending) = unsafe { prepare_command(map, completion) }?;
+    let sent = send(&handle);
+    complete_command(handle, pending, sent)
+}
+
+/// Shared export trampoline for 0-argument map commands.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[inline(never)]
+pub(crate) unsafe fn export_command_0(
+    map: mln_map,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+    send: fn(&::mln_runtime::Map) -> Result<::mln_runtime::Completion<Applied>, mln_style::error::Error>,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { command(map, completion, send) }
+    })
+}
+
+/// Shared export trampoline for 1-`&str` map commands (`set_style_url`, `set_style_json`).
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[inline]
+pub(crate) unsafe fn export_command_str(
+    map: mln_map,
+    view: mln_buffer_view,
+    name: &str,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+    send: fn(&::mln_runtime::Map, &str) -> Result<::mln_runtime::Completion<Applied>, mln_style::error::Error>,
+) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    let _ = name;
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_command_str_inner(
+            map,
+            view,
+            #[cfg(not(target_family = "wasm"))]
+            name,
+            completion,
+            out_diagnostic,
+            send,
+        )
+    }
+}
+
+#[inline(never)]
+unsafe fn export_command_str_inner(
+    map: mln_map,
+    view: mln_buffer_view,
+    #[cfg(not(target_family = "wasm"))] name: &str,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+    send: fn(&::mln_runtime::Map, &str) -> Result<::mln_runtime::Completion<Applied>, mln_style::error::Error>,
+) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    let name = "";
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let text = unsafe { buffer::text(view, name) }?;
+        // SAFETY: the caller's contract.
+        unsafe { command(map, completion, |map| send(map, text)) }
+    })
+}
+
+#[inline(never)]
+pub(crate) unsafe fn prepare_query(
+    map: mln_map,
+    completion: *const mln_completion,
+) -> Result<(::mln_runtime::Map, PendingCompletion), Error> {
     let object = resolve(map)?;
     // SAFETY: the caller's contract.
-    let pending = unsafe { PendingCompletion::optional(completion) }?;
-    let Some(pending) = pending else {
-        let _discarded = send(&object.map.discarding_results(|error| completion::log_discarded(&error.into())))?;
-        return Ok(());
-    };
-    let sent = send(&object.map)?;
-    let map = object.map.clone();
-    completion::forward(sent, Some(pending.accept()), move |result| {
-        let generations = generations(&map, &result);
-        (result.map(drop).map_err(Error::from), generations)
-    });
+    let pending = unsafe { PendingCompletion::new(completion) }?;
+    Ok((object.map.clone(), pending))
+}
+
+#[inline(never)]
+pub(crate) fn finish_query(
+    map: ::mln_runtime::Map,
+    pending: PendingCompletion,
+    sent: Result<::mln_runtime::ErasedCompletion, mln_style::error::Error>,
+    convert: ErasedConverter,
+) -> Result<(), Error> {
+    let sent = sent?;
+    sent.on_complete(completion::map_snapshot_callback(map, Some(pending.accept()), convert));
     Ok(())
 }
 
@@ -104,22 +207,58 @@ pub(crate) unsafe fn command(
 /// # Safety
 ///
 /// `completion` is null or valid for the header's use of it.
-pub(crate) unsafe fn query<T: Send + 'static, V: CompletionValue>(
+#[inline]
+pub(crate) unsafe fn query<T: Send + 'static>(
     map: mln_map,
     completion: *const mln_completion,
     send: impl FnOnce(&::mln_runtime::Map) -> Result<::mln_runtime::Completion<T>, mln_style::error::Error>,
-    value: impl FnOnce(T) -> V + Send + 'static,
+    convert: ErasedConverter,
 ) -> Result<(), Error> {
-    let object = resolve(map)?;
     // SAFETY: the caller's contract.
-    let pending = unsafe { PendingCompletion::new(completion) }?;
-    let sent = send(&object.map)?;
-    let map = object.map.clone();
-    completion::forward(sent, Some(pending.accept()), move |result| {
-        let generations = snapshot_generations(&map);
-        (result.map(value).map_err(Error::from), generations)
-    });
-    Ok(())
+    let (map, pending) = unsafe { prepare_query(map, completion) }?;
+    let sent = send(&map).map(::mln_runtime::Completion::into_erased);
+    finish_query(map, pending, sent, convert)
+}
+
+#[inline(never)]
+unsafe fn export_query_0_erased(
+    map: mln_map,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+    send: &mut dyn FnMut(&::mln_runtime::Map) -> Result<::mln_runtime::ErasedCompletion, mln_style::error::Error>,
+    convert: ErasedConverter,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let (map, pending) = unsafe { prepare_query(map, completion) }?;
+        let sent = send(&map);
+        finish_query(map, pending, sent, convert)
+    })
+}
+
+/// Shared export trampoline for 0-argument map queries.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[inline]
+pub(crate) unsafe fn export_query_0<T: Send + 'static>(
+    map: mln_map,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+    send: fn(&::mln_runtime::Map) -> Result<::mln_runtime::Completion<T>, mln_style::error::Error>,
+    convert: ErasedConverter,
+) -> mln_status {
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_query_0_erased(
+            map,
+            completion,
+            out_diagnostic,
+            &mut |map| send(map).map(::mln_runtime::Completion::into_erased),
+            convert,
+        )
+    }
 }
 
 /// The runtime layer's options for a caller's `mln_map_options`, and the
@@ -136,11 +275,14 @@ unsafe fn map_options(options: *const mln_map_options) -> Result<(MapOptions, f6
     let event_mask = match fields.get(MLN_MAP_OPTION_EVENT_MASK, options.event_mask) {
         None => EventMask::ALL,
         Some(bits) => EventMask::from_bits(bits)
-            .ok_or_else(|| Error::invalid_argument("mln_map_options.event_mask contains unknown bits"))?,
+            .ok_or_else(|| crate::error::c_err!(InvalidArgument, "mln_map_options.event_mask contains unknown bits"))?,
     };
     let extent = options.initial_extent;
     if extent.width == 0 || extent.height == 0 || !extent.scale_factor.is_finite() || extent.scale_factor <= 0.0 {
-        return Err(Error::invalid_argument("initial extent dimensions and scale factor must be positive"));
+        return Err(crate::error::c_err!(
+            InvalidArgument,
+            "initial extent dimensions and scale factor must be positive"
+        ));
     }
     let mode = match abi::enum_value(options.map_mode, MLN_MAP_MODE_CONTINUOUS..=MLN_MAP_MODE_TILE, "map_mode")? {
         MLN_MAP_MODE_STATIC => MapMode::Static,
@@ -162,12 +304,17 @@ unsafe fn map_options(options: *const mln_map_options) -> Result<(MapOptions, f6
     let fallback_font_faces = if faces.is_empty() {
         None
     } else {
-        // Checked here, so that the call fails rather than the map's
-        // creation, and on the parse thread, which has the stack for it.
-        let json = faces.to_owned();
-        let parsed = parse_thread::run(move || mln_style::parse_fallback_font_faces(&json).map(drop))?;
+        #[cfg(target_family = "wasm")]
+        let parsed = mln_style::parse_fallback_font_faces(faces).map(drop);
+        #[cfg(not(target_family = "wasm"))]
+        let parsed = {
+            // Checked here, so that the call fails rather than the map's
+            // creation, and on the parse thread, which has the stack for it.
+            let json = faces.to_owned();
+            parse_thread::run(move || mln_style::parse_fallback_font_faces(&json).map(drop))?
+        };
         parsed.map_err(|error| {
-            Error::invalid_argument(format!("mln_map_options.fallback_font_faces is invalid: {}", error.message))
+            crate::error::c_fmt!(InvalidArgument, "mln_map_options.fallback_font_faces is invalid: {}", error.message)
         })?;
         Some(faces.to_owned())
     };
@@ -244,15 +391,23 @@ pub(crate) unsafe extern "C" fn mln_runtime_create_map(
         // The completion may run before this call returns, and the caller may
         // read the handle there.
         *out_map = handle;
-        completion::forward(created, Some(pending.accept()), |result| {
-            let generations = match &result {
-                Ok(applied) => {
-                    Generations { snapshot: applied.generation, render_update: applied.render_update_generation }
+        let sink = Some(pending.accept());
+        created.on_complete_erased(Box::new(move |result| {
+            let (outcome, generations) = match result {
+                Ok(boxed) => {
+                    let generations = boxed.downcast::<Applied>().map_or_else(
+                        |_| Generations::default(),
+                        |applied| Generations {
+                            snapshot: applied.generation,
+                            render_update: applied.render_update_generation,
+                        },
+                    );
+                    (Ok(None), generations)
                 }
-                Err(_) => Generations::default(),
+                Err(error) => (Err(Error::from(error)), Generations::default()),
             };
-            (result.map(drop).map_err(Error::from), generations)
-        });
+            completion::complete_or_log_erased(sink, outcome, generations);
+        }));
         Ok(())
     })
 }
@@ -260,6 +415,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_create_map(
 /// Lets go of a released map's handle: it leaves the table now, and the
 /// runtime's table once the map's last events are out, when `completion`
 /// runs too.
+#[inline(never)]
 fn retire(
     map: mln_map,
     object: &MapObject,
@@ -271,13 +427,13 @@ fn retire(
     let id = object.map.id();
     let handles = Arc::clone(&object.handles);
     let keep_alive = Arc::clone(&object.keep_alive);
-    released.on_complete(move |result| {
+    released.on_complete_erased(Box::new(move |result| {
         handles.lock().remove(&id);
         drop(keep_alive);
         if let Some(completion) = completion {
-            completion.complete(result.map_err(Error::from), Generations::default());
+            completion.complete(result.map(|_| ()).map_err(Error::from), Generations::default());
         }
-    });
+    }));
 }
 
 /// `mln_map_release()`.
@@ -419,10 +575,8 @@ pub(crate) unsafe extern "C" fn mln_map_request_repaint(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, ::mln_runtime::Map::request_repaint) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe { export_command_0(map, completion, out_diagnostic, ::mln_runtime::Map::request_repaint) }
 }
 
 /// `mln_map_begin_command_group()`.
@@ -436,10 +590,8 @@ pub(crate) unsafe extern "C" fn mln_map_begin_command_group(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, ::mln_runtime::Map::begin_command_group) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe { export_command_0(map, completion, out_diagnostic, ::mln_runtime::Map::begin_command_group) }
 }
 
 /// `mln_map_end_command_group()`.
@@ -453,10 +605,8 @@ pub(crate) unsafe extern "C" fn mln_map_end_command_group(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, ::mln_runtime::Map::end_command_group) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe { export_command_0(map, completion, out_diagnostic, ::mln_runtime::Map::end_command_group) }
 }
 
 /// `mln_map_set_event_mask()`.
@@ -472,8 +622,8 @@ pub(crate) unsafe extern "C" fn mln_map_set_event_mask(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        let mask =
-            EventMask::from_bits(mask).ok_or_else(|| Error::invalid_argument("event mask contains unknown bits"))?;
+        let mask = EventMask::from_bits(mask)
+            .ok_or_else(|| crate::error::c_err!(InvalidArgument, "event mask contains unknown bits"))?;
         // SAFETY: the caller's contract.
         unsafe { command(map, completion, |map| map.set_event_mask(mask)) }
     })
@@ -491,12 +641,8 @@ pub(crate) unsafe extern "C" fn mln_map_set_style_url(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let url = unsafe { buffer::text(url, "style URL") }?;
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.set_style_url(url)) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe { export_command_str(map, url, "style URL", completion, out_diagnostic, |map, url| map.set_style_url(url)) }
 }
 
 /// `mln_map_set_style_json()`.
@@ -511,12 +657,10 @@ pub(crate) unsafe extern "C" fn mln_map_set_style_json(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let json = unsafe { buffer::text(json, "style JSON") }?;
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.set_style_json(json)) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_command_str(map, json, "style JSON", completion, out_diagnostic, |map, json| map.set_style_json(json))
+    }
 }
 
 /// `mln_map_get_loaded_style_json()`.
@@ -530,10 +674,16 @@ pub(crate) unsafe extern "C" fn mln_map_get_loaded_style_json(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe { query(map, completion, ::mln_runtime::Map::loaded_style_json, |json| LentText::new(&json)) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_query_0(
+            map,
+            completion,
+            out_diagnostic,
+            ::mln_runtime::Map::loaded_style_json,
+            completion::convert_string,
+        )
+    }
 }
 
 /// `mln_map_get_style_url()`.
@@ -547,14 +697,12 @@ pub(crate) unsafe extern "C" fn mln_map_get_style_url(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe {
-            query(map, completion, ::mln_runtime::Map::style_url, |url| {
-                LentText::new(url.as_deref().unwrap_or_default())
-            })
-        }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_query_0(map, completion, out_diagnostic, ::mln_runtime::Map::style_url, |boxed| {
+            completion::downcast_as::<Option<String>, _>(boxed, |url| LentText::new(url.as_deref().unwrap_or_default()))
+        })
+    }
 }
 
 /// `mln_map_request_still_image()`.
@@ -568,10 +716,16 @@ pub(crate) unsafe extern "C" fn mln_map_request_still_image(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe { query(map, completion, ::mln_runtime::Map::request_still_image, |()| ()) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_query_0(
+            map,
+            completion,
+            out_diagnostic,
+            ::mln_runtime::Map::request_still_image,
+            completion::convert_unit,
+        )
+    }
 }
 
 // MARK: - Feature state
@@ -582,9 +736,11 @@ pub(crate) unsafe extern "C" fn mln_map_request_still_image(
 /// # Safety
 ///
 /// As for [`buffer::text`].
+#[inline]
 unsafe fn selector_text(view: mln_buffer_view, name: &str) -> Result<String, Error> {
+    #[cfg(not(target_family = "wasm"))]
     if view.data.is_null() && view.size != 0 {
-        return Err(Error::invalid_argument(format!("{name} must not be null")));
+        return Err(crate::error::c_fmt!(InvalidArgument, "{name} must not be null"));
     }
     // SAFETY: the caller's contract.
     unsafe { buffer::text(view, name) }.map(str::to_owned)
@@ -596,14 +752,15 @@ unsafe fn selector_text(view: mln_buffer_view, name: &str) -> Result<String, Err
 ///
 /// `selector` is null or points to a readable selector of the size it
 /// declares, whose views are valid.
+#[inline(never)]
 unsafe fn selector(selector: *const mln_feature_state_selector) -> Result<FeatureStateSelector, Error> {
     if selector.is_null() {
-        return Err(Error::invalid_argument("feature state selector must not be null"));
+        return Err(crate::error::c_err!(InvalidArgument, "feature state selector must not be null"));
     }
     // SAFETY: the caller's contract.
     let selector = unsafe { abi::read_sized(selector) }?;
     if selector.fields & !KNOWN_FEATURE_STATE_SELECTOR_FIELDS != 0 {
-        return Err(Error::invalid_argument("feature state selector has unknown fields"));
+        return Err(crate::error::c_err!(InvalidArgument, "feature state selector has unknown fields"));
     }
     // SAFETY: the caller's contract, for each view.
     let (source_id, source_layer_id, state_key) = unsafe {
@@ -626,7 +783,7 @@ unsafe fn selector(selector: *const mln_feature_state_selector) -> Result<Featur
                 MLN_FEATURE_ID_TYPE_UINT => Identifier::Uint(id.data.uint_value),
                 MLN_FEATURE_ID_TYPE_INT => Identifier::Int(id.data.int_value),
                 MLN_FEATURE_ID_TYPE_DOUBLE => Identifier::Double(id.data.double_value),
-                _ => return Err(Error::invalid_argument("feature_id has an unknown type")),
+                _ => return Err(crate::error::c_err!(InvalidArgument, "feature_id has an unknown type")),
             }
         })
     };
@@ -641,17 +798,22 @@ unsafe fn selector(selector: *const mln_feature_state_selector) -> Result<Featur
 /// The state that the JSON object `json` holds, parsed on the parse thread.
 fn feature_state(json: &str) -> Result<FeatureState, Error> {
     if json.is_empty() {
-        return Err(Error::invalid_argument("feature state must not be empty"));
+        return Err(crate::error::c_err!(InvalidArgument, "feature state must not be empty"));
     }
-    let json = json.to_owned();
-    parse_thread::run(move || match serde_json::from_str(&json) {
-        Ok(serde_json::Value::Object(members)) => Ok(members
-            .iter()
-            .map(|(key, member)| (key.clone(), mln_style::conversion::json_to_value(member)))
-            .collect()),
-        Ok(_) => Err(Error::invalid_argument("feature state must be a JSON object")),
-        Err(error) => Err(Error::invalid_argument(format!("feature state isn't valid JSON: {error}"))),
-    })?
+    let parse = |json: &str| match mln_style::conversion::json_write::parse_value(json) {
+        Ok(Value::Object(members)) => Ok(members),
+        Ok(_) => Err(crate::error::c_err!(InvalidArgument, "feature state must be a JSON object")),
+        Err(error) => Err(crate::error::c_fmt!(InvalidArgument, "feature state isn't valid JSON: {error}")),
+    };
+    #[cfg(target_family = "wasm")]
+    {
+        parse(json)
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let json = json.to_owned();
+        parse_thread::run(move || parse(&json))?
+    }
 }
 
 /// `mln_map_set_feature_state()`.
@@ -698,9 +860,10 @@ pub(crate) unsafe extern "C" fn mln_map_get_feature_state(
                 map,
                 completion,
                 |map| map.feature_state(&selector),
-                |state| {
-                    let json = mln_style::conversion::value_to_json(&Value::Object(state));
-                    LentText::new(&json.to_string())
+                |boxed| {
+                    completion::downcast_as::<::mln_runtime::FeatureState, _>(boxed, |state| {
+                        LentText::new(&mln_style::conversion::json_write::value_to_string(&Value::Object(state)))
+                    })
                 },
             )
         }
@@ -744,7 +907,10 @@ pub(crate) unsafe extern "C" fn mln_map_invalidate_expression_functions(
         let names = if function_count == 0 {
             Vec::new()
         } else if function_names.is_null() {
-            return Err(Error::invalid_argument("function_names must not be null when function_count is nonzero"));
+            return Err(crate::error::c_err!(
+                InvalidArgument,
+                "function_names must not be null when function_count is nonzero"
+            ));
         } else {
             // SAFETY: non-null with `function_count > 0`, and caller's contract.
             let views = unsafe { core::slice::from_raw_parts(function_names, function_count) };
@@ -753,7 +919,7 @@ pub(crate) unsafe extern "C" fn mln_map_invalidate_expression_functions(
                 // SAFETY: caller's contract.
                 let name = unsafe { buffer::text(*view, "function_names") }?;
                 if name.is_empty() {
-                    return Err(Error::invalid_argument("function_names must not contain an empty name"));
+                    return Err(crate::error::c_err!(InvalidArgument, "function_names must not contain an empty name"));
                 }
                 names.push(name.to_owned());
             }

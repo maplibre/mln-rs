@@ -6,9 +6,11 @@
 
 use std::borrow::Cow;
 use std::cmp::Reverse;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
+#[cfg(not(target_family = "wasm"))]
 use geo_index::rtree::sort::HilbertSort;
+#[cfg(not(target_family = "wasm"))]
 use geo_index::rtree::{RTree, RTreeBuilder, RTreeIndex};
 use glam::Vec2;
 use mln_style::collections::VecMap;
@@ -27,6 +29,7 @@ use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::{AlignmentType, CirclePitchScaleType, TranslateAnchorType};
 
 use crate::camera::{TileCoordinate, TileProjector, VerticalPerspectiveProjection, View};
+use crate::exec::sync::OnceLock;
 use crate::geo::ScreenCoordinate;
 use crate::layer::render_layer::RenderLayer;
 use crate::placement::Overlap;
@@ -119,28 +122,27 @@ impl QueryRegion<'_> {
         anchor: TranslateAnchorType,
     ) -> GeometryCoordinates {
         let height = f64::from(self.view.size().height);
-        let plane: GeometryCoordinates = self
-            .screen
-            .iter()
-            .filter_map(|p| {
-                let up = ScreenCoordinate::new(p.x, height - p.y);
-                let world = if self.view.is_globe() {
-                    // On the globe, the line of sight meets the sphere at a
-                    // location, whose place in Web Mercator's square the
-                    // tiles are in.
-                    let location =
-                        self.view.screen_coordinate_to_lat_lng_at(&up, elevation, WrapMode::Unwrapped).ok()?;
-                    TileCoordinate::from_lat_lng(0.0, &location).p
-                } else {
-                    let world = self.view.screen_coordinate_to_world_at(&up, elevation);
-                    if !world.x.is_finite() || !world.y.is_finite() {
-                        return None;
-                    }
-                    world
+        let mut plane: GeometryCoordinates = Vec::with_capacity(self.screen.len());
+        for p in self.screen {
+            let up = ScreenCoordinate::new(p.x, height - p.y);
+            let world = if self.view.is_globe() {
+                // On the globe, the line of sight meets the sphere at a
+                // location, whose place in Web Mercator's square the
+                // tiles are in.
+                let Ok(location) = self.view.screen_coordinate_to_lat_lng_at(&up, elevation, WrapMode::Unwrapped)
+                else {
+                    continue;
                 };
-                Some(TileCoordinate::to_geometry_coordinate(self.projector.tile_id(), &world))
-            })
-            .collect();
+                TileCoordinate::from_lat_lng(0.0, &location).p
+            } else {
+                let world = self.view.screen_coordinate_to_world_at(&up, elevation);
+                if !world.x.is_finite() || !world.y.is_finite() {
+                    continue;
+                }
+                world
+            };
+            plane.push(TileCoordinate::to_geometry_coordinate(self.projector.tile_id(), &world));
+        }
         let bearing = self.view.angle() as f32;
         translate_query_geometry(&plane, translate, anchor, bearing, self.pixels_to_tile_units).unwrap_or(plane)
     }
@@ -459,6 +461,7 @@ impl FeatureIndexBuilder {
 
 /// An R-tree of `boxes`, whose items are their indices; `None` if there are
 /// none. It holds the coordinates as `i32`, as sorting sums them.
+#[cfg(not(target_family = "wasm"))]
 fn build_tree(boxes: &[Bounds]) -> Option<RTree<i32>> {
     if boxes.is_empty() {
         return None;
@@ -471,11 +474,97 @@ fn build_tree(boxes: &[Bounds]) -> Option<RTree<i32>> {
     Some(builder.finish::<HilbertSort>())
 }
 
+/// Compact flat bulk-loaded 2D R-tree over `[i16; 4]` boxes for `wasm32`,
+/// replacing `geo_index` while preserving identical closed-interval search
+/// semantics.
+#[cfg(any(target_family = "wasm", test))]
+struct CompactRTree {
+    nodes: Vec<(Bounds, u32)>,
+    level_bounds: Vec<usize>,
+}
+
+#[cfg(any(target_family = "wasm", test))]
+impl CompactRTree {
+    const NODE_SIZE: usize = 16;
+
+    fn morton(bounds: Bounds) -> u32 {
+        fn spread(v: u16) -> u32 {
+            let mut x = u32::from(v);
+            x = (x | (x << 8)) & 0x00FF_00FF;
+            x = (x | (x << 4)) & 0x0F0F_0F0F;
+            x = (x | (x << 2)) & 0x3333_3333;
+            (x | (x << 1)) & 0x5555_5555
+        }
+        let cx = ((i32::from(bounds[0]) + i32::from(bounds[2])) >> 1).wrapping_add(32768) as u16;
+        let cy = ((i32::from(bounds[1]) + i32::from(bounds[3])) >> 1).wrapping_add(32768) as u16;
+        spread(cx) | (spread(cy) << 1)
+    }
+
+    fn build(boxes: &[Bounds]) -> Option<Self> {
+        if boxes.is_empty() {
+            return None;
+        }
+        let mut nodes: Vec<(Bounds, u32)> = boxes.iter().enumerate().map(|(i, &b)| (b, i as u32)).collect();
+        if nodes.len() > Self::NODE_SIZE {
+            mln_style::sort::sort_by_key(&mut nodes, |&(b, _)| Self::morton(b));
+        }
+        let mut level_bounds = vec![0, nodes.len()];
+        let (mut start, mut end) = (0, nodes.len());
+        while end - start > Self::NODE_SIZE {
+            let mut i = start;
+            while i < end {
+                let chunk_end = (i + Self::NODE_SIZE).min(end);
+                let mut bounds = nodes[i].0;
+                for &(b, _) in &nodes[i + 1..chunk_end] {
+                    bounds[0] = bounds[0].min(b[0]);
+                    bounds[1] = bounds[1].min(b[1]);
+                    bounds[2] = bounds[2].max(b[2]);
+                    bounds[3] = bounds[3].max(b[3]);
+                }
+                nodes.push((bounds, i as u32));
+                i = chunk_end;
+            }
+            start = end;
+            end = nodes.len();
+            level_bounds.push(end);
+        }
+        Some(Self { nodes, level_bounds })
+    }
+
+    fn search(&self, min_x: i16, min_y: i16, max_x: i16, max_y: i16) -> Vec<u32> {
+        let mut out = Vec::new();
+        let top_level = self.level_bounds.len() - 2;
+        let mut stack = vec![(self.level_bounds[top_level], self.level_bounds[top_level + 1], top_level)];
+        while let Some((start, end, level)) = stack.pop() {
+            for &(b, idx) in &self.nodes[start..end] {
+                if b[0] <= max_x && b[2] >= min_x && b[1] <= max_y && b[3] >= min_y {
+                    if level == 0 {
+                        out.push(idx);
+                    } else {
+                        let child_start = idx as usize;
+                        let child_end = (child_start + Self::NODE_SIZE).min(self.level_bounds[level]);
+                        stack.push((child_start, child_end, level - 1));
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+#[cfg(target_family = "wasm")]
+fn build_tree(boxes: &[Bounds]) -> Option<CompactRTree> {
+    CompactRTree::build(boxes)
+}
+
 /// A tile's features by their bounding boxes, and the tile data they are in.
 pub struct FeatureIndex {
     /// Indexes `boxes`, once a query has built it; `None` when there are
     /// none.
+    #[cfg(not(target_family = "wasm"))]
     tree: OnceLock<Option<RTree<i32>>>,
+    #[cfg(target_family = "wasm")]
+    tree: OnceLock<Option<CompactRTree>>,
     /// The rings' entries and boxes, in insertion order.
     entries: Vec<Entry>,
     boxes: Vec<Bounds>,
@@ -561,13 +650,13 @@ impl FeatureIndex {
         {
             return Ok(());
         }
-        let mut features: Vec<&Entry> = tree
-            .search(i32::from(min_x), i32::from(min_y), i32::from(max_x), i32::from(max_y))
-            .into_iter()
-            .filter_map(|i| self.entries.get(i as usize))
-            .collect();
+        #[cfg(not(target_family = "wasm"))]
+        let indices = tree.search(i32::from(min_x), i32::from(min_y), i32::from(max_x), i32::from(max_y));
+        #[cfg(target_family = "wasm")]
+        let indices = tree.search(min_x, min_y, max_x, max_y);
+        let mut features: Vec<&Entry> = indices.into_iter().filter_map(|i| self.entries.get(i as usize)).collect();
         // Later features first, each once.
-        features.sort_unstable_by_key(|feature| Reverse(feature.sort_index));
+        mln_style::sort::sort_by_key(&mut features, |feature| Reverse(feature.sort_index));
         features.dedup_by_key(|feature| feature.sort_index);
         let tile_layers = TileLayers::new(tile_data);
         for feature in features {
@@ -609,9 +698,9 @@ impl FeatureIndex {
                     *slot = position;
                 }
             }
-            sorted_features.sort_by_key(|f| Reverse(first[&f.index]));
+            mln_style::sort::sort_by_key(&mut sorted_features, |f| Reverse(first[&f.index]));
         } else {
-            sorted_features.sort_by_key(|f| Reverse(f.sort_index));
+            mln_style::sort::sort_by_key(&mut sorted_features, |f| Reverse(f.sort_index));
         }
 
         for feature in sorted_features {
@@ -875,6 +964,48 @@ mod tests {
             let boxes: Vec<Bounds> = (0..20).map(|i| [min_x, i * 10, max_x, i * 10 + 5]).collect();
             let tree = build_tree(&boxes).expect("boxes");
             assert_eq!(tree.search(3000, 0, 3010, 10).len(), 2);
+            let compact = CompactRTree::build(&boxes).expect("boxes");
+            assert_eq!(compact.search(3000, 0, 3010, 10).len(), 2);
+        }
+    }
+
+    #[test]
+    fn compact_rtree_matches_geo_index_across_sizes_and_queries() {
+        assert!(CompactRTree::build(&[]).is_none());
+        let mut seed = 0x1234_5678_9abc_def0_u64;
+        let mut next_i16 = || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            ((seed >> 33) as i32 % 12_000 - 2_000) as i16
+        };
+        for count in [1usize, 15, 16, 17, 256, 500] {
+            let boxes: Vec<Bounds> = (0..count)
+                .map(|_| {
+                    let (x0, x1) = (next_i16(), next_i16());
+                    let (y0, y1) = (next_i16(), next_i16());
+                    [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)]
+                })
+                .collect();
+            let reference = build_tree(&boxes).expect("non-empty");
+            let compact = CompactRTree::build(&boxes).expect("non-empty");
+            for _ in 0..40 {
+                let (qx0, qx1) = (next_i16(), next_i16());
+                let (qy0, qy1) = (next_i16(), next_i16());
+                let (min_x, max_x) = (qx0.min(qx1), qx0.max(qx1));
+                let (min_y, max_y) = (qy0.min(qy1), qy0.max(qy1));
+                let mut expected =
+                    reference.search(i32::from(min_x), i32::from(min_y), i32::from(max_x), i32::from(max_y));
+                let mut actual = compact.search(min_x, min_y, max_x, max_y);
+                expected.sort_unstable();
+                actual.sort_unstable();
+                assert_eq!(actual, expected);
+            }
+            // Boundary-touching query on first box's max edge.
+            let b = boxes[0];
+            let mut expected = reference.search(i32::from(b[2]), i32::from(b[3]), i32::from(b[2]), i32::from(b[3]));
+            let mut actual = compact.search(b[2], b[3], b[2], b[3]);
+            expected.sort_unstable();
+            actual.sort_unstable();
+            assert_eq!(actual, expected);
         }
     }
 }

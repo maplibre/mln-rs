@@ -1,10 +1,13 @@
 use crate::conversion::Convertible;
-use crate::expression::locale::{self, FractionDigits, MAX_FRACTION_DIGITS, Style, Unit, currency_code};
+#[cfg(not(target_family = "wasm"))]
+use crate::expression::locale::Unit;
+use crate::expression::locale::{self, FractionDigits, MAX_FRACTION_DIGITS, Style, currency_code};
 use crate::expression::parse::{ParseResult, ParsingContext};
-use crate::expression::type_::{self, Type};
+use crate::expression::type_::Type;
 use crate::expression::value::to_string;
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, Expr, Node};
-use crate::feature::{Value as FeatureValue, ValueObject};
+use crate::feature::Value as FeatureValue;
+#[cfg(not(target_family = "wasm"))]
 use crate::string::to_string_double;
 
 const LOCALE_KEY: &str = "locale";
@@ -40,16 +43,23 @@ fn format_number(
     max: Option<u8>,
 ) -> Result<String, String> {
     let currency = currency_code(currency)?;
+    #[cfg(not(target_family = "wasm"))]
     let style = match (&currency, Unit::parse(unit)?) {
         (Some(currency), _) => Style::Currency(currency),
         (None, Some(unit)) => Style::Unit(unit),
         (None, None) => Style::Decimal,
     };
+    #[cfg(target_family = "wasm")]
+    let style = match &currency {
+        Some(currency) => Style::Currency(currency),
+        None if !unit.is_empty() => Style::Unit(unit),
+        None => Style::Decimal,
+    };
     locale::format_number(number, locale, style, FractionDigits::new(min, max)?)
 }
 
 /// `["number-format", number, options]`.
-#[derive(Clone, PartialEq, mln_wire::Wire)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct NumberFormat {
     number: Expr,
     locale: Option<Expr>,
@@ -66,10 +76,12 @@ pub(crate) struct NumberFormat {
 ///
 /// When `digits` is NaN or out of that range.
 fn fraction_digits(key: &str, digits: f64) -> Result<u8, EvaluationError> {
+    let _ = key;
     if (0.0..=f64::from(MAX_FRACTION_DIGITS)).contains(&digits) {
         Ok(digits as u8)
     } else {
-        Err(EvaluationError::new(format!(
+        Err(EvaluationError::new(crate::error::diag!(
+            "invalid number-format",
             "{key} must be a number from 0 to {MAX_FRACTION_DIGITS}, but found {} instead.",
             to_string_double(digits)
         )))
@@ -81,54 +93,76 @@ impl NumberFormat {
         let length = value.array_length();
 
         if length != 3 {
-            ctx.error(format!("Expected two arguments, but found {length} instead."));
+            ctx.error_expected_args("two arguments", length);
             return None;
         }
 
         let Some(number_result) = ctx.parse(&value.array_member(1), 1, Some(Type::Number), None) else {
-            ctx.error("Failed to parse the number.".to_owned());
+            ctx.error_str(crate::error::diag_str!("invalid number-format", "Failed to parse the number."));
             return None;
         };
 
         let t = number_result.ty();
         if t != Type::Number {
-            ctx.error(format!("Expected argument of type number, but found {} instead.", type_::to_string(&t)));
+            ctx.error_expected_type("number", &t);
             return None;
         }
 
         let options = value.array_member(2);
         if !options.is_object() {
-            ctx.error("Number-format options argument must be an object.".to_owned());
+            ctx.error_str(crate::error::diag_str!(
+                "invalid number-format",
+                "Number-format options argument must be an object."
+            ));
             return None;
         }
 
-        let mut parse_option = |key: &str, t: Type, message: &str| -> Result<Option<Expr>, ()> {
+        let specs = [
+            (
+                LOCALE_KEY,
+                Type::String,
+                crate::error::diag_str!("invalid number-format", "Number-format locale parsing failed."),
+            ),
+            (
+                CURRENCY_KEY,
+                Type::String,
+                crate::error::diag_str!("invalid number-format", "Number-format currency parsing failed."),
+            ),
+            (
+                UNIT_KEY,
+                Type::String,
+                crate::error::diag_str!("invalid number-format", "Number-format unit parsing failed."),
+            ),
+            (
+                MIN_FRACTION_DIGITS_KEY,
+                Type::Number,
+                crate::error::diag_str!("invalid number-format", "Number-format min-fraction-digits parsing failed."),
+            ),
+            (
+                MAX_FRACTION_DIGITS_KEY,
+                Type::Number,
+                crate::error::diag_str!("invalid number-format", "Number-format max-fraction-digits parsing failed."),
+            ),
+        ];
+        let mut parsed_opts: [Option<Expr>; 5] = [None, None, None, None, None];
+        for (slot, (key, ty, message)) in parsed_opts.iter_mut().zip(specs) {
             if let Some(option) = options.object_member(key) {
-                if let Some(r) = ctx.parse(&option, 1, Some(t), None) {
-                    Ok(Some(r))
-                } else {
-                    ctx.error(message.to_owned());
-                    Err(())
-                }
-            } else {
-                Ok(None)
+                let Some(r) = ctx.parse(&option, 1, Some(ty), None) else {
+                    ctx.error_str(message);
+                    return None;
+                };
+                *slot = Some(r);
             }
-        };
-
-        let locale_result = parse_option(LOCALE_KEY, Type::String, "Number-format locale parsing failed.").ok()?;
-        let currency_result =
-            parse_option(CURRENCY_KEY, Type::String, "Number-format currency parsing failed.").ok()?;
-        let unit_result = parse_option(UNIT_KEY, Type::String, "Number-format unit parsing failed.").ok()?;
+        }
+        let [locale_result, currency_result, unit_result, min_fraction_digits_result, max_fraction_digits_result] =
+            parsed_opts;
         if currency_result.is_some() && unit_result.is_some() {
-            ctx.error("NumberFormat options `currency` and `unit` are mutually exclusive".to_owned());
+            ctx.error_str(crate::error::diag_str!(
+                "invalid number-format",
+                "NumberFormat options `currency` and `unit` are mutually exclusive"
+            ));
             return None;
         }
-        let min_fraction_digits_result =
-            parse_option(MIN_FRACTION_DIGITS_KEY, Type::Number, "Number-format min-fraction-digits parsing failed.")
-                .ok()?;
-        let max_fraction_digits_result =
-            parse_option(MAX_FRACTION_DIGITS_KEY, Type::Number, "Number-format max-fraction-digits parsing failed.")
-                .ok()?;
 
         Some(Expr::new(Node::NumberFormat(Box::new(NumberFormat {
             number: number_result,
@@ -141,40 +175,25 @@ impl NumberFormat {
     }
 
     pub(crate) fn eval_str(&self, params: &EvaluationContext<'_>) -> EvalResult<String> {
-        let evaluated_number = self.number.eval_num(params)?;
-
-        let mut evaluated_locale = String::new();
-        if let Some(locale) = &self.locale {
-            evaluated_locale = to_string(&*locale.evaluate_ref(params)?);
-        }
-
-        let mut evaluated_currency = String::new();
-        if let Some(currency) = &self.currency {
-            evaluated_currency = to_string(&*currency.evaluate_ref(params)?);
-        }
-
-        let mut evaluated_unit = String::new();
-        if let Some(unit) = &self.unit {
-            evaluated_unit = to_string(&*unit.evaluate_ref(params)?);
-        }
-
-        let mut evaluated_min_fraction_digits = None;
-        if let Some(min) = &self.min_fraction_digits {
-            evaluated_min_fraction_digits = Some(fraction_digits(MIN_FRACTION_DIGITS_KEY, min.eval_num(params)?)?);
-        }
-
-        let mut evaluated_max_fraction_digits = None;
-        if let Some(max) = &self.max_fraction_digits {
-            evaluated_max_fraction_digits = Some(fraction_digits(MAX_FRACTION_DIGITS_KEY, max.eval_num(params)?)?);
-        }
-
+        let eval_opt_str = |expr: &Option<Expr>| -> EvalResult<String> {
+            match expr {
+                Some(e) => Ok(to_string(&*e.evaluate_ref(params)?)),
+                None => Ok(String::new()),
+            }
+        };
+        let eval_opt_digits = |expr: &Option<Expr>, key: &str| -> EvalResult<Option<u8>> {
+            match expr {
+                Some(e) => Ok(Some(fraction_digits(key, e.eval_num(params)?)?)),
+                None => Ok(None),
+            }
+        };
         format_number(
-            evaluated_number,
-            &evaluated_locale,
-            &evaluated_currency,
-            &evaluated_unit,
-            evaluated_min_fraction_digits,
-            evaluated_max_fraction_digits,
+            self.number.eval_num(params)?,
+            &eval_opt_str(&self.locale)?,
+            &eval_opt_str(&self.currency)?,
+            &eval_opt_str(&self.unit)?,
+            eval_opt_digits(&self.min_fraction_digits, MIN_FRACTION_DIGITS_KEY)?,
+            eval_opt_digits(&self.max_fraction_digits, MAX_FRACTION_DIGITS_KEY)?,
         )
         .map_err(EvaluationError::new)
     }
@@ -189,28 +208,15 @@ impl NumberFormat {
         }
     }
 
-    pub(crate) fn serialize(&self) -> FeatureValue {
-        let mut options = ValueObject::new();
-        if let Some(locale) = &self.locale {
-            options.insert(LOCALE_KEY.to_owned(), locale.serialize());
-        }
-        if let Some(currency) = &self.currency {
-            options.insert(CURRENCY_KEY.to_owned(), currency.serialize());
-        }
-        if let Some(unit) = &self.unit {
-            options.insert(UNIT_KEY.to_owned(), unit.serialize());
-        }
-        if let Some(min) = &self.min_fraction_digits {
-            options.insert(MIN_FRACTION_DIGITS_KEY.to_owned(), min.serialize());
-        }
-        if let Some(max) = &self.max_fraction_digits {
-            options.insert(MAX_FRACTION_DIGITS_KEY.to_owned(), max.serialize());
-        }
-        FeatureValue::Array(vec![
-            FeatureValue::String("number-format".to_owned()),
-            self.number.serialize(),
-            FeatureValue::Object(options),
-        ])
+    pub(crate) fn serialize_args(&self, serialized: &mut Vec<FeatureValue>) {
+        serialized.push(self.number.serialize());
+        serialized.push(crate::expression::node::serialize_options(&[
+            (LOCALE_KEY, self.locale.as_ref()),
+            (CURRENCY_KEY, self.currency.as_ref()),
+            (UNIT_KEY, self.unit.as_ref()),
+            (MIN_FRACTION_DIGITS_KEY, self.min_fraction_digits.as_ref()),
+            (MAX_FRACTION_DIGITS_KEY, self.max_fraction_digits.as_ref()),
+        ]));
     }
 }
 

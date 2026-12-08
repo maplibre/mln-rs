@@ -4,7 +4,7 @@
 
 use core::ffi::{c_char, c_void};
 
-use crate::error::Error;
+use crate::error::{Error, c_fmt};
 use crate::generated::types::mln_buffer_view;
 
 /// The bytes that a caller's view names.
@@ -13,12 +13,32 @@ use crate::generated::types::mln_buffer_view;
 ///
 /// `view.data` is null or points to `view.size` bytes that stay readable and
 /// unchanged for `'a`.
+#[inline]
 pub(crate) unsafe fn bytes<'a>(view: mln_buffer_view, name: &str) -> Result<&'a [u8], Error> {
+    #[cfg(target_family = "wasm")]
+    let _ = name;
+    // SAFETY: the caller's contract.
+    unsafe {
+        bytes_inner(
+            view,
+            #[cfg(not(target_family = "wasm"))]
+            name,
+        )
+    }
+}
+
+#[inline(never)]
+unsafe fn bytes_inner<'a>(
+    view: mln_buffer_view,
+    #[cfg(not(target_family = "wasm"))] name: &str,
+) -> Result<&'a [u8], Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
     if view.size == 0 {
         return Ok(&[]);
     }
     if view.data.is_null() {
-        return Err(Error::invalid_argument(format!("{name} is null with a nonzero size")));
+        return Err(c_fmt!(InvalidArgument, "{name} is null with a nonzero size"));
     }
     // SAFETY: non-null, and the caller's contract.
     Ok(unsafe { core::slice::from_raw_parts(view.data.cast::<u8>(), view.size) })
@@ -31,13 +51,43 @@ pub(crate) unsafe fn bytes<'a>(view: mln_buffer_view, name: &str) -> Result<&'a 
 /// # Safety
 ///
 /// As for [`bytes`].
+#[inline]
 pub(crate) unsafe fn text<'a>(view: mln_buffer_view, name: &str) -> Result<&'a str, Error> {
+    #[cfg(target_family = "wasm")]
+    let _ = name;
     // SAFETY: the caller's contract.
-    let bytes = unsafe { bytes(view, name) }?;
-    if bytes.contains(&0) {
-        return Err(Error::invalid_argument(format!("{name} must not contain embedded NUL")));
+    unsafe {
+        text_inner(
+            view,
+            #[cfg(not(target_family = "wasm"))]
+            name,
+        )
     }
-    core::str::from_utf8(bytes).map_err(|error| Error::invalid_argument(format!("{name} is not valid UTF-8: {error}")))
+}
+
+#[inline(never)]
+unsafe fn text_inner<'a>(
+    view: mln_buffer_view,
+    #[cfg(not(target_family = "wasm"))] name: &str,
+) -> Result<&'a str, Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
+    // SAFETY: the caller's contract.
+    let bytes = unsafe {
+        bytes_inner(
+            view,
+            #[cfg(not(target_family = "wasm"))]
+            name,
+        )
+    }?;
+    if bytes.contains(&0) {
+        return Err(c_fmt!(InvalidArgument, "{name} must not contain embedded NUL"));
+    }
+    core::str::from_utf8(bytes).map_err(|error| {
+        #[cfg(target_family = "wasm")]
+        let _ = error;
+        c_fmt!(InvalidArgument, "{name} is not valid UTF-8: {error}")
+    })
 }
 
 /// Text that the library lends to a callback: its view ends before a NUL
@@ -47,6 +97,7 @@ pub(crate) unsafe fn text<'a>(view: mln_buffer_view, name: &str) -> Result<&'a s
 pub(crate) struct LentText(Vec<u8>);
 
 impl LentText {
+    #[inline(never)]
     pub(crate) fn new(text: &str) -> Self {
         let mut bytes = Vec::with_capacity(text.len() + 1);
         bytes.extend_from_slice(text.as_bytes());
@@ -77,6 +128,7 @@ impl LentText {
 ///
 /// `out` is null or points to `capacity` writable bytes, and `out_length` is
 /// null or points to a writable `usize`.
+#[inline]
 pub(crate) unsafe fn write_text(
     text: &str,
     out: *mut c_char,
@@ -84,12 +136,38 @@ pub(crate) unsafe fn write_text(
     out_length: *mut usize,
     names: (&str, &str),
 ) -> Result<(), Error> {
+    #[cfg(target_family = "wasm")]
+    let _ = names;
+    // SAFETY: the caller's contract.
+    unsafe {
+        write_text_inner(
+            text,
+            out,
+            capacity,
+            out_length,
+            #[cfg(not(target_family = "wasm"))]
+            names,
+        )
+    }
+}
+
+#[inline(never)]
+unsafe fn write_text_inner(
+    text: &str,
+    out: *mut c_char,
+    capacity: usize,
+    out_length: *mut usize,
+    #[cfg(not(target_family = "wasm"))] names: (&str, &str),
+) -> Result<(), Error> {
+    #[cfg(target_family = "wasm")]
+    let (out_name, length_name) = ("", "");
+    #[cfg(not(target_family = "wasm"))]
     let (out_name, length_name) = names;
     if out_length.is_null() {
-        return Err(Error::invalid_argument(format!("{length_name} must not be null")));
+        return Err(c_fmt!(InvalidArgument, "{length_name} must not be null"));
     }
     if out.is_null() && capacity != 0 {
-        return Err(Error::invalid_argument(format!("{out_name} is null with a nonzero capacity")));
+        return Err(c_fmt!(InvalidArgument, "{out_name} is null with a nonzero capacity"));
     }
     // SAFETY: non-null, and the caller's contract.
     unsafe { out_length.write(text.len()) };

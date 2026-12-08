@@ -2,9 +2,15 @@
 //! 16-bit indices address at most [`MAX_SEGMENT_VERTICES`] vertices from
 //! its first.
 
-use mln_engine::draw::DrawRange;
-use mln_engine::layer::Wire;
-use mln_style::geometry::Point;
+use mln_engine::draw::ground::point_center;
+use mln_engine::draw::{DrawRange, Mesh, Resources, Textures, VertexBinding};
+use mln_engine::layer::{BucketGeometry, GeometryVec, Upload, Wire, bucket_indexes, bucket_vertices};
+use mln_gfx::ColorMode;
+use mln_gfx::gpu::ShaderKey;
+use mln_style::constants::EXTENT;
+use mln_style::feature::GeometryCollection;
+
+use crate::layers::triangle_mesh;
 
 /// A range of a mesh's vertices and indexes that one draw call draws,
 /// within the 16-bit indexes of one segment, and its instances.
@@ -60,27 +66,113 @@ impl SegmentBase {
     }
 }
 
+/// Converts a slice of segments into draw ranges without monomorphizing an
+/// iterator chain at every layer.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+#[must_use]
+pub(crate) fn segment_ranges(segments: &[SegmentBase]) -> Vec<DrawRange> {
+    let mut out = Vec::with_capacity(segments.len());
+    for segment in segments {
+        out.push(segment.range());
+    }
+    out
+}
+
 /// The most vertices a segment holds, since they are addressed by 16-bit
 /// indices.
 pub(crate) const MAX_SEGMENT_VERTICES: usize = u16::MAX as usize;
 
+/// A position-only layout vertex shared by circle and heatmap buckets.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+pub(crate) struct PosVertex {
+    pub(crate) a1: [i16; 2],
+}
+
+mln_engine::vertex_attributes!(PosVertex { a1 => "pos": Short2 });
+
 /// Adds the quads that circles and heatmap points are drawn as, one for
-/// each of `points`, and indexes their triangles into segments of
-/// `sort_key` ([`Indexed::add_keyed`]). `vertex` makes each corner from the
-/// point doubled, with the corner's right and top sides in the low bits.
-pub(crate) fn add_point_quads<V: Copy>(
-    vertices: &mut Vec<V>,
+/// each point of `geometry` (filtering to `0..EXTENT` when `clip_to_tile`
+/// is true), and indexes their triangles into segments of `sort_key`
+/// ([`Indexed::add_slice_keyed`]). Each corner is the point doubled, with
+/// the corner's right and top sides in the low bits.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn add_point_quads(
+    vertices: &mut Vec<PosVertex>,
     triangles: &mut Indexed<'_>,
     sort_key: f32,
-    points: impl IntoIterator<Item = Point<i16>>,
-    vertex: impl Fn([i16; 2]) -> V,
+    geometry: &GeometryCollection,
+    clip_to_tile: bool,
 ) {
-    for p in points {
-        let (x, y) = (p.x.wrapping_mul(2), p.y.wrapping_mul(2));
-        let first = vertices.len();
-        vertices.extend([[x, y], [x | 1, y], [x | 1, y | 1], [x, y | 1]].map(&vertex));
-        triangles.add_keyed(vertices, first, sort_key, [[0, 1, 2], [0, 3, 2]]);
+    for ring in geometry.iter() {
+        for &p in ring {
+            if clip_to_tile && (!(0..EXTENT).contains(&i32::from(p.x)) || !(0..EXTENT).contains(&i32::from(p.y))) {
+                continue;
+            }
+            let (x, y) = (p.x.wrapping_mul(2), p.y.wrapping_mul(2));
+            let first = vertices.len();
+            vertices.reserve(4);
+            for a1 in [[x, y], [x | 1, y], [x | 1, y | 1], [x, y | 1]] {
+                vertices.push(PosVertex { a1 });
+            }
+            triangles.add_slice_keyed(vertices, first, sort_key, &[[0, 1, 2], [0, 3, 2]]);
+        }
     }
+}
+
+/// Shared upload of point-quad geometry (`vertices`, `centers`, `triangles`)
+/// for circle and heatmap buckets.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn upload_point_geometry(
+    vertices: &mut GeometryVec<PosVertex>,
+    centers: &mut Vec<[i16; 2]>,
+    triangles: &mut GeometryVec<u16>,
+    up: &mut Upload<'_>,
+) {
+    if up.caps().is_some() && !vertices.is_moved() {
+        let data = vertices.data();
+        let mut out = Vec::with_capacity(data.len());
+        for vertex in data.iter() {
+            out.push(point_center(vertex.a1));
+        }
+        *centers = out;
+    }
+    up.vec(vertices);
+    up.indexes(triangles);
+}
+
+/// Shared construction of a tile's single-quad point mesh for circle and
+/// heatmap layers, or `None` when the bucket's geometry isn't uploaded.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+#[expect(clippy::too_many_arguments, reason = "shared tile mesh builder for circle and heatmap")]
+pub(crate) fn point_tile_draw(
+    res: &mut Resources<'_>,
+    geometry: &BucketGeometry,
+    vertices: &GeometryVec<PosVertex>,
+    triangles: &GeometryVec<u16>,
+    segments: &[SegmentBase],
+    shader: ShaderKey,
+    color_mode: ColorMode,
+    paint_binding: Option<VertexBinding>,
+) -> Option<Mesh> {
+    let (verts, indexes) = (bucket_vertices(geometry, vertices)?, bucket_indexes(geometry, triangles)?);
+    let vertex_count = if segments.is_empty() { 0 } else { vertices.len() };
+    let mut vertex_bindings = Vec::with_capacity(1 + usize::from(paint_binding.is_some()));
+    vertex_bindings.push(VertexBinding::of::<PosVertex>(&verts));
+    if let Some(binding) = paint_binding {
+        vertex_bindings.push(binding);
+    }
+    let mesh = triangle_mesh(
+        res,
+        shader,
+        color_mode,
+        vertex_bindings,
+        vertex_count,
+        indexes,
+        segment_ranges(segments),
+        Textures::default(),
+    );
+    Some(mesh)
 }
 
 /// A vertex buffer that [`Indexed`] indexes, and copies vertices of when it
@@ -126,39 +218,140 @@ impl Indexed<'_> {
     /// and each later one draws copies, appended to `vertices`, of the
     /// vertices its primitives use. A mesh without primitives adds no
     /// segment.
-    pub(crate) fn add<B: VertexBuffer + ?Sized, const N: usize>(
+    #[cfg(test)]
+    pub(crate) fn add<const N: usize>(
         &mut self,
-        vertices: &mut B,
+        vertices: &mut dyn VertexBuffer,
         first: usize,
         primitives: impl IntoIterator<Item = [u32; N]>,
     ) -> usize {
         self.add_keyed(vertices, first, 0.0, primitives)
     }
 
-    /// [`Indexed::add`] into segments of one sort key, which a draw orders
-    /// by: a mesh continues the last segment only if it has `sort_key`.
-    pub(crate) fn add_keyed<B: VertexBuffer + ?Sized, const N: usize>(
+    /// Indexes a contiguous slice of `N`-vertex `primitives`.
+    pub(crate) fn add_slice<const N: usize>(
         &mut self,
-        vertices: &mut B,
+        vertices: &mut dyn VertexBuffer,
         first: usize,
-        sort_key: f32,
-        primitives: impl IntoIterator<Item = [u32; N]>,
+        primitives: &[[u32; N]],
     ) -> usize {
-        let mut primitives = primitives.into_iter().peekable();
-        if primitives.peek().is_none() {
+        self.add_flat_keyed(vertices, first, 0.0, N, primitives.as_flattened())
+    }
+
+    /// Indexes a contiguous slice of `u16` triangles without monomorphizing
+    /// `add_keyed`.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn add_u16_triangles(
+        &mut self,
+        vertices: &mut dyn VertexBuffer,
+        first: usize,
+        primitives: &[[u16; 3]],
+    ) -> usize {
+        let flat_u16 = primitives.as_flattened();
+        if flat_u16.is_empty() {
             return 0;
         }
         let count = vertices.len() - first;
         if count > MAX_SEGMENT_VERTICES {
-            let primitives: Vec<[u32; N]> = primitives.collect();
-            for source in self.add_split(first, count, sort_key, &primitives) {
-                vertices.push_copy(source);
+            let mut flat = Vec::with_capacity(flat_u16.len());
+            for &i in flat_u16 {
+                flat.push(u32::from(i));
             }
+            self.add_split_flat(vertices, first, count, 0.0, 3, &flat);
+            return 0;
+        }
+        let (base, index_offset) = self.prepare_segment(first, count, 0.0, flat_u16.len());
+        let base_u16 = base as u16;
+        for &i in flat_u16 {
+            self.indexes.push(base_u16 + i);
+        }
+        self.finish_segment(count, index_offset);
+        base
+    }
+
+    /// [`Indexed::add_slice`] into segments of one sort key.
+    pub(crate) fn add_slice_keyed<const N: usize>(
+        &mut self,
+        vertices: &mut dyn VertexBuffer,
+        first: usize,
+        sort_key: f32,
+        primitives: &[[u32; N]],
+    ) -> usize {
+        self.add_flat_keyed(vertices, first, sort_key, N, primitives.as_flattened())
+    }
+
+    /// Non-generic core for slice-backed primitives.
+    #[inline(never)]
+    fn add_flat_keyed(
+        &mut self,
+        vertices: &mut dyn VertexBuffer,
+        first: usize,
+        sort_key: f32,
+        stride: usize,
+        flat: &[u32],
+    ) -> usize {
+        if flat.is_empty() {
+            return 0;
+        }
+        let count = vertices.len() - first;
+        if count > MAX_SEGMENT_VERTICES {
+            self.add_split_flat(vertices, first, count, sort_key, stride, flat);
+            return 0;
+        }
+        let (base, index_offset) = self.prepare_segment(first, count, sort_key, flat.len());
+        let base_u32 = base as u32;
+        for &i in flat {
+            self.indexes.push((base_u32 + i) as u16);
+        }
+        self.finish_segment(count, index_offset);
+        base
+    }
+
+    /// [`Indexed::add`] into segments of one sort key, which a draw orders
+    /// by: a mesh continues the last segment only if it has `sort_key`.
+    #[cfg(test)]
+    pub(crate) fn add_keyed<const N: usize>(
+        &mut self,
+        vertices: &mut dyn VertexBuffer,
+        first: usize,
+        sort_key: f32,
+        primitives: impl IntoIterator<Item = [u32; N]>,
+    ) -> usize {
+        let mut primitives = primitives.into_iter();
+        let Some(first_primitive) = primitives.next() else {
+            return 0;
+        };
+        let count = vertices.len() - first;
+        if count > MAX_SEGMENT_VERTICES {
+            let mut flat = Vec::with_capacity(N * (1 + primitives.size_hint().0));
+            flat.extend_from_slice(&first_primitive);
+            for primitive in primitives {
+                flat.extend_from_slice(&primitive);
+            }
+            self.add_split_flat(vertices, first, count, sort_key, N, &flat);
             return 0;
         }
 
+        let (base, index_offset) = self.prepare_segment(first, count, sort_key, N * (1 + primitives.size_hint().0));
+        let base_u32 = base as u32;
+        for i in first_primitive {
+            self.indexes.push((base_u32 + i) as u16);
+        }
+        for primitive in primitives {
+            for i in primitive {
+                self.indexes.push((base_u32 + i) as u16);
+            }
+        }
+        self.finish_segment(count, index_offset);
+        base
+    }
+
+    /// Reserves index space and selects or creates the segment that will hold
+    /// a mesh of `count` vertices starting at `first`, returning `(base, index_offset)`.
+    #[inline(never)]
+    fn prepare_segment(&mut self, first: usize, count: usize, sort_key: f32, reserve_indexes: usize) -> (usize, usize) {
         let index_offset = self.indexes.len();
-        self.indexes.reserve(N * primitives.size_hint().0);
+        self.indexes.reserve(reserve_indexes);
         let segment = match self.segments.last_mut() {
             Some(last)
                 if last.vertex_offset + last.vertex_length == first
@@ -169,25 +362,32 @@ impl Indexed<'_> {
             }
             _ => self.segments.push_mut(SegmentBase { sort_key, ..SegmentBase::new(first, index_offset) }),
         };
-        let base = segment.vertex_length;
-        for primitive in primitives {
-            self.indexes.extend_from_slice(&primitive.map(|i| (base as u32 + i) as u16));
-        }
-        segment.vertex_length += count;
-        segment.index_length += self.indexes.len() - index_offset;
-        base
+        (segment.vertex_length, index_offset)
     }
 
-    /// Spreads `primitives` of the `count` vertices from `first`, which end
-    /// the vertex buffer, over segments, and returns the vertices that the
-    /// segments after the first draw copies of, to append in order.
-    fn add_split<const N: usize>(
+    /// Updates the current segment's lengths after pushing indices starting at
+    /// `index_offset`.
+    #[inline(never)]
+    fn finish_segment(&mut self, count: usize, index_offset: usize) {
+        if let Some(segment) = self.segments.last_mut() {
+            segment.vertex_length += count;
+            segment.index_length += self.indexes.len() - index_offset;
+        }
+    }
+
+    /// Spreads `flat` primitives (`stride` indices each) of the `count`
+    /// vertices from `first`, which end the vertex buffer, over segments,
+    /// appending copied vertices to `vertices`.
+    #[inline(never)]
+    fn add_split_flat(
         &mut self,
+        vertices: &mut dyn VertexBuffer,
         first: usize,
         count: usize,
         sort_key: f32,
-        primitives: &[[u32; N]],
-    ) -> Vec<usize> {
+        stride: usize,
+        flat: &[u32],
+    ) {
         let end = first + count;
         let mut copies = Vec::new();
         // Where each mesh vertex was last put in the vertex buffer, and the
@@ -198,8 +398,13 @@ impl Indexed<'_> {
         let drawn = |segment: &SegmentBase, at: usize| {
             (segment.vertex_offset..segment.vertex_offset + segment.vertex_length).contains(&at)
         };
-        for primitive in primitives {
-            let missing = primitive.iter().filter(|&&i| !drawn(&segment, placed[i as usize])).count();
+        for primitive in flat.chunks_exact(stride) {
+            let mut missing = 0;
+            for &i in primitive {
+                if !drawn(&segment, placed[i as usize]) {
+                    missing += 1;
+                }
+            }
             if segment.vertex_length + missing > MAX_SEGMENT_VERTICES {
                 let next = SegmentBase { sort_key, ..SegmentBase::new(end + copies.len(), self.indexes.len()) };
                 let full = std::mem::replace(&mut segment, next);
@@ -217,10 +422,12 @@ impl Indexed<'_> {
                 }
                 self.indexes.push((placed[i] - segment.vertex_offset) as u16);
             }
-            segment.index_length += N;
+            segment.index_length += stride;
         }
         self.segments.push(segment);
-        copies
+        for source in copies {
+            vertices.push_copy(source);
+        }
     }
 }
 

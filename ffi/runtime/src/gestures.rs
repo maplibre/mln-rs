@@ -23,23 +23,38 @@ impl Map {
 
 /// Logs a command that a released map refused, which the recognizer can't
 /// act on.
+#[cold]
+#[inline(never)]
+#[cfg_attr(target_family = "wasm", expect(clippy::trivially_copy_pass_by_ref, reason = "non-Copy on native"))]
+fn log_gesture_error(error: &mln_style::error::Error) {
+    #[cfg(target_family = "wasm")]
+    mln_engine::log_warn!(target: log_target::GENERAL, error = %error, "gesture failed");
+    #[cfg(not(target_family = "wasm"))]
+    mln_engine::log_warn!(target: log_target::GENERAL, error = %error, "A gesture's camera command failed");
+}
+
 fn sent<T>(result: Result<T, mln_style::error::Error>) -> Option<T> {
-    result
-        .map_err(
-            |error| tracing::warn!(target: log_target::GENERAL, error = %error, "A gesture's camera command failed"),
-        )
-        .ok()
+    match result {
+        Ok(value) => Some(value),
+        Err(error) => {
+            log_gesture_error(&error);
+            None
+        }
+    }
 }
 
 impl GestureCamera for Map {
+    #[inline(never)]
     fn viewport(&self) -> Size {
         self.gesture_snapshot().map(|snapshot| snapshot.view.extent.size).unwrap_or_default()
     }
 
+    #[inline(never)]
     fn camera(&self) -> CameraOptions {
         self.gesture_snapshot().map(|snapshot| CameraOptions::from(snapshot.view.camera)).unwrap_or_default()
     }
 
+    #[inline(never)]
     fn zoom_range(&self) -> Range<f64> {
         let Some(snapshot) = self.gesture_snapshot() else { return Range::new(0.0, 0.0) };
         let Ok(mut state) = snapshot.view.to_state() else {
@@ -60,14 +75,17 @@ impl GestureCamera for Map {
 
     /// On the ground the map draws, so that a box zoom over terrain centers
     /// on the ground it boxed, and in the projection it draws in.
+    #[inline(never)]
     fn lat_lng_for_pixel(&self, pixel: ScreenCoordinate) -> Option<LatLng> {
         self.projection(None).ok()?.lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).ok()
     }
 
+    #[inline(never)]
     fn apply_camera_delta(&mut self, delta: &CameraDelta) {
         sent(Map::apply_camera_delta(self, delta.clone()));
     }
 
+    #[inline(never)]
     fn release(&mut self, delta: &CameraDelta) -> PendingEnd {
         let end = PendingEnd::default();
         let ended = end.clone();
@@ -79,10 +97,12 @@ impl GestureCamera for Map {
         end
     }
 
+    #[inline(never)]
     fn update_camera(&mut self, update: &CameraUpdate) {
         sent(Map::update_camera(self, update.clone()));
     }
 
+    #[inline(never)]
     fn cancel_transitions_with_id(&mut self, transition_id: u64) {
         sent(self.cancel_camera_transitions_with_id(transition_id));
     }

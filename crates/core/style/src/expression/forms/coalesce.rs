@@ -1,13 +1,18 @@
 use crate::conversion::Convertible;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::expression::functions::builtin::read_feature;
 use crate::expression::image::Image;
 use crate::expression::parse::{ParseResult, ParsingContext, TypeAnnotationOption};
-use crate::expression::type_::{Type, check_subtype};
-use crate::expression::value::{Value, from_expression_value, from_feature_value_ref};
-use crate::expression::{EvalResult, EvaluationContext, EvaluationResult, Expr, Node, Output};
+use crate::expression::type_::{Type, is_subtype};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::expression::value::from_feature_value_ref;
+use crate::expression::value::{Value, from_expression_value};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::expression::{EvalResult, Output};
+use crate::expression::{EvaluationContext, EvaluationResult, Expr, Node};
 
 /// `["coalesce", ...]`: the first operand that is not null.
-#[derive(Clone, PartialEq, mln_wire::Wire)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Coalesce {
     ty: Type,
     args: Box<[Expr]>,
@@ -30,17 +35,12 @@ impl Coalesce {
         debug_assert!(value.is_array());
         let length = value.array_length();
         if length < 2 {
-            ctx.error("Expected at least one argument.".to_owned());
+            ctx.error_str("Expected at least one argument.");
             return None;
         }
 
-        let mut output_type: Option<Type> = None;
         let expected_type = ctx.expected();
-        if let Some(expected) = &expected_type
-            && *expected != Type::Value
-        {
-            output_type = Some(expected.clone());
-        }
+        let mut output_type = ctx.expected_non_value();
 
         let mut args = Vec::with_capacity(length - 1);
         for i in 1..length {
@@ -51,7 +51,7 @@ impl Coalesce {
             args.push(parsed);
         }
         let Some(output_type) = output_type else {
-            ctx.error("Expected at least one argument.".to_owned());
+            ctx.error_str("Expected at least one argument.");
             return None;
         };
 
@@ -60,9 +60,8 @@ impl Coalesce {
         // preempt the desired null-coalescing behavior. Thus, if any of our
         // arguments would have needed an annotation, we need to wrap the
         // enclosing coalesce expression with it instead.
-        let needs_annotation = expected_type
-            .as_ref()
-            .is_some_and(|expected| args.iter().any(|arg| check_subtype(expected, &arg.ty()).is_err()));
+        let needs_annotation =
+            expected_type.as_ref().is_some_and(|expected| args.iter().any(|arg| !is_subtype(expected, &arg.ty())));
 
         Some(Coalesce::new_expr(if needs_annotation { Type::Value } else { output_type }, args))
     }
@@ -102,6 +101,7 @@ impl Coalesce {
     /// that type is never null, so the first one decides; an operand that
     /// the parser left a value (it omits annotations here) is skipped while
     /// it is null.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn eval_typed<'e, T: Output<'e>>(&'e self, params: &EvaluationContext<'_>, ty: &Type) -> EvalResult<T> {
         debug_assert_eq!(&self.ty, ty);
         for arg in &self.args {

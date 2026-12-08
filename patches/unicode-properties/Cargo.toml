@@ -1,0 +1,51 @@
+# unicode-properties 0.1.5 from crates.io, its library only, with compact
+# block-indexed RLE tables for `GeneralCategory` instead of a 41.6 KiB
+# `(char, char, GeneralCategory)` array. Exact UAX #44 parity across 0..=0x10FFFF.
+[package]
+edition = "2021"
+name = "unicode-properties"
+version = "0.1.5"
+publish = false
+authors = [
+    "Charles Lew <crlf0710@gmail.com>",
+    "Manish Goregaokar <manishsmail@gmail.com>",
+]
+build = false
+exclude = [
+    "target/*",
+    "Cargo.lock",
+    "scripts/*",
+]
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = """
+Query character Unicode properties according to
+UAX #44 and UTR #51.
+"""
+homepage = "https://github.com/unicode-rs/unicode-properties"
+documentation = "https://docs.rs/unicode-properties"
+readme = "README.md"
+keywords = [
+    "text",
+    "unicode",
+]
+categories = ["no-std::no-alloc"]
+license = "(MIT OR Apache-2.0) AND Unicode-3.0"
+repository = "https://github.com/unicode-rs/unicode-properties"
+
+[features]
+default = [
+    "general-category",
+    "emoji",
+]
+emoji = []
+general-category = []
+
+[lib]
+name = "unicode_properties"
+path = "src/lib.rs"
+
+[dependencies]

@@ -46,13 +46,13 @@ impl RenderedQueryGeometry {
             }
             RenderedQueryGeometry::LineString(points) => {
                 if points.is_empty() {
-                    return Err(Error::invalid_argument("a query line string needs points"));
+                    return Err(crate::rt_err!(InvalidArgument, "a query line string needs points"));
                 }
                 points.clone()
             }
         };
         if points.iter().any(|point| !point.x.is_finite() || !point.y.is_finite()) {
-            return Err(Error::invalid_argument("a query point must be finite"));
+            return Err(crate::rt_err!(InvalidArgument, "a query point must be finite"));
         }
         Ok(points)
     }

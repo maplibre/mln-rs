@@ -1,22 +1,34 @@
+#[cfg(not(target_family = "wasm"))]
 use std::borrow::Cow;
 
 use crate::color::Color;
 use crate::conversion::Convertible;
-use crate::expression::formatted::{Formatted, FormattedSection};
+use crate::expression::formatted::Formatted;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::expression::formatted::FormattedSection;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::expression::functions::builtin::read_feature;
 use crate::expression::image::Image;
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::Type;
-use crate::expression::value::{Value, from_feature_value_ref, stringify, to_string};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::expression::value::from_feature_value_ref;
+#[cfg(not(target_family = "wasm"))]
+use crate::expression::value::stringify;
+use crate::expression::value::{Value, to_string};
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, EvaluationResult, Expr, Node};
-use crate::feature::{Value as FeatureValue, ValueObject, ValueRef as FeatureValueRef};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::feature::ValueRef as FeatureValueRef;
+use crate::feature::{Value as FeatureValue, ValueObject};
 use crate::padding::Padding;
+#[cfg(not(target_family = "wasm"))]
 use crate::string::to_string_double;
 use crate::types::{
     AnchorOffsetPair, ColorArray, NumberArray, ProjectionDefinition, SymbolAnchorType, VariableAnchorOffsetCollection,
     projection_type_from_name,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
 type CoerceFunction = fn(&Value) -> EvaluationResult;
 
 fn to_boolean(v: &Value) -> bool {
@@ -30,6 +42,7 @@ fn to_boolean(v: &Value) -> bool {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn feature_to_boolean(v: Option<FeatureValueRef<'_>>) -> bool {
     match v {
         None | Some(FeatureValueRef::Null) => false,
@@ -42,6 +55,7 @@ fn feature_to_boolean(v: Option<FeatureValueRef<'_>>) -> bool {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn feature_to_string(v: Option<FeatureValueRef<'_>>) -> Cow<'static, str> {
     match v {
         None | Some(FeatureValueRef::Null) => Cow::Borrowed(""),
@@ -58,16 +72,42 @@ fn feature_to_string(v: Option<FeatureValueRef<'_>>) -> Cow<'static, str> {
 /// value, except `0x`, `0o` and `0b` literals above `u64::MAX`, and the extras
 /// Rust's `str::parse` reads, such as `inf`, are accepted too. Anything else
 /// is NaN.
+fn parse_radix_u64(digits: &str, radix: u64) -> Option<u64> {
+    if digits.is_empty() {
+        return None;
+    }
+    let mut acc = 0u64;
+    for b in digits.bytes() {
+        let d = match b {
+            b'0'..=b'9' => u64::from(b - b'0'),
+            b'a'..=b'f' => u64::from(b - b'a' + 10),
+            b'A'..=b'F' => u64::from(b - b'A' + 10),
+            _ => return None,
+        };
+        if d >= radix {
+            return None;
+        }
+        acc = acc.checked_mul(radix)?.checked_add(d)?;
+    }
+    Some(acc)
+}
+
 fn string_to_number(s: &str) -> f64 {
-    let s = s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    let mut s = s.trim();
+    while let Some(rest) = s.strip_prefix('\u{feff}') {
+        s = rest.trim();
+    }
+    while let Some(rest) = s.strip_suffix('\u{feff}') {
+        s = rest.trim();
+    }
     let radix = match s.get(..2) {
         _ if s.is_empty() => return 0.0,
         Some("0x" | "0X") => 16,
         Some("0o" | "0O") => 8,
         Some("0b" | "0B") => 2,
-        _ => return s.parse().unwrap_or(f64::NAN),
+        _ => return crate::string::parse_f64(s).unwrap_or(f64::NAN),
     };
-    u64::from_str_radix(&s[2..], radix).map_or(f64::NAN, |n| n as f64)
+    parse_radix_u64(&s[2..], radix).map_or(f64::NAN, |n| n as f64)
 }
 
 fn try_to_number(v: &Value) -> Option<f64> {
@@ -81,6 +121,7 @@ fn try_to_number(v: &Value) -> Option<f64> {
     result.filter(|r| !r.is_nan())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn feature_to_number(v: Option<FeatureValueRef<'_>>) -> Option<f64> {
     let result = match v {
         None | Some(FeatureValueRef::Null) => Some(0.0),
@@ -102,9 +143,19 @@ fn feature_to_number(v: Option<FeatureValueRef<'_>>) -> Option<f64> {
 /// <https://tc39.es/ecma262/#sec-tonumber-applied-to-the-string-type>). As a
 /// consumer of styles rather than a validator, this reads a superset of it.
 fn to_number(v: &Value) -> EvalResult<f64> {
-    try_to_number(v).ok_or_else(|| EvaluationError::new(format!("Could not convert {} to number.", stringify(v))))
+    try_to_number(v).ok_or_else(|| {
+        #[cfg(target_family = "wasm")]
+        {
+            coercion_err()
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            EvaluationError::new(format!("Could not convert {} to number.", stringify(v)))
+        }
+    })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn try_rgba(r: f64, g: f64, b: f64, a: f64) -> Option<Color> {
     if [r, g, b].iter().all(|c| (0.0..=255.0).contains(c)) && (0.0..=1.0).contains(&a) {
         Some(Color::from_straight([r / 255.0, g / 255.0, b / 255.0], a))
@@ -113,6 +164,7 @@ fn try_rgba(r: f64, g: f64, b: f64, a: f64) -> Option<Color> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn try_to_color(color_value: &Value) -> Option<Color> {
     match color_value {
         Value::Color(color) => Some(*color),
@@ -126,6 +178,7 @@ fn try_to_color(color_value: &Value) -> Option<Color> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn feature_to_color(v: Option<FeatureValueRef<'_>>) -> Option<Color> {
     match v {
         Some(FeatureValueRef::String(s)) => Color::parse(s),
@@ -146,22 +199,82 @@ fn feature_to_color(v: Option<FeatureValueRef<'_>>) -> Option<Color> {
     }
 }
 
+#[cfg(target_family = "wasm")]
+#[cold]
+#[inline(never)]
+fn coercion_err() -> EvaluationError {
+    EvaluationError::new("coercion error")
+}
+
+#[cfg(target_family = "wasm")]
+#[inline]
+fn parse_str_err(_kind: &str, _val: &str) -> EvaluationError {
+    coercion_err()
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[cold]
+#[inline(never)]
+fn parse_str_err(kind: &str, val: &str) -> EvaluationError {
+    EvaluationError::new(format!("Could not parse {kind} from value '{val}'"))
+}
+
+#[cfg(target_family = "wasm")]
+#[inline]
+fn parse_val_err(_kind: &str, _value: &Value) -> EvaluationError {
+    coercion_err()
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[cold]
+#[inline(never)]
+fn parse_val_err(kind: &str, value: &Value) -> EvaluationError {
+    EvaluationError::new(format!("Could not parse {kind} from value '{}'", stringify(value)))
+}
+
+#[cfg(target_family = "wasm")]
+#[inline]
+fn parse_unquoted_err(_kind: &str, _value: &Value) -> EvaluationError {
+    coercion_err()
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[cold]
+#[inline(never)]
+fn parse_unquoted_err(kind: &str, value: &Value) -> EvaluationError {
+    EvaluationError::new(format!("Could not parse {kind} from value '{}'", unquoted(value)))
+}
+
+#[cfg(target_family = "wasm")]
+#[inline]
+fn invalid_value_err(_kind: &str, _value: &Value, _expected: &str) -> EvaluationError {
+    coercion_err()
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[cold]
+#[inline(never)]
+fn invalid_value_err(kind: &str, value: &Value, expected: &str) -> EvaluationError {
+    EvaluationError::new(format!("Invalid {kind} value {}: {expected}", stringify(value)))
+}
+
 fn to_color(color_value: &Value) -> EvalResult<Color> {
     match color_value {
         Value::Color(color) => Ok(*color),
-        Value::String(color_string) => match Color::parse(color_string) {
-            Some(result) => Ok(result),
-            None => Err(EvaluationError::new(format!("Could not parse color from value '{color_string}'"))),
-        },
+        Value::String(color_string) => Color::parse(color_string).ok_or_else(|| parse_str_err("color", color_string)),
         Value::Array(components) => match components.as_slice() {
             [Value::Number(r), Value::Number(g), Value::Number(b)] => rgba(*r, *g, *b, 1.0),
             [Value::Number(r), Value::Number(g), Value::Number(b), Value::Number(a)] => rgba(*r, *g, *b, *a),
-            _ => Err(EvaluationError::new(format!(
-                "Invalid rgba value {}: expected an array containing either three or four numeric values.",
-                stringify(color_value)
-            ))),
+            _ => Err(invalid_value_err(
+                "rgba",
+                color_value,
+                crate::error::diag_str!(
+                    "coercion error",
+                    "expected an array containing either three or four numeric values."
+                ),
+            )),
         },
-        _ => Err(EvaluationError::new(format!("Could not parse color from value '{}'", stringify(color_value)))),
+        _ => Err(parse_val_err("color", color_value)),
     }
 }
 
@@ -177,13 +290,11 @@ fn padding_from_span(values: &[f32]) -> Option<Padding> {
 }
 
 fn to_projection_definition(value: &Value) -> EvaluationResult {
-    let error =
-        || Err(EvaluationError::new(format!("Could not parse projectionDefinition from value '{}'", stringify(value))));
     match value {
         Value::ProjectionDefinition(projection) => Ok(Value::ProjectionDefinition(*projection)),
         Value::String(name) => match projection_type_from_name(name) {
             Some(ty) => Ok(Value::ProjectionDefinition(ProjectionDefinition::new(ty))),
-            None => error(),
+            None => Err(parse_val_err("projectionDefinition", value)),
         },
         Value::Array(components) => {
             if let [Value::String(from), Value::String(to), Value::Number(transition)] = components.as_slice()
@@ -191,12 +302,13 @@ fn to_projection_definition(value: &Value) -> EvaluationResult {
             {
                 return Ok(Value::ProjectionDefinition(ProjectionDefinition::between(from, to, *transition)));
             }
-            error()
+            Err(parse_val_err("projectionDefinition", value))
         }
-        _ => error(),
+        _ => Err(parse_val_err("projectionDefinition", value)),
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn unquoted(value: &Value) -> Cow<'_, str> {
     match value {
         Value::String(s) => Cow::Borrowed(s),
@@ -204,30 +316,33 @@ fn unquoted(value: &Value) -> Cow<'_, str> {
     }
 }
 
+fn as_f32_vec(components: &[Value]) -> Option<Vec<f32>> {
+    let mut out = Vec::with_capacity(components.len());
+    for c in components {
+        out.push(c.as_number()? as f32);
+    }
+    Some(out)
+}
+
 fn to_number_array(value: &Value) -> EvaluationResult {
-    let error = || Err(EvaluationError::new(format!("Could not parse numberArray from value '{}'", unquoted(value))));
     match value {
         Value::NumberArray(numbers) => Ok(Value::NumberArray(numbers.clone())),
         Value::Number(number) => Ok(Value::NumberArray(NumberArray::new(vec![*number as f32]))),
-        Value::Array(components) => {
-            let Some(numbers) = components.iter().map(|c| c.as_number().map(|n| n as f32)).collect::<Option<Vec<_>>>()
-            else {
-                return error();
-            };
-            Ok(Value::NumberArray(NumberArray::new(numbers)))
-        }
-        _ => error(),
+        Value::Array(components) => match as_f32_vec(components) {
+            Some(numbers) => Ok(Value::NumberArray(NumberArray::new(numbers))),
+            None => Err(parse_unquoted_err("numberArray", value)),
+        },
+        _ => Err(parse_unquoted_err("numberArray", value)),
     }
 }
 
 fn to_color_array(value: &Value) -> EvaluationResult {
-    let error = || Err(EvaluationError::new(format!("Could not parse colorArray from value '{}'", unquoted(value))));
     match value {
         Value::ColorArray(colors) => Ok(Value::ColorArray(colors.clone())),
         Value::Color(color) => Ok(Value::ColorArray(ColorArray::new(vec![*color]))),
         Value::String(color_string) => match Color::parse(color_string) {
             Some(color) => Ok(Value::ColorArray(ColorArray::new(vec![color]))),
-            None => error(),
+            None => Err(parse_unquoted_err("colorArray", value)),
         },
         Value::Array(components) => {
             let mut colors = Vec::with_capacity(components.len());
@@ -238,13 +353,13 @@ fn to_color_array(value: &Value) -> EvaluationResult {
                     _ => None,
                 };
                 let Some(color) = color else {
-                    return error();
+                    return Err(parse_unquoted_err("colorArray", value));
                 };
                 colors.push(color);
             }
             Ok(Value::ColorArray(ColorArray::new(colors)))
         }
-        _ => error(),
+        _ => Err(parse_unquoted_err("colorArray", value)),
     }
 }
 
@@ -252,22 +367,24 @@ fn to_padding(padding_value: &Value) -> EvaluationResult {
     match padding_value {
         Value::Padding(padding) => Ok(Value::Padding(*padding)),
         Value::Array(components) => {
-            let components_as_floats: Option<Vec<f32>> =
-                components.iter().map(|c| c.as_number().map(|n| n as f32)).collect();
-            if let Some(padding) = components_as_floats.as_deref().and_then(padding_from_span) {
+            if let Some(padding) = as_f32_vec(components).as_deref().and_then(padding_from_span) {
                 Ok(Value::Padding(padding))
             } else {
-                Err(EvaluationError::new(format!(
-                    "Invalid padding value {}: expected an array containing from one to four numeric values.",
-                    stringify(padding_value)
-                )))
+                Err(invalid_value_err(
+                    "padding",
+                    padding_value,
+                    crate::error::diag_str!(
+                        "coercion error",
+                        "expected an array containing from one to four numeric values."
+                    ),
+                ))
             }
         }
         Value::Number(number) => {
             let v = *number as f32;
             Ok(Value::Padding(Padding::new(v, v, v, v)))
         }
-        _ => Err(EvaluationError::new(format!("Could not parse padding from value '{}'", stringify(padding_value)))),
+        _ => Err(parse_val_err("padding", padding_value)),
     }
 }
 
@@ -277,12 +394,12 @@ fn to_variable_anchor_offset(value: &Value) -> EvaluationResult {
             Ok(Value::VariableAnchorOffsetCollection(anchor_offset.clone()))
         }
         Value::Array(components) => {
-            let components_value = || stringify(&Value::Array(components.clone()));
             if components.len() % 2 != 0 {
-                return Err(EvaluationError::new(format!(
-                    "Invalid variableAnchorOffset value {}: expected an array containing an even number of values.",
-                    components_value()
-                )));
+                return Err(invalid_value_err(
+                    "variableAnchorOffset",
+                    value,
+                    crate::error::diag_str!("coercion error", "expected an array containing an even number of values."),
+                ));
             }
 
             let mut anchor_offsets = Vec::new();
@@ -291,35 +408,46 @@ fn to_variable_anchor_offset(value: &Value) -> EvaluationResult {
                 let anchor_type_value = &components[i];
                 let offset_array = &components[i + 1];
 
-                let (Value::String(anchor_type_string), Value::Array(offset)) = (anchor_type_value, offset_array)
-                else {
-                    return Err(EvaluationError::new(format!(
-                        "Invalid variableAnchorOffset value {}: expected a string value as the first and an array with two elements as the second element of each pair.",
-                        components_value()
-                    )));
+                let pair = match (anchor_type_value, offset_array) {
+                    (Value::String(s), Value::Array(offset)) => match offset.as_slice() {
+                        [Value::Number(x), Value::Number(y)] => Some((s, *x as f32, *y as f32)),
+                        _ => None,
+                    },
+                    _ => None,
                 };
-                let [Value::Number(x), Value::Number(y)] = offset.as_slice() else {
-                    return Err(EvaluationError::new(format!(
-                        "Invalid variableAnchorOffset value {}: expected a string value as the first and an array with two elements as the second element of each pair.",
-                        components_value()
-                    )));
+                let Some((anchor_type_string, x, y)) = pair else {
+                    return Err(invalid_value_err(
+                        "variableAnchorOffset",
+                        value,
+                        crate::error::diag_str!(
+                            "coercion error",
+                            "expected a string value as the first and an array with two elements as the second element of each pair."
+                        ),
+                    ));
                 };
 
                 let Ok(anchor) = anchor_type_string.parse::<SymbolAnchorType>() else {
+                    #[cfg(target_family = "wasm")]
+                    return Err(coercion_err());
+                    #[cfg(not(target_family = "wasm"))]
                     return Err(EvaluationError::new(format!(
-                        "Invalid variableAnchorOffsetCollection value {}: unknown anchor type '{}'",
-                        components_value(),
-                        anchor_type_string
+                        "Invalid variableAnchorOffsetCollection value {}: unknown anchor type '{anchor_type_string}'",
+                        stringify(value),
                     )));
                 };
 
-                anchor_offsets.push(AnchorOffsetPair::new(anchor, [*x as f32, *y as f32]));
+                anchor_offsets.push(AnchorOffsetPair::new(anchor, [x, y]));
                 i += 2;
             }
 
             Ok(Value::VariableAnchorOffsetCollection(VariableAnchorOffsetCollection::new(anchor_offsets)))
         }
-        _ => Err(EvaluationError::new(format!("Could not parse variableAnchorOffset from '{}'", stringify(value)))),
+        _ => {
+            #[cfg(target_family = "wasm")]
+            return Err(coercion_err());
+            #[cfg(not(target_family = "wasm"))]
+            Err(EvaluationError::new(format!("Could not parse variableAnchorOffset from '{}'", stringify(value))))
+        }
     }
 }
 
@@ -335,6 +463,7 @@ fn to_string_value(value: &Value) -> Value {
     Value::String(to_string(value))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn coerce_function(t: &Type) -> CoerceFunction {
     match t {
         Type::Boolean => |v| Ok(Value::Bool(to_boolean(v))),
@@ -355,9 +484,27 @@ fn coerce_function(t: &Type) -> CoerceFunction {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+#[inline(never)]
+fn coerce_value(t: &Type, v: &Value) -> EvaluationResult {
+    match t {
+        Type::Boolean => Ok(Value::Bool(to_boolean(v))),
+        Type::Color => to_color(v).map(Value::Color),
+        Type::NumberArray => to_number_array(v),
+        Type::ColorArray => to_color_array(v),
+        Type::Padding => to_padding(v),
+        Type::ProjectionDefinition => to_projection_definition(v),
+        Type::VariableAnchorOffsetCollection => to_variable_anchor_offset(v),
+        Type::Number => to_number(v).map(Value::Number),
+        Type::Formatted => Ok(to_formatted(v)),
+        Type::Image => Ok(to_image(v)),
+        _ => Ok(to_string_value(v)),
+    }
+}
+
 /// `["to-number", ...]` and the other coercions, explicit or inserted by
 /// the parser: the first input that converts, or the last one's error.
-#[derive(Clone, PartialEq, mln_wire::Wire)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Coercion {
     ty: Type,
     inputs: Box<[Expr]>,
@@ -379,29 +526,16 @@ impl Coercion {
         &self.inputs
     }
 
-    pub(crate) fn parse(value: &Convertible<'_>, ctx: &mut ParsingContext) -> ParseResult {
+    pub(crate) fn parse(ty: Type, value: &Convertible<'_>, ctx: &mut ParsingContext) -> ParseResult {
         let length = value.array_length();
 
         if length < 2 {
-            ctx.error("Expected at least one argument.".to_owned());
+            ctx.error_str("Expected at least one argument.");
             return None;
         }
 
-        let op = value.array_member(0).to_string();
-        let ty = match op.as_deref() {
-            Some("to-boolean") => Type::Boolean,
-            Some("to-color") => Type::Color,
-            Some("to-padding") => Type::Padding,
-            Some("to-number") => Type::Number,
-            Some("to-string") => Type::String,
-            _ => {
-                ctx.error(format!("Unknown coercion {}.", op.as_deref().unwrap_or_default()));
-                return None;
-            }
-        };
-
         if (ty == Type::Boolean || ty == Type::String || ty == Type::Formatted || ty == Type::Image) && length != 2 {
-            ctx.error("Expected one argument.".to_owned());
+            ctx.error_str("Expected one argument.");
             return None;
         }
 
@@ -409,32 +543,35 @@ impl Coercion {
         // "to-color", "to-padding". Since these coercions can fail at
         // runtime, they accept multiple arguments, only evaluating one at a
         // time until one succeeds.
-        let mut parsed = Vec::with_capacity(length - 1);
-        for i in 1..length {
-            let input = ctx.parse(&value.array_member(i), i, Some(Type::Value), None)?;
-            parsed.push(input);
-        }
-
+        let parsed = ctx.parse_args(value, 1, &Type::Value)?;
         Some(Coercion::new_expr(ty, parsed))
     }
 
     /// Converts each input's value with `coerce` until one converts.
     fn coerce<T>(&self, params: &EvaluationContext<'_>, coerce: impl Fn(&Value) -> EvalResult<T>) -> EvalResult<T> {
-        let Some((last, rest)) = self.inputs.split_last() else {
-            return Err(EvaluationError::new("Coercion without inputs".to_owned()));
-        };
-        for input in rest {
+        let mut last_err = None;
+        for input in &self.inputs {
             let value = input.evaluate_ref(params)?;
-            if let Ok(coerced) = coerce(&value) {
-                return Ok(coerced);
+            match coerce(&value) {
+                Ok(coerced) => return Ok(coerced),
+                Err(err) => last_err = Some(err),
             }
         }
-        let value = last.evaluate_ref(params)?;
-        coerce(&value)
+        Err(last_err.unwrap_or_else(|| {
+            #[cfg(target_family = "wasm")]
+            {
+                coercion_err()
+            }
+            #[cfg(not(target_family = "wasm"))]
+            {
+                EvaluationError::new("Coercion without inputs".to_owned())
+            }
+        }))
     }
 
     /// Converts each input without formatting discarded errors on fallback
     /// inputs, reading feature/state properties directly when possible.
+    #[cfg(not(target_arch = "wasm32"))]
     fn coerce_fast<T>(
         &self,
         params: &EvaluationContext<'_>,
@@ -467,6 +604,7 @@ impl Coercion {
         coerce_last(&value)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn eval_str_inner<'e>(&'e self, params: &EvaluationContext<'_>) -> EvalResult<Cow<'e, str>> {
         // The input of a string coercion that is already a string is
         // borrowed, not converted.
@@ -488,6 +626,7 @@ impl Coercion {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn evaluate(&self, params: &EvaluationContext<'_>) -> EvaluationResult {
         match self.ty {
             Type::Number => self.eval_num(params).map(Value::Number),
@@ -502,11 +641,19 @@ impl Coercion {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    #[inline(never)]
+    pub(crate) fn evaluate(&self, params: &EvaluationContext<'_>) -> EvaluationResult {
+        self.coerce(params, |v| coerce_value(&self.ty, v))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn eval_num(&self, params: &EvaluationContext<'_>) -> EvalResult<f64> {
         debug_assert_eq!(self.ty, Type::Number);
         self.coerce_fast(params, feature_to_number, try_to_number, to_number)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn eval_bool(&self, params: &EvaluationContext<'_>) -> EvalResult<bool> {
         debug_assert_eq!(self.ty, Type::Boolean);
         let Some(input) = self.inputs.first() else {
@@ -519,11 +666,13 @@ impl Coercion {
         Ok(to_boolean(&value))
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn eval_str<'e>(&'e self, params: &EvaluationContext<'_>) -> EvalResult<Cow<'e, str>> {
         debug_assert_eq!(self.ty, Type::String);
         self.eval_str_inner(params)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn eval_color(&self, params: &EvaluationContext<'_>) -> EvalResult<Color> {
         debug_assert_eq!(self.ty, Type::Color);
         self.coerce_fast(params, feature_to_color, try_to_color, to_color)
@@ -562,8 +711,11 @@ impl Coercion {
                 self.inputs[0].serialize()
             }
             _ => {
-                let mut serialized = vec![FeatureValue::String(self.operator().to_owned())];
-                serialized.extend(self.inputs.iter().map(Expr::serialize));
+                let mut serialized = Vec::with_capacity(1 + self.inputs.len());
+                serialized.push(FeatureValue::String(self.operator().to_owned()));
+                for input in &self.inputs {
+                    serialized.push(input.serialize());
+                }
                 FeatureValue::Array(serialized)
             }
         }
@@ -588,20 +740,24 @@ impl Coercion {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn stringify_color(r: f64, g: f64, b: f64, a: f64) -> String {
     [r, g, b, a].map(to_string_double).join(", ")
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn rgba(r: f64, g: f64, b: f64, a: f64) -> EvalResult<Color> {
     // NaN is in neither range.
     if ![r, g, b].iter().all(|c| (0.0..=255.0).contains(c)) {
-        return Err(EvaluationError::new(format!(
+        return Err(EvaluationError::new(crate::error::diag!(
+            "invalid rgba",
             "Invalid rgba value [{}]: 'r', 'g', and 'b' must be between 0 and 255.",
             stringify_color(r, g, b, a)
         )));
     }
     if !(0.0..=1.0).contains(&a) {
-        return Err(EvaluationError::new(format!(
+        return Err(EvaluationError::new(crate::error::diag!(
+            "invalid rgba",
             "Invalid rgba value [{}]: 'a' must be between 0 and 1.",
             stringify_color(r, g, b, a)
         )));

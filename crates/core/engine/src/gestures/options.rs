@@ -309,23 +309,45 @@ impl Default for GestureMetrics {
 }
 
 /// Why [`GestureOptions`] are out of range.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InvalidGestureOptions {
-    #[error("the momentum of {0}: {1}")]
     Momentum(&'static str, InvalidMomentum),
-    #[error("the snap of {0}: {1}")]
     Snap(&'static str, InvalidMomentum),
-    #[error("a notch of {0} needs a positive spacing and a finite offset")]
     Notch(&'static str),
-    #[error("gesture rates and tap zoom levels must be finite")]
     Rate,
-    #[error("deltas.max_step_zoom must be finite and at least 1e-6")]
     MaxStepZoom,
-    #[error("gesture metric {0} must be finite and not negative")]
     Metric(&'static str),
-    #[error("long_press must be positive")]
     LongPress,
 }
+
+impl std::fmt::Display for InvalidGestureOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        #[cfg(target_family = "wasm")]
+        {
+            f.write_str("invalid gesture options")
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            match self {
+                InvalidGestureOptions::Momentum(axis, err) => write!(f, "the momentum of {axis}: {err}"),
+                InvalidGestureOptions::Snap(axis, err) => write!(f, "the snap of {axis}: {err}"),
+                InvalidGestureOptions::Notch(axis) => {
+                    write!(f, "a notch of {axis} needs a positive spacing and a finite offset")
+                }
+                InvalidGestureOptions::Rate => f.write_str("gesture rates and tap zoom levels must be finite"),
+                InvalidGestureOptions::MaxStepZoom => {
+                    f.write_str("deltas.max_step_zoom must be finite and at least 1e-6")
+                }
+                InvalidGestureOptions::Metric(name) => {
+                    write!(f, "gesture metric {name} must be finite and not negative")
+                }
+                InvalidGestureOptions::LongPress => f.write_str("long_press must be positive"),
+            }
+        }
+    }
+}
+
+impl std::error::Error for InvalidGestureOptions {}
 
 /// How the recognizer moves each part of the camera, interprets gestures, and
 /// applies platform slops and timeouts.
@@ -362,31 +384,38 @@ impl GestureOptions {
     /// Checks every axis's momentum, snap and notches, every gesture rate, and
     /// every platform metric.
     pub fn validate(&self) -> Result<(), InvalidGestureOptions> {
+        #[cfg(target_family = "wasm")]
+        let tag = |_name: &'static str| "";
+        #[cfg(not(target_family = "wasm"))]
+        let tag = |name: &'static str| name;
         let momentum = |name, momentum: Option<MomentumDecay>| {
-            momentum
-                .map_or(Ok(()), |decay| decay.validate().map_err(|error| InvalidGestureOptions::Momentum(name, error)))
+            momentum.map_or(Ok(()), |decay| {
+                decay.validate().map_err(|error| InvalidGestureOptions::Momentum(tag(name), error))
+            })
         };
         momentum("pan", self.axes.pan.momentum)?;
         for (name, part) in [("zoom", &self.axes.zoom), ("bearing", &self.axes.bearing), ("pitch", &self.axes.pitch)] {
             momentum(name, part.momentum)?;
             if let Some(snap) = part.snap {
-                snap.validate().map_err(|error| InvalidGestureOptions::Snap(name, error))?;
+                snap.validate().map_err(|error| InvalidGestureOptions::Snap(tag(name), error))?;
             }
-            let valid = |notch: &Notch| notch.spacing.is_finite() && notch.spacing > 0.0 && notch.offset.is_finite();
-            if !part.notches.iter().all(valid) {
-                return Err(InvalidGestureOptions::Notch(name));
+            for notch in &part.notches {
+                if !notch.spacing.is_finite() || notch.spacing <= 0.0 || !notch.offset.is_finite() {
+                    return Err(InvalidGestureOptions::Notch(tag(name)));
+                }
             }
         }
-        let rates = [
+        for value in [
             self.gestures.drag.rotate_bearing_per_px,
             self.gestures.drag.rotate_pitch_per_px,
             self.gestures.pinch.pitch_per_px,
             self.gestures.tap_drag.zoom_per_px,
             self.gestures.double_tap.zoom_levels,
             self.gestures.two_finger_tap.zoom_levels,
-        ];
-        if !rates.iter().all(|value| value.is_finite()) {
-            return Err(InvalidGestureOptions::Rate);
+        ] {
+            if !value.is_finite() {
+                return Err(InvalidGestureOptions::Rate);
+            }
         }
         if !self.gestures.deltas.max_step_zoom.is_finite() || self.gestures.deltas.max_step_zoom < 1e-6 {
             return Err(InvalidGestureOptions::MaxStepZoom);
@@ -400,7 +429,7 @@ impl GestureOptions {
             ("pinch_pitch_slop", self.metrics.pinch_pitch_slop),
         ] {
             if !value.is_finite() || value < 0.0 {
-                return Err(InvalidGestureOptions::Metric(name));
+                return Err(InvalidGestureOptions::Metric(tag(name)));
             }
         }
         if self.metrics.long_press.is_zero() {

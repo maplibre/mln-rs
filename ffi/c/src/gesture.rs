@@ -4,20 +4,19 @@
 //! map it moves, behind a lock: calls run on the caller's thread, and the
 //! camera moves they make go to the map as commands.
 
-use std::collections::VecDeque;
 use std::sync::Arc;
 
 use ::mln_engine::camera::{MomentumDecay, MomentumDecayModel, MomentumEasing, MomentumSnap};
+use mln_engine::exec::sync::Mutex;
 use mln_engine::geo::ScreenCoordinate;
 use mln_engine::gestures::{
     AxisOptions, BoxZoomOptions, DeltaOptions, DragAction, DragOptions, Fling, GestureAnchor, GestureBehavior,
     GestureEvent, GestureMetrics, GestureOptions, GestureRecognizer, Input, Modes, NextTick, Notch, PinchOptions,
     PointerFlags, PointerKind, TapDragOptions, TapZoomOptions,
 };
-use parking_lot::Mutex;
 
 use crate::abi::{self, Fields};
-use crate::error::Error;
+use crate::error::{Error, c_fmt};
 use crate::generated::abi::{
     KNOWN_GESTURE_AXIS_OPTION_FIELDS, KNOWN_GESTURE_BOX_ZOOM_OPTION_FIELDS, KNOWN_GESTURE_DELTA_OPTION_FIELDS,
     KNOWN_GESTURE_DRAG_OPTION_FIELDS, KNOWN_GESTURE_METRIC_FIELDS, KNOWN_GESTURE_MODES,
@@ -71,14 +70,31 @@ use crate::{geo, map};
 /// in its result, which the next one reports first.
 struct Recognizer {
     gestures: GestureRecognizer<::mln_runtime::Map>,
-    events: VecDeque<GestureEvent>,
+    events: Vec<GestureEvent>,
 }
 
 static RECOGNIZERS: HandleTable<Mutex<Recognizer>> = HandleTable::new(HandleKind::GestureRecognizer);
 
 // MARK: - Options
 
+#[inline]
 fn anchor(value: mln_gesture_anchor, name: &str) -> Result<GestureAnchor, Error> {
+    #[cfg(target_family = "wasm")]
+    let _ = name;
+    anchor_inner(
+        value,
+        #[cfg(not(target_family = "wasm"))]
+        name,
+    )
+}
+
+#[inline(never)]
+fn anchor_inner(
+    value: mln_gesture_anchor,
+    #[cfg(not(target_family = "wasm"))] name: &str,
+) -> Result<GestureAnchor, Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
     let range = MLN_GESTURE_ANCHOR_FOCAL_POINT..=MLN_GESTURE_ANCHOR_CAMERA_CENTER;
     match abi::enum_value(value, range, name)? {
         MLN_GESTURE_ANCHOR_CAMERA_CENTER => Ok(GestureAnchor::CameraCenter),
@@ -111,12 +127,21 @@ unsafe fn options(options: *const mln_gesture_options, current: &GestureOptions)
             (&raw const (*axes).pitch, &mut next.axes.pitch, MomentumDecay::PITCH, MomentumSnap::PITCH, "pitch"),
         ];
         for (options, part, decay, snap, name) in parts {
-            axis(options, part, decay, snap, name)?;
+            #[cfg(target_family = "wasm")]
+            let _ = name;
+            axis(
+                options,
+                part,
+                decay,
+                snap,
+                #[cfg(not(target_family = "wasm"))]
+                name,
+            )?;
         }
         behavior(&raw const (*options).gestures, &mut next.gestures)?;
         metrics(&raw const (*options).metrics, &mut next.metrics)?;
     }
-    next.validate().map_err(|error| Error::invalid_argument(error.to_string()))?;
+    next.validate().map_err(|error| c_fmt!(InvalidArgument, "{error}"))?;
     Ok(next)
 }
 
@@ -150,13 +175,16 @@ unsafe fn pan(options: *const mln_gesture_pan_options, next: &mut GestureOptions
 /// every member selected by `fields` are initialized; when
 /// `MLN_GESTURE_AXIS_OPTION_NOTCHES` is set, `notches` is null or points to
 /// `notch_count` notches.
+#[inline(never)]
 unsafe fn axis(
     options: *const mln_gesture_axis_options,
     part: &mut AxisOptions,
     default_decay: MomentumDecay,
     default_snap: MomentumSnap,
-    name: &str,
+    #[cfg(not(target_family = "wasm"))] name: &str,
 ) -> Result<(), Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
     // SAFETY: `options.fields` is initialized.
     let raw_fields = unsafe { (*options).fields };
     let fields = Fields::new(raw_fields, KNOWN_GESTURE_AXIS_OPTION_FIELDS, "mln_gesture_axis_options.fields")?;
@@ -188,14 +216,15 @@ unsafe fn axis(
             let notches_ptr = (*options).notches;
             let notch_count = (*options).notch_count;
             if notches_ptr.is_null() && notch_count != 0 {
-                return Err(Error::invalid_argument(format!("the notches of {name} must not be null")));
+                return Err(c_fmt!(InvalidArgument, "the notches of {name} must not be null"));
             }
             let notches: &[mln_gesture_notch] =
                 if notch_count == 0 { &[] } else { core::slice::from_raw_parts(notches_ptr, notch_count) };
-            part.notches = notches
-                .iter()
-                .map(|notch| Notch { spacing: notch.spacing, offset: notch.offset, kind: notch.kind })
-                .collect();
+            let mut out = Vec::with_capacity(notches.len());
+            for notch in notches {
+                out.push(Notch { spacing: notch.spacing, offset: notch.offset, kind: notch.kind });
+            }
+            part.notches = out;
         }
     }
     Ok(())
@@ -211,8 +240,18 @@ unsafe fn behavior(options: *const mln_gesture_behavior_options, next: &mut Gest
         drag(&raw const (*options).drag, &mut next.drag)?;
         pinch(&raw const (*options).pinch, &mut next.pinch)?;
         tap_drag(&raw const (*options).tap_drag, &mut next.tap_drag)?;
-        tap_zoom(&raw const (*options).double_tap, &mut next.double_tap, "double_tap")?;
-        tap_zoom(&raw const (*options).two_finger_tap, &mut next.two_finger_tap, "two_finger_tap")?;
+        tap_zoom(
+            &raw const (*options).double_tap,
+            &mut next.double_tap,
+            #[cfg(not(target_family = "wasm"))]
+            "double_tap",
+        )?;
+        tap_zoom(
+            &raw const (*options).two_finger_tap,
+            &mut next.two_finger_tap,
+            #[cfg(not(target_family = "wasm"))]
+            "two_finger_tap",
+        )?;
         box_zoom(&raw const (*options).box_zoom, &mut next.box_zoom)?;
         deltas(&raw const (*options).deltas, &mut next.deltas)?;
     }
@@ -316,11 +355,14 @@ unsafe fn tap_drag(options: *const mln_gesture_tap_drag_options, next: &mut TapD
 ///
 /// `options` points to a readable `mln_gesture_tap_zoom_options` whose `fields`
 /// and mask-selected members are initialized.
+#[inline(never)]
 unsafe fn tap_zoom(
     options: *const mln_gesture_tap_zoom_options,
     next: &mut TapZoomOptions,
-    name: &str,
+    #[cfg(not(target_family = "wasm"))] name: &str,
 ) -> Result<(), Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
     // SAFETY: `options.fields` is initialized.
     let raw_fields = unsafe { (*options).fields };
     let fields = Fields::new(raw_fields, KNOWN_GESTURE_TAP_ZOOM_OPTION_FIELDS, "mln_gesture_tap_zoom_options.fields")?;
@@ -333,7 +375,13 @@ unsafe fn tap_zoom(
             next.zoom_levels = levels;
         }
         if let Some(value) = fields.read(MLN_GESTURE_TAP_ZOOM_OPTION_ANCHOR, &raw const (*options).anchor) {
-            next.anchor = anchor(value, &format!("{name}.anchor"))?;
+            #[cfg(target_family = "wasm")]
+            let anchor_name = name;
+            #[cfg(not(target_family = "wasm"))]
+            let anchor_name = format!("{name}.anchor");
+            #[cfg(not(target_family = "wasm"))]
+            let anchor_name = anchor_name.as_str();
+            next.anchor = anchor(value, anchor_name)?;
         }
     }
     Ok(())
@@ -435,6 +483,7 @@ unsafe fn metrics(options: *const mln_gesture_metrics, next: &mut GestureMetrics
 ///
 /// When `settings` is `Some`, it points to a readable `mln_momentum_decay`
 /// whose `fields` and mask-selected members are initialized.
+#[inline]
 unsafe fn glide(
     current: Option<MomentumDecay>,
     glides: Option<bool>,
@@ -442,6 +491,31 @@ unsafe fn glide(
     default: MomentumDecay,
     part: &str,
 ) -> Result<Option<MomentumDecay>, Error> {
+    #[cfg(target_family = "wasm")]
+    let _ = part;
+    // SAFETY: caller's contract on `settings`.
+    unsafe {
+        glide_inner(
+            current,
+            glides,
+            settings,
+            default,
+            #[cfg(not(target_family = "wasm"))]
+            part,
+        )
+    }
+}
+
+#[inline(never)]
+unsafe fn glide_inner(
+    current: Option<MomentumDecay>,
+    glides: Option<bool>,
+    settings: Option<*const mln_momentum_decay>,
+    default: MomentumDecay,
+    #[cfg(not(target_family = "wasm"))] part: &str,
+) -> Result<Option<MomentumDecay>, Error> {
+    #[cfg(target_family = "wasm")]
+    let part = "";
     if glides == Some(false) {
         return Ok(None);
     }
@@ -467,7 +541,12 @@ unsafe fn decay(
     default: MomentumDecay,
     part: &str,
 ) -> Result<MomentumDecay, Error> {
-    let fail = |problem: &str| Error::invalid_argument(format!("the momentum of {part} {problem}"));
+    #[cfg(target_family = "wasm")]
+    let _ = part;
+    #[cfg(not(target_family = "wasm"))]
+    let fail = |problem: &str| crate::error::c_fmt!(InvalidArgument, "the momentum of {part} {problem}");
+    #[cfg(target_family = "wasm")]
+    let fail = |_problem: &str| Error::kind(mln_style::error::ErrorKind::InvalidArgument);
     let friction_bits = MLN_MOMENTUM_DECAY_HALF_LIFE_MS | MLN_MOMENTUM_DECAY_STOP_SPEED;
     let curve_bits = MLN_MOMENTUM_DECAY_REFERENCE_SPEED
         | MLN_MOMENTUM_DECAY_DURATION_MS
@@ -486,7 +565,11 @@ unsafe fn decay(
             Some(MLN_MOMENTUM_DECAY_MODEL_FRICTION) => default,
             Some(MLN_MOMENTUM_DECAY_MODEL_CURVE) if matches!(base.model, MomentumDecayModel::Curve { .. }) => base,
             Some(MLN_MOMENTUM_DECAY_MODEL_CURVE) => MomentumDecay::ANDROID_FLING,
-            Some(model) => return Err(fail(&format!("has an invalid model {model}"))),
+            Some(model) => {
+                #[cfg(target_family = "wasm")]
+                let _ = model;
+                return Err(c_fmt!(InvalidArgument, "the momentum of {part} has an invalid model {model}"));
+            }
         }
     };
     // SAFETY: each read is guarded by its field bit.
@@ -497,7 +580,14 @@ unsafe fn decay(
                     return Err(fail("sets a setting of a curve on friction"));
                 }
                 if let Some(ms) = fields.read(MLN_MOMENTUM_DECAY_HALF_LIFE_MS, &raw const (*options).half_life_ms) {
-                    *half_life = abi::positive_duration_ms(ms, &format!("the momentum of {part} half_life_ms"))?;
+                    #[cfg(target_family = "wasm")]
+                    {
+                        *half_life = abi::positive_duration_ms(ms, "")?;
+                    }
+                    #[cfg(not(target_family = "wasm"))]
+                    {
+                        *half_life = abi::positive_duration_ms(ms, &format!("the momentum of {part} half_life_ms"))?;
+                    }
                 }
                 *stop_speed =
                     fields.read(MLN_MOMENTUM_DECAY_STOP_SPEED, &raw const (*options).stop_speed).unwrap_or(*stop_speed);
@@ -510,7 +600,15 @@ unsafe fn decay(
                     .read(MLN_MOMENTUM_DECAY_REFERENCE_SPEED, &raw const (*options).reference_speed)
                     .unwrap_or(*reference_speed);
                 if let Some(ms) = fields.read(MLN_MOMENTUM_DECAY_DURATION_MS, &raw const (*options).duration_ms) {
-                    *curve_duration = abi::positive_duration_ms(ms, &format!("the momentum of {part} duration_ms"))?;
+                    #[cfg(target_family = "wasm")]
+                    {
+                        *curve_duration = abi::positive_duration_ms(ms, "")?;
+                    }
+                    #[cfg(not(target_family = "wasm"))]
+                    {
+                        *curve_duration =
+                            abi::positive_duration_ms(ms, &format!("the momentum of {part} duration_ms"))?;
+                    }
                 }
                 *exponent = fields
                     .read(MLN_MOMENTUM_DECAY_DURATION_EXPONENT, &raw const (*options).duration_exponent)
@@ -528,7 +626,17 @@ unsafe fn decay(
             .read(MLN_MOMENTUM_DECAY_MAX_DISTANCE, &raw const (*options).max_distance)
             .unwrap_or(decay.max_distance);
     }
-    decay.validate().map_err(|error| fail(&error.to_string()))?;
+    decay.validate().map_err(|error| {
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = error;
+            fail("")
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            fail(&error.to_string())
+        }
+    })?;
     Ok(decay)
 }
 
@@ -552,7 +660,7 @@ unsafe fn snap(options: *const mln_momentum_snap, mut snap: MomentumSnap) -> Res
             snap.duration = abi::duration_ms(ms, "momentum snap duration_ms")?;
         }
     }
-    snap.validate().map_err(|error| Error::invalid_argument(error.to_string()))?;
+    snap.validate().map_err(|error| c_fmt!(InvalidArgument, "{error}"))?;
     Ok(snap)
 }
 
@@ -577,7 +685,7 @@ fn modes(bits: u32) -> Result<Modes, Error> {
 }
 
 fn finite(value: f64, name: &str) -> Result<f64, Error> {
-    if value.is_finite() { Ok(value) } else { Err(Error::invalid_argument(format!("{name} must be finite"))) }
+    abi::finite_f64(value, name)
 }
 
 fn drag_action(value: u32, allow_defer: bool, name: &str) -> Result<DragAction, Error> {
@@ -589,6 +697,23 @@ fn drag_action(value: u32, allow_defer: bool, name: &str) -> Result<DragAction, 
         MLN_GESTURE_DRAG_DEFER => Ok(DragAction::Defer),
         _ => Ok(DragAction::Pan),
     }
+}
+
+#[inline(never)]
+unsafe fn read_motion(
+    has_anchor: bool,
+    anchor: *const crate::generated::types::mln_screen_point,
+    pan: crate::generated::types::mln_screen_point,
+    zoom: f64,
+    bearing: f64,
+    pitch: f64,
+    #[cfg(not(target_family = "wasm"))] names: [&str; 3],
+) -> Result<(Option<ScreenCoordinate>, ScreenCoordinate, f64, f64, f64), Error> {
+    #[cfg(target_family = "wasm")]
+    let names = ["", "", ""];
+    // SAFETY: `anchor` is initialized when `has_anchor` is true.
+    let anchor = if has_anchor { Some(geo::screen_point(unsafe { anchor.read() })?) } else { None };
+    Ok((anchor, geo::screen_point(pan)?, finite(zoom, names[0])?, finite(bearing, names[1])?, finite(pitch, names[2])?))
 }
 
 /// # Safety
@@ -606,7 +731,11 @@ unsafe fn input(input: *const mln_gesture_input) -> Result<Input, Error> {
                     MLN_POINTER_KIND_MOUSE => PointerKind::Mouse,
                     MLN_POINTER_KIND_TOUCH => PointerKind::Touch,
                     MLN_POINTER_KIND_PEN => PointerKind::Pen,
-                    kind => return Err(Error::invalid_argument(format!("pointer kind {kind} is invalid"))),
+                    kind => {
+                        #[cfg(target_family = "wasm")]
+                        let _ = kind;
+                        return Err(c_fmt!(InvalidArgument, "pointer kind {kind} is invalid"));
+                    }
                 };
                 let drag_action = drag_action(down.drag_action, true, "drag_action")?;
                 Input::PointerDown {
@@ -632,15 +761,17 @@ unsafe fn input(input: *const mln_gesture_input) -> Result<Input, Error> {
                 // each initialized member directly rather than copying the
                 // whole struct.
                 let delta = &raw const (*data).delta;
-                let anchor = if (*delta).has_anchor { Some(geo::screen_point((*delta).anchor)?) } else { None };
-                Input::Delta {
-                    anchor,
-                    discrete: (*delta).discrete,
-                    pan: geo::screen_point((*delta).pan)?,
-                    zoom: finite((*delta).zoom, "a delta's zoom")?,
-                    bearing: finite((*delta).bearing, "a delta's bearing")?,
-                    pitch: finite((*delta).pitch, "a delta's pitch")?,
-                }
+                let (anchor, pan, zoom, bearing, pitch) = read_motion(
+                    (*delta).has_anchor,
+                    &raw const (*delta).anchor,
+                    (*delta).pan,
+                    (*delta).zoom,
+                    (*delta).bearing,
+                    (*delta).pitch,
+                    #[cfg(not(target_family = "wasm"))]
+                    ["a delta's zoom", "a delta's bearing", "a delta's pitch"],
+                )?;
+                Input::Delta { anchor, discrete: (*delta).discrete, pan, zoom, bearing, pitch }
             }
             MLN_GESTURE_INPUT_DELTA_END => {
                 // Without `has_fling` or `has_anchor`, the inactive payload
@@ -648,14 +779,17 @@ unsafe fn input(input: *const mln_gesture_input) -> Result<Input, Error> {
                 let end = &raw const (*data).delta_end;
                 let fling = if (*end).has_fling {
                     let fling = &raw const (*end).fling;
-                    let anchor = if (*fling).has_anchor { Some(geo::screen_point((*fling).anchor)?) } else { None };
-                    Some(Fling {
-                        anchor,
-                        pan: geo::screen_point((*fling).pan)?,
-                        zoom: finite((*fling).zoom, "a fling's zoom")?,
-                        bearing: finite((*fling).bearing, "a fling's bearing")?,
-                        pitch: finite((*fling).pitch, "a fling's pitch")?,
-                    })
+                    let (anchor, pan, zoom, bearing, pitch) = read_motion(
+                        (*fling).has_anchor,
+                        &raw const (*fling).anchor,
+                        (*fling).pan,
+                        (*fling).zoom,
+                        (*fling).bearing,
+                        (*fling).pitch,
+                        #[cfg(not(target_family = "wasm"))]
+                        ["a fling's zoom", "a fling's bearing", "a fling's pitch"],
+                    )?;
+                    Some(Fling { anchor, pan, zoom, bearing, pitch })
                 } else {
                     None
                 };
@@ -668,7 +802,11 @@ unsafe fn input(input: *const mln_gesture_input) -> Result<Input, Error> {
                 Input::DragDecision { id: decision.id, drag_action }
             }
             MLN_GESTURE_INPUT_CONFIRM_TAP => Input::ConfirmTap { id: (*data).confirm_tap.id },
-            kind => return Err(Error::invalid_argument(format!("gesture input type {kind} is invalid"))),
+            kind => {
+                #[cfg(target_family = "wasm")]
+                let _ = kind;
+                return Err(c_fmt!(InvalidArgument, "gesture input type {kind} is invalid"));
+            }
         }
     })
 }
@@ -767,8 +905,8 @@ pub(crate) unsafe extern "C" fn mln_gesture_recognizer_create(
             unsafe { self::options(raw.as_ptr(), &GestureOptions::default()) }?
         };
         let gestures = GestureRecognizer::with_options(map, gesture_options)
-            .map_err(|error| Error::invalid_argument(error.to_string()))?;
-        let recognizer = Recognizer { gestures, events: VecDeque::new() };
+            .map_err(|error| c_fmt!(InvalidArgument, "{error}"))?;
+        let recognizer = Recognizer { gestures, events: Vec::new() };
         *out_recognizer = RECOGNIZERS.insert(Arc::new(Mutex::new(recognizer)))?;
         Ok(())
     })
@@ -777,7 +915,9 @@ pub(crate) unsafe extern "C" fn mln_gesture_recognizer_create(
 /// `mln_gesture_recognizer_release()`.
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn mln_gesture_recognizer_release(recognizer: mln_gesture_recognizer) {
-    crate::export::catch_and_log(|| drop(release(recognizer)));
+    crate::export::catch_and_log(|| {
+        let _ = release(recognizer);
+    });
 }
 
 /// Releases `recognizer`, as `mln_gesture_recognizer_release()` does.
@@ -804,7 +944,7 @@ pub(crate) unsafe extern "C" fn mln_gesture_recognizer_set_options(
         // SAFETY: the caller's contract covers the masks, selected members,
         // and each axis's notches.
         let next = unsafe { self::options(raw.as_ptr(), recognizer.gestures.options()) }?;
-        recognizer.gestures.set_options(next).map_err(|error| Error::invalid_argument(error.to_string()))
+        recognizer.gestures.set_options(next).map_err(|error| c_fmt!(InvalidArgument, "{error}"))
     })
 }
 

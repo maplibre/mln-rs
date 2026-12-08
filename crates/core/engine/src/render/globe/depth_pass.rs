@@ -10,8 +10,6 @@
 // at the surface, the planet would hide that geometry, in patches that depend
 // on the GPU's rounding.
 
-use std::collections::BTreeMap;
-
 use glam::{DMat4, DVec3};
 use mln_gfx::color_mode::ColorMode;
 use mln_gfx::cull_face_mode::CullFaceMode;
@@ -45,7 +43,7 @@ pub(crate) struct GlobeDepthPass {
     /// The frame's draws of them, which draw into depth in the translucent
     /// pass.
     frame: Group,
-    meshes: BTreeMap<(u8, bool, bool), TileMesh>,
+    meshes: Vec<((u8, bool, bool), TileMesh)>,
 }
 
 impl GlobeDepthPass {
@@ -99,10 +97,12 @@ impl GlobeDepthPass {
                 // touches a pole.
                 let canonical = &tile_id.canonical;
                 let key = (canonical.z, canonical.y == 0, canonical.y == (1u32 << canonical.z) - 1);
-                let mesh = self
-                    .meshes
-                    .entry(key)
-                    .or_insert_with(|| tile_mesh(canonical, true, SubdivisionGranularitySetting::globe().tile));
+                let mesh = if let Some(pos) = self.meshes.iter().position(|(k, _)| *k == key) {
+                    &self.meshes[pos].1
+                } else {
+                    self.meshes.push((key, tile_mesh(canonical, true, SubdivisionGranularitySetting::globe().tile)));
+                    &self.meshes[self.meshes.len() - 1].1
+                };
                 let vertex_count = mesh.vertices.len();
                 let bytes = bytemuck::cast_slice(&mesh.vertices).to_vec();
                 let indices = mesh.triangles.as_flattened().to_vec();

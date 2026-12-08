@@ -1,8 +1,6 @@
 //! The collation keywords of a language tag's Unicode extension (`-u-`), for
 //! the platforms that take them as collator options.
 
-use std::fmt::Write as _;
-
 /// A collator's `kf` Unicode extension: which case sorts first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum CaseFirst {
@@ -38,54 +36,72 @@ impl CollationKeywords {
     pub(crate) fn parse(tag: &str) -> Self {
         let tag = tag.to_ascii_lowercase();
         let mut keywords = CollationKeywords::default();
-        let mut in_unicode_extension = false;
-        let mut keyword: Option<(&str, Vec<&str>)> = None;
-        for subtag in tag.split(['-', '_']).chain([""]) {
-            if subtag.len() == 2 && in_unicode_extension {
-                if let Some((key, value)) = keyword.replace((subtag, Vec::new())) {
-                    keywords.set(key, &value);
+        let mut in_u = false;
+        let mut key: Option<&str> = None;
+        let mut co_val = String::new();
+        let mut co_valid = true;
+        let mut val_count = 0usize;
+        let mut single_val = "";
+        let mut iter = tag.split(['-', '_']);
+
+        loop {
+            let subtag = iter.next();
+            if let Some(s) = subtag
+                && s.len() > 2
+            {
+                if let Some(k) = key {
+                    if k == "co" {
+                        if s.len() <= 8 && s.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                            if !co_val.is_empty() {
+                                co_val.push('-');
+                            }
+                            co_val.push_str(s);
+                        } else {
+                            co_valid = false;
+                        }
+                    } else {
+                        single_val = s;
+                        val_count += 1;
+                    }
                 }
-            } else if subtag.len() > 2 {
-                if let Some((_, value)) = keyword.as_mut() {
-                    value.push(subtag);
+                continue;
+            }
+            match key.take() {
+                Some("co") if keywords.collation.is_none() && co_valid && !co_val.is_empty() => {
+                    keywords.collation = Some(std::mem::take(&mut co_val));
                 }
+                Some("kf") if keywords.case_first.is_none() && val_count == 1 => {
+                    keywords.case_first = match single_val {
+                        "upper" => Some(CaseFirst::Upper),
+                        "lower" => Some(CaseFirst::Lower),
+                        "false" => Some(CaseFirst::Off),
+                        _ => None,
+                    };
+                }
+                Some("kn") if keywords.numeric.is_none() && val_count <= 1 => {
+                    keywords.numeric = match (val_count, single_val) {
+                        (0, _) | (1, "true") => Some(true),
+                        (1, "false") => Some(false),
+                        _ => None,
+                    };
+                }
+                _ => {}
+            }
+            co_val.clear();
+            co_valid = true;
+            val_count = 0;
+            single_val = "";
+            let Some(s) = subtag else { break };
+            if s.len() == 2 && in_u {
+                key = Some(s);
             } else {
-                // A singleton, which starts an extension, or the end.
-                if let Some((key, value)) = keyword.take() {
-                    keywords.set(key, &value);
-                }
-                if subtag == "x" {
+                if s == "x" {
                     break;
                 }
-                in_unicode_extension = subtag == "u";
+                in_u = s == "u";
             }
         }
         keywords
-    }
-
-    /// Sets a keyword from its value's subtags, unless it's set already.
-    fn set(&mut self, key: &str, value: &[&str]) {
-        match (key, value) {
-            ("co", [_, ..])
-                if self.collation.is_none()
-                    && value
-                        .iter()
-                        .all(|subtag| subtag.len() <= 8 && subtag.bytes().all(|b| b.is_ascii_alphanumeric())) =>
-            {
-                self.collation = Some(value.join("-"));
-            }
-            ("kf", [value]) if self.case_first.is_none() => {
-                self.case_first = match *value {
-                    "upper" => Some(CaseFirst::Upper),
-                    "lower" => Some(CaseFirst::Lower),
-                    "false" => Some(CaseFirst::Off),
-                    _ => None,
-                };
-            }
-            ("kn", [] | ["true"]) if self.numeric.is_none() => self.numeric = Some(true),
-            ("kn", ["false"]) if self.numeric.is_none() => self.numeric = Some(false),
-            _ => {}
-        }
     }
 
     /// `base`, a language tag without extensions, with these keywords in
@@ -97,10 +113,12 @@ impl CollationKeywords {
         }
         tag.push_str("-u");
         if let Some(collation) = &self.collation {
-            let _ = write!(tag, "-co-{collation}");
+            tag.push_str("-co-");
+            tag.push_str(collation);
         }
         if let Some(case_first) = self.case_first {
-            let _ = write!(tag, "-kf-{}", case_first.as_str());
+            tag.push_str("-kf-");
+            tag.push_str(case_first.as_str());
         }
         match self.numeric {
             Some(true) => tag.push_str("-kn"),

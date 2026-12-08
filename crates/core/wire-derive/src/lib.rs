@@ -244,17 +244,16 @@ fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                         let index = Index::from(i);
                         quote! { #index }
                     };
-                    reads.push(if attrs.with.is_some() {
-                        let read = read_field(&wire, &attrs);
-                        quote! { value.#member = #read; }
+                    reads.push(if let Some(path) = &attrs.with {
+                        quote! { #wire::read_into_with(&mut value.#member, r, #path::read); }
                     } else {
-                        quote! { #wire::read_into(&mut value.#member, r)?; }
+                        quote! { #wire::read_into(&mut value.#member, r); }
                     });
                 }
                 let read = quote! {
                     let mut value: Self = ::core::default::Default::default();
                     #(#reads)*
-                    ::core::option::Option::Some(value)
+                    r.finish(value)
                 };
                 (write, read)
             } else {

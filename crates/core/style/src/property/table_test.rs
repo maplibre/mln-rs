@@ -8,7 +8,7 @@ fn a_joined_table_has_the_paint_properties_then_the_layout_ones() {
     let table = PropertyTable::joined(&SetTable::new(PAINT, &[0, 1]), &SetTable::new(LAYOUT, &[0]));
 
     assert_eq!(
-        table.iter().copied().collect::<Vec<_>>(),
+        table.iter().collect::<Vec<_>>(),
         [PropertyInfo::paint("fill-color"), PropertyInfo::paint("fill-opacity"), PropertyInfo::layout("fill-sort-key")]
     );
 }
@@ -89,4 +89,33 @@ fn joining_a_layout_property_named_as_a_paint_transition_panics() {
     const LAYOUT: &[PropertyInfo] = &[PropertyInfo::layout("fill-color-transition")];
 
     let _ = PropertyTable::joined(&SetTable::new(PAINT, &[0]), &SetTable::new(LAYOUT, &[0]));
+}
+
+#[test]
+fn a_packed_set_table_matches_its_unpacked_properties() {
+    const PAINT_FLAGS: [u8; 2] = [
+        PropertyInfo::paint("fill-opacity").interpolated().flags_bits(),
+        PropertyInfo::paint("fill-color").data_driven().interpolated().flags_bits(),
+    ];
+    const LAYOUT_FLAGS: [u8; 1] = [PropertyInfo::layout("fill-sort-key").data_driven().flags_bits()];
+
+    let paint = SetTable::from_packed("fill-opacity\0fill-color\0", &PAINT_FLAGS);
+    let layout = SetTable::from_packed("fill-sort-key\0", &LAYOUT_FLAGS);
+    let table = PropertyTable::joined(&paint, &layout);
+
+    assert_eq!(paint.len(), 2);
+    assert_eq!(layout.len(), 1);
+    assert_eq!(table.find("fill-opacity", Some(PropertyScope::Paint)), Some(0));
+    assert_eq!(table.find("fill-color", None), Some(1));
+    assert_eq!(table.find("fill-sort-key", Some(PropertyScope::Layout)), Some(2));
+    assert_eq!(table.find("fill-sort-key", Some(PropertyScope::Paint)), None);
+    assert_eq!(table.resolve("fill-color-transition", None), Some((1, true)));
+    assert_eq!(
+        table.iter().collect::<Vec<_>>(),
+        [
+            PropertyInfo::paint("fill-opacity").interpolated(),
+            PropertyInfo::paint("fill-color").data_driven().interpolated(),
+            PropertyInfo::layout("fill-sort-key").data_driven(),
+        ]
+    );
 }

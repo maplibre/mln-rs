@@ -63,7 +63,7 @@ pub fn decode_image(data: &[u8]) -> Result<PremultipliedImage, Error> {
         Some(ImageType::Jpeg) => crate::image::jpeg_reader::decode_jpeg(data),
         // The browser build decodes JPEG with the browser (`decoder::decode`).
         #[cfg(target_family = "wasm")]
-        Some(ImageType::Jpeg) => Err(Error::unsupported("JPEG Reader: JPEG is decoded by the browser")),
+        Some(ImageType::Jpeg) => Err(crate::eng_err!(Unsupported, "JPEG Reader: JPEG is decoded by the browser")),
         None => Err(Error::unsupported(UNSUPPORTED)),
     }
 }

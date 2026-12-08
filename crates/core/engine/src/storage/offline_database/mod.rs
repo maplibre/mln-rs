@@ -65,10 +65,14 @@ impl From<FromSqlError> for DatabaseError {
 }
 
 impl From<Error> for DatabaseError {
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        expect(clippy::useless_conversion, reason = "converts WasmMessage to String on wasm32")
+    )]
     fn from(e: Error) -> Self {
         match e.kind {
-            ErrorKind::InvalidArgument => DatabaseError::InvalidArgument(e.message),
-            _ => DatabaseError::Failed(e.message),
+            ErrorKind::InvalidArgument => DatabaseError::InvalidArgument(e.message.into()),
+            _ => DatabaseError::Failed(e.message.into()),
         }
     }
 }

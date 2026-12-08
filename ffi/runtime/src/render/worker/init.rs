@@ -14,7 +14,9 @@ use mln_style::size::Size;
 use super::Worker;
 use crate::render::local::LocalTarget;
 use crate::render::session::{SessionShared, physical_size};
-use crate::render::target::{BorrowedRing, Device, DeviceLease, ExportKind, ExportedRing, SentSurface, SurfaceOverlay};
+use crate::render::target::{BorrowedRing, Device, DeviceLease, SentSurface, SurfaceOverlay};
+#[cfg(not(target_family = "wasm"))]
+use crate::render::target::{ExportKind, ExportedRing};
 use crate::runtime::Outbox;
 
 /// What a session's thread needs to build its renderer.
@@ -49,9 +51,22 @@ pub(crate) struct Init {
 /// What a session renders into, before its thread builds it.
 pub(crate) enum TargetInit {
     Offscreen(Option<Device>),
-    Surface { surface: SentSurface, device: Option<Device> },
-    Borrowed { ring: BorrowedRing, device: Device, producer: SyncKind },
-    Exported { ring: ExportedRing, device: Device, kind: ExportKind, producer: SyncKind },
+    Surface {
+        surface: SentSurface,
+        device: Option<Device>,
+    },
+    Borrowed {
+        ring: BorrowedRing,
+        device: Device,
+        producer: SyncKind,
+    },
+    #[cfg(not(target_family = "wasm"))]
+    Exported {
+        ring: ExportedRing,
+        device: Device,
+        kind: ExportKind,
+        producer: SyncKind,
+    },
 }
 
 impl TargetInit {
@@ -96,6 +111,7 @@ impl TargetInit {
                 let (device, lease) = device.lease();
                 (TargetInit::Borrowed { ring, device, producer }, lease)
             }
+            #[cfg(not(target_family = "wasm"))]
             TargetInit::Exported { ring, device, kind, producer } => {
                 let (device, lease) = device.lease();
                 (TargetInit::Exported { ring, device, kind, producer }, lease)
@@ -124,7 +140,7 @@ pub(crate) fn prepare(shared: &Arc<SessionShared>) -> impl Future<Output = ()> +
         #[cfg(feature = "webgpu")]
         let made = Device::request_web_gpu().await;
         #[cfg(not(feature = "webgpu"))]
-        let made: Result<Device, Error> = Err(Error::unsupported("this build has no WebGPU"));
+        let made: Result<Device, Error> = Err(crate::rt_err!(Unsupported, "this build has no WebGPU"));
         let mut state = shared.state.lock();
         if let Some(init) = state.init.as_mut().and_then(|init| init.downcast_mut::<Init>()) {
             match made {
@@ -147,9 +163,11 @@ pub(crate) fn build(shared: &Arc<SessionShared>, slot: &mut Option<Worker>, over
     };
     let _call = shared.enter_call();
     let mut outbox = Outbox::default();
+    #[cfg(not(target_family = "wasm"))]
     let gate = shared.gate.lock();
     let worker = Worker::new(Arc::clone(shared), *init, overlay.take(), &mut outbox);
     *slot = Some(worker);
+    #[cfg(not(target_family = "wasm"))]
     drop(gate);
     shared.wait_for_senders();
     outbox.deliver();
@@ -209,6 +227,7 @@ impl Gfx {
             TargetInit::Offscreen(device) => LocalTarget::offscreen(device, size)?,
             TargetInit::Surface { surface, device } => LocalTarget::surface(surface.receive()?, overlay, device, size)?,
             TargetInit::Borrowed { ring, device, producer } => LocalTarget::borrowed(device, ring, producer)?,
+            #[cfg(not(target_family = "wasm"))]
             TargetInit::Exported { ring, device, kind, producer } => {
                 LocalTarget::exported(device, &ring, kind, size, producer)?
             }

@@ -82,6 +82,7 @@ pub(crate) struct Registration {
 impl Registration {
     /// Checks a registration's members: `name` names it in diagnostics, and
     /// `has_callback` says whether it sets the callback it needs.
+    #[inline]
     pub(crate) fn new(
         name: &str,
         has_callback: bool,
@@ -89,8 +90,30 @@ impl Registration {
         release: mln_user_data_release,
         queue: mln_delivery_queue,
     ) -> Result<Self, Error> {
+        #[cfg(target_family = "wasm")]
+        let _ = name;
+        Self::new_inner(
+            #[cfg(not(target_family = "wasm"))]
+            name,
+            has_callback,
+            user_data,
+            release,
+            queue,
+        )
+    }
+
+    #[inline(never)]
+    fn new_inner(
+        #[cfg(not(target_family = "wasm"))] name: &str,
+        has_callback: bool,
+        user_data: *mut c_void,
+        release: mln_user_data_release,
+        queue: mln_delivery_queue,
+    ) -> Result<Self, Error> {
+        #[cfg(target_family = "wasm")]
+        let name = "";
         if !has_callback {
-            return Err(Error::invalid_argument(format!("{name} requires a callback")));
+            return Err(crate::error::c_fmt!(InvalidArgument, "{name} requires a callback"));
         }
         let queue = resolve_queue(queue)?;
         let user_data = UserData::new(user_data);
@@ -116,7 +139,13 @@ impl Registration {
     /// Runs `call` with the user data: on this thread now, or from the queue's
     /// dispatch. Returns false when the released queue refuses it. Once the
     /// process is exiting, `call` doesn't run.
+    #[inline]
     pub(crate) fn deliver(&self, call: impl FnOnce(UserData) + Send + 'static) -> bool {
+        self.deliver_boxed(Box::new(call))
+    }
+
+    #[inline(never)]
+    fn deliver_boxed(&self, call: Box<dyn FnOnce(UserData) + Send>) -> bool {
         let user_data = self.user_data;
         match &self.queue {
             None => {
@@ -165,10 +194,10 @@ impl Wake {
     pub(crate) fn new(wake: &mln_wake) -> Result<Self, Error> {
         let queue = match wake.callback {
             None if wake.release_user_data.is_some() => {
-                return Err(Error::invalid_argument("a disabled wake must not retain user data"));
+                return Err(crate::error::c_err!(InvalidArgument, "a disabled wake must not retain user data"));
             }
             None if wake.queue != handles::NULL => {
-                return Err(Error::invalid_argument("a disabled wake must not name a queue"));
+                return Err(crate::error::c_err!(InvalidArgument, "a disabled wake must not name a queue"));
             }
             None => None,
             Some(_) => resolve_queue(wake.queue)?,

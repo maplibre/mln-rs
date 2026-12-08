@@ -7,68 +7,94 @@ use super::{Vector3, display_p3_to_srgb, oklab_via_oklch_to_srgb, oklch_to_srgb}
 /// `hsla()`, `oklch()`, `oklab()` and `color(display-p3 ...)`. Red, green and
 /// blue are outside 0..1 for a color outside sRGB.
 pub(super) fn parse(text: &str) -> Option<(Vector3, f64)> {
-    let text = text.trim().to_ascii_lowercase();
-    if text == "transparent" {
-        return Some(([0.0; 3], 0.0));
-    }
-    if let Ok(i) = NAMED_COLORS.binary_search_by_key(&text.as_str(), |&(name, _)| name) {
-        return Some((NAMED_COLORS[i].1.map(|c| f64::from(c) / 255.0), 1.0));
-    }
+    let text = text.trim_ascii().to_ascii_lowercase();
     if let Some(hex) = text.strip_prefix('#') {
         return parse_hex(hex);
     }
-    let (function, arguments) = text.strip_suffix(')')?.split_once('(')?;
-    match function {
-        "rgb" | "rgba" => parse_rgb(arguments),
-        "hsl" | "hsla" => parse_hsl(arguments),
-        "oklch" => {
-            let [l, c, h, alpha] = css_components(arguments, [1.0, 0.4, 1.0], true)?;
-            Some((oklch_to_srgb(l.clamp(0.0, 1.0), c.max(0.0), (h % 360.0).to_radians()), alpha.clamp(0.0, 1.0)))
-        }
-        "oklab" => {
-            let [l, a, b, alpha] = css_components(arguments, [1.0, 0.4, 0.4], false)?;
-            Some((oklab_via_oklch_to_srgb(l.clamp(0.0, 1.0), a, b), alpha.clamp(0.0, 1.0)))
-        }
-        "color" => {
-            // color() reads only Display P3.
-            let p3 = arguments.trim_start().strip_prefix("display-p3")?;
-            if !p3.starts_with(char::is_whitespace) {
-                return None;
+    if text == "transparent" {
+        return Some(([0.0; 3], 0.0));
+    }
+    if let Some(arguments) = text.strip_suffix(')') {
+        let (function, arguments) = arguments.split_once('(')?;
+        return match function {
+            "rgb" | "rgba" => parse_rgb(arguments),
+            "hsl" | "hsla" => parse_hsl(arguments),
+            "oklch" => {
+                let [l, c, h, alpha] = css_components(arguments, [1.0, 0.4, 1.0], true)?;
+                Some((oklch_to_srgb(l.clamp(0.0, 1.0), c.max(0.0), (h % 360.0).to_radians()), alpha.clamp(0.0, 1.0)))
             }
-            let [r, g, b, alpha] = css_components(p3, [1.0; 3], false)?;
-            Some((display_p3_to_srgb([r, g, b]), alpha.clamp(0.0, 1.0)))
-        }
+            "oklab" => {
+                let [l, a, b, alpha] = css_components(arguments, [1.0, 0.4, 0.4], false)?;
+                Some((oklab_via_oklch_to_srgb(l.clamp(0.0, 1.0), a, b), alpha.clamp(0.0, 1.0)))
+            }
+            "color" => {
+                // color() reads only Display P3.
+                let p3 = arguments.trim_ascii_start().strip_prefix("display-p3")?;
+                if !p3.as_bytes().first().is_some_and(u8::is_ascii_whitespace) {
+                    return None;
+                }
+                let [r, g, b, alpha] = css_components(p3, [1.0; 3], false)?;
+                Some((display_p3_to_srgb([r, g, b]), alpha.clamp(0.0, 1.0)))
+            }
+            _ => None,
+        };
+    }
+    let [r, g, b] = lookup_named_color(&text)?;
+    Some(([f64::from(r) / 255.0, f64::from(g) / 255.0, f64::from(b) / 255.0], 1.0))
+}
+
+fn lookup_named_color(name: &str) -> Option<[u8; 3]> {
+    let bytes = name.as_bytes();
+    let grey = bytes.strip_suffix(b"grey");
+    let i = NAMED_COLOR_NAMES.as_bytes().split(|&b| b == 0).position(|candidate| {
+        candidate == bytes || grey.is_some_and(|prefix| candidate.strip_suffix(b"gray") == Some(prefix))
+    })?;
+    NAMED_COLOR_RGB.get(i).copied()
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
         _ => None,
     }
 }
 
 /// 3, 4, 6 or 8 hex digits: red, green, blue and an optional alpha.
 fn parse_hex(hex: &str) -> Option<(Vector3, f64)> {
-    let digits = match hex.len() {
+    let bytes = hex.as_bytes();
+    let digits = match bytes.len() {
         3 | 4 => 1,
         6 | 8 => 2,
         _ => return None,
     };
-    if !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    let channel = |i: usize| {
-        let value = u8::from_str_radix(hex.get(i * digits..(i + 1) * digits)?, 16).ok()?;
+    let mut channels = [1.0; 4];
+    let count = bytes.len() / digits;
+    for (i, slot) in channels[..count].iter_mut().enumerate() {
+        let base = i * digits;
         // A single digit stands for itself twice: f is ff.
-        Some(f64::from(if digits == 1 { value * 17 } else { value }) / 255.0)
-    };
-    let alpha = if hex.len() == 3 * digits { 1.0 } else { channel(3)? };
-    Some(([channel(0)?, channel(1)?, channel(2)?], alpha))
+        let value = if digits == 1 {
+            hex_nibble(bytes[base])? * 17
+        } else {
+            hex_nibble(bytes[base])? * 16 + hex_nibble(bytes[base + 1])?
+        };
+        *slot = f64::from(value) / 255.0;
+    }
+    Some(([channels[0], channels[1], channels[2]], channels[3]))
 }
 
 // rgb() and hsl() read each number as the longest run of `[\de.+-]`, and
 // fail when the run as a whole isn't a number.
 
 /// A value of `rgb()` or `hsl()`, and the unit after it.
+#[inline(never)]
 fn legacy_value(text: &str) -> Option<(f64, &str)> {
-    let end = text.find(|c: char| !(c.is_ascii_digit() || matches!(c, 'e' | '.' | '+' | '-'))).unwrap_or(text.len());
-    let (number, unit) = text.split_at(end);
-    Some((number.parse().ok()?, unit))
+    let end = text
+        .bytes()
+        .position(|b| !(b.is_ascii_digit() || matches!(b, b'e' | b'.' | b'+' | b'-')))
+        .unwrap_or(text.len());
+    let (number, unit) = text.split_at_checked(end)?;
+    Some((crate::string::parse_f64(number)?, unit))
 }
 
 /// The alpha of `rgb()` or `hsl()`, a number or a percentage, 1 when it's
@@ -86,25 +112,25 @@ fn legacy_alpha(alpha: Option<&str>) -> Option<f64> {
 /// The arguments of `rgb()` and `hsl()`: three values and an optional alpha,
 /// either all separated by spaces with the alpha after a slash, or all by
 /// commas.
+#[inline(never)]
 fn legacy_arguments(arguments: &str) -> Option<([&str; 3], Option<&str>)> {
-    let is_separator = |c: char| c.is_whitespace() || matches!(c, ',' | '/');
-    let mut rest = arguments.trim_start();
+    let mut rest = arguments.trim_ascii_start();
     let mut values = [""; 4];
-    let mut separators = [' '; 3];
+    let mut separators = [b' '; 3];
     let mut count = 0;
     loop {
-        let end = rest.find(is_separator).unwrap_or(rest.len());
-        *values.get_mut(count)? = &rest[..end];
+        let end = rest.bytes().position(|b| b.is_ascii_whitespace() || matches!(b, b',' | b'/')).unwrap_or(rest.len());
+        let (head, after) = rest.split_at_checked(end)?;
+        *values.get_mut(count)? = head;
         count += 1;
-        let after = &rest[end..];
-        let trimmed = after.trim_start();
+        let trimmed = after.trim_ascii_start();
         if trimmed.is_empty() {
             break;
         }
-        rest = match trimmed.chars().next() {
-            Some(separator @ (',' | '/')) => {
-                *separators.get_mut(count - 1)? = separator;
-                trimmed[1..].trim_start()
+        rest = match trimmed.as_bytes().first() {
+            Some(&b @ (b',' | b'/')) => {
+                *separators.get_mut(count - 1)? = b;
+                trimmed.get(1..)?.trim_ascii_start()
             }
             _ if trimmed.len() < after.len() => trimmed,
             _ => return None,
@@ -112,8 +138,8 @@ fn legacy_arguments(arguments: &str) -> Option<([&str; 3], Option<&str>)> {
     }
     let [first, second, third, alpha] = values;
     match (count, separators) {
-        (3, [' ', ' ', _] | [',', ',', _]) => Some(([first, second, third], None)),
-        (4, [' ', ' ', '/'] | [',', ',', ',']) => Some(([first, second, third], Some(alpha))),
+        (3, [b' ', b' ', _] | [b',', b',', _]) => Some(([first, second, third], None)),
+        (4, [b' ', b' ', b'/'] | [b',', b',', b',']) => Some(([first, second, third], Some(alpha))),
         _ => None,
     }
 }
@@ -124,15 +150,18 @@ fn parse_rgb(arguments: &str) -> Option<(Vector3, f64)> {
     let (values, alpha) = legacy_arguments(arguments)?;
     let mut rgb = [0.0; 3];
     let mut units = [""; 3];
-    for (i, value) in values.into_iter().enumerate() {
-        (rgb[i], units[i]) = legacy_value(value)?;
+    for i in 0..3 {
+        (rgb[i], units[i]) = legacy_value(values[i])?;
     }
     let max = match units {
         ["", "", ""] => 255.0,
         ["%", "%", "%"] => 100.0,
         _ => return None,
     };
-    Some((rgb.map(|c| (c / max).clamp(0.0, 1.0)), legacy_alpha(alpha)?))
+    for c in &mut rgb {
+        *c = (*c / max).clamp(0.0, 1.0);
+    }
+    Some((rgb, legacy_alpha(alpha)?))
 }
 
 /// `hsl()`'s arguments: a hue in degrees, with or without `deg`, and the
@@ -156,28 +185,37 @@ fn hsl_to_srgb(hue: f64, saturation: f64, lightness: f64) -> Vector3 {
     let hue = if hue < 0.0 { hue + 360.0 } else { hue };
     let (s, l) = (saturation / 100.0, lightness / 100.0);
     let a = s * l.min(1.0 - l);
-    let f = |n: f64| {
-        let k = (n + hue / 30.0) % 12.0;
-        l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
-    };
-    [f(0.0), f(8.0), f(4.0)]
+    let mut rgb = [0.0; 3];
+    let offsets = [0.0, 8.0, 4.0];
+    for i in 0..3 {
+        let k = (offsets[i] + hue / 30.0) % 12.0;
+        rgb[i] = l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0);
+    }
+    rgb
 }
 
 // CSS Color 4's oklch(), oklab() and color(display-p3 ...): space-separated
 // numbers, percentages and `none` (0), an optional alpha after a slash, and
 // the hue's angle units.
 
+fn count_digits(bytes: &[u8], mut i: usize) -> usize {
+    let start = i;
+    while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+        i += 1;
+    }
+    i - start
+}
+
 /// `[+-]?(\d+(\.\d+)?|\.\d+)(e[+-]?\d+)?` at the start of `text`, and what
 /// follows it.
+#[inline(never)]
 fn css_number(text: &str) -> Option<(f64, &str)> {
     let bytes = text.as_bytes();
-    let digits =
-        |from: usize| bytes.get(from..).map_or(0, |rest| rest.iter().take_while(|c| c.is_ascii_digit()).count());
     let mut end = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
-    let whole = digits(end);
+    let whole = count_digits(bytes, end);
     end += whole;
     if bytes.get(end) == Some(&b'.') {
-        let fraction = digits(end + 1);
+        let fraction = count_digits(bytes, end + 1);
         if fraction == 0 {
             return None;
         }
@@ -187,12 +225,13 @@ fn css_number(text: &str) -> Option<(f64, &str)> {
     }
     if bytes.get(end) == Some(&b'e') {
         let sign = usize::from(matches!(bytes.get(end + 1), Some(b'+' | b'-')));
-        let exponent = digits(end + 1 + sign);
+        let exponent = count_digits(bytes, end + 1 + sign);
         if exponent > 0 {
             end += 1 + sign + exponent;
         }
     }
-    Some((text[..end].parse().ok()?, &text[end..]))
+    let (num, rest) = text.split_at_checked(end)?;
+    Some((crate::string::parse_f64(num)?, rest))
 }
 
 /// A component: `none` is 0, a percentage that share of `percent`, and with
@@ -217,30 +256,41 @@ fn css_component(text: &str, percent: f64, angle: bool) -> Option<f64> {
 /// The finite components of a function's arguments `a b c [/ alpha]`, a
 /// percentage of each channel a share of `percents`, the third an angle when
 /// `angle`. An alpha left out is 1.
+#[inline(never)]
 fn css_components(arguments: &str, percents: [f64; 3], angle: bool) -> Option<[f64; 4]> {
     let (channels, alpha) = match arguments.split_once('/') {
-        Some((channels, alpha)) => (channels, Some(alpha.trim())),
+        Some((channels, alpha)) => (channels, Some(alpha.trim_ascii())),
         None => (arguments, None),
     };
-    let mut channels = channels.split_whitespace();
+    let mut channels = channels.split_ascii_whitespace();
     let mut components = [0.0; 4];
-    for (i, percent) in percents.into_iter().enumerate() {
-        components[i] = css_component(channels.next()?, percent, angle && i == 2)?;
+    for i in 0..3 {
+        components[i] = css_component(channels.next()?, percents[i], angle && i == 2)?;
     }
     if channels.next().is_some() {
         return None;
     }
     components[3] = match alpha {
-        Some(alpha) if alpha.contains(char::is_whitespace) => return None,
+        Some(alpha) if alpha.as_bytes().iter().any(u8::is_ascii_whitespace) => return None,
         Some(alpha) => css_component(alpha, 1.0, false)?,
         None => 1.0,
     };
     components.iter().all(|c| c.is_finite()).then_some(components)
 }
 
-/// CSS Color 4's named colors (<https://drafts.csswg.org/css-color-4/#named-colors>),
-/// sorted by name.
-const NAMED_COLORS: [(&str, [u8; 3]); 148] = [
+/// Packs CSS named colors into a single NUL-delimited name string and a flat
+/// RGB byte table so the binary carries no pointer/length table for the 148
+/// entries.
+macro_rules! named_colors {
+    ($(($name:literal, $rgb:expr)),* $(,)?) => {
+        const NAMED_COLOR_NAMES: &str = concat!($($name, "\0",)*);
+        const NAMED_COLOR_RGB: &[[u8; 3]] = &[$($rgb,)*];
+    };
+}
+
+// CSS Color 4's named colors (<https://drafts.csswg.org/css-color-4/#named-colors>),
+// sorted by name.
+named_colors![
     ("aliceblue", [240, 248, 255]),
     ("antiquewhite", [250, 235, 215]),
     ("aqua", [0, 255, 255]),
@@ -267,7 +317,6 @@ const NAMED_COLORS: [(&str, [u8; 3]); 148] = [
     ("darkgoldenrod", [184, 134, 11]),
     ("darkgray", [169, 169, 169]),
     ("darkgreen", [0, 100, 0]),
-    ("darkgrey", [169, 169, 169]),
     ("darkkhaki", [189, 183, 107]),
     ("darkmagenta", [139, 0, 139]),
     ("darkolivegreen", [85, 107, 47]),
@@ -278,13 +327,11 @@ const NAMED_COLORS: [(&str, [u8; 3]); 148] = [
     ("darkseagreen", [143, 188, 143]),
     ("darkslateblue", [72, 61, 139]),
     ("darkslategray", [47, 79, 79]),
-    ("darkslategrey", [47, 79, 79]),
     ("darkturquoise", [0, 206, 209]),
     ("darkviolet", [148, 0, 211]),
     ("deeppink", [255, 20, 147]),
     ("deepskyblue", [0, 191, 255]),
     ("dimgray", [105, 105, 105]),
-    ("dimgrey", [105, 105, 105]),
     ("dodgerblue", [30, 144, 255]),
     ("firebrick", [178, 34, 34]),
     ("floralwhite", [255, 250, 240]),
@@ -297,7 +344,6 @@ const NAMED_COLORS: [(&str, [u8; 3]); 148] = [
     ("gray", [128, 128, 128]),
     ("green", [0, 128, 0]),
     ("greenyellow", [173, 255, 47]),
-    ("grey", [128, 128, 128]),
     ("honeydew", [240, 255, 240]),
     ("hotpink", [255, 105, 180]),
     ("indianred", [205, 92, 92]),
@@ -314,13 +360,11 @@ const NAMED_COLORS: [(&str, [u8; 3]); 148] = [
     ("lightgoldenrodyellow", [250, 250, 210]),
     ("lightgray", [211, 211, 211]),
     ("lightgreen", [144, 238, 144]),
-    ("lightgrey", [211, 211, 211]),
     ("lightpink", [255, 182, 193]),
     ("lightsalmon", [255, 160, 122]),
     ("lightseagreen", [32, 178, 170]),
     ("lightskyblue", [135, 206, 250]),
     ("lightslategray", [119, 136, 153]),
-    ("lightslategrey", [119, 136, 153]),
     ("lightsteelblue", [176, 196, 222]),
     ("lightyellow", [255, 255, 224]),
     ("lime", [0, 255, 0]),
@@ -374,7 +418,6 @@ const NAMED_COLORS: [(&str, [u8; 3]); 148] = [
     ("skyblue", [135, 206, 235]),
     ("slateblue", [106, 90, 205]),
     ("slategray", [112, 128, 144]),
-    ("slategrey", [112, 128, 144]),
     ("snow", [255, 250, 250]),
     ("springgreen", [0, 255, 127]),
     ("steelblue", [70, 130, 180]),

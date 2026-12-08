@@ -355,22 +355,24 @@ impl Pushes {
     /// different-size collisions before copying.
     fn try_block(&mut self, layout: &'static Block, bytes: &[u8]) -> Result<(), Error> {
         if bytes.len() != layout.size {
-            return Err(Error::invalid_argument(format!(
+            return Err(crate::eng_fmt!(
+                InvalidArgument,
                 "uniform block '{}' expects {} bytes, got {}",
                 layout.name,
                 layout.size,
                 bytes.len()
-            )));
+            ));
         }
         if let Some((given, range)) = self.shared.iter().find(|(given, _)| same_block(given, layout)) {
             if range.len() != bytes.len() {
-                return Err(Error::invalid_argument(format!(
+                return Err(crate::eng_fmt!(
+                    InvalidArgument,
                     "uniform block '{}' size {} conflicts with existing block '{}' of size {}",
                     layout.name,
                     bytes.len(),
                     given.name,
                     range.len()
-                )));
+                ));
             }
             self.shared_bytes[range.clone()].copy_from_slice(bytes);
         } else {
@@ -415,59 +417,67 @@ impl Pushes {
         // to buffers next to each other into one copy, and the shared
         // blocks' buffers, whose size doesn't change, stay where the first
         // frame made them, before the draws' buffers.
-        let shared_first = programs.iter().filter(|of| of.drawn).flat_map(|of| {
-            let shared = of.program.buffers.iter().filter(|buffer| matches!(buffer.kind, BufferKind::Uniform(_)));
-            shared.map(move |buffer| (of, buffer))
-        });
-        let per_draw = programs.iter().filter(|of| of.drawn).flat_map(|of| {
-            let per_draw = of.program.buffers.iter().filter(|buffer| !matches!(buffer.kind, BufferKind::Uniform(_)));
-            per_draw.map(move |buffer| (of, buffer))
-        });
-        for (of, buffer) in shared_first.chain(per_draw) {
-            // A mesh binds its vertices read as storage buffers.
-            let BufferBinding::Block(id) = buffer.id else { continue };
-            if std::mem::replace(&mut written[id], true) {
-                continue;
-            }
-            match buffer.kind {
-                BufferKind::Uniform(block) => {
-                    let Some((_, range)) = shared.iter().find(|(given, _)| same_block(given, block)) else {
-                        debug_assert!(false, "draws of {} without their uniform block {}", of.program.name, block.name);
+        for shared_pass in [true, false] {
+            for of in programs.iter() {
+                if !of.drawn {
+                    continue;
+                }
+                for buffer in of.program.buffers {
+                    if matches!(buffer.kind, BufferKind::Uniform(_)) != shared_pass {
                         continue;
-                    };
-                    buffers.write_uniform(gpu, id, &shared_bytes[range.clone()], context.device());
-                }
-                BufferKind::Storage { stride, .. } => {
-                    scratch.clear();
-                    for &(_, index) in order {
-                        let Pushed { program, blocks, .. } = pushed[index];
-                        let end = scratch.len() + stride;
-                        if let Some((offset, block)) = programs[program].at[id] {
-                            let at = blocks + offset;
-                            scratch.extend_from_slice(&bytes[at..at + block.size]);
+                    }
+                    // A mesh binds its vertices read as storage buffers.
+                    let BufferBinding::Block(id) = buffer.id else { continue };
+                    if std::mem::replace(&mut written[id], true) {
+                        continue;
+                    }
+                    match buffer.kind {
+                        BufferKind::Uniform(block) => {
+                            let Some((_, range)) = shared.iter().find(|(given, _)| same_block(given, block)) else {
+                                debug_assert!(
+                                    false,
+                                    "draws of {} without their uniform block {}",
+                                    of.program.name, block.name
+                                );
+                                continue;
+                            };
+                            buffers.write_uniform(gpu, id, &shared_bytes[range.clone()], context.device());
                         }
-                        scratch.resize(end, 0);
+                        BufferKind::Storage { stride, .. } => {
+                            scratch.clear();
+                            for &(_, index) in order {
+                                let Pushed { program, blocks, .. } = pushed[index];
+                                let end = scratch.len() + stride;
+                                if let Some((offset, block)) = programs[program].at[id] {
+                                    let at = blocks + offset;
+                                    scratch.extend_from_slice(&bytes[at..at + block.size]);
+                                }
+                                scratch.resize(end, 0);
+                            }
+                            buffers.write_storage(gpu, id, scratch, context.device());
+                        }
+                        BufferKind::DrawUniform(block) => {
+                            let mut own = order.iter().map(|&(_, index)| &pushed[index]).filter(|draw| {
+                                programs[draw.program].at[id].is_some_and(|(_, of)| same_block(of, block))
+                            });
+                            let Some(&Pushed { program, blocks, .. }) = own.next() else { continue };
+                            debug_assert!(own.next().is_none(), "two draws of a block of {}'s own", block.name);
+                            if let Some((offset, _)) = programs[program].at[id] {
+                                let at = blocks + offset;
+                                buffers.write_uniform(gpu, id, &bytes[at..at + block.size], context.device());
+                            }
+                        }
+                        BufferKind::Vertices(_) => {}
                     }
-                    buffers.write_storage(gpu, id, scratch, context.device());
                 }
-                BufferKind::DrawUniform(block) => {
-                    let mut own = order
-                        .iter()
-                        .map(|&(_, index)| &pushed[index])
-                        .filter(|draw| programs[draw.program].at[id].is_some_and(|(_, of)| same_block(of, block)));
-                    let Some(&Pushed { program, blocks, .. }) = own.next() else { continue };
-                    debug_assert!(own.next().is_none(), "two draws of a block of {}'s own", block.name);
-                    if let Some((offset, _)) = programs[program].at[id] {
-                        let at = blocks + offset;
-                        buffers.write_uniform(gpu, id, &bytes[at..at + block.size], context.device());
-                    }
-                }
-                BufferKind::Vertices(_) => {}
             }
         }
         projections.clear();
         if per_draw_projection {
-            projections.extend(order.iter().map(|&(_, index)| pushed[index].projection));
+            projections.reserve(order.len());
+            for &(_, index) in order {
+                projections.push(pushed[index].projection);
+            }
         }
         if let Some(paint_params) = paint_params.filter(|_| reads_paint_params) {
             buffers.write_pod(gpu, PAINT_PARAMS_ID, paint_params, context.device());
@@ -629,14 +639,15 @@ impl Group {
         blocks: &[&[u8]],
     ) -> Result<&mut Self, Error> {
         if draw.clip && tile.is_none() && !matches!(draw.depth, Depth::Volume { .. }) {
-            return Err(Error::invalid_argument("a non-volume draw that clips requires a tile"));
+            return Err(crate::eng_err!(InvalidArgument, "a non-volume draw that clips requires a tile"));
         }
         let program = mesh.program();
         if program.projection == Projection::Own {
-            return Err(Error::invalid_argument(format!(
+            return Err(crate::eng_fmt!(
+                InvalidArgument,
                 "program '{}' uses Projection::Own and cannot be pushed through Group",
                 program.name
-            )));
+            ));
         }
         let mut expected = program.buffers.iter().filter_map(|buffer| match buffer.kind {
             BufferKind::Storage { block, .. } | BufferKind::DrawUniform(block) => Some(block),
@@ -645,27 +656,31 @@ impl Group {
         let mut count = 0usize;
         for (i, &bytes) in blocks.iter().enumerate() {
             let Some(block) = expected.next() else {
-                return Err(Error::invalid_argument(format!(
+                return Err(crate::eng_fmt!(
+                    InvalidArgument,
                     "program '{}' received too many per-draw blocks (unexpected block at index {i})",
                     program.name
-                )));
+                ));
             };
             if bytes.len() != block.size {
-                return Err(Error::invalid_argument(format!(
+                return Err(crate::eng_fmt!(
+                    InvalidArgument,
                     "program '{}' per-draw block '{}' expects {} bytes, got {}",
                     program.name,
                     block.name,
                     block.size,
                     bytes.len()
-                )));
+                ));
             }
             count += 1;
         }
         if let Some(missing) = expected.next() {
-            return Err(Error::invalid_argument(format!(
+            return Err(crate::eng_fmt!(
+                InvalidArgument,
                 "program '{}' missing per-draw block '{}' (got {count} blocks)",
-                program.name, missing.name
-            )));
+                program.name,
+                missing.name
+            ));
         }
         let start = self.pushes.bytes.len();
         for &bytes in blocks {
@@ -714,6 +729,33 @@ impl Group {
         self.pushes.clear();
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn finish_inner(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        context: &mut Context,
+        paint_params: Option<&GlobalPaintParamsUBO>,
+    ) -> bool {
+        mln_style::sort::sort(&mut self.order);
+        if self.order.is_empty() {
+            self.projections.clear();
+        } else {
+            self.pushes.write(gpu, context, &self.order, paint_params, &mut self.buffers, &mut self.projections);
+        }
+        let Group { draws, pending, order, stencil_tiles, .. } = self;
+        draws.clear();
+        for &(_, index) in order.iter() {
+            if let Some(draw) = pending[index].take() {
+                draws.push(draw);
+            }
+        }
+        stencil_tiles.clear();
+        let needs_stencil = draws.iter().any(|draw| draw.clip);
+        self.buffers.sweep();
+        self.clear_pushed();
+        needs_stencil
+    }
+
     /// Makes the pushed draws the frame's, in their order and in the order
     /// they were pushed among draws of the same order. Where there are any,
     /// it first writes the buffers they read, with `paint_params` where the
@@ -726,21 +768,9 @@ impl Group {
         paint_params: Option<&GlobalPaintParamsUBO>,
         tiles: impl IntoIterator<Item = UnwrappedTileID>,
     ) {
-        self.order.sort_unstable();
-        if self.order.is_empty() {
-            self.projections.clear();
-        } else {
-            self.pushes.write(gpu, context, &self.order, paint_params, &mut self.buffers, &mut self.projections);
+        if self.finish_inner(gpu, context, paint_params) {
+            self.stencil_tiles.extend(tiles);
         }
-        let Group { draws, pending, order, stencil_tiles, .. } = self;
-        draws.clear();
-        draws.extend(order.iter().filter_map(|&(_, index)| pending[index].take()));
-        stencil_tiles.clear();
-        if draws.iter().any(|draw| draw.clip) {
-            stencil_tiles.extend(tiles);
-        }
-        self.buffers.sweep();
-        self.clear_pushed();
     }
 
     /// The tiles whose masks the stencil buffer holds when the group draws;
@@ -824,11 +854,13 @@ impl Group {
         let pass = parameters.pass;
         let in_pass =
             |draw: &&GroupDraw| draw.passes.contains(pass) && (pass == drawn_in || draw.passes != Passes::ALL);
-        let (volume, volume_clips) =
-            draws.iter().filter(in_pass).fold((false, false), |(volume, clips), draw| match draw.depth {
-                Depth::Volume { .. } => (true, clips || draw.clip),
-                _ => (volume, clips),
-            });
+        let (mut volume, mut volume_clips) = (false, false);
+        for draw in draws {
+            if in_pass(&draw) && matches!(draw.depth, Depth::Volume { .. }) {
+                volume = true;
+                volume_clips |= draw.clip;
+            }
+        }
         let mut volume_stencil = None;
         if volume {
             volume_stencil = volume_clips.then(|| parameters.stencil_mode_for_3d(gpu));
@@ -836,7 +868,10 @@ impl Group {
             parameters.render_tile_clipping_masks(gpu, &self.stencil_tiles);
         }
         let mut drawn = true;
-        for (index, draw) in draws.iter().enumerate().filter(|(_, draw)| in_pass(draw)) {
+        for (index, draw) in draws.iter().enumerate() {
+            if !in_pass(&draw) {
+                continue;
+            }
             let tile_stencil = || match draw.tile.filter(|_| draw.clip) {
                 Some(tile) => parameters.stencil_mode_for_clipping(&tile.to_unwrapped()),
                 None => StencilMode::disabled(),
@@ -1153,9 +1188,11 @@ impl DrawGroups {
     /// whose stencil the tiles that `stencil_clear_tiles` gives for the
     /// tiles they clip to clear ([`PaintParameters::stencil_clear_tiles`]).
     /// Groups of one source clip to the same tiles, which are added once.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    #[expect(clippy::type_complexity, reason = "dyn callback avoids monomorphizing DrawGroups::of")]
     pub(crate) fn of<'a>(
-        visit_groups: impl FnOnce(&mut dyn FnMut(&'a Group)),
-        stencil_clear_tiles: impl FnOnce(&[UnwrappedTileID]) -> StencilClear,
+        visit_groups: &mut dyn FnMut(&mut dyn FnMut(&'a Group)),
+        stencil_clear_tiles: &mut dyn FnMut(&[UnwrappedTileID]) -> StencilClear,
     ) -> DrawGroups {
         let mut groups = DrawGroups::default();
         let mut last: Option<&[UnwrappedTileID]> = None;
@@ -1172,7 +1209,7 @@ impl DrawGroups {
         groups.stencil_clear = stencil_clear_tiles(&groups.clip_tiles);
         groups.clip_tiles.extend_from_slice(&groups.stencil_clear);
         if !groups.clip_tiles.is_sorted() {
-            groups.clip_tiles.sort_unstable();
+            mln_style::sort::sort(&mut groups.clip_tiles);
         }
         groups.clip_tiles.dedup();
         groups

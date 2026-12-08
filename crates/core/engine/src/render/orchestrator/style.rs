@@ -15,6 +15,7 @@ use mln_style::{
     GlobalStateChange, HostTransitionSettings, Layer, LayerList, PropertyEvaluationParameters, PropertyTransition,
     Source, Style, TransitionParameters, layer,
 };
+#[cfg(not(target_family = "wasm"))]
 use smallvec::SmallVec;
 
 use super::{RenderOrchestrator, SourceContents, layer_source_id};
@@ -69,7 +70,7 @@ fn create_render_layer(registry: &Registry, style: &Arc<dyn ErasedLayerStyle>) -
     let render_layer = registry.layer_type(name).and_then(|layer_type| layer_type.create_render_layer(style));
     debug_assert!(render_layer.is_some(), "the renderer's registry has no layer type '{name}'");
     if render_layer.is_none() {
-        tracing::error!(target: log_target::RENDER, name, "No render layer for the layer type");
+        crate::log_error!(target: log_target::RENDER, name, "No render layer for the layer type");
     }
     render_layer
 }
@@ -97,6 +98,15 @@ pub(super) struct FrameClock {
     evaluation: PropertyEvaluationParameters,
 }
 
+impl FrameClock {
+    fn deps_changed(&self, deps: Dependency) -> bool {
+        (self.zoom_changed && deps.intersects(Dependency::ZOOM))
+            || (self.camera_changed && deps.intersects(Dependency::CAMERA))
+            || (self.host_changed && deps.intersects(Dependency::HOST))
+            || (self.global_state_changed && deps.intersects(Dependency::GLOBAL_STATE))
+    }
+}
+
 /// Diffs two `HostExpressionEpochs` snapshots.
 /// Returns `(changed, invalidated_names)` where `None` means all host functions.
 fn diff_host_expression_epochs(
@@ -121,7 +131,10 @@ impl RenderOrchestrator {
     /// computes their tiles' matrices for the frame. A source that a layer
     /// of the frame draws in [`TileOrder::ByY`] sorts its tiles so.
     pub(super) fn update_render_tiles(&mut self, frame: &Frame, changed_buckets: &mut ChangedBuckets) {
+        #[cfg(not(target_family = "wasm"))]
         let mut sorted_by_y: SmallVec<[&str; 4]> = SmallVec::new();
+        #[cfg(target_family = "wasm")]
+        let mut sorted_by_y: Vec<&str> = Vec::new();
         for &index in &frame.layers {
             let layer = &*self.layers[index as usize];
             if let Some(source) = layer_source_id(layer)
@@ -292,14 +305,7 @@ impl RenderOrchestrator {
             self.render_light.transition(parameters);
         }
 
-        let light_deps = self.render_light.dependencies();
-        if light_changed
-            || (clock.zoom_changed && light_deps.intersects(Dependency::ZOOM))
-            || (clock.camera_changed && light_deps.intersects(Dependency::CAMERA))
-            || (clock.host_changed && light_deps.intersects(Dependency::HOST))
-            || (clock.global_state_changed && light_deps.intersects(Dependency::GLOBAL_STATE))
-            || self.render_light.has_transition()
-        {
+        if light_changed || clock.deps_changed(self.render_light.dependencies()) || self.render_light.has_transition() {
             clock.evaluation.layer_changed = light_changed;
             clock.evaluation.has_crossfade = false;
             self.render_light.evaluate(&clock.evaluation);
@@ -328,19 +334,12 @@ impl RenderOrchestrator {
             sky_changed = true;
         }
 
-        if let Some(render_sky) = &mut self.render_sky {
-            let sky_deps = render_sky.dependencies();
-            if sky_changed
-                || (clock.zoom_changed && sky_deps.intersects(Dependency::ZOOM))
-                || (clock.camera_changed && sky_deps.intersects(Dependency::CAMERA))
-                || (clock.host_changed && sky_deps.intersects(Dependency::HOST))
-                || (clock.global_state_changed && sky_deps.intersects(Dependency::GLOBAL_STATE))
-                || render_sky.has_transition()
-            {
-                clock.evaluation.layer_changed = sky_changed;
-                clock.evaluation.has_crossfade = false;
-                render_sky.evaluate(&clock.evaluation);
-            }
+        if let Some(render_sky) = &mut self.render_sky
+            && (sky_changed || clock.deps_changed(render_sky.dependencies()) || render_sky.has_transition())
+        {
+            clock.evaluation.layer_changed = sky_changed;
+            clock.evaluation.has_crossfade = false;
+            render_sky.evaluate(&clock.evaluation);
         }
     }
 
@@ -399,16 +398,23 @@ impl RenderOrchestrator {
         }
 
         if layer_changes.order_changed {
-            let mut by_id: HashMap<String, Box<dyn RenderLayer>> =
-                self.layers.drain(..).map(|layer| (layer.id().to_owned(), layer)).collect();
+            let mut by_id: HashMap<String, Box<dyn RenderLayer>> = HashMap::default();
+            for layer in self.layers.drain(..) {
+                by_id.insert(layer.id().to_owned(), layer);
+            }
 
             // Remove render layers for removed layers.
-            for (id, _) in layer_changes.iter().filter(|(_, change)| change.removes()) {
-                by_id.remove(&**id);
+            for (id, change) in layer_changes.iter() {
+                if change.removes() {
+                    by_id.remove(&**id);
+                }
             }
 
             // Create render layers for newly added layers.
-            for (id, _) in layer_changes.iter().filter(|(_, change)| change.adds()) {
+            for (id, change) in layer_changes.iter() {
+                if !change.adds() {
+                    continue;
+                }
                 let Some(layer) = layers.get(id) else { continue };
                 if let Some(mut render_layer) = create_render_layer(&self.registry, layer.style()) {
                     render_layer.transition(&clock.added_layer_transition);
@@ -418,9 +424,16 @@ impl RenderOrchestrator {
             }
 
             // A layer type without a render layer is skipped.
-            self.layers = layers.iter().filter_map(|layer| by_id.remove(layer.id())).collect();
-            self.layer_indexes =
-                self.layers.iter().enumerate().map(|(index, layer)| (layer.id().to_owned(), index)).collect();
+            self.layers.clear();
+            for layer in layers.iter() {
+                if let Some(render_layer) = by_id.remove(layer.id()) {
+                    self.layers.push(render_layer);
+                }
+            }
+            self.layer_indexes.clear();
+            for (index, layer) in self.layers.iter().enumerate() {
+                self.layer_indexes.insert(layer.id().to_owned(), index);
+            }
         }
 
         // Update render layers for changed layers.
@@ -461,12 +474,6 @@ impl RenderOrchestrator {
             // Only re-evaluate on change of zoom, camera, host, or global state
             // if the layer actually references it.
             let style_deps = layer.style_dependencies();
-            let zoom_changed_and_matters =
-                clock.zoom_changed && !layer_added_or_changed && style_deps.intersects(Dependency::ZOOM);
-            let camera_changed_and_matters =
-                clock.camera_changed && !layer_added_or_changed && style_deps.intersects(Dependency::CAMERA);
-            let host_changed_and_matters =
-                clock.host_changed && !layer_added_or_changed && style_deps.intersects(Dependency::HOST);
             let global_state_changed_and_matters = clock.global_state_changed
                 && !layer_added_or_changed
                 && style_deps.intersects(Dependency::GLOBAL_STATE);
@@ -485,11 +492,8 @@ impl RenderOrchestrator {
                     || layer.repaint_at().is_some_and(|at| clock.evaluation.now.is_none_or(|now| now >= at)));
 
             if layer_added_or_changed
-                || zoom_changed_and_matters
+                || clock.deps_changed(style_deps)
                 || (clock.zoom_changed && layer.uses_crossfade())
-                || camera_changed_and_matters
-                || host_changed_and_matters
-                || global_state_changed_and_matters
                 || clock.evaluation.has_crossfade
                 || layer.has_transition()
                 || repaint_due
@@ -634,43 +638,34 @@ impl RenderOrchestrator {
                 let style = &layer.base().style;
                 let layer_is_visible = style.base().visibility != mln_style::types::VisibilityType::None;
                 let zoom_fits_layer = layer.supports_zoom(self.zoom_history.last_zoom);
+                let layout_deps =
+                    style.layout_dependencies() | layer.base().evaluated_properties.evaluated_dependencies();
                 // A global state change requires a relayout of this layer's
                 // source if one of the changed state properties is
                 // referenced by anything that is baked into the tile's
                 // buckets.
-                let global_state_requires_relayout = {
-                    if !clock.global_state_changed
-                        || !(style.layout_dependencies() | layer.base().evaluated_properties.evaluated_dependencies())
-                            .intersects(Dependency::GLOBAL_STATE)
-                    {
-                        false
-                    } else if clock.changed_global_state_keys.is_none() {
-                        true
-                    } else {
-                        let mut refs = VecSet::new();
-                        style.collect_layout_global_state_refs(&mut refs);
-                        layer.base().evaluated_properties.collect_evaluated_global_state_refs(&mut refs);
-                        mln_style::expression::global_state_refs_intersect(
-                            Some(&refs),
-                            clock.changed_global_state_keys.as_deref(),
-                        )
-                    }
-                };
-                let host_requires_relayout = {
-                    if !clock.host_changed
-                        || !(style.layout_dependencies() | layer.base().evaluated_properties.evaluated_dependencies())
-                            .intersects(Dependency::HOST)
-                    {
-                        false
-                    } else if clock.invalidated_host_functions.is_none() {
-                        true
-                    } else {
-                        let mut refs = VecSet::new();
-                        style.collect_layout_host_function_refs(&mut refs);
-                        layer.base().evaluated_properties.collect_evaluated_host_function_refs(&mut refs);
-                        host_function_refs_intersect(Some(&refs), clock.invalidated_host_functions.as_deref())
-                    }
-                };
+                let global_state_requires_relayout = clock.global_state_changed
+                    && layout_deps.intersects(Dependency::GLOBAL_STATE)
+                    && match clock.changed_global_state_keys.as_deref() {
+                        None => true,
+                        Some(changed) => {
+                            let mut refs = VecSet::new();
+                            style.collect_layout_global_state_refs(&mut refs);
+                            layer.base().evaluated_properties.collect_evaluated_global_state_refs(&mut refs);
+                            mln_style::expression::global_state_refs_intersect(Some(&refs), Some(changed))
+                        }
+                    };
+                let host_requires_relayout = clock.host_changed
+                    && layout_deps.intersects(Dependency::HOST)
+                    && match clock.invalidated_host_functions.as_deref() {
+                        None => true,
+                        Some(invalidated) => {
+                            let mut refs = VecSet::new();
+                            style.collect_layout_host_function_refs(&mut refs);
+                            layer.base().evaluated_properties.collect_evaluated_host_function_refs(&mut refs);
+                            host_function_refs_intersect(Some(&refs), Some(invalidated))
+                        }
+                    };
                 source_needs_relayout = source_needs_relayout
                     || constants_mask_changed.contains(layer.id())
                     || layer_changes.get(layer.id()).is_some_and(LayerChange::relayouts)
@@ -695,7 +690,12 @@ impl RenderOrchestrator {
             self.filtered_layers_for_source.clear();
         }
         self.layers_by_source = layers_by_source;
-        frame.layers = (0..).zip(&will_render).filter_map(|(index, &draws)| draws.then_some(index)).collect();
+        frame.layers.clear();
+        for (index, &draws) in will_render.iter().enumerate() {
+            if draws {
+                frame.layers.push(index as u32);
+            }
+        }
         will_render
     }
 
@@ -730,11 +730,16 @@ impl RenderOrchestrator {
     /// repaint.
     fn layer_repaint_at(&self) -> Option<Instant> {
         let zoom = self.zoom_history.last_zoom;
-        self.layers
-            .iter()
-            .filter(|layer| is_visible_at(layer.as_ref(), zoom) && !layer.needs_repaint())
-            .filter_map(|layer| layer.repaint_at())
-            .min()
+        let mut earliest: Option<Instant> = None;
+        for layer in &self.layers {
+            if is_visible_at(layer.as_ref(), zoom)
+                && !layer.needs_repaint()
+                && let Some(at) = layer.repaint_at()
+            {
+                earliest = Some(earliest.map_or(at, |prev| prev.min(at)));
+            }
+        }
+        earliest
     }
 
     pub(crate) fn has_transitions(&self, time_point: Option<Instant>) -> bool {

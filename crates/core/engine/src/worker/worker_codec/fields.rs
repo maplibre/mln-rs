@@ -80,7 +80,7 @@ impl shared::Kind for SharedSourceStyle {
             font_faces: Wire::read(r)?,
             glyph_pbfs: Wire::read(r)?,
             world: Wire::read(r)?,
-            layer_groups: std::sync::OnceLock::new(),
+            layer_groups: crate::exec::sync::OnceLock::new(),
         }))
     }
 }

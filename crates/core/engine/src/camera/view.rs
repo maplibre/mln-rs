@@ -18,6 +18,10 @@ use crate::camera::camera::FreeCameraOptions;
 use crate::camera::camera_pose::CameraPose;
 use crate::camera::constants::{DEFAULT_FOV, MAX_ZOOM, MIN_ZOOM};
 use crate::camera::map_view::{Camera, LogicalExtent, MapView, ViewProjection, Viewport};
+use crate::camera::mat::{
+    dmat4_mul, dmat4_mul_rot_z, dmat4_mul_scale, dmat4_mul_translation, dmat4_mul_vec4, dmat4_project_point3,
+    dmat4_try_inverse,
+};
 use crate::camera::mode::ConstrainMode;
 use crate::camera::projection::{ProjectionData, mercator_tile_matrix};
 use crate::camera::projection_mode::{AxonometricMode, ProjectionMode};
@@ -220,8 +224,9 @@ impl View {
         }
         let projection = self.projection_matrix_with(self.near_z(), false);
         let coord = self.coordinate_point_matrix(&projection);
-        let from_center = coord * DMat4::from_translation(self.center_coordinate());
-        let (Some(inv_projection), Some(inverted_from_center)) = (projection.try_inverse(), from_center.try_inverse())
+        let from_center = dmat4_mul_translation(coord, self.center_coordinate());
+        let (Some(inv_projection), Some(inverted_from_center)) =
+            (dmat4_try_inverse(&projection), dmat4_try_inverse(&from_center))
         else {
             return Matrices::ZERO;
         };
@@ -233,7 +238,7 @@ impl View {
             );
             let globe_view_projection = VerticalPerspectiveProjection::globe_view_projection_matrix(self, globe_radius);
             matrices.globe_view_projection = globe_view_projection;
-            matrices.inv_globe_view_projection = globe_view_projection.try_inverse().unwrap_or(DMat4::IDENTITY);
+            matrices.inv_globe_view_projection = dmat4_try_inverse(&globe_view_projection).unwrap_or(DMat4::IDENTITY);
             matrices.globe_clipping_plane = VerticalPerspectiveProjection::clipping_plane(self, globe_radius);
             matrices.globe_camera_position = VerticalPerspectiveProjection::camera_position(self, globe_radius);
         }
@@ -640,13 +645,13 @@ impl View {
         if self.is_globe() {
             let inverse = self.matrices.inv_globe_view_projection;
             return std::array::from_fn(|index| {
-                let point = inverse.project_point3(clip(index));
+                let point = dmat4_project_point3(&inverse, clip(index));
                 VerticalPerspectiveProjection::sphere_point_to_world(self, point).unwrap_or(eye)
             });
         }
         let world_size = Projection::world_size(self.params.scale);
         std::array::from_fn(|index| {
-            let point = self.matrices.inv_projection.project_point3(clip(index));
+            let point = dmat4_project_point3(&self.matrices.inv_projection, clip(index));
             DVec3::new(point.x / world_size, point.y / world_size, point.z)
         })
     }
@@ -698,7 +703,7 @@ impl View {
     /// The projection of a tile, through `proj_matrix`.
     #[must_use]
     pub(crate) fn projection_data_with(&self, tile_id: &UnwrappedTileID, proj_matrix: &DMat4) -> ProjectionData {
-        let mercator_matrix = *proj_matrix * self.tile_matrix(tile_id);
+        let mercator_matrix = dmat4_mul(proj_matrix, &self.tile_matrix(tile_id));
         self.projection().projection_data(self, tile_id, &mercator_matrix)
     }
 
@@ -868,10 +873,10 @@ impl View {
         }
 
         if params.north_orientation != NorthOrientation::Upwards {
-            camera_to_clip *= DMat4::from_rotation_z(-self.north_orientation_angle());
+            camera_to_clip = dmat4_mul_rot_z(camera_to_clip, -self.north_orientation_angle());
         }
 
-        let mut proj_matrix = camera_to_clip * world_to_camera;
+        let mut proj_matrix = dmat4_mul(&camera_to_clip, &world_to_camera);
 
         if params.axonometric {
             // Without perspective, z skews x and y instead.
@@ -891,15 +896,13 @@ impl View {
 
             let x_shift = f64::from(params.size.width % 2) / 2.0;
             let y_shift = f64::from(params.size.height % 2) / 2.0;
-            let angle_cos = params.angle.cos();
-            let angle_sin = params.angle.sin();
+            let (angle_sin, angle_cos) = params.angle.sin_cos();
             let dxa = -modf_fraction(dx) + angle_cos * x_shift + angle_sin * y_shift;
             let dya = -modf_fraction(dy) + angle_cos * y_shift + angle_sin * x_shift;
-            proj_matrix *= DMat4::from_translation(DVec3::new(
-                if dxa > 0.5 { dxa - 1.0 } else { dxa },
-                if dya > 0.5 { dya - 1.0 } else { dya },
-                0.0,
-            ));
+            proj_matrix = dmat4_mul_translation(
+                proj_matrix,
+                DVec3::new(if dxa > 0.5 { dxa - 1.0 } else { dxa }, if dya > 0.5 { dya - 1.0 } else { dya }, 0.0),
+            );
         }
         proj_matrix
     }
@@ -956,10 +959,15 @@ impl View {
     /// The matrix from world space in tiles to screen pixels, y up.
     fn coordinate_point_matrix(&self, proj_matrix: &DMat4) -> DMat4 {
         let size = self.params.size;
-        let pixel_matrix =
-            DMat4::from_scale(DVec3::new(f64::from(size.width) / 2.0, -f64::from(size.height) / 2.0, 1.0))
-                * DMat4::from_translation(DVec3::new(1.0, -1.0, 0.0));
-        pixel_matrix * *proj_matrix * DMat4::from_scale(DVec3::new(TILE_SIZE_D, TILE_SIZE_D, 1.0))
+        let sx = f64::from(size.width) / 2.0;
+        let sy = -f64::from(size.height) / 2.0;
+        let pixel_matrix = DMat4::from_cols(
+            DVec4::new(sx, 0.0, 0.0, 0.0),
+            DVec4::new(0.0, sy, 0.0, 0.0),
+            DVec4::Z,
+            DVec4::new(sx, -sy, 0.0, 1.0),
+        );
+        dmat4_mul_scale(dmat4_mul(&pixel_matrix, proj_matrix), DVec3::new(TILE_SIZE_D, TILE_SIZE_D, 1.0))
     }
 
     // MARK: - Conversions
@@ -1000,7 +1008,7 @@ impl View {
         }
 
         let pt = self.params.projection.world().project(lat_lng, self.params.scale);
-        let p = self.matrices.coord * DVec4::new(pt.x / TILE_SIZE_D, pt.y / TILE_SIZE_D, height, 1.0);
+        let p = dmat4_mul_vec4(&self.matrices.coord, DVec4::new(pt.x / TILE_SIZE_D, pt.y / TILE_SIZE_D, height, 1.0));
         (ScreenCoordinate::new(p.x / p.w, f64::from(self.params.size.height) - p.y / p.w), p)
     }
 
@@ -1012,8 +1020,10 @@ impl View {
             return ScreenCoordinate::new(0.0, 0.0);
         }
         let world_size = Projection::world_size(self.params.scale);
-        let p = self.matrices.coord
-            * DVec4::new(world.x * world_size / TILE_SIZE_D, world.y * world_size / TILE_SIZE_D, 0.0, 1.0);
+        let p = dmat4_mul_vec4(
+            &self.matrices.coord,
+            DVec4::new(world.x * world_size / TILE_SIZE_D, world.y * world_size / TILE_SIZE_D, 0.0, 1.0),
+        );
         ScreenCoordinate::new(p.x / p.w, f64::from(self.params.size.height) - p.y / p.w)
     }
 
@@ -1078,8 +1088,8 @@ impl View {
         // The point's depth isn't known: unproject it at two depths, and take
         // where the line between them meets the plane.
         let inverted = self.matrices.inverted_from_center;
-        let offset0 = inverted.project_point3(DVec3::new(point.x, flipped_y, 0.0));
-        let offset1 = inverted.project_point3(DVec3::new(point.x, flipped_y, 1.0));
+        let offset0 = dmat4_project_point3(&inverted, DVec3::new(point.x, flipped_y, 0.0));
+        let offset1 = dmat4_project_point3(&inverted, DVec3::new(point.x, flipped_y, 1.0));
 
         let z0 = offset0.z;
         let z1 = offset1.z;
@@ -1123,13 +1133,13 @@ impl View {
         // Without a size the point is Mercator's, as the tile coordinate is.
         if self.is_globe() && !self.params.size.is_empty() {
             if point.x.is_nan() || point.y.is_nan() {
-                return Err(Error::invalid_argument("screen coordinate must not be NaN"));
+                return Err(crate::eng_err!(InvalidArgument, "screen coordinate must not be NaN"));
             }
             if !point.x.is_finite() || !point.y.is_finite() {
-                return Err(Error::invalid_argument("screen coordinate must not be infinite"));
+                return Err(crate::eng_err!(InvalidArgument, "screen coordinate must not be infinite"));
             }
             return VerticalPerspectiveProjection::screen_coordinate_to_lat_lng(self, point, height, wrap_mode)
-                .ok_or_else(|| Error::invalid_argument("the camera shows no location"));
+                .ok_or_else(|| crate::eng_err!(InvalidArgument, "the camera shows no location"));
         }
         let coord = if self.params.size.is_empty() {
             self.screen_coordinate_to_tile_coordinate(point, 0)
@@ -1177,7 +1187,7 @@ impl View {
         let center = self.center_coordinate();
         let scale = self.params.scale;
         let world = |depth: f64| {
-            let offset = inverted.project_point3(DVec3::new(point.x, flipped_y, depth));
+            let offset = dmat4_project_point3(&inverted, DVec3::new(point.x, flipped_y, depth));
             DVec3::new((center.x + offset.x) / scale, (center.y + offset.y) / scale, offset.z)
         };
         let (near, far) = (world(-1.0), world(1.0));
@@ -1212,7 +1222,7 @@ impl View {
             let pt = world.project(&lat_lng, scale);
             Point::new(pt.x / TILE_SIZE_D, pt.y / TILE_SIZE_D)
         };
-        let top_point = self.matrices.coord * DVec4::new(pt.x, pt.y, 0.0, 1.0);
+        let top_point = dmat4_mul_vec4(&self.matrices.coord, DVec4::new(pt.x, pt.y, 0.0, 1.0));
         top_point.w / self.camera_to_center_distance()
     }
 }

@@ -2,11 +2,11 @@
 //! operating system's network reachability monitor.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Weak};
+use std::sync::{Arc, Weak};
 
 use mln_style::collections::VecMap;
-use parking_lot::Mutex;
 
+use crate::exec::sync::{LazyLock, Mutex};
 use crate::storage::network_monitor::{self, MonitorCallback, PlatformMonitor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

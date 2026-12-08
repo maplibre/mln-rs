@@ -8,10 +8,11 @@
 //! border-crossing placement, cross-tile deduplication, continuous fade
 //! continuity, collision debug shapes, and `query_rendered_features`.
 
+#[cfg(not(target_family = "wasm"))]
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use glam::{DMat4, DVec2, DVec4, Vec2};
+use glam::{DMat4, Vec2};
 use mln_style::constants::EXTENT;
 use mln_style::geometry::Point;
 use mln_style::hash::{HashMap, HashSet};
@@ -20,9 +21,13 @@ use mln_style::sort;
 
 use super::grid::{Aabb, Shape};
 use super::index::{CollisionGroup, CollisionIndex, Item, RetainedQueryData, next_bucket_instance_id};
+use super::project::{
+    CollisionBoundaries, PERSPECTIVE_RATIO_CUTOFF, project_anchor, project_oriented_box, project_tile_boundaries,
+    tile_border_intersection,
+};
 use super::run::ErasedPlacement;
 use super::{BucketKey, CommitCx, PlaceCx, Placed, PlacingLayer, PrepareCx, Prepared, TestedShape, UpdateCx};
-use crate::camera::{ProjectedTilePoint, ProjectionData, TileProjector, View};
+use crate::camera::{ProjectionData, TileProjector, View};
 use crate::layer::dynamic::{DynamicBucket, DynamicCollisionItem, DynamicPlacementState};
 use crate::layer::layer_drawing::BucketChanges;
 use crate::layer::render_layer::{DynamicPlacementParams, FrameSourceTiles, RenderLayer};
@@ -33,11 +38,6 @@ use crate::render::tile::{FoundTile, RenderTile, TileContent, ViewPlace};
 use crate::tile::{OverscaledTileID, UnwrappedTileID};
 use crate::tile_store::contents::Contents;
 use crate::worker::job::SourceKey;
-
-/// Minimum perspective ratio for placing a point item (matches `symbol`).
-const PERSPECTIVE_RATIO_CUTOFF: f32 = 0.6;
-
-type CollisionBoundaries = [f32; 4];
 
 /// Cross-tile deduplication identity: `(layer_hash, world_wrap, cross_tile_key)`.
 /// Scoping by `world_wrap` deduplicates overlapping tiles within the same world
@@ -51,9 +51,16 @@ enum ItemKey {
 }
 
 fn hash_layer_id(id: &str) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    id.hash(&mut hasher);
-    hasher.finish()
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        id.hash(&mut hasher);
+        hasher.finish()
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        std::hash::BuildHasher::hash_one(&mln_style::hash::RandomState::default(), id)
+    }
 }
 
 fn item_key(layer_hash: u64, wrap: i16, bucket_instance_id: u32, item_index: usize, cross_tile_key: u64) -> ItemKey {
@@ -184,90 +191,17 @@ impl DynamicPlacement {
         layer.buckets.clear();
         layer
     }
-}
 
-#[derive(Clone, Copy)]
-struct ProjectedAnchor {
-    point: Vec2,
-    perspective_ratio: f32,
-    signed_distance_from_camera: f32,
-    occluded: bool,
-}
-
-fn to_viewport(index: &CollisionIndex, projected: &ProjectedTilePoint) -> ProjectedAnchor {
-    let distance = projected.signed_distance_from_camera as f32;
-    ProjectedAnchor {
-        point: index.to_grid(projected.point.x, projected.point.y),
-        perspective_ratio: 0.5 + 0.5 * index.view().camera_to_center_distance() as f32 / distance,
-        signed_distance_from_camera: distance,
-        occluded: projected.occluded,
+    fn bucket_range(&self, position: usize) -> std::ops::Range<usize> {
+        let start = self.buckets.partition_point(|bucket| bucket.layer < position);
+        let end = start + self.buckets[start..].partition_point(|bucket| bucket.layer == position);
+        start..end
     }
-}
-
-fn project_anchor(
-    index: &CollisionIndex,
-    projector: &TileProjector<'_>,
-    point: Vec2,
-    elevation: f32,
-) -> ProjectedAnchor {
-    to_viewport(index, &projector.project(&Point::new(f64::from(point.x), f64::from(point.y)), f64::from(elevation)))
-}
-
-fn tile_skew_vectors(view: &View) -> (DVec2, DVec2) {
-    let cos_roll = view.roll().cos();
-    let sin_roll = view.roll().sin();
-    let cos_pitch = view.pitch().cos();
-    let cos_bearing = (-view.angle()).cos();
-    let sin_bearing = (-view.angle()).sin();
-    let unit = |v: DVec2| if v.length() < 1.0e-9 { DVec2::ZERO } else { v / v.length() };
-    let vec_south = unit(DVec2::new(
-        -cos_bearing * cos_pitch * sin_roll - sin_bearing * cos_roll,
-        -sin_bearing * cos_pitch * sin_roll + cos_bearing * cos_roll,
-    ));
-    let vec_east = unit(DVec2::new(
-        cos_bearing * cos_pitch * cos_roll - sin_bearing * sin_roll,
-        sin_bearing * cos_pitch * cos_roll + cos_bearing * sin_roll,
-    ));
-    (vec_east, vec_south)
-}
-
-fn project_tile_boundaries(index: &CollisionIndex, pos_matrix: &DMat4) -> CollisionBoundaries {
-    let project = |p: Vec2| {
-        let v = *pos_matrix * DVec4::new(f64::from(p.x), f64::from(p.y), 0.0, 1.0);
-        index.to_grid(v[0] / v[3], v[1] / v[3])
-    };
-    let tl = project(Vec2::ZERO);
-    let br = project(Vec2::new(EXTENT as f32, EXTENT as f32));
-    [tl.x, tl.y, br.x, br.y]
 }
 
 fn border_intersection_min_length(boundaries: &CollisionBoundaries, tile_edges: &CollisionBoundaries) -> Option<i32> {
-    let [x1, y1, x2, y2] = *boundaries;
-    let [tx1, ty1, tx2, ty2] = *tile_edges;
-    let min = |a: f32, b: f32| if b < a { b } else { a };
-
-    let mut min_len = i32::MAX;
-    let mut intersects = false;
-
-    let mut vlen = min(tx1 - x1, x2 - tx1) as i32;
-    if vlen <= 0 {
-        vlen = min(tx2 - x1, x2 - tx2) as i32;
-    }
-    if vlen > 0 {
-        intersects = true;
-        min_len = min_len.min(vlen);
-    }
-
-    let mut hlen = min(ty1 - y1, y2 - ty1) as i32;
-    if hlen <= 0 {
-        hlen = min(ty2 - y1, y2 - ty2) as i32;
-    }
-    if hlen > 0 {
-        intersects = true;
-        min_len = min_len.min(hlen);
-    }
-
-    intersects.then_some(min_len)
+    let (flags, min_len) = tile_border_intersection(boundaries, tile_edges);
+    (flags != 0).then_some(min_len)
 }
 
 struct EvaluatedBox {
@@ -305,69 +239,33 @@ fn evaluate_item_box(
     let [bx1, by1, bx2, by2] = item.base_box_px;
     let mut occluded = projected.occluded;
     let boundaries = if params.pitch_with_map || params.rotate_with_map {
-        let mut vec_east = Vec2::new(1.0, 0.0);
-        let mut vec_south = Vec2::new(0.0, 1.0);
-        if params.rotate_with_map && !params.pitch_with_map {
-            let east = project_anchor(index, &projector, Vec2::new(anchor.x + 1.0, anchor.y), elevation);
-            let dx = east.point.x - projected.point.x;
-            let dy = east.point.y - projected.point.y;
-            let angle = dy.atan2(dx);
-            vec_east = Vec2::new(angle.cos(), angle.sin());
-            vec_south = Vec2::new(-angle.sin(), angle.cos());
-        } else if !params.rotate_with_map && params.pitch_with_map {
-            let (east, south) = tile_skew_vectors(view);
-            vec_east = east.as_vec2();
-            vec_south = south.as_vec2();
-        }
-
-        let (base_point, mult) = if params.pitch_with_map {
+        let mult = if params.pitch_with_map {
             let tile_zoom_scale = 2.0f32.powf(view.zoom() as f32 - f32::from(tile.overscaled_id.canonical.z));
             let px_to_tile = EXTENT as f32 / (512.0 * tile_zoom_scale);
             let map_scale =
                 projector.map_aligned_scale_at(&Point::new(f64::from(anchor.x), f64::from(anchor.y))) as f32;
             let distance_ratio = projected.signed_distance_from_camera / view.camera_to_center_distance() as f32;
             let persp = (0.5 + 0.5 * distance_ratio).clamp(0.0, 4.0);
-            (anchor, scale * px_to_tile * map_scale * persp)
+            scale * px_to_tile * map_scale * persp
         } else {
-            (projected.point, scale * projected.perspective_ratio)
+            scale * projected.perspective_ratio
         };
-
-        let x_min = bx1 * mult;
-        let x_max = bx2 * mult;
-        let x_half = f32::midpoint(x_min, x_max);
-        let y_min = by1 * mult;
-        let y_max = by2 * mult;
-        let y_half = f32::midpoint(y_min, y_max);
-
-        let offsets = [
-            (x_min, y_min),
-            (x_half, y_min),
-            (x_max, y_min),
-            (x_max, y_half),
-            (x_max, y_max),
-            (x_half, y_max),
-            (x_min, y_max),
-            (x_min, y_half),
-        ];
-
-        let mut any_visible = !params.pitch_with_map;
-        let mut bounds: CollisionBoundaries = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
-        for (ox, oy) in offsets {
-            let mut pt = base_point + vec_east * ox + vec_south * oy;
-            if params.pitch_with_map {
-                let p = project_anchor(index, &projector, pt, elevation);
-                any_visible |= !p.occluded;
-                pt = p.point;
-            }
-            bounds[0] = bounds[0].min(pt.x);
-            bounds[1] = bounds[1].min(pt.y);
-            bounds[2] = bounds[2].max(pt.x);
-            bounds[3] = bounds[3].max(pt.y);
-        }
+        let projected_box = project_oriented_box(
+            index,
+            &projector,
+            anchor,
+            item.base_box_px,
+            elevation,
+            &projected,
+            mult,
+            params.pitch_with_map,
+            params.rotate_with_map,
+            None,
+        );
         if params.pitch_with_map {
-            occluded = !any_visible;
+            occluded = projected_box.all_points_occluded;
         }
-        bounds
+        projected_box.boundaries
     } else {
         let mult = scale * projected.perspective_ratio;
         [
@@ -467,7 +365,7 @@ fn try_place_item(
 
 fn sorted_item_indexes(items: &[DynamicCollisionItem]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..items.len()).collect();
-    order.sort_by(|&a, &b| {
+    sort::sort_indices_by(&mut order, |a, b| {
         let ka = items[a].sort_key;
         let kb = items[b].sort_key;
         match (ka.is_nan(), kb.is_nan()) {
@@ -608,10 +506,10 @@ impl ErasedPlacement for DynamicPlacement {
         }
         for placing in layers {
             let group = placing.group;
-            let start = self.buckets.partition_point(|bucket| bucket.layer < placing.position);
-            let end = self.buckets.partition_point(|bucket| bucket.layer <= placing.position);
+            let range = self.bucket_range(placing.position);
+            let start = range.start;
             let mut crossing: Vec<(i32, usize, usize, usize, EvaluatedBox)> = Vec::new();
-            for (b_offset, placed_bucket) in self.buckets[start..end].iter().enumerate() {
+            for (b_offset, placed_bucket) in self.buckets[range].iter().enumerate() {
                 if placed_bucket.data.tile.hold_for_fade {
                     continue;
                 }
@@ -658,9 +556,7 @@ impl ErasedPlacement for DynamicPlacement {
     }
 
     fn place(&mut self, layer: &PlacingLayer, cx: &mut PlaceCx<'_>) {
-        let start = self.buckets.partition_point(|bucket| bucket.layer < layer.position);
-        let end = self.buckets.partition_point(|bucket| bucket.layer <= layer.position);
-        for b_idx in start..end {
+        for b_idx in self.bucket_range(layer.position) {
             let placed_bucket = &self.buckets[b_idx];
             let Some(bucket) = cx.buckets.get::<DynamicBucket>(&placed_bucket.data.bucket) else {
                 continue;

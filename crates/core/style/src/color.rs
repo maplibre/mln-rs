@@ -9,7 +9,6 @@
 use std::f64::consts::{PI, TAU};
 
 use crate::feature::Value;
-use crate::interpolate::Interpolate;
 use crate::string::to_string_double;
 
 mod css;
@@ -29,6 +28,7 @@ pub enum ColorSpace {
 /// A straight, unclipped extended-sRGB color: `r`, `g` and `b` are in `0..=1`
 /// inside sRGB and outside it for wide-gamut colors, and `a` is in `0..=1`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, mln_wire::Wire)]
+#[wire(default)]
 pub struct Color {
     r: f32,
     g: f32,
@@ -92,12 +92,30 @@ const XYZ_TO_LINEAR_DISPLAY_P3: Matrix3 = [
     [11_844.0 / 330_415.0, -50_337.0 / 660_830.0, 316_169.0 / 330_415.0],
 ];
 
+const fn mul_matrix(a: &Matrix3, b: &Matrix3) -> Matrix3 {
+    let mut out = [[0.0; 3]; 3];
+    let mut r = 0;
+    while r < 3 {
+        let mut c = 0;
+        while c < 3 {
+            out[r][c] = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c];
+            c += 1;
+        }
+        r += 1;
+    }
+    out
+}
+
+const LINEAR_SRGB_TO_LMS: Matrix3 = mul_matrix(&XYZ_TO_LMS, &LINEAR_SRGB_TO_XYZ);
+const LMS_TO_LINEAR_SRGB: Matrix3 = mul_matrix(&XYZ_TO_LINEAR_SRGB, &LMS_TO_XYZ);
+
 /// Past this chroma an Oklch color clips to the same sRGB color: the style
 /// spec's bound, which keeps the conversion finite.
 const MAX_CHROMA: f64 = 1e6;
 /// The same bound on a Display P3 component.
 const MAX_DISPLAY_P3_COMPONENT: f64 = 1e6;
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn multiply(m: &Matrix3, [x, y, z]: Vector3) -> Vector3 {
     [
         m[0][0] * x + m[0][1] * y + m[0][2] * z,
@@ -107,27 +125,36 @@ fn multiply(m: &Matrix3, [x, y, z]: Vector3) -> Vector3 {
 }
 
 /// sRGB's (and Display P3's) transfer function, to linear light.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn srgb_to_linear(x: f64) -> f64 {
     let abs = x.abs();
     if abs <= 0.040_45 { x / 12.92 } else { ((abs + 0.055) / 1.055).powf(2.4).copysign(x) }
 }
 
-fn linear_to_srgb(x: f64) -> f64 {
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn gamma_encode_srgb(x: f64, threshold: f64) -> f64 {
     let abs = x.abs();
-    if abs > 0.003_130_8 { (1.055 * abs.powf(1.0 / 2.4) - 0.055).copysign(x) } else { 12.92 * x }
+    if abs > threshold { (1.055 * abs.powf(1.0 / 2.4) - 0.055).copysign(x) } else { 12.92 * x }
 }
 
+fn linear_to_srgb(x: f64) -> f64 {
+    gamma_encode_srgb(x, 0.003_130_8)
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn srgb_to_oklab(rgb: Vector3) -> Vector3 {
-    let [l, m, s] = multiply(&XYZ_TO_LMS, multiply(&LINEAR_SRGB_TO_XYZ, rgb.map(srgb_to_linear)));
-    multiply(&LMS_TO_OKLAB, [l.cbrt(), m.cbrt(), s.cbrt()])
+    let [l, m, s] = multiply(&LINEAR_SRGB_TO_LMS, rgb.map(srgb_to_linear));
+    multiply(&LMS_TO_OKLAB, [crate::math::cbrt(l), crate::math::cbrt(m), crate::math::cbrt(s)])
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn oklab_to_srgb(lab: Vector3) -> Vector3 {
     let [l, m, s] = multiply(&OKLAB_TO_LMS, lab);
-    multiply(&XYZ_TO_LINEAR_SRGB, multiply(&LMS_TO_XYZ, [l * l * l, m * m * m, s * s * s])).map(linear_to_srgb)
+    multiply(&LMS_TO_LINEAR_SRGB, [l * l * l, m * m * m, s * s * s]).map(linear_to_srgb)
 }
 
 /// Oklch with its hue in radians, a missing (NaN) hue converting as 0.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn oklch_to_srgb(l: f64, c: f64, h: f64) -> Vector3 {
     let hue = if h.is_nan() { 0.0 } else { h };
     let chroma = c.min(MAX_CHROMA);
@@ -136,18 +163,20 @@ fn oklch_to_srgb(l: f64, c: f64, h: f64) -> Vector3 {
 
 /// Oklab through its polar form, as the style spec converts it, which bounds
 /// the chroma.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn oklab_via_oklch_to_srgb(l: f64, a: f64, b: f64) -> Vector3 {
     oklch_to_srgb(l, a.hypot(b), b.atan2(a))
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn display_p3_to_srgb(rgb: Vector3) -> Vector3 {
     let linear = rgb.map(|c| srgb_to_linear(c.clamp(-MAX_DISPLAY_P3_COMPONENT, MAX_DISPLAY_P3_COMPONENT)));
     multiply(&XYZ_TO_LINEAR_SRGB, multiply(&LINEAR_DISPLAY_P3_TO_XYZ, linear)).map(linear_to_srgb)
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn srgb_to_display_p3(rgb: Vector3) -> Vector3 {
-    let xyz = multiply(&LINEAR_SRGB_TO_XYZ, rgb.map(srgb_to_linear));
-    multiply(&XYZ_TO_LINEAR_DISPLAY_P3, xyz).map(linear_to_srgb)
+    multiply(&XYZ_TO_LINEAR_DISPLAY_P3, multiply(&LINEAR_SRGB_TO_XYZ, rgb.map(srgb_to_linear))).map(linear_to_srgb)
 }
 
 // CIE Lab (D50) and its polar form, HCL, as the style spec converts them
@@ -169,37 +198,41 @@ fn lab_to_xyz(t: f64) -> f64 {
     if t > LAB_T1 { t * t * t } else { LAB_T2 * (t - LAB_T0) }
 }
 
+const LAB_LINEAR_SRGB_TO_XYZ: Matrix3 = [
+    [0.436_074_7 / LAB_XN, 0.385_064_9 / LAB_XN, 0.143_080_4 / LAB_XN],
+    [0.222_504_5 / LAB_YN, 0.716_878_6 / LAB_YN, 0.060_616_9 / LAB_YN],
+    [0.013_932_2 / LAB_ZN, 0.097_104_5 / LAB_ZN, 0.714_173_3 / LAB_ZN],
+];
+
+const LAB_XYZ_TO_LINEAR_SRGB: Matrix3 = [
+    [3.133_856_1, -1.616_866_7, -0.490_614_6],
+    [-0.978_768_4, 1.916_141_5, 0.033_454],
+    [0.071_945_3, -0.228_991_4, 1.405_242_7],
+];
+
 /// The style spec's own encoding back to sRGB, whose linear part ends at
 /// 0.00304.
 fn xyz_to_srgb(x: f64) -> f64 {
-    let abs = x.abs();
-    if abs <= 0.003_04 { 12.92 * x } else { (1.055 * abs.powf(1.0 / 2.4) - 0.055).copysign(x) }
+    gamma_encode_srgb(x, 0.003_04)
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn srgb_to_lab(rgb: Vector3) -> Vector3 {
-    let [r, g, b] = rgb.map(srgb_to_linear);
-    let y = xyz_to_lab((0.222_504_5 * r + 0.716_878_6 * g + 0.060_616_9 * b) / LAB_YN);
-    let (x, z) = if r == g && g == b {
-        (y, y)
-    } else {
-        (
-            xyz_to_lab((0.436_074_7 * r + 0.385_064_9 * g + 0.143_080_4 * b) / LAB_XN),
-            xyz_to_lab((0.013_932_2 * r + 0.097_104_5 * g + 0.714_173_3 * b) / LAB_ZN),
-        )
-    };
+    let linear = rgb.map(srgb_to_linear);
+    let [xr, yr, zr] = multiply(&LAB_LINEAR_SRGB_TO_XYZ, linear);
+    let y = xyz_to_lab(yr);
+    let (x, z) =
+        if linear[0] == linear[1] && linear[1] == linear[2] { (y, y) } else { (xyz_to_lab(xr), xyz_to_lab(zr)) };
     [116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z)]
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn lab_to_srgb([l, a, b]: Vector3) -> Vector3 {
     let y = (l + 16.0) / 116.0;
     let x = if a.is_nan() { y } else { y + a / 500.0 };
     let z = if b.is_nan() { y } else { y - b / 200.0 };
-    let (x, y, z) = (LAB_XN * lab_to_xyz(x), LAB_YN * lab_to_xyz(y), LAB_ZN * lab_to_xyz(z));
-    [
-        xyz_to_srgb(3.133_856_1 * x - 1.616_866_7 * y - 0.490_614_6 * z),
-        xyz_to_srgb(-0.978_768_4 * x + 1.916_141_5 * y + 0.033_454 * z),
-        xyz_to_srgb(0.071_945_3 * x - 0.228_991_4 * y + 1.405_242_7 * z),
-    ]
+    let xyz = [LAB_XN * lab_to_xyz(x), LAB_YN * lab_to_xyz(y), LAB_ZN * lab_to_xyz(z)];
+    multiply(&LAB_XYZ_TO_LINEAR_SRGB, xyz).map(xyz_to_srgb)
 }
 
 /// HCL with its hue in radians, a missing (NaN) hue converting as 0.
@@ -224,104 +257,73 @@ fn hue_difference(from: f64, to: f64) -> f64 {
     }
 }
 
-/// `[l, c, h, alpha]` in the polar form of CIE Lab, the hue in radians, NaN
-/// when it's missing. A color darker than black keeps its lightness below 0.
-fn to_hcl(color: &Color) -> [f64; 4] {
-    let [r, g, b, alpha] = color.straight_rgba().map(f64::from);
-    let [l, a, b] = srgb_to_lab([r, g, b]);
+fn lab_to_polar([l, a, b]: Vector3, min_chroma: f64, zero_chroma: bool) -> Vector3 {
     let c = (a * a + b * b).sqrt();
-    [l, c, if c < HCL_POWERLESS_CHROMA { f64::NAN } else { b.atan2(a) }, alpha]
+    if c < min_chroma || (zero_chroma && c == min_chroma) {
+        [l, if zero_chroma { 0.0 } else { c }, f64::NAN]
+    } else {
+        [l, c, b.atan2(a)]
+    }
 }
 
-/// The style spec's LAB interpolation: lightness, a, b and alpha, straight.
-fn interpolate_lab(from: &Color, to: &Color, t: f64) -> Color {
-    let [r1, g1, b1, alpha1] = from.straight_rgba().map(f64::from);
-    let [r2, g2, b2, alpha2] = to.straight_rgba().map(f64::from);
-    let (lab1, lab2) = (srgb_to_lab([r1, g1, b1]), srgb_to_lab([r2, g2, b2]));
-    let mix = |a: f64, b: f64| a + t * (b - a);
-    let rgb = lab_to_srgb([mix(lab1[0], lab2[0]), mix(lab1[1], lab2[1]), mix(lab1[2], lab2[2])]);
-    Color::from_straight(rgb, mix(alpha1, alpha2))
+fn premul_lerp(a: f64, alpha1: f64, b: f64, alpha2: f64, t: f64, divisor: f64) -> f64 {
+    lerp(a * alpha1, b * alpha2, t) / divisor
 }
 
-/// `[l, a, b, alpha]` in Oklab.
-fn to_oklab(color: &Color) -> [f64; 4] {
-    let [r, g, b, alpha] = color.straight_rgba().map(f64::from);
-    let [l, a, b] = srgb_to_oklab([r, g, b]);
-    [l, a, b, alpha]
-}
-
-/// `[l, c, h, alpha]` in Oklch, the hue in radians: NaN, with no chroma, when
-/// it's missing.
-fn to_oklch(color: &Color) -> [f64; 4] {
-    let [r, g, b, alpha] = color.straight_rgba().map(f64::from);
-    let [l, a, b] = srgb_to_oklab([r, g, b]);
-    let c = (a * a + b * b).sqrt();
-    if c <= OKLCH_POWERLESS_CHROMA { [l, 0.0, f64::NAN, alpha] } else { [l, c, b.atan2(a), alpha] }
-}
-
-// In HCL, a missing hue takes the other color's, and so does the chroma when
-// the color missing it is black or white.
-fn interpolate_hcl(from: &Color, to: &Color, t: f64) -> Color {
-    let [l1, c1, h1, alpha1] = to_hcl(from);
-    let [l2, c2, h2, alpha2] = to_hcl(to);
-    let mut chroma = lerp(c1, c2, t);
-    let hue = match (h1.is_nan(), h2.is_nan()) {
-        (false, false) => h1 + t * hue_difference(h1, h2),
-        (false, true) => {
-            if l2 == 1.0 || l2 == 0.0 {
-                chroma = c1;
-            }
-            h1
+fn interpolate_colors(from: [f64; 4], to: [f64; 4], t: f64, space: ColorSpace) -> Color {
+    let [r1, g1, b1, alpha1] = from;
+    let [r2, g2, b2, alpha2] = to;
+    let alpha = lerp(alpha1, alpha2, t);
+    let rgb = match space {
+        ColorSpace::Rgb => [lerp(r1, r2, t), lerp(g1, g2, t), lerp(b1, b2, t)],
+        ColorSpace::Lab => {
+            let (lab1, lab2) = (srgb_to_lab([r1, g1, b1]), srgb_to_lab([r2, g2, b2]));
+            lab_to_srgb([lerp(lab1[0], lab2[0], t), lerp(lab1[1], lab2[1], t), lerp(lab1[2], lab2[2], t)])
         }
-        (true, false) => {
-            if l1 == 1.0 || l1 == 0.0 {
-                chroma = c2;
-            }
-            h2
+        ColorSpace::Hcl => {
+            let [l1, c1, h1] = lab_to_polar(srgb_to_lab([r1, g1, b1]), HCL_POWERLESS_CHROMA, false);
+            let [l2, c2, h2] = lab_to_polar(srgb_to_lab([r2, g2, b2]), HCL_POWERLESS_CHROMA, false);
+            let mut chroma = lerp(c1, c2, t);
+            let hue = match (h1.is_nan(), h2.is_nan()) {
+                (false, false) => h1 + t * hue_difference(h1, h2),
+                (false, true) => {
+                    if l2 == 1.0 || l2 == 0.0 {
+                        chroma = c1;
+                    }
+                    h1
+                }
+                (true, false) => {
+                    if l1 == 1.0 || l1 == 0.0 {
+                        chroma = c2;
+                    }
+                    h2
+                }
+                (true, true) => f64::NAN,
+            };
+            hcl_to_srgb(lerp(l1, l2, t), chroma, hue)
         }
-        (true, true) => f64::NAN,
+        ColorSpace::Oklch | ColorSpace::Oklab => {
+            let (ok1, ok2) = (srgb_to_oklab([r1, g1, b1]), srgb_to_oklab([r2, g2, b2]));
+            let divisor = if alpha == 0.0 { 1.0 } else { alpha };
+            if space == ColorSpace::Oklab {
+                oklab_via_oklch_to_srgb(
+                    premul_lerp(ok1[0], alpha1, ok2[0], alpha2, t, divisor),
+                    premul_lerp(ok1[1], alpha1, ok2[1], alpha2, t, divisor),
+                    premul_lerp(ok1[2], alpha1, ok2[2], alpha2, t, divisor),
+                )
+            } else {
+                let [l1, c1, h1] = lab_to_polar(ok1, OKLCH_POWERLESS_CHROMA, true);
+                let [l2, c2, h2] = lab_to_polar(ok2, OKLCH_POWERLESS_CHROMA, true);
+                let (h1, h2) = (if h1.is_nan() { h2 } else { h1 }, if h2.is_nan() { h1 } else { h2 });
+                oklch_to_srgb(
+                    premul_lerp(l1, alpha1, l2, alpha2, t, divisor),
+                    premul_lerp(c1, alpha1, c2, alpha2, t, divisor),
+                    h1 + t * hue_difference(h1, h2),
+                )
+            }
+        }
     };
-    let rgb = hcl_to_srgb(lerp(l1, l2, t), chroma, hue);
-    Color::from_straight(rgb, lerp(alpha1, alpha2, t))
-}
-
-// https://drafts.csswg.org/css-color-4/#interpolation: a missing hue takes the
-// other's, and lightness and chroma are premultiplied.
-fn interpolate_oklch(from: &Color, to: &Color, t: f64) -> Color {
-    let [l1, c1, h1, alpha1] = to_oklch(from);
-    let [l2, c2, h2, alpha2] = to_oklch(to);
-    let (h1, h2) = (if h1.is_nan() { h2 } else { h1 }, if h2.is_nan() { h1 } else { h2 });
-    let alpha = lerp(alpha1, alpha2, t);
-    let divisor = if alpha == 0.0 { 1.0 } else { alpha };
-    let rgb = oklch_to_srgb(
-        lerp(l1 * alpha1, l2 * alpha2, t) / divisor,
-        lerp(c1 * alpha1, c2 * alpha2, t) / divisor,
-        h1 + t * hue_difference(h1, h2),
-    );
     Color::from_straight(rgb, alpha)
-}
-
-// https://drafts.csswg.org/css-color-4/#interpolation: lightness, a and b
-// are premultiplied, and there is no hue to fix up.
-fn interpolate_oklab(from: &Color, to: &Color, t: f64) -> Color {
-    let [l1, a1, b1, alpha1] = to_oklab(from);
-    let [l2, a2, b2, alpha2] = to_oklab(to);
-    let alpha = lerp(alpha1, alpha2, t);
-    let divisor = if alpha == 0.0 { 1.0 } else { alpha };
-    let rgb = oklab_via_oklch_to_srgb(
-        lerp(l1 * alpha1, l2 * alpha2, t) / divisor,
-        lerp(a1 * alpha1, a2 * alpha2, t) / divisor,
-        lerp(b1 * alpha1, b2 * alpha2, t) / divisor,
-    );
-    Color::from_straight(rgb, alpha)
-}
-
-/// The style spec's RGB interpolation: red, green, blue and alpha, straight.
-fn interpolate_rgb(from: &Color, to: &Color, t: f64) -> Color {
-    let from = from.straight_rgba().map(f64::from);
-    let to = to.straight_rgba().map(f64::from);
-    let [r, g, b, alpha] = from.interpolate(&to, t);
-    Color::from_straight([r, g, b], alpha)
 }
 
 const fn normalize_zero(v: f32) -> f32 {
@@ -334,6 +336,22 @@ fn channel_255(c: f32) -> f64 {
     let scaled = f64::from(c) * 255.0;
     let rounded = scaled.round();
     if (rounded / 255.0) as f32 == c { rounded } else { scaled }
+}
+
+fn format_css_numbers(prefix: &str, sep: &str, values: &[f64], slash_alpha: Option<f64>) -> String {
+    let mut out = String::from(prefix);
+    for (i, &v) in values.iter().enumerate() {
+        if i > 0 {
+            out.push_str(sep);
+        }
+        out.push_str(&to_string_double(v));
+    }
+    if let Some(a) = slash_alpha {
+        out.push_str(" / ");
+        out.push_str(&to_string_double(a));
+    }
+    out.push(')');
+    out
 }
 
 impl Color {
@@ -420,13 +438,7 @@ impl Color {
 
     #[must_use]
     pub fn interpolate(from: &Color, to: &Color, t: f64, space: ColorSpace) -> Color {
-        match space {
-            ColorSpace::Rgb => interpolate_rgb(from, to, t),
-            ColorSpace::Lab => interpolate_lab(from, to, t),
-            ColorSpace::Hcl => interpolate_hcl(from, to, t),
-            ColorSpace::Oklch => interpolate_oklch(from, to, t),
-            ColorSpace::Oklab => interpolate_oklab(from, to, t),
-        }
+        interpolate_colors(from.straight_rgba().map(f64::from), to.straight_rgba().map(f64::from), t, space)
     }
 
     /// Straight `[r*255, g*255, b*255, a]`, clipped to sRGB (`0..=255`).
@@ -439,15 +451,8 @@ impl Color {
     #[must_use]
     pub fn stringify(&self) -> String {
         // The style spec's `rgba(r,g,b,a)`: whole sRGB channels, alpha as is.
-        let array = self.to_array();
-        let channel = |value: f64| to_string_double((value + 0.5).floor());
-        format!(
-            "rgba({},{},{},{})",
-            channel(array[0]),
-            channel(array[1]),
-            channel(array[2]),
-            to_string_double(array[3])
-        )
+        let [r, g, b, a] = self.to_array();
+        format_css_numbers("rgba(", ",", &[(r + 0.5).floor(), (g + 0.5).floor(), (b + 0.5).floor(), a], None)
     }
 
     /// A CSS color string that [`Self::parse`] recovers with full channel
@@ -456,27 +461,11 @@ impl Color {
     #[must_use]
     pub(crate) fn serialize_string(&self) -> String {
         if self.is_in_srgb() {
-            let [r, g, b, a] = self.to_array();
-            format!(
-                "rgba({},{},{},{})",
-                to_string_double(r),
-                to_string_double(g),
-                to_string_double(b),
-                to_string_double(a)
-            )
+            format_css_numbers("rgba(", ",", &self.to_array(), None)
         } else {
-            let [r, g, b] = srgb_to_display_p3([f64::from(self.r), f64::from(self.g), f64::from(self.b)]);
-            if self.a == 1.0 {
-                format!("color(display-p3 {} {} {})", to_string_double(r), to_string_double(g), to_string_double(b))
-            } else {
-                format!(
-                    "color(display-p3 {} {} {} / {})",
-                    to_string_double(r),
-                    to_string_double(g),
-                    to_string_double(b),
-                    to_string_double(f64::from(self.a))
-                )
-            }
+            let rgb = srgb_to_display_p3([f64::from(self.r), f64::from(self.g), f64::from(self.b)]);
+            let alpha = (self.a != 1.0).then(|| f64::from(self.a));
+            format_css_numbers("color(display-p3 ", " ", &rgb, alpha)
         }
     }
 

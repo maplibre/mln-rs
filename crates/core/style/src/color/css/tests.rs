@@ -14,7 +14,9 @@ fn hsl(hue: f64, saturation: f64, lightness: f64, alpha: f64) -> [f64; 4] {
 
 #[test]
 fn named_colors_are_sorted() {
-    assert!(NAMED_COLORS.is_sorted_by_key(|&(name, _)| name));
+    let names: Vec<&str> = NAMED_COLOR_NAMES.split_terminator('\0').collect();
+    assert_eq!(names.len(), NAMED_COLOR_RGB.len());
+    assert!(names.is_sorted());
 }
 
 /// Straight red, green, blue and alpha, with red, green and blue outside

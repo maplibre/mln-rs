@@ -9,11 +9,14 @@
 //! view's window is on. A host with a source of its own gives it to
 //! [`FramePacer::with_source`].
 
+#[cfg(not(target_family = "wasm"))]
 use std::sync::{Arc, OnceLock, Weak};
+#[cfg(target_family = "wasm")]
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use mln_engine::exec::sync::Mutex;
 use mln_style::error::Error;
-use parking_lot::Mutex;
 
 #[cfg_attr(target_os = "android", expect(unsafe_code, reason = "the choreographer and its looper are the FFI here"))]
 mod android;
@@ -130,15 +133,24 @@ pub trait VsyncSource: Send + Sync {
 /// Where a [`VsyncSource`] reports refreshes: to its pacer, while it lives.
 /// A source that the pacer drops can still report the refreshes it
 /// scheduled, which then go nowhere.
+#[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Default)]
 pub struct Vsyncs(Arc<OnceLock<Weak<FramePacer>>>);
+
+#[cfg(target_family = "wasm")]
+#[derive(Clone, Default)]
+pub struct Vsyncs(Arc<Mutex<Option<Weak<FramePacer>>>>);
 
 impl Vsyncs {
     /// Reports a refresh at `time` on a monotonic clock. The pacer calls its
     /// waiters on this thread before it returns, when the refresh is one
     /// that it calls back at.
     pub fn vsync(&self, time: Duration) {
-        if let Some(pacer) = self.0.get().and_then(Weak::upgrade) {
+        #[cfg(not(target_family = "wasm"))]
+        let pacer = self.0.get().and_then(Weak::upgrade);
+        #[cfg(target_family = "wasm")]
+        let pacer = self.0.lock().as_ref().and_then(Weak::upgrade);
+        if let Some(pacer) = pacer {
             pacer.on_vsync(time);
         }
     }
@@ -187,21 +199,30 @@ impl FramePacer {
     /// [`ErrorKind::Failed`](mln_style::error::ErrorKind) without a display or
     /// when the platform source cannot start.
     pub fn new(limit: Option<Limit>) -> Result<Arc<Self>, Error> {
-        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
-        let source = |vsyncs, limit| apple::display_link::DisplayLinkSource::new(vsyncs, limit, None);
-        #[cfg(target_os = "android")]
-        let source = android::choreographer::ChoreographerSource::new;
-        #[cfg(target_env = "ohos")]
-        let source = ohos::native_vsync::NativeVsyncSource::new;
-        #[cfg(not(any(
-            target_os = "macos",
-            target_os = "ios",
-            target_os = "tvos",
-            target_os = "android",
-            target_env = "ohos"
-        )))]
-        let source = |_, _| Err::<Unsupported, _>(Error::unsupported("the platform's display has no frame pacer"));
-        Self::with_source(limit, source)
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = limit;
+            Err(crate::err::kind(mln_style::error::ErrorKind::Unsupported))
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+            let source = |vsyncs, limit| apple::display_link::DisplayLinkSource::new(vsyncs, limit, None);
+            #[cfg(target_os = "android")]
+            let source = android::choreographer::ChoreographerSource::new;
+            #[cfg(target_env = "ohos")]
+            let source = ohos::native_vsync::NativeVsyncSource::new;
+            #[cfg(not(any(
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "tvos",
+                target_os = "android",
+                target_env = "ohos"
+            )))]
+            let source =
+                |_, _| Err::<Unsupported, _>(crate::rt_err!(Unsupported, "the platform's display has no frame pacer"));
+            Self::with_source(limit, source)
+        }
     }
 
     /// A pacer on the display that `view`'s window is on. On iOS and tvOS,
@@ -238,7 +259,12 @@ impl FramePacer {
             source: Box::new(source),
         });
         // A new `Vsyncs` is unset.
+        #[cfg(not(target_family = "wasm"))]
         let _ = vsyncs.0.set(Arc::downgrade(&pacer));
+        #[cfg(target_family = "wasm")]
+        {
+            *vsyncs.0.lock() = Some(Arc::downgrade(&pacer));
+        }
         Ok(pacer)
     }
 
@@ -299,7 +325,8 @@ impl FramePacer {
     target_os = "ios",
     target_os = "tvos",
     target_os = "android",
-    target_env = "ohos"
+    target_env = "ohos",
+    target_family = "wasm"
 )))]
 enum Unsupported {}
 
@@ -308,7 +335,8 @@ enum Unsupported {}
     target_os = "ios",
     target_os = "tvos",
     target_os = "android",
-    target_env = "ohos"
+    target_env = "ohos",
+    target_family = "wasm"
 )))]
 impl VsyncSource for Unsupported {
     fn schedule(&self) {

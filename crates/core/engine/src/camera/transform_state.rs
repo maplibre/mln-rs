@@ -95,8 +95,18 @@ impl TransformState {
     /// Changes the view's parameters with `change`, and remakes the view if
     /// they changed.
     fn update(&mut self, change: impl FnOnce(&mut ViewParams)) {
-        let mut params = self.view.params().clone();
+        let mut params = self.clone_params();
         change(&mut params);
+        self.commit_params(params);
+    }
+
+    #[cfg_attr(target_family = "wasm", inline(never))]
+    fn clone_params(&self) -> ViewParams {
+        self.view.params().clone()
+    }
+
+    #[cfg_attr(target_family = "wasm", inline(never))]
+    fn commit_params(&mut self, mut params: ViewParams) {
         params.center_wrap = if params.projection.transition() > 0.0 && self.limits.bounds.is_none() {
             WrapMode::Wrapped
         } else {
@@ -336,7 +346,10 @@ impl TransformState {
         // The view can't zoom out past the zoom at which the world fills it.
         let least_scale = self.constrain(zoom_scale(limits.min_zoom), self.view.x(), self.view.y()).0;
         if zoom_scale(limits.max_zoom) < least_scale {
-            return Err(Error::invalid_argument("the maximum zoom must be at least the least zoom the view allows"));
+            return Err(crate::eng_err!(
+                InvalidArgument,
+                "the maximum zoom must be at least the least zoom the view allows"
+            ));
         }
         let bounds_changed = limits.bounds != self.limits.bounds;
         self.limits = limits;
@@ -780,7 +793,7 @@ impl TransformState {
         let view = &self.view;
         if view.is_globe() && !view.size().is_empty() {
             return VerticalPerspectiveProjection::center_for_location_at_point(view, lat_lng, anchor, height)
-                .ok_or_else(|| Error::invalid_argument("no center holds the location at the point"));
+                .ok_or_else(|| crate::eng_err!(InvalidArgument, "no center holds the location at the point"));
         }
         let scale = view.scale();
         let world = view.world();

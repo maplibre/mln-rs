@@ -1,755 +1,342 @@
 //! The WGSL of the symbols' programs.
 
-use mln_engine::draw::ground::wgsl::ground_visibility;
 use mln_gfx::shaders::source::WgslSource;
 
-/// `unpack_opacity`, a symbol's fade opacity from its packed attribute.
-macro_rules! unpack_opacity {
+/// Helpers shared by `SYMBOL_ICON`, `SYMBOL_SDF`, and `SYMBOL_TEXT_AND_ICON`.
+///
+/// `md` in `sy_g`: `0u` = icon, `1u` = SDF, `2u` = text+icon.
+const SYMBOL_PRELUDE: &str = mln_gfx::shader_wgsl!(
+    r"
+struct SG {
+    position: vec4f,
+    t: vec2f,
+    to: vec2f,
+    fs: f32,
+    gs: f32,
+    ic: f32,
+    cu: bool,
+};
+fn sy_f(pxy: vec2f, ho: f32, fo: f32, d: SymbolDrawableUBO, pj: ProjectionUBO) -> f32 {
+#ifdef TERRAIN
+    let gv = ground_visibility_tex(ground_depth, projectTileWithElevation(pxy + d.translation, ho, pj), paintParams.world_size.y / paintParams.pixel_ratio);
+#else
+    let gv = 1.0;
+#endif
+    let r = unpack_opacity(fo);
+    return max(0.0, min(gv, r.x + select(-paintParams.symbol_fade_change, paintParams.symbol_fade_change, r.y > 0.5)));
+}
+fn sy_g(po: vec4i, da: vec4u, px: vec2f, ms: vec2f, pp: vec4f, to: vec2u, ho: f32, d: SymbolDrawableUBO, pj: ProjectionUBO, md: u32) -> SG {
+    var g: SG;
+    let ap = vec2f(po.xy); let ao = vec2f(po.zw); let at = vec2f(da.xy); let sz = vec2f(da.zw);
+    let sm = floor(sz.x * 0.5); let is_sdf = sz.x - 2.0 * sm; let sa = -pp.z;
+    let zc = d.is_size_zoom_constant != 0; let fc = d.is_size_feature_constant != 0;
+    var s: f32;
+    if (!zc && !fc) { s = mix(sm, sz.y, d.size_t) / 128.0; }
+    else if (zc && !fc) { s = sm / 128.0; }
+    else { s = d.size; }
+    let pw = d.pitch_with_map != 0;
+    let tp = ap + d.translation;
+    let pt = projectTileWithElevation(tp, ho, pj);
+    if (!pw) {
+#ifdef PROJECTION_GLOBE
+        let ph = ho <= 0.0 && pt.z > pt.w;
+#else
+        let ph = paintParams.shows_horizon != 0 && pt.z > pt.w;
+#endif
+        if (pt.w <= 0.0 || ph) { g.position = vec4f(-2.0, -2.0, -2.0, 1.0); g.cu = true; return g; }
+    }
+    let dr = select(paintParams.camera_to_center_distance / pt.w, pt.w / paintParams.camera_to_center_distance, pw);
+    if (d.is_offset == 0) { s *= clamp(0.5 + 0.5 * dr, 0.0, 4.0); }
+    let fs = select(s, s / 24.0, md == 2u || d.is_text_prop != 0);
+    g.fs = fs;
+    var sr = 0.0;
+    if (d.rotate_symbol != 0) {
+        let op = projectTileWithElevation(tp + vec2f(1.0, 0.0), ho, pj);
+        let a = pt.xy / pt.w; let b = op.xy / op.w;
+        sr = atan2((b.y - a.y) / paintParams.aspect_ratio, b.x - a.x);
+    }
+    let sn = sin(sa + sr); let cs = cos(sa + sr);
+    let rm = mat2x2f(cs, -sn, sn, cs);
+    var q: vec4f;
+    if (d.is_along_line != 0 || d.is_variable_anchor != 0) { q = vec4f(pp.xy, select(ho, pp.w, d.is_along_line != 0), 1.0); }
+    else if (pw) { q = d.label_plane_matrix * vec4f(pp.xy + d.translation, ho, 1.0); }
+    else { q = d.label_plane_matrix * projectTileWithElevation(pp.xy + d.translation, ho, pj); }
+    let z = select(0.0, q.z / q.w, pw);
+    var ps = 1.0;
+#ifdef PROJECTION_GLOBE
+    if (pw && (md != 2u || d.is_along_line == 0)) {
+        let ay = (d.coord_matrix * vec4f(q.xy / q.w, z, 1.0)).y;
+        ps = mix(ps, 1.0 / circumferenceRatioAtTileY(ay, pj) * d.pitched_scale, pj.projection_transition);
+    }
+#endif
+    var pr: vec2f;
+    if (md == 0u) { pr = ao * max(ms, vec2f(fs)) / 32.0 + px / 16.0; }
+    else if (md == 1u) { pr = ao / 32.0 * fs + px; }
+    else { pr = ao / 32.0 * fs; }
+    var cp = d.coord_matrix * vec4f(q.xy / q.w + rm * pr * ps, z, 1.0);
+    if (pw) { cp = projectTileWithElevation(cp.xy, cp.z, pj); }
+    g.gs = cp.w;
+    g.position = applyLayerDepth(cp, pj);
+    let ic = select(0.0, select(1.0, 0.0, is_sdf == 1.0), md == 2u);
+    g.ic = ic;
+    let tf = vec2f(to);
+    if (md == 2u) {
+        let it = 1.0 / select(d.texsize, d.texsize_icon, ic != 0.0);
+        g.t = (at - tf) * it;
+        g.to = tf * it;
+    } else {
+        g.t = (at - tf) / d.texsize;
+        g.to = tf / d.texsize;
+    }
+    g.cu = false;
+    return g;
+}
+"
+);
+
+macro_rules! symbol_sdf_tail {
     () => {
         r"
-fn unpack_opacity(packedOpacity: f32) -> vec2<f32> {
-    let intOpacity = i32(packedOpacity) / 2;
-    return vec2<f32>(f32(intOpacity) / 127.0, glMod(packedOpacity, 2.0));
+#ifdef HAS_UNIFORM_u_opacity
+    o.fo = fo;
+#else
+    o.fo = fo * op;
+#endif
+#ifndef HAS_UNIFORM_u_halo_width
+    let hw = unpack_mix_float(in.halo_width, d.halo_width_t);
+#else
+    let hw = select(props.icon_halo_width, props.text_halo_width, d.is_text_prop != 0);
+#endif
+#ifndef HAS_UNIFORM_u_halo_blur
+    let hb = unpack_mix_float(in.halo_blur, d.halo_blur_t);
+#else
+    let hb = select(props.icon_halo_blur, props.text_halo_blur, d.is_text_prop != 0);
+#endif
+    o.ih = select(0u, 1u, d.draws_halo != 0 && ii == 0u);
+    o.gs = (select(0.0, hb * 1.19 / 8.0, o.ih != 0u) + 0.105 / paintParams.pixel_ratio) / (g.fs * d.gamma_scale) * g.gs;
+    o.he = (6.0 - hw / g.fs) / 8.0;
+#ifndef HAS_UNIFORM_u_fill_color
+    o.fc = unpack_mix_color(in.fill_color, d.fill_color_t);
+#endif
+#ifndef HAS_UNIFORM_u_halo_color
+    o.hc = unpack_mix_color(in.halo_color, d.halo_color_t);
+#endif
+"
+    };
 }
+
+macro_rules! symbol_sdf_frag_unpack {
+    () => {
+        r"
+    let d = drawableVector[globalIndex.value];
+    let tx = d.is_text_prop != 0;
+#ifndef HAS_UNIFORM_u_fill_color
+    let fc = in.fc;
+#else
+    let fc = select(props.icon_fill_color, props.text_fill_color, tx);
+#endif
+#ifndef HAS_UNIFORM_u_halo_color
+    let hc = in.hc;
+#else
+    let hc = select(props.icon_halo_color, props.text_halo_color, tx);
+#endif
+#ifndef HAS_UNIFORM_u_opacity
+    let op = in.fo;
+#else
+    let op = select(props.icon_opacity, props.text_opacity, tx) * in.fo;
+#endif
 "
     };
 }
 
 pub(crate) const SYMBOL_ICON: WgslSource = WgslSource {
-    vertex: Some(concat!(
-        unpack_opacity!(),
-        ground_visibility!(),
+    prelude: Some(SYMBOL_PRELUDE),
+    vertex: Some(mln_gfx::shader_wgsl!(
         r"
-struct VertexOutput {
-    @builtin(position) position: vec4<f32>,
-    @location(0) tex: vec2<f32>,
-    @location(1) fade_opacity: f32,
+struct V {
+    @builtin(position) position: vec4f,
+    @location(0) t: vec2f,
+    @location(1) fo: f32,
 #ifndef HAS_UNIFORM_u_opacity
-    @location(2) opacity: f32,
+    @location(2) op: f32,
 #endif
-    @location(3) @interpolate(flat) tex_origin: vec2<f32>,
+    @location(3) @interpolate(flat) to: vec2f,
 };
-
 @vertex
-fn main(in: VertexInput) -> VertexOutput {
-    var out: VertexOutput;
-
-    let drawable = drawableVector[globalIndex.value];
-
-    // How much of the symbol the ground in front of its anchor leaves.
-#ifdef TERRAIN
-    let ground_anchor = vec2<f32>(f32(in.pos_offset.x), f32(in.pos_offset.y)) + drawable.translation;
-    let ground_clip = projectTileWithElevation(ground_anchor, in.height_offset, projectionVector[globalIndex.value]);
-    let ground_visible = ground_visibility(ground_clip, paintParams.world_size.y / paintParams.pixel_ratio);
-#else
-    let ground_visible = 1.0;
-#endif
-
-    let raw_fade_opacity = unpack_opacity(in.fade_opacity);
-    let fade_change = select(-paintParams.symbol_fade_change, paintParams.symbol_fade_change, raw_fade_opacity.y > 0.5);
-    let fade_opacity = max(0.0, min(ground_visible, raw_fade_opacity.x + fade_change));
-
+fn main(in: VertexInput) -> V {
+    var o: V;
+    let i = globalIndex.value; let d = drawableVector[i]; let pj = projectionVector[i];
+    let fo = sy_f(vec2f(in.pos_offset.xy), in.height_offset, in.fade_opacity, d, pj);
 #ifdef HAS_UNIFORM_u_opacity
-    let final_opacity = fade_opacity;
+    let vi = fo;
 #else
-    let paint_opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
-    let final_opacity = paint_opacity * fade_opacity;
+    let vi = unpack_mix_float(in.opacity, d.opacity_t) * fo;
 #endif
-
-    // Cull vertices with zero opacity
-    if (final_opacity == 0.0) {
-        out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
-                                 c_offscreen_degenerate_triangle_location,
-                                 c_offscreen_degenerate_triangle_location, 1.0);
-        return out;
-    }
-
-    let a_pos = vec2<f32>(f32(in.pos_offset.x), f32(in.pos_offset.y));
-    let a_offset = vec2<f32>(f32(in.pos_offset.z), f32(in.pos_offset.w));
-
-    let a_tex = vec2<f32>(f32(in.data.x), f32(in.data.y));
-    let a_size = vec2<f32>(f32(in.data.z), f32(in.data.w));
-
-    let a_size_min = floor(a_size.x * 0.5);
-    let a_pxoffset = vec2<f32>(f32(in.pixeloffset.x), f32(in.pixeloffset.y));
-    let a_minFontScale = vec2<f32>(f32(in.pixeloffset.z), f32(in.pixeloffset.w)) / 256.0;
-
-    let segment_angle = -in.projected_pos.z;
-
-    let size_zoom_constant = drawable.is_size_zoom_constant != 0;
-    let size_feature_constant = drawable.is_size_feature_constant != 0;
-    var size: f32;
-    if (!size_zoom_constant && !size_feature_constant) {
-        size = mix(a_size_min, a_size.y, drawable.size_t) / 128.0;
-    } else if (size_zoom_constant && !size_feature_constant) {
-        size = a_size_min / 128.0;
-    } else {
-        size = drawable.size;
-    }
-
-    let projection = projectionVector[globalIndex.value];
-    let translated_a_pos = a_pos + drawable.translation;
-    let projectedPoint = projectTileWithElevation(translated_a_pos, in.height_offset, projection);
-    if (drawable.pitch_with_map == 0) {
-        // A screen-aligned label puts its clip Z at 0 and W at 1 after dividing
-        // by the anchor's W, bypassing GPU near/far clipping. Drop anchors at
-        // or behind the camera (negative W would invert them into the sky), and
-        // anchors past the horizon: on the globe, sea-level anchors past the
-        // horizon plane (raised labels are left to placement's line-of-sight
-        // test); on a flat map, anchors past the far plane once the horizon is
-        // in view.
-#ifdef PROJECTION_GLOBE
-        let past_horizon = in.height_offset <= 0.0 && projectedPoint.z > projectedPoint.w;
-#else
-        let past_horizon = paintParams.shows_horizon != 0 && projectedPoint.z > projectedPoint.w;
-#endif
-        if (projectedPoint.w <= 0.0 || past_horizon) {
-            out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
-                                     c_offscreen_degenerate_triangle_location,
-                                     c_offscreen_degenerate_triangle_location, 1.0);
-            return out;
-        }
-    }
-    let camera_to_anchor_distance = projectedPoint.w;
-    let pitch_with_map = drawable.pitch_with_map != 0;
-    let distance_ratio = select(
-        paintParams.camera_to_center_distance / camera_to_anchor_distance,
-        camera_to_anchor_distance / paintParams.camera_to_center_distance,
-        pitch_with_map
-    );
-    let perspective_ratio = clamp(0.5 + 0.5 * distance_ratio, 0.0, 4.0);
-
-    if (drawable.is_offset == 0) {
-        size *= perspective_ratio;
-    }
-
-    let is_text = drawable.is_text_prop != 0;
-    let fontScale = select(size, size / 24.0, is_text);
-
-    var symbol_rotation = 0.0;
-    if (drawable.rotate_symbol != 0) {
-        let offsetProjectedPoint = projectTileWithElevation(translated_a_pos + vec2<f32>(1.0, 0.0), in.height_offset, projection);
-        let a = projectedPoint.xy / projectedPoint.w;
-        let b = offsetProjectedPoint.xy / offsetProjectedPoint.w;
-        symbol_rotation = atan2((b.y - a.y) / paintParams.aspect_ratio, b.x - a.x);
-    }
-
-    let angle_sin = sin(segment_angle + symbol_rotation);
-    let angle_cos = cos(segment_angle + symbol_rotation);
-    let rotation_matrix = mat2x2<f32>(angle_cos, -angle_sin, angle_sin, angle_cos);
-
-    var projected_pos: vec4<f32>;
-    if (drawable.is_along_line != 0 || drawable.is_variable_anchor != 0) {
-        // A glyph along a line stands at its own height, which the label's
-        // layout gives it; a label at a variable anchor at its anchor's.
-        let height = select(in.height_offset, in.projected_pos.w, drawable.is_along_line != 0);
-        projected_pos = vec4<f32>(in.projected_pos.xy, height, 1.0);
-    } else if (drawable.pitch_with_map != 0) {
-        projected_pos = drawable.label_plane_matrix * vec4<f32>(in.projected_pos.xy + drawable.translation, in.height_offset, 1.0);
-    } else {
-        projected_pos = drawable.label_plane_matrix * projectTileWithElevation(in.projected_pos.xy + drawable.translation, in.height_offset, projection);
-    }
-    let z = select(0.0, projected_pos.z / projected_pos.w, drawable.pitch_with_map != 0);
-
-    var projectionScaling = 1.0;
-#ifdef PROJECTION_GLOBE
-    if (drawable.pitch_with_map != 0) {
-        let anchor_pos_tile_y = (drawable.coord_matrix * vec4<f32>(projected_pos.xy / projected_pos.w, z, 1.0)).y;
-        projectionScaling = mix(projectionScaling, 1.0 / circumferenceRatioAtTileY(anchor_pos_tile_y, projection) * drawable.pitched_scale, projection.projection_transition);
-    }
-#endif
-    let posOffset = a_offset * max(a_minFontScale, vec2<f32>(fontScale)) / 32.0 + a_pxoffset / 16.0;
-    var position = drawable.coord_matrix * vec4<f32>(projected_pos.xy / projected_pos.w + rotation_matrix * posOffset * projectionScaling, z, 1.0);
-    if (drawable.pitch_with_map != 0) {
-        position = projectTileWithElevation(position.xy, position.z, projection);
-    }
-
-    out.position = applyLayerDepth(position, projection);
-    let tex_origin = vec2<f32>(f32(in.tex_origin.x), f32(in.tex_origin.y));
-    out.tex = (a_tex - tex_origin) / drawable.texsize;
-    out.tex_origin = tex_origin / drawable.texsize;
-    out.fade_opacity = fade_opacity;
+    if (vi == 0.0) { o.position = vec4f(-2.0, -2.0, -2.0, 1.0); return o; }
+    let g = sy_g(in.pos_offset, in.data, vec2f(in.pixeloffset.xy), vec2f(in.pixeloffset.zw) / 256.0, in.projected_pos, in.tex_origin, in.height_offset, d, pj, 0u);
+    o.position = g.position; if (g.cu) { return o; }
+    o.t = g.t; o.to = g.to; o.fo = fo;
 #ifndef HAS_UNIFORM_u_opacity
-    out.opacity = final_opacity;
+    o.op = vi;
 #endif
-
-    return out;
+    return o;
 }
-",
+"
     )),
-    fragment: Some(
+    fragment: Some(mln_gfx::shader_wgsl!(
         r"
-struct FragmentInput {
-    @location(0) tex: vec2<f32>,
-    @location(1) fade_opacity: f32,
+struct F {
+    @location(0) t: vec2f,
+    @location(1) fo: f32,
 #ifndef HAS_UNIFORM_u_opacity
-    @location(2) opacity: f32,
+    @location(2) op: f32,
 #endif
-    @location(3) @interpolate(flat) tex_origin: vec2<f32>,
+    @location(3) @interpolate(flat) to: vec2f,
 };
-
 @fragment
-fn main(in: FragmentInput) -> @location(0) vec4<f32> {
-    let drawable = drawableVector[globalIndex.value];
+fn main(in: F) -> @location(0) vec4f {
+    let d = drawableVector[globalIndex.value];
 #ifdef HAS_UNIFORM_u_opacity
-    let base_opacity = select(props.icon_opacity, props.text_opacity, drawable.is_text_prop != 0);
-    let opacity = base_opacity * in.fade_opacity;
+    let op = select(props.icon_opacity, props.text_opacity, d.is_text_prop != 0) * in.fo;
 #else
-    // The vertex stage multiplies the fade opacity in.
-    let opacity = in.opacity;
+    let op = in.op;
 #endif
-    return textureSample(texture, texture_sampler, atlas_pos(in.tex_origin, in.tex)) * opacity;
+    return textureSample(texture, texture_sampler, atlas_pos(in.to, in.t)) * op;
 }
-",
-    ),
-    prelude: Some(
-        r"
-const c_offscreen_degenerate_triangle_location: f32 = -2.0;
-",
-    ),
+"
+    )),
 };
 
 pub(crate) const SYMBOL_SDF: WgslSource = WgslSource {
-    vertex: Some(concat!(
-        unpack_opacity!(),
-        ground_visibility!(),
+    prelude: Some(SYMBOL_PRELUDE),
+    vertex: Some(mln_gfx::shader_wgsl!(
         r"
-struct VertexOutput {
-    @builtin(position) position: vec4<f32>,
-    @location(0) tex: vec2<f32>,
-    @location(1) fade_opacity: f32,
-    @location(2) gamma_scaled: f32,
-    @location(3) halo_edge: f32,
-    // Whether the quad is a halo's: the first instance's, where the draw
-    // draws halos, and the fill's otherwise.
-    @location(7) @interpolate(flat) is_halo: u32,
+struct V {
+    @builtin(position) position: vec4f,
+    @location(0) t: vec2f,
+    @location(1) fo: f32,
+    @location(2) gs: f32,
+    @location(3) he: f32,
+    @location(7) @interpolate(flat) ih: u32,
 #ifndef HAS_UNIFORM_u_fill_color
-    @location(4) fill_color: vec4<f32>,
+    @location(4) fc: vec4f,
 #endif
 #ifndef HAS_UNIFORM_u_halo_color
-    @location(5) halo_color: vec4<f32>,
+    @location(5) hc: vec4f,
 #endif
-    @location(9) @interpolate(flat) tex_origin: vec2<f32>,
+    @location(9) @interpolate(flat) to: vec2f,
 };
-
 @vertex
-fn main(in: VertexInput, @builtin(instance_index) instance_index: u32) -> VertexOutput {
-    var out: VertexOutput;
-
-    let drawable = drawableVector[globalIndex.value];
-
-    // How much of the symbol the ground in front of its anchor leaves.
-#ifdef TERRAIN
-    let ground_anchor = vec2<f32>(f32(in.pos_offset.x), f32(in.pos_offset.y)) + drawable.translation;
-    let ground_clip = projectTileWithElevation(ground_anchor, in.height_offset, projectionVector[globalIndex.value]);
-    let ground_visible = ground_visibility(ground_clip, paintParams.world_size.y / paintParams.pixel_ratio);
-#else
-    let ground_visible = 1.0;
-#endif
-
-    let fade_opacity = unpack_opacity(in.fade_opacity);
-    let fade_change = select(-paintParams.symbol_fade_change, paintParams.symbol_fade_change, fade_opacity.y > 0.5);
-    let fo = max(0.0, min(ground_visible, fade_opacity.x + fade_change));
-
+fn main(in: VertexInput, @builtin(instance_index) ii: u32) -> V {
+    var o: V;
+    let i = globalIndex.value; let d = drawableVector[i]; let pj = projectionVector[i];
+    let fo = sy_f(vec2f(in.pos_offset.xy), in.height_offset, in.fade_opacity, d, pj);
 #ifdef HAS_UNIFORM_u_opacity
-    let visibility = fo;
+    let vi = fo;
 #else
-    let opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
-    let visibility = min(fo, opacity);
+    let op = unpack_mix_float(in.opacity, d.opacity_t);
+    let vi = min(fo, op);
 #endif
-
-    // Cull vertices with zero opacity
-    if (visibility == 0.0) {
-        out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
-                                 c_offscreen_degenerate_triangle_location,
-                                 c_offscreen_degenerate_triangle_location, 1.0);
-        return out;
-    }
-
-    let a_pos = vec2<f32>(f32(in.pos_offset.x), f32(in.pos_offset.y));
-    let a_offset = vec2<f32>(f32(in.pos_offset.z), f32(in.pos_offset.w));
-
-    let a_tex = vec2<f32>(f32(in.data.x), f32(in.data.y));
-    let a_size = vec2<f32>(f32(in.data.z), f32(in.data.w));
-
-    let a_size_min = floor(a_size.x * 0.5);
-    let a_pxoffset = vec2<f32>(f32(in.pixeloffset.x), f32(in.pixeloffset.y));
-
-    let segment_angle = -in.projected_pos.z;
-
-    var size: f32;
-    let size_zoom_constant = drawable.is_size_zoom_constant != 0;
-    let size_feature_constant = drawable.is_size_feature_constant != 0;
-    if (!size_zoom_constant && !size_feature_constant) {
-        size = mix(a_size_min, a_size.y, drawable.size_t) / 128.0;
-    } else if (size_zoom_constant && !size_feature_constant) {
-        size = a_size_min / 128.0;
-    } else {
-        size = drawable.size;
-    }
-
-    let projection = projectionVector[globalIndex.value];
-    let translated_a_pos = a_pos + drawable.translation;
-    let projectedPoint = projectTileWithElevation(translated_a_pos, in.height_offset, projection);
-    if (drawable.pitch_with_map == 0) {
-        // A screen-aligned label puts its clip Z at 0 and W at 1 after dividing
-        // by the anchor's W, bypassing GPU near/far clipping. Drop anchors at
-        // or behind the camera (negative W would invert them into the sky), and
-        // anchors past the horizon: on the globe, sea-level anchors past the
-        // horizon plane (raised labels are left to placement's line-of-sight
-        // test); on a flat map, anchors past the far plane once the horizon is
-        // in view.
-#ifdef PROJECTION_GLOBE
-        let past_horizon = in.height_offset <= 0.0 && projectedPoint.z > projectedPoint.w;
-#else
-        let past_horizon = paintParams.shows_horizon != 0 && projectedPoint.z > projectedPoint.w;
-#endif
-        if (projectedPoint.w <= 0.0 || past_horizon) {
-            out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
-                                     c_offscreen_degenerate_triangle_location,
-                                     c_offscreen_degenerate_triangle_location, 1.0);
-            return out;
-        }
-    }
-    let camera_to_anchor_distance = projectedPoint.w;
-    let pitch_with_map = drawable.pitch_with_map != 0;
-    let distance_ratio = select(
-        paintParams.camera_to_center_distance / camera_to_anchor_distance,
-        camera_to_anchor_distance / paintParams.camera_to_center_distance,
-        pitch_with_map
-    );
-    let perspective_ratio = clamp(0.5 + 0.5 * distance_ratio, 0.0, 4.0);
-
-    if (drawable.is_offset == 0) {
-        size *= perspective_ratio;
-    }
-
-    let is_text = drawable.is_text_prop != 0;
-    let fontScale = select(size, size / 24.0, is_text);
-
-    var symbol_rotation = 0.0;
-    if (drawable.rotate_symbol != 0) {
-        let offsetProjectedPoint = projectTileWithElevation(translated_a_pos + vec2<f32>(1.0, 0.0), in.height_offset, projection);
-        let a = projectedPoint.xy / projectedPoint.w;
-        let b = offsetProjectedPoint.xy / offsetProjectedPoint.w;
-        symbol_rotation = atan2((b.y - a.y) / paintParams.aspect_ratio, b.x - a.x);
-    }
-
-    let angle_sin = sin(segment_angle + symbol_rotation);
-    let angle_cos = cos(segment_angle + symbol_rotation);
-    let rotation_matrix = mat2x2<f32>(angle_cos, -angle_sin, angle_sin, angle_cos);
-
-    var projected_pos: vec4<f32>;
-    if (drawable.is_along_line != 0 || drawable.is_variable_anchor != 0) {
-        // A glyph along a line stands at its own height, which the label's
-        // layout gives it; a label at a variable anchor at its anchor's.
-        let height = select(in.height_offset, in.projected_pos.w, drawable.is_along_line != 0);
-        projected_pos = vec4<f32>(in.projected_pos.xy, height, 1.0);
-    } else if (drawable.pitch_with_map != 0) {
-        projected_pos = drawable.label_plane_matrix * vec4<f32>(in.projected_pos.xy + drawable.translation, in.height_offset, 1.0);
-    } else {
-        projected_pos = drawable.label_plane_matrix * projectTileWithElevation(in.projected_pos.xy + drawable.translation, in.height_offset, projection);
-    }
-    let z = select(0.0, projected_pos.z / projected_pos.w, drawable.pitch_with_map != 0);
-
-    var projectionScaling = 1.0;
-#ifdef PROJECTION_GLOBE
-    if (drawable.pitch_with_map != 0) {
-        let anchor_pos_tile_y = (drawable.coord_matrix * vec4<f32>(projected_pos.xy / projected_pos.w, z, 1.0)).y;
-        projectionScaling = mix(projectionScaling, 1.0 / circumferenceRatioAtTileY(anchor_pos_tile_y, projection) * drawable.pitched_scale, projection.projection_transition);
-    }
-#endif
-    let pos_rot = a_offset / 32.0 * fontScale + a_pxoffset;
-    var position = drawable.coord_matrix * vec4<f32>(projected_pos.xy / projected_pos.w + rotation_matrix * pos_rot * projectionScaling, z, 1.0);
-    if (drawable.pitch_with_map != 0) {
-        position = projectTileWithElevation(position.xy, position.z, projection);
-    }
-
-    out.position = applyLayerDepth(position, projection);
-    let tex_origin = vec2<f32>(f32(in.tex_origin.x), f32(in.tex_origin.y));
-    out.tex = (a_tex - tex_origin) / drawable.texsize;
-    out.tex_origin = tex_origin / drawable.texsize;
-    let gamma_scale = position.w;
-#ifdef HAS_UNIFORM_u_opacity
-    out.fade_opacity = fo;
-#else
-    out.fade_opacity = fo * opacity;
-#endif
-
-    // A glyph's edge's gamma, scaled by clip w, and the inner edge of its
-    // halo: the same over a quad but for the clip w, which interpolates
-    // linearly.
-#ifndef HAS_UNIFORM_u_halo_width
-    let halo_width = unpack_mix_float(in.halo_width, drawable.halo_width_t);
-#else
-    let halo_width = select(props.icon_halo_width, props.text_halo_width, drawable.is_text_prop != 0);
-#endif
-#ifndef HAS_UNIFORM_u_halo_blur
-    let halo_blur = unpack_mix_float(in.halo_blur, drawable.halo_blur_t);
-#else
-    let halo_blur = select(props.icon_halo_blur, props.text_halo_blur, drawable.is_text_prop != 0);
-#endif
-    let EDGE_GAMMA = 0.105 / paintParams.pixel_ratio;
-    out.is_halo = select(0u, 1u, drawable.draws_halo != 0 && instance_index == 0u);
-    let halo_blur_gamma = select(0.0, halo_blur * 1.19 / SDF_PX, out.is_halo != 0u);
-    out.gamma_scaled = (halo_blur_gamma + EDGE_GAMMA) / (fontScale * drawable.gamma_scale) * gamma_scale;
-    out.halo_edge = (6.0 - halo_width / fontScale) / SDF_PX;
-#ifndef HAS_UNIFORM_u_fill_color
-    out.fill_color = unpack_mix_color(in.fill_color, drawable.fill_color_t);
-#endif
-#ifndef HAS_UNIFORM_u_halo_color
-    out.halo_color = unpack_mix_color(in.halo_color, drawable.halo_color_t);
-#endif
-
-    return out;
-}
+    if (vi == 0.0) { o.position = vec4f(-2.0, -2.0, -2.0, 1.0); return o; }
+    let g = sy_g(in.pos_offset, in.data, vec2f(in.pixeloffset.xy), vec2f(0.0), in.projected_pos, in.tex_origin, in.height_offset, d, pj, 1u);
+    o.position = g.position; if (g.cu) { return o; }
+    o.t = g.t; o.to = g.to;
 ",
+        symbol_sdf_tail!(),
+        "return o; }\n"
     )),
-    fragment: Some(
+    fragment: Some(mln_gfx::shader_wgsl!(
         r"
-struct FragmentInput {
-    @location(0) tex: vec2<f32>,
-    @location(1) fade_opacity: f32,
-    @location(2) gamma_scaled: f32,
-    @location(3) halo_edge: f32,
-    @location(7) @interpolate(flat) is_halo: u32,
+struct F {
+    @location(0) t: vec2f,
+    @location(1) fo: f32,
+    @location(2) gs: f32,
+    @location(3) he: f32,
+    @location(7) @interpolate(flat) ih: u32,
 #ifndef HAS_UNIFORM_u_fill_color
-    @location(4) fill_color: vec4<f32>,
+    @location(4) fc: vec4f,
 #endif
 #ifndef HAS_UNIFORM_u_halo_color
-    @location(5) halo_color: vec4<f32>,
+    @location(5) hc: vec4f,
 #endif
-    @location(9) @interpolate(flat) tex_origin: vec2<f32>,
+    @location(9) @interpolate(flat) to: vec2f,
 };
-
-@fragment
-fn main(in: FragmentInput) -> @location(0) vec4<f32> {
-    let drawable = drawableVector[globalIndex.value];
-#ifndef HAS_UNIFORM_u_fill_color
-    let fill_color = in.fill_color;
-#else
-    let fill_color = select(props.icon_fill_color, props.text_fill_color, drawable.is_text_prop != 0);
-#endif
-#ifndef HAS_UNIFORM_u_halo_color
-    let halo_color = in.halo_color;
-#else
-    let halo_color = select(props.icon_halo_color, props.text_halo_color, drawable.is_text_prop != 0);
-#endif
-#ifndef HAS_UNIFORM_u_opacity
-    let opacity = in.fade_opacity;
-#else
-    let opacity = select(props.icon_opacity, props.text_opacity, drawable.is_text_prop != 0) * in.fade_opacity;
-#endif
-
-    let color = select(fill_color, halo_color, in.is_halo != 0u);
-    let gamma_scaled = in.gamma_scaled;
-
-    // For halos, offset the inner edge outward to create the ring
-    var inner_edge = (256.0 - 64.0) / 256.0;
-    if (in.is_halo != 0u) {
-        inner_edge = inner_edge + gamma_scaled;
-    }
-
-    let sample = textureSample(texture, texture_sampler, atlas_pos(in.tex_origin, in.tex));
-    let dist = select(sample.a, sample.r, drawable.is_text_prop != 0);
-    var alpha = smoothstep(inner_edge - gamma_scaled, inner_edge + gamma_scaled, dist);
-
-    // When drawing halos, make the inside transparent so the fill can show through
-    if (in.is_halo != 0u) {
-        alpha = min(smoothstep(in.halo_edge - gamma_scaled, in.halo_edge + gamma_scaled, dist), 1.0 - alpha);
-    }
-
-    let coverage = alpha * opacity;
-    let outAlpha = color.a * coverage;
-
-    return vec4<f32>(color.rgb * coverage, outAlpha);
-}
+@fragment fn main(in: F) -> @location(0) vec4f {
 ",
-    ),
-    prelude: Some(
+        symbol_sdf_frag_unpack!(),
         r"
-const c_offscreen_degenerate_triangle_location: f32 = -2.0;
-const SDF_PX: f32 = 8.0;
-",
-    ),
+    let s = textureSample(texture, texture_sampler, atlas_pos(in.to, in.t));
+    return symbol_sdf_shade(select(s.a, s.r, tx), fc, hc, op, in.gs, in.he, in.ih);
+}
+"
+    )),
 };
 
 pub(crate) const SYMBOL_TEXT_AND_ICON: WgslSource = WgslSource {
-    vertex: Some(concat!(
-        unpack_opacity!(),
-        ground_visibility!(),
+    prelude: Some(SYMBOL_PRELUDE),
+    vertex: Some(mln_gfx::shader_wgsl!(
         r"
-struct VertexOutput {
-    @builtin(position) position: vec4<f32>,
-    @location(0) tex: vec2<f32>,
-    @location(1) fade_opacity: f32,
-    @location(2) gamma_scaled: f32,
-    @location(3) halo_edge: f32,
-    // Whether the quad is a halo's: the first instance's, where the draw
-    // draws halos, and the fill's otherwise.
-    @location(7) @interpolate(flat) is_halo: u32,
-    @location(4) is_icon: f32,
+struct V {
+    @builtin(position) position: vec4f,
+    @location(0) t: vec2f,
+    @location(1) fo: f32,
+    @location(2) gs: f32,
+    @location(3) he: f32,
+    @location(7) @interpolate(flat) ih: u32,
+    @location(4) ic: f32,
 #ifndef HAS_UNIFORM_u_fill_color
-    @location(5) fill_color: vec4<f32>,
+    @location(5) fc: vec4f,
 #endif
 #ifndef HAS_UNIFORM_u_halo_color
-    @location(6) halo_color: vec4<f32>,
+    @location(6) hc: vec4f,
 #endif
-    @location(10) @interpolate(flat) tex_origin: vec2<f32>,
+    @location(10) @interpolate(flat) to: vec2f,
 };
-
-const SDF = 1.0;
-const ICON = 0.0;
-
 @vertex
-fn main(in: VertexInput, @builtin(instance_index) instance_index: u32) -> VertexOutput {
-    var out: VertexOutput;
-
-    let drawable = drawableVector[globalIndex.value];
-
-    // How much of the symbol the ground in front of its anchor leaves.
-#ifdef TERRAIN
-    let ground_anchor = vec2<f32>(f32(in.pos_offset.x), f32(in.pos_offset.y)) + drawable.translation;
-    let ground_clip = projectTileWithElevation(ground_anchor, in.height_offset, projectionVector[globalIndex.value]);
-    let ground_visible = ground_visibility(ground_clip, paintParams.world_size.y / paintParams.pixel_ratio);
-#else
-    let ground_visible = 1.0;
-#endif
-
-    let fade_opacity = unpack_opacity(in.fade_opacity);
-    let fade_change = select(-paintParams.symbol_fade_change, paintParams.symbol_fade_change, fade_opacity.y > 0.5);
-    let fo = max(0.0, min(ground_visible, fade_opacity.x + fade_change));
-
+fn main(in: VertexInput, @builtin(instance_index) ii: u32) -> V {
+    var o: V;
+    let i = globalIndex.value; let d = drawableVector[i]; let pj = projectionVector[i];
+    let fo = sy_f(vec2f(in.pos_offset.xy), in.height_offset, in.fade_opacity, d, pj);
 #ifdef HAS_UNIFORM_u_opacity
-    let visibility = fo;
+    let vi = fo;
 #else
-    let opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
-    let visibility = min(fo, opacity);
+    let op = unpack_mix_float(in.opacity, d.opacity_t);
+    let vi = min(fo, op);
 #endif
-
-    // Cull vertices with zero opacity
-    if (visibility == 0.0) {
-        out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
-                                 c_offscreen_degenerate_triangle_location,
-                                 c_offscreen_degenerate_triangle_location, 1.0);
-        return out;
-    }
-
-    let a_pos = vec2<f32>(f32(in.pos_offset.x), f32(in.pos_offset.y));
-    let a_offset = vec2<f32>(f32(in.pos_offset.z), f32(in.pos_offset.w));
-
-    let a_tex = vec2<f32>(f32(in.data.x), f32(in.data.y));
-    let a_size = vec2<f32>(f32(in.data.z), f32(in.data.w));
-
-    let a_size_min = floor(a_size.x * 0.5);
-    let is_sdf = a_size.x - 2.0 * a_size_min;
-
-    let segment_angle = -in.projected_pos.z;
-
-    let size_zoom_constant = drawable.is_size_zoom_constant != 0;
-    let size_feature_constant = drawable.is_size_feature_constant != 0;
-    var size: f32;
-    if (!size_zoom_constant && !size_feature_constant) {
-        size = mix(a_size_min, a_size.y, drawable.size_t) / 128.0;
-    } else if (size_zoom_constant && !size_feature_constant) {
-        size = a_size_min / 128.0;
-    } else {
-        size = drawable.size;
-    }
-
-    let projection = projectionVector[globalIndex.value];
-    let translated_a_pos = a_pos + drawable.translation;
-    let projectedPoint = projectTileWithElevation(translated_a_pos, in.height_offset, projection);
-    if (drawable.pitch_with_map == 0) {
-        // A screen-aligned label puts its clip Z at 0 and W at 1 after dividing
-        // by the anchor's W, bypassing GPU near/far clipping. Drop anchors at
-        // or behind the camera (negative W would invert them into the sky), and
-        // anchors past the horizon: on the globe, sea-level anchors past the
-        // horizon plane (raised labels are left to placement's line-of-sight
-        // test); on a flat map, anchors past the far plane once the horizon is
-        // in view.
-#ifdef PROJECTION_GLOBE
-        let past_horizon = in.height_offset <= 0.0 && projectedPoint.z > projectedPoint.w;
-#else
-        let past_horizon = paintParams.shows_horizon != 0 && projectedPoint.z > projectedPoint.w;
-#endif
-        if (projectedPoint.w <= 0.0 || past_horizon) {
-            out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
-                                     c_offscreen_degenerate_triangle_location,
-                                     c_offscreen_degenerate_triangle_location, 1.0);
-            return out;
-        }
-    }
-    let camera_to_anchor_distance = projectedPoint.w;
-    let pitch_with_map = drawable.pitch_with_map != 0;
-    let distance_ratio = select(
-        paintParams.camera_to_center_distance / camera_to_anchor_distance,
-        camera_to_anchor_distance / paintParams.camera_to_center_distance,
-        pitch_with_map
-    );
-    let perspective_ratio = clamp(0.5 + 0.5 * distance_ratio, 0.0, 4.0);
-
-    if (drawable.is_offset == 0) {
-        size *= perspective_ratio;
-    }
-
-    let fontScale = size / 24.0;
-
-    var symbol_rotation = 0.0;
-    if (drawable.rotate_symbol != 0) {
-        let offsetProjectedPoint = projectTileWithElevation(translated_a_pos + vec2<f32>(1.0, 0.0), in.height_offset, projection);
-        let a = projectedPoint.xy / projectedPoint.w;
-        let b = offsetProjectedPoint.xy / offsetProjectedPoint.w;
-        symbol_rotation = atan2((b.y - a.y) / paintParams.aspect_ratio, b.x - a.x);
-    }
-
-    let angle_sin = sin(segment_angle + symbol_rotation);
-    let angle_cos = cos(segment_angle + symbol_rotation);
-    let rotation_matrix = mat2x2<f32>(angle_cos, -angle_sin, angle_sin, angle_cos);
-
-    var projected_pos: vec4<f32>;
-    if (drawable.is_along_line != 0 || drawable.is_variable_anchor != 0) {
-        // A glyph along a line stands at its own height, which the label's
-        // layout gives it; a label at a variable anchor at its anchor's.
-        let height = select(in.height_offset, in.projected_pos.w, drawable.is_along_line != 0);
-        projected_pos = vec4<f32>(in.projected_pos.xy, height, 1.0);
-    } else if (drawable.pitch_with_map != 0) {
-        projected_pos = drawable.label_plane_matrix * vec4<f32>(in.projected_pos.xy + drawable.translation, in.height_offset, 1.0);
-    } else {
-        projected_pos = drawable.label_plane_matrix * projectTileWithElevation(in.projected_pos.xy + drawable.translation, in.height_offset, projection);
-    }
-    let z = select(0.0, projected_pos.z / projected_pos.w, drawable.pitch_with_map != 0);
-
-    var projectionScaling = 1.0;
-#ifdef PROJECTION_GLOBE
-    if (drawable.pitch_with_map != 0 && drawable.is_along_line == 0) {
-        let anchor_pos_tile_y = (drawable.coord_matrix * vec4<f32>(projected_pos.xy / projected_pos.w, z, 1.0)).y;
-        projectionScaling = mix(projectionScaling, 1.0 / circumferenceRatioAtTileY(anchor_pos_tile_y, projection) * drawable.pitched_scale, projection.projection_transition);
-    }
-#endif
-    let pos_rot = a_offset / 32.0 * fontScale;
-    var position = drawable.coord_matrix * vec4<f32>(projected_pos.xy / projected_pos.w + rotation_matrix * pos_rot * projectionScaling, z, 1.0);
-    if (drawable.pitch_with_map != 0) {
-        position = projectTileWithElevation(position.xy, position.z, projection);
-    }
-    let gamma_scale = position.w;
-    let is_icon = select(1.0, 0.0, is_sdf == SDF);
-
-    out.position = applyLayerDepth(position, projection);
-
-    let inv_tex = 1.0 / select(drawable.texsize, drawable.texsize_icon, is_icon != 0.0);
-    let tex_origin = vec2<f32>(f32(in.tex_origin.x), f32(in.tex_origin.y));
-    out.tex = (a_tex - tex_origin) * inv_tex;
-    out.tex_origin = tex_origin * inv_tex;
-#ifdef HAS_UNIFORM_u_opacity
-    out.fade_opacity = fo;
-#else
-    out.fade_opacity = fo * opacity;
-#endif
-
-    // A glyph's edge's gamma, scaled by clip w, and the inner edge of its
-    // halo: the same over a quad but for the clip w, which interpolates
-    // linearly.
-#ifndef HAS_UNIFORM_u_halo_width
-    let halo_width = unpack_mix_float(in.halo_width, drawable.halo_width_t);
-#else
-    let halo_width = select(props.icon_halo_width, props.text_halo_width, drawable.is_text_prop != 0);
-#endif
-#ifndef HAS_UNIFORM_u_halo_blur
-    let halo_blur = unpack_mix_float(in.halo_blur, drawable.halo_blur_t);
-#else
-    let halo_blur = select(props.icon_halo_blur, props.text_halo_blur, drawable.is_text_prop != 0);
-#endif
-    let EDGE_GAMMA = 0.105 / paintParams.pixel_ratio;
-    out.is_halo = select(0u, 1u, drawable.draws_halo != 0 && instance_index == 0u);
-    let halo_blur_gamma = select(0.0, halo_blur * 1.19 / SDF_PX, out.is_halo != 0u);
-    out.gamma_scaled = (halo_blur_gamma + EDGE_GAMMA) / (fontScale * drawable.gamma_scale) * gamma_scale;
-    out.halo_edge = (6.0 - halo_width / fontScale) / SDF_PX;
-    out.is_icon = is_icon;
-
-#ifndef HAS_UNIFORM_u_fill_color
-    out.fill_color = unpack_mix_color(in.fill_color, drawable.fill_color_t);
-#endif
-#ifndef HAS_UNIFORM_u_halo_color
-    out.halo_color = unpack_mix_color(in.halo_color, drawable.halo_color_t);
-#endif
-
-    return out;
-}
+    if (vi == 0.0) { o.position = vec4f(-2.0, -2.0, -2.0, 1.0); return o; }
+    let g = sy_g(in.pos_offset, in.data, vec2f(0.0), vec2f(0.0), in.projected_pos, in.tex_origin, in.height_offset, d, pj, 2u);
+    o.position = g.position; if (g.cu) { return o; }
+    o.t = g.t; o.to = g.to; o.ic = g.ic;
 ",
+        symbol_sdf_tail!(),
+        "return o; }\n"
     )),
-    fragment: Some(
+    fragment: Some(mln_gfx::shader_wgsl!(
         r"
-struct FragmentInput {
-    @location(0) tex: vec2<f32>,
-    @location(1) fade_opacity: f32,
-    @location(2) gamma_scaled: f32,
-    @location(3) halo_edge: f32,
-    @location(7) @interpolate(flat) is_halo: u32,
-    @location(4) is_icon: f32,
+struct F {
+    @location(0) t: vec2f,
+    @location(1) fo: f32,
+    @location(2) gs: f32,
+    @location(3) he: f32,
+    @location(7) @interpolate(flat) ih: u32,
+    @location(4) ic: f32,
 #ifndef HAS_UNIFORM_u_fill_color
-    @location(5) fill_color: vec4<f32>,
+    @location(5) fc: vec4f,
 #endif
 #ifndef HAS_UNIFORM_u_halo_color
-    @location(6) halo_color: vec4<f32>,
+    @location(6) hc: vec4f,
 #endif
-    @location(10) @interpolate(flat) tex_origin: vec2<f32>,
+    @location(10) @interpolate(flat) to: vec2f,
 };
-
-@fragment
-fn main(in: FragmentInput) -> @location(0) vec4<f32> {
-    let drawable = drawableVector[globalIndex.value];
-#ifndef HAS_UNIFORM_u_fill_color
-    let fill_color = in.fill_color;
-#else
-    let fill_color = select(props.icon_fill_color, props.text_fill_color, drawable.is_text_prop != 0);
-#endif
-#ifndef HAS_UNIFORM_u_halo_color
-    let halo_color = in.halo_color;
-#else
-    let halo_color = select(props.icon_halo_color, props.text_halo_color, drawable.is_text_prop != 0);
-#endif
-#ifndef HAS_UNIFORM_u_opacity
-    let opacity = in.fade_opacity;
-#else
-    let opacity = select(props.icon_opacity, props.text_opacity, drawable.is_text_prop != 0) * in.fade_opacity;
-#endif
-
-    if (in.is_icon != 0.0) {
-        let alpha = opacity;
-        let iconSample = textureSampleLevel(texture_icon, texture_icon_sampler, atlas_pos(in.tex_origin, in.tex), 0.0);
-        return iconSample * alpha;
-    }
-
-    let color = select(fill_color, halo_color, in.is_halo != 0u);
-    let gamma_scaled = in.gamma_scaled;
-
-    // For halos, offset the inner edge outward to create the ring
-    var inner_edge = (256.0 - 64.0) / 256.0;
-    if (in.is_halo != 0u) {
-        inner_edge = inner_edge + gamma_scaled;
-    }
-
-    let sample = textureSampleLevel(texture, texture_sampler, atlas_pos(in.tex_origin, in.tex), 0.0);
-    let dist = select(sample.a, sample.r, drawable.is_text_prop != 0);
-    var alpha = smoothstep(inner_edge - gamma_scaled, inner_edge + gamma_scaled, dist);
-
-    // When drawing halos, make the inside transparent so the fill can show through
-    if (in.is_halo != 0u) {
-        alpha = min(smoothstep(in.halo_edge - gamma_scaled, in.halo_edge + gamma_scaled, dist), 1.0 - alpha);
-    }
-
-    let coverage = alpha * opacity;
-    let outAlpha = color.a * coverage;
-
-    return vec4<f32>(color.rgb * coverage, outAlpha);
-}
+@fragment fn main(in: F) -> @location(0) vec4f {
 ",
-    ),
-    prelude: Some(
+        symbol_sdf_frag_unpack!(),
         r"
-const c_offscreen_degenerate_triangle_location: f32 = -2.0;
-const SDF_PX: f32 = 8.0;
-",
-    ),
+    let p = atlas_pos(in.to, in.t);
+    if (in.ic != 0.0) { return textureSampleLevel(texture_icon, texture_icon_sampler, p, 0.0) * op; }
+    let s = textureSampleLevel(texture, texture_sampler, p, 0.0);
+    return symbol_sdf_shade(select(s.a, s.r, tx), fc, hc, op, in.gs, in.he, in.ih);
+}
+"
+    )),
 };

@@ -23,7 +23,9 @@ use mln_style::tile_id::CanonicalTileID;
 use crate::image::image_store::{ImageDependencies, ImageType};
 use crate::layer::bucket::Bucket;
 use crate::layer::bucket_parameters::BucketParameters;
-use crate::layer::filter_groups::{FilterGroups, Selected, SelectedIter};
+use crate::layer::filter_groups::FilterGroups;
+#[cfg(not(target_family = "wasm"))]
+use crate::layer::filter_groups::{Selected, SelectedIter};
 use crate::layer::layer_resource::LayoutResourceKey;
 use crate::layer::layer_type::EvaluatedLayer;
 use crate::layer::paint_property_binder::{LayerBinders, PaintBinders, PatternLayerMap};
@@ -58,10 +60,56 @@ pub trait Layout<T: StyleLayerType>: Send + Sized + 'static {
     fn build(self, cx: &mut BuildCx<'_, T>) -> Result<Option<Self::Bucket>, Error>;
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn select_for_leader<'a>(
+    parameters: &mut LayoutParameters<'a>,
+    source_layer: &str,
+    filter: &'a Filter,
+    layer: &TileLayer<'_>,
+    context: EvaluationContext<'a>,
+) -> Selection<'a> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let passes = |feature: &dyn GeometryTileFeature| {
+            filter.evaluate(&EvaluationContext { feature: Some(feature), ..context })
+        };
+        let selected = parameters.filter_groups.select(source_layer, layer, filter, &context, passes);
+        Selection { selected, filter, context }
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (parameters, source_layer, layer);
+        Selection { filter, context }
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn empty_image_positions() -> &'static ImagePositions {
+    static NONE: crate::exec::sync::LazyLock<ImagePositions> =
+        crate::exec::sync::LazyLock::new(ImagePositions::default);
+    &NONE
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn layout_evaluation_parameters(parameters: &BucketParameters) -> PropertyEvaluationParameters {
+    let mut eval = PropertyEvaluationParameters::new(f64::from(parameters.tile_id.overscaled_z));
+    eval.global_state = parameters.global_state.clone();
+    eval.canonical = Some(parameters.tile_id.canonical);
+    eval
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn layout_filter_context(parameters: &BucketParameters) -> EvaluationContext<'_> {
+    EvaluationContext::new(f64::from(parameters.tile_id.overscaled_z))
+        .with_canonical_tile_id(Some(&parameters.tile_id.canonical))
+        .with_world(Some(&parameters.world))
+        .with_global_state(parameters.global_state.as_deref())
+}
+
 /// The layer `name` of `layers`. The worker only creates layouts for layers
 /// the data has, so neither error is expected.
 pub(crate) fn source_layer<'a>(layers: &'a dyn LayerSource, name: &str) -> Result<TileLayer<'a>, Error> {
-    layers.layer(name)?.ok_or_else(|| Error::failed(format!("the tile data has no layer {name:?}")))
+    layers.layer(name)?.ok_or_else(|| crate::eng_err!(Failed, format!("the tile data has no layer {name:?}")))
 }
 
 /// What a tile's layouts read apart from their group, and where they record
@@ -81,6 +129,7 @@ pub struct LayoutParameters<'a> {
     /// Where `image` expressions record the images not in `available_images`.
     pub(crate) unavailable_images: &'a UnavailableImages,
     /// The tile's feature groups, shared by the layouts' filters.
+    #[cfg_attr(target_family = "wasm", expect(dead_code, reason = "feature grouping is native-only"))]
     pub(crate) filter_groups: &'a mut FilterGroups,
 }
 
@@ -139,10 +188,7 @@ impl<'a, T: StyleLayerType> LayoutCx<'a, T> {
     /// style's global state.
     #[must_use]
     pub fn parameters(&self) -> PropertyEvaluationParameters {
-        let mut parameters = PropertyEvaluationParameters::new(self.zoom());
-        parameters.global_state = self.global_state().cloned();
-        parameters.canonical = Some(self.tile().canonical);
-        parameters
+        layout_evaluation_parameters(self.parameters.bucket_parameters)
     }
 
     /// The style's font faces, which draw text in the scripts of their
@@ -185,11 +231,7 @@ impl<'a, T: StyleLayerType> LayoutCx<'a, T> {
     /// tile's zoom, id and world and the style's global state.
     #[must_use]
     pub fn filter_context(&self) -> EvaluationContext<'a> {
-        let parameters = self.parameters.bucket_parameters;
-        EvaluationContext::new(self.zoom())
-            .with_canonical_tile_id(Some(&parameters.tile_id.canonical))
-            .with_world(Some(&parameters.world))
-            .with_global_state(parameters.global_state.as_deref())
+        layout_filter_context(self.parameters.bucket_parameters)
     }
 
     /// The features of `layer`, the tile's source layer, that the leader's
@@ -199,11 +241,7 @@ impl<'a, T: StyleLayerType> LayoutCx<'a, T> {
     pub fn select(&mut self, layer: &TileLayer<'_>, context: EvaluationContext<'a>) -> Selection<'a> {
         let leader = &self.layers[0].style;
         let filter = leader.filter.tile_filter();
-        let passes = |feature: &dyn GeometryTileFeature| {
-            filter.evaluate(&EvaluationContext { feature: Some(feature), ..context })
-        };
-        let selected = self.parameters.filter_groups.select(&leader.source_layer, layer, filter, &context, passes);
-        Selection { selected, filter, context }
+        select_for_leader(&mut self.parameters, &leader.source_layer, filter, layer, context)
     }
 
     /// Asks for the style's image `id`, as `kind`, unless it is asked for.
@@ -224,13 +262,19 @@ impl<'a, T: StyleLayerType> LayoutCx<'a, T> {
 pub struct Selection<'a> {
     /// Which features matched where feature groups or an equality index
     /// answered the filter; `None` where it evaluates each feature.
+    #[cfg(not(target_family = "wasm"))]
     selected: Option<Selected>,
     filter: &'a Filter,
     context: EvaluationContext<'a>,
 }
 
 /// Iterates candidate feature indices of a [`Selection`] in ascending order.
+#[cfg(not(target_family = "wasm"))]
 pub struct Candidates<'a>(SelectedIter<'a>);
+
+/// Iterates candidate feature indices of a [`Selection`] in ascending order.
+#[cfg(target_family = "wasm")]
+pub struct Candidates<'a>(std::ops::Range<usize>, std::marker::PhantomData<&'a ()>);
 
 impl Iterator for Candidates<'_> {
     type Item = usize;
@@ -246,16 +290,25 @@ impl Selection<'_> {
     /// ascending order, skipping features already rejected by feature groups
     /// or an equality index.
     #[inline]
+    #[cfg_attr(target_family = "wasm", expect(clippy::unused_self, reason = "feature grouping is native-only"))]
     pub fn candidates(&self, len: usize) -> Candidates<'_> {
-        Candidates(match &self.selected {
-            Some(selected) => selected.candidates(len),
-            None => SelectedIter::Range(0..len),
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            Candidates(match &self.selected {
+                Some(selected) => selected.candidates(len),
+                None => SelectedIter::Range(0..len),
+            })
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            Candidates(0..len, std::marker::PhantomData)
+        }
     }
 
     /// The indexes of the selected features of `layer`, in feature order,
     /// decoding only those that the filter evaluates.
     pub fn indexes(&self, layer: &TileLayer<'_>) -> Result<Vec<usize>, Error> {
+        #[cfg(not(target_family = "wasm"))]
         if let Some(selected) = &self.selected {
             return Ok(selected.candidates(layer.len()).collect());
         }
@@ -272,8 +325,17 @@ impl Selection<'_> {
     /// that its feature group's evaluation rejected, which needn't decode.
     #[inline]
     #[must_use]
+    #[cfg_attr(target_family = "wasm", expect(clippy::unused_self, reason = "feature grouping is native-only"))]
     pub fn may_select(&self, index: usize) -> bool {
-        self.selected.as_ref().is_none_or(|selected| selected.contains(index))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.selected.as_ref().is_none_or(|selected| selected.contains(index))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = index;
+            true
+        }
     }
 
     /// Whether the filter selects `feature`, a feature that it
@@ -281,7 +343,14 @@ impl Selection<'_> {
     #[inline]
     #[must_use]
     pub fn selects(&self, feature: &dyn GeometryTileFeature) -> bool {
-        self.selected.is_some() || self.evaluates(feature)
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.selected.is_some() || self.evaluates(feature)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.evaluates(feature)
+        }
     }
 
     /// Whether the filter selects `feature`, evaluated on it: for a feature
@@ -375,8 +444,10 @@ impl<'a, T: StyleLayerType> BuildCx<'a, T> {
     /// Where the resolved patterns are, or none.
     #[must_use]
     pub fn pattern_positions(&self) -> &'a ImagePositions {
-        static NONE: std::sync::LazyLock<ImagePositions> = std::sync::LazyLock::new(ImagePositions::default);
-        self.resolved.map_or(&NONE, |resolved| &resolved.patterns)
+        match self.resolved {
+            Some(resolved) => &resolved.patterns,
+            None => empty_image_positions(),
+        }
     }
 
     /// The tile's source layer.
@@ -411,8 +482,7 @@ impl<'a, T: StyleLayerType> BuildCx<'a, T> {
         patterns: Option<&PatternLayerMap>,
     ) {
         static NO_SECTION: Value = Value::Null;
-        let no_patterns = ImagePositions::default();
-        let positions = if patterns.is_some() { self.pattern_positions() } else { &no_patterns };
+        let positions = if patterns.is_some() { self.pattern_positions() } else { empty_image_positions() };
         let section = section.unwrap_or(&NO_SECTION);
         binders.populate(feature, vertices, index, positions, patterns, self.canonical(), self.world(), section);
     }

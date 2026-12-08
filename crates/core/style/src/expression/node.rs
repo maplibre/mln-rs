@@ -38,12 +38,14 @@ use crate::expression::forms::slice::Slice;
 use crate::expression::forms::step::Step;
 use crate::expression::forms::within::Within;
 use crate::expression::type_::Type;
-use crate::expression::value::{Value, hash_value, type_of};
+use crate::expression::value::{Value, hash_value};
 use crate::expression::{Dependency, EvalResult, EvaluationContext, EvaluationError, EvaluationResult};
-use crate::feature::{Value as FeatureValue, ValueRef as FeatureValueRef};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::feature::ValueRef as FeatureValueRef;
+use crate::feature::{Value as FeatureValue, ValueObject};
 
 /// The kinds of expression node. Each holds its own operands.
-#[derive(Clone, PartialEq, mln_wire::Wire)]
+#[derive(PartialEq)]
 pub(crate) enum Node {
     Literal(Box<Literal>),
     Compound(Box<CompoundExpression>),
@@ -56,7 +58,7 @@ pub(crate) enum Node {
     In(Box<In>),
     IndexOf(Box<IndexOf>),
     Slice(Box<Slice>),
-    Length(Box<Expr>),
+    Length(Expr),
     Case(Box<Case>),
     Coalesce(Box<Coalesce>),
     Match(Box<Match>),
@@ -66,36 +68,37 @@ pub(crate) enum Node {
     Var(Box<Var>),
     Collator(Box<CollatorExpression>),
     Format(Box<FormatExpression>),
-    Image(Box<ImageExpression>),
+    Image(ImageExpression),
     NumberFormat(Box<NumberFormat>),
     Within(Box<Within>),
     Distance(Box<Distance>),
-    Semiliteral(Box<Semiliteral>),
+    Semiliteral(Semiliteral),
     FormatSectionOverride(Box<FormatSectionOverride>),
 }
 
 /// A parsed, type-checked expression.
 #[derive(Clone)]
 pub struct Expr {
-    node: Node,
+    node: Arc<Node>,
     /// The inputs of the node and its operands.
     deps: Dependency,
 }
 
-/// An expression crosses as its node tree; its dependencies follow from it.
+/// An expression crosses as its expected type and serialized value (via
+/// `crate::wire`).
 impl mln_wire::Wire for Expr {
     fn write(&self, w: &mut mln_wire::Writer<'_>) {
-        self.node.write(w);
+        crate::wire::write_expr(self, w);
     }
 
     fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
-        Node::read(r).map(Expr::new)
+        crate::wire::read_expr(r)
     }
 }
 
 impl PartialEq for Expr {
     fn eq(&self, other: &Self) -> bool {
-        self.node == other.node
+        Arc::ptr_eq(&self.node, &other.node) || *self.node == *other.node
     }
 }
 
@@ -117,14 +120,14 @@ pub(crate) trait Output<'e>: Sized {
 
     /// Converts a borrowed feature value without allocating a [`Value`], or
     /// returns `None` on type mismatch.
+    #[cfg(not(target_arch = "wasm32"))]
     fn from_feature(value: FeatureValueRef<'_>) -> Option<Self>;
 }
 
+#[cold]
+#[inline(never)]
 fn wrong_type(expected: &str, value: &Value) -> EvaluationError {
-    EvaluationError::new(format!(
-        "Expected value to be of type {expected}, but found {} instead.",
-        crate::expression::type_::to_string(&type_of(value))
-    ))
+    EvaluationError::expected_type_of(expected, value)
 }
 
 impl<'e> Output<'e> for f64 {
@@ -137,6 +140,7 @@ impl<'e> Output<'e> for f64 {
             other => Err(wrong_type("number", &other)),
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
     fn from_feature(value: FeatureValueRef<'_>) -> Option<Self> {
         match value {
             FeatureValueRef::Double(n) => Some(n),
@@ -157,6 +161,7 @@ impl<'e> Output<'e> for bool {
             other => Err(wrong_type("boolean", &other)),
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
     fn from_feature(value: FeatureValueRef<'_>) -> Option<Self> {
         match value {
             FeatureValueRef::Bool(b) => Some(b),
@@ -175,6 +180,7 @@ impl<'e> Output<'e> for Cow<'e, str> {
             other => Err(wrong_type("string", &other)),
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
     fn from_feature(value: FeatureValueRef<'_>) -> Option<Self> {
         match value {
             FeatureValueRef::String(s) => Some(Cow::Owned(s.to_owned())),
@@ -193,6 +199,7 @@ impl<'e> Output<'e> for Color {
             other => Err(wrong_type("color", &other)),
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
     fn from_feature(_: FeatureValueRef<'_>) -> Option<Self> {
         None
     }
@@ -205,6 +212,7 @@ impl<'e> Output<'e> for Value {
     fn from_value(value: Value) -> EvalResult<Self> {
         Ok(value)
     }
+    #[cfg(not(target_arch = "wasm32"))]
     fn from_feature(value: FeatureValueRef<'_>) -> Option<Self> {
         Some(crate::expression::value::from_feature_value_ref(value))
     }
@@ -220,7 +228,7 @@ impl Expr {
     pub(crate) fn new(node: Node) -> Self {
         let mut deps = node.own_dependencies();
         node.each_child(&mut |child| deps |= child.deps);
-        Expr { node, deps }
+        Expr { node: Arc::new(node), deps }
     }
 
     pub(crate) fn node(&self) -> &Node {
@@ -248,7 +256,7 @@ impl Expr {
     /// The operands of `["all", ...]`, if the expression is one.
     #[must_use]
     pub fn as_all(&self) -> Option<&[Expr]> {
-        match &self.node {
+        match &*self.node {
             Node::All(inputs) => Some(inputs),
             _ => None,
         }
@@ -257,7 +265,12 @@ impl Expr {
     /// Whether the node's static type equals `ty`, without cloning `Type`.
     #[must_use]
     pub(crate) fn has_type(&self, ty: &Type) -> bool {
-        match &self.node {
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.ty() == *ty
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        match &*self.node {
             Node::Literal(l) => l.ty() == ty,
             Node::Compound(c) => &c.overload().result == ty,
             Node::Assertion(a) => a.ty() == ty,
@@ -285,7 +298,7 @@ impl Expr {
     /// The node's static type.
     #[must_use]
     pub fn ty(&self) -> Type {
-        match &self.node {
+        match &*self.node {
             Node::Literal(l) => l.ty().clone(),
             Node::Compound(c) => c.overload().result.clone(),
             Node::Assertion(a) => a.ty().clone(),
@@ -332,7 +345,7 @@ impl Expr {
     /// other node.
     #[must_use]
     pub fn literal_value(&self) -> Option<&Value> {
-        match &self.node {
+        match &*self.node {
             Node::Literal(l) => Some(l.value()),
             _ => None,
         }
@@ -341,7 +354,7 @@ impl Expr {
     /// The expression's name in the style specification.
     #[must_use]
     pub fn operator(&self) -> &str {
-        match &self.node {
+        match &*self.node {
             Node::Literal(_) => "literal",
             Node::Compound(c) => c.overload().name(),
             Node::Assertion(a) => a.operator(),
@@ -376,26 +389,37 @@ impl Expr {
     /// to an expression that evaluates alike.
     #[must_use]
     pub fn serialize(&self) -> FeatureValue {
-        match &self.node {
-            Node::Literal(l) => l.serialize(),
-            Node::Compound(c) => c.serialize(),
-            Node::Assertion(a) => a.serialize(),
-            Node::Coercion(c) => c.serialize(),
-            Node::Comparison(c) => c.serialize(),
-            Node::Interpolate(i) => i.serialize(),
-            Node::Step(s) => s.serialize(),
-            Node::Match(m) => m.serialize(),
-            Node::Let(l) => l.serialize(),
-            Node::Var(v) => v.serialize(),
-            Node::Collator(c) => c.serialize(),
-            Node::Format(f) => f.serialize(),
-            Node::Image(i) => i.serialize(),
-            Node::NumberFormat(n) => n.serialize(),
-            Node::Within(w) => w.serialize(),
-            Node::Distance(d) => d.serialize(),
-            Node::Semiliteral(s) => s.serialize(),
-            Node::FormatSectionOverride(o) => o.serialize(),
-            Node::All(_)
+        match &*self.node {
+            Node::Literal(l) => return l.serialize(),
+            Node::Coercion(c) => return c.serialize(),
+            _ => {}
+        }
+        let mut serialized = vec![FeatureValue::String(self.operator().to_owned())];
+        match &*self.node {
+            Node::Assertion(a) => a.serialize_args(&mut serialized),
+            Node::Interpolate(i) => i.serialize_args(&mut serialized),
+            Node::Step(s) => s.serialize_args(&mut serialized),
+            Node::Match(m) => m.serialize_args(&mut serialized),
+            Node::Let(l) => l.serialize_args(&mut serialized),
+            Node::Var(v) => serialized.push(FeatureValue::String(v.name().to_owned())),
+            Node::Collator(c) => c.serialize_args(&mut serialized),
+            Node::Format(f) => f.serialize_args(&mut serialized),
+            Node::NumberFormat(n) => n.serialize_args(&mut serialized),
+            Node::Within(w) => serialized.push(w.source_value()),
+            Node::Distance(d) => serialized.push(d.source_value()),
+            Node::Semiliteral(s) => {
+                let mut elems = Vec::with_capacity(s.elements().len());
+                for elem in s.elements() {
+                    elems.push(elem.serialize());
+                }
+                serialized.push(FeatureValue::Array(elems));
+            }
+            Node::Literal(_) | Node::Coercion(_) => {}
+            Node::Compound(_)
+            | Node::Comparison(_)
+            | Node::Image(_)
+            | Node::FormatSectionOverride(_)
+            | Node::All(_)
             | Node::Any(_)
             | Node::At(_)
             | Node::In(_)
@@ -403,14 +427,10 @@ impl Expr {
             | Node::Case(_)
             | Node::Coalesce(_)
             | Node::IndexOf(_)
-            | Node::Slice(_) => self.default_serialize(),
+            | Node::Slice(_) => {
+                self.each_child(&mut |child| serialized.push(child.serialize()));
+            }
         }
-    }
-
-    /// The operator followed by each operand, serialized.
-    pub(crate) fn default_serialize(&self) -> FeatureValue {
-        let mut serialized = vec![FeatureValue::String(self.operator().to_owned())];
-        self.each_child(&mut |child| serialized.push(child.serialize()));
         FeatureValue::Array(serialized)
     }
 
@@ -418,7 +438,7 @@ impl Expr {
     /// A `None` entry means the complete set is statically undecidable.
     #[must_use]
     pub fn possible_outputs(&self) -> Vec<Option<Value>> {
-        match &self.node {
+        match &*self.node {
             Node::Literal(l) => vec![Some(l.value().clone())],
             Node::Compound(c) => {
                 if c.overload().result == Type::Error {
@@ -437,7 +457,7 @@ impl Expr {
             | Node::Match(_)
             | Node::Step(_) => {
                 let mut result = Vec::new();
-                match &self.node {
+                match &*self.node {
                     Node::Case(c) => c.each_output(&mut |e| result.extend(e.possible_outputs())),
                     Node::Match(m) => m.each_output(&mut |e| result.extend(e.possible_outputs())),
                     Node::Step(s) => s.each_output(&mut |e| result.extend(e.possible_outputs())),
@@ -454,8 +474,8 @@ impl Expr {
     /// hash alike.
     pub fn hash_structure(&self, state: &mut dyn Hasher) {
         let mut state = state;
-        discriminant(&self.node).hash(&mut state);
-        match &self.node {
+        discriminant(&*self.node).hash(&mut state);
+        match &*self.node {
             Node::Literal(l) => hash_value(l.value(), state),
             Node::Compound(c) => c.overload().name().hash(&mut state),
             Node::Comparison(c) => c.operator().hash(&mut state),
@@ -468,7 +488,7 @@ impl Expr {
 
     /// The node as a compound expression, if it is one.
     pub(crate) fn as_compound(&self) -> Option<&CompoundExpression> {
-        match &self.node {
+        match &*self.node {
             Node::Compound(c) => Some(c),
             _ => None,
         }
@@ -480,7 +500,7 @@ impl Expr {
     /// the literal.
     #[must_use]
     pub fn as_equality(&self) -> Option<(&Expr, &Value)> {
-        match &self.node {
+        match &*self.node {
             Node::Comparison(c) => c.as_equality(),
             _ => None,
         }
@@ -502,7 +522,7 @@ impl Expr {
     /// The node as an `interpolate` expression, if it is one.
     #[must_use]
     pub fn as_interpolate(&self) -> Option<&Interpolate> {
-        match &self.node {
+        match &*self.node {
             Node::Interpolate(i) => Some(i),
             _ => None,
         }
@@ -511,7 +531,7 @@ impl Expr {
     /// The node as a `format` expression, if it is one.
     #[must_use]
     pub fn as_format(&self) -> Option<&FormatExpression> {
-        match &self.node {
+        match &*self.node {
             Node::Format(f) => Some(f),
             _ => None,
         }
@@ -520,7 +540,7 @@ impl Expr {
     /// The node as a `format-section-override`, if it is one.
     #[must_use]
     pub fn as_format_section_override(&self) -> Option<&FormatSectionOverride> {
-        match &self.node {
+        match &*self.node {
             Node::FormatSectionOverride(o) => Some(o),
             _ => None,
         }
@@ -528,16 +548,28 @@ impl Expr {
 
     /// Evaluates the expression to a value of its type.
     pub fn evaluate(&self, cx: &EvaluationContext<'_>) -> EvaluationResult {
-        match &self.node {
+        match &*self.node {
             Node::Literal(l) => Ok(l.value().clone()),
             Node::Compound(c) => c.evaluate(cx),
             Node::Assertion(a) => a.evaluate(cx),
             Node::Coercion(c) => c.evaluate(cx),
             Node::Comparison(c) => c.eval_bool(cx).map(Value::Bool),
-            Node::All(_) | Node::Any(_) | Node::In(_) | Node::Within(_) => self.eval_bool(cx).map(Value::Bool),
-            Node::IndexOf(_) | Node::Length(_) | Node::Distance(_) => self.eval_num(cx).map(Value::Number),
-            Node::NumberFormat(_) => self.eval_str(cx).map(|s| Value::String(s.into_owned())),
-            Node::FormatSectionOverride(_) => self.eval_color(cx).map(Value::Color),
+            Node::All(inputs) | Node::Any(inputs) => {
+                let short_circuit = matches!(&*self.node, Node::Any(_));
+                for input in inputs {
+                    if input.eval_bool(cx)? == short_circuit {
+                        return Ok(Value::Bool(short_circuit));
+                    }
+                }
+                Ok(Value::Bool(!short_circuit))
+            }
+            Node::In(i) => i.eval_bool(cx).map(Value::Bool),
+            Node::Within(w) => Ok(Value::Bool(w.eval_bool(cx))),
+            Node::IndexOf(i) => i.eval_num(cx).map(Value::Number),
+            Node::Length(input) => crate::expression::forms::length::evaluate(input, cx).map(Value::Number),
+            Node::Distance(d) => d.eval_num(cx).map(Value::Number),
+            Node::NumberFormat(n) => n.eval_str(cx).map(Value::String),
+            Node::FormatSectionOverride(o) => o.eval_color(cx).map(Value::Color),
             Node::At(a) => a.evaluate(cx),
             Node::Slice(s) => s.evaluate(cx),
             Node::Case(c) => c.eval::<Value>(cx),
@@ -560,6 +592,11 @@ impl Expr {
     /// for the other types. Wherever `evaluate` gives a value of the type,
     /// this gives the same value.
     pub fn evaluate_typed(&self, cx: &EvaluationContext<'_>) -> EvaluationResult {
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.evaluate(cx)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         if self.has_type(&Type::Number) {
             self.eval_num(cx).map(Value::Number)
         } else if self.has_type(&Type::Boolean) {
@@ -575,16 +612,23 @@ impl Expr {
 
     /// [`evaluate`](Self::evaluate), borrowing a literal's value instead of
     /// cloning it.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn evaluate_ref<'e>(&'e self, cx: &EvaluationContext<'_>) -> EvalResult<Cow<'e, Value>> {
-        match &self.node {
+        match &*self.node {
             Node::Literal(l) => Ok(Cow::Borrowed(l.value())),
             _ => self.evaluate(cx).map(Cow::Owned),
         }
     }
 
     /// Evaluates a number-typed expression.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn eval_num(&self, cx: &EvaluationContext<'_>) -> EvalResult<f64> {
-        match &self.node {
+        #[cfg(target_arch = "wasm32")]
+        {
+            via_value(self, cx)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        match &*self.node {
             Node::Literal(l) => match l.value() {
                 Value::Number(n) => Ok(*n),
                 other => f64::from_value(other.clone()),
@@ -607,8 +651,14 @@ impl Expr {
     }
 
     /// Evaluates a boolean-typed expression, such as a filter.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn eval_bool(&self, cx: &EvaluationContext<'_>) -> EvalResult<bool> {
-        match &self.node {
+        #[cfg(target_arch = "wasm32")]
+        {
+            via_value(self, cx)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        match &*self.node {
             Node::Literal(l) => match l.value() {
                 Value::Bool(b) => Ok(*b),
                 other => bool::from_value(other.clone()),
@@ -646,8 +696,14 @@ impl Expr {
     }
 
     /// Evaluates a string-typed expression, borrowing a literal's string.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn eval_str<'e>(&'e self, cx: &EvaluationContext<'_>) -> EvalResult<Cow<'e, str>> {
-        match &self.node {
+        #[cfg(target_arch = "wasm32")]
+        {
+            via_value(self, cx)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        match &*self.node {
             Node::Literal(l) => match l.value() {
                 Value::String(s) => Ok(Cow::Borrowed(s)),
                 other => Cow::from_value(other.clone()),
@@ -667,8 +723,14 @@ impl Expr {
     }
 
     /// Evaluates a color-typed expression.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn eval_color(&self, cx: &EvaluationContext<'_>) -> EvalResult<Color> {
-        match &self.node {
+        #[cfg(target_arch = "wasm32")]
+        {
+            via_value(self, cx)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        match &*self.node {
             Node::Literal(l) => match l.value() {
                 Value::Color(c) => Ok(*c),
                 other => Color::from_value(other.clone()),
@@ -703,32 +765,46 @@ impl Node {
     }
 
     fn each_child<'a>(&'a self, visit: &mut dyn FnMut(&'a Expr)) {
-        match self {
-            Node::Literal(_) | Node::Var(_) | Node::Within(_) | Node::Distance(_) => {}
-            Node::FormatSectionOverride(o) => o.each_child(visit),
-            Node::Compound(c) => c.args().iter().for_each(visit),
-            Node::Assertion(a) => a.inputs().iter().for_each(visit),
-            Node::Coercion(c) => c.inputs().iter().for_each(visit),
-            Node::Comparison(c) => c.each_child(visit),
-            Node::All(inputs) | Node::Any(inputs) => inputs.iter().for_each(visit),
-            Node::At(a) => a.each_child(visit),
-            Node::In(i) => i.each_child(visit),
-            Node::IndexOf(i) => i.each_child(visit),
-            Node::Slice(s) => s.each_child(visit),
-            Node::Length(input) => visit(input),
-            Node::Case(c) => c.each_child(visit),
-            Node::Coalesce(c) => c.args().iter().for_each(visit),
-            Node::Match(m) => m.each_child(visit),
-            Node::Step(s) => s.each_child(visit),
-            Node::Interpolate(i) => i.each_child(visit),
-            Node::Let(l) => l.each_child(visit),
-            Node::Collator(c) => c.each_child(visit),
-            Node::Format(f) => f.each_child(visit),
-            Node::Image(i) => visit(i.image_id()),
-            Node::NumberFormat(n) => n.each_child(visit),
-            Node::Semiliteral(s) => s.elements().iter().for_each(visit),
+        let slice: &[Expr] = match self {
+            Node::Literal(_) | Node::Var(_) | Node::Within(_) | Node::Distance(_) => return,
+            Node::FormatSectionOverride(o) => return o.each_child(visit),
+            Node::Compound(c) => c.args(),
+            Node::Assertion(a) => a.inputs(),
+            Node::Coercion(c) => c.inputs(),
+            Node::All(inputs) | Node::Any(inputs) => inputs,
+            Node::Coalesce(c) => c.args(),
+            Node::Semiliteral(s) => s.elements(),
+            Node::Length(input) => std::slice::from_ref(input),
+            Node::Image(i) => std::slice::from_ref(i.image_id()),
+            Node::Comparison(c) => return c.each_child(visit),
+            Node::At(a) => return a.each_child(visit),
+            Node::In(i) => return i.each_child(visit),
+            Node::IndexOf(i) => return i.each_child(visit),
+            Node::Slice(s) => return s.each_child(visit),
+            Node::Case(c) => return c.each_child(visit),
+            Node::Match(m) => return m.each_child(visit),
+            Node::Step(s) => return s.each_child(visit),
+            Node::Interpolate(i) => return i.each_child(visit),
+            Node::Let(l) => return l.each_child(visit),
+            Node::Collator(c) => return c.each_child(visit),
+            Node::Format(f) => return f.each_child(visit),
+            Node::NumberFormat(n) => return n.each_child(visit),
+        };
+        for child in slice {
+            visit(child);
         }
     }
+}
+
+/// Builds a serialized JSON object from optional expression options.
+pub(crate) fn serialize_options(entries: &[(&str, Option<&Expr>)]) -> FeatureValue {
+    let mut options = ValueObject::new();
+    for &(key, expr) in entries {
+        if let Some(expr) = expr {
+            options.insert(key.to_owned(), expr.serialize());
+        }
+    }
+    FeatureValue::Object(options)
 }
 
 /// A bound expression shared by a `let`'s scope and its `var`s.

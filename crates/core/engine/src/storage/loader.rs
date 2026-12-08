@@ -1,8 +1,7 @@
 use std::sync::Arc;
 
-use parking_lot::Mutex;
-
 use crate::exec::pool::Pool;
+use crate::exec::sync::Mutex;
 use crate::storage::asset_file_source::AssetFileSource;
 #[cfg(any(feature = "sqlite-cache", all(feature = "memory-cache", not(target_family = "wasm"))))]
 use crate::storage::chrono::now;
@@ -284,7 +283,8 @@ impl FileSource for Loader {
             // No file source loads the resource.
             let mut response = Response::new();
             response.no_content = true;
-            response.error = Some(Box::new(ResourceError::new(Reason::Other, "Unsupported resource request.")));
+            response.error =
+                Some(Box::new(ResourceError::new(Reason::Other, crate::eng_msg!("Unsupported resource request."))));
             responder.send(response);
         }
     }

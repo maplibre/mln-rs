@@ -35,6 +35,7 @@ impl SubdivisionGranularityExpression {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, mln_wire::Wire)]
+#[wire(default)]
 pub struct SubdivisionGranularitySetting {
     pub fill: SubdivisionGranularityExpression,
     pub line: SubdivisionGranularityExpression,

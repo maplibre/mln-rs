@@ -50,7 +50,7 @@ fn a_line_is_cut_into_the_pieces_within_the_band() {
         (&[(10.0, 60.0), (25.0, 60.0), (30.0, 60.0)], 230.0, 250.0),
     ];
     let mut pieces = Parts::new();
-    clip_line::<X>(&line(&zigzag), 10.0, 40.0, true, &mut pieces);
+    clip_line(X, &line(&zigzag), 10.0, 40.0, true, &mut pieces);
     assert_eq!(expected.len(), pieces.len(), "{pieces:?}");
     for ((points, start, end), piece) in expected.iter().zip(&pieces) {
         assert_points_eq(points, &piece.points);
@@ -58,7 +58,7 @@ fn a_line_is_cut_into_the_pieces_within_the_band() {
     }
 
     let mut pieces = Parts::new();
-    clip_line::<X>(&line(&[(0.0, 0.0), (50.0, 0.0), (50.0, 10.0), (0.0, 10.0)]), 10.0, 40.0, false, &mut pieces);
+    clip_line(X, &line(&[(0.0, 0.0), (50.0, 0.0), (50.0, 10.0), (0.0, 10.0)]), 10.0, 40.0, false, &mut pieces);
     assert_eq!(2, pieces.len(), "{pieces:?}");
     assert_points_eq(&[(10.0, 0.0), (40.0, 0.0)], &pieces[0].points);
     assert_points_eq(&[(40.0, 10.0), (10.0, 10.0)], &pieces[1].points);
@@ -68,7 +68,7 @@ fn a_line_is_cut_into_the_pieces_within_the_band() {
 fn a_ring_is_cut_along_the_band_and_closed() {
     let mut zigzag = ZIGZAG.to_vec();
     zigzag.push((0.0, 0.0));
-    let clipped = clip_ring::<X>(&Ring { points: vertices(&zigzag), area: 0.0 }, 10.0, 40.0);
+    let clipped = clip_ring(X, &Ring { points: vertices(&zigzag), area: 0.0 }, 10.0, 40.0);
     #[rustfmt::skip]
     let expected = [
         (10.0, 0.0), (40.0, 0.0), (40.0, 10.0), (20.0, 10.0), (20.0, 20.0), (30.0, 20.0), (30.0, 30.0), (40.0, 30.0),
@@ -77,6 +77,6 @@ fn a_ring_is_cut_along_the_band_and_closed() {
     assert_points_eq(&expected, &clipped.points);
 
     let square = vertices(&[(0.0, 0.0), (50.0, 0.0), (50.0, 10.0), (0.0, 10.0), (0.0, 0.0)]);
-    let clipped = clip_ring::<X>(&Ring { points: square, area: 0.0 }, 10.0, 40.0);
+    let clipped = clip_ring(X, &Ring { points: square, area: 0.0 }, 10.0, 40.0);
     assert_points_eq(&[(10.0, 0.0), (40.0, 0.0), (40.0, 10.0), (10.0, 10.0), (10.0, 0.0)], &clipped.points);
 }

@@ -6,10 +6,11 @@
 use std::sync::Arc;
 
 use mln_style::collections::VecMap;
+use mln_style::conversion::json_write;
+use mln_style::feature::{Value, ValueObject};
 use parking_lot::Mutex;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags};
-use serde_json::{Map, Value, json};
 
 use crate::exec::pool::Pool;
 use crate::storage::archive_tilejson::archive_tilejson;
@@ -90,8 +91,8 @@ impl Databases {
 
         // The metadata table's rows as strings, and the members of its `json`
         // row (such as `vector_layers`) on their own.
-        let mut rows = Map::new();
-        let mut json = Map::new();
+        let mut rows = ValueObject::new();
+        let mut json = ValueObject::new();
         {
             let mut meta = conn.prepare("SELECT name, value FROM metadata").map_err(|e| e.to_string())?;
             let mut query = meta.query([]).map_err(|e| e.to_string())?;
@@ -99,7 +100,7 @@ impl Databases {
                 let name = metadata_text(row.get_ref(0).map_err(|e| e.to_string())?);
                 let value = metadata_text(row.get_ref(1).map_err(|e| e.to_string())?);
                 if name == "json" {
-                    if let Ok(Value::Object(members)) = serde_json::from_str(&value) {
+                    if let Ok(Value::Object(members)) = json_write::parse_value(&value) {
                         json = members;
                     }
                 } else {
@@ -107,7 +108,10 @@ impl Databases {
                 }
             }
         }
-        let row = |name: &str| rows.get(name).and_then(Value::as_str);
+        let row = |name: &str| match rows.get(name) {
+            Some(Value::String(s)) => Some(s.as_str()),
+            _ => None,
+        };
 
         let format = row("format").unwrap_or("png");
         let zoom = |name: &str| {
@@ -132,15 +136,31 @@ impl Databases {
 
         // The tile request carries the tile's coordinates in a query parameter
         // of the file's URL.
-        let mut members = vec![("tiles", json!([format!("{}?file={{x}}/{{y}}/{{z}}.{format}", resource.url)]))];
-        members.extend(minzoom.map(|zoom| ("minzoom", json!(zoom))));
-        members.extend(maxzoom.map(|zoom| ("maxzoom", json!(zoom))));
-        members.extend(row("bounds").and_then(numbers::<4>).map(|bounds| ("bounds", json!(bounds))));
+        let mut members = vec![(
+            "tiles",
+            Value::Array(vec![Value::String(format!("{}?file={{x}}/{{y}}/{{z}}.{format}", resource.url))]),
+        )];
+        members.extend(minzoom.map(|zoom| ("minzoom", Value::Uint(u64::from(zoom)))));
+        members.extend(maxzoom.map(|zoom| ("maxzoom", Value::Uint(u64::from(zoom)))));
+        members.extend(
+            row("bounds")
+                .and_then(numbers::<4>)
+                .map(|bounds| ("bounds", Value::Array(bounds.into_iter().map(Value::Double).collect()))),
+        );
         // TileJSON's center zoom is an integer.
         let center = row("center").and_then(numbers::<3>);
-        members.extend(center.map(|[longitude, latitude, zoom]| ("center", json!([longitude, latitude, zoom as u8]))));
+        members.extend(center.map(|[longitude, latitude, zoom]| {
+            (
+                "center",
+                Value::Array(vec![
+                    Value::Double(longitude),
+                    Value::Double(latitude),
+                    Value::Uint(u64::from(zoom as u8)),
+                ]),
+            )
+        }));
         if matches!(format, "mlt" | "application/vnd.maplibre-tile" | "application/vnd.maplibre-vector-tile") {
-            members.push(("encoding", json!("mlt")));
+            members.push(("encoding", Value::String("mlt".to_owned())));
         }
         let tilejson = archive_tilejson(members, rows.into_iter().chain(json));
 

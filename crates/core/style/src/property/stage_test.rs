@@ -111,15 +111,6 @@ fn a_paint_set_s_constants_mask_clears_the_bit_of_a_value_that_reads_the_feature
 }
 
 #[test]
-fn a_paint_set_of_constants_crosses_the_wire() {
-    let paint: Opacity = Opacity { opacity: constant(0.25) };
-
-    let bytes = mln_wire::to_vec(&paint).unwrap();
-
-    assert_eq!(mln_wire::from_slice::<Opacity>(&bytes).unwrap(), Opacity { opacity: constant(0.25) });
-}
-
-#[test]
 fn an_evaluated_paint_set_crosses_the_wire() {
     let possibly_evaluated = Opacity { opacity: constant(0.25) }.untransitioned().evaluate(&parameters_at(10.0, 0));
 
@@ -127,21 +118,6 @@ fn an_evaluated_paint_set_crosses_the_wire() {
 
     let back: Opacity<PossiblyEvaluated> = mln_wire::from_slice(&bytes).unwrap();
     assert_eq!(back.opacity, Evaluated::Constant(0.25));
-}
-
-#[test]
-fn a_layout_set_of_constants_crosses_the_wire() {
-    #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
-    #[property_set(layout, crate = crate)]
-    struct Layout<S: Stage = Unevaluated> {
-        #[property(data_driven, default = 2.0_f32)]
-        miter_limit: S::Of<f32>,
-    }
-    let layout: Layout = Layout { miter_limit: PropertyValue::Constant(4.0) };
-
-    let bytes = mln_wire::to_vec(&layout).unwrap();
-
-    assert_eq!(mln_wire::from_slice::<Layout>(&bytes).unwrap(), Layout { miter_limit: PropertyValue::Constant(4.0) });
 }
 
 #[test]
@@ -309,11 +285,11 @@ fn a_layout_set_s_constants_mask_clears_the_bit_of_a_value_that_reads_the_featur
 }
 
 fn paint_entries<P: PaintSet>() -> Vec<PropertyInfo> {
-    PropertyTable::joined(&P::TABLE, &SetTable::EMPTY).iter().copied().collect()
+    PropertyTable::joined(&P::TABLE, &SetTable::EMPTY).iter().collect()
 }
 
 fn layout_entries<L: LayoutSet>() -> Vec<PropertyInfo> {
-    PropertyTable::joined(&SetTable::EMPTY, &L::TABLE).iter().copied().collect()
+    PropertyTable::joined(&SetTable::EMPTY, &L::TABLE).iter().collect()
 }
 
 #[test]

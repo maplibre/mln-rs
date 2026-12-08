@@ -15,14 +15,15 @@ fn end(text: usize, point: GeometryCoordinate) -> End {
 /// one.
 fn text_ids(features: &[SymbolFeature]) -> Vec<Option<usize>> {
     let mut ids: HashMap<&[char], usize> = HashMap::default();
-    features
-        .iter()
-        .map(|feature| {
-            let text = feature.formatted_text.as_ref()?.text();
+    let mut out = Vec::with_capacity(features.len());
+    for feature in features {
+        let id = feature.formatted_text.as_ref().map(|ft| {
             let next = ids.len();
-            Some(*ids.entry(text).or_insert(next))
-        })
-        .collect()
+            *ids.entry(ft.text()).or_insert(next)
+        });
+        out.push(id);
+    }
+    out
 }
 
 /// The first line of `features[index]`.
@@ -98,14 +99,14 @@ pub(crate) fn merge_lines(features: &mut [SymbolFeature]) -> Vec<usize> {
             }
         }
     }
-    (0..features.len())
-        .map(|mut holder| {
-            while moved_to[holder] != holder {
-                holder = moved_to[holder];
-            }
-            holder
-        })
-        .collect()
+    for i in 0..moved_to.len() {
+        let mut holder = moved_to[i];
+        while moved_to[holder] != holder {
+            holder = moved_to[holder];
+        }
+        moved_to[i] = holder;
+    }
+    moved_to
 }
 
 /// Merges the lines of `features` and `joining`, features beyond the tile

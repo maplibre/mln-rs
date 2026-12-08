@@ -140,7 +140,14 @@ fn add_round_dash(ranges: &[DashRange], y_offset: u32, stretch: f32, n: i32, ima
 
 fn add_regular_dash(ranges: &mut Vec<DashRange>, y_offset: u32, image: &mut AlphaImage) {
     // Collapse any zero-length range
-    ranges.retain(|range| !range.content.is_zero_length());
+    let mut kept = 0;
+    for i in 0..ranges.len() {
+        if !ranges[i].content.is_zero_length() {
+            ranges[kept] = ranges[i];
+            kept += 1;
+        }
+    }
+    ranges.truncate(kept);
 
     if ranges.is_empty() {
         return;
@@ -274,7 +281,7 @@ impl DashPatternTexture {
         let texture = res.texture(TextureFormat::A8Unorm, sampler);
         let size = mln_gfx::Size::new(image.size.width, image.size.height);
         if let Err(error) = res.write_texture(&texture, &image.data, size) {
-            res.fail(format!("Uploading a dash pattern failed: {error}"));
+            res.fail(crate::builtins_msg!("Uploading a dash pattern failed: {error}"));
         }
         self.texture = Some(texture);
     }
@@ -319,7 +326,8 @@ pub(crate) struct DashEntry {
 /// or every 15 rows for round caps, and where each pattern is. The first row
 /// is solid. The texture's height is a power of two, as the patterns repeat
 /// horizontally.
-#[derive(Clone, Debug, Default, PartialEq, mln_wire::Wire)]
+#[derive(Debug, Default, PartialEq, mln_wire::Wire)]
+#[wire(default)]
 pub(crate) struct DashAtlas {
     image: AlphaImage,
     #[wire(skip)]
@@ -327,6 +335,13 @@ pub(crate) struct DashAtlas {
     /// The patterns added so far, by dash array (as float bits) and cap.
     #[wire(skip)]
     entries: Vec<(Vec<u32>, LinePatternCap, DashEntry)>,
+}
+
+impl Clone for DashAtlas {
+    fn clone(&self) -> Self {
+        // `next_row` and `entries` are layout-only scratch state, matching `#[wire(skip)]`.
+        DashAtlas { image: self.image.clone(), next_row: 0, entries: Vec::new() }
+    }
 }
 
 /// The tallest a [`DashAtlas`] grows; WebGPU guarantees 8192.
@@ -349,30 +364,26 @@ impl DashAtlas {
         if dasharray.len() < 2 || length.is_nan() || length <= 0.0 {
             return SOLID_DASH;
         }
-        let key: Vec<u32> = dasharray.iter().map(|v| v.to_bits()).collect();
-        if let Some((_, _, entry)) = self.entries.iter().find(|(k, c, _)| *k == key && *c == cap) {
+        if let Some((_, _, entry)) = self.entries.iter().find(|(k, c, _)| *c == cap && f32_bits_eq(k, dasharray)) {
             return *entry;
         }
         let rows: u32 = if cap == LinePatternCap::Round { 15 } else { 1 };
         let y_offset = self.next_row;
         let end = y_offset + rows;
         if end > MAX_DASH_ATLAS_HEIGHT {
-            tracing::warn!(target: log_target::RENDER, "line-dasharray: too many dash patterns in one tile");
+            mln_engine::log_warn!(target: log_target::RENDER, "line-dasharray: too many dash patterns in one tile");
             return SOLID_DASH;
         }
         if end > self.image.size.height {
             self.image.resize(Size::new(DASH_ATLAS_WIDTH, end.next_power_of_two()));
         }
-        let mut pattern = AlphaImage::new(Size::new(DASH_ATLAS_WIDTH, rows));
-        let pos = add_dash_pattern(&mut pattern, 0, dasharray, cap);
-        let start = (y_offset * DASH_ATLAS_WIDTH) as usize;
-        self.image.data[start..start + pattern.data.len()].copy_from_slice(&pattern.data);
+        let pos = add_dash_pattern(&mut self.image, y_offset, dasharray, cap);
         self.next_row = end;
 
         // The height spans from the first row's middle to the last's, so
         // that sampling stays within the pattern's rows.
         let entry = DashEntry { y: (y_offset + rows / 2) as f32, height: (rows - 1) as f32, width: pos.width };
-        self.entries.push((key, cap, entry));
+        self.entries.push((f32_to_bits_vec(dasharray), cap, entry));
         entry
     }
 
@@ -386,14 +397,25 @@ impl DashAtlas {
 /// The dash arrays of a texture, as the bits of their values, and its cap.
 type DashKey = (Vec<u32>, Vec<u32>, LinePatternCap);
 
+fn f32_to_bits_vec(values: &[f32]) -> Vec<u32> {
+    let mut out = Vec::with_capacity(values.len());
+    for v in values {
+        out.push(v.to_bits());
+    }
+    out
+}
+
+fn f32_bits_eq(bits: &[u32], values: &[f32]) -> bool {
+    bits.len() == values.len() && bits.iter().zip(values).all(|(&b, v)| b == v.to_bits())
+}
+
 fn dash_key(from: &[f32], to: &[f32], cap: LinePatternCap) -> DashKey {
-    (from.iter().map(|v| v.to_bits()).collect(), to.iter().map(|v| v.to_bits()).collect(), cap)
+    (f32_to_bits_vec(from), f32_to_bits_vec(to), cap)
 }
 
 /// Whether `key` is that of the dash arrays `from` and `to` with `cap`.
 fn is_dash_key(key: &DashKey, from: &[f32], to: &[f32], cap: LinePatternCap) -> bool {
-    let same = |bits: &[u32], values: &[f32]| bits.iter().copied().eq(values.iter().map(|v| v.to_bits()));
-    key.2 == cap && same(&key.0, from) && same(&key.1, to)
+    key.2 == cap && f32_bits_eq(&key.0, from) && f32_bits_eq(&key.1, to)
 }
 
 /// A line layer's textures of the dash patterns of its constant dash

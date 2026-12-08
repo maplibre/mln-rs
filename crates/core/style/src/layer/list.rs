@@ -1,5 +1,7 @@
+#[cfg(not(target_family = "wasm"))]
 use std::sync::Arc;
 
+#[cfg(not(target_family = "wasm"))]
 use crate::collections::VecMap;
 use crate::layer::Layer;
 
@@ -10,6 +12,7 @@ use crate::layer::Layer;
 pub struct LayerList {
     layers: Vec<Layer>,
     /// Each layer's place in `layers`, by id.
+    #[cfg(not(target_family = "wasm"))]
     places: VecMap<Arc<str>, usize>,
 }
 
@@ -39,7 +42,14 @@ impl LayerList {
     /// The place of the layer `id` in drawing order.
     #[must_use]
     pub fn index_of(&self, id: &str) -> Option<usize> {
-        self.places.get(id).copied()
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.places.get(id).copied()
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.layers.iter().position(|layer| layer.id() == id)
+        }
     }
 
     /// The layers, bottom first.
@@ -54,6 +64,7 @@ impl LayerList {
     }
 
     /// Records the places of the layers from `from` on.
+    #[cfg(not(target_family = "wasm"))]
     fn renumber(&mut self, from: usize) {
         for (index, layer) in self.layers.iter().enumerate().skip(from) {
             if let Some(place) = self.places.get_mut(layer.id()) {
@@ -65,12 +76,14 @@ impl LayerList {
     /// Adds `layer` below the layer `before`, or on top when `before` is
     /// `None` or not in the list. Gives the layer back if one has its id.
     pub(crate) fn insert_before(&mut self, layer: Layer, before: Option<&str>) -> Result<(), Layer> {
-        if self.places.contains_key(layer.id()) {
+        if self.index_of(layer.id()).is_some() {
             return Err(layer);
         }
         let index = before.and_then(|before| self.index_of(before)).unwrap_or(self.layers.len());
+        #[cfg(not(target_family = "wasm"))]
         self.places.insert(Arc::from(layer.id()), index);
         self.layers.insert(index, layer);
+        #[cfg(not(target_family = "wasm"))]
         self.renumber(index + 1);
         Ok(())
     }
@@ -79,15 +92,22 @@ impl LayerList {
     /// and from the list's.
     pub(crate) fn extend(&mut self, layers: impl IntoIterator<Item = Layer>) {
         for layer in layers {
-            let previous = self.places.insert(Arc::from(layer.id()), self.layers.len());
-            debug_assert!(previous.is_none(), "duplicate layer id");
+            #[cfg(not(target_family = "wasm"))]
+            {
+                let previous = self.places.insert(Arc::from(layer.id()), self.layers.len());
+                debug_assert!(previous.is_none(), "duplicate layer id");
+            }
             self.layers.push(layer);
         }
     }
 
     pub(crate) fn remove(&mut self, id: &str) -> Option<Layer> {
+        #[cfg(not(target_family = "wasm"))]
         let index = self.places.remove(id)?;
+        #[cfg(target_family = "wasm")]
+        let index = self.index_of(id)?;
         let layer = self.layers.remove(index);
+        #[cfg(not(target_family = "wasm"))]
         self.renumber(index);
         Some(layer)
     }
@@ -104,8 +124,14 @@ impl LayerList {
         };
         let layer = self.layers.remove(from);
         self.layers.insert(to, layer);
+        #[cfg(not(target_family = "wasm"))]
         self.renumber(from.min(to));
         true
+    }
+
+    /// The layer at `index`, if in bounds.
+    pub(crate) fn get_index(&self, index: usize) -> Option<&Layer> {
+        self.layers.get(index)
     }
 
     /// Replaces the layer at `index`, which must have the same id.

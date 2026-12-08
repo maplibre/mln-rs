@@ -37,7 +37,24 @@ impl RenderOrchestrator {
     /// layers still count their group slots in the main pass without
     /// triggering its cutoffs.
     pub(crate) fn pass_cutoffs(&self) -> PassCutoffs {
-        pass_cutoffs_of(self.layers.iter().map(|layer| (layer.as_ref(), !layer.is_routed())))
+        let mut depth_test = None;
+        let mut opaque_pass = None;
+        for layer in &self.layers {
+            step_pass_cutoffs(layer.as_ref(), !layer.is_routed(), &mut depth_test, &mut opaque_pass);
+        }
+        PassCutoffs { depth_test: depth_test.unwrap_or(0), opaque_pass: opaque_pass.unwrap_or(0) }
+    }
+
+    fn shared_target_cutoffs(&self, target: usize) -> (u32, PassCutoffs) {
+        let mut groups = 0u32;
+        let mut depth_test = None;
+        let mut opaque_pass = None;
+        for index in self.shared.writers(target) {
+            let layer = self.layers[index].as_ref();
+            groups += count_groups(layer);
+            step_pass_cutoffs(layer, true, &mut depth_test, &mut opaque_pass);
+        }
+        (groups, PassCutoffs { depth_test: depth_test.unwrap_or(0), opaque_pass: opaque_pass.unwrap_or(0) })
     }
 
     /// Uploads the GPU objects of the frame's draws: the layers' draw
@@ -54,39 +71,35 @@ impl RenderOrchestrator {
         let main_depth_range_size = depth_range_size(draw_groups_count);
         let mut current_layer = (draw_groups_count as u32).wrapping_sub(1);
         for layer in &mut self.layers {
-            let mut groups = 0u32;
-            layer.visit_draw_groups(&mut |_| groups += 1);
-            if !layer.is_routed() {
-                let depth = (clip_layer_depth && groups > 0 && current_layer >= cutoffs.depth_test)
-                    .then_some(ClipLayerDepth { depth_range_size: main_depth_range_size, current_layer });
-                layer.upload(gpu, context, depth);
-            }
-            for _ in 0..groups {
-                current_layer = current_layer.saturating_sub(1);
-            }
+            let upload = !layer.is_routed();
+            upload_layer_slot(
+                layer.as_mut(),
+                gpu,
+                context,
+                clip_layer_depth,
+                main_depth_range_size,
+                cutoffs.depth_test,
+                &mut current_layer,
+                upload,
+            );
         }
         for run_index in 0..self.shared.order().len() {
             let Run::Shared(target) = self.shared.order()[run_index] else { continue };
-            let mut groups = 0u32;
-            for index in self.shared.writers(target) {
-                self.layers[index].visit_draw_groups(&mut |_| groups += 1);
-            }
+            let (groups, target_cutoffs) = self.shared_target_cutoffs(target);
             let target_depth_range_size = depth_range_size(groups as usize);
-            let target_cutoffs = pass_cutoffs_of(self.shared.writers(target).map(|index| (&*self.layers[index], true)));
-            let writers: smallvec::SmallVec<[usize; 8]> = self.shared.writers(target).collect();
             let mut target_layer = groups.wrapping_sub(1);
-            for index in writers {
-                let layer = &mut self.layers[index];
-                let mut layer_groups = 0u32;
-                layer.visit_draw_groups(&mut |_| layer_groups += 1);
-                let depth =
-                    (clip_layer_depth && layer_groups > 0 && target_layer >= target_cutoffs.depth_test).then_some(
-                        ClipLayerDepth { depth_range_size: target_depth_range_size, current_layer: target_layer },
-                    );
-                layer.upload(gpu, context, depth);
-                for _ in 0..layer_groups {
-                    target_layer = target_layer.saturating_sub(1);
-                }
+            let RenderOrchestrator { shared, layers, .. } = self;
+            for index in shared.writers(target) {
+                upload_layer_slot(
+                    layers[index].as_mut(),
+                    gpu,
+                    context,
+                    clip_layer_depth,
+                    target_depth_range_size,
+                    target_cutoffs.depth_test,
+                    &mut target_layer,
+                    true,
+                );
             }
         }
         self.globe_depth_pass.upload(gpu, context);
@@ -111,17 +124,14 @@ impl RenderOrchestrator {
         order: DrawOrder,
     ) {
         match order {
-            DrawOrder::BottomUp if parameters.pass == Pass::Translucent && !self.stacks.is_empty() => {
-                let mut starts = self.stacks.starts().enumerate().peekable();
-                for (index, layer) in self.layers.iter_mut().enumerate() {
-                    if let Some((stack, _)) = starts.next_if(|&(_, start)| start as usize == index) {
-                        self.terrain.render(stack, gpu, parameters);
-                    }
-                    layer.render(gpu, parameters, order, false);
-                }
-            }
             DrawOrder::BottomUp => {
-                for layer in &mut self.layers {
+                let draw_stacks = parameters.pass == Pass::Translucent && !self.stacks.is_empty();
+                let mut stack = 0usize;
+                for (index, layer) in self.layers.iter_mut().enumerate() {
+                    if draw_stacks && stack < self.stacks.len() && self.stacks.layers(stack)[0] as usize == index {
+                        self.terrain.render(stack, gpu, parameters);
+                        stack += 1;
+                    }
                     layer.render(gpu, parameters, order, false);
                 }
             }
@@ -161,20 +171,17 @@ impl RenderOrchestrator {
         let pass = match self.shared.pass(gpu, parameters.context, target) {
             Ok(pass) => pass,
             Err(error) => {
-                parameters.context.fail(format!("Beginning a shared target's pass failed: {error}"));
+                fail_gpu!(parameters.context, "Beginning a shared target's pass failed", &error);
                 return;
             }
         };
         let target_size = pass.size;
         if let Err(error) = parameters.begin_pass(gpu, pass) {
-            parameters.context.fail(format!("Beginning a shared target's pass failed: {error}"));
+            fail_gpu!(parameters.context, "Beginning a shared target's pass failed", &error);
             return;
         }
+        let (groups, target_cutoffs) = self.shared_target_cutoffs(target);
         let RenderOrchestrator { shared, layers, .. } = self;
-        let mut groups = 0u32;
-        for index in shared.writers(target) {
-            layers[index].visit_draw_groups(&mut |_| groups += 1);
-        }
         let frame = (
             parameters.pass,
             parameters.depth_range_size,
@@ -196,9 +203,8 @@ impl RenderOrchestrator {
         }
         let stencil = parameters.begin_own_stencil();
         parameters.depth_range_size = depth_range_size(groups as usize);
-        let cutoffs = pass_cutoffs_of(shared.writers(target).map(|index| (&*layers[index], true)));
-        parameters.depth_test_cutoff = cutoffs.depth_test;
-        parameters.opaque_pass_cutoff = cutoffs.opaque_pass;
+        parameters.depth_test_cutoff = target_cutoffs.depth_test;
+        parameters.opaque_pass_cutoff = target_cutoffs.opaque_pass;
         parameters.pass = Pass::Opaque;
         if parameters.view.is_globe() {
             parameters.current_layer = groups.wrapping_sub(1);
@@ -226,7 +232,7 @@ impl RenderOrchestrator {
             parameters.scissor_rect,
         ) = frame;
         if let Err(error) = parameters.end_pass(gpu) {
-            parameters.context.fail(format!("Ending a shared target's pass failed: {error}"));
+            fail_gpu!(parameters.context, "Ending a shared target's pass failed", &error);
         }
     }
 
@@ -270,9 +276,12 @@ impl RenderOrchestrator {
         }
         // A layer stands on the ground in its shared target as on the map,
         // since a target is of the frame's size and projection.
-        let layers = || frame.layers.iter().map(|&index| &*self.layers[index as usize]);
-        let stands = frame.terrain && layers().any(|layer| layer.terrain().stands());
-        let hides = layers().any(|layer| layer.terrain().hides_behind_ground());
+        let (mut stands, mut hides) = (false, false);
+        for &index in &frame.layers {
+            let terrain = self.layers[index as usize].terrain();
+            stands |= frame.terrain && terrain.stands();
+            hides |= terrain.hides_behind_ground();
+        }
         paint_parameters.ground = self.terrain.update_ground(paint_parameters, stands, hides);
         // Whether a 3D layer draws before the terrain's first surface, which
         // writes the depth of the ground and of the planet.
@@ -307,11 +316,7 @@ impl RenderOrchestrator {
             render_layer.update_draws(gpu, paint_parameters, layer_source, &mut self.shared, self.tile_store.images());
             paint_parameters.shared_target_size = None;
             if continuous {
-                if render_layer.needs_repaint() {
-                    prepare_needs_repaint = true;
-                } else if let Some(at) = render_layer.repaint_at() {
-                    prepare_repaint_at = Some(prepare_repaint_at.map_or(at, |prev| prev.min(at)));
-                }
+                record_repaint(render_layer.as_ref(), &mut prepare_needs_repaint, &mut prepare_repaint_at);
             }
             if routes && !self.shared.end_layer(render_layer.id()) {
                 // The layer draws on the map as it would unrouted: over
@@ -337,6 +342,45 @@ impl RenderOrchestrator {
         if routes {
             self.shared.finish_frame();
         }
+        self.update_drapes(
+            gpu,
+            update_parameters,
+            paint_parameters,
+            frame,
+            continuous,
+            &mut prepare_needs_repaint,
+            &mut prepare_repaint_at,
+        );
+        self.sky_pass.update(gpu, paint_parameters, frame.sky.as_ref());
+        // Where the terrain's surface draws, its depth is the planet's: a
+        // sea-level planet would hide the ground below sea level and the
+        // drawn ground's limb. The 3D layers before the first surface stand
+        // behind the surface's depth, drawn first.
+        let needs_globe_depth = (needs_depth || self.sky_pass.has_atmosphere()) && !surface;
+        self.globe_depth_pass.update(
+            gpu,
+            paint_parameters.context,
+            paint_parameters.view,
+            update_parameters,
+            needs_globe_depth,
+        );
+        let fog = crate::render::terrain::terrain_fog(frame.sky.as_ref(), paint_parameters.view);
+        let ground = paint_parameters.ground.as_ref().is_some_and(|ground| ground.depth().is_some());
+        self.terrain.update_draws(gpu, paint_parameters, &self.stacks, fog, (needs_depth && surface, ground));
+        (prepare_needs_repaint, prepare_repaint_at)
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "internal terrain drape update helper")]
+    fn update_drapes(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        update_parameters: &UpdateParameters,
+        paint_parameters: &mut PaintParameters<'_>,
+        frame: &Frame,
+        continuous: bool,
+        prepare_needs_repaint: &mut bool,
+        prepare_repaint_at: &mut Option<Instant>,
+    ) {
         self.stacks = if frame.terrain {
             let layers = &mut self.layers;
             let draped = |&index: &u32| {
@@ -357,23 +401,19 @@ impl RenderOrchestrator {
         } else {
             DrapeStacks::default()
         };
-        self.terrain.update_dems(paint_parameters, |id| self.tile_store.source(self.render_sources.get(id)?.tiles()?));
+        self.terrain.update_dems(paint_parameters, &|id| self.tile_store.source(self.render_sources.get(id)?.tiles()?));
         if let Some(drapes) = self.terrain.begin_drapes(paint_parameters, self.stacks.len()) {
             let mut contents = SourceContents::default();
             for stack in 0..self.stacks.len() {
-                for index in self.stacks.layers(stack) {
-                    let layer_source = layer_source(
-                        &*self.layers[*index as usize],
-                        &self.render_sources,
-                        &self.tile_store,
-                        &self.found_tiles,
-                        &mut contents,
-                    );
-                    let lit = self.stacks.light(stack).is_some();
-                    drapes.key_layer(stack, &*self.layers[*index as usize], layer_source, lit);
+                let lit = self.stacks.light(stack).is_some();
+                for &index in self.stacks.layers(stack) {
+                    let layer = &*self.layers[index as usize];
+                    let layer_source =
+                        layer_source(layer, &self.render_sources, &self.tile_store, &self.found_tiles, &mut contents);
+                    drapes.key_layer(stack, layer, layer_source, lit);
                 }
             }
-            let allow_defer = update_parameters.mode == MapMode::Continuous && !update_parameters.still_image_request;
+            let allow_defer = continuous && !update_parameters.still_image_request;
             drapes.choose(
                 paint_parameters,
                 update_parameters.style.global_state(),
@@ -382,16 +422,16 @@ impl RenderOrchestrator {
             );
             let mut drape_prepare_repaint = false;
             for stack in 0..self.stacks.len() {
-                for index in self.stacks.layers(stack) {
+                let lit = self.stacks.light(stack).is_some();
+                for &index in self.stacks.layers(stack) {
                     let layer_source = layer_source(
-                        &*self.layers[*index as usize],
+                        &*self.layers[index as usize],
                         &self.render_sources,
                         &self.tile_store,
                         &self.found_tiles,
                         &mut contents,
                     );
-                    let render_layer = &mut *self.layers[*index as usize];
-                    let lit = self.stacks.light(stack).is_some();
+                    let render_layer = &mut *self.layers[index as usize];
                     drapes.update_layer(
                         stack,
                         gpu,
@@ -401,14 +441,8 @@ impl RenderOrchestrator {
                         lit,
                         self.tile_store.images(),
                     );
-                    if continuous {
-                        if render_layer.needs_repaint() {
-                            prepare_needs_repaint = true;
-                            drape_prepare_repaint = true;
-                        } else if let Some(at) = render_layer.repaint_at() {
-                            prepare_repaint_at = Some(prepare_repaint_at.map_or(at, |prev| prev.min(at)));
-                            drape_prepare_repaint = true;
-                        }
+                    if continuous && record_repaint(render_layer, prepare_needs_repaint, prepare_repaint_at) {
+                        drape_prepare_repaint = true;
                     }
                 }
             }
@@ -417,23 +451,6 @@ impl RenderOrchestrator {
                 drapes.redraw();
             }
         }
-        self.sky_pass.update(gpu, paint_parameters, frame.sky.as_ref());
-        // Where the terrain's surface draws, its depth is the planet's: a
-        // sea-level planet would hide the ground below sea level and the
-        // drawn ground's limb. The 3D layers before the first surface stand
-        // behind the surface's depth, drawn first.
-        let needs_globe_depth = (needs_depth || self.sky_pass.has_atmosphere()) && !surface;
-        self.globe_depth_pass.update(
-            gpu,
-            paint_parameters.context,
-            paint_parameters.view,
-            update_parameters,
-            needs_globe_depth,
-        );
-        let fog = crate::render::terrain::terrain_fog(frame.sky.as_ref(), paint_parameters.view);
-        let ground = paint_parameters.ground.as_ref().is_some_and(|ground| ground.depth().is_some());
-        self.terrain.update_draws(gpu, paint_parameters, &self.stacks, fog, (needs_depth && surface, ground));
-        (prepare_needs_repaint, prepare_repaint_at)
     }
 }
 
@@ -461,31 +478,103 @@ pub(crate) fn step_opaque_cutoff(cutoff: &mut Option<u32>, ends: bool) {
     }
 }
 
-/// Computes [`PassCutoffs`] for `layers`, where each `(layer, active)` pair
-/// tells whether `layer` actually draws in this pass. Inactive (routed-away)
-/// layers still advance an already-triggered cutoff by their group count
-/// because `draws.skip` steps `current_layer` past their slots, but they do
-/// not trigger cutoffs for this pass.
-fn pass_cutoffs_of<'a>(layers: impl IntoIterator<Item = (&'a dyn RenderLayer, bool)>) -> PassCutoffs {
-    let mut depth_test: Option<u32> = None;
-    let mut opaque_pass: Option<u32> = None;
-    for (layer, active) in layers {
-        let mut groups = 0u32;
-        layer.visit_draw_groups(&mut |group| {
-            groups += 1;
-            step_opaque_cutoff(&mut opaque_pass, active && group.bypasses_depth());
-        });
-        let volume = active && layer.volume();
-        match &mut depth_test {
-            Some(above) => *above += groups,
-            None if groups > 0 && volume => depth_test = Some(0),
-            None => {}
+/// Records a GPU pass or submission failure on `context`.
+#[cfg(not(target_family = "wasm"))]
+#[cold]
+#[inline(never)]
+pub(crate) fn fail_gpu_inner(context: &mut Context, label: &str, error: &mln_gfx::gpu::GpuError) {
+    context.fail(format!("{label}: {error}"));
+}
+
+/// Records a GPU pass or submission failure on `context` with a compact message
+/// on `wasm32` so callers don't embed prose labels into `.data`.
+#[cfg(target_family = "wasm")]
+#[cold]
+#[inline(never)]
+pub(crate) fn fail_gpu_wasm(context: &mut Context) {
+    context.fail(crate::__private::wasm_msg());
+}
+
+macro_rules! fail_gpu {
+    ($context:expr, $label:expr, $error:expr) => {{
+        #[cfg(target_family = "wasm")]
+        {
+            if false {
+                let _: (&str, &mln_gfx::gpu::GpuError) = ($label, $error);
+            }
+            $crate::render::orchestrator::fail_gpu_wasm($context);
         }
-        // The lent pass draws after the layer's main group, which still draws
-        // in the opaque pass.
-        if (volume || active && layer.lends_in_pass()) && groups > 0 && opaque_pass.is_none() {
-            opaque_pass = Some(0);
+        #[cfg(not(target_family = "wasm"))]
+        {
+            $crate::render::orchestrator::fail_gpu_inner($context, $label, $error);
         }
+    }};
+}
+pub(crate) use fail_gpu;
+
+fn count_groups(layer: &dyn RenderLayer) -> u32 {
+    let mut groups = 0u32;
+    layer.visit_draw_groups(&mut |_| groups += 1);
+    groups
+}
+
+#[expect(clippy::too_many_arguments, reason = "internal draw-upload slot helper")]
+fn upload_layer_slot(
+    layer: &mut dyn RenderLayer,
+    gpu: &mut dyn Gpu,
+    context: &mut Context,
+    clip_layer_depth: bool,
+    depth_range_size: f32,
+    depth_test_cutoff: u32,
+    current_layer: &mut u32,
+    upload: bool,
+) {
+    let groups = count_groups(layer);
+    if upload {
+        let depth = (clip_layer_depth && groups > 0 && *current_layer >= depth_test_cutoff)
+            .then_some(ClipLayerDepth { depth_range_size, current_layer: *current_layer });
+        layer.upload(gpu, context, depth);
     }
-    PassCutoffs { depth_test: depth_test.unwrap_or(0), opaque_pass: opaque_pass.unwrap_or(0) }
+    *current_layer = current_layer.saturating_sub(groups);
+}
+
+fn record_repaint(layer: &dyn RenderLayer, needs_repaint: &mut bool, repaint_at: &mut Option<Instant>) -> bool {
+    if layer.needs_repaint() {
+        *needs_repaint = true;
+        true
+    } else if let Some(at) = layer.repaint_at() {
+        *repaint_at = Some(repaint_at.map_or(at, |prev| prev.min(at)));
+        true
+    } else {
+        false
+    }
+}
+
+/// Advances [`PassCutoffs`] counters across `layer`, where `active` tells
+/// whether `layer` actually draws in this pass. Inactive (routed-away) layers
+/// still advance an already-triggered cutoff by their group count because
+/// `draws.skip` steps `current_layer` past their slots, but they do not
+/// trigger cutoffs for this pass.
+fn step_pass_cutoffs(
+    layer: &dyn RenderLayer,
+    active: bool,
+    depth_test: &mut Option<u32>,
+    opaque_pass: &mut Option<u32>,
+) {
+    let mut groups = 0u32;
+    layer.visit_draw_groups(&mut |group| {
+        groups += 1;
+        step_opaque_cutoff(opaque_pass, active && group.bypasses_depth());
+    });
+    let volume = active && layer.volume();
+    match depth_test {
+        Some(above) => *above += groups,
+        None if groups > 0 && volume => *depth_test = Some(0),
+        None => {}
+    }
+    // The lent pass draws after the layer's main group, which still draws
+    // in the opaque pass.
+    if (volume || active && layer.lends_in_pass()) && groups > 0 && opaque_pass.is_none() {
+        *opaque_pass = Some(0);
+    }
 }

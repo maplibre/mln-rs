@@ -7,14 +7,17 @@ use core::ffi::c_void;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use mln_engine::exec::sync::Mutex;
 use mln_engine::storage::ResourceError;
 use mln_engine::storage::chrono::Timestamp;
 use mln_engine::storage::http_header_transform::HttpHeaders;
 use mln_engine::storage::resource::Kind;
 use mln_engine::storage::resource_transform::{FinishedCallback, TransformResult};
 use mln_engine::storage::response::Reason;
-use mln_style::hash::HashMap;
-use parking_lot::Mutex;
+#[cfg(target_family = "wasm")]
+use mln_style::collections::VecMap as CollectingMap;
+#[cfg(not(target_family = "wasm"))]
+use mln_style::hash::HashMap as CollectingMap;
 
 use crate::buffer::LentText;
 use crate::callback::{Registration, UserData};
@@ -36,10 +39,11 @@ struct TransformRequest(Mutex<Option<FinishedCallback>>);
 impl Drop for TransformRequest {
     fn drop(&mut self) {
         if let Some(finished) = self.0.get_mut().take() {
-            finished(Err(ResourceError::new(
-                Reason::Other,
-                "the resource transform released the request without an answer",
-            )));
+            #[cfg(target_family = "wasm")]
+            let msg = "unanswered";
+            #[cfg(not(target_family = "wasm"))]
+            let msg = "the resource transform released the request without an answer";
+            finished(Err(ResourceError::new(Reason::Other, msg)));
         }
     }
 }
@@ -72,24 +76,31 @@ impl Drop for PendingRequest {
 
 type TransformCallback = unsafe extern "C" fn(*mut c_void, mln_resource_kind, mln_buffer_view, u64);
 
-/// A host's transform callback, which answers through a request handle.
-fn host_transform(
-    registration: Arc<Registration>,
-    callback: TransformCallback,
-) -> impl Fn(Kind, &str, FinishedCallback) + Send + Sync + 'static {
-    move |kind, url, finished| {
-        let object = Arc::new(TransformRequest(Mutex::new(Some(finished))));
-        // A full table drops the request, which fails it.
-        let Ok(request) = TRANSFORM_REQUESTS.insert(object) else { return };
-        let pending = PendingRequest(request);
-        let url = LentText::new(url);
-        let kind = abi_kind(kind);
-        registration.deliver(move |user_data| {
-            let request = pending.hand_over();
-            // SAFETY: the host's transform callback, with its user data, a
-            // URL that outlives the call, and the request it owns.
-            unsafe { callback(user_data.get(), kind, url.view(), request) };
-        });
+enum ActiveResourceTransform {
+    Rules(QueryRules),
+    Callback(Arc<Registration>, TransformCallback),
+}
+
+impl ActiveResourceTransform {
+    fn apply(&self, kind: Kind, url: &str, finished: FinishedCallback) {
+        match self {
+            Self::Rules(rules) => finished(Ok(rules.apply(kind, url))),
+            Self::Callback(registration, callback) => {
+                let object = Arc::new(TransformRequest(Mutex::new(Some(finished))));
+                // A full table drops the request, which fails it.
+                let Ok(request) = TRANSFORM_REQUESTS.insert(object) else { return };
+                let pending = PendingRequest(request);
+                let url = LentText::new(url);
+                let kind = abi_kind(kind);
+                let callback = *callback;
+                registration.deliver(move |user_data| {
+                    let request = pending.hand_over();
+                    // SAFETY: the host's transform callback, with its user data, a
+                    // URL that outlives the call, and the request it owns.
+                    unsafe { callback(user_data.get(), kind, url.view(), request) };
+                });
+            }
+        }
     }
 }
 
@@ -109,47 +120,55 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_resource_transform(
         let object = runtime::resolve(runtime)?;
         // SAFETY: the caller's contract.
         let transform = unsafe { abi::read_sized(transform) }?;
-        let Some(callback) = transform.callback else {
-            if transform.rule_count == 0 {
-                return Err(Error::invalid_argument(
-                    "a transform requires a callback or rules; use the clear function",
-                ));
+        let (active, registration) = match transform.callback {
+            None => {
+                if transform.rule_count == 0 {
+                    return Err(crate::error::c_err!(
+                        InvalidArgument,
+                        "a transform requires a callback or rules; use the clear function"
+                    ));
+                }
+                if !transform.user_data.is_null()
+                    || transform.release_user_data.is_some()
+                    || transform.queue != handles::NULL
+                {
+                    return Err(crate::error::c_err!(
+                        InvalidArgument,
+                        "a rules resource transform must not carry user_data, release_user_data, or a queue"
+                    ));
+                }
+                // SAFETY: the caller's contract.
+                let rules = unsafe { QueryRules::copy(transform.rules, transform.rule_count) }?;
+                (ActiveResourceTransform::Rules(rules), None)
             }
-            if !transform.user_data.is_null()
-                || transform.release_user_data.is_some()
-                || transform.queue != handles::NULL
-            {
-                return Err(Error::invalid_argument(
-                    "a rules resource transform must not carry user_data, release_user_data, or a queue",
-                ));
+            Some(callback) => {
+                if transform.rule_count != 0 {
+                    return Err(crate::error::c_err!(InvalidArgument, "a resource transform callback takes no rules"));
+                }
+                let registration = Arc::new(Registration::new(
+                    "resource transform",
+                    true,
+                    transform.user_data,
+                    transform.release_user_data,
+                    transform.queue,
+                )?);
+                (ActiveResourceTransform::Callback(Arc::clone(&registration), callback), Some(registration))
             }
-            // SAFETY: the caller's contract.
-            let rules = unsafe { QueryRules::copy(transform.rules, transform.rule_count) }?;
-            // SAFETY: the caller's contract.
-            let pending = unsafe { PendingCompletion::optional(completion) }?;
-            let command = object.runtime.set_resource_transform(move |kind, url: &str, finished: FinishedCallback| {
-                finished(Ok(rules.apply(kind, url)));
-            });
-            return runtime::complete_command(command, pending);
         };
-        if transform.rule_count != 0 {
-            return Err(Error::invalid_argument("a resource transform callback takes no rules"));
-        }
-        let registration = Arc::new(Registration::new(
-            "resource transform",
-            true,
-            transform.user_data,
-            transform.release_user_data,
-            transform.queue,
-        )?);
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         // As for a resource provider, the runtime owns the user data from
         // before the command goes out.
-        registration.accept();
-        let command = object.runtime.set_resource_transform(host_transform(Arc::clone(&registration), callback));
-        if command.is_err() {
-            registration.revoke();
+        if let Some(reg) = &registration {
+            reg.accept();
+        }
+        let command = object.runtime.set_resource_transform(move |kind, url, finished| {
+            active.apply(kind, url, finished);
+        });
+        if command.is_err()
+            && let Some(reg) = &registration
+        {
+            reg.revoke();
         }
         runtime::complete_command(command, pending)
     })
@@ -166,19 +185,23 @@ pub(crate) unsafe extern "C" fn mln_runtime_clear_resource_transform(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        let object = runtime::resolve(runtime)?;
-        // SAFETY: the caller's contract.
-        let pending = unsafe { PendingCompletion::optional(completion) }?;
-        runtime::complete_command(object.runtime.clear_resource_transform(), pending)
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        runtime::export_unit_command(
+            runtime,
+            completion,
+            out_diagnostic,
+            ::mln_runtime::Runtime::clear_resource_transform,
+        )
+    }
 }
 
 /// Ends `request` with `result`.
 fn answer(request: mln_resource_transform_request, result: TransformResult) -> Result<(), Error> {
     let object = TRANSFORM_REQUESTS.remove(request)?;
     let finished = object.0.lock().take();
-    let finished = finished.ok_or_else(|| Error::invalid_state("the resource transform request was answered"))?;
+    let finished =
+        finished.ok_or_else(|| crate::error::c_err!(InvalidState, "the resource transform request was answered"))?;
     finished(result);
     Ok(())
 }
@@ -199,7 +222,7 @@ pub(crate) unsafe extern "C" fn mln_resource_transform_request_complete(
         // SAFETY: the caller's contract.
         let url = unsafe { url_rules::c_text(url, "url") }?;
         if url.is_empty() {
-            return Err(Error::invalid_argument("url must not be empty"));
+            return Err(crate::error::c_err!(InvalidArgument, "url must not be empty"));
         }
         answer(request, Ok(url.to_owned()))
     });
@@ -229,10 +252,11 @@ pub(crate) unsafe extern "C" fn mln_resource_transform_request_fail(
             "mln_resource_transform_error.fields",
         )?;
         if !resources::is_error_reason(error.reason) {
-            return Err(Error::invalid_argument(format!(
+            return Err(crate::error::c_fmt!(
+                InvalidArgument,
                 "mln_resource_transform_error.reason {} is out of range",
                 error.reason
-            )));
+            ));
         }
         // SAFETY: the caller's contract.
         let message = unsafe { url_rules::c_text(error.message, "message") }?;
@@ -251,13 +275,15 @@ pub(crate) unsafe extern "C" fn mln_resource_transform_request_fail(
 /// `mln_resource_transform_request_release()`.
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn mln_resource_transform_request_release(request: mln_resource_transform_request) {
-    crate::export::catch_and_log(|| drop(release(request)));
+    crate::export::catch_and_log(|| {
+        let _ = release(request);
+    });
 }
 
 /// The headers that header transform callbacks are setting now, by the
 /// `context` of their `mln_http_header_transform_response`. An ID rather than
 /// a pointer, so that a response kept past its callback names nothing.
-static COLLECTING: Mutex<Option<HashMap<usize, HttpHeaders>>> = Mutex::new(None);
+static COLLECTING: Mutex<Option<CollectingMap<usize, HttpHeaders>>> = Mutex::new(None);
 static NEXT_COLLECTION: AtomicUsize = AtomicUsize::new(1);
 
 /// The headers that one callback sets, from its start until [`finish`].
@@ -266,7 +292,7 @@ struct Collection(usize);
 impl Collection {
     fn start() -> Self {
         let id = NEXT_COLLECTION.fetch_add(1, Ordering::Relaxed);
-        COLLECTING.lock().get_or_insert_with(HashMap::default).insert(id, HttpHeaders::new());
+        COLLECTING.lock().get_or_insert_with(CollectingMap::default).insert(id, HttpHeaders::new());
         Self(id)
     }
 
@@ -319,6 +345,11 @@ impl HostHeaders {
     }
 }
 
+enum ActiveHeaderTransform {
+    Rules(HeaderRules),
+    Callback(Arc<HostHeaders>),
+}
+
 /// `mln_runtime_set_http_header_transform()`.
 ///
 /// # Safety
@@ -335,45 +366,57 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_http_header_transform(
         let object = runtime::resolve(runtime)?;
         // SAFETY: the caller's contract.
         let transform = unsafe { abi::read_sized(transform) }?;
-        let Some(callback) = transform.callback else {
-            if transform.rule_count == 0 {
-                return Err(Error::invalid_argument(
-                    "a transform requires a callback or rules; use the clear function",
-                ));
+        let (active, host) = match transform.callback {
+            None => {
+                if transform.rule_count == 0 {
+                    return Err(crate::error::c_err!(
+                        InvalidArgument,
+                        "a transform requires a callback or rules; use the clear function"
+                    ));
+                }
+                if !transform.user_data.is_null() || transform.release_user_data.is_some() {
+                    return Err(crate::error::c_err!(
+                        InvalidArgument,
+                        "a rules HTTP header transform must not carry user_data or release_user_data"
+                    ));
+                }
+                // SAFETY: the caller's contract.
+                let rules = unsafe { HeaderRules::copy(transform.rules, transform.rule_count) }?;
+                (ActiveHeaderTransform::Rules(rules), None)
             }
-            if !transform.user_data.is_null() || transform.release_user_data.is_some() {
-                return Err(Error::invalid_argument(
-                    "a rules HTTP header transform must not carry user_data or release_user_data",
-                ));
+            Some(callback) => {
+                if transform.rule_count != 0 {
+                    return Err(crate::error::c_err!(
+                        InvalidArgument,
+                        "an HTTP header transform callback takes no rules"
+                    ));
+                }
+                let registration = Registration::new(
+                    "HTTP header transform",
+                    true,
+                    transform.user_data,
+                    transform.release_user_data,
+                    handles::NULL,
+                )?;
+                let host =
+                    Arc::new(HostHeaders { registration, user_data: UserData::new(transform.user_data), callback });
+                (ActiveHeaderTransform::Callback(Arc::clone(&host)), Some(host))
             }
-            // SAFETY: the caller's contract.
-            let rules = unsafe { HeaderRules::copy(transform.rules, transform.rule_count) }?;
-            // SAFETY: the caller's contract.
-            let pending = unsafe { PendingCompletion::optional(completion) }?;
-            let command = object.runtime.set_http_header_transform(move |kind, url| rules.headers(kind, url));
-            return runtime::complete_command(command, pending);
         };
-        if transform.rule_count != 0 {
-            return Err(Error::invalid_argument("an HTTP header transform callback takes no rules"));
-        }
-        let registration = Registration::new(
-            "HTTP header transform",
-            true,
-            transform.user_data,
-            transform.release_user_data,
-            handles::NULL,
-        )?;
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
-        let host = Arc::new(HostHeaders { registration, user_data: UserData::new(transform.user_data), callback });
         // As for a resource provider, the runtime owns the user data from
         // before the command goes out.
-        host.registration.accept();
-        let command = object.runtime.set_http_header_transform({
-            let host = Arc::clone(&host);
-            move |kind, url| host.headers(kind, url)
+        if let Some(host) = &host {
+            host.registration.accept();
+        }
+        let command = object.runtime.set_http_header_transform(move |kind, url| match &active {
+            ActiveHeaderTransform::Rules(rules) => rules.headers(kind, url),
+            ActiveHeaderTransform::Callback(host) => host.headers(kind, url),
         });
-        if command.is_err() {
+        if command.is_err()
+            && let Some(host) = &host
+        {
             host.registration.revoke();
         }
         runtime::complete_command(command, pending)
@@ -391,12 +434,15 @@ pub(crate) unsafe extern "C" fn mln_runtime_clear_http_header_transform(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        let object = runtime::resolve(runtime)?;
-        // SAFETY: the caller's contract.
-        let pending = unsafe { PendingCompletion::optional(completion) }?;
-        runtime::complete_command(object.runtime.clear_http_header_transform(), pending)
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        runtime::export_unit_command(
+            runtime,
+            completion,
+            out_diagnostic,
+            ::mln_runtime::Runtime::clear_http_header_transform,
+        )
+    }
 }
 
 /// `mln_http_header_transform_response_set_header()`.
@@ -420,7 +466,10 @@ pub(crate) unsafe extern "C" fn mln_http_header_transform_response_set_header(
         let mut collecting = COLLECTING.lock();
         let headers = collecting.as_mut().and_then(|collecting| collecting.get_mut(&(response.context as usize)));
         let Some(headers) = headers else {
-            return Err(Error::invalid_state("HTTP headers can only be set during an HTTP header transform callback"));
+            return Err(crate::error::c_err!(
+                InvalidState,
+                "HTTP headers can only be set during an HTTP header transform callback"
+            ));
         };
         match headers.iter_mut().find(|(existing, _)| existing.eq_ignore_ascii_case(&name)) {
             Some(existing) => *existing = (name, value),

@@ -130,7 +130,11 @@ fn from_identifier(id: Identifier) -> Option<PluginFeatureId> {
             if d.is_finite() && d.fract() == 0.0 && (-MAX_SAFE_INT..=MAX_SAFE_INT).contains(&d) {
                 if d >= 0.0 { Some(PluginFeatureId::U64(d as u64)) } else { Some(PluginFeatureId::I64(d as i64)) }
             } else {
-                Some(PluginFeatureId::String(d.to_string()))
+                #[cfg(target_family = "wasm")]
+                let s = mln_style::string::to_string_double(d);
+                #[cfg(not(target_family = "wasm"))]
+                let s = d.to_string();
+                Some(PluginFeatureId::String(s))
             }
         }
         Identifier::String(s) => Some(PluginFeatureId::String(s)),
@@ -1373,10 +1377,17 @@ impl TileBackend for EngineTile<'_> {
         // (`SourceInfo::raster_pixels`).
         let img = raster.pixels()?;
         let image_id = {
-            use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            raster.id().hash(&mut h);
-            h.finish()
+            #[cfg(not(target_family = "wasm"))]
+            {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                raster.id().hash(&mut h);
+                h.finish()
+            }
+            #[cfg(target_family = "wasm")]
+            {
+                std::hash::BuildHasher::hash_one(&mln_style::hash::RandomState::default(), raster.id())
+            }
         };
         Some(RasterTileInfo { image_id, width: img.size.width, height: img.size.height, pixels: &img.data })
     }
@@ -1932,7 +1943,7 @@ impl DrawGroupBackend for Group {
         let mesh = downcast_mesh(mesh)?;
         self.push_raw(mesh, to_draw_options(options), blocks)
             .map(|_| ())
-            .map_err(|e| PluginError::invalid_argument(e.to_string()))
+            .map_err(|e| PluginError::invalid_argument(crate::eng_msg!("{e}")))
     }
 
     fn push_at(
@@ -1948,13 +1959,13 @@ impl DrawGroupBackend for Group {
         let ubo = to_projection_ubo(projection);
         self.push_at_raw(mesh, tile, &ubo, to_draw_options(options), blocks)
             .map(|_| ())
-            .map_err(|e| PluginError::invalid_argument(e.to_string()))
+            .map_err(|e| PluginError::invalid_argument(crate::eng_msg!("{e}")))
     }
 
     fn set_block(&mut self, program: &mln_plugin::Program, buffer_name: &str, bytes: &[u8]) -> PluginResult<()> {
         let program = downcast_program(program)?;
         let block = resolve_uniform_block(program, buffer_name)?;
-        self.block_raw(block, bytes).map(|_| ()).map_err(|e| PluginError::invalid_argument(e.to_string()))
+        self.block_raw(block, bytes).map(|_| ()).map_err(|e| PluginError::invalid_argument(crate::eng_msg!("{e}")))
     }
 
     fn set_composite(&mut self, composite: PluginComposite) -> PluginResult<()> {
@@ -2784,13 +2795,17 @@ struct EngineFrameQueryCxRw<'a> {
 
 impl FrameQueryCxMutBackend for EngineFrameQueryCxRw<'_> {
     fn push_feature_json(&mut self, geojson_feature: &str) -> PluginResult<()> {
-        let parsed: GeoJson = serde_json::from_str(geojson_feature)
+        let parsed = mln_style::feature::geojson::parse_str(geojson_feature)
             .map_err(|e| PluginError::invalid_argument(format!("invalid GeoJSON: {e}")))?;
         let GeoJson::Feature(feat) = parsed else {
             return Err(PluginError::invalid_argument("geojson_feature must be a GeoJSON Feature object"));
         };
-        let mut features = mln_style::feature::geojson::features(GeoJson::Feature(feat))
-            .map_err(|e| PluginError::invalid_argument(format!("invalid GeoJSON feature: {e}")))?;
+        let mut features = mln_style::feature::geojson::features(GeoJson::Feature(feat)).map_err(|e| {
+            PluginError::invalid_argument(format!(
+                "invalid GeoJSON feature: {}",
+                mln_style::feature::geojson::format_error(&e)
+            ))
+        })?;
         if let Some(converted) = features.pop() {
             self.hits.push(Feature::from(converted));
         }
@@ -2832,7 +2847,7 @@ impl<P: LayerPlugin> DynamicLayerHandler for PluginLayerHandler<P> {
         match self.plugin.create_instance(EvaluatedLayer::from_backend(&evaluated)) {
             Ok(instance) => Box::new(PluginLayerInstance { instance }),
             Err(err) => {
-                tracing::error!(
+                crate::log_error!(
                     target: crate::log_target::RENDER,
                     layer_type = self.name,
                     error = %err,
@@ -2940,7 +2955,7 @@ impl<I: LayerInstance> DynamicLayerInstance for PluginLayerInstance<I> {
             Ok(Some(state)) => Some(Box::new(state)),
             Ok(None) => None,
             Err(err) => {
-                tracing::error!(
+                crate::log_error!(
                     target: crate::log_target::RENDER,
                     error = %err,
                     "plugin layer create_tile_resources failed"
@@ -3299,7 +3314,7 @@ pub fn build_layer_type<P: LayerPlugin>(mut plugin: P) -> PluginResult<&'static 
         properties: dyn_properties,
         reports_content_elevation,
     })
-    .map_err(|e| PluginError::invalid_argument(e.to_string()))?;
+    .map_err(|e| PluginError::invalid_argument(crate::eng_msg!("{e}")))?;
 
     let config = DynamicLayerConfig {
         style: style_type,

@@ -1,298 +1,716 @@
 //! The result of a command that runs on a runtime's thread.
 
-use std::pin::Pin;
-use std::sync::{Arc, OnceLock};
-use std::task::{Context, Poll, Waker};
-use std::thread::ThreadId;
+#[cfg(not(target_family = "wasm"))]
+mod imp {
+    use std::any::Any;
+    use std::marker::PhantomData;
+    use std::pin::Pin;
+    use std::sync::{Arc, OnceLock};
+    use std::task::{Context, Poll, Waker};
+    use std::thread::ThreadId;
 
-use mln_engine::exec::pool::Pool;
-use mln_style::error::Error;
-use parking_lot::{Condvar, Mutex};
+    use mln_engine::exec::pool::Pool;
+    use mln_engine::exec::sync::{Condvar, Mutex};
+    use mln_style::error::Error;
 
-type Callback<T> = Box<dyn FnOnce(Result<T, Error>) + Send>;
+    pub(crate) type BoxedValue = Box<dyn Any + Send>;
+    pub(crate) type ErasedCallback = Box<dyn FnOnce(Result<BoxedValue, Error>) + Send>;
 
-enum State<T> {
-    Pending {
-        waker: Option<Waker>,
-        callback: Option<Callback<T>>,
-    },
-    Ready(Result<T, Error>),
-    /// The result went to its receiver.
-    Taken,
-}
+    enum State {
+        Pending {
+            waker: Option<Waker>,
+            callback: Option<ErasedCallback>,
+        },
+        Ready(Result<BoxedValue, Error>),
+        /// The result went to its receiver.
+        Taken,
+    }
 
-/// The thread that resolves a completion, where waiting for it would never
-/// end.
-pub(crate) enum Home {
-    Anywhere,
-    Thread(ThreadId),
-    /// The runtime's thread, its worker pool, and any released core-worker
-    /// session threads that an orderly runtime release joins before resolving.
-    RuntimeRelease {
-        thread: ThreadId,
-        pool: Pool,
-        #[cfg(not(target_family = "wasm"))]
-        detached_session_ids: Arc<[ThreadId]>,
-    },
-    /// The thread that the cell names once it is set, and a thread whose
-    /// work the result waits for on the way.
-    Later(Arc<OnceLock<ThreadId>>, ThreadId),
-}
+    /// The thread that resolves a completion, where waiting for it would never
+    /// end.
+    pub(crate) enum Home {
+        Anywhere,
+        Thread(ThreadId),
+        /// The runtime's thread, its worker pool, and any released core-worker
+        /// session threads that an orderly runtime release joins before resolving.
+        RuntimeRelease {
+            thread: ThreadId,
+            pool: Pool,
+            detached_session_ids: Arc<[ThreadId]>,
+        },
+        /// The thread that the cell names once it is set, and a thread whose
+        /// work the result waits for on the way.
+        Later(Arc<OnceLock<ThreadId>>, ThreadId),
+    }
 
-impl Home {
-    fn is_current(&self) -> bool {
-        let current = std::thread::current().id();
-        match self {
-            Home::Anywhere => false,
-            Home::Thread(thread) => *thread == current,
-            Home::RuntimeRelease {
-                thread,
-                pool,
-                #[cfg(not(target_family = "wasm"))]
-                detached_session_ids,
-            } => {
-                #[cfg(not(target_family = "wasm"))]
-                let in_session = detached_session_ids.contains(&current);
-                #[cfg(target_family = "wasm")]
-                let in_session = false;
-                *thread == current || pool.is_worker() || in_session
+    impl Home {
+        fn is_current(&self) -> bool {
+            let current = std::thread::current().id();
+            match self {
+                Home::Anywhere => false,
+                Home::Thread(thread) => *thread == current,
+                Home::RuntimeRelease { thread, pool, detached_session_ids } => {
+                    *thread == current || pool.is_worker() || detached_session_ids.contains(&current)
+                }
+                Home::Later(thread, via) => thread.get() == Some(&current) || *via == current,
             }
-            Home::Later(thread, via) => thread.get() == Some(&current) || *via == current,
         }
     }
-}
 
-struct Shared<T> {
-    state: Mutex<State<T>>,
-    ready: Condvar,
-    home: Home,
-}
-
-/// The result of a command, which arrives once the command has run.
-///
-/// Receive it in one of three ways: await it (it is a [`Future`], with no
-/// executor of its own), block on it with [`wait`](Self::wait), or pass a
-/// callback to [`on_complete`](Self::on_complete). A command whose runtime
-/// or map goes away before it runs completes with
-/// [`ErrorKind::Cancelled`](mln_style::error::ErrorKind::Cancelled).
-#[must_use = "a completion does nothing unless it is received"]
-pub struct Completion<T> {
-    /// `None` for a completion whose result is discarded, which acts as one
-    /// whose result was taken.
-    shared: Option<Arc<Shared<T>>>,
-}
-
-/// The sending side of a [`Completion`]. Dropping it unresolved cancels the
-/// completion.
-pub(crate) struct Resolver<T> {
-    target: Target<T>,
-}
-
-enum Target<T> {
-    Completion(Arc<Shared<T>>),
-    /// The result is discarded, except for a failure, which goes here.
-    Discard(fn(Error)),
-    Resolved,
-}
-
-fn taken() -> Error {
-    Error::invalid_state("the completion's result was already taken")
-}
-
-impl<T: Send + 'static> Completion<T> {
-    /// A completion that a resolver on the thread `home` resolves.
-    pub(crate) fn new(home: Option<ThreadId>) -> (Completion<T>, Resolver<T>) {
-        Completion::at(home.map_or(Home::Anywhere, Home::Thread))
+    struct Shared {
+        state: Mutex<State>,
+        ready: Condvar,
+        home: Home,
     }
 
-    /// A completion that a resolver on the thread `home` resolves.
-    pub(crate) fn at(home: Home) -> (Completion<T>, Resolver<T>) {
-        let shared = Arc::new(Shared {
-            state: Mutex::new(State::Pending { waker: None, callback: None }),
-            ready: Condvar::new(),
-            home,
-        });
-        (Completion { shared: Some(Arc::clone(&shared)) }, Resolver { target: Target::Completion(shared) })
+    pub(crate) struct CompletionInner {
+        /// `None` for a completion whose result is discarded, which acts as one
+        /// whose result was taken.
+        shared: Option<Arc<Shared>>,
     }
 
-    /// A completion whose result is discarded: the completion acts as one
-    /// whose result was taken, and the resolver passes a failure,
-    /// cancellations included, to `on_failure` on the thread that resolves
-    /// it. It allocates nothing.
-    pub(crate) fn discarded(on_failure: fn(Error)) -> (Completion<T>, Resolver<T>) {
-        (Completion { shared: None }, Resolver { target: Target::Discard(on_failure) })
+    enum Target {
+        Completion(Arc<Shared>),
+        /// The result is discarded, except for a failure, which goes here.
+        Discard(fn(Error)),
+        Resolved,
     }
 
-    /// A completion that already has its result.
-    pub fn ready(result: Result<T, Error>) -> Completion<T> {
-        let (completion, resolver) = Completion::new(None);
-        resolver.resolve(result);
-        completion
+    pub(crate) struct ResolverInner {
+        target: Target,
     }
 
-    /// Whether the result has arrived.
-    #[must_use]
-    pub fn is_complete(&self) -> bool {
-        self.shared.as_ref().is_none_or(|shared| !matches!(*shared.state.lock(), State::Pending { .. }))
+    #[cold]
+    #[inline(never)]
+    fn taken() -> Error {
+        crate::rt_err!(InvalidState, "the completion's result was already taken")
     }
 
-    /// Blocks until the result arrives, and returns it.
-    ///
-    /// A wait on the thread that resolves the completion would never end,
-    /// such as the runtime's own thread, or the thread that runs a render
-    /// session's [`DriverWork`](crate::DriverWork). A render session's
-    /// completions wait for its map's runtime too, as a resize or a detach
-    /// does, so their wait on the runtime's thread would never end either.
-    /// Such a wait fails with
-    /// [`ErrorKind::InvalidState`](mln_style::error::ErrorKind::InvalidState) instead,
-    /// unless the result is already there, and so does every wait in the
-    /// browser, whose instance has one thread: await the completion there,
-    /// or pass it a callback.
-    pub fn wait(self) -> Result<T, Error> {
-        let Some(shared) = &self.shared else { return Err(taken()) };
-        let mut state = shared.state.lock();
-        loop {
-            match std::mem::replace(&mut *state, State::Taken) {
-                State::Ready(result) => return result,
-                pending @ State::Pending { .. } => {
-                    *state = pending;
-                    // The browser's one thread runs everything that would
-                    // resolve it, after this returns.
-                    if shared.home.is_current() || cfg!(target_family = "wasm") {
-                        return Err(Error::invalid_state(
-                            "a completion can't be waited for on the thread that resolves it",
-                        ));
+    #[cold]
+    #[inline(never)]
+    fn wrong_type(value: BoxedValue) -> Error {
+        drop(value);
+        taken()
+    }
+
+    #[inline(never)]
+    pub(crate) fn box_result<T: Send + 'static>(result: Result<T, Error>) -> Result<BoxedValue, Error> {
+        match result {
+            Ok(value) => Ok(Box::new(value)),
+            Err(error) => Err(error),
+        }
+    }
+
+    #[inline(never)]
+    fn downcast_result<T: 'static>(result: Result<BoxedValue, Error>) -> Result<T, Error> {
+        match result {
+            Ok(value) => value.downcast::<T>().map(|boxed| *boxed).map_err(wrong_type),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(crate) fn erase_callback<T: Send + 'static>(
+        callback: impl FnOnce(Result<T, Error>) + Send + 'static,
+    ) -> ErasedCallback {
+        Box::new(move |result| callback(downcast_result(result)))
+    }
+
+    impl CompletionInner {
+        #[inline(never)]
+        pub(crate) fn at(home: Home) -> (Self, ResolverInner) {
+            let shared = Arc::new(Shared {
+                state: Mutex::new(State::Pending { waker: None, callback: None }),
+                ready: Condvar::new(),
+                home,
+            });
+            (
+                CompletionInner { shared: Some(Arc::clone(&shared)) },
+                ResolverInner { target: Target::Completion(shared) },
+            )
+        }
+
+        pub(crate) fn discarded(on_failure: fn(Error)) -> (Self, ResolverInner) {
+            (CompletionInner { shared: None }, ResolverInner { target: Target::Discard(on_failure) })
+        }
+
+        pub(crate) fn is_complete(&self) -> bool {
+            self.shared.as_ref().is_none_or(|shared| !matches!(*shared.state.lock(), State::Pending { .. }))
+        }
+
+        #[inline(never)]
+        fn wait(self) -> Result<BoxedValue, Error> {
+            let Some(shared) = &self.shared else { return Err(taken()) };
+            let mut state = shared.state.lock();
+            loop {
+                match std::mem::replace(&mut *state, State::Taken) {
+                    State::Ready(result) => return result,
+                    pending @ State::Pending { .. } => {
+                        *state = pending;
+                        if shared.home.is_current() {
+                            return Err(Error::invalid_state(
+                                "a completion can't be waited for on the thread that resolves it",
+                            ));
+                        }
+                        shared.ready.wait(&mut state);
                     }
-                    shared.ready.wait(&mut state);
-                }
-                State::Taken => return Err(taken()),
-            }
-        }
-    }
-
-    /// Calls `callback` with the result once it arrives: on the thread that
-    /// resolves the completion, or at once on this thread when the result is
-    /// already there.
-    pub fn on_complete(self, callback: impl FnOnce(Result<T, Error>) + Send + 'static) {
-        if let Some((callback, result)) = self.on_complete_unless_ready(callback) {
-            callback(result);
-        }
-    }
-
-    /// As [`on_complete`](Self::on_complete), except that a result that is
-    /// already there comes back with the callback, for the caller to run.
-    pub(crate) fn on_complete_unless_ready<F: FnOnce(Result<T, Error>) + Send + 'static>(
-        self,
-        callback: F,
-    ) -> Option<(F, Result<T, Error>)> {
-        let Some(shared) = &self.shared else { return Some((callback, Err(taken()))) };
-        let mut state = shared.state.lock();
-        match std::mem::replace(&mut *state, State::Taken) {
-            State::Ready(result) => Some((callback, result)),
-            State::Pending { waker, .. } => {
-                *state = State::Pending { waker, callback: Some(Box::new(callback)) };
-                None
-            }
-            State::Taken => Some((callback, Err(taken()))),
-        }
-    }
-}
-
-impl<T> Future for Completion<T> {
-    type Output = Result<T, Error>;
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let Some(shared) = &self.shared else { return Poll::Ready(Err(taken())) };
-        let mut state = shared.state.lock();
-        match std::mem::replace(&mut *state, State::Taken) {
-            State::Ready(result) => Poll::Ready(result),
-            State::Pending { callback, .. } => {
-                *state = State::Pending { waker: Some(cx.waker().clone()), callback };
-                Poll::Pending
-            }
-            State::Taken => Poll::Ready(Err(taken())),
-        }
-    }
-}
-
-impl<T> std::fmt::Debug for Completion<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let complete = self.shared.as_ref().is_none_or(|shared| !matches!(*shared.state.lock(), State::Pending { .. }));
-        f.debug_struct("Completion").field("complete", &complete).finish()
-    }
-}
-
-impl<T> Resolver<T> {
-    /// Delivers `result`: to the callback, if one is waiting, or to the
-    /// receiver. Nothing is locked while the callback or waker runs.
-    pub(crate) fn resolve(mut self, result: Result<T, Error>) {
-        self.deliver(result);
-    }
-
-    /// Whether the result is discarded, so that a success has nowhere to go.
-    pub(crate) fn discards(&self) -> bool {
-        matches!(self.target, Target::Discard(_))
-    }
-
-    fn deliver(&mut self, result: Result<T, Error>) {
-        match std::mem::replace(&mut self.target, Target::Resolved) {
-            Target::Completion(shared) => Self::deliver_to(&shared, result),
-            Target::Discard(on_failure) => {
-                if let Err(error) = result {
-                    on_failure(error);
+                    State::Taken => return Err(taken()),
                 }
             }
-            Target::Resolved => {}
         }
-    }
 
-    fn deliver_to(shared: &Shared<T>, result: Result<T, Error>) {
-        let (callback, waker) = {
+        #[inline(never)]
+        pub(crate) fn on_complete_erased(self, callback: ErasedCallback) {
+            if let Some((callback, result)) = self.take_or_install_erased(callback) {
+                callback(result);
+            }
+        }
+
+        #[inline(never)]
+        pub(crate) fn take_or_install_erased(
+            self,
+            callback: ErasedCallback,
+        ) -> Option<(ErasedCallback, Result<BoxedValue, Error>)> {
+            let Some(shared) = &self.shared else { return Some((callback, Err(taken()))) };
             let mut state = shared.state.lock();
             match std::mem::replace(&mut *state, State::Taken) {
-                State::Pending { callback: Some(callback), .. } => (Some((callback, result)), None),
-                State::Pending { waker, callback: None } => {
-                    *state = State::Ready(result);
-                    shared.ready.notify_all();
-                    (None, waker)
+                State::Ready(result) => Some((callback, result)),
+                State::Pending { waker, .. } => {
+                    *state = State::Pending { waker, callback: Some(callback) };
+                    None
                 }
-                done => {
-                    *state = done;
-                    (None, None)
-                }
+                State::Taken => Some((callback, Err(taken()))),
             }
-        };
-        if let Some((callback, result)) = callback {
-            callback(result);
         }
-        if let Some(waker) = waker {
-            waker.wake();
+
+        #[inline(never)]
+        fn poll_inner(&self, cx: &mut Context<'_>) -> Poll<Result<BoxedValue, Error>> {
+            let Some(shared) = &self.shared else { return Poll::Ready(Err(taken())) };
+            let mut state = shared.state.lock();
+            match std::mem::replace(&mut *state, State::Taken) {
+                State::Ready(result) => Poll::Ready(result),
+                State::Pending { callback, .. } => {
+                    *state = State::Pending { waker: Some(cx.waker().clone()), callback };
+                    Poll::Pending
+                }
+                State::Taken => Poll::Ready(Err(taken())),
+            }
+        }
+    }
+
+    impl ResolverInner {
+        pub(crate) fn resolve(mut self, result: Result<BoxedValue, Error>) {
+            self.deliver(result);
+        }
+
+        pub(crate) fn discards(&self) -> bool {
+            matches!(self.target, Target::Discard(_))
+        }
+
+        fn deliver(&mut self, result: Result<BoxedValue, Error>) {
+            match std::mem::replace(&mut self.target, Target::Resolved) {
+                Target::Completion(shared) => Self::deliver_to(&shared, result),
+                Target::Discard(on_failure) => {
+                    if let Err(error) = result {
+                        on_failure(error);
+                    }
+                }
+                Target::Resolved => {}
+            }
+        }
+
+        fn deliver_to(shared: &Shared, result: Result<BoxedValue, Error>) {
+            let (callback, waker) = {
+                let mut state = shared.state.lock();
+                match std::mem::replace(&mut *state, State::Taken) {
+                    State::Pending { callback: Some(callback), .. } => (Some((callback, result)), None),
+                    State::Pending { waker, callback: None } => {
+                        *state = State::Ready(result);
+                        shared.ready.notify_all();
+                        (None, waker)
+                    }
+                    done => {
+                        *state = done;
+                        (None, None)
+                    }
+                }
+            };
+            if let Some((callback, result)) = callback {
+                callback(result);
+            }
+            if let Some(waker) = waker {
+                waker.wake();
+            }
+        }
+    }
+
+    impl Drop for ResolverInner {
+        fn drop(&mut self) {
+            if matches!(self.target, Target::Resolved) {
+                return;
+            }
+            // A command whose work panicked drops its resolver as the panic
+            // unwinds.
+            #[cfg(not(panic = "abort"))]
+            let error = if std::thread::panicking() {
+                crate::rt_err!(Failed, "a panic in the library stopped the command")
+            } else {
+                crate::rt_err!(Cancelled, "the command was dropped before it ran")
+            };
+            #[cfg(panic = "abort")]
+            let error = crate::rt_err!(Cancelled, "the command was dropped before it ran");
+            self.deliver(Err(error));
+        }
+    }
+
+    /// The result of a command, which arrives once the command has run.
+    ///
+    /// Receive it in one of three ways: await it (it is a [`Future`], with no
+    /// executor of its own), block on it with [`wait`](Self::wait), or pass a
+    /// callback to [`on_complete`](Self::on_complete). A command whose runtime
+    /// or map goes away before it runs completes with
+    /// [`ErrorKind::Cancelled`](mln_style::error::ErrorKind::Cancelled).
+    #[must_use = "a completion does nothing unless it is received"]
+    pub struct Completion<T> {
+        inner: CompletionInner,
+        _marker: PhantomData<fn() -> T>,
+    }
+
+    /// The sending side of a [`Completion`]. Dropping it unresolved cancels the
+    /// completion.
+    pub(crate) struct Resolver<T> {
+        inner: ResolverInner,
+        _marker: PhantomData<fn(T)>,
+    }
+
+    /// Type-erased [`Completion`] handle for non-generic FFI trampolines.
+    #[doc(hidden)]
+    pub struct ErasedCompletion(pub(crate) CompletionInner);
+
+    impl ErasedCompletion {
+        /// Calls `callback` with the type-erased result (`Box<dyn Any + Send>`).
+        pub fn on_complete(self, callback: ErasedCallback) {
+            self.0.on_complete_erased(callback);
+        }
+    }
+
+    impl<T> Completion<T> {
+        pub(crate) fn from_inner(inner: CompletionInner) -> Self {
+            Self { inner, _marker: PhantomData }
+        }
+
+        /// Erases the completion's value type for non-generic FFI bridges.
+        #[doc(hidden)]
+        #[inline]
+        #[must_use]
+        pub fn into_erased(self) -> ErasedCompletion {
+            ErasedCompletion(self.inner)
+        }
+    }
+
+    impl<T> Resolver<T> {
+        pub(crate) fn from_inner(inner: ResolverInner) -> Self {
+            Self { inner, _marker: PhantomData }
+        }
+
+        pub(crate) fn into_inner(self) -> ResolverInner {
+            self.inner
+        }
+    }
+
+    impl<T: Send + 'static> Completion<T> {
+        /// A completion that a resolver on the thread `home` resolves.
+        pub(crate) fn new(home: Option<ThreadId>) -> (Completion<T>, Resolver<T>) {
+            Completion::at(home.map_or(Home::Anywhere, Home::Thread))
+        }
+
+        /// A completion that a resolver on the thread `home` resolves.
+        pub(crate) fn at(home: Home) -> (Completion<T>, Resolver<T>) {
+            let (inner, resolver) = CompletionInner::at(home);
+            (Completion::from_inner(inner), Resolver::from_inner(resolver))
+        }
+
+        /// A completion whose result is discarded: the completion acts as one
+        /// whose result was taken, and the resolver passes a failure,
+        /// cancellations included, to `on_failure` on the thread that resolves
+        /// it. It allocates nothing.
+        pub(crate) fn discarded(on_failure: fn(Error)) -> (Completion<T>, Resolver<T>) {
+            let (inner, resolver) = CompletionInner::discarded(on_failure);
+            (Completion::from_inner(inner), Resolver::from_inner(resolver))
+        }
+
+        /// A completion that already has its result.
+        pub fn ready(result: Result<T, Error>) -> Completion<T> {
+            let (completion, resolver) = Completion::new(None);
+            resolver.resolve(result);
+            completion
+        }
+
+        /// Whether the result has arrived.
+        #[must_use]
+        pub fn is_complete(&self) -> bool {
+            self.inner.is_complete()
+        }
+
+        /// Blocks until the result arrives, and returns it.
+        pub fn wait(self) -> Result<T, Error> {
+            downcast_result(self.inner.wait())
+        }
+
+        /// Calls `callback` with the result once it arrives: on the thread that
+        /// resolves the completion, or at once on this thread when the result is
+        /// already there.
+        pub fn on_complete(self, callback: impl FnOnce(Result<T, Error>) + Send + 'static) {
+            self.inner.on_complete_erased(Box::new(move |result| callback(downcast_result(result))));
+        }
+
+        /// Calls `callback` with the type-erased result (`Box<dyn Any + Send>` holding `T`).
+        #[doc(hidden)]
+        pub fn on_complete_erased(self, callback: ErasedCallback) {
+            self.inner.on_complete_erased(callback);
+        }
+    }
+
+    impl<T: 'static> Future for Completion<T> {
+        type Output = Result<T, Error>;
+
+        fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+            self.inner.poll_inner(cx).map(downcast_result)
+        }
+    }
+
+    impl<T> std::fmt::Debug for Completion<T> {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("Completion").field("complete", &self.inner.is_complete()).finish()
+        }
+    }
+
+    impl<T: Send + 'static> Resolver<T> {
+        /// Delivers `result`: to the callback, if one is waiting, or to the
+        /// receiver. Nothing is locked while the callback or waker runs.
+        pub(crate) fn resolve(self, result: Result<T, Error>) {
+            self.inner.resolve(box_result(result));
         }
     }
 }
 
-impl<T> Drop for Resolver<T> {
-    fn drop(&mut self) {
-        if matches!(self.target, Target::Resolved) {
-            return;
+#[cfg(target_family = "wasm")]
+mod imp {
+    use std::any::Any;
+    use std::marker::PhantomData;
+    use std::pin::Pin;
+    use std::sync::Arc;
+    use std::task::{Context, Poll, Waker};
+
+    use mln_engine::exec::sync::Mutex;
+    use mln_style::error::{Error, ErrorKind};
+
+    pub(crate) type BoxedValue = Box<dyn Any + Send>;
+    pub(crate) type ErasedCallback = Box<dyn FnOnce(Result<BoxedValue, Error>) + Send>;
+
+    enum State {
+        Pending { waker: Option<Waker>, callback: Option<ErasedCallback> },
+        Ready(Result<BoxedValue, Error>),
+        Taken,
+    }
+
+    pub(crate) struct CompletionInner(Option<Arc<Mutex<State>>>);
+
+    enum Target {
+        Completion(Arc<Mutex<State>>),
+        Discard(fn(Error)),
+        Resolved,
+    }
+
+    pub(crate) struct ResolverInner {
+        target: Target,
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn taken() -> Error {
+        crate::err::kind(ErrorKind::InvalidState)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn wrong_type(value: BoxedValue) -> Error {
+        drop(value);
+        crate::err::kind(ErrorKind::Failed)
+    }
+
+    pub(crate) fn box_result<T: Send + 'static>(result: Result<T, Error>) -> Result<BoxedValue, Error> {
+        match result {
+            Ok(value) => Ok(Box::new(value)),
+            Err(error) => Err(error),
         }
-        // A command whose work panicked drops its resolver as the panic
-        // unwinds.
-        let error = if std::thread::panicking() {
-            Error::failed("a panic in the library stopped the command")
-        } else {
-            Error::cancelled("the command was dropped before it ran")
-        };
-        self.deliver(Err(error));
+    }
+
+    fn downcast_result<T: 'static>(result: Result<BoxedValue, Error>) -> Result<T, Error> {
+        match result {
+            Ok(value) => value.downcast::<T>().map(|boxed| *boxed).map_err(wrong_type),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(crate) fn erase_callback<T: Send + 'static>(
+        callback: impl FnOnce(Result<T, Error>) + Send + 'static,
+    ) -> ErasedCallback {
+        Box::new(move |result| callback(downcast_result(result)))
+    }
+
+    impl CompletionInner {
+        #[inline(never)]
+        pub(crate) fn pending() -> (CompletionInner, ResolverInner) {
+            let shared = Arc::new(Mutex::new(State::Pending { waker: None, callback: None }));
+            (CompletionInner(Some(Arc::clone(&shared))), ResolverInner { target: Target::Completion(shared) })
+        }
+
+        #[inline(never)]
+        pub(crate) fn discarded(on_failure: fn(Error)) -> (CompletionInner, ResolverInner) {
+            (CompletionInner(None), ResolverInner { target: Target::Discard(on_failure) })
+        }
+
+        #[inline]
+        pub(crate) fn discarded_ready() -> CompletionInner {
+            CompletionInner(None)
+        }
+
+        #[inline(never)]
+        pub(crate) fn ready(result: Result<BoxedValue, Error>) -> CompletionInner {
+            CompletionInner(Some(Arc::new(Mutex::new(State::Ready(result)))))
+        }
+
+        #[inline(never)]
+        fn is_complete(&self) -> bool {
+            self.0.as_ref().is_none_or(|shared| !matches!(*shared.lock(), State::Pending { .. }))
+        }
+
+        #[inline(never)]
+        fn wait(self) -> Result<BoxedValue, Error> {
+            let Some(shared) = &self.0 else { return Err(taken()) };
+            let mut state = shared.lock();
+            match std::mem::replace(&mut *state, State::Taken) {
+                State::Ready(result) => result,
+                pending @ State::Pending { .. } => {
+                    *state = pending;
+                    Err(taken())
+                }
+                State::Taken => Err(taken()),
+            }
+        }
+
+        #[inline(never)]
+        pub(crate) fn on_complete_erased(self, callback: ErasedCallback) {
+            let immediate = match &self.0 {
+                None => Err(taken()),
+                Some(shared) => {
+                    let mut state = shared.lock();
+                    match std::mem::replace(&mut *state, State::Taken) {
+                        State::Ready(result) => result,
+                        State::Pending { waker, .. } => {
+                            *state = State::Pending { waker, callback: Some(callback) };
+                            return;
+                        }
+                        State::Taken => Err(taken()),
+                    }
+                }
+            };
+            callback(immediate);
+        }
+
+        #[inline(never)]
+        fn poll(&self, cx: &mut Context<'_>) -> Poll<Result<BoxedValue, Error>> {
+            let Some(shared) = &self.0 else { return Poll::Ready(Err(taken())) };
+            let mut state = shared.lock();
+            match std::mem::replace(&mut *state, State::Taken) {
+                State::Ready(result) => Poll::Ready(result),
+                State::Pending { callback, .. } => {
+                    *state = State::Pending { waker: Some(cx.waker().clone()), callback };
+                    Poll::Pending
+                }
+                State::Taken => Poll::Ready(Err(taken())),
+            }
+        }
+    }
+
+    impl ResolverInner {
+        pub(crate) fn discards(&self) -> bool {
+            matches!(self.target, Target::Discard(_))
+        }
+
+        #[inline(never)]
+        pub(crate) fn resolve(mut self, result: Result<BoxedValue, Error>) {
+            self.deliver(result);
+        }
+
+        #[inline(never)]
+        fn deliver(&mut self, result: Result<BoxedValue, Error>) {
+            match std::mem::replace(&mut self.target, Target::Resolved) {
+                Target::Completion(shared) => {
+                    let (callback, waker) = {
+                        let mut state = shared.lock();
+                        match std::mem::replace(&mut *state, State::Taken) {
+                            State::Pending { callback: Some(callback), .. } => (Some((callback, result)), None),
+                            State::Pending { waker, callback: None } => {
+                                *state = State::Ready(result);
+                                (None, waker)
+                            }
+                            done => {
+                                *state = done;
+                                (None, None)
+                            }
+                        }
+                    };
+                    if let Some((callback, result)) = callback {
+                        callback(result);
+                    }
+                    if let Some(waker) = waker {
+                        waker.wake();
+                    }
+                }
+                Target::Discard(on_failure) => {
+                    if let Err(error) = result {
+                        on_failure(error);
+                    }
+                }
+                Target::Resolved => {}
+            }
+        }
+    }
+
+    impl Drop for ResolverInner {
+        #[inline(never)]
+        fn drop(&mut self) {
+            if !matches!(self.target, Target::Resolved) {
+                self.deliver(Err(crate::err::kind(ErrorKind::Cancelled)));
+            }
+        }
+    }
+
+    /// The result of a command, which arrives once the command has run.
+    #[must_use = "a completion does nothing unless it is received"]
+    pub struct Completion<T> {
+        inner: CompletionInner,
+        _type: PhantomData<fn() -> T>,
+    }
+
+    /// The sending side of a [`Completion`]. Dropping it unresolved cancels the
+    /// completion.
+    pub(crate) struct Resolver<T> {
+        inner: ResolverInner,
+        _type: PhantomData<fn(T)>,
+    }
+
+    /// Type-erased [`Completion`] handle for non-generic FFI trampolines.
+    #[doc(hidden)]
+    pub struct ErasedCompletion(pub(crate) CompletionInner);
+
+    impl ErasedCompletion {
+        /// Calls `callback` with the type-erased result (`Box<dyn Any + Send>`).
+        pub fn on_complete(self, callback: ErasedCallback) {
+            self.0.on_complete_erased(callback);
+        }
+    }
+
+    impl<T> Completion<T> {
+        #[inline]
+        pub(crate) fn from_inner(inner: CompletionInner) -> Self {
+            Self { inner, _type: PhantomData }
+        }
+
+        /// Erases the completion's value type for non-generic FFI bridges.
+        #[doc(hidden)]
+        #[inline]
+        #[must_use]
+        pub fn into_erased(self) -> ErasedCompletion {
+            ErasedCompletion(self.inner)
+        }
+    }
+
+    impl<T: Send + 'static> Completion<T> {
+        /// An asynchronous completion resolved later by the returned [`Resolver`].
+        pub(crate) fn pending() -> (Completion<T>, Resolver<T>) {
+            let (inner, resolver) = CompletionInner::pending();
+            (Completion { inner, _type: PhantomData }, Resolver { inner: resolver, _type: PhantomData })
+        }
+
+        /// A completion whose result is discarded; failures go to `on_failure`.
+        pub(crate) fn discarded(on_failure: fn(Error)) -> (Completion<T>, Resolver<T>) {
+            let (inner, resolver) = CompletionInner::discarded(on_failure);
+            (Completion { inner, _type: PhantomData }, Resolver { inner: resolver, _type: PhantomData })
+        }
+
+        /// A completion that already has its result.
+        pub fn ready(result: Result<T, Error>) -> Completion<T> {
+            Completion { inner: CompletionInner::ready(box_result(result)), _type: PhantomData }
+        }
+
+        /// Whether the result has arrived.
+        #[must_use]
+        pub fn is_complete(&self) -> bool {
+            self.inner.is_complete()
+        }
+
+        /// Returns the result if already ready; fails with `InvalidState` when
+        /// still pending on the single browser thread.
+        pub fn wait(self) -> Result<T, Error> {
+            downcast_result(self.inner.wait())
+        }
+
+        /// Calls `callback` with the result once it arrives, or immediately when
+        /// already ready.
+        pub fn on_complete(self, callback: impl FnOnce(Result<T, Error>) + Send + 'static) {
+            self.inner.on_complete_erased(erase_callback(callback));
+        }
+
+        /// Calls `callback` with the type-erased result (`Box<dyn Any + Send>` holding `T`).
+        #[doc(hidden)]
+        pub fn on_complete_erased(self, callback: ErasedCallback) {
+            self.inner.on_complete_erased(callback);
+        }
+    }
+
+    impl<T: 'static> Future for Completion<T> {
+        type Output = Result<T, Error>;
+
+        fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+            self.inner.poll(cx).map(downcast_result)
+        }
+    }
+
+    impl<T> std::fmt::Debug for Completion<T> {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("Completion").field("complete", &self.inner.is_complete()).finish()
+        }
+    }
+
+    impl<T: Send + 'static> Resolver<T> {
+        pub(crate) fn into_inner(self) -> ResolverInner {
+            self.inner
+        }
+
+        /// Delivers `result` without holding the state lock across callbacks or wakers.
+        pub(crate) fn resolve(self, result: Result<T, Error>) {
+            self.inner.resolve(box_result(result));
+        }
     }
 }
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use imp::Home;
+pub(crate) use imp::{
+    BoxedValue, CompletionInner, ErasedCallback, Resolver, ResolverInner, box_result, erase_callback,
+};
+pub use imp::{Completion, ErasedCompletion};
 
 #[cfg(test)]
 mod tests {
+    use std::pin::Pin;
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::task::Wake;
+    use std::task::{Context, Poll, Wake, Waker};
 
-    use mln_style::error::ErrorKind;
+    use mln_style::error::{Error, ErrorKind};
 
     use super::*;
 

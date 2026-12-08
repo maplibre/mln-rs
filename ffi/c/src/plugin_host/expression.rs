@@ -8,10 +8,11 @@ use mln_plugin_abi::wire::{
     ExprEvalReply, WireCanonicalTileId, WireExprArgRef, WireExprCamera, WireExprValue, WireLatLng,
     encode_expr_eval_req_into,
 };
-use mln_plugin_abi::{GuestOp, decode_json, decode_wire, pod};
+use mln_plugin_abi::{GuestOp, decode_descriptor, decode_wire};
 use mln_style::color::Color;
-use mln_style::error::ErrorKind;
-use mln_style::expression::functions::{DynamicEvaluator, DynamicOverload, Params, RegisterError};
+#[cfg(not(target_family = "wasm"))]
+use mln_style::expression::functions::RegisterError;
+use mln_style::expression::functions::{DynamicEvaluator, DynamicOverload, Params};
 use mln_style::expression::{
     CameraContext, Dependency, EvaluationContext, EvaluationError, EvaluationResult, Expr, Type, Value, value,
 };
@@ -25,75 +26,95 @@ use crate::process_exit;
 
 const MAX_OVERLOADS: usize = 256;
 
-fn json_to_value(json: &serde_json::Value) -> Result<Value, EvaluationError> {
+use mln_style::conversion::json_write::BorrowedJson;
+
+#[inline(never)]
+fn json_to_value(json: &BorrowedJson<'_>, expected: Option<&Type>) -> Result<Value, EvaluationError> {
+    if matches!(expected, Some(Type::Color)) {
+        return Ok(Value::Color(json_to_color(json)?));
+    }
     match json {
-        serde_json::Value::Null => Ok(Value::Null),
-        serde_json::Value::Bool(b) => Ok(Value::Bool(*b)),
-        serde_json::Value::Number(n) => {
-            n.as_f64().map(Value::Number).ok_or_else(|| EvaluationError::new("JSON number is not representable as f64"))
-        }
-        serde_json::Value::String(s) => Ok(Value::String(s.clone())),
-        serde_json::Value::Array(items) => {
+        BorrowedJson::Null => Ok(Value::Null),
+        BorrowedJson::Bool(b) => Ok(Value::Bool(*b)),
+        BorrowedJson::Number(n) => Ok(Value::Number(n.as_f64())),
+        BorrowedJson::Str(s) => Ok(Value::String(s.as_ref().to_owned())),
+        BorrowedJson::Array(items) => {
+            let item_ty = match expected {
+                Some(Type::Array(arr)) => Some(&arr.item_type),
+                _ => None,
+            };
             let mut out = Vec::with_capacity(items.len());
             for item in items {
-                out.push(json_to_value(item)?);
+                out.push(json_to_value(item, item_ty)?);
             }
             Ok(Value::Array(out))
         }
-        serde_json::Value::Object(map) => {
+        BorrowedJson::Object(map) => {
             let mut out = mln_style::collections::VecMap::new();
-            for (k, v) in map {
-                out.insert(k.clone(), json_to_value(v)?);
+            for (k, v) in map.as_vec() {
+                out.insert(k.as_ref().to_owned(), json_to_value(v, None)?);
             }
             Ok(Value::Object(out))
         }
     }
 }
 
-fn json_to_color(json: &serde_json::Value) -> Result<Color, EvaluationError> {
+#[cold]
+#[inline(never)]
+fn eval_err(msg: &'static str) -> EvaluationError {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = msg;
+        EvaluationError::new("invalid value")
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        EvaluationError::new(msg)
+    }
+}
+
+fn json_to_color(json: &BorrowedJson<'_>) -> Result<Color, EvaluationError> {
     match json {
-        serde_json::Value::String(s) => {
-            Color::parse(s).ok_or_else(|| EvaluationError::new(format!("invalid color string in json: '{s}'")))
-        }
-        serde_json::Value::Array(items) => match items.as_slice() {
-            [serde_json::Value::String(op), r, g, b, a] if op == "rgba" => {
+        BorrowedJson::Str(s) => Color::parse(s).ok_or_else(|| {
+            #[cfg(target_family = "wasm")]
+            {
+                eval_err("")
+            }
+            #[cfg(not(target_family = "wasm"))]
+            {
+                EvaluationError::new(format!("invalid color string in json: '{s}'"))
+            }
+        }),
+        BorrowedJson::Array(items) => match items.as_slice() {
+            [BorrowedJson::Str(op), r, g, b, a] if op == "rgba" => {
                 let (Some(r), Some(g), Some(b), Some(a)) = (r.as_f64(), g.as_f64(), b.as_f64(), a.as_f64()) else {
-                    return Err(EvaluationError::new("invalid rgba components in json color"));
+                    return Err(eval_err("invalid rgba components in json color"));
                 };
                 let (rf, gf, bf, af) =
                     ((r / 255.0) as f32, (g / 255.0) as f32, (b / 255.0) as f32, a.clamp(0.0, 1.0) as f32);
                 if !rf.is_finite() || !gf.is_finite() || !bf.is_finite() || !af.is_finite() {
-                    return Err(EvaluationError::new("non-finite rgba component in json color"));
+                    return Err(eval_err("non-finite rgba component in json color"));
                 }
                 Ok(Color::rgba(rf, gf, bf, af))
             }
-            [serde_json::Value::String(op), serde_json::Value::String(css)] if op == "to-color" => Color::parse(css)
-                .ok_or_else(|| EvaluationError::new(format!("invalid to-color string in json: '{css}'"))),
-            _ => Err(EvaluationError::new("expected CSS color string or serialized color array in json")),
+            [BorrowedJson::Str(op), BorrowedJson::Str(css)] if op == "to-color" => Color::parse(css).ok_or_else(|| {
+                #[cfg(target_family = "wasm")]
+                {
+                    eval_err("")
+                }
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    EvaluationError::new(format!("invalid to-color string in json: '{css}'"))
+                }
+            }),
+            _ => Err(eval_err("expected CSS color string or serialized color array in json")),
         },
-        _ => Err(EvaluationError::new("expected color value in json")),
-    }
-}
-
-fn json_to_value_for_type(json: &serde_json::Value, expected: &Type) -> Result<Value, EvaluationError> {
-    match expected {
-        Type::Color => Ok(Value::Color(json_to_color(json)?)),
-        Type::Array(arr) => {
-            let serde_json::Value::Array(items) = json else {
-                return json_to_value(json);
-            };
-            let mut out = Vec::with_capacity(items.len());
-            for item in items {
-                out.push(json_to_value_for_type(item, &arr.item_type)?);
-            }
-            Ok(Value::Array(out))
-        }
-        _ => json_to_value(json),
+        _ => Err(eval_err("expected color value in json")),
     }
 }
 
 fn serialize_arg_json(val: &Value) -> String {
-    serde_json::to_string(&mln_style::conversion::value_to_json(&value::to_feature_value(val))).unwrap_or_default()
+    mln_style::conversion::json_write::value_to_string(&value::to_feature_value(val))
 }
 
 fn write_value_as_wire_arg(val: &Value, w: &mut mln_wire::Writer<'_>) {
@@ -103,14 +124,6 @@ fn write_value_as_wire_arg(val: &Value, w: &mut mln_wire::Writer<'_>) {
         Value::Number(n) => WireExprArgRef::Number(*n).write(w),
         Value::String(s) => WireExprArgRef::String(s.as_str()).write(w),
         Value::Color(c) => WireExprArgRef::Color(from_color(*c)).write(w),
-        Value::Array(_) | Value::NumberArray(_) | Value::ColorArray(_) => {
-            let json = serialize_arg_json(val);
-            WireExprArgRef::ArrayJson(json.as_str()).write(w);
-        }
-        Value::Object(_) => {
-            let json = serialize_arg_json(val);
-            WireExprArgRef::ObjectJson(json.as_str()).write(w);
-        }
         other => {
             let json = serialize_arg_json(other);
             if json.starts_with('[') {
@@ -172,7 +185,7 @@ fn convert_type(ty: &ExprTypeJson, field: &str) -> Result<Type, Error> {
         ExprTypeJson::Value => Type::Value,
         ExprTypeJson::Array { item, len } => {
             if matches!(item.as_ref(), ExprTypeJson::Array { .. }) {
-                return Err(Error::invalid_argument(format!("{field}: nested arrays are not supported")));
+                return Err(crate::error::c_fmt!(InvalidArgument, "{field}: nested arrays are not supported"));
             }
             let item_ty = convert_type(item, field)?;
             match len {
@@ -196,12 +209,32 @@ fn convert_capabilities(caps: &[ExprCapabilityJson]) -> Dependency {
     deps
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn map_register_error(err: RegisterError) -> Error {
     match err {
         RegisterError::Duplicate(name) => {
-            Error::new(ErrorKind::AlreadyExists, format!("expression function '{name}' is already registered"))
+            crate::error::c_fmt!(AlreadyExists, "expression function '{name}' is already registered")
         }
-        other => Error::invalid_argument(other.to_string()),
+        other => crate::error::c_fmt!(InvalidArgument, "{other}"),
+    }
+}
+
+#[cfg(target_family = "wasm")]
+use crate::registry::map_register_error;
+
+#[cfg_attr(
+    not(target_family = "wasm"),
+    expect(clippy::needless_pass_by_value, reason = "used directly as Result::map_err callback")
+)]
+fn eval_abi_err(err: mln_plugin_abi::AbiError) -> EvaluationError {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = err;
+        EvaluationError::new("abi error")
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        EvaluationError::new(err.to_string())
     }
 }
 
@@ -215,6 +248,12 @@ struct PluginEvaluator {
 
 impl std::fmt::Debug for PluginEvaluator {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = f;
+            Ok(())
+        }
+        #[cfg(not(target_family = "wasm"))]
         f.debug_struct("PluginEvaluator")
             .field("registration_id", &self.registration_id)
             .field("overload_index", &self.overload_index)
@@ -222,10 +261,48 @@ impl std::fmt::Debug for PluginEvaluator {
     }
 }
 
+#[inline(never)]
+fn decode_expr_eval_reply(reply: &[u8], result_type: &Type) -> EvaluationResult {
+    if reply.is_empty() {
+        return Ok(Value::Null);
+    }
+    let decoded: ExprEvalReply = decode_wire(reply).map_err(eval_abi_err)?;
+    match decoded {
+        ExprEvalReply::Err(message) => Err(EvaluationError::new(message)),
+        ExprEvalReply::Ok(val) => match val {
+            WireExprValue::Null => Ok(Value::Null),
+            WireExprValue::Bool(b) => Ok(Value::Bool(b)),
+            WireExprValue::Number(n) => Ok(Value::Number(n)),
+            WireExprValue::String(s) => Ok(Value::String(s)),
+            WireExprValue::Color(c) => {
+                if !c.r.is_finite() || !c.g.is_finite() || !c.b.is_finite() || !c.a.is_finite() {
+                    Err(eval_err("color components must be finite"))
+                } else {
+                    Ok(Value::Color(Color::rgba(c.r, c.g, c.b, c.a.clamp(0.0, 1.0))))
+                }
+            }
+            WireExprValue::Json(text) => match mln_style::conversion::json_write::parse_borrowed(&text) {
+                Ok(parsed) => json_to_value(&parsed, Some(result_type)),
+                Err(err) => {
+                    #[cfg(target_family = "wasm")]
+                    {
+                        let _ = err;
+                        Err(eval_err(""))
+                    }
+                    #[cfg(not(target_family = "wasm"))]
+                    {
+                        Err(EvaluationError::new(format!("invalid JSON expression result: {err}")))
+                    }
+                }
+            },
+        },
+    }
+}
+
 impl DynamicEvaluator for PluginEvaluator {
     fn evaluate(&self, args: &[Expr], cx: &EvaluationContext<'_>) -> EvaluationResult {
         if process_exit::exiting() {
-            return Err(EvaluationError::new("process is exiting"));
+            return Err(eval_err("process is exiting"));
         }
         let camera = self.dependencies.intersects(Dependency::CAMERA).then_some(cx.camera).flatten().map(from_camera);
         let tile = self
@@ -248,54 +325,46 @@ impl DynamicEvaluator for PluginEvaluator {
             camera,
             tile,
         )
-        .map_err(|err| EvaluationError::new(err.to_string()))??;
+        .map_err(eval_abi_err)??;
         let eval_outcome: EvaluationResult = self
             .target
             .invoke_isolated_with(GuestOp::ExprEval, self.registration_id, &req_buf, &[], |reply, _| {
-                if reply.is_empty() {
-                    return Ok(Ok(Value::Null));
-                }
-                let decoded: ExprEvalReply = match decode_wire(reply) {
-                    Ok(v) => v,
-                    Err(err) => return Ok(Err(EvaluationError::new(err.to_string()))),
-                };
-                let outcome = match decoded {
-                    ExprEvalReply::Err(message) => Err(EvaluationError::new(message)),
-                    ExprEvalReply::Ok(val) => match val {
-                        WireExprValue::Null => Ok(Value::Null),
-                        WireExprValue::Bool(b) => Ok(Value::Bool(b)),
-                        WireExprValue::Number(n) => Ok(Value::Number(n)),
-                        WireExprValue::String(s) => Ok(Value::String(s)),
-                        WireExprValue::Color(c) => {
-                            if !c.r.is_finite() || !c.g.is_finite() || !c.b.is_finite() || !c.a.is_finite() {
-                                Err(EvaluationError::new("color components must be finite"))
-                            } else {
-                                Ok(Value::Color(Color::rgba(c.r, c.g, c.b, c.a.clamp(0.0, 1.0))))
-                            }
-                        }
-                        WireExprValue::Json(text) => match serde_json::from_str::<serde_json::Value>(&text) {
-                            Ok(parsed) => json_to_value_for_type(&parsed, &self.result_type),
-                            Err(err) => Err(EvaluationError::new(format!("invalid JSON expression result: {err}"))),
-                        },
-                    },
-                };
-                Ok(outcome)
+                Ok(decode_expr_eval_reply(reply, &self.result_type))
             })
             .map_err(|err| EvaluationError::new(err.message().to_owned()))?;
         eval_outcome
     }
 }
 
-pub(crate) fn register_expression(owner: HandleOwner, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
-    let desc: ExprFunctionDescJson = decode_json(req).map_err(abi_error)?;
+fn validate_expression_registration(
+    builder: &mln_engine::RegistryBuilder,
+    staged: &crate::plugin_host::StagedLoad,
+    name: &str,
+    overloads: &[DynamicOverload],
+) -> Result<(), Error> {
+    if staged.has_function(name) {
+        return Err(crate::error::c_fmt!(AlreadyExists, "expression function '{name}' is already registered"));
+    }
+    builder.functions().validate_dynamic(name, overloads).map_err(map_register_error)
+}
+
+#[inline(never)]
+pub(crate) fn register_expression(
+    owner: HandleOwner,
+    req: &[u8],
+    payload: &[u8],
+    out: &mut HostReply,
+) -> Result<(), Error> {
+    let desc: ExprFunctionDescJson = decode_descriptor(req).map_err(abi_error)?;
     if desc.name.is_empty() {
-        return Err(Error::invalid_argument("expression function name must not be empty"));
+        return Err(crate::error::c_err!(InvalidArgument, "expression function name must not be empty"));
     }
     if desc.overloads.is_empty() || desc.overloads.len() > MAX_OVERLOADS {
-        return Err(Error::invalid_argument(format!(
+        return Err(crate::error::c_fmt!(
+            InvalidArgument,
             "expression function '{}' must declare between 1 and {MAX_OVERLOADS} overloads",
             desc.name
-        )));
+        ));
     }
 
     let registration_id = next_handle();
@@ -330,28 +399,16 @@ pub(crate) fn register_expression(owner: HandleOwner, req: &[u8], payload: &[u8]
     }
 
     let name = desc.name;
-    with_registration(|builder, staged| {
-        if staged.has_function(&name) {
-            return Err(Error::new(
-                ErrorKind::AlreadyExists,
-                format!("expression function '{name}' is already registered"),
-            ));
-        }
-        builder.functions().validate_dynamic(&name, &overloads).map_err(map_register_error)
-    })?;
+    with_registration(|builder, staged| validate_expression_registration(builder, staged, &name, &overloads))?;
 
-    Ok(HostReply::reply(pod::encode_u64(registration_id).to_vec()).with_on_commit(move || {
+    out.set_u64_pod(registration_id);
+    out.set_on_commit(move || {
         with_registration(|builder, staged| {
-            if staged.has_function(&name) {
-                return Err(Error::new(
-                    ErrorKind::AlreadyExists,
-                    format!("expression function '{name}' is already registered"),
-                ));
-            }
-            builder.functions().validate_dynamic(&name, &overloads).map_err(map_register_error)?;
+            validate_expression_registration(builder, staged, &name, &overloads)?;
             target.accept();
             staged.stage_expression(name, overloads, target);
             Ok(())
         })
-    }))
+    });
+    Ok(())
 }

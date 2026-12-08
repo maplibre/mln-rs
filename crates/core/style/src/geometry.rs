@@ -61,6 +61,20 @@ pub fn to_feature_type<T: CoordNum>(geometry: Option<&Geometry<T>>) -> FeatureTy
 /// rings, parts and collections. A polygon's exterior comes before its
 /// interiors.
 pub fn for_each_point<T: CoordNum>(geometry: &Geometry<T>, f: &mut impl FnMut(&Coord<T>)) {
+    #[cfg(target_family = "wasm")]
+    for_each_point_dyn(geometry, f);
+    #[cfg(not(target_family = "wasm"))]
+    for_each_point_impl(geometry, f);
+}
+
+#[cfg(target_family = "wasm")]
+#[inline(never)]
+fn for_each_point_dyn<T: CoordNum>(geometry: &Geometry<T>, f: &mut dyn FnMut(&Coord<T>)) {
+    for_each_point_impl(geometry, &mut |c| f(c));
+}
+
+#[inline]
+fn for_each_point_impl<T: CoordNum>(geometry: &Geometry<T>, f: &mut impl FnMut(&Coord<T>)) {
     let mut each = |coords: &[Coord<T>]| coords.iter().for_each(&mut *f);
     match geometry {
         Geometry::Point(point) => each(std::slice::from_ref(&point.0)),
@@ -76,10 +90,26 @@ pub fn for_each_point<T: CoordNum>(geometry: &Geometry<T>, f: &mut impl FnMut(&C
             each(&polygon.exterior().0);
             polygon.interiors().iter().for_each(|ring| each(&ring.0));
         }),
-        Geometry::GeometryCollection(geometries) => geometries.iter().for_each(|g| for_each_point(g, f)),
-        Geometry::Rect(rect) => each(&rect.to_polygon().exterior().0),
+        Geometry::GeometryCollection(geometries) => geometries.iter().for_each(|g| for_each_point_impl(g, f)),
+        Geometry::Rect(rect) => {
+            let (min, max) = (rect.min(), rect.max());
+            each(&[min, Coord { x: min.x, y: max.y }, max, Coord { x: max.x, y: min.y }, min]);
+        }
         Geometry::Triangle(triangle) => each(&triangle.to_array()),
     }
+}
+
+pub(crate) fn rect_to_polygon(rect: &geo_types::Rect<f64>) -> geo_types::Polygon<f64> {
+    let (min, max) = (rect.min(), rect.max());
+    geo_types::Polygon::new(
+        geo_types::LineString(vec![min, Coord { x: min.x, y: max.y }, max, Coord { x: max.x, y: min.y }, min]),
+        Vec::new(),
+    )
+}
+
+pub(crate) fn triangle_to_polygon(triangle: &geo_types::Triangle<f64>) -> geo_types::Polygon<f64> {
+    let [a, b, c] = triangle.to_array();
+    geo_types::Polygon::new(geo_types::LineString(vec![a, b, c, a]), Vec::new())
 }
 
 #[cfg(test)]

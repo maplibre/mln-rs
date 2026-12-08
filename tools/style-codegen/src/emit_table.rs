@@ -43,10 +43,22 @@ pub(crate) fn layer_entries<'a>(paint: &'a [Property], layout: &'a [Property]) -
 
 /// The `use` paths of the table.
 pub(crate) fn imports() -> Vec<String> {
-    ["Properties", "PropertyInfo", "PropertyTable", "PropertyVisitor"]
-        .iter()
-        .map(|item| format!("crate::property::table::{item}"))
-        .collect()
+    let mut imports: Vec<String> = [
+        "crate::conversion::Convertible",
+        "crate::conversion::Error",
+        "crate::expression::Functions",
+        "crate::property::transition::PropertyTransition",
+        "std::sync::Arc",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    imports.extend(
+        ["FieldRef", "Properties", "PropertyInfo", "PropertyTable", "set_paint_field"]
+            .iter()
+            .map(|item| format!("crate::property::table::{item}")),
+    );
+    imports
 }
 
 /// `PROPERTIES`, and `impl Properties for {owner}`.
@@ -56,10 +68,20 @@ pub(crate) fn emit(owner: &str, entries: &[Entry<'_>]) -> TokenStream {
     by_name.sort_by_key(|&slot| entries[slot].property.name.as_str());
     let by_name =
         by_name.iter().map(|&slot| Literal::u8_unsuffixed(u8::try_from(slot).expect("at most 256 properties")));
-    let arms = entries.iter().enumerate().map(|(slot, entry)| {
+    let ref_arms = entries.iter().enumerate().map(|(slot, entry)| {
         let (scope, field) = (format_ident!("{}", entry.scope.name()), tokens(&entry.field));
         let slot = Literal::usize_unsuffixed(slot);
-        quote! { #slot => visitor.#scope(|s| &s.#field, |s| &mut s.#field), }
+        quote! { #slot => FieldRef::#scope(&self.#field), }
+    });
+    let set_arms = entries.iter().enumerate().map(|(slot, entry)| {
+        let field = tokens(&entry.field);
+        let slot = Literal::usize_unsuffixed(slot);
+        quote! { #slot => set_paint_field(&mut self.#field, value, functions, info), }
+    });
+    let trans_arms = entries.iter().enumerate().map(|(slot, entry)| {
+        let field = tokens(&entry.field);
+        let slot = Literal::usize_unsuffixed(slot);
+        quote! { #slot => self.#field.options = options, }
     });
     let owner = tokens(owner);
     quote! {
@@ -69,11 +91,31 @@ pub(crate) fn emit(owner: &str, entries: &[Entry<'_>]) -> TokenStream {
         impl Properties for #owner {
             const TABLE: &'static PropertyTable = &PROPERTIES;
 
-            fn visit<V: PropertyVisitor<Self>>(slot: usize, visitor: V) -> Option<V::Output> {
+            fn field(&self, slot: usize) -> Option<FieldRef<'_>> {
                 Some(match slot {
-                    #(#arms)*
+                    #(#ref_arms)*
                     _ => return None,
                 })
+            }
+
+            fn set_slot(
+                &mut self,
+                slot: usize,
+                value: &Convertible<'_>,
+                functions: &Arc<Functions>,
+                info: &PropertyInfo,
+            ) -> Result<(), Error> {
+                match slot {
+                    #(#set_arms)*
+                    _ => Ok(()),
+                }
+            }
+
+            fn set_transition_slot(&mut self, slot: usize, options: PropertyTransition) {
+                match slot {
+                    #(#trans_arms)*
+                    _ => {}
+                }
             }
         }
     }

@@ -5,15 +5,125 @@
 
 use crate::feature::Value;
 
+#[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Debug, Default, PartialEq, Eq, thiserror::Error)]
 #[error("{message}")]
 pub struct Error {
     pub message: String,
 }
 
+/// 1-byte `Copy` message flag for [`Error`] on `wasm32` (`false` = unset,
+/// `true` = set), eliminating `String` allocations and `Drop` glue from every
+/// style property conversion while preserving `is_empty()` and source
+/// compatibility with callers that read or format `error.message`.
+#[cfg(target_family = "wasm")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WasmConversionMessage(pub(crate) bool);
+
+#[cfg(target_family = "wasm")]
+impl WasmConversionMessage {
+    #[must_use]
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "matches String::is_empty(&self)")]
+    pub const fn is_empty(&self) -> bool {
+        !self.0
+    }
+
+    #[must_use]
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "matches String::as_str(&self)")]
+    pub const fn as_str(&self) -> &'static str {
+        if self.0 { "conversion error" } else { "" }
+    }
+}
+
+#[cfg(target_family = "wasm")]
+impl std::fmt::Display for WasmConversionMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+#[cfg(target_family = "wasm")]
+impl PartialEq<&str> for WasmConversionMessage {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+#[cfg(target_family = "wasm")]
+impl From<WasmConversionMessage> for String {
+    fn from(message: WasmConversionMessage) -> Self {
+        if message.0 { String::from("conversion error") } else { String::new() }
+    }
+}
+
+#[cfg(target_family = "wasm")]
+impl From<WasmConversionMessage> for std::borrow::Cow<'static, str> {
+    fn from(message: WasmConversionMessage) -> Self {
+        std::borrow::Cow::Borrowed(message.as_str())
+    }
+}
+
+#[cfg(target_family = "wasm")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Error {
+    pub message: WasmConversionMessage,
+}
+
+#[cfg(target_family = "wasm")]
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message.as_str())
+    }
+}
+
+#[cfg(target_family = "wasm")]
+impl std::error::Error for Error {}
+
 impl Error {
+    #[cfg_attr(target_family = "wasm", inline)]
+    #[cfg_attr(
+        target_family = "wasm",
+        expect(clippy::needless_pass_by_value, reason = "signature matches native Error::new")
+    )]
     pub fn new(message: impl Into<String>) -> Self {
-        Error { message: message.into() }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            Error { message: message.into() }
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = message;
+            Error { message: WasmConversionMessage(true) }
+        }
+    }
+
+    #[cfg_attr(target_family = "wasm", inline)]
+    pub(crate) fn into_message(self) -> String {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.message
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            String::from(self.message)
+        }
+    }
+
+    #[cfg_attr(target_family = "wasm", inline)]
+    #[cfg_attr(
+        target_family = "wasm",
+        expect(clippy::needless_pass_by_value, reason = "signature matches native Error::set")
+    )]
+    pub(crate) fn set(&mut self, message: impl Into<String>) {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.message = message.into();
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = message;
+            self.message.0 = true;
+        }
     }
 }
 
@@ -46,8 +156,17 @@ pub(crate) trait ConversionTraits {
     /// with the `geojson` crate and reports its error message in `error`. A front
     /// end without a GeoJSON conversion reports an error (added by `sources`
     /// for the GeoJSON source).
+    #[cfg(not(target_family = "wasm"))]
     fn to_geojson(&self, error: &mut Error) -> Option<geojson::GeoJson> {
-        error.message = "GeoJSON conversion is not supported by this value type".to_owned();
+        error.set("GeoJSON conversion is not supported by this value type");
+        None
+    }
+
+    /// Converts the value directly into a [`ParsedGeoJson`](crate::feature::geojson::ParsedGeoJson)
+    /// on `wasm32` without linking `geojson::GeoJson` / `serde_json::Map`.
+    #[cfg(target_family = "wasm")]
+    fn to_parsed_geojson(&self, error: &mut Error) -> Option<crate::feature::geojson::ParsedGeoJson> {
+        error.set("invalid geojson");
         None
     }
 }
@@ -127,7 +246,26 @@ impl<'a> Convertible<'a> {
     }
 
     pub fn to_geojson(&self, error: &mut Error) -> Option<geojson::GeoJson> {
-        self.traits().to_geojson(error)
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.traits().to_geojson(error)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let value = crate::property::function::owned(self);
+            let text = super::json_write::value_to_string(&value);
+            if let Ok(geojson) = crate::feature::geojson::parse_str(&text) {
+                Some(geojson)
+            } else {
+                error.set("invalid geojson");
+                None
+            }
+        }
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn to_parsed_geojson(&self, error: &mut Error) -> Option<crate::feature::geojson::ParsedGeoJson> {
+        self.traits().to_parsed_geojson(error)
     }
 }
 

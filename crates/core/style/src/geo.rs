@@ -44,16 +44,22 @@ impl LatLng {
 
     pub fn with_mode(lat: f64, lon: f64, mode: WrapMode) -> Result<Self, Error> {
         if lat.is_nan() {
-            return Err(Error::invalid_argument("latitude must not be NaN"));
+            return Err(Error::invalid_argument(crate::error::diag_str!("invalid lat", "latitude must not be NaN")));
         }
         if lon.is_nan() {
-            return Err(Error::invalid_argument("longitude must not be NaN"));
+            return Err(Error::invalid_argument(crate::error::diag_str!("invalid lon", "longitude must not be NaN")));
         }
         if lat.abs() > 90.0 {
-            return Err(Error::invalid_argument("latitude must be between -90 and 90"));
+            return Err(Error::invalid_argument(crate::error::diag_str!(
+                "invalid lat",
+                "latitude must be between -90 and 90"
+            )));
         }
         if !lon.is_finite() {
-            return Err(Error::invalid_argument("longitude must not be infinite"));
+            return Err(Error::invalid_argument(crate::error::diag_str!(
+                "invalid lon",
+                "longitude must not be infinite"
+            )));
         }
         let mut result = LatLng { lat, lon };
         if mode == WrapMode::Wrapped {

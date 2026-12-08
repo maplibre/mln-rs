@@ -24,7 +24,8 @@ impl NumberArray {
     /// Interpolates element by element. Fails when the lengths differ.
     pub fn interpolate_checked(a: &Self, b: &Self, t: f64) -> Result<Self, String> {
         if a.values.len() != b.values.len() {
-            return Err(format!(
+            return Err(crate::error::diag_owned!(
+                "interpolation error",
                 "Cannot interpolate values of different length. from: {}, to: {}",
                 a.values.len(),
                 b.values.len()

@@ -15,33 +15,13 @@ use mln_gfx::types::{
 };
 use mln_gfx::util_hash::HashMap;
 
-use crate::shaders::declaration::Declaration;
-use crate::shaders::prelude::PRELUDE;
-use crate::shaders::wgsl_preprocessor::{is_space, preprocess_wgsl};
+use crate::shaders::declaration::{BindingInfo, BindingType, Declaration, ShaderStages};
+use crate::shaders::{
+    PIXEL_RATIO_OVERRIDE, PreprocessedShader, group_bindings, has_pixel_ratio_override, is_blank, preprocess_shader,
+};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BindingType {
-    UniformBuffer,
-    ReadOnlyStorageBuffer,
-    Sampler,
-    /// The sampler of an unfilterable texture.
-    NonFilteringSampler,
-    Texture,
-    /// A texture whose format can't be filtered, or that the shader only
-    /// reads with `textureLoad`.
-    UnfilterableTexture,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct BindingInfo {
-    pub(crate) group: u32,
-    pub(crate) binding: u32,
-    pub(crate) kind: BindingType,
-    pub(crate) visibility: wgpu::ShaderStages,
-    /// The bytes of a buffer that the shaders read: of one that ends in an
-    /// array of any length, up to its first element. 0 for a texture or a
-    /// sampler.
-    pub(crate) min_size: u64,
+fn wgpu_stages(stages: ShaderStages) -> wgpu::ShaderStages {
+    wgpu::ShaderStages::from_bits_truncate(stages.bits())
 }
 
 /// Runs `create` inside error scopes for validation, out-of-memory, and
@@ -105,10 +85,6 @@ fn parsed(source: &str) -> Option<wgpu::naga::Module> {
     let module = wgpu::naga::front::wgsl::parse_str(source).ok()?;
     PARSED.lock().get_or_insert_default().insert(source.to_owned(), module.clone());
     Some(module)
-}
-
-fn trim_string(value: &str) -> String {
-    value.trim_matches(|c: char| c.is_ascii() && is_space(c as u8)).to_owned()
 }
 
 fn webgpu_blend_operation(equation: ColorBlendEquationType) -> wgpu::BlendOperation {
@@ -254,19 +230,10 @@ pub(crate) struct ShaderProgram {
     fragment_constants: Vec<(&'static str, f64)>,
 }
 
-/// The pipeline-overridable constant that holds the program's pixel ratio.
-/// WGSL reads no define's value, so a stage that needs the ratio declares
-/// it as `override DEVICE_PIXEL_RATIO: f32`.
-const PIXEL_RATIO_OVERRIDE: &str = "DEVICE_PIXEL_RATIO";
-
 /// The constants a stage of `source` overrides, at `pixel_ratio`. A
 /// pipeline may set only the constants its stage declares.
 fn constants(source: &str, pixel_ratio: f32) -> Vec<(&'static str, f64)> {
-    if source.contains(&format!("override {PIXEL_RATIO_OVERRIDE}:")) {
-        vec![(PIXEL_RATIO_OVERRIDE, f64::from(pixel_ratio))]
-    } else {
-        Vec::new()
-    }
+    if has_pixel_ratio_override(source) { vec![(PIXEL_RATIO_OVERRIDE, f64::from(pixel_ratio))] } else { Vec::new() }
 }
 
 impl ShaderProgram {
@@ -290,7 +257,7 @@ impl ShaderProgram {
     ) -> Result<Self, GpuError> {
         let name = program.name;
         let create_module = |stage: &str, source: &str| -> Result<wgpu::ShaderModule, GpuError> {
-            if trim_string(source).is_empty() {
+            if is_blank(source) {
                 return Err(GpuError::Invalid(format!("shader {name} has no {stage} stage")));
             }
             let label = format!("{name} {stage}");
@@ -339,7 +306,7 @@ impl ShaderProgram {
     #[cfg(test)]
     pub(crate) fn vertex_storage_buffers(&self) -> u32 {
         let storage = |info: &&BindingInfo| {
-            info.kind == BindingType::ReadOnlyStorageBuffer && info.visibility.contains(wgpu::ShaderStages::VERTEX)
+            info.kind == BindingType::ReadOnlyStorageBuffer && info.visibility.contains(ShaderStages::VERTEX)
         };
         self.bindings_per_group.iter().flatten().filter(storage).count() as u32
     }
@@ -393,38 +360,34 @@ impl ShaderProgram {
         color_format: Option<wgpu::TextureFormat>,
         depth_stencil_format: Option<wgpu::TextureFormat>,
     ) -> Result<wgpu::RenderPipeline, GpuError> {
-        let attributes = layouts
-            .iter()
-            .map(|layout| {
-                layout
-                    .attributes
-                    .iter()
-                    .map(|attribute| {
-                        let format = vertex_format(attribute.format).ok_or_else(|| {
-                            GpuError::Unsupported(format!("vertex attribute format {:?}", attribute.format))
-                        })?;
-                        let shader_location = self.location(layout.step, attribute.location).ok_or_else(|| {
-                            GpuError::Invalid(format!("{} has no attribute at {}", self.name(), attribute.location))
-                        })?;
-                        Ok(wgpu::VertexAttribute { format, offset: u64::from(attribute.offset), shader_location })
-                    })
-                    .collect::<Result<Vec<_>, GpuError>>()
-            })
-            .collect::<Result<Vec<_>, GpuError>>()?;
-        let buffers: Vec<Option<wgpu::VertexBufferLayout<'_>>> = layouts
-            .iter()
-            .zip(&attributes)
-            .map(|(layout, attributes)| {
-                Some(wgpu::VertexBufferLayout {
-                    array_stride: u64::from(layout.stride),
-                    step_mode: match layout.step {
-                        VertexStep::Vertex => wgpu::VertexStepMode::Vertex,
-                        VertexStep::Instance => wgpu::VertexStepMode::Instance,
-                    },
-                    attributes,
-                })
-            })
-            .collect();
+        let mut attributes = Vec::with_capacity(layouts.len());
+        for layout in layouts {
+            let mut layout_attrs = Vec::with_capacity(layout.attributes.len());
+            for attribute in &layout.attributes {
+                let format = vertex_format(attribute.format)
+                    .ok_or_else(|| GpuError::Unsupported(format!("vertex attribute format {:?}", attribute.format)))?;
+                let shader_location = self.location(layout.step, attribute.location).ok_or_else(|| {
+                    GpuError::Invalid(format!("{} has no attribute at {}", self.name(), attribute.location))
+                })?;
+                layout_attrs.push(wgpu::VertexAttribute {
+                    format,
+                    offset: u64::from(attribute.offset),
+                    shader_location,
+                });
+            }
+            attributes.push(layout_attrs);
+        }
+        let mut buffers = Vec::with_capacity(layouts.len());
+        for (layout, attrs) in layouts.iter().zip(&attributes) {
+            buffers.push(Some(wgpu::VertexBufferLayout {
+                array_stride: u64::from(layout.stride),
+                step_mode: match layout.step {
+                    VertexStep::Vertex => wgpu::VertexStepMode::Vertex,
+                    VertexStep::Instance => wgpu::VertexStepMode::Instance,
+                },
+                attributes: attrs,
+            }));
+        }
 
         // `Replace` writes the fragment's color as it is.
         let blend = (state.blend != BlendFunction::Replace).then(|| {
@@ -521,20 +484,7 @@ impl BindGroups {
         index_group: Option<u32>,
         index_layout: &wgpu::BindGroupLayout,
     ) -> BindGroups {
-        let mut binding_infos = binding_infos;
-        binding_infos.sort_by_key(|info| (info.group, info.binding));
-        let mut grouped: Vec<(u32, Vec<BindingInfo>)> = Vec::new();
-        for info in binding_infos {
-            match grouped.last_mut() {
-                Some((group, infos)) if *group == info.group => infos.push(info),
-                _ => grouped.push((info.group, vec![info])),
-            }
-        }
-        if let Some(group) = index_group
-            && let Err(at) = grouped.binary_search_by_key(&group, |&(group, _)| group)
-        {
-            grouped.insert(at, (group, Vec::new()));
-        }
+        let grouped = group_bindings(binding_infos, index_group);
 
         let mut groups = BindGroups { layouts: Vec::new(), order: Vec::new(), bindings: Vec::new() };
         for (group, infos) in grouped {
@@ -545,8 +495,8 @@ impl BindGroups {
                     .iter()
                     .map(|info| wgpu::BindGroupLayoutEntry {
                         binding: info.binding,
-                        visibility: info.visibility,
-                        ty: info.kind.layout_type(),
+                        visibility: wgpu_stages(info.visibility),
+                        ty: binding_layout_type(info.kind),
                         count: None,
                     })
                     .collect();
@@ -564,22 +514,20 @@ impl BindGroups {
     }
 }
 
-impl BindingType {
-    fn layout_type(self) -> wgpu::BindingType {
-        let buffer = |ty| wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None };
-        let texture = |filterable| wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable },
-            view_dimension: wgpu::TextureViewDimension::D2,
-            multisampled: false,
-        };
-        match self {
-            BindingType::UniformBuffer => buffer(wgpu::BufferBindingType::Uniform),
-            BindingType::ReadOnlyStorageBuffer => buffer(wgpu::BufferBindingType::Storage { read_only: true }),
-            BindingType::Sampler => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-            BindingType::NonFilteringSampler => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
-            BindingType::Texture => texture(true),
-            BindingType::UnfilterableTexture => texture(false),
-        }
+fn binding_layout_type(kind: BindingType) -> wgpu::BindingType {
+    let buffer = |ty| wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None };
+    let texture = |filterable| wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable },
+        view_dimension: wgpu::TextureViewDimension::D2,
+        multisampled: false,
+    };
+    match kind {
+        BindingType::UniformBuffer => buffer(wgpu::BufferBindingType::Uniform),
+        BindingType::ReadOnlyStorageBuffer => buffer(wgpu::BufferBindingType::Storage { read_only: true }),
+        BindingType::Sampler => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        BindingType::NonFilteringSampler => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
+        BindingType::Texture => texture(true),
+        BindingType::UnfilterableTexture => texture(false),
     }
 }
 
@@ -592,23 +540,7 @@ pub(crate) fn compile(
     key: &ShaderKey,
     source: &'static WgslSource,
 ) -> Result<ShaderProgram, GpuError> {
-    let declaration = Declaration::new(key)?;
-    // The common prelude goes through the preprocessor with the program, so
-    // its `#ifdef`s see the defines.
-    let shader_prelude = source.prelude.unwrap_or("");
-    let declarations = &declaration.declarations;
-    let vertex_input = &declaration.vertex_input;
-    let vertex = format!("{PRELUDE}\n{declarations}{vertex_input}{shader_prelude}{}", source.vertex.unwrap_or(""));
-    let fragment = format!("{PRELUDE}\n{declarations}{shader_prelude}{}", source.fragment.unwrap_or(""));
-    // WGSL reads no define's value; the pixel ratio's is an override's.
-    let defines: HashMap<String, bool> = key.define_values().map(|(name, _)| (name.to_owned(), true)).collect();
-    let vertex_source = preprocess_wgsl(&vertex, &defines);
-    let fragment_source = preprocess_wgsl(&fragment, &defines);
-    let pixel_ratio = key
-        .define_values()
-        .find(|&(name, _)| name == PIXEL_RATIO_OVERRIDE)
-        .and_then(|(_, value)| value.parse().ok())
-        .unwrap_or(1.0);
-
+    let PreprocessedShader { declaration, vertex_source, fragment_source, pixel_ratio } =
+        preprocess_shader(key, source)?;
     ShaderProgram::new(device, index_layout, &vertex_source, &fragment_source, key.program(), declaration, pixel_ratio)
 }

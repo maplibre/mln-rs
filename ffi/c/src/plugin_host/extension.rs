@@ -5,30 +5,31 @@
 use std::any::Any;
 use std::sync::Arc;
 
+use mln_engine::layer::dynamic::DynamicEvaluatedLayer;
 use mln_engine::layer::{Router, Routes};
 use mln_plugin_abi::json::{MemberDescJson, MemberPlaceJson, RouterDescJson};
 use mln_plugin_abi::pod::{MemberParseReqPod, RouterRouteReqPod};
 use mln_plugin_abi::wire::{
-    CompiledExprKind, CompiledExprValue, EvalCompiledExprReq, ExprCompileReq, MemberValueRef, NameReq,
-    OptionalMemberValueReply, RoutesRouteReq, RoutesTargetReq, StyleViewLayerMemberReq, WireVec2,
+    CompiledExprKind, CompiledExprValue, EvalCompiledExprReq, ExprCompileReq, MemberValueRef, OptionalMemberValueReply,
+    RoutesRouteReq, RoutesTargetReq, StyleViewLayerMemberReq, WireVec2,
 };
-use mln_plugin_abi::{GuestOp, decode_json, decode_json_or_default, decode_wire, pod};
+use mln_plugin_abi::{GuestOp, decode_descriptor, decode_descriptor_or_default, pod};
+use mln_style::Style;
 use mln_style::color::Color;
-use mln_style::conversion::{Convertible, Error as ConversionError, value_to_json};
-use mln_style::error::ErrorKind;
+use mln_style::conversion::{Convertible, Error as ConversionError};
 use mln_style::expression::{Dependency, EvaluationContext, Functions, ValueConverter};
 use mln_style::layer::ErasedLayerStyle;
-use mln_style::member::{ErasedMember, Place, is_extension_member};
+use mln_style::member::{ErasedMember, Members, Place, is_extension_member};
 use mln_style::property::convert::convert_property_value;
 use mln_style::property::value::PropertyValue;
-use mln_style::{PropertyEvaluationParameters, Style};
 
 use crate::error::Error;
-use crate::plugin_host::context::{borrow_evaluate_cx, borrow_evaluated_layer};
+use crate::plugin_host::context::borrow_evaluate_cx;
 use crate::plugin_host::resources::to_channel_type;
 use crate::plugin_host::{
-    BorrowedEntry, CallScope, GLOBAL_HANDLES, GuestTarget, HandleOwner, HostReply, abi_error, from_color,
-    lookup_borrowed, next_handle, parse_registration_target, to_color, with_registration,
+    BorrowedEntry, BorrowedKind, CallScope, GLOBAL_HANDLES, GlobalHandleKind, GuestTarget, HandleOwner, HostReply,
+    abi_error, borrow_ptr, decode_name_req, decode_req, eval_pv, from_color, insert_global_reply, next_handle,
+    parse_registration_target, to_color, with_registration,
 };
 use crate::process_exit;
 
@@ -47,15 +48,15 @@ pub(crate) struct HostExprCompileCx<'a> {
     dependencies: Dependency,
 }
 
-fn compile_prop<T>(json: &str, functions: &Arc<Functions>) -> Result<(PropertyValue<T>, Dependency), Error>
+fn compile_prop<T>(
+    convertible: &Convertible<'_>,
+    functions: &Arc<Functions>,
+) -> Result<(PropertyValue<T>, Dependency), Error>
 where
     T: mln_style::conversion::Converter + ValueConverter + Clone,
 {
-    let value: serde_json::Value =
-        serde_json::from_str(json).map_err(|err| Error::invalid_argument(format!("invalid JSON: {err}")))?;
-    let convertible = Convertible::from(&value);
     let mut error = ConversionError::default();
-    let Some(prop) = convert_property_value::<T>(&convertible, &mut error, false, false, T::INTERPOLATED, functions)
+    let Some(prop) = convert_property_value::<T>(convertible, &mut error, false, false, T::INTERPOLATED, functions)
     else {
         return Err(Error::invalid_argument(error.message));
     };
@@ -66,86 +67,73 @@ where
     Ok((prop, deps))
 }
 
-fn eval_prop<T: Clone + ValueConverter>(
-    prop: &PropertyValue<T>,
-    parameters: &PropertyEvaluationParameters,
-    fallback: T,
-) -> T {
-    match prop {
-        PropertyValue::Undefined => fallback,
-        PropertyValue::Constant(value) => value.clone(),
-        PropertyValue::Expression(expr) => {
-            let context = EvaluationContext::new(parameters.zoom())
-                .with_global_state(parameters.global_state.as_deref())
-                .with_camera(parameters.camera)
-                .with_canonical_tile_id(parameters.canonical.as_ref());
-            expr.evaluate(&context, fallback)
-        }
-    }
-}
-
 fn borrow_compile_cx<'a>(handle: u64) -> Result<&'a mut HostExprCompileCx<'a>, Error> {
-    match lookup_borrowed(handle) {
-        // SAFETY: borrowed handle is valid for the enclosing synchronous `MemberParse` call.
-        Some(BorrowedEntry::ExprCompileCx(ptr)) => Ok(unsafe { &mut *ptr.cast::<HostExprCompileCx<'a>>() }),
-        _ => Err(Error::invalid_argument(format!("invalid expr_compile_cx handle {handle}"))),
-    }
+    // SAFETY: borrowed handle is valid for the enclosing synchronous `MemberParse` call.
+    Ok(unsafe { &mut *borrow_ptr(handle, BorrowedKind::ExprCompileCx)?.cast::<HostExprCompileCx<'a>>() })
 }
 
-pub(crate) fn expr_compile(owner: HandleOwner, handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn expr_compile(
+    owner: HandleOwner,
+    handle: u64,
+    req: &[u8],
+    payload: &[u8],
+    out: &mut HostReply,
+) -> Result<(), Error> {
     let cx = borrow_compile_cx(handle)?;
-    let ExprCompileReq { kind } = decode_wire(req).map_err(abi_error)?;
-    let json_str =
-        core::str::from_utf8(payload).map_err(|_| Error::invalid_argument("expression JSON must be valid UTF-8"))?;
+    let ExprCompileReq { kind } = decode_req(req)?;
+    let json_str = core::str::from_utf8(payload)
+        .map_err(|_| crate::error::c_err!(InvalidArgument, "expression JSON must be valid UTF-8"))?;
+    let value = mln_style::conversion::json_write::parse_borrowed(json_str)
+        .map_err(|err| crate::error::c_fmt!(InvalidArgument, "invalid JSON: {err}"))?;
+    let convertible = Convertible::from(&value);
     let (compiled, deps) = match kind {
         CompiledExprKind::F32 => {
-            let (prop, deps) = compile_prop::<f32>(json_str, cx.functions)?;
+            let (prop, deps) = compile_prop::<f32>(&convertible, cx.functions)?;
             (HostCompiledExpr::F32(prop), deps)
         }
         CompiledExprKind::Color => {
-            let (prop, deps) = compile_prop::<Color>(json_str, cx.functions)?;
+            let (prop, deps) = compile_prop::<Color>(&convertible, cx.functions)?;
             (HostCompiledExpr::Color(prop), deps)
         }
         CompiledExprKind::Vec2 => {
-            let (prop, deps) = compile_prop::<[f32; 2]>(json_str, cx.functions)?;
+            let (prop, deps) = compile_prop::<[f32; 2]>(&convertible, cx.functions)?;
             (HostCompiledExpr::Vec2(prop), deps)
         }
     };
     cx.dependencies |= deps;
-    let id = next_handle();
-    GLOBAL_HANDLES.lock().compiled_exprs.insert(owner, id, Arc::new(compiled));
-    Ok(HostReply::reply(pod::encode_u64(id).to_vec()))
+    insert_global_reply(owner, GlobalHandleKind::CompiledExpr, Arc::new(compiled), out);
+    Ok(())
 }
 
-pub(crate) fn compiled_expr_release(owner: HandleOwner, handle: u64) -> HostReply {
-    if handle != 0 {
-        // Drop the removed expression outside the `GLOBAL_HANDLES` lock so any
-        // plugin evaluator destructor cannot deadlock if it releases handles.
-        let removed = GLOBAL_HANDLES.lock().compiled_exprs.remove(owner, handle);
-        drop(removed);
-    }
-    HostReply::empty()
-}
-
-pub(crate) fn evaluate_cx_eval_expr(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+pub(crate) fn evaluate_cx_eval_expr(
+    owner: HandleOwner,
+    handle: u64,
+    req: &[u8],
+    out: &mut HostReply,
+) -> Result<(), Error> {
     let cx = borrow_evaluate_cx(handle)?;
-    let EvalCompiledExprReq { expr_handle, fallback } = decode_wire(req).map_err(abi_error)?;
-    let expr = GLOBAL_HANDLES.lock().compiled_exprs.get(owner, expr_handle).cloned();
+    let EvalCompiledExprReq { expr_handle, fallback } = decode_req(req)?;
+    let expr =
+        GLOBAL_HANDLES.lock().get::<Arc<HostCompiledExpr>>(owner, expr_handle, GlobalHandleKind::CompiledExpr).cloned();
+    let context = EvaluationContext::new(cx.parameters.zoom())
+        .with_global_state(cx.parameters.global_state.as_deref())
+        .with_camera(cx.parameters.camera)
+        .with_canonical_tile_id(cx.parameters.canonical.as_ref());
     let result = match (expr.as_deref(), fallback) {
         (Some(HostCompiledExpr::F32(prop)), CompiledExprValue::F32(fb)) => {
-            CompiledExprValue::F32(eval_prop(prop, cx.parameters, fb))
+            CompiledExprValue::F32(eval_pv(prop, &context, fb))
         }
         (Some(HostCompiledExpr::Color(prop)), CompiledExprValue::Color(fb)) => {
             let fallback_color = to_color(fb)?;
-            CompiledExprValue::Color(from_color(eval_prop(prop, cx.parameters, fallback_color)))
+            CompiledExprValue::Color(from_color(eval_pv(prop, &context, fallback_color)))
         }
         (Some(HostCompiledExpr::Vec2(prop)), CompiledExprValue::Vec2(fb)) => {
-            let [x, y] = eval_prop(prop, cx.parameters, [fb.x, fb.y]);
+            let [x, y] = eval_pv(prop, &context, [fb.x, fb.y]);
             CompiledExprValue::Vec2(WireVec2 { x, y })
         }
         _ => fallback,
     };
-    HostReply::wire(&result)
+    out.set_wire(&result)
 }
 
 // ---------------------------------------------------------------------------
@@ -164,7 +152,7 @@ impl Drop for HostMemberValue {
             return;
         }
         crate::export::catch_and_log(|| {
-            let _ = self.target.invoke_isolated(GuestOp::MemberDestroyValue, self.value_handle, &[], &[]);
+            let _ = self.target.invoke_isolated_void(GuestOp::MemberDestroyValue, self.value_handle, &[], &[]);
         });
     }
 }
@@ -199,19 +187,23 @@ impl ErasedMember for PluginStyleMember {
         functions: &Arc<Functions>,
     ) -> Result<(Arc<dyn Any + Send + Sync>, Dependency), ConversionError> {
         let style_val = mln_style::member::to_value(value);
-        let json = serde_json::to_string(&value_to_json(&style_val))
-            .map_err(|err| ConversionError::new(format!("failed to serialize member JSON: {err}")))?;
+        let json = mln_style::conversion::json_write::value_to_string(&style_val);
         let mut cx = HostExprCompileCx { functions, dependencies: Dependency::NONE };
         let scope = CallScope::enter();
-        let compile_cx = scope.register(BorrowedEntry::ExprCompileCx(core::ptr::from_mut(&mut cx).cast()));
+        let compile_cx = scope.register(BorrowedEntry::mut_ptr(BorrowedKind::ExprCompileCx, &raw mut cx));
         let req = MemberParseReqPod { compile_cx }.to_bytes();
-        let reply = self
+        let value_handle = self
             .target
-            .invoke_scoped(&scope, GuestOp::MemberParse, self.registration_id, &req, json.as_bytes())
+            .invoke_scoped_with(
+                &scope,
+                GuestOp::MemberParse,
+                self.registration_id,
+                &req,
+                json.as_bytes(),
+                |reply, _| pod::decode_u64(reply).map_err(abi_error),
+            )
             .map_err(|err| ConversionError::new(err.message().to_owned()))?;
         drop(scope);
-        let value_handle = pod::decode_u64(&reply.reply)
-            .map_err(|err| ConversionError::new(format!("invalid member handle: {err}")))?;
         let parsed: Arc<dyn Any + Send + Sync> = Arc::new(HostMemberValue {
             registration_id: self.registration_id,
             value_handle,
@@ -221,13 +213,41 @@ impl ErasedMember for PluginStyleMember {
     }
 }
 
-pub(crate) fn register_member(owner: HandleOwner, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
-    let desc: MemberDescJson = decode_json(req).map_err(abi_error)?;
+fn ensure_member_available(
+    builder: &mln_engine::RegistryBuilder,
+    staged: &crate::plugin_host::StagedLoad,
+    place: Place,
+    name: &str,
+) -> Result<(), Error> {
+    if builder.has_member(place, name) || staged.has_member(place, name) {
+        #[cfg(target_family = "wasm")]
+        return Err(crate::error::c_err!(AlreadyExists, "member is already registered"));
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let place_str = match place {
+                Place::Root => "root",
+                Place::Layer => "layer",
+            };
+            return Err(crate::error::c_fmt!(AlreadyExists, "{place_str} member {name} is already registered"));
+        }
+    }
+    Ok(())
+}
+
+#[inline(never)]
+pub(crate) fn register_member(
+    owner: HandleOwner,
+    req: &[u8],
+    payload: &[u8],
+    out: &mut HostReply,
+) -> Result<(), Error> {
+    let desc: MemberDescJson = decode_descriptor(req).map_err(abi_error)?;
     if !is_extension_member(&desc.name) {
-        return Err(Error::invalid_argument(format!(
+        return Err(crate::error::c_fmt!(
+            InvalidArgument,
             "extension member name '{}' must have the form `<namespace>:<name>`",
             desc.name
-        )));
+        ));
     }
     let place = match desc.place {
         MemberPlaceJson::Root => Place::Root,
@@ -237,47 +257,37 @@ pub(crate) fn register_member(owner: HandleOwner, req: &[u8], payload: &[u8]) ->
     let target = parse_registration_target(owner, payload, registration_id, true)?;
     let name_box: Box<str> = Box::from(desc.name);
 
-    let place_str = match place {
-        Place::Root => "root",
-        Place::Layer => "layer",
-    };
-    with_registration(|builder, staged| {
-        if builder.has_member(place, &name_box) || staged.has_member(place, &name_box) {
-            return Err(Error::new(
-                ErrorKind::AlreadyExists,
-                format!("{place_str} member {name_box} is already registered"),
-            ));
-        }
-        Ok(())
-    })?;
+    with_registration(|builder, staged| ensure_member_available(builder, staged, place, &name_box))?;
 
-    Ok(HostReply::reply(pod::encode_u64(registration_id).to_vec()).with_on_commit(move || {
+    out.set_u64_pod(registration_id);
+    out.set_on_commit(move || {
         with_registration(|builder, staged| {
-            if builder.has_member(place, &name_box) || staged.has_member(place, &name_box) {
-                return Err(Error::new(
-                    ErrorKind::AlreadyExists,
-                    format!("{place_str} member {name_box} is already registered"),
-                ));
-            }
+            ensure_member_available(builder, staged, place, &name_box)?;
             let member =
                 Arc::new(PluginStyleMember { registration_id, name: name_box, place, target: Arc::clone(&target) });
             target.accept();
             staged.stage_member(member, target);
             Ok(())
         })
-    }))
+    });
+    Ok(())
 }
 
-pub(crate) fn evaluated_layer_member(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
-    let layer = borrow_evaluated_layer(handle)?;
-    let NameReq { name } = decode_wire(req).map_err(abi_error)?;
-    let value = layer
-        .style
-        .base()
-        .members()
-        .get_by_name::<HostMemberValue>(&name)
+#[inline(never)]
+fn reply_member(members: &Members, name: &str, out: &mut HostReply) -> Result<(), Error> {
+    let value = members
+        .get_by_name::<HostMemberValue>(name)
         .map(|v| MemberValueRef { registration_id: v.registration_id, value_handle: v.value_handle });
-    HostReply::wire(&OptionalMemberValueReply { value })
+    out.set_wire(&OptionalMemberValueReply { value })
+}
+
+pub(crate) fn evaluated_layer_member(
+    layer: &DynamicEvaluatedLayer,
+    req: &[u8],
+    out: &mut HostReply,
+) -> Result<(), Error> {
+    let name = decode_name_req(req)?;
+    reply_member(layer.style.base().members(), &name, out)
 }
 
 // ---------------------------------------------------------------------------
@@ -292,91 +302,87 @@ struct PluginTargetRouter {
 impl Router for PluginTargetRouter {
     fn route(&self, style: &Style, routes: &mut Routes) {
         let scope = CallScope::enter();
-        let style_view = scope.register(BorrowedEntry::StyleView(core::ptr::from_ref(style)));
-        let routes_handle = scope.register(BorrowedEntry::Routes(core::ptr::from_mut(routes)));
+        let style_view = scope.register(BorrowedEntry::const_ptr(BorrowedKind::StyleView, core::ptr::from_ref(style)));
+        let routes_handle = scope.register(BorrowedEntry::mut_ptr(BorrowedKind::Routes, core::ptr::from_mut(routes)));
         let req = RouterRouteReqPod { style_view, routes: routes_handle }.to_bytes();
-        let _ = self.target.invoke_scoped(&scope, GuestOp::RouterRoute, self.registration_id, &req, &[]);
+        let _ = self.target.invoke_scoped_void(&scope, GuestOp::RouterRoute, self.registration_id, &req, &[]);
         drop(scope);
     }
 }
 
-pub(crate) fn register_router(owner: HandleOwner, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
-    let _desc: RouterDescJson = decode_json_or_default(req).map_err(abi_error)?;
+#[inline(never)]
+pub(crate) fn register_router(
+    owner: HandleOwner,
+    req: &[u8],
+    payload: &[u8],
+    out: &mut HostReply,
+) -> Result<(), Error> {
+    let _desc: RouterDescJson = decode_descriptor_or_default(req).map_err(abi_error)?;
     let registration_id = next_handle();
     let target = parse_registration_target(owner, payload, registration_id, true)?;
     with_registration(|_, _| Ok(()))?;
-    Ok(HostReply::reply(pod::encode_u64(registration_id).to_vec()).with_on_commit(move || {
+    out.set_u64_pod(registration_id);
+    out.set_on_commit(move || {
         with_registration(|_, staged| {
             let router = Arc::new(PluginTargetRouter { registration_id, target: Arc::clone(&target) });
             target.accept();
             staged.stage_router(router, target);
             Ok(())
         })
-    }))
+    });
+    Ok(())
 }
 
-fn borrow_style_view<'a>(handle: u64) -> Result<&'a Style, Error> {
-    match lookup_borrowed(handle) {
-        // SAFETY: borrowed handle is valid for the enclosing synchronous `RouterRoute` call.
-        Some(BorrowedEntry::StyleView(ptr)) => Ok(unsafe { &*ptr }),
-        _ => Err(Error::invalid_argument(format!("invalid style_view handle {handle}"))),
+pub(crate) fn borrow_style_view<'a>(handle: u64) -> Result<&'a Style, Error> {
+    // SAFETY: borrowed handle is valid for the enclosing synchronous `RouterRoute` call.
+    Ok(unsafe { &*borrow_ptr(handle, BorrowedKind::StyleView)?.cast::<Style>() })
+}
+
+pub(crate) fn borrow_routes<'a>(handle: u64) -> Result<&'a mut Routes, Error> {
+    // SAFETY: borrowed handle is valid for the enclosing synchronous `RouterRoute` call.
+    Ok(unsafe { &mut *borrow_ptr(handle, BorrowedKind::Routes)?.cast::<Routes>() })
+}
+
+pub(crate) fn style_view_layers(style: &Style, out: &mut HostReply) -> Result<(), Error> {
+    let mut ids = Vec::new();
+    for layer in style.layers() {
+        ids.push(layer.id().to_owned());
+    }
+    out.set_wire(&ids)
+}
+
+pub(crate) fn style_view_root_member(style: &Style, req: &[u8], out: &mut HostReply) -> Result<(), Error> {
+    let name = decode_name_req(req)?;
+    reply_member(style.members(), &name, out)
+}
+
+pub(crate) fn style_view_layer_member(style: &Style, req: &[u8], out: &mut HostReply) -> Result<(), Error> {
+    let StyleViewLayerMemberReq { layer_index, name } = decode_req(req)?;
+    if let Some(layer) = style.layers().nth(layer_index as usize) {
+        reply_member(layer.members(), &name, out)
+    } else {
+        out.set_none_wire();
+        Ok(())
     }
 }
 
-fn borrow_routes<'a>(handle: u64) -> Result<&'a mut Routes, Error> {
-    match lookup_borrowed(handle) {
-        // SAFETY: borrowed handle is valid for the enclosing synchronous `RouterRoute` call.
-        Some(BorrowedEntry::Routes(ptr)) => Ok(unsafe { &mut *ptr }),
-        _ => Err(Error::invalid_argument(format!("invalid routes handle {handle}"))),
-    }
-}
-
-pub(crate) fn style_view_layers(handle: u64) -> Result<HostReply, Error> {
-    let style = borrow_style_view(handle)?;
-    let ids: Vec<String> = style.layers().map(|layer| layer.id().to_owned()).collect();
-    HostReply::wire(&ids)
-}
-
-pub(crate) fn style_view_root_member(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
-    let style = borrow_style_view(handle)?;
-    let NameReq { name } = decode_wire(req).map_err(abi_error)?;
-    let value = style
-        .members()
-        .get_by_name::<HostMemberValue>(&name)
-        .map(|v| MemberValueRef { registration_id: v.registration_id, value_handle: v.value_handle });
-    HostReply::wire(&OptionalMemberValueReply { value })
-}
-
-pub(crate) fn style_view_layer_member(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
-    let style = borrow_style_view(handle)?;
-    let StyleViewLayerMemberReq { layer_index, name } = decode_wire(req).map_err(abi_error)?;
-    let value = style
-        .layers()
-        .nth(layer_index as usize)
-        .and_then(|layer| layer.members().get_by_name::<HostMemberValue>(&name))
-        .map(|v| MemberValueRef { registration_id: v.registration_id, value_handle: v.value_handle });
-    HostReply::wire(&OptionalMemberValueReply { value })
-}
-
-pub(crate) fn routes_target(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
-    let routes = borrow_routes(handle)?;
-    let RoutesTargetReq { name, channel_type, max_scale } = decode_wire(req).map_err(abi_error)?;
+pub(crate) fn routes_target(routes: &mut Routes, req: &[u8]) -> Result<(), Error> {
+    let RoutesTargetReq { name, channel_type, max_scale } = decode_req(req)?;
     let kind = to_channel_type(channel_type);
     if let Some(scale) = max_scale {
         if !scale.is_finite() {
-            return Err(Error::invalid_argument("max_scale must be finite"));
+            return Err(crate::error::c_err!(InvalidArgument, "max_scale must be finite"));
         }
         let scale = if scale <= 0.0 { None } else { Some(scale) };
         routes.target_with_max_scale(&name, kind, scale);
     } else {
         routes.target(&name, kind);
     }
-    Ok(HostReply::empty())
+    Ok(())
 }
 
-pub(crate) fn routes_route(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
-    let routes = borrow_routes(handle)?;
-    let RoutesRouteReq { layer_id, target_name } = decode_wire(req).map_err(abi_error)?;
+pub(crate) fn routes_route(routes: &mut Routes, req: &[u8]) -> Result<(), Error> {
+    let RoutesRouteReq { layer_id, target_name } = decode_req(req)?;
     routes.route(&layer_id, &target_name);
-    Ok(HostReply::empty())
+    Ok(())
 }

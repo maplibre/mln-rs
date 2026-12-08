@@ -180,8 +180,8 @@ impl<M: StyleMember> GuestRegistration for MemberReg<M> {
 
 pub(crate) fn register_member<M: StyleMember>(host: HostClient, member: M) -> Result<()> {
     let desc = MemberDescJson { name: member.name().to_owned(), place: member_place_to_json(member.place()) };
-    let desc_json = mln_plugin_abi::encode_json(&desc).map_err(abi_err)?;
-    host.register(HostOp::RegisterMember, &desc_json, Arc::new(MemberReg { member }))?;
+    let desc_bytes = mln_plugin_abi::encode_descriptor(&desc).map_err(abi_err)?;
+    host.register(HostOp::RegisterMember, &desc_bytes, Arc::new(MemberReg { member }))?;
     Ok(())
 }
 
@@ -290,8 +290,8 @@ impl<R: TargetRouter> GuestRegistration for RouterReg<R> {
 }
 
 pub(crate) fn register_router<R: TargetRouter>(host: HostClient, router: R) -> Result<()> {
-    let desc_json = mln_plugin_abi::encode_json(&RouterDescJson::default()).map_err(abi_err)?;
-    host.register(HostOp::RegisterRouter, &desc_json, Arc::new(RouterReg { router }))?;
+    let desc_bytes = mln_plugin_abi::encode_descriptor(&RouterDescJson::default()).map_err(abi_err)?;
+    host.register(HostOp::RegisterRouter, &desc_bytes, Arc::new(RouterReg { router }))?;
     Ok(())
 }
 

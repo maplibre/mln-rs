@@ -2,7 +2,7 @@ use crate::interpolate::interpolation_factor;
 use crate::range::Range;
 use crate::unitbezier::UnitBezier;
 
-#[derive(Clone, Copy, Debug, PartialEq, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ExponentialInterpolator {
     pub(crate) base: f64,
 }
@@ -30,6 +30,14 @@ pub struct CubicBezierInterpolator {
     control_points: [f64; 4],
 }
 
+impl From<[f64; 4]> for CubicBezierInterpolator {
+    fn from([x1, y1, x2, y2]: [f64; 4]) -> Self {
+        CubicBezierInterpolator::new(x1, y1, x2, y2)
+    }
+}
+
+/// A cubic Bézier crosses as its control points, and fails to decode unless
+/// [`CubicBezierInterpolator::try_new`] takes them.
 impl mln_wire::Wire for CubicBezierInterpolator {
     fn write(&self, w: &mut mln_wire::Writer<'_>) {
         self.control_points.write(w);
@@ -37,7 +45,8 @@ impl mln_wire::Wire for CubicBezierInterpolator {
 
     fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
         let [x1, y1, x2, y2] = <[f64; 4]>::read(r)?;
-        Self::try_new(x1, y1, x2, y2).or_else(|| r.fail("invalid cubic Bézier control points"))
+        Self::try_new(x1, y1, x2, y2)
+            .or_else(|| r.fail(crate::error::diag_str!("invalid wire", "invalid cubic Bézier control points")))
     }
 }
 
@@ -75,7 +84,7 @@ impl CubicBezierInterpolator {
 }
 
 /// How an `interpolate` expression eases between its stops.
-#[derive(Clone, Copy, Debug, PartialEq, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Interpolator {
     Exponential(ExponentialInterpolator),
     CubicBezier(CubicBezierInterpolator),

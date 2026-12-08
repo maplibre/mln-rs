@@ -22,10 +22,10 @@ pub fn decode_png(data: &[u8]) -> Result<PremultipliedImage, Error> {
 pub(crate) fn decode_png_straight(data: &[u8]) -> Result<UnassociatedImage, Error> {
     const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
     if !data.starts_with(&SIGNATURE) {
-        return Err(Error::invalid_argument("invalid PNG: no PNG signature"));
+        return Err(crate::eng_err!(InvalidArgument, "invalid PNG: no PNG signature"));
     }
 
-    let invalid = |e: png::DecodingError| Error::invalid_argument(format!("invalid PNG: {e}"));
+    let invalid = |e: png::DecodingError| crate::eng_fmt!(InvalidArgument, "invalid PNG: {e}");
 
     let mut decoder = png::Decoder::new(std::io::Cursor::new(data));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
@@ -41,7 +41,7 @@ pub(crate) fn decode_png_straight(data: &[u8]) -> Result<UnassociatedImage, Erro
     let bytes = (width as usize)
         .checked_mul(height as usize)
         .and_then(|n| n.checked_mul(4))
-        .ok_or_else(|| Error::invalid_argument("invalid PNG: image too large"))?;
+        .ok_or_else(|| crate::eng_err!(InvalidArgument, "invalid PNG: image too large"))?;
     let mut data = vec![0u8; bytes];
     let output = reader.next_frame(&mut data).map_err(invalid)?;
     debug_assert_eq!(output.bit_depth, png::BitDepth::Eight);
@@ -57,7 +57,7 @@ pub(crate) fn decode_png_straight(data: &[u8]) -> Result<UnassociatedImage, Erro
         png::ColorType::Rgba => {}
         png::ColorType::Indexed => {
             // EXPAND always turns palette images into RGB(A).
-            return Err(Error::invalid_argument("invalid PNG: unexpanded palette"));
+            return Err(crate::eng_err!(InvalidArgument, "invalid PNG: unexpanded palette"));
         }
     }
 

@@ -212,10 +212,10 @@ impl Tile {
             SourceKind::RasterDem => "RasterDEM",
         };
         let yes = |value: bool| if value { "yes" } else { "no" };
-        tracing::info!(target: log_target::GENERAL, "Tile::Kind: {kind}");
-        tracing::info!(target: log_target::GENERAL, "Tile::id: {}", self.id);
-        tracing::info!(target: log_target::GENERAL, "Tile::renderable: {}", yes(self.is_renderable()));
-        tracing::info!(target: log_target::GENERAL, "Tile::complete: {}", yes(self.is_complete()));
-        tracing::info!(target: log_target::GENERAL, "Tile::loaded: {}", yes(self.settled));
+        crate::log_info!(target: log_target::GENERAL, "Tile::Kind: {kind}");
+        crate::log_info!(target: log_target::GENERAL, "Tile::id: {}", self.id);
+        crate::log_info!(target: log_target::GENERAL, "Tile::renderable: {}", yes(self.is_renderable()));
+        crate::log_info!(target: log_target::GENERAL, "Tile::complete: {}", yes(self.is_complete()));
+        crate::log_info!(target: log_target::GENERAL, "Tile::loaded: {}", yes(self.settled));
     }
 }

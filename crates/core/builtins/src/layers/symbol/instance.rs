@@ -43,6 +43,7 @@ impl WritingMode {
 /// The collision boxes and keys of a bucket's symbol instances, which they
 /// hold ranges of.
 #[derive(Clone, Debug, Default, mln_wire::Wire)]
+#[wire(default)]
 pub(crate) struct SymbolInstancePools {
     pub(crate) collision_boxes: Vec<CollisionBox>,
     /// The symbols' texts in UTF-8.
@@ -178,6 +179,40 @@ pub(crate) struct TextRuns {
     pub(crate) vertical: Option<u32>,
 }
 
+/// Compact concrete iterator over up to 4 symbol runs, avoiding nested generic
+/// `Chain`/`FilterMap`/`Map` monomorphizations across placement loops.
+pub(crate) struct RunIter {
+    items: [(usize, TextWritingModeType); 4],
+    index: u8,
+    len: u8,
+}
+
+impl RunIter {
+    fn new() -> Self {
+        RunIter { items: [(0, TextWritingModeType::Horizontal); 4], index: 0, len: 0 }
+    }
+
+    fn push(&mut self, run: usize, mode: TextWritingModeType) {
+        self.items[self.len as usize] = (run, mode);
+        self.len += 1;
+    }
+}
+
+impl Iterator for RunIter {
+    type Item = (usize, TextWritingModeType);
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.index < self.len {
+            let item = self.items[self.index as usize];
+            self.index += 1;
+            Some(item)
+        } else {
+            None
+        }
+    }
+}
+
 impl TextRuns {
     pub(crate) fn get(&self, justification: Justification) -> Option<usize> {
         self.horizontal[justification as usize].map(|run| run as usize)
@@ -185,23 +220,29 @@ impl TextRuns {
 
     /// The run a horizontal label shows when no justification was chosen.
     pub(crate) fn default_horizontal(&self) -> Option<usize> {
-        self.horizontal.iter().flatten().next().map(|&run| run as usize)
-    }
-
-    /// Each distinct horizontal run, in buffer order.
-    pub(crate) fn horizontal(&self) -> impl Iterator<Item = usize> + '_ {
-        self.horizontal
-            .iter()
-            .enumerate()
-            .filter_map(|(i, run)| run.filter(|run| !self.horizontal[..i].contains(&Some(*run))))
-            .map(|run| run as usize)
+        #[expect(clippy::manual_flatten, reason = "avoid Flatten monomorphization on wasm32")]
+        for run in self.horizontal {
+            if let Some(run) = run {
+                return Some(run as usize);
+            }
+        }
+        None
     }
 
     /// Each distinct run, in buffer order, with its orientation.
-    pub(crate) fn all(&self) -> impl Iterator<Item = (usize, TextWritingModeType)> + '_ {
-        self.horizontal()
-            .map(|run| (run, TextWritingModeType::Horizontal))
-            .chain(self.vertical.map(|run| (run as usize, TextWritingModeType::Vertical)))
+    pub(crate) fn all(&self) -> RunIter {
+        let mut out = RunIter::new();
+        for i in 0..3 {
+            if let Some(run) = self.horizontal[i]
+                && !self.horizontal[..i].contains(&Some(run))
+            {
+                out.push(run as usize, TextWritingModeType::Horizontal);
+            }
+        }
+        if let Some(run) = self.vertical {
+            out.push(run as usize, TextWritingModeType::Vertical);
+        }
+        out
     }
 
     pub(crate) fn writing_modes(&self) -> WritingMode {
@@ -223,10 +264,21 @@ pub(crate) struct TextPart {
     pub(crate) variable_anchors: Option<VariableAnchorOffsetCollection>,
 }
 
+#[cfg(not(target_family = "wasm"))]
+pub(crate) type VariableAnchors = smallvec::SmallVec<[SymbolAnchorType; 9]>;
+#[cfg(target_family = "wasm")]
+pub(crate) type VariableAnchors = Vec<SymbolAnchorType>;
+
 impl TextPart {
     /// The variable anchors in the order to try them.
-    pub(crate) fn anchors(&self) -> smallvec::SmallVec<[SymbolAnchorType; 9]> {
-        self.variable_anchors.iter().flatten().map(|anchor_offset| anchor_offset.anchor_type).collect()
+    pub(crate) fn anchors(&self) -> VariableAnchors {
+        let mut out = VariableAnchors::new();
+        if let Some(anchors) = &self.variable_anchors {
+            for anchor_offset in anchors {
+                out.push(anchor_offset.anchor_type);
+            }
+        }
+        out
     }
 
     /// The collision feature of `vertical` text.
@@ -252,9 +304,13 @@ pub(crate) struct IconPart {
 
 impl IconPart {
     /// Each run, with its orientation.
-    pub(crate) fn runs(&self) -> impl Iterator<Item = (usize, TextWritingModeType)> {
-        std::iter::once((self.run as usize, TextWritingModeType::Horizontal))
-            .chain(self.vertical_run.map(|run| (run as usize, TextWritingModeType::Vertical)))
+    pub(crate) fn runs(&self) -> RunIter {
+        let mut out = RunIter::new();
+        out.push(self.run as usize, TextWritingModeType::Horizontal);
+        if let Some(run) = self.vertical_run {
+            out.push(run as usize, TextWritingModeType::Vertical);
+        }
+        out
     }
 
     /// The collision feature of the icon beside `vertical` text.

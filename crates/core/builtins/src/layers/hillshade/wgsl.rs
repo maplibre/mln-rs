@@ -3,142 +3,86 @@
 use mln_engine::draw::ground::wgsl::hillshade_shading;
 use mln_gfx::shaders::source::WgslSource;
 
-pub(crate) const HILLSHADE_PREPARE: WgslSource = WgslSource {
+pub(crate) const HILLSHADE_PREPARE: WgslSource = mln_gfx::wgsl_source! {
+    prelude: Some(
+        r"
+struct V {
+    @builtin(position) position: vec4f,
+    @location(0) p: vec2f,
+};
+",
+    ),
     vertex: Some(
         r"
-struct VertexOutput {
-    @builtin(position) position: vec4<f32>,
-    @location(0) tex_coord: vec2<f32>,
-};
-
 @vertex
-fn main(in: VertexInput) -> VertexOutput {
-    var out: VertexOutput;
-    out.position = drawable.matrix * vec4<f32>(f32(in.pos.x), f32(in.pos.y), 0.0, 1.0);
-
-    let epsilon = vec2<f32>(1.0, 1.0) / tileProps.dimension;
-    let scale = (tileProps.dimension.x - 2.0) / tileProps.dimension.x;
-    out.tex_coord = vec2<f32>(f32(in.texture_pos.x), f32(in.texture_pos.y)) / 8192.0 * scale + epsilon;
-    return out;
+fn main(in: VertexInput) -> V {
+    var o: V;
+    o.position = drawable.matrix * vec4f(vec2f(in.pos), 0.0, 1.0);
+    o.p = vec2f(in.texture_pos) / 8192.0 * ((tileProps.dimension.x - 2.0) / tileProps.dimension.x) + 1.0 / tileProps.dimension;
+    return o;
 }
 ",
     ),
     fragment: Some(
         r"
-struct FragmentInput {
-    @location(0) tex_coord: vec2<f32>,
-};
-
-// The height in meters of the DEM at `coord`, by the rule of
-// `mln_engine::tile::dem`. The channels aren't rounded: the decode is linear in
-// them, so where a linear sampler interpolates them, it interpolates the
-// heights.
-fn getElevation(coord: vec2<f32>) -> f32 {
-    let rgb = textureSample(image, image_sampler, coord).rgb * 255.0;
-    let unpack = tileProps.unpack;
-    return (rgb.r * unpack.x + rgb.g * unpack.y + rgb.b * unpack.z + unpack.w) * tileProps.unpack_scale;
+fn el(c: vec2f) -> f32 {
+    let r = textureSample(image, image_sampler, c).rgb * 255.0;
+    let u = tileProps.unpack;
+    return (r.r * u.x + r.g * u.y + r.b * u.z + u.w) * tileProps.unpack_scale;
 }
-
 @fragment
-fn main(in: FragmentInput) -> @location(0) vec4<f32> {
-    let epsilon = vec2<f32>(1.0, 1.0) / tileProps.dimension;
-    let tileSize = tileProps.dimension.x - 2.0;
-
-    let a = getElevation(in.tex_coord + vec2<f32>(-epsilon.x, -epsilon.y));
-    let b = getElevation(in.tex_coord + vec2<f32>(0.0, -epsilon.y));
-    let c = getElevation(in.tex_coord + vec2<f32>(epsilon.x, -epsilon.y));
-    let d = getElevation(in.tex_coord + vec2<f32>(-epsilon.x, 0.0));
-    let f = getElevation(in.tex_coord + vec2<f32>(epsilon.x, 0.0));
-    let g = getElevation(in.tex_coord + vec2<f32>(-epsilon.x, epsilon.y));
-    let h = getElevation(in.tex_coord + vec2<f32>(0.0, epsilon.y));
-    let i = getElevation(in.tex_coord + vec2<f32>(epsilon.x, epsilon.y));
-
-    var exaggerationFactor = 0.3;
-    if (tileProps.zoom < 4.5) {
-        exaggerationFactor = 0.35;
-    }
-    if (tileProps.zoom < 2.0) {
-        exaggerationFactor = 0.4;
-    }
-    var exaggeration = 0.0;
-    if (tileProps.zoom < 15.0) {
-        exaggeration = (tileProps.zoom - 15.0) * exaggerationFactor;
-    }
-
-    // The slopes are divided by 8 times the meters a DEM pixel spans, the
-    // zoom 0 world's width over the pixels across the zoom's tiles.
-    let denom = pow(2.0, exaggeration + (3.0 + tileProps.log2_world_width - tileProps.zoom));
-    let deriv = vec2<f32>((c + f + f + i) - (a + d + d + g),
-                          (g + h + h + i) - (a + b + b + c)) * tileSize / denom;
-
-    // Flat ground is stored as 128/255, which 8 bits hold exactly, so that it
-    // reads back as no slope at all.
-    let color = clamp(vec4<f32>(deriv.x / 8.0 + 128.0 / 255.0,
-                                 deriv.y / 8.0 + 128.0 / 255.0,
-                                 1.0,
-                                 1.0),
-                      vec4<f32>(0.0, 0.0, 0.0, 0.0),
-                      vec4<f32>(1.0, 1.0, 1.0, 1.0));
-    return color;
+fn main(in: V) -> @location(0) vec4f {
+    let e = 1.0 / tileProps.dimension;
+    let a = el(in.p - e); let b = el(in.p + vec2f(0.0, -e.y)); let c = el(in.p + vec2f(e.x, -e.y));
+    let d = el(in.p + vec2f(-e.x, 0.0)); let f = el(in.p + vec2f(e.x, 0.0));
+    let g = el(in.p + vec2f(-e.x, e.y)); let h = el(in.p + vec2f(0.0, e.y)); let i = el(in.p + e);
+    let z = tileProps.zoom;
+    let ef = select(select(0.3, 0.35, z < 4.5), 0.4, z < 2.0);
+    let ex = select(0.0, (z - 15.0) * ef, z < 15.0);
+    let dv = vec2f((c + f + f + i) - (a + d + d + g), (g + h + h + i) - (a + b + b + c)) * (tileProps.dimension.x - 2.0) / pow(2.0, ex + (3.0 + tileProps.log2_world_width - z));
+    return clamp(vec4f(dv / 8.0 + 128.0 / 255.0, 1.0, 1.0), vec4f(0.0), vec4f(1.0));
 }
 ",
     ),
-    prelude: None,
 };
 
-pub(crate) const HILLSHADE: WgslSource = WgslSource {
+pub(crate) const HILLSHADE: WgslSource = mln_gfx::wgsl_source! {
+    prelude: Some(
+        r"
+struct V {
+    @builtin(position) position: vec4f,
+    @location(0) p: vec2f,
+    @location(1) c: f32,
+};
+",
+    ),
     vertex: Some(
         r"
-struct VertexOutput {
-    @builtin(position) position: vec4<f32>,
-    @location(0) tex_coord: vec2<f32>,
-    // Past 0 on a cap to a pole, whose vertex at the pole has 1.
-    @location(1) cap: f32,
-};
-
 @vertex
-fn main(in: VertexInput) -> VertexOutput {
-    var out: VertexOutput;
-    let drawable = drawableVector[globalIndex.value];
-    let pos = vec2<f32>(f32(in.pos.x), f32(in.pos.y));
-    out.position = projectTileWithPoles(pos, pos, projectionVector[globalIndex.value]);
-
-    var tex = vec2<f32>(f32(in.texture_pos.x), f32(in.texture_pos.y)) / 8192.0;
-    tex.y = 1.0 - tex.y;
-    out.tex_coord = tex;
-    out.cap = select(0.0, 1.0, pos.y < GLOBE_POLE_NORTH_Y || pos.y > GLOBE_POLE_SOUTH_Y);
-    return out;
+fn main(in: VertexInput) -> V {
+    var o: V;
+    let _d = drawableVector[globalIndex.value];
+    let p = vec2f(in.pos);
+    o.position = projectTileWithPoles(p, p, projectionVector[globalIndex.value]);
+    let t = vec2f(in.texture_pos) / 8192.0;
+    o.p = vec2f(t.x, 1.0 - t.y);
+    o.c = select(0.0, 1.0, p.y < GLOBE_POLE_NORTH_Y || p.y > GLOBE_POLE_SOUTH_Y);
+    return o;
 }
 ",
     ),
     fragment: Some(concat!(
         hillshade_shading!(),
         r"
-struct FragmentInput {
-    @location(0) tex_coord: vec2<f32>,
-    @location(1) cap: f32,
-};
-
 @fragment
-fn main(in: FragmentInput) -> @location(0) vec4<f32> {
-    let tileProps = tilePropsVector[globalIndex.value];
-    let pixel = textureSample(image, image_sampler, in.tex_coord);
-    // Without lights, the slopes as they were prepared, which the terrain's
-    // surface shades.
-    if (tileProps.num_lights == 0) {
-        return pixel;
-    }
-
-    let latRange = tileProps.latrange;
-    let latitude = (latRange.x - latRange.y) * in.tex_coord.y + latRange.y;
-    let scaleFactor = cos(radians(latitude));
-
-    let slope = ((pixel.rg - vec2<f32>(128.0 / 255.0)) * 8.0) / scaleFactor;
-    // A cap to a pole has no DEM of its own, so it shades as flat ground.
-    let deriv = select(slope, vec2<f32>(0.0), in.cap > 0.0);
-    return hillshade_color(deriv, tileProps);
+fn main(in: V) -> @location(0) vec4f {
+    let tp = tilePropsVector[globalIndex.value];
+    let px = textureSample(image, image_sampler, in.p);
+    if (tp.num_lights == 0) { return px; }
+    let lr = tp.latrange;
+    let sl = ((px.rg - vec2f(128.0 / 255.0)) * 8.0) / cos(radians((lr.x - lr.y) * in.p.y + lr.y));
+    return hillshade_color(select(sl, vec2f(0.0), in.c > 0.0), tp);
 }
 "
     )),
-    prelude: None,
 };

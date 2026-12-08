@@ -244,30 +244,52 @@ pub struct CameraUpdate {
 }
 
 /// Why a [`CameraDelta`] was rejected.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CameraError {
     /// An offset, anchor, bearing or pitch isn't finite.
-    #[error("camera delta offset, anchor, bearing and pitch must be finite")]
     NotFinite,
     /// The scale isn't finite and positive.
-    #[error("camera delta scale must be finite and positive")]
     InvalidScale,
     /// An anchor needs an offset, scale, bearing or pitch to hold in place.
-    #[error("a camera delta anchor requires scale, bearing, or pitch, or an offset to hold")]
     AnchorWithoutChange,
     /// Only a delta in the end phase carries momentum.
-    #[error("only a camera delta in the end phase carries momentum")]
     MomentumOutsideEnd,
     /// A delta with momentum sets only its animation's transition id: the
     /// momentum, not an animation, moves the camera.
-    #[error("a camera delta with momentum sets only the transition ID of its animation")]
     MomentumWithAnimation,
     /// An anchor combines with an offset and a scale, bearing or pitch only
     /// in an immediate delta: an anchored ease couples the center with its
     /// fields, so it would replace an animated pan.
-    #[error("a camera delta anchor combines with offset only in an immediate delta")]
     AnimatedAnchoredOffset,
 }
+
+impl std::fmt::Display for CameraError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        #[cfg(target_family = "wasm")]
+        {
+            f.write_str("invalid camera delta")
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            f.write_str(match self {
+                CameraError::NotFinite => "camera delta offset, anchor, bearing and pitch must be finite",
+                CameraError::InvalidScale => "camera delta scale must be finite and positive",
+                CameraError::AnchorWithoutChange => {
+                    "a camera delta anchor requires scale, bearing, or pitch, or an offset to hold"
+                }
+                CameraError::MomentumOutsideEnd => "only a camera delta in the end phase carries momentum",
+                CameraError::MomentumWithAnimation => {
+                    "a camera delta with momentum sets only the transition ID of its animation"
+                }
+                CameraError::AnimatedAnchoredOffset => {
+                    "a camera delta anchor combines with offset only in an immediate delta"
+                }
+            })
+        }
+    }
+}
+
+impl std::error::Error for CameraError {}
 
 impl CameraDelta {
     /// Checks the delta. An anchor with only an offset is the point a drag

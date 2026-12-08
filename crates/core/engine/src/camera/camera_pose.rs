@@ -4,6 +4,7 @@
 
 use glam::{DMat4, DQuat, DVec3};
 
+use crate::camera::mat::{dmat4_mul_scale, dmat4_mul_translation};
 use crate::geo::projection::Projection;
 
 /// The rotation of a camera with these angles, in radians: it turns `bearing`
@@ -53,10 +54,14 @@ impl CameraPose {
     /// `pixels_per_meter` pixels, to camera space, with y down.
     pub(crate) fn world_to_camera(&self, scale: f64, pixels_per_meter: f64) -> DMat4 {
         let world_size = Projection::world_size(scale);
-        DMat4::from_scale(DVec3::new(1.0, -1.0, 1.0))
-            * DMat4::from_quat(self.orientation.conjugate())
-            * DMat4::from_translation(-self.position * world_size)
-            * DMat4::from_scale(DVec3::new(1.0, 1.0, pixels_per_meter))
+        let mut m = DMat4::from_quat(self.orientation.conjugate());
+        // Pre-multiply by `DMat4::from_scale(DVec3::new(1.0, -1.0, 1.0))` (negate row 1).
+        m.x_axis.y = -m.x_axis.y;
+        m.y_axis.y = -m.y_axis.y;
+        m.z_axis.y = -m.z_axis.y;
+        m.w_axis.y = -m.w_axis.y;
+        let m = dmat4_mul_translation(m, -self.position * world_size);
+        dmat4_mul_scale(m, DVec3::new(1.0, 1.0, pixels_per_meter))
     }
 
     /// The direction the camera looks, toward the map.

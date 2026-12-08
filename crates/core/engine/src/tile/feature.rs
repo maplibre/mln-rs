@@ -11,6 +11,24 @@ pub fn numeric_value_f64(value: &Value) -> Option<f64> {
     }
 }
 
+fn format_u64(mut value: u64, negative: bool) -> String {
+    let mut buf = [0u8; 21];
+    let mut pos = buf.len();
+    loop {
+        pos -= 1;
+        buf[pos] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    if negative {
+        pos -= 1;
+        buf[pos] = b'-';
+    }
+    String::from_utf8(buf[pos..].to_vec()).unwrap_or_default()
+}
+
 /// The text that names the feature with this ID, or `None` for no ID. A
 /// number's text is its shortest decimal form, with no `+` in an exponent
 /// (`1e21`), as the C API's feature IDs are compared.
@@ -19,8 +37,8 @@ pub fn feature_id_to_string(id: &Identifier) -> Option<String> {
     match id {
         Identifier::Null => None,
         Identifier::String(value) => Some(value.clone()),
-        Identifier::Uint(value) => Some(value.to_string()),
-        Identifier::Int(value) => Some(value.to_string()),
+        Identifier::Uint(value) => Some(format_u64(*value, false)),
+        Identifier::Int(value) => Some(format_u64(value.unsigned_abs(), *value < 0)),
         Identifier::Double(value) => Some(to_string_double(*value).replacen("e+", "e", 1)),
     }
 }

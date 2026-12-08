@@ -4,7 +4,7 @@ use crate::expression::type_::Type;
 use crate::expression::{EvalResult, EvaluationContext, Expr, Node, Output};
 
 /// `["case", test, output, ..., otherwise]`.
-#[derive(Clone, PartialEq, mln_wire::Wire)]
+#[derive(Clone, PartialEq)]
 pub struct Case {
     ty: Type,
     branches: Box<[(Expr, Expr)]>,
@@ -26,22 +26,17 @@ impl Case {
         debug_assert!(value.is_array());
         let length = value.array_length();
         if length < 4 {
-            ctx.error(format!("Expected at least 3 arguments, but found only {}.", length - 1));
+            ctx.error_expected_at_least(3, length - 1);
             return None;
         }
 
         // Expect even-length array: ["case", 2 * (n pairs)..., otherwise]
         if !length.is_multiple_of(2) {
-            ctx.error("Expected an odd number of arguments".to_owned());
+            ctx.error_str("Expected an odd number of arguments");
             return None;
         }
 
-        let mut output_type: Option<Type> = None;
-        if let Some(expected) = ctx.expected()
-            && expected != Type::Value
-        {
-            output_type = Some(expected);
-        }
+        let mut output_type = ctx.expected_non_value();
 
         let mut branches = Vec::with_capacity((length - 2) / 2);
         let mut i = 1;
@@ -63,14 +58,19 @@ impl Case {
         Some(Case::new_expr(output_type, branches, otherwise))
     }
 
-    /// The output of the first branch whose test passes, or the fallback's.
-    pub(crate) fn eval<'e, T: Output<'e>>(&'e self, params: &EvaluationContext<'_>) -> EvalResult<T> {
+    #[inline(never)]
+    fn select(&self, params: &EvaluationContext<'_>) -> EvalResult<&Expr> {
         for (test, output) in &self.branches {
             if test.eval_bool(params)? {
-                return T::eval(output, params);
+                return Ok(output);
             }
         }
-        T::eval(&self.otherwise, params)
+        Ok(&self.otherwise)
+    }
+
+    /// The output of the first branch whose test passes, or the fallback's.
+    pub(crate) fn eval<'e, T: Output<'e>>(&'e self, params: &EvaluationContext<'_>) -> EvalResult<T> {
+        T::eval(self.select(params)?, params)
     }
 
     pub(crate) fn each_child<'a>(&'a self, visit: &mut dyn FnMut(&'a Expr)) {

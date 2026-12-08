@@ -24,19 +24,19 @@ pub(crate) fn decode_jpeg(data: &[u8]) -> Result<PremultipliedImage, Error> {
 }
 
 pub(crate) fn decode_jpeg_straight(data: &[u8]) -> Result<UnassociatedImage, Error> {
-    let invalid = |e: DecodeErrors| Error::invalid_argument(format!("invalid JPEG: {e}"));
+    let invalid = |e: DecodeErrors| crate::eng_fmt!(InvalidArgument, "invalid JPEG: {e}");
     let options = DecoderOptions::default().set_strict_mode(true).jpeg_set_out_colorspace(ColorSpace::RGB);
 
     let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
     decoder.decode_headers().map_err(invalid)?;
     match decoder.input_colorspace() {
         Some(ColorSpace::Luma | ColorSpace::YCbCr | ColorSpace::RGB | ColorSpace::CMYK | ColorSpace::YCCK) => {}
-        other => return Err(Error::invalid_argument(format!("invalid JPEG: unsupported color space {other:?}"))),
+        other => return Err(crate::eng_fmt!(InvalidArgument, "invalid JPEG: unsupported color space {other:?}")),
     }
 
     let pixels = decoder.decode().map_err(invalid)?;
     let Some((width, height)) = decoder.dimensions().filter(|&(width, height)| width > 0 && height > 0) else {
-        return Err(Error::invalid_argument("invalid JPEG: empty image"));
+        return Err(crate::eng_err!(InvalidArgument, "invalid JPEG: empty image"));
     };
 
     // zune-jpeg caps both dimensions far below u32::MAX.

@@ -1,7 +1,6 @@
 //! The feature state that a map keeps for its sources' features, and sends to
 //! its renderer with each update.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use mln_style::feature::FeatureState;
@@ -20,7 +19,7 @@ use crate::source::source_state::{FeatureStatesBySource, SourceFeatureStates};
 /// changes kept and the work a renderer that missed them redoes.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FeatureStateStore {
-    sources: BTreeMap<String, Source>,
+    sources: Vec<(String, Source)>,
     /// The state as updates carry it, shared until the store changes.
     shared: Arc<FeatureStatesBySource>,
 }
@@ -41,7 +40,7 @@ impl FeatureStateStore {
     }
 
     fn feature(&self, source_id: &str, source_layer_id: &str, feature_id: &str) -> Option<&FeatureState> {
-        self.sources.get(source_id)?.states.get(source_layer_id)?.get(feature_id)
+        self.sources.iter().find(|(id, _)| id == source_id)?.1.states.get(source_layer_id)?.get(feature_id)
     }
 
     /// Publishes the feature's state in `source`, as it now is, in `shared`.
@@ -69,8 +68,8 @@ impl FeatureStateStore {
 
     /// Drops the source's entry when it holds no state.
     fn prune(&mut self, source_id: &str) {
-        if self.sources.get(source_id).is_some_and(|source| source.features == 0) {
-            self.sources.remove(source_id);
+        if let Some(pos) = self.sources.iter().position(|(id, s)| id == source_id && s.features == 0) {
+            self.sources.swap_remove(pos);
             Arc::make_mut(&mut self.shared).remove(source_id);
         }
     }
@@ -85,14 +84,22 @@ impl FeatureStateStore {
         state: FeatureState,
     ) -> bool {
         let current = self.feature(source_id, source_layer_id, feature_id);
-        let changed: FeatureState = state
-            .into_iter()
-            .filter(|(key, value)| current.and_then(|current| current.get(key)) != Some(value))
-            .collect();
+        let mut changed = FeatureState::default();
+        for (key, value) in state {
+            if current.and_then(|current| current.get(&key)) != Some(&value) {
+                changed.insert(key, value);
+            }
+        }
         if changed.is_empty() {
             return false;
         }
-        let source = self.sources.entry(source_id.to_owned()).or_default();
+        let pos = if let Some(pos) = self.sources.iter().position(|(id, _)| id == source_id) {
+            pos
+        } else {
+            self.sources.push((source_id.to_owned(), Source::default()));
+            self.sources.len() - 1
+        };
+        let source = &mut self.sources[pos].1;
         let layer = source.states.entry(source_layer_id.to_owned()).or_default();
         if !layer.contains_key(feature_id) {
             source.features += 1;
@@ -120,7 +127,7 @@ impl FeatureStateStore {
         feature_id: Option<&str>,
         state_key: Option<&str>,
     ) -> bool {
-        let Some(source) = self.sources.get_mut(source_id) else {
+        let Some((_, source)) = self.sources.iter_mut().find(|(id, _)| id == source_id) else {
             return false;
         };
         let Some(features) = source.states.get_mut(source_layer_id) else {
@@ -128,7 +135,10 @@ impl FeatureStateStore {
         };
         let removed: Vec<String> = match (feature_id, state_key) {
             (None, _) => {
-                let removed: Vec<String> = features.keys().cloned().collect();
+                let mut removed = Vec::with_capacity(features.len());
+                for k in features.keys() {
+                    removed.push(k.clone());
+                }
                 source.states.remove(source_layer_id);
                 removed
             }
@@ -171,9 +181,10 @@ impl FeatureStateStore {
 
     /// Removes the state of every feature of the source `source_id`.
     pub(crate) fn remove_source(&mut self, source_id: &str) -> bool {
-        if self.sources.remove(source_id).is_none() {
+        let Some(pos) = self.sources.iter().position(|(id, _)| id == source_id) else {
             return false;
-        }
+        };
+        self.sources.swap_remove(pos);
         Arc::make_mut(&mut self.shared).remove(source_id);
         true
     }

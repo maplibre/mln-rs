@@ -109,7 +109,7 @@ fn whole_milliseconds(number: f32) -> Duration {
 impl Converter for PropertyTransition {
     fn convert(value: &Convertible<'_>, error: &mut Error) -> Option<PropertyTransition> {
         if !value.is_object() {
-            error.message = "transition must be an object".to_owned();
+            error.set("transition must be an object");
             return None;
         }
 
@@ -117,7 +117,7 @@ impl Converter for PropertyTransition {
 
         if let Some(duration) = value.object_member("duration") {
             let Some(number) = duration.to_number() else {
-                error.message = "duration must be a number".to_owned();
+                error.set("duration must be a number");
                 return None;
             };
             result.duration = Some(whole_milliseconds(number));
@@ -125,7 +125,7 @@ impl Converter for PropertyTransition {
 
         if let Some(delay) = value.object_member("delay") {
             let Some(number) = delay.to_number() else {
-                error.message = "delay must be a number".to_owned();
+                error.set("delay must be a number");
                 return None;
             };
             result.delay = Some(whole_milliseconds(number));

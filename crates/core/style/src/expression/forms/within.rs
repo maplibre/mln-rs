@@ -2,18 +2,22 @@
 // `i128`, where they are exact. Rings and lines with fewer than two points
 // have no edges.
 
-use geo_types::{Coord, Geometry, LineString, Polygon};
+use geo_types::{Coord, Geometry, Polygon};
+#[cfg(not(target_family = "wasm"))]
 use geojson::GeoJson;
 
+#[cfg(not(target_family = "wasm"))]
+use super::spatial::geojson_geometries;
 use super::spatial::{
-    BBox, BoundaryMode, Scalar, box_within_box, geojson_geometries, point_within_polygon, segment_intersect_segment,
-    update_bbox,
+    BBox, BoundaryMode, Scalar, box_within_box, point_within_polygon, segment_intersect_segment, update_bbox,
 };
 use crate::constants::EXTENT;
 use crate::conversion::{Convertible, Error};
 use crate::crs::WorldMapping;
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::{EvaluationContext, Expr, Node};
+#[cfg(target_family = "wasm")]
+use crate::feature::geojson::ParsedGeoJson;
 use crate::feature::{Feature, GeometryCoordinates, GeometryTileFeature, Value as FeatureValue};
 use crate::geometry::{FeatureType, Point};
 use crate::log_target;
@@ -60,20 +64,29 @@ fn world_to_tile_coordinates(point: &Coord<f64>, canonical: &CanonicalTileID) ->
     Point::new((point.x * size).clamp(-limit, limit) as i64, (point.y * size).clamp(-limit, limit) as i64)
 }
 
+fn tile_ring(
+    ring: &geo_types::LineString<f64>,
+    bbox: &mut BBox<i64>,
+    to_tile: &impl Fn(&Coord<f64>) -> Point<i64>,
+) -> Vec<Point<i64>> {
+    let mut temp = Vec::with_capacity(ring.0.len());
+    for p in &ring.0 {
+        let coord = to_tile(p);
+        temp.push(coord);
+        update_bbox(bbox, &coord);
+    }
+    temp
+}
+
 fn tile_polygon(
     polygon: &Polygon<f64>,
     bbox: &mut BBox<i64>,
     to_tile: &impl Fn(&Coord<f64>) -> Point<i64>,
 ) -> TilePolygon {
     let mut result = Vec::with_capacity(1 + polygon.interiors().len());
-    for ring in std::iter::once(polygon.exterior()).chain(polygon.interiors()) {
-        let mut temp = Vec::with_capacity(ring.0.len());
-        for p in &ring.0 {
-            let coord = to_tile(p);
-            temp.push(coord);
-            update_bbox(bbox, &coord);
-        }
-        result.push(temp);
+    result.push(tile_ring(polygon.exterior(), bbox, to_tile));
+    for ring in polygon.interiors() {
+        result.push(tile_ring(ring, bbox, to_tile));
     }
     result
 }
@@ -86,10 +99,18 @@ fn tile_polygons(
     to_tile: &impl Fn(&Coord<f64>) -> Point<i64>,
 ) -> Vec<TilePolygon> {
     match polygon_geo_set {
-        Geometry::MultiPolygon(polygons) => polygons.iter().map(|pg| tile_polygon(pg, bbox, to_tile)).collect(),
+        Geometry::MultiPolygon(polygons) => {
+            let mut out = Vec::with_capacity(polygons.0.len());
+            for pg in &polygons.0 {
+                out.push(tile_polygon(pg, bbox, to_tile));
+            }
+            out
+        }
         Geometry::Polygon(polygon) => vec![tile_polygon(polygon, bbox, to_tile)],
-        Geometry::Rect(rect) => vec![tile_polygon(&rect.to_polygon(), bbox, to_tile)],
-        Geometry::Triangle(triangle) => vec![tile_polygon(&triangle.to_polygon(), bbox, to_tile)],
+        Geometry::Rect(rect) => vec![tile_polygon(&crate::geometry::rect_to_polygon(rect), bbox, to_tile)],
+        Geometry::Triangle(triangle) => {
+            vec![tile_polygon(&crate::geometry::triangle_to_polygon(triangle), bbox, to_tile)]
+        }
         _ => Vec::new(),
     }
 }
@@ -101,41 +122,52 @@ fn tile_polygons(
 /// projection has no finite place for one of their positions, they go where
 /// a GeoJSON source of a map drawn in it places them ([`features_to_world`]).
 fn tile_polygons_in_world(
-    polygon_geo_set: &Geometry<f64>,
+    polygons: &[Polygon<f64>],
     canonical: &CanonicalTileID,
     world: &WorldMapping,
     bbox: &mut BBox<i64>,
 ) -> Vec<TilePolygon> {
-    let polygons: Vec<Polygon<f64>> = match polygon_geo_set {
-        Geometry::MultiPolygon(polygons) => polygons.0.clone(),
-        Geometry::Polygon(polygon) => vec![polygon.clone()],
-        Geometry::Rect(rect) => vec![rect.to_polygon()],
-        Geometry::Triangle(triangle) => vec![triangle.to_polygon()],
-        _ => Vec::new(),
-    };
-    let rings = |polygon: &Polygon<f64>| {
-        std::iter::once(polygon.exterior().clone()).chain(polygon.interiors().iter().cloned()).collect::<Vec<_>>()
-    };
-    let coords: Vec<crate::crs::CrsLatLng> =
-        polygons.iter().flat_map(rings).flat_map(|ring| ring.0).map(|c| crate::crs::CrsLatLng::new(c.y, c.x)).collect();
+    let mut coords = Vec::new();
+    for polygon in polygons {
+        for c in &polygon.exterior().0 {
+            coords.push(crate::crs::CrsLatLng::new(c.y, c.x));
+        }
+        for ring in polygon.interiors() {
+            for c in &ring.0 {
+                coords.push(crate::crs::CrsLatLng::new(c.y, c.x));
+            }
+        }
+    }
     let mut places = vec![[0.0; 2]; coords.len()];
     world.places_from_lat_lngs(&coords, &mut places);
     if places.iter().all(|[x, y]| x.is_finite() && y.is_finite()) {
-        let mut places = places.into_iter().map(|[x, y]| Coord { x, y });
-        let mut place_ring = |ring: LineString<f64>| LineString(ring.0.iter().filter_map(|_| places.next()).collect());
-        let placed: Vec<Polygon<f64>> = polygons
-            .iter()
-            .map(|polygon| {
-                let mut rings = rings(polygon).into_iter().map(&mut place_ring);
-                let exterior = rings.next().unwrap_or_else(|| LineString(Vec::new()));
-                Polygon::new(exterior, rings.collect())
-            })
-            .collect();
-        return tile_polygons(&Geometry::MultiPolygon(placed.into()), bbox, &|p| {
-            world_to_tile_coordinates(p, canonical)
-        });
+        let mut cursor = 0;
+        let mut out = Vec::with_capacity(polygons.len());
+        for polygon in polygons {
+            let mut tile_poly = Vec::with_capacity(1 + polygon.interiors().len());
+            let mut convert_ring = |len: usize| {
+                let mut temp = Vec::with_capacity(len);
+                for _ in 0..len {
+                    let [x, y] = places[cursor];
+                    cursor += 1;
+                    let coord = world_to_tile_coordinates(&Coord { x, y }, canonical);
+                    temp.push(coord);
+                    update_bbox(bbox, &coord);
+                }
+                temp
+            };
+            tile_poly.push(convert_ring(polygon.exterior().0.len()));
+            for ring in polygon.interiors() {
+                tile_poly.push(convert_ring(ring.0.len()));
+            }
+            out.push(tile_poly);
+        }
+        return out;
     }
-    let places = features_to_world(vec![Feature::new(polygon_geo_set.clone())], world);
+    let places = features_to_world(
+        vec![Feature::new(Geometry::MultiPolygon(geo_types::MultiPolygon(polygons.to_vec())))],
+        world,
+    );
     match places.first().and_then(|feature| feature.geometry.as_ref()) {
         Some(places) => tile_polygons(places, bbox, &|p| world_to_tile_coordinates(p, canonical)),
         None => Vec::new(),
@@ -240,10 +272,10 @@ fn feature_within_polygons(
     feature: &dyn GeometryTileFeature,
     canonical: &CanonicalTileID,
     world: &WorldMapping,
-    polygon_geo_set: &Geometry<f64>,
+    polygons: &[Polygon<f64>],
 ) -> bool {
     let mut poly_bbox = i64::EMPTY_BBOX;
-    let polygons = tile_polygons_in_world(polygon_geo_set, canonical, world, &mut poly_bbox);
+    let polygons = tile_polygons_in_world(polygons, canonical, world, &mut poly_bbox);
     let wraps = world.wraps();
     // An empty multi-polygon contains nothing.
     if polygons.is_empty() {
@@ -280,12 +312,23 @@ fn feature_within_polygons(
     }
 }
 
-const POLYGON_REQUIRED: &str = "'within' expression requires valid geojson source that contains polygon geometry type.";
+const POLYGON_REQUIRED: &str = crate::error::diag_str!(
+    "invalid within",
+    "'within' expression requires valid geojson source that contains polygon geometry type."
+);
 
-fn parse_value(value: &Convertible<'_>, ctx: &mut ParsingContext) -> Option<GeoJson> {
+#[cfg(not(target_family = "wasm"))]
+type WithinGeoJson = GeoJson;
+#[cfg(target_family = "wasm")]
+type WithinGeoJson = ParsedGeoJson;
+
+fn parse_value(value: &Convertible<'_>, ctx: &mut ParsingContext) -> Option<WithinGeoJson> {
     if value.is_object() {
         let mut error = Error::default();
+        #[cfg(not(target_family = "wasm"))]
         let geojson = value.to_geojson(&mut error);
+        #[cfg(target_family = "wasm")]
+        let geojson = value.to_parsed_geojson(&mut error);
         if let Some(geojson) = geojson
             && error.message.is_empty()
         {
@@ -294,26 +337,20 @@ fn parse_value(value: &Convertible<'_>, ctx: &mut ParsingContext) -> Option<GeoJ
         ctx.error(error.message);
     }
 
-    ctx.error(POLYGON_REQUIRED.to_owned());
+    ctx.error_str(POLYGON_REQUIRED);
     None
 }
 
 /// `["within", geojson]`: whether the feature lies inside the polygons.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub(crate) struct Within {
-    geojson_source: GeoJson,
-    geometries: Geometry<f64>,
+    geojson_source: FeatureValue,
+    polygons: Vec<Polygon<f64>>,
 }
 
-/// A `within` crosses as its GeoJSON, as the style writes it, and finds its
-/// polygons again.
-impl mln_wire::Wire for Within {
-    fn write(&self, w: &mut mln_wire::Writer<'_>) {
-        self.source_value().write(w);
-    }
-
-    fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
-        Within::try_from(FeatureValue::read(r)?).ok().or_else(|| r.fail("invalid within GeoJSON"))
+impl PartialEq for Within {
+    fn eq(&self, other: &Self) -> bool {
+        self.geojson_source == other.geojson_source
     }
 }
 
@@ -323,14 +360,14 @@ impl TryFrom<FeatureValue> for Within {
     fn try_from(value: FeatureValue) -> Result<Self, String> {
         let mut ctx = ParsingContext::without_functions();
         parse_value(&Convertible::from(&value), &mut ctx)
-            .and_then(|geojson_source| Within::from_source(geojson_source, &mut ctx))
+            .and_then(|geojson| Within::from_source(&geojson, value, &mut ctx))
             .ok_or_else(|| ctx.combined_errors())
     }
 }
 
 impl From<Within> for FeatureValue {
     fn from(within: Within) -> Self {
-        within.source_value()
+        within.geojson_source
     }
 }
 
@@ -338,40 +375,57 @@ impl Within {
     pub(crate) fn parse(value: &Convertible<'_>, ctx: &mut ParsingContext) -> ParseResult {
         // object value, quoted with ["within", value]
         if value.array_length() != 2 {
-            ctx.error(format!(
+            ctx.error(crate::error::diag!(
+                "invalid argument count",
                 "'within' expression requires exactly one argument, but found {} instead.",
                 value.array_length() - 1
             ));
             return None;
         }
 
-        let parsed_value = parse_value(&value.array_member(1), ctx)?;
-        Within::from_source(parsed_value, ctx).map(|within| Expr::new(Node::Within(Box::new(within))))
+        let arg = value.array_member(1);
+        let parsed_value = parse_value(&arg, ctx)?;
+        let source = crate::property::function::owned(&arg);
+        Within::from_source(&parsed_value, source, ctx).map(|within| Expr::new(Node::Within(Box::new(within))))
     }
 
     /// The `within` of a GeoJSON value: of every Polygon and `MultiPolygon` in
     /// it, skipping its other geometries. One without a Polygon or
     /// `MultiPolygon`, or with an invalid geometry, is an error.
-    fn from_source(geojson_source: GeoJson, ctx: &mut ParsingContext) -> Option<Within> {
+    fn from_source(geojson: &WithinGeoJson, geojson_source: FeatureValue, ctx: &mut ParsingContext) -> Option<Within> {
         let mut polygons = Vec::new();
         let mut found = false;
-        for geometry in geojson_geometries(&geojson_source) {
-            match crate::feature::geojson::geometry(geometry.clone()) {
+        #[cfg(not(target_family = "wasm"))]
+        for geometry in geojson_geometries(geojson) {
+            match crate::feature::geojson::geometry_ref(geometry) {
                 Ok(Geometry::Polygon(polygon)) => polygons.push(polygon),
                 Ok(Geometry::MultiPolygon(multi_polygon)) => polygons.extend(multi_polygon),
                 Ok(_) => continue,
                 Err(e) => {
-                    ctx.error(e.to_string());
+                    ctx.error(crate::feature::geojson::format_error(&e));
                     return None;
                 }
             }
             found = true;
         }
+        #[cfg(target_family = "wasm")]
+        for geometry in geojson.geometries() {
+            match geometry {
+                Geometry::Polygon(polygon) => polygons.push(polygon.clone()),
+                Geometry::MultiPolygon(multi_polygon) => {
+                    for p in &multi_polygon.0 {
+                        polygons.push(p.clone());
+                    }
+                }
+                _ => continue,
+            }
+            found = true;
+        }
         if !found {
-            ctx.error(POLYGON_REQUIRED.to_owned());
+            ctx.error_str(POLYGON_REQUIRED);
             return None;
         }
-        Some(Within { geometries: Geometry::MultiPolygon(polygons.into()), geojson_source })
+        Some(Within { geojson_source, polygons })
     }
 }
 
@@ -383,9 +437,9 @@ impl Within {
         let geometry_type = feature.feature_type();
         // Currently only support Point and LineString types in Polygon/Polygons
         if geometry_type == FeatureType::Point || geometry_type == FeatureType::LineString {
-            return feature_within_polygons(feature, canonical, params.world(), &self.geometries);
+            return feature_within_polygons(feature, canonical, params.world(), &self.polygons);
         }
-        tracing::warn!(
+        crate::log_warn!(
             target: log_target::GENERAL,
             "within expression currently only support Point/LineString geometry type."
         );
@@ -393,13 +447,9 @@ impl Within {
         false
     }
 
-    pub(crate) fn serialize(&self) -> FeatureValue {
-        FeatureValue::Array(vec![FeatureValue::String("within".to_owned()), self.source_value()])
-    }
-
     /// The GeoJSON, as a style value.
-    fn source_value(&self) -> FeatureValue {
-        crate::conversion::json_to_value(&serde_json::to_value(&self.geojson_source).unwrap_or_default())
+    pub(crate) fn source_value(&self) -> FeatureValue {
+        self.geojson_source.clone()
     }
 }
 

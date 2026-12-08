@@ -248,11 +248,17 @@ impl VertexAttributeArray {
 
     /// Makes `attributes` the array's, in place of what it had: those of
     /// the names it has stay in their slots, and the others go.
-    pub(crate) fn replace(&mut self, attributes: impl IntoIterator<Item = (&'static str, SharedAttribute)>) {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn replace_bindings(&mut self, bindings: &mut dyn Iterator<Item = &crate::draw::vertex::VertexBinding>) {
         let mut kept = [false; MAX_ATTRIBUTES];
-        for (name, shared) in attributes {
-            if let Some(slot) = self.set(name, AttributeSource::Shared(shared)) {
-                kept[slot] = true;
+        for binding in bindings {
+            for attribute in &*binding.attributes {
+                let shared =
+                    SharedAttribute::new(binding.buffer.clone(), attribute.format, attribute.offset, binding.stride)
+                        .starting_at(binding.first_vertex);
+                if let Some(slot) = self.set(attribute.name, AttributeSource::Shared(shared)) {
+                    kept[slot] = true;
+                }
             }
         }
         for (slot, kept) in self.attrs.iter_mut().zip(kept) {

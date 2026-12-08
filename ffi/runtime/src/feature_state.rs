@@ -52,25 +52,25 @@ impl FeatureStateSelector {
     /// or a read.
     pub(crate) fn key(&self, needs_feature: bool) -> Result<SelectorKey, Error> {
         if self.source_id.is_empty() {
-            return Err(Error::invalid_argument("feature state source_id must not be empty"));
+            return Err(crate::rt_err!(InvalidArgument, "feature state source_id must not be empty"));
         }
         let feature_id = match &self.feature_id {
             None => None,
             Some(Identifier::Null) => {
-                return Err(Error::invalid_argument("feature state feature_id must not be null"));
+                return Err(crate::rt_err!(InvalidArgument, "feature state feature_id must not be null"));
             }
             Some(Identifier::Double(value)) if !value.is_finite() => {
-                return Err(Error::invalid_argument("feature_id double_value must be finite"));
+                return Err(crate::rt_err!(InvalidArgument, "feature_id double_value must be finite"));
             }
             Some(id) => mln_engine::tile::feature::feature_id_to_string(id),
         };
         let state_key = self.state_key.clone().filter(|key| !key.is_empty());
         if feature_id.is_none() {
             if needs_feature {
-                return Err(Error::invalid_argument("feature state selector requires feature_id"));
+                return Err(crate::rt_err!(InvalidArgument, "feature state selector requires feature_id"));
             }
             if state_key.is_some() {
-                return Err(Error::invalid_argument("feature state selector state_key requires feature_id"));
+                return Err(crate::rt_err!(InvalidArgument, "feature state selector state_key requires feature_id"));
             }
         }
         Ok(SelectorKey {

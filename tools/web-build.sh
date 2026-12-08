@@ -31,13 +31,12 @@
 # what they share. The flags go to wasm-opt: `--strip-debug` to ship, or `-g`
 # to keep the function names.
 
-# Leaf crates whose inner loops decompress, decode, and triangulate tile
-# geometry; small enough for opt-level 3 while larger engine crates stay at
-# opt-level "s".
-HOT_CRATES=(earcut fast-mvt zlib-rs)
+# Leaf crates whose inner loops decode and triangulate tile geometry; small
+# enough for opt-level 3 while larger engine crates stay at opt-level "z".
+HOT_CRATES=(earcut fast-mvt)
 
 web_build() {
-    local checkout="$1" target="$2" profile="$3" build="$4" packages config=() crate simd=false
+    local checkout="$1" target="$2" profile="$3" build="$4" packages config=() crate simd=false toolchain=()
     shift 4
     case "$build" in
         c-webgpu)
@@ -59,24 +58,37 @@ web_build() {
             return 1
             ;;
     esac
-    if [[ "$profile" == release ]]; then
-        # Fail before the build, not after it.
-        command -v wasm-opt > /dev/null ||
-            { echo "error: wasm-opt not found: put binaryen's wasm-opt on the PATH (examples/web/README.md)" >&2; return 1; }
-        # For these builds only: the wasm32 target has its own directory, so
-        # native release builds keep theirs.
-        local -x CARGO_PROFILE_RELEASE_OPT_LEVEL=s
-        for crate in "${HOT_CRATES[@]}"; do
-            config+=(--config "profile.release.package.\"$crate\".opt-level=3")
-        done
-    fi
     # With --target, RUSTFLAGS reach only the wasm32 code, not build scripts
     # and proc macros.
     local -x RUSTFLAGS="${RUSTFLAGS:-}"
     if [[ "$simd" == true ]]; then
         RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C target-feature=+simd128"
     fi
-    cargo build --profile "$profile" --target wasm32-unknown-unknown "${packages[@]}" ${config[@]+"${config[@]}"} "$@" \
+    if [[ "$profile" == release ]]; then
+        # Fail before the build, not after it.
+        command -v wasm-opt > /dev/null ||
+            { echo "error: wasm-opt not found: put binaryen's wasm-opt on the PATH (examples/web/README.md)" >&2; return 1; }
+        # For these builds only: the wasm32 target has its own directory, so
+        # native release builds keep theirs.
+        local -x CARGO_PROFILE_RELEASE_OPT_LEVEL=z
+        for crate in "${HOT_CRATES[@]}"; do
+            config+=(--config "profile.release.package.\"$crate\".opt-level=3")
+        done
+        # Build std from source with size optimizations and stripped Debug
+        # formatting. The C library builds (c-webgpu, c-gl) also strip panic
+        # strings/locations with immediate-abort panics; the browser demo keeps
+        # panic messages so its panic banner and check/page.mjs can inspect them.
+        local nightly="${MLN_NIGHTLY:-nightly-2026-11-04}"
+        toolchain=("+$nightly")
+        config+=(-Z "build-std=std,panic_abort" -Z "build-std-features=optimize_for_size")
+        RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-Z unstable-options -Z fmt-debug=none -Z merge-functions=trampolines -C link-arg=--merge-data-segments"
+        case "$build" in
+            c-webgpu | c-gl)
+                RUSTFLAGS="$RUSTFLAGS -C panic=immediate-abort -Z location-detail=none"
+                ;;
+        esac
+    fi
+    cargo ${toolchain[@]+"${toolchain[@]}"} build --profile "$profile" --target wasm32-unknown-unknown "${packages[@]}" ${config[@]+"${config[@]}"} "$@" \
         --manifest-path "$checkout/Cargo.toml" --target-dir "$target"
 }
 
@@ -100,8 +112,9 @@ web_bind() {
             # Keep target_features on pass 1 so pass 2 reads only the module's
             # actual features (avoiding --all-features, which enables
             # experimental encodings such as compact-imports).
-            wasm-opt -Oz --converge --one-caller-inline-max-function-size=20 --zero-filled-memory --low-memory-unused \
-                --reorder-functions-by-name \
+            wasm-opt -Oz --converge --one-caller-inline-max-function-size=10 \
+                --reorder-functions-by-name --reorder-locals --reorder-globals --reorder-types \
+                --zero-filled-memory --low-memory-unused \
                 --strip-producers "${opt_flags[@]}" "$out/${crate}_bg.wasm" -o "$out/${crate}_bg.wasm"
             mkdir -p "$MLN_WASM_KEEP_NAMES_DIR"
             local named="${crate}_bg.wasm"
@@ -116,9 +129,31 @@ web_bind() {
                 wasm-opt --strip-target-features -g "$out/${crate}_bg.wasm" -o "$out/${crate}_bg.wasm"
             fi
         else
-            wasm-opt -Oz --converge --one-caller-inline-max-function-size=20 --zero-filled-memory --low-memory-unused \
-                --reorder-functions-by-name \
+            wasm-opt -Oz --converge --one-caller-inline-max-function-size=10 \
+                --reorder-functions-by-name --reorder-locals --reorder-globals --reorder-types \
+                --zero-filled-memory --low-memory-unused \
                 --strip-producers --strip-target-features "$@" "$out/${crate}_bg.wasm" -o "$out/${crate}_bg.wasm"
         fi
     fi
+}
+
+# `web_bind_shaper <target> <profile> <out> <wasm-opt flags>...` binds the
+# font-face shaper beside another module in <out>. wasm-bindgen writes the
+# inline JavaScript of every crate a module links, numbered in that module's
+# order, so the shaper's copies of mln_engine's snippets would replace the
+# other module's under the same names. The shaper imports none of them: it
+# binds in a directory of its own, and only its own files go to <out>.
+web_bind_shaper() {
+    local target="$1" profile="$2" out="$3" scratch
+    shift 3
+    scratch=$(mktemp -d "$target/web-shaper.XXXXXX")
+    web_bind "$target" "$profile" mln_web_shaper "$scratch" "$@"
+    if grep -q "from ['\"]\./snippets/" "$scratch/mln_web_shaper.js"; then
+        echo "error: mln_web_shaper.js imports inline JavaScript, which web_bind_shaper doesn't copy" >&2
+        rm -rf "$scratch"
+        return 1
+    fi
+    mkdir -p "$out"
+    cp "$scratch"/mln_web_shaper* "$out/"
+    rm -rf "$scratch"
 }

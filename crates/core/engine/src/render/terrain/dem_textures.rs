@@ -1,11 +1,10 @@
 //! The textures of the DEM tiles the terrain's tiles read: each DEM's
 //! bordered RGBA8 image, which the vertex stage reads texel by texel.
 
-use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
 use mln_style::bitmap::PremultipliedImage;
-use mln_style::hash::{HashMap, HashSet};
+use mln_style::hash::{Entry, HashMap, HashSet};
 use mln_style::size::Size;
 
 use crate::draw::context::Context;

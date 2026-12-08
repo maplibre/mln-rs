@@ -3,6 +3,7 @@ use crate::expression::forms::step::Step;
 use crate::expression::functions::Role;
 use crate::expression::parse::ParsingError;
 use crate::expression::{Dependency, Expr, Node};
+#[cfg(not(target_family = "wasm"))]
 use crate::log_target;
 
 /// The zoom curve of an expression: the top-level interpolate or step whose
@@ -66,14 +67,23 @@ pub(crate) fn find_zoom_curve(e: &Expr) -> ZoomCurveResult<'_> {
         Ok(None) => {}
         Err(err) => error = Some(err),
         Ok(Some(child_curve)) => {
+            #[cfg(target_family = "wasm")]
+            {
+                if error.is_none() && found.is_none() || error.is_some() || found != Some(child_curve) {
+                    error = Some(ParsingError);
+                }
+            }
+            #[cfg(not(target_family = "wasm"))]
             if error.is_none() && found.is_none() {
                 error = Some(ParsingError {
-                    message: r#""zoom" expression may only be used as input to a top-level "step" or "interpolate" expression."#.to_owned(),
+                    message: r#""zoom" expression may only be used as input to a top-level "step" or "interpolate" expression."#
+                        .to_owned(),
                     key: String::new(),
                 });
             } else if error.is_some() || found != Some(child_curve) {
                 error = Some(ParsingError {
-                    message: r#"Only one zoom-based "step" or "interpolate" subexpression may be used in an expression."#.to_owned(),
+                    message: r#"Only one zoom-based "step" or "interpolate" subexpression may be used in an expression."#
+                        .to_owned(),
                     key: String::new(),
                 });
             }
@@ -92,7 +102,10 @@ pub fn find_zoom_curve_checked(e: &Expr) -> Option<ZoomCurve<'_>> {
         return None;
     }
     find_zoom_curve(e).unwrap_or_else(|err| {
-        tracing::error!(target: log_target::STYLE, error = %err.message, "Invalid expression");
+        #[cfg(not(target_family = "wasm"))]
+        crate::log_error!(target: log_target::STYLE, error = %err.message, "Invalid expression");
+        #[cfg(target_family = "wasm")]
+        let _ = err;
         None
     })
 }

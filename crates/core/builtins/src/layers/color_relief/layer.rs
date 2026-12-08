@@ -13,25 +13,24 @@
 
 use std::rc::Rc;
 
+#[cfg(not(target_family = "wasm"))]
 use half::f16;
+#[cfg(not(target_family = "wasm"))]
 use half::slice::HalfFloatSliceExt as _;
 use mln_engine::draw::projection::{TileTransform, tile_projection};
-use mln_engine::draw::{Draw, Draws, Mesh, MeshDesc, Resources, Texture, Textures, Uniforms, VertexBinding};
+use mln_engine::draw::{Draw, Draws, Mesh, Resources, Texture, Textures, Uniforms};
 use mln_engine::layer::{
-    DemContents, EvaluateCx, Evaluation, FrameTile, ImageId, Layer, LayerValues, OnTerrain, PrepareCx,
-    RasterLayoutVertex, TileCx, TileData,
+    DemContents, EvaluateCx, Evaluation, FrameTile, ImageId, Layer, LayerValues, OnTerrain, PrepareCx, TileCx, TileData,
 };
 use mln_engine::source::DemTiles;
 use mln_engine::tile::dem::DemUnpack;
+use mln_gfx::ColorMode;
 use mln_gfx::gpu::TextureFormat;
 use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::texture2d::SamplerState;
-use mln_gfx::types::{TextureFilterType, TextureWrapType};
-use mln_gfx::{ColorMode, CullFaceMode, DrawMode};
+use mln_gfx::types::TextureFilterType;
 use mln_style::StyleValue as _;
 use mln_style::bitmap::PremultipliedImage;
-use mln_style::color::Color;
-use mln_style::expression::{EvaluationContext, from_expression_value};
 use mln_style::layers::ColorRelief;
 use mln_style::property::color_ramp::ColorRampPropertyValue;
 use mln_style::size::Size;
@@ -40,8 +39,13 @@ use mln_style::types::ResamplingType;
 use crate::layers::color_ramp::ColorRampState;
 use crate::layers::color_relief::programs;
 use crate::layers::color_relief::ubo::{ColorReliefDrawableUBO, ColorReliefEvaluatedPropsUBO, ColorReliefTilePropsUBO};
-use crate::layers::quads::{MaskedTileGeometry, TileGeometry};
-use crate::layers::{opaque_2d, opaque_image};
+use crate::layers::quads::{MaskedTileGeometry, raster_tile_mesh};
+use crate::layers::{clamp_sampler, opaque_2d, opaque_image};
+
+#[cfg(not(target_family = "wasm"))]
+type Half = f16;
+#[cfg(target_family = "wasm")]
+type Half = u16;
 
 /// The slots of the programs' textures that the draws bind.
 const COLOR_STOPS_SLOT: TextureSlot = programs::COLOR_RELIEF.texture_slot("color_stops");
@@ -87,97 +91,64 @@ impl RenderColorReliefLayer {
     /// Makes the ramps of the layer's `values`.
     fn update_color_ramp(&mut self, values: &LayerValues<ColorRelief>) {
         // Get the color property value, using default if undefined
-        let mut color_value = values.transitioning.color_relief_color.value().clone();
-        if color_value.is_undefined() {
-            color_value = ColorRampPropertyValue::default();
-            if color_value.is_undefined() {
-                // If even the default is undefined, we can't proceed
-                return;
-            }
-        }
-
-        let mut elevation_stops_vector: Vec<f32> = Vec::new();
-        let mut color_stops_vector: Vec<Color> = Vec::new();
+        let default_value;
+        let color_value = values.transitioning.color_relief_color.value();
+        let color_value = if color_value.is_undefined() {
+            default_value = ColorRampPropertyValue::default();
+            &default_value
+        } else {
+            color_value
+        };
 
         let Some(expr) = color_value.expression() else {
             return;
         };
 
+        let mut elevations: Vec<f32> = Vec::new();
         if let Some(interpolate) = expr.as_interpolate() {
-            let stop_count = interpolate.stop_count();
-
-            elevation_stops_vector.reserve(stop_count);
-            color_stops_vector.reserve(stop_count);
-
-            // Extract elevation values from stops
+            elevations.reserve(interpolate.stop_count());
             interpolate.each_stop(|elevation, _output_expr| {
-                elevation_stops_vector.push(elevation as f32);
+                elevations.push(elevation as f32);
             });
-
-            // Evaluate expression at each elevation to get colors
-            for &elevation in &elevation_stops_vector {
-                // Create evaluation context with elevation as color ramp
-                // parameter
-                let context = EvaluationContext::with_color_ramp(None, None, Some(f64::from(elevation)))
-                    .with_global_state(self.color_ramp_state.global_state())
-                    .with_camera(self.color_ramp_state.camera());
-
-                // Default to transparent black
-                let color = match expr.evaluate(&context) {
-                    Ok(result) => from_expression_value::<Color>(&result).unwrap_or_default(),
-                    Err(_) => Color::default(),
-                };
-
-                color_stops_vector.push(color);
-            }
         } else {
             // Fallback: Sample the color ramp uniformly
             const NUM_SAMPLES: u32 = 256;
             const MIN_ELEVATION: f32 = -500.0;
             const MAX_ELEVATION: f32 = 9000.0;
 
-            elevation_stops_vector.reserve(NUM_SAMPLES as usize);
-            color_stops_vector.reserve(NUM_SAMPLES as usize);
-
+            elevations.reserve(NUM_SAMPLES as usize);
             for i in 0..NUM_SAMPLES {
                 let t = i as f32 / (NUM_SAMPLES - 1) as f32;
-                let elevation = MIN_ELEVATION + t * (MAX_ELEVATION - MIN_ELEVATION);
-                elevation_stops_vector.push(elevation);
-
-                let color = color_value.evaluate_ramp_with_camera(
-                    f64::from(elevation),
-                    self.color_ramp_state.global_state(),
-                    self.color_ramp_state.camera(),
-                );
-                color_stops_vector.push(color);
+                elevations.push(MIN_ELEVATION + t * (MAX_ELEVATION - MIN_ELEVATION));
             }
         }
 
-        let ramp_size = elevation_stops_vector.len() as u32;
+        let ramp_size = elevations.len() as u32;
         if ramp_size == 0 {
             return;
         }
 
-        // The ramps at their new size, as RGBA floats and colors, keeping
-        // what fits of the last.
+        // The ramps at their new size, as RGBA floats and premultiplied colors.
         self.elevation_stops_data.resize(ramp_size as usize * 4, 0.0);
         let mut color_stops = PremultipliedImage::new(Size::new(ramp_size, 1));
-        let keep = color_stops.data.len().min(self.color_stops.data.len());
-        color_stops.data[..keep].copy_from_slice(&self.color_stops.data[..keep]);
         self.color_ramp_size = ramp_size;
+        let global_state = self.color_ramp_state.global_state();
+        let camera = self.color_ramp_state.camera();
 
-        for i in 0..ramp_size as usize {
-            // Store elevation in the R channel of an RGBA float vector
-            self.elevation_stops_data[i * 4] = elevation_stops_vector[i]; // R = elevation
-            self.elevation_stops_data[i * 4 + 1] = 0.0; // G = unused
-            self.elevation_stops_data[i * 4 + 2] = 0.0; // B = unused
-            self.elevation_stops_data[i * 4 + 3] = 1.0; // A = unused
+        for (i, &elevation) in elevations.iter().enumerate() {
+            let color = color_value.evaluate_ramp_with_camera(f64::from(elevation), global_state, camera);
 
-            let [r, g, b, a] = color_stops_vector[i].to_premultiplied();
-            color_stops.data[i * 4] = (r * 255.0) as u8;
-            color_stops.data[i * 4 + 1] = (g * 255.0) as u8;
-            color_stops.data[i * 4 + 2] = (b * 255.0) as u8;
-            color_stops.data[i * 4 + 3] = (a * 255.0) as u8;
+            let base = i * 4;
+            self.elevation_stops_data[base] = elevation;
+            self.elevation_stops_data[base + 1] = 0.0;
+            self.elevation_stops_data[base + 2] = 0.0;
+            self.elevation_stops_data[base + 3] = 1.0;
+
+            let [r, g, b, a] = color.to_premultiplied();
+            color_stops.data[base] = (r * 255.0) as u8;
+            color_stops.data[base + 1] = (g * 255.0) as u8;
+            color_stops.data[base + 2] = (b * 255.0) as u8;
+            color_stops.data[base + 3] = (a * 255.0) as u8;
         }
         self.color_stops = color_stops;
 
@@ -197,25 +168,14 @@ impl RenderColorReliefLayer {
             return;
         }
         // RGBA32F rather than R32F, which llvmpipe can't sample.
-        let nearest = SamplerState {
-            filter: TextureFilterType::Nearest,
-            wrap_u: TextureWrapType::Clamp,
-            wrap_v: TextureWrapType::Clamp,
-            ..Default::default()
-        };
-        let elevation_stops = res.texture(TextureFormat::Rgba32Float, nearest);
+        let elevation_stops = res.texture(TextureFormat::Rgba32Float, clamp_sampler(TextureFilterType::Nearest));
         let data = bytemuck::cast_slice(self.elevation_stops_data.as_slice());
         if let Err(error) = res.write_texture(&elevation_stops, data, mln_gfx::Size::new(self.color_ramp_size, 1)) {
-            res.fail(format!("Uploading the elevation stops failed: {error}"));
+            res.fail(crate::builtins_msg!("Uploading the elevation stops failed: {error}"));
         }
         self.elevation_stops_texture = Some(elevation_stops);
 
-        let linear = SamplerState {
-            filter: TextureFilterType::Linear,
-            wrap_u: TextureWrapType::Clamp,
-            wrap_v: TextureWrapType::Clamp,
-            ..Default::default()
-        };
+        let linear = clamp_sampler(TextureFilterType::Linear);
         let color_stops = Rc::new(self.color_stops.clone());
         match &self.color_stops_texture {
             Some(texture) => {
@@ -252,7 +212,7 @@ fn height_texture(res: &mut Resources<'_>, unpack: DemUnpack, image: &Premultipl
     let heights = half_heights(unpack, image.data.as_chunks().0);
     let size = mln_gfx::Size::new(image.size.width, image.size.height);
     if let Err(error) = res.write_texture(&texture, half_bytes(&heights), size) {
-        res.fail(format!("Uploading a color relief's heights failed: {error}"));
+        res.fail(crate::builtins_msg!("Uploading a color relief's heights failed: {error}"));
     }
     texture
 }
@@ -260,9 +220,12 @@ fn height_texture(res: &mut Resources<'_>, unpack: DemUnpack, image: &Premultipl
 /// Writes the heights of the border of a DEM's `image`, the texels a
 /// neighbour backfills, to `texture`, a [`height_texture`] of the image.
 fn write_border(res: &mut Resources<'_>, texture: &Texture, unpack: DemUnpack, image: &PremultipliedImage) {
-    for Strip { heights, x, y, size } in border(unpack, image) {
+    let Some(strips) = border(unpack, image) else {
+        return;
+    };
+    for Strip { heights, x, y, size } in strips {
         if let Err(error) = res.write_texture_region(texture, half_bytes(&heights), x, y, size) {
-            res.fail(format!("Uploading a color relief's heights failed: {error}"));
+            res.fail(crate::builtins_msg!("Uploading a color relief's heights failed: {error}"));
         }
     }
 }
@@ -270,7 +233,7 @@ fn write_border(res: &mut Resources<'_>, texture: &Texture, unpack: DemUnpack, i
 /// The heights of a region of `size` at `(x, y)` of a DEM, in rows from the
 /// top.
 struct Strip {
-    heights: Vec<f16>,
+    heights: Vec<Half>,
     x: u32,
     y: u32,
     size: mln_gfx::Size,
@@ -278,12 +241,12 @@ struct Strip {
 
 /// The heights of the border of a DEM's `image`, whose texels decode by
 /// `unpack`: its first and last rows, then the rest of its first and last
-/// columns. Empty for an image too small to have a border.
-fn border(unpack: DemUnpack, image: &PremultipliedImage) -> Vec<Strip> {
+/// columns. `None` for an image too small to have a border.
+fn border(unpack: DemUnpack, image: &PremultipliedImage) -> Option<[Strip; 4]> {
     let (width, height) = (image.size.width, image.size.height);
     let texels = image.data.as_chunks::<4>().0;
     if width < 2 || height < 2 || texels.len() != width as usize * height as usize {
-        return Vec::new();
+        return None;
     }
     let row = |y: u32| Strip {
         heights: half_heights(unpack, &texels[(y * width) as usize..((y + 1) * width) as usize]),
@@ -291,35 +254,99 @@ fn border(unpack: DemUnpack, image: &PremultipliedImage) -> Vec<Strip> {
         y,
         size: mln_gfx::Size::new(width, 1),
     };
-    let column = |x: u32| {
-        let column: Vec<[u8; 4]> = (1..height - 1).map(|y| texels[(y * width + x) as usize]).collect();
-        Strip { heights: half_heights(unpack, &column), x, y: 1, size: mln_gfx::Size::new(1, height - 2) }
+    let mut col_buf = Vec::with_capacity((height - 2) as usize);
+    let mut column = |x: u32| {
+        col_buf.clear();
+        for y in 1..height - 1 {
+            col_buf.push(texels[(y * width + x) as usize]);
+        }
+        Strip { heights: half_heights(unpack, &col_buf), x, y: 1, size: mln_gfx::Size::new(1, height - 2) }
     };
-    vec![row(0), row(height - 1), column(0), column(width - 1)]
+    Some([row(0), row(height - 1), column(0), column(width - 1)])
+}
+
+/// Converts a finite `f32` to IEEE 754 binary16 bits (round-to-nearest-even).
+#[cfg(any(target_family = "wasm", test))]
+fn f32_to_f16_bits(value: f32) -> u16 {
+    let bits = value.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exp = ((bits >> 23) & 0xff) as i32;
+    let frac = bits & 0x007f_ffff;
+    if exp == 0xff {
+        return sign | 0x7c00 | if frac != 0 { 0x0200 } else { 0 };
+    }
+    let unbiased = exp - 127;
+    if unbiased < -25 {
+        return sign;
+    }
+    if unbiased < -14 {
+        let mant = frac | 0x0080_0000;
+        let shift = (-14 - unbiased) as u32 + 13;
+        let round_bit = 1u32 << (shift - 1);
+        let sticky = mant & (round_bit - 1);
+        let mut sub = mant >> shift;
+        if (mant & round_bit) != 0 && (sticky != 0 || (sub & 1) != 0) {
+            sub += 1;
+        }
+        return sign | sub as u16;
+    }
+    if unbiased > 15 {
+        return sign | 0x7c00;
+    }
+    let mut h_exp = (unbiased + 15) as u32;
+    let mut h_frac = frac >> 13;
+    let rem = frac & 0x1fff;
+    if rem > 0x1000 || (rem == 0x1000 && (h_frac & 1) != 0) {
+        h_frac += 1;
+        if h_frac == 0x0400 {
+            h_frac = 0;
+            h_exp += 1;
+        }
+    }
+    sign | ((h_exp << 10) | h_frac) as u16
 }
 
 /// The heights in meters of `texels`, which decode by `unpack`, as half
 /// floats. Heights beyond a half float's range clamp to it.
-fn half_heights(unpack: DemUnpack, texels: &[[u8; 4]]) -> Vec<f16> {
-    // Converted a chunk at a time, which converts with the CPU's
-    // instructions for half floats where it has them.
-    const CHUNK: usize = 256;
-    let max = f32::from(f16::MAX);
-    let mut heights = vec![f16::ZERO; texels.len()];
-    let mut chunk = [0.0; CHUNK];
-    for (texels, heights) in texels.chunks(CHUNK).zip(heights.chunks_mut(CHUNK)) {
-        let chunk = &mut chunk[..texels.len()];
-        for (height, &texel) in chunk.iter_mut().zip(texels) {
-            *height = unpack.decode(texel).clamp(-max, max);
+fn half_heights(unpack: DemUnpack, texels: &[[u8; 4]]) -> Vec<Half> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        // Converted a chunk at a time, which converts with the CPU's
+        // instructions for half floats where it has them.
+        const CHUNK: usize = 256;
+        let max = f32::from(f16::MAX);
+        let mut heights = vec![f16::ZERO; texels.len()];
+        let mut chunk = [0.0; CHUNK];
+        for (texels, heights) in texels.chunks(CHUNK).zip(heights.chunks_mut(CHUNK)) {
+            let chunk = &mut chunk[..texels.len()];
+            for (height, &texel) in chunk.iter_mut().zip(texels) {
+                *height = unpack.decode(texel).clamp(-max, max);
+            }
+            heights.convert_from_f32_slice(chunk);
         }
-        heights.convert_from_f32_slice(chunk);
+        heights
     }
-    heights
+    #[cfg(target_family = "wasm")]
+    {
+        const MAX_F16: f32 = 65504.0;
+        let mut heights = Vec::with_capacity(texels.len());
+        for &texel in texels {
+            heights.push(f32_to_f16_bits(unpack.decode(texel).clamp(-MAX_F16, MAX_F16)));
+        }
+        heights
+    }
 }
 
 /// The bytes of `heights`, for a texture of them.
-fn half_bytes(heights: &[f16]) -> &[u8] {
-    bytemuck::cast_slice::<u16, u8>(heights.reinterpret_cast())
+fn half_bytes(heights: &[Half]) -> &[u8] {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        bytemuck::cast_slice::<u16, u8>(heights.reinterpret_cast())
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        bytemuck::cast_slice::<u16, u8>(heights)
+    }
 }
 
 impl Layer for RenderColorReliefLayer {
@@ -399,24 +426,12 @@ impl Layer for RenderColorReliefLayer {
         };
         let dem_texture = dem_texture(previous.map(|previous| previous.dem), res, dem);
 
-        let TileGeometry { vertices, vertex_count, indexes, ranges } =
-            geometry.of_mask(res, cx.base.projection_variant, &tile_id.canonical, dem.masking.mask());
+        let tile_geom = geometry.of_mask(res, cx.base.projection_variant, &tile_id.canonical, dem.masking.mask());
         let mut draw_textures = Textures::default();
         draw_textures[IMAGE_SLOT] = Some(dem_texture.texture.clone());
         draw_textures[ELEVATION_STOPS_SLOT] = Some(elevation_stops_texture.clone());
         draw_textures[COLOR_STOPS_SLOT] = Some(color_stops_texture.clone());
-        let mesh = res.mesh(MeshDesc {
-            shader: color_relief_shader,
-            color_mode: ColorMode::alpha_blended(),
-            cull_face_mode: CullFaceMode::disabled(),
-            mode: DrawMode::Triangles(),
-            vertices: vec![VertexBinding::of::<RasterLayoutVertex>(&vertices)],
-            vertex_count,
-            instances: None,
-            indexes,
-            ranges,
-            textures: draw_textures,
-        });
+        let mesh = raster_tile_mesh(res, color_relief_shader, ColorMode::alpha_blended(), tile_geom, draw_textures);
         Some(ReliefTile { mesh, tile_props, dem: dem_texture })
     }
 
@@ -440,15 +455,10 @@ impl Layer for RenderColorReliefLayer {
             return;
         };
 
-        let dem_sampler = SamplerState {
-            filter: match *cx.values.evaluated.paint.resampling.uniform() {
-                ResamplingType::Linear => TextureFilterType::Linear,
-                ResamplingType::Nearest => TextureFilterType::Nearest,
-            },
-            wrap_u: TextureWrapType::Clamp,
-            wrap_v: TextureWrapType::Clamp,
-            ..Default::default()
-        };
+        let dem_sampler = clamp_sampler(match *cx.values.evaluated.paint.resampling.uniform() {
+            ResamplingType::Linear => TextureFilterType::Linear,
+            ResamplingType::Nearest => TextureFilterType::Nearest,
+        });
 
         for tile in render_tiles {
             let tile_id = tile.draw_id();
@@ -476,11 +486,19 @@ impl Layer for RenderColorReliefLayer {
             cached.mesh.set_color_mode(res, color_mode);
             let draw = Draw { order: cached.mesh.seq(), ..draw };
             let projection = projection.ubo();
-            out.main().push_at(&cached.mesh, tile_id, &projection, draw, (drawable, cached.tile_props));
+            crate::layers::push_draw_at2(
+                out.main(),
+                &cached.mesh,
+                tile_id,
+                &projection,
+                draw,
+                &drawable,
+                &cached.tile_props,
+            );
         }
 
         let props = ColorReliefEvaluatedPropsUBO { opacity, pad_eval0: 0.0, pad_eval1: 0.0, pad_eval2: 0.0 };
-        out.main().block(&props);
+        crate::layers::push_block(out.main(), &props);
     }
 }
 
@@ -509,12 +527,39 @@ mod tests {
         // The heights before the backfill, with the border's written over
         // them.
         let mut heights = half_heights(unpack, dem_image(10).data.as_chunks().0);
-        for Strip { heights: strip, x, y, size } in border(unpack, &backfilled) {
+        for Strip { heights: strip, x, y, size } in border(unpack, &backfilled).into_iter().flatten() {
             let texels = (0..size.height).flat_map(|row| (0..size.width).map(move |column| (x + column, y + row)));
             for ((x, y), height) in texels.zip(strip) {
                 heights[(y * 6 + x) as usize] = height;
             }
         }
         assert_eq!(heights, half_heights(unpack, backfilled.data.as_chunks().0));
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn f32_to_f16_bits_matches_half_crate() {
+        let cases = [
+            0.0f32,
+            -0.0,
+            1.0,
+            -1.0,
+            0.5,
+            65504.0,
+            -65504.0,
+            1e-4,
+            6.103_515_6e-5,
+            5.960_464_5e-8,
+            3.0e-8,
+            2f32.powi(-25),
+            1.0e-8,
+            -42.375,
+            1234.5,
+            8848.86,
+            -430.5,
+        ];
+        for v in cases {
+            assert_eq!(f32_to_f16_bits(v), f16::from_f32(v).to_bits(), "{v}");
+        }
     }
 }

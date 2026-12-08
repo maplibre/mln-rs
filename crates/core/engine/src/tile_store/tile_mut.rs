@@ -5,6 +5,7 @@
 //! pending tile is reset or let go of.
 
 use std::any::Any;
+#[cfg(any(not(target_family = "wasm"), feature = "bench"))]
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,7 +24,9 @@ use crate::source::erased::ErasedOrigin;
 use crate::storage::Data;
 use crate::text::glyph_store::GlyphRanges;
 use crate::tile::TileData;
-use crate::tile_store::contents::{Answer, Contents, GeometryContents, LayoutResult, release};
+#[cfg(any(not(target_family = "wasm"), feature = "bench"))]
+use crate::tile_store::contents::LayoutResult;
+use crate::tile_store::contents::{Answer, Contents, GeometryContents, release};
 use crate::tile_store::dem::DemContents;
 use crate::tile_store::loading::TileTimes;
 use crate::tile_store::pipeline::{
@@ -122,9 +125,11 @@ impl<'a> TileMut<'a> {
     pub(crate) fn start(&mut self, copy: Option<CopyStart<'_>>) {
         let mut origin_copy = None;
         if let Some(CopyStart { shown, answer, state }) = copy {
-            self.tile.shown = Some(shown);
-            self.installed = true;
-            self.store.changed();
+            if let Some(shown) = shown {
+                self.tile.shown = Some(shown);
+                self.installed = true;
+                self.store.changed();
+            }
             origin_copy = state.map(|state| (state, answer));
         }
         if let Some(mut origin) = self.source.origin.take() {
@@ -345,6 +350,11 @@ impl<'a> TileMut<'a> {
     /// `Outdated` layout queued for data/style changes won't reuse its cached
     /// failure, while letting a `Waiting` layout consume recovery in place.
     fn relayout_if_lacked(&mut self, lacked: impl Fn(&Answer) -> bool) {
+        self.relayout_if_lacked_dyn(&lacked);
+    }
+
+    #[cfg_attr(target_family = "wasm", inline(never))]
+    fn relayout_if_lacked_dyn(&mut self, lacked: &dyn Fn(&Answer) -> bool) {
         let shown_lacked =
             self.tile.contents().and_then(Contents::geometry).is_some_and(|contents| lacked(&contents.answer));
         if shown_lacked && let Some(shown) = &mut self.tile.shown {
@@ -396,6 +406,7 @@ impl<'a> TileMut<'a> {
     }
 
     /// The worker of `lane` is gone: the work it held starts again.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn lane_lost(&mut self, lane: Lane) {
         if self.tile.pipeline.lane() != Some(lane) {
             return;
@@ -418,6 +429,7 @@ impl<'a> TileMut<'a> {
     }
 
     /// Emits `StartParse` if the tile became pending since it last said so.
+    #[inline(never)]
     fn report(&mut self) {
         let pending = self.tile.is_pending();
         if pending && !self.reported {
@@ -473,6 +485,13 @@ impl<'a> TileMut<'a> {
     fn change_layout(&mut self, f: impl FnOnce(&mut Layout)) {
         if let Pipeline::Layout(layout) = &mut self.tile.pipeline {
             f(layout);
+            self.finish_layout_change();
+        }
+    }
+
+    #[cfg_attr(target_family = "wasm", inline(never))]
+    fn finish_layout_change(&mut self) {
+        if let Pipeline::Layout(layout) = &mut self.tile.pipeline {
             layout.bump(self.source.next());
             if self.source.synchronous {
                 self.run_inline();
@@ -586,7 +605,7 @@ impl<'a> TileMut<'a> {
                     }
                     JobResult::Failed(error) => self.fail_work(error),
                     JobResult::Laid(_) | JobResult::NeedsDeps(_) | JobResult::NeedsData | JobResult::Resource(_) => {
-                        self.fail_work(Error::failed("a raster tile's decode answered as a layout"));
+                        self.fail_work(crate::eng_err!(Failed, "a raster tile's decode answered as a layout"));
                     }
                 };
             }
@@ -649,12 +668,12 @@ impl<'a> TileMut<'a> {
             }
             JobResult::NeedsDeps(_) => {
                 layout.work = LayoutWork::Current;
-                tracing::error!(
+                crate::log_error!(
                     target: log_target::GENERAL,
                     tile = %self.tile.id,
                     "A tile asked again for the dependencies it was given"
                 );
-                self.fail_work(Error::failed("a layout asked again for the dependencies it was given"));
+                self.fail_work(crate::eng_err!(Failed, "a layout asked again for the dependencies it was given"));
             }
             JobResult::Failed(error) => {
                 layout.work = LayoutWork::Current;
@@ -662,7 +681,7 @@ impl<'a> TileMut<'a> {
             }
             JobResult::Raster(_) | JobResult::Dem(_) | JobResult::Resource(_) => {
                 layout.work = LayoutWork::Current;
-                self.fail_work(Error::failed("a geometry tile's layout answered as a decode"));
+                self.fail_work(crate::eng_err!(Failed, "a geometry tile's layout answered as a decode"));
             }
         }
     }
@@ -672,7 +691,7 @@ impl<'a> TileMut<'a> {
 /// that tile shows, what taking it settles the new tile on, and the origin's
 /// state of the copy.
 pub(crate) struct CopyStart<'a> {
-    shown: Shown,
+    shown: Option<Shown>,
     answer: Option<CopyAnswer>,
     state: Option<&'a dyn Any>,
 }
@@ -696,20 +715,23 @@ impl<'a> CopyStart<'a> {
     pub(crate) fn of(tile: &'a Tile) -> Option<CopyStart<'a>> {
         let shown = tile.shown.as_ref().filter(|shown| shown.contents.is_renderable())?;
         let contents = match &shown.contents {
+            #[cfg(any(not(target_family = "wasm"), feature = "bench"))]
             Contents::Geometry(contents) => {
                 let layer_render_data = contents.result.layer_render_data.copy_where(|layer| !layer.entry().places());
-                Contents::Geometry(Box::new(GeometryContents {
+                Some(Contents::Geometry(Box::new(GeometryContents {
                     result: LayoutResult::new(layer_render_data, Arc::clone(&contents.result.feature_index)),
                     missing: contents.missing,
                     answer: contents.answer.clone(),
                     deps: Rc::clone(&contents.deps),
                     textures: contents.textures.clone(),
                     bucket_geometry: contents.bucket_geometry.clone(),
-                }))
+                })))
             }
-            Contents::Raster(raster) => Contents::Raster(RasterContents::new(raster.image.clone())),
-            Contents::Dem(dem) => Contents::Dem(DemContents::new(dem.dem().clone())),
-            Contents::Empty => Contents::Empty,
+            #[cfg(all(target_family = "wasm", not(feature = "bench")))]
+            Contents::Geometry(_) => None,
+            Contents::Raster(raster) => Some(Contents::Raster(RasterContents::new(raster.image.clone()))),
+            Contents::Dem(dem) => Some(Contents::Dem(DemContents::new(dem.dem().clone()))),
+            Contents::Empty => Some(Contents::Empty),
         };
         let times = tile.load.times;
         let answer = match &tile.pipeline {
@@ -717,17 +739,16 @@ impl<'a> CopyStart<'a> {
             // An image still to decode is newer than the one shown.
             Pipeline::Decode(_) => (!tile.is_pending()).then_some(CopyAnswer { data: None, times }),
         };
-        let world_copy = matches!(contents, Contents::Geometry(_));
-        Some(CopyStart {
-            shown: Shown {
+        let shown = contents.map(|contents| {
+            let world_copy = matches!(contents, Contents::Geometry(_));
+            Shown {
                 contents,
                 feature_state_version: shown.feature_state_version,
                 answer_outdated: shown.answer_outdated,
                 world_copy,
-            },
-            answer,
-            state: tile.load.state.as_deref(),
-        })
+            }
+        });
+        Some(CopyStart { shown, answer, state: tile.load.state.as_deref() })
     }
 }
 

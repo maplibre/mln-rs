@@ -2,13 +2,13 @@
 // the source's rendered tiles from the tile store to set their feature
 // state.
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use mln_style::collections::VecMap;
 use mln_style::feature::FeatureState;
 use mln_style::hash::HashMap;
 
+use crate::exec::sync::LazyLock;
 use crate::layer::bucket::{FeatureStates, LayerFeatureStates};
 use crate::layer::layer_drawing::ChangedBuckets;
 
@@ -27,7 +27,7 @@ pub(crate) trait FeatureStateTarget {
 /// source layer stands for none. A source without state has no entry. An
 /// update shares the state of the sources it leaves alone with the update
 /// before.
-pub(crate) type FeatureStatesBySource = BTreeMap<String, SourceFeatureStates>;
+pub(crate) type FeatureStatesBySource = VecMap<String, SourceFeatureStates>;
 
 /// A source's feature state, as of its newest change: a whole state, and the
 /// changes made since it, newest first. A renderer that holds an older
@@ -181,6 +181,19 @@ pub(crate) struct SourceFeatureState {
     changed_since_given: bool,
 }
 
+/// Keys in `current` absent from `keep`, mapped to default values for deletion.
+fn keys_not_in(current: Option<&FeatureState>, keep: &FeatureState) -> FeatureState {
+    let mut out = FeatureState::new();
+    if let Some(current) = current {
+        for key in current.keys() {
+            if !keep.contains_key(key) {
+                out.insert(key.clone(), mln_style::feature::Value::default());
+            }
+        }
+    }
+    out
+}
+
 impl SourceFeatureState {
     #[must_use]
     pub(crate) fn new() -> Self {
@@ -208,28 +221,22 @@ impl SourceFeatureState {
             return;
         };
         let current_layer = self.current_states.get(source_layer);
-        let removal_of_keys_not_in_new_state = || -> FeatureState {
-            current_layer
-                .and_then(|layer| layer.get(feature_id))
-                .into_iter()
-                .flat_map(|current| current.keys())
-                .filter(|key| !new_state.contains_key(*key))
-                .map(|key| (key.clone(), mln_style::feature::Value::default()))
-                .collect()
-        };
+        let current_feature = current_layer.and_then(|layer| layer.get(feature_id));
         if feature_deletions.is_empty() {
-            for other in current_layer.into_iter().flat_map(|layer| layer.keys()) {
-                if other != feature_id {
-                    feature_deletions.insert(other.clone(), FeatureState::new());
+            if let Some(layer) = current_layer {
+                for other in layer.keys() {
+                    if other != feature_id {
+                        feature_deletions.insert(other.clone(), FeatureState::new());
+                    }
                 }
             }
-            let removal = removal_of_keys_not_in_new_state();
+            let removal = keys_not_in(current_feature, new_state);
             if !removal.is_empty() {
                 feature_deletions.insert(feature_id.to_owned(), removal);
             }
         } else if let Some(deleted_keys) = feature_deletions.get_mut(feature_id) {
             if deleted_keys.is_empty() {
-                *deleted_keys = removal_of_keys_not_in_new_state();
+                *deleted_keys = keys_not_in(current_feature, new_state);
             } else {
                 for key in new_state.keys() {
                     deleted_keys.remove(key);
@@ -316,17 +323,13 @@ impl SourceFeatureState {
     /// whole.
     fn queue_feature_diff(&mut self, source_layer: &str, feature_id: &str, state: &FeatureState) {
         let current = self.current_states.get(source_layer).and_then(|layer| layer.get(feature_id));
-        let changed: FeatureState = state
-            .iter()
-            .filter(|(key, value)| current.and_then(|current| current.get(*key)) != Some(*value))
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect();
-        let removed: FeatureState = current
-            .into_iter()
-            .flat_map(|current| current.keys())
-            .filter(|key| !state.contains_key(*key))
-            .map(|key| (key.clone(), mln_style::feature::Value::default()))
-            .collect();
+        let mut changed = FeatureState::new();
+        for (key, value) in state {
+            if current.and_then(|c| c.get(key)) != Some(value) {
+                changed.insert(key.clone(), value.clone());
+            }
+        }
+        let removed = keys_not_in(current, state);
         if !changed.is_empty() {
             self.state_changes.entry(source_layer.to_owned()).or_default().insert(feature_id.to_owned(), changed);
         }

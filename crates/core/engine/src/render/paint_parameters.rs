@@ -13,6 +13,7 @@ use mln_style::collections::VecMap;
 use mln_style::constants::EXTENT;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::time::Instant;
+#[cfg(not(target_family = "wasm"))]
 use smallvec::SmallVec;
 
 use crate::camera::{ProjectionData, View};
@@ -29,8 +30,12 @@ use crate::render::terrain::FrameGround;
 use crate::tile::UnwrappedTileID;
 
 /// The tiles whose masks clear the stencil buffer: one per world copy in
-/// view, so usually one, and held inline, since every frame makes them.
+/// view, so usually one, and held inline on native since every frame makes
+/// them.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) type StencilClear = SmallVec<[UnwrappedTileID; 2]>;
+#[cfg(target_family = "wasm")]
+pub(crate) type StencilClear = Vec<UnwrappedTileID>;
 
 /// A draw group drawing into the layer composite's texture, from
 /// [`PaintParameters::begin_composited`] to
@@ -527,6 +532,7 @@ impl<'a> PaintParameters<'a> {
 
     /// Ends the pass begun on `gpu`, the context's, and begins one over its
     /// attachments that loads them, with the stencil as `stencil` says.
+    #[cfg(not(target_family = "wasm"))]
     fn restart_pass(&mut self, gpu: &mut dyn Gpu, stencil: LoadOp<u32>) {
         let Some(pass) = self.open_pass else {
             return;
@@ -534,7 +540,7 @@ impl<'a> PaintParameters<'a> {
         let suspends = self.open_pass_suspends;
         let restarted = self.end_pass(gpu).and_then(|()| self.begin(gpu, pass.loading(stencil), suspends));
         if let Err(error) = restarted {
-            self.context.fail(format!("Restarting the {} pass failed: {error}", pass.label));
+            self.context.fail(crate::eng_msg!("Restarting the {} pass failed: {error}", pass.label));
         }
     }
 
@@ -547,6 +553,7 @@ impl<'a> PaintParameters<'a> {
     /// onto the pass begun. A group that draws with the texture's own
     /// stencil starts with it cleared and leaves the frame's as it was; one
     /// that draws with the frame's depth and stencil goes on with them.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn begin_composited(&mut self, gpu: &mut dyn Gpu, group: SimpleIdentity) -> Option<Composited> {
         let frame = self.open_pass.filter(|_| self.layer_composite.composites(group))?;
         let composite = self.layer_composite.pass(group, &frame)?;
@@ -558,7 +565,7 @@ impl<'a> PaintParameters<'a> {
             drawn = self.begin_pass(gpu, backdrop);
             if drawn.is_ok() {
                 if let Err(error) = self.copy_frame(gpu) {
-                    self.context.fail(format!("Copying the frame failed: {error}"));
+                    self.context.fail(crate::eng_msg!("Copying the frame failed: {error}"));
                 }
                 drawn = self.end_pass(gpu);
             }
@@ -568,7 +575,7 @@ impl<'a> PaintParameters<'a> {
         drawn = drawn.and_then(|()| self.begin(gpu, composite, false));
         let began = drawn.is_ok();
         if let Err(error) = drawn {
-            self.context.fail(format!("Beginning the layer composite's pass failed: {error}"));
+            self.context.fail(crate::eng_msg!("Beginning the layer composite's pass failed: {error}"));
         }
         let frame_stencil = (began && own_stencil).then(|| {
             (std::mem::take(&mut self.tile_clipping_mask_ids), std::mem::replace(&mut self.next_stencil_id, 1))
@@ -600,6 +607,7 @@ impl<'a> PaintParameters<'a> {
 
     /// Ends the draws `begin_composited` began, and composites what they drew
     /// onto the frame's pass, which this begins again.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn end_composited(&mut self, gpu: &mut dyn Gpu, composited: Composited) {
         let Composited { group, frame, began, frame_stencil, unended } = composited;
         std::mem::forget(unended);
@@ -608,10 +616,10 @@ impl<'a> PaintParameters<'a> {
             self.next_stencil_id = next_stencil_id;
         }
         if began && let Err(error) = self.end_pass(gpu) {
-            self.context.fail(format!("Ending the layer composite's pass failed: {error}"));
+            self.context.fail(crate::eng_msg!("Ending the layer composite's pass failed: {error}"));
         }
         if let Err(error) = self.begin_pass(gpu, frame.loading(LoadOp::Load)) {
-            self.context.fail(format!("Resuming the {} pass failed: {error}", frame.label));
+            self.context.fail(crate::eng_msg!("Resuming the {} pass failed: {error}", frame.label));
         } else if began && let Some(target) = self.draw_target() {
             // What drew with the frame's depth tested it as it drew, and
             // left its own there, in front of the layer's. The others
@@ -707,20 +715,39 @@ impl<'a> PaintParameters<'a> {
         self.next_stencil_id = 1;
         self.tile_clipping_mask_ids.clear();
 
+        #[cfg(target_family = "wasm")]
+        {
+            let mut masks: Vec<(UnwrappedTileID, i32)> = Vec::new();
+            match self.drape_tile {
+                Some(tile) => masks.push((tile, 0)),
+                None => {
+                    for &tile in &self.stencil_clear {
+                        masks.push((tile, 0));
+                    }
+                }
+            }
+            self.draw_clip_masks(gpu, &masks);
+        }
+        #[cfg(not(target_family = "wasm"))]
         match self.context.caps().stencil_clear {
             StencilClearMethod::NewPass => self.restart_pass(gpu, LoadOp::Clear(0)),
             StencilClearMethod::Command => {
                 if self.open_pass.is_some()
                     && let Err(error) = gpu.clear_stencil(0)
                 {
-                    self.context.fail(format!("Clearing the stencil failed: {error}"));
+                    self.context.fail(crate::eng_msg!("Clearing the stencil failed: {error}"));
                 }
             }
             StencilClearMethod::Draw => {
-                let masks: SmallVec<[_; 2]> = match self.drape_tile {
-                    Some(tile) => SmallVec::from_elem((tile, 0), 1),
-                    None => self.stencil_clear.iter().map(|tile| (*tile, 0)).collect(),
-                };
+                let mut masks: SmallVec<[(UnwrappedTileID, i32); 2]> = SmallVec::new();
+                match self.drape_tile {
+                    Some(tile) => masks.push((tile, 0)),
+                    None => {
+                        for &tile in &self.stencil_clear {
+                            masks.push((tile, 0));
+                        }
+                    }
+                }
                 self.draw_clip_masks(gpu, &masks);
             }
         }
@@ -747,7 +774,7 @@ impl<'a> PaintParameters<'a> {
                 tiles.push(UnwrappedTileID::with_wrap(tile.wrap, CanonicalTileID::new(0, 0, 0)));
             }
         }
-        tiles.sort_unstable();
+        mln_style::sort::sort(&mut tiles);
         tiles
     }
 

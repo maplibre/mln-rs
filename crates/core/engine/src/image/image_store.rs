@@ -134,7 +134,7 @@ impl ImageStore {
     }
 
     pub(crate) fn dump_debug_logs(&self) {
-        tracing::info!(target: log_target::GENERAL, "Images: loaded {}", self.is_loaded());
+        crate::log_info!(target: log_target::GENERAL, "Images: loaded {}", self.is_loaded());
     }
 
     #[must_use]
@@ -204,7 +204,7 @@ impl ImageStore {
                 Some(asked) if asked < self.update => {}
                 Some(_) => return None,
                 None => {
-                    missing.sort_unstable();
+                    mln_style::sort::sort(&mut missing);
                     for id in missing {
                         self.requested.insert(id.clone());
                         // Once per update, however many tiles miss it.

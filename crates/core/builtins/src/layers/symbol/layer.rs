@@ -28,7 +28,6 @@ use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DrawMode};
 use mln_style::StyleValue as _;
 use mln_style::color::Color;
 use mln_style::constants::EXTENT;
-use mln_style::hash::HashMap;
 use mln_style::layer::ErasedLayerStyle as _;
 use mln_style::layers::Symbol;
 use mln_style::layers::symbol_layer::SymbolLayerPaintPropertyOverrides;
@@ -38,10 +37,7 @@ use mln_style::types::{AlignmentType, IconTextFitType, SymbolPlacementType, Text
 
 use crate::layers::atlas_binding::AtlasBinding;
 use crate::layers::segments::SegmentBase;
-use crate::layers::symbol::bucket::{
-    Buffer, PaintProperties, SymbolBucket, SymbolBucketState, SymbolDynamicLayoutVertex, SymbolOpacityVertex,
-    icons_pitch_with_map,
-};
+use crate::layers::symbol::bucket::{Buffer, PaintProperties, SymbolBucket, SymbolBucketState, icons_pitch_with_map};
 use crate::layers::symbol::layout::SymbolLayout;
 use crate::layers::symbol::programs;
 use crate::layers::symbol::projection::{gl_coord_matrix, label_plane_matrix};
@@ -108,7 +104,11 @@ impl SymbolDrawData {
     /// halos.
     fn ranges(&self, segments: &[SegmentBase]) -> Vec<DrawRange> {
         let instance_count = u32::from(self.halo) + u32::from(self.fill);
-        segments.iter().map(|segment| DrawRange { instance_count, ..segment.range() }).collect()
+        let mut out = Vec::with_capacity(segments.len());
+        for segment in segments {
+            out.push(DrawRange { instance_count, ..segment.range() });
+        }
+        out
     }
 }
 
@@ -192,6 +192,7 @@ impl SymbolVertices {
     /// The vertices of `buffer`'s symbols, of the layer `layer_id`, through
     /// `res`, with the uniforms of the paint properties the program reads
     /// from them.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn new(
         res: &mut Resources<'_>,
         geometry: &BucketGeometry,
@@ -213,9 +214,16 @@ impl SymbolVertices {
         (vertices, paint.uniforms)
     }
 
-    /// What the draws bind of the vertices.
-    fn bindings(&self) -> impl Iterator<Item = &VertexBinding> {
-        [&self.paint, &self.layout, &self.height, &self.projected, &self.opacity].into_iter().flatten()
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn to_vec(&self) -> Vec<VertexBinding> {
+        let mut out = Vec::with_capacity(5);
+        #[expect(clippy::manual_flatten, reason = "avoid Flatten monomorphization on wasm32")]
+        for binding in [&self.paint, &self.layout, &self.height, &self.projected, &self.opacity] {
+            if let Some(binding) = binding {
+                out.push(binding.clone());
+            }
+        }
+        out
     }
 
     /// Sets the symbols' heights to the heights placement gave them over the
@@ -238,29 +246,32 @@ impl SymbolVertices {
         false
     }
 
+    /// Sets a dynamic vertex binding (`projected` or `opacity`) from `data`.
+    fn set_placed<V: bytemuck::Pod>(
+        res: &mut Resources<'_>,
+        slot: &mut Option<VertexBinding>,
+        data: &[V],
+        attrs: &'static [VertexAttribute],
+    ) -> bool {
+        let mut placed = slot.as_ref().map(|binding| binding.buffer.clone());
+        let Some(buf) = place(res, data, &mut placed) else {
+            return false;
+        };
+        *slot = Some(VertexBinding::new(&buf, size_of::<V>() as u32, attrs));
+        true
+    }
+
     /// Sets the dynamic layout vertices, which placement updates: the
     /// layer's own when it has them. Returns whether that changed what the
     /// draws bind.
     fn set_projected_pos(&mut self, res: &mut Resources<'_>, buffer: &Buffer, layer_id: &str) -> bool {
-        let mut placed = self.projected.as_ref().map(|binding| binding.buffer.clone());
-        let Some(projected) = place(res, buffer.dynamic_attribute_data_for(layer_id), &mut placed) else {
-            return false;
-        };
-        let size = size_of::<SymbolDynamicLayoutVertex>() as u32;
-        self.projected = Some(VertexBinding::new(&projected, size, PROJECTED_POS));
-        true
+        Self::set_placed(res, &mut self.projected, buffer.dynamic_attribute_data_for(layer_id), PROJECTED_POS)
     }
 
     /// Sets the opacity vertices, which placement updates. Returns whether
     /// that changed what the draws bind.
     fn set_fade_opacity(&mut self, res: &mut Resources<'_>, buffer: &Buffer) -> bool {
-        let mut placed = self.opacity.as_ref().map(|binding| binding.buffer.clone());
-        let Some(opacity) = place(res, &buffer.opacity_attribute_data, &mut placed) else {
-            return false;
-        };
-        let size = size_of::<SymbolOpacityVertex>() as u32;
-        self.opacity = Some(VertexBinding::new(&opacity, size, FADE_OPACITY));
-        true
+        Self::set_placed(res, &mut self.opacity, &buffer.opacity_attribute_data, FADE_OPACITY)
     }
 }
 
@@ -407,6 +418,7 @@ impl SymbolTile {
     /// Copies again what placement, sorting or feature state changed of the
     /// bucket into the tile's draws that show any symbols: into the vertices
     /// they share, once for the draws of each buffer, and their triangles.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn refresh(&mut self, res: &mut Resources<'_>, cx: &RefreshCx<'_>) {
         let state = &cx.bucket.state;
         for draw in &mut self.draws {
@@ -458,7 +470,8 @@ impl SymbolTile {
                 continue;
             };
             if draw.bound != shared.revision {
-                draw.mesh.set_vertices(res, shared.vertices.bindings());
+                let bindings = shared.vertices.to_vec();
+                draw.mesh.set_vertices(res, &bindings);
                 draw.bound = shared.revision;
             }
             let buffer = kind.buffer(state);
@@ -494,26 +507,81 @@ struct SegmentGroup {
 }
 
 impl SegmentGroup {
-    fn less(lhs: &SegmentGroup, rhs: &SegmentGroup) -> bool {
+    fn cmp(&self, other: &SegmentGroup) -> std::cmp::Ordering {
         // Sort renderable segments by a sort key.
-        if lhs.sort_key < rhs.sort_key {
-            return true;
+        if self.sort_key < other.sort_key {
+            return std::cmp::Ordering::Less;
         }
-
+        if other.sort_key < self.sort_key {
+            return std::cmp::Ordering::Greater;
+        }
         // In cases when sort key is the same, sort by the type of a segment
         // (text over icons), and for segments of the same type with the same
         // sort key, sort by a tile id.
-        if lhs.sort_key == rhs.sort_key {
-            if lhs.kind != SymbolType::Text && rhs.kind == SymbolType::Text {
-                return true;
+        if self.sort_key == other.sort_key {
+            let lhs_text = self.kind == SymbolType::Text;
+            let rhs_text = other.kind == SymbolType::Text;
+            if lhs_text != rhs_text {
+                return lhs_text.cmp(&rhs_text);
             }
-
-            if lhs.kind == rhs.kind {
-                return lhs.tile_id < rhs.tile_id;
+            if self.kind == other.kind {
+                return self.tile_id.cmp(&other.tile_id);
             }
         }
+        std::cmp::Ordering::Equal
+    }
+}
 
-        false
+#[expect(clippy::too_many_arguments, reason = "shared segment-group collection helper for RenderSymbolLayer::prepare")]
+fn add_renderables(
+    renderable_segments: &mut Vec<SegmentGroup>,
+    serial_key: &mut f32,
+    buffer: &Buffer,
+    kind: SymbolType,
+    tile_index: usize,
+    tile_id: UnwrappedTileID,
+    overscaled_z: u8,
+    sort_segments: bool,
+    constant_sort_key: bool,
+) {
+    let group = |map_aligned, sort_key, segment| SegmentGroup {
+        sort_key,
+        kind,
+        map_aligned,
+        tile_index,
+        tile_id,
+        overscaled_z,
+        segment,
+    };
+    if sort_segments || buffer.mixes_alignments() {
+        let s0 = &buffer.triangles(false).segments;
+        let s1 = &buffer.triangles(true).segments;
+        let (mut i0, mut i1) = (0, 0);
+        while i0 < s0.len() || i1 < s1.len() {
+            let (map_aligned, i, segment) =
+                if i1 == s1.len() || (i0 < s0.len() && s0[i0].vertex_offset <= s1[i1].vertex_offset) {
+                    let i = i0;
+                    i0 += 1;
+                    (false, i, &s0[i])
+                } else {
+                    let i = i1;
+                    i1 += 1;
+                    (true, i, &s1[i])
+                };
+            let sort_key = if sort_segments || constant_sort_key { segment.sort_key } else { *serial_key };
+            renderable_segments.push(group(map_aligned, sort_key, Some(i)));
+            *serial_key += 1.0;
+        }
+    } else if let Some((map_aligned, first)) = buffer
+        .triangles(false)
+        .segments
+        .first()
+        .map(|first| (false, first))
+        .or_else(|| buffer.triangles(true).segments.first().map(|first| (true, first)))
+    {
+        let sort_key = if constant_sort_key { first.sort_key } else { *serial_key };
+        renderable_segments.push(group(map_aligned, sort_key, None));
+        *serial_key += 1.0;
     }
 }
 
@@ -533,6 +601,7 @@ impl RenderSymbolLayer {
     /// The blocks and the projection of `draw`, of the tile `tile_id` and
     /// its `bucket`, of the layer `layer_id` with the values `layer`, in
     /// `frame`, with the textures of `res`.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn uniforms(
         layer_id: &str,
         layer: &EvaluatedLayer<Symbol>,
@@ -651,6 +720,7 @@ impl RenderSymbolLayer {
     /// in `cx.tiles` that show any symbols, in `passes`, in the order their
     /// meshes were made, which hide behind the ground in front of them
     /// where they draw with a variant that stands on terrain (`stands`).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn push_draws(
         cx: &mut PrepareCx<'_, '_, Self>,
         tiles: &[FrameTile<'_, RenderSymbolLayer>],
@@ -727,6 +797,7 @@ impl Layer for RenderSymbolLayer {
     /// behind the ground in front.
     const TERRAIN: OnTerrain = OnTerrain::Stands { hides_behind_ground: true };
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn new(_values: &LayerValues<Symbol>) -> Self {
         RenderSymbolLayer {
             renderable_segments: Vec::new(),
@@ -847,75 +918,59 @@ impl Layer for RenderSymbolLayer {
             // previous sort-key expression until it is rebuilt.
             let sort_segments =
                 sort_features_by_key || (constant_sort_key && !bucket.layout.symbol_sort_key.is_constant());
-            let mut add_renderables = |buffer: &Buffer, kind: SymbolType| {
-                let group = |map_aligned, sort_key, segment| SegmentGroup {
-                    sort_key,
-                    kind,
-                    map_aligned,
-                    tile_index,
-                    tile_id: tile.render_tile().id(),
-                    overscaled_z: tile_id.overscaled_z,
-                    segment,
-                };
-                // Icons of both alignments draw each segment of either apart,
-                // in the order of their vertices, which is the order of the
-                // features.
-                if sort_segments || buffer.mixes_alignments() {
-                    // Features need to be rendered in a specific order, so we
-                    // add each segment individually
-                    let mut segments: Vec<(bool, usize, &SegmentBase)> = [false, true]
-                        .into_iter()
-                        .flat_map(|map_aligned| {
-                            let segments = buffer.triangles(map_aligned).segments.iter().enumerate();
-                            segments.map(move |(i, segment)| (map_aligned, i, segment))
-                        })
-                        .collect();
-                    segments.sort_by_key(|(_, _, segment)| segment.vertex_offset);
-                    for (map_aligned, i, segment) in segments {
-                        let sort_key = if sort_segments || constant_sort_key { segment.sort_key } else { serial_key };
-                        renderable_segments.push(group(map_aligned, sort_key, Some(i)));
-                        serial_key += 1.0;
-                    }
-                } else if let Some((map_aligned, first)) = [false, true].into_iter().find_map(|map_aligned| {
-                    buffer.triangles(map_aligned).segments.first().map(|first| (map_aligned, first))
-                }) {
-                    // Features can be rendered in the order produced, and as
-                    // grouped by the bucket. With an explicit constant key,
-                    // the segment's key keeps text above icons across tiles.
-                    let sort_key = if constant_sort_key { first.sort_key } else { serial_key };
-                    renderable_segments.push(group(map_aligned, sort_key, None));
-                    serial_key += 1.0;
-                }
-            };
+            let tile_unwrapped = tile.render_tile().id();
 
             let atlases = render_data.atlas_textures();
             let has_icon_texture = atlases.icon().is_some();
             let has_glyph_texture = atlases.glyph().is_some();
 
             if has_icon_texture {
-                add_renderables(&state.icon, SymbolType::IconRGBA);
-                add_renderables(&state.sdf_icon, SymbolType::IconSDF);
+                add_renderables(
+                    &mut renderable_segments,
+                    &mut serial_key,
+                    &state.icon,
+                    SymbolType::IconRGBA,
+                    tile_index,
+                    tile_unwrapped,
+                    tile_id.overscaled_z,
+                    sort_segments,
+                    constant_sort_key,
+                );
+                add_renderables(
+                    &mut renderable_segments,
+                    &mut serial_key,
+                    &state.sdf_icon,
+                    SymbolType::IconSDF,
+                    tile_index,
+                    tile_unwrapped,
+                    tile_id.overscaled_z,
+                    sort_segments,
+                    constant_sort_key,
+                );
             }
             if has_glyph_texture {
-                add_renderables(&state.text, SymbolType::Text);
+                add_renderables(
+                    &mut renderable_segments,
+                    &mut serial_key,
+                    &state.text,
+                    SymbolType::Text,
+                    tile_index,
+                    tile_unwrapped,
+                    tile_id.overscaled_z,
+                    sort_segments,
+                    constant_sort_key,
+                );
             }
         }
 
         // A stable sort keeps segments of the same order in the order they
         // were added.
-        renderable_segments.sort_by(|a, b| {
-            if SegmentGroup::less(a, b) {
-                std::cmp::Ordering::Less
-            } else if SegmentGroup::less(b, a) {
-                std::cmp::Ordering::Greater
-            } else {
-                std::cmp::Ordering::Equal
-            }
-        });
+        mln_style::sort::sort_by(&mut renderable_segments, SegmentGroup::cmp);
 
         // Renderables come across tiles, out of order, so the atlases' textures
-        // given to a tile's draws are kept by tile.
-        let mut tile_atlases: HashMap<UnwrappedTileID, TileAtlases> = HashMap::default();
+        // given to a tile's draws are kept by tile index.
+        let mut tile_atlases: Vec<TileAtlases> = Vec::with_capacity(render_tiles.len());
+        tile_atlases.resize_with(render_tiles.len(), TileAtlases::default);
         let color_mode =
             if passes.contains(Pass::Translucent) { ColorMode::alpha_blended() } else { ColorMode::unblended() };
 
@@ -955,21 +1010,26 @@ impl Layer for RenderSymbolLayer {
 
             let atlases = render_data.atlas_textures();
 
-            let text_halo = evaluated.text_halo_color.constant_or(&Color::black()).alpha() > 0.0
-                && evaluated.text_halo_width.constant_or(&1.0) != 0.0;
-            let text_fill = evaluated.text_color.constant_or(&Color::black()).alpha() > 0.0;
-
-            let icon_halo = evaluated.icon_halo_color.constant_or(&Color::black()).alpha() > 0.0
-                && evaluated.icon_halo_width.constant_or(&1.0) != 0.0;
-            let icon_fill = evaluated.icon_color.constant_or(&Color::black()).alpha() > 0.0;
-
             // The program, and whether it draws the halos and the fills.
-            let (program, halo, fill) = if is_text {
-                let program =
-                    if bucket.icons_in_text { &programs::SYMBOL_TEXT_AND_ICON } else { &programs::SYMBOL_SDF };
-                (program, text_halo, text_fill)
-            } else if sdf_icons {
-                (&programs::SYMBOL_SDF, icon_halo, icon_fill)
+            let (program, halo, fill) = if is_text || sdf_icons {
+                let (program, halo_color, halo_width, fill_color) = if is_text {
+                    (
+                        if bucket.icons_in_text { &programs::SYMBOL_TEXT_AND_ICON } else { &programs::SYMBOL_SDF },
+                        &evaluated.text_halo_color,
+                        &evaluated.text_halo_width,
+                        &evaluated.text_color,
+                    )
+                } else {
+                    (
+                        &programs::SYMBOL_SDF,
+                        &evaluated.icon_halo_color,
+                        &evaluated.icon_halo_width,
+                        &evaluated.icon_color,
+                    )
+                };
+                let halo = halo_color.constant_or(&Color::black()).alpha() > 0.0 && halo_width.constant_or(&1.0) != 0.0;
+                let fill = fill_color.constant_or(&Color::black()).alpha() > 0.0;
+                (program, halo, fill)
             } else {
                 (&programs::SYMBOL_ICON, false, true)
             };
@@ -994,7 +1054,7 @@ impl Layer for RenderSymbolLayer {
             });
 
             // The draws of a tile share the atlases' textures.
-            let tile_atlases = tile_atlases.entry(tile.render_tile().id()).or_default();
+            let tile_atlases = &mut tile_atlases[group.tile_index];
             let draw_atlases = if is_text {
                 tile_atlases.text.get_or_insert_with(|| {
                     let text_size_is_zoom_constant =
@@ -1052,7 +1112,7 @@ impl Layer for RenderSymbolLayer {
                     color_mode,
                     cull_face_mode: CullFaceMode::disabled(),
                     mode: DrawMode::Triangles(),
-                    vertices: shared.vertices.bindings().cloned().collect(),
+                    vertices: shared.vertices.to_vec(),
                     vertex_count: buffer.attribute_data.len(),
                     instances: None,
                     indexes,

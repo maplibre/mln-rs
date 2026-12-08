@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::crs::{WorldBox, WorldMapping};
-use mln_style::feature::GeometryCoordinates;
 use mln_style::geo::LatLngBounds;
 use mln_style::geometry::Point;
 use mln_style::range::Range;
@@ -52,9 +51,10 @@ impl Default for ImageWarp {
 /// the bilinear one.
 const BLENDED_WARP_CELLS: u32 = 16;
 
-fn is_parallelogram(corners: &GeometryCoordinates) -> bool {
-    let [top_left, top_right, bottom_right, bottom_left] =
-        [corners[0], corners[1], corners[2], corners[3]].map(|p| (i32::from(p.x), i32::from(p.y)));
+type QuadCorners = [Point<i16>; 4];
+
+fn is_parallelogram(corners: &QuadCorners) -> bool {
+    let [top_left, top_right, bottom_right, bottom_left] = corners.map(|p| (i32::from(p.x), i32::from(p.y)));
     top_left.0 + bottom_right.0 == top_right.0 + bottom_left.0
         && top_left.1 + bottom_right.1 == top_right.1 + bottom_left.1
 }
@@ -62,8 +62,8 @@ fn is_parallelogram(corners: &GeometryCoordinates) -> bool {
 /// The corner of a concave quad of `corners` (top left, top right, bottom
 /// right, bottom left) that points into it, by its index; `None` for a
 /// quad that isn't concave.
-fn concave_corner(corners: &GeometryCoordinates) -> Option<usize> {
-    let point = |i: usize| (i64::from(corners[i % 4].x), i64::from(corners[i % 4].y));
+fn concave_corner(corners: &QuadCorners) -> Option<usize> {
+    let point = |i: usize| (i64::from(corners[i & 3].x), i64::from(corners[i & 3].y));
     // Which way the outline turns at each corner: a concave quad turns
     // against the other three at one.
     let turns = [0, 1, 2, 3].map(|i| {
@@ -73,7 +73,7 @@ fn concave_corner(corners: &GeometryCoordinates) -> Option<usize> {
     (0..4).find(|&i| turns[i] != 0 && (0..4).all(|j| j == i || turns[j] == -turns[i]))
 }
 
-fn image_warp(corners: &GeometryCoordinates) -> ImageWarp {
+fn image_warp(corners: &QuadCorners) -> ImageWarp {
     const PROJECTIVE_FORESHORTENING: f64 = 4.0;
     const BILINEAR_FORESHORTENING: f64 = 512.0;
     // A parallelogram is warped affinely either way.
@@ -149,9 +149,8 @@ impl ImageQuad {
         }
     };
 
-    fn new(corners: &GeometryCoordinates, warp: &ImageWarp) -> ImageQuad {
-        let [top_left, top_right, bottom_right, bottom_left] =
-            [corners[0], corners[1], corners[2], corners[3]].map(|p| [f32::from(p.x), f32::from(p.y)]);
+    fn new(corners: &QuadCorners, warp: &ImageWarp) -> ImageQuad {
+        let [top_left, top_right, bottom_right, bottom_left] = corners.map(|p| [f32::from(p.x), f32::from(p.y)]);
         ImageQuad {
             coords_top: [top_left[0], top_left[1], top_right[0], top_right[1]],
             coords_bottom: [bottom_left[0], bottom_left[1], bottom_right[0], bottom_right[1]],
@@ -179,26 +178,29 @@ fn world_square_cover(
     if tiles.zoom_range.min > tiles.zoom_range.max {
         return Vec::new();
     }
-    let rows = tiles.range.min.y..=tiles.range.max.y;
-    if !world.wraps() {
-        let columns = tiles.range.min.x..=tiles.range.max.x;
-        return rows
-            .flat_map(|y| columns.clone().map(move |x| UnwrappedTileID::new(zoom, i64::from(x), i64::from(y))))
-            .collect();
+    let (first_x, last_x) = if world.wraps() {
+        let scale = 2.0f64.powi(i32::from(zoom));
+        let first_x = (min.x * scale).floor();
+        let last_x = if min.x < max.x { ((max.x * scale).ceil() - 1.0).max(first_x) } else { first_x };
+        let first_wrap = (first_x / scale).floor();
+        let last_wrap = (last_x / scale).floor();
+        if !(first_x.is_finite() && last_x.is_finite())
+            || first_wrap < f64::from(i16::MIN)
+            || last_wrap > f64::from(i16::MAX)
+        {
+            return Vec::new();
+        }
+        (first_x as i64, last_x as i64)
+    } else {
+        (i64::from(tiles.range.min.x), i64::from(tiles.range.max.x))
+    };
+    let mut out = Vec::new();
+    for y in tiles.range.min.y..=tiles.range.max.y {
+        for x in first_x..=last_x {
+            out.push(UnwrappedTileID::new(zoom, x, i64::from(y)));
+        }
     }
-    let scale = 2.0f64.powi(i32::from(zoom));
-    let first_x = (min.x * scale).floor();
-    let last_x = if min.x < max.x { ((max.x * scale).ceil() - 1.0).max(first_x) } else { first_x };
-    let first_wrap = (first_x / scale).floor();
-    let last_wrap = (last_x / scale).floor();
-    if !(first_x.is_finite() && last_x.is_finite())
-        || first_wrap < f64::from(i16::MIN)
-        || last_wrap > f64::from(i16::MAX)
-    {
-        return Vec::new();
-    }
-    let (first_x, last_x) = (first_x as i64, last_x as i64);
-    rows.flat_map(|y| (first_x..=last_x).map(move |x| UnwrappedTileID::new(zoom, x, i64::from(y)))).collect()
+    out
 }
 
 // The unit square as a grid of `cells` x `cells`, textured edge to edge,
@@ -366,7 +368,7 @@ pub(crate) struct RenderImageSource {
     /// The tiles of `tile_ids` that the frame draws, and their order.
     render_tiles: Vec<RenderTile>,
     order: Vec<usize>,
-    mesh_corners: GeometryCoordinates,
+    mesh_corners: QuadCorners,
     mesh_cells: u32,
 }
 
@@ -380,7 +382,7 @@ impl RenderImageSource {
             tile_ids: Vec::new(),
             render_tiles: Vec::new(),
             order: Vec::new(),
-            mesh_corners: GeometryCoordinates::new(),
+            mesh_corners: [Point::new(0, 0); 4],
             mesh_cells: 0,
         }
     }
@@ -442,15 +444,14 @@ impl RenderSource for RenderImageSource {
         let world = view.world();
         let mut ne_point: TileCoordinatePoint = Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
         let mut sw_point: TileCoordinatePoint = Point::new(f64::INFINITY, f64::INFINITY);
-        let mut tile_coordinates: Vec<TileCoordinatePoint> = Vec::new();
-        for lat_lng in &coords {
-            let point = world.world_from_lat_lng(lat_lng);
-            tile_coordinates.push(point);
+        let tile_coordinates = coords.map(|lat_lng| {
+            let point = world.world_from_lat_lng(&lat_lng);
             sw_point.x = if point.x < sw_point.x { point.x } else { sw_point.x };
             ne_point.x = if ne_point.x < point.x { point.x } else { ne_point.x };
             sw_point.y = if point.y < sw_point.y { point.y } else { sw_point.y };
             ne_point.y = if ne_point.y < point.y { point.y } else { ne_point.y };
-        }
+            point
+        });
         // A corner that a registered projection has no place for leaves the
         // image nowhere to draw.
         if !tile_coordinates.iter().all(|point| point.x.is_finite() && point.y.is_finite()) {
@@ -562,14 +563,11 @@ impl RenderSource for RenderImageSource {
         let tile = tile_cover_ids[0];
         let scale = 2.0f64.powi(i32::from(tile.canonical.z));
         let extent = f64::from(constants::EXTENT);
-        let geom_coords: GeometryCoordinates = tile_coordinates
-            .iter()
-            .map(|point| {
-                let x = point.x * scale - f64::from(tile.canonical.x) - f64::from(tile.wrap) * scale;
-                let y = point.y * scale - f64::from(tile.canonical.y);
-                Point::new(to_vertex_coordinate(x * extent), to_vertex_coordinate(y * extent))
-            })
-            .collect();
+        let geom_coords: QuadCorners = tile_coordinates.map(|point| {
+            let x = point.x * scale - f64::from(tile.canonical.x) - f64::from(tile.wrap) * scale;
+            let y = point.y * scale - f64::from(tile.canonical.y);
+            Point::new(to_vertex_coordinate(x * extent), to_vertex_coordinate(y * extent))
+        });
 
         // A changed image gets a new tile, whose id tells the layers to make
         // its texture.
@@ -649,11 +647,11 @@ impl RenderSource for RenderImageSource {
 
     fn tile_contents<'a>(&'a self, _store: &'a TileStore, contents: &mut Vec<Option<TileContent<'a>>>) {
         let tile = self.tile.as_ref().map(TileContent::Image);
-        contents.extend(self.render_tiles.iter().map(|_| tile));
+        contents.resize(contents.len() + self.render_tiles.len(), tile);
     }
 
     fn dump_debug_logs(&self) {
-        tracing::info!(
+        crate::log_info!(
             target: log_target::GENERAL,
             "Image source {}: loaded {}",
             self.base.style_source.id(),

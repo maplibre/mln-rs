@@ -3,16 +3,58 @@
 //! textures and samplers. Its bind group layouts follow from the same
 //! bindings.
 
-use std::fmt::Write as _;
-
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::gpu::{GpuError, ShaderKey};
 use mln_gfx::shaders::bindings::{GLOBAL_INDEX_ID, TextureSlot};
 use mln_gfx::shaders::block::{Block, MemberType, UniformBlock};
 use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
-use mln_gfx::shaders::program::{Attribute, BufferKind, ProgramBuffer, ProgramTexture, Stages, VertexWord};
+use mln_gfx::shaders::program::{Attribute, BufferKind, Stages, VertexWord};
 
-use crate::shaders::shader_program::{BindingInfo, BindingType};
+/// Which kind of resource a shader binding expects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BindingType {
+    UniformBuffer,
+    ReadOnlyStorageBuffer,
+    Sampler,
+    /// The sampler of an unfilterable texture.
+    NonFilteringSampler,
+    Texture,
+    /// A texture whose format can't be filtered, or that the shader only
+    /// reads with `textureLoad`.
+    UnfilterableTexture,
+}
+
+/// WebGPU `GPUShaderStage` visibility bitmask (`VERTEX = 1`, `FRAGMENT = 2`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ShaderStages(u32);
+
+impl ShaderStages {
+    pub(crate) const VERTEX: Self = Self(1);
+    pub(crate) const FRAGMENT: Self = Self(2);
+    pub(crate) const VERTEX_FRAGMENT: Self = Self(3);
+
+    pub(crate) const fn bits(self) -> u32 {
+        self.0
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0
+    }
+}
+
+/// A single binding declared by a compiled shader variant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BindingInfo {
+    pub(crate) group: u32,
+    pub(crate) binding: u32,
+    pub(crate) kind: BindingType,
+    pub(crate) visibility: ShaderStages,
+    /// The bytes of a buffer that the shaders read: of one that ends in an
+    /// array of any length, up to its first element. 0 for a texture or a
+    /// sampler.
+    pub(crate) min_size: u64,
+}
 
 /// The group of the buffers, each at the binding of its id.
 const BUFFER_GROUP: u32 = 0;
@@ -57,45 +99,58 @@ impl Declaration {
     /// [`projection`](Program::projection) says, and `globalIndex` where it
     /// reads a storage buffer. Fails where a block's struct would differ
     /// between two of its buffers.
+    #[inline(never)]
     pub(crate) fn new(key: &ShaderKey) -> Result<Declaration, GpuError> {
         let program = key.program();
-        let buffers: Vec<ProgramBuffer> =
-            program.all_buffers().filter(|buffer| key.includes(buffer.variants)).collect();
-        let textures: Vec<(TextureSlot, &ProgramTexture)> = TextureSlot::all()
-            .zip(program.textures)
-            .filter(|(_, texture)| !texture.is_unused() && key.includes(texture.variants))
-            .collect();
-
         let mut structs = Structs::default();
         structs.add(GlobalPaintParamsUBO::BLOCK, None)?;
         // The prelude's functions take a projection.
         structs.add(ProjectionUBO::BLOCK, None)?;
-        let mut declarations = String::new();
         let mut bindings = Vec::new();
-        for buffer in &buffers {
-            let (kind, space, ty, size) = match buffer.kind {
+        let mut has_storage = false;
+        for buffer in program.all_buffers() {
+            if !key.includes(buffer.variants) {
+                continue;
+            }
+            let (kind, space, ty, is_array, size) = match buffer.kind {
                 BufferKind::Uniform(block) | BufferKind::DrawUniform(block) => {
                     structs.add(block, None)?;
-                    (BindingType::UniformBuffer, "uniform", block.name.to_owned(), block.size)
+                    (BindingType::UniformBuffer, "uniform", block.name, false, block.size)
                 }
                 BufferKind::Storage { block, stride } => {
+                    has_storage = true;
                     structs.add(block, Some(stride))?;
-                    (BindingType::ReadOnlyStorageBuffer, "storage, read", format!("array<{}>", block.name), stride)
+                    (BindingType::ReadOnlyStorageBuffer, "storage, read", block.name, true, stride)
                 }
                 BufferKind::Vertices(word) => {
                     let word = match word {
                         VertexWord::Uint => "u32",
                         VertexWord::Float => "f32",
                     };
-                    (BindingType::ReadOnlyStorageBuffer, "storage, read", format!("array<{word}>"), 4)
+                    (BindingType::ReadOnlyStorageBuffer, "storage, read", word, true, 4)
                 }
             };
             let binding = buffer.id.index() as u32;
-            _ = writeln!(
-                declarations,
-                "@group({BUFFER_GROUP}) @binding({binding}) var<{space}> {}: {ty};",
-                buffer.name
-            );
+            push_binding_head(&mut structs.text, BUFFER_GROUP, binding);
+            structs.text.push_str("var<");
+            structs.text.push_str(space);
+            structs.text.push_str("> ");
+            structs.text.push_str(buffer.name);
+            structs.text.push_str(": ");
+            if is_array {
+                structs.text.push_str("array<");
+                structs.text.push_str(ty);
+                structs.text.push_str(
+                    ">;
+",
+                );
+            } else {
+                structs.text.push_str(ty);
+                structs.text.push_str(
+                    ";
+",
+                );
+            }
             bindings.push(BindingInfo {
                 group: BUFFER_GROUP,
                 binding,
@@ -104,85 +159,105 @@ impl Declaration {
                 min_size: size as u64,
             });
         }
-        for &(slot, texture) in &textures {
+        let mut has_textures = false;
+        for (slot, texture) in TextureSlot::all().zip(program.textures) {
+            if texture.is_unused() || !key.includes(texture.variants) {
+                continue;
+            }
+            has_textures = true;
             let visibility = visibility(texture.stages);
             let binding = 2 * slot.index() as u32;
             if texture.sampled() {
-                _ = writeln!(
-                    declarations,
-                    "@group({TEXTURE_GROUP}) @binding({binding}) var {}_sampler: sampler;",
-                    texture.name
-                );
+                push_binding_head(&mut structs.text, TEXTURE_GROUP, binding);
+                structs.text.push_str("var ");
+                structs.text.push_str(texture.name);
+                structs.text.push_str("_sampler: sampler;\n");
                 let kind = if texture.filterable() { BindingType::Sampler } else { BindingType::NonFilteringSampler };
                 bindings.push(BindingInfo { group: TEXTURE_GROUP, binding, kind, visibility, min_size: 0 });
             }
             let binding = binding + 1;
-            _ = writeln!(
-                declarations,
-                "@group({TEXTURE_GROUP}) @binding({binding}) var {}: texture_2d<f32>;",
-                texture.name
-            );
+            push_binding_head(&mut structs.text, TEXTURE_GROUP, binding);
+            structs.text.push_str("var ");
+            structs.text.push_str(texture.name);
+            structs.text.push_str(": texture_2d<f32>;\n");
             let kind = if texture.filterable() { BindingType::Texture } else { BindingType::UnfilterableTexture };
             bindings.push(BindingInfo { group: TEXTURE_GROUP, binding, kind, visibility, min_size: 0 });
         }
-        let index_group = buffers.iter().any(|buffer| matches!(buffer.kind, BufferKind::Storage { .. })).then(|| {
-            let group = if textures.is_empty() { TEXTURE_GROUP } else { TEXTURE_GROUP + 1 };
-            _ = writeln!(
-                declarations,
-                "@group({group}) @binding({GLOBAL_INDEX_ID}) var<uniform> globalIndex: GlobalIndexUBO;"
-            );
+        let index_group = has_storage.then(|| {
+            let group = if has_textures { TEXTURE_GROUP + 1 } else { TEXTURE_GROUP };
+            structs.text.push_str(GLOBAL_INDEX_STRUCT);
+            push_binding_head(&mut structs.text, group, GLOBAL_INDEX_ID.index() as u32);
+            structs.text.push_str("var<uniform> globalIndex: GlobalIndexUBO;\n");
             group
         });
 
         let mut vertex_input = String::new();
-        let mut inputs = program.locations().filter(|(_, _, attribute)| key.reads(attribute)).peekable();
-        if inputs.peek().is_some() {
-            vertex_input.push_str("struct VertexInput {\n");
-            for (location, _, attribute) in inputs {
-                let ty = input_type(attribute, program.is_property(attribute));
-                _ = writeln!(vertex_input, "    @location({location}) {}: {ty},", attribute.name);
+        for (location, _, attribute) in program.locations() {
+            if !key.reads(attribute) {
+                continue;
             }
+            if vertex_input.is_empty() {
+                vertex_input.push_str("struct VertexInput {\n");
+            }
+            let ty = input_type(attribute, program.is_property(attribute));
+            vertex_input.push_str("    @location(");
+            push_usize(&mut vertex_input, location);
+            vertex_input.push_str(") ");
+            vertex_input.push_str(attribute.name);
+            vertex_input.push_str(": ");
+            vertex_input.push_str(ty);
+            vertex_input.push_str(",\n");
+        }
+        if !vertex_input.is_empty() {
             vertex_input.push_str("};\n");
         }
 
-        let mut text = structs.text;
-        if index_group.is_some() {
-            text.push_str(GLOBAL_INDEX_STRUCT);
-        }
-        text.push_str(&declarations);
-        Ok(Declaration { declarations: text, vertex_input, bindings, index_group })
+        Ok(Declaration { declarations: structs.text, vertex_input, bindings, index_group })
     }
 }
 
 /// The stages a binding is visible to.
-fn visibility(stages: Stages) -> wgpu::ShaderStages {
+fn visibility(stages: Stages) -> ShaderStages {
     match stages {
-        Stages::Vertex => wgpu::ShaderStages::VERTEX,
-        Stages::Fragment => wgpu::ShaderStages::FRAGMENT,
-        Stages::Both => wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+        Stages::Vertex => ShaderStages::VERTEX,
+        Stages::Fragment => ShaderStages::FRAGMENT,
+        Stages::Both => ShaderStages::VERTEX_FRAGMENT,
     }
 }
 
 /// The WGSL type that the vertex stage reads `attribute` as: of its
 /// format, but a property's float values as a pair, to mix by zoom.
-fn input_type(attribute: &Attribute, property: bool) -> String {
-    use AttributeDataType as A;
-    let (scalar, count) = match attribute.format {
-        A::Byte | A::Short | A::Int => ("i32", 1),
-        A::Byte2 | A::Short2 | A::Int2 => ("i32", 2),
-        A::Byte3 | A::Short3 | A::Int3 => ("i32", 3),
-        A::Byte4 | A::Short4 | A::Int4 => ("i32", 4),
-        A::UByte | A::UShort | A::UInt => ("u32", 1),
-        A::UByte2 | A::UShort2 | A::UInt2 => ("u32", 2),
-        A::UByte3 | A::UShort3 | A::UInt3 => ("u32", 3),
-        A::UByte4 | A::UShort4 | A::UInt4 => ("u32", 4),
-        A::Float if property => ("f32", 2),
-        A::Float => ("f32", 1),
-        A::Float2 => ("f32", 2),
-        A::Float3 => ("f32", 3),
-        A::Float4 | A::UByte4Normalized => ("f32", 4),
+fn input_type(attribute: &Attribute, property: bool) -> &'static str {
+    const _: () = {
+        assert!(AttributeDataType::Byte as usize == 0);
+        assert!(AttributeDataType::UByte as usize == 4);
+        assert!(AttributeDataType::Float as usize == 24);
+        assert!(AttributeDataType::UByte4Normalized as usize == 28);
     };
-    if count == 1 { scalar.to_owned() } else { format!("vec{count}<{scalar}>") }
+    const TYPES: [&str; 12] = [
+        "i32",
+        "vec2<i32>",
+        "vec3<i32>",
+        "vec4<i32>",
+        "u32",
+        "vec2<u32>",
+        "vec3<u32>",
+        "vec4<u32>",
+        "f32",
+        "vec2<f32>",
+        "vec3<f32>",
+        "vec4<f32>",
+    ];
+    let idx = attribute.format as usize;
+    let slot = if idx == AttributeDataType::UByte4Normalized as usize {
+        11
+    } else if idx >= AttributeDataType::Float as usize {
+        let comp = idx - AttributeDataType::Float as usize;
+        8 + if comp == 0 && property { 1 } else { comp }
+    } else {
+        ((idx >> 2) & 1) * 4 + (idx & 3)
+    };
+    TYPES[slot]
 }
 
 /// The structs of the blocks a variant reads, each once.
@@ -198,38 +273,88 @@ impl Structs {
     /// apart if `stride` is given: one larger than the block ends in
     /// padding, its last member's `@size`. Fails if the struct is written
     /// already with another size.
+    #[inline(never)]
     fn add(&mut self, block: &'static Block, stride: Option<usize>) -> Result<(), GpuError> {
         let size = stride.unwrap_or(block.size);
         if let Some(&(_, written)) = self.written.iter().find(|(name, _)| *name == block.name) {
             return if written == size {
                 Ok(())
             } else {
-                Err(GpuError::Invalid(format!("{} is read with strides of {written} and {size}", block.name)))
+                #[cfg(target_family = "wasm")]
+                {
+                    Err(GpuError::wasm_invalid())
+                }
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    Err(GpuError::Invalid(format!("{} is read with strides of {written} and {size}", block.name)))
+                }
             };
         }
         self.written.push((block.name, size));
-        _ = writeln!(self.text, "struct {} {{", block.name);
+        self.text.push_str("struct ");
+        self.text.push_str(block.name);
+        self.text.push_str(" {\n");
+        let padding = size - block.size;
         for (index, member) in block.members.iter().enumerate() {
-            let ty = match member.ty {
-                MemberType::Float => "f32".to_owned(),
-                MemberType::Int => "i32".to_owned(),
-                MemberType::Uint => "u32".to_owned(),
-                MemberType::Vec2 => "vec2<f32>".to_owned(),
-                MemberType::Vec3 => "vec3<f32>".to_owned(),
-                MemberType::Vec4 => "vec4<f32>".to_owned(),
-                MemberType::Mat4 => "mat4x4<f32>".to_owned(),
-                MemberType::Vec4Array(n) => format!("array<vec4<f32>, {n}>"),
-            };
-            let padding = size - block.size;
+            self.text.push_str("    ");
             if index + 1 == block.members.len() && padding > 0 {
                 let member_size = block.size - member.offset;
-                _ = writeln!(self.text, "    @size({}) {}: {ty},", member_size + padding, member.name);
-            } else {
-                _ = writeln!(self.text, "    {}: {ty},", member.name);
+                self.text.push_str("@size(");
+                push_usize(&mut self.text, member_size + padding);
+                self.text.push_str(") ");
+            }
+            self.text.push_str(member.name);
+            self.text.push_str(": ");
+            match member.ty {
+                MemberType::Vec4Array(n) => {
+                    self.text.push_str("array<vec4<f32>, ");
+                    push_usize(&mut self.text, n);
+                    self.text.push_str(">,\n");
+                }
+                ty => {
+                    let ty = match ty {
+                        MemberType::Float => "f32",
+                        MemberType::Int => "i32",
+                        MemberType::Uint => "u32",
+                        MemberType::Vec2 => "vec2<f32>",
+                        MemberType::Vec3 => "vec3<f32>",
+                        MemberType::Vec4 => "vec4<f32>",
+                        MemberType::Mat4 => "mat4x4<f32>",
+                        MemberType::Vec4Array(_) => "",
+                    };
+                    self.text.push_str(ty);
+                    self.text.push_str(",\n");
+                }
             }
         }
         self.text.push_str("};\n");
         Ok(())
+    }
+}
+
+#[inline(never)]
+fn push_binding_head(out: &mut String, group: u32, binding: u32) {
+    out.push_str("@group(");
+    push_usize(out, group as usize);
+    out.push_str(") @binding(");
+    push_usize(out, binding as usize);
+    out.push_str(") ");
+}
+
+#[inline(never)]
+fn push_usize(out: &mut String, mut value: usize) {
+    let mut buf = [0u8; 20];
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    if let Ok(s) = std::str::from_utf8(&buf[i..]) {
+        out.push_str(s);
     }
 }
 

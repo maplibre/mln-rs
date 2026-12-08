@@ -4,12 +4,12 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use mln_engine::exec::sync::{Mutex, RwLock};
 use mln_engine::storage::http_header_transform::HttpHeaders;
 use mln_engine::storage::resource::Kind;
 use mln_engine::storage::response::Reason;
 use mln_engine::storage::{FileSource, OnlineFileSource, Resource, ResourceError, Responder, Response};
 use mln_style::error::Error;
-use parking_lot::{Mutex, RwLock};
 
 /// Serves a runtime's network requests in place of the library.
 ///
@@ -164,6 +164,7 @@ fn url_scheme(url: &str) -> Option<&str> {
 
 /// `url` without its query, fragment and user information, so that a
 /// message never carries credentials.
+#[cfg(not(target_family = "wasm"))]
 fn redacted_url(url: &str) -> String {
     let end = url.find(['?', '#']).unwrap_or(url.len());
     let mut url = url[..end].to_owned();
@@ -177,15 +178,24 @@ fn redacted_url(url: &str) -> String {
     url
 }
 
+#[cold]
+#[inline(never)]
 fn unsupported_scheme(scheme: &str, url: &str, declined: bool) -> Response {
-    let advice = if declined {
-        "the registered resource provider declined this request; update it to serve this scheme"
-    } else {
-        "register a resource provider with mln_runtime_set_resource_provider() or Runtime::set_resource_provider to \
-         serve this scheme"
+    #[cfg(target_family = "wasm")]
+    let message = {
+        let _ = (scheme, url, declined);
+        "unsupported URL scheme".to_owned()
     };
-    let message =
-        format!("unsupported URL scheme \"{scheme}\" for network request \"{}\"; {advice}", redacted_url(url));
+    #[cfg(not(target_family = "wasm"))]
+    let message = {
+        let advice = if declined {
+            "the registered resource provider declined this request; update it to serve this scheme"
+        } else {
+            "register a resource provider with mln_runtime_set_resource_provider() or Runtime::set_resource_provider to \
+             serve this scheme"
+        };
+        format!("unsupported URL scheme \"{scheme}\" for network request \"{}\"; {advice}", redacted_url(url))
+    };
     // A reason that the library doesn't retry, since no retry can succeed.
     Response { error: Some(Box::new(ResourceError::new(Reason::Other, message))), ..Response::default() }
 }
@@ -322,14 +332,14 @@ impl ResourceRequest {
     /// the request has a cancel callback already.
     pub fn on_cancel(&self, on_cancel: impl FnOnce() + Send + 'static) -> Result<(), Error> {
         let Some(shared) = &self.shared else {
-            return Err(Error::invalid_state("the request was answered"));
+            return Err(crate::rt_err!(InvalidState, "the request was answered"));
         };
         let mut state = shared.state.lock();
         if state.cancelled {
-            return Err(Error::cancelled("the library cancelled the request"));
+            return Err(crate::rt_err!(Cancelled, "the library cancelled the request"));
         }
         if state.on_cancel.is_some() {
-            return Err(Error::invalid_state("the request has a cancel callback already"));
+            return Err(crate::rt_err!(InvalidState, "the request has a cancel callback already"));
         }
         state.on_cancel = Some(Box::new(on_cancel));
         Ok(())
@@ -352,12 +362,12 @@ impl ResourceRequest {
 
     fn answer(&mut self, answer: impl FnOnce(&RequestShared) + Send + 'static) -> Result<(), Error> {
         let Some(shared) = self.shared.take() else {
-            return Err(Error::invalid_state("the request was answered"));
+            return Err(crate::rt_err!(InvalidState, "the request was answered"));
         };
         let (on_cancel, answer) = {
             let mut state = shared.state.lock();
             if state.cancelled {
-                return Err(Error::invalid_state("the library cancelled the request"));
+                return Err(crate::rt_err!(InvalidState, "the library cancelled the request"));
             }
             state.answered = true;
             let answer = if state.in_call {
@@ -380,8 +390,11 @@ impl Drop for ResourceRequest {
     fn drop(&mut self) {
         if self.shared.is_some() {
             let mut response = Response::new();
-            response.error =
-                Some(Box::new(ResourceError::new(Reason::Other, "resource request was released without a response")));
+            #[cfg(target_family = "wasm")]
+            let msg = "request dropped";
+            #[cfg(not(target_family = "wasm"))]
+            let msg = "resource request was released without a response";
+            response.error = Some(Box::new(ResourceError::new(Reason::Other, msg)));
             let _ = self.answer(move |target| target.respond(response));
         }
     }
@@ -424,11 +437,15 @@ pub fn is_managed_http_header(name: &str) -> bool {
 
 /// `headers` without the ones the library manages, and with each name once:
 /// a later value replaces an earlier one, whatever the letter case.
+#[inline(never)]
 pub(crate) fn sanitize_headers(headers: HttpHeaders) -> HttpHeaders {
     let mut sanitized: HttpHeaders = Vec::with_capacity(headers.len());
     for (name, value) in headers {
         if is_managed_http_header(&name) {
-            tracing::warn!(
+            #[cfg(target_family = "wasm")]
+            mln_engine::log_warn!(target: crate::log_target::HTTP_REQUEST, name = %name, "managed header");
+            #[cfg(not(target_family = "wasm"))]
+            mln_engine::log_warn!(
                 target: crate::log_target::HTTP_REQUEST,
                 name = %name,
                 "A header transform can't set a managed header"

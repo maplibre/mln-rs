@@ -14,10 +14,47 @@
 //! memory.
 
 #[cfg(any(target_arch = "wasm32", test))]
+use std::cmp::Ordering;
+#[cfg(any(target_arch = "wasm32", test))]
 use std::ops::Range;
 
+/// In-place heapsort shared across the browser write planner's sorts so
+/// `wasm32` builds do not monomorphize `core::slice::sort`.
+#[cfg(any(target_arch = "wasm32", test))]
+#[inline(never)]
+fn sort_usize_by(s: &mut [usize], cmp: &mut dyn FnMut(usize, usize) -> Ordering) {
+    let n = s.len();
+    if n < 2 {
+        return;
+    }
+    let sift_down = |s: &mut [usize], mut root: usize, end: usize, cmp: &mut dyn FnMut(usize, usize) -> Ordering| {
+        loop {
+            let mut child = 2 * root + 1;
+            if child >= end {
+                break;
+            }
+            if child + 1 < end && cmp(s[child], s[child + 1]) == Ordering::Less {
+                child += 1;
+            }
+            if cmp(s[root], s[child]) == Ordering::Less {
+                s.swap(root, child);
+                root = child;
+            } else {
+                break;
+            }
+        }
+    };
+    for start in (0..n / 2).rev() {
+        sift_down(s, start, n, cmp);
+    }
+    for end in (1..n).rev() {
+        s.swap(0, end);
+        sift_down(s, 0, end, cmp);
+    }
+}
+
 /// Writes up to this size are gathered; larger ones go to the queue.
-const GATHERED: usize = 64 << 10;
+pub(crate) const GATHERED: usize = 64 << 10;
 
 #[cfg(any(target_arch = "wasm32", test))]
 /// A gathered write: `len` bytes at `offset` in `buffer`, from `at` in the
@@ -25,19 +62,19 @@ const GATHERED: usize = 64 << 10;
 #[derive(Clone, Debug)]
 struct Write<B> {
     buffer: B,
-    offset: u64,
-    at: u64,
-    len: u64,
+    offset: u32,
+    at: u32,
+    len: u32,
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
 /// One copy into place: `len` bytes at `offset` in the buffer of its writes,
 /// from `at` in the upload, made of the writes `order[writes]`.
 #[derive(Clone, Debug)]
-struct Run {
-    offset: u64,
-    at: u64,
-    len: u64,
+pub(crate) struct Run {
+    pub(crate) offset: u32,
+    pub(crate) at: u32,
+    pub(crate) len: u32,
     writes: Range<usize>,
     /// Whether its writes overlap, so must land in the order they came.
     overlapping: bool,
@@ -45,13 +82,13 @@ struct Run {
 
 #[cfg(any(target_arch = "wasm32", test))]
 #[derive(Debug)]
-struct Pending<B> {
+pub(crate) struct Pending<B> {
     data: Vec<u8>,
     writes: Vec<Write<B>>,
     /// The writes' indices by buffer and offset, and the runs they merge
     /// into: kept for their allocations.
     order: Vec<usize>,
-    runs: Vec<Run>,
+    pub(crate) runs: Vec<Run>,
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -64,35 +101,38 @@ impl<B> Default for Pending<B> {
 #[cfg(any(target_arch = "wasm32", test))]
 impl<B: Ord> Pending<B> {
     /// Gathers `data` and the zeros after it up to `padded` bytes.
-    fn gather(&mut self, buffer: B, offset: u64, data: &[u8], padded: u64) {
+    pub(crate) fn gather(&mut self, buffer: B, offset: u64, data: &[u8], padded: u64) {
         let at = self.data.len();
         self.data.extend_from_slice(data);
         self.data.resize(at + padded as usize, 0);
-        self.writes.push(Write { buffer, offset, at: at as u64, len: padded });
+        self.writes.push(Write { buffer, offset: offset as u32, at: at as u32, len: padded as u32 });
     }
 
     #[cfg(target_arch = "wasm32")]
     /// Whether a gathered write touches `len` bytes at `offset` of `buffer`:
     /// a write that goes to the queue directly would land before it.
-    fn overlaps(&self, buffer: &B, offset: u64, len: u64) -> bool {
-        self.writes.iter().any(|w| w.buffer == *buffer && w.offset < offset + len && offset < w.offset + w.len)
+    pub(crate) fn overlaps(&self, buffer: &B, offset: u64, len: u64) -> bool {
+        let (off, end) = (offset as u32, (offset + len) as u32);
+        self.writes.iter().any(|w| w.buffer == *buffer && w.offset < end && off < w.offset + w.len)
     }
 
     /// The buffer that `run` copies into.
-    fn target(&self, run: &Run) -> &B {
+    pub(crate) fn target(&self, run: &Run) -> &B {
         &self.writes[self.order[run.writes.start]].buffer
     }
 
     /// Merges the writes into runs and returns the upload's size.
-    fn plan(&mut self) -> u64 {
+    pub(crate) fn plan(&mut self) -> u64 {
         let Self { writes, order, runs, .. } = self;
         order.clear();
-        order.extend(0..writes.len());
-        order.sort_unstable_by(|&a, &b| {
+        for i in 0..writes.len() {
+            order.push(i);
+        }
+        sort_usize_by(order, &mut |a, b| {
             (&writes[a].buffer, writes[a].offset, a).cmp(&(&writes[b].buffer, writes[b].offset, b))
         });
         runs.clear();
-        let mut size = 0;
+        let mut size = 0u32;
         for (n, &i) in order.iter().enumerate() {
             let w = &writes[i];
             if let Some(run) = runs.last_mut()
@@ -110,18 +150,18 @@ impl<B: Ord> Pending<B> {
                 size += w.len;
             }
         }
-        size
+        u64::from(size)
     }
 
     /// Lays the planned runs out in the upload, `plan`'s size long: `put`
     /// writes bytes at an offset in it.
-    fn fill(&mut self, mut put: impl FnMut(usize, &[u8])) {
+    pub(crate) fn fill(&mut self, mut put: impl FnMut(usize, &[u8])) {
         let Self { data, writes, order, runs } = self;
         for run in runs.iter() {
             let members = &mut order[run.writes.clone()];
             if run.overlapping {
                 // Gathered order, so later writes land over earlier ones.
-                members.sort_unstable();
+                sort_usize_by(members, &mut |a, b| a.cmp(&b));
             }
             for &i in members.iter() {
                 let w = &writes[i];
@@ -132,7 +172,12 @@ impl<B: Ord> Pending<B> {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn clear(&mut self) {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.writes.is_empty()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn clear(&mut self) {
         self.data.clear();
         self.writes.clear();
         self.runs.clear();
@@ -141,27 +186,18 @@ impl<B: Ord> Pending<B> {
 
 /// The buffer writes made since the last submission, and the staging
 /// memory that uploads them.
+#[cfg(not(target_family = "wasm"))]
 #[derive(Debug, Default)]
 pub(crate) struct Writes {
-    #[cfg(not(target_arch = "wasm32"))]
     belt: Option<wgpu::util::StagingBelt>,
-    #[cfg(not(target_arch = "wasm32"))]
     copies: Vec<Copy>,
-    #[cfg(target_arch = "wasm32")]
-    pending: Pending<wgpu::Buffer>,
-    /// Reused while it's big enough: writes to it are ordered after the
-    /// submissions that copied from it.
-    #[cfg(target_arch = "wasm32")]
-    staging: Option<wgpu::Buffer>,
-    #[cfg(target_arch = "wasm32")]
-    upload: Vec<u8>,
     /// Whether direct `Queue::write_buffer` / `Queue::write_texture` writes
     /// have been queued since the last submission.
     queue_writes: bool,
 }
 
 /// A copy from the belt into place.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_family = "wasm"))]
 #[derive(Debug)]
 struct Copy {
     staging: wgpu::Buffer,
@@ -171,6 +207,7 @@ struct Copy {
     len: u64,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl Writes {
     /// Writes `data` at `offset` in `buffer` ahead of the commands submitted
     /// after the next [`encode`](Self::encode)'s, as `Queue::write_buffer`
@@ -206,46 +243,9 @@ impl Writes {
         self.queue_writes = true;
     }
 
-    /// Writes the first `len` bytes of `data`, a multiple of 4, at `offset`
-    /// in `buffer` with `GPUQueue.writeBuffer`, straight from the JS array,
-    /// ahead of the commands submitted after the next
-    /// [`encode`](Self::encode)'s. That's also ahead of the writes gathered
-    /// so far: those it overlaps are submitted first.
-    #[cfg(target_family = "wasm")]
-    pub(crate) fn write_from_host(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        buffer: &wgpu::Buffer,
-        offset: u64,
-        data: &js_sys::Uint8Array,
-        len: u64,
-    ) {
-        if len == 0 {
-            return;
-        }
-        debug_assert!(len.is_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT));
-        if self.overlaps(buffer, offset, len)
-            && let Some(writes) = self.encode(device, queue)
-        {
-            queue.submit([writes]);
-        }
-        let (Some(queue), Some(buffer)) = (queue.as_webgpu(), buffer.as_webgpu()) else {
-            return;
-        };
-        if let Err(error) =
-            queue.write_buffer_with_f64_and_u8_array_and_u32_and_u32(buffer, offset as f64, data, 0, len as u32)
-        {
-            tracing::error!(target: crate::log_target::RENDER, error = ?error, "Writing a buffer from a JS array failed");
-        } else {
-            self.queue_writes = true;
-        }
-    }
-
     /// Copies `data` and the zeros after it up to `padded` bytes into the
     /// belt, to land at `offset` in `buffer`; false if the belt's slice isn't
     /// mapped.
-    #[cfg(not(target_arch = "wasm32"))]
     fn gather(&mut self, device: &wgpu::Device, buffer: &wgpu::Buffer, offset: u64, data: &[u8], padded: u64) -> bool {
         let Some(size) = wgpu::BufferSize::new(padded) else {
             return true;
@@ -272,23 +272,11 @@ impl Writes {
         true
     }
 
-    #[cfg(target_arch = "wasm32")]
-    fn gather(&mut self, _device: &wgpu::Device, buffer: &wgpu::Buffer, offset: u64, data: &[u8], padded: u64) -> bool {
-        self.pending.gather(buffer.clone(), offset, data, padded);
-        true
-    }
-
     /// Whether a write made since the last submission touches `len` bytes at
     /// `offset` of `buffer`: a write that goes to the queue directly would
     /// land before it.
-    #[cfg(not(target_arch = "wasm32"))]
     fn overlaps(&self, buffer: &wgpu::Buffer, offset: u64, len: u64) -> bool {
         self.copies.iter().any(|c| c.target == *buffer && c.offset < offset + len && offset < c.offset + c.len)
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    fn overlaps(&self, buffer: &wgpu::Buffer, offset: u64, len: u64) -> bool {
-        self.pending.overlaps(buffer, offset, len)
     }
 
     /// Records a direct write made on the wgpu queue outside this buffer
@@ -304,22 +292,11 @@ impl Writes {
 
     /// Whether there are no pending writes to encode or submit.
     pub(crate) fn is_empty(&self) -> bool {
-        if self.queue_writes {
-            return false;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.copies.is_empty()
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            self.pending.writes.is_empty()
-        }
+        !self.queue_writes && self.copies.is_empty()
     }
 
     /// Returns the commands that copy the writes into place, to submit ahead
     /// of the rest, or `None` when there are none.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn encode(&mut self, device: &wgpu::Device, _queue: &wgpu::Queue) -> Option<wgpu::CommandBuffer> {
         if self.copies.is_empty() {
             return None;
@@ -332,39 +309,6 @@ impl Writes {
         if let Some(belt) = &mut self.belt {
             belt.finish_and_recall_on_submit(&encoder);
         }
-        Some(encoder.finish())
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn encode(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> Option<wgpu::CommandBuffer> {
-        let size = self.pending.plan();
-        if size == 0 {
-            return None;
-        }
-        let upload = &mut self.upload;
-        upload.clear();
-        upload.resize(size as usize, 0);
-        self.pending.fill(|to, bytes| upload[to..to + bytes.len()].copy_from_slice(bytes));
-        let staging = match &self.staging {
-            Some(staging) if staging.size() >= size => staging.clone(),
-            _ => {
-                let staging = device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("Buffer writes"),
-                    size: size.next_power_of_two().max(GATHERED as u64),
-                    usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                });
-                self.staging = Some(staging.clone());
-                staging
-            }
-        };
-        queue.write_buffer(&staging, 0, upload.as_slice());
-        let mut encoder =
-            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Buffer writes") });
-        for run in &self.pending.runs {
-            encoder.copy_buffer_to_buffer(&staging, run.at, self.pending.target(run), run.offset, run.len);
-        }
-        self.pending.clear();
         Some(encoder.finish())
     }
 }
@@ -391,7 +335,7 @@ mod tests {
             .iter()
             .map(|r| {
                 let at = r.at as usize;
-                (*pending.target(r), r.offset, bytes[at..at + r.len as usize].to_vec())
+                (*pending.target(r), u64::from(r.offset), bytes[at..at + r.len as usize].to_vec())
             })
             .collect();
         (runs, size)

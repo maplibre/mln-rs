@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use geo_types::Coord;
 use mln_style::feature::{Identifier, PropertyMap};
+#[cfg(not(target_family = "wasm"))]
 use smallvec::SmallVec;
 
 /// The x axis, for the functions generic over an axis.
@@ -29,13 +30,10 @@ impl Vertex {
         Vertex { x, y, importance }
     }
 
-    /// The coordinate on `AXIS`.
-    pub(super) fn get<const AXIS: usize>(self) -> f64 {
-        if AXIS == X { self.x } else { self.y }
-    }
-
-    pub(super) fn coord(self) -> Coord {
-        Coord { x: self.x, y: self.y }
+    /// The coordinate on `axis`.
+    #[inline]
+    pub(super) fn get(self, axis: usize) -> f64 {
+        if axis == X { self.x } else { self.y }
     }
 
     pub(super) fn same_position(self, other: Vertex) -> bool {
@@ -63,8 +61,34 @@ pub(super) struct Ring {
     pub(super) area: f64,
 }
 
-/// A geometry's parts, held inline when there's one, as most often.
+/// A geometry's parts, held inline when there's one on native, and as a plain
+/// `Vec` on Wasm to avoid monomorphizing `SmallVec` per geometry part type.
+#[cfg(not(target_family = "wasm"))]
 pub(super) type Parts<T> = SmallVec<[T; 1]>;
+#[cfg(target_family = "wasm")]
+pub(super) type Parts<T> = Vec<T>;
+
+pub(super) fn single_part<T>(item: T) -> Parts<T> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        smallvec::smallvec![item]
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        vec![item]
+    }
+}
+
+pub(super) fn parts_into_vec<T>(parts: Parts<T>) -> Vec<T> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        parts.into_vec()
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        parts
+    }
+}
 
 /// A feature's geometry: one or more points, lines or polygons. A polygon is
 /// its rings, the outer one first.
@@ -76,26 +100,57 @@ pub(super) enum Geometry {
 }
 
 impl Geometry {
-    pub(super) fn vertices(&self) -> impl Iterator<Item = &Vertex> {
-        let (points, lines, polygons) = match self {
-            Geometry::Points(points) => (Some(points), None, None),
-            Geometry::Lines(lines) => (None, Some(lines), None),
-            Geometry::Polygons(polygons) => (None, None, Some(polygons)),
+    fn bounds_and_count(&self) -> (Bbox, u32) {
+        let mut bbox = Bbox::EMPTY;
+        let mut num_points = 0u32;
+        let mut add = |pts: &[Vertex]| {
+            for v in pts {
+                bbox.min.x = bbox.min.x.min(v.x);
+                bbox.min.y = bbox.min.y.min(v.y);
+                bbox.max.x = bbox.max.x.max(v.x);
+                bbox.max.y = bbox.max.y.max(v.y);
+                num_points += 1;
+            }
         };
-        let lines = lines.into_iter().flatten().flat_map(|line| &line.points);
-        let rings = polygons.into_iter().flatten().flatten().flat_map(|ring| &ring.points);
-        points.into_iter().flatten().chain(lines).chain(rings)
+        match self {
+            Geometry::Points(points) => add(points),
+            Geometry::Lines(lines) => {
+                for line in lines {
+                    add(&line.points);
+                }
+            }
+            Geometry::Polygons(polygons) => {
+                for rings in polygons {
+                    for ring in rings {
+                        add(&ring.points);
+                    }
+                }
+            }
+        }
+        (bbox, num_points)
     }
 
-    pub(super) fn vertices_mut(&mut self) -> impl Iterator<Item = &mut Vertex> {
-        let (points, lines, polygons) = match self {
-            Geometry::Points(points) => (Some(points), None, None),
-            Geometry::Lines(lines) => (None, Some(lines), None),
-            Geometry::Polygons(polygons) => (None, None, Some(polygons)),
+    fn shift_x(&mut self, dx: f64) {
+        let shift = |pts: &mut [Vertex]| {
+            for v in pts {
+                v.x += dx;
+            }
         };
-        let lines = lines.into_iter().flatten().flat_map(|line| &mut line.points);
-        let rings = polygons.into_iter().flatten().flatten().flat_map(|ring| &mut ring.points);
-        points.into_iter().flatten().chain(lines).chain(rings)
+        match self {
+            Geometry::Points(points) => shift(points),
+            Geometry::Lines(lines) => {
+                for line in lines {
+                    shift(&mut line.points);
+                }
+            }
+            Geometry::Polygons(polygons) => {
+                for rings in polygons {
+                    for ring in rings {
+                        shift(&mut ring.points);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -119,9 +174,10 @@ impl Bbox {
         self.max.y = self.max.y.max(other.max.y);
     }
 
-    /// The range on `AXIS`.
-    pub(super) fn range<const AXIS: usize>(self) -> (f64, f64) {
-        if AXIS == X { (self.min.x, self.max.x) } else { (self.min.y, self.max.y) }
+    /// The range on `axis`.
+    #[inline]
+    pub(super) fn range(self, axis: usize) -> (f64, f64) {
+        if axis == X { (self.min.x, self.max.x) } else { (self.min.y, self.max.y) }
     }
 }
 
@@ -137,21 +193,15 @@ pub(super) struct Feature {
 
 impl Feature {
     /// The feature of `geometry`, or `None` if it has no points.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn new(geometry: Geometry, properties: Arc<PropertyMap>, id: Identifier) -> Option<Self> {
-        let mut bbox = Bbox::EMPTY;
-        let mut num_points = 0u32;
-        for v in geometry.vertices() {
-            bbox.extend(Bbox { min: v.coord(), max: v.coord() });
-            num_points += 1;
-        }
+        let (bbox, num_points) = geometry.bounds_and_count();
         (num_points > 0).then_some(Feature { geometry, properties, id, bbox, num_points })
     }
 
     /// Moves the feature by `dx` along the x axis.
     pub(super) fn shift_x(&mut self, dx: f64) {
-        for v in self.geometry.vertices_mut() {
-            v.x += dx;
-        }
+        self.geometry.shift_x(dx);
         self.bbox.min.x += dx;
         self.bbox.max.x += dx;
     }

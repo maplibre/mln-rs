@@ -4,78 +4,44 @@
 // expressions, so layers with equal filters share a bucket whether or not
 // they share the filter.
 
-use std::hash::{Hash, Hasher};
+use std::hash::{BuildHasher, Hash, Hasher};
 use std::sync::Arc;
 
-use mln_style::expression::Expr;
-use mln_style::hash::{HashMap, RandomState};
-use mln_style::layer::{ErasedLayerStyle, LayerTypeInfo};
-use mln_style::types::VisibilityType;
+#[cfg(not(target_family = "wasm"))]
+use mln_style::hash::HashMap;
+use mln_style::hash::RandomState;
+use mln_style::layer::ErasedLayerStyle;
 
 use crate::layer::layer_type::ErasedEvaluatedLayer;
 
 pub(crate) struct LayoutGroupKey {
-    // Direct comparable fields (fast path)
-    pub(crate) type_info: LayerTypeInfo,
-    pub(crate) source: String,
-    pub(crate) source_layer: String,
-    pub(crate) min_zoom: f64,
-    pub(crate) max_zoom: f64,
-    pub(crate) visibility: VisibilityType,
-
-    // Filter - compared by pointer, then by expression
-    pub(crate) filter_expression: Option<Arc<Expr>>,
-
-    // The style, for the layout comparison
-    pub(crate) style: Arc<dyn ErasedLayerStyle>,
-
-    /// A hash of the fields above but the style: keys that are equal hash
-    /// alike.
+    style: Arc<dyn ErasedLayerStyle>,
+    /// A hash of the comparable base fields: keys that are equal hash alike.
     hash: u64,
 }
 
 impl PartialEq for LayoutGroupKey {
     fn eq(&self, other: &Self) -> bool {
-        // Fast path: compare types and scalars first
-        if self.type_info.name != other.type_info.name {
+        if self.style.info().name != other.style.info().name {
             return false;
         }
-        if self.min_zoom != other.min_zoom {
+        let (a, b) = (self.style.base(), other.style.base());
+        if a.min_zoom != b.min_zoom
+            || a.max_zoom != b.max_zoom
+            || a.visibility != b.visibility
+            || a.source != b.source
+            || a.source_layer != b.source_layer
+        {
             return false;
         }
-        if self.max_zoom != other.max_zoom {
-            return false;
-        }
-        if self.visibility != other.visibility {
-            return false;
-        }
-
-        // Compare source strings
-        if self.source != other.source {
-            return false;
-        }
-        if self.source_layer != other.source_layer {
-            return false;
-        }
-
-        // Filter comparison - prefer pointer equality
-        let same_filter_pointer = match (&self.filter_expression, &other.filter_expression) {
+        let same_filter = match (&a.filter.expression, &b.filter.expression) {
             (None, None) => true,
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (Some(ea), Some(eb)) => Arc::ptr_eq(ea, eb) || **ea == **eb,
             _ => false,
         };
-        if !same_filter_pointer {
-            match (&self.filter_expression, &other.filter_expression) {
-                (Some(a), Some(b)) => {
-                    // Deep comparison if pointers differ
-                    if **a != **b {
-                        return false;
-                    }
-                }
-                _ => return false,
-            }
+        if !same_filter {
+            return false;
         }
-
         // A layout difference can hold one way only, as a change that lays
         // a layer out again; layers share a layout only where it holds
         // neither way.
@@ -83,28 +49,23 @@ impl PartialEq for LayoutGroupKey {
     }
 }
 
-fn create_group_key(style: &Arc<dyn ErasedLayerStyle>) -> LayoutGroupKey {
+#[cfg_attr(
+    target_family = "wasm",
+    expect(clippy::trivially_copy_pass_by_ref, reason = "RandomState is !Copy on native")
+)]
+fn create_group_key(hasher_builder: &RandomState, style: &Arc<dyn ErasedLayerStyle>) -> LayoutGroupKey {
     // 0.0 == -0.0.
     let zoom_bits = |zoom: f64| if zoom == 0.0 { 0 } else { zoom.to_bits() };
-    let mut state = std::hash::DefaultHasher::new();
+    let base = style.base();
+    let mut state = hasher_builder.build_hasher();
     style.info().name.hash(&mut state);
-    style.base().source.hash(&mut state);
-    style.base().source_layer.hash(&mut state);
-    zoom_bits(style.base().min_zoom).hash(&mut state);
-    zoom_bits(style.base().max_zoom).hash(&mut state);
-    style.base().visibility.hash(&mut state);
-    style.base().filter.expression_hash().hash(&mut state);
-    LayoutGroupKey {
-        type_info: style.info(),
-        source: style.base().source.clone(),
-        source_layer: style.base().source_layer.clone(),
-        min_zoom: style.base().min_zoom,
-        max_zoom: style.base().max_zoom,
-        visibility: style.base().visibility,
-        filter_expression: style.base().filter.expression.clone(),
-        style: Arc::clone(style),
-        hash: state.finish(),
-    }
+    base.source.hash(&mut state);
+    base.source_layer.hash(&mut state);
+    zoom_bits(base.min_zoom).hash(&mut state);
+    zoom_bits(base.max_zoom).hash(&mut state);
+    base.visibility.hash(&mut state);
+    base.filter.expression_hash().hash(&mut state);
+    LayoutGroupKey { style: Arc::clone(style), hash: state.finish() }
 }
 
 /// A group's layers, which share a bucket.
@@ -116,38 +77,55 @@ pub(crate) type GroupMap = Vec<(LayoutGroupKey, Vec<Arc<dyn ErasedEvaluatedLayer
 /// Groups `layers` by their layout keys. A layer joins the first group, in
 /// group order, whose key equals its own; only groups whose keys hash alike
 /// are compared.
+#[cfg_attr(target_family = "wasm", inline(never))]
 pub(crate) fn group_layers(layers: &[Arc<dyn ErasedEvaluatedLayer>]) -> GroupMap {
+    let hasher_builder = RandomState::default();
     let mut group_map: GroupMap = Vec::with_capacity(layers.len());
-    // The first group with each key hash, and for each group the next
-    // group with its key's hash.
-    let mut first: HashMap<u64, usize> = HashMap::with_capacity_and_hasher(layers.len(), RandomState::default());
-    let mut next: Vec<Option<usize>> = Vec::with_capacity(layers.len());
-
-    for layer in layers {
-        let key = create_group_key(&layer.shared_style());
-        let mut candidate = first.get(&key.hash).copied();
-        let mut last = None;
-        while let Some(index) = candidate
-            && key != group_map[index].0
-        {
-            last = Some(index);
-            candidate = next[index];
-        }
-        if let Some(index) = candidate {
-            group_map[index].1.push(Arc::clone(layer));
-        } else {
-            let index = group_map.len();
-            match last {
-                Some(last) => next[last] = Some(index),
-                None => {
-                    first.insert(key.hash, index);
-                }
+    #[cfg(target_family = "wasm")]
+    {
+        for layer in layers {
+            let key = create_group_key(&hasher_builder, &layer.shared_style());
+            if let Some((_, group)) = group_map.iter_mut().find(|(k, _)| k.hash == key.hash && *k == key) {
+                group.push(Arc::clone(layer));
+            } else {
+                group_map.push((key, vec![Arc::clone(layer)]));
             }
-            next.push(None);
-            group_map.push((key, vec![Arc::clone(layer)]));
         }
+        group_map
     }
-    group_map
+    #[cfg(not(target_family = "wasm"))]
+    {
+        // The first group with each key hash, and for each group the next
+        // group with its key's hash.
+        let mut first: HashMap<u64, usize> = HashMap::with_capacity_and_hasher(layers.len(), RandomState::default());
+        let mut next: Vec<Option<usize>> = Vec::with_capacity(layers.len());
+
+        for layer in layers {
+            let key = create_group_key(&hasher_builder, &layer.shared_style());
+            let mut candidate = first.get(&key.hash).copied();
+            let mut last = None;
+            while let Some(index) = candidate
+                && key != group_map[index].0
+            {
+                last = Some(index);
+                candidate = next[index];
+            }
+            if let Some(index) = candidate {
+                group_map[index].1.push(Arc::clone(layer));
+            } else {
+                let index = group_map.len();
+                match last {
+                    Some(last) => next[last] = Some(index),
+                    None => {
+                        first.insert(key.hash, index);
+                    }
+                }
+                next.push(None);
+                group_map.push((key, vec![Arc::clone(layer)]));
+            }
+        }
+        group_map
+    }
 }
 
 #[cfg(test)]
@@ -189,9 +167,10 @@ mod tests {
 
     /// The grouping by comparing each key with every group's, in order.
     fn grouped_by_comparison(layers: &[Arc<dyn ErasedEvaluatedLayer>]) -> Vec<Vec<String>> {
+        let hasher_builder = RandomState::default();
         let mut groups: GroupMap = Vec::new();
         for layer in layers {
-            let key = create_group_key(&layer.shared_style());
+            let key = create_group_key(&hasher_builder, &layer.shared_style());
             match groups.iter_mut().find(|(k, _)| key == *k) {
                 Some((_, group)) => group.push(Arc::clone(layer)),
                 None => groups.push((key, vec![Arc::clone(layer)])),
@@ -258,8 +237,9 @@ mod tests {
         assert_eq!(groups.len(), 50);
         assert_eq!(groups, grouped_by_comparison(&layers));
         // Each group's key hashes apart from the others.
+        let hasher_builder = RandomState::default();
         let hashes: mln_style::hash::HashSet<u64> =
-            layers.iter().map(|l| create_group_key(&l.shared_style()).hash).collect();
+            layers.iter().map(|l| create_group_key(&hasher_builder, &l.shared_style()).hash).collect();
         assert_eq!(hashes.len(), 50);
     }
 }

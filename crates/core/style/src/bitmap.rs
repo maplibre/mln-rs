@@ -43,18 +43,33 @@ impl AlphaMode for Exclusive {
 }
 
 /// Why an image operation failed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageError {
     /// The pixel buffer's length doesn't match the image's size.
-    #[error("the pixels don't match the image's size")]
     WrongLength,
     /// The source or destination image has no pixels.
-    #[error("the image has no pixels")]
     NoPixels,
     /// The rectangle doesn't fit inside the source or destination image.
-    #[error("the rectangle is outside the image")]
     OutsideImage,
 }
+
+impl fmt::Display for ImageError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = self;
+            f.write_str("invalid image")
+        }
+        #[cfg(not(target_family = "wasm"))]
+        f.write_str(match self {
+            ImageError::WrongLength => "the pixels don't match the image's size",
+            ImageError::NoPixels => "the image has no pixels",
+            ImageError::OutsideImage => "the rectangle is outside the image",
+        })
+    }
+}
+
+impl std::error::Error for ImageError {}
 
 /// An image: `size` plus `channels * width * height` bytes.
 ///
@@ -77,7 +92,9 @@ impl<M: AlphaMode> mln_wire::Wire for Image<M> {
     fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
         let size = Size::read(r)?;
         let data = mln_wire::payload::bytes::read(r)?;
-        Image::try_from(ImageParts { size, data }).ok().or_else(|| r.fail("pixels that don't fill their image"))
+        Image::try_from(ImageParts { size, data })
+            .ok()
+            .or_else(|| r.fail(crate::error::diag_str!("invalid image", "pixels that don't fill their image")))
     }
 }
 
@@ -95,7 +112,13 @@ impl<M: AlphaMode> TryFrom<ImageParts> for Image<M> {
         let bytes =
             u64::from(size.width).checked_mul(u64::from(size.height)).and_then(|n| n.checked_mul(M::CHANNELS as u64));
         if bytes != Some(data.len() as u64) {
-            return Err(format!("{} bytes for a {}x{} image", data.len(), size.width, size.height));
+            return Err(crate::error::diag_owned!(
+                "invalid image size",
+                "{} bytes for a {}x{} image",
+                data.len(),
+                size.width,
+                size.height
+            ));
         }
         Ok(Image::from_vec(size, data))
     }

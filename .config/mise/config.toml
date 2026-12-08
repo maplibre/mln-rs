@@ -224,9 +224,9 @@ description = "Regenerate the style layer code (crates/core/style) from the styl
 run = "cargo run -p mln-rs-style-codegen -- --spec tools/style-codegen/v8.json --out crates/core/style/src"
 
 [tasks.install-nightly]
-description = "Install the nightly rustfmt that MLN_NIGHTLY names, for its unstable import options"
+description = "Install the nightly rustfmt and rust-src that MLN_NIGHTLY names, for unstable rustfmt options and browser release -Zbuild-std"
 hide = true
-run = "rustup toolchain install {{env.MLN_NIGHTLY}} --profile minimal --component rustfmt --no-self-update"
+run = "rustup toolchain install {{env.MLN_NIGHTLY}} --profile minimal --component rustfmt,rust-src --no-self-update"
 
 [tasks.licenses]
 description = "Check every dependency's license against .cargo/deny.toml"

@@ -1,7 +1,10 @@
 //! A handle to a map that lives on its runtime's thread.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(not(target_family = "wasm"))]
 use std::sync::{Arc, OnceLock, Weak};
+#[cfg(target_family = "wasm")]
+use std::sync::{Arc, Weak};
 
 use mln_engine::camera::{
     BoundOptions, Camera, CameraCommandId, CameraDelta, CameraFitOptions, CameraOptions, CameraUpdate, Elevation,
@@ -10,34 +13,51 @@ use mln_engine::camera::{
 };
 use mln_engine::exec::event_queue::Waker;
 use mln_engine::exec::pool::Pool;
+#[cfg(not(target_family = "wasm"))]
 use mln_engine::exec::queue::TimedTask;
+use mln_engine::exec::sync::{Mutex, MutexGuard};
 use mln_engine::map::{MapEvent, MapMode, MapSnapshot};
 use mln_engine::text::GlyphCache;
 use mln_engine::text::font_face_engine::FontFaceEngine;
 use mln_engine::text::local_fonts::LocalGlyphs;
-use mln_engine::{Registry, UpdateReader};
+use mln_engine::{Registry, RendererEvents, UpdateReader};
+use mln_style::Edit;
+#[cfg(target_family = "wasm")]
+use mln_style::collections::VecMap as CameraCommandMap;
 use mln_style::error::{Error, ErrorKind};
 use mln_style::geo::LatLngBounds;
-use mln_style::hash::HashMap;
+#[cfg(not(target_family = "wasm"))]
+use mln_style::hash::HashMap as CameraCommandMap;
 use mln_style::size::Size;
 use mln_style::time::Instant;
 use mln_style::types::ProjectionDefinition;
-use mln_style::{Edit, StyleLoadError};
-use parking_lot::Mutex;
 
 use crate::camera::{self, CameraFitArea, CameraFitUpdate, TileOptions, ViewportOptions};
-use crate::completion::{Completion, Resolver};
+use crate::completion::{BoxedValue, Completion, CompletionInner, Resolver, box_result};
+#[cfg(not(target_family = "wasm"))]
+use crate::completion::{Home, ResolverInner};
 use crate::event::{EventMask, EventSource, RuntimeEvent, RuntimeEventKind};
+#[cfg(not(target_family = "wasm"))]
+use crate::feature_state::SelectorKey;
 use crate::feature_state::{FeatureState, FeatureStateSelector};
-use crate::render::{
-    Abandoner, AttachOptions, RenderSession, RenderTarget, SessionId, SessionQueue, SessionShared, Worker, worker_post,
-};
-use crate::runtime::{CoreQueue, Outbox, Runtime, RuntimeCore, RuntimeShared, post, post_at};
+#[cfg(target_family = "wasm")]
+use crate::render::Wake;
+use crate::render::{Abandoner, AttachOptions, RenderSession, RenderTarget, SessionId, SessionShared};
+#[cfg(not(target_family = "wasm"))]
+use crate::render::{ResizeKind, ResizeLanding, SessionQueue, WorkId, WorkerTask, worker_post};
+#[cfg(not(target_family = "wasm"))]
+use crate::runtime::{CoreQueue, RuntimeTask, post_task, post_task_at};
+use crate::runtime::{Outbox, Runtime, RuntimeCore, RuntimeShared};
 use crate::style::GeoJsonUpdates;
+#[cfg(not(target_family = "wasm"))]
+use crate::style::{StyleOp, execute_style_op};
 
 /// The ID of a map, unique within its runtime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MapId(pub u64);
+
+#[cfg(target_family = "wasm")]
+type MapEntryOp<'a> = dyn FnMut(&mut MapEntry, &mut Outbox) -> Result<Option<BoxedValue>, Error> + 'a;
 
 /// How to create a map.
 #[derive(Clone, Debug)]
@@ -140,19 +160,28 @@ pub(crate) struct Published {
     /// come from the same flush.
     state: Mutex<Option<PublishedState>>,
     /// The map's updates for its renderer, once the map is built.
+    #[cfg(not(target_family = "wasm"))]
     updates: OnceLock<UpdateReader>,
+    #[cfg(target_family = "wasm")]
+    updates: crate::web::WasmOnceCell<UpdateReader>,
     /// The sequence number of the last command that ran and whose changes a
     /// frame can show.
     applied: AtomicU64,
     /// The map's frame clock, once the map is built: each frame demand sets
     /// it, unless it is held.
+    #[cfg(not(target_family = "wasm"))]
     frame_clock: OnceLock<FrameClock>,
+    #[cfg(target_family = "wasm")]
+    frame_clock: crate::web::WasmOnceCell<FrameClock>,
     /// The frame samples that demands asked for, numbered from 1, and the
     /// last that the map took and a frame can show.
+    #[cfg(not(target_family = "wasm"))]
     samples_requested: AtomicU64,
+    #[cfg(not(target_family = "wasm"))]
     sampled: AtomicU64,
     /// Whether a sample is on its way to the runtime's thread, which takes
     /// the demands that ask meanwhile.
+    #[cfg(not(target_family = "wasm"))]
     sample_queued: AtomicBool,
     event_mask: AtomicU64,
     /// The still image that waits for a frame, as the
@@ -170,11 +199,13 @@ struct PublishedState {
 impl Published {
     /// The sequence number of the last command that ran and whose changes a
     /// frame can show.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn applied(&self) -> u64 {
         self.applied.load(Ordering::SeqCst)
     }
 
     /// The last frame sample that the map took and a frame can show.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn sampled(&self) -> u64 {
         self.sampled.load(Ordering::SeqCst)
     }
@@ -195,11 +226,20 @@ impl Published {
     pub(crate) fn new(event_mask: EventMask) -> Self {
         Published {
             state: Mutex::new(None),
+            #[cfg(not(target_family = "wasm"))]
             updates: OnceLock::new(),
+            #[cfg(target_family = "wasm")]
+            updates: crate::web::WasmOnceCell::new(),
             applied: AtomicU64::new(0),
+            #[cfg(not(target_family = "wasm"))]
             frame_clock: OnceLock::new(),
+            #[cfg(target_family = "wasm")]
+            frame_clock: crate::web::WasmOnceCell::new(),
+            #[cfg(not(target_family = "wasm"))]
             samples_requested: AtomicU64::new(0),
+            #[cfg(not(target_family = "wasm"))]
             sampled: AtomicU64::new(0),
+            #[cfg(not(target_family = "wasm"))]
             sample_queued: AtomicBool::new(false),
             event_mask: AtomicU64::new(event_mask.bits()),
             still_image: AtomicU64::new(0),
@@ -254,30 +294,34 @@ impl MapShared {
     /// A completion that the runtime's thread resolves, or with
     /// `discard`, one whose result is discarded, as
     /// [`Completion::discarded`] makes it.
-    fn completion<R: Send + 'static>(&self, discard: Option<fn(Error)>) -> (Completion<R>, Resolver<R>) {
+    #[cfg_attr(target_family = "wasm", expect(clippy::unused_self, reason = "reads runtime thread on native"))]
+    pub(crate) fn completion<R: Send + 'static>(&self, discard: Option<fn(Error)>) -> (Completion<R>, Resolver<R>) {
         match discard {
             Some(on_failure) => Completion::discarded(on_failure),
+            #[cfg(not(target_family = "wasm"))]
             None => self.runtime.completion(),
+            #[cfg(target_family = "wasm")]
+            None => Completion::pending(),
         }
     }
 
-    /// Numbers a command and posts it to the runtime's thread.
-    pub(crate) fn send<R: Send + 'static>(
-        &self,
-        discard: Option<fn(Error)>,
-        command: impl FnOnce(&mut RuntimeCore, &mut Outbox, MapId, u64, Resolver<R>) + Send + 'static,
-    ) -> Result<Completion<R>, Error> {
+    #[cfg(not(target_family = "wasm"))]
+    fn completion_inner(&self, discard: Option<fn(Error)>) -> (CompletionInner, ResolverInner) {
+        match discard {
+            Some(on_failure) => CompletionInner::discarded(on_failure),
+            None => CompletionInner::at(Home::Thread(self.runtime.thread())),
+        }
+    }
+
+    pub(crate) fn reserve_send(&self) -> Result<(MutexGuard<'_, u64>, MapId, u64), Error> {
         let mut sent = self.sent.lock();
         if self.released.load(Ordering::SeqCst) {
             return Err(released());
         }
         self.runtime.check_running()?;
-        let (completion, resolver) = self.completion(discard);
-        let id = self.id;
         *sent += 1;
         let sequence = *sent;
-        self.runtime.post(move |core, outbox| command(core, outbox, id, sequence, resolver));
-        Ok(completion)
+        Ok((sent, self.id, sequence))
     }
 
     /// Releases the map: no command is sent after its removal. Fails when
@@ -304,17 +348,17 @@ impl MapShared {
         if self.removed.swap(true, Ordering::SeqCst) {
             return;
         }
-        let id = self.id;
-        // A runtime that a panic stopped let go of the map already.
-        self.runtime.post_or_stopped(
-            done,
-            move |core, outbox, done| remove(core, id, done, outbox),
-            |done| {
-                if let Some(done) = done {
-                    done.resolve(Ok(()));
-                }
-            },
-        );
+        #[cfg(not(target_family = "wasm"))]
+        self.runtime.post_task(RuntimeTask::MapRemove { id: self.id, done });
+        #[cfg(target_family = "wasm")]
+        {
+            let mut done = done;
+            let id = self.id;
+            let ran = self.runtime.with_core_dyn(&mut |core, outbox| remove(core, id, done.take(), outbox));
+            if !ran && let Some(done) = done {
+                done.resolve(Ok(()));
+            }
+        }
         self.runtime.map_released();
     }
 }
@@ -362,53 +406,185 @@ impl PartialEq for Map {
 impl Eq for Map {}
 
 fn released() -> Error {
-    Error::invalid_state("the map was released")
+    crate::rt_err!(InvalidState, "the map was released")
 }
 
 pub(crate) fn style_not_loaded() -> Error {
-    Error::invalid_state("style is not loaded")
+    crate::rt_err!(InvalidState, "style is not loaded")
 }
 
 /// The error of a command whose map failed to be built, or was released
 /// while the command was on its way.
 pub(crate) fn missing_map() -> Error {
-    Error::invalid_state("the map failed to be built or was released")
+    crate::rt_err!(InvalidState, "the map failed to be built or was released")
 }
 
-/// What a render session runs with the outcome of a command it waits for.
-type Reply<T> = Box<dyn FnOnce(&mut Worker, Result<T, Error>, &mut Outbox) + Send>;
+/// Delivers [`WorkerTask::Bound`] to a render session, or `Cancelled` if the
+/// runtime stops before the bind command runs.
+#[cfg(not(target_family = "wasm"))]
+struct BindReply(Option<SessionQueue>);
 
-/// What a render session waits for from a command on the runtime's thread:
-/// `reply` runs on the session's thread with the command's outcome, or with
-/// an error if the command drops without one, as when a panic stopped the
-/// runtime.
-struct SessionReply<T: Send + 'static> {
-    queue: SessionQueue,
-    reply: Option<Reply<T>>,
-}
-
-impl<T: Send + 'static> SessionReply<T> {
-    fn new(
-        queue: SessionQueue,
-        reply: impl FnOnce(&mut Worker, Result<T, Error>, &mut Outbox) + Send + 'static,
-    ) -> Self {
-        SessionReply { queue, reply: Some(Box::new(reply)) }
+#[cfg(not(target_family = "wasm"))]
+impl BindReply {
+    fn new(queue: SessionQueue) -> Self {
+        BindReply(Some(queue))
     }
 
-    fn send(mut self, result: Result<T, Error>) {
-        if let Some(reply) = self.reply.take() {
-            worker_post(&self.queue, move |worker, outbox| reply(worker, result, outbox));
+    fn send(mut self, result: Result<(u64, UpdateReader, RendererEvents, Arc<Published>), Error>) {
+        if let Some(queue) = self.0.take() {
+            worker_post(&queue, WorkerTask::Bound(result));
         }
     }
 }
 
-impl<T: Send + 'static> Drop for SessionReply<T> {
+#[cfg(not(target_family = "wasm"))]
+impl Drop for BindReply {
     fn drop(&mut self) {
-        if let Some(reply) = self.reply.take() {
-            let error = Error::cancelled("the runtime stopped before the command ran");
-            worker_post(&self.queue, move |worker, outbox| reply(worker, Err(error), outbox));
+        if let Some(queue) = self.0.take() {
+            let error = crate::rt_err!(Cancelled, "the runtime stopped before the command ran");
+            worker_post(&queue, WorkerTask::Bound(Err(error)));
         }
     }
+}
+
+/// Payload for [`RuntimeTask::MapBindSession`].
+#[cfg(not(target_family = "wasm"))]
+pub(crate) struct BindSessionTask {
+    map_id: MapId,
+    sequence: u64,
+    id: SessionId,
+    queue: SessionQueue,
+    awaited: Arc<AtomicU64>,
+    size: Size,
+    reply: BindReply,
+}
+
+/// Posts [`WorkerTask::Finish`] on drop, whether the unbind ran on the
+/// runtime's thread, the runtime shut down first, or a panic dropped the task.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) struct FinishGuard(SessionQueue);
+
+#[cfg(not(target_family = "wasm"))]
+impl Drop for FinishGuard {
+    fn drop(&mut self) {
+        worker_post(&self.0, WorkerTask::Finish);
+    }
+}
+
+/// Delivers [`WorkerTask::ResizeResult`] to a render session, or `Cancelled`
+/// if the runtime stops before the resize command runs.
+#[cfg(not(target_family = "wasm"))]
+struct ResizeReply(Option<ResizeReplyInner>);
+
+#[cfg(not(target_family = "wasm"))]
+struct ResizeReplyInner {
+    queue: SessionQueue,
+    work: WorkId,
+    size: Size,
+    scale_factor: f64,
+    kind: ResizeKind,
+    landing: ResizeLanding,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl ResizeReply {
+    fn send(mut self, result: Result<Applied, Error>) {
+        if let Some(inner) = self.0.take() {
+            worker_post(
+                &inner.queue,
+                WorkerTask::ResizeResult {
+                    work: inner.work,
+                    size: inner.size,
+                    scale_factor: inner.scale_factor,
+                    result,
+                    kind: inner.kind,
+                    landing: inner.landing,
+                },
+            );
+        }
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Drop for ResizeReply {
+    fn drop(&mut self) {
+        if let Some(inner) = self.0.take() {
+            let error = crate::rt_err!(Cancelled, "the runtime stopped before the command ran");
+            worker_post(
+                &inner.queue,
+                WorkerTask::ResizeResult {
+                    work: inner.work,
+                    size: inner.size,
+                    scale_factor: inner.scale_factor,
+                    result: Err(error),
+                    kind: inner.kind,
+                    landing: inner.landing,
+                },
+            );
+        }
+    }
+}
+
+/// Payload for [`RuntimeTask::MapResizeForSession`].
+#[cfg(not(target_family = "wasm"))]
+pub(crate) struct ResizeForSessionTask {
+    map_id: MapId,
+    sequence: u64,
+    size: Size,
+    scale_factor: f64,
+    reply: ResizeReply,
+}
+
+/// All commands and queries dispatched to a map on the runtime's thread.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) enum MapOp {
+    WithCore(Box<dyn FnOnce(&mut mln_engine::map::Map) -> BoxedValue + Send>),
+    Resize { size: Size, scale_factor: f64 },
+    RequestRepaint,
+    BeginCommandGroup,
+    EndCommandGroup,
+    SetEventMask(EventMask),
+    RequestStillImage,
+    SetFeatureState(Box<(SelectorKey, FeatureState)>),
+    FeatureState(Box<SelectorKey>),
+    RemoveFeatureState(Box<SelectorKey>),
+    LoadStyle(StyleLoad),
+    LoadedStyleJson,
+    StyleUrl,
+    AddStyleSourceJson { source_id: String, json: String },
+    RemoveStyleSource(String),
+    AddStyleLayerJson { json: String, before_layer_id: Option<String> },
+    AddStyleLayer { layer: Box<mln_style::layer::Layer>, before_layer_id: Option<String> },
+    RemoveStyleLayer(String),
+    StyleLayerJson(String),
+    SetStyleLayerProperty { layer_id: String, name: String, json: String },
+    StyleLayerProperty { layer_id: String, name: String },
+    SetStyleRootProperty { name: String, json: String },
+    StyleRootProperty(String),
+    UpdateCamera { update: Box<CameraUpdate>, end: Option<Resolver<TransitionEnd>> },
+    ApplyCameraDelta { delta: Box<CameraDelta>, end: Option<Resolver<TransitionEnd>> },
+    CameraFor { area: CameraFitArea, options: Box<CameraFitOptions> },
+    FitCamera { area: CameraFitArea, update: Box<CameraFitUpdate>, end: Option<Resolver<TransitionEnd>> },
+    CancelCameraTransitions,
+    CancelCameraTransitionsWithId(u64),
+    Camera,
+    LatLngBoundsForCamera(Box<CameraOptions>),
+    SetBounds(Box<BoundOptions>),
+    SetFreeCameraOptions(Box<FreeCameraOptions>),
+    SetViewportOptions(Box<ViewportOptions>),
+    SetTileOptions(Box<TileOptions>),
+    SetProjectionMode(ProjectionMode),
+    DumpDebugLogs,
+    Style(StyleOp),
+}
+
+/// How [`execute_op`] resolves the command's completion after flushing.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) enum OpOutcome {
+    Applied(Result<(), Error>),
+    CameraQuery,
+    Value(Result<BoxedValue, Error>),
+    Deferred(Option<Resolver<Applied>>),
 }
 
 impl Map {
@@ -425,13 +601,176 @@ impl Map {
         Map { shared: Arc::clone(&self.shared), discard: Some(on_failure) }
     }
 
-    /// Numbers a command and posts it to the runtime's thread, with a
-    /// completion as the handle makes them.
-    pub(crate) fn post<R: Send + 'static>(
+    /// Numbers `op` and posts it to the runtime's thread.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn send_op(&self, op: MapOp) -> Result<CompletionInner, Error> {
+        let (_sent, id, sequence) = self.shared.reserve_send()?;
+        let (completion, resolver) = self.shared.completion_inner(self.discard);
+        self.shared.runtime.post_task(RuntimeTask::MapOp { id, sequence, op: Box::new(op), resolver });
+        Ok(completion)
+    }
+
+    /// Numbers an [`Applied`] command and posts it to the runtime's thread.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn send_applied(&self, op: MapOp) -> Result<Completion<Applied>, Error> {
+        self.send_op(op).map(Completion::from_inner)
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[inline(never)]
+    pub(crate) fn finish_ready_inner(&self, result: Result<BoxedValue, Error>) -> CompletionInner {
+        match self.discard {
+            Some(on_failure) => {
+                if let Err(error) = result {
+                    on_failure(error);
+                }
+                CompletionInner::discarded_ready()
+            }
+            None => CompletionInner::ready(result),
+        }
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[inline(never)]
+    fn run_entry_dyn(&self, op: &mut dyn FnMut(&mut MapEntry, &mut Outbox)) -> Result<Option<Applied>, Error> {
+        let (_sent, id, sequence) = self.shared.reserve_send()?;
+        let mut applied = None;
+        self.shared.runtime.with_core_dyn(&mut |core, outbox| {
+            let Some(entry) = begin_command(core, id, outbox) else { return };
+            op(entry, outbox);
+            if let Some(entry) = core.maps.get_mut(&id) {
+                entry.applied = sequence;
+                entry.published.applied.store(sequence, Ordering::SeqCst);
+            }
+            flush(core, id, outbox);
+            applied = core.maps.get(&id).map(MapEntry::applied);
+        });
+        Ok(applied)
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[inline(never)]
+    fn run_deferred_entry<T: Send + 'static>(
         &self,
-        command: impl FnOnce(&mut RuntimeCore, &mut Outbox, MapId, u64, Resolver<R>) + Send + 'static,
+        op: &mut dyn FnMut(&mut MapEntry, &mut Outbox, Resolver<T>),
+    ) -> Result<Completion<T>, Error> {
+        let (completion, resolver) = self.shared.completion(self.discard);
+        let mut resolver = Some(resolver);
+        let applied = self.run_entry_dyn(&mut |entry, outbox| {
+            if let Some(resolver) = resolver.take() {
+                op(entry, outbox, resolver);
+            }
+        })?;
+        if applied.is_none()
+            && let Some(resolver) = resolver.take()
+        {
+            resolver.resolve(Err(missing_map()));
+        }
+        Ok(completion)
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[inline(never)]
+    fn run_on_entry(&self, op: &mut MapEntryOp<'_>) -> Result<CompletionInner, Error> {
+        let mut outcome: Result<Option<BoxedValue>, Error> = Ok(None);
+        let applied = self.run_entry_dyn(&mut |entry, outbox| {
+            outcome = op(entry, outbox);
+        })?;
+        let result: Result<BoxedValue, Error> = match (applied, outcome) {
+            (Some(applied), Ok(None)) => Ok(Box::new(applied)),
+            (Some(_), Ok(Some(value))) => Ok(value),
+            (Some(_), Err(error)) => Err(error),
+            (None, _) => Err(missing_map()),
+        };
+        Ok(self.finish_ready_inner(result))
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[inline(never)]
+    pub(crate) fn run_applied_dyn(
+        &self,
+        op: &mut dyn FnMut(&mut MapEntry, &mut Outbox) -> Result<(), Error>,
+    ) -> Result<Completion<Applied>, Error> {
+        self.run_on_entry(&mut |entry, outbox| op(entry, outbox).map(|()| None)).map(Completion::from_inner)
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[inline(never)]
+    pub(crate) fn run_applied_fn(
+        &self,
+        op: fn(&mut MapEntry) -> Result<(), Error>,
+    ) -> Result<Completion<Applied>, Error> {
+        self.run_on_entry(&mut |entry, _| op(entry).map(|()| None)).map(Completion::from_inner)
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[inline]
+    pub(crate) fn run_applied(
+        &self,
+        mut op: impl FnMut(&mut MapEntry, &mut Outbox) -> Result<(), Error>,
+    ) -> Result<Completion<Applied>, Error> {
+        self.run_applied_dyn(&mut op)
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[inline(never)]
+    pub(crate) fn run_query_dyn(
+        &self,
+        op: &mut dyn FnMut(&mut MapEntry) -> Result<BoxedValue, Error>,
+    ) -> Result<CompletionInner, Error> {
+        self.run_on_entry(&mut |entry, _| op(entry).map(Some))
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[inline(never)]
+    pub(crate) fn run_query_fn(
+        &self,
+        op: fn(&mut MapEntry) -> Result<BoxedValue, Error>,
+    ) -> Result<CompletionInner, Error> {
+        self.run_on_entry(&mut |entry, _| op(entry).map(Some))
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[inline]
+    pub(crate) fn run_query<R: Send + 'static>(
+        &self,
+        mut op: impl FnMut(&mut MapEntry) -> Result<R, Error>,
     ) -> Result<Completion<R>, Error> {
-        self.shared.send(self.discard, command)
+        self.run_query_dyn(&mut |entry| box_result(op(entry))).map(Completion::from_inner)
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[inline(never)]
+    pub(crate) fn run_style_edit(&self, loaded_only: bool, edit: Edit) -> Result<Completion<Applied>, Error> {
+        let mut edit = Some(edit);
+        self.run_applied_dyn(&mut |entry, _| match edit.take() {
+            Some(edit) => {
+                if !loaded_only && !entry.core.style_document_loaded() {
+                    return Err(style_not_loaded());
+                }
+                apply_style_edit(&mut entry.core, loaded_only, edit)
+            }
+            None => Ok(()),
+        })
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[inline(never)]
+    pub(crate) fn run_loaded_style_dyn(
+        &self,
+        op: &mut dyn FnMut(&mut mln_style::Style) -> Result<(), Error>,
+    ) -> Result<Completion<Applied>, Error> {
+        self.run_applied_dyn(&mut |entry, _| edit_loaded_style_dyn(&mut entry.core, op))
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn discard_handler(&self) -> Option<fn(Error)> {
+        self.discard
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn runtime_shared(&self) -> &Arc<RuntimeShared> {
+        &self.shared.runtime
     }
 
     #[must_use]
@@ -505,41 +844,19 @@ impl Map {
         if self.shared.released.load(Ordering::SeqCst) {
             return Err(released());
         }
-        self.shared.published.state.lock().as_ref().map(read).ok_or_else(|| Error::invalid_state("the map isn't built"))
+        self.shared
+            .published
+            .state
+            .lock()
+            .as_ref()
+            .map(read)
+            .ok_or_else(|| crate::rt_err!(InvalidState, "the map isn't built"))
     }
 
     /// The events that the map reports, as of the last command that ran.
     #[must_use]
     pub fn event_mask(&self) -> EventMask {
         EventMask::from_bits(self.shared.published.event_mask.load(Ordering::SeqCst)).unwrap_or_default()
-    }
-
-    /// Sends a command that runs `apply` on the map's entry, and completes
-    /// with what `finish` makes of its result and the map after it.
-    pub(crate) fn send<T: 'static, R: Send + 'static>(
-        &self,
-        apply: impl FnOnce(&mut MapEntry, &mut Outbox) -> Result<T, Error> + Send + 'static,
-        finish: impl FnOnce(T, &MapEntry) -> R + Send + 'static,
-    ) -> Result<Completion<R>, Error> {
-        self.post(move |core, outbox, id, sequence, resolver| {
-            run_command(core, id, sequence, apply, finish, resolver, outbox);
-        })
-    }
-
-    /// A command that changes the map.
-    pub(crate) fn command(
-        &self,
-        apply: impl FnOnce(&mut mln_engine::map::Map) -> Result<(), Error> + Send + 'static,
-    ) -> Result<Completion<Applied>, Error> {
-        self.send(move |entry, _| apply(&mut entry.core), |(), entry| entry.applied())
-    }
-
-    /// A command that reads the map.
-    pub(crate) fn query<T: Send + 'static>(
-        &self,
-        read: impl FnOnce(&mut mln_engine::map::Map) -> Result<T, Error> + Send + 'static,
-    ) -> Result<Completion<T>, Error> {
-        self.send(move |entry, _| read(&mut entry.core), |value, _| value)
     }
 
     /// Runs `f` on the map itself, on the runtime's thread, in its place
@@ -550,7 +867,18 @@ impl Map {
         &self,
         f: impl FnOnce(&mut mln_engine::map::Map) -> R + Send + 'static,
     ) -> Result<Completion<R>, Error> {
-        self.query(move |map| Ok(f(map)))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_op(MapOp::WithCore(Box::new(move |map| Box::new(f(map))))).map(Completion::from_inner)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let mut f = Some(f);
+            self.run_query(move |entry| match f.take() {
+                Some(f) => Ok(f(&mut entry.core)),
+                None => Err(missing_map()),
+            })
+        }
     }
 
     /// Releases the map. The completion reports when the runtime has let go
@@ -598,7 +926,7 @@ impl Map {
                         held.removal = Some(resolver);
                         return Ok(completion);
                     }
-                    Some(_) => return Err(Error::invalid_state("map still has an attached render session")),
+                    Some(_) => return Err(crate::rt_err!(InvalidState, "map still has an attached render session")),
                     // The session is gone without letting go of the map.
                     None => Some((held.id, None)),
                 },
@@ -626,22 +954,29 @@ impl Map {
     pub fn resize(&self, extent: LogicalExtent) -> Result<Completion<Applied>, Error> {
         let LogicalExtent { size, scale_factor } = extent;
         if self.shared.session.lock().is_some() {
-            return Err(Error::invalid_state("the map has a render session: resize the session instead"));
+            return Err(crate::rt_err!(InvalidState, "the map has a render session: resize the session instead"));
         }
         if size.is_empty() {
-            return Err(Error::invalid_argument("logical size dimensions must be positive"));
+            return Err(crate::rt_err!(InvalidArgument, "logical size dimensions must be positive"));
         }
         if !scale_factor.is_finite() || scale_factor <= 0.0 {
-            return Err(Error::invalid_argument(format!("scale factor {scale_factor} isn't finite and positive")));
+            return Err(crate::rt_err!(InvalidArgument, "scale factor {scale_factor} isn't finite and positive"));
         }
         // The scale factor that a session attached later renders at.
         self.shared.scale_factor.store(scale_factor.to_bits(), Ordering::SeqCst);
-        self.command(move |map| {
-            if map.snapshot().view.extent.size != size {
-                map.set_size(size)?;
-            }
-            map.set_pixel_ratio(scale_factor as f32)
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::Resize { size, scale_factor })
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_applied(move |entry, _| {
+                if entry.core.snapshot().view.extent.size != size {
+                    entry.core.set_size(size)?;
+                }
+                entry.core.set_pixel_ratio(scale_factor as f32)
+            })
+        }
     }
 
     /// Renders a new frame of a continuous map, even when nothing changed.
@@ -649,12 +984,19 @@ impl Map {
     /// static or tile map, which renders only still images.
     pub fn request_repaint(&self) -> Result<Completion<Applied>, Error> {
         if self.shared.mode != MapMode::Continuous {
-            return Err(Error::invalid_state("map is not in continuous mode"));
+            return Err(crate::rt_err!(InvalidState, "map is not in continuous mode"));
         }
-        self.command(|map| {
-            map.trigger_repaint();
-            Ok(())
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::RequestRepaint)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_applied_fn(|entry| {
+                entry.core.trigger_repaint();
+                Ok(())
+            })
+        }
     }
 
     /// Holds the map's changes back from rendering until the matching
@@ -662,17 +1004,31 @@ impl Map {
     /// the same frame. Groups nest, and the changes show when the outermost
     /// group ends.
     pub fn begin_command_group(&self) -> Result<Completion<Applied>, Error> {
-        self.command(|map| {
-            map.begin_command_group();
-            Ok(())
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::BeginCommandGroup)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_applied_fn(|entry| {
+                entry.core.begin_command_group();
+                Ok(())
+            })
+        }
     }
 
     /// Ends the group that [`begin_command_group`](Self::begin_command_group)
     /// began. Completes with [`ErrorKind::InvalidState`](mln_style::error::ErrorKind)
     /// when no group is open.
     pub fn end_command_group(&self) -> Result<Completion<Applied>, Error> {
-        self.command(mln_engine::map::Map::end_command_group)
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::EndCommandGroup)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_applied_fn(|entry| entry.core.end_command_group())
+        }
     }
 
     /// Begins a command group that ends when the guard drops, or with
@@ -684,17 +1040,21 @@ impl Map {
 
     /// Selects the events that the map reports.
     pub fn set_event_mask(&self, mask: EventMask) -> Result<Completion<Applied>, Error> {
-        self.send(
-            move |entry, _| {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::SetEventMask(mask))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_applied(move |entry, _| {
                 if entry.mask != mask {
                     entry.mask = mask;
                     entry.published.event_mask.store(mask.bits(), Ordering::SeqCst);
                     entry.core.record_change();
                 }
                 Ok(())
-            },
-            |(), entry| entry.applied(),
-        )
+            })
+        }
     }
 
     // MARK: - Rendering
@@ -778,33 +1138,31 @@ impl Map {
     /// first.
     pub fn request_still_image(&self) -> Result<Completion<()>, Error> {
         if self.shared.mode == MapMode::Continuous {
-            return Err(Error::invalid_state("the map is not in static or tile mode"));
+            return Err(crate::rt_err!(InvalidState, "the map is not in static or tile mode"));
         }
-        self.post(move |core, outbox, id, sequence, resolver| {
-            if !core.maps.contains_key(&id) {
-                return outbox.resolve(resolver, Err(missing_map()));
-            }
-            apply_command(
-                core,
-                id,
-                sequence,
-                outbox,
-                move |entry, outbox| {
-                    if entry.pending_still.is_some() {
-                        let error = Error::invalid_state("the map is rendering a still image already");
-                        return outbox.resolve(resolver, Err(error));
-                    }
-                    // The group holds back the update that the image needs.
-                    if entry.core.command_group_depth() > 0 {
-                        let error = Error::invalid_state("a still image can't render while a command group is open");
-                        return outbox.resolve(resolver, Err(error));
-                    }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_op(MapOp::RequestStillImage).map(Completion::from_inner)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_deferred_entry(&mut |entry, outbox, resolver| {
+                if entry.pending_still.is_some() {
+                    outbox.resolve(
+                        resolver,
+                        Err(crate::rt_err!(InvalidState, "the map is rendering a still image already")),
+                    );
+                } else if entry.core.command_group_depth() > 0 {
+                    outbox.resolve(
+                        resolver,
+                        Err(crate::rt_err!(InvalidState, "a still image can't render while a command group is open")),
+                    );
+                } else {
                     let refused = entry.core.render_still().err().map(|error| Err(still_image_error(error)));
                     entry.pending_still = Some(PendingStill { resolver, refused });
-                },
-                |_, (), _, _| {},
-            );
-        })
+                }
+            })
+        }
     }
 
     /// Whether the map was released or disposed.
@@ -812,6 +1170,7 @@ impl Map {
         self.shared.released.load(Ordering::SeqCst)
     }
 
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn runtime_thread(&self) -> std::thread::ThreadId {
         self.shared.runtime.thread()
     }
@@ -848,6 +1207,7 @@ impl Map {
 
     /// How many worker instances behind the worker codec the tile workers
     /// of a session's renderer run in, or 0 for the runtime's pool.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn tile_worker_instances(&self) -> usize {
         self.shared.runtime.tile_worker_instances.load(Ordering::SeqCst)
     }
@@ -897,13 +1257,6 @@ impl Map {
         &self.shared.runtime.registry
     }
 
-    /// The standalone WebAssembly plugins forwarded to the map's tile worker
-    /// Web Workers.
-    #[cfg(target_family = "wasm")]
-    pub(crate) fn web_plugins(&self) -> crate::web::tile_workers::WebPluginsHandle {
-        self.shared.runtime.web_plugins.clone()
-    }
-
     /// Reserves the map for the session `id`.
     pub(crate) fn claim_session(&self, id: SessionId, session: Weak<SessionShared>) -> Result<(), Error> {
         let mut claim = self.shared.session.lock();
@@ -911,7 +1264,7 @@ impl Map {
             return Err(released());
         }
         if claim.is_some() {
-            return Err(Error::invalid_state("the map already has an attached render session"));
+            return Err(crate::rt_err!(InvalidState, "the map already has an attached render session"));
         }
         *claim = Some(SessionClaim { id, session, removal: None });
         Ok(())
@@ -933,6 +1286,7 @@ impl Map {
     /// `queue`, to the map: it sizes the map to `size`, and hands the
     /// session the map's updates. The map tells the session of the commands
     /// it runs from `awaited` on.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn bind_session(
         &self,
         id: SessionId,
@@ -940,62 +1294,72 @@ impl Map {
         awaited: Arc<AtomicU64>,
         size: Size,
     ) -> Result<(), Error> {
-        let reply = SessionReply::new(queue.clone(), |worker, bound, outbox| match bound {
-            Ok((sequence, reader, events, published)) => worker.bound(sequence, reader, events, published, outbox),
-            Err(error) => worker.bind_failed(error, outbox),
-        });
-        let sent = self.shared.send(Some(drop), move |core, outbox, map_id, sequence, resolver: Resolver<()>| {
-            drop(resolver);
-            if !core.maps.contains_key(&map_id) {
-                return reply.send(Err(missing_map()));
+        let (_sent, map_id, sequence) = self.shared.reserve_send()?;
+        let reply = BindReply::new(queue.clone());
+        self.shared.runtime.post_task(RuntimeTask::MapBindSession(BindSessionTask {
+            map_id,
+            sequence,
+            id,
+            queue,
+            awaited,
+            size,
+            reply,
+        }));
+        Ok(())
+    }
+
+    /// Directly binds the session `id` to this map on single-threaded `wasm32`.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn bind_session_now(
+        &self,
+        id: SessionId,
+        size: Size,
+        still_wake: Wake,
+    ) -> Result<(UpdateReader, RendererEvents, Arc<Published>), Error> {
+        let mut still_wake = Some(still_wake);
+        let mut out = None;
+        self.run_entry_dyn(&mut |entry, _| {
+            if let Some(still_wake) = still_wake.take() {
+                entry.session = Some(SessionLink { id, still_wake });
             }
-            let link = SessionLink { id, queue, awaited };
-            apply_command(
-                core,
-                map_id,
-                sequence,
-                outbox,
-                move |entry, _| {
-                    entry.session = Some(link);
-                    let resized = entry.core.set_size(size);
-                    (resized, entry.core.update_reader(), entry.core.renderer_events(), Arc::clone(&entry.published))
-                },
-                move |_, (resized, reader, events, published), _, _| {
-                    reply.send(resized.map(|()| (sequence, reader, events, published)));
-                },
-            );
-        });
-        sent.map(drop)
+            let resized = entry.core.set_size(size);
+            let reader = entry.core.update_reader();
+            let events = entry.core.renderer_events();
+            let published = Arc::clone(&entry.published);
+            out = Some(resized.map(|()| (reader, events, published)));
+        })?;
+        out.unwrap_or_else(|| Err(missing_map()))
     }
 
     /// Unbinds the session `id` from the map on the runtime's thread, after
     /// the commands sent before.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn unbind_session(&self, id: SessionId) {
+        self.shared.runtime.post_task_if_live(RuntimeTask::MapUnbindSession {
+            map_id: self.shared.id,
+            id,
+            finish: None,
+        });
+    }
+
+    /// Directly unbinds the session `id` from this map on single-threaded `wasm32`.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn unbind_session_now(&self, id: SessionId) {
         let map_id = self.shared.id;
-        // A runtime that shut down has no map to unbind from.
-        self.shared.runtime.post_or((), move |core, _, ()| unbind(core, map_id, id), |()| {});
+        let _ = self.shared.runtime.with_core_dyn(&mut |core, _outbox| unbind(core, map_id, id));
     }
 
     /// Unbinds the session `id` as [`unbind_session`](Self::unbind_session)
-    /// does, then runs `then` on the session's thread.
-    pub(crate) fn unbind_session_then(
-        &self,
-        id: SessionId,
-        queue: SessionQueue,
-        then: impl FnOnce(&mut Worker, &mut Outbox) + Send + 'static,
-    ) {
-        let map_id = self.shared.id;
-        let reply = SessionReply::new(queue, move |worker, _: Result<(), Error>, outbox| then(worker, outbox));
+    /// does, then posts [`WorkerTask::Finish`] to `queue`.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn unbind_session_and_finish(&self, id: SessionId, queue: SessionQueue) {
         // A runtime that shut down or stopped has no map to unbind from, and
-        // the reply's drop runs `then`.
-        self.shared.runtime.post_or(
-            reply,
-            move |core, _, reply| {
-                unbind(core, map_id, id);
-                reply.send(Ok(()));
-            },
-            drop,
-        );
+        // `FinishGuard`'s drop posts `WorkerTask::Finish`.
+        self.shared.runtime.post_task_if_live(RuntimeTask::MapUnbindSession {
+            map_id: self.shared.id,
+            id,
+            finish: Some(FinishGuard(queue)),
+        });
     }
 
     /// For a frame demanded now: sets the map's frame clock, which its
@@ -1003,6 +1367,7 @@ impl Map {
     /// an animation runs, has the map sample it at this time. Returns the
     /// sample that the frame waits for, or 0 for none. The demands that ask
     /// before the runtime's thread takes a sample share it.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn frame_demanded(&self) -> u64 {
         let published = &self.shared.published;
         if let Some(clock) = published.frame_clock.get() {
@@ -1015,51 +1380,71 @@ impl Map {
         }
         let sample = published.samples_requested.fetch_add(1, Ordering::SeqCst) + 1;
         if !published.sample_queued.swap(true, Ordering::SeqCst) {
-            let id = self.shared.id;
-            self.shared.runtime.post_apart(move |core, outbox| sample_frame(core, id, outbox));
+            self.shared.runtime.post_task_apart(RuntimeTask::MapSampleFrame(self.shared.id));
         }
         sample
     }
 
+    /// Sets the map's frame clock and synchronously samples running animations
+    /// on single-threaded `wasm32`.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn sample_frame_now(&self) {
+        let published = &self.shared.published;
+        if let Some(clock) = published.frame_clock.get() {
+            clock.set(Some(Instant::now()));
+        }
+        if self.shared.mode != MapMode::Continuous || !published.animating() {
+            return;
+        }
+        let id = self.shared.id;
+        let _ = self.shared.runtime.with_core_dyn(&mut |core, outbox| {
+            let Some(entry) = begin_command(core, id, outbox) else { return };
+            entry.core.sample_frame();
+            flush(core, id, outbox);
+        });
+    }
+
     /// Sends a command that resizes the map to `size` at `scale_factor`,
-    /// then runs `resize` with its outcome on the thread of the session that
-    /// `queue` runs, before the session learns of any later command.
+    /// then posts [`WorkerTask::ResizeResult`] with its outcome to `queue`,
+    /// before the session learns of any later command.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn resize_for_session(
         &self,
+        work: WorkId,
         size: Size,
         scale_factor: f64,
         queue: SessionQueue,
-        resize: impl FnOnce(&mut Worker, Result<Applied, Error>, &mut Outbox) + Send + 'static,
+        kind: ResizeKind,
+        landing: ResizeLanding,
     ) -> Result<(), Error> {
         // The scale factor that a session attached later renders at.
         self.shared.scale_factor.store(scale_factor.to_bits(), Ordering::SeqCst);
-        let reply = SessionReply::new(queue, resize);
-        let sent = self.shared.send(Some(drop), move |core, outbox, id, sequence, resolver: Resolver<()>| {
-            drop(resolver);
-            if !core.maps.contains_key(&id) {
-                return reply.send(Err(missing_map()));
+        let (_sent, map_id, sequence) = self.shared.reserve_send()?;
+        let reply = ResizeReply(Some(ResizeReplyInner { queue, work, size, scale_factor, kind, landing }));
+        self.shared.runtime.post_task(RuntimeTask::MapResizeForSession(ResizeForSessionTask {
+            map_id,
+            sequence,
+            size,
+            scale_factor,
+            reply,
+        }));
+        Ok(())
+    }
+
+    /// Directly resizes the map for an attached session on single-threaded `wasm32`.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn resize_for_session_now(&self, size: Size, scale_factor: f64) -> Result<Applied, Error> {
+        self.shared.scale_factor.store(scale_factor.to_bits(), Ordering::SeqCst);
+        let mut resized = Ok(());
+        let applied = self.run_entry_dyn(&mut |entry, _| {
+            let pixel_ratio = scale_factor as f32;
+            let extent = entry.core.snapshot().view.extent;
+            if extent.size != size || extent.scale_factor != f64::from(pixel_ratio) {
+                resized = entry.core.set_size(size).and_then(|()| entry.core.set_pixel_ratio(pixel_ratio));
             }
-            apply_command(
-                core,
-                id,
-                sequence,
-                outbox,
-                move |entry, _| {
-                    // A host may hand the session the target it has, such as
-                    // on every frame. That changes nothing, so it publishes
-                    // no update, which a demand sent before would draw.
-                    let pixel_ratio = scale_factor as f32;
-                    let extent = entry.core.snapshot().view.extent;
-                    if extent.size == size && extent.scale_factor == f64::from(pixel_ratio) {
-                        return Ok(());
-                    }
-                    entry.core.set_size(size)?;
-                    entry.core.set_pixel_ratio(pixel_ratio)
-                },
-                move |_, resized, applied, _| reply.send(resized.map(|()| applied)),
-            );
-        });
-        sent.map(drop)
+        })?;
+        resized?;
+        applied.ok_or_else(missing_map)
     }
 
     // MARK: - Feature state
@@ -1088,11 +1473,21 @@ impl Map {
         state: FeatureState,
     ) -> Result<Completion<Applied>, Error> {
         let key = selector.key(true)?;
-        self.command(move |map| {
-            let feature_id = key.feature_id.as_deref().unwrap_or_default();
-            map.set_feature_state(&key.source_id, Some(&key.source_layer_id), feature_id, state);
-            Ok(())
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::SetFeatureState(Box::new((key, state))))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let mut state = Some(state);
+            self.run_applied(move |entry, _| {
+                if let Some(state) = state.take() {
+                    let feature_id = key.feature_id.as_deref().unwrap_or_default();
+                    entry.core.set_feature_state(&key.source_id, Some(&key.source_layer_id), feature_id, state);
+                }
+                Ok(())
+            })
+        }
     }
 
     /// The state of the feature that `selector` names, empty when it has
@@ -1100,10 +1495,17 @@ impl Map {
     /// for a selector without a feature.
     pub fn feature_state(&self, selector: &FeatureStateSelector) -> Result<Completion<FeatureState>, Error> {
         let key = selector.key(true)?;
-        self.query(move |map| {
-            let feature_id = key.feature_id.as_deref().unwrap_or_default();
-            Ok(map.feature_state(&key.source_id, Some(&key.source_layer_id), feature_id))
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_op(MapOp::FeatureState(Box::new(key))).map(Completion::from_inner)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_query(move |entry| {
+                let feature_id = key.feature_id.as_deref().unwrap_or_default();
+                Ok(entry.core.feature_state(&key.source_id, Some(&key.source_layer_id), feature_id))
+            })
+        }
     }
 
     /// Removes the state that `selector` selects: one key of a feature, all
@@ -1115,64 +1517,101 @@ impl Map {
     /// without a feature.
     pub fn remove_feature_state(&self, selector: &FeatureStateSelector) -> Result<Completion<Applied>, Error> {
         let key = selector.key(false)?;
-        self.command(move |map| {
-            map.remove_feature_state(
-                &key.source_id,
-                Some(&key.source_layer_id),
-                key.feature_id.as_deref(),
-                key.state_key.as_deref(),
-            );
-            Ok(())
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::RemoveFeatureState(Box::new(key)))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_applied(move |entry, _| {
+                entry.core.remove_feature_state(
+                    &key.source_id,
+                    Some(&key.source_layer_id),
+                    key.feature_id.as_deref(),
+                    key.state_key.as_deref(),
+                );
+                Ok(())
+            })
+        }
     }
 
     // MARK: - Style
 
+    #[cfg(target_family = "wasm")]
+    #[inline(never)]
+    fn load_style_direct(&self, load: StyleLoad) -> Result<Completion<Applied>, Error> {
+        let mut load = Some(load);
+        self.run_deferred_entry(&mut |entry, outbox, resolver| {
+            let Some(load) = load.take() else { return };
+            let from_json = matches!(load, StyleLoad::Json(_));
+            if let Some(previous) = entry.pending_style.replace(PendingStyle { resolver, from_json }) {
+                outbox.resolve(previous.resolver, Err(crate::rt_err!(Cancelled, "another style load started")));
+            }
+            match load {
+                StyleLoad::Url(url) => entry.core.load_style_url(&url),
+                StyleLoad::Json(json) => entry.core.load_style_json(&json),
+            }
+        })
+    }
+
     /// Loads the map's style from `url`.
-    ///
-    /// Completes once the style document has loaded and parsed, with
-    /// [`ErrorKind::Failed`](mln_style::error::ErrorKind) when it fails to, and with
-    /// [`ErrorKind::Cancelled`](mln_style::error::ErrorKind) when another style load
-    /// starts or the map is released first. The style's sources, sprites and
-    /// glyphs then load in the background. Commands that change the style
-    /// fail with [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) until the
-    /// document has parsed.
     pub fn set_style_url(&self, url: impl Into<String>) -> Result<Completion<Applied>, Error> {
         let url = url.into();
         if url.is_empty() {
-            return Err(Error::invalid_argument("style URL must not be empty"));
+            return Err(crate::rt_err!(InvalidArgument, "style URL must not be empty"));
         }
-        self.load_style(StyleLoad::Url(url))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::LoadStyle(StyleLoad::Url(url)))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.load_style_direct(StyleLoad::Url(url))
+        }
     }
 
-    /// Loads the map's style from JSON text. Completes as
-    /// [`set_style_url`](Self::set_style_url) does, once the style has
-    /// parsed, but with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind)
-    /// for JSON that isn't a valid style. A style that fails to parse leaves
-    /// the map's style as it was.
+    /// Loads the map's style from JSON text.
     pub fn set_style_json(&self, json: impl Into<String>) -> Result<Completion<Applied>, Error> {
         let json = json.into();
         if json.is_empty() {
-            return Err(Error::invalid_argument("style JSON must not be empty"));
+            return Err(crate::rt_err!(InvalidArgument, "style JSON must not be empty"));
         }
-        self.load_style(StyleLoad::Json(json))
-    }
-
-    fn load_style(&self, load: StyleLoad) -> Result<Completion<Applied>, Error> {
-        self.post(move |core, outbox, id, sequence, resolver| {
-            load_style(core, id, sequence, load, resolver, outbox);
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::LoadStyle(StyleLoad::Json(json)))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.load_style_direct(StyleLoad::Json(json))
+        }
     }
 
     /// The JSON of the style that the map loaded, without the changes made
     /// since.
     pub fn loaded_style_json(&self) -> Result<Completion<String>, Error> {
-        self.query(|map| Ok(map.style().json().to_owned()))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_op(MapOp::LoadedStyleJson).map(Completion::from_inner)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_query_fn(|entry| Ok(Box::new(entry.core.style().json().to_owned()))).map(Completion::from_inner)
+        }
     }
 
     /// The URL of the map's style, or `None` for a style loaded from JSON.
     pub fn style_url(&self) -> Result<Completion<Option<String>>, Error> {
-        self.query(|map| Ok(map.style_url().filter(|url| !url.is_empty()).map(str::to_owned)))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_op(MapOp::StyleUrl).map(Completion::from_inner)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_query_fn(|entry| {
+                Ok(Box::new(entry.core.style_url().filter(|url| !url.is_empty()).map(str::to_owned)))
+            })
+            .map(Completion::from_inner)
+        }
     }
 
     /// Adds a source to the style from its JSON. See
@@ -1182,74 +1621,112 @@ impl Map {
         source_id: impl Into<String>,
         json: impl Into<String>,
     ) -> Result<Completion<Applied>, Error> {
-        let (source_id, json) = (source_id.into(), json.into());
-        self.command(move |map| map.add_source_json(&source_id, &json))
+        let source_id = source_id.into();
+        let json = json.into();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::AddStyleSourceJson { source_id, json })
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_applied(move |entry, _| entry.core.add_source_json(&source_id, &json))
+        }
     }
 
-    /// Removes a source from the style. Completes with
-    /// [`ErrorKind::NotFound`](mln_style::error::ErrorKind) when the style has no
-    /// such source, and [`ErrorKind::InvalidState`](mln_style::error::ErrorKind)
-    /// when a layer uses it or the style isn't loaded. The source's features
-    /// lose their state.
+    /// Removes a source from the style.
     pub fn remove_style_source(&self, source_id: impl Into<String>) -> Result<Completion<Applied>, Error> {
         let source_id = source_id.into();
-        self.send(
-            move |entry, _| {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::RemoveStyleSource(source_id))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_applied(move |entry, _| {
                 let map = &mut entry.core;
                 if !map.style_document_loaded() {
                     return Err(style_not_loaded());
                 }
                 if map.source(&source_id).is_none() {
-                    return Err(Error::not_found(format!("source \"{source_id}\" does not exist")));
+                    return Err(crate::rt_err!(NotFound, "source \"{source_id}\" does not exist"));
                 }
-                if let Some(layer) = map.style().layers().find(|layer| layer.source_id() == source_id) {
-                    let message = format!("source \"{source_id}\" is used by layer \"{}\"", layer.id());
-                    return Err(Error::invalid_state(message));
+                if map.style().layers().any(|layer| layer.source_id() == source_id) {
+                    return Err(crate::rt_err!(InvalidState, "source \"{source_id}\" is used by layer"));
                 }
                 map.remove_source(&source_id);
                 entry.core.remove_source_feature_state(&source_id);
                 Ok(())
-            },
-            |(), entry| entry.applied(),
-        )
+            })
+        }
     }
 
     /// Adds a layer to the style from its JSON, below `before_layer_id` or
     /// above every layer. See `Style::add_layer_json` for the errors.
+    #[cfg_attr(target_family = "wasm", expect(clippy::needless_pass_by_value, reason = "public API matches native"))]
     pub fn add_style_layer_json(
         &self,
         json: impl Into<String>,
         before_layer_id: Option<String>,
     ) -> Result<Completion<Applied>, Error> {
         let json = json.into();
-        self.command(move |map| map.edit_loaded_style(|style| style.add_layer_json(&json, before_layer_id.as_deref())))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::AddStyleLayerJson { json, before_layer_id })
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_loaded_style_dyn(&mut |style| style.add_layer_json(&json, before_layer_id.as_deref()))
+        }
     }
 
     /// Adds `layer` to the style, below `before_layer_id` or above every
     /// layer, such as one of a type that isn't made from JSON. See
     /// `Style::add_layer` for the errors.
+    #[cfg_attr(target_family = "wasm", expect(clippy::needless_pass_by_value, reason = "public API matches native"))]
     pub fn add_style_layer(
         &self,
         layer: mln_style::layer::Layer,
         before_layer_id: Option<String>,
     ) -> Result<Completion<Applied>, Error> {
-        self.command(move |map| map.edit_loaded_style(|style| style.add_layer(layer, before_layer_id.as_deref())))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::AddStyleLayer { layer: Box::new(layer), before_layer_id })
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let mut layer = Some(layer);
+            self.run_loaded_style_dyn(&mut |style| match layer.take() {
+                Some(layer) => style.add_layer(layer, before_layer_id.as_deref()),
+                None => Ok(()),
+            })
+        }
     }
 
-    /// Removes a layer from the style. Completes with
-    /// [`ErrorKind::NotFound`](mln_style::error::ErrorKind) when the style has no
-    /// such layer, and [`ErrorKind::InvalidState`](mln_style::error::ErrorKind)
-    /// while the style isn't loaded.
+    /// Removes a layer from the style.
     pub fn remove_style_layer(&self, layer_id: impl Into<String>) -> Result<Completion<Applied>, Error> {
         let layer_id = layer_id.into();
-        self.command(move |map| map.edit_loaded_style(|style| style.apply(Edit::RemoveLayer(layer_id))))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::RemoveStyleLayer(layer_id))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_style_edit(true, Edit::RemoveLayer(layer_id))
+        }
     }
 
     /// A layer of the style as JSON, or `None` when the style has no such
     /// layer.
     pub fn style_layer_json(&self, layer_id: impl Into<String>) -> Result<Completion<Option<String>>, Error> {
         let layer_id = layer_id.into();
-        self.query(move |map| Ok(map.style().layer_json(&layer_id)))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_op(MapOp::StyleLayerJson(layer_id)).map(Completion::from_inner)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_query(move |entry| Ok(entry.core.style().layer_json(&layer_id)))
+        }
     }
 
     /// Sets a property of a layer to a JSON value. See
@@ -1260,8 +1737,17 @@ impl Map {
         name: impl Into<String>,
         json: impl Into<String>,
     ) -> Result<Completion<Applied>, Error> {
-        let (layer_id, name, json) = (layer_id.into(), name.into(), json.into());
-        self.command(move |map| map.edit_loaded_style(|style| style.set_layer_property_json(&layer_id, &name, &json)))
+        let layer_id = layer_id.into();
+        let name = name.into();
+        let json = json.into();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::SetStyleLayerProperty { layer_id, name, json })
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_loaded_style_dyn(&mut |style| style.set_layer_property_json(&layer_id, &name, &json))
+        }
     }
 
     /// A property of a layer as JSON, or `None` when the layer doesn't set
@@ -1271,8 +1757,16 @@ impl Map {
         layer_id: impl Into<String>,
         name: impl Into<String>,
     ) -> Result<Completion<Option<String>>, Error> {
-        let (layer_id, name) = (layer_id.into(), name.into());
-        self.query(move |map| map.style().layer_property_json(&layer_id, &name))
+        let layer_id = layer_id.into();
+        let name = name.into();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_op(MapOp::StyleLayerProperty { layer_id, name }).map(Completion::from_inner)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_query(move |entry| entry.core.style().layer_property_json(&layer_id, &name))
+        }
     }
 
     /// Sets a root property of the style to a JSON value, without
@@ -1283,51 +1777,64 @@ impl Map {
         name: impl Into<String>,
         json: impl Into<String>,
     ) -> Result<Completion<Applied>, Error> {
-        let (name, json) = (name.into(), json.into());
-        self.command(move |map| map.edit_loaded_style(|style| style.set_root_property_json(&name, &json)))
+        let name = name.into();
+        let json = json.into();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::SetStyleRootProperty { name, json })
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_loaded_style_dyn(&mut |style| style.set_root_property_json(&name, &json))
+        }
     }
 
     /// A root property of the style as JSON, or `None` when neither the
     /// style nor the map sets it. See `Style::root_property_json`.
     pub fn style_root_property(&self, name: impl Into<String>) -> Result<Completion<Option<String>>, Error> {
         let name = name.into();
-        self.query(move |map| map.style().root_property_json(&name))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_op(MapOp::StyleRootProperty(name)).map(Completion::from_inner)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_query(move |entry| entry.core.style().root_property_json(&name))
+        }
     }
 
     // MARK: - Camera
 
-    /// A command that moves the camera: `apply` starts a camera command,
-    /// whose end nobody waits for.
-    fn camera_command(
-        &self,
-        apply: impl FnOnce(&mut mln_engine::map::Map) -> Result<CameraCommandId, Error> + Send + 'static,
-    ) -> Result<Completion<Applied>, Error> {
-        self.send_camera(apply, None)
-    }
-
-    /// A command that moves the camera, whose end `on_end` receives. `on_end`
-    /// is in place before the command is sent, so it runs on the runtime's
-    /// thread, or on this one with
-    /// [`ErrorKind::Cancelled`](mln_style::error::ErrorKind) when the send fails.
-    fn camera_command_then(
-        &self,
-        apply: impl FnOnce(&mut mln_engine::map::Map) -> Result<CameraCommandId, Error> + Send + 'static,
-        on_end: impl FnOnce(Result<TransitionEnd, Error>) + Send + 'static,
-    ) -> Result<Completion<Applied>, Error> {
+    #[cfg_attr(target_family = "wasm", expect(clippy::unused_self, reason = "uses runtime thread on native"))]
+    #[inline(never)]
+    fn end_resolver_erased(&self, on_end: crate::completion::ErasedCallback) -> Resolver<TransitionEnd> {
+        #[cfg(not(target_family = "wasm"))]
         let (ended, end) = self.shared.runtime.completion();
-        ended.on_complete(on_end);
-        self.send_camera(apply, Some(end))
+        #[cfg(target_family = "wasm")]
+        let (ended, end) = Completion::<TransitionEnd>::pending();
+        ended.on_complete_erased(on_end);
+        end
     }
 
-    /// Sends a camera command, and `end`, if any, the command's end: a
-    /// failure ends it as cancelled.
-    fn send_camera(
+    fn end_resolver(
         &self,
-        apply: impl FnOnce(&mut mln_engine::map::Map) -> Result<CameraCommandId, Error> + Send + 'static,
+        on_end: impl FnOnce(Result<TransitionEnd, Error>) + Send + 'static,
+    ) -> Resolver<TransitionEnd> {
+        self.end_resolver_erased(crate::completion::erase_callback(on_end))
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[inline(never)]
+    fn run_camera_command(
+        &self,
+        run: &mut dyn FnMut(&mut mln_engine::map::Map) -> Result<CameraCommandId, Error>,
         end: Option<Resolver<TransitionEnd>>,
     ) -> Result<Completion<Applied>, Error> {
-        self.send(
-            move |entry, outbox| match (apply(&mut entry.core), end) {
+        let mut end = end;
+        self.run_applied_dyn(&mut |entry, outbox| {
+            let result = run(&mut entry.core);
+            let end = end.take();
+            match (result, end) {
                 (Ok(command), Some(end)) => {
                     entry.camera_commands.insert(command, end);
                     Ok(())
@@ -1342,168 +1849,281 @@ impl Map {
                     }
                     Err(error)
                 }
-            },
-            |(), entry| entry.applied(),
-        )
+            }
+        })
+    }
+
+    #[cfg_attr(target_family = "wasm", expect(clippy::needless_pass_by_value, reason = "public API matches native"))]
+    #[inline(never)]
+    fn update_camera_inner(
+        &self,
+        update: CameraUpdate,
+        end: Option<Resolver<TransitionEnd>>,
+    ) -> Result<Completion<Applied>, Error> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::UpdateCamera { update: Box::new(update), end })
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_camera_command(&mut |map| Ok(map.update_camera(&update)), end)
+        }
     }
 
     /// Moves the camera to absolute values, by a jump, an ease or a flight.
     pub fn update_camera(&self, update: CameraUpdate) -> Result<Completion<Applied>, Error> {
-        self.camera_command(move |map| Ok(map.update_camera(&update)))
+        self.update_camera_inner(update, None)
     }
 
     /// Moves the camera as [`update_camera`](Self::update_camera) does, and
-    /// calls `on_end` with how the change ended, on the runtime's thread:
-    /// once the map has published the snapshot that shows where the change
-    /// left the camera, whose generation the end reports, and before the
-    /// returned completion when the change ends within the command. A
-    /// command that fails ends as cancelled, and one that the map's release
-    /// ends as closed, with generation 0. `on_end` runs on this thread only
-    /// with [`ErrorKind::Cancelled`](mln_style::error::ErrorKind), when the send
-    /// fails.
+    /// calls `on_end` with how the change ended.
     pub fn update_camera_then(
         &self,
         update: CameraUpdate,
         on_end: impl FnOnce(Result<TransitionEnd, Error>) + Send + 'static,
     ) -> Result<Completion<Applied>, Error> {
-        self.camera_command_then(move |map| Ok(map.update_camera(&update)), on_end)
+        let end = Some(self.end_resolver(on_end));
+        self.update_camera_inner(update, end)
+    }
+
+    #[cfg_attr(target_family = "wasm", expect(clippy::needless_pass_by_value, reason = "public API matches native"))]
+    #[inline(never)]
+    fn apply_camera_delta_inner(
+        &self,
+        delta: CameraDelta,
+        end: Option<Resolver<TransitionEnd>>,
+    ) -> Result<Completion<Applied>, Error> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::ApplyCameraDelta { delta: Box::new(delta), end })
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_camera_command(
+                &mut |map| {
+                    map.apply_camera_delta(&delta).map_err(|error| {
+                        let _ = error;
+                        crate::rt_err!(InvalidArgument, "{error}")
+                    })
+                },
+                end,
+            )
+        }
     }
 
     /// Moves the camera relative to where it is, as a gesture does.
-    /// Completes with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for
-    /// a delta that the camera can't apply.
     pub fn apply_camera_delta(&self, delta: CameraDelta) -> Result<Completion<Applied>, Error> {
-        self.camera_command(move |map| {
-            map.apply_camera_delta(&delta).map_err(|error| Error::invalid_argument(error.to_string()))
-        })
+        self.apply_camera_delta_inner(delta, None)
     }
 
     /// Applies `delta` as [`apply_camera_delta`](Self::apply_camera_delta)
-    /// does, and calls `on_end` with how the change ended, as
-    /// [`update_camera_then`](Self::update_camera_then) does.
+    /// does, and calls `on_end` with how the change ended.
     pub fn apply_camera_delta_then(
         &self,
         delta: CameraDelta,
         on_end: impl FnOnce(Result<TransitionEnd, Error>) + Send + 'static,
     ) -> Result<Completion<Applied>, Error> {
-        self.camera_command_then(
-            move |map| map.apply_camera_delta(&delta).map_err(|error| Error::invalid_argument(error.to_string())),
-            on_end,
-        )
+        let end = Some(self.end_resolver(on_end));
+        self.apply_camera_delta_inner(delta, end)
     }
 
-    /// The camera that fits `area` in the map's view, after the commands
-    /// sent before, as [`mln_engine::map::Map::camera_for_lat_lngs`] fits
-    /// it. Its zoom stays within the map's zoom limits.
-    ///
-    /// Completes with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for
-    /// an empty area, and for padding and margin that leave no room for it.
+    /// The camera that fits `area` in the map's view.
     pub fn camera_for(
         &self,
         area: CameraFitArea,
         options: CameraFitOptions,
     ) -> Result<Completion<CameraOptions>, Error> {
-        self.query(move |map| camera::camera_for(map, &area, &options))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_op(MapOp::CameraFor { area, options: Box::new(options) }).map(Completion::from_inner)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_query(move |entry| camera::camera_for(&entry.core, &area, &options))
+        }
+    }
+
+    #[cfg_attr(target_family = "wasm", expect(clippy::needless_pass_by_value, reason = "public API matches native"))]
+    #[inline(never)]
+    fn fit_camera_inner(
+        &self,
+        area: CameraFitArea,
+        update: &CameraFitUpdate,
+        end: Option<Resolver<TransitionEnd>>,
+    ) -> Result<Completion<Applied>, Error> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::FitCamera { area, update: Box::new(*update), end })
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let update = *update;
+            self.run_camera_command(&mut |map| fit(map, &area, &update), end)
+        }
     }
 
     /// Moves the camera to the one that [`camera_for`](Self::camera_for)
-    /// finds once the commands sent before have run, as
-    /// [`update_camera`](Self::update_camera) moves it.
-    ///
-    /// Completes as `camera_for` fails, and then leaves the camera where it
-    /// is and ends the animation as cancelled.
+    /// finds once the commands sent before have run.
     pub fn fit_camera(&self, area: CameraFitArea, update: &CameraFitUpdate) -> Result<Completion<Applied>, Error> {
-        let update = *update;
-        self.camera_command(move |map| fit(map, &area, &update))
+        self.fit_camera_inner(area, update, None)
     }
 
     /// Fits the camera as [`fit_camera`](Self::fit_camera) does, and calls
-    /// `on_end` with how the change ended, as
-    /// [`update_camera_then`](Self::update_camera_then) does.
+    /// `on_end` with how the change ended.
     pub fn fit_camera_then(
         &self,
         area: CameraFitArea,
         update: &CameraFitUpdate,
         on_end: impl FnOnce(Result<TransitionEnd, Error>) + Send + 'static,
     ) -> Result<Completion<Applied>, Error> {
-        let update = *update;
-        self.camera_command_then(move |map| fit(map, &area, &update), on_end)
+        let end = Some(self.end_resolver(on_end));
+        self.fit_camera_inner(area, update, end)
     }
 
     /// Stops every camera animation.
     pub fn cancel_camera_transitions(&self) -> Result<Completion<Applied>, Error> {
-        self.command(|map| {
-            map.cancel_transitions();
-            Ok(())
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::CancelCameraTransitions)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_applied_fn(|entry| {
+                entry.core.cancel_transitions();
+                Ok(())
+            })
+        }
     }
 
     /// Stops the camera animations whose transition ID is `transition_id`.
     pub fn cancel_camera_transitions_with_id(&self, transition_id: u64) -> Result<Completion<Applied>, Error> {
-        self.command(move |map| {
-            map.cancel_transitions_with_id(transition_id);
-            Ok(())
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::CancelCameraTransitionsWithId(transition_id))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_applied(move |entry, _| {
+                entry.core.cancel_transitions_with_id(transition_id);
+                Ok(())
+            })
+        }
     }
 
     /// The camera after the commands sent before.
     pub fn camera(&self) -> Result<Completion<CameraQuery>, Error> {
-        self.send(
-            |_, _| Ok(()),
-            |(), entry| CameraQuery { generation: entry.core.generation(), camera: entry.core.snapshot().view.camera },
-        )
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_op(MapOp::Camera).map(Completion::from_inner)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_query_fn(|entry| {
+                Ok(Box::new(CameraQuery {
+                    generation: entry.core.generation(),
+                    camera: entry.core.snapshot().view.camera,
+                }))
+            })
+            .map(Completion::from_inner)
+        }
     }
 
-    /// The area that `camera` would show, with the fields that `camera`
-    /// leaves out from the map's camera. It holds every corner of a rotated
-    /// view, and its longitudes can pass ±180, so a view across the
-    /// antimeridian gives one continuous range.
+    /// The area that `camera` would show.
     pub fn lat_lng_bounds_for_camera(&self, camera: CameraOptions) -> Result<Completion<LatLngBounds>, Error> {
-        self.query(move |map| map.lat_lng_bounds_for_camera_unwrapped(&camera))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_op(MapOp::LatLngBoundsForCamera(Box::new(camera))).map(Completion::from_inner)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_query(move |entry| entry.core.lat_lng_bounds_for_camera_unwrapped(&camera))
+        }
     }
 
     /// Sets the limits on the camera.
     pub fn set_bounds(&self, bounds: BoundOptions) -> Result<Completion<Applied>, Error> {
-        self.command(move |map| map.set_bounds(&bounds))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::SetBounds(Box::new(bounds)))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_applied(move |entry, _| entry.core.set_bounds(&bounds))
+        }
     }
 
     /// Sets the camera's position and orientation in three dimensions.
     pub fn set_free_camera_options(&self, camera: FreeCameraOptions) -> Result<Completion<Applied>, Error> {
-        self.command(move |map| {
-            map.set_free_camera_options(&camera);
-            Ok(())
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::SetFreeCameraOptions(Box::new(camera)))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_applied(move |entry, _| {
+                entry.core.set_free_camera_options(&camera);
+                Ok(())
+            })
+        }
     }
 
     /// Sets how the map orients and constrains its view.
     pub fn set_viewport_options(&self, options: ViewportOptions) -> Result<Completion<Applied>, Error> {
-        self.command(move |map| {
-            camera::set_viewport(map, &options);
-            Ok(())
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::SetViewportOptions(Box::new(options)))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_applied(move |entry, _| {
+                camera::set_viewport(&mut entry.core, &options);
+                Ok(())
+            })
+        }
     }
 
     /// Sets how the map picks the tiles to load.
     pub fn set_tile_options(&self, options: TileOptions) -> Result<Completion<Applied>, Error> {
-        self.command(move |map| {
-            camera::set_tile_options(map, &options);
-            Ok(())
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::SetTileOptions(Box::new(options)))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_applied(move |entry, _| {
+                camera::set_tile_options(&mut entry.core, &options);
+                Ok(())
+            })
+        }
     }
 
     pub fn set_projection_mode(&self, mode: ProjectionMode) -> Result<Completion<Applied>, Error> {
-        self.command(move |map| {
-            map.set_projection_mode(&mode);
-            Ok(())
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::SetProjectionMode(mode))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_applied(move |entry, _| {
+                entry.core.set_projection_mode(&mode);
+                Ok(())
+            })
+        }
     }
 
     /// Logs the style's sources and their state.
     pub fn dump_debug_logs(&self) -> Result<Completion<Applied>, Error> {
-        self.command(|map| {
-            map.dump_debug_logs();
-            Ok(())
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::DumpDebugLogs)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_applied_fn(|entry| {
+                entry.core.dump_debug_logs();
+                Ok(())
+            })
+        }
     }
 }
 
@@ -1518,7 +2138,7 @@ impl CommandGroup {
     pub fn end(mut self) -> Result<Completion<Applied>, Error> {
         match self.map.take() {
             Some(map) => map.end_command_group(),
-            None => Err(Error::invalid_state("the group ended already")),
+            None => Err(crate::rt_err!(InvalidState, "the group ended already")),
         }
     }
 }
@@ -1531,7 +2151,26 @@ impl Drop for CommandGroup {
     }
 }
 
-enum StyleLoad {
+#[cfg(target_family = "wasm")]
+#[inline(never)]
+pub(crate) fn apply_style_edit(map: &mut mln_engine::map::Map, loaded_only: bool, edit: Edit) -> Result<(), Error> {
+    if loaded_only {
+        map.edit_loaded_style(|style| style.apply(edit))
+    } else {
+        map.edit_style(|style| style.apply(edit))
+    }
+}
+
+#[cfg(target_family = "wasm")]
+#[inline(never)]
+pub(crate) fn edit_loaded_style_dyn(
+    map: &mut mln_engine::map::Map,
+    f: &mut dyn FnMut(&mut mln_style::Style) -> Result<(), Error>,
+) -> Result<(), Error> {
+    map.edit_loaded_style(|style| f(style))
+}
+
+pub(crate) enum StyleLoad {
     Url(String),
     Json(String),
 }
@@ -1554,7 +2193,7 @@ struct SessionClaim {
 
 /// Forgets the session `id` on the runtime's thread, unless the map has
 /// bound another since.
-fn unbind(core: &mut RuntimeCore, map_id: MapId, id: SessionId) {
+pub(crate) fn unbind(core: &mut RuntimeCore, map_id: MapId, id: SessionId) {
     if let Some(entry) = core.maps.get_mut(&map_id)
         && entry.session.as_ref().is_some_and(|link| link.id == id)
     {
@@ -1563,11 +2202,19 @@ fn unbind(core: &mut RuntimeCore, map_id: MapId, id: SessionId) {
 }
 
 /// The render session bound to a map, as the runtime's thread knows it.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) struct SessionLink {
     id: SessionId,
     queue: SessionQueue,
     /// The session's `awaited_command`.
     awaited: Arc<AtomicU64>,
+}
+
+/// The render session bound to a map on single-threaded `wasm32`.
+#[cfg(target_family = "wasm")]
+pub(crate) struct SessionLink {
+    id: SessionId,
+    still_wake: Wake,
 }
 
 /// A still image on its way, whose outcome the next flush that finds it
@@ -1594,10 +2241,12 @@ pub(crate) struct MapEntry {
     published: Arc<Published>,
     mask: EventMask,
     /// The sequence number of the last command that ran.
-    applied: u64,
+    pub(crate) applied: u64,
     /// The last command and frame sample that ran while a burst held the
     /// map's updates back, which the session learns of once they show.
+    #[cfg(not(target_family = "wasm"))]
     held_applied: Option<u64>,
+    #[cfg(not(target_family = "wasm"))]
     held_sampled: Option<u64>,
     /// The style load in progress.
     pending_style: Option<PendingStyle>,
@@ -1605,14 +2254,18 @@ pub(crate) struct MapEntry {
     /// The render session that draws the map.
     session: Option<SessionLink>,
     /// Set while the map has reported something that no flush has taken.
-    flush_pending: FlushFlag,
+    pub(crate) flush_pending: FlushFlag,
     /// The camera commands whose change hasn't ended.
-    camera_commands: HashMap<CameraCommandId, Resolver<TransitionEnd>>,
+    camera_commands: CameraCommandMap<CameraCommandId, Resolver<TransitionEnd>>,
     /// The GeoJSON data that commands set and that is still being built.
     pub(crate) geojson_updates: GeoJsonUpdates,
     /// The repaint posted for when the map changes next on its own
     /// ([`mln_engine::map::Map::repaint_at`]).
+    #[cfg(not(target_family = "wasm"))]
     repaint: Option<(Instant, TimedTask)>,
+    /// When the map next needs a repaint on single-threaded `wasm32`.
+    #[cfg(target_family = "wasm")]
+    pub(crate) repaint_at: Option<Instant>,
 }
 
 impl MapEntry {
@@ -1629,29 +2282,35 @@ impl MapEntry {
 /// reports waker sets. Reports that come before the flush they posted runs
 /// share it.
 #[derive(Clone, Default)]
-struct FlushFlag(Arc<AtomicBool>);
+pub(crate) struct FlushFlag(Arc<AtomicBool>);
 
 impl FlushFlag {
     /// The map `id`'s reports waker: it sets the flag, and posts a flush to
     /// `queue` when the flag was clear. The posted flush does nothing once
     /// another flush took the reports.
+    #[cfg(not(target_family = "wasm"))]
     fn waker(&self, queue: &CoreQueue, id: MapId) -> Waker {
         let (flag, queue) = (self.clone(), queue.downgrade());
         Arc::new(move || {
             if !flag.0.swap(true, Ordering::SeqCst)
                 && let Some(queue) = queue.upgrade()
             {
-                let flag = flag.clone();
-                post(&queue, move |core, outbox| {
-                    if flag.is_set() {
-                        flush(core, id, outbox);
-                    }
-                });
+                post_task(&queue, RuntimeTask::MapFlushIfPending { id, flag: flag.clone() });
             }
         })
     }
 
-    fn is_set(&self) -> bool {
+    #[cfg(target_family = "wasm")]
+    fn waker(&self) -> Waker {
+        let flag = self.clone();
+        Arc::new(move || {
+            if !flag.0.swap(true, Ordering::SeqCst) {
+                crate::web::pump::wake();
+            }
+        })
+    }
+
+    pub(crate) fn is_set(&self) -> bool {
         self.0.load(Ordering::SeqCst)
     }
 
@@ -1660,32 +2319,27 @@ impl FlushFlag {
     }
 }
 
-/// Builds the map `id` on the runtime's thread.
-pub(crate) fn create(
+fn create_entry(
     core: &mut RuntimeCore,
     id: MapId,
     options: &MapOptions,
     published: Arc<Published>,
-    resolver: Resolver<Applied>,
     outbox: &mut Outbox,
-) {
+) -> Result<Applied, Error> {
     let registry = Arc::clone(&core.registry);
-    let mut map =
-        match mln_engine::map::Map::with_file_source(Arc::clone(core.loader()), options.map, registry, &core.pool) {
-            Ok(map) => map,
-            Err(error) => return outbox.resolve(resolver, Err(error)),
-        };
+    let mut map = mln_engine::map::Map::with_file_source(Arc::clone(core.loader()), options.map, registry, &core.pool)?;
     if let Some(json) = &options.fallback_font_faces {
-        if let Err(error) = map.set_fallback_font_faces(json) {
-            return outbox.resolve(resolver, Err(error));
-        }
+        map.set_fallback_font_faces(json)?;
     } else if options.system_fonts {
         map.set_fallback_font_face_list(mln_engine::text::system_fonts::font_face().into_iter().collect());
     }
     let _ = published.updates.set(map.update_reader());
     let _ = published.frame_clock.set(map.frame_clock());
     let flush_pending = FlushFlag::default();
+    #[cfg(not(target_family = "wasm"))]
     map.set_reports_waker(Some(flush_pending.waker(&core.queue, id)));
+    #[cfg(target_family = "wasm")]
+    map.set_reports_waker(Some(flush_pending.waker()));
     published.applied.store(1, Ordering::SeqCst);
     core.maps.insert(
         id,
@@ -1694,51 +2348,82 @@ pub(crate) fn create(
             published,
             mask: options.event_mask,
             applied: 1,
+            #[cfg(not(target_family = "wasm"))]
             held_applied: None,
+            #[cfg(not(target_family = "wasm"))]
             held_sampled: None,
             pending_style: None,
             pending_still: None,
             session: None,
             flush_pending,
-            camera_commands: HashMap::default(),
+            camera_commands: CameraCommandMap::default(),
             geojson_updates: GeoJsonUpdates::default(),
+            #[cfg(not(target_family = "wasm"))]
             repaint: None,
+            #[cfg(target_family = "wasm")]
+            repaint_at: None,
         },
     );
     flush(core, id, outbox);
-    if let Some(entry) = core.maps.get(&id) {
-        outbox.resolve(resolver, Ok(entry.applied()));
-    }
+    core.maps.get(&id).map(MapEntry::applied).ok_or_else(missing_map)
 }
 
-/// Runs a command on the map `id`, which must be there: handles what came
-/// before it, applies it, publishes the map's state, sends its events, and
-/// runs `after` with what `apply` returned. Then it tells the map's render
-/// session that the command ran, so `after` can send the session what the
-/// session must see first. While a burst holds the map's updates back, it
-/// tells the session once they show, so that no frame that waits for the
-/// command draws the update before it.
-pub(crate) fn apply_command<T>(
+/// Builds the map `id` on the runtime's thread.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn create(
     core: &mut RuntimeCore,
     id: MapId,
-    sequence: u64,
+    options: &MapOptions,
+    published: Arc<Published>,
+    resolver: Resolver<Applied>,
     outbox: &mut Outbox,
-    apply: impl FnOnce(&mut MapEntry, &mut Outbox) -> T,
-    after: impl FnOnce(&MapEntry, T, Applied, &mut Outbox),
 ) {
+    let result = create_entry(core, id, options, published, outbox);
+    outbox.resolve(resolver, result);
+}
+
+/// Builds the map `id` directly on single-threaded `wasm32`.
+#[cfg(target_family = "wasm")]
+pub(crate) fn create_direct(
+    core: &mut RuntimeCore,
+    id: MapId,
+    options: &MapOptions,
+    published: Arc<Published>,
+    outbox: &mut Outbox,
+) -> Result<Applied, Error> {
+    create_entry(core, id, options, published, outbox)
+}
+
+#[inline(never)]
+fn begin_command<'a>(core: &'a mut RuntimeCore, id: MapId, outbox: &mut Outbox) -> Option<&'a mut MapEntry> {
     // What the runtime's calls change, a flush in the same task takes. What
     // came since then, the map reported: the report posted a flush, or is
     // queued with its waker still on its way.
     if core.maps.get(&id).is_some_and(|entry| entry.flush_pending.is_set() || entry.core.has_reports()) {
         flush(core, id, outbox);
     }
-    let Some(entry) = core.maps.get_mut(&id) else { return };
-    let value = apply(entry, outbox);
-    entry.applied = sequence;
+    core.maps.get_mut(&id)
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[inline(never)]
+fn middle_command<'a>(
+    core: &'a mut RuntimeCore,
+    id: MapId,
+    sequence: u64,
+    outbox: &mut Outbox,
+) -> Option<(bool, &'a mut MapEntry)> {
+    if let Some(entry) = core.maps.get_mut(&id) {
+        entry.applied = sequence;
+    }
     flush(core, id, outbox);
     let holding = core.holding_updates();
-    let Some(entry) = core.maps.get_mut(&id) else { return };
-    after(entry, value, entry.applied(), outbox);
+    core.maps.get_mut(&id).map(|entry| (holding, entry))
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[inline(never)]
+fn end_command(entry: &mut MapEntry, holding: bool, sequence: u64) {
     if holding {
         entry.held_applied = Some(sequence);
     } else {
@@ -1748,26 +2433,29 @@ pub(crate) fn apply_command<T>(
 
 /// Tells the map's session that the command `sequence` ran, once a frame can
 /// show it.
+#[cfg(not(target_family = "wasm"))]
 fn report_applied(entry: &MapEntry, sequence: u64) {
     entry.published.applied.store(sequence, Ordering::SeqCst);
     if let Some(link) = &entry.session
         && sequence >= link.awaited.load(Ordering::SeqCst)
     {
-        worker_post(&link.queue, move |worker, outbox| worker.map_applied(sequence, outbox));
+        worker_post(&link.queue, WorkerTask::MapApplied(sequence));
     }
 }
 
 /// Tells the map's session that the map took the frame sample `sample`, once
 /// a frame can show it.
+#[cfg(not(target_family = "wasm"))]
 fn report_sampled(entry: &MapEntry, sample: u64) {
     entry.published.sampled.fetch_max(sample, Ordering::SeqCst);
     if let Some(link) = &entry.session {
-        worker_post(&link.queue, move |worker, outbox| worker.map_sampled(sample, outbox));
+        worker_post(&link.queue, WorkerTask::MapSampled(sample));
     }
 }
 
 /// Tells the map's session what ran while a burst held the map's updates
 /// back, now that they show.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn report_held(entry: &mut MapEntry) {
     if let Some(sequence) = entry.held_applied.take() {
         report_applied(entry, sequence);
@@ -1779,7 +2467,8 @@ pub(crate) fn report_held(entry: &mut MapEntry) {
 
 /// Has the map `id` sample its animations at its frame clock's time for the
 /// frame samples that demands asked for.
-fn sample_frame(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn sample_frame(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
     let Some(entry) = core.maps.get(&id) else { return };
     // A demand from now on asks for another sample.
     entry.published.sample_queued.store(false, Ordering::SeqCst);
@@ -1799,57 +2488,300 @@ fn sample_frame(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
     }
 }
 
-/// Runs a command on the map `id` and completes with what `finish` makes of
-/// its result and the map after it.
-pub(crate) fn run_command<T, R: 'static>(
-    core: &mut RuntimeCore,
-    id: MapId,
-    sequence: u64,
-    apply: impl FnOnce(&mut MapEntry, &mut Outbox) -> Result<T, Error>,
-    finish: impl FnOnce(T, &MapEntry) -> R,
-    resolver: Resolver<R>,
-    outbox: &mut Outbox,
-) {
-    if !core.maps.contains_key(&id) {
-        return outbox.resolve(resolver, Err(missing_map()));
-    }
-    apply_command(core, id, sequence, outbox, apply, move |entry, result, _, outbox| {
-        outbox.resolve(resolver, result.map(|value| finish(value, entry)));
-    });
+#[cfg(not(target_family = "wasm"))]
+#[inline(never)]
+fn resolve_missing_map(resolver: ResolverInner, outbox: &mut Outbox) {
+    outbox.resolve_inner(resolver, Err(missing_map()));
 }
 
-/// Starts a style load on the map `id`. Its completion waits for the load's
-/// outcome, which a flush finds among the map's events.
-fn load_style(
+#[cfg(not(target_family = "wasm"))]
+fn finish_camera_command(
+    entry: &mut MapEntry,
+    result: Result<CameraCommandId, Error>,
+    end: Option<Resolver<TransitionEnd>>,
+    outbox: &mut Outbox,
+) -> OpOutcome {
+    match (result, end) {
+        (Ok(command), Some(end)) => {
+            entry.camera_commands.insert(command, end);
+            OpOutcome::Applied(Ok(()))
+        }
+        (Ok(_), None) => OpOutcome::Applied(Ok(())),
+        (Err(error), end) => {
+            if let Some(end) = end {
+                let generation = entry.core.generation();
+                let cancelled =
+                    TransitionEnd { outcome: TransitionOutcome::Cancelled, generation, ..Default::default() };
+                outbox.resolve(end, Ok(cancelled));
+            }
+            OpOutcome::Applied(Err(error))
+        }
+    }
+}
+
+/// Runs `op` on the map `id`, flushes state/events, resolves `resolver`, and
+/// reports the sequence number to any attached render session.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn execute_op(
     core: &mut RuntimeCore,
     id: MapId,
     sequence: u64,
-    load: StyleLoad,
-    resolver: Resolver<Applied>,
+    op: MapOp,
+    resolver: ResolverInner,
     outbox: &mut Outbox,
 ) {
-    if !core.maps.contains_key(&id) {
-        return outbox.resolve(resolver, Err(missing_map()));
+    let background = match &op {
+        MapOp::Style(style_op) if style_op.needs_background() => Some(core.background()),
+        _ => None,
+    };
+    let Some(entry) = begin_command(core, id, outbox) else {
+        return resolve_missing_map(resolver, outbox);
+    };
+    let mut resolver = Some(resolver);
+    let outcome = match op {
+        MapOp::WithCore(f) => OpOutcome::Value(Ok(f(&mut entry.core))),
+        MapOp::Resize { size, scale_factor } => OpOutcome::Applied((|| {
+            if entry.core.snapshot().view.extent.size != size {
+                entry.core.set_size(size)?;
+            }
+            entry.core.set_pixel_ratio(scale_factor as f32)
+        })()),
+        MapOp::RequestRepaint => {
+            entry.core.trigger_repaint();
+            OpOutcome::Applied(Ok(()))
+        }
+        MapOp::BeginCommandGroup => {
+            entry.core.begin_command_group();
+            OpOutcome::Applied(Ok(()))
+        }
+        MapOp::EndCommandGroup => OpOutcome::Applied(entry.core.end_command_group()),
+        MapOp::SetEventMask(mask) => {
+            if entry.mask != mask {
+                entry.mask = mask;
+                entry.published.event_mask.store(mask.bits(), Ordering::SeqCst);
+                entry.core.record_change();
+            }
+            OpOutcome::Applied(Ok(()))
+        }
+        MapOp::RequestStillImage => {
+            if let Some(resolver) = resolver.take() {
+                if entry.pending_still.is_some() {
+                    outbox.resolve_inner(
+                        resolver,
+                        Err(crate::rt_err!(InvalidState, "the map is rendering a still image already")),
+                    );
+                } else if entry.core.command_group_depth() > 0 {
+                    // The group holds back the update that the image needs.
+                    outbox.resolve_inner(
+                        resolver,
+                        Err(crate::rt_err!(InvalidState, "a still image can't render while a command group is open")),
+                    );
+                } else {
+                    let refused = entry.core.render_still().err().map(|error| Err(still_image_error(error)));
+                    entry.pending_still = Some(PendingStill { resolver: Resolver::from_inner(resolver), refused });
+                }
+            }
+            OpOutcome::Deferred(None)
+        }
+        MapOp::SetFeatureState(boxed) => {
+            let (key, state) = *boxed;
+            let feature_id = key.feature_id.as_deref().unwrap_or_default();
+            entry.core.set_feature_state(&key.source_id, Some(&key.source_layer_id), feature_id, state);
+            OpOutcome::Applied(Ok(()))
+        }
+        MapOp::FeatureState(key) => {
+            let feature_id = key.feature_id.as_deref().unwrap_or_default();
+            OpOutcome::Value(Ok(Box::new(entry.core.feature_state(
+                &key.source_id,
+                Some(&key.source_layer_id),
+                feature_id,
+            ))))
+        }
+        MapOp::RemoveFeatureState(key) => {
+            entry.core.remove_feature_state(
+                &key.source_id,
+                Some(&key.source_layer_id),
+                key.feature_id.as_deref(),
+                key.state_key.as_deref(),
+            );
+            OpOutcome::Applied(Ok(()))
+        }
+        MapOp::LoadStyle(load) => {
+            if let Some(resolver) = resolver.take() {
+                let from_json = matches!(load, StyleLoad::Json(_));
+                if let Some(previous) =
+                    entry.pending_style.replace(PendingStyle { resolver: Resolver::from_inner(resolver), from_json })
+                {
+                    outbox.resolve(previous.resolver, Err(crate::rt_err!(Cancelled, "another style load started")));
+                }
+                match load {
+                    StyleLoad::Url(url) => entry.core.load_style_url(&url),
+                    StyleLoad::Json(json) => entry.core.load_style_json(&json),
+                }
+            }
+            OpOutcome::Deferred(None)
+        }
+        MapOp::LoadedStyleJson => OpOutcome::Value(Ok(Box::new(entry.core.style().json().to_owned()))),
+        MapOp::StyleUrl => {
+            OpOutcome::Value(Ok(Box::new(entry.core.style_url().filter(|url| !url.is_empty()).map(str::to_owned))))
+        }
+        MapOp::AddStyleSourceJson { source_id, json } => {
+            OpOutcome::Applied(entry.core.add_source_json(&source_id, &json))
+        }
+        MapOp::RemoveStyleSource(source_id) => OpOutcome::Applied((|| {
+            let map = &mut entry.core;
+            if !map.style_document_loaded() {
+                return Err(style_not_loaded());
+            }
+            if map.source(&source_id).is_none() {
+                return Err(crate::rt_err!(NotFound, "source \"{source_id}\" does not exist"));
+            }
+            if let Some(layer) = map.style().layers().find(|layer| layer.source_id() == source_id) {
+                #[cfg(target_family = "wasm")]
+                let _ = layer;
+                return Err(crate::rt_err!(InvalidState, "source \"{source_id}\" is used by layer \"{}\"", layer.id()));
+            }
+            map.remove_source(&source_id);
+            entry.core.remove_source_feature_state(&source_id);
+            Ok(())
+        })()),
+        MapOp::AddStyleLayerJson { json, before_layer_id } => OpOutcome::Applied(
+            entry.core.edit_loaded_style(|style| style.add_layer_json(&json, before_layer_id.as_deref())),
+        ),
+        MapOp::AddStyleLayer { layer, before_layer_id } => OpOutcome::Applied(
+            entry.core.edit_loaded_style(|style| style.add_layer(*layer, before_layer_id.as_deref())),
+        ),
+        MapOp::RemoveStyleLayer(layer_id) => {
+            OpOutcome::Applied(entry.core.edit_loaded_style(|style| style.apply(Edit::RemoveLayer(layer_id))))
+        }
+        MapOp::StyleLayerJson(layer_id) => OpOutcome::Value(Ok(Box::new(entry.core.style().layer_json(&layer_id)))),
+        MapOp::SetStyleLayerProperty { layer_id, name, json } => OpOutcome::Applied(
+            entry.core.edit_loaded_style(|style| style.set_layer_property_json(&layer_id, &name, &json)),
+        ),
+        MapOp::StyleLayerProperty { layer_id, name } => {
+            OpOutcome::Value(box_result(entry.core.style().layer_property_json(&layer_id, &name)))
+        }
+        MapOp::SetStyleRootProperty { name, json } => {
+            OpOutcome::Applied(entry.core.edit_loaded_style(|style| style.set_root_property_json(&name, &json)))
+        }
+        MapOp::StyleRootProperty(name) => OpOutcome::Value(box_result(entry.core.style().root_property_json(&name))),
+        MapOp::UpdateCamera { update, end } => {
+            let result = Ok(entry.core.update_camera(&update));
+            finish_camera_command(entry, result, end, outbox)
+        }
+        MapOp::ApplyCameraDelta { delta, end } => {
+            let result = entry.core.apply_camera_delta(&delta).map_err(|error| {
+                let _ = error;
+                crate::rt_err!(InvalidArgument, "{error}")
+            });
+            finish_camera_command(entry, result, end, outbox)
+        }
+        MapOp::CameraFor { area, options } => {
+            OpOutcome::Value(box_result(camera::camera_for(&entry.core, &area, &options)))
+        }
+        MapOp::FitCamera { area, update, end } => {
+            let result = fit(&mut entry.core, &area, &update);
+            finish_camera_command(entry, result, end, outbox)
+        }
+        MapOp::CancelCameraTransitions => {
+            entry.core.cancel_transitions();
+            OpOutcome::Applied(Ok(()))
+        }
+        MapOp::CancelCameraTransitionsWithId(transition_id) => {
+            entry.core.cancel_transitions_with_id(transition_id);
+            OpOutcome::Applied(Ok(()))
+        }
+        MapOp::Camera => OpOutcome::CameraQuery,
+        MapOp::LatLngBoundsForCamera(camera) => {
+            OpOutcome::Value(box_result(entry.core.lat_lng_bounds_for_camera_unwrapped(&camera)))
+        }
+        MapOp::SetBounds(bounds) => OpOutcome::Applied(entry.core.set_bounds(&bounds)),
+        MapOp::SetFreeCameraOptions(camera) => {
+            entry.core.set_free_camera_options(&camera);
+            OpOutcome::Applied(Ok(()))
+        }
+        MapOp::SetViewportOptions(options) => {
+            camera::set_viewport(&mut entry.core, &options);
+            OpOutcome::Applied(Ok(()))
+        }
+        MapOp::SetTileOptions(options) => {
+            camera::set_tile_options(&mut entry.core, &options);
+            OpOutcome::Applied(Ok(()))
+        }
+        MapOp::SetProjectionMode(mode) => {
+            entry.core.set_projection_mode(&mode);
+            OpOutcome::Applied(Ok(()))
+        }
+        MapOp::DumpDebugLogs => {
+            entry.core.dump_debug_logs();
+            OpOutcome::Applied(Ok(()))
+        }
+        MapOp::Style(style_op) => execute_style_op(entry, id, style_op, &mut resolver, background, outbox),
+    };
+    let Some((holding, entry)) = middle_command(core, id, sequence, outbox) else { return };
+    match outcome {
+        OpOutcome::Applied(result) => {
+            if let Some(resolver) = resolver {
+                outbox.resolve_inner(resolver, box_result(result.map(|()| entry.applied())));
+            }
+        }
+        OpOutcome::CameraQuery => {
+            if let Some(resolver) = resolver {
+                let query =
+                    CameraQuery { generation: entry.core.generation(), camera: entry.core.snapshot().view.camera };
+                outbox.resolve_inner(resolver, Ok(Box::new(query)));
+            }
+        }
+        OpOutcome::Value(result) => {
+            if let Some(resolver) = resolver {
+                outbox.resolve_inner(resolver, result);
+            }
+        }
+        OpOutcome::Deferred(installed) => {
+            if let Some(resolver) = installed {
+                outbox.resolve(resolver, Ok(entry.applied()));
+            }
+        }
     }
-    // The flush before the load sends the outcomes of earlier loads to their
-    // own completions.
-    apply_command(
-        core,
-        id,
-        sequence,
-        outbox,
-        move |entry, outbox| {
-            let from_json = matches!(load, StyleLoad::Json(_));
-            if let Some(previous) = entry.pending_style.replace(PendingStyle { resolver, from_json }) {
-                outbox.resolve(previous.resolver, Err(Error::cancelled("another style load started")));
-            }
-            match load {
-                StyleLoad::Url(url) => entry.core.load_style_url(&url),
-                StyleLoad::Json(json) => entry.core.load_style_json(&json),
-            }
-        },
-        |_, (), _, _| {},
-    );
+    end_command(entry, holding, sequence);
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn execute_bind_session(core: &mut RuntimeCore, task: BindSessionTask, outbox: &mut Outbox) {
+    let BindSessionTask { map_id, sequence, id, queue, awaited, size, reply } = task;
+    let Some(entry) = begin_command(core, map_id, outbox) else {
+        return reply.send(Err(missing_map()));
+    };
+    entry.session = Some(SessionLink { id, queue, awaited });
+    let resized = entry.core.set_size(size);
+    let reader = entry.core.update_reader();
+    let events = entry.core.renderer_events();
+    let published = Arc::clone(&entry.published);
+    let Some((holding, entry)) = middle_command(core, map_id, sequence, outbox) else { return };
+    reply.send(resized.map(|()| (sequence, reader, events, published)));
+    end_command(entry, holding, sequence);
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn execute_resize_for_session(core: &mut RuntimeCore, task: ResizeForSessionTask, outbox: &mut Outbox) {
+    let ResizeForSessionTask { map_id, sequence, size, scale_factor, reply } = task;
+    let Some(entry) = begin_command(core, map_id, outbox) else {
+        return reply.send(Err(missing_map()));
+    };
+    // A host may hand the session the target it has, such as on every frame.
+    // That changes nothing, so it publishes no update, which a demand sent
+    // before would draw.
+    let pixel_ratio = scale_factor as f32;
+    let extent = entry.core.snapshot().view.extent;
+    let resized = if extent.size == size && extent.scale_factor == f64::from(pixel_ratio) {
+        Ok(())
+    } else {
+        entry.core.set_size(size).and_then(|()| entry.core.set_pixel_ratio(pixel_ratio))
+    };
+    let Some((holding, entry)) = middle_command(core, map_id, sequence, outbox) else { return };
+    let applied = entry.applied();
+    reply.send(resized.map(|()| applied));
+    end_command(entry, holding, sequence);
 }
 
 /// Handles what the map's style and renderer reported, publishes its state
@@ -1865,12 +2797,19 @@ pub(crate) fn flush(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
     // A held clock moves only when its holder moves it, so the system's
     // clock doesn't repaint the map.
     let repaint_at = entry.core.repaint_at().filter(|_| entry.core.frame_clock().held().is_none());
+    #[cfg(not(target_family = "wasm"))]
     if entry.repaint.as_ref().map(|(at, _)| *at) != repaint_at {
         if let Some((_, task)) = entry.repaint.take() {
             core.queue.cancel(task);
         }
-        entry.repaint =
-            repaint_at.map(|at| (at, post_at(&core.queue, at, move |core, outbox| repaint(core, id, outbox))));
+        entry.repaint = repaint_at.map(|at| (at, post_task_at(&core.queue, at, RuntimeTask::MapRepaint(id))));
+    }
+    #[cfg(target_family = "wasm")]
+    if entry.repaint_at != repaint_at {
+        entry.repaint_at = repaint_at;
+        if let Some(at) = repaint_at {
+            crate::web::pump::wake_at(at);
+        }
     }
     // The GeoJSON data that waits for sources that left the style, by a
     // command or a style load, is cancelled before anything reports the
@@ -1878,11 +2817,12 @@ pub(crate) fn flush(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
     crate::style::reconcile(entry, outbox);
     let generation = entry.core.generation();
     // The camera commands that ended report the snapshot that shows them.
-    let ends: Vec<_> = entry
-        .core
-        .drain_command_ends()
-        .filter_map(|end| Some((entry.camera_commands.remove(&end.command)?, TransitionEnd { generation, ..end.end })))
-        .collect();
+    let mut ends = Vec::new();
+    for end in entry.core.drain_command_ends() {
+        if let Some(resolver) = entry.camera_commands.remove(&end.command) {
+            ends.push((resolver, TransitionEnd { generation, ..end.end }));
+        }
+    }
     // Each change to the state grows the generation, so a snapshot of the
     // same generation shows the state as it is.
     let mut published = entry.published.state.lock();
@@ -1900,8 +2840,8 @@ pub(crate) fn flush(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
     for event in &events {
         match event {
             MapEvent::StyleLoaded => style_outcome = Some(Ok(())),
-            MapEvent::LoadingFailed(StyleLoadError::Parse(message)) if from_json => {
-                style_outcome = Some(Err(Error::invalid_argument(message)));
+            MapEvent::LoadingFailed(error) if from_json && error.is_parse() => {
+                style_outcome = Some(Err(Error::invalid_argument(error.message())));
             }
             MapEvent::LoadingFailed(error) => style_outcome = Some(Err(Error::failed(error.message()))),
             _ => {}
@@ -1922,17 +2862,24 @@ pub(crate) fn flush(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
     if entry.published.still_image.swap(still_image, Ordering::SeqCst) != still_image
         && let Some(link) = &entry.session
     {
-        worker_post(&link.queue, Worker::still_image_changed);
+        #[cfg(not(target_family = "wasm"))]
+        worker_post(&link.queue, WorkerTask::StillImageChanged);
+        #[cfg(target_family = "wasm")]
+        {
+            let wake = Arc::clone(&link.still_wake);
+            outbox.push(move || wake());
+        }
     }
 
     let mask = entry.mask;
-    let events: Vec<RuntimeEvent> = events
-        .into_iter()
-        .map(RuntimeEventKind::Map)
-        .filter(|kind| mask.contains(kind.event_type()))
-        .map(|kind| RuntimeEvent { source: EventSource::Map { id, generation }, kind })
-        .collect();
-    core.send_events(events, outbox);
+    let mut out_events = Vec::new();
+    for event in events {
+        let kind = RuntimeEventKind::Map(event);
+        if mask.contains(kind.event_type()) {
+            out_events.push(RuntimeEvent { source: EventSource::Map { id, generation }, kind });
+        }
+    }
+    core.send_events(out_events, outbox);
     for (resolver, end) in ends {
         outbox.resolve(resolver, Ok(end));
     }
@@ -1946,7 +2893,8 @@ pub(crate) fn flush(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
 }
 
 /// Draws the map `id` once its last frame's time to change came.
-fn repaint(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn repaint(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
     let Some(entry) = core.maps.get_mut(&id) else { return };
     entry.repaint = None;
     // A timer set before the clock was held doesn't move the held map.
@@ -1957,9 +2905,10 @@ fn repaint(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
 }
 
 /// Lets go of the map `id`, after sending the events it still had.
-fn remove(core: &mut RuntimeCore, id: MapId, done: Option<Resolver<()>>, outbox: &mut Outbox) {
+pub(crate) fn remove(core: &mut RuntimeCore, id: MapId, done: Option<Resolver<()>>, outbox: &mut Outbox) {
     flush(core, id, outbox);
     if let Some(mut entry) = core.maps.remove(&id) {
+        #[cfg(not(target_family = "wasm"))]
         if let Some((_, task)) = entry.repaint.take() {
             core.queue.cancel(task);
         }
@@ -1971,10 +2920,10 @@ fn remove(core: &mut RuntimeCore, id: MapId, done: Option<Resolver<()>>, outbox:
             state.snapshot.view.projection = ViewProjection::BuiltIn(ProjectionDefinition::default());
         }
         if let Some(pending) = entry.pending_style.take() {
-            outbox.resolve(pending.resolver, Err(Error::cancelled("the map was released")));
+            outbox.resolve(pending.resolver, Err(crate::rt_err!(Cancelled, "the map was released")));
         }
         if let Some(pending) = entry.pending_still.take() {
-            outbox.resolve(pending.resolver, Err(Error::cancelled("the map was released")));
+            outbox.resolve(pending.resolver, Err(crate::rt_err!(Cancelled, "the map was released")));
         }
         crate::style::release(&mut entry, outbox);
         // The map's camera changes end as closed as it drops, with no

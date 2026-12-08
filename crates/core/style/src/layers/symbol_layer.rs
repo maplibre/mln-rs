@@ -57,7 +57,7 @@ impl StyleLayerType for Symbol {
                     if let Some(value) = value {
                         font_stack.insert(value);
                     } else {
-                        tracing::warn!(
+                        crate::log_warn!(
                             target: log_target::PARSE_STYLE,
                             layer_id = %style.id,
                             "Layer has an invalid value for text-font and will not render text. Output \

@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 use crate::error::ParseEnumError;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum VisibilityType {
     #[default]
@@ -13,7 +13,7 @@ pub enum VisibilityType {
     None,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum LineCapType {
     #[default]
@@ -22,7 +22,7 @@ pub enum LineCapType {
     Square,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum LineJoinType {
     #[default]
@@ -31,7 +31,7 @@ pub enum LineJoinType {
     Round,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum RasterResamplingType {
     #[default]
@@ -40,7 +40,7 @@ pub enum RasterResamplingType {
 }
 
 /// How a layer composites onto what's drawn beneath it: `*-layer-blend`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum LayerBlendType {
     #[default]
@@ -63,7 +63,7 @@ pub enum LayerBlendType {
     Saturation,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum ResamplingType {
     #[default]
@@ -71,7 +71,7 @@ pub enum ResamplingType {
     Nearest,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum HillshadeIlluminationAnchorType {
     #[default]
@@ -79,7 +79,7 @@ pub enum HillshadeIlluminationAnchorType {
     Viewport,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum HillshadeMethodType {
     #[default]
@@ -90,7 +90,7 @@ pub enum HillshadeMethodType {
     Basic,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum TranslateAnchorType {
     #[default]
@@ -98,7 +98,7 @@ pub enum TranslateAnchorType {
     Viewport,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum RotateAnchorType {
     #[default]
@@ -106,7 +106,7 @@ pub enum RotateAnchorType {
     Viewport,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum CirclePitchScaleType {
     #[default]
@@ -114,7 +114,7 @@ pub enum CirclePitchScaleType {
     Viewport,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum SymbolPlacementType {
     #[default]
@@ -124,7 +124,7 @@ pub enum SymbolPlacementType {
 }
 
 /// `symbol-height-anchor`: what `symbol-height-offset` is measured from.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum SymbolHeightAnchorType {
     /// The ground under the symbol: the terrain's height there, or sea level
@@ -135,7 +135,7 @@ pub enum SymbolHeightAnchorType {
     Absolute,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum SymbolZOrderType {
     #[default]
@@ -144,7 +144,7 @@ pub enum SymbolZOrderType {
     Source,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum AlignmentType {
     #[default]
@@ -156,7 +156,7 @@ pub enum AlignmentType {
 /// `text-rotation-alignment`: [`AlignmentType`] plus `viewport-glyph`, which
 /// places line labels' glyphs along the line but keeps each one level with
 /// the viewport.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum TextRotationAlignmentType {
     #[default]
@@ -166,7 +166,7 @@ pub enum TextRotationAlignmentType {
     Auto,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum TextJustifyType {
     #[default]
@@ -176,7 +176,7 @@ pub enum TextJustifyType {
     Right,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum SymbolAnchorType {
     #[default]
@@ -193,7 +193,7 @@ pub enum SymbolAnchorType {
 
 pub type TextVariableAnchorType = SymbolAnchorType;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum TextTransformType {
     #[default]
@@ -202,7 +202,7 @@ pub enum TextTransformType {
     Lowercase,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum IconTextFitType {
     #[default]
@@ -213,7 +213,7 @@ pub enum IconTextFitType {
 }
 
 /// The `icon-overlap` and `text-overlap` layout properties.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum IconOverlapType {
     /// The property isn't set: `icon-allow-overlap` or `text-allow-overlap`
@@ -233,7 +233,7 @@ pub type TextOverlapType = IconOverlapType;
 
 /// The `vertical-align` option of a `format` section: where a text or image
 /// section sits in a line that's taller than it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum VerticalAlign {
     /// On the line's baseline.
@@ -243,7 +243,7 @@ pub enum VerticalAlign {
     Top,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum TextWritingModeType {
     #[default]
@@ -251,7 +251,7 @@ pub enum TextWritingModeType {
     Vertical,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum LightAnchorType {
     #[default]
@@ -259,10 +259,79 @@ pub enum LightAnchorType {
     Viewport,
 }
 
-/// Implements `as_str` and `FromStr` for a style enum from each value's name
-/// in a style. The `match`es are exhaustive, so every value has a name.
+/// Shared representation for `#[repr(u8)]` style-spec enums so string parsing,
+/// wire encoding and expression evaluation compile once rather than per enum.
+pub(crate) trait StyleEnum: Copy + Default + PartialEq + Eq + 'static {
+    /// NUL-separated style-spec names in discriminant order.
+    const NAMES: &'static str;
+    const VARIANT_COUNT: usize;
+
+    fn to_u8(self) -> u8;
+    fn from_u8(index: u8) -> Option<Self>;
+}
+
+#[inline(never)]
+pub(crate) fn parse_enum_u8(s: &str, names: &str) -> Option<u8> {
+    let i = names.split('\0').position(|name| name == s)?;
+    u8::try_from(i).ok()
+}
+
+#[inline(never)]
+pub(crate) fn enum_name_at(index: u8, names: &str) -> &str {
+    names.split('\0').nth(usize::from(index)).unwrap_or_default()
+}
+
+#[inline(never)]
+fn read_enum_u8(r: &mut mln_wire::Reader<'_>, count: usize) -> Option<u8> {
+    let tag = r.tag()? as usize;
+    if tag < count { u8::try_from(tag).ok() } else { r.fail_tag() }
+}
+
+macro_rules! join_nul {
+    ($only:literal) => { $only };
+    ($first:literal, $($rest:literal),+ $(,)?) => {
+        concat!($first, "\0", join_nul!($($rest),+))
+    };
+}
+
+macro_rules! count_idents {
+    ($($variant:ident),* $(,)?) => {
+        <[()]>::len(&[$({ let _ = stringify!($variant); }),*])
+    };
+}
+
+/// Implements `as_str`, `FromStr`, `Wire`, and `StyleEnum` for a style enum
+/// from each value's name in a style, verified in declaration order at compile
+/// time.
 macro_rules! style_spec_names {
     ($t:ident { $($variant:ident => $name:literal),* $(,)? }) => {
+        const _: () = {
+            let mut expected: u8 = 0;
+            $(
+                assert!($t::$variant as u8 == expected);
+                expected += 1;
+            )*
+            let _ = expected;
+        };
+
+        impl StyleEnum for $t {
+            const NAMES: &'static str = join_nul!($($name),*);
+            const VARIANT_COUNT: usize = count_idents!($($variant),*);
+
+            #[inline]
+            fn to_u8(self) -> u8 {
+                self as u8
+            }
+
+            #[inline]
+            fn from_u8(index: u8) -> Option<Self> {
+                match index {
+                    $(x if x == Self::$variant as u8 => Some(Self::$variant),)*
+                    _ => None,
+                }
+            }
+        }
+
         impl $t {
             /// The value's name in a style.
             #[must_use]
@@ -277,10 +346,17 @@ macro_rules! style_spec_names {
             type Err = ParseEnumError;
 
             fn from_str(s: &str) -> Result<Self, Self::Err> {
-                match s {
-                    $($name => Ok(Self::$variant),)*
-                    _ => Err(ParseEnumError),
-                }
+                parse_enum_u8(s, Self::NAMES).and_then(Self::from_u8).ok_or(ParseEnumError)
+            }
+        }
+
+        impl mln_wire::Wire for $t {
+            fn write(&self, w: &mut mln_wire::Writer<'_>) {
+                mln_wire::write_tag(w, u32::from(*self as u8));
+            }
+
+            fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
+                read_enum_u8(r, Self::VARIANT_COUNT).and_then(Self::from_u8)
             }
         }
     };
@@ -440,10 +516,10 @@ style_spec_names!(LightAnchorType {
 
 style_spec_names!(HillshadeMethodType {
     Standard => "standard",
-    Basic => "basic",
     Combined => "combined",
     Igor => "igor",
     Multidirectional => "multidirectional",
+    Basic => "basic",
 });
 
 /// Implements `Interpolate` for enums, which aren't interpolated:

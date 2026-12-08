@@ -91,18 +91,31 @@ impl<G> PassState<G> {
     #[must_use]
     pub fn diff_dynamic(&self, dynamic: DynamicState, force: bool) -> DynamicChanges {
         let scissor = dynamic.scissor.clamp(self.target.size);
-        let last = if force { None } else { self.dynamic };
-        DynamicChanges {
-            depth_range: last.is_none_or(|l| l.depth_range != dynamic.depth_range).then_some(dynamic.depth_range),
-            scissor: last.is_none_or(|l| l.scissor != scissor).then_some(scissor),
-            stencil_reference: last
-                .is_none_or(|l| l.stencil_reference != dynamic.stencil_reference)
-                .then_some(dynamic.stencil_reference),
-            blend_constant: last
-                .is_none_or(|l| l.blend_constant != dynamic.blend_constant)
-                .then_some(dynamic.blend_constant),
-            line_width: last.is_none_or(|l| l.line_width != dynamic.line_width).then_some(dynamic.line_width),
+        let mut out = DynamicChanges {
+            depth_range: Some(dynamic.depth_range),
+            scissor: Some(scissor),
+            stencil_reference: Some(dynamic.stencil_reference),
+            blend_constant: Some(dynamic.blend_constant),
+            line_width: Some(dynamic.line_width),
+        };
+        if !force && let Some(last) = self.dynamic {
+            if last.depth_range == dynamic.depth_range {
+                out.depth_range = None;
+            }
+            if last.scissor == scissor {
+                out.scissor = None;
+            }
+            if last.stencil_reference == dynamic.stencil_reference {
+                out.stencil_reference = None;
+            }
+            if last.blend_constant == dynamic.blend_constant {
+                out.blend_constant = None;
+            }
+            if last.line_width == dynamic.line_width {
+                out.line_width = None;
+            }
         }
+        out
     }
 
     /// Records `dynamic` (with its scissor clamped to `self.target.size`) as

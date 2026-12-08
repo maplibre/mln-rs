@@ -94,14 +94,24 @@ impl Moving {
     /// not at all; `None` otherwise.
     #[must_use]
     pub(crate) fn mix(vertices: &[(f64, &Moving)]) -> Option<Moving> {
-        let mut moving = vertices.iter().map(|(_, v)| v).filter(|v| v.corner.is_some());
-        let first = moving.next().copied();
-        if moving.any(|v| Some(v.corner) != first.map(|f| f.corner)) {
-            return None;
+        let mut first: Option<&Moving> = None;
+        let mut base = DVec2::ZERO;
+        let mut offset = DVec2::ZERO;
+        for &(w, v) in vertices {
+            if v.corner.is_some() {
+                if let Some(f) = first {
+                    if v.corner != f.corner {
+                        return None;
+                    }
+                } else {
+                    first = Some(v);
+                }
+                base += v.base * w;
+                offset += v.offset * w;
+            } else {
+                base += v.at(0.0) * w;
+            }
         }
-        // A vertex that stays put adds its place.
-        let base = vertices.iter().map(|&(w, v)| if v.corner.is_some() { v.base } else { v.at(0.0) } * w).sum();
-        let offset = vertices.iter().filter(|(_, v)| v.corner.is_some()).map(|&(w, v)| v.offset * w).sum();
         Some(match first {
             Some(first) => Moving { base, offset, ..*first },
             None => Moving::fixed(base),
@@ -162,7 +172,10 @@ struct Arc {
 /// other edges.
 #[must_use]
 pub(crate) fn round_polygon(polygon: &[Vec<Point<i16>>]) -> Option<RoundedPolygon> {
-    let rings: Vec<Vec<DVec2>> = polygon.iter().map(|ring| distinct_points(ring)).collect();
+    let mut rings = Vec::with_capacity(polygon.len());
+    for ring in polygon {
+        rings.push(distinct_points(ring));
+    }
     let edges = EdgeIndex::new(&rings);
     let mut rounded = RoundedPolygon::default();
     let mut corners = 0;
@@ -176,57 +189,67 @@ pub(crate) fn round_polygon(polygon: &[Vec<Point<i16>>]) -> Option<RoundedPolygo
 /// The points of `ring` without the ones that repeat the one before, or its
 /// first at the end.
 fn distinct_points(ring: &[Point<i16>]) -> Vec<DVec2> {
-    let mut points: Vec<Point<i16>> = Vec::with_capacity(ring.len());
+    let mut points: Vec<DVec2> = Vec::with_capacity(ring.len());
     for &p in ring {
-        if points.last() != Some(&p) {
-            points.push(p);
+        let v = DVec2::new(f64::from(p.x), f64::from(p.y));
+        if points.last() != Some(&v) {
+            points.push(v);
         }
     }
     while points.len() > 1 && points.first() == points.last() {
         points.pop();
     }
-    points.into_iter().map(|p| DVec2::new(f64::from(p.x), f64::from(p.y))).collect()
+    points
 }
 
 /// The arc of each corner of the ring `points`, the polygon's ring
 /// `ring_index` (a hole after the first), that rounds.
 fn ring_arcs(points: &[DVec2], ring_index: usize, edges: &EdgeIndex<'_>) -> Vec<Option<Arc>> {
     let n = points.len();
-    if n < 3 {
-        return (0..n).map(|_| None).collect();
+    let mut arcs = Vec::with_capacity(n);
+    let mut area = 0.0;
+    if n >= 3 {
+        let mut prev = points[n - 1];
+        for &curr in points {
+            area += prev.perp_dot(curr);
+            prev = curr;
+        }
     }
-    let area: f64 = (0..n).map(|i| points[(i + n - 1) % n].perp_dot(points[i])).sum();
     if area == 0.0 {
-        return (0..n).map(|_| None).collect();
+        arcs.resize_with(n, || None);
+        return arcs;
     }
     // A hole's interior is outside the polygon, so its corners turn the
     // other way.
     let interior_turn = if ring_index > 0 { -area.signum() } else { area.signum() };
-    (0..n)
-        .map(|i| {
-            let (previous, corner, next) = (points[(i + n - 1) % n], points[i], points[(i + 1) % n]);
-            if on_clip_line(previous, corner) || on_clip_line(corner, next) {
-                return None;
-            }
+    for i in 0..n {
+        let (previous, corner, next) = (points[(i + n - 1) % n], points[i], points[(i + 1) % n]);
+        let arc = if on_clip_line(previous, corner) || on_clip_line(corner, next) {
+            None
+        } else {
             let (incoming, outgoing) = (corner - previous, next - corner);
             let (incoming_length, outgoing_length) = (incoming.length(), outgoing.length());
             let turn = incoming.perp_dot(outgoing);
             if turn.abs() < MIN_TURN_SINE * incoming_length * outgoing_length {
-                return None;
+                None
+            } else {
+                let (towards_previous, towards_next) = (-incoming / incoming_length, outgoing / outgoing_length);
+                // The core's points on the edges lie `EDGE_MARGIN` past the
+                // cut, within half of each edge and short of anything else.
+                let half_edge = 0.5 * incoming_length.min(outgoing_length);
+                let clearance = edges.clearance(corner, towards_previous, towards_next, half_edge, (ring_index, i));
+                let max_cut = (half_edge.min(clearance - 1.0) - EDGE_MARGIN).floor();
+                if max_cut < 1.0 {
+                    None
+                } else {
+                    let offsets = arc_offsets(towards_previous, towards_next);
+                    Some(Arc { offsets, max_cut, convex: turn.signum() == interior_turn })
+                }
             }
-            let (towards_previous, towards_next) = (-incoming / incoming_length, outgoing / outgoing_length);
-            // The core's points on the edges lie `EDGE_MARGIN` past the
-            // cut, within half of each edge and short of anything else.
-            let half_edge = 0.5 * incoming_length.min(outgoing_length);
-            let clearance = edges.clearance(corner, towards_previous, towards_next, half_edge, (ring_index, i));
-            let max_cut = (half_edge.min(clearance - 1.0) - EDGE_MARGIN).floor();
-            if max_cut < 1.0 {
-                return None;
-            }
-            let offsets = arc_offsets(towards_previous, towards_next);
-            Some(Arc { offsets, max_cut, convex: turn.signum() == interior_turn })
-        })
-        .collect()
+        };
+        arcs.push(arc);
+    }
+    arcs
 }
 
 /// Whether the edge from `a` to `b` runs along a line the tile was clipped
@@ -249,10 +272,16 @@ struct EdgeIndex<'a> {
 
 impl<'a> EdgeIndex<'a> {
     fn new(rings: &'a [Vec<DVec2>]) -> Self {
-        let points = || rings.iter().flatten();
-        let min = points().fold(DVec2::splat(f64::INFINITY), |a, &b| a.min(b));
-        let max = points().fold(DVec2::splat(f64::NEG_INFINITY), |a, &b| a.max(b));
-        let edge_count: usize = rings.iter().map(Vec::len).sum();
+        let mut min = DVec2::splat(f64::INFINITY);
+        let mut max = DVec2::splat(f64::NEG_INFINITY);
+        let mut edge_count = 0usize;
+        for ring in rings {
+            edge_count += ring.len();
+            for &p in ring {
+                min = min.min(p);
+                max = max.max(p);
+            }
+        }
         let cells_per_side = ((edge_count as f64).sqrt().ceil() as usize).clamp(1, 64);
         let cell_size = ((max - min).max_element() / cells_per_side as f64).max(1.0);
         let mut index = EdgeIndex { rings, min, cell_size, cells_per_side, cells: Vec::new() };
@@ -260,22 +289,23 @@ impl<'a> EdgeIndex<'a> {
         for (r, ring) in rings.iter().enumerate() {
             for i in 0..ring.len() {
                 let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
-                for cell in index.cells_over(a.min(b), a.max(b)) {
-                    index.cells[cell].push((r, i));
+                let (x0, y0, x1, y1) = index.cells_bounds(a.min(b), a.max(b));
+                for y in y0..=y1 {
+                    for x in x0..=x1 {
+                        index.cells[y * cells_per_side + x].push((r, i));
+                    }
                 }
             }
         }
         index
     }
 
-    /// The cells that the box from `min` to `max` overlaps.
-    fn cells_over(&self, min: DVec2, max: DVec2) -> impl Iterator<Item = usize> + use<> {
+    /// The `(x0, y0, x1, y1)` cell bounds that the box from `min` to `max` overlaps.
+    fn cells_bounds(&self, min: DVec2, max: DVec2) -> (usize, usize, usize, usize) {
         let last = self.cells_per_side - 1;
         let cell = |v: f64| (((v / self.cell_size).floor().max(0.0)) as usize).min(last);
         let (from, to) = (min - self.min, max - self.min);
-        let (x0, y0, x1, y1) = (cell(from.x), cell(from.y), cell(to.x), cell(to.y));
-        let side = self.cells_per_side;
-        (y0..=y1).flat_map(move |y| (x0..=x1).map(move |x| y * side + x))
+        (cell(from.x), cell(from.y), cell(to.x), cell(to.y))
     }
 
     /// How far, up to `reach`, the triangle of the corner `corner` (the
@@ -295,14 +325,17 @@ impl<'a> EdgeIndex<'a> {
         let adjacent = [(r, (i + n - 1) % n), (r, i)];
         let (p, q) = (corner + towards_previous * reach, corner + towards_next * reach);
         let mut clearance = reach;
-        for cell in self.cells_over(corner.min(p).min(q), corner.max(p).max(q)) {
-            for &(er, ei) in &self.cells[cell] {
-                if adjacent.contains(&(er, ei)) {
-                    continue;
+        let (x0, y0, x1, y1) = self.cells_bounds(corner.min(p).min(q), corner.max(p).max(q));
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                for &(er, ei) in &self.cells[y * self.cells_per_side + x] {
+                    if adjacent.contains(&(er, ei)) {
+                        continue;
+                    }
+                    let ring = &self.rings[er];
+                    let (a, b) = (ring[ei], ring[(ei + 1) % ring.len()]);
+                    clearance = clearance.min(cone_distance(corner, towards_previous, towards_next, a, b));
                 }
-                let ring = &self.rings[er];
-                let (a, b) = (ring[ei], ring[(ei + 1) % ring.len()]);
-                clearance = clearance.min(cone_distance(corner, towards_previous, towards_next, a, b));
             }
         }
         clearance
@@ -356,8 +389,10 @@ fn arc_offsets(towards_previous: DVec2, towards_next: DVec2) -> Vec<DVec2> {
     // the step.
     let steps = (sweep.abs() / ARC_STEP_DEGREES.to_radians() - 1e-6).ceil().max(2.0) as usize;
     let steps = steps + steps % 2;
-    let mut offsets: Vec<DVec2> =
-        (0..=steps).map(|step| center + DVec2::from_angle(sweep * step as f64 / steps as f64).rotate(from)).collect();
+    let mut offsets = Vec::with_capacity(steps + 1);
+    for step in 0..=steps {
+        offsets.push(center + DVec2::from_angle(sweep * step as f64 / steps as f64).rotate(from));
+    }
     offsets[0] = towards_previous;
     offsets[steps] = towards_next;
     offsets
@@ -378,11 +413,16 @@ fn add_ring(rounded: &mut RoundedPolygon, points: &[DVec2], arcs: &[Option<Arc>]
         let reach = arc.max_cut + EDGE_MARGIN;
         let (first, last) = (arc.offsets[0], arc.offsets[arc.offsets.len() - 1]);
         let before = ring.push_core(Moving::along(corner, first, reach));
-        let arc_vertices: Vec<u32> = arc
-            .offsets
-            .iter()
-            .map(|&offset| ring.push(Moving { base: corner, offset, min_cut: 0.0, max_cut: arc.max_cut, corner: id }))
-            .collect();
+        let mut arc_vertices = Vec::with_capacity(arc.offsets.len());
+        for &offset in &arc.offsets {
+            arc_vertices.push(ring.push(Moving {
+                base: corner,
+                offset,
+                min_cut: 0.0,
+                max_cut: arc.max_cut,
+                corner: id,
+            }));
+        }
         ring.outline.extend_from_slice(&arc_vertices);
         let concave_corner = (!arc.convex).then(|| {
             let vertex = ring.push(Moving::fixed(corner));
@@ -391,12 +431,12 @@ fn add_ring(rounded: &mut RoundedPolygon, points: &[DVec2], arcs: &[Option<Arc>]
         });
         let after = ring.push_core(Moving::along(corner, last, reach));
         if let Some(vertex) = concave_corner {
-            rounded.corners.extend(fan(vertex, &arc_vertices));
+            push_fan(&mut rounded.corners, vertex, &arc_vertices);
         } else {
             let middle = arc_vertices.len() / 2;
             rounded.corners.push([before, arc_vertices[middle], after]);
-            rounded.corners.extend(fan(before, &arc_vertices[..=middle]));
-            rounded.corners.extend(fan(after, &arc_vertices[middle..]));
+            push_fan(&mut rounded.corners, before, &arc_vertices[..=middle]);
+            push_fan(&mut rounded.corners, after, &arc_vertices[middle..]);
         }
     }
     let Ring { core, outline, .. } = ring;
@@ -433,10 +473,11 @@ impl Ring<'_> {
     }
 }
 
-/// The triangles from the vertex `from` to each step between the vertices
-/// `steps` of an arc.
-fn fan(from: u32, steps: &[u32]) -> impl Iterator<Item = [u32; 3]> + '_ {
-    steps.windows(2).map(move |w| [from, w[0], w[1]])
+/// Appends triangles from `from` to each consecutive pair in `steps`.
+fn push_fan(out: &mut Vec<[u32; 3]>, from: u32, steps: &[u32]) {
+    for w in steps.windows(2) {
+        out.push([from, w[0], w[1]]);
+    }
 }
 
 #[cfg(test)]

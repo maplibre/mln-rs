@@ -48,6 +48,7 @@ pub struct StyleCamera {
 }
 
 /// Why a style failed to load.
+#[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub enum StyleLoadError {
@@ -57,12 +58,65 @@ pub enum StyleLoadError {
     Load(String),
 }
 
+/// Why a style failed to load on `wasm32`: 1-byte `Copy` discriminant with
+/// static diagnostics and zero `Drop` glue.
+#[cfg(target_family = "wasm")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StyleLoadError(bool);
+
+#[cfg(target_family = "wasm")]
+impl std::fmt::Display for StyleLoadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message())
+    }
+}
+
+#[cfg(target_family = "wasm")]
+impl std::error::Error for StyleLoadError {}
+
+#[cfg(target_family = "wasm")]
+#[expect(non_snake_case, reason = "source-compatible with enum variant constructors on native")]
 impl StyleLoadError {
+    #[inline]
+    #[must_use]
+    pub fn Parse(_message: String) -> Self {
+        StyleLoadError(true)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn Load(_message: String) -> Self {
+        StyleLoadError(false)
+    }
+}
+
+impl StyleLoadError {
+    /// Whether the failure came from parsing the style document.
+    #[must_use]
+    #[cfg_attr(target_family = "wasm", expect(clippy::trivially_copy_pass_by_ref, reason = "non-Copy on native"))]
+    pub const fn is_parse(&self) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            matches!(self, StyleLoadError::Parse(_))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.0
+        }
+    }
+
     /// What failed, for people.
     #[must_use]
     pub fn message(&self) -> &str {
-        match self {
-            StyleLoadError::Parse(message) | StyleLoadError::Load(message) => message,
+        #[cfg(not(target_family = "wasm"))]
+        {
+            match self {
+                StyleLoadError::Parse(message) | StyleLoadError::Load(message) => message,
+            }
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            if self.0 { "style parse error" } else { "style load error" }
         }
     }
 }
@@ -160,69 +214,73 @@ impl Style {
         let mut parser = Parser::new(registry);
         parser.parse(json)?;
 
-        let mut style = Style::new(Arc::clone(registry));
-        style.json = Arc::from(json);
-        style.transition = parser.transition;
-        style.global_state_defaults = Arc::new(std::mem::take(&mut parser.global_state_defaults));
-        style.global_state = Arc::clone(&style.global_state_defaults);
+        let global_state_defaults = Arc::new(parser.global_state_defaults);
+        let global_state = Arc::clone(&global_state_defaults);
 
         let mut sources = SourceList::default();
-        for source in std::mem::take(&mut parser.sources) {
+        for source in parser.sources {
             // A parsed style cannot contain duplicate source ids (they are
             // object keys).
             if sources.get(source.id()).is_some() {
-                tracing::error!(target: log_target::PARSE_STYLE, source_id = %source.id(), "Source already exists");
+                crate::log_error!(target: log_target::PARSE_STYLE, source_id = %source.id(), "Source already exists");
                 continue;
             }
             sources.set(source);
         }
-        style.sources = Arc::new(sources);
+        let sources = Arc::new(sources);
 
         // The parser drops duplicate layer ids, so the layers go in at once
         // without `AddLayer`'s lookup. A layer incompatible with its source
         // is logged and skipped.
-        let global_state = Arc::clone(&style.global_state);
-        let mut layers = LayerList::default();
-        layers.extend(std::mem::take(&mut parser.layers).into_iter().filter_map(|mut layer| {
-            if let Err(error) = check_layer_source(&style.sources, &layer) {
-                tracing::error!(target: log_target::PARSE_STYLE, %error, "Layer is invalid");
-                return None;
+        let mut valid_layers = Vec::new();
+        for mut layer in parser.layers {
+            if let Err(error) = check_layer_source(&sources, &layer) {
+                crate::log_error!(target: log_target::PARSE_STYLE, %error, "Layer is invalid");
+                continue;
             }
             layer.reevaluate_visibility(&global_state);
-            Some(layer)
-        }));
-        style.layers = Arc::new(layers);
+            valid_layers.push(layer);
+        }
+        let mut layers = LayerList::default();
+        layers.extend(valid_layers);
 
-        style.name = Arc::from(parser.name.as_str());
-        style.default_camera = StyleCamera {
-            center: Some(parser.lat_lng),
-            center_altitude: Some(parser.center_altitude),
-            zoom: Some(parser.zoom),
-            bearing: Some(parser.bearing),
-            pitch: Some(parser.pitch),
-            roll: Some(parser.roll),
+        let terrain = parser.terrain.and_then(|terrain| match check_terrain(&sources, &terrain) {
+            Ok(()) => Some(Arc::new(terrain)),
+            Err(error) => {
+                crate::log_error!(target: log_target::PARSE_STYLE, %error, "Terrain is invalid");
+                None
+            }
+        });
+
+        let mut style = Style {
+            registry: Arc::clone(registry),
+            json: Arc::from(json),
+            name: Arc::from(parser.name.as_str()),
+            default_camera: StyleCamera {
+                center: Some(parser.lat_lng),
+                center_altitude: Some(parser.center_altitude),
+                zoom: Some(parser.zoom),
+                bearing: Some(parser.bearing),
+                pitch: Some(parser.pitch),
+                roll: Some(parser.roll),
+            },
+            layers: Arc::new(layers),
+            sources,
+            images: Arc::default(),
+            light: Arc::new(parser.light),
+            sky: parser.sky.map(Arc::new),
+            terrain,
+            projection: Arc::new(parser.projection),
+            members: Arc::new(parser.members),
+            transition: parser.transition,
+            host_transition_settings: HostTransitionSettings::default(),
+            global_state,
+            global_state_defaults,
+            sprites: Arc::from(parser.sprites),
+            glyph_url: Arc::from(parser.glyph_url.as_str()),
+            font_faces: parser.font_faces,
         };
-
-        style.light = Arc::new(std::mem::take(&mut parser.light));
-        style.sky = parser.sky.take().map(Arc::new);
-        style.terrain = parser
-            .terrain
-            .take()
-            .filter(|terrain| match check_terrain(&style.sources, terrain) {
-                Ok(()) => true,
-                Err(error) => {
-                    tracing::error!(target: log_target::PARSE_STYLE, %error, "Terrain is invalid");
-                    false
-                }
-            })
-            .map(Arc::new);
-        style.projection = Arc::new(std::mem::take(&mut parser.projection));
         style.capture_projection_global_state(None);
-        style.members = Arc::new(std::mem::take(&mut parser.members));
-
-        style.sprites = Arc::from(std::mem::take(&mut parser.sprites));
-        style.glyph_url = Arc::from(parser.glyph_url.as_str());
-        style.font_faces = parser.font_faces.take();
         Ok(style)
     }
 
@@ -372,98 +430,51 @@ impl Style {
     /// nothing leaves every part's `Arc` as it was.
     pub fn apply(&mut self, edit: Edit) -> Result<(), Error> {
         match edit {
-            Edit::AddLayer { mut layer, before } => {
-                check_layer_source(&self.sources, &layer)?;
-                if self.layers.get(layer.id()).is_some() {
-                    return Err(Error::already_exists(format!("Layer {} already exists", layer.id())));
-                }
-                // The global state is not available while the layer itself is parsed.
-                layer.reevaluate_visibility(&self.global_state);
-                let inserted = Arc::make_mut(&mut self.layers).insert_before(layer, before.as_deref());
-                debug_assert!(inserted.is_ok());
-            }
+            Edit::AddLayer { layer, before } => self.add_layer_inner(layer, before.as_deref())?,
             Edit::RemoveLayer(id) => {
                 if self.layers.get(&id).is_none() {
                     return Err(layer_not_found(&id));
                 }
                 Arc::make_mut(&mut self.layers).remove(&id);
             }
-            Edit::MoveLayer { id, before } => {
-                if self.layers.get(&id).is_none() {
-                    return Err(layer_not_found(&id));
-                }
-                if before.as_deref() == Some(id.as_str()) {
-                    return Ok(());
-                }
-                Arc::make_mut(&mut self.layers).move_before(&id, before.as_deref());
-            }
+            Edit::MoveLayer { id, before } => self.move_layer_inner(&id, before.as_deref())?,
             Edit::SetLayer(layer) => {
                 check_layer_source(&self.sources, &layer)?;
-                let id = layer.id().to_owned();
-                self.update_layer(&id, |old| {
-                    *old = layer;
-                    Ok(())
-                })?;
+                let Some(index) = self.layers.index_of(layer.id()) else {
+                    return Err(layer_not_found(layer.id()));
+                };
+                self.commit_layer_update(index, layer);
             }
             Edit::SetLayerProperty { layer, name, value } => {
-                let sources = Arc::clone(&self.sources);
-                let registry = Arc::clone(&self.registry);
-                self.update_layer(&layer, |target| {
-                    set_layer_property(&registry, target, &name, &value)?;
-                    check_layer_source(&sources, target)
-                })?;
+                self.apply_layer_property(&layer, &name, &Convertible::from(&value))?;
             }
             Edit::SetLayerFilter { layer, filter } => {
-                self.update_layer(&layer, |target| {
-                    target.set_filter(&filter);
-                    Ok(())
-                })?;
+                let (index, mut target) = self.layer_for_update(&layer)?;
+                target.set_filter(&filter);
+                self.commit_layer_update(index, target);
             }
             Edit::SetLayerZoomRange { layer, min, max } => {
-                self.update_layer(&layer, |target| {
-                    target.set_min_zoom(min);
-                    target.set_max_zoom(max);
-                    Ok(())
-                })?;
+                let (index, mut target) = self.layer_for_update(&layer)?;
+                target.set_min_zoom(min);
+                target.set_max_zoom(max);
+                self.commit_layer_update(index, target);
             }
             Edit::SetLayerVisibility { layer, visibility } => {
-                self.update_layer(&layer, |target| {
-                    target.set_visibility(visibility);
-                    Ok(())
-                })?;
+                let (index, mut target) = self.layer_for_update(&layer)?;
+                target.set_visibility(visibility);
+                self.commit_layer_update(index, target);
             }
-            Edit::SetLight(light) => self.light = Arc::new(light),
-            Edit::SetSky(sky) => self.sky = sky.map(Arc::new),
-            Edit::SetTerrain(terrain) => {
-                if let Some(terrain) = &terrain {
-                    check_terrain(&self.sources, terrain)?;
-                }
-                if self.terrain.as_deref() != terrain.as_ref() {
-                    self.terrain = terrain.map(Arc::new);
-                }
-            }
-            Edit::SetProjection(projection) => {
-                self.projection = Arc::new(projection);
-                self.capture_projection_global_state(None);
-            }
+            Edit::SetLight(light) => self.set_light(light),
+            Edit::SetSky(sky) => self.set_sky(sky),
+            Edit::SetTerrain(terrain) => self.set_terrain(terrain)?,
+            Edit::SetProjection(projection) => self.set_projection(projection),
             Edit::SetMember { name, value } => {
-                let value = self
-                    .registry
-                    .member_value(Place::Root, &name, &Convertible::from(&value))
-                    .map_err(|error| Error::invalid_argument(error.message))?;
-                if self.members.json(&name) != value.as_ref().map(|(json, _)| json) {
-                    Arc::make_mut(&mut self.members).set(&name, value);
-                }
+                self.apply_member(&name, &Convertible::from(&value))?;
             }
             Edit::SetTransition(transition) => self.transition = transition,
             Edit::SetHostTransitionSettings(settings) => self.host_transition_settings = settings,
             Edit::SetGlobalState { name, value } => self.set_global_state(&name, &value),
-            Edit::SetGlobalStateDefaults(defaults) => {
-                self.global_state_defaults = Arc::new(defaults);
-                self.global_state = Arc::clone(&self.global_state_defaults);
-                self.reevaluate_layer_visibilities();
-                self.capture_projection_global_state(None);
-            }
+            Edit::SetGlobalStateDefaults(defaults) => self.set_global_state_defaults(defaults),
             Edit::AddImage(image) => {
                 let images = Arc::make_mut(&mut self.images);
                 let index = images.partition_point(|other| other.id < image.id);
@@ -475,7 +486,7 @@ impl Style {
             }
             Edit::RemoveImage(id) => {
                 let Some(index) = self.images.iter().position(|image| image.id == id) else {
-                    tracing::warn!(target: log_target::GENERAL, image_id = %id, "Image is not present in style, cannot remove");
+                    crate::log_warn!(target: log_target::GENERAL, image_id = %id, "Image is not present in style, cannot remove");
                     return Ok(());
                 };
                 Arc::make_mut(&mut self.images).remove(index);
@@ -483,7 +494,11 @@ impl Style {
             Edit::AddImages(images) => self.add_images(images),
             Edit::AddSource(source) => {
                 if self.sources.get(source.id()).is_some() {
-                    return Err(Error::already_exists(format!("source \"{}\" already exists", source.id())));
+                    return Err(Error::already_exists(crate::error::diag!(
+                        "source exists",
+                        "source \"{}\" already exists",
+                        source.id()
+                    )));
                 }
                 for layer in self.layers.iter().filter(|layer| layer.source_id() == source.id()) {
                     check_source_feeds(&source, layer)?;
@@ -555,25 +570,96 @@ impl Style {
             && Arc::ptr_eq(&self.global_state_defaults, &other.global_state_defaults)
     }
 
-    /// Calls `f` with a copy of the layer `id`, and keeps the copy if `f`
-    /// succeeded and changed the layer's style data, with its visibility
-    /// re-evaluated.
-    fn update_layer(&mut self, id: &str, f: impl FnOnce(&mut Layer) -> Result<(), Error>) -> Result<(), Error> {
+    /// Returns the index and a copy of the layer `id` to mutate.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn layer_for_update(&self, id: &str) -> Result<(usize, Layer), Error> {
         let Some((index, layer)) = self.layers.get_full(id) else {
             return Err(layer_not_found(id));
         };
-        let mut copy = layer.clone();
-        f(&mut copy)?;
-        if !Arc::ptr_eq(layer.style(), copy.style()) {
+        Ok((index, layer.clone()))
+    }
+
+    /// Keeps `copy` at `index` if it changed the layer's style data, with its
+    /// visibility re-evaluated.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn commit_layer_update(&mut self, index: usize, mut copy: Layer) {
+        if self.layers.get_index(index).is_some_and(|layer| !Arc::ptr_eq(layer.style(), copy.style())) {
             copy.reevaluate_visibility(&self.global_state);
             Arc::make_mut(&mut self.layers).replace(index, copy);
+        }
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn insert_layer_checked(&mut self, mut layer: Layer, before: Option<&str>) {
+        // The global state is not available while the layer itself is parsed.
+        layer.reevaluate_visibility(&self.global_state);
+        let inserted = Arc::make_mut(&mut self.layers).insert_before(layer, before);
+        debug_assert!(inserted.is_ok());
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn add_layer_inner(&mut self, layer: Layer, before: Option<&str>) -> Result<(), Error> {
+        check_layer_source(&self.sources, &layer)?;
+        if self.layers.get(layer.id()).is_some() {
+            return Err(Error::already_exists(crate::error::diag!(
+                "layer exists",
+                "Layer {} already exists",
+                layer.id()
+            )));
+        }
+        self.insert_layer_checked(layer, before);
+        Ok(())
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn move_layer_inner(&mut self, id: &str, before: Option<&str>) -> Result<(), Error> {
+        if self.layers.get(id).is_none() {
+            return Err(layer_not_found(id));
+        }
+        if before == Some(id) {
+            return Ok(());
+        }
+        Arc::make_mut(&mut self.layers).move_before(id, before);
+        Ok(())
+    }
+
+    pub(crate) fn set_light(&mut self, light: Light) {
+        self.light = Arc::new(light);
+    }
+
+    pub(crate) fn set_sky(&mut self, sky: Option<Sky>) {
+        self.sky = sky.map(Arc::new);
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn set_terrain(&mut self, terrain: Option<Terrain>) -> Result<(), Error> {
+        if let Some(terrain) = &terrain {
+            check_terrain(&self.sources, terrain)?;
+        }
+        if self.terrain.as_deref() != terrain.as_ref() {
+            self.terrain = terrain.map(Arc::new);
         }
         Ok(())
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn set_projection(&mut self, projection: Projection) {
+        self.projection = Arc::new(projection);
+        self.capture_projection_global_state(None);
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn set_global_state_defaults(&mut self, defaults: GlobalStateMap) {
+        self.global_state_defaults = Arc::new(defaults);
+        self.global_state = Arc::clone(&self.global_state_defaults);
+        self.reevaluate_layer_visibilities();
+        self.capture_projection_global_state(None);
+    }
+
     /// Sets a global state property. A null value resets the property to the
     /// default that the style's root `state` gives (or null).
-    fn set_global_state(&mut self, property: &str, value: &Value) {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn set_global_state(&mut self, property: &str, value: &Value) {
         let mut new_value = value;
         if matches!(value, Value::Null)
             && let Some(default) = self.global_state_defaults.get(property)
@@ -591,6 +677,7 @@ impl Style {
     /// Gives the projection the current global state if it reads the
     /// property `changed` (any property when `None`), as a new `Arc` so the
     /// map shares it with the transform again.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn capture_projection_global_state(&mut self, changed: Option<&str>) {
         if self.projection.reads_global_state(changed) {
             Arc::make_mut(&mut self.projection).capture_global_state(&self.global_state);
@@ -599,6 +686,7 @@ impl Style {
 
     /// Re-evaluates the visibility expressions of all layers against the
     /// current global state.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn reevaluate_layer_visibilities(&mut self) {
         let mut changed = Vec::new();
         for (index, layer) in self.layers.iter().enumerate() {
@@ -617,7 +705,34 @@ impl Style {
         }
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn apply_layer_property(
+        &mut self,
+        layer: &str,
+        name: &str,
+        value: &Convertible<'_>,
+    ) -> Result<(), Error> {
+        let (index, mut target) = self.layer_for_update(layer)?;
+        set_layer_property(&self.registry, &mut target, name, value)?;
+        check_layer_source(&self.sources, &target)?;
+        self.commit_layer_update(index, target);
+        Ok(())
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn apply_member(&mut self, name: &str, value: &Convertible<'_>) -> Result<(), Error> {
+        let value = self
+            .registry
+            .member_value(Place::Root, name, value)
+            .map_err(|error| Error::invalid_argument(error.message))?;
+        if self.members.json(name) != value.as_ref().map(|(json, _)| json) {
+            Arc::make_mut(&mut self.members).set(name, value);
+        }
+        Ok(())
+    }
+
     /// Adds a sprite's images, each replacing the image with its id.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn add_images(&mut self, images: Vec<Arc<image::StyleImage>>) {
         let mut new_images = (*self.images).clone();
         let mut remaining = Vec::new();
@@ -635,8 +750,10 @@ impl Style {
     }
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn source_not_found(id: &str) -> Error {
-    Error::not_found(format!("source \"{id}\" does not exist"))
+    let _ = id;
+    Error::not_found(crate::error::diag!("not found", "source \"{id}\" does not exist"))
 }
 
 /// Sets the property `name` of `layer` to the style JSON `value`: a layer
@@ -647,41 +764,55 @@ fn set_layer_property(
     registry: &StyleRegistry,
     layer: &mut Layer,
     name: &str,
-    value: &serde_json::Value,
+    value: &Convertible<'_>,
 ) -> Result<(), Error> {
     let type_info = layer.info();
+    #[cfg(not(target_family = "wasm"))]
     let id = layer.id().to_owned();
     if is_extension_member(name) {
-        let value = registry
-            .member_value(Place::Layer, name, &Convertible::from(value))
-            .map_err(|error| Error::invalid_argument(format!("layer \"{id}\": {}", error.message)))?;
+        let value = registry.member_value(Place::Layer, name, value).map_err(|error| {
+            let _ = &error;
+            Error::invalid_argument(crate::error::diag!("invalid layer", "layer \"{id}\": {}", error.message))
+        })?;
         layer.set_member(name, value);
         return Ok(());
     }
     if (name == "source" || name == "source-layer") && type_info.source == SourceKind::None {
         // A layer that takes no source would ignore the value.
-        return Err(Error::invalid_argument(format!("{} layer \"{id}\" does not take a {name}", type_info.name)));
+        return Err(Error::invalid_argument(crate::error::diag!(
+            "invalid property",
+            "{} layer \"{id}\" does not take a {name}",
+            type_info.name
+        )));
     }
+    let is_null = value.is_undefined();
     match name {
-        "filter" if value.is_null() => layer.set_filter(&Filter::default()),
-        "minzoom" if value.is_null() => layer.set_min_zoom(f64::NEG_INFINITY),
-        "maxzoom" if value.is_null() => layer.set_max_zoom(f64::INFINITY),
+        "filter" if is_null => layer.set_filter(&Filter::default()),
+        "minzoom" if is_null => layer.set_min_zoom(f64::NEG_INFINITY),
+        "maxzoom" if is_null => layer.set_max_zoom(f64::INFINITY),
         _ => {
-            if let Some(error) = layer.set_property(name, &Convertible::from(value), None) {
-                let context = format!("property \"{name}\" of layer \"{id}\"");
-                return Err(Error::invalid_argument(format!("{context}: {}", error.message)));
+            if let Some(error) = layer.set_property(name, value, None) {
+                let _ = &error;
+                return Err(Error::invalid_argument(crate::error::diag!(
+                    "invalid property",
+                    "property \"{name}\" of layer \"{id}\": {}",
+                    error.message
+                )));
             }
         }
     }
     Ok(())
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn layer_not_found(id: &str) -> Error {
-    Error::not_found(format!("layer \"{id}\" does not exist"))
+    let _ = id;
+    Error::not_found(crate::error::diag!("layer not found", "layer \"{id}\" does not exist"))
 }
 
 /// Fails when `layer`'s source is in `sources` and doesn't feed layers of
 /// the layer's type.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn check_layer_source(sources: &SourceList, layer: &Layer) -> Result<(), Error> {
     match sources.get(layer.source_id()) {
         Some(source) => check_source_feeds(source, layer),
@@ -691,10 +822,16 @@ fn check_layer_source(sources: &SourceList, layer: &Layer) -> Result<(), Error> 
 
 /// Fails when `layer` takes a source and `source` doesn't feed layers of its
 /// type.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn check_source_feeds(source: &Source, layer: &Layer) -> Result<(), Error> {
     let kind = layer.info().source;
     if !matches!(kind, SourceKind::None | SourceKind::Any) && source.info().layer_kind != kind {
-        let message = format!("Layer '{}' is not compatible with source '{}'", layer.id(), source.id());
+        let message = crate::error::diag!(
+            "incompatible source",
+            "Layer '{}' is not compatible with source '{}'",
+            layer.id(),
+            source.id()
+        );
         return Err(Error::invalid_argument(message));
     }
     Ok(())
@@ -703,14 +840,19 @@ fn check_source_feeds(source: &Source, layer: &Layer) -> Result<(), Error> {
 /// Fails when `terrain`'s exaggeration isn't a finite number of at least 0, or
 /// its source is in `sources` and isn't a `raster-dem` source. A source the
 /// style lacks passes: the terrain waits for a source with that id.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn check_terrain(sources: &SourceList, terrain: &Terrain) -> Result<(), Error> {
     if !(terrain.exaggeration >= 0.0 && terrain.exaggeration.is_finite()) {
-        return Err(Error::invalid_argument("Terrain exaggeration must be a finite number of at least 0"));
+        return Err(Error::invalid_argument(crate::error::diag_str!(
+            "invalid terrain",
+            "Terrain exaggeration must be a finite number of at least 0"
+        )));
     }
     if let Some(source) = sources.get(&terrain.source)
         && source.info().layer_kind != SourceKind::RasterDem
     {
-        let message = format!("Terrain source '{}' is not a raster-dem source", terrain.source);
+        let message =
+            crate::error::diag!("invalid terrain", "Terrain source '{}' is not a raster-dem source", terrain.source);
         return Err(Error::invalid_argument(message));
     }
     Ok(())

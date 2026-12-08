@@ -47,26 +47,201 @@ use crate::texture2d::SamplerState;
 use crate::types::{CompareFunction, DepthMaskType, StencilOpType};
 
 /// Why a [`Gpu`] call failed.
-#[derive(Debug, thiserror::Error)]
+#[cfg(not(target_family = "wasm"))]
+#[derive(Debug)]
 pub enum GpuError {
     /// The call named a resource this backend doesn't have: one another
     /// backend made, or one already destroyed.
-    #[error("no such {0}")]
     UnknownId(&'static str),
     /// A destroy of a resource that live pipelines, bindings or geometry
     /// were made of, which debug builds refuse.
-    #[error("the {0} is in use by pipelines, bindings or geometry")]
     InUse(&'static str),
     /// The backend can't make what the descriptor asks for, such as a
     /// texture format the device lacks.
-    #[error("unsupported: {0}")]
     Unsupported(String),
     /// The backend rejected the call: a shader that doesn't compile, a
     /// descriptor its API refuses, bindings missing a buffer their shader
     /// reads, or a draw past its geometry.
-    #[error("{0}")]
     Invalid(String),
 }
+
+/// Why a [`Gpu`] call failed on `wasm32`: 1-byte `Copy` tag with non-zero niche
+/// (so `Result<(), GpuError>` is 1 byte), static diagnostics, and zero `Drop`
+/// glue.
+#[cfg(target_family = "wasm")]
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GpuErrorTag {
+    UnknownId = 1,
+    InUse = 2,
+    Unsupported = 3,
+    Invalid = 4,
+}
+
+#[cfg(target_family = "wasm")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GpuError(GpuErrorTag);
+
+impl std::fmt::Display for GpuError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        #[cfg(target_family = "wasm")]
+        {
+            f.write_str(match self.0 {
+                GpuErrorTag::UnknownId => "unknown id",
+                GpuErrorTag::InUse => "in use",
+                GpuErrorTag::Unsupported => "unsupported",
+                GpuErrorTag::Invalid => "invalid",
+            })
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            match self {
+                GpuError::UnknownId(kind) => write!(f, "no such {kind}"),
+                GpuError::InUse(kind) => write!(f, "the {kind} is in use by pipelines, bindings or geometry"),
+                GpuError::Unsupported(msg) => write!(f, "unsupported: {msg}"),
+                GpuError::Invalid(msg) => f.write_str(msg),
+            }
+        }
+    }
+}
+
+impl std::error::Error for GpuError {}
+
+impl GpuError {
+    /// Returns whether this error is [`GpuError::UnknownId`], optionally
+    /// checking its resource kind on native builds.
+    #[must_use]
+    #[cfg_attr(target_family = "wasm", expect(clippy::trivially_copy_pass_by_ref, reason = "non-Copy on native"))]
+    pub fn is_unknown_id(&self, kind: Option<&str>) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            matches!(self, GpuError::UnknownId(found) if kind.is_none_or(|expected| *found == expected))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = kind;
+            self.0 == GpuErrorTag::UnknownId
+        }
+    }
+
+    /// Returns whether this error is [`GpuError::InUse`].
+    #[must_use]
+    #[cfg_attr(target_family = "wasm", expect(clippy::trivially_copy_pass_by_ref, reason = "non-Copy on native"))]
+    pub fn is_in_use(&self) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            matches!(self, GpuError::InUse(_))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.0 == GpuErrorTag::InUse
+        }
+    }
+
+    /// Returns whether this error is [`GpuError::Unsupported`].
+    #[must_use]
+    #[cfg_attr(target_family = "wasm", expect(clippy::trivially_copy_pass_by_ref, reason = "non-Copy on native"))]
+    pub fn is_unsupported(&self) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            matches!(self, GpuError::Unsupported(_))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.0 == GpuErrorTag::Unsupported
+        }
+    }
+
+    /// Returns whether this error is [`GpuError::Invalid`].
+    #[must_use]
+    #[cfg_attr(target_family = "wasm", expect(clippy::trivially_copy_pass_by_ref, reason = "non-Copy on native"))]
+    pub fn is_invalid(&self) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            matches!(self, GpuError::Invalid(_))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.0 == GpuErrorTag::Invalid
+        }
+    }
+}
+
+#[cfg(target_family = "wasm")]
+#[expect(non_snake_case, reason = "source-compatible with enum variant constructors on native")]
+impl GpuError {
+    #[inline]
+    #[must_use]
+    pub const fn UnknownId(_kind: &'static str) -> Self {
+        GpuError(GpuErrorTag::UnknownId)
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn InUse(_kind: &'static str) -> Self {
+        GpuError(GpuErrorTag::InUse)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn Unsupported(_msg: String) -> Self {
+        GpuError(GpuErrorTag::Unsupported)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn Invalid(_msg: String) -> Self {
+        GpuError(GpuErrorTag::Invalid)
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    #[must_use]
+    pub const fn wasm_invalid() -> Self {
+        GpuError(GpuErrorTag::Invalid)
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    #[must_use]
+    pub const fn wasm_unsupported() -> Self {
+        GpuError(GpuErrorTag::Unsupported)
+    }
+}
+
+macro_rules! gpu_invalid {
+    ($($arg:tt)+) => {{
+        #[cfg(target_family = "wasm")]
+        {
+            if false {
+                let _ = format_args!($($arg)+);
+            }
+            $crate::gpu::GpuError::wasm_invalid()
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            $crate::gpu::GpuError::Invalid(format!($($arg)+))
+        }
+    }};
+}
+pub(crate) use gpu_invalid;
+
+macro_rules! gpu_unsupported {
+    ($($arg:tt)+) => {{
+        #[cfg(target_family = "wasm")]
+        {
+            if false {
+                let _ = format_args!($($arg)+);
+            }
+            $crate::gpu::GpuError::wasm_unsupported()
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            $crate::gpu::GpuError::Unsupported(format!($($arg)+))
+        }
+    }};
+}
+pub(crate) use gpu_unsupported;
 
 /// What a backend's device allows, and how the renderer draws on it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -276,12 +451,11 @@ impl TextureRegion {
     /// [`take_readback`](Gpu::take_readback) returns them. Fails for a depth
     /// format, or a region past the texture's edges.
     pub fn bytes_per_row(&self, size: Size, format: TextureFormat) -> Result<usize, GpuError> {
-        let bytes_per_texel = format
-            .bytes_per_texel()
-            .ok_or_else(|| GpuError::Invalid(format!("{format:?} textures have no texels to copy")))?;
+        let bytes_per_texel =
+            format.bytes_per_texel().ok_or_else(|| gpu_invalid!("{format:?} textures have no texels to copy"))?;
         let past = |start: u32, length: u32, limit: u32| u64::from(start) + u64::from(length) > u64::from(limit);
         if past(self.x, self.size.width, size.width) || past(self.y, self.size.height, size.height) {
-            return Err(GpuError::Invalid(format!("{self:?} of a texture of {size:?}")));
+            return Err(gpu_invalid!("{self:?} of a texture of {size:?}"));
         }
         Ok(self.size.width as usize * bytes_per_texel as usize)
     }
@@ -295,7 +469,7 @@ impl TextureRegion {
         let bytes_per_row = self.bytes_per_row(size, format)?;
         let expected = bytes_per_row * self.size.height as usize;
         if data.len() != expected {
-            return Err(GpuError::Invalid(format!("a write of {} bytes to a region of {expected}", data.len())));
+            return Err(gpu_invalid!("a write of {} bytes to a region of {expected}", data.len()));
         }
         Ok(bytes_per_row)
     }
@@ -343,14 +517,44 @@ impl ShaderKey {
     /// a define with a value, such as `DEVICE_PIXEL_RATIO=2.0`.
     #[must_use]
     pub fn new(program: &'static Program, defines: impl IntoIterator<Item = String>) -> ShaderKey {
-        let mut defines: Vec<String> = defines
-            .into_iter()
-            .filter(|define| define.split(|c: char| c == '=' || c.is_whitespace()).next() != Some("CLIP_LAYER_DEPTH"))
-            .collect();
+        Self::new_inner(program, &mut defines.into_iter())
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn new_inner(program: &'static Program, defines_iter: &mut dyn Iterator<Item = String>) -> ShaderKey {
+        let mut defines = Vec::new();
+        for define in defines_iter {
+            defines.push(define);
+        }
+        Self::from_vec(program, defines)
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn from_vec(program: &'static Program, mut defines: Vec<String>) -> ShaderKey {
+        let mut i = defines.len();
+        while i > 0 {
+            i -= 1;
+            let bytes = defines[i].as_bytes();
+            let mut end = 0;
+            while end < bytes.len() && bytes[end] != b'=' && !bytes[end].is_ascii_whitespace() {
+                end += 1;
+            }
+            if &bytes[..end] == b"CLIP_LAYER_DEPTH" {
+                defines.swap_remove(i);
+            }
+        }
         if program.clip_layer_depth {
             defines.push("CLIP_LAYER_DEPTH".to_owned());
         }
-        defines.sort_unstable();
+        // Tiny define list (typically < 10 entries): insertion sort avoids
+        // monomorphizing std's quicksort.
+        for i in 1..defines.len() {
+            let mut j = i;
+            while j > 0 && defines[j - 1] > defines[j] {
+                defines.swap(j - 1, j);
+                j -= 1;
+            }
+        }
         defines.dedup();
         ShaderKey { program, defines: defines.into() }
     }
@@ -358,7 +562,9 @@ impl ShaderKey {
     /// The variant of the same program with the define `define` too.
     #[must_use]
     pub fn with_define(&self, define: &str) -> ShaderKey {
-        ShaderKey::new(self.program, self.defines.iter().cloned().chain([define.to_owned()]))
+        let mut defines = self.defines.to_vec();
+        defines.push(define.to_owned());
+        ShaderKey::from_vec(self.program, defines)
     }
 
     #[must_use]
@@ -374,7 +580,7 @@ impl ShaderKey {
 
     /// Each define's name and value, `""` for one without a value.
     pub fn define_values(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.defines.iter().map(|define| define.split_once('=').unwrap_or((define, "")))
+        DefineValues(self.defines.iter())
     }
 
     fn defines_name(&self, name: &str) -> bool {
@@ -409,6 +615,30 @@ impl ShaderKey {
     pub fn reads(&self, attribute: &Attribute) -> bool {
         let property = self.program.properties.iter().any(|property| property.name == attribute.name);
         self.includes(attribute.variants) && !(property && self.reads_uniform(attribute.name))
+    }
+}
+
+struct DefineValues<'a>(std::slice::Iter<'a, String>);
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn split_define(define: &str) -> (&str, &str) {
+    let bytes = define.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'=' {
+            let (name, rest) = define.split_at(i);
+            return (name, &rest[1..]);
+        }
+        i += 1;
+    }
+    (define, "")
+}
+
+impl<'a> Iterator for DefineValues<'a> {
+    type Item = (&'a str, &'a str);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next().map(|define| split_define(define))
     }
 }
 
@@ -559,6 +789,7 @@ pub struct BufferSlice {
 impl BindingsDesc<'_> {
     /// The range of the buffer bound at `id`.
     #[must_use]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn buffer(&self, id: BufferBinding) -> Option<BufferRange> {
         self.entries.iter().find_map(|entry| match *entry {
             BindGroupEntry::Buffer { id: entry_id, buffer, offset, size } if entry_id == id => {
@@ -570,6 +801,7 @@ impl BindingsDesc<'_> {
 
     /// The texture and sampler bound at `slot`.
     #[must_use]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn texture(&self, slot: TextureSlot) -> Option<(TextureId, SamplerId)> {
         self.entries.iter().find_map(|entry| match *entry {
             BindGroupEntry::Texture { slot: entry_slot, texture, sampler } if entry_slot == slot => {
@@ -823,7 +1055,7 @@ pub trait Gpu {
         _y: u32,
         _bitmap: &web_sys::ImageBitmap,
     ) -> Result<(), GpuError> {
-        Err(GpuError::Unsupported("image bitmap uploads".to_owned()))
+        Err(gpu_unsupported!("image bitmap uploads"))
     }
 
     /// Fills mip levels 1 and on of `texture`, which is
@@ -888,7 +1120,7 @@ pub trait Gpu {
     /// [`GpuError::Unsupported`] on a backend whose
     /// [`Caps::stencil_clear`] isn't [`StencilClearMethod::Command`].
     fn clear_stencil(&mut self, _value: u32) -> Result<(), GpuError> {
-        Err(GpuError::Unsupported("clearing the stencil inside a pass".to_owned()))
+        Err(gpu_unsupported!("clearing the stencil inside a pass"))
     }
     /// Lends the backend's own commands to `f`: inside the open pass, its
     /// `CustomLayerPass`, which records into the pass after its draws so
@@ -936,7 +1168,7 @@ pub fn read_texels(
         return Ok(texels);
     }
     gpu.destroy(ResourceId::Readback(readback))?;
-    Err(GpuError::Unsupported("waiting for a readback".to_owned()))
+    Err(gpu_unsupported!("waiting for a readback"))
 }
 
 /// Destroys `resources`, of which no bindings or geometry were made, such as
@@ -944,9 +1176,15 @@ pub fn read_texels(
 /// caller that made bindings or geometry of one of them causes.
 pub fn destroy_unused(gpu: &mut (impl Gpu + ?Sized), resources: impl IntoIterator<Item = ResourceId>) {
     for resource in resources {
-        if let Err(error) = gpu.destroy(resource) {
-            tracing::error!(target: log_target::RENDER, resource = ?resource, error = %error, "Destroying a GPU resource failed");
-        }
+        destroy_unused_one(gpu, resource);
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn destroy_unused_one<G: Gpu + ?Sized>(gpu: &mut G, resource: ResourceId) {
+    if let Err(error) = gpu.destroy(resource) {
+        let _ = &error;
+        crate::gfx_log_error!(target: log_target::RENDER, resource = ?resource, error = %error, "Destroying a GPU resource failed");
     }
 }
 

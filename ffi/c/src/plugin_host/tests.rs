@@ -1629,7 +1629,7 @@ fn failed_create_instance_falls_back_cleanly() {
 
 #[test]
 fn nested_call_scope_cannot_access_outer_borrowed_handles_or_registration() {
-    use super::{BorrowedEntry, CallScope, StagedLoad, lookup_borrowed, with_registration};
+    use super::{BorrowedEntry, BorrowedKind, CallScope, StagedLoad, lookup_borrowed, with_registration};
 
     let builder = mln_engine::RegistryBuilder::new();
     let mut staged = StagedLoad::default();
@@ -1637,7 +1637,7 @@ fn nested_call_scope_cannot_access_outer_borrowed_handles_or_registration() {
     assert!(with_registration(|_, _| Ok(())).is_ok());
 
     let dummy: u8 = 0;
-    let outer_handle = reg_scope.register(BorrowedEntry::View((&raw const dummy).cast()));
+    let outer_handle = reg_scope.register(BorrowedEntry::const_ptr(BorrowedKind::View, &raw const dummy));
     assert!(lookup_borrowed(outer_handle).is_some());
 
     {
@@ -1650,7 +1650,7 @@ fn nested_call_scope_cannot_access_outer_borrowed_handles_or_registration() {
             with_registration(|_, _| Ok(())).is_err(),
             "nested call frame must not access outer registration scope"
         );
-        let inner_handle = inner_scope.register(BorrowedEntry::View((&raw const dummy).cast()));
+        let inner_handle = inner_scope.register(BorrowedEntry::const_ptr(BorrowedKind::View, &raw const dummy));
         assert!(lookup_borrowed(inner_handle).is_some());
     }
 
@@ -2079,7 +2079,7 @@ fn cloned_after_gpu_pushes_and_releases_from_another_thread() {
     assert!(pushed_from_worker.load(Ordering::Acquire), "cross-thread worker should have pushed callback");
     let handle = cloned_handle.lock().expect("cloned handle recorded");
     assert!(
-        !super::GLOBAL_HANDLES.lock().after_gpus.contains_key(handle),
+        !super::GLOBAL_HANDLES.lock().contains_key(handle, super::GlobalHandleKind::AfterGpu),
         "cross-thread AfterGpuRelease must remove the host entry without leaking"
     );
 
@@ -2188,14 +2188,14 @@ fn persistent_handles_are_isolated_per_plugin_instance() {
     let prog = shared_program.load(Ordering::SeqCst);
     assert_ne!(prog, 0);
     assert!(
-        super::GLOBAL_HANDLES.lock().programs.contains_key(prog),
+        super::GLOBAL_HANDLES.lock().contains_key(prog, super::GlobalHandleKind::Program),
         "plugin B's rejected release must leave plugin A's handle intact"
     );
 
     // Owner A can still release its own handle.
     let host_a = saved_host.lock().take().expect("owner A host");
     host_call(&host_a.0, HostOp::ProgramRelease, prog, &[], &[]).expect("owner A releases its own program");
-    assert!(!super::GLOBAL_HANDLES.lock().programs.contains_key(prog));
+    assert!(!super::GLOBAL_HANDLES.lock().contains_key(prog, super::GlobalHandleKind::Program));
 }
 
 #[test]
@@ -2498,10 +2498,10 @@ fn drain_owner_handles_reclaims_only_target_owner_handles() {
     let gh_b = decode_u64(&gh_b_bytes).expect("gh B handle");
 
     super::drain_owner_handles(owner_a);
-    assert!(!super::GLOBAL_HANDLES.lock().programs.contains_key(ha));
-    assert!(super::GLOBAL_HANDLES.lock().programs.contains_key(hb));
-    assert!(!super::with_render_handles(|t| t.ground_heights.contains_key(gh_a)));
-    assert!(super::with_render_handles(|t| t.ground_heights.contains_key(gh_b)));
+    assert!(!super::GLOBAL_HANDLES.lock().contains_key(ha, super::GlobalHandleKind::Program));
+    assert!(super::GLOBAL_HANDLES.lock().contains_key(hb, super::GlobalHandleKind::Program));
+    assert!(!super::with_render_handles(|t| t.contains_key(gh_a, super::RenderHandleKind::GroundHeights)));
+    assert!(super::with_render_handles(|t| t.contains_key(gh_b, super::RenderHandleKind::GroundHeights)));
 
     host_call(&host_b.0, HostOp::GroundHeightsRelease, gh_b, &[], &[]).expect("release gh B");
     host_call(&host_b.0, HostOp::ProgramRelease, hb, &[], &[]).expect("release B");

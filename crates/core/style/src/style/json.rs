@@ -7,19 +7,18 @@ use std::time::Duration;
 
 use crate::constants::DEFAULT_TRANSITION_DURATION;
 use crate::conversion::borrowed::{Json, borrowed_json_to_value, member, members};
-use crate::conversion::{Converter, Convertible, value_to_json};
+use crate::conversion::{Converter, Convertible, json_write};
 use crate::error::Error;
 use crate::expression::GlobalStateMap;
-use crate::feature::Value;
+use crate::feature::{Value, ValueObject};
 use crate::layer::{Layer, SourceKind, convert_layer};
 use crate::light::{Light, convert_light};
 use crate::member::is_extension_member;
 use crate::projection::{Projection, convert_projection};
-use crate::property::table::{Kind, Properties, StyleProperty, defined_properties};
+use crate::property::table::{Kind, StyleProperty, defined_properties};
 use crate::property::transition::PropertyTransition;
 use crate::sky::convert_sky;
-use crate::style::Style;
-use crate::style::edit::Edit;
+use crate::style::{Style, layer_not_found};
 use crate::terrain::convert_terrain;
 
 impl Style {
@@ -36,7 +35,7 @@ impl Style {
         if let Some(before) = before_layer_id
             && self.layer(before).is_none()
         {
-            return Err(Error::not_found(format!("before_layer_id {} does not exist", quote(before))));
+            return Err(before_layer_not_found(before));
         }
 
         let value = parse(json, "style layer")?;
@@ -57,32 +56,34 @@ impl Style {
         if let Some(before) = before_layer_id
             && self.layer(before).is_none()
         {
-            return Err(Error::not_found(format!("before_layer_id {} does not exist", quote(before))));
+            return Err(before_layer_not_found(before));
         }
         let id = layer.id();
         if self.layer(id).is_some() {
-            return Err(Error::already_exists(format!("layer {} already exists", quote(id))));
+            return Err(Error::already_exists(crate::error::diag!(
+                "layer already exists",
+                "layer \"{id}\" already exists"
+            )));
         }
         let type_info = layer.info();
         if type_info.source != SourceKind::None {
             let source_id = layer.source_id();
             let Some(source) = self.source(source_id) else {
-                return Err(Error::not_found(format!(
-                    "layer {} uses source {}, which does not exist",
-                    quote(id),
-                    quote(source_id)
+                return Err(Error::not_found(crate::error::diag!(
+                    "source not found",
+                    "layer \"{id}\" uses source \"{source_id}\", which does not exist",
                 )));
             };
             if type_info.source != SourceKind::Any && source.info().layer_kind != type_info.source {
-                return Err(Error::invalid_argument(format!(
-                    "source {} does not support {} layer {}",
-                    quote(source_id),
+                return Err(Error::invalid_argument(crate::error::diag!(
+                    "invalid source",
+                    "source \"{source_id}\" does not support {} layer \"{id}\"",
                     type_info.name,
-                    quote(id)
                 )));
             }
         }
-        self.apply(Edit::AddLayer { layer, before: before_layer_id.map(str::to_owned) })
+        self.insert_layer_checked(layer, before_layer_id);
+        Ok(())
     }
 
     /// Moves the layer named `id` below the layer named `before_layer_id`,
@@ -100,10 +101,11 @@ impl Style {
                 return Ok(());
             }
             if self.layer(before).is_none() {
-                return Err(Error::not_found(format!("before_layer_id {} does not exist", quote(before))));
+                return Err(before_layer_not_found(before));
             }
         }
-        self.apply(Edit::MoveLayer { id: id.to_owned(), before: before_layer_id.map(str::to_owned) })
+        Arc::make_mut(&mut self.layers).move_before(id, before_layer_id);
+        Ok(())
     }
 
     /// The layer named `id` as a
@@ -130,9 +132,10 @@ impl Style {
     /// `layer_id`, and with `InvalidArgument` if `json` isn't valid JSON,
     /// the layer has no property `name` or the value doesn't fit it.
     pub fn set_layer_property_json(&mut self, layer_id: &str, name: &str, json: &str) -> Result<(), Error> {
-        let context = format!("property {} of layer {}", quote(name), quote(layer_id));
-        let value = parse_value(json, &context)?;
-        self.apply(Edit::SetLayerProperty { layer: layer_id.to_owned(), name: name.to_owned(), value })
+        let context = crate::error::diag!("invalid layer property", "property \"{name}\" of layer \"{layer_id}\"");
+        let context: &str = AsRef::as_ref(&context);
+        let value = parse(json, context)?;
+        self.apply_layer_property(layer_id, name, &Convertible::from(&value))
     }
 
     /// The JSON value of the property `name` of the layer named `layer_id`,
@@ -168,7 +171,7 @@ impl Style {
             _ if is_extension_member(name) => layer.members().json(name).cloned(),
             _ => {
                 let property = layer.property(name);
-                (property.kind() != Kind::Undefined).then(|| property.value().clone())
+                (property.kind() != Kind::Undefined).then(|| property.into_value())
             }
         };
         Ok(value.as_ref().map(json_text))
@@ -192,67 +195,55 @@ impl Style {
     /// glyphs and font faces, and the metadata).
     pub fn set_root_property_json(&mut self, name: &str, json: &str) -> Result<(), Error> {
         require_root_property(name)?;
-        let context = format!("style root property {}", quote(name));
-        if is_extension_member(name) {
-            let value = parse_value(json, &context)?;
-            return self.apply(Edit::SetMember { name: name.to_owned(), value });
-        }
-        let value = parse(json, &context)?;
+        let context = crate::error::diag!("invalid root property", "style root property \"{name}\"");
+        let context: &str = AsRef::as_ref(&context);
+        let value = parse(json, context)?;
         let convertible = Convertible::from(&value);
+        if is_extension_member(name) {
+            return self.apply_member(name, &convertible);
+        }
         let mut error = crate::conversion::Error::default();
         let functions = Arc::clone(self.registry().functions());
         match name {
-            "light" => {
-                let light = if value.is_null() {
-                    Light::default()
-                } else {
-                    convert_light(&convertible, &functions, &mut error)
-                        .ok_or_else(|| conversion_error(&context, &error))?
-                };
-                self.apply(Edit::SetLight(light))?;
-            }
-            "sky" => {
-                let sky = if value.is_null() {
-                    None
-                } else {
-                    Some(
-                        convert_sky(&convertible, &functions, &mut error)
-                            .ok_or_else(|| conversion_error(&context, &error))?,
-                    )
-                };
-                self.apply(Edit::SetSky(sky))?;
-            }
-            "terrain" => {
-                let terrain = if value.is_null() {
-                    None
-                } else {
-                    Some(convert_terrain(&convertible, &mut error).ok_or_else(|| conversion_error(&context, &error))?)
-                };
-                self.apply(Edit::SetTerrain(terrain))?;
-            }
-            "projection" => {
-                let projection = if value.is_null() {
-                    Projection::default()
-                } else {
-                    convert_projection(&convertible, &functions, &mut error)
-                        .ok_or_else(|| conversion_error(&context, &error))?
-                };
-                self.apply(Edit::SetProjection(projection))?;
-            }
-            "state" => {
-                let defaults = if value.is_null() { GlobalStateMap::new() } else { state_defaults(&value, &context)? };
-                self.apply(Edit::SetGlobalStateDefaults(defaults))?;
-            }
+            "light" => self.set_light(if value.is_null() {
+                Light::default()
+            } else {
+                or_conv(convert_light(&convertible, &functions, &mut error), context, &error)?
+            }),
+            "sky" => self.set_sky(if value.is_null() {
+                None
+            } else {
+                Some(or_conv(convert_sky(&convertible, &functions, &mut error), context, &error)?)
+            }),
+            "terrain" => self.set_terrain(if value.is_null() {
+                None
+            } else {
+                Some(or_conv(convert_terrain(&convertible, &mut error), context, &error)?)
+            })?,
+            "projection" => self.set_projection(if value.is_null() {
+                Projection::default()
+            } else {
+                or_conv(convert_projection(&convertible, &functions, &mut error), context, &error)?
+            }),
+            "state" => self.set_global_state_defaults(if value.is_null() {
+                GlobalStateMap::new()
+            } else {
+                state_defaults(&value, context)?
+            }),
             "transition" => {
                 let transition = if value.is_null() {
                     PropertyTransition::with_duration(DEFAULT_TRANSITION_DURATION)
                 } else {
-                    PropertyTransition::convert(&convertible, &mut error)
-                        .ok_or_else(|| conversion_error(&context, &error))?
+                    or_conv(PropertyTransition::convert(&convertible, &mut error), context, &error)?
                 };
-                self.apply(Edit::SetTransition(transition))?;
+                self.transition = transition;
             }
-            _ => return Err(Error::unsupported(format!("{context} can't change while the style is loaded"))),
+            _ => {
+                return Err(Error::unsupported(crate::error::diag!(
+                    "unsupported",
+                    "{context} can't change while the style is loaded"
+                )));
+            }
         }
         Ok(())
     }
@@ -274,38 +265,49 @@ impl Style {
         if is_extension_member(name) {
             return Ok(self.members().json(name).map(json_text));
         }
-        let value = match name {
-            "light" => defined_properties_json(&**self.light()),
-            "sky" => self.sky().and_then(|sky| defined_properties_json(&**sky)),
+        let text = match name {
+            "light" => defined_properties_json(defined_properties(&**self.light())),
+            "sky" => self.sky().and_then(|sky| defined_properties_json(defined_properties(&**sky))),
             "terrain" => self.terrain().map(|terrain| {
-                serde_json::json!({ "source": terrain.source, "exaggeration": shortest_f64(terrain.exaggeration) })
+                json_write::object_entries_to_string(&[
+                    ("source".to_owned(), Value::String(terrain.source.clone())),
+                    ("exaggeration".to_owned(), Value::Double(shortest_f64(terrain.exaggeration))),
+                ])
             }),
             "projection" => {
-                let projection = self.projection();
-                properties_json(&["type"], |name| projection.property(name))
+                let property = self.projection().property("type");
+                (property.kind() != Kind::Undefined)
+                    .then(|| json_write::object_entries_to_string(&[("type".to_owned(), property.into_value())]))
             }
             "state" => {
                 let defaults = self.global_state_defaults();
                 (!defaults.is_empty()).then(|| {
-                    let definitions = defaults.iter().map(|(name, default)| {
-                        (name.clone(), serde_json::json!({ "default": value_to_json(default) }))
-                    });
-                    serde_json::Value::Object(definitions.collect())
+                    let mut obj = ValueObject::new();
+                    for (name, default) in defaults.iter() {
+                        let mut def = ValueObject::new();
+                        def.insert("default".to_owned(), default.clone());
+                        obj.insert(name.clone(), Value::Object(def));
+                    }
+                    json_text(&Value::Object(obj))
                 })
             }
             "transition" => {
                 let transition = self.transition();
-                let members = [("duration", transition.duration), ("delay", transition.delay)]
-                    .into_iter()
-                    .filter_map(|(name, duration)| Some((name.to_owned(), milliseconds_json(duration?))))
-                    .collect::<serde_json::Map<_, _>>();
-                (!members.is_empty()).then_some(serde_json::Value::Object(members))
+                let mut members = Vec::new();
+                for (name, duration) in [("duration", transition.duration), ("delay", transition.delay)] {
+                    if let Some(duration) = duration {
+                        members.push((name.to_owned(), milliseconds_json(duration)));
+                    }
+                }
+                (!members.is_empty()).then(|| json_write::object_entries_to_string(&members))
             }
-            _ => serde_json::from_str::<serde_json::Value>(self.json())
-                .ok()
-                .and_then(|mut document| document.get_mut(name).map(serde_json::Value::take)),
+            _ => {
+                return Ok(mln_wire::json::parse(self.json())
+                    .ok()
+                    .and_then(|document| member(document.as_object()?, name).map(json_write::borrowed_to_string)));
+            }
         };
-        Ok(value.map(|value| value.to_string()))
+        Ok(text)
     }
 
     /// Sets the value `name` that the style's `global-state` expressions
@@ -315,8 +317,10 @@ impl Style {
     /// Fails with [`ErrorKind::InvalidArgument`](crate::error::ErrorKind) if `json` isn't valid
     /// JSON.
     pub fn set_global_state_property_json(&mut self, name: &str, json: &str) -> Result<(), Error> {
-        let value = parse(json, &format!("global state property {}", quote(name)))?;
-        self.apply(Edit::SetGlobalState { name: name.to_owned(), value: borrowed_json_to_value(&value) })
+        let context = crate::error::diag!("invalid state", "global state property \"{name}\"");
+        let value = parse(json, AsRef::as_ref(&context))?;
+        self.set_global_state(name, &borrowed_json_to_value(&value));
+        Ok(())
     }
 
     /// The values that the style's `global-state` expressions read, as a
@@ -329,85 +333,85 @@ impl Style {
 
 /// The style spec's root properties, other than `sources` and `layers`,
 /// which the source and layer calls change.
-const ROOT_PROPERTIES: &[&str] = &[
-    "version",
-    "name",
-    "metadata",
-    "center",
-    "centerAltitude",
-    "zoom",
-    "bearing",
-    "pitch",
-    "roll",
-    "state",
-    "light",
-    "sky",
-    "projection",
-    "terrain",
-    "sprite",
-    "glyphs",
-    "font-faces",
-    "transition",
-];
+const ROOT_PROPERTIES: &str = concat!(
+    "version\0",
+    "name\0",
+    "metadata\0",
+    "center\0",
+    "centerAltitude\0",
+    "zoom\0",
+    "bearing\0",
+    "pitch\0",
+    "roll\0",
+    "state\0",
+    "light\0",
+    "sky\0",
+    "projection\0",
+    "terrain\0",
+    "sprite\0",
+    "glyphs\0",
+    "font-faces\0",
+    "transition\0",
+);
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn require_root_property(name: &str) -> Result<(), Error> {
-    if ROOT_PROPERTIES.contains(&name) || is_extension_member(name) {
+    if ROOT_PROPERTIES.split_terminator('\0').any(|prop| prop == name) || is_extension_member(name) {
         Ok(())
     } else {
-        Err(Error::invalid_argument(format!("{} is not a style root property that this call takes", quote(name))))
+        Err(Error::invalid_argument(crate::error::diag!(
+            "invalid root property",
+            "\"{name}\" is not a style root property that this call takes"
+        )))
     }
 }
 
-/// An object of the properties of `owner` that are set, or `None` when none
-/// is.
-fn defined_properties_json<S: Properties>(owner: &S) -> Option<serde_json::Value> {
-    let members = defined_properties(owner)
-        .into_iter()
-        .map(|(name, _, property)| (name, value_to_json(property.value())))
-        .collect::<serde_json::Map<_, _>>();
-    (!members.is_empty()).then_some(serde_json::Value::Object(members))
-}
-
 /// An object of the properties that are set, or `None` when none is.
-fn properties_json<'a>(names: &[&'a str], property: impl Fn(&'a str) -> StyleProperty) -> Option<serde_json::Value> {
-    let members = names
-        .iter()
-        .filter_map(|&name| {
-            let property = property(name);
-            (property.kind() != Kind::Undefined).then(|| (name.to_owned(), value_to_json(property.value())))
-        })
-        .collect::<serde_json::Map<_, _>>();
-    (!members.is_empty()).then_some(serde_json::Value::Object(members))
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn defined_properties_json(defined: Vec<(String, crate::layer::PropertyScope, StyleProperty)>) -> Option<String> {
+    if defined.is_empty() {
+        return None;
+    }
+    let mut members = Vec::with_capacity(defined.len());
+    for (name, _, prop) in defined {
+        members.push((name, prop.into_value()));
+    }
+    Some(json_write::object_entries_to_string(&members))
 }
 
 /// Whole milliseconds as an integer, and finer durations with their
 /// fraction.
-fn milliseconds_json(duration: Duration) -> serde_json::Value {
+fn milliseconds_json(duration: Duration) -> Value {
     if duration.subsec_nanos().is_multiple_of(1_000_000) {
-        serde_json::Value::from(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
+        Value::Uint(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
     } else {
-        serde_json::Value::from(duration.as_nanos() as f64 / 1e6)
+        Value::Double(duration.as_nanos() as f64 / 1e6)
     }
 }
 
 /// `value` as the `f64` with the same shortest decimal digits, so that an
 /// `f32` of 0.3 reads back as 0.3.
 fn shortest_f64(value: f32) -> f64 {
-    value.to_string().parse().unwrap_or_else(|_| f64::from(value))
+    crate::string::shortest_f32_as_f64(value)
 }
 
 /// The defaults of a root `state` object: each member is an object, whose
 /// `default` is the property's default.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn state_defaults(value: &Json<'_>, context: &str) -> Result<GlobalStateMap, Error> {
+    let _ = context;
     let Some(object) = value.as_object() else {
-        return Err(Error::invalid_argument(format!("{context}: state must be an object")));
+        return Err(Error::invalid_argument(crate::error::diag!(
+            "invalid state",
+            "{context}: state must be an object"
+        )));
     };
     let mut defaults = GlobalStateMap::new();
     for (name, definition) in members(object) {
         let Some(definition) = definition.as_object() else {
-            return Err(Error::invalid_argument(format!(
-                "{context}: state property {} must be an object",
-                quote(name)
+            return Err(Error::invalid_argument(crate::error::diag!(
+                "invalid state",
+                "{context}: state property \"{name}\" must be an object"
             )));
         };
         if let Some(default) = member(definition, "default") {
@@ -417,29 +421,40 @@ fn state_defaults(value: &Json<'_>, context: &str) -> Result<GlobalStateMap, Err
     Ok(defaults)
 }
 
-fn quote(id: &str) -> String {
-    format!("\"{id}\"")
-}
-
-/// `json` as an owned value, for an [`Edit`].
-fn parse_value(json: &str, context: &str) -> Result<serde_json::Value, Error> {
-    serde_json::from_str(json).map_err(|error| Error::invalid_argument(format!("{context} is not valid JSON: {error}")))
-}
-
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn parse<'a>(json: &'a str, context: &str) -> Result<Json<'a>, Error> {
-    serde_json::from_str(json).map_err(|error| Error::invalid_argument(format!("{context} is not valid JSON: {error}")))
+    let _ = context;
+    mln_wire::json::parse(json).map_err(|error| {
+        let _ = &error;
+        Error::invalid_argument(crate::error::diag!("invalid JSON", "{context} is not valid JSON: {error}"))
+    })
 }
 
+#[cfg_attr(target_family = "wasm", expect(clippy::trivially_copy_pass_by_ref, reason = "non-Copy on native"))]
+fn or_conv<T>(value: Option<T>, context: &str, error: &crate::conversion::Error) -> Result<T, Error> {
+    match value {
+        Some(v) => Ok(v),
+        None => Err(conversion_error(context, error)),
+    }
+}
+
+#[cold]
+#[inline(never)]
+#[cfg_attr(target_family = "wasm", expect(clippy::trivially_copy_pass_by_ref, reason = "non-Copy on native"))]
 fn conversion_error(context: &str, error: &crate::conversion::Error) -> Error {
-    Error::invalid_argument(format!("{context}: {}", error.message))
+    let _ = (context, error);
+    Error::invalid_argument(crate::error::diag!("invalid value", "{context}: {}", error.message))
 }
 
-fn layer_not_found(id: &str) -> Error {
-    Error::not_found(format!("layer {} does not exist", quote(id)))
+#[cold]
+#[inline(never)]
+fn before_layer_not_found(id: &str) -> Error {
+    let _ = id;
+    Error::not_found(crate::error::diag!("not found", "before_layer_id \"{id}\" does not exist"))
 }
 
 fn json_text(value: &Value) -> String {
-    value_to_json(value).to_string()
+    json_write::value_to_string(value)
 }
 
 #[cfg(test)]

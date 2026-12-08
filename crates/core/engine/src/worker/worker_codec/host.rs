@@ -12,10 +12,10 @@
 use std::sync::Arc;
 
 use mln_style::error::Error;
-use parking_lot::Mutex;
 
 use super::envelope::{self, Encoded};
 use super::worker_side::WorkerCodec;
+use crate::exec::sync::Mutex;
 use crate::worker::job::{
     DEFAULT_DATA_CACHE_BYTES, DataCache, DiscoveryMemo, JobResult, JobTimes, Reply, Run, run_job,
 };
@@ -97,7 +97,7 @@ impl TileWorkerHost {
     /// Tells the map side that this instance can't go on: a frame it can't
     /// read leaves it out of step with the map side's tables.
     fn lost(&self, error: &str) {
-        tracing::error!(target: log_target::GENERAL, error = %error, "Not a tile worker request");
+        crate::log_error!(target: log_target::GENERAL, error = %error, "Not a tile worker request");
         (self.replies)(Encoded::default());
     }
 }

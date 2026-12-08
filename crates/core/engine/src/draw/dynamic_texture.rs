@@ -6,6 +6,9 @@
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
+#[cfg(target_family = "wasm")]
+use compact_atlas::{AllocId, AtlasAllocator};
+#[cfg(not(target_family = "wasm"))]
 use etagere::{AllocId, AtlasAllocator, size2};
 use mln_gfx::gpu::Gpu;
 use mln_gfx::texture2d::{SamplerState, texture_format};
@@ -19,6 +22,119 @@ use crate::draw::store::Texture;
 use crate::draw::texture2d::texture_size;
 use crate::text::atlas::RectU16;
 use crate::text::glyph::Glyph;
+
+#[cfg(any(target_family = "wasm", test))]
+#[cfg_attr(not(target_family = "wasm"), expect(unreachable_pub, reason = "re-exported on wasm32 for builtins"))]
+pub mod compact_atlas {
+    /// Handle to an allocation inside [`AtlasAllocator`].
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct AllocId(u32);
+
+    struct Span {
+        x: u16,
+        w: u16,
+        free: bool,
+    }
+
+    struct Shelf {
+        y: u16,
+        h: u16,
+        spans: Vec<Span>,
+    }
+
+    /// Compact shelf-based 2D rectangle packer for `wasm32`, avoiding `etagere`.
+    pub struct AtlasAllocator {
+        width: u16,
+        height: u16,
+        next_y: u16,
+        shelves: Vec<Shelf>,
+    }
+
+    impl AtlasAllocator {
+        #[must_use]
+        pub fn new(width: u16, height: u16) -> Self {
+            Self { width, height, next_y: 0, shelves: Vec::new() }
+        }
+
+        #[must_use]
+        #[cfg_attr(not(target_family = "wasm"), expect(dead_code, reason = "used by builtins on wasm32"))]
+        pub fn size(&self) -> (u16, u16) {
+            (self.width, self.height)
+        }
+
+        fn alloc_in_shelf(shelf: &mut Shelf, shelf_idx: usize, w: u16) -> Option<(AllocId, u16, u16)> {
+            let pos = shelf.spans.iter().position(|s| s.free && s.w >= w)?;
+            let x = shelf.spans[pos].x;
+            let rem = shelf.spans[pos].w - w;
+            shelf.spans[pos].w = w;
+            shelf.spans[pos].free = false;
+            if rem > 0 {
+                shelf.spans.insert(pos + 1, Span { x: x + w, w: rem, free: true });
+            }
+            Some((AllocId(((shelf_idx as u32) << 16) | u32::from(x)), x, shelf.y))
+        }
+
+        pub fn allocate(&mut self, w: u16, h: u16) -> Option<(AllocId, u16, u16)> {
+            if w == 0 || h == 0 || w > self.width || h > self.height {
+                return None;
+            }
+            let max_h = h.saturating_mul(2);
+            for (idx, shelf) in self.shelves.iter_mut().enumerate() {
+                if shelf.h >= h
+                    && shelf.h <= max_h
+                    && let Some(hit) = Self::alloc_in_shelf(shelf, idx, w)
+                {
+                    return Some(hit);
+                }
+            }
+            if let Some(new_y) = self.next_y.checked_add(h)
+                && new_y <= self.height
+                && self.shelves.len() < usize::from(u16::MAX)
+            {
+                let y = self.next_y;
+                self.next_y = new_y;
+                let idx = self.shelves.len();
+                let mut spans = vec![Span { x: 0, w, free: false }];
+                if w < self.width {
+                    spans.push(Span { x: w, w: self.width - w, free: true });
+                }
+                self.shelves.push(Shelf { y, h, spans });
+                return Some((AllocId((idx as u32) << 16), 0, y));
+            }
+            for (idx, shelf) in self.shelves.iter_mut().enumerate() {
+                if shelf.h >= h
+                    && let Some(hit) = Self::alloc_in_shelf(shelf, idx, w)
+                {
+                    return Some(hit);
+                }
+            }
+            None
+        }
+
+        pub fn deallocate(&mut self, id: AllocId) {
+            let shelf_idx = (id.0 >> 16) as usize;
+            let x = (id.0 & 0xffff) as u16;
+            if let Some(shelf) = self.shelves.get_mut(shelf_idx)
+                && let Some(pos) = shelf.spans.iter().position(|s| s.x == x && !s.free)
+            {
+                shelf.spans[pos].free = true;
+                if pos + 1 < shelf.spans.len() && shelf.spans[pos + 1].free {
+                    let right_w = shelf.spans.remove(pos + 1).w;
+                    shelf.spans[pos].w += right_w;
+                }
+                if pos > 0 && shelf.spans[pos - 1].free {
+                    let cur_w = shelf.spans.remove(pos).w;
+                    shelf.spans[pos - 1].w += cur_w;
+                }
+            }
+            while self.shelves.last().is_some_and(|s| s.spans.len() == 1 && s.spans[0].free) {
+                if let Some(shelf) = self.shelves.pop() {
+                    self.next_y = self.next_y.saturating_sub(shelf.h);
+                }
+            }
+        }
+    }
+}
 
 /// Identifies a bin within a dynamic texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -141,10 +257,14 @@ fn pad_glyph(bitmap: &AlphaImage, rect: RectU16, padding: u16, padded: &mut Vec<
 
 impl DynamicTexture {
     pub(crate) fn new(size: Size, pixel_type: TexturePixelType) -> Self {
+        #[cfg(not(target_family = "wasm"))]
+        let allocator = AtlasAllocator::new(size2(size.width as i32, size.height as i32));
+        #[cfg(target_family = "wasm")]
+        let allocator = AtlasAllocator::new(size.width as u16, size.height as u16);
         DynamicTexture {
             size,
             pixel_format: pixel_type,
-            allocator: AtlasAllocator::new(size2(size.width as i32, size.height as i32)),
+            allocator,
             bins: HashMap::default(),
             max_id: None,
             images_to_upload: HashMap::default(),
@@ -189,13 +309,18 @@ impl DynamicTexture {
         };
         let width = u16::try_from(size.width).ok()?;
         let height = u16::try_from(size.height).ok()?;
-        let allocation = self.allocator.allocate(size2(i32::from(width), i32::from(height)))?;
+        #[cfg(not(target_family = "wasm"))]
+        let (alloc_id, x, y) = {
+            let allocation = self.allocator.allocate(size2(i32::from(width), i32::from(height)))?;
+            (allocation.id, allocation.rectangle.min.x as u16, allocation.rectangle.min.y as u16)
+        };
+        #[cfg(target_family = "wasm")]
+        let (alloc_id, x, y) = self.allocator.allocate(width, height)?;
         self.max_id = Some(self.max_id.map_or(id, |max_id| max_id.max(id)));
         // The allocation can be taller than asked for; the bin is the size
         // asked for, at its corner.
-        let min = allocation.rectangle.min;
-        let rectangle = RectU16 { x: min.x as u16, y: min.y as u16, w: width, h: height };
-        self.bins.insert(id, Bin { alloc_id: allocation.id, rectangle, refcount: 1 });
+        let rectangle = RectU16 { x, y, w: width, h: height };
+        self.bins.insert(id, Bin { alloc_id, rectangle, refcount: 1 });
         Some(TextureHandle { id, rectangle, needs_upload: true })
     }
 
@@ -257,7 +382,7 @@ impl DynamicTexture {
                 });
             });
             if let Err(error) = context.create_texture(gpu, &texture) {
-                context.fail(format!("Making an atlas texture failed: {error}"));
+                context.fail(crate::eng_msg!("Making an atlas texture failed: {error}"));
             }
             self.texture = Some(texture);
         }
@@ -286,7 +411,7 @@ impl DynamicTexture {
                 u32::from(rect.x),
                 u32::from(rect.y),
             ) {
-                context.fail(format!("Uploading to an atlas texture failed: {error}"));
+                context.fail(crate::eng_msg!("Uploading to an atlas texture failed: {error}"));
             }
         }
         self.images_to_upload.clear();
@@ -332,5 +457,29 @@ mod tests {
         assert_eq!(reused.id(), first.id());
         assert!(!reused.is_upload_needed());
         assert_eq!(reused.rectangle(), first.rectangle());
+    }
+
+    #[test]
+    fn compact_atlas_packs_deallocates_and_coalesces() {
+        let mut atlas = compact_atlas::AtlasAllocator::new(64, 64);
+        assert!(atlas.allocate(0, 8).is_none());
+        assert!(atlas.allocate(65, 8).is_none());
+        let (a, ax, ay) = atlas.allocate(32, 16).unwrap();
+        let (b, bx, by) = atlas.allocate(32, 16).unwrap();
+        assert_eq!((ax, ay), (0, 0));
+        assert_eq!((bx, by), (32, 0));
+        let (c, cx, cy) = atlas.allocate(64, 48).unwrap();
+        assert_eq!((cx, cy), (0, 16));
+        assert!(atlas.allocate(1, 1).is_none());
+        atlas.deallocate(a);
+        atlas.deallocate(b);
+        // First shelf coalesced back into a 64-wide span.
+        let (d, dx, dy) = atlas.allocate(64, 16).unwrap();
+        assert_eq!((dx, dy), (0, 0));
+        atlas.deallocate(c);
+        atlas.deallocate(d);
+        // Both shelves reclaimed so full 64x64 fits again.
+        let (_, fx, fy) = atlas.allocate(64, 64).unwrap();
+        assert_eq!((fx, fy), (0, 0));
     }
 }

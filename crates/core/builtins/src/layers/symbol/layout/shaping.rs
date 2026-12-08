@@ -25,60 +25,39 @@ use crate::layers::symbol::instance::{Justification, ShapedTextOrientations};
 // the shaping does.
 const BASELINE_OFFSET: f32 = 7.0;
 
+fn anchor_offset_xy(anchor: SymbolAnchorType, cardinal: [f32; 2], diag: [f32; 2]) -> [f32; 2] {
+    let x = match anchor {
+        SymbolAnchorType::TopRight | SymbolAnchorType::BottomRight => -diag[0],
+        SymbolAnchorType::TopLeft | SymbolAnchorType::BottomLeft => diag[0],
+        SymbolAnchorType::Left => cardinal[0],
+        SymbolAnchorType::Right => -cardinal[0],
+        SymbolAnchorType::Center | SymbolAnchorType::Top | SymbolAnchorType::Bottom => 0.0,
+    };
+    let y = match anchor {
+        SymbolAnchorType::TopRight | SymbolAnchorType::TopLeft => diag[1] - BASELINE_OFFSET,
+        SymbolAnchorType::BottomRight | SymbolAnchorType::BottomLeft => -diag[1] + BASELINE_OFFSET,
+        SymbolAnchorType::Top => cardinal[1] - BASELINE_OFFSET,
+        SymbolAnchorType::Bottom => -cardinal[1] + BASELINE_OFFSET,
+        SymbolAnchorType::Center | SymbolAnchorType::Left | SymbolAnchorType::Right => 0.0,
+    };
+    [x, y]
+}
+
 fn evaluate_radial_offset(anchor: SymbolAnchorType, radial_offset: f32) -> [f32; 2] {
-    let mut result = [0.0_f32, 0.0_f32];
     let radial_offset = mln_style::math::fmaxf(radial_offset, 0.0); // Ignore negative offset.
     // Solve for r where r^2 + r^2 = radial_offset^2.
     let hypotenuse = radial_offset / std::f32::consts::SQRT_2;
-
-    match anchor {
-        SymbolAnchorType::TopRight | SymbolAnchorType::TopLeft => result[1] = hypotenuse - BASELINE_OFFSET,
-        SymbolAnchorType::BottomRight | SymbolAnchorType::BottomLeft => result[1] = -hypotenuse + BASELINE_OFFSET,
-        SymbolAnchorType::Bottom => result[1] = -radial_offset + BASELINE_OFFSET,
-        SymbolAnchorType::Top => result[1] = radial_offset - BASELINE_OFFSET,
-        _ => {}
-    }
-
-    match anchor {
-        SymbolAnchorType::TopRight | SymbolAnchorType::BottomRight => result[0] = -hypotenuse,
-        SymbolAnchorType::TopLeft | SymbolAnchorType::BottomLeft => result[0] = hypotenuse,
-        SymbolAnchorType::Left => result[0] = radial_offset,
-        SymbolAnchorType::Right => result[0] = -radial_offset,
-        _ => {}
-    }
-
-    result
+    anchor_offset_xy(anchor, [radial_offset, radial_offset], [hypotenuse, hypotenuse])
 }
 
 fn evaluate_variable_offset(anchor: SymbolAnchorType, offset: Option<[f32; 2]>, radial_offset: f32) -> [f32; 2] {
-    let Some(mut offset) = offset else {
-        return evaluate_radial_offset(anchor, radial_offset);
-    };
-    let mut result = [0.0_f32, 0.0_f32];
-    offset[0] = offset[0].abs();
-    offset[1] = offset[1].abs();
-
-    match anchor {
-        SymbolAnchorType::TopRight | SymbolAnchorType::TopLeft | SymbolAnchorType::Top => {
-            result[1] = offset[1] - BASELINE_OFFSET;
+    match offset {
+        Some(offset) => {
+            let abs = [offset[0].abs(), offset[1].abs()];
+            anchor_offset_xy(anchor, abs, abs)
         }
-        SymbolAnchorType::BottomRight | SymbolAnchorType::BottomLeft | SymbolAnchorType::Bottom => {
-            result[1] = -offset[1] + BASELINE_OFFSET;
-        }
-        SymbolAnchorType::Center | SymbolAnchorType::Left | SymbolAnchorType::Right => {}
+        None => evaluate_radial_offset(anchor, radial_offset),
     }
-
-    match anchor {
-        SymbolAnchorType::TopRight | SymbolAnchorType::BottomRight | SymbolAnchorType::Right => {
-            result[0] = -offset[0];
-        }
-        SymbolAnchorType::TopLeft | SymbolAnchorType::BottomLeft | SymbolAnchorType::Left => {
-            result[0] = offset[0];
-        }
-        SymbolAnchorType::Center | SymbolAnchorType::Top | SymbolAnchorType::Bottom => {}
-    }
-
-    result
 }
 
 /// What `prepare_symbols` made of a feature: its text shaped and its icon
@@ -97,16 +76,17 @@ impl SymbolLayout {
     /// The feature's variable anchors and offsets, from either
     /// `text-variable-anchor` or `text-variable-anchor-offset`, with the
     /// offsets converted from ems to pixels.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn text_variable_anchor_offset(
         &self,
         feature: &SymbolFeature,
     ) -> Option<VariableAnchorOffsetCollection> {
         let zoom = self.zoom;
         let (canonical, world) = (&self.canonical_id, &self.world);
+        let ctx = feature_context(zoom, feature, canonical, world);
         // If style specifies text-variable-anchor-offset, just return it
         if !self.text_variable_anchor_offset.is_undefined() {
-            let variable_anchor_offset =
-                self.layout.text_variable_anchor_offset.evaluate(&feature_context(zoom, feature, canonical, world));
+            let variable_anchor_offset = self.layout.text_variable_anchor_offset.evaluate(&ctx);
             if variable_anchor_offset.is_empty() {
                 return None;
             }
@@ -129,33 +109,32 @@ impl SymbolLayout {
             return Some(VariableAnchorOffsetCollection::new(anchor_offsets));
         }
 
-        let variable_text_anchor: Vec<TextVariableAnchorType> =
-            self.layout.text_variable_anchor.evaluate(&feature_context(zoom, feature, canonical, world));
+        let variable_text_anchor: Vec<TextVariableAnchorType> = self.layout.text_variable_anchor.evaluate(&ctx);
         if variable_text_anchor.is_empty() {
             return None;
         }
         let (variable_text_offset, radial_offset) = if self.text_radial_offset.is_undefined() {
-            let text_offset = self.layout.text_offset.evaluate(&feature_context(zoom, feature, canonical, world));
+            let text_offset = self.layout.text_offset.evaluate(&ctx);
             (Some([text_offset[0] * ONE_EM, text_offset[1] * ONE_EM]), 0.0)
         } else {
-            let radial_offset =
-                self.layout.text_radial_offset.evaluate(&feature_context(zoom, feature, canonical, world));
+            let radial_offset = self.layout.text_radial_offset.evaluate(&ctx);
             (None, radial_offset * ONE_EM)
         };
 
-        let anchor_offset_pairs = variable_text_anchor
-            .into_iter()
-            .map(|anchor| AnchorOffsetPair {
+        let mut anchor_offset_pairs = Vec::with_capacity(variable_text_anchor.len());
+        for anchor in variable_text_anchor {
+            anchor_offset_pairs.push(AnchorOffsetPair {
                 anchor_type: anchor,
                 offset: evaluate_variable_offset(anchor, variable_text_offset, radial_offset),
-            })
-            .collect();
+            });
+        }
         Some(VariableAnchorOffsetCollection::new(anchor_offset_pairs))
     }
 
     /// Applies the shaping of the text that font files draw,
     /// before `prepare_symbols`: to each label, and to its vertical layout
     /// where it has one.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn finalize_symbols(&mut self, results: &ShapeResults) {
         let unshaped = Arc::new(ShapedText::default());
         for feature in &mut self.features {
@@ -186,6 +165,7 @@ impl SymbolLayout {
     }
 
     /// Prepares the symbols once their glyphs and images are available.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn prepare_symbols(&mut self, glyphs: &GlyphPositions, icons: &ImagePositions) {
         let layout = Arc::clone(&self.layout);
         let zoom = self.zoom;
@@ -204,21 +184,14 @@ impl SymbolLayout {
             let mut shaped_text_orientations = ShapedTextOrientations::default();
             let mut shaped_icon: Option<PositionedIcon> = None;
             let mut text_offset = [0.0_f32, 0.0_f32];
-            let layout_text_size = evaluate_size(
-                &self.text_size,
-                &feature_context(zoom + 1.0, feature, &canonical, &world),
-                SymbolLayoutProperties::default_text_size(),
-            );
-            let layout_text_size_at_bucket_zoom_level = evaluate_size(
-                &self.text_size,
-                &feature_context(zoom, feature, &canonical, &world),
-                SymbolLayoutProperties::default_text_size(),
-            );
-            let layout_icon_size = evaluate_size(
-                &self.icon_size,
-                &feature_context(zoom + 1.0, feature, &canonical, &world),
-                SymbolLayoutProperties::default_icon_size(),
-            );
+            let ctx_next = feature_context(zoom + 1.0, feature, &canonical, &world);
+            let ctx = feature_context(zoom, feature, &canonical, &world);
+            let layout_text_size =
+                evaluate_size(&self.text_size, &ctx_next, SymbolLayoutProperties::default_text_size());
+            let layout_text_size_at_bucket_zoom_level =
+                evaluate_size(&self.text_size, &ctx, SymbolLayoutProperties::default_text_size());
+            let layout_icon_size =
+                evaluate_size(&self.icon_size, &ctx_next, SymbolLayoutProperties::default_icon_size());
             let shaping_text_size =
                 if layout_text_size > 0.0 { layout_text_size } else { layout_text_size_at_bucket_zoom_level };
             let shaping_bucket_text_size = if layout_text_size_at_bucket_zoom_level > 0.0 {
@@ -232,26 +205,25 @@ impl SymbolLayout {
             {
                 let line_height = *layout.text_line_height.uniform() * ONE_EM;
                 let spacing = if i18n::allows_letter_spacing(text.logical_text()) {
-                    layout.text_letter_spacing.evaluate(&feature_context(zoom, feature, &canonical, &world)) * ONE_EM
+                    layout.text_letter_spacing.evaluate(&ctx) * ONE_EM
                 } else {
                     0.0
                 };
                 let max_width = if is_point_placement {
-                    layout.text_max_width.evaluate(&feature_context(zoom, feature, &canonical, &world)) * ONE_EM
+                    layout.text_max_width.evaluate(&ctx) * ONE_EM
                 } else {
                     // A label along a line stays on one line.
                     f32::INFINITY
                 };
 
                 let variable_anchor_offsets = self.text_variable_anchor_offset(feature);
-                let text_anchor = layout.text_anchor.evaluate(&feature_context(zoom, feature, &canonical, &world));
+                let text_anchor = layout.text_anchor.evaluate(&ctx);
                 if variable_anchor_offsets.as_ref().is_none_or(VariableAnchorOffsetCollection::is_empty) {
                     // Layers with variable anchors use the
                     // `text-radial-offset` property and the [x, y] offset
                     // vector is calculated at placement time instead of
                     // layout time
-                    let radial_offset =
-                        layout.text_radial_offset.evaluate(&feature_context(zoom, feature, &canonical, &world));
+                    let radial_offset = layout.text_radial_offset.evaluate(&ctx);
                     if radial_offset > 0.0 {
                         // The style spec says don't use `text-offset` and
                         // `text-radial-offset` together but doesn't actually
@@ -259,15 +231,12 @@ impl SymbolLayout {
                         // the radial offset.
                         text_offset = evaluate_radial_offset(text_anchor, radial_offset * ONE_EM);
                     } else {
-                        let offset = layout.text_offset.evaluate(&feature_context(zoom, feature, &canonical, &world));
+                        let offset = layout.text_offset.evaluate(&ctx);
                         text_offset = [offset[0] * ONE_EM, offset[1] * ONE_EM];
                     }
                 }
-                let mut text_justify = if text_along_line {
-                    TextJustifyType::Center
-                } else {
-                    layout.text_justify.evaluate(&feature_context(zoom, feature, &canonical, &world))
-                };
+                let mut text_justify =
+                    if text_along_line { TextJustifyType::Center } else { layout.text_justify.evaluate(&ctx) };
 
                 let allow_vertical_placement = self.allow_vertical_placement;
                 let apply_shaping = |formatted_text: &TaggedString,
@@ -297,19 +266,22 @@ impl SymbolLayout {
 
                 // If this layer uses text-variable-anchor, generate shapings
                 // for all justification possibilities.
+                let mut vertical_justify = None;
                 if !text_along_line
                     && let Some(variable_anchor_offsets) = variable_anchor_offsets.as_ref().filter(|v| !v.is_empty())
                 {
-                    let mut justifications: Vec<TextJustifyType> = Vec::new();
+                    let mut needed = [false; 3];
                     if text_justify == TextJustifyType::Auto {
                         for anchor_offset in variable_anchor_offsets {
-                            justifications.push(anchor_justification(anchor_offset.anchor_type));
+                            if let Some(j) = Justification::of(anchor_justification(anchor_offset.anchor_type)) {
+                                needed[j as usize] = true;
+                            }
                         }
-                    } else {
-                        justifications.push(text_justify);
+                    } else if let Some(j) = Justification::of(text_justify) {
+                        needed[j as usize] = true;
                     }
-                    for justification in justifications.into_iter().filter_map(Justification::of) {
-                        if !shaped_text_orientations.get(justification).is_empty() {
+                    for justification in Justification::ALL {
+                        if !needed[justification as usize] {
                             continue;
                         }
                         // If using text-variable-anchor for the layer, we use
@@ -348,49 +320,40 @@ impl SymbolLayout {
                         *shaped_text_orientations.get_mut(Justification::Right) = shaping;
                     }
 
-                    // Verticalized line label.
-                    if text_along_line && formatted_text.allows_vertical_writing_mode() {
-                        let vertical_text = match feature.vertical_text.as_deref_mut() {
-                            Some(VerticalText::Shaped(vertical_text)) => vertical_text,
-                            _ => formatted_text,
-                        };
-                        vertical_text.verticalize_punctuation();
-                        shaped_text_orientations.vertical = apply_shaping(
-                            vertical_text,
-                            TextWritingModeType::Vertical,
-                            text_anchor,
-                            text_justify,
-                            &text_offset,
-                        );
+                    if text_along_line {
+                        vertical_justify = Some(text_justify);
                     }
                 }
 
                 // Vertical point label shaping where the layer allows vertical
-                // placement. Vertical POI label placement targets vertical
-                // scripts, so Left justification is used.
-                if allow_vertical_placement && formatted_text.allows_vertical_writing_mode() {
+                // placement targets vertical scripts, so Left justification is
+                // used; otherwise verticalized line labels use `text_justify`.
+                // A label that font faces shape vertically lays out its
+                // vertical shaping, and the others their horizontal text.
+                if allow_vertical_placement {
+                    vertical_justify = Some(TextJustifyType::Left);
+                }
+                if let Some(justify) = vertical_justify
+                    && formatted_text.allows_vertical_writing_mode()
+                {
                     let vertical_text = match feature.vertical_text.as_deref_mut() {
                         Some(VerticalText::Shaped(vertical_text)) => vertical_text,
                         _ => formatted_text,
                     };
                     vertical_text.verticalize_punctuation();
-                    shaped_text_orientations.vertical = apply_shaping(
-                        vertical_text,
-                        TextWritingModeType::Vertical,
-                        text_anchor,
-                        TextJustifyType::Left,
-                        &text_offset,
-                    );
+                    shaped_text_orientations.vertical =
+                        apply_shaping(vertical_text, TextWritingModeType::Vertical, text_anchor, justify, &text_offset);
                 }
             }
 
             if let Some(icon) = &feature.icon
                 && let Some(image) = icons.get(icon.id())
             {
+                let ctx = feature_context(zoom, feature, &canonical, &world);
                 shaped_icon = Some(PositionedIcon::new(
                     image,
-                    layout.icon_offset.evaluate(&feature_context(zoom, feature, &canonical, &world)),
-                    layout.icon_anchor.evaluate(&feature_context(zoom, feature, &canonical, &world)),
+                    layout.icon_offset.evaluate(&ctx),
+                    layout.icon_anchor.evaluate(&ctx),
                 ));
                 if image.pixel_ratio != self.pixel_ratio || layout.icon_rotate.constant_or(&1.0) != 0.0 {
                     self.icons_need_linear = true;

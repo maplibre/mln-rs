@@ -2,34 +2,41 @@
 //! results, and the work it runs on its driver.
 
 use core::ffi::c_char;
-use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
+#[cfg(not(target_family = "wasm"))]
 use std::thread::ThreadId;
 
+#[cfg(not(target_family = "wasm"))]
 use ::mln_runtime::frame_pacer::{FramePacer, Limit};
 use ::mln_runtime::{
     AttachOptions, ClipDepthRange, DemandMode, DemandOrigin, Driver, DriverWork, FrameDemand, FrameDisposition,
     FrameProjection, FrameResult, LogicalExtent, RenderSession, RenderSessionState, RenderTarget, ServiceOutcome,
 };
+#[cfg(not(target_family = "wasm"))]
+use mln_engine::exec::sync::Mutex;
+use mln_style::collections::VecMap;
 use mln_style::error::ErrorKind;
+#[cfg(not(target_family = "wasm"))]
 use mln_style::hash::HashMap;
 use mln_style::size::Size;
-use parking_lot::Mutex;
 
 use crate::abi::{self, Fields};
 use crate::callback::Wake;
-use crate::completion::{self, CompletionValue, Generations, PendingCompletion, Plain};
+use crate::completion::{self, ErasedConverter, PendingCompletion, Plain};
+#[cfg(test)]
+use crate::completion::{CompletionValue, Generations};
 use crate::error::Error;
-use crate::generated::abi::{KNOWN_FRAME_DEMAND_FLAGS, KNOWN_FRAME_PACING_OPTION_FIELDS, KNOWN_GPU_SYNC_KIND_FLAGS};
+#[cfg(not(target_family = "wasm"))]
+use crate::generated::abi::KNOWN_FRAME_PACING_OPTION_FIELDS;
+use crate::generated::abi::{KNOWN_FRAME_DEMAND_FLAGS, KNOWN_GPU_SYNC_KIND_FLAGS};
 use crate::generated::types::{
     MLN_CLIP_DEPTH_RANGE_NEGATIVE_ONE_TO_ONE, MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE, MLN_FRAME_DEMAND_FORCE,
-    MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, MLN_FRAME_PACING_OPTION_VIEW,
-    MLN_GPU_SYNC_CPU_COMPLETE, MLN_RENDER_ABANDON_DISPOSITION_CLEAN, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED,
-    MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, MLN_RENDER_DRIVER_CORE_WORKER, MLN_RENDER_RESULT_FAILED,
-    MLN_RENDER_RESULT_NO_UPDATE, MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_SUPERSEDED,
-    MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION,
+    MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, MLN_GPU_SYNC_CPU_COMPLETE, MLN_RENDER_ABANDON_DISPOSITION_CLEAN,
+    MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED, MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD,
+    MLN_RENDER_DRIVER_CORE_WORKER, MLN_RENDER_RESULT_FAILED, MLN_RENDER_RESULT_NO_UPDATE, MLN_RENDER_RESULT_RENDERED,
+    MLN_RENDER_RESULT_SUPERSEDED, MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION,
     MLN_RENDER_SESSION_CAPABILITY_PRESENTATION, MLN_RENDER_SESSION_CAPABILITY_READBACK,
     MLN_RENDER_SESSION_STATE_ABANDONED, MLN_RENDER_SESSION_STATE_ATTACHED, MLN_RENDER_SESSION_STATE_ATTACHING,
     MLN_RENDER_SESSION_STATE_DETACHED, MLN_RENDER_SESSION_STATE_DETACHING, MLN_RENDER_SESSION_STATE_FAILED,
@@ -39,6 +46,8 @@ use crate::generated::types::{
     mln_render_session, mln_render_session_attach_options, mln_render_session_capabilities,
     mln_render_session_snapshot, mln_status, mln_vec4,
 };
+#[cfg(not(target_family = "wasm"))]
+use crate::generated::types::{MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, MLN_FRAME_PACING_OPTION_VIEW};
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::map::{self, MapObject};
 use crate::{acquired_frame, buffer, events, projection, render_target};
@@ -74,19 +83,32 @@ impl QueuedWake {
         Self(wake.is_queued().then(|| Arc::downgrade(wake)))
     }
 
-    /// Runs `take`, which takes the work that the wake announces, with the
-    /// wake's queued call withdrawn first, so that the call doesn't wake the
-    /// caller for work it already took: work that comes after the withdraw
-    /// queues it again. A `take` that fails leaves the call as it was.
-    fn answer<T>(&self, take: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
-        let withdrawn = self.0.as_ref().and_then(Weak::upgrade).is_some_and(|wake| wake.withdraw());
-        let taken = take();
-        if taken.is_err()
+    /// Withdraws the wake's queued call. The wake isn't held past this, so
+    /// that a `take` that ends the session lets its user data go.
+    #[inline(never)]
+    fn begin_answer(&self) -> bool {
+        self.0.as_ref().and_then(Weak::upgrade).is_some_and(|wake| wake.withdraw())
+    }
+
+    #[inline(never)]
+    fn end_answer(&self, withdrawn: bool, is_err: bool) {
+        if is_err
             && withdrawn
             && let Some(wake) = self.0.as_ref().and_then(Weak::upgrade)
         {
             wake.notify();
         }
+    }
+
+    /// Runs `take`, which takes the work that the wake announces, with the
+    /// wake's queued call withdrawn first, so that the call doesn't wake the
+    /// caller for work it already took: work that comes after the withdraw
+    /// queues it again. A `take` that fails leaves the call as it was.
+    #[inline]
+    fn answer<T>(&self, take: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+        let withdrawn = self.begin_answer();
+        let taken = take();
+        self.end_answer(withdrawn, taken.is_err());
         taken
     }
 }
@@ -134,16 +156,17 @@ pub(crate) struct AttachRequest {
 /// # Safety
 ///
 /// `options` is null or points to a readable struct of the size it declares.
+#[inline(never)]
 pub(crate) unsafe fn attach_options(options: *const mln_render_session_attach_options) -> Result<AttachRequest, Error> {
     // SAFETY: the caller's contract.
     let options = unsafe { abi::read_sized(options) }?;
     let driver = match options.driver {
         MLN_RENDER_DRIVER_CORE_WORKER => Driver::CoreWorker,
         MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD => Driver::CallerThread,
-        _ => return Err(Error::invalid_argument("render driver kind is invalid")),
+        _ => return Err(crate::error::c_err!(InvalidArgument, "render driver kind is invalid")),
     };
     if options.producer_sync_kinds & !KNOWN_GPU_SYNC_KIND_FLAGS != 0 {
-        return Err(Error::invalid_argument("producer synchronization kinds are invalid"));
+        return Err(crate::error::c_err!(InvalidArgument, "producer synchronization kinds are invalid"));
     }
     Ok(AttachRequest {
         driver,
@@ -186,6 +209,7 @@ fn runtime_wake(wake: &Arc<Wake>) -> ::mln_runtime::Wake {
 /// may deliver that, so that a callback attached there runs inside the
 /// session's driver call. The request's references to the wakes go before
 /// `attached` runs, which leaves the session's as the last ones.
+#[inline(never)]
 pub(crate) fn attach(
     map: &MapObject,
     target: RenderTarget,
@@ -289,9 +313,12 @@ pub(crate) unsafe extern "C" fn mln_render_session_get_capabilities(
                 .producer_sync_kind
                 .map_or(MLN_GPU_SYNC_CPU_COMPLETE, crate::gpu_device::sync_kind_value),
             consumer_sync_kinds: crate::gpu_device::sync_flags(capabilities.consumer_sync_kinds),
+            #[cfg(not(target_family = "wasm"))]
             export_kind: capabilities
                 .export_kind
                 .map_or(crate::generated::types::MLN_GPU_EXPORT_KIND_NONE, render_target::export_kind_value),
+            #[cfg(target_family = "wasm")]
+            export_kind: crate::generated::types::MLN_GPU_EXPORT_KIND_NONE,
         };
         // SAFETY: the caller's contract.
         unsafe { abi::write_sized(out_capabilities, &capabilities) }
@@ -346,7 +373,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_get_failure(
 ) -> mln_status {
     export!(out_diagnostic, {
         let snapshot = resolve(session)?.session.snapshot()?;
-        let message = snapshot.failure.as_ref().map_or("", |error| error.message.as_str());
+        let message = snapshot.failure.as_ref().map_or("", mln_style::error::Error::message);
         let names = ("out_message", "out_message_length");
         // SAFETY: the caller's contract.
         unsafe { buffer::write_text(message, out_message, message_capacity, out_message_length, names) }
@@ -375,12 +402,17 @@ pub(crate) unsafe extern "C" fn mln_render_session_demand_frame(
             (Some(()), None) => DemandMode::Force,
             (None, Some(())) => DemandMode::WaitForUpdate,
             (Some(()), Some(())) => {
-                return Err(Error::invalid_argument("a frame demand that waits for a map update cannot force"));
+                return Err(crate::error::c_err!(
+                    InvalidArgument,
+                    "a frame demand that waits for a map update cannot force"
+                ));
             }
         };
         match demand.token {
-            STILL_IMAGE_TOKEN => return Err(Error::invalid_argument("the token is reserved for still images")),
-            PACED_TOKEN => return Err(Error::invalid_argument("the token is reserved for paced frames")),
+            STILL_IMAGE_TOKEN => {
+                return Err(crate::error::c_err!(InvalidArgument, "the token is reserved for still images"));
+            }
+            PACED_TOKEN => return Err(crate::error::c_err!(InvalidArgument, "the token is reserved for paced frames")),
             _ => {}
         }
         let object = resolve(session)?;
@@ -399,6 +431,19 @@ pub(crate) unsafe extern "C" fn mln_render_session_set_frame_pacing(
     options: *const mln_frame_pacing_options,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        if !options.is_null() {
+            // SAFETY: the caller's contract.
+            return unsafe { crate::export::unsupported(out_diagnostic) };
+        }
+        export!(out_diagnostic, {
+            let object = resolve(session)?;
+            object.session.set_frame_pacer(None)?;
+            Ok(())
+        })
+    }
+    #[cfg(not(target_family = "wasm"))]
     export!(out_diagnostic, {
         let object = resolve(session)?;
         let pacer = if options.is_null() {
@@ -414,11 +459,15 @@ pub(crate) unsafe extern "C" fn mln_render_session_set_frame_pacing(
 }
 
 /// A pacer of the display that `options` names, at its frame rate limit.
+#[cfg(not(target_family = "wasm"))]
 fn frame_pacer(options: &mln_frame_pacing_options) -> Result<Arc<FramePacer>, Error> {
     let fields = Fields::new(options.fields, KNOWN_FRAME_PACING_OPTION_FIELDS, "mln_frame_pacing_options.fields")?;
     let limit = match fields.get(MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, options.maximum_frames_per_second) {
         Some(frames_per_second) => Some(Limit::new(frames_per_second).ok_or_else(|| {
-            Error::invalid_argument("mln_frame_pacing_options.maximum_frames_per_second must be greater than zero")
+            crate::error::c_err!(
+                InvalidArgument,
+                "mln_frame_pacing_options.maximum_frames_per_second must be greater than zero"
+            )
         })?),
         None => None,
     };
@@ -426,7 +475,7 @@ fn frame_pacer(options: &mln_frame_pacing_options) -> Result<Arc<FramePacer>, Er
         return Ok(FramePacer::new(limit)?);
     };
     let view = core::ptr::NonNull::new(view)
-        .ok_or_else(|| Error::invalid_argument("mln_frame_pacing_options.view must not be null"))?;
+        .ok_or_else(|| crate::error::c_err!(InvalidArgument, "mln_frame_pacing_options.view must not be null"))?;
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
     {
         // SAFETY: the header's contract makes the view an NSView or a UIView.
@@ -435,7 +484,7 @@ fn frame_pacer(options: &mln_frame_pacing_options) -> Result<Arc<FramePacer>, Er
     #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "tvos")))]
     {
         let _ = view;
-        Err(Error::new(ErrorKind::Unsupported, "mln_frame_pacing_options.view needs macOS, iOS or tvOS"))
+        Err(crate::error::c_err!(Unsupported, "mln_frame_pacing_options.view needs macOS, iOS or tvOS"))
     }
 }
 
@@ -458,6 +507,7 @@ fn demand_token(origin: DemandOrigin) -> u64 {
     }
 }
 
+#[inline(never)]
 pub(crate) fn frame_result(result: &FrameResult, initial_scale_factor: f64) -> mln_render_frame_result {
     let view = match &result.view {
         Some(view) => {
@@ -490,6 +540,7 @@ pub(crate) fn frame_result(result: &FrameResult, initial_scale_factor: f64) -> m
 
 /// The `mln_frame_projection` of where a frame drew the map, which frame
 /// results and custom layers report.
+#[inline(never)]
 pub(crate) fn frame_projection(projection: &FrameProjection) -> mln_frame_projection {
     let column = |index: usize| {
         let [x, y, z, w] = projection.matrix.col(index).to_array();
@@ -537,9 +588,11 @@ pub(crate) unsafe extern "C" fn mln_render_session_drain_frame_results(
         if results.is_empty() {
             return Ok(());
         }
-        let results: Box<[_]> =
-            results.iter().map(|result| frame_result(result, object.initial_scale_factor)).collect();
-        let batch = Arc::new(FrameBatch(results));
+        let mut c_results = Vec::with_capacity(results.len());
+        for result in &results {
+            c_results.push(frame_result(result, object.initial_scale_factor));
+        }
+        let batch = Arc::new(FrameBatch(c_results.into_boxed_slice()));
         view.results = batch.0.as_ptr();
         view.result_count = batch.0.len();
         *out_batch = BATCHES.insert(batch)?;
@@ -552,7 +605,9 @@ pub(crate) unsafe extern "C" fn mln_render_session_drain_frame_results(
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn mln_render_frame_batch_release(batch: mln_render_frame_batch) {
     if batch != handles::NULL {
-        crate::export::catch_and_log(|| drop(release_batch(batch)));
+        crate::export::catch_and_log(|| {
+            let _ = release_batch(batch);
+        });
     }
 }
 
@@ -563,7 +618,32 @@ pub(crate) fn release_batch(batch: mln_render_frame_batch) -> Result<(), Error> 
 
 // MARK: - Work
 
-/// Sends a session operation, whose completion `value` gives the result of,
+#[inline(never)]
+unsafe fn prepare_operation(
+    session: mln_render_session,
+    completion: *const mln_completion,
+) -> Result<(Arc<SessionObject>, PendingCompletion), Error> {
+    let object = resolve(session)?;
+    // SAFETY: the caller's contract.
+    let pending = unsafe { PendingCompletion::new(completion) }?;
+    Ok((object, pending))
+}
+
+#[inline(never)]
+fn finish_operation(
+    object: &SessionObject,
+    pending: PendingCompletion,
+    scope: ::mln_runtime::SendScope<'_>,
+    sent: Result<::mln_runtime::ErasedCompletion, mln_style::error::Error>,
+    convert: ErasedConverter,
+) -> Result<(), Error> {
+    let sent = sent?;
+    let map = object.map.clone();
+    RenderSession::finish_send(scope, sent, completion::map_snapshot_callback(map, Some(pending.accept()), convert));
+    Ok(())
+}
+
+/// Sends a session operation, whose completion `convert` gives the result of,
 /// with the generations of the map's latest snapshot. The session's driver
 /// delivers the completion inside its driver call, even when the operation
 /// runs before this returns.
@@ -571,23 +651,66 @@ pub(crate) fn release_batch(batch: mln_render_frame_batch) -> Result<(), Error> 
 /// # Safety
 ///
 /// `completion` is null or valid for the header's use of it.
-pub(crate) unsafe fn operation<T: Send + 'static, V: CompletionValue>(
+#[inline]
+pub(crate) unsafe fn operation<T: Send + 'static>(
     session: mln_render_session,
     completion: *const mln_completion,
     send: impl FnOnce(&RenderSession) -> Result<::mln_runtime::Completion<T>, mln_style::error::Error>,
-    value: impl FnOnce(T) -> V + Send + 'static,
+    convert: ErasedConverter,
 ) -> Result<(), Error> {
-    let object = resolve(session)?;
     // SAFETY: the caller's contract.
-    let pending = unsafe { PendingCompletion::new(completion) }?;
-    let map = object.map.clone();
-    send_then(&object.session, send, Some(pending), move |result| {
-        let generations = map.snapshot().map_or(Generations::default(), |snapshot| Generations {
-            snapshot: snapshot.generation,
-            render_update: snapshot.update_generation,
-        });
-        (result.map(value).map_err(Error::from), generations)
+    let (object, pending) = unsafe { prepare_operation(session, completion) }?;
+    let scope = object.session.begin_send();
+    let sent = send(&object.session).map(::mln_runtime::Completion::into_erased);
+    finish_operation(&object, pending, scope, sent, convert)
+}
+
+/// Non-generic helper for unit session operations (`barrier`,
+/// `reduce_memory_use`, `clear_data`, `dump_debug_logs`).
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[inline(never)]
+unsafe fn export_unit_operation(
+    session: mln_render_session,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+    send: fn(&RenderSession) -> Result<::mln_runtime::Completion<()>, mln_style::error::Error>,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { operation(session, completion, send, completion::convert_unit) }
     })
+}
+
+/// Non-generic helper for unit lifecycle operations (`detach`, `release`).
+#[inline(never)]
+fn finish_unit(
+    scope: ::mln_runtime::SendScope<'_>,
+    pending: PendingCompletion,
+    sent: Result<::mln_runtime::Completion<()>, mln_style::error::Error>,
+) -> Result<(), Error> {
+    let sent = sent?;
+    RenderSession::finish_send(scope, sent.into_erased(), completion::unit_callback(Some(pending.accept())));
+    Ok(())
+}
+
+/// Non-generic helper for `Applied` session operations (`resize`, `set_surface`).
+#[inline(never)]
+pub(crate) fn finish_applied(
+    scope: ::mln_runtime::SendScope<'_>,
+    map: ::mln_runtime::Map,
+    pending: Option<PendingCompletion>,
+    sent: Result<::mln_runtime::Completion<mln_runtime::Applied>, mln_style::error::Error>,
+) -> Result<(), Error> {
+    let sent = sent?;
+    RenderSession::finish_send(
+        scope,
+        sent.into_erased(),
+        completion::applied_callback(map, pending.map(PendingCompletion::accept)),
+    );
+    Ok(())
 }
 
 /// Sends a command to `session` with `send`, and completes `pending` with
@@ -597,6 +720,7 @@ pub(crate) unsafe fn operation<T: Send + 'static, V: CompletionValue>(
 /// completion attached after the send returned would run on this thread
 /// then. A send that fails leaves `pending` unaccepted. Without `pending`,
 /// a failure is logged, as [`completion::forward`] logs one.
+#[cfg(test)]
 pub(crate) fn send_then<T: Send + 'static, V: CompletionValue>(
     session: &RenderSession,
     send: impl FnOnce(&RenderSession) -> Result<::mln_runtime::Completion<T>, mln_style::error::Error>,
@@ -631,11 +755,9 @@ pub(crate) unsafe extern "C" fn mln_render_session_resize(
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let size = Size::new(extent.width, extent.height);
         let map = object.map.clone();
-        let resize = |session: &RenderSession| session.resize(LogicalExtent::new(size, extent.scale_factor));
-        send_then(&object.session, resize, pending, move |result| {
-            let generations = map::generations(&map, &result);
-            (result.map(drop).map_err(Error::from), generations)
-        })
+        let scope = object.session.begin_send();
+        let sent = object.session.resize(LogicalExtent::new(size, extent.scale_factor));
+        finish_applied(scope, map, pending, sent)
     })
 }
 
@@ -653,8 +775,10 @@ pub(crate) unsafe extern "C" fn mln_render_session_release_target(
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         unsafe {
-            operation(session, completion, RenderSession::release_target, |sync| {
-                sync.map(|sync| Plain(acquired_frame::c_sync(sync)))
+            operation(session, completion, RenderSession::release_target, |boxed| {
+                completion::downcast_as::<Option<mln_gfx::GpuSync>, _>(boxed, |sync| {
+                    sync.map(|sync| Plain(acquired_frame::c_sync(sync)))
+                })
             })
         }
     })
@@ -671,10 +795,8 @@ pub(crate) unsafe extern "C" fn mln_render_session_barrier(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe { operation(session, completion, RenderSession::barrier, |()| ()) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe { export_unit_operation(session, completion, out_diagnostic, RenderSession::barrier) }
 }
 
 /// `mln_render_session_reduce_memory_use()`.
@@ -688,10 +810,8 @@ pub(crate) unsafe extern "C" fn mln_render_session_reduce_memory_use(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe { operation(session, completion, RenderSession::reduce_memory_use, |()| ()) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe { export_unit_operation(session, completion, out_diagnostic, RenderSession::reduce_memory_use) }
 }
 
 /// `mln_render_session_clear_data()`.
@@ -705,10 +825,8 @@ pub(crate) unsafe extern "C" fn mln_render_session_clear_data(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe { operation(session, completion, RenderSession::clear_data, |()| ()) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe { export_unit_operation(session, completion, out_diagnostic, RenderSession::clear_data) }
 }
 
 /// `mln_render_session_dump_debug_logs()`.
@@ -722,28 +840,34 @@ pub(crate) unsafe extern "C" fn mln_render_session_dump_debug_logs(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe { operation(session, completion, RenderSession::dump_debug_logs, |()| ()) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe { export_unit_operation(session, completion, out_diagnostic, RenderSession::dump_debug_logs) }
 }
 
 // MARK: - Driver work
 
+#[cfg(not(target_family = "wasm"))]
 thread_local! {
     /// The driver work of the caller-driven sessions that this thread
     /// services, from its first service of each until the work finishes.
     static DRIVERS: Drivers = Drivers::default();
 }
 
+#[cfg(target_family = "wasm")]
+#[expect(clippy::disallowed_types, reason = "single-threaded wasm32 driver work map")]
+static DRIVERS: crate::export::WasmSync<std::cell::RefCell<VecMap<mln_render_session, Driving>>> =
+    crate::export::WasmSync(std::cell::RefCell::new(VecMap::new()));
+
 /// A thread's driver work, which stays on the thread: the sessions'
 /// renderers and graphics objects live there. A thread that ends with work
 /// it didn't finish leaks it, with the graphics objects, since freeing them
 /// needs the thread's other locals, which may be gone by then.
+#[cfg(not(target_family = "wasm"))]
 #[derive(Default)]
 #[expect(clippy::disallowed_types, reason = "thread-local !Send driver work map")]
 struct Drivers(std::cell::RefCell<HashMap<mln_render_session, Driving>>);
 
+#[cfg(not(target_family = "wasm"))]
 impl Drop for Drivers {
     fn drop(&mut self) {
         for (_, driving) in self.0.get_mut().drain() {
@@ -763,11 +887,13 @@ struct Driving {
 /// The thread that services each caller-driven session, from its first
 /// service until its driver work finishes, which outlasts a release of the
 /// handle.
-static SERVICING: Mutex<BTreeMap<mln_render_session, ThreadId>> = Mutex::new(BTreeMap::new());
+#[cfg(not(target_family = "wasm"))]
+static SERVICING: Mutex<VecMap<mln_render_session, ThreadId>> = Mutex::new(VecMap::new());
 
 /// Fails unless `session`'s driver work is this thread's, or no thread's yet.
+#[cfg(not(target_family = "wasm"))]
 fn check_servicing_thread(
-    servicing: &BTreeMap<mln_render_session, ThreadId>,
+    servicing: &VecMap<mln_render_session, ThreadId>,
     session: mln_render_session,
 ) -> Result<(), Error> {
     match servicing.get(&session) {
@@ -780,22 +906,32 @@ fn check_servicing_thread(
 
 /// Takes `session`'s driver work for this thread, at its first service, or
 /// none once the work finished.
+#[inline(never)]
 fn take_driver_work(session: mln_render_session) -> Result<Option<Driving>, Error> {
+    #[cfg(not(target_family = "wasm"))]
     check_servicing_thread(&SERVICING.lock(), session)?;
     let object = resolve(session)?;
     if object.session.capabilities()?.driver == Driver::CoreWorker {
-        return Err(Error::invalid_state("render session is driven by its own core worker"));
+        return Err(crate::error::c_err!(InvalidState, "render session is driven by its own core worker"));
     }
+    #[cfg(not(target_family = "wasm"))]
     let mut servicing = SERVICING.lock();
     // Another thread may have taken it meanwhile.
+    #[cfg(not(target_family = "wasm"))]
     check_servicing_thread(&servicing, session)?;
     if object.driver_work_ended.load(Ordering::Acquire) {
         return Ok(None);
     }
     let driving = Driving { work: Rc::new(object.session.take_driver_work()?), wake: object.driver_work_wake.clone() };
-    servicing.insert(session, std::thread::current().id());
-    drop(servicing);
+    #[cfg(not(target_family = "wasm"))]
+    {
+        servicing.insert(session, std::thread::current().id());
+        drop(servicing);
+    }
+    #[cfg(not(target_family = "wasm"))]
     DRIVERS.with(|drivers| drivers.0.borrow_mut().insert(session, driving.clone()));
+    #[cfg(target_family = "wasm")]
+    DRIVERS.0.borrow_mut().insert(session, driving.clone());
     Ok(Some(driving))
 }
 
@@ -819,8 +955,13 @@ pub(crate) unsafe extern "C" fn mln_render_session_service_driver_work(
     })
 }
 
+#[inline(never)]
 fn service(session: mln_render_session) -> Result<ServiceOutcome, Error> {
-    let Driving { work, wake } = match DRIVERS.with(|drivers| drivers.0.borrow().get(&session).cloned()) {
+    #[cfg(not(target_family = "wasm"))]
+    let existing = DRIVERS.with(|drivers| drivers.0.borrow().get(&session).cloned());
+    #[cfg(target_family = "wasm")]
+    let existing = DRIVERS.0.borrow().get(&session).cloned();
+    let Driving { work, wake } = match existing {
         Some(driving) => driving,
         None => match take_driver_work(session)? {
             Some(driving) => driving,
@@ -834,19 +975,25 @@ fn service(session: mln_render_session) -> Result<ServiceOutcome, Error> {
         if let Ok(object) = resolve(session) {
             object.driver_work_ended.store(true, Ordering::Release);
         }
-        DRIVERS.with(|drivers| drivers.0.borrow_mut().remove(&session));
-        SERVICING.lock().remove(&session);
+        #[cfg(not(target_family = "wasm"))]
+        {
+            DRIVERS.with(|drivers| drivers.0.borrow_mut().remove(&session));
+            SERVICING.lock().remove(&session);
+        }
+        #[cfg(target_family = "wasm")]
+        DRIVERS.0.borrow_mut().remove(&session);
     }
     serviced
 }
 
 /// What a service of `session` reports once its driver work ended: nothing
 /// to do for a detached session, and a lost target for an abandoned one.
+#[inline(never)]
 fn ended_service(session: mln_render_session) -> Result<(), Error> {
     match resolve(session)?.session.snapshot().map(|snapshot| snapshot.state) {
         Ok(RenderSessionState::Detached) => Ok(()),
-        Ok(RenderSessionState::Abandoned) => Err(Error::new(ErrorKind::TargetLost, "the render session was abandoned")),
-        _ => Err(Error::invalid_state("the render session ended")),
+        Ok(RenderSessionState::Abandoned) => Err(crate::error::c_err!(TargetLost, "the render session was abandoned")),
+        _ => Err(crate::error::c_err!(InvalidState, "the render session ended")),
     }
 }
 
@@ -867,9 +1014,9 @@ pub(crate) unsafe extern "C" fn mln_render_session_detach(
         let object = resolve(session)?;
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
-        send_then(&object.session, RenderSession::detach, Some(pending), |result| {
-            (result.map_err(Error::from), Generations::default())
-        })
+        let scope = object.session.begin_send();
+        let sent = object.session.detach();
+        finish_unit(scope, pending, sent)
     })
 }
 
@@ -938,20 +1085,17 @@ pub(crate) unsafe extern "C" fn mln_render_session_release(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        resolve(session)?;
+        let object = resolve(session)?;
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         // A release that the session refuses, such as while the host holds
         // one of its frames, keeps the handle.
-        let object = resolve(session)?;
-        let release = |object: &RenderSession| {
-            let released = object.release()?;
+        let scope = object.session.begin_send();
+        let sent = object.session.release();
+        if sent.is_ok() {
             let _ = SESSIONS.remove(session);
-            Ok(released)
-        };
-        send_then(&object.session, release, Some(pending), |result| {
-            (result.map_err(Error::from), Generations::default())
-        })
+        }
+        finish_unit(scope, pending, sent)
     })
 }
 

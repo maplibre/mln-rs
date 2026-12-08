@@ -3,8 +3,8 @@
 // non-object has no members. So a converter that skips a check gets an
 // error or a default, not a panic.
 
+#[cfg(not(target_family = "wasm"))]
 use geojson::GeoJson;
-use serde::Deserialize;
 
 use super::convertible::{ConversionTraits, Convertible, Error};
 use crate::feature::Value;
@@ -92,6 +92,7 @@ impl ConversionTraits for serde_json::Value {
         }
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn to_geojson(&self, error: &mut Error) -> Option<GeoJson> {
         to_geojson(self, error)
     }
@@ -99,11 +100,12 @@ impl ConversionTraits for serde_json::Value {
 
 /// Converts `value` to GeoJSON, storing the conversion's error message in
 /// `error` when it fails.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn to_geojson(value: &serde_json::Value, error: &mut Error) -> Option<GeoJson> {
-    match GeoJson::deserialize(value) {
+    match crate::feature::geojson::parse_value(value) {
         Ok(geojson) => Some(geojson),
         Err(e) => {
-            error.message = e.to_string();
+            error.set(e);
             None
         }
     }

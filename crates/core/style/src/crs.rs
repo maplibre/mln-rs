@@ -258,10 +258,16 @@ impl Crs {
         let invalid = |reason: &str| RegisterError::InvalidProjection(self.name.clone(), reason.to_owned());
         let TileMatrixSet { origin, extent_at_zoom0: extent } = self.tile_matrix_set;
         if !origin.is_finite() || !extent.is_finite() || extent <= 0.0 {
-            return Err(invalid("tile matrix set needs a finite origin and a positive, finite extent"));
+            return Err(invalid(crate::error::diag_str!(
+                "invalid crs",
+                "tile matrix set needs a finite origin and a positive, finite extent"
+            )));
         }
         if !self.valid_bounds.is_valid() {
-            return Err(invalid("valid_bounds must be finite with min.x < max.x and min.y < max.y"));
+            return Err(invalid(crate::error::diag_str!(
+                "invalid crs",
+                "valid_bounds must be finite with min.x < max.x and min.y < max.y"
+            )));
         }
         let full = self.tile_matrix_set.full_bounds();
         let tol = 1e-9 * extent;
@@ -270,25 +276,37 @@ impl Crs {
             || self.valid_bounds.min.y < full.min.y - tol
             || self.valid_bounds.max.y > full.max.y + tol
         {
-            return Err(invalid("valid_bounds must lie within the zoom 0 tile matrix set square"));
+            return Err(invalid(crate::error::diag_str!(
+                "invalid crs",
+                "valid_bounds must lie within the zoom 0 tile matrix set square"
+            )));
         }
         if self.wraps
             && ((self.valid_bounds.min.x - full.min.x).abs() > tol
                 || (self.valid_bounds.max.x - full.max.x).abs() > tol)
         {
-            return Err(invalid("a wrapping projection's valid_bounds must span the full horizontal extent"));
+            return Err(invalid(crate::error::diag_str!(
+                "invalid crs",
+                "a wrapping projection's valid_bounds must span the full horizontal extent"
+            )));
         }
         let [south, north] = self.latitude_range;
         if !(-90.0..=90.0).contains(&south) || !(-90.0..=90.0).contains(&north) || south >= north {
-            return Err(invalid("latitude_range must be finite [south, north] within [-90, 90] with south < north"));
+            return Err(invalid(crate::error::diag_str!(
+                "invalid crs",
+                "latitude_range must be finite [south, north] within [-90, 90] with south < north"
+            )));
         }
         if !self.meters_per_unit.is_finite() || self.meters_per_unit <= 0.0 {
-            return Err(invalid("meters_per_unit must be positive and finite"));
+            return Err(invalid(crate::error::diag_str!("invalid crs", "meters_per_unit must be positive and finite")));
         }
         if let DistanceMetric::Spherical { radius_m } = self.distance_metric
             && (!radius_m.is_finite() || radius_m <= 0.0)
         {
-            return Err(invalid("spherical distance metric radius_m must be positive and finite"));
+            return Err(invalid(crate::error::diag_str!(
+                "invalid crs",
+                "spherical distance metric radius_m must be positive and finite"
+            )));
         }
         Ok(())
     }

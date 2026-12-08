@@ -294,9 +294,21 @@ impl Transform {
         if self.gesture_holds_altitude() {
             return false;
         }
-        let commands = || self.transitions.iter().filter(|transition| transition.is_command());
-        let Some(pacing) = commands().max_by_key(|transition| transition.remaining(now)) else { return false };
-        let end = match commands().find(|transition| transition.fields & CENTER != 0) {
+        let mut pacing: Option<&Transition> = None;
+        let mut owner: Option<&Transition> = None;
+        for transition in &self.transitions {
+            if !transition.is_command() {
+                continue;
+            }
+            if pacing.is_none_or(|best| transition.remaining(now) >= best.remaining(now)) {
+                pacing = Some(transition);
+            }
+            if owner.is_none() && transition.fields & CENTER != 0 {
+                owner = Some(transition);
+            }
+        }
+        let Some(pacing) = pacing else { return false };
+        let end = match owner {
             Some(owner) => owner.end_center(&self.state, camera, &**ground),
             None => self.view().center(WrapMode::Wrapped),
         };

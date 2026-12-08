@@ -18,48 +18,30 @@ pub(crate) struct CacheControl {
 /// The largest delta-seconds a cache needs to tell apart (RFC 9111 §1.2.2).
 const MAX_DELTA_SECONDS: u64 = 1 << 31;
 
-/// `value` as delta-seconds: digits, saturating at [`MAX_DELTA_SECONDS`].
+/// `value` (unquoted if enclosed in `"..."`) as delta-seconds: ASCII digits,
+/// saturating at [`MAX_DELTA_SECONDS`].
 fn delta_seconds(value: &str) -> Option<u64> {
-    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    Some(value.parse::<u64>().map_or(MAX_DELTA_SECONDS, |seconds| seconds.min(MAX_DELTA_SECONDS)))
-}
-
-/// The comma-separated elements of a field value, splitting only outside
-/// quoted strings.
-fn list_elements(value: &str) -> Vec<&str> {
-    let mut elements = Vec::new();
-    let (mut start, mut quoted, mut escaped) = (0, false, false);
-    for (index, byte) in value.bytes().enumerate() {
-        match byte {
-            _ if escaped => escaped = false,
-            b'\\' if quoted => escaped = true,
-            b'"' => quoted = !quoted,
-            b',' if !quoted => {
-                elements.push(&value[start..index]);
-                start = index + 1;
-            }
-            _ => {}
+    let inner = value.strip_prefix('"').and_then(|rest| rest.strip_suffix('"'));
+    let (bytes, quoted) = match inner {
+        Some(inner) => (inner.as_bytes(), true),
+        None => (value.as_bytes(), false),
+    };
+    let mut seconds = 0u64;
+    let mut any = false;
+    let mut escaped = false;
+    for &b in bytes {
+        if quoted && !escaped && b == b'\\' {
+            escaped = true;
+            continue;
         }
-    }
-    elements.push(&value[start..]);
-    elements
-}
-
-/// The content of `value` if it is a quoted string, else `value`.
-fn unquote(value: &str) -> String {
-    match value.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')) {
-        Some(inner) => {
-            let mut unquoted = String::with_capacity(inner.len());
-            let mut chars = inner.chars();
-            while let Some(c) = chars.next() {
-                unquoted.push(if c == '\\' { chars.next().unwrap_or(c) } else { c });
-            }
-            unquoted
+        escaped = false;
+        if !b.is_ascii_digit() {
+            return None;
         }
-        None => value.to_owned(),
+        any = true;
+        seconds = seconds.saturating_mul(10).saturating_add(u64::from(b - b'0')).min(MAX_DELTA_SECONDS);
     }
+    if !any || escaped { None } else { Some(seconds) }
 }
 
 impl CacheControl {
@@ -72,18 +54,47 @@ impl CacheControl {
     #[must_use]
     pub(crate) fn parse(value: &str) -> CacheControl {
         let mut result = CacheControl::default();
-        for element in list_elements(value) {
+        let bytes = value.as_bytes();
+        let (mut start, mut quoted, mut escaped) = (0, false, false);
+        for index in 0..=bytes.len() {
+            let at_end = index == bytes.len();
+            if !at_end {
+                let byte = bytes[index];
+                if escaped {
+                    escaped = false;
+                    continue;
+                }
+                match byte {
+                    b'\\' if quoted => {
+                        escaped = true;
+                        continue;
+                    }
+                    b'"' => {
+                        quoted = !quoted;
+                        continue;
+                    }
+                    b',' if !quoted => {}
+                    _ => continue,
+                }
+            }
+            let element = &value[start..index];
+            start = index + 1;
             let (name, argument) = match element.split_once('=') {
-                Some((name, argument)) => (name.trim(), Some(unquote(argument.trim()))),
+                Some((name, argument)) => (name.trim(), Some(argument.trim())),
                 None => (element.trim(), None),
             };
-            let seconds = || argument.as_deref().and_then(delta_seconds);
-            match name.to_ascii_lowercase().as_str() {
-                "max-age" => result.max_age = result.max_age.or_else(seconds),
-                "must-revalidate" => result.must_revalidate = true,
-                "no-cache" if argument.is_none() => result.no_cache = true,
-                "no-store" => result.no_store = true,
-                _ => {}
+            if name.eq_ignore_ascii_case("max-age") {
+                if result.max_age.is_none() {
+                    result.max_age = argument.and_then(delta_seconds);
+                }
+            } else if name.eq_ignore_ascii_case("must-revalidate") {
+                result.must_revalidate = true;
+            } else if name.eq_ignore_ascii_case("no-cache") {
+                if argument.is_none() {
+                    result.no_cache = true;
+                }
+            } else if name.eq_ignore_ascii_case("no-store") {
+                result.no_store = true;
             }
         }
         result

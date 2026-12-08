@@ -31,7 +31,13 @@ use mln_gfx::shaders::program::Program;
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::texture2d::SamplerState;
 use mln_style::hash::HashMap;
+#[cfg(not(target_family = "wasm"))]
 use smallvec::SmallVec;
+
+#[cfg(not(target_family = "wasm"))]
+type SegmentGeometries = SmallVec<[SegmentGeometry; 1]>;
+#[cfg(target_family = "wasm")]
+type SegmentGeometries = Vec<SegmentGeometry>;
 
 use crate::draw::context::Context;
 use crate::draw::identity::SimpleIdentity;
@@ -132,8 +138,7 @@ type SegmentGeometry = (usize, Owned<GeometryId>);
 /// The vertex that the geometry of a range from `base_vertex` starts its
 /// per-vertex buffers at, and the base vertex the range draws it at.
 fn segment_start(base_vertex: i32) -> Result<(usize, u16), GpuError> {
-    let start =
-        usize::try_from(base_vertex).map_err(|_| GpuError::Invalid(format!("a base vertex of {base_vertex}")))?;
+    let start = usize::try_from(base_vertex).map_err(|_| crate::eng_gpu_invalid!("a base vertex of {base_vertex}"))?;
     Ok(u16::try_from(start).map_or((start, 0), |base_vertex| (0, base_vertex)))
 }
 
@@ -148,6 +153,7 @@ struct GeometryParts<'a> {
 
 /// The geometry of `parts.slots`, with `parts.index_buffer`, whose per-vertex
 /// buffers start `start` vertices into theirs, holding what it is made of.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn segment_geometry(
     gpu: &mut dyn Gpu,
     context: &Context,
@@ -155,25 +161,32 @@ fn segment_geometry(
     start: usize,
 ) -> Result<Owned<GeometryId>, GpuError> {
     let GeometryParts { shader, slots, index_buffer, index_held } = parts;
-    // On the stack: the geometry's handles take the allocation.
-    let buffers: SmallVec<[VertexBufferBinding<'_>; MAX_VERTEX_BUFFERS]> = slots
-        .iter()
-        .map(|slot| {
-            let skipped = match slot.layout.step {
-                VertexStep::Vertex => start as u64 * u64::from(slot.layout.stride),
-                VertexStep::Instance => 0,
-            };
-            VertexBufferBinding {
-                layout: &slot.layout,
-                slice: BufferSlice { buffer: slot.buffer, offset: slot.offset + skipped },
-            }
-        })
-        .collect();
+    // On the stack natively: the geometry's handles take the allocation.
+    #[cfg(not(target_family = "wasm"))]
+    let mut buffers: SmallVec<[VertexBufferBinding<'_>; MAX_VERTEX_BUFFERS]> = SmallVec::new();
+    #[cfg(target_family = "wasm")]
+    let mut buffers = Vec::with_capacity(slots.len());
+    for slot in slots {
+        let skipped = match slot.layout.step {
+            VertexStep::Vertex => start as u64 * u64::from(slot.layout.stride),
+            VertexStep::Instance => 0,
+        };
+        buffers.push(VertexBufferBinding {
+            layout: &slot.layout,
+            slice: BufferSlice { buffer: slot.buffer, offset: slot.offset + skipped },
+        });
+    }
     let geometry = gpu.create_geometry(&GeometryDesc { shader, vertex_buffers: &buffers, index_buffer })?;
     // Of the exact length: geometry is made as tiles come.
-    let len = slots.iter().filter(|slot| slot.held.is_some()).count() + usize::from(index_held.is_some());
-    let mut held = Vec::with_capacity(len);
-    held.extend(slots.iter().filter_map(|slot| slot.held.clone()).chain(index_held));
+    let mut held = Vec::with_capacity(slots.len() + usize::from(index_held.is_some()));
+    for slot in slots {
+        if let Some(h) = &slot.held {
+            held.push(h.clone());
+        }
+    }
+    if let Some(h) = index_held {
+        held.push(h);
+    }
     Ok(context.own(geometry, held))
 }
 
@@ -264,6 +277,7 @@ impl DrawBuffers {
     /// the context's global buffers, the frame's buffers, and the mesh's
     /// textures and vertices read as storage buffers, made again where one
     /// of them changed since the frame last drew the mesh.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn bindings(
         &mut self,
         gpu: &mut dyn Gpu,
@@ -300,6 +314,7 @@ impl DrawBuffers {
             }
         }
         let mut held = Vec::new();
+        #[cfg(not(target_family = "wasm"))]
         for (id, vertices, buffer) in &mesh.storage_vertices {
             let size = context.vertices(vertices).map_or(0, |stored| stored.count() * stored.vertex_size());
             if let Some(buffer) = buffer.filter(|_| size > 0) {
@@ -312,10 +327,13 @@ impl DrawBuffers {
                 entries.push(BindGroupEntry::Texture { slot, texture, sampler });
             }
         }
-        held.extend(
-            sampled_slots(program)
-                .filter_map(|slot| context.gpu_texture(mesh.textures[slot].as_ref()?).cloned().map(Held::Texture)),
-        );
+        for slot in sampled_slots(program) {
+            if let Some(texture) = mesh.textures[slot].as_ref()
+                && let Some(gpu_tex) = context.gpu_texture(texture)
+            {
+                held.push(Held::Texture(std::rc::Rc::clone(gpu_tex)));
+            }
+        }
         let bindings =
             gpu.create_bindings(&BindingsDesc { label: program.name, shader: shader_id, entries: entries.as_slice() })?;
         let made = MeshBindings { mesh: mesh.handle.clone(), bindings: context.own(bindings, held), stamp };
@@ -396,8 +414,9 @@ pub(crate) struct DrawObjects {
     samplers: PerTexture<Option<SamplerState>>,
     /// The vertices the shader reads as storage buffers, each with the
     /// buffer id it binds at and its buffer as of the last upload.
+    #[cfg(not(target_family = "wasm"))]
     storage_vertices: Vec<(VerticesBinding, VertexBuffer, Option<BufferId>)>,
-    /// How often a buffer of `storage_vertices` changed.
+    /// How often a buffer of `storage_vertices` or shader defines changed.
     storage_epoch: u64,
     color_mode: ColorMode,
     cull_face_mode: CullFaceMode,
@@ -423,7 +442,7 @@ pub(crate) struct DrawObjects {
     /// vertex slots from vertex 0 and from each vertex past `u16::MAX` that
     /// a range starts at. Inline for the one from vertex 0: most meshes draw
     /// nothing past it.
-    geometry: Option<(BufferId, SmallVec<[SegmentGeometry; 1]>)>,
+    geometry: Option<(BufferId, SegmentGeometries)>,
 }
 
 impl DrawObjects {
@@ -450,6 +469,7 @@ impl DrawObjects {
             instance_slots_of: AttributeSlots::default(),
             textures,
             samplers: PerTexture::default(),
+            #[cfg(not(target_family = "wasm"))]
             storage_vertices: Vec::new(),
             storage_epoch: 0,
             color_mode,
@@ -470,9 +490,10 @@ impl DrawObjects {
 
     /// Uploads the indexes, vertex attributes, vertices read as storage
     /// buffers and textures, where they changed since the last upload.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context) {
         if let Err(error) = self.upload_in(gpu, context) {
-            context.fail(format!("Uploading {} failed: {error}", self.shader.program().name));
+            context.fail(crate::eng_msg!("Uploading {} failed: {error}", self.shader.program().name));
         }
     }
 
@@ -538,6 +559,7 @@ impl DrawObjects {
         self.vertex_attributes_changed = false;
         self.instance_attributes_changed = false;
 
+        #[cfg(not(target_family = "wasm"))]
         for (_, vertices, bound) in &mut self.storage_vertices {
             let buffer = context.upload_vertices(gpu, vertices)?;
             if *bound != buffer {
@@ -548,7 +570,7 @@ impl DrawObjects {
 
         for texture in self.textures.iter().filter_map(|(_, texture)| texture.as_ref()) {
             if let Err(error) = context.upload_texture(gpu, texture) {
-                context.fail(format!("Uploading a texture failed: {error}"));
+                context.fail(crate::eng_msg!("Uploading a texture failed: {error}"));
             }
         }
 
@@ -566,6 +588,7 @@ impl DrawObjects {
     /// buffers of the draws in `frame`. Returns whether it didn't fail; a
     /// draw that fails fails the frame
     /// ([`Context::fail`](crate::draw::context::Context::fail)).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn draw(
         &mut self,
         gpu: &mut dyn Gpu,
@@ -577,7 +600,7 @@ impl DrawObjects {
     ) -> bool {
         let drawn = self.draw_in(gpu, parameters, frame, depth_mode, stencil_mode, at);
         if let Err(error) = &drawn {
-            parameters.context.fail(format!("Drawing {} failed: {error}", self.shader.program().name));
+            parameters.context.fail(crate::eng_msg!("Drawing {} failed: {error}", self.shader.program().name));
         }
         drawn.is_ok()
     }
@@ -604,7 +627,7 @@ impl DrawObjects {
                 "a draw of {} draws indexes it didn't upload",
                 self.shader.program().name
             );
-            return Err(GpuError::Invalid("its indexes aren't uploaded".to_owned()));
+            return Err(crate::eng_gpu_invalid!("its indexes aren't uploaded"));
         };
 
         let shader_id = match self.shader_id {
@@ -627,7 +650,7 @@ impl DrawObjects {
         };
         let geometries = match &mut self.geometry {
             Some((indices, geometries)) if *indices == index_buffer => geometries,
-            geometry => &mut geometry.insert((index_buffer, SmallVec::new())).1,
+            geometry => &mut geometry.insert((index_buffer, SegmentGeometries::new())).1,
         };
         let full = Scissor { x: 0, y: 0, width: size.width, height: size.height };
         let dynamic = DynamicState {
@@ -728,8 +751,11 @@ impl DrawObjects {
     /// Makes `vertices` what the shader reads as the storage buffer `id`,
     /// on a device that binds vertex buffers; nothing with `None`. The next
     /// upload writes them, and the draws after it bind their buffer.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn read_as_storage(&mut self, id: VerticesBinding, vertices: Option<VertexBuffer>) {
-        self.storage_vertices.retain(|(at, ..)| *at != id);
+        if let Some(pos) = self.storage_vertices.iter().position(|(at, ..)| *at == id) {
+            self.storage_vertices.swap_remove(pos);
+        }
         debug_assert!(vertices.is_none() || self.storage_vertices.len() < MAX_STORAGE_VERTICES);
         if let Some(vertices) = vertices {
             self.storage_vertices.push((id, vertices, None));
@@ -739,6 +765,7 @@ impl DrawObjects {
 
     /// The buffer the draws bind as the storage buffer `id`, of the
     /// vertices read there as of the last upload.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn storage_buffer(&self, id: VerticesBinding) -> Option<BufferId> {
         self.storage_vertices.iter().find(|(at, ..)| *at == id).and_then(|&(_, _, buffer)| buffer)
     }
@@ -978,16 +1005,29 @@ impl Mesh {
     }
 
     /// See `DrawObjects::read_as_storage`.
+    #[cfg_attr(target_family = "wasm", expect(clippy::unused_self, reason = "storage vertex pulling is native-only"))]
     pub fn read_as_storage(&self, res: &mut Resources<'_>, id: VerticesBinding, vertices: Option<VertexBuffer>) {
+        #[cfg(not(target_family = "wasm"))]
         if let Some(objects) = res.context.mesh_mut(self) {
             objects.read_as_storage(id, vertices);
         }
+        #[cfg(target_family = "wasm")]
+        let _ = (res, id, vertices);
     }
 
     /// See `DrawObjects::storage_buffer`.
     #[must_use]
+    #[cfg_attr(target_family = "wasm", expect(clippy::unused_self, reason = "storage vertex pulling is native-only"))]
     pub(crate) fn storage_buffer(&self, context: &Context, id: VerticesBinding) -> Option<BufferId> {
-        context.mesh(self)?.storage_buffer(id)
+        #[cfg(not(target_family = "wasm"))]
+        {
+            context.mesh(self)?.storage_buffer(id)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (context, id);
+            None
+        }
     }
 
     /// See `DrawObjects::has_instances`.
@@ -1106,7 +1146,7 @@ fn vertex_slots(
         }
     }
     if slots.len() > MAX_VERTEX_BUFFERS {
-        tracing::warn!(
+        crate::log_warn!(
             target: log_target::RENDER,
             program = program.name,
             count = slots.len(),

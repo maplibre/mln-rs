@@ -60,6 +60,7 @@ pub(crate) fn subdivide_triangles(
 /// The mesh of [`subdivide_triangles`], with the `outline` of the polygon
 /// that `points` are the rings of, if any, and the points at one place one
 /// vertex if `share_points`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn subdivide_mesh(
     points: &[Point<i16>],
     triangles: &[[u32; 3]],
@@ -75,11 +76,16 @@ fn subdivide_mesh(
         granularity,
         cell_size: f64::from(EXTENT) / f64::from(granularity),
     };
-    let indices: Vec<u32> =
-        points.iter().map(|&p| if share_points { subdivider.index(vec(p)) } else { subdivider.push(p) }).collect();
-    let triangles: Vec<[u32; 3]> = triangles.iter().map(|triangle| triangle.map(|i| indices[i as usize])).collect();
+    let mut indices = Vec::with_capacity(points.len());
+    for &p in points {
+        indices.push(if share_points { subdivider.index(vec(p)) } else { subdivider.push(p) });
+    }
+    let mut mapped_triangles = Vec::with_capacity(triangles.len());
+    for &[a, b, c] in triangles {
+        mapped_triangles.push([indices[a as usize], indices[b as usize], indices[c as usize]]);
+    }
     let mut sources = vec![u32::MAX; subdivider.vertices.len()];
-    for (source, triangle) in triangles.iter().enumerate() {
+    for (source, triangle) in mapped_triangles.iter().enumerate() {
         for &i in triangle {
             sources[i as usize] = sources[i as usize].min(source as u32);
         }
@@ -87,14 +93,12 @@ fn subdivide_mesh(
     // A vertex that splitting adds takes a source with an area where it
     // lies in one: a triangle whose corners lie on a line has no weights
     // for it.
-    let flat: Vec<bool> = triangles
-        .iter()
-        .map(|t| {
-            let [a, b, c] = t.map(|i| subdivider.position(i));
-            (b - a).perp_dot(c - a) == 0.0
-        })
-        .collect();
-    let (mut triangles, split_sources) = subdivider.split_triangles(&triangles);
+    let mut flat = Vec::with_capacity(mapped_triangles.len());
+    for &[a, b, c] in &mapped_triangles {
+        let (a, b, c) = (subdivider.position(a), subdivider.position(b), subdivider.position(c));
+        flat.push((b - a).perp_dot(c - a) == 0.0);
+    }
+    let (mut triangles, split_sources) = subdivider.split_triangles(&mapped_triangles);
     sources.resize(subdivider.vertices.len(), u32::MAX);
     for (triangle, source) in triangles.iter().zip(split_sources) {
         for &i in triangle {
@@ -109,9 +113,25 @@ fn subdivide_mesh(
     subdivider.move_off_pole_rows();
     subdivider.add_pole_caps(&mut triangles);
     if granularity >= 2 && canonical.z == 0 {
-        let inside = |i: &u32| (0..=EXTENT).contains(&i32::from(subdivider.vertices[*i as usize].x));
-        triangles.retain(|triangle| triangle.iter().all(inside));
-        lines.retain(|line| line.iter().all(inside));
+        let inside = |i: u32| (0..=EXTENT).contains(&i32::from(subdivider.vertices[i as usize].x));
+        let mut kept = 0;
+        for i in 0..triangles.len() {
+            let t = triangles[i];
+            if inside(t[0]) && inside(t[1]) && inside(t[2]) {
+                triangles[kept] = t;
+                kept += 1;
+            }
+        }
+        triangles.truncate(kept);
+        let mut kept = 0;
+        for i in 0..lines.len() {
+            let l = lines[i];
+            if inside(l[0]) && inside(l[1]) {
+                lines[kept] = l;
+                kept += 1;
+            }
+        }
+        lines.truncate(kept);
     }
     sources.resize(subdivider.vertices.len(), u32::MAX);
     (SubdividedPolygon { vertices: subdivider.vertices, triangles, lines }, sources)
@@ -120,35 +140,47 @@ fn subdivide_mesh(
 struct Subdivider {
     vertices: Vec<Point<i16>>,
     /// The index of the vertex at each position.
-    indices: HashMap<u32, u32>,
+    indices: HashMap<u64, u32>,
     canonical: CanonicalTileID,
     granularity: u32,
     cell_size: f64,
 }
 
 impl Subdivider {
-    fn key(p: Point<i16>) -> u32 {
-        (u32::from(p.x as u16) << 16) | u32::from(p.y as u16)
+    fn key(p: Point<i16>) -> u64 {
+        u64::from((u32::from(p.x as u16) << 16) | u32::from(p.y as u16))
     }
 
     /// The index of the vertex at `p`, rounded to tile coordinates, which
     /// is added if there is none there yet.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn index(&mut self, p: DVec2) -> u32 {
         // Every point is a tile coordinate, or within a triangle of them,
         // so the casts never saturate.
         let p = Point::new(p.x.round() as i16, p.y.round() as i16);
-        *self.indices.entry(Self::key(p)).or_insert_with(|| {
-            self.vertices.push(p);
-            (self.vertices.len() - 1) as u32
-        })
+        let key = Self::key(p);
+        if let Some(&idx) = self.indices.get(&key) {
+            return idx;
+        }
+        let idx = self.vertices.len() as u32;
+        self.vertices.push(p);
+        self.indices.insert(key, idx);
+        idx
     }
 
     /// Adds a vertex at `p`, even if there is one there already, which
     /// [`Subdivider::index`] then finds if it is the first.
     fn push(&mut self, p: Point<i16>) -> u32 {
+        let index = self.vertices.len() as u32;
         self.vertices.push(p);
-        let index = (self.vertices.len() - 1) as u32;
-        self.indices.entry(Self::key(p)).or_insert(index);
+        let key = Self::key(p);
+        #[cfg_attr(
+            not(target_family = "wasm"),
+            expect(clippy::map_entry, reason = "avoid Entry monomorphization on wasm32")
+        )]
+        if !self.indices.contains_key(&key) {
+            self.indices.insert(key, index);
+        }
         index
     }
 
@@ -159,18 +191,22 @@ impl Subdivider {
     /// Splits each triangle by the rows of cells it crosses, and each row
     /// by the cell boundaries in it. Also returns the index of the triangle
     /// each piece was split from.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn split_triangles(&mut self, triangles: &[[u32; 3]]) -> (Vec<[u32; 3]>, Vec<u32>) {
         if self.granularity < 2 {
             let mut triangles = triangles.to_vec();
             wind_counter_clockwise(&self.vertices, &mut triangles);
-            let sources = (0..triangles.len() as u32).collect();
+            let mut sources = Vec::with_capacity(triangles.len());
+            for i in 0..triangles.len() {
+                sources.push(i as u32);
+            }
             return (triangles, sources);
         }
 
         let mut split = Vec::new();
         let mut sources = Vec::new();
         for (source, &triangle) in triangles.iter().enumerate() {
-            let corners = triangle.map(|i| self.position(i));
+            let corners = [self.position(triangle[0]), self.position(triangle[1]), self.position(triangle[2])];
             let min = corners[0].min(corners[1]).min(corners[2]);
             let max = corners[0].max(corners[1]).max(corners[2]);
             if min.x == max.x || min.y == max.y {
@@ -244,8 +280,9 @@ impl Subdivider {
     fn add_edge_crossings(&mut self, ring: &mut Vec<u32>, a: DVec2, b: DVec2, enter_x: f64, exit_x: f64) {
         let dir = b - a;
         let (from, to) = if dir.y == 0.0 { (a.x, b.x) } else { (enter_x, exit_x) };
-        let cells = self.cells_between(from, to);
-        for x in cells {
+        let (start, step, count) = self.cell_span(from, to);
+        for k in 0..count {
+            let x = f64::from(start + k * step) * self.cell_size;
             ring.push(self.index(DVec2::new(x, a.y + dir.y * (x - a.x) / dir.x)));
         }
     }
@@ -274,21 +311,19 @@ impl Subdivider {
         });
 
         let y = if b.y > a.y { row.bottom } else { row.top };
-        for x in self.cells_between(exit_x, enter_x) {
+        let (start, step, count) = self.cell_span(exit_x, enter_x);
+        for k in 0..count {
+            let x = f64::from(start + k * step) * self.cell_size;
             ring.push(self.index(DVec2::new(x, y)));
         }
     }
 
-    /// The cell boundaries strictly between `from` and `to`, in order from
-    /// `from`.
-    fn cells_between(&self, from: f64, to: f64) -> impl Iterator<Item = f64> + use<> {
+    /// `(start_cell, step, count)` for cell boundaries strictly between `from` and `to`.
+    fn cell_span(&self, from: f64, to: f64) -> (i32, i32, i32) {
         let left = (from.min(to) / self.cell_size).floor() as i32 + 1;
         let right = (from.max(to) / self.cell_size).ceil() as i32 - 1;
-        let cell_size = self.cell_size;
-        let forward = from < to;
-        (0..(right - left + 1).max(0))
-            .map(move |k| if forward { left + k } else { right - k })
-            .map(move |cell| f64::from(cell) * cell_size)
+        let count = (right - left + 1).max(0);
+        if from < to { (left, 1, count) } else { (right, -1, count) }
     }
 
     /// The lines of the polygon's rings, closed and subdivided.
@@ -296,7 +331,11 @@ impl Subdivider {
         let mut lines = Vec::new();
         for ring in polygon.iter() {
             let path = subdivide_vertex_line(ring, self.granularity, true);
-            lines.extend(path.windows(2).map(|segment| [self.index(vec(segment[0])), self.index(vec(segment[1]))]));
+            for segment in path.windows(2) {
+                let a = self.index(vec(segment[0]));
+                let b = self.index(vec(segment[1]));
+                lines.push([a, b]);
+            }
         }
         lines
     }
@@ -313,12 +352,20 @@ impl Subdivider {
             };
             self.indices.remove(&Self::key(*vertex));
             vertex.y = moved;
-            self.indices.entry(Self::key(*vertex)).or_insert(index as u32);
+            let key = Self::key(*vertex);
+            #[cfg_attr(
+                not(target_family = "wasm"),
+                expect(clippy::map_entry, reason = "avoid Entry monomorphization on wasm32")
+            )]
+            if !self.indices.contains_key(&key) {
+                self.indices.insert(key, index as u32);
+            }
         }
     }
 
     /// On a tile at a pole, extends every triangle edge on the pole's edge
     /// of the tile to the pole, with a quad.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn add_pole_caps(&mut self, triangles: &mut Vec<[u32; 3]>) {
         let last_row = (1u32 << self.canonical.z) - 1;
         let poles =
@@ -336,9 +383,11 @@ impl Subdivider {
                         let p0 = self.index(DVec2::new(f64::from(v0.x), f64::from(pole_y)));
                         let p1 = self.index(DVec2::new(f64::from(v1.x), f64::from(pole_y)));
                         if (v0.x > v1.x) == (pole_y == NORTH_POLE_Y) {
-                            triangles.extend([[i1, i0, p0], [p1, i1, p0]]);
+                            triangles.push([i1, i0, p0]);
+                            triangles.push([p1, i1, p0]);
                         } else {
-                            triangles.extend([[i0, i1, p0], [i1, p1, p0]]);
+                            triangles.push([i0, i1, p0]);
+                            triangles.push([i1, p1, p0]);
                         }
                     }
                 }
@@ -386,7 +435,7 @@ pub(crate) fn add_tile_border_strips(mesh: &mut SubdividedPolygon, canonical: &C
     let vertices = &mut mesh.vertices;
 
     let mut edges: Vec<BorderEdge> = Vec::new();
-    let mut edge_indices: HashMap<(u32, u32), usize> = HashMap::default();
+    let mut edge_indices: HashMap<u64, u32> = HashMap::default();
     for triangle in &mesh.triangles {
         for e in 0..3 {
             let (a, b) = (triangle[e], triangle[(e + 1) % 3]);
@@ -406,27 +455,40 @@ pub(crate) fn add_tile_border_strips(mesh: &mut SubdividedPolygon, canonical: &C
             if dx == 0 && dy == 0 {
                 continue;
             }
-            let index = *edge_indices.entry((a.min(b), a.max(b))).or_insert_with(|| {
+            let key = (u64::from(a.min(b)) << 32) | u64::from(a.max(b));
+            let index = if let Some(&idx) = edge_indices.get(&key) {
+                idx as usize
+            } else {
+                let idx = edges.len();
                 edges.push(BorderEdge { a, b, out: Point::new(dx, dy), uses: 0 });
-                edges.len() - 1
-            });
+                edge_indices.insert(key, idx as u32);
+                idx
+            };
             edges[index].uses += 1;
         }
     }
 
-    let mut outer_vertices: HashMap<(u32, i16, i16), u32> = HashMap::default();
+    let mut outer_vertices: HashMap<u64, u32> = HashMap::default();
     let mut outer = |vertices: &mut Vec<Point<i16>>, index: u32, out: Point<i16>| {
-        *outer_vertices.entry((index, out.x, out.y)).or_insert_with(|| {
-            let p = vertices[index as usize];
-            vertices.push(Point::new(p.x + out.x * width, p.y + out.y * width));
-            (vertices.len() - 1) as u32
-        })
+        let key = (u64::from(index) << 4) | (u64::from((out.x + 1) as u8) << 2) | u64::from((out.y + 1) as u8);
+        if let Some(&v) = outer_vertices.get(&key) {
+            return v;
+        }
+        let p = vertices[index as usize];
+        let v = vertices.len() as u32;
+        vertices.push(Point::new(p.x + out.x * width, p.y + out.y * width));
+        outer_vertices.insert(key, v);
+        v
     };
     let first_strip = mesh.triangles.len();
-    for edge in edges.iter().filter(|edge| edge.uses == 1) {
+    for edge in &edges {
+        if edge.uses != 1 {
+            continue;
+        }
         let outer_a = outer(vertices, edge.a, edge.out);
         let outer_b = outer(vertices, edge.b, edge.out);
-        mesh.triangles.extend([[edge.a, edge.b, outer_b], [edge.a, outer_b, outer_a]]);
+        mesh.triangles.push([edge.a, edge.b, outer_b]);
+        mesh.triangles.push([edge.a, outer_b, outer_a]);
     }
     wind_counter_clockwise(vertices, &mut mesh.triangles[first_strip..]);
 }
@@ -439,10 +501,12 @@ pub(crate) fn subdivide_vertex_line(line: &[Point<i16>], granularity: u32, is_ri
         return GeometryCoordinates::new();
     }
     let close_ring = is_ring && line.first() != line.last();
-    let segment_ends = line.iter().skip(1).chain(close_ring.then_some(&line[0]));
-    let segments = line.iter().zip(segment_ends);
     if granularity < 2 {
-        return line.iter().chain(close_ring.then_some(&line[0])).copied().collect();
+        let mut out = line.to_vec();
+        if close_ring {
+            out.push(line[0]);
+        }
+        return out;
     }
 
     let cell_size = (f64::from(EXTENT) / f64::from(granularity)).floor();
@@ -455,7 +519,10 @@ pub(crate) fn subdivide_vertex_line(line: &[Point<i16>], granularity: u32, is_ri
         }
     };
 
-    for (&p0, &p1) in segments {
+    let seg_count = line.len() - 1 + usize::from(close_ring);
+    for i in 0..seg_count {
+        let p0 = line[i];
+        let p1 = if i + 1 < line.len() { line[i + 1] } else { line[0] };
         let (v0, v1) = (vec(p0), vec(p1));
         let dir = v1 - v0;
         if dir == DVec2::ZERO {
@@ -498,7 +565,9 @@ pub(crate) fn subdivide_vertex_line(line: &[Point<i16>], granularity: u32, is_ri
 /// Reorders every triangle to counter-clockwise winding in tile space.
 pub(crate) fn wind_counter_clockwise(vertices: &[Point<i16>], triangles: &mut [[u32; 3]]) {
     for triangle in triangles {
-        let [a, b, c] = triangle.map(|i| vec(vertices[i as usize]));
+        let a = vec(vertices[triangle[0] as usize]);
+        let b = vec(vertices[triangle[1] as usize]);
+        let c = vec(vertices[triangle[2] as usize]);
         if (b - a).perp_dot(c - a) > 0.0 {
             triangle.swap(1, 2);
         }
@@ -508,9 +577,18 @@ pub(crate) fn wind_counter_clockwise(vertices: &[Point<i16>], triangles: &mut [[
 /// Triangulates an ordered convex ring of vertex indices by walking outward
 /// from its leftmost vertex. An empty ring adds no triangles.
 pub(crate) fn scanline_triangulate_vertex_ring(vertices: &[Point<i16>], ring: &[u32], triangles: &mut Vec<[u32; 3]>) {
-    let Some(leftmost) = ring.iter().enumerate().min_by_key(|&(_, &i)| vertices[i as usize].x).map(|(at, _)| at) else {
+    if ring.is_empty() {
         return;
-    };
+    }
+    let mut leftmost = 0usize;
+    let mut min_x = vertices[ring[0] as usize].x;
+    for (at, &i) in ring.iter().enumerate().skip(1) {
+        let x = vertices[i as usize].x;
+        if x < min_x {
+            min_x = x;
+            leftmost = at;
+        }
+    }
     let n = ring.len();
     let position = |at: usize| vec(vertices[ring[at] as usize]);
     let before = |at: usize| (at + n - 1) % n;

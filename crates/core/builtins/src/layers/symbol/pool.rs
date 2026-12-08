@@ -15,6 +15,12 @@ pub(crate) struct PoolRange {
 }
 
 impl PoolRange {
+    /// A range covering `start..end`.
+    pub(crate) fn new(start: usize, end: usize) -> Self {
+        debug_assert!(start <= end && u32::try_from(end).is_ok());
+        PoolRange { start: start as u32, len: (end - start) as u32 }
+    }
+
     /// An empty range at the end of `pool`, which [`push`](Self::push) grows.
     pub(crate) fn at_end<T>(pool: &[T]) -> Self {
         debug_assert!(u32::try_from(pool.len()).is_ok());

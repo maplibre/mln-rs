@@ -126,6 +126,13 @@ impl ProbeCx<'_> {
     }
 }
 
+#[cfg_attr(
+    target_family = "wasm",
+    expect(
+        clippy::needless_pass_by_value,
+        reason = "Error is non-Copy on native and Completion is intentionally dropped"
+    )
+)]
 pub(super) fn log_sent<T: Send + 'static>(result: Result<mln_runtime::Completion<T>, Error>) {
     if let Err(err) = result {
         tracing::debug!(target: "mln_example::lab", error = %err.message, "map command rejected");

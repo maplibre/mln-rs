@@ -11,6 +11,8 @@
 #![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]
 
 pub mod json;
+#[cfg(not(target_family = "wasm"))]
+mod json_parse;
 pub mod opcodes;
 pub mod pod;
 pub mod raw;
@@ -18,10 +20,18 @@ pub mod wire;
 
 use core::fmt;
 
+#[cfg(not(target_family = "wasm"))]
+pub use json_parse::FromJson;
 use mln_wire::Wire;
 pub use opcodes::{GuestOp, HostOp};
+#[cfg(not(target_family = "wasm"))]
 use serde::Serialize;
-use serde::de::DeserializeOwned;
+
+/// Magic prefix byte for `mln_wire`-encoded registration descriptors.
+///
+/// `0xFF` is never valid UTF-8, so it cannot collide with hand-written UTF-8
+/// JSON descriptors passed by native C plugins.
+pub const WIRE_DESCRIPTOR_MAGIC: u8 = 0xFF;
 
 /// `MLN_PLUGIN_ABI_VERSION` from `maplibre_plugin_abi.h`.
 pub const ABI_VERSION: u32 = 1;
@@ -36,6 +46,7 @@ pub const TILE_EXTENT: i32 = 8192;
 pub const WASM_BUFFER_ALIGN: usize = 8;
 
 /// Protocol encoding/decoding error across the Plugin ABI boundary.
+#[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AbiError {
     WireEncode(String),
@@ -46,8 +57,71 @@ pub enum AbiError {
     InvalidValue(&'static str),
 }
 
+/// Protocol encoding/decoding error across the Plugin ABI boundary on `wasm32`:
+/// 1-byte `Copy` enum with no heap-allocated `String`s and zero `Drop` glue.
+#[cfg(target_family = "wasm")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AbiError {
+    WireEncode,
+    WireDecode,
+    Json,
+    InvalidPodLength,
+    InvalidPayloadStride,
+    InvalidValue,
+}
+
+impl AbiError {
+    #[must_use]
+    #[inline]
+    #[cfg_attr(target_family = "wasm", expect(clippy::needless_pass_by_value, reason = "consumed on native"))]
+    pub fn wire_encode(msg: String) -> Self {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            Self::WireEncode(msg)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = msg;
+            Self::WireEncode
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn invalid_pod_length(expected: usize, actual: usize) -> Self {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            Self::InvalidPodLength { expected, actual }
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (expected, actual);
+            Self::InvalidPodLength
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn invalid_payload_stride(stride: usize, actual: usize) -> Self {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            Self::InvalidPayloadStride { stride, actual }
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (stride, actual);
+            Self::InvalidPayloadStride
+        }
+    }
+}
+
 impl fmt::Display for AbiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        #[cfg(target_family = "wasm")]
+        {
+            f.write_str("abi error")
+        }
+        #[cfg(not(target_family = "wasm"))]
         match self {
             Self::WireEncode(msg) => write!(f, "wire encode failed: {msg}"),
             Self::WireDecode(msg) => write!(f, "wire decode failed: {msg}"),
@@ -67,57 +141,148 @@ impl std::error::Error for AbiError {}
 
 /// Encodes a `Wire` message to bytes.
 pub fn encode_wire<T: Wire>(value: &T) -> Result<Vec<u8>, AbiError> {
-    mln_wire::to_vec(value).map_err(AbiError::WireEncode)
+    let mut out = Vec::new();
+    encode_wire_into(value, &mut out)?;
+    Ok(out)
 }
 
-/// Encodes a `Wire` message into `out`, clearing any previous contents while
-/// retaining its heap capacity for reuse across calls.
-pub fn encode_wire_into<T: Wire>(value: &T, out: &mut Vec<u8>) -> Result<(), AbiError> {
+#[inline(never)]
+pub(crate) fn begin_wire_into(out: &mut Vec<u8>) -> mln_wire::Writer<'static> {
     out.clear();
-    let mut writer = mln_wire::Writer::from_vec(core::mem::take(out));
-    value.write(&mut writer);
+    mln_wire::Writer::from_vec(core::mem::take(out))
+}
+
+#[inline(never)]
+pub(crate) fn finish_wire_into(out: &mut Vec<u8>, writer: mln_wire::Writer<'_>) -> Result<(), AbiError> {
     match writer.finish() {
         Ok(bytes) => {
             *out = bytes;
             Ok(())
         }
-        Err(err) => Err(AbiError::WireEncode(err)),
+        Err(err) => Err(AbiError::wire_encode(err)),
     }
+}
+
+/// Encodes a `Wire` message into `out`, clearing any previous contents while
+/// retaining its heap capacity for reuse across calls.
+pub fn encode_wire_into<T: Wire>(value: &T, out: &mut Vec<u8>) -> Result<(), AbiError> {
+    let mut writer = begin_wire_into(out);
+    value.write(&mut writer);
+    finish_wire_into(out, writer)
 }
 
 /// Decodes a `Wire` message from bytes.
+#[cfg_attr(target_family = "wasm", inline)]
 pub fn decode_wire<T: Wire>(bytes: &[u8]) -> Result<T, AbiError> {
-    mln_wire::from_slice(bytes).map_err(|err| AbiError::WireDecode(wire_error_str(err)))
-}
-
-pub(crate) fn wire_error_str(err: mln_wire::Error) -> &'static str {
-    // `mln_wire::Error` wraps a `&'static str`, exposed through Display.
-    match err.to_string().as_str() {
-        "unexpected end of input" => "unexpected end of input",
-        "bytes after the end" => "bytes after the end",
-        "unknown variant" => "unknown variant",
-        "invalid UTF-8" => "invalid UTF-8",
-        "invalid bool" => "invalid bool",
-        "invalid option" => "invalid option",
-        "varint too long" => "varint too long",
-        "length too large" => "length too large",
-        "integer out of range" => "integer out of range",
-        _ => "malformed wire payload",
+    let mut reader = mln_wire::Reader::new(bytes);
+    match T::read(&mut reader) {
+        Some(value) if reader.rest().is_empty() => Ok(value),
+        value => Err(decode_wire_err(&reader, value.is_some())),
     }
 }
 
+/// Strips the leading [`WIRE_DESCRIPTOR_MAGIC`] byte from a binary descriptor.
+#[cfg(any(target_family = "wasm", test))]
+#[inline(never)]
+pub(crate) fn strip_descriptor_magic(bytes: &[u8]) -> Result<&[u8], AbiError> {
+    #[cfg(target_family = "wasm")]
+    const ERR: AbiError = AbiError::WireDecode;
+    #[cfg(not(target_family = "wasm"))]
+    const ERR: AbiError = AbiError::WireDecode("missing wire descriptor magic");
+    bytes.strip_prefix(&[WIRE_DESCRIPTOR_MAGIC]).ok_or(ERR)
+}
+
+#[inline]
+pub(crate) const fn invalid_value(msg: &'static str) -> AbiError {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = msg;
+        AbiError::InvalidValue
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        AbiError::InvalidValue(msg)
+    }
+}
+
+#[cfg_attr(not(target_family = "wasm"), cold, inline(never))]
+#[cfg_attr(target_family = "wasm", inline)]
+pub(crate) fn decode_wire_err(reader: &mln_wire::Reader<'_>, trailing: bool) -> AbiError {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (reader, trailing);
+        AbiError::WireDecode
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let msg = if trailing { "bytes after the end" } else { reader.error().as_str() };
+        AbiError::WireDecode(msg)
+    }
+}
+
+/// Encodes a registration or shader-program descriptor as binary `mln_wire`
+/// prefixed with [`WIRE_DESCRIPTOR_MAGIC`].
+pub fn encode_descriptor<T: Wire>(value: &T) -> Result<Vec<u8>, AbiError> {
+    let mut out = Vec::new();
+    let mut writer = begin_wire_into(&mut out);
+    WIRE_DESCRIPTOR_MAGIC.write(&mut writer);
+    value.write(&mut writer);
+    finish_wire_into(&mut out, writer)?;
+    Ok(out)
+}
+
+/// Decodes a registration or shader-program descriptor.
+///
+/// Accepts binary [`encode_descriptor`] payloads everywhere, and also UTF-8
+/// JSON descriptors from native C plugins on non-Wasm targets.
+#[cfg(not(target_family = "wasm"))]
+pub fn decode_descriptor<T: Wire + FromJson>(bytes: &[u8]) -> Result<T, AbiError> {
+    if let Some(rest) = bytes.strip_prefix(&[WIRE_DESCRIPTOR_MAGIC]) { decode_wire(rest) } else { decode_json(bytes) }
+}
+
+/// Decodes a binary [`encode_descriptor`] payload on `wasm32`.
+#[cfg(target_family = "wasm")]
+#[inline]
+pub fn decode_descriptor<T: Wire>(bytes: &[u8]) -> Result<T, AbiError> {
+    decode_wire(strip_descriptor_magic(bytes)?)
+}
+
+/// Decodes an optional descriptor, returning `T::default()` for empty input.
+#[cfg(not(target_family = "wasm"))]
+pub fn decode_descriptor_or_default<T: Wire + FromJson + Default>(bytes: &[u8]) -> Result<T, AbiError> {
+    if bytes.is_empty() { Ok(T::default()) } else { decode_descriptor(bytes) }
+}
+
+/// Decodes an optional descriptor on `wasm32`, returning `T::default()` for empty input.
+#[cfg(target_family = "wasm")]
+#[inline]
+pub fn decode_descriptor_or_default<T: Wire + Default>(bytes: &[u8]) -> Result<T, AbiError> {
+    if bytes.is_empty() { Ok(T::default()) } else { decode_descriptor(bytes) }
+}
+
 /// Encodes a cold-path JSON descriptor to UTF-8 bytes.
+#[cfg(not(target_family = "wasm"))]
 pub fn encode_json<T: Serialize>(value: &T) -> Result<Vec<u8>, AbiError> {
     serde_json::to_vec(value).map_err(|err| AbiError::Json(err.to_string()))
 }
 
+#[cfg(not(target_family = "wasm"))]
+#[inline(never)]
+fn parse_json_value(bytes: &[u8]) -> Result<mln_wire::json::Value<'_>, AbiError> {
+    let text = core::str::from_utf8(bytes).map_err(|err| AbiError::Json(err.to_string()))?;
+    mln_wire::json::parse(text).map_err(AbiError::Json)
+}
+
 /// Decodes a cold-path JSON descriptor from UTF-8 bytes.
-pub fn decode_json<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, AbiError> {
-    serde_json::from_slice(bytes).map_err(|err| AbiError::Json(err.to_string()))
+#[cfg(not(target_family = "wasm"))]
+pub fn decode_json<T: FromJson>(bytes: &[u8]) -> Result<T, AbiError> {
+    let val = parse_json_value(bytes)?;
+    T::from_json(&val)
 }
 
 /// Decodes an optional JSON descriptor, returning `T::default()` for empty input.
-pub fn decode_json_or_default<T: DeserializeOwned + Default>(bytes: &[u8]) -> Result<T, AbiError> {
+#[cfg(not(target_family = "wasm"))]
+pub fn decode_json_or_default<T: FromJson + Default>(bytes: &[u8]) -> Result<T, AbiError> {
     if bytes.is_empty() { Ok(T::default()) } else { decode_json(bytes) }
 }
 
@@ -323,6 +488,15 @@ mod tests {
 
         let router: RouterDescJson = decode_json_or_default(b"").unwrap();
         assert_eq!(router, RouterDescJson::default());
+        assert_eq!(decode_descriptor::<LayerDescJson>(&encode_descriptor(&layer).unwrap()).unwrap(), layer);
+        assert_eq!(decode_descriptor::<ExprFunctionDescJson>(&encode_descriptor(&expr).unwrap()).unwrap(), expr);
+        assert_eq!(decode_descriptor::<ProjectionDescJson>(&encode_descriptor(&proj).unwrap()).unwrap(), proj);
+        assert_eq!(decode_descriptor_or_default::<RouterDescJson>(b"").unwrap(), router);
+        assert_eq!(decode_descriptor::<RouterDescJson>(&encode_descriptor(&router).unwrap()).unwrap(), router);
+        let member = MemberDescJson { name: "acme:flag".to_owned(), place: MemberPlaceJson::Layer };
+        assert_eq!(decode_descriptor::<MemberDescJson>(&encode_descriptor(&member).unwrap()).unwrap(), member);
+        let program = ProgramDescJson { name: "acme:prog".to_owned(), ..ProgramDescJson::default() };
+        assert_eq!(decode_descriptor::<ProgramDescJson>(&encode_descriptor(&program).unwrap()).unwrap(), program);
     }
 
     #[test]
@@ -674,5 +848,80 @@ mod tests {
             assert_eq!(slices, &[&b"abcd"[..], &b"ef"[..]]);
         })
         .unwrap();
+    }
+
+    #[test]
+    fn decode_program_desc_and_opengl_lend_match_full_codecs() {
+        let desc = ProgramDescJson {
+            name: "p".to_owned(),
+            wgsl: Some(WgslSourceJson { vertex: "v".to_owned(), fragment: "f".to_owned(), prelude: "pr".to_owned() }),
+            msl: Some(MslSourceJson {
+                vertex_main_function: "vm".to_owned(),
+                fragment_main_function: "fm".to_owned(),
+                source: "src".to_owned(),
+                fast_math: true,
+            }),
+            glsl: Some(GlslSourceJson { vertex: "gv".to_owned(), fragment: "gf".to_owned() }),
+            glsl_es: Some(GlslEsSourceJson {
+                vertex: "ev".to_owned(),
+                fragment: "ef".to_owned(),
+                member_precisions: vec![GlslEsMemberPrecisionJson {
+                    block_name: "b".to_owned(),
+                    precision: GlslPrecisionJson::High,
+                    member_names: vec!["m".to_owned()],
+                }],
+                attribute_precisions: vec![GlslEsAttributePrecisionJson {
+                    precision: GlslPrecisionJson::Medium,
+                    attribute_names: vec!["a".to_owned()],
+                }],
+                highp_samplers: vec!["s".to_owned()],
+            }),
+            ..ProgramDescJson::default()
+        };
+        let encoded = encode_descriptor(&desc).unwrap();
+        let webgpu = decode_program_desc::<true, false>(&encoded).unwrap();
+        assert_eq!(webgpu.wgsl, desc.wgsl);
+        assert_eq!(webgpu.msl, None);
+        assert_eq!(webgpu.glsl, None);
+        assert_eq!(webgpu.glsl_es, None);
+
+        let gl = decode_program_desc::<false, true>(&encoded).unwrap();
+        assert_eq!(gl.wgsl, None);
+        assert_eq!(gl.msl, None);
+        assert_eq!(gl.glsl, None);
+        assert_eq!(gl.glsl_es, desc.glsl_es);
+
+        let frame = LendFramePod {
+            center_latitude: 1.0,
+            center_longitude: 2.0,
+            zoom: 3.0,
+            bearing_deg: 4.0,
+            pitch_deg: 5.0,
+            projection_matrix: [[1.0; 4]; 4],
+            near_distance: 0.1,
+            far_distance: 100.0,
+            far_depth: 1.0,
+            width: 800,
+            height: 600,
+            clip_depth_zero_to_one: true,
+            globe: false,
+        };
+        let enc_pod = LendParametersPod {
+            after_gpu: 42,
+            frame,
+            stage: LendStagePod::BeforePasses(LendEncoderPod::OpenGl(OpenGlEncoderPod { web_context: 7 })),
+        };
+        assert_eq!(LendParametersPod::to_opengl_bytes(42, &frame, None, 7), enc_pod.to_bytes().unwrap());
+
+        let gl_pass = OpenGlPassPod { framebuffer: 1, web_context: 2, web_framebuffer: 3 };
+        let pass_pod = LendParametersPod {
+            after_gpu: 99,
+            frame,
+            stage: LendStagePod::Pass { pass: LendPassPod::OpenGl(gl_pass), layer_depth: 0.5 },
+        };
+        assert_eq!(
+            LendParametersPod::to_opengl_bytes(99, &frame, Some((0.5, gl_pass)), 0),
+            pass_pod.to_bytes().unwrap()
+        );
     }
 }

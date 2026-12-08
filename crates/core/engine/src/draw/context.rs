@@ -174,7 +174,7 @@ impl Context {
     /// The rendering stats now. What the renderer released counts until the
     /// next [`destroy_released`](Self::destroy_released) destroys it.
     pub(crate) fn stats(&self) -> RenderingStats {
-        self.device.stats.clone()
+        self.device.stats
     }
 
     /// Destroys the resources the renderer dropped, first taking the store
@@ -213,10 +213,10 @@ impl Context {
         if doomed.is_empty() {
             return;
         }
-        doomed.sort_unstable_by_key(destroy_order);
+        mln_style::sort::sort_by_key(doomed, destroy_order);
         for resource in doomed.drain(..) {
             if let Err(error) = gpu.destroy(resource) {
-                tracing::error!(target: log_target::RENDER, resource = ?resource, error = %error, "Destroying a GPU resource failed");
+                crate::log_error!(target: log_target::RENDER, resource = ?resource, error = %error, "Destroying a GPU resource failed");
                 debug_assert!(false, "destroying {resource:?} failed: {error}");
             }
         }
@@ -336,16 +336,6 @@ impl Context {
     /// storage stays across uploads for the next update to fill.
     pub(crate) fn add_dynamic_vertices<V: bytemuck::Pod>(&mut self, vertices: &[V]) -> VertexBuffer {
         self.vertices.add_dynamic(vertices, &self.device.queue)
-    }
-
-    /// Keeps the vertices of the type `V` in the JS array `bytes`, as
-    /// [`add_vertices`](Self::add_vertices) does.
-    #[cfg(target_family = "wasm")]
-    pub(crate) fn add_host_vertices<V: bytemuck::Pod>(
-        &mut self,
-        bytes: mln_wire::host_bytes::HostBytes,
-    ) -> VertexBuffer {
-        self.vertices.add_host::<V>(bytes, &self.device.queue)
     }
 
     /// The vertices of `shared`.
@@ -675,7 +665,7 @@ impl Drop for Context {
     /// that it did.
     fn drop(&mut self) {
         if !self.torn_down && !std::thread::panicking() {
-            tracing::warn!(
+            crate::log_warn!(
                 target: log_target::RENDER,
                 "A renderer was dropped without its tear-down; its GPU objects stay until the backend goes"
             );

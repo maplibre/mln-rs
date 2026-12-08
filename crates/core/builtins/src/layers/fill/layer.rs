@@ -9,14 +9,17 @@ use mln_engine::layer::{
     QueryRegion, TileCx, TileData, bucket_indexes, bucket_vertices, paint_vertices,
 };
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
-use mln_gfx::gpu::{Caps, ShaderKey};
+#[cfg(not(target_family = "wasm"))]
+use mln_gfx::gpu::Caps;
+use mln_gfx::gpu::ShaderKey;
 use mln_gfx::projection_variant::ProjectionVariant;
-use mln_gfx::shaders::bindings::{TextureSlot, VerticesBinding};
+use mln_gfx::shaders::bindings::TextureSlot;
+#[cfg(not(target_family = "wasm"))]
+use mln_gfx::shaders::bindings::VerticesBinding;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::shaders::program::Program;
 use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DepthMaskType, DrawMode};
 use mln_style::color::Color;
-use mln_style::constants::TILE_SIZE_D;
 use mln_style::expression::Dependency;
 use mln_style::layers::Fill;
 use mln_style::layers::fill_layer_properties::FillPaintProperties;
@@ -32,12 +35,16 @@ use crate::layers::fill::ubo::{
 };
 use crate::layers::fill_extrusion::bucket::tile_units_per_meter;
 use crate::layers::pattern_layout::{FillLayoutSpec, PatternLayout};
-use crate::layers::quads::{positions, pulled_quads_ranges};
-use crate::layers::segments::SegmentBase;
+use crate::layers::quads::positions;
+#[cfg(not(target_family = "wasm"))]
+use crate::layers::quads::pulled_quads_ranges;
 
 /// The ids of the buffers that the draws bind.
+#[cfg(not(target_family = "wasm"))]
 const OUTLINE_VERTICES_ID: VerticesBinding = programs::FILL_OUTLINE_PULLED.vertices_binding("outlineVertices");
+#[cfg(not(target_family = "wasm"))]
 const OUTLINE_ENDS_ID: VerticesBinding = programs::FILL_OUTLINE_PULLED.vertices_binding("outlineEnds");
+#[cfg(not(target_family = "wasm"))]
 const OUTLINE_PAINT_ID: VerticesBinding = programs::FILL_OUTLINE_PULLED.vertices_binding("outlinePaint");
 
 /// The slots of the programs' textures that the draws bind.
@@ -58,10 +65,12 @@ const IMAGE_SLOT: TextureSlot = programs::FILL_PATTERN.texture_slot("image");
 /// buffers the instances would, by the vertex's index. A layer with a
 /// pattern, and a bucket whose fills round their corners, draw instances
 /// there too.
+#[cfg(not(target_family = "wasm"))]
 const LINE_WIDTH: f32 = 2.0;
 
 /// Whether the layer draws the outlines as quads, which read the buckets'
 /// outline ends, rather than as lines (`LINE_WIDTH`).
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn draws_outline_quads(caps: &Caps) -> bool {
     caps.max_line_width < LINE_WIDTH && !caps.cpu_rasterizer
 }
@@ -70,11 +79,13 @@ pub(crate) fn draws_outline_quads(caps: &Caps) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Outlines {
     /// The bucket's lines.
+    #[cfg(not(target_family = "wasm"))]
     Lines,
     /// Instances of a quad, one per bucket vertex.
     Instanced,
     /// Quads without attributes, whose shader reads the bucket's vertices,
     /// their outline ends and paint values by vertex index.
+    #[cfg(not(target_family = "wasm"))]
     Pulled,
 }
 
@@ -82,6 +93,12 @@ impl Outlines {
     /// How the outlines of a layer draw on `res`'s device, with a `pattern`
     /// or not, of a bucket whose fills round their corners or not.
     fn of(res: &Resources<'_>, pattern: bool, rounds_corners: bool) -> Outlines {
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (res, pattern, rounds_corners);
+            Outlines::Instanced
+        }
+        #[cfg(not(target_family = "wasm"))]
         if !draws_outline_quads(res.caps()) {
             Outlines::Lines
         } else if res.caps().binds_vertex_buffers && !pattern && !rounds_corners {
@@ -95,6 +112,7 @@ impl Outlines {
 /// Where the shader of the pulled outlines finds a vertex's paint values in
 /// the vertices that `paint`, the paint attributes, reads
 /// (`FillOutlineDrawableUBO::paint_layout`).
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn outline_paint_layout(paint: Option<&VertexBinding>) -> u32 {
     let (color, opacity) = ("outline_color", "opacity");
     let attribute = |name: &str| {
@@ -300,6 +318,7 @@ struct TileBuilder<'a> {
     outline_quad: Option<&'a OutlineQuad>,
     /// The triangles of the pulled outlines' quads
     /// ([`Resources::quad_indexes`]), where the layer draws them.
+    #[cfg(not(target_family = "wasm"))]
     pulled_indexes: Option<&'a IndexBuffer>,
     /// Whether the fills draw opaque ([`fills_opaque`]).
     opaque: bool,
@@ -308,6 +327,7 @@ struct TileBuilder<'a> {
 impl TileBuilder<'_> {
     /// The draws of `tile`'s `bucket`, laid out with `evaluated`, if it has
     /// any to draw.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn build(
         &mut self,
         res: &mut Resources<'_>,
@@ -330,19 +350,26 @@ impl TileBuilder<'_> {
 
         let fill_vertex_count = bucket.vertices.len();
         let arcs = bucket.rounds_corners.then(|| bucket_vertices(geometry, &bucket.arcs)).flatten();
-        let vertices: Vec<VertexBinding> = bucket_vertices(geometry, &bucket.vertices)
-            .map(|vertices| VertexBinding::of::<FillLayoutVertex>(&vertices))
-            .into_iter()
-            .chain(arcs.as_ref().map(VertexBinding::of::<FillArcVertex>))
-            .chain(paint_attributes.vertices.clone())
-            .collect();
+        let mut vertices = Vec::with_capacity(3);
+        if let Some(v) = bucket_vertices(geometry, &bucket.vertices) {
+            vertices.push(VertexBinding::of::<FillLayoutVertex>(&v));
+        }
+        if let Some(a) = &arcs {
+            vertices.push(VertexBinding::of::<FillArcVertex>(a));
+        }
+        if let Some(p) = &paint_attributes.vertices {
+            vertices.push(p.clone());
+        }
 
         // The outline draws in the fill color unless it has one of its own,
         // which a pattern doesn't default to.
         let do_outline = *evaluated.fill_antialias.uniform() && (!self.pattern || self.outline_is_fill_color);
         // The outlines fade at their edges, so they blend.
         let color_mode = ColorMode::alpha_blended();
+        #[cfg(not(target_family = "wasm"))]
         let hardware_line_outline = self.pulled_indexes.is_none() && self.outline_quad.is_none();
+        #[cfg(target_family = "wasm")]
+        let hardware_line_outline = false;
         let default_tile_clip = res.caps().shader_tile_clip && !self.projection_variant.is_globe();
         let fill_shader = {
             let key = res.shader_key(self.fill_program, uniforms, self.projection_variant);
@@ -376,7 +403,7 @@ impl TileBuilder<'_> {
                 instances: None,
                 mode: DrawMode::Triangles(),
                 indexes,
-                ranges: bucket.triangle_segments.iter().map(SegmentBase::range).collect(),
+                ranges: crate::layers::segments::segment_ranges(&bucket.triangle_segments),
             };
             let fill_color_mode = fill_color_mode(opaque);
             FillDraw::new(res, fill_shader, fill_color_mode, 1, fill_depth, fill_geometry, atlases.as_ref())
@@ -384,35 +411,15 @@ impl TileBuilder<'_> {
 
         // The bucket's lines, or a quad for each vertex, from it to its
         // outline end.
-        let outline = outline_shader.filter(|_| !bucket.basic_line_segments.is_empty()).and_then(|shader| {
-            if let Some(indexes) = self.pulled_indexes {
-                let quad_geometry = FillGeometry {
-                    vertices: Vec::new(),
-                    vertex_count: 4 * fill_vertex_count,
-                    instances: None,
-                    mode: DrawMode::Triangles(),
-                    indexes: indexes.clone(),
-                    ranges: pulled_quads_ranges(fill_vertex_count),
-                };
-                let mut draw = FillDraw::new(
-                    res,
-                    shader,
-                    color_mode,
-                    outline_sub_layer,
-                    DepthMaskType::ReadOnly,
-                    quad_geometry,
-                    atlases.as_ref(),
-                );
-                for (id, vertices) in [(OUTLINE_VERTICES_ID, &bucket.vertices), (OUTLINE_ENDS_ID, &bucket.outline_ends)]
-                {
-                    draw.mesh.read_as_storage(res, id, Some(bucket_vertices(geometry, vertices)?));
-                }
-                draw.mesh.read_as_storage(res, OUTLINE_PAINT_ID, paint.clone());
-                draw.paint_layout = Some(outline_paint_layout(paint_attributes.vertices.as_ref()));
-                Some(draw)
-            } else if let Some(quad) = self.outline_quad {
+        let outline = outline_shader.filter(|_| bucket.has_outlines()).and_then(|shader| {
+            #[cfg(target_family = "wasm")]
+            let outline_geometry = {
+                let quad = self.outline_quad?;
                 let stride = size_of::<FillLayoutVertex>() as u32;
-                let mut instances: Vec<VertexBinding> = paint_attributes.vertices.clone().into_iter().collect();
+                let mut instances: Vec<VertexBinding> = Vec::with_capacity(5);
+                if let Some(p) = &paint_attributes.vertices {
+                    instances.push(p.clone());
+                }
                 for (attributes, ends) in [(OUTLINE_POS, &bucket.vertices), (OUTLINE_END, &bucket.outline_ends)] {
                     if let Some(ends) = bucket_vertices(geometry, ends) {
                         instances.push(VertexBinding::new(&ends, stride, attributes));
@@ -428,42 +435,105 @@ impl TileBuilder<'_> {
                         }
                     }
                 }
-                let quad_geometry = FillGeometry {
+                FillGeometry {
                     vertices: vec![quad.vertices.clone()],
                     vertex_count: quad.vertex_count,
                     instances: Some(instances),
                     mode: DrawMode::TriangleStrip(),
                     indexes: quad.indexes.clone(),
                     ranges: vec![crate::layers::fill::fill_outline_segment(fill_vertex_count).range()],
+                }
+            };
+            #[cfg(target_family = "wasm")]
+            let draw = FillDraw::new(
+                res,
+                shader,
+                color_mode,
+                outline_sub_layer,
+                DepthMaskType::ReadOnly,
+                outline_geometry,
+                atlases.as_ref(),
+            );
+            #[cfg(not(target_family = "wasm"))]
+            let draw = {
+                let (outline_geometry, is_pulled) = if let Some(indexes) = self.pulled_indexes {
+                    (
+                        FillGeometry {
+                            vertices: Vec::new(),
+                            vertex_count: 4 * fill_vertex_count,
+                            instances: None,
+                            mode: DrawMode::Triangles(),
+                            indexes: indexes.clone(),
+                            ranges: pulled_quads_ranges(fill_vertex_count),
+                        },
+                        true,
+                    )
+                } else if let Some(quad) = self.outline_quad {
+                    let stride = size_of::<FillLayoutVertex>() as u32;
+                    let mut instances: Vec<VertexBinding> = Vec::with_capacity(5);
+                    if let Some(p) = &paint_attributes.vertices {
+                        instances.push(p.clone());
+                    }
+                    for (attributes, ends) in [(OUTLINE_POS, &bucket.vertices), (OUTLINE_END, &bucket.outline_ends)] {
+                        if let Some(ends) = bucket_vertices(geometry, ends) {
+                            instances.push(VertexBinding::new(&ends, stride, attributes));
+                        }
+                    }
+                    if bucket.rounds_corners {
+                        let stride = size_of::<FillArcVertex>() as u32;
+                        for (attributes, arcs) in
+                            [(OUTLINE_POS_ARC, &bucket.arcs), (OUTLINE_END_ARC, &bucket.outline_end_arcs)]
+                        {
+                            if let Some(arcs) = bucket_vertices(geometry, arcs) {
+                                instances.push(VertexBinding::new(&arcs, stride, attributes));
+                            }
+                        }
+                    }
+                    (
+                        FillGeometry {
+                            vertices: vec![quad.vertices.clone()],
+                            vertex_count: quad.vertex_count,
+                            instances: Some(instances),
+                            mode: DrawMode::TriangleStrip(),
+                            indexes: quad.indexes.clone(),
+                            ranges: vec![crate::layers::fill::fill_outline_segment(fill_vertex_count).range()],
+                        },
+                        false,
+                    )
+                } else {
+                    (
+                        FillGeometry {
+                            vertices: vertices.clone(),
+                            vertex_count: fill_vertex_count,
+                            instances: None,
+                            mode: DrawMode::Lines(LINE_WIDTH),
+                            indexes: bucket_indexes(geometry, &bucket.basic_lines)?,
+                            ranges: crate::layers::segments::segment_ranges(&bucket.basic_line_segments),
+                        },
+                        false,
+                    )
                 };
-                Some(FillDraw::new(
+                let mut draw = FillDraw::new(
                     res,
                     shader,
                     color_mode,
                     outline_sub_layer,
                     DepthMaskType::ReadOnly,
-                    quad_geometry,
+                    outline_geometry,
                     atlases.as_ref(),
-                ))
-            } else {
-                let line_geometry = FillGeometry {
-                    vertices: vertices.clone(),
-                    vertex_count: fill_vertex_count,
-                    instances: None,
-                    mode: DrawMode::Lines(LINE_WIDTH),
-                    indexes: bucket_indexes(geometry, &bucket.basic_lines)?,
-                    ranges: bucket.basic_line_segments.iter().map(SegmentBase::range).collect(),
-                };
-                Some(FillDraw::new(
-                    res,
-                    shader,
-                    color_mode,
-                    outline_sub_layer,
-                    DepthMaskType::ReadOnly,
-                    line_geometry,
-                    atlases.as_ref(),
-                ))
-            }
+                );
+                if is_pulled {
+                    for (id, vertices) in
+                        [(OUTLINE_VERTICES_ID, &bucket.vertices), (OUTLINE_ENDS_ID, &bucket.outline_ends)]
+                    {
+                        draw.mesh.read_as_storage(res, id, Some(bucket_vertices(geometry, vertices)?));
+                    }
+                    draw.mesh.read_as_storage(res, OUTLINE_PAINT_ID, paint.clone());
+                    draw.paint_layout = Some(outline_paint_layout(paint_attributes.vertices.as_ref()));
+                }
+                draw
+            };
+            Some(draw)
         });
 
         (fill.is_some() || outline.is_some()).then_some(FillTile {
@@ -484,6 +554,7 @@ pub(crate) struct RenderFillLayer {
     /// The triangles of the pulled outlines' quads
     /// ([`Resources::quad_indexes`]), from the first tile the layer builds
     /// them for.
+    #[cfg(not(target_family = "wasm"))]
     pulled_indexes: Option<IndexBuffer>,
 }
 
@@ -503,6 +574,7 @@ impl FillTileUniforms<'_, '_> {
     /// its matrix and the interpolation of the layer's values, and for a
     /// pattern, where the pattern is in the tile's atlas, whose texture `res`
     /// has. `None` for a pattern while the tile has no atlas.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn build(
         &self,
         draw: &FillDraw,
@@ -554,21 +626,12 @@ impl FillTileUniforms<'_, '_> {
 
         // Where the tile is in pixels at the nearest integer zoom, which the
         // pattern is laid out over.
-        let state = frame.view;
-        let int_zoom = state.integer_zoom();
-        let tile_ratio = 1.0f32 / tile_id.pixels_to_tile_units(1.0, f32::from(int_zoom));
-        let tile_size_at_nearest_zoom =
-            (TILE_SIZE_D * mln_engine::camera::zoom_scale(f64::from(int_zoom) - f64::from(tile_id.canonical.z))) as i32;
-        let pixel_x = (f64::from(tile_size_at_nearest_zoom)
-            * (f64::from(tile_id.canonical.x)
-                + f64::from(tile_id.wrap) * mln_engine::camera::zoom_scale(f64::from(tile_id.canonical.z))))
-            as i32;
-        let pixel_y = tile_size_at_nearest_zoom.wrapping_mul(tile_id.canonical.y as i32);
+        let coords = crate::layers::pattern_tile_coords(&tile_id, frame.view);
         let drawable = FillPatternDrawableUBO {
             matrix,
-            pixel_coord_upper: [(pixel_x >> 16) as f32, (pixel_y >> 16) as f32],
-            pixel_coord_lower: [(pixel_x & 0xFFFF) as f32, (pixel_y & 0xFFFF) as f32],
-            tile_ratio,
+            pixel_coord_upper: coords.pixel_coord_upper,
+            pixel_coord_lower: coords.pixel_coord_lower,
+            tile_ratio: coords.tile_units_to_pixels,
             pattern_from_t: binders.fill_pattern.interpolation_factor(zoom).0,
             pattern_to_t: binders.fill_pattern.interpolation_factor(zoom).0,
             opacity_t: binders.fill_opacity.interpolation_factor(zoom),
@@ -636,7 +699,11 @@ impl Layer for RenderFillLayer {
     const TERRAIN: OnTerrain = OnTerrain::Drapes;
 
     fn new(_values: &LayerValues<Fill>) -> Self {
-        RenderFillLayer { outline_quad: None, pulled_indexes: None }
+        RenderFillLayer {
+            outline_quad: None,
+            #[cfg(not(target_family = "wasm"))]
+            pulled_indexes: None,
+        }
     }
 
     /// An undefined outline color is the fill color. The layer draws in the
@@ -684,6 +751,7 @@ impl Layer for RenderFillLayer {
         let outlines = Outlines::of(&cx.res, pattern, render_data.bucket.rounds_corners);
         // The outlines draw as lines, or as quads on a device that draws no
         // `LINE_WIDTH` lines and rasterizes on the GPU.
+        #[cfg(not(target_family = "wasm"))]
         let (fill_program, outline_program) = match (pattern, outlines) {
             (false, Outlines::Lines) => (&programs::FILL, &programs::FILL_OUTLINE),
             (false, Outlines::Instanced) => (&programs::FILL, &programs::FILL_OUTLINE_INSTANCED),
@@ -693,10 +761,17 @@ impl Layer for RenderFillLayer {
                 (&programs::FILL_PATTERN, &programs::FILL_OUTLINE_PATTERN_INSTANCED)
             }
         };
+        #[cfg(target_family = "wasm")]
+        let (fill_program, outline_program) = if pattern {
+            (&programs::FILL_PATTERN, &programs::FILL_OUTLINE_PATTERN_INSTANCED)
+        } else {
+            (&programs::FILL, &programs::FILL_OUTLINE_INSTANCED)
+        };
 
         if outlines == Outlines::Instanced && self.outline_quad.is_none() {
             self.outline_quad = Some(OutlineQuad::new(&mut cx.res));
         }
+        #[cfg(not(target_family = "wasm"))]
         if outlines == Outlines::Pulled && self.pulled_indexes.is_none() {
             self.pulled_indexes = Some(cx.res.quad_indexes());
         }
@@ -708,6 +783,7 @@ impl Layer for RenderFillLayer {
             outline_is_fill_color: cx.values.transitioning.fill_outline_color.is_undefined(),
             projection_variant: cx.base.projection_variant,
             outline_quad: self.outline_quad.as_ref().filter(|_| outlines == Outlines::Instanced),
+            #[cfg(not(target_family = "wasm"))]
             pulled_indexes: self.pulled_indexes.as_ref().filter(|_| outlines == Outlines::Pulled),
             opaque: fills_opaque(pattern, &cx.values.evaluated.paint),
         };
@@ -723,11 +799,11 @@ impl Layer for RenderFillLayer {
     ) {
         let layer_id = cx.base.style.base().id.as_str();
         let layer = &*cx.values.evaluated;
-        let tile_clip = cx.res.caps().shader_tile_clip
-            && !cx.frame.is_drape()
-            && !cx.frame.view.is_globe()
-            && !cx.frame.terrain
-            && crate::layers::tiles_are_disjoint(render_tiles.iter().map(|tile| tile.draw_id().to_unwrapped()));
+        let tile_clip = crate::layers::use_shader_tile_clip(
+            &cx.res,
+            cx.frame,
+            render_tiles.iter().map(|tile| tile.draw_id().to_unwrapped()),
+        );
         for &tile in render_tiles {
             let tile_id = tile.draw_id();
             let Some(render_data) = tile.data_for_pass(Pass::Translucent) else {
@@ -756,11 +832,19 @@ impl Layer for RenderFillLayer {
                     fill.mesh.set_paint(res, attributes);
                 }
                 if let Some(outline) = &mut cached.outline {
-                    if outline.paint_layout.is_some() {
+                    #[cfg(not(target_family = "wasm"))]
+                    let pulled = outline.paint_layout.is_some();
+                    // Wasm draws no pulled outlines.
+                    #[cfg(target_family = "wasm")]
+                    let pulled = false;
+                    if pulled {
                         // A pulled outline has no attributes: it reads the
                         // paint values' vertices themselves.
-                        outline.mesh.read_as_storage(res, OUTLINE_PAINT_ID, paint);
-                        outline.paint_layout = Some(outline_paint_layout(attributes.as_ref()));
+                        #[cfg(not(target_family = "wasm"))]
+                        {
+                            outline.mesh.read_as_storage(res, OUTLINE_PAINT_ID, paint);
+                            outline.paint_layout = Some(outline_paint_layout(attributes.as_ref()));
+                        }
                     } else if let Some(attributes) = &attributes {
                         outline.mesh.set_paint(res, attributes);
                     }

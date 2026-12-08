@@ -5,26 +5,16 @@
 use mln_engine::MapMode;
 use mln_engine::layer::{BuildCx, Layout, LayoutCx};
 use mln_style::StyleValue as _;
-use mln_style::constants::EXTENT;
 use mln_style::error::Error;
-use mln_style::expression::EvaluationContext;
-use mln_style::geometry::Point;
 use mln_style::layers::Circle;
 
-use crate::layers::circle::bucket::{CircleBucket, CircleLayoutVertex};
+use crate::layers::circle::bucket::CircleBucket;
+use crate::layers::pattern_layout::{PatternFeature, select_pattern_features};
 use crate::layers::segments::{Indexed, add_point_quads};
-use crate::layers::sort_by_sort_key;
-
-/// A feature the filter accepted, by index (see the file comment).
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct CircleFeature {
-    pub(crate) i: usize,
-    pub(crate) sort_key: f32,
-}
 
 /// The features a tile's circles draw, in `circle-sort-key` order.
 pub(crate) struct CircleLayout {
-    pub(crate) features: Vec<CircleFeature>,
+    features: Vec<PatternFeature>,
 }
 
 impl Layout<Circle> for CircleLayout {
@@ -37,32 +27,25 @@ impl Layout<Circle> for CircleLayout {
         let unevaluated_layout = &cx.layers()[0].style.layout;
         let sort_features_by_key = !unevaluated_layout.circle_sort_key.is_undefined();
         let layout = unevaluated_layout.evaluate(&cx.parameters());
-        let sort_key_property = &layout.circle_sort_key;
-
-        let mut features: Vec<CircleFeature> = Vec::new();
         let tile_layer = cx.source_layer()?;
+        let available_images = cx.available_images();
+        let unavailable_images = cx.unavailable_images();
         let context = cx.filter_context();
-        let selection = cx.select(&tile_layer, context);
-        for i in selection.candidates(tile_layer.len()) {
-            let feature = tile_layer.feature(i)?;
-            if !selection.selects(&feature) {
-                continue;
-            }
-            let sort_key = if sort_features_by_key {
-                sort_key_property.evaluate(
-                    &EvaluationContext::with_zoom_feature(zoom, Some(&feature))
-                        .with_canonical_tile_id(Some(&canonical))
-                        .with_world(Some(world)),
-                )
-            } else {
-                0.0
-            };
-            features.push(CircleFeature { i, sort_key });
-        }
-        if sort_features_by_key {
-            sort_by_sort_key(&mut features, |f| f.sort_key);
-        }
-
+        let selected = cx.select(&tile_layer, context).indexes(&tile_layer)?;
+        let sort_key = sort_features_by_key.then_some(&layout.circle_sort_key);
+        let features = select_pattern_features(
+            &tile_layer,
+            &selected,
+            false,
+            &[],
+            available_images,
+            unavailable_images,
+            zoom,
+            &canonical,
+            world,
+            sort_key,
+            &mut |_| {},
+        )?;
         Ok(CircleLayout { features })
     }
 
@@ -80,14 +63,9 @@ impl Layout<Circle> for CircleLayout {
             // tiles they're in, so that a circle that several tiles hold in
             // their buffers draws once. A tile image draws them all, so that
             // circles from a neighbouring tile aren't cut off at its edge.
-            let in_tile =
-                |p: &&Point<i16>| (0..EXTENT).contains(&i32::from(p.x)) && (0..EXTENT).contains(&i32::from(p.y));
-            let points = geometry.iter().flatten().filter(|p| mode == MapMode::Tile || in_tile(p)).copied();
             let mut triangles = Indexed { indexes: bucket.triangles.get_mut(), segments: &mut bucket.segments };
             let sort_key = circle_feature.sort_key;
-            add_point_quads(bucket.vertices.get_mut(), &mut triangles, sort_key, points, |a1| CircleLayoutVertex {
-                a1,
-            });
+            add_point_quads(bucket.vertices.get_mut(), &mut triangles, sort_key, &geometry, mode != MapMode::Tile);
             cx.populate(&mut bucket.paint_property_binders, i, &feature, bucket.vertices.len(), None, None);
 
             cx.index(i, &geometry);
@@ -163,8 +141,8 @@ mod tests {
     fn tile_dependent_circle_sort_key_receives_canonical_tile_id() {
         use mln_style::expression::functions::Params;
         use mln_style::expression::{
-            Dependency, DynamicEvaluator, DynamicOverload, EvaluationError, EvaluationResult, Expr, Type,
-            Value as ExprValue,
+            Dependency, DynamicEvaluator, DynamicOverload, EvaluationContext, EvaluationError, EvaluationResult, Expr,
+            Type, Value as ExprValue,
         };
 
         #[derive(Debug)]

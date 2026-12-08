@@ -13,7 +13,8 @@ const log = (...args) => postMessage({ log: args.map(String) });
 const pkg = params.get("pkg");
 const driver = params.get("driver") ?? "core";
 
-// Counts the tile workers' Web Workers that the library starts.
+// Counts any nested Web Workers that the library starts (expected to be 0 now
+// that tile layout runs in-process on the runtime's time-sliced Pool::local()).
 let spawned = 0;
 const NativeWorker = globalThis.Worker;
 globalThis.Worker = class extends NativeWorker {
@@ -133,10 +134,10 @@ const map = view().getBigUint64(out, true);
 check(await created.done, "the map");
 log("map", map);
 
-// Red, with a blue polygon over most of the world that tile workers lay out,
-// and a white CJK label below the center, which the browser draws in its
-// sans-serif font: the map has system fonts by default, and no glyph PBF is
-// fetched for it. The label needs a CJK font on the system.
+// Red, with a blue polygon over most of the world laid out in-process on
+// Pool::local(), and a white CJK label below the center, which the browser
+// draws in its sans-serif font: the map has system fonts by default, and no
+// glyph PBF is fetched for it. The label needs a CJK font on the system.
 const style = {
   version: 8,
   glyphs: "https://glyphs.invalid/{fontstack}/{range}.pbf",
@@ -783,8 +784,8 @@ async function showBorrowedWebGl() {
 /**
  * Registers an async `plugin_source.h` GeoJSON source and loads the separately
  * compiled WebAssembly test plugin (`/test-plugin.wasm`) into a custom
- * `mln_registry` via `MLN_PLUGIN_MODULE_KIND_WEB_MODULE` using the stock
- * `tile_worker.js`. Verifies invalid `WEB_MODULE` error handling, expression
+ * `mln_registry` via `MLN_PLUGIN_MODULE_KIND_WEB_MODULE` running in-process on
+ * `Pool::local()`. Verifies invalid `WEB_MODULE` error handling, expression
  * evaluation (`test.double`, `test.config-tag`), projection propagation
  * (`test:dynamic-planar`), two-memory `GEOMETRY_TILES` layout & rendering
  * (`test.dynamic-layer` painting green over red), and clean teardown.

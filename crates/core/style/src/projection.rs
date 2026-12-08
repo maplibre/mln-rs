@@ -58,7 +58,10 @@ impl Projection {
         functions: &Arc<Functions>,
     ) -> Option<Error> {
         if name != "type" {
-            return Some(Error::new("projection doesn't support this property"));
+            return Some(Error::new(crate::error::diag_str!(
+                "invalid property",
+                "projection doesn't support this property"
+            )));
         }
         let mut error = Error::default();
         if self.set_type_json(value, functions, &mut error).is_none() {
@@ -110,7 +113,8 @@ impl Projection {
     /// a name that isn't a registered projection name.
     pub fn set_registered_name(&mut self, name: &str) -> Result<(), crate::error::Error> {
         if !is_registered_projection_name(name) {
-            return Err(crate::error::Error::invalid_argument(format!(
+            return Err(crate::error::Error::invalid_argument(crate::error::diag!(
+                "invalid projection",
                 "\"{name}\" doesn't name a registered projection: use a namespaced name with a colon or dot"
             )));
         }
@@ -198,7 +202,7 @@ pub fn convert_projection(
     error: &mut Error,
 ) -> Option<Projection> {
     if !value.is_object() {
-        error.message = "projection must be an object".to_owned();
+        error.set("projection must be an object");
         return None;
     }
 

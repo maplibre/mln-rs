@@ -3,11 +3,10 @@
 //! prefetched covers of the view, the tiles that stand in for those that
 //! haven't loaded, the cache, wrap jumps and fade holds.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use mln_style::collections::VecMap;
+use mln_style::collections::{VecMap, VecSet};
 use mln_style::crs::{WorldBox, WorldMapping};
 use mln_style::geo::{LatLngBounds, WrapMode};
 use mln_style::hash::HashSet;
@@ -17,7 +16,13 @@ use mln_style::range::Range;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::time::Instant;
 use mln_style::{Source, constants, sort};
+#[cfg(not(target_family = "wasm"))]
 use smallvec::SmallVec;
+
+#[cfg(not(target_family = "wasm"))]
+type CopySlots<T> = SmallVec<[T; 4]>;
+#[cfg(target_family = "wasm")]
+type CopySlots<T> = Vec<T>;
 
 use crate::camera::VerticalPerspectiveProjection;
 use crate::draw::context::Context;
@@ -246,10 +251,14 @@ fn keeps_globe_base_level(
 struct WantedTiles(HashSet<(u8, u8, u32, u32)>);
 
 impl WantedTiles {
-    /// Makes `ids` the wanted tiles.
-    fn set<'a>(&mut self, ids: impl Iterator<Item = &'a OverscaledTileID>) {
+    /// Makes `slices` the wanted tiles.
+    fn set(&mut self, slices: &[&[OverscaledTileID]]) {
         self.0.clear();
-        self.0.extend(ids.map(|id| (id.overscaled_z, id.canonical.z, id.canonical.x, id.canonical.y)));
+        for slice in slices {
+            for id in *slice {
+                self.0.insert((id.overscaled_z, id.canonical.z, id.canonical.x, id.canonical.y));
+            }
+        }
     }
 
     /// Whether `id` is a wanted tile or next to one at its zoom level, in any
@@ -258,12 +267,15 @@ impl WantedTiles {
     fn is_near(&self, id: &OverscaledTileID) -> bool {
         let tiles = 1i64 << id.canonical.z;
         let (x, y) = (i64::from(id.canonical.x), i64::from(id.canonical.y));
-        (y - 1..=y + 1).filter(|y| (0..tiles).contains(y)).any(|ny| {
-            (x - 1..=x + 1).any(|nx| {
+        for ny in (y - 1).max(0)..=(y + 1).min(tiles - 1) {
+            for nx in x - 1..=x + 1 {
                 let nx = nx.rem_euclid(tiles);
-                self.0.contains(&(id.overscaled_z, id.canonical.z, nx as u32, ny as u32))
-            })
-        })
+                if self.0.contains(&(id.overscaled_z, id.canonical.z, nx as u32, ny as u32)) {
+                    return true;
+                }
+            }
+        }
+        false
     }
 }
 
@@ -315,8 +327,11 @@ impl CoverContext<'_, '_, '_> {
     /// before that one of them now covers stays rendered, fading out to it,
     /// while it fades in.
     fn fade_tiles(&mut self, now: Instant, duration: Duration) {
-        let rendered: Vec<(UnwrappedTileID, OverscaledTileID, Option<TileFade>)> =
-            self.source.rendered.iter().map(|(id, entry)| (*id, entry.key, entry.fade)).collect();
+        let mut rendered: Vec<(UnwrappedTileID, OverscaledTileID, Option<TileFade>)> =
+            Vec::with_capacity(self.source.rendered.len());
+        for (&id, entry) in &self.source.rendered {
+            rendered.push((id, entry.key, entry.fade));
+        }
         for (id, key, started) in rendered {
             let elapsed =
                 self.tile(&key).and_then(|tile| tile.shown_since).map(|since| now.saturating_duration_since(since));
@@ -335,8 +350,11 @@ impl CoverContext<'_, '_, '_> {
             }
         }
 
-        let previously: Vec<(UnwrappedTileID, OverscaledTileID)> =
-            self.previously_rendered.iter().map(|(id, entry)| (*id, entry.key)).collect();
+        let mut previously: Vec<(UnwrappedTileID, OverscaledTileID)> =
+            Vec::with_capacity(self.previously_rendered.len());
+        for (&id, entry) in self.previously_rendered.iter() {
+            previously.push((id, entry.key));
+        }
         for (id, key) in previously {
             if self.source.rendered.contains_key(&id) || !self.is_renderable(&key) {
                 continue;
@@ -354,8 +372,13 @@ impl CoverContext<'_, '_, '_> {
     /// The nearest loaded tile above `key`, which stays in the cover for
     /// this update ([`keep_parent`](Self::keep_parent)).
     fn keep_loaded_parent(&mut self, key: &OverscaledTileID) -> Option<OverscaledTileID> {
-        let parent = (0..key.overscaled_z).rev().map(|z| key.scaled_to(z)).find(|parent| self.is_renderable(parent))?;
-        self.keep_parent(&parent).then_some(parent)
+        for z in (0..key.overscaled_z).rev() {
+            let parent = key.scaled_to(z);
+            if self.is_renderable(&parent) {
+                return self.keep_parent(&parent).then_some(parent);
+            }
+        }
+        None
     }
 
     /// Keeps `parent`, a tile that another fades with, in the cover for this
@@ -372,12 +395,15 @@ impl CoverContext<'_, '_, '_> {
     /// The nearest tile above `id` that the update renders, past those that
     /// fade out, with its fade, if it has one.
     fn rendered_above(&self, id: &UnwrappedTileID) -> Option<(OverscaledTileID, TileFade)> {
-        let entry = (0..id.canonical.z)
-            .rev()
-            .map(|z| UnwrappedTileID::with_wrap(id.wrap, id.canonical.scaled_to(z)))
-            .filter_map(|above| self.source.rendered.get(&above))
-            .find(|entry| entry.fade.is_none_or(|fade| fade.fade_in))?;
-        Some((entry.key, entry.fade?))
+        for z in (0..id.canonical.z).rev() {
+            let above = UnwrappedTileID::with_wrap(id.wrap, id.canonical.scaled_to(z));
+            if let Some(entry) = self.source.rendered.get(&above)
+                && entry.fade.is_none_or(|fade| fade.fade_in)
+            {
+                return Some((entry.key, entry.fade?));
+            }
+        }
+        None
     }
 }
 
@@ -392,10 +418,12 @@ impl RenderablesContext for CoverContext<'_, '_, '_> {
         // the tiles on the other side. The cover's wraps are at most two
         // apart.
         if self.finds_tiles_across_wraps() {
-            return [-1, 1, -2, 2]
-                .into_iter()
-                .map(|delta| id.unwrap_to(id.wrap.wrapping_add(delta)))
-                .find(|other| self.in_cover(other));
+            for delta in [-1, 1, -2, 2] {
+                let other = id.unwrap_to(id.wrap.wrapping_add(delta));
+                if self.in_cover(&other) {
+                    return Some(other);
+                }
+            }
         }
         None
     }
@@ -494,12 +522,16 @@ impl RenderablesContext for CoverContext<'_, '_, '_> {
     }
 
     fn prefetched_tiles(&self) -> Vec<PrefetchedTile> {
+        let mut out = Vec::new();
         if !self.render {
             // The pan pass prefetches none.
-            return Vec::new();
+            return out;
         }
         // The ideal pass: the cover's tiles.
-        self.source.cover().map(|tile| (tile.id, tile.id)).collect()
+        for tile in self.source.cover() {
+            out.push((tile.id, tile.id));
+        }
+        out
     }
 
     fn is_renderable(&self, key: &OverscaledTileID) -> bool {
@@ -619,8 +651,10 @@ impl SourceTiles {
             }
             Some(Contents::Raster(_) | Contents::Dem(_) | Contents::Empty) | None => return,
         };
-        let mut same: SmallVec<[usize; 4]> = self.same_place(&id);
-        same.retain(|&mut at| at != index);
+        let mut same: CopySlots<usize> = self.same_place(&id);
+        if let Some(pos) = same.iter().position(|&at| at == index) {
+            same.remove(pos);
+        }
         let slots = self.tiles.values_mut().into_slice();
         upload_sharing(slots, index, &same, context);
         for &copy in &same {
@@ -629,8 +663,15 @@ impl SourceTiles {
                     geometry.needs_upload() && Arc::ptr_eq(&geometry.result.feature_index, &feature_index)
                 });
             if laid_out_alike {
-                let others: SmallVec<[usize; 4]> =
-                    same.iter().copied().chain([index]).filter(|&other| other != copy).collect();
+                let mut others: CopySlots<usize> = CopySlots::new();
+                for &other in &same {
+                    if other != copy {
+                        others.push(other);
+                    }
+                }
+                if index != copy {
+                    others.push(index);
+                }
                 upload_sharing(slots, copy, &others, context);
             }
         }
@@ -639,7 +680,7 @@ impl SourceTiles {
     /// The indexes of the tiles that are `id` in any world copy, `id`'s own
     /// among them if there is one. The tiles are in order of zoom, then
     /// world copy, then place, so each world copy's tile is a search away.
-    fn same_place(&self, id: &OverscaledTileID) -> SmallVec<[usize; 4]> {
+    fn same_place(&self, id: &OverscaledTileID) -> CopySlots<usize> {
         same_place(&self.tiles, id)
     }
 
@@ -667,10 +708,10 @@ impl SourceTiles {
 }
 
 /// The indexes in `tiles` of the tiles at `id`'s place in each world copy.
-fn same_place(tiles: &VecMap<OverscaledTileID, Slot>, id: &OverscaledTileID) -> SmallVec<[usize; 4]> {
+fn same_place(tiles: &VecMap<OverscaledTileID, Slot>, id: &OverscaledTileID) -> CopySlots<usize> {
     {
         let keys = tiles.keys().as_slice();
-        let mut found = SmallVec::new();
+        let mut found = CopySlots::new();
         let mut at = keys.partition_point(|key| key.overscaled_z < id.overscaled_z);
         while let Some(&OverscaledTileID { overscaled_z, wrap, .. }) = keys.get(at) {
             if overscaled_z != id.overscaled_z {
@@ -714,10 +755,20 @@ impl SourceTiles {
         filter: impl Fn(&Slot) -> bool,
         mut f: impl FnMut(&mut TileMut<'_>),
     ) {
+        self.update_each_dyn(store, &filter, &mut f);
+    }
+
+    #[cfg_attr(target_family = "wasm", inline(never))]
+    fn update_each_dyn(
+        &mut self,
+        store: &mut StoreContext,
+        filter: &dyn Fn(&Slot) -> bool,
+        f: &mut dyn FnMut(&mut TileMut<'_>),
+    ) {
         let SourceTiles { info, tiles, .. } = self;
         let mut installed = Vec::new();
-        for slot in tiles.values_mut().filter(|slot| filter(slot)) {
-            if TileMut::with(info, &mut slot.tile, store, &mut f).1 {
+        for slot in tiles.values_mut() {
+            if filter(slot) && TileMut::with(info, &mut slot.tile, store, &mut *f).1 {
                 installed.push(slot.tile.id);
             }
         }
@@ -807,7 +858,7 @@ impl SourceTiles {
 
         // A tile that failed in the cache goes before the cover could take it
         // back: there it would wait for a retry that may never come.
-        self.cache_release_loading(ctx, |_| true);
+        self.cache_release_loading(ctx, None, true);
 
         if parameters.view.is_globe() {
             self.move_tiles_to_wanted_wraps(&desired.ideal, &desired.pan, ctx);
@@ -837,7 +888,7 @@ impl SourceTiles {
             }
         }
         // So are the tiles that went on loading in the cache.
-        self.cache_release_loading(ctx, |_| false);
+        self.cache_release_loading(ctx, None, false);
         self.rendered.clear();
         #[cfg(feature = "bench")]
         self.ideal.clear();
@@ -939,12 +990,15 @@ impl SourceTiles {
             {
                 let mut base_tiles =
                     globe_level_cover(&tile_cover_parameters, zoom_range.min, zoom_range, Some(tile_zoom as u8));
-                pan_tiles.retain(|id| !base_tiles.contains(id));
-                base_tiles.append(&mut pan_tiles);
+                for id in pan_tiles {
+                    if !base_tiles.contains(&id) {
+                        base_tiles.push(id);
+                    }
+                }
                 pan_tiles = base_tiles;
             }
             if parameters.mode == MapMode::Tile && !info.round_zoom && ideal_tiles.len() > 1 {
-                tracing::warn!(
+                crate::log_warn!(
                     target: log_target::GENERAL,
                     count = ideal_tiles.len(),
                     tile = %ideal_tiles[0],
@@ -994,7 +1048,15 @@ impl SourceTiles {
         std::mem::swap(&mut self.rendered, previously_rendered);
         let style = self.source_style(update.layers, parameters);
         pass_tiles.clear();
-        pass_tiles.extend(desired.pan.iter().chain(update.terrain_reads).chain(&desired.ideal).copied());
+        for &id in &desired.pan {
+            pass_tiles.insert(id);
+        }
+        for &id in update.terrain_reads {
+            pass_tiles.insert(id);
+        }
+        for &id in &desired.ideal {
+            pass_tiles.insert(id);
+        }
 
         let mut cover = CoverContext {
             source: self,
@@ -1031,7 +1093,9 @@ impl SourceTiles {
         // have committed since it left.
         let commits = parameters.placement_commits;
         previously.clear();
-        previously.extend(cover.previously_rendered.iter().map(|(id, entry)| (*id, *entry)));
+        for (&id, &entry) in cover.previously_rendered.iter() {
+            previously.push((id, entry));
+        }
         for &(unwrapped, entry) in previously.iter() {
             let key = entry.key;
             let Some(tile) = cover.tile(&key) else {
@@ -1086,12 +1150,16 @@ impl SourceTiles {
         // tile whose load failed isn't loading: it goes, and is requested
         // anew if the view comes back, rather than wait out a backoff.
         let CoverScratch { retain, wanted, stale, .. } = scratch;
-        wanted.set(desired.ideal.iter().chain(&desired.pan).chain(update.terrain_reads));
-        self.cache_release_loading(ctx, |id| wanted.is_near(id));
+        wanted.set(&[&desired.ideal, &desired.pan, update.terrain_reads]);
+        self.cache_release_loading(ctx, Some(wanted), false);
 
         // The cover's tiles that weren't retained go to the cache, or go.
         stale.clear();
-        stale.extend(self.cover().map(|tile| tile.id).filter(|id| !retain.contains(id)));
+        for tile in self.cover() {
+            if !retain.contains(&tile.id) {
+                stale.push(tile.id);
+            }
+        }
         for &id in stale.iter() {
             let Some(tile) = self.tile(&id) else {
                 continue;
@@ -1137,8 +1205,10 @@ impl SourceTiles {
         }
 
         if self.info.kind != SourceKind::Geometry {
-            let renderables: Vec<(UnwrappedTileID, bool)> =
-                self.rendered.iter().map(|(id, entry)| (*id, entry.needs_rendering)).collect();
+            let mut renderables = Vec::with_capacity(self.rendered.len());
+            for (&id, entry) in &self.rendered {
+                renderables.push((id, entry.needs_rendering));
+            }
             let masks = update_tile_masks(&renderables);
             let SourceTiles { tiles, rendered, masked, masked_before, .. } = self;
             std::mem::swap(masked, masked_before);
@@ -1155,7 +1225,7 @@ impl SourceTiles {
                 }
             }
             // The stable sort the renderer's other sorts of tile ids share.
-            masked.sort();
+            sort::sort(masked);
             self.unmask_stopped();
         }
     }
@@ -1222,14 +1292,15 @@ impl SourceTiles {
     }
 
     fn oldest_cached(&self) -> Option<OverscaledTileID> {
-        self.tiles
-            .values()
-            .filter_map(|slot| match slot.place {
-                Place::Cached { since } => Some((since, slot.tile.id)),
-                Place::Cover { .. } => None,
-            })
-            .min_by_key(|(since, _)| *since)
-            .map(|(_, id)| id)
+        let mut best: Option<(u64, OverscaledTileID)> = None;
+        for slot in self.tiles.values() {
+            if let Place::Cached { since } = slot.place
+                && best.is_none_or(|(b, _)| since < b)
+            {
+                best = Some((since, slot.tile.id));
+            }
+        }
+        best.map(|(_, id)| id)
     }
 
     // A scan per eviction: a trim usually evicts one tile.
@@ -1280,25 +1351,33 @@ impl SourceTiles {
     /// stores (`upload_at`).
     fn world_copy<'a>(tiles: &'a VecMap<OverscaledTileID, Slot>, id: &OverscaledTileID) -> Option<CopyStart<'a>> {
         let now = crate::storage::chrono::now();
-        let tile = same_place(tiles, id)
-            .into_iter()
-            .filter_map(|at| Some(tiles.get_index(at)?.1))
-            .filter(|slot| !slot.place.is_cached() || slot.tile.load.times.is_usable(now))
-            .map(|slot| &slot.tile)
-            .find(|tile| tile.id.wrap != id.wrap && tile.is_renderable())?;
-        CopyStart::of(tile)
+        for at in same_place(tiles, id) {
+            let Some((_, slot)) = tiles.get_index(at) else {
+                continue;
+            };
+            if slot.tile.id.wrap != id.wrap
+                && slot.tile.is_renderable()
+                && (!slot.place.is_cached() || slot.tile.load.times.is_usable(now))
+            {
+                return CopyStart::of(&slot.tile);
+            }
+        }
+        None
     }
 
     /// Moves the tile cached under any wrap of `id` into the cover under
     /// `id`'s: on the globe every wrap of a tile is the same piece of it.
     fn cache_pop_any_wrap(&mut self, id: &OverscaledTileID, ctx: &mut StoreContext) -> bool {
-        let Some(found) = self
-            .same_place(id)
-            .into_iter()
-            .filter_map(|at| self.tiles.get_index(at))
-            .find(|(_, slot)| slot.place.is_cached())
-            .map(|(&found, _)| found)
-        else {
+        let mut found = None;
+        for at in self.same_place(id) {
+            if let Some((&key, slot)) = self.tiles.get_index(at)
+                && slot.place.is_cached()
+            {
+                found = Some(key);
+                break;
+            }
+        }
+        let Some(found) = found else {
             return false;
         };
         if !self.cache_pop(&found, ctx) {
@@ -1325,24 +1404,29 @@ impl SourceTiles {
     }
 
     fn cache_clear(&mut self, ctx: &mut StoreContext) {
-        let cached: Vec<OverscaledTileID> =
-            self.tiles.values().filter(|slot| slot.place.is_cached()).map(|slot| slot.tile.id).collect();
+        let mut cached = Vec::new();
+        for slot in self.tiles.values() {
+            if slot.place.is_cached() {
+                cached.push(slot.tile.id);
+            }
+        }
         for id in cached {
             self.evict(&id, ctx);
         }
     }
 
-    /// Lets go of the cached tiles still loading that `keep` turns down, and
-    /// of those whose load failed.
-    fn cache_release_loading(&mut self, ctx: &mut StoreContext, keep: impl Fn(&OverscaledTileID) -> bool) {
-        let released: Vec<OverscaledTileID> = self
-            .tiles
-            .values()
-            .filter(|slot| {
-                slot.place.is_cached() && !slot.tile.is_renderable() && (slot.tile.load.failed || !keep(&slot.tile.id))
-            })
-            .map(|slot| slot.tile.id)
-            .collect();
+    /// Lets go of the cached tiles still loading unless `keep_all` is true or
+    /// `near` contains a neighbour, and always lets go of those whose load failed.
+    fn cache_release_loading(&mut self, ctx: &mut StoreContext, near: Option<&WantedTiles>, keep_all: bool) {
+        let mut released = Vec::new();
+        for slot in self.tiles.values() {
+            if slot.place.is_cached() && !slot.tile.is_renderable() {
+                let keep = keep_all || near.is_some_and(|wanted| wanted.is_near(&slot.tile.id));
+                if slot.tile.load.failed || !keep {
+                    released.push(slot.tile.id);
+                }
+            }
+        }
         for id in released {
             self.evict(&id, ctx);
         }
@@ -1422,30 +1506,33 @@ impl SourceTiles {
             VerticalPerspectiveProjection::screen_coordinate_hits_globe(view, &up(p), 0.0) || on_ground(p).is_some()
         };
 
-        let mut query_geometry: Vec<mln_style::geometry::Point<f64>> = geometry.iter().map(to_world).collect();
-
-        // The bounding box of points, of which the geometry has at least one.
-        let envelope = |points: &mut dyn Iterator<Item = (f64, f64)>| {
-            let (mut min, mut max) = ((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY));
-            for (x, y) in points {
-                min = (f64::min(min.0, x), f64::min(min.1, y));
-                max = (f64::max(max.0, x), f64::max(max.1, y));
-            }
-            (min, max)
-        };
+        let mut query_geometry = Vec::with_capacity(geometry.len());
+        for p in geometry {
+            query_geometry.push(to_world(p));
+        }
 
         if globe {
             // The globe has no world copies, so a box across the
             // antimeridian lands on the rest of the world, which shows when
             // its slightly shrunken corners fall outside it. It moves to the
             // copy west of the main world.
-            let (mut screen_min, mut screen_max) = envelope(&mut geometry.iter().map(|p| (p.x, p.y)));
+            let (mut screen_min, mut screen_max) =
+                ((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY));
+            for p in geometry {
+                screen_min = (f64::min(screen_min.0, p.x), f64::min(screen_min.1, p.y));
+                screen_max = (f64::max(screen_max.0, p.x), f64::max(screen_max.1, p.y));
+            }
             let shrink = f64::min(screen_max.0 - screen_min.0, screen_max.1 - screen_min.1) * 0.001;
             screen_min.0 += shrink;
             screen_min.1 += shrink;
             screen_max.0 -= shrink;
             screen_max.1 -= shrink;
-            let (bounds_min, bounds_max) = envelope(&mut query_geometry.iter().map(|p| (p.x, p.y)));
+            let (mut bounds_min, mut bounds_max) =
+                ((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY));
+            for p in &query_geometry {
+                bounds_min = (f64::min(bounds_min.0, p.x), f64::min(bounds_min.1, p.y));
+                bounds_max = (f64::max(bounds_max.0, p.x), f64::max(bounds_max.1, p.y));
+            }
             // A corner past the planet stands for the nearest point on the
             // horizon, which tells nothing about the antimeridian: a check of
             // the corners alone would lose boxes that reach into space, such
@@ -1495,26 +1582,51 @@ impl SourceTiles {
         // globe, which draws no straight lines of sight to the ground, every
         // feature of a rendered tile is a candidate.
         if volume {
-            let near_ends: Option<Vec<mln_style::geometry::Point<f64>>> = geometry
-                .iter()
-                .map(|p| view.line_of_sight(&up(p)).map(|(near, _)| mln_style::geometry::Point::new(near.x, near.y)))
-                .collect();
-            match near_ends {
-                Some(near_ends) => query_geometry.extend(near_ends),
-                None => whole_tiles = true,
+            let mut near_ends = Vec::with_capacity(geometry.len());
+            let mut all_hit = true;
+            for p in geometry {
+                if let Some((near, _)) = view.line_of_sight(&up(p)) {
+                    near_ends.push(mln_style::geometry::Point::new(near.x, near.y));
+                } else {
+                    all_hit = false;
+                    break;
+                }
+            }
+            if all_hit {
+                query_geometry.extend(near_ends);
+            } else {
+                whole_tiles = true;
             }
         }
 
         // The bounding box of the query.
-        let (box_min, box_max) = envelope(&mut query_geometry.iter().map(|p| (p.x, p.y)));
-        let box_min = mln_style::geometry::Point::new(box_min.0, box_min.1);
-        let box_max = mln_style::geometry::Point::new(box_max.0, box_max.1);
+        let (mut min_x, mut min_y) = (f64::INFINITY, f64::INFINITY);
+        let (mut max_x, mut max_y) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for p in &query_geometry {
+            min_x = min_x.min(p.x);
+            min_y = min_y.min(p.y);
+            max_x = max_x.max(p.x);
+            max_y = max_y.max(p.y);
+        }
+        let box_min = mln_style::geometry::Point::new(min_x, min_y);
+        let box_max = mln_style::geometry::Point::new(max_x, max_y);
 
         // Sorted by (z, y, x, wrap), so that a tile's world copies follow
         // one another.
-        let mut sorted_tiles: Vec<(&UnwrappedTileID, &OverscaledTileID)> =
-            self.rendered.iter().map(|(id, entry)| (id, &entry.key)).collect();
-        sorted_tiles.sort_by_key(|(id, _)| (id.canonical.z, id.canonical.y, id.canonical.x, id.wrap));
+        let mut rendered_tiles: Vec<(&UnwrappedTileID, &OverscaledTileID)> = Vec::with_capacity(self.rendered.len());
+        for (id, entry) in &self.rendered {
+            rendered_tiles.push((id, &entry.key));
+        }
+        let mut tile_order: Vec<usize> = (0..rendered_tiles.len()).collect();
+        sort::sort_indices_by(&mut tile_order, |a, b| {
+            let (ia, ib) = (rendered_tiles[a].0, rendered_tiles[b].0);
+            (ia.canonical.z, ia.canonical.y, ia.canonical.x, ia.wrap).cmp(&(
+                ib.canonical.z,
+                ib.canonical.y,
+                ib.canonical.x,
+                ib.wrap,
+            ))
+        });
 
         let max_pitch_scale_factor = view.max_pitch_scale_factor() as f32;
 
@@ -1526,7 +1638,8 @@ impl SourceTiles {
         let mut found_by_tile: Vec<(&UnwrappedTileID, crate::query::feature_index::QueryResults)> = Vec::new();
         let mut canonical_tile_start = 0;
 
-        for (id, key) in sorted_tiles {
+        for idx in tile_order {
+            let (id, key) = rendered_tiles[idx];
             let Some(tile) = self.tile(key) else {
                 continue;
             };
@@ -1575,8 +1688,10 @@ impl SourceTiles {
                     continue;
                 }
 
-                let tile_space_query_geometry: mln_style::feature::GeometryCoordinates =
-                    query_geometry.iter().map(|c| TileCoordinate::to_geometry_coordinate(copy, c)).collect();
+                let mut tile_space_query_geometry = Vec::with_capacity(query_geometry.len());
+                for c in &query_geometry {
+                    tile_space_query_geometry.push(TileCoordinate::to_geometry_coordinate(copy, c));
+                }
 
                 let mut found = crate::query::feature_index::QueryResults::default();
                 contents.query_rendered_features(
@@ -1587,23 +1702,35 @@ impl SourceTiles {
                     query,
                     feature_state,
                 )?;
+                let has_same_found = |slice: &[crate::query::feature_index::Found],
+                                      target: &crate::query::feature_index::Found|
+                 -> bool {
+                    let b = &target.feature;
+                    for other in slice {
+                        let a = &other.feature;
+                        if a.id == b.id && a.geometry == b.geometry && a.properties == b.properties {
+                            return true;
+                        }
+                    }
+                    false
+                };
                 for (layer_id, features) in found {
-                    let earlier: Vec<&[crate::query::feature_index::Found]> = found_by_tile[canonical_tile_start..]
-                        .iter()
-                        .filter_map(|(_, earlier)| earlier.get(&layer_id).map(Vec::as_slice))
-                        .collect();
-                    let layer_found = tile_found.entry(layer_id).or_default();
+                    let earlier_tiles = &found_by_tile[canonical_tile_start..];
+                    let layer_found = tile_found.entry(layer_id.clone()).or_default();
                     let end = layer_found.len();
                     for feature in features {
-                        // `other == feature` compares the GeoJSON feature
-                        // base: id, geometry and properties.
-                        let same = |other: &crate::query::feature_index::Found| {
-                            let (other, feature) = (&other.feature, &feature.feature);
-                            other.id == feature.id
-                                && other.geometry == feature.geometry
-                                && other.properties == feature.properties
-                        };
-                        if !layer_found[..end].iter().chain(earlier.iter().copied().flatten()).any(same) {
+                        let mut dup = has_same_found(&layer_found[..end], &feature);
+                        if !dup {
+                            for (_, earlier) in earlier_tiles {
+                                if let Some(slice) = earlier.get(&layer_id)
+                                    && has_same_found(slice, &feature)
+                                {
+                                    dup = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if !dup {
                             layer_found.push(feature);
                         }
                     }
@@ -1614,11 +1741,20 @@ impl SourceTiles {
 
         // A flat map returns the world copies' features west to east, by
         // (z, y, wrap, x).
+        let mut out_order: Vec<usize> = (0..found_by_tile.len()).collect();
         if !globe {
-            sort::sort_by_key(&mut found_by_tile, |(id, _)| (id.canonical.z, id.canonical.y, id.wrap, id.canonical.x));
+            sort::sort_indices_by(&mut out_order, |a, b| {
+                let (ia, ib) = (found_by_tile[a].0, found_by_tile[b].0);
+                (ia.canonical.z, ia.canonical.y, ia.wrap, ia.canonical.x).cmp(&(
+                    ib.canonical.z,
+                    ib.canonical.y,
+                    ib.wrap,
+                    ib.canonical.x,
+                ))
+            });
         }
-        for (_, found) in found_by_tile {
-            for (layer_id, features) in found {
+        for idx in out_order {
+            for (layer_id, features) in std::mem::take(&mut found_by_tile[idx].1) {
                 result.entry(layer_id).or_default().extend(features);
             }
         }
@@ -1655,7 +1791,7 @@ impl SourceTiles {
         pan_tiles: &[OverscaledTileID],
         ctx: &mut StoreContext,
     ) {
-        let mut wanted: BTreeSet<OverscaledTileID> = ideal_tiles.iter().copied().collect();
+        let mut wanted: VecSet<OverscaledTileID> = ideal_tiles.iter().copied().collect();
         wanted.extend(pan_tiles.iter().copied());
         for id in &wanted {
             if self.tiles.get(id).is_some_and(|slot| !slot.place.is_cached()) {
@@ -1714,7 +1850,7 @@ impl SourceTiles {
 
         let cover: Vec<OverscaledTileID> = self.cover().map(|tile| tile.id).collect();
         let mut moved: Vec<Slot> = Vec::with_capacity(cover.len());
-        let mut key_map: BTreeMap<OverscaledTileID, OverscaledTileID> = BTreeMap::new();
+        let mut key_map: VecMap<OverscaledTileID, OverscaledTileID> = VecMap::new();
         for id in cover {
             if let Some(mut slot) = self.tiles.remove(&id) {
                 let new_id = id.unwrap_to(id.wrap.wrapping_add(wrap_delta));
@@ -1798,7 +1934,7 @@ impl SourceTiles {
                     font_faces: font_faces.cloned(),
                     glyph_pbfs: parameters.glyph_pbfs,
                     world: world.clone(),
-                    layer_groups: std::sync::OnceLock::new(),
+                    layer_groups: crate::exec::sync::OnceLock::new(),
                 });
                 self.style = Some(Arc::clone(&style));
                 style
@@ -1859,13 +1995,15 @@ fn upload_sharing(slots: &mut [Slot], at: usize, copies: &[usize], context: &mut
     let Some(geometry) = slot.tile.contents_mut().and_then(Contents::geometry_mut) else {
         return;
     };
-    let shared: SmallVec<[&BucketGeometry; 4]> = copies
-        .iter()
-        .filter_map(|&copy| match copy.checked_sub(at + 1) {
+    let mut shared: CopySlots<&BucketGeometry> = CopySlots::new();
+    for &copy in copies {
+        let slot = match copy.checked_sub(at + 1) {
             Some(after_at) => after.get(after_at),
             None => before.get(copy),
-        })
-        .filter_map(|slot| Some(&slot.tile.contents()?.geometry()?.bucket_geometry))
-        .collect();
+        };
+        if let Some(geometry) = slot.and_then(|slot| slot.tile.contents()?.geometry()) {
+            shared.push(&geometry.bucket_geometry);
+        }
+    }
     geometry.upload(&shared, context);
 }

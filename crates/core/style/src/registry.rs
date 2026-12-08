@@ -4,7 +4,6 @@
 
 use std::sync::Arc;
 
-use crate::collections::VecMap;
 use crate::conversion::{Convertible, Error};
 use crate::crs::{Crs, WorldMapping};
 use crate::expression::{Dependency, Functions};
@@ -15,17 +14,35 @@ use crate::member::{self, ErasedMember, Place};
 use crate::projection::Projection;
 use crate::source::ErasedStyleSourceType;
 
+/// Inserts `(key, value)` into a small name-sorted list if `key` is absent.
+fn insert_sorted<K: AsRef<str>, V>(entries: &mut Vec<(K, V)>, key: K, make: impl FnOnce() -> V) {
+    let k = key.as_ref();
+    let mut i = 0;
+    while i < entries.len() {
+        match entries[i].0.as_ref().cmp(k) {
+            std::cmp::Ordering::Equal => return,
+            std::cmp::Ordering::Greater => break,
+            std::cmp::Ordering::Less => i += 1,
+        }
+    }
+    entries.insert(i, (key, make()));
+}
+
+fn find_sorted<'a, K: AsRef<str>, V>(entries: &'a [(K, V)], key: &str) -> Option<&'a V> {
+    entries.iter().find(|(k, _)| k.as_ref() == key).map(|(_, v)| v)
+}
+
 /// The expression functions, layer types, source types and extension
 /// members that a style's JSON, its layers' property values and its filters
 /// parse against, and the registered projections that its `projection.type`
 /// can name.
 pub struct StyleRegistry {
     functions: Arc<Functions>,
-    layer_types: VecMap<&'static str, &'static dyn ErasedStyleLayerType>,
-    source_types: VecMap<&'static str, &'static dyn ErasedStyleSourceType>,
-    root_members: VecMap<Arc<str>, Arc<dyn ErasedMember>>,
-    layer_members: VecMap<Arc<str>, Arc<dyn ErasedMember>>,
-    projections: VecMap<String, WorldMapping>,
+    layer_types: Vec<(&'static str, &'static dyn ErasedStyleLayerType)>,
+    source_types: Vec<(&'static str, &'static dyn ErasedStyleSourceType)>,
+    root_members: Vec<(Arc<str>, Arc<dyn ErasedMember>)>,
+    layer_members: Vec<(Arc<str>, Arc<dyn ErasedMember>)>,
+    projections: Vec<(String, WorldMapping)>,
 }
 
 /// A member's JSON value, and its parsed value + expression dependencies where
@@ -46,25 +63,25 @@ impl StyleRegistry {
         members: impl IntoIterator<Item = Arc<dyn ErasedMember>>,
         projections: impl IntoIterator<Item = Arc<Crs>>,
     ) -> Self {
-        let mut layers_by_name = VecMap::new();
+        let mut layers_by_name = Vec::new();
         for layer_type in layer_types {
-            layers_by_name.entry(layer_type.info().name).or_insert(layer_type);
+            insert_sorted(&mut layers_by_name, layer_type.info().name, || layer_type);
         }
-        let mut sources_by_name = VecMap::new();
+        let mut sources_by_name = Vec::new();
         for source_type in source_types {
-            sources_by_name.entry(source_type.info().name).or_insert(source_type);
+            insert_sorted(&mut sources_by_name, source_type.info().name, || source_type);
         }
-        let (mut root_members, mut layer_members) = (VecMap::new(), VecMap::new());
+        let (mut root_members, mut layer_members) = (Vec::new(), Vec::new());
         for member in members {
             let by_name = match member.place() {
                 Place::Root => &mut root_members,
                 Place::Layer => &mut layer_members,
             };
-            by_name.entry(Arc::from(member.name())).or_insert(member);
+            insert_sorted(by_name, Arc::from(member.name()), || member);
         }
-        let mut projections_by_name = VecMap::new();
+        let mut projections_by_name = Vec::new();
         for crs in projections {
-            projections_by_name.entry(crs.name.clone()).or_insert_with(|| WorldMapping::new(crs));
+            insert_sorted(&mut projections_by_name, crs.name.clone(), || WorldMapping::new(crs));
         }
         StyleRegistry {
             functions,
@@ -119,29 +136,29 @@ impl StyleRegistry {
 
     #[must_use]
     pub fn layer_type(&self, name: &str) -> Option<&'static dyn ErasedStyleLayerType> {
-        self.layer_types.get(name).copied()
+        find_sorted(&self.layer_types, name).copied()
     }
 
     /// The layer types, in name order.
     pub fn layer_types(&self) -> impl Iterator<Item = &'static dyn ErasedStyleLayerType> + '_ {
-        self.layer_types.values().copied()
+        self.layer_types.iter().map(|(_, v)| *v)
     }
 
     #[must_use]
     pub fn source_type(&self, name: &str) -> Option<&'static dyn ErasedStyleSourceType> {
-        self.source_types.get(name).copied()
+        find_sorted(&self.source_types, name).copied()
     }
 
     /// The source types, in name order.
     pub fn source_types(&self) -> impl Iterator<Item = &'static dyn ErasedStyleSourceType> + '_ {
-        self.source_types.values().copied()
+        self.source_types.iter().map(|(_, v)| *v)
     }
 
     /// The mapping of the registered projection `name`, which a style's
     /// `projection.type` can name.
     #[must_use]
     pub fn projection(&self, name: &str) -> Option<&WorldMapping> {
-        self.projections.get(name)
+        find_sorted(&self.projections, name)
     }
 
     /// How lng/lat maps to the world square of a style drawn in
@@ -159,7 +176,7 @@ impl StyleRegistry {
             Place::Root => &self.root_members,
             Place::Layer => &self.layer_members,
         };
-        by_name.get(name).map(Arc::as_ref)
+        find_sorted(by_name, name).map(Arc::as_ref)
     }
 
     /// The value of the extension member `name` at `place` from `value`, or
@@ -184,12 +201,15 @@ impl StyleRegistry {
                 Place::Root => "the style's root",
                 Place::Layer => "a layer",
             };
-            tracing::warn!(target: log_target::PARSE_STYLE, member = name, place = at, "no extension registered the style member");
+            crate::log_warn!(target: log_target::PARSE_STYLE, member = name, place = at, "no extension registered the style member");
             return Ok(Some((json, None)));
         };
         match member.parse_with_dependencies(&Convertible::from(&json), &self.functions) {
             Ok(parsed) => Ok(Some((json, Some(parsed)))),
-            Err(error) => Err(Error::new(format!("member \"{name}\": {}", error.message))),
+            Err(error) => {
+                let _ = &error;
+                Err(Error::new(crate::error::diag!("invalid member", "member \"{name}\": {}", error.message)))
+            }
         }
     }
 
@@ -203,19 +223,19 @@ impl StyleRegistry {
         error: &mut Error,
     ) -> Option<Layer> {
         let Some(layer_type) = self.layer_type(kind) else {
-            error.message = format!("Unsupported layer type! Null factory for type: {kind}");
+            error.set(crate::error::diag!("invalid layer", "Unsupported layer type! Null factory for type: {kind}"));
             return None;
         };
         let info = layer_type.info();
         if !info.from_json {
-            error.message = format!("layer type '{kind}' can't be created from style JSON");
+            error.set(crate::error::diag!("invalid layer", "layer type '{kind}' can't be created from style JSON"));
             return None;
         }
         let source = if info.source == SourceKind::None {
             String::new()
         } else {
             let Some(source) = value.object_member("source").and_then(|source| source.to_string()) else {
-                error.message = format!("Error parsing layer {id} of type: {kind}");
+                error.set(crate::error::diag!("invalid layer", "Error parsing layer {id} of type: {kind}"));
                 return None;
             };
             source
@@ -227,11 +247,11 @@ impl StyleRegistry {
 impl std::fmt::Debug for StyleRegistry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("StyleRegistry")
-            .field("layer_types", &self.layer_types.keys().collect::<Vec<_>>())
-            .field("source_types", &self.source_types.keys().collect::<Vec<_>>())
-            .field("root_members", &self.root_members.keys().collect::<Vec<_>>())
-            .field("layer_members", &self.layer_members.keys().collect::<Vec<_>>())
-            .field("projections", &self.projections.keys().collect::<Vec<_>>())
+            .field("layer_types", &self.layer_types.iter().map(|(k, _)| k).collect::<Vec<_>>())
+            .field("source_types", &self.source_types.iter().map(|(k, _)| k).collect::<Vec<_>>())
+            .field("root_members", &self.root_members.iter().map(|(k, _)| k).collect::<Vec<_>>())
+            .field("layer_members", &self.layer_members.iter().map(|(k, _)| k).collect::<Vec<_>>())
+            .field("projections", &self.projections.iter().map(|(k, _)| k).collect::<Vec<_>>())
             .finish_non_exhaustive()
     }
 }

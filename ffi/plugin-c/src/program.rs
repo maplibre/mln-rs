@@ -49,7 +49,7 @@ impl ProgramHandle for AbiProgram {
 }
 
 pub(crate) fn create_program(host: HostClient, desc: &ProgramDesc<'_>) -> Result<Program> {
-    let desc_json = mln_plugin_abi::encode_json(&program_desc_to_json(desc)).map_err(abi_err)?;
-    let handle = host.call_u64(HostOp::ProgramCreate, 0, &desc_json, &[])?;
+    let desc_bytes = mln_plugin_abi::encode_descriptor(&program_desc_to_json(desc)).map_err(abi_err)?;
+    let handle = host.call_u64(HostOp::ProgramCreate, 0, &desc_bytes, &[])?;
     Ok(Program::from_handle(Arc::new(AbiProgram { host, handle })))
 }

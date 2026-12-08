@@ -7,10 +7,9 @@ use std::sync::Arc;
 use crate::color::Color;
 use crate::expression::value::Value;
 use crate::expression::{EvalResult, EvaluationContext, Expr, GlobalStateMap, Node, Output, SharedExpr};
-use crate::feature::Value as FeatureValue;
 
 /// The value a property takes where no section overrides it.
-#[derive(Clone, PartialEq, mln_wire::Wire)]
+#[derive(Clone, PartialEq)]
 pub enum OverrideDefault {
     Constant(Color),
     /// The property's expression, and the global state captured for it,
@@ -21,7 +20,7 @@ pub enum OverrideDefault {
     },
 }
 
-#[derive(Clone, PartialEq, mln_wire::Wire)]
+#[derive(Clone, PartialEq)]
 pub struct FormatSectionOverride {
     default_value: OverrideDefault,
     property_name: String,
@@ -72,11 +71,5 @@ impl FormatSectionOverride {
             }
             OverrideDefault::Constant(color) => Ok(*color),
         }
-    }
-
-    pub(crate) fn serialize(&self) -> FeatureValue {
-        let mut serialized = vec![FeatureValue::String("format-section-override".to_owned())];
-        self.each_child(&mut |child| serialized.push(child.serialize()));
-        FeatureValue::Array(serialized)
     }
 }

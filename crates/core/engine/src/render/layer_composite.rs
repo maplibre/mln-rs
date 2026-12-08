@@ -221,6 +221,7 @@ impl LayerComposite {
     /// how it composites, onto a frame of `size` whose color is of `format`,
     /// and drops it where there are none. Without `format`, every group
     /// that blends in the shader blends as `normal`.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn update(
         &mut self,
         gpu: &mut dyn Gpu,
@@ -246,7 +247,7 @@ impl LayerComposite {
         }
         let frame_format = format.filter(|_| self.groups.iter().any(|(_, c)| c.reads_backdrop()));
         if let Err(error) = self.make(gpu, context, size, frame_format) {
-            context.fail(format!("Making the layer composite's textures failed: {error}"));
+            context.fail(crate::eng_msg!("Making the layer composite's textures failed: {error}"));
             self.groups.clear();
             self.drop_textures();
             return;
@@ -257,14 +258,18 @@ impl LayerComposite {
         let copy = Composite { opacity: 1.0, blend: LayerBlendType::Normal, frame_depth: false };
         self.bytes.clear();
         self.bytes.resize((self.groups.len() + 1) * stride, 0);
-        for (slot, composite) in self.groups.iter().map(|&(_, composite)| composite).chain([copy]).enumerate() {
+        let write_slot = |bytes: &mut [u8], slot: usize, composite: Composite| {
             let ubo = LayerCompositeUBO {
                 opacity: composite.opacity,
                 blend: composite.shader_blend() as i32,
                 ..LayerCompositeUBO::default()
             };
-            self.bytes[slot * stride..][..size].copy_from_slice(bytemuck::bytes_of(&ubo));
+            bytes[slot * stride..][..size].copy_from_slice(bytemuck::bytes_of(&ubo));
+        };
+        for (slot, &(_, composite)) in self.groups.iter().enumerate() {
+            write_slot(&mut self.bytes, slot, composite);
         }
+        write_slot(&mut self.bytes, self.groups.len(), copy);
         if context.device().write_uniforms(gpu, &mut self.uniforms, &self.bytes, false) {
             self.drop_bindings();
         }
@@ -443,7 +448,7 @@ impl LayerComposite {
         };
         let blend = self.groups[slot].1.blend_function();
         if let Err(error) = self.draw_quad(gpu, target, context, slot, blend, depth) {
-            context.fail(format!("Compositing a layer failed: {error}"));
+            context.fail(crate::eng_msg!("Compositing a layer failed: {error}"));
         }
     }
 

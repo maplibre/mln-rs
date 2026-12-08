@@ -38,13 +38,18 @@ enum Joining {
     Transparent,
 }
 
+fn lookup_letter(c: char) -> Option<[u16; 4]> {
+    let unit = key(c)?;
+    let i = LETTER_FORMS.binary_search_by_key(&unit, |&(letter, _)| letter).ok()?;
+    Some(LETTER_FORMS[i].1)
+}
+
 impl Joining {
     const NONE: Self = Joining::Joins { prev: false, next: false };
 
     /// How a character joins.
     fn of(c: char) -> Self {
-        if let Some(Ok(i)) = key(c).map(|unit| LETTER_FORMS.binary_search_by_key(&unit, |&(letter, _)| letter)) {
-            let [_, final_, initial, medial] = LETTER_FORMS[i].1;
+        if let Some([_, final_, initial, medial]) = lookup_letter(c) {
             return Joining::Joins { prev: final_ != 0 || medial != 0, next: initial != 0 || medial != 0 };
         }
         match c {
@@ -99,14 +104,10 @@ pub fn shape_arabic(text: &[char]) -> Cow<'_, [char]> {
         return Cow::Borrowed(text);
     }
     let letters = to_letters(text);
-    let joinings: Vec<Joining> = letters.iter().map(|&c| Joining::of(c)).collect();
-    // The index and joining of the first character after `i` that isn't
-    // transparent, or the end of the text, which doesn't join.
-    let next = |i: usize| {
-        (i + 1..letters.len())
-            .find(|&j| joinings[j] != Joining::Transparent)
-            .map_or((letters.len(), Joining::NONE), |j| (j, joinings[j]))
-    };
+    let mut joinings = Vec::with_capacity(letters.len());
+    for &c in &letters {
+        joinings.push(Joining::of(c));
+    }
 
     let mut shaped = Vec::with_capacity(letters.len());
     // The joining of the last character that isn't transparent.
@@ -114,7 +115,11 @@ pub fn shape_arabic(text: &[char]) -> Cow<'_, [char]> {
     let mut i = 0;
     while i < letters.len() {
         let (c, joining) = (letters[i], joinings[i]);
-        let (next_index, next_joining) = next(i);
+        let mut next_index = i + 1;
+        while next_index < letters.len() && joinings[next_index] == Joining::Transparent {
+            next_index += 1;
+        }
+        let next_joining = joinings.get(next_index).copied().unwrap_or(Joining::NONE);
         if joining == Joining::Transparent {
             shaped.push(mark_form(c, prev.joins_next() && next_joining.joins_prev()));
             i += 1;
@@ -126,7 +131,9 @@ pub fn shape_arabic(text: &[char]) -> Cow<'_, [char]> {
         {
             shaped.push(ligature[usize::from(joins_prev)]);
             // The ligature has no tatweel for the marks between them.
-            shaped.extend(letters[i + 1..next_index].iter().map(|&mark| mark_form(mark, false)));
+            for &mark in &letters[i + 1..next_index] {
+                shaped.push(mark_form(mark, false));
+            }
             prev = next_joining;
             i = next_index + 1;
             continue;
@@ -152,7 +159,8 @@ fn to_letters(text: &[char]) -> Vec<char> {
         if let Some(&(letter, _)) = LETTER_FORMS.iter().find(|(_, forms)| forms.contains(&form)) {
             letters.push(from_table(letter));
         } else if let Some(&(alef, _)) = LAM_ALEF_FORMS.iter().find(|(_, forms)| forms.contains(&form)) {
-            letters.extend([LAM, from_table(alef)]);
+            letters.push(LAM);
+            letters.push(from_table(alef));
         } else {
             letters.push(c);
         }
@@ -163,11 +171,11 @@ fn to_letters(text: &[char]) -> Vec<char> {
 /// The presentation form of a letter that joins the letters before and
 /// after it as given, or the letter itself if it has no such form.
 fn letter_form(c: char, joins_prev: bool, joins_next: bool) -> char {
-    let Some(Ok(i)) = key(c).map(|unit| LETTER_FORMS.binary_search_by_key(&unit, |&(letter, _)| letter)) else {
+    let Some(forms) = lookup_letter(c) else {
         return c;
     };
     // Isolated, final, initial, medial.
-    match LETTER_FORMS[i].1[usize::from(joins_prev) + 2 * usize::from(joins_next)] {
+    match forms[usize::from(joins_prev) + 2 * usize::from(joins_next)] {
         0 => c,
         form => from_table(form),
     }

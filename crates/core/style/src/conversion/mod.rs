@@ -20,6 +20,7 @@ pub(crate) mod geojson_options;
 pub(crate) mod image;
 mod json_conversion;
 mod json_type;
+pub mod json_write;
 pub(crate) mod position;
 pub(crate) mod rotation;
 pub(crate) mod source;

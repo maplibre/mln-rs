@@ -203,11 +203,10 @@ pub(crate) fn add_line(
     scratch.triangles.clear();
     Strip { vertices, progress, first, triangles: &mut scratch.triangles, last: [None; 2], distance: 0.0, clip }
         .add_line(points, options);
-    let mesh = scratch.triangles.iter().copied();
     if clip.is_some() {
-        triangles.add(&mut WithProgress { vertices, progress }, first, mesh);
+        triangles.add_slice(&mut WithProgress { vertices, progress }, first, &scratch.triangles);
     } else {
-        triangles.add(vertices, first, mesh);
+        triangles.add_slice(vertices, first, &scratch.triangles);
     }
 }
 
@@ -269,6 +268,7 @@ impl Turn {
     /// [`MAX_OFFSET_MITER_LENGTH`] and easing back to `normal` past
     /// [`OFFSET_FALLBACK`]. Where the line goes straight on, or ends, that's
     /// the segment's normal.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn offset(&self, normal: DVec2) -> DVec2 {
         if self.miter_length <= OFFSET_FALLBACK.0 {
             return self.miter_offset();
@@ -509,6 +509,7 @@ impl Strip<'_> {
     /// `normal`, and moved back along the line by `end_left` and `end_right`
     /// times the extrusion: forward for a negative one. `line-offset` moves
     /// the left vertex along `offset` and the right one along its opposite.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn add_pair(
         &mut self,
         at: Point<i16>,
@@ -519,24 +520,28 @@ impl Strip<'_> {
         round: VertexRound,
     ) {
         let along = normal.perp();
-        for (extrude, offset, side) in [
-            (normal - along * end_left, offset, VertexSide::Left),
-            (-normal - along * end_right, -offset, VertexSide::Right),
-        ] {
-            let vertex = self.push(at, extrude, offset, round, side);
-            self.last = [self.last[1], Some(vertex)];
-        }
+        loop {
+            for (extrude, offset, side) in [
+                (normal - along * end_left, offset, VertexSide::Left),
+                (-normal - along * end_right, -offset, VertexSide::Right),
+            ] {
+                let vertex = self.push(at, extrude, offset, round, side);
+                self.last = [self.last[1], Some(vertex)];
+            }
 
-        // Past the most distance the buffer holds, the distance starts over
-        // at zero, at a pair of vertices of its own.
-        if self.clip.is_none() && self.distance > MAX_LINE_DISTANCE / 2.0 {
-            self.distance = 0.0;
-            self.add_pair(at, normal, offset, end_left, end_right, round);
+            // Past the most distance the buffer holds, the distance starts over
+            // at zero, at a pair of vertices of its own.
+            if self.clip.is_none() && self.distance > MAX_LINE_DISTANCE / 2.0 {
+                self.distance = 0.0;
+                continue;
+            }
+            break;
         }
     }
 
     /// Pushes a vertex, makes a triangle of it and the strip's last two,
     /// and returns its index in the line.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn push(&mut self, at: Point<i16>, extrude: DVec2, offset: DVec2, round: VertexRound, side: VertexSide) -> u32 {
         let distance = match self.clip {
             // The fraction of the whole line, in the buffer's range.
@@ -573,7 +578,11 @@ fn distance(a: Point<i16>, b: Point<i16>) -> f64 {
 
 /// The length of `line` in tile units.
 pub(crate) fn line_length(line: &[Point<i16>]) -> f64 {
-    line.windows(2).map(|segment| distance(segment[0], segment[1])).sum()
+    let mut length = 0.0;
+    for segment in line.windows(2) {
+        length += distance(segment[0], segment[1]);
+    }
+    length
 }
 
 /// The unit normal of the segment from `a` to `b`.

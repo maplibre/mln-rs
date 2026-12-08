@@ -5,8 +5,6 @@
 //! their data.
 
 use mln_gfx::gpu::{BufferId, BufferUsage, Gpu, GpuError};
-#[cfg(target_family = "wasm")]
-use mln_wire::host_bytes::HostBytes;
 
 use crate::draw::buffer::Buffer;
 use crate::draw::context::Context;
@@ -14,18 +12,9 @@ use crate::draw::owned::Held;
 use crate::draw::resources::Device;
 pub(crate) use crate::draw::store::IndexBuffer;
 
-/// The indexes before their upload.
-enum IndexData {
-    Vec(Vec<u16>),
-    /// The indexes in the JS array they arrived in, which the upload
-    /// writes from there.
-    #[cfg(target_family = "wasm")]
-    Host(HostBytes),
-}
-
 /// Where the indexes are.
 enum Place {
-    Data(IndexData),
+    Data(Vec<u16>),
     Buffer(Buffer),
 }
 
@@ -40,15 +29,7 @@ impl Indexes {
     /// Indexes holding `indexes`.
     #[must_use]
     pub(crate) fn new(indexes: Vec<u16>) -> Indexes {
-        Indexes { len: indexes.len(), place: Place::Data(IndexData::Vec(indexes)) }
-    }
-
-    /// Indexes holding the indexes in a JS array.
-    #[cfg(target_family = "wasm")]
-    #[must_use]
-    pub(crate) fn from_host(indexes: HostBytes) -> Indexes {
-        debug_assert!(indexes.len().is_multiple_of(size_of::<u16>()));
-        Indexes { len: indexes.len() / size_of::<u16>(), place: Place::Data(IndexData::Host(indexes)) }
+        Indexes { len: indexes.len(), place: Place::Data(indexes) }
     }
 
     /// The number of indexes, which stays once the upload freed them.
@@ -76,14 +57,10 @@ impl Indexes {
     /// they have one, and frees them. Indexes that fail to upload stay for
     /// the next try.
     pub(crate) fn upload(&mut self, gpu: &mut dyn Gpu, device: &mut Device) -> Result<(), GpuError> {
-        let Place::Data(data) = &self.place else {
+        let Place::Data(indexes) = &self.place else {
             return Ok(());
         };
-        let buffer = match data {
-            IndexData::Vec(indexes) => device.buffer(gpu, BufferUsage::Index, bytemuck::cast_slice(indexes))?,
-            #[cfg(target_family = "wasm")]
-            IndexData::Host(bytes) => device.buffer_from_host(gpu, BufferUsage::Index, bytes)?,
-        };
+        let buffer = device.buffer(gpu, BufferUsage::Index, bytemuck::cast_slice(indexes))?;
         self.place = Place::Buffer(buffer);
         Ok(())
     }

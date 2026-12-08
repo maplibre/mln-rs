@@ -1,7 +1,10 @@
+#[cfg(not(target_family = "wasm"))]
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::PathBuf;
+#[cfg(not(target_family = "wasm"))]
 use std::sync::Arc;
 
+#[cfg(not(target_family = "wasm"))]
 use crate::storage::response::{Reason, ResourceError, Response};
 
 /// The path bytes as they are (POSIX paths are bytes; on other platforms
@@ -20,6 +23,7 @@ pub(crate) fn path_from_utf8(path: &[u8]) -> Result<PathBuf, String> {
 }
 
 /// The file at `path`, read as [`read_range`] reads it.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn read_file(path: &std::path::Path, data_range: Option<(u64, u64)>) -> io::Result<Vec<u8>> {
     read_range(std::fs::File::open(path)?, data_range)
 }
@@ -29,6 +33,7 @@ pub(crate) fn read_file(path: &std::path::Path, data_range: Option<(u64, u64)>) 
 /// bytes up to the end, and one that starts at or past the end, or ends
 /// before it starts, fails with [`io::ErrorKind::InvalidInput`]. `file` is
 /// an open file, or anything else that reads and seeks like one.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn read_range(mut file: impl Read + Seek, data_range: Option<(u64, u64)>) -> io::Result<Vec<u8>> {
     let mut data = Vec::new();
     let Some((first, last)) = data_range else {
@@ -54,6 +59,7 @@ pub(crate) fn read_range(mut file: impl Read + Seek, data_range: Option<(u64, u6
 
 /// The file at `path`, or `data_range`'s bytes of it, or the error that
 /// reading it ran into.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn local_file_response(path: &[u8], data_range: Option<(u64, u64)>) -> Response {
     let mut response = Response::new();
     let path_display = String::from_utf8_lossy(path).into_owned();

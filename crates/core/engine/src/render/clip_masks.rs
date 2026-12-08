@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use mln_gfx::gpu::{
     BindGroupEntry, BindingsDesc, BindingsId, BufferSlice, BufferUsage, DepthState, Draw, DynamicState, FixedState,
     GeometryDesc, GeometryId, Gpu, GpuError, PipelineId, PipelineKey, Scissor, ShaderId, ShaderKey, StencilState,
@@ -63,7 +61,7 @@ impl Mesh {
         match made {
             Ok((vertices, indices)) => Some(Mesh { vertices, indices, index_count, geometry: None }),
             Err(error) => {
-                context.fail(format!("Making a clipping mask's mesh failed: {error}"));
+                context.fail(crate::eng_msg!("Making a clipping mask's mesh failed: {error}"));
                 None
             }
         }
@@ -96,10 +94,10 @@ pub(crate) struct ClipMasks {
     shader: Option<ShaderKey>,
     shader_id: Option<ShaderId>,
     /// The meshes of the masks.
-    meshes: BTreeMap<MeshKey, Mesh>,
+    meshes: Vec<(MeshKey, Mesh)>,
     /// Each tile's slot of `projections` and the keys of its meshes: on the
     /// globe with a border and then without, elsewhere the square twice.
-    masks: BTreeMap<UnwrappedTileID, (usize, [MeshKey; 2])>,
+    masks: mln_style::collections::VecMap<UnwrappedTileID, (usize, [MeshKey; 2])>,
     /// The masks' projections, each at an offset the GPU can bind, in the
     /// order of their tiles: one write a frame.
     projections: Option<Buffer>,
@@ -117,13 +115,14 @@ impl ClipMasks {
     /// Makes and uploads the masks of `tiles`, sorted and without repeats,
     /// that `projection` projects, and drops the others. Each mask is drawn
     /// over the area that `projection` gives its tile.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn update(
         &mut self,
         gpu: &mut dyn Gpu,
         context: &mut Context,
         globe: bool,
         tiles: &[UnwrappedTileID],
-        projection: impl Fn(&UnwrappedTileID) -> ProjectionUBO,
+        projection: &dyn Fn(&UnwrappedTileID) -> ProjectionUBO,
     ) {
         if globe != self.globe {
             *self = ClipMasks { globe, ..ClipMasks::default() };
@@ -155,13 +154,14 @@ impl ClipMasks {
             }
             let keys = if globe {
                 let canonical = &tile.canonical;
-                [true, false]
-                    .map(|borders| (canonical.z, canonical.y == 0, canonical.y == (1u32 << canonical.z) - 1, borders))
+                let top = canonical.y == 0;
+                let bottom = canonical.y == (1u32 << canonical.z) - 1;
+                [(canonical.z, top, bottom, true), (canonical.z, top, bottom, false)]
             } else {
                 [SQUARE; 2]
             };
             for key in keys {
-                if self.meshes.contains_key(&key) {
+                if self.meshes.iter().any(|(k, _)| *k == key) {
                     continue;
                 }
                 let mesh = if globe {
@@ -173,7 +173,7 @@ impl ClipMasks {
                     Mesh::new(gpu, context, &RenderStaticData::tile_vertices(), &indices)
                 };
                 if let Some(mesh) = mesh {
-                    self.meshes.insert(key, mesh);
+                    self.meshes.push((key, mesh));
                 }
             }
             self.masks.insert(*tile, (slot, keys));
@@ -181,7 +181,7 @@ impl ClipMasks {
         // Those of the tiles gone go with them.
         if tiles_gone {
             let masks = &self.masks;
-            self.meshes.retain(|key, _| masks.values().any(|(_, keys)| keys.contains(key)));
+            self.meshes.retain(|(key, _)| masks.values().any(|(_, keys)| keys.contains(key)));
         }
         if context.device().write_uniforms(gpu, &mut self.projections, &self.bytes, false) {
             self.bindings.clear();
@@ -200,7 +200,7 @@ impl ClipMasks {
         context: &mut Context,
     ) {
         if let Err(error) = self.draw_in(gpu, masks, target, context) {
-            context.fail(format!("Drawing the clipping masks failed: {error}"));
+            context.fail(crate::eng_msg!("Drawing the clipping masks failed: {error}"));
         }
     }
 
@@ -300,7 +300,7 @@ impl ClipMasks {
                     debug_assert!(false, "no clipping mask for {tile:?}");
                     continue;
                 };
-                let Some(mesh) = self.meshes.get_mut(&keys[pass]) else {
+                let Some((_, mesh)) = self.meshes.iter_mut().find(|(k, _)| *k == keys[pass]) else {
                     continue;
                 };
                 let geometry = mesh.geometry(gpu, context, shader_id)?;

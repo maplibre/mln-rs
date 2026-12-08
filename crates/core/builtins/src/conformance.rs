@@ -241,7 +241,7 @@ pub fn clip_mask_and_background(gpu: &mut impl Gpu) -> Result<(), GpuError> {
         shader: frame.background_shader,
         entries: &frame.mask_entries,
     });
-    assert!(matches!(unbound, Err(GpuError::Invalid(_))), "bindings without the shader's buffers");
+    assert!(unbound.as_ref().is_err_and(GpuError::is_invalid), "bindings without the shader's buffers");
     Ok(())
 }
 
@@ -484,7 +484,7 @@ pub fn imported_textures<G: Gpu>(
     gpu.destroy(ResourceId::Texture(imported_depth_stencil))?;
     gpu.flush(true)?;
     let gone = gpu.begin_pass(&frame_pass(imported_color, imported_depth_stencil));
-    assert!(matches!(gone, Err(GpuError::UnknownId("texture"))), "a pass into destroyed imports");
+    assert!(gone.as_ref().is_err_and(|e| e.is_unknown_id(Some("texture"))), "a pass into destroyed imports");
 
     let (color, depth_stencil) = (import(gpu, color)?, import(gpu, depth_stencil)?);
     check_clipped(&read(gpu, color)?);

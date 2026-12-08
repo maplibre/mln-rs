@@ -25,7 +25,6 @@
 // The core runs on a thread of its own, except in the browser, where the
 // host's pump runs its queue (`OnlineFileSource::local`).
 
-use std::collections::VecDeque;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 #[cfg(test)]
@@ -36,10 +35,10 @@ use std::time::Duration;
 use mln_style::collections::VecMap;
 use mln_style::sort;
 use mln_style::time::Instant;
-#[cfg(not(target_family = "wasm"))]
-use parking_lot::Mutex;
 
 use crate::exec::queue::{Queue, TimedTask};
+#[cfg(not(target_family = "wasm"))]
+use crate::exec::sync::Mutex;
 use crate::log_target;
 use crate::storage::chrono::{Timestamp, now};
 use crate::storage::constants::{ASSET_PROTOCOL, DEFAULT_MAXIMUM_CONCURRENT_REQUESTS, FILE_PROTOCOL};
@@ -117,7 +116,7 @@ fn start_key(priority: Priority, order: &RequestOrder) -> (bool, u32) {
 /// started to wait.
 #[derive(Default)]
 struct PendingRequests {
-    requests: VecDeque<PendingRequest>,
+    requests: Vec<PendingRequest>,
 }
 
 struct PendingRequest {
@@ -128,25 +127,30 @@ struct PendingRequest {
 
 impl PendingRequests {
     fn remove(&mut self, id: u64) {
-        self.requests.retain(|request| request.id != id);
+        if let Some(pos) = self.requests.iter().position(|request| request.id == id) {
+            self.requests.remove(pos);
+        }
     }
 
     /// Removes the requests that `joins` picks, in the order they started
     /// to wait.
     fn take(&mut self, mut joins: impl FnMut(u64) -> bool) -> Vec<u64> {
         let mut taken = Vec::new();
-        self.requests.retain(|request| {
-            let join = joins(request.id);
-            if join {
-                taken.push(request.id);
+        let mut i = 0;
+        while i < self.requests.len() {
+            let id = self.requests[i].id;
+            if joins(id) {
+                taken.push(id);
+                self.requests.remove(i);
+            } else {
+                i += 1;
             }
-            !join
-        });
+        }
         taken
     }
 
     fn insert(&mut self, id: u64, resource: &Resource) {
-        self.requests.push_back(PendingRequest { id, priority: resource.priority, order: resource.order.clone() });
+        self.requests.push(PendingRequest { id, priority: resource.priority, order: resource.order.clone() });
     }
 
     /// Removes the request to start next: the one with the lowest
@@ -157,12 +161,46 @@ impl PendingRequests {
         // `min_by_key` returns the first of equal elements.
         let (index, _) =
             self.requests.iter().enumerate().min_by_key(|(_, request)| start_key(request.priority, &request.order))?;
-        self.requests.remove(index).map(|request| request.id)
+        Some(self.requests.remove(index).id)
     }
 
     fn contains(&self, id: u64) -> bool {
         self.requests.iter().any(|request| request.id == id)
     }
+}
+
+/// All tasks posted to an [`OnlineQueue`], dispatched through one concrete
+/// enum instead of per-call closure monomorphizations.
+enum OnlineTask {
+    Request {
+        id: u64,
+        resource: Box<Resource>,
+        responder: Responder,
+    },
+    Cancel(u64),
+    Transformed {
+        id: u64,
+        generation: u64,
+        result: TransformResult,
+    },
+    Transferred {
+        generation: u64,
+        response: Box<Response>,
+    },
+    DeadlinePassed(u64),
+    Reachable,
+    #[cfg(test)]
+    SetMaximumConcurrentRequests(u32),
+    SetResourceTransform(Option<ResourceTransform>),
+    SetHttpHeaderTransform(HttpHeaderTransform),
+}
+
+fn post_online(queue: &OnlineQueue, task: OnlineTask) {
+    queue.post(move |core| core.dispatch(task));
+}
+
+fn post_online_at(queue: &OnlineQueue, deadline: Instant, task: OnlineTask) -> TimedTask {
+    queue.post_at(deadline, move |core| core.dispatch(task))
 }
 
 /// The URL without its query string.
@@ -233,6 +271,24 @@ pub struct OnlineCore {
 }
 
 impl OnlineCore {
+    fn dispatch(&mut self, task: OnlineTask) {
+        match task {
+            OnlineTask::Request { id, resource, responder } => self.request(id, *resource, responder),
+            OnlineTask::Cancel(id) => self.cancel(id),
+            OnlineTask::Transformed { id, generation, result } => self.transformed(id, generation, result),
+            OnlineTask::Transferred { generation, response } => self.transferred(generation, &response),
+            OnlineTask::DeadlinePassed(id) => self.deadline_passed(id),
+            OnlineTask::Reachable => {
+                self.reachable.store(false, Ordering::SeqCst);
+                self.network_is_reachable_again();
+            }
+            #[cfg(test)]
+            OnlineTask::SetMaximumConcurrentRequests(maximum) => self.maximum_concurrent_requests = maximum,
+            OnlineTask::SetResourceTransform(transform) => self.resource_transform = transform,
+            OnlineTask::SetHttpHeaderTransform(transform) => self.http_file_source.set_http_header_transform(transform),
+        }
+    }
+
     fn next_generation(&mut self) -> u64 {
         self.generation += 1;
         self.generation
@@ -313,7 +369,7 @@ impl OnlineCore {
             kind,
             &url,
             Box::new(move |result: TransformResult| {
-                queue.post(move |core| core.transformed(id, generation, result));
+                post_online(&queue, OnlineTask::Transformed { id, generation, result });
             }),
         );
     }
@@ -345,7 +401,9 @@ impl OnlineCore {
         if let Some(generation) = req.transfer
             && let Some(transfer) = self.transfers.get_mut(&generation)
         {
-            transfer.waiters.retain(|&waiter| waiter != id);
+            if let Some(pos) = transfer.waiters.iter().position(|&waiter| waiter == id) {
+                transfer.waiters.remove(pos);
+            }
             if transfer.waiters.is_empty() {
                 self.transfers.remove(&generation);
                 self.activate_pending_requests();
@@ -389,7 +447,10 @@ impl OnlineCore {
     fn activate_request(&mut self, id: u64) {
         if !self.online {
             let mut response = Response::new();
-            response.error = Some(Box::new(ResourceError::new(Reason::Connection, "Online connectivity is disabled.")));
+            response.error = Some(Box::new(ResourceError::new(
+                Reason::Connection,
+                crate::eng_msg!("Online connectivity is disabled."),
+            )));
             self.completed(id, response);
             return;
         }
@@ -397,7 +458,7 @@ impl OnlineCore {
         let queue = self.queue.clone();
         let Some(req) = self.requests.get_mut(&id) else { return };
         let (request, responder) = Request::new(move |response: Response| {
-            queue.post(move |core| core.transferred(generation, &response));
+            post_online(&queue, OnlineTask::Transferred { generation, response: Box::new(response) });
         });
         req.transfer = Some(generation);
         self.http_file_source.start(&req.resource, responder);
@@ -463,8 +524,10 @@ impl OnlineCore {
                     || resource.prior_modified.is_some());
             if !has_copy {
                 let mut error = Response::new();
-                error.error =
-                    Some(Box::new(ResourceError::new(Reason::Connection, "Online connectivity is disabled.")));
+                error.error = Some(Box::new(ResourceError::new(
+                    Reason::Connection,
+                    crate::eng_msg!("Online connectivity is disabled."),
+                )));
                 req.responder.send(error);
             }
             return;
@@ -512,7 +575,7 @@ impl OnlineCore {
 
         // A deadline past what `Instant` can hold never comes.
         if let Some(due) = now.checked_add(timeout) {
-            req.timer = Some(self.queue.post_at(due, move |core| core.deadline_passed(id)));
+            req.timer = Some(post_online_at(&self.queue, due, OnlineTask::DeadlinePassed(id)));
         }
     }
 
@@ -520,7 +583,7 @@ impl OnlineCore {
         let Some(req) = self.requests.get_mut(&id) else { return };
         if let Some(error) = &response.error {
             if error.reason == Reason::NotFound {
-                tracing::error!(
+                crate::log_error!(
                     target: log_target::GENERAL,
                     url = %sanitize_url(&req.resource.url),
                     "The resource wasn't found"
@@ -673,10 +736,7 @@ impl OnlineFileSource {
             let (queue, reachable) = (queue.clone(), Arc::clone(&reachable));
             network.subscribe(move || {
                 if !reachable.swap(true, Ordering::SeqCst) {
-                    queue.post(|core| {
-                        core.reachable.store(false, Ordering::SeqCst);
-                        core.network_is_reachable_again();
-                    });
+                    post_online(&queue, OnlineTask::Reachable);
                 }
             })
         };
@@ -732,18 +792,18 @@ impl OnlineFileSource {
     #[cfg(test)]
     pub(crate) fn set_maximum_concurrent_requests(&self, maximum: u32) {
         self.maximum_concurrent_requests.store(maximum, Ordering::Relaxed);
-        self.queue.post(move |core| core.maximum_concurrent_requests = maximum);
+        post_online(&self.queue, OnlineTask::SetMaximumConcurrentRequests(maximum));
     }
 
     /// Rewrites the URLs of requests before they load, or stops rewriting
     /// them for `None`.
     pub fn set_resource_transform(&self, transform: Option<ResourceTransform>) {
-        self.queue.post(move |core| core.resource_transform = transform);
+        post_online(&self.queue, OnlineTask::SetResourceTransform(transform));
     }
 
     /// Sets the headers to add to each transfer.
     pub fn set_http_header_transform(&self, transform: HttpHeaderTransform) {
-        self.queue.post(move |core| core.http_file_source.set_http_header_transform(transform));
+        post_online(&self.queue, OnlineTask::SetHttpHeaderTransform(transform));
     }
 
     /// Whether a thread, or the caller, runs the source's core.
@@ -796,16 +856,18 @@ impl FileSource for OnlineFileSource {
     fn load(&self, resource: &Resource, responder: Responder) {
         if !self.is_running() {
             let mut response = Response::new();
-            response.error =
-                Some(Box::new(ResourceError::new(Reason::Other, "The online file source's thread isn't running.")));
+            response.error = Some(Box::new(ResourceError::new(
+                Reason::Other,
+                crate::eng_msg!("The online file source's thread isn't running."),
+            )));
             responder.send(response);
             return;
         }
         let id = self.next_request_id.fetch_add(1, Ordering::Relaxed);
         let queue = self.queue.clone();
-        responder.on_cancel(move || queue.post(move |core| core.cancel(id)));
-        let resource = resource.clone();
-        self.queue.post(move |core| core.request(id, resource, responder));
+        responder.on_cancel(move || post_online(&queue, OnlineTask::Cancel(id)));
+        let resource = Box::new(resource.clone());
+        post_online(&self.queue, OnlineTask::Request { id, resource, responder });
     }
 
     fn can_request(&self, resource: &Resource) -> bool {

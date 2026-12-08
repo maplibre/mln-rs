@@ -18,12 +18,12 @@ use mln_style::layer::{ErasedLayerStyle, LayerStyle};
 use mln_style::property::evaluation::PropertyEvaluationParameters;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::VisibilityType;
-use parking_lot::Mutex;
 
 use crate::Registry;
 use crate::camera::View;
 use crate::draw::dynamic_texture_atlas::DynamicTextureAtlas;
 use crate::draw::identity::SimpleIdentity;
+use crate::exec::sync::Mutex;
 use crate::image::image_store::{ImageMap, ImageType};
 use crate::layer::bucket::{Bucket, ErasedBucket, LayerFeatureStates};
 use crate::layer::layer_type::{ErasedEvaluatedLayer, EvaluatedLayer};
@@ -128,7 +128,7 @@ impl TileLayout {
                 font_faces: style_font_faces(style.font_faces().map(|faces| &**faces), None),
                 glyph_pbfs: !style.glyph_url().is_empty(),
                 world: style.world(),
-                layer_groups: std::sync::OnceLock::new(),
+                layer_groups: crate::exec::sync::OnceLock::new(),
             }),
             available_images: Arc::new(style.images().iter().map(|image| image.id.clone()).collect()),
             params: LayoutParams {

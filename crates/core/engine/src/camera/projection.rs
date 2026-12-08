@@ -2,6 +2,7 @@ use glam::{DMat4, DVec2, DVec3, DVec4};
 use mln_style::constants;
 use mln_style::geometry::Point;
 
+use crate::camera::mat::dmat4_mul_vec4;
 use crate::camera::vertical_perspective_projection::VerticalPerspectiveProjection;
 use crate::camera::view::View;
 use crate::geo::projection::Projection as WebMercator;
@@ -48,7 +49,12 @@ pub(crate) fn mercator_tile_matrix(tile_id: &UnwrappedTileID, scale: f64) -> DMa
     let x = (i64::from(tile_id.canonical.x) + i64::from(tile_id.wrap) * tile_scale as i64) as f64 * s;
     let y = i64::from(tile_id.canonical.y) as f64 * s;
     let unit = s / f64::from(constants::EXTENT);
-    DMat4::from_translation(DVec3::new(x, y, 0.0)) * DMat4::from_scale(DVec3::new(unit, unit, 1.0))
+    DMat4::from_cols(
+        DVec4::new(unit, 0.0, 0.0, 0.0),
+        DVec4::new(0.0, unit, 0.0, 0.0),
+        DVec4::Z,
+        DVec4::new(x, y, 0.0, 1.0),
+    )
 }
 
 /// The Mercator extent of a tile, the same on every projection.
@@ -106,7 +112,7 @@ impl Projection {
     ) -> ProjectedTilePoint {
         match self {
             Projection::Mercator => {
-                let pos = data.main_matrix * DVec4::new(point.x, point.y, elevation, 1.0);
+                let pos = dmat4_mul_vec4(&data.main_matrix, DVec4::new(point.x, point.y, elevation, 1.0));
                 ProjectedTilePoint {
                     point: Point::new(pos.x / pos.w, pos.y / pos.w),
                     signed_distance_from_camera: pos.w,

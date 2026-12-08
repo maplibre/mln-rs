@@ -4,15 +4,24 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(not(target_family = "wasm"))]
 use geojson::{GeoJson, GeometryValue};
+#[cfg(target_family = "wasm")]
+use mln_builtins::sources::geojson::{GeoJSONData, create_geojson_data_from_features_in, set_data};
+#[cfg(not(target_family = "wasm"))]
 use mln_builtins::sources::geojson::{GeoJSONData, create_geojson_data_in, set_data};
 use mln_builtins::sources::image::set_image;
 use mln_style::bitmap::PremultipliedImage;
+#[cfg(target_family = "wasm")]
+use mln_style::collections::VecMap as UpdateMap;
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::Functions;
+#[cfg(target_family = "wasm")]
+use mln_style::feature::geojson::ParsedGeoJson;
 use mln_style::geo::{LatLng, LatLngBounds};
-use mln_style::hash::HashMap;
+#[cfg(not(target_family = "wasm"))]
+use mln_style::hash::HashMap as UpdateMap;
 use mln_style::image::StyleImage;
 use mln_style::range::Range;
 use mln_style::source::SourceData;
@@ -22,8 +31,14 @@ use mln_style::tileset::{RasterEncoding, Scheme, VectorEncoding};
 use mln_style::{Edit, HostTransitionSettings, PropertyTransition, Source, SourceInstance};
 
 use crate::completion::{Completion, Resolver};
-use crate::map::{Applied, Map, MapEntry, MapId, apply_command, flush, missing_map, style_not_loaded};
-use crate::runtime::{Background, Outbox, RuntimeCore, post};
+#[cfg(not(target_family = "wasm"))]
+use crate::completion::{ResolverInner, box_result};
+use crate::map::{Applied, Map, MapEntry, MapId, flush, style_not_loaded};
+#[cfg(not(target_family = "wasm"))]
+use crate::map::{MapOp, OpOutcome};
+#[cfg(not(target_family = "wasm"))]
+use crate::runtime::{Background, RuntimeTask, post_task};
+use crate::runtime::{Outbox, RuntimeCore};
 
 /// The tiles that a source lists in the style itself, rather than at a URL.
 #[derive(Clone, Debug, PartialEq)]
@@ -94,22 +109,22 @@ impl GeoJsonSourceOptions {
         // Tiling stops at zoom 24, and a cluster ID holds its zoom level plus
         // one in five bits.
         if self.max_zoom > 24 {
-            return Err(Error::invalid_argument("max_zoom must be an integer within [0, 24]"));
+            return Err(crate::rt_err!(InvalidArgument, "max_zoom must be an integer within [0, 24]"));
         }
         if self.cluster_max_zoom > 30 {
-            return Err(Error::invalid_argument("cluster_max_zoom must be an integer within [0, 30]"));
+            return Err(crate::rt_err!(InvalidArgument, "cluster_max_zoom must be an integer within [0, 30]"));
         }
         if self.min_zoom > self.max_zoom {
-            return Err(Error::invalid_argument("min_zoom must be less than or equal to max_zoom"));
+            return Err(crate::rt_err!(InvalidArgument, "min_zoom must be less than or equal to max_zoom"));
         }
         if !self.tolerance.is_finite() || self.tolerance < 0.0 {
-            return Err(Error::invalid_argument("tolerance must be finite and non-negative"));
+            return Err(crate::rt_err!(InvalidArgument, "tolerance must be finite and non-negative"));
         }
         if self.buffer > 512 {
-            return Err(Error::invalid_argument("buffer must be at most 512"));
+            return Err(crate::rt_err!(InvalidArgument, "buffer must be at most 512"));
         }
         if self.cluster_radius > 4095 {
-            return Err(Error::invalid_argument("cluster_radius must be at most 4095"));
+            return Err(crate::rt_err!(InvalidArgument, "cluster_radius must be at most 4095"));
         }
         Ok(())
     }
@@ -155,19 +170,24 @@ fn parse_cluster_properties(
     json: &str,
     functions: &Arc<Functions>,
 ) -> Result<mln_style::sources::geojson::ClusterProperties, Error> {
-    let value: serde_json::Value = serde_json::from_str(json)
-        .map_err(|error| Error::invalid_argument(format!("cluster_properties is not valid JSON: {error}")))?;
-    if !value.is_object() {
-        return Err(Error::invalid_argument("cluster_properties must contain a JSON object"));
+    let value = mln_style::conversion::json_write::parse_value(json).map_err(|error| {
+        #[cfg(target_family = "wasm")]
+        let _ = error;
+        crate::rt_err!(InvalidArgument, "cluster_properties is not valid JSON: {error}")
+    })?;
+    if !matches!(value, mln_style::feature::Value::Object(_)) {
+        return Err(crate::rt_err!(InvalidArgument, "cluster_properties must contain a JSON object"));
     }
-    let wrapper = serde_json::json!({ "clusterProperties": value });
+    let mut wrapper_obj = mln_style::feature::ValueObject::new();
+    wrapper_obj.insert("clusterProperties".to_owned(), value);
+    let wrapper = mln_style::feature::Value::Object(wrapper_obj);
     let mut error = mln_style::conversion::Error::default();
     let options = mln_style::conversion::convert_geojson_options(
         &mln_style::conversion::Convertible::from(&wrapper),
         functions,
         &mut error,
     )
-    .ok_or_else(|| Error::invalid_argument(format!("GeoJSON source options: {}", error.message)))?;
+    .ok_or_else(|| crate::rt_err!(InvalidArgument, "GeoJSON source options: {}", error.message))?;
     Ok(options.cluster_properties)
 }
 
@@ -208,6 +228,11 @@ pub struct LayerInfo {
     pub visible: bool,
 }
 
+#[cfg(not(target_family = "wasm"))]
+type PendingGeoJson = GeoJson;
+#[cfg(target_family = "wasm")]
+type PendingGeoJson = ParsedGeoJson;
+
 /// GeoJSON data for one source: the data being built, and the newest data
 /// that waits to follow it.
 struct GeoJsonUpdate {
@@ -218,12 +243,12 @@ struct GeoJsonUpdate {
     /// resolves when the data is installed or when something replaced the
     /// source's data first.
     building: Option<(u64, Resolver<Applied>)>,
-    waiting: Option<(GeoJson, Resolver<Applied>)>,
+    waiting: Option<(PendingGeoJson, Resolver<Applied>)>,
 }
 
 /// The GeoJSON sources whose new data is still being built, by source ID.
 #[derive(Default)]
-pub(crate) struct GeoJsonUpdates(HashMap<String, GeoJsonUpdate>);
+pub(crate) struct GeoJsonUpdates(UpdateMap<String, GeoJsonUpdate>);
 
 /// Cancels the GeoJSON data that waits for sources that left the style.
 pub(crate) fn reconcile(entry: &mut MapEntry, outbox: &mut Outbox) {
@@ -232,7 +257,7 @@ pub(crate) fn reconcile(entry: &mut MapEntry, outbox: &mut Outbox) {
         if map.source(id).is_some_and(|found| found.instance() == update.instance) {
             return true;
         }
-        let cancelled = || Err(Error::cancelled("the source left the style before its data was ready"));
+        let cancelled = || Err(crate::rt_err!(Cancelled, "the source left the style before its data was ready"));
         if let Some((_, resolver)) = update.building.take() {
             outbox.resolve(resolver, cancelled());
         }
@@ -246,8 +271,8 @@ pub(crate) fn reconcile(entry: &mut MapEntry, outbox: &mut Outbox) {
 /// Cancels the GeoJSON data that waits for a released map's sources, before
 /// its release completes.
 pub(crate) fn release(entry: &mut MapEntry, outbox: &mut Outbox) {
-    for (_, mut update) in entry.geojson_updates.0.drain() {
-        let cancelled = || Err(Error::cancelled("the map was released before the data was ready"));
+    for (_, mut update) in std::mem::take(&mut entry.geojson_updates.0) {
+        let cancelled = || Err(crate::rt_err!(Cancelled, "the map was released before the data was ready"));
         if let Some((_, resolver)) = update.building.take() {
             outbox.resolve(resolver, cancelled());
         }
@@ -257,6 +282,7 @@ pub(crate) fn release(entry: &mut MapEntry, outbox: &mut Outbox) {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn quote(id: &str) -> String {
     format!("\"{id}\"")
 }
@@ -266,7 +292,9 @@ fn require_loaded(map: &mln_engine::map::Map) -> Result<(), Error> {
 }
 
 fn source_not_found(id: &str) -> Error {
-    Error::not_found(format!("source {} does not exist", quote(id)))
+    #[cfg(target_family = "wasm")]
+    let _ = id;
+    crate::rt_err!(NotFound, "source {} does not exist", quote(id))
 }
 
 fn find_source<'a>(map: &'a mln_engine::map::Map, id: &str) -> Result<&'a Source, Error> {
@@ -276,7 +304,9 @@ fn find_source<'a>(map: &'a mln_engine::map::Map, id: &str) -> Result<&'a Source
 /// The error for the source `id`, which isn't `kind`, as in `source "water"
 /// is not a GeoJSON source`.
 fn not_a(id: &str, kind: &str) -> Error {
-    Error::invalid_argument(format!("source {} is not {kind}", quote(id)))
+    #[cfg(target_family = "wasm")]
+    let _ = (id, kind);
+    crate::rt_err!(InvalidArgument, "source {} is not {kind}", quote(id))
 }
 
 /// The data of the source `id`, a GeoJSON source.
@@ -292,7 +322,7 @@ fn image_data<'a>(map: &'a mln_engine::map::Map, id: &str) -> Result<&'a SourceD
 fn require_new_source(map: &mln_engine::map::Map, id: &str) -> Result<(), Error> {
     require_loaded(map)?;
     if map.source(id).is_some() {
-        return Err(Error::already_exists(format!("source {} already exists", quote(id))));
+        return Err(crate::rt_err!(AlreadyExists, "source {} already exists", quote(id)));
     }
     Ok(())
 }
@@ -302,15 +332,11 @@ fn cluster_properties_json(options: &GeoJSONOptions) -> Option<String> {
     if options.cluster_properties.is_empty() {
         return None;
     }
-    let members = options
-        .cluster_properties
-        .iter()
-        .map(|(key, (map, reduce))| {
-            let pair = mln_style::feature::Value::Array(vec![reduce.serialize(), map.serialize()]);
-            (key.clone(), mln_style::conversion::value_to_json(&pair))
-        })
-        .collect::<serde_json::Map<_, _>>();
-    Some(serde_json::Value::Object(members).to_string())
+    let mut members = mln_style::feature::ValueObject::new();
+    for (key, (map, reduce)) in &options.cluster_properties {
+        members.insert(key.clone(), mln_style::feature::Value::Array(vec![reduce.serialize(), map.serialize()]));
+    }
+    Some(mln_style::conversion::json_write::value_to_string(&mln_style::feature::Value::Object(members)))
 }
 
 /// What the API reports about `source`.
@@ -349,25 +375,35 @@ fn layer_info(layer: &mln_style::Layer) -> LayerInfo {
 }
 
 /// Parses GeoJSON text, on the runtime's thread.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn parse_geojson(json: &str) -> Result<GeoJson, Error> {
-    serde_json::from_str(json).map_err(|error| {
+    mln_style::feature::geojson::parse_str(json).map_err(|error| {
         let what = if error.is_data() { "invalid" } else { "not valid JSON" };
-        Error::invalid_argument(format!("GeoJSON data is {what}: {error}"))
+        crate::rt_err!(InvalidArgument, "GeoJSON data is {what}: {error}")
     })
+}
+
+/// Parses GeoJSON text directly into [`ParsedGeoJson`] on `wasm32`.
+#[cfg(target_family = "wasm")]
+pub(crate) fn parse_geojson(json: &str) -> Result<ParsedGeoJson, Error> {
+    mln_style::feature::geojson::parse_str_direct(json)
+        .map_err(|_error| crate::rt_err!(InvalidArgument, "GeoJSON data is invalid"))
 }
 
 /// Clustering reads a feature collection of points, so a clustered source
 /// refuses other data up front, naming what it found. An empty collection
 /// holds nothing to cluster. The source's filter (`filtered`) may drop the
 /// features that aren't points, so the build checks those it keeps.
+#[cfg(not(target_family = "wasm"))]
 fn check_clusterable(geojson: &GeoJson, filtered: bool) -> Result<(), Error> {
     let features = match geojson {
         GeoJson::FeatureCollection(collection) => &collection.features,
         other => {
             let found = if matches!(other, GeoJson::Feature(_)) { "a single feature" } else { "a bare geometry" };
-            return Err(Error::invalid_argument(format!(
+            return Err(crate::rt_err!(
+                InvalidArgument,
                 "clustered GeoJSON data requires a feature collection; the data is {found}"
-            )));
+            ));
         }
     };
     if filtered {
@@ -376,12 +412,206 @@ fn check_clusterable(geojson: &GeoJson, filtered: bool) -> Result<(), Error> {
     let point = |feature: &geojson::Feature| matches!(&feature.geometry, Some(g) if matches!(g.value, GeometryValue::Point { .. }));
     match features.iter().position(|feature| !point(feature)) {
         None => Ok(()),
-        Some(index) => Err(Error::invalid_argument(format!(
+        Some(index) => Err(crate::rt_err!(
+            InvalidArgument,
             "clustered GeoJSON data requires point geometry on every feature; feature {index} has {} geometry",
             features[index].geometry.as_ref().map_or("no", |g| g.value.type_name())
-        ))),
+        )),
     }
 }
+
+#[cfg(target_family = "wasm")]
+fn check_clusterable(geojson: &ParsedGeoJson, filtered: bool) -> Result<(), Error> {
+    let ParsedGeoJson::FeatureCollection(features) = geojson else {
+        return Err(crate::rt_err!(InvalidArgument, "clustered GeoJSON data requires a feature collection"));
+    };
+    if filtered {
+        return Ok(());
+    }
+    let point =
+        |feature: &mln_style::feature::Feature<f64>| matches!(&feature.geometry, Some(geo_types::Geometry::Point(_)));
+    if features.iter().any(|feature| !point(feature)) {
+        return Err(crate::rt_err!(InvalidArgument, "clustered GeoJSON data requires point geometry on every feature"));
+    }
+    Ok(())
+}
+
+/// Style commands and queries dispatched via [`MapOp::Style`].
+#[cfg(not(target_family = "wasm"))]
+pub(crate) enum StyleOp {
+    SetGlobalStateProperty { name: String, json: String },
+    GlobalState,
+    InvalidateExpressionFunctions(Vec<String>),
+    StyleSource(String),
+    StyleSources,
+    SetStyleSourceVolatile { source_id: String, is_volatile: bool },
+    AddGeoJsonSource { source_id: String, options: Box<GeoJsonSourceOptions> },
+    SetGeoJsonSourceUrl { source_id: String, url: String },
+    SetGeoJsonSourceData { source_id: String, json: String },
+    SetGeoJsonSourceSynchronousTiling { source_id: String, enabled: bool },
+    SetStyleImage(Box<StyleImage>),
+    RemoveStyleImage(String),
+    StyleImage(String),
+    AddImageSource { source_id: String, coordinates: Box<[LatLng; 4]>, image: Box<PremultipliedImage> },
+    SetImageSourceUrl { source_id: String, url: String },
+    SetImageSourceImage { source_id: String, image: Box<PremultipliedImage> },
+    SetImageSourceCoordinates { source_id: String, coordinates: Box<[LatLng; 4]> },
+    ImageSourceCoordinates(String),
+    StyleLayer(String),
+    StyleLayers,
+    MoveStyleLayer { layer_id: String, before_layer_id: Option<String> },
+    SetStyleTransitionOptions { transition: PropertyTransition, host: HostTransitionSettings },
+    StyleTransitionOptions,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl StyleOp {
+    pub(crate) fn needs_background(&self) -> bool {
+        matches!(self, StyleOp::SetGeoJsonSourceData { .. })
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn execute_style_op(
+    entry: &mut MapEntry,
+    id: MapId,
+    op: StyleOp,
+    resolver: &mut Option<ResolverInner>,
+    background: Option<Background>,
+    outbox: &mut Outbox,
+) -> OpOutcome {
+    let map = &mut entry.core;
+    match op {
+        StyleOp::SetGlobalStateProperty { name, json } => {
+            OpOutcome::Applied(map.edit_loaded_style(|style| style.set_global_state_property_json(&name, &json)))
+        }
+        StyleOp::GlobalState => OpOutcome::Value(Ok(Box::new(map.style().global_state_json()))),
+        StyleOp::InvalidateExpressionFunctions(names) => {
+            if names.is_empty() {
+                map.invalidate_expression_functions(None);
+            } else {
+                let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+                map.invalidate_expression_functions(Some(&refs));
+            }
+            OpOutcome::Applied(Ok(()))
+        }
+        StyleOp::StyleSource(source_id) => {
+            OpOutcome::Value(Ok(Box::new(map.source(&source_id).map(|source| source_info(map.registry(), source)))))
+        }
+        StyleOp::StyleSources => {
+            let sources: Vec<SourceInfo> = map.sources().map(|source| source_info(map.registry(), source)).collect();
+            OpOutcome::Value(Ok(Box::new(sources)))
+        }
+        StyleOp::SetStyleSourceVolatile { source_id, is_volatile } => OpOutcome::Applied((|| {
+            require_loaded(map)?;
+            let mut common = *find_source(map, &source_id)?.common();
+            common.volatile = is_volatile;
+            map.edit_style(|style| style.apply(Edit::SetSourceCommon { id: source_id, common }))
+        })()),
+        StyleOp::AddGeoJsonSource { source_id, options } => OpOutcome::Applied((|| {
+            let functions = Arc::clone(map.style().registry().functions());
+            let options = options.into_core(&functions)?;
+            require_new_source(map, &source_id)?;
+            map.add_source(geojson_source(&source_id, Arc::new(options)))
+        })()),
+        StyleOp::SetGeoJsonSourceUrl { source_id, url } => {
+            let result = (|| {
+                require_loaded(&entry.core)?;
+                let edit = GeoJsonSourceType::set_url(source_id.clone(), url);
+                entry.core.edit_style(|style| style.apply(edit))?;
+                if let Some((_, resolver)) =
+                    entry.geojson_updates.0.get_mut(&source_id).and_then(|update| update.waiting.take())
+                {
+                    outbox.resolve(resolver, Err(crate::rt_err!(Cancelled, "the source's URL replaced its data")));
+                }
+                Ok(())
+            })();
+            OpOutcome::Applied(result)
+        }
+        StyleOp::SetGeoJsonSourceData { source_id, json } => {
+            let installed = match (resolver.take(), background) {
+                (Some(resolver), Some(background)) => {
+                    match queue_geojson(
+                        entry,
+                        id,
+                        &source_id,
+                        &json,
+                        Resolver::from_inner(resolver),
+                        background,
+                        outbox,
+                    ) {
+                        Ok(installed) => installed,
+                        Err((error, resolver)) => {
+                            outbox.resolve(resolver, Err(error));
+                            None
+                        }
+                    }
+                }
+                _ => None,
+            };
+            OpOutcome::Deferred(installed)
+        }
+        StyleOp::SetGeoJsonSourceSynchronousTiling { source_id, enabled } => OpOutcome::Applied((|| {
+            require_loaded(map)?;
+            map.edit_style(|style| style.apply(GeoJsonSourceType::set_synchronous(source_id, enabled)))
+        })()),
+        StyleOp::SetStyleImage(image) => {
+            OpOutcome::Applied(map.edit_loaded_style(|style| style.apply(Edit::AddImage(Arc::new(*image)))))
+        }
+        StyleOp::RemoveStyleImage(image_id) => OpOutcome::Applied(map.edit_loaded_style(|style| {
+            if style.image(&image_id).is_none() {
+                return Err(crate::rt_err!(NotFound, "style image {} does not exist", quote(&image_id)));
+            }
+            style.apply(Edit::RemoveImage(image_id))
+        })),
+        StyleOp::StyleImage(image_id) => OpOutcome::Value(Ok(Box::new(map.style().image(&image_id).cloned()))),
+        StyleOp::AddImageSource { source_id, coordinates, image } => OpOutcome::Applied((|| {
+            require_new_source(map, &source_id)?;
+            let options = ImageSourceOptions { url: None, coordinates: *coordinates };
+            let data = SourceData::<ImageSourceType>::with_description(options, Arc::new(*image));
+            map.add_source(Source::new(&source_id, data))
+        })()),
+        StyleOp::SetImageSourceUrl { source_id, url } => OpOutcome::Applied((|| {
+            require_loaded(map)?;
+            map.edit_style(|style| style.apply(ImageSourceType::set_url(source_id, url)))
+        })()),
+        StyleOp::SetImageSourceImage { source_id, image } => OpOutcome::Applied((|| {
+            require_loaded(map)?;
+            map.edit_style(|style| style.apply(set_image(source_id, *image)))
+        })()),
+        StyleOp::SetImageSourceCoordinates { source_id, coordinates } => OpOutcome::Applied((|| {
+            require_loaded(map)?;
+            map.edit_style(|style| style.apply(ImageSourceType::set_coordinates(source_id, *coordinates)))
+        })()),
+        StyleOp::ImageSourceCoordinates(source_id) => {
+            OpOutcome::Value(box_result(image_data(map, &source_id).map(|data| data.options.coordinates)))
+        }
+        StyleOp::StyleLayer(layer_id) => OpOutcome::Value(Ok(Box::new(map.style().layer(&layer_id).map(layer_info)))),
+        StyleOp::StyleLayers => {
+            let layers: Vec<LayerInfo> = map.style().layers().map(layer_info).collect();
+            OpOutcome::Value(Ok(Box::new(layers)))
+        }
+        StyleOp::MoveStyleLayer { layer_id, before_layer_id } => {
+            OpOutcome::Applied(map.edit_loaded_style(|style| style.move_layer(&layer_id, before_layer_id.as_deref())))
+        }
+        StyleOp::SetStyleTransitionOptions { transition, host } => {
+            OpOutcome::Applied(map.edit_loaded_style(|style| set_transition_options(style, transition, host)))
+        }
+        StyleOp::StyleTransitionOptions => OpOutcome::Value(Ok(Box::new(transition_options(map.style())))),
+    }
+}
+
+#[cfg(target_family = "wasm")]
+#[derive(Clone)]
+struct WasmBackground {
+    pool: mln_engine::exec::pool::Pool,
+    runtime: std::sync::Weak<crate::runtime::RuntimeShared>,
+}
+
+#[cfg(target_family = "wasm")]
+type GeoJsonBackground = WasmBackground;
+#[cfg(not(target_family = "wasm"))]
+type GeoJsonBackground = Background;
 
 impl Map {
     // MARK: - Global state
@@ -393,28 +623,53 @@ impl Map {
         name: impl Into<String>,
         json: impl Into<String>,
     ) -> Result<Completion<Applied>, Error> {
-        let (name, json) = (name.into(), json.into());
-        self.command(move |map| map.edit_loaded_style(|style| style.set_global_state_property_json(&name, &json)))
+        let name = name.into();
+        let json = json.into();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::Style(StyleOp::SetGlobalStateProperty { name, json }))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_loaded_style_dyn(&mut |style| style.set_global_state_property_json(&name, &json))
+        }
     }
 
     /// The style's global state as a JSON object.
     pub fn global_state(&self) -> Result<Completion<String>, Error> {
-        self.query(|map| Ok(map.style().global_state_json()))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_op(MapOp::Style(StyleOp::GlobalState)).map(Completion::from_inner)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_query_fn(|entry| Ok(Box::new(entry.core.style().global_state_json()))).map(Completion::from_inner)
+        }
     }
 
     /// Invalidates host-dependent (`Dependency::HOST`) expression functions so
     /// affected layers re-evaluate and affected sources re-lay out. An empty
     /// list invalidates all host-dependent functions.
     pub fn invalidate_expression_functions(&self, names: Vec<String>) -> Result<Completion<Applied>, Error> {
-        self.command(move |map| {
-            if names.is_empty() {
-                map.invalidate_expression_functions(None);
-            } else {
-                let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-                map.invalidate_expression_functions(Some(&refs));
-            }
-            Ok(())
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::Style(StyleOp::InvalidateExpressionFunctions(names)))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_applied(move |entry, _| {
+                if names.is_empty() {
+                    entry.core.invalidate_expression_functions(None);
+                } else {
+                    let mut refs = Vec::with_capacity(names.len());
+                    for name in &names {
+                        refs.push(name.as_str());
+                    }
+                    entry.core.invalidate_expression_functions(Some(&refs));
+                }
+                Ok(())
+            })
+        }
     }
 
     // MARK: - Sources
@@ -422,12 +677,37 @@ impl Map {
     /// A source of the style, or `None` when the style has no such source.
     pub fn style_source(&self, source_id: impl Into<String>) -> Result<Completion<Option<SourceInfo>>, Error> {
         let source_id = source_id.into();
-        self.query(move |map| Ok(map.source(&source_id).map(|source| source_info(map.registry(), source))))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_op(MapOp::Style(StyleOp::StyleSource(source_id))).map(Completion::from_inner)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_query(move |entry| {
+                let map = &entry.core;
+                Ok(map.source(&source_id).map(|source| source_info(map.registry(), source)))
+            })
+        }
     }
 
     /// The style's sources, in style order.
     pub fn style_sources(&self) -> Result<Completion<Vec<SourceInfo>>, Error> {
-        self.query(|map| Ok(map.sources().map(|source| source_info(map.registry(), source)).collect()))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_op(MapOp::Style(StyleOp::StyleSources)).map(Completion::from_inner)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_query_fn(|entry| {
+                let map = &entry.core;
+                let mut sources = Vec::new();
+                for source in map.sources() {
+                    sources.push(source_info(map.registry(), source));
+                }
+                Ok(Box::new(sources))
+            })
+            .map(Completion::from_inner)
+        }
     }
 
     /// Sets whether a source keeps its tiles out of the persistent cache.
@@ -437,22 +717,28 @@ impl Map {
         is_volatile: bool,
     ) -> Result<Completion<Applied>, Error> {
         let source_id = source_id.into();
-        self.command(move |map| {
-            require_loaded(map)?;
-            let mut common = *find_source(map, &source_id)?.common();
-            common.volatile = is_volatile;
-            map.edit_style(|style| style.apply(Edit::SetSourceCommon { id: source_id, common }))
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::Style(StyleOp::SetStyleSourceVolatile { source_id, is_volatile }))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let mut source_id = Some(source_id);
+            self.run_applied(move |entry, _| {
+                let Some(id) = source_id.take() else { return Ok(()) };
+                let map = &mut entry.core;
+                require_loaded(map)?;
+                let mut common = *find_source(map, &id)?.common();
+                common.volatile = is_volatile;
+                crate::map::apply_style_edit(map, false, Edit::SetSourceCommon { id, common })
+            })
+        }
     }
 
     // MARK: - GeoJSON sources
 
     /// Adds a GeoJSON source with no data and `options`, which stay fixed
     /// for as long as the style holds it.
-    ///
-    /// Fails with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for an
-    /// option out of range, and completes with it for cluster properties
-    /// that don't parse.
     pub fn add_geojson_source(
         &self,
         source_id: impl Into<String>,
@@ -460,86 +746,111 @@ impl Map {
     ) -> Result<Completion<Applied>, Error> {
         options.check()?;
         let source_id = source_id.into();
-        self.command(move |map| {
-            let functions = Arc::clone(map.style().registry().functions());
-            let options = options.into_core(&functions)?;
-            require_new_source(map, &source_id)?;
-            map.add_source(geojson_source(&source_id, Arc::new(options)))
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::Style(StyleOp::AddGeoJsonSource { source_id, options: Box::new(options) }))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let mut options = Some(options);
+            self.run_applied(move |entry, _| {
+                let Some(options) = options.take() else { return Ok(()) };
+                let map = &mut entry.core;
+                let functions = Arc::clone(map.style().registry().functions());
+                let options = options.into_core(&functions)?;
+                require_new_source(map, &source_id)?;
+                map.add_source(geojson_source(&source_id, Arc::new(options)))
+            })
+        }
     }
 
-    /// Makes a GeoJSON source load its data from `url`. Data that a
-    /// [`set_geojson_source_data`](Self::set_geojson_source_data) sent before
-    /// and that isn't ready yet is cancelled.
+    /// Makes a GeoJSON source load its data from `url`.
     pub fn set_geojson_source_url(
         &self,
         source_id: impl Into<String>,
         url: impl Into<String>,
     ) -> Result<Completion<Applied>, Error> {
-        let (source_id, url) = (source_id.into(), url.into());
-        self.send(
-            move |entry, outbox| {
+        let source_id = source_id.into();
+        let url = url.into();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::Style(StyleOp::SetGeoJsonSourceUrl { source_id, url }))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let mut url = Some(url);
+            self.run_applied(move |entry, outbox| {
+                let Some(url) = url.take() else { return Ok(()) };
                 require_loaded(&entry.core)?;
                 let edit = GeoJsonSourceType::set_url(source_id.clone(), url);
-                entry.core.edit_style(|style| style.apply(edit))?;
+                crate::map::apply_style_edit(&mut entry.core, false, edit)?;
                 if let Some((_, resolver)) =
                     entry.geojson_updates.0.get_mut(&source_id).and_then(|update| update.waiting.take())
                 {
-                    outbox.resolve(resolver, Err(Error::cancelled("the source's URL replaced its data")));
+                    outbox.resolve(resolver, Err(crate::rt_err!(Cancelled, "the source's URL replaced its data")));
                 }
                 Ok(())
-            },
-            |(), entry| entry.applied(),
-        )
+            })
+        }
     }
 
     /// Replaces the data of a GeoJSON source with the GeoJSON text `json`, a
     /// feature collection, feature or geometry.
-    ///
-    /// The runtime's thread parses the data, and a background thread
-    /// prepares it with the source's options; the command completes once
-    /// the source holds it. Later commands don't wait for it. While the
-    /// source is still preparing earlier data, only the newest data waits
-    /// to follow it. With synchronous tiling on, the command prepares the
-    /// data before later commands run.
-    ///
-    /// Completes with [`ErrorKind::NotFound`](mln_style::error::ErrorKind) when the
-    /// style has no such source, with `InvalidArgument` when it isn't a
-    /// GeoJSON source, when `json` isn't GeoJSON, or when the source clusters
-    /// and the data isn't a feature collection of points, and with
-    /// `Cancelled` when newer data replaces it while it waits, or when the
-    /// source's URL, its removal, a style load or the map's release replaces
-    /// the source's data before it is ready.
     pub fn set_geojson_source_data(
         &self,
         source_id: impl Into<String>,
         json: impl Into<String>,
     ) -> Result<Completion<Applied>, Error> {
-        let (source_id, json) = (source_id.into(), json.into());
-        self.post(move |core, outbox, id, sequence, resolver| {
-            if !core.maps.contains_key(&id) {
-                return outbox.resolve(resolver, Err(missing_map()));
+        let source_id = source_id.into();
+        let json = json.into();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::Style(StyleOp::SetGeoJsonSourceData { source_id, json }))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let (_sent, id, sequence) = self.shared.reserve_send()?;
+            let (completion, resolver) = self.shared.completion(self.discard_handler());
+            let mut background =
+                Some(WasmBackground { pool: self.pool(), runtime: Arc::downgrade(self.runtime_shared()) });
+            let mut resolver = Some(resolver);
+            let ran = self.runtime_shared().with_core_dyn(&mut |core, outbox| {
+                if core.maps.get(&id).is_some_and(|entry| entry.flush_pending.is_set() || entry.core.has_reports()) {
+                    flush(core, id, outbox);
+                }
+                let Some(entry) = core.maps.get_mut(&id) else {
+                    if let Some(resolver) = resolver.take() {
+                        outbox.resolve(resolver, Err(crate::map::missing_map()));
+                    }
+                    return;
+                };
+                let installed = match (resolver.take(), background.take()) {
+                    (Some(resolver), Some(background)) => {
+                        match queue_geojson(entry, id, &source_id, &json, resolver, background, outbox) {
+                            Ok(installed) => installed,
+                            Err((error, resolver)) => {
+                                outbox.resolve(resolver, Err(error));
+                                None
+                            }
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(entry) = core.maps.get_mut(&id) {
+                    entry.applied = sequence;
+                }
+                flush(core, id, outbox);
+                if let Some(resolver) = installed
+                    && let Some(entry) = core.maps.get(&id)
+                {
+                    outbox.resolve(resolver, Ok(entry.applied()));
+                }
+            });
+            if !ran && let Some(resolver) = resolver.take() {
+                resolver.resolve(Err(crate::map::missing_map()));
             }
-            let background = core.background();
-            apply_command(
-                core,
-                id,
-                sequence,
-                outbox,
-                move |entry, outbox| match queue_geojson(entry, id, &source_id, &json, resolver, background, outbox) {
-                    Ok(installed) => installed,
-                    Err((error, resolver)) => {
-                        outbox.resolve(resolver, Err(error));
-                        None
-                    }
-                },
-                |_, installed, applied, outbox| {
-                    if let Some(resolver) = installed {
-                        outbox.resolve(resolver, Ok(applied));
-                    }
-                },
-            );
-        })
+            Ok(completion)
+        }
     }
 
     /// Sets whether a GeoJSON source builds its tiles while the map renders,
@@ -550,38 +861,61 @@ impl Map {
         enabled: bool,
     ) -> Result<Completion<Applied>, Error> {
         let source_id = source_id.into();
-        self.command(move |map| {
-            require_loaded(map)?;
-            map.edit_style(|style| style.apply(GeoJsonSourceType::set_synchronous(source_id, enabled)))
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::Style(StyleOp::SetGeoJsonSourceSynchronousTiling { source_id, enabled }))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_style_edit(false, GeoJsonSourceType::set_synchronous(source_id, enabled))
+        }
     }
 
     // MARK: - Images
 
     /// Adds `image` to the style, or replaces the image with its ID.
     pub fn set_style_image(&self, image: StyleImage) -> Result<Completion<Applied>, Error> {
-        self.command(move |map| map.edit_loaded_style(|style| style.apply(Edit::AddImage(Arc::new(image)))))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::Style(StyleOp::SetStyleImage(Box::new(image))))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_style_edit(true, Edit::AddImage(Arc::new(image)))
+        }
     }
 
-    /// Removes an image from the style. Completes with
-    /// [`ErrorKind::NotFound`](mln_style::error::ErrorKind) when the style has no
-    /// such image.
+    /// Removes an image from the style.
     pub fn remove_style_image(&self, image_id: impl Into<String>) -> Result<Completion<Applied>, Error> {
         let image_id = image_id.into();
-        self.command(move |map| {
-            map.edit_loaded_style(|style| {
-                if style.image(&image_id).is_none() {
-                    return Err(Error::not_found(format!("style image {} does not exist", quote(&image_id))));
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::Style(StyleOp::RemoveStyleImage(image_id)))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let mut image_id = Some(image_id);
+            self.run_loaded_style_dyn(&mut |style| {
+                let Some(id) = image_id.take() else { return Ok(()) };
+                if style.image(&id).is_none() {
+                    return Err(crate::rt_err!(NotFound, "style image does not exist"));
                 }
-                style.apply(Edit::RemoveImage(image_id))
+                style.apply(Edit::RemoveImage(id))
             })
-        })
+        }
     }
 
     /// An image of the style, or `None` when the style has no such image.
     pub fn style_image(&self, image_id: impl Into<String>) -> Result<Completion<Option<Arc<StyleImage>>>, Error> {
         let image_id = image_id.into();
-        self.query(move |map| Ok(map.style().image(&image_id).cloned()))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_op(MapOp::Style(StyleOp::StyleImage(image_id))).map(Completion::from_inner)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_query(move |entry| Ok(entry.core.style().image(&image_id).cloned()))
+        }
     }
 
     // MARK: - Image sources
@@ -595,12 +929,26 @@ impl Map {
         image: PremultipliedImage,
     ) -> Result<Completion<Applied>, Error> {
         let source_id = source_id.into();
-        self.command(move |map| {
-            require_new_source(map, &source_id)?;
-            let options = ImageSourceOptions { url: None, coordinates };
-            let data = SourceData::<ImageSourceType>::with_description(options, Arc::new(image));
-            map.add_source(Source::new(&source_id, data))
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::Style(StyleOp::AddImageSource {
+                source_id,
+                coordinates: Box::new(coordinates),
+                image: Box::new(image),
+            }))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let mut image = Some(image);
+            self.run_applied(move |entry, _| {
+                let Some(image) = image.take() else { return Ok(()) };
+                let map = &mut entry.core;
+                require_new_source(map, &source_id)?;
+                let options = ImageSourceOptions { url: None, coordinates };
+                let data = SourceData::<ImageSourceType>::with_description(options, Arc::new(image));
+                map.add_source(Source::new(&source_id, data))
+            })
+        }
     }
 
     /// Makes an image source load its image from `url`.
@@ -609,11 +957,16 @@ impl Map {
         source_id: impl Into<String>,
         url: impl Into<String>,
     ) -> Result<Completion<Applied>, Error> {
-        let (source_id, url) = (source_id.into(), url.into());
-        self.command(move |map| {
-            require_loaded(map)?;
-            map.edit_style(|style| style.apply(ImageSourceType::set_url(source_id, url)))
-        })
+        let source_id = source_id.into();
+        let url = url.into();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::Style(StyleOp::SetImageSourceUrl { source_id, url }))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_style_edit(false, ImageSourceType::set_url(source_id, url))
+        }
     }
 
     /// Replaces the image of an image source.
@@ -623,10 +976,14 @@ impl Map {
         image: PremultipliedImage,
     ) -> Result<Completion<Applied>, Error> {
         let source_id = source_id.into();
-        self.command(move |map| {
-            require_loaded(map)?;
-            map.edit_style(|style| style.apply(set_image(source_id, image)))
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::Style(StyleOp::SetImageSourceImage { source_id, image: Box::new(image) }))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_style_edit(false, set_image(source_id, image))
+        }
     }
 
     /// Moves the image of an image source to `coordinates`, its four corners
@@ -637,16 +994,30 @@ impl Map {
         coordinates: [LatLng; 4],
     ) -> Result<Completion<Applied>, Error> {
         let source_id = source_id.into();
-        self.command(move |map| {
-            require_loaded(map)?;
-            map.edit_style(|style| style.apply(ImageSourceType::set_coordinates(source_id, coordinates)))
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::Style(StyleOp::SetImageSourceCoordinates {
+                source_id,
+                coordinates: Box::new(coordinates),
+            }))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_style_edit(false, ImageSourceType::set_coordinates(source_id, coordinates))
+        }
     }
 
     /// The corners of an image source's image, clockwise from the top left.
     pub fn image_source_coordinates(&self, source_id: impl Into<String>) -> Result<Completion<[LatLng; 4]>, Error> {
         let source_id = source_id.into();
-        self.query(move |map| Ok(image_data(map, &source_id)?.options.coordinates))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_op(MapOp::Style(StyleOp::ImageSourceCoordinates(source_id))).map(Completion::from_inner)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_query(move |entry| image_data(&entry.core, &source_id).map(|data| data.options.coordinates))
+        }
     }
 
     // MARK: - Layers
@@ -654,23 +1025,52 @@ impl Map {
     /// A layer of the style, or `None` when the style has no such layer.
     pub fn style_layer(&self, layer_id: impl Into<String>) -> Result<Completion<Option<LayerInfo>>, Error> {
         let layer_id = layer_id.into();
-        self.query(move |map| Ok(map.style().layer(&layer_id).map(layer_info)))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_op(MapOp::Style(StyleOp::StyleLayer(layer_id))).map(Completion::from_inner)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_query(move |entry| Ok(entry.core.style().layer(&layer_id).map(layer_info)))
+        }
     }
 
     /// The style's layers, from bottom to top.
     pub fn style_layers(&self) -> Result<Completion<Vec<LayerInfo>>, Error> {
-        self.query(|map| Ok(map.style().layers().map(layer_info).collect()))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_op(MapOp::Style(StyleOp::StyleLayers)).map(Completion::from_inner)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_query_fn(|entry| {
+                let mut layers = Vec::new();
+                for layer in entry.core.style().layers() {
+                    layers.push(layer_info(layer));
+                }
+                Ok(Box::new(layers))
+            })
+            .map(Completion::from_inner)
+        }
     }
 
     /// Moves a layer below `before_layer_id`, or above every layer. See
     /// `Style::move_layer` for the errors.
+    #[cfg_attr(target_family = "wasm", expect(clippy::needless_pass_by_value, reason = "public API matches native"))]
     pub fn move_style_layer(
         &self,
         layer_id: impl Into<String>,
         before_layer_id: Option<String>,
     ) -> Result<Completion<Applied>, Error> {
         let layer_id = layer_id.into();
-        self.command(move |map| map.edit_loaded_style(|style| style.move_layer(&layer_id, before_layer_id.as_deref())))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::Style(StyleOp::MoveStyleLayer { layer_id, before_layer_id }))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_loaded_style_dyn(&mut |style| style.move_layer(&layer_id, before_layer_id.as_deref()))
+        }
     }
 
     // MARK: - Transitions
@@ -682,19 +1082,43 @@ impl Map {
         transition: PropertyTransition,
         host: HostTransitionSettings,
     ) -> Result<Completion<Applied>, Error> {
-        self.command(move |map| {
-            map.edit_loaded_style(|style| {
-                style.apply(Edit::SetTransition(transition))?;
-                style.apply(Edit::SetHostTransitionSettings(host))
-            })
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_applied(MapOp::Style(StyleOp::SetStyleTransitionOptions { transition, host }))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_loaded_style_dyn(&mut |style| set_transition_options(style, transition, host))
+        }
     }
 
     /// The default transition of the style's paint properties, and the
     /// host's settings for how the style's transitions run.
     pub fn style_transition_options(&self) -> Result<Completion<(PropertyTransition, HostTransitionSettings)>, Error> {
-        self.query(|map| Ok((map.style().transition(), map.style().host_transition_settings())))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.send_op(MapOp::Style(StyleOp::StyleTransitionOptions)).map(Completion::from_inner)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.run_query_fn(|entry| Ok(Box::new(transition_options(entry.core.style())))).map(Completion::from_inner)
+        }
     }
+}
+
+/// Sets the style's default transition and the host's transition settings.
+fn set_transition_options(
+    style: &mut mln_style::Style,
+    transition: PropertyTransition,
+    host: HostTransitionSettings,
+) -> Result<(), Error> {
+    style.apply(Edit::SetTransition(transition))?;
+    style.apply(Edit::SetHostTransitionSettings(host))
+}
+
+/// The style's default transition and the host's transition settings.
+fn transition_options(style: &mln_style::Style) -> (PropertyTransition, HostTransitionSettings) {
+    (style.transition(), style.host_transition_settings())
 }
 
 /// Takes new data for the GeoJSON source `source_id`: builds it now with
@@ -707,7 +1131,7 @@ fn queue_geojson(
     source_id: &str,
     json: &str,
     resolver: Resolver<Applied>,
-    background: Background,
+    background: GeoJsonBackground,
     outbox: &mut Outbox,
 ) -> Result<Option<Resolver<Applied>>, (Error, Resolver<Applied>)> {
     let found = (|| {
@@ -729,7 +1153,11 @@ fn queue_geojson(
         return match building.build(geojson) {
             Ok(data) => {
                 let edit = set_data(source_id, Some(data));
-                match entry.core.edit_style(|style| style.apply(edit)) {
+                #[cfg(not(target_family = "wasm"))]
+                let res = entry.core.edit_style(|style| style.apply(edit));
+                #[cfg(target_family = "wasm")]
+                let res = crate::map::apply_style_edit(&mut entry.core, false, edit);
+                match res {
                     Ok(()) => Ok(Some(resolver)),
                     Err(error) => Err((error, resolver)),
                 }
@@ -746,7 +1174,7 @@ fn queue_geojson(
         update.instance = instance;
         start_geojson(update, map_id, source_id.to_owned(), (building, load), geojson, resolver, background);
     } else if let Some((_, replaced)) = update.waiting.replace((geojson, resolver)) {
-        outbox.resolve(replaced, Err(Error::cancelled("newer data for the source replaced it")));
+        outbox.resolve(replaced, Err(crate::rt_err!(Cancelled, "newer data for the source replaced it")));
     }
     Ok(None)
 }
@@ -765,9 +1193,27 @@ impl BuildFor {
     }
 
     /// The data of `geojson`, tiled in the world square.
-    fn build(&self, geojson: GeoJson) -> Result<Arc<dyn GeoJSONData>, Error> {
-        create_geojson_data_in(geojson, &self.options, &self.world)
+    fn build(&self, geojson: PendingGeoJson) -> Result<Arc<dyn GeoJSONData>, Error> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            create_geojson_data_in(geojson, &self.options, &self.world)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let collection = geojson.is_feature_collection();
+            create_geojson_data_from_features_in(geojson.into_features(), collection, &self.options, &self.world)
+        }
     }
+}
+
+/// Payload for [`RuntimeTask::MapInstallGeoJson`] (or direct installation on `wasm32`).
+pub(crate) struct InstallGeoJson {
+    map_id: MapId,
+    source_id: String,
+    build: u64,
+    load: u64,
+    data: Result<Arc<dyn GeoJSONData>, Error>,
+    background: GeoJsonBackground,
 }
 
 /// Builds `geojson` as `building` says for `update`'s source, whose data is
@@ -778,9 +1224,9 @@ fn start_geojson(
     map_id: MapId,
     source_id: String,
     (building, load): (BuildFor, u64),
-    geojson: GeoJson,
+    geojson: PendingGeoJson,
     resolver: Resolver<Applied>,
-    background: Background,
+    background: GeoJsonBackground,
 ) {
     // Numbers each build, so a build that something replaced finds no
     // completion of its own.
@@ -790,9 +1236,18 @@ fn start_geojson(
     let next = background.clone();
     background.pool.spawn(move || {
         let data = building.build(geojson);
-        post(&background.queue, move |core, outbox| {
-            install_geojson(core, map_id, &source_id, (build, load), data, next, outbox);
-        });
+        let install = InstallGeoJson { map_id, source_id, build, load, data, background: next };
+        #[cfg(not(target_family = "wasm"))]
+        post_task(&background.queue, RuntimeTask::MapInstallGeoJson(Box::new(install)));
+        #[cfg(target_family = "wasm")]
+        if let Some(runtime) = background.runtime.upgrade() {
+            let mut install = Some(install);
+            let _ = runtime.with_core_dyn(&mut |core, outbox| {
+                if let Some(install) = install.take() {
+                    install_geojson(core, install, outbox);
+                }
+            });
+        }
     });
 }
 
@@ -806,15 +1261,9 @@ fn current_geojson(map: &mln_engine::map::Map, id: &str, instance: SourceInstanc
 
 /// Installs data that a background thread built, unless something replaced
 /// the source's data while it was built, then starts the data that waits.
-fn install_geojson(
-    core: &mut RuntimeCore,
-    map_id: MapId,
-    source_id: &str,
-    (build, load): (u64, u64),
-    data: Result<Arc<dyn GeoJSONData>, Error>,
-    background: Background,
-    outbox: &mut Outbox,
-) {
+pub(crate) fn install_geojson(core: &mut RuntimeCore, install: InstallGeoJson, outbox: &mut Outbox) {
+    let InstallGeoJson { map_id, source_id, build, load, data, background } = install;
+    let source_id = source_id.as_str();
     flush(core, map_id, outbox);
     let Some(entry) = core.maps.get_mut(&map_id) else { return };
     let Some(update) = entry.geojson_updates.0.get_mut(source_id) else { return };
@@ -823,18 +1272,25 @@ fn install_geojson(
     let installed = match data {
         Err(error) => Err(error),
         Ok(_) if current.as_ref().is_none_or(|(_, current_load)| *current_load != load) => {
-            Err(Error::cancelled("the source's data was replaced before this data was ready"))
+            Err(crate::rt_err!(Cancelled, "the source's data was replaced before this data was ready"))
         }
         Ok(data) => {
             let edit = set_data(source_id, Some(data));
-            entry.core.edit_style(|style| style.apply(edit))
+            #[cfg(not(target_family = "wasm"))]
+            {
+                entry.core.edit_style(|style| style.apply(edit))
+            }
+            #[cfg(target_family = "wasm")]
+            {
+                crate::map::apply_style_edit(&mut entry.core, false, edit)
+            }
         }
     };
     match (update.waiting.take(), current_geojson(&entry.core, source_id, update.instance)) {
         (Some((geojson, next)), Some(current)) => {
             start_geojson(update, map_id, source_id.to_owned(), current, geojson, next, background);
         }
-        (Some((_, next)), None) => outbox.resolve(next, Err(Error::cancelled("the source left the style"))),
+        (Some((_, next)), None) => outbox.resolve(next, Err(crate::rt_err!(Cancelled, "the source left the style"))),
         (None, _) => {
             entry.geojson_updates.0.remove(source_id);
         }

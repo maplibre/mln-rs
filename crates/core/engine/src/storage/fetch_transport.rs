@@ -25,31 +25,116 @@
 //! Dropping a request aborts its fetch, which would otherwise keep loading
 //! beside the fetches that are still wanted.
 
-use std::future::poll_fn;
-use std::pin::pin;
-use std::sync::Arc;
-use std::task::{Poll, Waker};
-
-use parking_lot::Mutex;
 use wasm_bindgen::prelude::*;
-use wasm_bindgen_futures::JsFuture;
 
+use crate::eng_msg;
 use crate::storage::http_file_source::{self, Transfer, TransferRequest};
-use crate::storage::http_header::CacheControl;
 use crate::storage::response::{Reason, ResourceError};
 
-#[wasm_bindgen]
-extern "C" {
-    /// The global `fetch`, a window's or a worker's.
-    #[wasm_bindgen(js_name = fetch)]
-    fn global_fetch(request: &web_sys::Request) -> js_sys::Promise;
+#[wasm_bindgen(inline_js = r#"
+let nextId = 1;
+const aborts = new Map();
+export function fetchAlloc() {
+  const id = nextId++;
+  if (typeof AbortController === "function") aborts.set(id, new AbortController());
+  return id;
 }
-
-/// The response the host fetched ahead for `url`, if it did and it came.
-async fn preloaded(take: Option<js_sys::Function>, url: &str) -> Option<web_sys::Response> {
-    let take = take?;
-    let promise: js_sys::Promise = take.call1(&JsValue::NULL, &JsValue::from_str(url)).ok()?.dyn_into().ok()?;
-    JsFuture::from(promise).await.ok()?.dyn_into().ok()
+export function fetchAbort(id) {
+  const c = aborts.get(id);
+  if (c) { aborts.delete(id); c.abort(); }
+}
+function usableStored(resp, hasRange) {
+  if (hasRange && resp.status !== 206) return false;
+  const cc = resp.headers.get("Cache-Control");
+  if (!cc) return true;
+  let start = 0, q = false, esc = false;
+  for (let i = 0; i <= cc.length; i++) {
+    if (i < cc.length) {
+      const c = cc[i];
+      if (esc) { esc = false; continue; }
+      if (q && c === "\\") { esc = true; continue; }
+      if (c === "\"") { q = !q; continue; }
+      if (q || c !== ",") continue;
+    }
+    const el = cc.slice(start, i);
+    start = i + 1;
+    const eq = el.indexOf("=");
+    const name = (eq >= 0 ? el.slice(0, eq) : el).trim().toLowerCase();
+    if (name === "must-revalidate" || (name === "no-cache" && eq < 0)) return false;
+  }
+  return true;
+}
+export function fetchRun(id, url, hdrs, manualRedirect, revalidate, hasRange, preload, done) {
+  (async () => {
+    const ctrl = aborts.get(id);
+    const makeInit = (cache) => {
+      const init = { cache };
+      if (ctrl) init.signal = ctrl.signal;
+      if (hdrs && hdrs.length > 0) {
+        const h = new Headers();
+        for (let i = 0; i < hdrs.length; i += 2) h.set(hdrs[i], hdrs[i + 1]);
+        init.headers = h;
+      }
+      if (manualRedirect) init.redirect = "manual";
+      return init;
+    };
+    try {
+      let resp = null, stale = false;
+      if (preload) {
+        try {
+          const v = await preload(url);
+          if (v instanceof Response) resp = v;
+        } catch {}
+      }
+      if (!resp) {
+        try {
+          resp = await fetch(new Request(url, makeInit(revalidate ? "no-cache" : "default")));
+        } catch (err) {
+          if (revalidate || ctrl?.signal.aborted) return [0, 5, null, err];
+          try {
+            const cached = await fetch(new Request(url, makeInit("force-cache")));
+            if (usableStored(cached, hasRange)) {
+              resp = cached;
+              stale = true;
+            } else {
+              return [0, 5, null, err];
+            }
+          } catch {
+            return [0, 5, null, err];
+          }
+        }
+      }
+      if (resp.type === "opaqueredirect") return [0, 4, null, null];
+      const outHdrs = [];
+      resp.headers.forEach((v, k) => { outHdrs.push(k, v); });
+      try {
+        const buf = await resp.arrayBuffer();
+        return [resp.status, stale ? 1 : 0, outHdrs, new Uint8Array(buf)];
+      } catch (err) {
+        return [resp.status, stale ? 3 : 2, outHdrs, err];
+      }
+    } finally {
+      aborts.delete(id);
+    }
+  })().then((v) => done(true, v), (e) => done(false, e));
+}
+"#)]
+extern "C" {
+    #[wasm_bindgen(js_name = fetchAlloc)]
+    fn fetch_alloc() -> u32;
+    #[wasm_bindgen(js_name = fetchAbort)]
+    fn fetch_abort(id: u32);
+    #[wasm_bindgen(js_name = fetchRun)]
+    fn fetch_run(
+        id: u32,
+        url: &str,
+        hdrs: &JsValue,
+        manual_redirect: bool,
+        revalidate: bool,
+        has_range: bool,
+        preload: Option<&js_sys::Function>,
+        done: &JsValue,
+    );
 }
 
 #[derive(Default)]
@@ -73,159 +158,97 @@ impl FetchTransport {
     /// loop, which calls `request.finish` once it is done, or aborts the
     /// fetch once the request is dropped.
     pub(crate) fn start(&self, request: TransferRequest) {
-        let take = self.preloads.clone();
-        wasm_bindgen_futures::spawn_local(async move {
+        if request.is_cancelled() {
+            return;
+        }
+        let id = fetch_alloc();
+        request.set_cancel_handler(move || fetch_abort(id));
+        if request.is_cancelled() {
+            return;
+        }
+        let resource = request.resource();
+        let extra = request.headers();
+        let range = http_file_source::range_header(resource);
+        let accept = http_file_source::accept_header(resource, extra);
+        let revalidate = resource.prior_caching.expires.is_some()
+            || resource.prior_etag.is_some()
+            || resource.prior_modified.is_some();
+        let has_range = range.is_some();
+        let manual_redirect = !extra.is_empty();
+        let hdrs = if has_range || accept.is_some() || manual_redirect {
+            let arr = js_sys::Array::new();
+            if let Some(range) = range.as_deref() {
+                arr.push(&JsValue::from_str("Range"));
+                arr.push(&JsValue::from_str(range));
+            }
+            if let Some(accept) = accept {
+                arr.push(&JsValue::from_str("Accept"));
+                arr.push(&JsValue::from_str(accept));
+            }
+            for (name, value) in extra {
+                arr.push(&JsValue::from_str(name));
+                arr.push(&JsValue::from_str(value));
+            }
+            arr.into()
+        } else {
+            JsValue::NULL
+        };
+        let preload = if !has_range && !revalidate { self.preloads.as_ref() } else { None };
+        let url = resource.url.clone();
+        let cb = Closure::once_into_js(move |ok: bool, value: JsValue| {
             if request.is_cancelled() {
                 return;
             }
-            let controller = web_sys::AbortController::new().ok();
-            let signal = controller.as_ref().map(web_sys::AbortController::signal);
-            match until_cancelled(&request, fetch(&request, take, signal.as_ref())).await {
-                Some(transfer) => request.finish(transfer),
-                None => {
-                    if let Some(controller) = controller {
-                        controller.abort();
-                    }
-                }
-            }
+            request.finish(unpack_transfer(if ok { Ok(value) } else { Err(value) }));
         });
+        fetch_run(id, &url, &hdrs, manual_redirect, revalidate, has_range, preload, &cb);
     }
 }
 
-/// The output of `transfer`, or `None` once `request` is dropped, which
-/// drops `transfer`.
-async fn until_cancelled<T>(request: &TransferRequest, transfer: impl Future<Output = T>) -> Option<T> {
-    // The cancel handler must be `Send`, and the fetch's AbortController
-    // isn't: the handler wakes this task, whose caller aborts the fetch.
-    let waker: Arc<Mutex<Option<Waker>>> = Arc::default();
-    request.set_cancel_handler({
-        let waker = Arc::clone(&waker);
-        move || {
-            let waker = waker.lock().take();
-            if let Some(waker) = waker {
-                waker.wake();
-            }
-        }
-    });
-    let mut transfer = pin!(transfer);
-    poll_fn(|cx| {
-        *waker.lock() = Some(cx.waker().clone());
-        if request.is_cancelled() {
-            return Poll::Ready(None);
-        }
-        transfer.as_mut().poll(cx).map(Some)
-    })
-    .await
-}
-
-async fn fetch(
-    request: &TransferRequest,
-    take: Option<js_sys::Function>,
-    signal: Option<&web_sys::AbortSignal>,
-) -> Result<Transfer, Box<ResourceError>> {
-    let connection_error = |error: JsValue| {
-        let message = error.as_string().unwrap_or_else(|| format!("{error:?}"));
-        Box::new(ResourceError::new(Reason::Connection, message))
+#[inline(never)]
+fn unpack_transfer(resolved: Result<JsValue, JsValue>) -> Result<Transfer, Box<ResourceError>> {
+    let val = match resolved {
+        Ok(val) => val,
+        Err(err) => return Err(connection_error(err)),
     };
-    let resource = request.resource();
-    let url = &resource.url;
-    let range = http_file_source::range_header(resource);
-    let revalidate =
-        resource.prior_caching.expires.is_some() || resource.prior_etag.is_some() || resource.prior_modified.is_some();
-    let early = match range {
-        None if !revalidate => preloaded(take, url).await,
-        _ => None,
-    };
-    let cache = if revalidate { web_sys::RequestCache::NoCache } else { web_sys::RequestCache::Default };
-    let (response, stale) = match early {
-        Some(response) => (response, false),
-        None => match send(request, range.as_deref(), signal, cache).await {
-            Ok(response) => (response, false),
-            // A requester with a copy keeps showing it.
-            Err(error) if revalidate => return Err(connection_error(error)),
-            Err(error) => match stored_copy(request, range.as_deref(), signal).await {
-                Some(response) => (response, true),
-                None => return Err(connection_error(error)),
-            },
-        },
-    };
-    if response.type_() == web_sys::ResponseType::Opaqueredirect {
+    let arr: js_sys::Array = val.unchecked_into();
+    let status = arr.get(0).as_f64().unwrap_or(0.0) as i64;
+    let kind = arr.get(1).as_f64().unwrap_or(5.0) as u32;
+    let payload = arr.get(3);
+    if kind == 4 {
         return Err(Box::new(ResourceError::new(
             Reason::Other,
-            "A request with the host's HTTP headers can't follow a redirect in the browser",
+            eng_msg!("A request with the host's HTTP headers can't follow a redirect in the browser"),
         )));
     }
-    transfer(&response, stale).await.map_err(connection_error)
-}
-
-/// The browser's stored copy of the resource, of any age, for a request that
-/// couldn't reach the server, unless the server requires checking the copy
-/// before each use.
-async fn stored_copy(
-    request: &TransferRequest,
-    range: Option<&str>,
-    signal: Option<&web_sys::AbortSignal>,
-) -> Option<web_sys::Response> {
-    if signal.is_some_and(web_sys::AbortSignal::aborted) {
-        return None;
+    if kind >= 5 {
+        return Err(connection_error(payload));
     }
-    let response = send(request, range, signal, web_sys::RequestCache::ForceCache).await.ok()?;
-    // A copy of the whole resource isn't the range the request asked for.
-    if range.is_some() && response.status() != 206 {
-        return None;
+    let stale = (kind & 1) != 0;
+    let hdr_arr: js_sys::Array = arr.get(2).unchecked_into();
+    let len = hdr_arr.length();
+    let mut headers = Vec::with_capacity((len / 2) as usize);
+    let mut i = 0;
+    while i + 1 < len {
+        headers
+            .push((hdr_arr.get(i).as_string().unwrap_or_default(), hdr_arr.get(i + 1).as_string().unwrap_or_default()));
+        i += 2;
     }
-    let cache_control = response.headers().get("Cache-Control").ok().flatten();
-    let cache_control = cache_control.as_deref().map(CacheControl::parse).unwrap_or_default();
-    (!cache_control.must_revalidate && !cache_control.no_cache).then_some(response)
-}
-
-async fn transfer(response: &web_sys::Response, stale: bool) -> Result<Transfer, JsValue> {
-    let mut headers = Vec::new();
-    if let Some(entries) = js_sys::try_iter(&response.headers())? {
-        for entry in entries {
-            let entry: js_sys::Array = entry?.dyn_into()?;
-            headers.push((entry.get(0).as_string().unwrap_or_default(), entry.get(1).as_string().unwrap_or_default()));
-        }
-    }
-    let status = i64::from(response.status());
-    let body = match response.array_buffer() {
-        Ok(promise) => match JsFuture::from(promise).await {
-            Ok(buffer) => Ok(js_sys::Uint8Array::new(&buffer).to_vec()),
-            Err(error) => Err(Box::new(ResourceError::new(Reason::Connection, format!("{error:?}")))),
-        },
-        Err(error) => Err(Box::new(ResourceError::new(Reason::Connection, format!("{error:?}")))),
+    let body = if kind < 2 {
+        Ok(payload.unchecked_into::<js_sys::Uint8Array>().to_vec())
+    } else {
+        Err(connection_error(payload))
     };
     Ok(Transfer { status, headers, body, stale })
 }
 
-/// Fetches `request`'s resource, its `range` of it if any.
-async fn send(
-    request: &TransferRequest,
-    range: Option<&str>,
-    signal: Option<&web_sys::AbortSignal>,
-    cache: web_sys::RequestCache,
-) -> Result<web_sys::Response, JsValue> {
-    let (resource, extra) = (request.resource(), request.headers());
-    let accept = http_file_source::accept_header(resource, extra);
-    let init = web_sys::RequestInit::new();
-    init.set_signal(signal);
-    init.set_cache(cache);
-    if range.is_some() || accept.is_some() || !extra.is_empty() {
-        let headers = web_sys::Headers::new()?;
-        if let Some(range) = range {
-            headers.set("Range", range)?;
-        }
-        if let Some(accept) = accept {
-            headers.set("Accept", accept)?;
-        }
-        for (name, value) in extra {
-            headers.set(name, value)?;
-        }
-        init.set_headers(&headers);
-    }
-    if !extra.is_empty() {
-        init.set_redirect(web_sys::RequestRedirect::Manual);
-    }
-    let request = web_sys::Request::new_with_str_and_init(&resource.url, &init)?;
-    JsFuture::from(global_fetch(&request)).await?.dyn_into()
+#[inline(never)]
+#[expect(
+    clippy::needless_pass_by_value,
+    clippy::unnecessary_box_returns,
+    reason = "used as compact boxed error helper"
+)]
+fn connection_error(error: JsValue) -> Box<ResourceError> {
+    let message = error.as_string().unwrap_or_else(|| eng_msg!("{error:?}"));
+    Box::new(ResourceError::new(Reason::Connection, message))
 }

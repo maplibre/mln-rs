@@ -6,9 +6,10 @@ use mln_engine::layer::TileAtlasTextures;
 use mln_gfx::gpu::ShaderKey;
 use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::program::Program;
-use mln_gfx::texture2d::SamplerState;
-use mln_gfx::types::{TextureFilterType, TextureWrapType};
+use mln_gfx::types::TextureFilterType;
 use mln_style::types::AlignmentType;
+
+use crate::layers::clamp_sampler;
 
 /// Gives a draw the textures of its tile's glyph and icon atlases, and
 /// the states it samples them with, before each frame draws it.
@@ -97,15 +98,9 @@ impl AtlasBinding {
         } else {
             self.always_linear_icons || frame.camera_moving || transformed
         };
-        let sampler = |filter| SamplerState {
-            filter,
-            wrap_u: TextureWrapType::Clamp,
-            wrap_v: TextureWrapType::Clamp,
-            ..Default::default()
-        };
-        let glyph_sampler = sampler(TextureFilterType::Linear);
+        let glyph_sampler = clamp_sampler(TextureFilterType::Linear);
         let icon_sampler =
-            sampler(if linear_filter_for_icons { TextureFilterType::Linear } else { TextureFilterType::Nearest });
+            clamp_sampler(if linear_filter_for_icons { TextureFilterType::Linear } else { TextureFilterType::Nearest });
         self.set_textures(self.samples_icon(mesh.program()), |slot, texture, is_glyph| {
             mesh.set_texture(res, slot, texture);
             mesh.set_sampler(res, slot, Some(if is_glyph { glyph_sampler } else { icon_sampler }));

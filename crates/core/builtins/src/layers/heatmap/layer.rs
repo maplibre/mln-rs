@@ -14,14 +14,13 @@ use mln_engine::draw::{
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
     EvaluateCx, Evaluation, Features, FrameTile, Layer, LayerValues, OnTerrain, PrepareCx, TileCx, TileData,
-    bucket_indexes, bucket_vertices, paint_vertices,
+    bucket_vertices, paint_vertices,
 };
 use mln_engine::tile::OverscaledTileID;
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
-use mln_gfx::texture2d::SamplerState;
-use mln_gfx::types::{TextureChannelDataType, TextureFilterType, TextureWrapType};
+use mln_gfx::types::{TextureChannelDataType, TextureFilterType};
 use mln_gfx::{ColorMode, CullFaceMode, DrawMode, Rgba};
 use mln_style::StyleValue as _;
 use mln_style::bitmap::PremultipliedImage;
@@ -38,8 +37,9 @@ use crate::layers::heatmap::ubo::{HeatmapDrawableUBO, HeatmapEvaluatedPropsUBO, 
 use crate::layers::point_grid::{
     GRID_VERTICES, MAX_QUAD_SAG_PX, PointDraw, PointGridTemplate, needs_globe_grid, per_quad,
 };
-use crate::layers::quads::{QUAD_RANGE, quad_triangle_indices};
-use crate::layers::segments::SegmentBase;
+use crate::layers::quads::{QUAD_RANGE, QUAD_TRIANGLE_INDICES};
+use crate::layers::segments::point_tile_draw;
+use crate::layers::{clamp_sampler, triangle_mesh};
 
 /// The slots of the programs' textures that the draws bind.
 const COLOR_RAMP_SLOT: TextureSlot = programs::HEATMAP_TEXTURE.texture_slot("color_ramp");
@@ -130,26 +130,22 @@ impl Layer for RenderHeatmapLayer {
         if bucket.vertices.is_empty() {
             return None;
         }
-        let (vertices, indexes) =
-            (bucket_vertices(geometry, &bucket.vertices)?, bucket_indexes(geometry, &bucket.triangles)?);
         let res = &mut cx.res;
         let buffer = &binders.interleaved_vertex_buffer;
         let paint = paint_vertices(res, geometry, buffer, binders.depends_on_feature_state());
         let paint = binders.paint(&cx.values.evaluated.paint, paint.as_ref());
         let shader = res.shader_key(&programs::HEATMAP, paint.uniforms, cx.base.projection_variant);
-        let mesh = res.mesh(MeshDesc {
+        point_tile_draw(
+            res,
+            geometry,
+            &bucket.vertices,
+            &bucket.triangles,
+            &bucket.segments,
             shader,
-            color_mode: ColorMode::additive(),
-            cull_face_mode: CullFaceMode::disabled(),
-            mode: DrawMode::Triangles(),
-            vertices: [VertexBinding::of::<HeatmapLayoutVertex>(&vertices)].into_iter().chain(paint.vertices).collect(),
-            vertex_count: if bucket.segments.is_empty() { 0 } else { bucket.vertices.len() },
-            instances: None,
-            indexes,
-            ranges: bucket.segments.iter().map(SegmentBase::range).collect(),
-            textures: Textures::default(),
-        });
-        Some(PointDraw::new(mesh))
+            ColorMode::additive(),
+            paint.vertices,
+        )
+        .map(PointDraw::new)
     }
 
     /// Pushes the tiles' draws into the layer's target, of half the
@@ -267,10 +263,10 @@ impl RenderHeatmapLayer {
             });
             // The draws keep the order they're pushed in, the tiles'.
             let target_draw = Draw { depth: Depth::Off, ..Draw::DEFAULT };
-            target.push_at(mesh, tile_id, &projection, target_draw, drawable);
+            crate::layers::push_draw_at(target, mesh, tile_id, &projection, target_draw, &drawable);
         }
 
-        target.block(&Self::tile_props(evaluated));
+        crate::layers::push_block(target, &Self::tile_props(evaluated));
     }
 
     /// The block and the projection of the draw of `tile_id`, whose bucket's
@@ -316,13 +312,7 @@ impl RenderHeatmapLayer {
         let heatmap_texture_shader =
             res.shader_key(&programs::HEATMAP_TEXTURE, Uniforms::default(), ProjectionVariant::Mercator);
         if !color_ramp_texture.as_ref().is_some_and(|(image, _)| Rc::ptr_eq(image, color_ramp)) {
-            let sampler = SamplerState {
-                filter: TextureFilterType::Linear,
-                wrap_u: TextureWrapType::Clamp,
-                wrap_v: TextureWrapType::Clamp,
-                ..Default::default()
-            };
-            let texture = res.image_texture(Rc::clone(color_ramp), sampler);
+            let texture = res.image_texture(Rc::clone(color_ramp), clamp_sampler(TextureFilterType::Linear));
             *color_ramp_texture = Some((Rc::clone(color_ramp), texture));
         }
         let color_ramp = color_ramp_texture.as_ref().map(|(_, texture)| texture);
@@ -335,19 +325,17 @@ impl RenderHeatmapLayer {
             let mut textures = Textures::default();
             textures[IMAGE_SLOT] = Some(target.texture().clone());
             textures[COLOR_RAMP_SLOT] = color_ramp.cloned();
-            let indexes: IndexBuffer = res.indexes(&quad_triangle_indices());
-            let mesh = res.mesh(MeshDesc {
-                shader: heatmap_texture_shader,
-                color_mode: ColorMode::alpha_blended(),
-                cull_face_mode: CullFaceMode::disabled(),
-                mode: DrawMode::Triangles(),
-                vertices: vec![VertexBinding::of::<HeatmapLayoutVertex>(&vertices)],
-                vertex_count: 4,
-                instances: None,
+            let indexes: IndexBuffer = res.indexes(&QUAD_TRIANGLE_INDICES);
+            let mesh = triangle_mesh(
+                res,
+                heatmap_texture_shader,
+                ColorMode::alpha_blended(),
+                vec![VertexBinding::of::<HeatmapLayoutVertex>(&vertices)],
+                4,
                 indexes,
-                ranges: vec![QUAD_RANGE],
+                vec![QUAD_RANGE],
                 textures,
-            });
+            );
             *texture = Some(mesh);
         }
         let Some(draw) = texture.as_ref() else {
@@ -362,6 +350,7 @@ impl RenderHeatmapLayer {
             pad2: 0.0,
             pad3: 0.0,
         };
-        out.main().push(draw, Draw::DEFAULT, ()).block(&props);
+        crate::layers::push_draw_empty(out.main(), draw, Draw::DEFAULT);
+        crate::layers::push_block(out.main(), &props);
     }
 }

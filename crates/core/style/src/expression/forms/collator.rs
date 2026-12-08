@@ -1,41 +1,22 @@
-use std::sync::OnceLock;
-
 use crate::conversion::Convertible;
 use crate::expression::locale::collator::Collator;
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::Type;
 use crate::expression::value::Value;
 use crate::expression::{EvaluationContext, EvaluationError, EvaluationResult, Expr, Node};
-use crate::feature::{Value as FeatureValue, ValueObject};
+use crate::feature::Value as FeatureValue;
+use crate::once::OnceCell;
 
 /// `["collator", options]`. Collators count as feature-dependent, so the
 /// parser never folds one into a literal; one whose options are literals is
 /// made on its first evaluation and kept.
-#[derive(Clone, mln_wire::Wire)]
+#[derive(Clone)]
 pub(crate) struct CollatorExpression {
     case_sensitive: Expr,
     diacritic_sensitive: Expr,
     locale: Option<Expr>,
-    /// The collator of literal options, once made. It crosses as whether the
-    /// options are literals.
-    #[wire(with = "constant_cache")]
-    constant: Option<OnceLock<EvaluationResult>>,
-}
-
-mod constant_cache {
-    use std::sync::OnceLock;
-
-    use crate::expression::EvaluationResult;
-
-    #[expect(clippy::ref_option, reason = "`#[wire(with)]` passes the field by reference")]
-    pub(super) fn write(cache: &Option<OnceLock<EvaluationResult>>, w: &mut mln_wire::Writer<'_>) {
-        mln_wire::Wire::write(&cache.is_some(), w);
-    }
-
-    #[expect(clippy::option_option, reason = "a read that can fail, of an `Option`")]
-    pub(super) fn read(r: &mut mln_wire::Reader<'_>) -> Option<Option<OnceLock<EvaluationResult>>> {
-        Some(<bool as mln_wire::Wire>::read(r)?.then(OnceLock::new))
-    }
+    /// The collator of literal options, once made.
+    constant: Option<OnceCell<EvaluationResult>>,
 }
 
 impl PartialEq for CollatorExpression {
@@ -49,13 +30,13 @@ impl PartialEq for CollatorExpression {
 impl CollatorExpression {
     pub(crate) fn parse(value: &Convertible<'_>, ctx: &mut ParsingContext) -> ParseResult {
         if value.array_length() != 2 {
-            ctx.error("Expected one argument.".to_owned());
+            ctx.error_str("Expected one argument.");
             return None;
         }
 
         let options = value.array_member(1);
         if !options.is_object() {
-            ctx.error("Collator options argument must be an object.".to_owned());
+            ctx.error_str("Collator options argument must be an object.");
             return None;
         }
 
@@ -81,7 +62,7 @@ impl CollatorExpression {
             case_sensitive,
             diacritic_sensitive,
             locale,
-            constant: constant.then(OnceLock::new),
+            constant: constant.then(OnceCell::new),
         }))))
     }
 
@@ -93,21 +74,13 @@ impl CollatorExpression {
     }
 
     fn make(&self, params: &EvaluationContext<'_>) -> EvaluationResult {
-        let case_sensitive_result = self.case_sensitive.evaluate(params)?;
-        let diacritic_sensitive_result = self.diacritic_sensitive.evaluate(params)?;
-
-        let mut evaluated_locale = None;
-        if let Some(locale) = &self.locale {
-            evaluated_locale = Some(locale.evaluate(params)?);
-        }
-
-        let boolean =
-            |value: &Value| value.as_bool().ok_or_else(|| EvaluationError::type_mismatch(&Type::Boolean, value));
-        let locale = evaluated_locale
-            .as_ref()
-            .map(|locale| locale.as_str().ok_or_else(|| EvaluationError::type_mismatch(&Type::String, locale)))
-            .transpose()?;
-        Collator::new(boolean(&case_sensitive_result)?, boolean(&diacritic_sensitive_result)?, locale)
+        let case_sensitive = self.case_sensitive.eval_bool(params)?;
+        let diacritic_sensitive = self.diacritic_sensitive.eval_bool(params)?;
+        let locale = match &self.locale {
+            Some(locale) => Some(locale.eval_str(params)?),
+            None => None,
+        };
+        Collator::new(case_sensitive, diacritic_sensitive, locale.as_deref())
             .map(Value::Collator)
             .map_err(EvaluationError::new)
     }
@@ -120,13 +93,11 @@ impl CollatorExpression {
         }
     }
 
-    pub(crate) fn serialize(&self) -> FeatureValue {
-        let mut options = ValueObject::new();
-        options.insert("case-sensitive".to_owned(), self.case_sensitive.serialize());
-        options.insert("diacritic-sensitive".to_owned(), self.diacritic_sensitive.serialize());
-        if let Some(locale) = &self.locale {
-            options.insert("locale".to_owned(), locale.serialize());
-        }
-        FeatureValue::Array(vec![FeatureValue::String("collator".to_owned()), FeatureValue::Object(options)])
+    pub(crate) fn serialize_args(&self, serialized: &mut Vec<FeatureValue>) {
+        serialized.push(crate::expression::node::serialize_options(&[
+            ("case-sensitive", Some(&self.case_sensitive)),
+            ("diacritic-sensitive", Some(&self.diacritic_sensitive)),
+            ("locale", self.locale.as_ref()),
+        ]));
     }
 }

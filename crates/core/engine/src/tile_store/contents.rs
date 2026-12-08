@@ -4,7 +4,6 @@
 //! tile data, the resolved glyphs and images, and the leases on their atlas
 //! bins), so queries and feature state read what is drawn.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -189,6 +188,7 @@ impl LayoutBuckets {
 
     /// The layers laid out, each with the index of its bucket and the values
     /// it was laid out with, in no order.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn laid_layers(&self) -> impl Iterator<Item = (&String, usize, &Arc<dyn ErasedEvaluatedLayer>)> + '_ {
         self.layers.iter().map(|(id, &index)| {
             let laid = &self.laid[index];
@@ -197,6 +197,7 @@ impl LayoutBuckets {
     }
 
     /// The number of buckets, each of which some layer renders.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn bucket_count(&self) -> usize {
         self.buckets.len()
     }
@@ -227,6 +228,7 @@ impl LayoutBuckets {
     }
 
     /// A copy of the layers that `keep` keeps, and of their buckets.
+    #[cfg(any(not(target_family = "wasm"), feature = "bench"))]
     pub(crate) fn copy_where(&self, mut keep: impl FnMut(&Arc<dyn ErasedEvaluatedLayer>) -> bool) -> Self {
         let mut copy = LayoutBuckets::with_capacity(self.laid.len());
         let mut copied: Vec<Option<usize>> = vec![None; self.buckets.len()];
@@ -235,10 +237,14 @@ impl LayoutBuckets {
             if !keep(&laid.layer) {
                 continue;
             }
-            let bucket = *copied[laid.bucket].get_or_insert_with(|| {
+            let bucket = if let Some(idx) = copied[laid.bucket] {
+                idx
+            } else {
                 copy.buckets.push(self.buckets[laid.bucket].clone_bucket());
-                copy.buckets.len() - 1
-            });
+                let idx = copy.buckets.len() - 1;
+                copied[laid.bucket] = Some(idx);
+                idx
+            };
             copy.laid.push(LaidLayer { bucket, layer: Arc::clone(&laid.layer) });
             copy.layers.insert(id.clone(), copy.laid.len() - 1);
         }
@@ -357,14 +363,21 @@ impl Answer {
             }
         }
         // The glyphs the layout names, and those its shaped text came out as.
-        let mut wanted: VecMap<u64, BTreeSet<GlyphID>> = VecMap::new();
+        let mut wanted: VecMap<u64, VecSet<GlyphID>> = VecMap::new();
         for (font_stack, ids) in &deps.glyphs.glyphs {
-            wanted.entry(font_stack_hash(font_stack)).or_default().extend(ids.iter().copied());
+            let entry = wanted.entry(font_stack_hash(font_stack)).or_default();
+            for &id in ids {
+                entry.insert(id);
+            }
         }
         for (font_stack, types) in &shaping {
             let ids = wanted.entry(font_stack_hash(font_stack)).or_default();
             for texts in types.values() {
-                ids.extend(texts.values().flat_map(|shaped| shaped.glyphs.iter().copied()));
+                for shaped in texts.values() {
+                    for &id in &shaped.glyphs {
+                        ids.insert(id);
+                    }
+                }
             }
         }
         let mut glyphs = GlyphPositions::new();
@@ -373,37 +386,63 @@ impl Answer {
                 continue;
             };
             let kept = glyphs.entry(*font_stack).or_default();
-            kept.extend(ids.iter().filter_map(|id| Some((*id, *positions.get(id)?))));
+            for &id in ids {
+                if let Some(&pos) = positions.get(&id) {
+                    kept.insert(id, pos);
+                }
+            }
         }
         let images_of = |positions: &ImagePositions, kind: ImageType| -> ImagePositions {
-            positions
-                .iter()
-                .filter(|(id, _)| deps.images.get(*id) == Some(&kind))
-                .map(|(id, position)| (id.clone(), position.clone()))
-                .collect()
+            let mut out = ImagePositions::default();
+            for (id, position) in positions {
+                if deps.images.get(id) == Some(&kind) {
+                    out.insert(id.clone(), position.clone());
+                }
+            }
+            out
         };
         let icons = images_of(&resolved.icons, ImageType::Icon);
         let patterns = images_of(&resolved.patterns, ImageType::Pattern);
-        let missing_images: VecSet<_> =
-            resolved.missing_images.iter().filter(|id| deps.images.contains_key(*id)).cloned().collect();
-        let layer_resources: VecMap<_, _> = resolved
-            .layer_resources
-            .iter()
-            .filter(|(key, _)| deps.layer_resources.contains(*key))
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect();
-        let failed_layer_resources: VecSet<_> =
-            self.failed_layer_resources.iter().filter(|key| deps.layer_resources.contains(*key)).cloned().collect();
-        let held_layer_resources: VecMap<_, _> = self
-            .held_layer_resources
-            .iter()
-            .filter(|(key, _)| deps.layer_resources.contains(*key))
-            .map(|(key, value)| (key.clone(), Arc::clone(value)))
-            .collect();
+        let mut missing_images = VecSet::new();
+        for id in &resolved.missing_images {
+            if deps.images.contains_key(id) {
+                missing_images.insert(id.clone());
+            }
+        }
+        let mut layer_resources = VecMap::new();
+        for (key, value) in &resolved.layer_resources {
+            if deps.layer_resources.contains(key) {
+                layer_resources.insert(key.clone(), value.clone());
+            }
+        }
+        let mut failed_layer_resources = VecSet::new();
+        for key in &self.failed_layer_resources {
+            if deps.layer_resources.contains(key) {
+                failed_layer_resources.insert(key.clone());
+            }
+        }
+        let mut held_layer_resources = VecMap::new();
+        for (key, value) in &self.held_layer_resources {
+            if deps.layer_resources.contains(key) {
+                held_layer_resources.insert(key.clone(), Arc::clone(value));
+            }
+        }
 
-        let glyph_count = |positions: &GlyphPositions| positions.values().map(BTreeMap::len).sum::<usize>();
+        let glyph_count = |positions: &GlyphPositions| {
+            let mut total = 0;
+            for map in positions.values() {
+                total += map.len();
+            }
+            total
+        };
         let shaping_count = |shaping: &ShapeResults| {
-            shaping.values().flat_map(|types| types.values()).map(BTreeMap::len).sum::<usize>()
+            let mut total = 0;
+            for types in shaping.values() {
+                for map in types.values() {
+                    total += map.len();
+                }
+            }
+            total
         };
         if glyph_count(&glyphs) == glyph_count(&resolved.glyphs)
             && shaping_count(&shaping) == shaping_count(&resolved.shaping)
@@ -595,7 +634,7 @@ impl GeometryContents {
         }
         // No source layers, specified, nothing to do
         let Some(source_layers) = &options.source_layers else {
-            tracing::warn!(target: log_target::GENERAL, "At least one sourceLayer required");
+            crate::log_warn!(target: log_target::GENERAL, "At least one sourceLayer required");
             return Ok(());
         };
         for source_layer in source_layers {

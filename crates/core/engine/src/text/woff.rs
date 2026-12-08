@@ -4,21 +4,38 @@
 
 use std::error::Error;
 
+#[cfg(not(target_family = "wasm"))]
 use flate2::{Decompress, FlushDecompress, Status};
 
 use crate::text::glyph::FontData;
 
 /// Why a WOFF or WOFF2 file didn't decode.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub(crate) enum WoffError {
     /// The WOFF file is malformed (its decoder gives no detail).
-    #[error("invalid WOFF file")]
     InvalidWoff,
     /// The WOFF2 file is malformed (its decoder gives no detail).
-    #[error("invalid WOFF2 file")]
     InvalidWoff2,
 }
+
+impl std::fmt::Display for WoffError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        #[cfg(target_family = "wasm")]
+        {
+            f.write_str("invalid WOFF")
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            f.write_str(match self {
+                WoffError::InvalidWoff => "invalid WOFF file",
+                WoffError::InvalidWoff2 => "invalid WOFF2 file",
+            })
+        }
+    }
+}
+
+impl Error for WoffError {}
 
 /// Whether `data` starts with the WOFF or WOFF2 signature.
 #[cfg(test)]
@@ -84,13 +101,21 @@ const MAX_DEFLATE_RATIO: usize = 1032;
 /// anything is allocated, so a small file can't claim a huge font.
 fn inflate(compressed: &[u8], length: usize) -> Result<Vec<u8>, Box<dyn Error>> {
     if length > compressed.len().saturating_mul(MAX_DEFLATE_RATIO) {
-        return Err("table longer than its zlib stream can inflate to".into());
+        return Err("".into());
     }
-    let mut table = Vec::new();
-    table.try_reserve_exact(length)?;
-    let mut inflater = Decompress::new(true);
-    match inflater.decompress_vec(compressed, &mut table, FlushDecompress::Finish)? {
-        Status::StreamEnd if table.len() == length => Ok(table),
-        _ => Err("zlib stream not of the table's length".into()),
+    #[cfg(target_family = "wasm")]
+    {
+        let table = crate::storage::compression::inflate_zlib_with_limit(compressed, length).map_err(|()| "")?;
+        if table.len() == length { Ok(table) } else { Err("".into()) }
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let mut table = Vec::new();
+        table.try_reserve_exact(length)?;
+        let mut inflater = Decompress::new(true);
+        match inflater.decompress_vec(compressed, &mut table, FlushDecompress::Finish)? {
+            Status::StreamEnd if table.len() == length => Ok(table),
+            _ => Err("zlib stream not of the table's length".into()),
+        }
     }
 }

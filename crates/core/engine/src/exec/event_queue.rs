@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use parking_lot::Mutex;
+use crate::exec::sync::Mutex;
 
 /// Tells the owner of a queue that the queue has events to take. It runs on
 /// the thread that pushed the event, so it must not take the events itself

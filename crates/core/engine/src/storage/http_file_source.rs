@@ -41,7 +41,6 @@ use crate::storage::chrono::{now, parse_http_date};
 use crate::storage::file_source::FileSource;
 use crate::storage::http_header::{CacheControl, CachingHeaders, parse_retry_headers};
 use crate::storage::http_header_transform::{HttpHeaderTransform, HttpHeaders};
-use crate::storage::local_file_request::read_range;
 use crate::storage::request::Responder;
 use crate::storage::resource::{Kind, Resource, TileFormat};
 use crate::storage::response::{Caching, Reason, ResourceError, Response};
@@ -55,12 +54,10 @@ pub(crate) const USER_AGENT: &str = concat!("mln-rs/", env!("CARGO_PKG_VERSION")
 /// error by every platform transport).
 pub(crate) fn validate_user_agent(value: &str) -> Result<(), mln_style::error::Error> {
     if value.trim().is_empty() {
-        return Err(mln_style::error::Error::invalid_argument("HTTP User-Agent must not be empty"));
+        return Err(crate::eng_err!(InvalidArgument, "HTTP User-Agent must not be empty"));
     }
     if !value.bytes().all(|byte| byte == b'\t' || (0x20..=0x7E).contains(&byte)) {
-        return Err(mln_style::error::Error::invalid_argument(
-            "HTTP User-Agent must contain only printable ASCII characters",
-        ));
+        return Err(crate::eng_err!(InvalidArgument, "HTTP User-Agent must contain only printable ASCII characters"));
     }
     Ok(())
 }
@@ -293,49 +290,93 @@ fn build_response(resource: &Resource, transfer: Result<Transfer, Box<ResourceEr
     } else if response_code == 304 {
         response.not_modified = true;
     } else if response_code == 404 {
-        response.error = Some(Box::new(ResourceError::new(Reason::NotFound, "HTTP status code 404")));
+        response.error = Some(Box::new(ResourceError::new(Reason::NotFound, crate::eng_msg!("HTTP status code 404"))));
     } else if response_code == 429 {
         response.error = Some(Box::new(ResourceError::with_retry_after(
             Reason::RateLimit,
-            "HTTP status code 429",
+            crate::eng_msg!("HTTP status code 429"),
             parse_retry_headers(retry_after.as_deref(), x_rate_limit_reset.as_deref()),
         )));
     } else if response_code == 408 {
         // The server timed out waiting for the request, which may be sent again.
-        response.error = Some(Box::new(ResourceError::new(Reason::Connection, "HTTP status code 408")));
+        response.error =
+            Some(Box::new(ResourceError::new(Reason::Connection, crate::eng_msg!("HTTP status code 408"))));
     } else if (500..600).contains(&response_code) {
         // A 503's `Retry-After` says how long the server expects to be unavailable.
         response.error = Some(Box::new(ResourceError::with_retry_after(
             Reason::Server,
-            format!("HTTP status code {response_code}"),
+            crate::eng_msg!("HTTP status code {response_code}"),
             parse_retry_headers(retry_after.as_deref(), None),
         )));
     } else {
-        response.error = Some(Box::new(ResourceError::new(Reason::Other, format!("HTTP status code {response_code}"))));
+        response.error =
+            Some(Box::new(ResourceError::new(Reason::Other, crate::eng_msg!("HTTP status code {response_code}"))));
     }
     response
 }
 
+fn push_u64_dec(out: &mut String, mut n: u64) {
+    let mut buf = [0u8; 20];
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    if let Ok(s) = core::str::from_utf8(&buf[i..]) {
+        out.push_str(s);
+    }
+}
+
 /// The bytes of `range` in `whole`, which a server that ignored the `Range`
-/// of the request for `resource` sent with a 200, as [`read_range`] reads
-/// them from a file: a range that starts past the end is an error. Warns,
-/// since each such request transfers the whole resource.
-fn range_of_whole(resource: &Resource, whole: Vec<u8>, range: (u64, u64)) -> Result<Vec<u8>, Box<ResourceError>> {
-    tracing::warn!(
+/// of the request for `resource` sent with a 200, read as a local file's
+/// range is: a range that runs past the end is the bytes up to the end, and
+/// one that starts at or past the end, or ends before it starts, is an
+/// error. Warns, since each such request transfers the whole resource.
+fn range_of_whole(
+    resource: &Resource,
+    mut whole: Vec<u8>,
+    (first, last): (u64, u64),
+) -> Result<Vec<u8>, Box<ResourceError>> {
+    crate::log_warn!(
         target: log_target::HTTP_REQUEST,
         url = %resource.url,
         size = whole.len(),
         "The server ignored the request's range and sent the whole resource"
     );
-    read_range(std::io::Cursor::new(whole), Some(range))
-        .map_err(|error| Box::new(ResourceError::new(Reason::Other, error.to_string())))
+    let len = whole.len();
+    if last < first {
+        return Err(Box::new(ResourceError::new(
+            Reason::Other,
+            crate::eng_msg!("the range {first}-{last} is inverted"),
+        )));
+    }
+    let start = usize::try_from(first).unwrap_or(usize::MAX);
+    if start >= len {
+        return Err(Box::new(ResourceError::new(
+            Reason::Other,
+            crate::eng_msg!("the range {first}-{last} starts past the end, {len} bytes"),
+        )));
+    }
+    let end = usize::try_from(last).map_or(len, |last| last.saturating_add(1).min(len));
+    whole.truncate(end);
+    whole.drain(..start);
+    Ok(whole)
 }
 
 /// The `Range` request header for a resource's data range, for transports
 /// (`TransferRequest::resource`).
 #[must_use]
 pub(crate) fn range_header(resource: &Resource) -> Option<String> {
-    resource.data_range.map(|(first, second)| format!("bytes={first}-{second}"))
+    let (first, second) = resource.data_range?;
+    let mut s = String::from("bytes=");
+    push_u64_dec(&mut s, first);
+    s.push('-');
+    push_u64_dec(&mut s, second);
+    Some(s)
 }
 
 /// The `Accept` request header of a request for `resource` that sends the
@@ -388,7 +429,7 @@ fn warn_of_other_vector_format(resource: &Resource, content_type: &str) {
         TileFormat::Image => return,
     };
     if vector_tile_format(content_type).is_some_and(|sent| sent != expected) {
-        tracing::warn!(
+        crate::log_warn!(
             target: log_target::HTTP_REQUEST,
             url = %resource.url,
             expected = name,

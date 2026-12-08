@@ -12,7 +12,7 @@ use mln_style::error::Error;
 
 use crate::completion::Completion;
 use crate::event::{EventMask, EventSource, RuntimeEvent, RuntimeEventKind};
-use crate::runtime::{CoreQueue, Runtime, post, reply_on};
+use crate::runtime::{CoreQueue, Runtime, RuntimeTask, post_task, reply_on};
 
 /// The offline regions in a runtime's cache database, from
 /// [`Runtime::offline`]. Each call is a command of the runtime, and the
@@ -170,7 +170,7 @@ impl RegionObserver {
             return;
         }
         let event = RuntimeEvent { source: EventSource::Runtime, kind };
-        post(&self.queue, move |core, outbox| core.send_events(vec![event], outbox));
+        post_task(&self.queue, RuntimeTask::SendEvent(event));
     }
 }
 

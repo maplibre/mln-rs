@@ -311,12 +311,13 @@ fn the_covering_zoom_floors_or_rounds_for_the_tile_size() {
 #[test]
 fn sort_by_distance_keeps_ties_in_order() {
     // Found in order 0, 1, 2, …, with four exactly equal distances.
-    let distance = |i: u32| f64::from(3 - i % 4);
-    let mut tiles: Vec<u32> = (0..40).collect();
-    sort_by_distance(&mut tiles, |&i| distance(i));
-    let mut expected: Vec<u32> = (0..40).collect();
-    expected.sort_by_key(|&i| (3 - i % 4, i));
-    assert_eq!(expected, tiles);
+    let tile = |i: u32| OverscaledTileID::new(6, 0, CanonicalTileID::new(6, i, 0));
+    let tiles: Vec<(OverscaledTileID, f64)> = (0..40).map(|i| (tile(i), f64::from(3 - i % 4))).collect();
+    let actual = finish_cover(tiles);
+    let mut order: Vec<u32> = (0..40).collect();
+    order.sort_by_key(|&i| (3 - i % 4, i));
+    let expected: Vec<OverscaledTileID> = order.into_iter().map(tile).collect();
+    assert_eq!(expected, actual);
 }
 
 /// A Mercator view's cover, nearest the center first, or the camera for

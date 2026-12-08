@@ -11,7 +11,7 @@ use mln_plugin::{
     Routes as PluginRoutes, StyleMember, StyleView, TargetRouter, TextureChannelType, Vec2 as PluginVec2,
 };
 use mln_style::color::Color;
-use mln_style::conversion::{Convertible, Error as ConversionError, value_to_json};
+use mln_style::conversion::{Convertible, Error as ConversionError};
 use mln_style::expression::{Dependency, EvaluationContext, Functions, ValueConverter};
 use mln_style::member::{ErasedMember, Place, is_extension_member};
 use mln_style::property::convert::convert_property_value;
@@ -44,8 +44,8 @@ pub(crate) fn compile_property_value<T>(
 where
     T: mln_style::conversion::Converter + ValueConverter + Clone,
 {
-    let value: serde_json::Value =
-        serde_json::from_str(json).map_err(|err| PluginError::invalid_argument(format!("invalid JSON: {err}")))?;
+    let value = mln_style::conversion::json_write::parse_borrowed(json)
+        .map_err(|err| PluginError::invalid_argument(format!("invalid JSON: {err}")))?;
     let convertible = Convertible::from(&value);
     let mut error = ConversionError::default();
     let Some(prop) = convert_property_value::<T>(&convertible, &mut error, false, false, T::INTERPOLATED, functions)
@@ -205,8 +205,7 @@ impl<M: StyleMember> ErasedMember for EngineStyleMember<M> {
         functions: &Arc<Functions>,
     ) -> Result<(Arc<dyn Any + Send + Sync>, Dependency), ConversionError> {
         let style_val = mln_style::member::to_value(value);
-        let json = serde_json::to_string(&value_to_json(&style_val))
-            .map_err(|err| ConversionError::new(format!("failed to serialize member JSON: {err}")))?;
+        let json = mln_style::conversion::json_write::value_to_string(&style_val);
         let mut backend = EngineExprCompileCx { functions, dependencies: Dependency::NONE };
         let mut cx = ExprCompileCx::from_backend(&mut backend);
         let parsed = self.member.parse(&json, &mut cx).map_err(|err| ConversionError::new(err.message))?;

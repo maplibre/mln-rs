@@ -57,7 +57,18 @@ use mln_style::expression::GlobalStateMap;
 use mln_style::layer::ErasedLayerStyle;
 use mln_style::sort;
 use mln_style::time::Instant;
+#[cfg(not(target_family = "wasm"))]
 use smallvec::SmallVec;
+
+#[cfg(not(target_family = "wasm"))]
+type SmallU32<const N: usize> = SmallVec<[u32; N]>;
+#[cfg(target_family = "wasm")]
+type SmallU32<const N: usize> = Vec<u32>;
+
+#[cfg(not(target_family = "wasm"))]
+type SmallUsize<const N: usize> = SmallVec<[usize; N]>;
+#[cfg(target_family = "wasm")]
+type SmallUsize<const N: usize> = Vec<usize>;
 
 use super::TerrainCover;
 use crate::camera::View;
@@ -195,7 +206,7 @@ fn texture_bytes(side: u32) -> u64 {
 /// `sizes[i].min(largest_lit)`), plus one depth-stencil attachment per distinct
 /// side in use.
 fn held_bytes_with_lit(sizes: &[u32], held_plain: &[usize], held_lit: &[usize], largest_lit: u32) -> u64 {
-    let mut sides: SmallVec<[u32; 8]> = SmallVec::new();
+    let mut sides: SmallU32<8> = SmallU32::new();
     let mut bytes = 0u64;
     for i in 0..sizes.len() {
         let size = sizes[i];
@@ -548,7 +559,10 @@ impl Drapes {
                     Drape { tile: tile.id, transform, size: 0, clip_masks: ClipMasks::default(), stacks: Vec::new() }
                 }
             };
-            drape.stacks.resize_with(stacks, StackDrape::default);
+            drape.stacks.truncate(stacks);
+            while drape.stacks.len() < stacks {
+                drape.stacks.push(StackDrape::default());
+            }
             for drape in &mut drape.stacks {
                 drape.key.layers.clear();
                 drape.key.tiles.clear();
@@ -589,8 +603,11 @@ impl Drapes {
                 if any {
                     if let Some(existing) = self.retired.iter_mut().find(|r| r.tile == dropped.tile) {
                         let replaced = std::mem::replace(&mut existing.stacks, retired_stacks);
-                        for stack in replaced.into_iter().flatten() {
-                            recycle_into(&mut self.pool, stack.texture, stack.side);
+                        #[expect(clippy::manual_flatten, reason = "avoid Flatten monomorphization on wasm32")]
+                        for stack in replaced {
+                            if let Some(stack) = stack {
+                                recycle_into(&mut self.pool, stack.texture, stack.side);
+                            }
                         }
                     } else {
                         self.retired.push(RetiredDrape { tile: dropped.tile, stacks: retired_stacks });
@@ -607,8 +624,10 @@ impl Drapes {
             }
         }
         self.tiles.clear();
-        self.tiles.extend(self.drapes.iter().map(|drape| drape.tile));
-        self.tiles.sort();
+        for drape in &self.drapes {
+            self.tiles.push(drape.tile);
+        }
+        sort::sort(&mut self.tiles);
         self.tiles.dedup();
     }
 
@@ -728,7 +747,11 @@ impl Drapes {
         let center = parameters.view.center_world();
         let center = (center.x, center.y);
         let globe = self.globe;
-        let mut order: SmallVec<[usize; 16]> = (0..self.drapes.len()).collect();
+        let n = self.drapes.len();
+        let mut order: SmallUsize<16> = SmallUsize::with_capacity(n);
+        for i in 0..n {
+            order.push(i);
+        }
         sort::sort_indices_by(&mut order, |a, b| {
             tile_distance_sq(self.drapes[a].tile, center, globe).total_cmp(&tile_distance_sq(
                 self.drapes[b].tile,
@@ -739,11 +762,20 @@ impl Drapes {
 
         let mut budget = MAX_DRAPES_PER_FRAME;
         let retired = &self.retired;
-        let n = self.drapes.len();
-        let mut held_plain: SmallVec<[usize; 16]> = smallvec::smallvec![0; n];
-        let mut held_lit: SmallVec<[usize; 16]> = smallvec::smallvec![0; n];
-        let mut live_plain: SmallVec<[usize; 16]> = smallvec::smallvec![0; n];
-        let mut live_lit: SmallVec<[usize; 16]> = smallvec::smallvec![0; n];
+        let zeros = || -> SmallUsize<16> {
+            #[cfg(target_family = "wasm")]
+            {
+                vec![0; n]
+            }
+            #[cfg(not(target_family = "wasm"))]
+            {
+                SmallVec::from_elem(0, n)
+            }
+        };
+        let mut held_plain = zeros();
+        let mut held_lit = zeros();
+        let mut live_plain = zeros();
+        let mut live_lit = zeros();
         for &tile_idx in &order {
             let Drape { tile, transform, stacks, .. } = &mut self.drapes[tile_idx];
             let paint = stacks.iter().any(|drape| drape.by_zoom).then(|| {
@@ -768,18 +800,18 @@ impl Drapes {
                 } else if allow_defer && drape.texture.is_none() && drape.drawn.is_none() {
                     // Brand-new drape with a compatible retired ancestor:
                     // render progressively while sampling the ancestor sub-rect.
-                    let best_ancestor = retired
-                        .iter()
-                        .filter_map(|ancestor| {
-                            let coords = ancestor_drape_coords(*tile, ancestor.tile, globe)?;
-                            let stack = ancestor.stacks.get(stack_idx)?.as_ref()?;
-                            drape.key.can_stand_in(&stack.drawn).then_some((
-                                ancestor.tile,
-                                stack.texture.clone(),
-                                coords,
-                            ))
-                        })
-                        .max_by_key(|(ancestor_tile, _, _)| ancestor_tile.canonical.z);
+                    let mut best_ancestor: Option<(OverscaledTileID, Texture, [f32; 4])> = None;
+                    for ancestor in retired {
+                        let Some(coords) = ancestor_drape_coords(*tile, ancestor.tile, globe) else { continue };
+                        let Some(stack) = ancestor.stacks.get(stack_idx).and_then(Option::as_ref) else { continue };
+                        if drape.key.can_stand_in(&stack.drawn)
+                            && best_ancestor
+                                .as_ref()
+                                .is_none_or(|(best, ..)| ancestor.tile.canonical.z >= best.canonical.z)
+                        {
+                            best_ancestor = Some((ancestor.tile, stack.texture.clone(), coords));
+                        }
+                    }
                     if let Some((ancestor_tile, texture, coords)) = best_ancestor {
                         if budget > 0 {
                             budget -= 1;
@@ -834,7 +866,8 @@ impl Drapes {
             live_plain[tile_idx] = tile_live_plain;
             live_lit[tile_idx] = tile_live_lit;
         }
-        let mut sizes: SmallVec<[u32; 16]> = smallvec::smallvec![self.largest; n];
+        let mut sizes: SmallU32<16> = SmallU32::new();
+        sizes.resize(n, self.largest);
         cap_sizes_with_lit(&mut sizes, &held_plain, &held_lit, self.largest_lit, self.byte_cap);
         // Prune retired stacks not referenced by any stand-in (recycling their
         // textures into `pool`), and drop all stand-ins only if the textures
@@ -871,7 +904,14 @@ impl Drapes {
             }
             self.retired.clear();
         } else {
-            self.retired.retain(|ancestor| ancestor.stacks.iter().any(Option::is_some));
+            let mut i = 0;
+            while i < self.retired.len() {
+                if self.retired[i].stacks.iter().any(Option::is_some) {
+                    i += 1;
+                } else {
+                    self.retired.swap_remove(i);
+                }
+            }
         }
         let mut any_budget_deferred = false;
         let mut any_zoom_deferred = false;
@@ -1012,33 +1052,38 @@ impl Drapes {
         }
         // Keep pooled textures within the configured byte cap.
         if self.byte_cap < u64::MAX && !self.pool.is_empty() {
-            let mut sides: SmallVec<[u32; 8]> = SmallVec::new();
+            let mut sides: SmallU32<8> = SmallU32::new();
             let mut used = 0u64;
-            for drape in self.drapes.iter().flat_map(|d| &d.stacks) {
-                if let Some(&(_, side)) = drape.texture.as_ref() {
-                    used = used.saturating_add(texture_bytes(side));
-                    if !sides.contains(&side) {
-                        sides.push(side);
+            for d in &self.drapes {
+                for drape in &d.stacks {
+                    if let Some(&(_, side)) = drape.texture.as_ref() {
+                        used = used.saturating_add(texture_bytes(side));
+                        if !sides.contains(&side) {
+                            sides.push(side);
+                        }
                     }
                 }
             }
-            for stack in self.retired.iter().flat_map(|r| &r.stacks).flatten() {
-                used = used.saturating_add(texture_bytes(stack.side));
+            for r in &self.retired {
+                for stack in r.stacks.iter().flatten() {
+                    used = used.saturating_add(texture_bytes(stack.side));
+                }
             }
             for &side in &sides {
                 used = used.saturating_add(attachment_bytes(Size::new(side, side), DEPTH_STENCIL));
             }
             let mut pooled = 0u64;
             let cap = self.byte_cap;
-            self.pool.retain(|&(_, side)| {
-                let bytes = texture_bytes(side);
+            let mut i = 0;
+            while i < self.pool.len() {
+                let bytes = texture_bytes(self.pool[i].1);
                 if used.saturating_add(pooled).saturating_add(bytes) <= cap {
                     pooled = pooled.saturating_add(bytes);
-                    true
+                    i += 1;
                 } else {
-                    false
+                    self.pool.remove(i);
                 }
-            });
+            }
         }
         if self.pool.is_empty() {
             self.pool_deadline = None;
@@ -1150,9 +1195,11 @@ impl Drapes {
     /// Makes the drapes that show the buckets in `changed`, which changed,
     /// draw again.
     pub(crate) fn mark_changed(&mut self, changed: &ChangedBuckets) {
-        for drape in self.drapes.iter_mut().flat_map(|drape| &mut drape.stacks) {
-            if drape.drawn.as_ref().is_some_and(|drawn| drawn.holds(changed)) {
-                drape.drawn = None;
+        for drape in &mut self.drapes {
+            for stack in &mut drape.stacks {
+                if stack.drawn.as_ref().is_some_and(|drawn| drawn.holds(changed)) {
+                    stack.drawn = None;
+                }
             }
         }
         for retired in &mut self.retired {
@@ -1175,9 +1222,11 @@ impl Drapes {
         };
         self.last_zoom_moved_at = None;
         self.retired.clear();
-        for drape in self.drapes.iter_mut().flat_map(|drape| &mut drape.stacks) {
-            drape.drawn = None;
-            drape.stand_in = None;
+        for drape in &mut self.drapes {
+            for stack in &mut drape.stacks {
+                stack.drawn = None;
+                stack.stand_in = None;
+            }
         }
     }
 
@@ -1193,33 +1242,39 @@ impl Drapes {
     /// composites they draw with.
     pub(crate) fn count(&self, context: &mut Context) {
         let (mut drapes, mut bytes) = (0, 0);
-        let active_textures = self
-            .drapes
-            .iter()
-            .flat_map(|drape| &drape.stacks)
-            .filter_map(|drape| drape.texture.as_ref().map(|(t, _)| t));
-        let retired_textures = self
-            .retired
-            .iter()
-            .flat_map(|retired| &retired.stacks)
-            .filter_map(|stack| stack.as_ref().map(|s| &s.texture));
-        for texture in active_textures.chain(retired_textures) {
+        let mut count_tex = |texture: &Texture, is_drape: bool| {
             if let Some(texture) = context.texture(texture).filter(|texture| texture.gpu_texture().is_some()) {
-                drapes += 1;
+                if is_drape {
+                    drapes += 1;
+                }
                 bytes += texture.bytes();
+            }
+        };
+        for drape in &self.drapes {
+            for stack in &drape.stacks {
+                if let Some((texture, _)) = &stack.texture {
+                    count_tex(texture, true);
+                }
+            }
+        }
+        for retired in &self.retired {
+            #[expect(clippy::manual_flatten, reason = "avoid Flatten monomorphization on wasm32")]
+            for stack in &retired.stacks {
+                if let Some(stack) = stack {
+                    count_tex(&stack.texture, true);
+                }
             }
         }
         for (texture, _) in &self.pool {
-            if let Some(texture) = context.texture(texture).filter(|texture| texture.gpu_texture().is_some()) {
-                bytes += texture.bytes();
-            }
+            count_tex(texture, false);
         }
-        let depth_stencil: u64 = (self.targets.iter())
-            .filter(|targets| targets.depth_stencil.is_some())
-            .map(|targets| attachment_bytes(Size::new(targets.side, targets.side), DEPTH_STENCIL))
-            .sum();
-        let composite: u64 = self.targets.iter().map(|targets| targets.layer_composite.bytes()).sum();
-        let held = bytes as u64 + depth_stencil + composite;
+        let mut held = bytes as u64;
+        for targets in &self.targets {
+            if targets.depth_stencil.is_some() {
+                held += attachment_bytes(Size::new(targets.side, targets.side), DEPTH_STENCIL);
+            }
+            held += targets.layer_composite.bytes();
+        }
         let stats = &mut context.rendering_stats().terrain;
         stats.drapes = drapes;
         stats.mem_drapes = usize::try_from(held).unwrap_or(usize::MAX);
@@ -1233,10 +1288,24 @@ impl Drapes {
     /// layer composite, which takes the composited draw groups of those that
     /// draw again, and drops its textures where there are none.
     pub(crate) fn upload(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>) {
-        let drapes = || self.drapes.iter().flat_map(|drape| &drape.stacks);
-        let sides: SmallVec<[u32; 8]> =
-            drapes().filter_map(|drape| drape.texture.as_ref().map(|&(_, side)| side)).collect();
-        self.targets.retain(|targets| sides.contains(&targets.side));
+        let mut sides: Vec<u32> = Vec::new();
+        for drape in &self.drapes {
+            for stack in &drape.stacks {
+                if let Some(&(_, side)) = stack.texture.as_ref()
+                    && !sides.contains(&side)
+                {
+                    sides.push(side);
+                }
+            }
+        }
+        let mut i = 0;
+        while i < self.targets.len() {
+            if sides.contains(&self.targets[i].side) {
+                i += 1;
+            } else {
+                self.targets.swap_remove(i);
+            }
+        }
         for &side in &sides {
             if self.targets.iter().all(|targets| targets.side != side) {
                 let layer_composite = LayerComposite::default();
@@ -1246,15 +1315,21 @@ impl Drapes {
         let redraws_at = |drape: &StackDrape, side: u32| {
             drape.updated && drape.texture.as_ref().is_some_and(|&(_, texture_side)| texture_side == side)
         };
-        for targets in self.targets.iter_mut().filter(|targets| targets.depth_stencil.is_none()) {
-            if !drapes().any(|drape| redraws_at(drape, targets.side)) {
+        for targets in &mut self.targets {
+            if targets.depth_stencil.is_some() {
+                continue;
+            }
+            let needed = self.drapes.iter().any(|d| d.stacks.iter().any(|s| redraws_at(s, targets.side)));
+            if !needed {
                 continue;
             }
             // The drapes of the side then fail to draw.
             let size = Size::new(targets.side, targets.side);
             match parameters.context.device().attachment(gpu, "drape depth and stencil", size, DEPTH_STENCIL) {
                 Ok(depth_stencil) => targets.depth_stencil = Some(depth_stencil),
-                Err(error) => parameters.context.fail(format!("Making the drapes' depth and stencil failed: {error}")),
+                Err(error) => {
+                    parameters.context.fail(crate::eng_msg!("Making the drapes' depth and stencil failed: {error}"));
+                }
             }
         }
         for Drape { tile, transform, size, clip_masks, stacks, .. } in &mut self.drapes {
@@ -1264,15 +1339,18 @@ impl Drapes {
             let composite = &mut LayerComposite::default();
             let size = Size::new(*size, *size);
             let parameters = parameters.drape(transform, clip_masks, composite, size, tile.to_unwrapped());
-            for drape in stacks.iter_mut().filter(|drape| drape.updated) {
+            for drape in stacks.iter_mut() {
+                if !drape.updated {
+                    continue;
+                }
                 let layers = &drape.layers;
                 drape.groups = DrawGroups::of(
-                    |visit| {
+                    &mut |visit| {
                         for layer in layers {
                             layer.draws.visit_groups(visit);
                         }
                     },
-                    |tiles| parameters.stencil_clear_tiles(tiles),
+                    &mut |tiles| parameters.stencil_clear_tiles(tiles),
                 );
                 let context = &mut *parameters.context;
                 for layer in &mut drape.layers {
@@ -1281,20 +1359,28 @@ impl Drapes {
             }
             // The masks of the tiles of every stack that draws again, which
             // their passes clip to in turn.
-            let mut clip_tiles: Vec<_> = (stacks.iter().filter(|drape| drape.updated))
-                .flat_map(|drape| drape.groups.clip_tiles.iter().copied())
-                .collect();
-            clip_tiles.sort_unstable();
+            let mut clip_tiles = Vec::new();
+            for drape in stacks.iter() {
+                if drape.updated {
+                    clip_tiles.extend_from_slice(&drape.groups.clip_tiles);
+                }
+            }
+            sort::sort(&mut clip_tiles);
             clip_tiles.dedup();
             let transform = parameters.transform_params;
-            parameters.clip_masks.update(gpu, parameters.context, false, &clip_tiles, |tile| {
+            parameters.clip_masks.update(gpu, parameters.context, false, &clip_tiles, &|tile| {
                 (transform.projection_data_for_tile(tile, false)).ubo()
             });
         }
         for targets in &mut self.targets {
-            let redrawn =
-                self.drapes.iter().flat_map(|drape| &drape.stacks).filter(|drape| redraws_at(drape, targets.side));
-            let composited: Vec<_> = redrawn.flat_map(|drape| drape.groups.composited.iter().copied()).collect();
+            let mut composited = Vec::new();
+            for drape in &self.drapes {
+                for stack in &drape.stacks {
+                    if redraws_at(stack, targets.side) {
+                        composited.extend_from_slice(&stack.groups.composited);
+                    }
+                }
+            }
             let size = Size::new(targets.side, targets.side);
             targets.layer_composite.update(gpu, parameters.context, size, Some(COLOR), &composited);
         }
@@ -1329,7 +1415,7 @@ impl Drapes {
                 let color = match parameters.context.create_texture(gpu, texture) {
                     Ok(color) => color,
                     Err(error) => {
-                        parameters.context.fail(format!("Making a drape's texture failed: {error}"));
+                        parameters.context.fail(crate::eng_msg!("Making a drape's texture failed: {error}"));
                         continue;
                     }
                 };
@@ -1390,7 +1476,7 @@ impl Drapes {
                         *drawn = Some(std::mem::take(key));
                         parameters.context.rendering_stats().terrain.drapes_drawn += 1;
                     }
-                    Err(error) => parameters.context.fail(format!("Drawing a drape failed: {error}")),
+                    Err(error) => parameters.context.fail(crate::eng_msg!("Drawing a drape failed: {error}")),
                 }
             }
         }

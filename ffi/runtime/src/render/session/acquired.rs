@@ -2,8 +2,10 @@ use std::sync::Arc;
 
 use mln_style::error::Error;
 
+use super::RenderSessionState;
+#[cfg(not(target_family = "wasm"))]
+use super::ThreadEnd;
 use super::shared::{Published, SessionShared, with_unlocked_wakes};
-use super::{RenderSessionState, ThreadEnd};
 use crate::render::frame::FrameResult;
 use crate::render::target::{ConsumerSync, FrameTexture, GpuSync, SyncKind};
 use crate::render::worker;
@@ -14,6 +16,7 @@ use crate::render::worker;
 pub struct AcquiredFrame {
     pub(super) shared: Arc<SessionShared>,
     /// Dropped after the frame is given back.
+    #[cfg(not(target_family = "wasm"))]
     pub(super) thread_end: ThreadEnd,
     pub(super) slot: usize,
     pub(super) frame: Published,
@@ -73,10 +76,17 @@ impl AcquiredFrame {
             state.lifecycle,
             RenderSessionState::Attaching | RenderSessionState::Attached | RenderSessionState::Detaching
         ) {
-            return Err(Error::target_lost("the render session failed, or was detached, abandoned, or disposed"));
+            return Err(crate::rt_err!(
+                TargetLost,
+                "the render session failed, or was detached, abandoned, or disposed"
+            ));
         }
         state.views += 1;
-        Ok(FrameView { shared: Arc::clone(&self.shared), _thread_end: self.thread_end.clone() })
+        Ok(FrameView {
+            shared: Arc::clone(&self.shared),
+            #[cfg(not(target_family = "wasm"))]
+            _thread_end: self.thread_end.clone(),
+        })
     }
 
     /// Whether the session can still render: the frame's objects stay valid
@@ -103,7 +113,11 @@ impl AcquiredFrame {
     )]
     pub fn release(mut self, consumer: ConsumerSync) -> Result<(), (AcquiredFrame, ConsumerSync, Error)> {
         if !self.shared.capabilities.consumer_sync_kinds.contains(consumer.sync.kind) {
-            return Err((self, consumer, Error::unsupported("render backend does not support this gpu sync kind")));
+            return Err((
+                self,
+                consumer,
+                crate::rt_err!(Unsupported, "render backend does not support this gpu sync kind"),
+            ));
         }
         self.done = true;
         give_back(&self.shared, self.slot, Some(consumer));
@@ -126,6 +140,7 @@ impl AcquiredFrame {
 pub struct FrameView {
     shared: Arc<SessionShared>,
     /// Dropped after the view ends.
+    #[cfg(not(target_family = "wasm"))]
     _thread_end: ThreadEnd,
 }
 
@@ -143,7 +158,7 @@ impl Drop for FrameView {
             state.views == 0 && std::mem::take(&mut state.viewed_teardown)
         };
         if release {
-            worker::post(&self.shared.queue, |worker, _| worker.release_viewed());
+            worker::post(&self.shared.queue, worker::WorkerTask::ReleaseViewed);
         }
     }
 }
@@ -178,14 +193,14 @@ fn give_back(shared: &Arc<SessionShared>, slot: usize, consumer: Option<Consumer
             return;
         }
         if let Some(sync) = consumer {
-            worker::post(&shared.queue, move |worker, outbox| worker.release_slot(slot, sync, outbox));
+            worker::post(&shared.queue, worker::WorkerTask::ReleaseSlot { slot, consumer: sync });
         } else {
             if let Some(entry) = state.ring.get_mut(slot) {
                 entry.acquired = false;
                 entry.quarantined = !entry.retired;
                 entry.retired = false;
             }
-            worker::post(&shared.queue, move |worker, outbox| worker.discard_slot(slot, outbox));
+            worker::post(&shared.queue, worker::WorkerTask::DiscardSlot { slot });
         }
     });
 }

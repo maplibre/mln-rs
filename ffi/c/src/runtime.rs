@@ -4,31 +4,37 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ::mln_runtime::{
-    CacheDatabaseOperation, MapId, NetworkController, NetworkMode, Runtime, RuntimeEvent, RuntimeOptions,
-};
+#[cfg(not(target_family = "wasm"))]
+use ::mln_runtime::CacheDatabaseOperation;
+use ::mln_runtime::{MapId, NetworkController, NetworkMode, Runtime, RuntimeEvent, RuntimeOptions};
+use mln_engine::exec::sync::Mutex;
 use mln_engine::storage::network_status::Status;
-use mln_style::hash::HashMap;
-use parking_lot::Mutex;
+#[cfg(target_family = "wasm")]
+use mln_style::collections::VecMap as MapHandleMap;
+#[cfg(not(target_family = "wasm"))]
+use mln_style::hash::HashMap as MapHandleMap;
 
+use crate::abi;
 use crate::callback::Registration;
 use crate::completion::{self, Generations, PendingCompletion};
 use crate::error::Error;
 use crate::events::EventBatch;
+#[cfg(not(target_family = "wasm"))]
 use crate::generated::types::{
     MLN_CACHE_DATABASE_OPERATION_CLEAR, MLN_CACHE_DATABASE_OPERATION_INVALIDATE, MLN_CACHE_DATABASE_OPERATION_PACK,
-    MLN_CACHE_DATABASE_OPERATION_RESET, MLN_NETWORK_MODE_AUTOMATIC, MLN_NETWORK_MODE_OFFLINE, MLN_NETWORK_MODE_ONLINE,
-    MLN_NETWORK_STATUS_OFFLINE, MLN_NETWORK_STATUS_ONLINE, mln_cache_database_operation, mln_completion,
-    mln_diagnostic, mln_network_mode, mln_network_status, mln_runtime, mln_runtime_event_handler, mln_runtime_options,
-    mln_status,
+    MLN_CACHE_DATABASE_OPERATION_RESET,
+};
+use crate::generated::types::{
+    MLN_NETWORK_MODE_AUTOMATIC, MLN_NETWORK_MODE_OFFLINE, MLN_NETWORK_MODE_ONLINE, MLN_NETWORK_STATUS_OFFLINE,
+    MLN_NETWORK_STATUS_ONLINE, mln_cache_database_operation, mln_completion, mln_diagnostic, mln_network_mode,
+    mln_network_status, mln_runtime, mln_runtime_event_handler, mln_runtime_options, mln_status,
 };
 use crate::handles::{self, HandleKind, HandleTable};
-use crate::{abi, buffer};
 
 /// The handles of a runtime's maps, by the runtime layer's IDs, which its
 /// events name. A map's entry goes once its release has delivered the map's
 /// last events.
-pub(crate) type MapHandles = Mutex<HashMap<MapId, u64>>;
+pub(crate) type MapHandles = Mutex<MapHandleMap<MapId, u64>>;
 
 pub(crate) struct RuntimeObject {
     pub(crate) runtime: Runtime,
@@ -48,10 +54,10 @@ pub(crate) fn resolve(runtime: mln_runtime) -> Result<Arc<RuntimeObject>, Error>
 /// # Safety
 ///
 /// As for [`buffer::text`].
+#[inline]
 unsafe fn optional_text(view: crate::generated::types::mln_buffer_view, name: &str) -> Result<Option<String>, Error> {
     // SAFETY: the caller's contract.
-    let text = unsafe { buffer::text(view, name) }?;
-    Ok((!text.is_empty()).then(|| text.to_owned()))
+    unsafe { crate::style::optional_text(view, name) }
 }
 
 /// The path that `view` names, or `None` for an empty one.
@@ -59,6 +65,7 @@ unsafe fn optional_text(view: crate::generated::types::mln_buffer_view, name: &s
 /// # Safety
 ///
 /// As for [`buffer::text`].
+#[inline]
 unsafe fn path(view: crate::generated::types::mln_buffer_view, name: &str) -> Result<Option<PathBuf>, Error> {
     // SAFETY: the caller's contract.
     unsafe { optional_text(view, name) }.map(|text| text.map(PathBuf::from))
@@ -94,19 +101,6 @@ pub(crate) unsafe extern "C" fn mln_runtime_create(
             };
             (runtime_options, options.registry)
         };
-        #[cfg(target_family = "wasm")]
-        let (registry, keep_alive, web_plan) = if registry_handle == handles::NULL {
-            (crate::registry::registry(), crate::registry::empty_keep_alive(), None)
-        } else {
-            let entry = crate::registry::resolve(registry_handle)?;
-            let plan = if entry.has_in_process_plugins {
-                ::mln_runtime::web::WebWorkerRegistryPlan::LocalOnly
-            } else {
-                ::mln_runtime::web::WebWorkerRegistryPlan::ReplaySteps(entry.web_steps.clone_all())
-            };
-            (Arc::clone(&entry.registry), Arc::clone(&entry.keep_alive), Some(plan))
-        };
-        #[cfg(not(target_family = "wasm"))]
         let (registry, keep_alive) = if registry_handle == handles::NULL {
             (crate::registry::registry(), crate::registry::empty_keep_alive())
         } else {
@@ -117,16 +111,10 @@ pub(crate) unsafe extern "C" fn mln_runtime_create(
         let out_runtime = unsafe { handles::out_handle(out_runtime, "out_runtime") }?;
         // Before the runtime's threads can call the host.
         crate::process_exit::watch();
-        #[cfg(target_family = "wasm")]
-        let runtime = match web_plan {
-            Some(plan) => Runtime::with_registry_and_web_worker_plan(&options, registry, plan)?,
-            None => Runtime::with_registry(&options, registry)?,
-        };
-        #[cfg(not(target_family = "wasm"))]
         let runtime = Runtime::with_registry(&options, registry)?;
         *out_runtime = RUNTIMES.insert(Arc::new(RuntimeObject {
             runtime,
-            maps: Arc::new(Mutex::new(HashMap::default())),
+            maps: Arc::new(Mutex::new(MapHandleMap::default())),
             keep_alive,
         }))?;
         Ok(())
@@ -153,10 +141,11 @@ pub(crate) unsafe extern "C" fn mln_runtime_release(
         // the runtime as released already.
         let _ = RUNTIMES.remove(runtime);
         let keep_alive = Arc::clone(&object.keep_alive);
-        completion::forward(released, Some(pending.accept()), move |result| {
+        let sink = Some(pending.accept());
+        released.on_complete_erased(Box::new(move |result| {
             let _keep_alive = keep_alive;
-            (result.map_err(Error::from), Generations::default())
-        });
+            completion::complete_or_log_erased(sink, result.map(|_| None).map_err(Error::from), Generations::default());
+        }));
         Ok(())
     })
 }
@@ -184,15 +173,34 @@ pub(crate) fn dispose(runtime: mln_runtime) -> Result<(), Error> {
 }
 
 /// Sends a runtime command's result to its optional completion.
+#[inline(never)]
 pub(crate) fn complete_command(
     command: Result<::mln_runtime::Completion<()>, mln_style::error::Error>,
     pending: Option<PendingCompletion>,
 ) -> Result<(), Error> {
     let command = command?;
-    completion::forward(command, pending.map(PendingCompletion::accept), |result| {
-        (result.map_err(Error::from), Generations::default())
-    });
+    completion::forward_unit(command, pending.map(PendingCompletion::accept));
     Ok(())
+}
+
+/// Shared export trampoline for 0-argument runtime unit commands.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[inline(never)]
+pub(crate) unsafe fn export_unit_command(
+    runtime: mln_runtime,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+    send: fn(&Runtime) -> Result<::mln_runtime::Completion<()>, mln_style::error::Error>,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let object = resolve(runtime)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::optional(completion) }?;
+        complete_command(send(&object.runtime), pending)
+    })
 }
 
 /// `mln_runtime_set_event_handler()`.
@@ -212,7 +220,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_event_handler(
         // SAFETY: the caller's contract.
         let handler = unsafe { abi::read_sized(handler) }?;
         let Some(callback) = handler.callback else {
-            return Err(Error::invalid_argument("event handler requires a callback"));
+            return Err(crate::error::c_err!(InvalidArgument, "event handler requires a callback"));
         };
         let registration = Arc::new(Registration::new(
             "event handler",
@@ -260,12 +268,8 @@ pub(crate) unsafe extern "C" fn mln_runtime_clear_event_handler(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        let object = resolve(runtime)?;
-        // SAFETY: the caller's contract.
-        let pending = unsafe { PendingCompletion::optional(completion) }?;
-        complete_command(object.runtime.clear_event_handler(), pending)
-    })
+    // SAFETY: the caller's contract.
+    unsafe { export_unit_command(runtime, completion, out_diagnostic, Runtime::clear_event_handler) }
 }
 
 /// `mln_runtime_run_cache_database_operation()`.
@@ -280,6 +284,13 @@ pub(crate) unsafe extern "C" fn mln_runtime_run_cache_database_operation(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (runtime, operation, completion);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     export!(out_diagnostic, {
         let operation = match abi::enum_value(
             operation,
@@ -310,6 +321,13 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_maximum_ambient_cache_size(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (runtime, size, completion);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     export!(out_diagnostic, {
         let object = resolve(runtime)?;
         // SAFETY: the caller's contract.
@@ -376,7 +394,7 @@ pub(crate) unsafe extern "C" fn mln_network_set_mode(
             MLN_NETWORK_MODE_AUTOMATIC => NetworkMode::Automatic,
             MLN_NETWORK_MODE_ONLINE => NetworkMode::Online,
             MLN_NETWORK_MODE_OFFLINE => NetworkMode::Offline,
-            _ => return Err(Error::invalid_argument(format!("network mode {mode} names no mode"))),
+            _ => return Err(crate::error::c_fmt!(InvalidArgument, "network mode {mode} names no mode")),
         });
         Ok(())
     })

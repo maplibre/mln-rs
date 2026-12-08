@@ -75,8 +75,11 @@ pub mod layers;
 pub mod light;
 #[rustfmt::skip]
 mod light_properties;
+pub mod log;
+pub(crate) use log::{log_error, log_warn};
 pub mod math;
 pub mod member;
+pub(crate) mod once;
 pub mod padding;
 pub mod projection;
 pub mod property;

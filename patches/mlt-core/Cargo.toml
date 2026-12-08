@@ -1,0 +1,207 @@
+# mlt-core 0.26.0 from crates.io, its library only, with one change: on
+# wasm32 (`target_family = "wasm"`), a compact Tag01 MLT decoder
+# (src/wasm_decoder.rs) replaces the monomorphized decoder/encoder stack and
+# its dependencies, FastPFor among them. Native targets compile the unmodified
+# upstream crate. patches/README.md says when to drop the copy.
+[package]
+edition = "2024"
+rust-version = "1.98"
+name = "mlt-core"
+version = "0.26.0"
+authors = ["Maplibre Contributors"]
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+publish = false
+description = "MapLibre Tile library code"
+homepage = "https://maplibre.org"
+readme = "README.md"
+keywords = [
+    "maplibre",
+    "tile",
+    "mlt",
+    "mvt",
+    "map",
+]
+categories = ["science::geo"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/maplibre/maplibre-tile-spec"
+
+[features]
+__private = [
+    "decoding",
+    "full-encoding",
+]
+__private-v2 = [
+    "__private",
+    "unstable-v2",
+]
+arbitrary = [
+    "dep:arbitrary",
+    "geo-types/arbitrary",
+]
+decoding = [
+    "dep:fastpfor",
+    "dep:integer-encoding",
+    "dep:wide",
+    "dep:zigzag",
+]
+default = [
+    "decoding",
+    "simple-encoding",
+    "full-encoding",
+]
+full-encoding = [
+    "simple-encoding",
+    "dep:fastpfor",
+    "dep:fsst-rs",
+    "dep:union-find",
+    "dep:xxhash-rust",
+]
+simple-encoding = [
+    "dep:bytemuck",
+    "dep:earcut",
+    "dep:geo",
+    "dep:hilbert_2d",
+    "dep:integer-encoding",
+    "dep:zigzag",
+]
+unstable-v2 = []
+
+[lib]
+name = "mlt_core"
+path = "src/lib.rs"
+
+[dependencies.arbitrary]
+version = "1.4"
+features = ["derive"]
+optional = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.bitvec]
+version = "1"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.bytemuck]
+version = "1.25.0"
+optional = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.compact_str]
+version = "0.10.0"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.derive-debug]
+version = "0.1.2"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.earcut]
+version = "0.4.10"
+optional = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.enum_dispatch]
+version = "0.3"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.fast-mvt]
+version = "0.8.0"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.fastpfor]
+version = "0.10.1"
+features = ["rust"]
+optional = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.fsst-rs]
+version = "0.7"
+optional = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.geo]
+version = "0.34.0"
+optional = true
+default-features = false
+
+[dependencies.geo-types]
+version = "0.7.19"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.hex]
+version = "0.4.3"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.hilbert_2d]
+version = "1.1.0"
+optional = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.hotpath]
+version = "0.33.0"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.integer-encoding]
+version = "4.0.2"
+optional = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.num-traits]
+version = "0.2.19"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.num_enum]
+version = "0.7.6"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.rustc-hash]
+version = "2.1"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.serde]
+version = "1"
+features = ["derive"]
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.serde_json]
+version = "1.0.150"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.strum]
+version = "0.28.0"
+features = ["derive"]
+default-features = false
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.thiserror]
+version = "2.0.11"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.union-find]
+version = "0.4.4"
+optional = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.usize_cast]
+version = "1.1.0"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.wide]
+version = "1.5.0"
+optional = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.xxhash-rust]
+version = "0.8"
+features = ["xxh3"]
+optional = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies.zigzag]
+version = "0.1.0"
+optional = true
+
+[lints.clippy]
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+multiple_crate_versions = "allow"
+panic_in_result_fn = "warn"
+todo = "warn"
+too_many_lines = "allow"
+unimplemented = "warn"
+use_self = "warn"
+wildcard_enum_match_arm = "warn"
+
+[lints.clippy.cargo]
+level = "warn"
+priority = -1
+
+[lints.clippy.pedantic]
+level = "warn"
+priority = -1
+
+[lints.rust]
+unsafe_code = "deny"
+unused_qualifications = "warn"
+
+[lints.rust.unexpected_cfgs]
+level = "warn"
+priority = 0
+check-cfg = ["cfg(fuzzing)"]

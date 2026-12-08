@@ -160,15 +160,19 @@ pub(crate) struct Placements {
 impl Placements {
     /// The placements of a renderer of `registry`.
     pub(crate) fn new(registry: &Registry) -> Self {
-        Placements::with_participants(
-            registry.placing_types().map(super::super::registry::PlacementFactory::make).collect(),
-        )
+        let mut participants = Vec::new();
+        for factory in registry.placing_types() {
+            participants.push(factory.make());
+        }
+        Placements::with_participants(participants)
     }
 
     fn with_participants(participants: Vec<Box<dyn ErasedPlacement>>) -> Self {
+        let mut placing = Vec::with_capacity(participants.len());
+        placing.resize_with(participants.len(), Vec::new);
         Placements {
             controller: PlacementController::new(),
-            placing: participants.iter().map(|_| Vec::new()).collect(),
+            placing,
             participants,
             layers: Vec::new(),
             order: Vec::new(),

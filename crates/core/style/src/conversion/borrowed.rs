@@ -7,11 +7,13 @@
 // map read it: each key once, at its first member's position, with its last
 // member's value.
 
+#[cfg(not(target_family = "wasm"))]
 use geojson::GeoJson;
-pub(crate) use serde_json_borrow::{Map as JsonObject, Value as Json};
+pub(crate) use mln_wire::json::{Object as JsonObject, Value as Json};
 
 use super::convertible::{ConversionTraits, Convertible, Error};
 use crate::feature::Value;
+#[cfg(not(target_family = "wasm"))]
 use crate::hash::{HashSet, RandomState};
 
 /// What a member past the end of an array reads as, as in the other front
@@ -24,34 +26,75 @@ pub(crate) fn member<'a, 'ctx>(object: &'a JsonObject<'ctx>, key: &str) -> Optio
     object.as_vec().iter().rev().find(|(name, _)| **name == *key).map(|(_, value)| value)
 }
 
+enum MembersIter<'a, 'ctx> {
+    Slice(std::slice::Iter<'a, (std::borrow::Cow<'ctx, str>, Json<'ctx>)>),
+    Dedup(std::vec::IntoIter<(&'a str, &'a Json<'ctx>)>),
+}
+
+impl<'a, 'ctx> Iterator for MembersIter<'a, 'ctx> {
+    type Item = (&'a str, &'a Json<'ctx>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            MembersIter::Slice(iter) => iter.next().map(|(name, value)| (&**name, value)),
+            MembersIter::Dedup(iter) => iter.next(),
+        }
+    }
+}
+
 /// The members of `object` in document order, each key once: at its first
 /// member's position, with its last member's value.
-pub(crate) fn members<'a, 'ctx>(object: &'a JsonObject<'ctx>) -> impl Iterator<Item = (&'a str, &'a Json<'ctx>)> {
+pub fn members<'a, 'ctx>(object: &'a JsonObject<'ctx>) -> impl Iterator<Item = (&'a str, &'a Json<'ctx>)> {
+    if has_duplicate_keys(object) {
+        MembersIter::Dedup(dedup_members(object).into_iter())
+    } else {
+        MembersIter::Slice(object.as_vec().iter())
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn dedup_members<'a, 'ctx>(object: &'a JsonObject<'ctx>) -> Vec<(&'a str, &'a Json<'ctx>)> {
     let entries = object.as_vec();
-    let (unique, deduplicated) = if has_duplicate_keys(object) {
+    #[cfg(not(target_family = "wasm"))]
+    {
         let mut seen = HashSet::default();
-        let deduplicated: Vec<_> = entries
+        entries
             .iter()
             .filter(|(name, _)| seen.insert(&**name))
             .filter_map(|(name, _)| Some((&**name, member(object, name)?)))
-            .collect();
-        (None, Some(deduplicated))
-    } else {
-        (Some(entries.iter().map(|(name, value)| (&**name, value))), None)
-    };
-    unique.into_iter().flatten().chain(deduplicated.into_iter().flatten())
+            .collect()
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let mut out: Vec<(&'a str, &'a Json<'ctx>)> = Vec::new();
+        for (name, value) in entries {
+            let key: &str = name;
+            if let Some(slot) = out.iter_mut().find(|(k, _)| *k == key) {
+                slot.1 = value;
+            } else {
+                out.push((key, value));
+            }
+        }
+        out
+    }
 }
 
 fn has_duplicate_keys(object: &JsonObject<'_>) -> bool {
     let entries = object.as_vec();
     // Comparing each pair is faster than hashing for the small objects of a
-    // style.
-    if entries.len() <= 16 {
-        entries.iter().enumerate().any(|(i, (name, _))| entries[..i].iter().any(|(earlier, _)| earlier == name))
-    } else {
+    // style; on wasm32 we also skip HashSet to avoid another map monomorphization.
+    #[cfg(not(target_family = "wasm"))]
+    if entries.len() > 16 {
         let mut seen = HashSet::with_capacity_and_hasher(entries.len(), RandomState::default());
-        !entries.iter().all(|(name, _)| seen.insert(&**name))
+        return !entries.iter().all(|(name, _)| seen.insert(&**name));
     }
+    for (i, (name, _)) in entries.iter().enumerate() {
+        if entries[..i].iter().any(|(earlier, _)| earlier == name) {
+            return true;
+        }
+    }
+    false
 }
 
 impl ConversionTraits for Json<'_> {
@@ -80,7 +123,21 @@ impl ConversionTraits for Json<'_> {
     }
 
     fn each_member(&self, f: &mut dyn FnMut(&str, &Convertible<'_>) -> Option<Error>) -> Option<Error> {
-        members(self.as_object()?).find_map(|(name, value)| f(name, &Convertible::new(value)))
+        let obj = self.as_object()?;
+        if has_duplicate_keys(obj) {
+            for (name, value) in dedup_members(obj) {
+                if let Some(err) = f(name, &Convertible::new(value)) {
+                    return Some(err);
+                }
+            }
+        } else {
+            for (name, value) in obj.as_vec() {
+                if let Some(err) = f(name, &Convertible::new(value)) {
+                    return Some(err);
+                }
+            }
+        }
+        None
     }
 
     fn to_bool(&self) -> Option<bool> {
@@ -109,10 +166,26 @@ impl ConversionTraits for Json<'_> {
         }
     }
 
-    /// The `serde_json` front end's conversion: `serde_json_borrow` can't
-    /// deserialize the enums of the `geojson` crate's types.
+    #[cfg(not(target_family = "wasm"))]
     fn to_geojson(&self, error: &mut Error) -> Option<GeoJson> {
-        super::json_conversion::to_geojson(&serde_json::Value::from(self), error)
+        match crate::feature::geojson_parse::parse_borrowed(self) {
+            Ok(geojson) => Some(geojson),
+            Err(e) => {
+                error.set(e);
+                None
+            }
+        }
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn to_parsed_geojson(&self, error: &mut Error) -> Option<crate::feature::geojson::ParsedGeoJson> {
+        match crate::feature::geojson_parse::parse_borrowed_direct(self) {
+            Ok(geojson) => Some(geojson),
+            Err(e) => {
+                error.set(e);
+                None
+            }
+        }
     }
 }
 
@@ -135,10 +208,20 @@ pub(crate) fn borrowed_json_to_value(json: &Json<'_>) -> Value {
         Json::Bool(b) => Value::Bool(*b),
         Json::Str(s) => Value::String(s.to_string()),
         Json::Number(_) => number_value(json),
-        Json::Array(array) => Value::Array(array.iter().map(borrowed_json_to_value).collect()),
-        Json::Object(object) => Value::Object(
-            members(object).map(|(key, member)| (key.to_owned(), borrowed_json_to_value(member))).collect(),
-        ),
+        Json::Array(array) => {
+            let mut out = Vec::with_capacity(array.len());
+            for item in array {
+                out.push(borrowed_json_to_value(item));
+            }
+            Value::Array(out)
+        }
+        Json::Object(object) => {
+            let mut out = crate::feature::ValueObject::new();
+            for (key, member) in members(object) {
+                out.insert(key.to_owned(), borrowed_json_to_value(member));
+            }
+            Value::Object(out)
+        }
     }
 }
 
@@ -147,7 +230,7 @@ mod tests {
     use super::*;
 
     fn parse(text: &str) -> Json<'_> {
-        serde_json::from_str(text).unwrap()
+        mln_wire::json::parse(text).unwrap()
     }
 
     /// Each accessor reads as it reads the same text through `serde_json`.

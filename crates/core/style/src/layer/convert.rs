@@ -1,8 +1,12 @@
+use std::sync::Arc;
+
 use super::{Convertible, Error};
-use crate::layer::{Layer, PropertyScope, SourceKind};
+use crate::expression::Functions;
+use crate::layer::{ErasedLayerStyle, ErasedStyleLayerType, Layer, PropertyScope, SourceKind};
 use crate::log_target;
 use crate::member::{Place, is_extension_member};
 use crate::registry::StyleRegistry;
+use crate::types::VisibilityType;
 
 fn set_object_member(layer: &mut Layer, value: &Convertible<'_>, member: &str, error: &mut Error) -> bool {
     if let Some(member_value) = value.object_member(member)
@@ -38,7 +42,7 @@ fn set_properties(
         match invalid {
             InvalidProperty::Fail => Some(error),
             InvalidProperty::Skip => {
-                tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Layer property is invalid");
+                crate::log_warn!(target: log_target::PARSE_STYLE, error = %error.message, "Layer property is invalid");
                 None
             }
         }
@@ -52,7 +56,11 @@ pub(crate) fn set_paint_properties(
 ) -> Option<Error> {
     let paint_value = value.object_member("paint")?;
     if !paint_value.is_object() {
-        return Some(Error::new(format!("layer '{}': paint must be an object", layer.id())));
+        return Some(Error::new(crate::error::diag!(
+            "invalid layer",
+            "layer '{}': paint must be an object",
+            layer.id()
+        )));
     }
     set_properties(layer, &paint_value, PropertyScope::Paint, invalid)
 }
@@ -72,58 +80,32 @@ pub(crate) fn convert_layer_with(
     invalid: InvalidProperty,
 ) -> Option<Layer> {
     if !value.is_object() {
-        error.message = "layer must be an object".to_owned();
+        error.set(crate::error::diag_str!("invalid layer", "layer must be an object"));
         return None;
     }
 
     let Some(id_value) = value.object_member("id") else {
-        error.message = "layer must have an id".to_owned();
+        error.set(crate::error::diag_str!("invalid layer", "layer must have an id"));
         return None;
     };
 
     let Some(id) = id_value.to_string() else {
-        error.message = "layer id must be a string".to_owned();
+        error.set(crate::error::diag_str!("invalid layer", "layer id must be a string"));
         return None;
     };
 
     let Some(type_value) = value.object_member("type") else {
-        error.message = "layer must have a type".to_owned();
+        error.set(crate::error::diag_str!("invalid layer", "layer must have a type"));
         return None;
     };
 
     let Some(kind) = type_value.to_string() else {
-        error.message = "layer type must be a string".to_owned();
+        error.set(crate::error::diag_str!("invalid layer", "layer type must be a string"));
         return None;
     };
 
     let mut layer = registry.create_layer(&kind, &id, value, error)?;
-
-    if !set_object_member(&mut layer, value, "minzoom", error) {
-        return None;
-    }
-    if !set_object_member(&mut layer, value, "maxzoom", error) {
-        return None;
-    }
-    if !set_object_member(&mut layer, value, "filter", error) {
-        return None;
-    }
-    if layer.info().source != SourceKind::None && !set_object_member(&mut layer, value, "source-layer", error) {
-        return None;
-    }
-
-    if let Some(layout_value) = value.object_member("layout") {
-        if !layout_value.is_object() {
-            error.message = format!("layer '{id}': layout must be an object");
-            return None;
-        }
-        if let Some(error_) = set_properties(&mut layer, &layout_value, PropertyScope::Layout, invalid) {
-            *error = error_;
-            return None;
-        }
-    }
-
-    if let Some(error_) = set_paint_properties(&mut layer, value, invalid) {
-        *error = error_;
+    if !populate_layer(&mut layer, value, error, invalid) {
         return None;
     }
 
@@ -133,6 +115,69 @@ pub(crate) fn convert_layer_with(
     }
 
     Some(layer)
+}
+
+/// Populates a newly created `layer` with its common members, layout, and paint
+/// properties from `value`.
+fn populate_layer(layer: &mut Layer, value: &Convertible<'_>, error: &mut Error, invalid: InvalidProperty) -> bool {
+    if !set_object_member(layer, value, "minzoom", error) {
+        return false;
+    }
+    if !set_object_member(layer, value, "maxzoom", error) {
+        return false;
+    }
+    if !set_object_member(layer, value, "filter", error) {
+        return false;
+    }
+    if layer.info().source != SourceKind::None && !set_object_member(layer, value, "source-layer", error) {
+        return false;
+    }
+
+    if let Some(layout_value) = value.object_member("layout") {
+        if !layout_value.is_object() {
+            error.set(crate::error::diag!("invalid layer", "layer '{}': layout must be an object", layer.id()));
+            return false;
+        }
+        if let Some(error_) = set_properties(layer, &layout_value, PropertyScope::Layout, invalid) {
+            *error = error_;
+            return false;
+        }
+    }
+
+    if let Some(error_) = set_paint_properties(layer, value, invalid) {
+        *error = error_;
+        return false;
+    }
+
+    true
+}
+
+/// Reconstructs a layer's style data from its serialized style-JSON [`Value`]
+/// for a known `layer_type` (including types with `from_json == false` or an
+/// empty source). Extension members are omitted.
+pub(crate) fn deserialize_layer_style(
+    functions: &Arc<Functions>,
+    layer_type: &'static dyn ErasedStyleLayerType,
+    value: &Convertible<'_>,
+    visibility_none: bool,
+) -> Result<Arc<dyn ErasedLayerStyle>, Error> {
+    if !value.is_object() {
+        return Err(Error::new(crate::error::diag_str!("invalid layer", "layer must be an object")));
+    }
+    let Some(id) = value.object_member("id").and_then(|v| v.to_string()) else {
+        return Err(Error::new(crate::error::diag_str!("invalid layer", "layer must have an id")));
+    };
+    let source = value.object_member("source").and_then(|v| v.to_string()).unwrap_or_default();
+    let mut layer = Layer::from_style(layer_type.create(&id, &source), Arc::clone(functions));
+    let mut error = Error::default();
+    if !populate_layer(&mut layer, value, &mut error, InvalidProperty::Fail) {
+        return Err(error);
+    }
+    if layer.style().base().visibility_expression.is_some() {
+        let visibility = if visibility_none { VisibilityType::None } else { VisibilityType::Visible };
+        layer.mutate_base(&mut |base| base.visibility = visibility);
+    }
+    Ok(Arc::clone(layer.style()))
 }
 
 /// Sets the extension members of `layer` from the members of its style JSON
@@ -153,11 +198,12 @@ fn set_members(
                 None
             }
             Err(error) => {
-                let error = Error::new(format!("layer '{}': {}", layer.id(), error.message));
+                let _ = &error;
+                let error = Error::new(crate::error::diag!("invalid layer", "layer '{}': {}", layer.id(), error.message));
                 match invalid {
                     InvalidProperty::Fail => Some(error),
                     InvalidProperty::Skip => {
-                        tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Layer property is invalid");
+                        crate::log_warn!(target: log_target::PARSE_STYLE, error = %error.message, "Layer property is invalid");
                         None
                     }
                 }

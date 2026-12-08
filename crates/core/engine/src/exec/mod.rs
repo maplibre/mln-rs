@@ -4,7 +4,9 @@
 //! panic on one of them reports ([`mod@panic`]).
 
 pub mod event_queue;
+pub mod log;
 pub mod panic;
 pub mod pool;
 pub mod queue;
+pub mod sync;
 pub mod thread;

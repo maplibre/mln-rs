@@ -59,7 +59,22 @@ pub(crate) mod vertex_attribute;
 pub(crate) mod vertices;
 
 use mln_gfx::gfx_types::AttributeDataType;
+use mln_gfx::gpu::GpuError;
 use mln_gfx::shaders::program::Attribute;
+
+/// Builds a `GpuError::Invalid` without allocating or retaining the message on `wasm32`.
+#[inline]
+pub(crate) fn gpu_invalid(msg: &'static str) -> GpuError {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = msg;
+        GpuError::wasm_invalid()
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        GpuError::Invalid(msg.to_owned())
+    }
+}
 
 /// Binds again in `mesh` the vertices of its bucket's paint values that
 /// `refresh` makes, where `changes` says feature state rewrote them: a
@@ -84,6 +99,9 @@ pub const POS: Attribute = Attribute::new("pos", AttributeDataType::Short2);
 
 pub use crate::draw::after_gpu::{AfterGpu, GpuEnd, SendAfterGpu};
 pub use crate::draw::draws::{Depth, Draw, Draws, Group, LayerFrame, LendAt, Lent};
+#[cfg(target_family = "wasm")]
+#[doc(hidden)]
+pub use crate::draw::dynamic_texture::compact_atlas;
 pub use crate::draw::objects::{Mesh, MeshDesc, Textures};
 pub use crate::draw::range::DrawRange;
 pub use crate::draw::resources::Resources;

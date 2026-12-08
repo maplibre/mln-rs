@@ -1,7 +1,7 @@
 /// Counters of the rendering backend. The `num_*` and `mem_*` counters of
 /// buffers, textures and frame buffers count the live resources; `total_*`,
 /// `*_updates` and `*_bytes` grow over the context's life.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RenderingStats {
     /// Frame CPU encoding time (seconds).
     pub encoding_time: f64,

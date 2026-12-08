@@ -5,10 +5,12 @@
 //! thread. On a library thread it doesn't wait, since the thread it would
 //! wait for could be waiting for this one: it leaves it to end alone.
 
+#[cfg(not(target_family = "wasm"))]
 use std::cell::Cell;
 use std::thread::JoinHandle;
 
-use parking_lot::Mutex;
+#[cfg(not(target_family = "wasm"))]
+use crate::exec::sync::Mutex;
 
 /// The stack size of every thread mln-rs starts. Parsing and evaluating
 /// style JSON, filters and expressions recurses once per nesting level, so
@@ -34,11 +36,13 @@ pub fn spawn<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> std::io::Result<JoinHandle<T>> {
     builder(name).spawn(move || {
+        #[cfg(not(target_family = "wasm"))]
         LIBRARY.with(|library| library.set(true));
         work()
     })
 }
 
+#[cfg(not(target_family = "wasm"))]
 thread_local! {
     /// Whether [`spawn`] started this thread.
     static LIBRARY: Cell<bool> = const { Cell::new(false) };
@@ -56,8 +60,10 @@ pub(crate) fn is_library_thread() -> bool {
 /// [`detach`](Self::detach)ed. On a library thread, whose locals are still
 /// there, the drop leaves the thread to end alone.
 #[derive(Debug)]
+#[cfg(not(target_family = "wasm"))]
 pub struct Joined(Mutex<Option<JoinHandle<()>>>);
 
+#[cfg(not(target_family = "wasm"))]
 impl Joined {
     /// Waits for `thread` when this drops on a host's thread.
     #[must_use]
@@ -78,6 +84,7 @@ impl Joined {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl Drop for Joined {
     fn drop(&mut self) {
         let Some(thread) = self.0.get_mut().take() else { return };
@@ -85,6 +92,22 @@ impl Drop for Joined {
             let _ = thread.join();
         }
     }
+}
+
+/// Zero-sized stand-in on single-threaded `wasm32`, which starts no OS threads.
+#[derive(Debug)]
+#[cfg(target_family = "wasm")]
+pub struct Joined(());
+
+#[cfg(target_family = "wasm")]
+impl Joined {
+    #[must_use]
+    pub fn new(_thread: JoinHandle<()>) -> Joined {
+        Joined(())
+    }
+
+    #[expect(clippy::unused_self, reason = "no OS threads exist on wasm32")]
+    pub fn detach(&self) {}
 }
 
 #[cfg(test)]

@@ -124,12 +124,17 @@ impl<T: ValueFactory> ValueFactory for Vec<T> {
     }
 }
 
+#[inline(never)]
+pub(crate) fn enum_to_feature_value(name: &str) -> Value {
+    Value::String(name.to_owned())
+}
+
 /// Implements `ValueFactory` for enums, which make their names.
 macro_rules! enum_value_factory {
     ($($t:ty),* $(,)?) => {
         $(impl ValueFactory for $t {
             fn make_value(&self) -> Value {
-                Value::String(self.as_str().to_owned())
+                enum_to_feature_value(self.as_str())
             }
         })*
     };
@@ -164,11 +169,16 @@ pub(crate) fn make_value<T: ValueFactory>(arg: &T) -> Value {
     arg.make_value()
 }
 
+#[inline(never)]
+pub(crate) fn style_property_from_expr(base: &crate::property::expression::PropertyExpressionBase) -> StyleProperty {
+    StyleProperty::new(base.expression().serialize(), Kind::Expression)
+}
+
 pub(crate) fn make_style_property<T: ValueFactory>(value: &PropertyValue<T>) -> StyleProperty {
     match value {
         PropertyValue::Undefined => StyleProperty::default(),
         PropertyValue::Constant(t) => StyleProperty::new(make_value(t), Kind::Constant),
-        PropertyValue::Expression(fn_) => StyleProperty::new(fn_.expression().serialize(), Kind::Expression),
+        PropertyValue::Expression(fn_) => style_property_from_expr(fn_),
     }
 }
 

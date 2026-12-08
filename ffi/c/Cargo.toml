@@ -35,7 +35,6 @@ geo-types.workspace = true
 geojson.workspace = true
 glam.workspace = true
 tracing.workspace = true
-tracing-log.workspace = true
 mln_gfx.workspace = true
 # The MapLibre Style Spec built-ins.
 mln_builtins.workspace = true
@@ -89,6 +88,7 @@ libc.workspace = true
 libloading.workspace = true
 mln_engine = { workspace = true, features = ["font-face-shaper"] }
 mln_runtime = { workspace = true, features = ["sqlite-cache"] }
+tracing-log.workspace = true
 
 # The X11 windows of the window target test.
 [target.'cfg(target_os = "linux")'.dev-dependencies]

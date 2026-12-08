@@ -47,7 +47,7 @@ pub fn convert_image(value: &Convertible<'_>, error: &mut Error) -> Option<Image
     if let Some(result) = value.to_string() {
         Some(Image::new(result))
     } else {
-        error.message = "value must be a string".to_owned();
+        error.set("value must be a string");
         None
     }
 }

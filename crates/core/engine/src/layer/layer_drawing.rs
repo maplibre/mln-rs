@@ -122,16 +122,44 @@ struct TileMoves {
 impl TileMoves {
     /// Moves `values`, one at each index of the set's tiles before the
     /// change, to their tiles' indexes after it, drops those of the tiles
-    /// that left, and gives the new tiles `fill()`.
-    fn apply<V>(&self, values: &mut Vec<V>, fill: impl FnMut() -> V) {
+    /// that left, and gives the new tiles `V::default()`.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn apply_default<V: Default>(&self, values: &mut Vec<V>) {
         let (before, after) = self.swaps.split_at(self.split);
         for &(a, b) in before {
             values.swap(a, b);
         }
         values.truncate(self.kept);
-        values.resize_with(self.len, fill);
+        while values.len() < self.len {
+            values.push(V::default());
+        }
         for &(a, b) in after {
             values.swap(a, b);
+        }
+    }
+}
+
+/// What [`TileState::show`] tells [`TileEntry::show`] to do with the slot's
+/// stored values.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShowAction {
+    Keep,
+    Clear,
+    Retire,
+}
+
+impl TileState {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn show(&mut self, made_from: Option<MadeFrom>) -> ShowAction {
+        match made_from {
+            None => ShowAction::Clear,
+            Some(made_from) if self.made_from != Some(made_from) => {
+                let action = if self.made_from.is_some() { ShowAction::Retire } else { ShowAction::Keep };
+                self.made_from = Some(made_from);
+                self.changes = BucketChanges::default();
+                action
+            }
+            Some(_) => ShowAction::Keep,
         }
     }
 }
@@ -143,7 +171,7 @@ impl TileSet {
     fn set_tiles(&mut self) -> bool {
         // The stable sort, which the renderer's other sorts of tile ids
         // share, allocates nothing for a frame's tens of tiles.
-        self.incoming.sort();
+        mln_style::sort::sort(&mut self.incoming);
         self.incoming.dedup();
         if self.ids == self.incoming {
             return false;
@@ -170,7 +198,7 @@ impl TileSet {
             }
         }
         moves.swaps[moves.split..].reverse();
-        moves.apply(&mut self.states, TileState::default);
+        moves.apply_default(&mut self.states);
         std::mem::swap(&mut self.ids, &mut self.incoming);
         true
     }
@@ -187,7 +215,7 @@ impl TileSet {
         }
         // The shifted ids, in their old order.
         self.incoming.clone_from(&self.ids);
-        self.ids.sort();
+        mln_style::sort::sort(&mut self.ids);
         // For each tile's old index, its new one. A wrap overflows rarely
         // enough that this allocates.
         let mut new_index: Vec<usize> =
@@ -204,7 +232,7 @@ impl TileSet {
         moves.split = moves.swaps.len();
         moves.kept = self.ids.len();
         moves.len = self.ids.len();
-        moves.apply(&mut self.states, TileState::default);
+        moves.apply_default(&mut self.states);
         true
     }
 
@@ -281,12 +309,17 @@ impl<T> Default for Slot<T> {
     }
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn retire_option<T>(value: &mut Option<T>, previous: &mut Option<T>) {
+    if let Some(v) = value.take() {
+        *previous = Some(v);
+    }
+}
+
 impl<T> Slot<T> {
     /// Makes the value, if there is one, the previous one.
     fn retire(&mut self) {
-        if let Some(value) = self.value.take() {
-            self.previous = Some(value);
-        }
+        retire_option(&mut self.value, &mut self.previous);
     }
 }
 
@@ -296,15 +329,27 @@ impl<T> Default for TileMap<T> {
     }
 }
 
+impl TileSet {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn set_tiles_from(&mut self, tiles: &mut dyn Iterator<Item = OverscaledTileID>) -> bool {
+        self.incoming.clear();
+        self.incoming.extend(tiles);
+        self.set_tiles()
+    }
+}
+
 impl<T> TileMap<T> {
     /// Makes `tiles`, the frame's tiles of the layer in any order, those the
     /// map has entries for: it keeps the entries of those it had, and drops
     /// the others.
     pub(crate) fn set_tiles(&mut self, tiles: impl IntoIterator<Item = OverscaledTileID>) {
-        self.set.incoming.clear();
-        self.set.incoming.extend(tiles);
-        if self.set.set_tiles() {
-            self.set.moves.apply(&mut self.values, Slot::default);
+        self.set_tiles_iter(&mut tiles.into_iter());
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(crate) fn set_tiles_iter(&mut self, tiles: &mut dyn Iterator<Item = OverscaledTileID>) {
+        if self.set.set_tiles_from(tiles) {
+            self.set.moves.apply_default(&mut self.values);
         }
     }
 
@@ -324,7 +369,7 @@ impl<T> TileMap<T> {
     /// of theirs.
     pub(crate) fn shift_wraps(&mut self, wrap_delta: i16) {
         if self.set.shift_wraps(wrap_delta) {
-            self.set.moves.apply(&mut self.values, Slot::default);
+            self.set.moves.apply_default(&mut self.values);
         }
     }
 
@@ -410,9 +455,7 @@ impl<'a, T> TileEntry<'a, T> {
 
     /// Makes the tile's value, if it has one, its previous one.
     pub(crate) fn retire(&mut self) {
-        if let Some(value) = self.value.take() {
-            *self.previous = Some(value);
-        }
+        retire_option(self.value, self.previous);
     }
 
     /// Takes the tile's previous value, for the layer's next value of the
@@ -434,19 +477,13 @@ impl<'a, T> TileEntry<'a, T> {
     /// and retires where it was made from something else, which drops the
     /// changes of what it was made from too.
     pub(crate) fn show(&mut self, made_from: Option<MadeFrom>) {
-        match made_from {
-            None => {
+        match self.state.show(made_from) {
+            ShowAction::Keep => {}
+            ShowAction::Clear => {
                 *self.value = None;
                 *self.previous = None;
             }
-            Some(made_from) if self.state.made_from != Some(made_from) => {
-                if self.state.made_from.is_some() {
-                    self.retire();
-                }
-                self.state.made_from = Some(made_from);
-                self.state.changes = BucketChanges::default();
-            }
-            Some(_) => {}
+            ShowAction::Retire => self.retire(),
         }
     }
 

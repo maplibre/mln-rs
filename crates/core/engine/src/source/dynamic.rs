@@ -155,7 +155,8 @@ impl<'a, 't> DynamicLoadContext<'a, 't> {
             | (SourceKind::RasterDem, Some(DynamicTileItem::Dem(data))) => self.tile.take_image(Some(data), false),
             (SourceKind::Raster | SourceKind::RasterDem, None) => self.tile.take_image(None, false),
             _ => {
-                self.tile.fail(Error::failed("dynamic source delivered a tile item of the wrong source kind"));
+                self.tile
+                    .fail(crate::eng_err!(Failed, "dynamic source delivered a tile item of the wrong source kind"));
             }
         }
     }
@@ -324,11 +325,11 @@ pub trait DynamicSourceHandler: Send + Sync + 'static {
         _data: Option<Data>,
         respond: Respond<Described<ErasedDescription>>,
     ) {
-        respond(Err(Error::failed("this dynamic source fetches nothing")));
+        respond(Err(crate::eng_err!(Failed, "this dynamic source fetches nothing")));
     }
 
     fn describe_image(&self, _source: &Source, _image: PremultipliedImage) -> Described<ErasedDescription> {
-        Err(Error::failed("this dynamic source fetches no image"))
+        Err(crate::eng_err!(Failed, "this dynamic source fetches no image"))
     }
 
     fn metadata_changed(&self, _previous: &Source, _source: &Source) -> bool {
@@ -337,11 +338,28 @@ pub trait DynamicSourceHandler: Send + Sync + 'static {
 }
 
 /// Why creating a [`DynamicSourceType`] failed.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DynamicSourceTypeError {
-    #[error("dynamic source type '{0}' must feed layers of one source kind")]
     InvalidSourceKind(String),
 }
+
+impl std::fmt::Display for DynamicSourceTypeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = self;
+            f.write_str("invalid source kind")
+        }
+        #[cfg(not(target_family = "wasm"))]
+        match self {
+            Self::InvalidSourceKind(name) => {
+                write!(f, "dynamic source type '{name}' must feed layers of one source kind")
+            }
+        }
+    }
+}
+
+impl std::error::Error for DynamicSourceTypeError {}
 
 /// A validated, process-lifetime dynamic engine source type.
 pub struct DynamicSourceType {
@@ -427,7 +445,14 @@ impl ErasedSourceType for DynamicSourceType {
     }
 
     fn offline_tileset(&self, _source: &Source, _tilejson: &[u8]) -> Result<Tileset, String> {
-        Err(format!("a {} source has no TileJSON", self.style.info().name))
+        #[cfg(target_family = "wasm")]
+        {
+            Err("no TileJSON".to_owned())
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            Err(crate::eng_msg!("a {} source has no TileJSON", self.style.info().name))
+        }
     }
 
     fn query_feature_extension(

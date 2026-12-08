@@ -59,10 +59,53 @@ pub mod testing;
 #[cfg(target_family = "wasm")]
 pub mod web;
 
+/// Cold, compact error constructors: native builds keep full descriptive
+/// diagnostics (including formatted arguments), while `wasm32` uses short
+/// static messages to avoid `core::fmt` machinery and `.data` string bloat.
+pub(crate) mod err {
+    use mln_style::error::{Error, ErrorKind};
+
+    #[cfg(target_family = "wasm")]
+    #[inline]
+    pub(crate) const fn kind(kind: ErrorKind) -> Error {
+        Error::from_kind(kind)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn new(kind: ErrorKind, msg: impl Into<String>) -> Error {
+        Error::new(kind, msg)
+    }
+}
+
+macro_rules! rt_err {
+    ($kind:ident, $($arg:tt)+) => {{
+        #[cfg(target_family = "wasm")]
+        {
+            $crate::err::kind(mln_style::error::ErrorKind::$kind)
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            $crate::err::new(mln_style::error::ErrorKind::$kind, format!($($arg)+))
+        }
+    }};
+}
+pub(crate) use rt_err;
+
 /// The `tracing` targets of this crate's events. Each names the event that
 /// `mln_c` reports it under (`mln_c::logging`).
 mod log_target {
     pub(crate) const GENERAL: &str = "mln_runtime::general";
+    #[cfg(any(
+        not(panic = "abort"),
+        test,
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "tvos",
+        target_os = "android",
+        target_env = "ohos"
+    ))]
     pub(crate) const CRASH: &str = "mln_runtime::crash";
     pub(crate) const RENDER: &str = "mln_runtime::render";
     pub(crate) const HTTP_REQUEST: &str = "mln_runtime::http_request";
@@ -70,8 +113,10 @@ mod log_target {
     pub(crate) const GLYPH: &str = "mln_runtime::glyph";
 }
 
+#[doc(hidden)]
+pub use camera::geometry_is_empty;
 pub use camera::{CameraFitArea, CameraFitUpdate, TileOptions, ViewportOptions};
-pub use completion::Completion;
+pub use completion::{Completion, ErasedCompletion};
 pub use event::{EventHandler, EventMask, EventSource, EventType, RuntimeEvent, RuntimeEventKind};
 pub use feature_state::{FeatureState, FeatureStateSelector};
 pub use map::{Applied, CameraQuery, CommandGroup, Map, MapId, MapOptions};
@@ -103,6 +148,8 @@ pub fn network_status() -> NetworkReachability {
     NetworkController::global().effective_status()
 }
 pub use offline::Offline;
+#[doc(hidden)]
+pub use render::SendScope;
 pub use render::{
     AcquiredFrame, Adapter, AttachOptions, BackendRef, BackendType, BorrowedRing, CanvasFormat, ConsumerSync,
     DemandMode, DemandOrigin, DepthStencilFormat, DepthStencilFormats, Device, DeviceOptions, DmaBufFormat,

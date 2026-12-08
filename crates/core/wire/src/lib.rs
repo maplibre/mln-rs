@@ -36,10 +36,12 @@
 
 extern crate self as mln_wire;
 
+pub mod compact_map;
 #[cfg(all(target_family = "wasm", feature = "js"))]
 pub mod host_bitmap;
 #[cfg(all(target_family = "wasm", feature = "js"))]
 pub mod host_bytes;
+pub mod json;
 pub mod payload;
 pub mod shared;
 pub mod sorted;
@@ -50,6 +52,8 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(all(not(mln_bench_fixed_hash), target_family = "wasm"))]
+pub use hash::{CompactHasher, CompactRandomState};
 pub use mln_wire_derive::Wire;
 
 /// What values need beyond their bytes to cross: the tables of the values
@@ -161,7 +165,10 @@ impl<A: Context, B: Context, C: Context> Context for (A, B, C) {
 #[derive(Default)]
 pub struct Writer<'cx> {
     bytes: Vec<u8>,
+    #[cfg(not(all(target_family = "wasm", not(test))))]
     error: Option<String>,
+    #[cfg(all(target_family = "wasm", not(test)))]
+    error: bool,
     context: Option<&'cx mut (dyn Context + 'cx)>,
 }
 
@@ -173,13 +180,13 @@ impl Writer<'_> {
 
     #[must_use]
     pub fn with_capacity(capacity: usize) -> Self {
-        Writer { bytes: Vec::with_capacity(capacity), error: None, context: None }
+        Writer { bytes: Vec::with_capacity(capacity), ..Writer::default() }
     }
 
     /// A writer that appends to `bytes`.
     #[must_use]
     pub fn from_vec(bytes: Vec<u8>) -> Self {
-        Writer { bytes, error: None, context: None }
+        Writer { bytes, ..Writer::default() }
     }
 
     /// This writer, writing in `context`.
@@ -211,22 +218,44 @@ impl Writer<'_> {
     /// Records that a value can't be written; the first such error is what
     /// [`Writer::finish`] returns.
     #[cold]
+    #[cfg_attr(
+        all(target_family = "wasm", not(test)),
+        expect(clippy::needless_pass_by_value, reason = "error message is stored on native")
+    )]
     pub fn fail(&mut self, error: String) {
-        self.error.get_or_insert(error);
+        #[cfg(not(all(target_family = "wasm", not(test))))]
+        {
+            self.error.get_or_insert(error);
+        }
+        #[cfg(all(target_family = "wasm", not(test)))]
+        {
+            let _ = error;
+            self.error = true;
+        }
     }
 
     /// The bytes written, or why a value couldn't be.
     pub fn finish(self) -> Result<Vec<u8>, String> {
+        #[cfg(not(all(target_family = "wasm", not(test))))]
         match self.error {
             None => Ok(self.bytes),
             Some(error) => Err(error),
         }
+        #[cfg(all(target_family = "wasm", not(test)))]
+        if self.error { Err(String::from("wire error")) } else { Ok(self.bytes) }
     }
 }
 
 /// Why a value couldn't be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Error(&'static str);
+
+impl Error {
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        self.0
+    }
+}
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -250,7 +279,10 @@ pub trait Wire: Sized {
 /// couldn't be.
 pub struct Reader<'a> {
     bytes: &'a [u8],
+    #[cfg(not(all(target_family = "wasm", not(test))))]
     error: Option<&'static str>,
+    #[cfg(all(target_family = "wasm", not(test)))]
+    error: bool,
     context: Option<&'a mut (dyn Context + 'a)>,
 }
 
@@ -259,7 +291,11 @@ const END: &str = "unexpected end of input";
 impl<'a> Reader<'a> {
     #[must_use]
     pub fn new(bytes: &'a [u8]) -> Self {
-        Reader { bytes, error: None, context: None }
+        #[cfg(not(all(target_family = "wasm", not(test))))]
+        let error = None;
+        #[cfg(all(target_family = "wasm", not(test)))]
+        let error = false;
+        Reader { bytes, error, context: None }
     }
 
     /// This reader, reading in `context`.
@@ -284,18 +320,70 @@ impl<'a> Reader<'a> {
         self.bytes
     }
 
+    #[inline]
+    fn has_error(&self) -> bool {
+        #[cfg(not(all(target_family = "wasm", not(test))))]
+        {
+            self.error.is_some()
+        }
+        #[cfg(all(target_family = "wasm", not(test)))]
+        {
+            self.error
+        }
+    }
+
     /// Records why a value can't be read, and returns `None` for the read to
     /// return.
-    #[cold]
+    #[cfg_attr(not(all(target_family = "wasm", not(test))), cold)]
+    #[cfg_attr(all(target_family = "wasm", not(test)), inline)]
     pub fn fail<T>(&mut self, message: &'static str) -> Option<T> {
-        self.error.get_or_insert(message);
+        #[cfg(not(all(target_family = "wasm", not(test))))]
+        {
+            self.error.get_or_insert(message);
+        }
+        #[cfg(all(target_family = "wasm", not(test)))]
+        {
+            let _ = message;
+            self.error = true;
+        }
         None
+    }
+
+    /// Records a generic malformed error if none is already set.
+    #[cold]
+    #[inline(never)]
+    fn mark_malformed(&mut self) {
+        #[cfg(not(all(target_family = "wasm", not(test))))]
+        {
+            self.error.get_or_insert("malformed");
+        }
+        #[cfg(all(target_family = "wasm", not(test)))]
+        {
+            self.error = true;
+        }
     }
 
     /// Why a read returned `None`.
     #[must_use]
+    #[cfg_attr(
+        all(target_family = "wasm", not(test)),
+        expect(clippy::unused_self, reason = "error message is stored on self on native")
+    )]
     pub fn error(&self) -> Error {
-        Error(self.error.unwrap_or("malformed"))
+        #[cfg(not(all(target_family = "wasm", not(test))))]
+        {
+            Error(self.error.unwrap_or("malformed"))
+        }
+        #[cfg(all(target_family = "wasm", not(test)))]
+        {
+            Error("wire error")
+        }
+    }
+
+    /// Returns `Some(value)` if no error was recorded, or `None` otherwise.
+    #[inline]
+    pub fn finish<T>(&self, value: T) -> Option<T> {
+        (!self.has_error()).then_some(value)
     }
 
     #[inline]
@@ -333,7 +421,8 @@ impl<'a> Reader<'a> {
     #[inline(never)]
     pub fn varint(&mut self) -> Option<u64> {
         let mut value = 0u64;
-        for shift in (0..64).step_by(7) {
+        let mut shift = 0u32;
+        while shift < 64 {
             let byte = self.byte()?;
             // The tenth byte holds the one bit left of a `u64`.
             if shift == 63 && byte > 1 {
@@ -343,6 +432,7 @@ impl<'a> Reader<'a> {
             if byte & 0x80 == 0 {
                 return Some(value);
             }
+            shift += 7;
         }
         self.fail("varint too long")
     }
@@ -354,7 +444,8 @@ impl<'a> Reader<'a> {
     }
 
     /// Records an enum variant index the enum doesn't have.
-    #[cold]
+    #[cfg_attr(not(all(target_family = "wasm", not(test))), cold)]
+    #[cfg_attr(all(target_family = "wasm", not(test)), inline)]
     pub fn fail_tag<T>(&mut self) -> Option<T> {
         self.fail("unknown variant")
     }
@@ -366,13 +457,31 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Reads a `T` into `slot`, dropping what it held. Not inlined, so that a
-/// struct of many fields (`#[wire(default)]`) calls it once per field rather
-/// than holding each field's read, move and drop.
+/// Reads a `T` into `slot`, dropping what it held. Records an error on `r`
+/// instead of returning `Option`, so `#[wire(default)]` structs read every
+/// field sequentially with zero per-field branches and check `r.finish(value)`
+/// once at the end.
 #[inline(never)]
-pub fn read_into<T: Wire>(slot: &mut T, r: &mut Reader<'_>) -> Option<()> {
-    *slot = T::read(r)?;
-    Some(())
+pub fn read_into<T: Wire>(slot: &mut T, r: &mut Reader<'_>) {
+    if r.has_error() {
+        return;
+    }
+    match T::read(r) {
+        Some(value) => *slot = value,
+        None => r.mark_malformed(),
+    }
+}
+
+/// Like [`read_into`], using a custom reader function (`#[wire(with = "...")]`).
+#[inline(never)]
+pub fn read_into_with<T>(slot: &mut T, r: &mut Reader<'_>, read: fn(&mut Reader<'_>) -> Option<T>) {
+    if r.has_error() {
+        return;
+    }
+    match read(r) {
+        Some(value) => *slot = value,
+        None => r.mark_malformed(),
+    }
 }
 
 /// Writes a varint.
@@ -401,27 +510,38 @@ fn write_len(w: &mut Writer<'_>, len: usize) {
 
 /// `value` encoded, or why it can't be.
 pub fn to_vec<T: Wire>(value: &T) -> Result<Vec<u8>, String> {
-    let mut w = Writer::new();
-    value.write(&mut w);
-    w.finish()
+    to_vec_dyn(value, None)
 }
 
 /// `value` encoded in `context`, or why it can't be.
 pub fn to_vec_in<T: Wire>(value: &T, mut context: impl Context) -> Result<Vec<u8>, String> {
-    let mut w = Writer::new().with_context(&mut context);
+    to_vec_dyn(value, Some(&mut context))
+}
+
+fn to_vec_dyn<'a, T: Wire>(value: &T, context: Option<&'a mut (dyn Context + 'a)>) -> Result<Vec<u8>, String> {
+    let mut w = Writer { context, ..Writer::default() };
     value.write(&mut w);
     w.finish()
 }
 
 /// The value that fills `bytes`.
 pub fn from_slice<T: Wire>(bytes: &[u8]) -> Result<T, Error> {
-    from_slice_in(bytes, ())
+    from_slice_dyn(bytes, None)
 }
 
 /// The value that fills `bytes`, read in `context`.
 pub fn from_slice_in<T: Wire>(bytes: &[u8], mut context: impl Context) -> Result<T, Error> {
-    let mut r = Reader::new(bytes).with_context(&mut context);
-    match T::read(&mut r) {
+    from_slice_dyn(bytes, Some(&mut context))
+}
+
+fn from_slice_dyn<'a, T: Wire>(bytes: &'a [u8], context: Option<&'a mut (dyn Context + 'a)>) -> Result<T, Error> {
+    let mut r = Reader { context, ..Reader::new(bytes) };
+    let value = T::read(&mut r);
+    finish_from_slice(&r, value)
+}
+
+fn finish_from_slice<T>(r: &Reader<'_>, value: Option<T>) -> Result<T, Error> {
+    match value {
         Some(_) if !r.rest().is_empty() => Err(Error("bytes after the end")),
         Some(value) => Ok(value),
         None => Err(r.error()),
@@ -598,8 +718,12 @@ pub fn write_seq<'a, T: Wire + 'a>(w: &mut Writer<'_>, items: &'a [T]) {
 }
 
 /// Reads a sequence's length and its items.
+#[cfg_attr(target_family = "wasm", inline(never))]
 pub fn read_seq<T: Wire>(r: &mut Reader<'_>) -> Option<Vec<T>> {
     let len = r.length()?;
+    #[cfg(target_family = "wasm")]
+    let mut items = Vec::new();
+    #[cfg(not(target_family = "wasm"))]
     // A malformed length doesn't reserve more than the input could hold.
     let mut items = Vec::with_capacity(len.min(r.rest().len()));
     for _ in 0..len {
@@ -725,20 +849,108 @@ mod hash {
 
     /// foldhash's hasher, with a fixed seed in the benchmarks' builds, as
     /// `mln_style::hash`'s.
-    #[cfg(not(mln_bench_fixed_hash))]
+    #[cfg(all(not(mln_bench_fixed_hash), not(target_family = "wasm")))]
     type Hasher = foldhash::fast::RandomState;
+    /// Compact zero-sized `BuildHasher` for Wasm, shared between `mln_wire`
+    /// and `mln_style` so both crates use one hasher type without carrying a
+    /// per-map seed or monomorphizing `foldhash`'s large `RandomState`.
+    #[cfg(all(not(mln_bench_fixed_hash), target_family = "wasm"))]
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct CompactRandomState;
+    #[cfg(all(not(mln_bench_fixed_hash), target_family = "wasm"))]
+    pub struct CompactHasher(u64);
+    #[cfg(all(not(mln_bench_fixed_hash), target_family = "wasm"))]
+    type Hasher = CompactRandomState;
+    #[cfg(all(not(mln_bench_fixed_hash), target_family = "wasm"))]
+    impl BuildHasher for CompactRandomState {
+        type Hasher = CompactHasher;
+        #[inline]
+        fn build_hasher(&self) -> CompactHasher {
+            CompactHasher(0x517c_c1b7_2722_0a95)
+        }
+    }
+    #[cfg(all(not(mln_bench_fixed_hash), target_family = "wasm"))]
+    impl std::hash::Hasher for CompactHasher {
+        #[inline(never)]
+        fn finish(&self) -> u64 {
+            let mut h = self.0;
+            h ^= h >> 33;
+            h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+            h ^ (h >> 33)
+        }
+        #[inline(never)]
+        fn write(&mut self, bytes: &[u8]) {
+            let (chunks, rem) = bytes.as_chunks::<8>();
+            for &chunk in chunks {
+                self.write_u64(u64::from_le_bytes(chunk));
+            }
+            if !rem.is_empty() {
+                let mut arr = [0u8; 8];
+                arr[..rem.len()].copy_from_slice(rem);
+                self.write_u64(u64::from_le_bytes(arr));
+            }
+            self.write_u64(bytes.len() as u64);
+        }
+        #[inline(never)]
+        fn write_u64(&mut self, i: u64) {
+            self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+        #[inline]
+        fn write_u8(&mut self, i: u8) {
+            self.write_u64(u64::from(i));
+        }
+        #[inline]
+        fn write_u16(&mut self, i: u16) {
+            self.write_u64(u64::from(i));
+        }
+        #[inline]
+        fn write_u32(&mut self, i: u32) {
+            self.write_u64(u64::from(i));
+        }
+        #[inline]
+        fn write_usize(&mut self, i: usize) {
+            self.write_u64(i as u64);
+        }
+        #[inline]
+        fn write_i8(&mut self, i: i8) {
+            self.write_u64(i as u64);
+        }
+        #[inline]
+        fn write_i16(&mut self, i: i16) {
+            self.write_u64(i as u64);
+        }
+        #[inline]
+        fn write_i32(&mut self, i: i32) {
+            self.write_u64(i as u64);
+        }
+        #[inline]
+        fn write_i64(&mut self, i: i64) {
+            self.write_u64(i as u64);
+        }
+        #[inline]
+        fn write_isize(&mut self, i: isize) {
+            self.write_u64(i as u64);
+        }
+    }
     #[cfg(mln_bench_fixed_hash)]
     type Hasher = foldhash::fast::FixedState;
 
-    /// std's map, with foldhash's hasher for this crate's own tables.
+    /// std's map on native, compact map on wasm32.
+    #[cfg(not(target_family = "wasm"))]
     #[expect(clippy::disallowed_types, reason = "impls for every hasher, mln_style's among them")]
     pub(crate) type HashMap<K, V, S = Hasher> = std::collections::HashMap<K, V, S>;
+    #[cfg(target_family = "wasm")]
+    pub(crate) type HashMap<K, V, S = Hasher> = crate::compact_map::HashMap<K, V, S>;
 
-    /// std's set, parameterized over any hasher for wire impls and [`crate::sorted`].
+    /// std's set on native, compact set on wasm32.
+    #[cfg(not(target_family = "wasm"))]
     #[expect(clippy::disallowed_types, reason = "impls for every hasher, mln_style's among them")]
     pub(crate) type HashSet<T, S = Hasher> = std::collections::HashSet<T, S>;
+    #[cfg(target_family = "wasm")]
+    pub(crate) type HashSet<T, S = Hasher> = crate::compact_map::HashSet<T, S>;
 
-    impl<K: Wire + Eq + Hash, V: Wire, S: BuildHasher + Default> Wire for HashMap<K, V, S> {
+    #[expect(clippy::disallowed_types, reason = "Wire impl for std::collections::HashMap")]
+    impl<K: Wire + Eq + Hash, V: Wire, S: BuildHasher + Default> Wire for std::collections::HashMap<K, V, S> {
         fn write(&self, w: &mut Writer<'_>) {
             write_len(w, self.len());
             for (key, value) in self {
@@ -748,7 +960,7 @@ mod hash {
         }
         fn read(r: &mut Reader<'_>) -> Option<Self> {
             let len = r.length()?;
-            let mut map = HashMap::with_capacity_and_hasher(len.min(r.rest().len()), S::default());
+            let mut map = std::collections::HashMap::with_capacity_and_hasher(len.min(r.rest().len()), S::default());
             for _ in 0..len {
                 let key = K::read(r)?;
                 map.insert(key, V::read(r)?);
@@ -757,7 +969,8 @@ mod hash {
         }
     }
 
-    impl<T: Wire + Eq + Hash, S: BuildHasher + Default> Wire for HashSet<T, S> {
+    #[expect(clippy::disallowed_types, reason = "Wire impl for std::collections::HashSet")]
+    impl<T: Wire + Eq + Hash, S: BuildHasher + Default> Wire for std::collections::HashSet<T, S> {
         fn write(&self, w: &mut Writer<'_>) {
             write_len(w, self.len());
             for value in self {
@@ -766,7 +979,7 @@ mod hash {
         }
         fn read(r: &mut Reader<'_>) -> Option<Self> {
             let len = r.length()?;
-            let mut set = HashSet::with_capacity_and_hasher(len.min(r.rest().len()), S::default());
+            let mut set = std::collections::HashSet::with_capacity_and_hasher(len.min(r.rest().len()), S::default());
             for _ in 0..len {
                 set.insert(T::read(r)?);
             }

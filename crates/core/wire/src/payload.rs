@@ -316,20 +316,27 @@ pub mod pod {
     }
 
     pub fn read<T: bytemuck::Pod>(r: &mut crate::Reader<'_>) -> Option<Vec<T>> {
-        Some(match read_payload::<T>(r)? {
+        Some(match read_payload_sized(r, size_of::<T>())? {
             #[cfg(all(target_family = "wasm", feature = "js"))]
             Payload::Host(bytes) => bytes.to_pod_vec(),
             bytes => bytemuck::pod_collect_to_vec(&bytes.into_vec()),
         })
     }
 
-    /// The values' bytes as they arrived, a whole number of `T`s.
-    pub fn read_payload<T: bytemuck::Pod>(r: &mut crate::Reader<'_>) -> Option<Payload> {
+    /// The values' bytes as they arrived, a whole number of `elem_size`-byte
+    /// values.
+    #[inline(never)]
+    pub fn read_payload_sized(r: &mut crate::Reader<'_>, elem_size: usize) -> Option<Payload> {
         let bytes = super::read_bytes(r)?;
-        if !bytes.len().is_multiple_of(size_of::<T>()) {
+        if !bytes.len().is_multiple_of(elem_size) {
             return r.fail("bytes that are not a whole number of values");
         }
         Some(bytes)
+    }
+
+    /// The values' bytes as they arrived, a whole number of `T`s.
+    pub fn read_payload<T: bytemuck::Pod>(r: &mut crate::Reader<'_>) -> Option<Payload> {
+        read_payload_sized(r, size_of::<T>())
     }
 }
 

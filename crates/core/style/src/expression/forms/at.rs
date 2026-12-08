@@ -3,10 +3,11 @@ use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::Type;
 use crate::expression::value::Value;
 use crate::expression::{EvaluationContext, EvaluationError, EvaluationResult, Expr, Node};
+#[cfg(not(target_family = "wasm"))]
 use crate::string::to_string_double;
 
 /// `["at", index, array]`.
-#[derive(Clone, PartialEq, mln_wire::Wire)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct At {
     index: Expr,
     input: Expr,
@@ -17,7 +18,7 @@ impl At {
         debug_assert!(value.is_array());
         let length = value.array_length();
         if length != 3 {
-            ctx.error(format!("Expected 2 arguments, but found {} instead.", length - 1));
+            ctx.error_expected_args("2 arguments", length - 1);
             return None;
         }
 
@@ -51,18 +52,24 @@ impl At {
         };
 
         if i < 0.0 {
-            return Err(EvaluationError::new(format!("Array index out of bounds: {} < 0.", to_string_double(i))));
+            return Err(EvaluationError::new(crate::error::diag!(
+                "index out of bounds",
+                "Array index out of bounds: {} < 0.",
+                to_string_double(i)
+            )));
         }
 
         if i >= input_array.len() as f64 {
-            return Err(EvaluationError::new(format!(
+            return Err(EvaluationError::new(crate::error::diag!(
+                "index out of bounds",
                 "Array index out of bounds: {} > {}.",
                 to_string_double(i),
                 to_string_double(input_array.len() as f64 - 1.0)
             )));
         }
         if i != i.floor() {
-            return Err(EvaluationError::new(format!(
+            return Err(EvaluationError::new(crate::error::diag!(
+                "invalid index",
                 "Array index must be an integer, but found {} instead.",
                 to_string_double(i)
             )));

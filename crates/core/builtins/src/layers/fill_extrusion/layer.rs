@@ -33,24 +33,30 @@
 // color where that depth is its own. An extrusion at opacity 0 draws
 // nothing, so it hides nothing behind it.
 
+#[cfg(not(target_family = "wasm"))]
 use std::mem::offset_of;
 
 use mln_engine::camera::View;
 use mln_engine::draw::ground::{FrameGround, GroundHeights, height_binding};
 use mln_engine::draw::projection::{TileTransform, tile_projection, zero_to_one_clip_z};
 use mln_engine::draw::{
-    Composite, Depth, Draw, DrawRange, Draws, EvaluatedLight, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Resources,
-    Texture, VertexAttribute, VertexBinding, VertexBuffer,
+    Composite, Depth, Draw, DrawRange, Draws, EvaluatedLight, Group, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass,
+    Resources, Texture, VertexAttribute, VertexBinding, VertexBuffer,
 };
 use mln_engine::layer::binders::PaintBinders as _;
+#[cfg(not(target_family = "wasm"))]
+use mln_engine::layer::{BucketGeometry, derived_vertices};
 use mln_engine::layer::{
-    BucketGeometry, EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain,
-    PrepareCx, QueryRegion, TileCx, TileData, bucket_indexes, bucket_vertices, derived_vertices, paint_vertices,
+    EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
+    QueryRegion, TileCx, TileData, bucket_indexes, bucket_vertices, paint_vertices,
 };
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
-use mln_gfx::gpu::{Caps, ClipDepthRange, ShaderKey};
-use mln_gfx::shaders::bindings::{TextureSlot, VerticesBinding};
-use mln_gfx::shaders::layer_ubo::ProjectionUBO;
+#[cfg(not(target_family = "wasm"))]
+use mln_gfx::gpu::Caps;
+use mln_gfx::gpu::{ClipDepthRange, ShaderKey};
+use mln_gfx::shaders::bindings::TextureSlot;
+#[cfg(not(target_family = "wasm"))]
+use mln_gfx::shaders::bindings::VerticesBinding;
 use mln_gfx::shaders::program::Program;
 use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DepthMaskType, DrawMode};
 use mln_style::constants::TILE_SIZE_D;
@@ -62,18 +68,23 @@ use mln_style::types::LayerBlendType;
 use crate::layers::atlas_binding::AtlasBinding;
 use crate::layers::fill_extrusion::bucket::{
     FillExtrusionBinders, FillExtrusionBucket, FillExtrusionLayoutSpec, FillExtrusionLayoutVertex,
-    FillExtrusionStaticVertex, FillExtrusionWallVertex, wall_quad_paint,
+    FillExtrusionStaticVertex,
 };
+#[cfg(not(target_family = "wasm"))]
+use crate::layers::fill_extrusion::bucket::{FillExtrusionWallVertex, wall_quad_paint};
 use crate::layers::fill_extrusion::elevation::ELEVATION_COLOR_DEFINE;
 use crate::layers::fill_extrusion::programs;
 use crate::layers::fill_extrusion::ubo::{FillExtrusionDrawableUBO, FillExtrusionPropsUBO, FillExtrusionTilePropsUBO};
 use crate::layers::pattern_layout::PatternLayout;
+#[cfg(not(target_family = "wasm"))]
 use crate::layers::quads::{pulled_quads_ranges, quads_ranges};
-use crate::layers::segments::SegmentBase;
 
 /// The ids of the buffers that the draws bind.
+#[cfg(not(target_family = "wasm"))]
 const WALL_VERTICES_ID: VerticesBinding = programs::FILL_EXTRUSION_PULLED.vertices_binding("wallVertices");
+#[cfg(not(target_family = "wasm"))]
 const WALL_PAINT_ID: VerticesBinding = programs::FILL_EXTRUSION_PULLED.vertices_binding("wallPaint");
+#[cfg(not(target_family = "wasm"))]
 const WALL_HEIGHTS_ID: VerticesBinding = programs::FILL_EXTRUSION_PULLED.vertices_binding("wallHeights");
 
 /// The slots of the programs' textures that the draws bind.
@@ -104,6 +115,7 @@ struct ExtrusionDraw {
     /// 0 for a draw into depth only, which draws before those in color.
     priority: i64,
     /// Whether it draws the walls rather than the roofs.
+    #[cfg_attr(target_family = "wasm", expect(dead_code, reason = "only pulled/quad walls branch on draw.walls"))]
     walls: bool,
     /// Whether it tests the stencil value the layer's 3D draws share, which
     /// keeps the draws in color from blending a pixel twice.
@@ -127,6 +139,7 @@ pub(crate) struct ExtrusionTile {
     /// polygon, and for walls that draw as quads of their own, each four
     /// times over, as the quads' vertices.
     heights: GroundHeights,
+    #[cfg(not(target_family = "wasm"))]
     quad_heights: GroundHeights,
 }
 
@@ -147,28 +160,46 @@ impl ExtrusionTile {
         if self.heights.is_valid_for(ground, tile) {
             return;
         }
-        let bounds = centroids.first().map_or(([0, 0], [0, 0]), |&(first, _)| {
-            centroids.iter().fold((first, first), |(mut min, mut max), &([x, y], _)| {
+        let bounds = if let Some(&(first, _)) = centroids.first() {
+            let (mut min, mut max) = (first, first);
+            for &([x, y], _) in centroids {
                 min[0] = min[0].min(x);
                 min[1] = min[1].min(y);
                 max[0] = max[0].max(x);
                 max[1] = max[1].max(y);
-                (min, max)
-            })
-        });
+            }
+            (min, max)
+        } else {
+            ([0, 0], [0, 0])
+        };
         let tile_ground = ground.tile(tile);
-        let heights: Vec<f32> = centroids
-            .iter()
-            .flat_map(|&([x, y], count)| {
-                let height = tile_ground.height(glam::Vec2::new(f32::from(x), f32::from(y)));
-                std::iter::repeat_n(height, count as usize)
-            })
-            .collect();
+        let mut heights = Vec::new();
+        for &([x, y], count) in centroids {
+            let height = tile_ground.height(glam::Vec2::new(f32::from(x), f32::from(y)));
+            heights.resize(heights.len() + count as usize, height);
+        }
+        #[cfg(not(target_family = "wasm"))]
         let quad_heights = (walls == Walls::Quads)
-            .then(|| heights.iter().flat_map(|&height| [height; 4]).collect::<Vec<f32>>())
+            .then(|| {
+                let mut quad = Vec::with_capacity(heights.len() * 4);
+                for &height in &heights {
+                    quad.extend_from_slice(&[height; 4]);
+                }
+                quad
+            })
             .and_then(|quad_heights| self.quad_heights.write_for(res, ground, tile, bounds, &quad_heights));
         let heights = self.heights.write_for(res, ground, tile, bounds, &heights);
         // Draws read heights that were written over still.
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = walls;
+            if let Some(heights) = &heights {
+                for draw in &mut self.draws {
+                    draw.mesh.set_paint(res, &height_binding(heights, "ground_height"));
+                }
+            }
+        }
+        #[cfg(not(target_family = "wasm"))]
         for draw in &mut self.draws {
             match (draw.walls, walls) {
                 (true, Walls::Pulled) => {
@@ -206,6 +237,7 @@ struct SharedGeometry<'a> {
 
 /// Whether the walls draw as instances of the static quad, rather than as
 /// quads of their own, which a device that rasterizes on the CPU draws.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn instanced_walls(caps: &Caps) -> bool {
     !caps.cpu_rasterizer
 }
@@ -216,15 +248,23 @@ enum Walls {
     /// Instances of the static quad, one per bucket vertex.
     Instanced,
     /// Quads of their own in a vertex buffer.
+    #[cfg(not(target_family = "wasm"))]
     Quads,
     /// Quads without attributes, whose shader reads the bucket's vertices
     /// and paint values by vertex index.
+    #[cfg(not(target_family = "wasm"))]
     Pulled,
 }
 
 impl Walls {
     /// How the walls of a layer draw on `res`'s device.
     fn of(res: &Resources<'_>, has_pattern: bool) -> Walls {
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (res, has_pattern);
+            Walls::Instanced
+        }
+        #[cfg(not(target_family = "wasm"))]
         if !instanced_walls(res.caps()) {
             Walls::Quads
         } else if res.caps().binds_vertex_buffers && !has_pattern {
@@ -238,23 +278,27 @@ impl Walls {
 /// Where the shader of the pulled walls finds a vertex's paint values in
 /// the vertices that `paint`, the paint attributes, reads
 /// (`FillExtrusionDrawableUBO::paint_layout`).
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn paint_layout(paint: Option<&VertexBinding>) -> u32 {
-    let (base, height, color, opacity) = ("base", "height", "color", "opacity");
-    let attribute = |name: &str| {
-        let paint = paint?;
-        paint.attribute(name)
+    let Some(paint) = paint else {
+        return 0;
     };
-    let words = |bytes: u32| (bytes / 4) & 0x3f;
-    let offset = |name: &str| attribute(name).map_or(0, |attribute| words(attribute.offset));
-    let reads = [base, height, color, opacity].into_iter().any(|name| attribute(name).is_some());
-    let stride = paint.filter(|_| reads).map_or(0, |paint| words(paint.stride));
-    stride | offset(base) << 6 | offset(height) << 12 | offset(color) << 18 | offset(opacity) << 24
+    let mut layout = 0u32;
+    let mut reads = false;
+    for (name, shift) in [("base", 6u32), ("height", 12), ("color", 18), ("opacity", 24)] {
+        if let Some(attr) = paint.attribute(name) {
+            reads = true;
+            layout |= ((attr.offset / 4) & 0x3f) << shift;
+        }
+    }
+    if reads { layout | ((paint.stride / 4) & 0x3f) } else { 0 }
 }
 
 /// `paint`, the paint attributes of the bucket's vertices, read from
 /// `quad_paint` (`wall_quad_paint`), which has the same layout, where
 /// there is one: the binders apply their attributes only to a vector of the
 /// bucket's vertices.
+#[cfg(not(target_family = "wasm"))]
 fn read_quad_paint(paint: &VertexBinding, quad_paint: Option<&VertexBuffer>) -> VertexBinding {
     match quad_paint {
         Some(quad_paint) => paint.clone().with_buffer(quad_paint),
@@ -270,6 +314,7 @@ const fn attribute(name: &'static str, format: AttributeDataType, offset: usize)
 /// Reads each wall vertex's corner and its wall's outline vertex from
 /// `quads` (`wall_quad_vertices`), and the next outline vertex from the same
 /// buffer four vertices further on.
+#[cfg(not(target_family = "wasm"))]
 fn read_wall_quads(quads: &VertexBuffer) -> [VertexBinding; 2] {
     const CORNER: usize = offset_of!(FillExtrusionWallVertex, corner);
     const POS: usize = offset_of!(FillExtrusionWallVertex, vertex);
@@ -359,6 +404,7 @@ pub(crate) struct RenderFillExtrusionLayer {
     strip_indices: Option<IndexBuffer>,
     /// The triangles of walls four vertices apart
     /// ([`Resources::quad_indexes`]), which the others draw.
+    #[cfg(not(target_family = "wasm"))]
     wall_indices: Option<IndexBuffer>,
 }
 
@@ -423,7 +469,12 @@ impl Layer for RenderFillExtrusionLayer {
     const VOLUME: bool = true;
 
     fn new(_values: &LayerValues<FillExtrusion>) -> Self {
-        RenderFillExtrusionLayer { static_data_vertices: None, strip_indices: None, wall_indices: None }
+        RenderFillExtrusionLayer {
+            static_data_vertices: None,
+            strip_indices: None,
+            #[cfg(not(target_family = "wasm"))]
+            wall_indices: None,
+        }
     }
 
     /// The layer may draw in the opaque pass where it is opaque
@@ -453,6 +504,7 @@ impl Layer for RenderFillExtrusionLayer {
         let binders = render_data.bucket.paint_property_binders.get(cx.base.style.base().id.as_str())?;
         let has_pattern = !cx.values.transitioning.fill_extrusion_pattern.is_undefined();
         let walls = Walls::of(&cx.res, has_pattern);
+        #[cfg(not(target_family = "wasm"))]
         let (program, wall_program) = match (has_pattern, walls) {
             (false, Walls::Instanced) => (&programs::FILL_EXTRUSION, &programs::FILL_EXTRUSION_INSTANCED),
             (false, Walls::Quads) => (&programs::FILL_EXTRUSION, &programs::FILL_EXTRUSION_WALL),
@@ -462,6 +514,12 @@ impl Layer for RenderFillExtrusionLayer {
                 (&programs::FILL_EXTRUSION_PATTERN, &programs::FILL_EXTRUSION_PATTERN_INSTANCED)
             }
         };
+        #[cfg(target_family = "wasm")]
+        let (program, wall_program) = if has_pattern {
+            (&programs::FILL_EXTRUSION_PATTERN, &programs::FILL_EXTRUSION_PATTERN_INSTANCED)
+        } else {
+            (&programs::FILL_EXTRUSION, &programs::FILL_EXTRUSION_INSTANCED)
+        };
 
         let layer = &*cx.values.evaluated;
         let composite = composite(layer, has_pattern, cx.frame);
@@ -470,6 +528,7 @@ impl Layer for RenderFillExtrusionLayer {
         let static_vertices = &*self
             .static_data_vertices
             .get_or_insert_with(|| res.vertices(&crate::layers::fill_extrusion::fill_extrusion_vertices()));
+        #[cfg(not(target_family = "wasm"))]
         let static_indices = if walls == Walls::Instanced {
             &*self
                 .strip_indices
@@ -477,6 +536,10 @@ impl Layer for RenderFillExtrusionLayer {
         } else {
             &*self.wall_indices.get_or_insert_with(|| res.quad_indexes())
         };
+        #[cfg(target_family = "wasm")]
+        let static_indices = &*self
+            .strip_indices
+            .get_or_insert_with(|| res.indexes(&crate::layers::fill_extrusion::fill_extrusion_strip_indices()));
         let builder = TileBuilder {
             program,
             wall_program,
@@ -554,15 +617,10 @@ impl Layer for RenderFillExtrusionLayer {
                     depth: Depth::Volume { mask: DepthMaskType::ReadWrite },
                     clip: draw.clip,
                 };
-                let (drawable, tile_props, projection) = uniforms.build(draw, res, cx.frame);
                 if let Some(atlases) = &draw.atlases {
                     atlases.bind(&draw.mesh, res, cx.frame);
                 }
-                if has_pattern {
-                    out.main().push_at(&draw.mesh, tile_id, &projection, frame_draw, (drawable, tile_props));
-                } else {
-                    out.main().push_at(&draw.mesh, tile_id, &projection, frame_draw, drawable);
-                }
+                uniforms.push(out.main(), draw, frame_draw, has_pattern, res, cx.frame);
             }
         }
 
@@ -570,7 +628,9 @@ impl Layer for RenderFillExtrusionLayer {
         // The composite has the opacity every extrusion shares, so the
         // draws into it leave it out.
         let opacity = if composite.is_some() { 1.0 } else { opacity };
-        out.main().composite(composite).block(&Self::props(layer, light, state, opacity));
+        let group = out.main();
+        group.composite(composite);
+        crate::layers::push_block(group, &Self::props(layer, light, state, opacity));
     }
 
     // query
@@ -641,6 +701,7 @@ impl TileBuilder<'_> {
                 opaque: self.opaque,
                 paint_layout: 0,
                 heights: GroundHeights::default(),
+                #[cfg(not(target_family = "wasm"))]
                 quad_heights: GroundHeights::default(),
             };
         };
@@ -653,6 +714,7 @@ impl TileBuilder<'_> {
         // The walls' own quads, which the bucket's upload made of its
         // vertices and paint values before those moved to the vectors the
         // roofs draw.
+        #[cfg(not(target_family = "wasm"))]
         let quads = (self.walls == Walls::Quads).then(|| {
             let vertices = derived_vertices(geometry, &bucket.vertices);
             (vertices, wall_paint(res, geometry, binders, walls))
@@ -669,11 +731,30 @@ impl TileBuilder<'_> {
         let uniforms = paint_attributes.uniforms;
         let paint_binding = paint_attributes.vertices;
         let mut wall_vertices: Vec<VertexBinding> = Vec::new();
+        #[cfg_attr(target_family = "wasm", expect(unused_mut, reason = "pulled walls are native-only"))]
         let mut paint_layout = 0;
+        #[cfg(target_family = "wasm")]
+        let (wall_instances, wall_vertex_count, wall_ranges) = {
+            let (corners, [a, b]) = read_wall_instances(self.static_vertices, &vertices);
+            wall_vertices.push(corners);
+            let mut instances = Vec::with_capacity(usize::from(paint_binding.is_some()) + 2);
+            if let Some(binding) = &paint_binding {
+                instances.push(binding.clone());
+            }
+            instances.push(a);
+            instances.push(b);
+            let ranges = vec![crate::layers::fill_extrusion::fill_extrusion_segment(walls).range()];
+            (Some(instances), self.static_vertices.count(), ranges)
+        };
+        #[cfg(not(target_family = "wasm"))]
         let (wall_instances, wall_vertex_count, wall_ranges) = if let Some((quad_vertices, quad_paint)) = &quads {
-            wall_vertices.extend(paint_binding.iter().map(|paint| read_quad_paint(paint, quad_paint.as_ref())));
+            if let Some(paint) = &paint_binding {
+                wall_vertices.push(read_quad_paint(paint, quad_paint.as_ref()));
+            }
             if let Some(quad_vertices) = quad_vertices {
-                wall_vertices.extend(read_wall_quads(quad_vertices));
+                let [a, b] = read_wall_quads(quad_vertices);
+                wall_vertices.push(a);
+                wall_vertices.push(b);
             }
             (None, 4 * walls, quads_ranges(walls))
         } else if self.walls == Walls::Pulled {
@@ -682,9 +763,14 @@ impl TileBuilder<'_> {
             paint_layout = self::paint_layout(paint_binding.as_ref());
             (None, 4 * walls, pulled_quads_ranges(walls))
         } else {
-            let (corners, outline) = read_wall_instances(self.static_vertices, &vertices);
+            let (corners, [a, b]) = read_wall_instances(self.static_vertices, &vertices);
             wall_vertices.push(corners);
-            let instances: Vec<VertexBinding> = paint_binding.iter().cloned().chain(outline).collect();
+            let mut instances = Vec::with_capacity(usize::from(paint_binding.is_some()) + 2);
+            if let Some(binding) = &paint_binding {
+                instances.push(binding.clone());
+            }
+            instances.push(a);
+            instances.push(b);
             let ranges = vec![crate::layers::fill_extrusion::fill_extrusion_segment(walls).range()];
             (Some(instances), self.static_vertices.count(), ranges)
         };
@@ -700,8 +786,11 @@ impl TileBuilder<'_> {
         });
         let color = Some(extrusion_color_mode(self.composites || self.opaque));
 
-        let roof_vertices: Vec<VertexBinding> =
-            paint_binding.iter().cloned().chain([VertexBinding::of::<FillExtrusionLayoutVertex>(&vertices)]).collect();
+        let mut roof_vertices = Vec::with_capacity(1 + usize::from(paint_binding.is_some()));
+        if let Some(binding) = &paint_binding {
+            roof_vertices.push(binding.clone());
+        }
+        roof_vertices.push(VertexBinding::of::<FillExtrusionLayoutVertex>(&vertices));
 
         let atlases = self
             .has_pattern
@@ -711,7 +800,13 @@ impl TileBuilder<'_> {
         let mut draws = Vec::new();
         // The draws in color clip where the layer draws into depth first.
         let clip = self.depth_pass;
-        let roof_ranges: Vec<DrawRange> = bucket.triangle_segments.iter().map(SegmentBase::range).collect();
+        let mut push_pair = |res: &mut Resources<'_>, shader: &ShaderKey, walls: bool, geom: &SharedGeometry<'_>| {
+            if self.depth_pass {
+                draws.push(extrusion_draw(res, shader, walls, None, false, geom, textures));
+            }
+            draws.push(extrusion_draw(res, shader, walls, color, clip, geom, textures));
+        };
+        let roof_ranges = crate::layers::segments::segment_ranges(&bucket.triangle_segments);
         let roofs = SharedGeometry {
             vertices: &roof_vertices,
             instances: None,
@@ -721,10 +816,7 @@ impl TileBuilder<'_> {
             ranges: &roof_ranges,
         };
         if !bucket.triangles.is_empty() && vertex_count > 0 {
-            if self.depth_pass {
-                draws.push(extrusion_draw(res, &shader, false, None, false, &roofs, textures));
-            }
-            draws.push(extrusion_draw(res, &shader, false, color, clip, &roofs, textures));
+            push_pair(res, &shader, false, &roofs);
         }
         // A tile with one vertex has no wall.
         let walls_geometry = SharedGeometry {
@@ -736,11 +828,9 @@ impl TileBuilder<'_> {
             ranges: &wall_ranges,
         };
         if walls > 0 && wall_vertex_count > 0 {
-            if self.depth_pass {
-                draws.push(extrusion_draw(res, &wall_shader, true, None, false, &walls_geometry, textures));
-            }
-            draws.push(extrusion_draw(res, &wall_shader, true, color, clip, &walls_geometry, textures));
+            push_pair(res, &wall_shader, true, &walls_geometry);
         }
+        #[cfg(not(target_family = "wasm"))]
         if self.walls == Walls::Pulled {
             for draw in draws.iter_mut().filter(|draw| draw.walls) {
                 draw.mesh.read_as_storage(res, WALL_VERTICES_ID, Some(vertices.clone()));
@@ -753,6 +843,7 @@ impl TileBuilder<'_> {
             opaque: self.opaque,
             paint_layout,
             heights: GroundHeights::default(),
+            #[cfg(not(target_family = "wasm"))]
             quad_heights: GroundHeights::default(),
         }
     }
@@ -761,6 +852,7 @@ impl TileBuilder<'_> {
 /// The paint values of the walls' own quads, which the bucket's upload made
 /// of its paint values before those moved to the vectors the roofs draw,
 /// unless feature state rewrites them.
+#[cfg(not(target_family = "wasm"))]
 fn wall_paint(
     res: &mut Resources<'_>,
     geometry: &BucketGeometry,
@@ -790,17 +882,29 @@ impl ExtrusionTile {
         let geometry = tile_bucket.geometry();
         let buffer = &binders.interleaved_vertex_buffer;
         let paint = paint_vertices(res, geometry, buffer, binders.depends_on_feature_state());
-        let wall_count = tile_bucket.bucket.vertices.len().saturating_sub(1);
-        let quad_paint = (walls == Walls::Quads).then(|| wall_paint(res, geometry, binders, wall_count)).flatten();
         let paint_binding = binders.paint(evaluated, paint.as_ref()).vertices;
-        for draw in &self.draws {
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = walls;
             if let Some(binding) = &paint_binding {
-                let quad_paint = quad_paint.as_ref().filter(|_| draw.walls);
-                draw.mesh.set_paint(res, &read_quad_paint(binding, quad_paint));
+                for draw in &self.draws {
+                    draw.mesh.set_paint(res, binding);
+                }
             }
-            if walls == Walls::Pulled && draw.walls {
-                self.paint_layout = paint_layout(paint_binding.as_ref());
-                draw.mesh.read_as_storage(res, WALL_PAINT_ID, paint.clone());
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let wall_count = tile_bucket.bucket.vertices.len().saturating_sub(1);
+            let quad_paint = (walls == Walls::Quads).then(|| wall_paint(res, geometry, binders, wall_count)).flatten();
+            for draw in &self.draws {
+                if let Some(binding) = &paint_binding {
+                    let quad_paint = quad_paint.as_ref().filter(|_| draw.walls);
+                    draw.mesh.set_paint(res, &read_quad_paint(binding, quad_paint));
+                }
+                if walls == Walls::Pulled && draw.walls {
+                    self.paint_layout = paint_layout(paint_binding.as_ref());
+                    draw.mesh.read_as_storage(res, WALL_PAINT_ID, paint.clone());
+                }
             }
         }
     }
@@ -817,14 +921,16 @@ struct ExtrusionTileUniforms<'a> {
 }
 
 impl ExtrusionTileUniforms<'_> {
-    /// The blocks and the projection of `draw` in `frame`, whose textures `res`
-    /// has. The tile's block is read only with a pattern.
-    fn build(
+    /// Pushes `draw` in `frame`, whose textures `res` has, into `group`.
+    fn push(
         &self,
+        group: &mut Group,
         draw: &ExtrusionDraw,
+        frame_draw: Draw,
+        has_pattern: bool,
         res: &Resources<'_>,
         frame: &LayerFrame<'_>,
-    ) -> (FillExtrusionDrawableUBO, FillExtrusionTilePropsUBO, ProjectionUBO) {
+    ) {
         let ExtrusionTileUniforms { layer, tile_id, bucket: tile_bucket, binders, paint_layout } = *self;
         // The near-clipped projection keeps the depth buffer's precision for
         // the extrusions, but over terrain they test the frame's depth of the
@@ -834,10 +940,10 @@ impl ExtrusionTileUniforms<'_> {
         let evaluated = &layer.paint;
         let state = frame.view;
         let zoom = state.zoom() as f32;
-        let tile_id = tile_id.to_unwrapped();
+        let unwrapped = tile_id.to_unwrapped();
 
         let mut projection = tile_projection(
-            &tile_id,
+            &unwrapped,
             frame,
             TileTransform {
                 translate: *evaluated.fill_extrusion_translate.uniform(),
@@ -861,30 +967,17 @@ impl ExtrusionTileUniforms<'_> {
             zero_to_one_clip_z(&mut projection.fallback_matrix);
         }
 
-        let int_zoom = state.integer_zoom();
-        let tile_ratio = 1.0f32 / tile_id.pixels_to_tile_units(1.0, f32::from(int_zoom));
-        let zoom_scale = mln_engine::camera::zoom_scale(f64::from(tile_id.canonical.z));
-        let nearest_zoom_scale = mln_engine::camera::zoom_scale(f64::from(int_zoom) - f64::from(tile_id.canonical.z));
-        let tile_size_at_nearest_zoom = (TILE_SIZE_D * nearest_zoom_scale).floor();
-        let pixel_x = (tile_size_at_nearest_zoom
-            * (f64::from(tile_id.canonical.x) + f64::from(tile_id.wrap) * zoom_scale)) as i32;
-        let pixel_y = (tile_size_at_nearest_zoom * f64::from(tile_id.canonical.y)) as i32;
-        let num_tiles = 2f64.powi(i32::from(tile_id.canonical.z));
+        let coords = crate::layers::pattern_tile_coords(&unwrapped, state);
+        let num_tiles = 2f64.powi(i32::from(unwrapped.canonical.z));
         let height_factor = (-num_tiles / TILE_SIZE_D / 8.0) as f32;
-
-        let texture_size =
-            draw.mesh.texture(res, IMAGE_SLOT).map(|texture| res.texture_size(texture)).unwrap_or_default();
-        let pattern = evaluated.fill_extrusion_pattern.faded();
-        let tlbr = |id: &str| tile_bucket.pattern(id).map_or([0.0; 4], |position| position.tlbr().map(f32::from));
-        let pixel_ratio = |id: &str| tile_bucket.pattern(id).map_or(1.0, |position| position.pixel_ratio);
 
         let pattern_t = binders.fill_extrusion_pattern.interpolation_factor(zoom).0;
         let drawable = FillExtrusionDrawableUBO {
             matrix: projection.fallback_matrix.as_mat4().to_cols_array(),
-            pixel_coord_upper: [(pixel_x >> 16) as f32, (pixel_y >> 16) as f32],
-            pixel_coord_lower: [(pixel_x & 0xFFFF) as f32, (pixel_y & 0xFFFF) as f32],
+            pixel_coord_upper: coords.pixel_coord_upper,
+            pixel_coord_lower: coords.pixel_coord_lower,
             height_factor,
-            tile_ratio,
+            tile_ratio: coords.tile_units_to_pixels,
             base_t: binders.fill_extrusion_base.interpolation_factor(zoom),
             height_t: binders.fill_extrusion_height.interpolation_factor(zoom),
             color_t: binders.fill_extrusion_color.interpolation_factor(zoom),
@@ -895,14 +988,24 @@ impl ExtrusionTileUniforms<'_> {
             pad1: 0.0,
             pad2: [0.0; 2],
         };
-        let tile_props = FillExtrusionTilePropsUBO {
-            pattern_from: tlbr(pattern.from.id()),
-            pattern_to: tlbr(pattern.to.id()),
-            texsize: [texture_size.width as f32, texture_size.height as f32],
-            pixel_ratio_from: pixel_ratio(pattern.from.id()),
-            pixel_ratio_to: pixel_ratio(pattern.to.id()),
-        };
-        (drawable, tile_props, projection.ubo())
+        let proj_ubo = projection.ubo();
+        if has_pattern {
+            let texture_size =
+                draw.mesh.texture(res, IMAGE_SLOT).map(|texture| res.texture_size(texture)).unwrap_or_default();
+            let pattern = evaluated.fill_extrusion_pattern.faded();
+            let tlbr = |id: &str| tile_bucket.pattern(id).map_or([0.0; 4], |position| position.tlbr().map(f32::from));
+            let pixel_ratio = |id: &str| tile_bucket.pattern(id).map_or(1.0, |position| position.pixel_ratio);
+            let tile_props = FillExtrusionTilePropsUBO {
+                pattern_from: tlbr(pattern.from.id()),
+                pattern_to: tlbr(pattern.to.id()),
+                texsize: [texture_size.width as f32, texture_size.height as f32],
+                pixel_ratio_from: pixel_ratio(pattern.from.id()),
+                pixel_ratio_to: pixel_ratio(pattern.to.id()),
+            };
+            crate::layers::push_draw_at2(group, &draw.mesh, tile_id, &proj_ubo, frame_draw, &drawable, &tile_props);
+        } else {
+            crate::layers::push_draw_at(group, &draw.mesh, tile_id, &proj_ubo, frame_draw, &drawable);
+        }
     }
 }
 
@@ -917,6 +1020,7 @@ impl RenderFillExtrusionLayer {
     ) -> FillExtrusionPropsUBO {
         let evaluated = &layer.paint;
         let crossfade = layer.crossfade;
+        let light_position = FillExtrusionBucket::light_position(light, state);
         FillExtrusionPropsUBO {
             color: evaluated
                 .fill_extrusion_color
@@ -924,7 +1028,7 @@ impl RenderFillExtrusionLayer {
                 .to_premultiplied(),
             light_color: FillExtrusionBucket::light_color(light),
             pad1: 0.0,
-            light_position: FillExtrusionBucket::light_position(light, state),
+            light_position,
             base: evaluated
                 .fill_extrusion_base
                 .constant_or(&FillExtrusionPaintProperties::default_fill_extrusion_base()),
@@ -938,7 +1042,7 @@ impl RenderFillExtrusionLayer {
             from_scale: crossfade.from_scale,
             to_scale: crossfade.to_scale,
             pad2: 0.0,
-            globe_light_position: FillExtrusionBucket::globe_light_position(light, state),
+            globe_light_position: FillExtrusionBucket::globe_light_position(light_position, state),
             pad3: 0.0,
         }
     }

@@ -30,7 +30,6 @@ use mln_engine::camera::{TileProjector, View};
 use mln_engine::draw::ground::TerrainElevation;
 use mln_engine::placement::PlacementBuckets;
 use mln_engine::tile::OverscaledTileID;
-use mln_style::collections::VecMap;
 use mln_style::constants::EXTENT;
 use mln_style::geometry::Point;
 use mln_style::hash::HashSet;
@@ -51,7 +50,7 @@ pub(crate) struct AddLayerResult {
 /// The index of every symbol layer the renderer places.
 #[derive(Debug, Default)]
 pub(crate) struct CrossTileSymbolIndex {
-    layers: VecMap<String, LayerIndex>,
+    layers: Vec<(String, LayerIndex)>,
     /// Ids are unique across layers, and outlive [`reset`](Self::reset).
     ids: IdAllocator,
     /// The instance ids of the buckets a layer places, as `index_layer`
@@ -73,7 +72,13 @@ impl CrossTileSymbolIndex {
         ground: Option<&TerrainElevation>,
         buckets: &mut PlacementBuckets<'_>,
     ) -> AddLayerResult {
-        let index = self.layers.get_or_insert_with(id, LayerIndex::default);
+        let pos = if let Some(pos) = self.layers.iter().position(|(layer_id, _)| layer_id == id) {
+            pos
+        } else {
+            self.layers.push((id.to_owned(), LayerIndex::default()));
+            self.layers.len() - 1
+        };
+        let index = &mut self.layers[pos].1;
         index.follow_wrap_jump(lng);
 
         self.current_bucket_ids.clear();
@@ -97,7 +102,14 @@ impl CrossTileSymbolIndex {
 
     /// Forgets the layers whose ids `keep` refuses.
     pub(crate) fn retain_layers(&mut self, mut keep: impl FnMut(&str) -> bool) {
-        self.layers.retain(|id, _| keep(id));
+        let mut i = 0;
+        while i < self.layers.len() {
+            if keep(&self.layers[i].0) {
+                i += 1;
+            } else {
+                self.layers.remove(i);
+            }
+        }
     }
 
     /// Forgets every layer.
@@ -274,15 +286,21 @@ impl LayerIndex {
             let related =
                 if z > tile.overscaled_z { index.tile.is_child_of(&tile) } else { index.tile == tile.scaled_to(z) };
             if related && index.bucket_leader_id == bucket.bucket_leader_id {
-                unmatched.retain(|&i| {
+                let mut write = 0;
+                for read in 0..unmatched.len() {
+                    let i = unmatched[read];
                     let symbol = &mut symbols[i];
                     let key = state.symbol_instance_pools.key(symbol);
                     let id = index.find_match(key, symbol.anchor().point, tile.canonical, |id| {
                         used.insert((tile.overscaled_z, id))
                     });
                     changed |= id.is_some() && set_id(symbol, id);
-                    id.is_none()
-                });
+                    if id.is_none() {
+                        unmatched[write] = i;
+                        write += 1;
+                    }
+                }
+                unmatched.truncate(write);
             }
         }
 
@@ -323,16 +341,17 @@ impl LayerIndex {
     /// Forgets the buckets not in `current`. Returns whether it forgot any.
     fn remove_stale_buckets(&mut self, current: &HashSet<u32>) -> bool {
         let before = self.tiles.len();
-        let used = &mut self.used;
-        self.tiles.retain(|index| {
-            let current = current.contains(&index.bucket_instance_id);
-            if !current {
-                for id in index.ids() {
-                    used.remove(&(index.tile.overscaled_z, id));
+        let mut i = 0;
+        while i < self.tiles.len() {
+            if current.contains(&self.tiles[i].bucket_instance_id) {
+                i += 1;
+            } else {
+                let removed = self.tiles.remove(i);
+                for id in removed.ids() {
+                    self.used.remove(&(removed.tile.overscaled_z, id));
                 }
             }
-            current
-        });
+        }
         self.tiles.len() != before
     }
 }
@@ -413,7 +432,7 @@ impl TileIndex {
             keys.extend_from_slice(key);
         }
         // A stable sort, so symbols with one key stay in the bucket's order.
-        symbols.sort_by(|a, b| key_of(&keys, a).cmp(key_of(&keys, b)));
+        mln_style::sort::sort_by(&mut symbols, |a, b| key_of(&keys, a).cmp(key_of(&keys, b)));
         TileIndex {
             tile,
             bucket_instance_id: bucket.bucket_instance_id,
@@ -500,7 +519,9 @@ mod tests {
         let mut bucket = SymbolBucket::new(
             SymbolBucketStyle {
                 layout: Arc::new(SymbolLayoutProperties::<PossiblyEvaluated>::default()),
-                paint_properties: &VecMap::new(),
+                leader_style: Arc::new(mln_style::layer::LayerStyle::new("test".to_owned(), String::new())),
+                global_state: None,
+                paint_properties: &mln_style::collections::VecMap::new(),
                 text_size: &PropertyValue::Constant(16.0),
                 icon_size: &PropertyValue::Constant(1.0),
                 zoom: 0.0,

@@ -12,15 +12,20 @@
 //! freeing its texels at once rather than when the garbage collector finds
 //! it.
 
-use std::cell::Cell;
 use std::sync::Arc;
 
-use crate::hash::HashMap;
+#[cfg(target_feature = "atomics")]
+use crate::host_bytes::JsSlab;
+#[cfg(not(target_feature = "atomics"))]
+use crate::host_bytes::SlabStore;
 
+#[cfg(not(target_feature = "atomics"))]
+static BITMAPS: SlabStore<web_sys::ImageBitmap> = SlabStore::new();
+
+#[cfg(target_feature = "atomics")]
 thread_local! {
-    #[expect(clippy::disallowed_types, reason = "thread-local !Send JS ImageBitmap table on single-threaded wasm32")]
-    static BITMAPS: std::cell::RefCell<HashMap<u64, web_sys::ImageBitmap>> = std::cell::RefCell::default();
-    static NEXT_KEY: Cell<u64> = const { Cell::new(0) };
+    #[expect(clippy::disallowed_types, reason = "thread-local !Send JS ImageBitmap table")]
+    static BITMAPS: std::cell::RefCell<JsSlab<web_sys::ImageBitmap>> = const { std::cell::RefCell::new(JsSlab::new()) };
 }
 
 /// A decoded image in an `ImageBitmap`, which lives as long as one of the
@@ -37,9 +42,11 @@ struct Key {
 impl HostBitmap {
     #[must_use]
     pub fn new(bitmap: web_sys::ImageBitmap) -> Self {
-        let key = NEXT_KEY.with(|next| next.replace(next.get() + 1));
         let (width, height) = (bitmap.width(), bitmap.height());
-        BITMAPS.with(|bitmaps| bitmaps.borrow_mut().insert(key, bitmap));
+        #[cfg(not(target_feature = "atomics"))]
+        let key = BITMAPS.insert(bitmap);
+        #[cfg(target_feature = "atomics")]
+        let key = BITMAPS.with(|bitmaps| bitmaps.borrow_mut().insert(bitmap));
         HostBitmap(Arc::new(Key { key, width, height }))
     }
 
@@ -57,21 +64,38 @@ impl HostBitmap {
     /// once it was taken.
     #[must_use]
     pub fn bitmap(&self) -> Option<web_sys::ImageBitmap> {
-        BITMAPS.with(|bitmaps| bitmaps.borrow().get(&self.0.key).cloned())
+        #[cfg(not(target_feature = "atomics"))]
+        {
+            BITMAPS.get_cloned(self.0.key)
+        }
+        #[cfg(target_feature = "atomics")]
+        {
+            BITMAPS.with(|bitmaps| bitmaps.borrow().get(self.0.key).cloned())
+        }
     }
 
     /// Takes the bitmap out, to transfer it to another instance: every clone
     /// then has none, and none closes it.
     #[must_use]
     pub fn take(self) -> Option<web_sys::ImageBitmap> {
-        BITMAPS.with(|bitmaps| bitmaps.borrow_mut().remove(&self.0.key))
+        #[cfg(not(target_feature = "atomics"))]
+        {
+            BITMAPS.remove(self.0.key)
+        }
+        #[cfg(target_feature = "atomics")]
+        {
+            BITMAPS.with(|bitmaps| bitmaps.borrow_mut().remove(self.0.key))
+        }
     }
 }
 
 impl Drop for Key {
     fn drop(&mut self) {
+        #[cfg(not(target_feature = "atomics"))]
+        let bitmap = BITMAPS.remove(self.key);
+        #[cfg(target_feature = "atomics")]
         // The table can be gone already when this drops as a thread exits.
-        let bitmap = BITMAPS.try_with(|bitmaps| bitmaps.borrow_mut().remove(&self.key)).ok().flatten();
+        let bitmap = BITMAPS.try_with(|bitmaps| bitmaps.borrow_mut().remove(self.key)).ok().flatten();
         if let Some(bitmap) = bitmap {
             bitmap.close();
         }
@@ -89,6 +113,12 @@ impl Eq for HostBitmap {}
 
 impl std::fmt::Debug for HostBitmap {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = f;
+            Ok(())
+        }
+        #[cfg(not(target_family = "wasm"))]
         f.debug_struct("HostBitmap").field("width", &self.0.width).field("height", &self.0.height).finish()
     }
 }

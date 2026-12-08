@@ -18,8 +18,10 @@ pub(super) fn simplify(points: &mut [Vertex], tolerance: f64) {
         let mut farthest = None;
         let mut max_sq_dist = sq_tolerance;
         let mut min_pos_to_mid = 0;
-        for (i, p) in points.iter().enumerate().take(last).skip(first + 1) {
-            let sq_dist = sq_seg_dist(*p, a, b);
+        let mut i = first + 1;
+        while i < last {
+            let p = points[i];
+            let sq_dist = sq_seg_dist(p, a, b);
             if sq_dist > max_sq_dist {
                 farthest = Some(i);
                 max_sq_dist = sq_dist;
@@ -34,6 +36,7 @@ pub(super) fn simplify(points: &mut [Vertex], tolerance: f64) {
                     min_pos_to_mid = pos_to_mid;
                 }
             }
+            i += 1;
         }
         if let Some(index) = farthest {
             points[index].importance = max_sq_dist;

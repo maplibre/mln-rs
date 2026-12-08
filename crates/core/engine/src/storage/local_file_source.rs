@@ -1,6 +1,7 @@
 use crate::exec::pool::Pool;
 use crate::storage::constants::FILE_PROTOCOL;
 use crate::storage::file_source::FileSource;
+#[cfg(not(target_family = "wasm"))]
 use crate::storage::local_file_request::local_file_response;
 use crate::storage::request::Responder;
 use crate::storage::resource::Resource;
@@ -12,6 +13,7 @@ fn accepts_url(url: &str) -> bool {
 
 /// The percent-decoded path after `file://`. On Android, a query or fragment
 /// ends it.
+#[cfg(not(target_family = "wasm"))]
 fn path_from_file_url(url: &str) -> Vec<u8> {
     let url = &url[FILE_PROTOCOL.len()..];
     #[cfg(target_os = "android")]
@@ -32,15 +34,27 @@ fn path_from_file_url(url: &str) -> Vec<u8> {
 fn file_response(resource: &Resource) -> Response {
     if !accepts_url(&resource.url) {
         let mut response = Response::new();
-        response.error = Some(Box::new(ResourceError::new(Reason::Other, "Invalid file URL")));
+        response.error = Some(Box::new(ResourceError::new(Reason::Other, crate::eng_msg!("Invalid file URL"))));
         return response;
     }
-    let path = path_from_file_url(&resource.url);
-    #[cfg(target_os = "android")]
-    if let Some(name) = crate::storage::android::app_asset_name(&path) {
-        return crate::storage::android::asset_response(name, resource.data_range);
+    #[cfg(target_family = "wasm")]
+    {
+        let mut response = Response::new();
+        response.error = Some(Box::new(ResourceError::new(
+            Reason::Other,
+            crate::eng_msg!("File URLs are unavailable in the browser"),
+        )));
+        response
     }
-    local_file_response(&path, resource.data_range)
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let path = path_from_file_url(&resource.url);
+        #[cfg(target_os = "android")]
+        if let Some(name) = crate::storage::android::app_asset_name(&path) {
+            return crate::storage::android::asset_response(name, resource.data_range);
+        }
+        local_file_response(&path, resource.data_range)
+    }
 }
 
 /// The `FileSystem` file source: `file://` URLs, read on a thread pool. On

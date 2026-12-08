@@ -77,9 +77,9 @@ fn convert_capabilities(caps: ExprCapabilities) -> Dependency {
 fn map_register_error(err: RegisterError) -> PluginError {
     match err {
         RegisterError::Duplicate(name) => {
-            PluginError::already_exists(format!("expression function '{name}' is already registered"))
+            PluginError::already_exists(crate::eng_msg!("expression function '{name}' is already registered"))
         }
-        other => PluginError::invalid_argument(other.to_string()),
+        other => PluginError::invalid_argument(crate::eng_msg!("{other}")),
     }
 }
 
@@ -92,6 +92,12 @@ struct PluginEvaluator<P> {
 
 impl<P> std::fmt::Debug for PluginEvaluator<P> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = self;
+            f.write_str("PluginEvaluator")
+        }
+        #[cfg(not(target_family = "wasm"))]
         f.debug_struct("PluginEvaluator").field("overload_index", &self.overload_index).finish_non_exhaustive()
     }
 }
@@ -131,7 +137,7 @@ fn eval_arg<'a>(expr: &'a Expr, cx: &EvaluationContext<'_>) -> Result<EvaluatedA
 }
 
 fn serialize_arg_json(val: &Value) -> String {
-    serde_json::to_string(&mln_style::conversion::value_to_json(&value::to_feature_value(val))).unwrap_or_default()
+    mln_style::conversion::json_write::value_to_string(&value::to_feature_value(val))
 }
 
 fn value_to_arg(val: Value) -> EvaluatedArg<'static> {
@@ -186,38 +192,38 @@ fn from_camera(camera: CameraContext) -> ExprCamera {
     }
 }
 
-fn json_to_value(json: &serde_json::Value) -> Result<Value, EvaluationError> {
+use mln_style::conversion::json_write::BorrowedJson;
+
+fn json_to_value(json: &BorrowedJson<'_>) -> Result<Value, EvaluationError> {
     match json {
-        serde_json::Value::Null => Ok(Value::Null),
-        serde_json::Value::Bool(b) => Ok(Value::Bool(*b)),
-        serde_json::Value::Number(n) => {
-            n.as_f64().map(Value::Number).ok_or_else(|| EvaluationError::new("JSON number is not representable as f64"))
-        }
-        serde_json::Value::String(s) => Ok(Value::String(s.clone())),
-        serde_json::Value::Array(items) => {
+        BorrowedJson::Null => Ok(Value::Null),
+        BorrowedJson::Bool(b) => Ok(Value::Bool(*b)),
+        BorrowedJson::Number(n) => Ok(Value::Number(n.as_f64())),
+        BorrowedJson::Str(s) => Ok(Value::String(s.to_string())),
+        BorrowedJson::Array(items) => {
             let mut out = Vec::with_capacity(items.len());
             for item in items {
                 out.push(json_to_value(item)?);
             }
             Ok(Value::Array(out))
         }
-        serde_json::Value::Object(map) => {
+        BorrowedJson::Object(map) => {
             let mut out = mln_style::collections::VecMap::new();
-            for (k, v) in map {
-                out.insert(k.clone(), json_to_value(v)?);
+            for (k, v) in map.as_vec() {
+                out.insert(k.to_string(), json_to_value(v)?);
             }
             Ok(Value::Object(out))
         }
     }
 }
 
-fn json_to_color(json: &serde_json::Value) -> Result<Color, EvaluationError> {
+fn json_to_color(json: &BorrowedJson<'_>) -> Result<Color, EvaluationError> {
     match json {
-        serde_json::Value::String(s) => {
+        BorrowedJson::Str(s) => {
             Color::parse(s).ok_or_else(|| EvaluationError::new(format!("invalid color string in JSON result: '{s}'")))
         }
-        serde_json::Value::Array(items) => match items.as_slice() {
-            [serde_json::Value::String(op), r, g, b, a] if op == "rgba" => {
+        BorrowedJson::Array(items) => match items.as_slice() {
+            [BorrowedJson::Str(op), r, g, b, a] if op == "rgba" => {
                 let (Some(r), Some(g), Some(b), Some(a)) = (r.as_f64(), g.as_f64(), b.as_f64(), a.as_f64()) else {
                     return Err(EvaluationError::new("invalid rgba components in JSON color result"));
                 };
@@ -226,7 +232,7 @@ fn json_to_color(json: &serde_json::Value) -> Result<Color, EvaluationError> {
                 }
                 Ok(Color::rgba((r / 255.0) as f32, (g / 255.0) as f32, (b / 255.0) as f32, a.clamp(0.0, 1.0) as f32))
             }
-            [serde_json::Value::String(op), serde_json::Value::String(css)] if op == "to-color" => Color::parse(css)
+            [BorrowedJson::Str(op), BorrowedJson::Str(css)] if op == "to-color" => Color::parse(css)
                 .ok_or_else(|| EvaluationError::new(format!("invalid to-color string in JSON result: '{css}'"))),
             _ => Err(EvaluationError::new("expected CSS color string or serialized color array in JSON result")),
         },
@@ -234,11 +240,11 @@ fn json_to_color(json: &serde_json::Value) -> Result<Color, EvaluationError> {
     }
 }
 
-fn json_to_value_for_type(json: &serde_json::Value, expected: &Type) -> Result<Value, EvaluationError> {
+fn json_to_value_for_type(json: &BorrowedJson<'_>, expected: &Type) -> Result<Value, EvaluationError> {
     match expected {
         Type::Color => Ok(Value::Color(json_to_color(json)?)),
         Type::Array(arr) => {
-            let serde_json::Value::Array(items) = json else {
+            let BorrowedJson::Array(items) = json else {
                 return json_to_value(json);
             };
             let mut out = Vec::with_capacity(items.len());
@@ -259,7 +265,7 @@ fn convert_result(value: ExprValue, expected: &Type) -> EvaluationResult {
         ExprValue::String(s) => Ok(Value::String(s)),
         ExprValue::Color(c) => Ok(Value::Color(to_color(c)?)),
         ExprValue::Json(json) => {
-            let parsed: serde_json::Value = serde_json::from_str(&json)
+            let parsed = mln_style::conversion::json_write::parse_borrowed(&json)
                 .map_err(|err| EvaluationError::new(format!("invalid JSON expression result: {err}")))?;
             json_to_value_for_type(&parsed, expected)
         }

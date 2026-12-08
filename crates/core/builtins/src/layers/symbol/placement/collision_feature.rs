@@ -148,10 +148,9 @@ impl CollisionFeature {
                     let diameter = size.y.max(10.0 * layout.scale);
                     let centered = along_line.offset == [0.0, 0.0] && (label.min.x + label.max.x).abs() <= 1e-3;
                     if centered {
-                        (
-                            PoolRange::extend(pool, line_circles(along_line, anchor, size.x, diameter)),
-                            LineCollision::Prebuilt,
-                        )
+                        let start = pool.len();
+                        push_line_circles(along_line, anchor, size.x, diameter, pool);
+                        (PoolRange::new(start, pool.len()), LineCollision::Prebuilt)
                     } else {
                         (PoolRange::at_end(pool), LineCollision::AlongPath { radius: diameter / 2.0 })
                     }
@@ -161,13 +160,9 @@ impl CollisionFeature {
             }
             (Some(label), None) => {
                 let label = if layout.rotate == 0.0 { label } else { label.rotated_envelope(deg2radf(layout.rotate)) };
-                (
-                    PoolRange::extend(
-                        pool,
-                        [CollisionBox::new(anchor.point, label.min.x, label.min.y, label.max.x, label.max.y, 0.0)],
-                    ),
-                    LineCollision::None,
-                )
+                let start = pool.len();
+                pool.push(CollisionBox::new(anchor.point, label.min.x, label.min.y, label.max.x, label.max.y, 0.0));
+                (PoolRange::new(start, pool.len()), LineCollision::None)
             }
         };
         CollisionFeature { boxes, indexed_feature: indexed_feature.clone(), line_collision }
@@ -203,26 +198,29 @@ impl LabelBox {
     /// The axis-aligned envelope of the box turned by `angle` radians.
     fn rotated_envelope(self, angle: f32) -> Self {
         let rotation = Vec2::from_angle(angle);
-        let corners = [self.min, Vec2::new(self.max.x, self.min.y), Vec2::new(self.min.x, self.max.y), self.max]
-            .map(|corner| rotation.rotate(corner));
-        LabelBox {
-            min: corners.into_iter().reduce(Vec2::min).unwrap_or_default(),
-            max: corners.into_iter().reduce(Vec2::max).unwrap_or_default(),
+        let mut min = Vec2::splat(f32::INFINITY);
+        let mut max = Vec2::splat(f32::NEG_INFINITY);
+        for corner in [self.min, Vec2::new(self.max.x, self.min.y), Vec2::new(self.min.x, self.max.y), self.max] {
+            let r = rotation.rotate(corner);
+            min = min.min(r);
+            max = max.max(r);
         }
+        LabelBox { min, max }
     }
 }
 
-/// The collision circles, as square boxes of `diameter`, of a label of
+/// Pushes the collision circles, as square boxes of `diameter`, of a label of
 /// `length` along the line at `anchor`. The circles cover the label and,
 /// spaced out more and more, some of the line beyond each end, to collide
 /// labels that grow as a pitched map shows them farther away. None if the
 /// line doesn't reach back to the label's start.
-fn line_circles<'a>(
-    along_line: AlongLine<'a>,
+fn push_line_circles(
+    along_line: AlongLine<'_>,
     anchor: &Anchor,
     length: f32,
     diameter: f32,
-) -> impl Iterator<Item = CollisionBox> + 'a {
+    out: &mut Vec<CollisionBox>,
+) {
     let AlongLine { line, overscaling, .. } = along_line;
     let radius = diameter / 2.0;
     let label_circles = ((length / radius).floor() as i32).max(1);
@@ -234,7 +232,23 @@ fn line_circles<'a>(
     // label's circles are `radius` apart, from one whose edge is on the
     // label's start; the padding circles are twice as far apart.
     let first_center = -length / 2.0 + radius;
-    let center = move |i: i32| {
+
+    // Walk back far enough for the padding circles over an eighth of the
+    // label's length before its start.
+    let segment = anchor.segment.unwrap_or(0);
+    let (start, behind) = vertex_behind(line, anchor.point, segment, length / 2.0 + length / 8.0 - radius);
+    let line_start = -behind;
+
+    if line_start > first_center {
+        return;
+    }
+    let mut segments = segments(&line[start..]);
+    let Some((mut a, mut b)) = segments.next() else {
+        return;
+    };
+    let mut segment_start = line_start;
+    let mut segment_length = a.distance(b);
+    for i in -padding_circles..label_circles + padding_circles {
         let offset = i as f32 * radius;
         let mut center = first_center + offset;
         if offset < 0.0 {
@@ -243,38 +257,31 @@ fn line_circles<'a>(
         if offset > length {
             center += offset - length;
         }
-        center
-    };
+        if center < line_start {
+            continue;
+        }
+        while segment_start + segment_length < center {
+            segment_start += segment_length;
+            let Some(next) = segments.next() else {
+                return;
+            };
+            (a, b) = next;
+            segment_length = a.distance(b);
+        }
+        let point = a + (b - a) * ((center - segment_start) / segment_length);
+        // Use a circle within a radius of the anchor even for a label
+        // without length. Scale the others' distances a bit for some
+        // conservative padding in choosing which circles to use.
+        let signed_distance = if center.abs() < radius { 0.0 } else { center * 0.8 };
+        out.push(CollisionBox::new(point, -radius, -radius, radius, radius, signed_distance));
+    }
+}
 
-    // Walk back far enough for the padding circles over an eighth of the
-    // label's length before its start.
-    let segment = anchor.segment.unwrap_or(0);
-    let (start, behind) = vertex_behind(line, anchor.point, segment, length / 2.0 + length / 8.0 - radius);
-    let line_start = -behind;
-
-    let mut segments = segments(&line[start..]);
-    let first_segment = segments.next().filter(|_| line_start <= first_center);
-    let circles = first_segment.map(move |(mut a, mut b)| {
-        let mut segment_start = line_start;
-        let mut segment_length = a.distance(b);
-        (-padding_circles..label_circles + padding_circles)
-            .map(center)
-            .filter(move |&center| center >= line_start)
-            .map_while(move |center| {
-                while segment_start + segment_length < center {
-                    segment_start += segment_length;
-                    (a, b) = segments.next()?;
-                    segment_length = a.distance(b);
-                }
-                let point = a + (b - a) * ((center - segment_start) / segment_length);
-                // Use a circle within a radius of the anchor even for a label
-                // without length. Scale the others' distances a bit for some
-                // conservative padding in choosing which circles to use.
-                let signed_distance = if center.abs() < radius { 0.0 } else { center * 0.8 };
-                Some(CollisionBox::new(point, -radius, -radius, radius, radius, signed_distance))
-            })
-    });
-    circles.into_iter().flatten()
+#[cfg(test)]
+fn line_circles(along_line: AlongLine<'_>, anchor: &Anchor, length: f32, diameter: f32) -> Vec<CollisionBox> {
+    let mut out = Vec::new();
+    push_line_circles(along_line, anchor, length, diameter, &mut out);
+    out
 }
 
 #[cfg(test)]
@@ -287,8 +294,7 @@ mod tests {
     fn line_circles_cover_the_label_and_space_out_beyond_it() {
         let line = [Point::new(0, 0), Point::new(100, 0)];
         let anchor = Anchor::new(50.0, 0.0, 0.0, Some(0));
-        let circles: Vec<_> =
-            line_circles(AlongLine { line: &line, overscaling: 1.0, offset: [0.0; 2] }, &anchor, 20.0, 10.0).collect();
+        let circles = line_circles(AlongLine { line: &line, overscaling: 1.0, offset: [0.0; 2] }, &anchor, 20.0, 10.0);
 
         let centers: Vec<_> = circles.iter().map(|circle| circle.anchor.x.round()).collect();
         assert_eq!(centers, [25.0, 35.0, 45.0, 50.0, 55.0, 60.0, 65.0, 75.0]);
@@ -302,7 +308,10 @@ mod tests {
         let line = [Point::new(0, 0), Point::new(58, 0)];
         let anchor = Anchor::new(50.0, 0.0, 0.0, Some(0));
         let circles = line_circles(AlongLine { line: &line, overscaling: 1.0, offset: [0.0; 2] }, &anchor, 20.0, 10.0);
-        assert_eq!(circles.map(|circle| circle.anchor.x.round()).collect::<Vec<_>>(), [25.0, 35.0, 45.0, 50.0, 55.0]);
+        assert_eq!(
+            circles.into_iter().map(|circle| circle.anchor.x.round()).collect::<Vec<_>>(),
+            [25.0, 35.0, 45.0, 50.0, 55.0]
+        );
 
         // The circles reach back only to the first vertex an eighth of the
         // label's length before its start.
@@ -310,14 +319,14 @@ mod tests {
         let anchor = Anchor::new(50.0, 0.0, 0.0, Some(1));
         let circles = line_circles(AlongLine { line: &line, overscaling: 1.0, offset: [0.0; 2] }, &anchor, 20.0, 10.0);
         assert_eq!(
-            circles.map(|circle| circle.anchor.x.round()).collect::<Vec<_>>(),
+            circles.into_iter().map(|circle| circle.anchor.x.round()).collect::<Vec<_>>(),
             [45.0, 50.0, 55.0, 60.0, 65.0, 75.0]
         );
 
         // Not even the label reaches back to the line's start.
         let anchor = Anchor::new(4.0, 0.0, 0.0, Some(0));
         assert_eq!(
-            line_circles(AlongLine { line: &line, overscaling: 1.0, offset: [0.0; 2] }, &anchor, 20.0, 10.0).count(),
+            line_circles(AlongLine { line: &line, overscaling: 1.0, offset: [0.0; 2] }, &anchor, 20.0, 10.0).len(),
             0
         );
     }

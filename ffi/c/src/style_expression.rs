@@ -29,41 +29,41 @@ use crate::generated::types::{
     mln_style_expression_options, mln_style_expression_type, mln_style_expression_type_kind,
 };
 use crate::handles::{self, HandleKind, HandleTable};
-use crate::{buffer, geo, parse_thread, registry};
+#[cfg(not(target_family = "wasm"))]
+use crate::parse_thread;
+use crate::{buffer, geo, registry, style};
 
 /// Parsed expressions, which only evaluation reads, so any number of threads
 /// may evaluate one at once.
 static EXPRESSIONS: HandleTable<Expr> = HandleTable::new(HandleKind::StyleExpression);
 
-/// The text that a caller's view names, as an owned copy for the parse
-/// thread.
-///
-/// # Safety
-///
-/// As for [`buffer::text`].
-unsafe fn owned_text(view: mln_buffer_view, name: &str) -> Result<String, Error> {
-    if view.size == 0 {
-        return Err(Error::invalid_argument(format!("{name} must not be empty")));
-    }
-    // SAFETY: the caller's contract.
-    Ok(unsafe { buffer::text(view, name) }?.to_owned())
+#[inline]
+fn parse_json<'a>(text: &'a str, name: &str) -> Result<mln_style::conversion::json_write::BorrowedJson<'a>, Error> {
+    #[cfg(target_family = "wasm")]
+    let _ = name;
+    parse_json_inner(
+        text,
+        #[cfg(not(target_family = "wasm"))]
+        name,
+    )
 }
 
-/// [`owned_text`] for an optional input, which an empty view leaves out.
-///
-/// # Safety
-///
-/// As for [`buffer::text`].
-unsafe fn optional_text(view: mln_buffer_view, name: &str) -> Result<Option<String>, Error> {
-    if view.size == 0 {
-        return Ok(None);
-    }
-    // SAFETY: the caller's contract.
-    unsafe { owned_text(view, name) }.map(Some)
-}
-
-fn parse_json(text: &str, name: &str) -> Result<serde_json::Value, Error> {
-    serde_json::from_str(text).map_err(|error| Error::invalid_argument(format!("{name} is not valid JSON: {error}")))
+#[inline(never)]
+#[cfg_attr(
+    target_family = "wasm",
+    expect(
+        clippy::elidable_lifetime_names,
+        reason = "explicit lifetime required when name parameter is present on native"
+    )
+)]
+fn parse_json_inner<'a>(
+    text: &'a str,
+    #[cfg(not(target_family = "wasm"))] name: &str,
+) -> Result<mln_style::conversion::json_write::BorrowedJson<'a>, Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
+    mln_style::conversion::json_write::parse_borrowed(text)
+        .map_err(|error| crate::error::c_fmt!(InvalidArgument, "{name} is not valid JSON: {error}"))
 }
 
 fn type_kind(kind: mln_style_expression_type_kind) -> Option<Type> {
@@ -84,13 +84,14 @@ fn type_kind(kind: mln_style_expression_type_kind) -> Option<Type> {
 
 fn expected_type(expected: mln_style_expression_type) -> Result<Type, Error> {
     if expected.kind != MLN_STYLE_EXPRESSION_TYPE_ARRAY {
-        return type_kind(expected.kind).ok_or_else(|| Error::invalid_argument("expected_type.kind is unknown"));
+        return type_kind(expected.kind)
+            .ok_or_else(|| crate::error::c_err!(InvalidArgument, "expected_type.kind is unknown"));
     }
     if expected.item_kind == MLN_STYLE_EXPRESSION_TYPE_ARRAY {
-        return Err(Error::invalid_argument("expected_type.item_kind must not be an array"));
+        return Err(crate::error::c_err!(InvalidArgument, "expected_type.item_kind must not be an array"));
     }
-    let item =
-        type_kind(expected.item_kind).ok_or_else(|| Error::invalid_argument("expected_type.item_kind is unknown"))?;
+    let item = type_kind(expected.item_kind)
+        .ok_or_else(|| crate::error::c_err!(InvalidArgument, "expected_type.item_kind is unknown"))?;
     Ok(match expected.item_count {
         0 => Type::array(item),
         count => Type::array_n(item, count as usize),
@@ -138,12 +139,12 @@ fn parse(json: &str, expected: Option<Type>, functions: &Arc<Functions>) -> Resu
         None => ParsingContext::new(functions),
     };
     let Some(parsed) = context.parse_expression(&Convertible::from(&document), annotation) else {
-        return Err(Error::invalid_argument(format!("expression: {}", context.combined_errors())));
+        return Err(crate::error::c_fmt!(InvalidArgument, "expression: {}", context.combined_errors()));
     };
     // No value of another type holds a collator, so checking the result's
     // type keeps every result serializable.
     if parsed.ty() == Type::Collator {
-        return Err(Error::invalid_argument("expression: a collator result has no JSON form"));
+        return Err(crate::error::c_err!(InvalidArgument, "expression: a collator result has no JSON form"));
     }
     Ok(parsed)
 }
@@ -166,7 +167,10 @@ pub(crate) unsafe extern "C" fn mln_style_expression_create(
         // SAFETY: the caller's contract.
         let (expected, functions) = unsafe { read_options(options) }?;
         // SAFETY: the caller's contract.
-        let json = unsafe { owned_text(expression, "expression") }?;
+        let json = unsafe { style::required_text(expression, "expression") }?;
+        #[cfg(target_family = "wasm")]
+        let parsed = parse(&json, expected, &functions)?;
+        #[cfg(not(target_family = "wasm"))]
         let parsed = parse_thread::run(move || parse(&json, expected, &functions))??;
         *out_expression = EXPRESSIONS.insert(Arc::new(parsed))?;
         Ok(())
@@ -176,7 +180,9 @@ pub(crate) unsafe extern "C" fn mln_style_expression_create(
 /// `mln_style_expression_release()`.
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn mln_style_expression_release(expression: mln_style_expression) {
-    crate::export::catch_and_log(|| drop(release(expression)));
+    crate::export::catch_and_log(|| {
+        let _ = release(expression);
+    });
 }
 
 /// Releases `expression`, as `mln_style_expression_release()` does.
@@ -208,46 +214,94 @@ pub(crate) unsafe extern "C" fn mln_style_expression_get_info(
     })
 }
 
-/// The inputs of one evaluation, copied from the caller's for the parse
-/// thread. The JSON ones are still text.
+/// The inputs of one evaluation. On native targets text inputs are owned so
+/// they can cross to the parse thread; on `wasm32` they are borrowed directly.
+#[cfg(not(target_family = "wasm"))]
+type InputText<'a> = String;
+#[cfg(target_family = "wasm")]
+type InputText<'a> = &'a str;
+
 #[derive(Default)]
-struct Inputs {
+struct Inputs<'a> {
     zoom: Option<f64>,
     color_ramp_parameter: Option<f64>,
-    feature: Option<String>,
-    feature_state: Option<String>,
-    global_state: Option<String>,
+    feature: Option<InputText<'a>>,
+    feature_state: Option<InputText<'a>>,
+    global_state: Option<InputText<'a>>,
     canonical_tile_id: Option<CanonicalTileID>,
     available_images: VecSet<String>,
     camera: Option<CameraContext>,
+    #[cfg(not(target_family = "wasm"))]
+    _lifetime: core::marker::PhantomData<&'a ()>,
 }
 
+#[inline]
+unsafe fn read_optional_input_text<'a>(view: mln_buffer_view, name: &str) -> Result<Option<InputText<'a>>, Error> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        // SAFETY: caller's contract.
+        unsafe { style::optional_text(view, name) }
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        // SAFETY: caller's contract.
+        let text = unsafe { buffer::text(view, name) }?;
+        Ok((!text.is_empty()).then_some(text))
+    }
+}
+
+#[inline]
 fn finite(value: Option<f64>, name: &str) -> Result<Option<f64>, Error> {
     match value {
-        Some(value) if !value.is_finite() => Err(Error::invalid_argument(format!("{name} must be finite"))),
-        value => Ok(value),
+        Some(value) => abi::finite_f64(value, name).map(Some),
+        None => Ok(None),
     }
-}
-
-fn finite_required(value: f64, name: &str) -> Result<f64, Error> {
-    if !value.is_finite() {
-        return Err(Error::invalid_argument(format!("{name} must be finite")));
-    }
-    Ok(value)
 }
 
 fn read_camera(camera: mln_style_expression_camera) -> Result<CameraContext, Error> {
+    #[cfg(target_family = "wasm")]
+    {
+        for value in [
+            camera.zoom,
+            camera.bearing,
+            camera.pitch,
+            camera.roll,
+            camera.field_of_view,
+            camera.center_altitude,
+            camera.viewport_width,
+            camera.viewport_height,
+            camera.meters_per_pixel,
+        ] {
+            if !value.is_finite() {
+                return Err(Error::kind(mln_style::error::ErrorKind::InvalidArgument));
+            }
+        }
+        Ok(CameraContext {
+            zoom: camera.zoom,
+            bearing: camera.bearing,
+            pitch: camera.pitch,
+            roll: camera.roll,
+            field_of_view: camera.field_of_view,
+            center: geo::lat_lng(camera.center)?,
+            center_altitude: camera.center_altitude,
+            viewport_width: camera.viewport_width,
+            viewport_height: camera.viewport_height,
+            meters_per_pixel: camera.meters_per_pixel,
+            is_globe: camera.is_globe,
+        })
+    }
+    #[cfg(not(target_family = "wasm"))]
     Ok(CameraContext {
-        zoom: finite_required(camera.zoom, "camera.zoom")?,
-        bearing: finite_required(camera.bearing, "camera.bearing")?,
-        pitch: finite_required(camera.pitch, "camera.pitch")?,
-        roll: finite_required(camera.roll, "camera.roll")?,
-        field_of_view: finite_required(camera.field_of_view, "camera.field_of_view")?,
+        zoom: abi::finite_f64(camera.zoom, "camera.zoom")?,
+        bearing: abi::finite_f64(camera.bearing, "camera.bearing")?,
+        pitch: abi::finite_f64(camera.pitch, "camera.pitch")?,
+        roll: abi::finite_f64(camera.roll, "camera.roll")?,
+        field_of_view: abi::finite_f64(camera.field_of_view, "camera.field_of_view")?,
         center: geo::lat_lng(camera.center)?,
-        center_altitude: finite_required(camera.center_altitude, "camera.center_altitude")?,
-        viewport_width: finite_required(camera.viewport_width, "camera.viewport_width")?,
-        viewport_height: finite_required(camera.viewport_height, "camera.viewport_height")?,
-        meters_per_pixel: finite_required(camera.meters_per_pixel, "camera.meters_per_pixel")?,
+        center_altitude: abi::finite_f64(camera.center_altitude, "camera.center_altitude")?,
+        viewport_width: abi::finite_f64(camera.viewport_width, "camera.viewport_width")?,
+        viewport_height: abi::finite_f64(camera.viewport_height, "camera.viewport_height")?,
+        meters_per_pixel: abi::finite_f64(camera.meters_per_pixel, "camera.meters_per_pixel")?,
         is_globe: camera.is_globe,
     })
 }
@@ -258,7 +312,7 @@ fn read_camera(camera: mln_style_expression_camera) -> Result<CameraContext, Err
 ///
 /// `inputs` is null or valid for [`abi::read_sized`], and its views and its
 /// image array are valid for the header's use of them.
-unsafe fn read_inputs(inputs: *const mln_style_expression_inputs) -> Result<Inputs, Error> {
+unsafe fn read_inputs<'a>(inputs: *const mln_style_expression_inputs) -> Result<Inputs<'a>, Error> {
     if inputs.is_null() {
         return Ok(Inputs::default());
     }
@@ -284,9 +338,9 @@ unsafe fn read_inputs(inputs: *const mln_style_expression_inputs) -> Result<Inpu
     // SAFETY: the caller's contract, for each view.
     let (feature, feature_state, global_state) = unsafe {
         (
-            optional_text(core::ptr::addr_of!((*ptr).feature).read(), "feature")?,
-            optional_text(core::ptr::addr_of!((*ptr).feature_state).read(), "feature_state")?,
-            optional_text(core::ptr::addr_of!((*ptr).global_state).read(), "global_state")?,
+            read_optional_input_text(core::ptr::addr_of!((*ptr).feature).read(), "feature")?,
+            read_optional_input_text(core::ptr::addr_of!((*ptr).feature_state).read(), "feature_state")?,
+            read_optional_input_text(core::ptr::addr_of!((*ptr).global_state).read(), "global_state")?,
         )
     };
     let canonical_tile_id = fields
@@ -299,13 +353,20 @@ unsafe fn read_inputs(inputs: *const mln_style_expression_inputs) -> Result<Inpu
     let available_images = if available_image_count == 0 {
         VecSet::new()
     } else if available_images_ptr.is_null() {
-        return Err(Error::invalid_argument("available_images must not be null when available_image_count is nonzero"));
+        return Err(crate::error::c_err!(
+            InvalidArgument,
+            "available_images must not be null when available_image_count is nonzero"
+        ));
     } else {
         // SAFETY: non-null, and the caller's contract: the array has
         // `available_image_count` views.
         let views = unsafe { core::slice::from_raw_parts(available_images_ptr, available_image_count) };
-        // SAFETY: the caller's contract, for each view.
-        views.iter().map(|view| unsafe { owned_text(*view, "available image ID") }).collect::<Result<_, _>>()?
+        let mut set = VecSet::new();
+        for view in views {
+            // SAFETY: the caller's contract, for each view.
+            set.insert(unsafe { style::required_text(*view, "available image ID") }?);
+        }
+        set
     };
     let camera = fields
         .has(MLN_STYLE_EXPRESSION_INPUT_CAMERA)
@@ -321,31 +382,65 @@ unsafe fn read_inputs(inputs: *const mln_style_expression_inputs) -> Result<Inpu
         canonical_tile_id,
         available_images,
         camera,
+        #[cfg(not(target_family = "wasm"))]
+        _lifetime: core::marker::PhantomData,
     })
 }
 
+#[inline(never)]
 fn parse_feature(text: &str) -> Result<Feature<f64>, Error> {
-    let invalid = |error: geojson::Error| Error::invalid_argument(format!("feature is invalid: {error}"));
-    match serde_json::from_value(parse_json(text, "feature")?).map_err(geojson::Error::from).map_err(invalid)? {
-        geojson::GeoJson::Feature(feature) => Feature::try_from(feature).map_err(invalid),
-        _ => Err(Error::invalid_argument("feature must contain one GeoJSON Feature")),
+    #[cfg(target_family = "wasm")]
+    {
+        mln_style::feature::geojson::parse_feature_direct(text)
+            .map_err(|_| crate::error::c_err!(InvalidArgument, "feature is invalid"))
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let parsed = mln_style::feature::geojson::parse_str(text).map_err(|error| {
+            let what = if error.is_data() { "is invalid" } else { "is not valid JSON" };
+            crate::error::c_fmt!(InvalidArgument, "feature {what}: {error}")
+        })?;
+        match parsed {
+            geojson::GeoJson::Feature(feature) => Feature::try_from(feature)
+                .map_err(|error| crate::error::c_fmt!(InvalidArgument, "feature is invalid: {error}")),
+            _ => Err(crate::error::c_err!(InvalidArgument, "feature must contain one GeoJSON Feature")),
+        }
     }
 }
 
+#[inline]
 fn parse_object(text: Option<&str>, name: &str) -> Result<Option<ValueObject>, Error> {
+    #[cfg(target_family = "wasm")]
+    let _ = name;
+    parse_object_inner(
+        text,
+        #[cfg(not(target_family = "wasm"))]
+        name,
+    )
+}
+
+#[inline(never)]
+fn parse_object_inner(
+    text: Option<&str>,
+    #[cfg(not(target_family = "wasm"))] name: &str,
+) -> Result<Option<ValueObject>, Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
     let Some(text) = text else { return Ok(None) };
-    let document = parse_json(text, name)?;
-    if !document.is_object() {
-        return Err(Error::invalid_argument(format!("{name} must contain a JSON object")));
-    }
-    match JsonValue::from(document) {
+    let value = mln_style::conversion::json_write::parse_value(text)
+        .map_err(|error| crate::error::c_fmt!(InvalidArgument, "{name} is not valid JSON: {error}"))?;
+    match value {
         JsonValue::Object(object) => Ok(Some(object)),
-        _ => Err(Error::invalid_argument(format!("{name} must contain a JSON object"))),
+        _ => Err(crate::error::c_fmt!(InvalidArgument, "{name} must contain a JSON object")),
     }
 }
 
 /// Evaluates `expression` and writes its result as JSON.
-fn evaluate(expression: &Expr, inputs: &Inputs) -> Result<String, Error> {
+#[cfg_attr(
+    target_family = "wasm",
+    expect(clippy::needless_option_as_deref, reason = "InputText is String on native and &str on wasm")
+)]
+fn evaluate(expression: &Expr, inputs: &Inputs<'_>) -> Result<String, Error> {
     let feature = inputs.feature.as_deref().map(parse_feature).transpose()?;
     let feature_state = parse_object(inputs.feature_state.as_deref(), "feature_state")?;
     let global_state = parse_object(inputs.global_state.as_deref(), "global_state")?;
@@ -363,9 +458,9 @@ fn evaluate(expression: &Expr, inputs: &Inputs) -> Result<String, Error> {
         Some(feature) => mln_style::expression::evaluate_feature_with_context(expression, feature, context),
         None => expression.evaluate(&context),
     };
-    let result = result.map_err(|error| Error::invalid_argument(format!("expression: {}", error.message())))?;
+    let result = result.map_err(|error| crate::error::c_fmt!(InvalidArgument, "expression: {}", error.message()))?;
     // A NaN or infinite number becomes null, as `JSON.stringify()` writes it.
-    Ok(mln_style::conversion::value_to_json(&mln_style::expression::value::to_feature_value(&result)).to_string())
+    Ok(mln_style::conversion::json_write::value_to_string(&mln_style::expression::value::to_feature_value(&result)))
 }
 
 /// `mln_style_expression_evaluate()`.
@@ -384,11 +479,17 @@ pub(crate) unsafe extern "C" fn mln_style_expression_evaluate(
 ) -> mln_status {
     export!(out_diagnostic, non_null(out_json_length), {
         if out_json.is_null() && json_capacity != 0 {
-            return Err(Error::invalid_argument("out_json must not be null when json_capacity is nonzero"));
+            return Err(crate::error::c_err!(
+                InvalidArgument,
+                "out_json must not be null when json_capacity is nonzero"
+            ));
         }
         let expression = EXPRESSIONS.get(expression)?;
         // SAFETY: the caller's contract.
         let inputs = unsafe { read_inputs(inputs) }?;
+        #[cfg(target_family = "wasm")]
+        let json = evaluate(&expression, &inputs)?;
+        #[cfg(not(target_family = "wasm"))]
         let json = parse_thread::run(move || evaluate(&expression, &inputs))??;
         // SAFETY: the caller's contract.
         unsafe { buffer::write_text(&json, out_json, json_capacity, out_json_length, ("out_json", "out_json_length")) }

@@ -7,14 +7,17 @@
 
 use std::any::Any;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
 
+use crate::exec::sync::mpsc::{Receiver, Sender, channel};
 use crate::text::font_stack::FontStack;
-use crate::text::glyph::{FontFace, GlyphRange};
+#[cfg(not(target_family = "wasm"))]
+use crate::text::glyph::FontFace;
+use crate::text::glyph::GlyphRange;
 use crate::text::glyph_store::GlyphResult;
 use crate::tile_store::layer_resources::LoadResult;
 use crate::worker::job::{JobId, JobTimes, TileKey};
 use crate::worker::tile_workers::{Lane, ReplyBody};
+#[cfg(not(target_family = "wasm"))]
 use crate::worker::worker_codec::RemoteEvent;
 
 /// Asks the renderer for an update, from any thread.
@@ -28,8 +31,10 @@ pub(crate) enum TileEvent {
     /// The reply to job `id`, which ran on `lane`.
     Reply { lane: Lane, id: JobId, body: ReplyBody, times: JobTimes },
     /// The worker of `lane` is gone, with every job it had.
+    #[cfg(not(target_family = "wasm"))]
     LaneLost(Lane),
     /// What a remote worker instance sent, for the store's workers to read.
+    #[cfg(not(target_family = "wasm"))]
     Remote(RemoteEvent),
     /// The answer to the glyph store's request `id`, for a glyph range. It
     /// applies only while the range still waits for that request.
@@ -37,6 +42,7 @@ pub(crate) enum TileEvent {
     /// The device's fonts for clusters of `font_stack` that the glyph store
     /// asked its chooser about. Each applies only while its cluster still
     /// waits for a choice.
+    #[cfg(not(target_family = "wasm"))]
     DeviceFonts { font_stack: FontStack, faces: Vec<(Vec<char>, Option<FontFace>)> },
     /// The answer to the layer resource store's load `id` of `url`. It
     /// applies only while that load is the URL's latest.

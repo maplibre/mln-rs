@@ -3,7 +3,7 @@
 
 use std::marker::PhantomData;
 
-use crate::error::Error;
+use crate::error::{Error, gfx_err, gfx_fmt};
 use crate::frame::{FrameImage, FramePixels, FrameTarget, Handoff};
 use crate::gpu::{
     Gpu, GpuError, TargetFormats, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, destroy_unused,
@@ -50,9 +50,9 @@ impl<G: Gpu + ?Sized> OffscreenTarget<G> {
     /// nothing back.
     pub fn read_image(&self, gpu: &mut G) -> Result<FramePixels, Error> {
         let image =
-            self.image.ok_or_else(|| Error::invalid_state("the target has no frame since it was made or resized"))?;
+            self.image.ok_or_else(|| gfx_err!(InvalidState, "the target has no frame since it was made or resized"))?;
         let data = read_texels(gpu, image.color, TextureRegion::whole(image.size))
-            .map_err(|error| Error::failed(format!("reading the frame back failed: {error}")))?;
+            .map_err(|error| gfx_fmt!(Failed, "reading the frame back failed: {error}"))?;
         Ok(FramePixels { size: image.size, data })
     }
 
@@ -92,7 +92,8 @@ impl<G: Gpu + ?Sized> FrameTarget for OffscreenTarget<G> {
             None => match Self::make_image(gpu, size) {
                 Ok(image) => *self.image.insert(image),
                 Err(error) => {
-                    tracing::error!(target: log_target::RENDER, error = %error, "Making an offscreen frame's textures failed");
+                    let _ = &error;
+                    crate::gfx_log_error!(target: log_target::RENDER, error = %error, "Making an offscreen frame's textures failed");
                     return None;
                 }
             },

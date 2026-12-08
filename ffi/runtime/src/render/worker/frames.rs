@@ -6,9 +6,9 @@ use mln_gfx::Handoff;
 use mln_style::error::Error;
 
 use super::init::Gfx;
-use super::{Task, Worker, post};
+use super::{SessionOp, Worker, WorkerTask, post};
 use crate::render::frame::{DemandMode, DemandOrigin, FrameDisposition, FrameResult};
-use crate::render::session::{DemandGuard, Published, RenderSessionState};
+use crate::render::session::{DemandGuard, Published, RenderSessionState, WorkId};
 use crate::runtime::Outbox;
 
 /// A frame demand of the host or the pacer on its way, and the last command
@@ -84,7 +84,8 @@ pub(super) struct Behind {
     resizes: u64,
     /// How many demands reached the session before the work.
     demands: u64,
-    task: Task,
+    work: WorkId,
+    op: SessionOp,
 }
 
 /// The texture of a borrowed ring that the next frame renders into.
@@ -253,7 +254,7 @@ impl Worker {
             match self.behind.front() {
                 Some(behind) if !waits(behind) => {
                     if let Some(behind) = self.behind.pop_front() {
-                        (behind.task)(self, outbox);
+                        self.run_session_op(behind.work, behind.op, outbox);
                     }
                 }
                 _ => return,
@@ -644,14 +645,14 @@ impl Worker {
         {
             self.wake_for_redraw(outbox);
         }
-        post(&self.shared.queue, Worker::still_image_changed);
+        post(&self.shared.queue, WorkerTask::StillImageChanged);
     }
 
-    /// Runs `task` after the work sent before it: once `resizes` of the
+    /// Runs `op` after the work sent before it: once `resizes` of the
     /// session's resizes have landed, and the demands that came before it
     /// and wait for the map's commands have rendered or ended.
-    pub(crate) fn after_earlier_work(&mut self, resizes: u64, task: Task, outbox: &mut Outbox) {
-        self.behind.push_back(Behind { resizes, demands: self.demands_received, task });
+    pub(super) fn after_earlier_work(&mut self, resizes: u64, work: WorkId, op: SessionOp, outbox: &mut Outbox) {
+        self.behind.push_back(Behind { resizes, demands: self.demands_received, work, op });
         self.run_queued(outbox);
     }
 

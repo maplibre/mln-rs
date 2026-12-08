@@ -13,13 +13,14 @@
 //! generation runs out is never filled again, so no handle value ever names a
 //! second object.
 
+#[cfg(not(target_family = "wasm"))]
 use std::fmt::Write as _;
+use std::marker::PhantomData;
 use std::sync::Arc;
 
-use mln_style::error::ErrorKind;
-use parking_lot::Mutex;
+use mln_engine::exec::sync::Mutex;
 
-use crate::error::Error;
+use crate::error::{Error, c_fmt};
 
 /// `MLN_HANDLE_NULL`: the handle that names no object.
 pub(crate) const NULL: u64 = 0;
@@ -75,6 +76,7 @@ impl HandleKind {
     }
 
     /// The C type's name, such as `mln_map`.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Runtime => "mln_runtime",
@@ -111,70 +113,172 @@ const fn generation_of(handle: u64) -> u64 {
 /// The objects of one handle kind. Its lock is never held while code outside
 /// the table runs, so an object's `Drop` and host callbacks are free to use
 /// any table.
-pub(crate) struct HandleTable<T> {
-    kind: HandleKind,
-    slots: Mutex<Slots<T>>,
+pub(crate) struct HandleTable<T: Send + Sync + 'static> {
+    inner: HandleTableInner,
+    _marker: PhantomData<fn() -> Arc<T>>,
 }
 
-struct Slots<T> {
-    slots: Vec<Slot<T>>,
+struct HandleTableInner {
+    kind: HandleKind,
+    slots: Mutex<Slots>,
+}
+
+struct Slots {
+    slots: Vec<Slot>,
     free: Vec<u32>,
 }
 
-/// `generation` is the one the slot issued last while `object` is set, and
-/// the one it issues next while it is empty. A retired slot's exceeds
+/// `generation` is the one the slot issued last while `object` is non-null, and
+/// the one it issues next while it is null. A retired slot's exceeds
 /// [`MAX_GENERATION`].
-struct Slot<T> {
+///
+/// `object` is either null or a raw pointer produced by `Arc::<T>::into_raw`
+/// for the owning `HandleTable<T>`'s `T`.
+struct Slot {
     generation: u64,
-    object: Option<Arc<T>>,
+    object: *const (),
 }
 
-impl<T> HandleTable<T> {
+// SAFETY: Every non-null `Slot::object` is an `Arc<T>` raw pointer where
+// `HandleTable<T>` requires `T: Send + Sync + 'static`, and access is
+// synchronized by `HandleTableInner::slots`.
+unsafe impl Send for Slot {}
+
+unsafe fn increment_arc<T>(ptr: *const ()) {
+    // SAFETY: `ptr` was produced by `Arc::<T>::into_raw` and the table lock
+    // keeps its strong count >= 1 across this call.
+    unsafe { Arc::increment_strong_count(ptr.cast::<T>()) };
+}
+
+#[cfg(test)]
+unsafe fn drop_arc<T>(ptr: *const ()) {
+    // SAFETY: `ptr` was produced by `Arc::<T>::into_raw` and is being drained
+    // on table drop.
+    unsafe { drop(Arc::from_raw(ptr.cast::<T>())) };
+}
+
+#[cfg(test)]
+impl<T: Send + Sync + 'static> Drop for HandleTable<T> {
+    fn drop(&mut self) {
+        let mut table = self.inner.slots.lock();
+        for slot in &mut table.slots {
+            if !slot.object.is_null() {
+                let ptr = core::mem::replace(&mut slot.object, core::ptr::null());
+                // SAFETY: `ptr` came from `Arc::<T>::into_raw`.
+                unsafe { drop_arc::<T>(ptr) };
+            }
+        }
+    }
+}
+
+impl<T: Send + Sync + 'static> HandleTable<T> {
     pub(crate) const fn new(kind: HandleKind) -> Self {
-        Self { kind, slots: Mutex::new(Slots { slots: Vec::new(), free: Vec::new() }) }
+        Self { inner: HandleTableInner::new(kind), _marker: PhantomData }
     }
 
     /// Stores `object` and returns its new handle.
     pub(crate) fn insert(&self, object: Arc<T>) -> Result<u64, Error> {
-        let mut table = self.slots.lock();
-        if let Some(index) = table.free.pop() {
-            let slot = &mut table.slots[index as usize];
-            slot.object = Some(object);
-            return Ok(encode(self.kind, u64::from(index), slot.generation));
+        let ptr = Arc::into_raw(object).cast::<()>();
+        match self.inner.insert(ptr) {
+            Ok(handle) => Ok(handle),
+            Err(error) => {
+                // SAFETY: `insert` did not store `ptr`, so ownership remains here.
+                unsafe { drop(Arc::from_raw(ptr.cast::<T>())) };
+                Err(error)
+            }
         }
-        let index = table.slots.len() as u64;
-        if index > MAX_INDEX {
-            drop(table);
-            return Err(Error::failed(format!("the {} handle table is full", self.kind.name())));
-        }
-        table.slots.push(Slot { generation: 1, object: Some(object) });
-        Ok(encode(self.kind, index, 1))
     }
 
     /// The object that `handle` names.
     pub(crate) fn get(&self, handle: u64) -> Result<Arc<T>, Error> {
-        let table = self.slots.lock();
-        match table.live(self.kind, handle) {
-            Some(object) => Ok(Arc::clone(object)),
-            None => Err(self.fault(&table, handle)),
-        }
+        let ptr = self.inner.get(handle, increment_arc::<T>)?;
+        // SAFETY: `self.inner` only stores pointers from `Arc::<T>::into_raw`,
+        // and `increment_arc::<T>` incremented the strong count under the lock.
+        Ok(unsafe { Arc::from_raw(ptr.cast::<T>()) })
+    }
+
+    /// The object that `handle` names, or `None` when the object was
+    /// retired. A null handle, or one that names no object of the kind and
+    /// never did, is an error.
+    pub(crate) fn find(&self, handle: u64) -> Result<Option<Arc<T>>, Error> {
+        let ptr = self.inner.find(handle, increment_arc::<T>)?;
+        // SAFETY: as in `get`: the pointer came from `Arc::<T>::into_raw`, and
+        // `increment_arc::<T>` incremented its strong count under the lock.
+        Ok(ptr.map(|ptr| unsafe { Arc::from_raw(ptr.cast::<T>()) }))
     }
 
     /// Retires `handle` and returns the object it named. Every copy of the
     /// handle is stale from here on.
     pub(crate) fn remove(&self, handle: u64) -> Result<Arc<T>, Error> {
+        let ptr = self.inner.remove(handle)?;
+        // SAFETY: `self.inner` removed the slot, transferring ownership of the
+        // `Arc::<T>::into_raw` pointer here.
+        Ok(unsafe { Arc::from_raw(ptr.cast::<T>()) })
+    }
+
+    /// Retires `handle` as [`remove`](Self::remove) does, or returns `None`
+    /// when it was retired before. A null handle, or one that names no
+    /// object of the kind and never did, is an error.
+    pub(crate) fn retire(&self, handle: u64) -> Result<Option<Arc<T>>, Error> {
+        let ptr = self.inner.retire(handle)?;
+        // SAFETY: as in `remove`: the slot's `Arc::<T>::into_raw` pointer is
+        // owned here now.
+        Ok(ptr.map(|ptr| unsafe { Arc::from_raw(ptr.cast::<T>()) }))
+    }
+}
+
+impl HandleTableInner {
+    const fn new(kind: HandleKind) -> Self {
+        Self { kind, slots: Mutex::new(Slots { slots: Vec::new(), free: Vec::new() }) }
+    }
+
+    #[inline(never)]
+    fn insert(&self, object: *const ()) -> Result<u64, Error> {
+        let mut table = self.slots.lock();
+        if let Some(index) = table.free.pop() {
+            let slot = &mut table.slots[index as usize];
+            slot.object = object;
+            return Ok(encode(self.kind, u64::from(index), slot.generation));
+        }
+        let index = table.slots.len() as u64;
+        if index > MAX_INDEX {
+            drop(table);
+            #[cfg(target_family = "wasm")]
+            return Err(Error::kind(mln_style::error::ErrorKind::Failed));
+            #[cfg(not(target_family = "wasm"))]
+            return Err(Error::failed(format!("the {} handle table is full", self.kind.name())));
+        }
+        table.slots.push(Slot { generation: 1, object });
+        Ok(encode(self.kind, index, 1))
+    }
+
+    #[inline(never)]
+    fn get(&self, handle: u64, clone_arc: unsafe fn(*const ())) -> Result<*const (), Error> {
+        let table = self.slots.lock();
+        match table.live(self.kind, handle) {
+            Some(object) => {
+                // SAFETY: `object` is live and non-null while `table` is locked.
+                unsafe { clone_arc(object) };
+                Ok(object)
+            }
+            None => Err(self.fault(&table, handle)),
+        }
+    }
+
+    #[inline(never)]
+    fn remove(&self, handle: u64) -> Result<*const (), Error> {
         let mut table = self.slots.lock();
         let index = index_of(handle);
         let object = match table.live_mut(self.kind, handle) {
             Some(slot) => {
                 slot.generation += 1;
-                slot.object.take()
+                core::mem::replace(&mut slot.object, core::ptr::null())
             }
-            None => None,
+            None => core::ptr::null(),
         };
-        let Some(object) = object else {
+        if object.is_null() {
             return Err(self.fault(&table, handle));
-        };
+        }
         if table.slots[index].generation <= MAX_GENERATION {
             table.free.push(index as u32);
         }
@@ -182,13 +286,13 @@ impl<T> HandleTable<T> {
         Ok(object)
     }
 
-    /// The object that `handle` names, or `None` when the object was
-    /// retired. A null handle, or one that names no object of the kind and
-    /// never did, is an error.
-    pub(crate) fn find(&self, handle: u64) -> Result<Option<Arc<T>>, Error> {
+    #[inline(never)]
+    fn find(&self, handle: u64, clone_arc: unsafe fn(*const ())) -> Result<Option<*const ()>, Error> {
         let table = self.slots.lock();
         if let Some(object) = table.live(self.kind, handle) {
-            return Ok(Some(Arc::clone(object)));
+            // SAFETY: `object` is live and non-null while `table` is locked.
+            unsafe { clone_arc(object) };
+            return Ok(Some(object));
         }
         if table.issued(self.kind, handle) {
             return Ok(None);
@@ -196,10 +300,8 @@ impl<T> HandleTable<T> {
         Err(self.fault(&table, handle))
     }
 
-    /// Retires `handle` as [`remove`](Self::remove) does, or returns `None`
-    /// when it was retired before. A null handle, or one that names no
-    /// object of the kind and never did, is an error.
-    pub(crate) fn retire(&self, handle: u64) -> Result<Option<Arc<T>>, Error> {
+    #[inline(never)]
+    fn retire(&self, handle: u64) -> Result<Option<*const ()>, Error> {
         match self.remove(handle) {
             Ok(object) => Ok(Some(object)),
             // A retired handle stays retired, so the second lock sees what
@@ -209,35 +311,47 @@ impl<T> HandleTable<T> {
         }
     }
 
-    fn fault(&self, table: &Slots<T>, handle: u64) -> Error {
-        if handle == NULL {
-            return Error::invalid_argument(format!("{} handle must not be null", self.kind.name()));
+    #[cold]
+    #[inline(never)]
+    fn fault(&self, table: &Slots, handle: u64) -> Error {
+        #[cfg(target_family = "wasm")]
+        {
+            if handle != NULL && table.issued(self.kind, handle) {
+                return Error::kind(mln_style::error::ErrorKind::InvalidState);
+            }
+            Error::kind(mln_style::error::ErrorKind::InvalidArgument)
         }
-        let expected = self.kind.name();
-        let Some(kind) = HandleKind::of(handle) else {
-            return Error::invalid_argument(format!("{} is not a valid {expected} handle", hex(handle)));
-        };
-        if kind != self.kind {
-            return Error::invalid_argument(format!(
-                "handle {} is an {} handle, not an {expected} handle",
-                hex(handle),
-                kind.name(),
-            ));
-        }
-        if table.issued(self.kind, handle) {
-            // The handle once named a live object, so the call is out of order
-            // with that object's life rather than a bad argument.
-            Error::new(
-                ErrorKind::InvalidState,
-                format!("{expected} handle {} is stale; the object it named has been released", hex(handle)),
-            )
-        } else {
-            Error::invalid_argument(format!("{expected} handle {} was never created by this process", hex(handle)))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            if handle == NULL {
+                return Error::invalid_argument(format!("{} handle must not be null", self.kind.name()));
+            }
+            let expected = self.kind.name();
+            let Some(kind) = HandleKind::of(handle) else {
+                return Error::invalid_argument(format!("{} is not a valid {expected} handle", hex(handle)));
+            };
+            if kind != self.kind {
+                return Error::invalid_argument(format!(
+                    "handle {} is an {} handle, not an {expected} handle",
+                    hex(handle),
+                    kind.name(),
+                ));
+            }
+            if table.issued(self.kind, handle) {
+                // The handle once named a live object, so the call is out of order
+                // with that object's life rather than a bad argument.
+                Error::new(
+                    mln_style::error::ErrorKind::InvalidState,
+                    format!("{expected} handle {} is stale; the object it named has been released", hex(handle)),
+                )
+            } else {
+                Error::invalid_argument(format!("{expected} handle {} was never created by this process", hex(handle)))
+            }
         }
     }
 }
 
-impl<T> Slots<T> {
+impl Slots {
     /// Whether `handle` once named an object of the table, which has been
     /// retired since.
     fn issued(&self, kind: HandleKind, handle: u64) -> bool {
@@ -246,24 +360,25 @@ impl<T> Slots<T> {
             && self.slots.get(index_of(handle)).is_some_and(|slot| generation != 0 && generation < slot.generation)
     }
 
-    fn live(&self, kind: HandleKind, handle: u64) -> Option<&Arc<T>> {
+    fn live(&self, kind: HandleKind, handle: u64) -> Option<*const ()> {
         if HandleKind::of(handle) != Some(kind) {
             return None;
         }
         let slot = self.slots.get(index_of(handle))?;
-        slot.object.as_ref().filter(|_| slot.generation == generation_of(handle))
+        (!slot.object.is_null() && slot.generation == generation_of(handle)).then_some(slot.object)
     }
 
-    fn live_mut(&mut self, kind: HandleKind, handle: u64) -> Option<&mut Slot<T>> {
+    fn live_mut(&mut self, kind: HandleKind, handle: u64) -> Option<&mut Slot> {
         if HandleKind::of(handle) != Some(kind) {
             return None;
         }
         self.slots
             .get_mut(index_of(handle))
-            .filter(|slot| slot.object.is_some() && slot.generation == generation_of(handle))
+            .filter(|slot| !slot.object.is_null() && slot.generation == generation_of(handle))
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn hex(handle: u64) -> String {
     let mut text = String::new();
     let _ = write!(text, "{handle:#x}");
@@ -276,11 +391,31 @@ fn hex(handle: u64) -> String {
 /// # Safety
 ///
 /// `out` is null or points to a writable, initialized `u64`.
+#[inline]
 pub(crate) unsafe fn out_handle<'a>(out: *mut u64, name: &'static str) -> Result<&'a mut u64, Error> {
+    #[cfg(target_family = "wasm")]
+    let _ = name;
+    // SAFETY: the caller's contract.
+    unsafe {
+        out_handle_inner(
+            out,
+            #[cfg(not(target_family = "wasm"))]
+            name,
+        )
+    }
+}
+
+#[inline(never)]
+unsafe fn out_handle_inner<'a>(
+    out: *mut u64,
+    #[cfg(not(target_family = "wasm"))] name: &'static str,
+) -> Result<&'a mut u64, Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
     // SAFETY: the caller's contract.
     match unsafe { out.as_mut() } {
         Some(out) if *out == NULL => Ok(out),
-        _ => Err(Error::invalid_argument(format!("{name} must point to the null handle"))),
+        _ => Err(c_fmt!(InvalidArgument, "{name} must point to the null handle")),
     }
 }
 
@@ -338,10 +473,10 @@ mod tests {
     fn an_exhausted_slot_is_retired() {
         let table = HandleTable::new(HandleKind::Map);
         let handle = table.insert(Arc::new(())).unwrap();
-        table.slots.lock().slots[0].generation = MAX_GENERATION;
+        table.inner.slots.lock().slots[0].generation = MAX_GENERATION;
         let last = encode(HandleKind::Map, 0, MAX_GENERATION);
         table.remove(last).unwrap();
-        assert_eq!(table.slots.lock().free, Vec::<u32>::new());
+        assert_eq!(table.inner.slots.lock().free, Vec::<u32>::new());
         let next = table.insert(Arc::new(())).unwrap();
         assert_eq!(index_of(next), 1);
         assert_eq!(table.get(last).unwrap_err().status(), MLN_STATUS_INVALID_STATE);

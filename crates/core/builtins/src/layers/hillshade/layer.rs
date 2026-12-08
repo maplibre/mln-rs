@@ -14,12 +14,10 @@ use std::sync::Arc;
 use glam::dcamera::rh::proj::opengl::orthographic;
 use glam::{DMat4, DVec3};
 use mln_engine::draw::projection::{TileTransform, tile_projection};
-use mln_engine::draw::{
-    Draw, Draws, LayerFrame, Mesh, MeshDesc, Resources, Target, Texture, Textures, Uniforms, VertexBinding,
-};
+use mln_engine::draw::{Draw, Draws, LayerFrame, Mesh, Resources, Target, Texture, Textures, Uniforms};
 use mln_engine::layer::{
     DemContents, EvaluateCx, EvaluatedLayer, Evaluation, FrameTile, ImageId, Layer, LayerValues, OnTerrain, PrepareCx,
-    RasterLayoutVertex, SurfaceLight, TileCx, TileData, UpdateCx,
+    SurfaceLight, TileCx, TileData, UpdateCx,
 };
 use mln_engine::shaders::terrain::ubo::{HillshadeEvaluatedPropsUBO, HillshadeTilePropsUBO, MAX_ILLUMINATION_SOURCES};
 use mln_engine::source::DemTiles;
@@ -29,10 +27,8 @@ use mln_gfx::gpu::ShaderKey;
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
-use mln_gfx::texture2d::SamplerState;
-use mln_gfx::types::{TextureChannelDataType, TextureFilterType, TextureWrapType};
-use mln_gfx::{ColorMode, CullFaceMode, DrawMode, Rgba, Size};
-use mln_style::color::Color;
+use mln_gfx::types::{TextureChannelDataType, TextureFilterType};
+use mln_gfx::{ColorMode, Rgba, Size};
 use mln_style::constants::EXTENT;
 use mln_style::crs::WorldMapping;
 use mln_style::layers::Hillshade;
@@ -41,9 +37,10 @@ use mln_style::math::deg2radf;
 use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::types::{HillshadeIlluminationAnchorType, HillshadeMethodType, ResamplingType};
 
+use crate::layers::clamp_sampler;
 use crate::layers::hillshade::programs;
 use crate::layers::hillshade::ubo::{HillshadeDrawableUBO, HillshadePrepareDrawableUBO, HillshadePrepareTilePropsUBO};
-use crate::layers::quads::{MaskedTileGeometry, TileGeometry};
+use crate::layers::quads::{MaskedTileGeometry, TileGeometry, raster_tile_mesh};
 
 /// The slots of the programs' textures that the draws bind.
 const IMAGE_SLOT: TextureSlot = programs::HILLSHADE.texture_slot("image");
@@ -85,14 +82,6 @@ pub(crate) struct RenderHillshadeLayer {
     illumination: Option<(Arc<EvaluatedLayer<Hillshade>>, Illumination)>,
 }
 
-/// Structure to hold processed illumination properties
-struct IlluminationProperties {
-    direction_radians: Vec<f32>,
-    altitude_radians: Vec<f32>,
-    shadow_colors: Vec<Color>,
-    highlight_colors: Vec<Color>,
-}
-
 /// The packed illumination of an evaluation, and its number of light
 /// sources.
 #[derive(Clone, Copy)]
@@ -101,68 +90,39 @@ struct Illumination {
     num_lights: usize,
 }
 
-/// Pad shorter arrays by repeating the last element.
-fn pad_array<T: Clone + Default>(arr: &mut Vec<T>, max_length: usize) {
-    let last = arr.last().cloned().unwrap_or_default();
-    let length = max_length.max(arr.len()).max(1);
-    arr.resize(length, last);
-}
+/// Pack style illumination properties directly into the UBO without heap
+/// allocations, repeating the last element of shorter arrays.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn compute_illumination(evaluated: &HillshadePaintProperties<PossiblyEvaluated>) -> Illumination {
+    let directions = evaluated.hillshade_illumination_direction.uniform();
+    let altitudes = evaluated.hillshade_illumination_altitude.uniform();
+    let highlights = evaluated.hillshade_highlight_color.uniform();
+    let shadows = evaluated.hillshade_shadow_color.uniform();
 
-/// Convert style properties to illumination properties
-fn illumination_properties(evaluated: &HillshadePaintProperties<PossiblyEvaluated>) -> IlluminationProperties {
-    // Get the values from evaluated properties (these are now vectors)
-    let mut directions: Vec<f32> = evaluated.hillshade_illumination_direction.uniform().to_vec();
-    let mut altitudes: Vec<f32> = evaluated.hillshade_illumination_altitude.uniform().to_vec();
-    let mut highlights: Vec<Color> = evaluated.hillshade_highlight_color.uniform().to_vec();
-    let mut shadows: Vec<Color> = evaluated.hillshade_shadow_color.uniform().to_vec();
+    let num_lights = directions
+        .len()
+        .max(altitudes.len())
+        .max(highlights.len())
+        .max(shadows.len())
+        .clamp(1, MAX_ILLUMINATION_SOURCES);
 
-    // Find the maximum length to ensure all arrays are the same size
-    let mut max_length = directions.len().max(altitudes.len()).max(highlights.len()).max(shadows.len());
-
-    // Ensure we don't exceed the maximum supported
-    max_length = max_length.min(MAX_ILLUMINATION_SOURCES);
-
-    pad_array(&mut directions, max_length);
-    pad_array(&mut altitudes, max_length);
-    pad_array(&mut highlights, max_length);
-    pad_array(&mut shadows, max_length);
-
-    // Convert degrees to radians
-    IlluminationProperties {
-        direction_radians: directions.iter().map(|&deg| deg2radf(deg)).collect(),
-        altitude_radians: altitudes.iter().map(|&deg| deg2radf(deg)).collect(),
-        shadow_colors: shadows,
-        highlight_colors: highlights,
-    }
-}
-
-/// Pack illumination properties into the UBO format
-fn pack_evaluated_props(illumination: &IlluminationProperties, accent_color: &Color) -> HillshadeEvaluatedPropsUBO {
     let mut ubo = HillshadeEvaluatedPropsUBO {
-        // Pack accent color
-        accent: accent_color.to_premultiplied(),
+        accent: evaluated.hillshade_accent_color.uniform().to_premultiplied(),
         ..HillshadeEvaluatedPropsUBO::default()
     };
 
-    // Pack altitudes (up to 4)
-    for (i, &altitude) in illumination.altitude_radians.iter().take(4).enumerate() {
-        ubo.altitudes[i] = altitude;
+    for i in 0..num_lights {
+        let dir = directions.get(i).or_else(|| directions.last()).copied().unwrap_or(0.0);
+        let alt = altitudes.get(i).or_else(|| altitudes.last()).copied().unwrap_or(0.0);
+        let sh = shadows.get(i).or_else(|| shadows.last()).copied().unwrap_or_default();
+        let hi = highlights.get(i).or_else(|| highlights.last()).copied().unwrap_or_default();
+        ubo.azimuths[i] = deg2radf(dir);
+        ubo.altitudes[i] = deg2radf(alt);
+        ubo.shadows[i] = sh.to_premultiplied();
+        ubo.highlights[i] = hi.to_premultiplied();
     }
 
-    // Pack azimuths (up to 4)
-    for (i, &azimuth) in illumination.direction_radians.iter().take(4).enumerate() {
-        ubo.azimuths[i] = azimuth;
-    }
-
-    // Pack shadow and highlight colors (up to 4)
-    for (shadow, color) in ubo.shadows.iter_mut().zip(&illumination.shadow_colors) {
-        *shadow = color.to_premultiplied();
-    }
-    for (highlight, color) in ubo.highlights.iter_mut().zip(&illumination.highlight_colors) {
-        *highlight = color.to_premultiplied();
-    }
-
-    ubo
+    Illumination { props: ubo, num_lights }
 }
 
 /// Convert `HillshadeMethodType` enum to int for shader
@@ -187,18 +147,7 @@ fn hillshade_mesh(
 ) -> Mesh {
     let mut textures = Textures::default();
     textures[IMAGE_SLOT] = Some(texture.clone());
-    res.mesh(MeshDesc {
-        shader,
-        color_mode,
-        cull_face_mode: CullFaceMode::disabled(),
-        mode: DrawMode::Triangles(),
-        vertices: vec![VertexBinding::of::<RasterLayoutVertex>(&geometry.vertices)],
-        vertex_count: geometry.vertex_count,
-        instances: None,
-        indexes: geometry.indexes,
-        ranges: geometry.ranges,
-        textures,
-    })
+    raster_tile_mesh(res, shader, color_mode, geometry, textures)
 }
 
 /// The target of the slopes of `dem`, the DEM of the tile `tile_id`, of a
@@ -343,27 +292,27 @@ impl Layer for RenderHillshadeLayer {
                 continue;
             };
             if !target.target.holds(&cx.res) {
-                out.target(&target.target).push(&target.prepare, Draw::DEFAULT, target.blocks);
+                crate::layers::push_draw2(
+                    out.target(&target.target),
+                    &target.prepare,
+                    Draw::DEFAULT,
+                    &target.blocks.0,
+                    &target.blocks.1,
+                );
             }
-            let sampler = SamplerState {
-                filter: resampling_filter,
-                wrap_u: TextureWrapType::Clamp,
-                wrap_v: TextureWrapType::Clamp,
-                ..Default::default()
-            };
-            cx.res.set_sampler(target.target.texture(), sampler);
+            cx.res.set_sampler(target.target.texture(), clamp_sampler(resampling_filter));
 
             let draw = Draw { order: kept.seq(), ..Draw::DEFAULT };
             let Illumination { num_lights, .. } = *illumination
                 .get_or_insert_with(|| Self::illumination(&mut self.illumination, &cx.values.evaluated, cx.frame));
             let num_lights = if cx.frame.drape_lit() { 0 } else { num_lights };
-            let (blocks, projection) =
+            let ((drawable, tile_props), projection) =
                 Self::uniforms(&cx.values.evaluated.paint, &tile_id.to_unwrapped(), num_lights, cx.frame);
-            out.main().push_at(kept, tile_id, &projection, draw, blocks);
+            crate::layers::push_draw_at2(out.main(), kept, tile_id, &projection, draw, &drawable, &tile_props);
         }
 
         if let Some(Illumination { props, .. }) = &illumination {
-            out.main().block(props);
+            crate::layers::push_block(out.main(), props);
         }
     }
 
@@ -408,13 +357,7 @@ impl DemTarget {
         let target = res.target(size, TextureChannelDataType::UnsignedByte, Rgba::TRANSPARENT);
 
         // Nearest, as the Sobel kernel samples exact texel values.
-        let sampler = SamplerState {
-            filter: TextureFilterType::Nearest,
-            wrap_u: TextureWrapType::Clamp,
-            wrap_v: TextureWrapType::Clamp,
-            ..Default::default()
-        };
-        let dem = res.image_texture(Rc::new(dem_image), sampler);
+        let dem = res.image_texture(Rc::new(dem_image), clamp_sampler(TextureFilterType::Nearest));
         let prepare = hillshade_mesh(res, shader, ColorMode::unblended(), quad, &dem);
         let extent = f64::from(EXTENT);
         let m =
@@ -475,9 +418,7 @@ impl RenderHillshadeLayer {
         let mut illumination = match cache {
             Some((cached_layer, illumination)) if Arc::ptr_eq(cached_layer, layer) => *illumination,
             _ => {
-                let properties = illumination_properties(evaluated);
-                let props = pack_evaluated_props(&properties, evaluated.hillshade_accent_color.uniform());
-                let illumination = Illumination { props, num_lights: properties.direction_radians.len() };
+                let illumination = compute_illumination(evaluated);
                 *cache = Some((Arc::clone(layer), illumination));
                 illumination
             }

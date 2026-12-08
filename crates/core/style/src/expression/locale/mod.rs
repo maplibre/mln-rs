@@ -32,7 +32,7 @@
 //!   unless the limits override them. With a unit, it takes the locale's
 //!   short pattern for the unit, as `Intl.NumberFormat` does by default.
 
-use std::sync::OnceLock;
+use crate::once::OnceCell;
 
 #[cfg(target_os = "android")]
 mod android;
@@ -43,6 +43,7 @@ pub(crate) mod collator;
 mod icu4x;
 #[cfg(any(target_family = "wasm", target_vendor = "apple", target_os = "android", test))]
 mod keywords;
+#[cfg(any(not(target_family = "wasm"), test))]
 mod unit;
 #[cfg(target_family = "wasm")]
 mod web;
@@ -53,11 +54,12 @@ pub(crate) use android::{Collator, format_number};
 pub(crate) use apple::{Collator, format_number};
 #[cfg(not(any(target_family = "wasm", target_vendor = "apple", target_os = "android")))]
 pub(crate) use icu4x::{Collator, format_number};
+#[cfg(not(target_family = "wasm"))]
 pub(crate) use unit::Unit;
 #[cfg(target_family = "wasm")]
 pub(crate) use web::{Collator, format_number};
 
-static DEFAULT_LOCALE: OnceLock<String> = OnceLock::new();
+static DEFAULT_LOCALE: OnceCell<String> = OnceCell::new();
 
 /// Makes the locale that a BCP 47 language tag names the default locale, in
 /// place of the platform's, for the rest of the process. Call it before
@@ -69,8 +71,12 @@ static DEFAULT_LOCALE: OnceLock<String> = OnceLock::new();
 ///
 /// When the default locale was set to another tag before.
 pub fn set_default_locale(tag: &str) -> Result<(), String> {
-    let set = DEFAULT_LOCALE.get_or_init(|| tag.to_owned());
-    if set == tag { Ok(()) } else { Err(format!("The default locale is {set} already")) }
+    let set = DEFAULT_LOCALE.get_or_init(|| tag.to_owned()).as_str();
+    if set == tag {
+        Ok(())
+    } else {
+        Err(crate::error::diag_owned!("locale already set", "The default locale is {set} already"))
+    }
 }
 
 /// The tag that [`set_default_locale`] set.
@@ -92,7 +98,11 @@ pub(crate) enum Style<'a> {
     /// An amount of a currency, by its upper-case ISO 4217 code.
     Currency(&'a str),
     /// A measure in a unit.
+    #[cfg(not(target_family = "wasm"))]
     Unit(Unit),
+    /// A measure in a unit, validated directly by `Intl.NumberFormat` on wasm.
+    #[cfg(target_family = "wasm")]
+    Unit(&'a str),
 }
 
 /// The most fraction digits a number formats with, as in `Intl.NumberFormat`.
@@ -117,7 +127,8 @@ impl FractionDigits {
         if let (Some(min), Some(max)) = (min, max)
             && min > max
         {
-            return Err(format!(
+            return Err(crate::error::diag_owned!(
+                "invalid fraction digits",
                 "min-fraction-digits must be at most max-fraction-digits, but found {min} and {max} instead."
             ));
         }
@@ -152,7 +163,7 @@ pub(crate) fn currency_code(currency: &str) -> Result<Option<String>, String> {
     if currency.len() == 3 && currency.bytes().all(|byte| byte.is_ascii_alphabetic()) {
         Ok(Some(currency.to_ascii_uppercase()))
     } else {
-        Err(format!("{currency} is not an ISO 4217 currency code"))
+        Err(crate::error::diag_owned!("invalid currency", "{currency} is not an ISO 4217 currency code"))
     }
 }
 

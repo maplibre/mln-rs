@@ -201,13 +201,13 @@ pub trait SourceType: Send + Sync + 'static {
         _data: Option<Data>,
         respond: Respond<Described<Self::Description>>,
     ) {
-        respond(Err(Error::failed(format!("a {} source fetches nothing", Self::Style::INFO.name))));
+        respond(Err(crate::eng_fmt!(Failed, "a {} source fetches nothing", Self::Style::INFO.name)));
     }
 
     /// Turns `image`, the decoded image of a [`Fetch::Image`], into the
     /// description of a source of `options`.
     fn describe_image(_options: &OptionsOf<Self>, _image: PremultipliedImage) -> Described<Self::Description> {
-        Err(Error::failed(format!("a {} source fetches no image", Self::Style::INFO.name)))
+        Err(crate::eng_fmt!(Failed, "a {} source fetches no image", Self::Style::INFO.name))
     }
 
     /// Whether `new`, a loaded description that replaces `old`, changes what
@@ -240,7 +240,7 @@ pub trait SourceType: Send + Sync + 'static {
     ///
     /// When `tilejson` doesn't give the source a tileset.
     fn offline_tileset(_source: &SourceData<Self::Style>, _tilejson: &[u8]) -> Result<Tileset, String> {
-        Err(format!("a {} source has no TileJSON", Self::Style::INFO.name))
+        Err(crate::eng_msg!("a {} source has no TileJSON", Self::Style::INFO.name))
     }
 
     /// What `source`, a source of the type, supplies the renderer, which

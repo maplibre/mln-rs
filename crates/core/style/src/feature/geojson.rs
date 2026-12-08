@@ -3,16 +3,28 @@
 //! [`Value`]s, which keep JSON's unsigned, signed and floating-point numbers
 //! apart for the expression engine, and ids become [`Identifier`]s.
 
-use geo_types::Geometry;
+use geo_types::{
+    Coord, Geometry, GeometryCollection, LineString, MultiLineString, MultiPoint, MultiPolygon, Point, Polygon,
+};
 use geojson::feature::Id;
 use geojson::{Error, GeoJson, GeometryValue, Position};
 use serde_json::Value as Json;
 
+pub use super::geojson_parse::{
+    ParseError, ParsedGeoJson, parse_feature_direct, parse_geometry_direct, parse_geometry_value, parse_slice,
+    parse_slice_direct, parse_str, parse_str_direct, parse_value,
+};
 use super::{Feature, Identifier, PropertyMap, Value};
 
 /// The features of `geojson`. A bare geometry is one feature without
 /// properties or id.
+#[cfg_attr(target_family = "wasm", expect(clippy::needless_pass_by_value, reason = "signature matches native"))]
 pub fn features(geojson: GeoJson) -> Result<Vec<Feature<f64>>, Error> {
+    #[cfg(target_family = "wasm")]
+    {
+        features_ref(&geojson)
+    }
+    #[cfg(not(target_family = "wasm"))]
     match geojson {
         GeoJson::Geometry(g) => Ok(vec![Feature::new(geometry(g)?)]),
         GeoJson::Feature(f) => Ok(vec![Feature::try_from(f)?]),
@@ -28,27 +40,144 @@ pub fn features(geojson: GeoJson) -> Result<Vec<Feature<f64>>, Error> {
     }
 }
 
-/// `geometry` as `geo_types`. Fails on a position of fewer than two
-/// numbers, which the crate reads but its conversion can't take.
-pub fn geometry(geometry: geojson::Geometry) -> Result<Geometry<f64>, Error> {
-    check_positions(&geometry.value)?;
-    Geometry::try_from(geometry)
+/// The features of `geojson` without consuming or cloning `geojson`.
+pub fn features_ref(geojson: &GeoJson) -> Result<Vec<Feature<f64>>, Error> {
+    match geojson {
+        GeoJson::Geometry(g) => Ok(vec![Feature::new(geometry_ref(g)?)]),
+        GeoJson::Feature(f) => Ok(vec![feature_from_ref(f)?]),
+        GeoJson::FeatureCollection(c) => {
+            let mut features = Vec::with_capacity(c.features.len());
+            for f in &c.features {
+                features.push(feature_from_ref(f)?);
+            }
+            Ok(features)
+        }
+    }
 }
 
-fn check_positions(value: &GeometryValue) -> Result<(), Error> {
-    let check = |p: &Position| if p.len() < 2 { Err(Error::PositionTooShort(p.len())) } else { Ok(()) };
-    match value {
-        GeometryValue::Point { coordinates } => check(coordinates),
-        GeometryValue::MultiPoint { coordinates } | GeometryValue::LineString { coordinates } => {
-            coordinates.iter().try_for_each(check)
+fn feature_from_ref(feature: &geojson::Feature) -> Result<Feature<f64>, Error> {
+    let geometry = feature.geometry.as_ref().map(geometry_ref).transpose()?;
+    let properties = match &feature.properties {
+        Some(map) => {
+            let mut props = PropertyMap::new();
+            for (k, v) in map {
+                props.insert(k.clone(), crate::conversion::json_to_value(v));
+            }
+            props
         }
-        GeometryValue::MultiLineString { coordinates } | GeometryValue::Polygon { coordinates } => {
-            coordinates.iter().flatten().try_for_each(check)
+        None => PropertyMap::new(),
+    };
+    let id = match &feature.id {
+        None => Identifier::Null,
+        Some(Id::String(s)) => Identifier::String(s.clone()),
+        Some(Id::Number(n)) => number_to_identifier(n),
+    };
+    Ok(Feature { geometry, properties, id })
+}
+
+fn coord(p: &Position) -> Result<Coord<f64>, Error> {
+    if p.len() < 2 {
+        return Err(Error::PositionTooShort(p.len()));
+    }
+    Ok(Coord { x: p[0], y: p[1] })
+}
+
+fn line_string(positions: &[Position]) -> Result<LineString<f64>, Error> {
+    let mut coords = Vec::with_capacity(positions.len());
+    for p in positions {
+        coords.push(coord(p)?);
+    }
+    Ok(LineString(coords))
+}
+
+fn polygon(rings: &[Vec<Position>]) -> Result<Polygon<f64>, Error> {
+    let Some((first, rest)) = rings.split_first() else {
+        return Ok(Polygon::new(LineString(Vec::new()), Vec::new()));
+    };
+    let exterior = line_string(first)?;
+    let mut interiors = Vec::with_capacity(rest.len());
+    for ring in rest {
+        interiors.push(line_string(ring)?);
+    }
+    Ok(Polygon::new(exterior, interiors))
+}
+
+/// `geometry` as `geo_types`, without consuming or cloning it. Fails on a
+/// position of fewer than two numbers.
+pub fn geometry_ref(geometry: &geojson::Geometry) -> Result<Geometry<f64>, Error> {
+    match &geometry.value {
+        GeometryValue::Point { coordinates } => Ok(Geometry::Point(Point(coord(coordinates)?))),
+        GeometryValue::MultiPoint { coordinates } => {
+            let mut pts = Vec::with_capacity(coordinates.len());
+            for p in coordinates {
+                pts.push(Point(coord(p)?));
+            }
+            Ok(Geometry::MultiPoint(MultiPoint(pts)))
         }
-        GeometryValue::MultiPolygon { coordinates } => coordinates.iter().flatten().flatten().try_for_each(check),
+        GeometryValue::LineString { coordinates } => Ok(Geometry::LineString(line_string(coordinates)?)),
+        GeometryValue::MultiLineString { coordinates } => {
+            let mut lines = Vec::with_capacity(coordinates.len());
+            for l in coordinates {
+                lines.push(line_string(l)?);
+            }
+            Ok(Geometry::MultiLineString(MultiLineString(lines)))
+        }
+        GeometryValue::Polygon { coordinates } => Ok(Geometry::Polygon(polygon(coordinates)?)),
+        GeometryValue::MultiPolygon { coordinates } => {
+            let mut polys = Vec::with_capacity(coordinates.len());
+            for p in coordinates {
+                polys.push(polygon(p)?);
+            }
+            Ok(Geometry::MultiPolygon(MultiPolygon(polys)))
+        }
         GeometryValue::GeometryCollection { geometries } => {
-            geometries.iter().try_for_each(|g| check_positions(&g.value))
+            let mut geoms = Vec::with_capacity(geometries.len());
+            for g in geometries {
+                geoms.push(geometry_ref(g)?);
+            }
+            Ok(Geometry::GeometryCollection(GeometryCollection(geoms)))
         }
+    }
+}
+
+/// `geometry` as `geo_types`. Fails on a position of fewer than two
+/// numbers, which the crate reads but its conversion can't take.
+#[expect(clippy::needless_pass_by_value, reason = "public API takes geojson::Geometry by value")]
+pub fn geometry(geometry: geojson::Geometry) -> Result<Geometry<f64>, Error> {
+    geometry_ref(&geometry)
+}
+
+/// Formats a [`geojson::Error`] without calling `<geojson::Feature as Display>::fmt`
+/// (which pulls in `serde_json::Serializer` and `zmij`).
+#[must_use]
+pub fn format_error(err: &Error) -> String {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = err;
+        "invalid geojson".to_owned()
+    }
+    #[cfg(not(target_family = "wasm"))]
+    match err {
+        Error::PositionTooShort(n) => format!("A position must contain two or more elements, but got `{n}`"),
+        Error::InvalidGeometryConversion { expected_type, found_type } => {
+            format!("Expected type: `{expected_type}`, but found `{found_type}`")
+        }
+        Error::FeatureHasNoGeometry(_) => {
+            "Attempted to convert a feature without a geometry into a geo_types::Geometry".to_owned()
+        }
+        Error::ExpectedType { expected, actual } => {
+            format!("Expected GeoJSON type `{expected}`, found `{actual}`")
+        }
+        Error::GeometryCollectionWithoutGeometriesKey => {
+            "Encountered GeometryCollection with no `geometries` key".to_owned()
+        }
+        Error::InvalidWriterState(msg) => format!("invalid writer state: {msg}"),
+        Error::Io(e) => format!("IO Error: {e}"),
+        Error::InvalidGeometryDimensions { dimensions, .. } => {
+            format!("Encountered geometry with unexpected coordinates dimensions: {dimensions}")
+        }
+        Error::GeometryWithoutCoordinatesKey { .. } => "Encountered geometry with no `coordinates` key".to_owned(),
+        Error::MalformedGeoJson(_) => "Error while deserializing GeoJSON".to_owned(),
     }
 }
 
@@ -56,6 +185,11 @@ impl TryFrom<geojson::Feature> for Feature<f64> {
     type Error = Error;
 
     fn try_from(feature: geojson::Feature) -> Result<Self, Error> {
+        #[cfg(target_family = "wasm")]
+        {
+            feature_from_ref(&feature)
+        }
+        #[cfg(not(target_family = "wasm"))]
         Ok(Feature {
             geometry: feature.geometry.map(geometry).transpose()?,
             properties: feature.properties.map(property_map).unwrap_or_default(),
@@ -85,16 +219,20 @@ impl From<&Feature<f64>> for geojson::Feature {
     }
 }
 
+fn number_to_identifier(n: &serde_json::Number) -> Identifier {
+    match number(n) {
+        Value::Uint(u) => Identifier::Uint(u),
+        Value::Int(i) => Identifier::Int(i),
+        Value::Double(d) => Identifier::Double(d),
+        _ => Identifier::Null,
+    }
+}
+
 impl From<Id> for Identifier {
     fn from(id: Id) -> Self {
         match id {
             Id::String(s) => Identifier::String(s),
-            Id::Number(n) => match number(&n) {
-                Value::Uint(u) => Identifier::Uint(u),
-                Value::Int(i) => Identifier::Int(i),
-                Value::Double(d) => Identifier::Double(d),
-                _ => Identifier::Null,
-            },
+            Id::Number(n) => number_to_identifier(&n),
         }
     }
 }

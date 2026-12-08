@@ -19,10 +19,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use mln_style::error::Error;
-use parking_lot::Mutex;
 
+use crate::exec::sync::Mutex;
 use crate::layer::dynamic::DynamicLayerType;
 use crate::storage::constants::{ASSET_PROTOCOL, FILE_PROTOCOL, MBTILES_PROTOCOL, PMTILES_PROTOCOL};
+#[cfg(not(target_family = "wasm"))]
 use crate::worker::worker_codec::fields::SharedLayoutResource;
 
 /// Whether `url` names a local file or bundled asset.
@@ -41,6 +42,7 @@ pub struct DecodedBuffer {
 
 /// One host-decoded RGBA8 image produced by a resource decoder.
 #[derive(Clone, Debug, Default, PartialEq, Eq, mln_wire::Wire)]
+#[wire(default)]
 pub struct DecodedImage {
     pub width: u32,
     pub height: u32,
@@ -52,6 +54,7 @@ pub struct DecodedImage {
 
 /// Wire-native decoded output of a plugin resource, produced once on a worker.
 #[derive(Clone, Debug, Default, PartialEq, Eq, mln_wire::Wire)]
+#[wire(default)]
 pub struct DecodedResource {
     /// Optional small layout-only bytes read by tile layouts on workers.
     #[wire(with = "mln_wire::payload::bytes")]
@@ -153,6 +156,7 @@ impl LayoutResourceKey {
 
 /// Wire codec for `Resolved::layer_resources`: sends each `Arc<LayoutResource>`
 /// once per worker instance via [`SharedLayoutResource`].
+#[cfg(not(target_family = "wasm"))]
 pub(crate) mod resolved_wire {
     use std::sync::Arc;
 

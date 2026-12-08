@@ -1,11 +1,10 @@
-use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU16;
 use std::sync::Arc;
 
 use mln_style::bitmap::AlphaImage;
-use mln_style::collections::VecMap;
-use parking_lot::Mutex;
+use mln_style::collections::{VecMap, VecSet};
 
+use crate::exec::sync::Mutex;
 use crate::text::atlas::RectU16;
 use crate::text::font_stack::FontStack;
 use crate::text::tagged_string::FontStackHash;
@@ -148,7 +147,7 @@ pub(crate) fn pbf_code(c: char) -> Option<u16> {
     u16::try_from(u32::from(c)).ok()
 }
 
-pub(crate) type GlyphIDs = BTreeSet<GlyphID>;
+pub(crate) type GlyphIDs = VecSet<GlyphID>;
 
 /// The 256-glyph range that contains `glyph`. Only works for the BMP.
 #[must_use]
@@ -158,6 +157,7 @@ pub fn glyph_range(glyph: GlyphID) -> GlyphRange {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default, mln_wire::Wire)]
+#[wire(default)]
 pub struct GlyphMetrics {
     pub width: u32,
     pub height: u32,
@@ -185,7 +185,7 @@ impl Glyph {
     pub(crate) const BORDER_SIZE: u8 = 3;
 }
 
-pub(crate) type Glyphs = BTreeMap<GlyphID, Option<Arc<Glyph>>>;
+pub(crate) type Glyphs = VecMap<GlyphID, Option<Arc<Glyph>>>;
 pub type GlyphMap = VecMap<FontStackHash, Glyphs>;
 
 /// A glyph or an inline image of a shaped label, placed relative to the
@@ -423,11 +423,24 @@ impl FontFace {
     /// process.
     #[must_use]
     pub fn device(url: &str, weight: u16, data: FontData) -> Self {
-        FontFace {
-            font: face_type(&format!("{url}@{weight}"), "", &[]),
-            weight,
-            ..FontFace::new("", url, Vec::new()).with_data(data)
+        let mut key = String::with_capacity(url.len() + 6);
+        key.push_str(url);
+        key.push('@');
+        let mut digits = [0u8; 5];
+        let mut n = weight;
+        let mut pos = digits.len();
+        loop {
+            pos -= 1;
+            digits[pos] = b'0' + (n % 10) as u8;
+            n /= 10;
+            if n == 0 {
+                break;
+            }
         }
+        if let Ok(s) = std::str::from_utf8(&digits[pos..]) {
+            key.push_str(s);
+        }
+        FontFace { font: face_type(&key, "", &[]), weight, ..FontFace::new("", url, Vec::new()).with_data(data) }
     }
 
     /// The face with its font file in memory, so that `url` only names it.
@@ -469,8 +482,18 @@ pub(crate) fn style_font_faces(
     if style.is_none() && fallback.is_none() {
         return None;
     }
-    let style = style.into_iter().flatten().map(FontFace::from);
-    Some(Arc::new(style.chain(fallback.into_iter().flatten().cloned()).collect()))
+    let mut out = Vec::new();
+    if let Some(style) = style {
+        for face in style {
+            out.push(FontFace::from(face));
+        }
+    }
+    if let Some(fallback) = fallback {
+        for face in fallback {
+            out.push(face.clone());
+        }
+    }
+    Some(Arc::new(out))
 }
 
 /// How a font face shapes a text: along a horizontal line, in the
@@ -485,12 +508,12 @@ pub enum TextOrientation {
 
 /// The texts that each font face of each font stack shapes, in each
 /// orientation.
-pub(crate) type ShapeRequests = VecMap<FontStack, VecMap<(GlyphFont, TextOrientation), BTreeSet<Vec<char>>>>;
+pub(crate) type ShapeRequests = VecMap<FontStack, VecMap<(GlyphFont, TextOrientation), VecSet<Vec<char>>>>;
 
 /// Each font-face text of each font stack, shaped by its face in its
 /// orientation: what `ShapeRequests` resolve to.
 pub type ShapeResults =
-    VecMap<FontStack, VecMap<(GlyphFont, TextOrientation), BTreeMap<Vec<char>, Arc<crate::text::ShapedText>>>>;
+    VecMap<FontStack, VecMap<(GlyphFont, TextOrientation), VecMap<Vec<char>, Arc<crate::text::ShapedText>>>>;
 
 /// The glyphs and the shapings of text that a layout asks for: the
 /// glyphs of each font stack, by id, and the texts each font face of each
@@ -511,7 +534,7 @@ pub struct GlyphPosition {
 
 /// The glyphs of a layout's font stacks: `None` for one that no font has, or
 /// whose range failed to load.
-pub type GlyphPositions = VecMap<FontStackHash, BTreeMap<GlyphID, Option<GlyphPosition>>>;
+pub type GlyphPositions = VecMap<FontStackHash, VecMap<GlyphID, Option<GlyphPosition>>>;
 
 /// The font file, font and ranges a glyph type was handed out for.
 type FaceKey = (String, String, Vec<FontFaceRange>);

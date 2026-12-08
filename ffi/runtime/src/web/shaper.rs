@@ -12,54 +12,9 @@ use mln_engine::text::{GlyphAdjust, ShapeDirection, ShapedText};
 use mln_style::bitmap::AlphaImage;
 use mln_style::size::Size;
 use wasm_bindgen::prelude::*;
-use wasm_bindgen_futures::JsFuture;
 
+use super::{rt_err, rt_pump, rt_sh_op, rt_sh_take};
 use crate::log_target;
-
-// A panic in the shaper traps its instance, and the trap is a JavaScript
-// exception here. Each call catches it, as an error: thrown through this
-// module, it would unwind past the RefCell borrows of the callers.
-#[wasm_bindgen]
-extern "C" {
-    /// The shaper module, initialized.
-    type ShaperModule;
-
-    #[wasm_bindgen(method, catch, js_name = openFace)]
-    fn open_face(
-        this: &ShaperModule,
-        font: u16,
-        data: &[u8],
-        face_index: u32,
-        weight: u16,
-    ) -> Result<Option<Face>, JsValue>;
-
-    /// A font file it opened.
-    type Face;
-
-    #[wasm_bindgen(method, catch)]
-    fn shape(this: &Face, text: &str, direction: u8, language: &str) -> Result<Vec<f32>, JsValue>;
-
-    #[wasm_bindgen(method, catch, js_name = glyphOf)]
-    fn glyph_of(this: &Face, c: char) -> Result<Option<u16>, JsValue>;
-
-    #[wasm_bindgen(method, catch)]
-    fn rasterize(this: &Face, code: u16) -> Result<js_sys::Array, JsValue>;
-
-    #[wasm_bindgen(method, catch, js_name = shapeBatch)]
-    fn shape_batch(
-        this: &Face,
-        texts: &str,
-        byte_lengths: &[u32],
-        directions: &[u8],
-        language: &str,
-    ) -> Result<js_sys::Array, JsValue>;
-
-    #[wasm_bindgen(method, catch, js_name = rasterizeSdfBatch)]
-    fn rasterize_sdf_batch(this: &Face, codes: &[u16]) -> Result<js_sys::Array, JsValue>;
-
-    #[wasm_bindgen(method, catch)]
-    fn free(this: &Face) -> Result<(), JsValue>;
-}
 
 type Ready = Box<dyn FnOnce(Result<(), String>) + Send>;
 
@@ -71,26 +26,23 @@ enum Module {
     },
     /// Loading; these `prepare`s wait for it.
     Loading {
+        loader: js_sys::Function,
         waiting: Vec<Ready>,
     },
-    Loaded(ShaperModule),
+    Loaded,
 }
 
-thread_local! {
-    #[expect(clippy::disallowed_types, reason = "thread-local !Send wasm shaper module on single-threaded wasm32")]
-    static MODULE: std::cell::RefCell<Option<Module>> = const { std::cell::RefCell::new(None) };
-}
+static MODULE: super::WasmRefCell<Option<Module>> = super::WasmRefCell::new(None);
+static SHAPER_CB: super::WasmOnceCell<Closure<dyn FnMut(u8)>> = super::WasmOnceCell::new();
 
 /// Sets how this instance loads the shaper module: `loader()` returns a
 /// promise of the module, initialized. It has no effect once the module is
 /// loading or loaded (for an earlier map).
 pub fn set_loader(loader: js_sys::Function) {
-    MODULE.with(|module| {
-        let mut module = module.borrow_mut();
-        if matches!(*module, None | Some(Module::NotLoaded { .. })) {
-            *module = Some(Module::NotLoaded { loader });
-        }
-    });
+    let mut module = MODULE.borrow_mut();
+    if matches!(*module, None | Some(Module::NotLoaded { .. })) {
+        *module = Some(Module::NotLoaded { loader });
+    }
 }
 
 /// [`set_loader`], for the JavaScript that hosts the instance.
@@ -99,10 +51,90 @@ pub fn set_loader_js(loader: js_sys::Function) {
     set_loader(loader);
 }
 
-fn message(error: &JsValue) -> String {
-    match error.dyn_ref::<js_sys::Error>() {
-        Some(error) => String::from(error.message()),
-        None => error.as_string().unwrap_or_else(|| format!("{error:?}")),
+#[cold]
+#[inline(never)]
+fn log_shaper_error() {
+    let error = rt_err(&JsValue::UNDEFINED);
+    mln_engine::log_error!(target: log_target::GLYPH, error = %error, "shaper failed");
+}
+
+#[inline(never)]
+fn decode_shaped_bytes(font: GlyphFont, bytes: &[u8], shaped: &mut ShapedText) {
+    let chunks = bytes.as_chunks::<16>().0;
+    shaped.glyphs.reserve(chunks.len());
+    shaped.adjusts.reserve(chunks.len());
+    for g in chunks {
+        let code = f32::from_le_bytes([g[0], g[1], g[2], g[3]]) as u16;
+        let x = f32::from_le_bytes([g[4], g[5], g[6], g[7]]);
+        let y = f32::from_le_bytes([g[8], g[9], g[10], g[11]]);
+        let adv = f32::from_le_bytes([g[12], g[13], g[14], g[15]]);
+        shaped.glyphs.push(GlyphID::with_type(code, font));
+        shaped.adjusts.push(GlyphAdjust::new(x, y, adv));
+    }
+}
+
+#[inline(never)]
+fn decode_glyphs_from_bytes(glyphs: &[GlyphID], metrics_bytes: &[u8], bitmaps: &[u8]) -> Vec<Glyph> {
+    let mut bitmap_offset = 0usize;
+    let mut out = Vec::with_capacity(glyphs.len());
+    for (&id, chunk) in glyphs.iter().zip(metrics_bytes.as_chunks::<64>().0) {
+        let f = |i: usize| -> f64 {
+            let o = i * 8;
+            f64::from_le_bytes([
+                chunk[o],
+                chunk[o + 1],
+                chunk[o + 2],
+                chunk[o + 3],
+                chunk[o + 4],
+                chunk[o + 5],
+                chunk[o + 6],
+                chunk[o + 7],
+            ])
+        };
+        let size = Size::new(f(6) as u32, f(7) as u32);
+        let byte_len = (size.width as usize).saturating_mul(size.height as usize);
+        let bitmap_end = bitmap_offset.saturating_add(byte_len);
+        let bitmap = match bitmaps.get(bitmap_offset..bitmap_end) {
+            Some(slice) => AlphaImage::from_vec(size, slice.to_vec()),
+            None => AlphaImage::default(),
+        };
+        bitmap_offset = bitmap_end;
+        out.push(Glyph {
+            id,
+            bitmap,
+            metrics: GlyphMetrics {
+                width: f(0) as u32,
+                height: f(1) as u32,
+                left: f(2) as f32,
+                top: f(3) as f32,
+                advance: f(4) as u32,
+                is_double_resolution: f(5) != 0.0,
+            },
+        });
+    }
+    out
+}
+
+fn on_shaper_loaded(status: u8) {
+    let (waiting, result) = {
+        let mut module = MODULE.borrow_mut();
+        let (loader, waiting) = match module.take() {
+            Some(Module::Loading { loader, waiting }) => (Some(loader), waiting),
+            _ => (None, Vec::new()),
+        };
+        if status == 0 {
+            *module = Some(Module::Loaded);
+            (waiting, Ok(()))
+        } else {
+            // A later prepare (another map) tries again.
+            if let Some(loader) = loader {
+                *module = Some(Module::NotLoaded { loader });
+            }
+            (waiting, Err(rt_err(&JsValue::UNDEFINED)))
+        }
+    };
+    for ready in waiting {
+        ready(result.clone());
     }
 }
 
@@ -113,141 +145,106 @@ pub struct ShaperModuleEngine;
 impl FontFaceEngine for ShaperModuleEngine {
     fn prepare(&self, ready: Ready) {
         enum Step {
-            NoLoader,
-            Ready,
-            Wait,
+            NoLoader(Ready),
+            Ready(Ready),
             Load(js_sys::Function),
         }
-        let step = MODULE.with(|module| {
-            let mut module = module.borrow_mut();
-            match &*module {
-                None => Step::NoLoader,
-                Some(Module::Loaded(_)) => Step::Ready,
-                Some(Module::Loading { .. }) => Step::Wait,
-                Some(Module::NotLoaded { loader }) => {
-                    let loader = loader.clone();
-                    *module = Some(Module::Loading { waiting: Vec::new() });
-                    Step::Load(loader)
+        let step = {
+            let mut module = MODULE.borrow_mut();
+            match module.take() {
+                None => Step::NoLoader(ready),
+                Some(Module::Loaded) => {
+                    *module = Some(Module::Loaded);
+                    Step::Ready(ready)
                 }
-            }
-        });
-        match step {
-            Step::NoLoader => {
-                return ready(Err("no shaper module loader was set (`mlnWebSetShaperLoader`)".to_owned()));
-            }
-            Step::Ready => return ready(Ok(())),
-            Step::Wait | Step::Load(_) => MODULE.with(|module| {
-                if let Some(Module::Loading { waiting }) = &mut *module.borrow_mut() {
+                Some(Module::Loading { loader, mut waiting }) => {
                     waiting.push(ready);
+                    *module = Some(Module::Loading { loader, waiting });
+                    return;
                 }
-            }),
-        }
-        let Step::Load(loader) = step else { return };
-        let promise = loader.call0(&JsValue::NULL).and_then(JsCast::dyn_into::<js_sys::Promise>);
-        wasm_bindgen_futures::spawn_local(async move {
-            let loaded = match promise {
-                Ok(promise) => JsFuture::from(promise).await,
-                Err(error) => Err(error),
-            };
-            let (waiting, result) = MODULE.with(|module| {
-                let mut module = module.borrow_mut();
-                let waiting = match module.take() {
-                    Some(Module::Loading { waiting }) => waiting,
-                    _ => Vec::new(),
-                };
-                match loaded {
-                    Ok(loaded) => {
-                        *module = Some(Module::Loaded(loaded.unchecked_into()));
-                        (waiting, Ok(()))
-                    }
-                    Err(error) => {
-                        // A later prepare (another map) tries again.
-                        *module = Some(Module::NotLoaded { loader });
-                        (waiting, Err(format!("the shaper module failed to load: {}", message(&error))))
-                    }
+                Some(Module::NotLoaded { loader }) => {
+                    let call = loader.clone();
+                    *module = Some(Module::Loading { loader, waiting: vec![ready] });
+                    Step::Load(call)
                 }
-            });
-            for ready in waiting {
-                ready(result.clone());
             }
-        });
+        };
+        match step {
+            Step::NoLoader(ready) => ready(Err("no shaper loader".to_owned())),
+            Step::Ready(ready) => ready(Ok(())),
+            Step::Load(loader) => {
+                let _ = SHAPER_CB.get_or_init(|| {
+                    let cb = Closure::<dyn FnMut(u8)>::new(on_shaper_loaded);
+                    let _ = rt_pump(5, 0, cb.as_ref());
+                    cb
+                });
+                let _ = rt_pump(6, 0, loader.as_ref());
+            }
+        }
     }
 
     fn load(&self, font: GlyphFont, data: FontData, weight: u16) -> Option<Box<dyn FontFaceShaper>> {
-        let opened = MODULE.with(|module| match &*module.borrow() {
-            Some(Module::Loaded(module)) => module.open_face(font.id(), data.as_bytes(), data.face_index(), weight),
-            _ => Err(JsValue::from_str("the shaper module isn't loaded")),
-        });
-        match opened {
-            Ok(face) => face.map(|face| -> Box<dyn FontFaceShaper> { Box::new(ShaperFace { face, font }) }),
-            Err(error) => {
-                tracing::error!(target: log_target::GLYPH, error = %message(&error), "Opening a font face failed");
-                None
+        let handle = rt_sh_op(0, u32::from(font.id()), data.face_index(), u32::from(weight), "", data.as_bytes());
+        if handle > 0 {
+            Some(Box::new(ShaperFace { face: handle as u32, font }))
+        } else {
+            if handle < 0 {
+                log_shaper_error();
             }
+            None
         }
     }
 }
 
+/// The BCP 47 tag that the shaper module shapes in, or empty for the font's
+/// default. It goes ahead of the text in the string that `rtShOp` takes,
+/// which splits it off at its length: a tag is ASCII, so its length in bytes
+/// is its length in JavaScript's UTF-16 units. One that isn't ASCII is no
+/// tag, and shapes as none.
+fn language_tag(language: Option<&str>) -> &str {
+    language.filter(|tag| tag.is_ascii()).unwrap_or_default()
+}
+
 /// A font file open in the shaper module.
 struct ShaperFace {
-    face: Face,
+    face: u32,
     font: GlyphFont,
 }
 
 impl FontFaceShaper for ShaperFace {
     fn shape(&self, text: &[char], direction: ShapeDirection, language: Option<&str>, shaped: &mut ShapedText) {
-        match self.face.shape(&text.iter().collect::<String>(), direction.code(), language.unwrap_or_default()) {
-            Ok(glyphs) => {
-                for glyph in glyphs.as_chunks::<4>().0 {
-                    shaped.glyphs.push(GlyphID::with_type(glyph[0] as u16, self.font));
-                    shaped.adjusts.push(GlyphAdjust::new(glyph[1], glyph[2], glyph[3]));
-                }
-            }
-            Err(error) => {
-                tracing::error!(target: log_target::GLYPH, error = %message(&error), "Shaping with a font face failed");
-            }
+        let language = language_tag(language);
+        let mut s = String::with_capacity(language.len() + text.len());
+        s.push_str(language);
+        s.extend(text.iter().copied());
+        if rt_sh_op(3, self.face, u32::from(direction.code()), language.len() as u32, &s, &[]) > 0 {
+            decode_shaped_bytes(self.font, &rt_sh_take(0), shaped);
+        } else {
+            log_shaper_error();
         }
     }
 
     fn glyph_of(&self, c: char) -> Option<GlyphID> {
-        match self.face.glyph_of(c) {
-            Ok(code) => Some(GlyphID::with_type(code?, self.font)),
-            Err(error) => {
-                tracing::error!(target: log_target::GLYPH, error = %message(&error), "Finding a font face's glyph failed");
-                None
+        let code = rt_sh_op(1, self.face, u32::from(c), 0, "", &[]);
+        if code >= 0 {
+            Some(GlyphID::with_type(code as u16, self.font))
+        } else {
+            if code < -1 {
+                log_shaper_error();
             }
+            None
         }
     }
 
     fn rasterize(&self, glyph: GlyphID) -> Glyph {
-        let empty = Glyph { id: glyph, ..Glyph::default() };
-        let parts = match self.face.rasterize(glyph.code) {
-            Ok(parts) => parts,
-            Err(error) => {
-                tracing::error!(target: log_target::GLYPH, error = %message(&error), "Rasterizing a font face's glyph failed");
-                return empty;
-            }
-        };
-        let metrics = parts.get(0).unchecked_into::<js_sys::Float64Array>().to_vec();
-        let bitmap = parts.get(1).unchecked_into::<js_sys::Uint8Array>().to_vec();
-        let [width, height, left, top, advance, double_resolution, bitmap_width, bitmap_height] = metrics[..] else {
-            return empty;
-        };
-        let size = Size::new(bitmap_width as u32, bitmap_height as u32);
-        if bitmap.len() != (size.width as usize).saturating_mul(size.height as usize) {
-            return empty;
-        }
-        Glyph {
-            id: glyph,
-            bitmap: AlphaImage::from_vec(size, bitmap),
-            metrics: GlyphMetrics {
-                width: width as u32,
-                height: height as u32,
-                left: left as f32,
-                top: top as f32,
-                advance: advance as u32,
-                is_double_resolution: double_resolution != 0.0,
-            },
+        if rt_sh_op(4, self.face, u32::from(glyph.code), 0, "", &[]) > 0 {
+            let metrics = rt_sh_take(0);
+            let bitmap = rt_sh_take(1);
+            let mut out = decode_glyphs_from_bytes(&[glyph], &metrics, &bitmap);
+            out.pop().unwrap_or_else(|| Glyph { id: glyph, ..Glyph::default() })
+        } else {
+            log_shaper_error();
+            Glyph { id: glyph, ..Glyph::default() }
         }
     }
 
@@ -256,38 +253,33 @@ impl FontFaceShaper for ShaperFace {
             return Vec::new();
         }
         let mut texts = String::new();
-        let mut byte_lengths = Vec::with_capacity(runs.len());
-        let mut directions = Vec::with_capacity(runs.len());
-        for &(text, direction) in runs {
+        let language = language_tag(language);
+        texts.push_str(language);
+        let mut packed = Vec::with_capacity(runs.len() * 5);
+        for &(text, _) in runs {
             let start = texts.len();
             texts.extend(text.iter().copied());
-            byte_lengths.push((texts.len() - start) as u32);
-            directions.push(direction.code());
+            packed.extend_from_slice(&((texts.len() - start) as u32).to_le_bytes());
         }
-        let parts = match self.face.shape_batch(&texts, &byte_lengths, &directions, language.unwrap_or_default()) {
-            Ok(parts) => parts,
-            Err(error) => {
-                tracing::error!(target: log_target::GLYPH, error = %message(&error), "Batch shaping with a font face failed");
-                return vec![ShapedText::default(); runs.len()];
-            }
-        };
-        let counts = parts.get(0).unchecked_into::<js_sys::Uint32Array>().to_vec();
-        let glyphs = parts.get(1).unchecked_into::<js_sys::Float32Array>().to_vec();
-        let chunks = glyphs.as_chunks::<4>().0;
+        for &(_, direction) in runs {
+            packed.push(direction.code());
+        }
+        if rt_sh_op(5, self.face, runs.len() as u32, language.len() as u32, &texts, &packed) <= 0 {
+            log_shaper_error();
+            return vec![ShapedText::default(); runs.len()];
+        }
+        let counts_bytes = rt_sh_take(0);
+        let glyphs_bytes = rt_sh_take(1);
         let mut offset = 0usize;
         let mut out = Vec::with_capacity(runs.len());
-        for count in counts {
-            let count = count as usize;
+        for c in counts_bytes.as_chunks::<4>().0 {
+            let count = u32::from_le_bytes(*c) as usize;
+            let byte_count = count.saturating_mul(16);
             let mut shaped = ShapedText::default();
-            if let Some(slice) = chunks.get(offset..offset + count) {
-                shaped.glyphs.reserve(count);
-                shaped.adjusts.reserve(count);
-                for g in slice {
-                    shaped.glyphs.push(GlyphID::with_type(g[0] as u16, self.font));
-                    shaped.adjusts.push(GlyphAdjust::new(g[1], g[2], g[3]));
-                }
+            if let Some(slice) = glyphs_bytes.get(offset..offset.saturating_add(byte_count)) {
+                decode_shaped_bytes(self.font, slice, &mut shaped);
             }
-            offset = offset.saturating_add(count);
+            offset = offset.saturating_add(byte_count);
             out.push(shaped);
         }
         out.resize_with(runs.len(), ShapedText::default);
@@ -298,47 +290,27 @@ impl FontFaceShaper for ShaperFace {
         if glyphs.is_empty() {
             return Vec::new();
         }
-        let codes: Vec<u16> = glyphs.iter().map(|g| g.code).collect();
-        let parts = match self.face.rasterize_sdf_batch(&codes) {
-            Ok(parts) => parts,
-            Err(error) => {
-                tracing::error!(target: log_target::GLYPH, error = %message(&error), "Batch rasterizing font face glyphs failed");
-                return glyphs.iter().map(|&id| Glyph { id, ..Glyph::default() }).collect();
-            }
-        };
-        let metrics = parts.get(0).unchecked_into::<js_sys::Float64Array>().to_vec();
-        let bitmaps = parts.get(1).unchecked_into::<js_sys::Uint8Array>().to_vec();
-        let mut bitmap_offset = 0usize;
-        let mut out = Vec::with_capacity(glyphs.len());
-        for (&glyph_id, m) in glyphs.iter().zip(metrics.as_chunks::<8>().0) {
-            let [width, height, left, top, advance, double_resolution, bitmap_width, bitmap_height] = *m;
-            let size = Size::new(bitmap_width as u32, bitmap_height as u32);
-            let byte_len = (size.width as usize).saturating_mul(size.height as usize);
-            let bitmap_end = bitmap_offset.saturating_add(byte_len);
-            let bitmap = match bitmaps.get(bitmap_offset..bitmap_end) {
-                Some(slice) => AlphaImage::from_vec(size, slice.to_vec()),
-                None => AlphaImage::default(),
-            };
-            bitmap_offset = bitmap_end;
-            out.push(Glyph {
-                id: glyph_id,
-                bitmap,
-                metrics: GlyphMetrics {
-                    width: width as u32,
-                    height: height as u32,
-                    left: left as f32,
-                    top: top as f32,
-                    advance: advance as u32,
-                    is_double_resolution: double_resolution != 0.0,
-                },
-            });
+        let mut codes = Vec::with_capacity(glyphs.len() * 2);
+        for g in glyphs {
+            codes.extend_from_slice(&g.code.to_le_bytes());
         }
-        out
+        if rt_sh_op(6, self.face, 0, 0, "", &codes) > 0 {
+            let metrics = rt_sh_take(0);
+            let bitmaps = rt_sh_take(1);
+            decode_glyphs_from_bytes(glyphs, &metrics, &bitmaps)
+        } else {
+            log_shaper_error();
+            let mut empty = Vec::with_capacity(glyphs.len());
+            for &id in glyphs {
+                empty.push(Glyph { id, ..Glyph::default() });
+            }
+            empty
+        }
     }
 }
 
 impl Drop for ShaperFace {
     fn drop(&mut self) {
-        let _ = self.face.free();
+        let _ = rt_sh_op(2, self.face, 0, 0, "", &[]);
     }
 }

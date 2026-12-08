@@ -148,14 +148,15 @@ fn set(layer_type: &str, name: &str, scope: Scope, properties: &[Property]) -> T
 fn default_heatmap_color(property: &Property) -> TokenStream {
     let default = property.default().expect("heatmap-color has a default");
     assert!(default.is_array(), "heatmap-color's default is not an array");
-    let default = tokens(&serde_json::to_string(default).expect("JSON"));
+    let default_str = serde_json::to_string(default).expect("JSON");
     quote! {
         /// The default `heatmap-color`.
         #[must_use]
         #[expect(clippy::expect_used, reason = "the generated style-spec default always converts")]
         pub fn default_heatmap_color() -> ColorRampPropertyValue {
             let mut error = Error::default();
-            let raw_value = serde_json::json!(#default);
+            let raw_value = crate::conversion::json_write::parse_borrowed(#default_str)
+                .expect("the heatmap-color default is valid JSON");
             convert_color_ramp_property_value(&Convertible::from(&raw_value), &mut error, &Functions::with_builtins())
                 .expect("the heatmap-color default converts")
         }

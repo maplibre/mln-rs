@@ -15,7 +15,6 @@
 //! failure is one that a retry may fix. A load whose waiters all dropped is
 //! cancelled (`sweep`).
 
-use std::collections::VecDeque;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Weak};
 
@@ -23,6 +22,7 @@ use mln_style::collections::{VecMap, VecSet};
 use mln_style::error::Error;
 use mln_style::hash::HashMap;
 
+use crate::exec::sync::Fifo;
 use crate::layer::dynamic::DynamicLayerType;
 use crate::layer::layer_resource::{
     DrawResourceRef, HeldResources, LayerResource, LayoutResource, LayoutResourceKey, ResourceState, reads_local_files,
@@ -86,7 +86,7 @@ pub(crate) struct LayerResourceStore {
     /// Active decode pipelines, keyed by `Arc::as_ptr(&resource).addr()`.
     decodes: HashMap<usize, DecodeState>,
     /// Resource addresses ready to submit as `Job::Resource` on `TileWorkers`.
-    queued_decodes: VecDeque<usize>,
+    queued_decodes: Fifo<usize>,
     /// In-flight `Job::Resource` jobs, mapping `job_id` to resource address.
     in_flight_jobs: HashMap<u64, usize>,
     /// Layout resources (`(layer_type, kind, url)`) that failed while a tile
@@ -258,7 +258,7 @@ impl LayerResourceStore {
     ) -> Arc<LayerResource> {
         if entry.from_tile_data && reads_local_files(&entry.url) {
             let resource = Arc::new(LayerResource::new(layer_type, entry.kind, entry.url.clone()));
-            self.fail(&resource, &Error::failed("a URL from tile data can't name a local file"), false);
+            self.fail(&resource, &crate::eng_err!(Failed, "a URL from tile data can't name a local file"), false);
             return resource;
         }
         let key = (std::ptr::from_ref(layer_type).addr(), entry.kind, entry.url.clone());
@@ -288,7 +288,7 @@ impl LayerResourceStore {
         self.set_state(resource, ResourceState::Loading);
         let url = resource.url().to_owned();
         if !self.start_fetch(&url, Arc::downgrade(resource), cx) {
-            self.fail(resource, &Error::failed("the map has no file source"), false);
+            self.fail(resource, &crate::eng_err!(Failed, "the map has no file source"), false);
         }
     }
 
@@ -442,22 +442,21 @@ impl LayerResourceStore {
             | JobResult::NeedsData
             | JobResult::Raster(_)
             | JobResult::Dem(_) => {
-                self.fail(&resource, &Error::failed("a resource decode job answered as a tile job"), false);
+                self.fail(&resource, &crate::eng_err!(Failed, "a resource decode job answered as a tile job"), false);
                 true
             }
         }
     }
 
     /// Re-queues any in-flight resource decodes that were running on `lane`.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn lane_lost(&mut self, lane: Lane) {
-        let lost: Vec<(u64, usize)> = self
-            .in_flight_jobs
-            .iter()
-            .filter_map(|(&job_id, &addr)| {
-                let state = self.decodes.get(&addr)?;
-                (state.in_flight == Some((job_id, lane))).then_some((job_id, addr))
-            })
-            .collect();
+        let mut lost = Vec::new();
+        for (&job_id, &addr) in &self.in_flight_jobs {
+            if self.decodes.get(&addr).is_some_and(|state| state.in_flight == Some((job_id, lane))) {
+                lost.push((job_id, addr));
+            }
+        }
         for (job_id, addr) in lost {
             self.in_flight_jobs.remove(&job_id);
             if let Some(state) = self.decodes.get_mut(&addr) {
@@ -471,6 +470,7 @@ impl LayerResourceStore {
 
     /// Re-queues every in-flight resource decode (called when `TileWorkers`
     /// are replaced).
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn workers_replaced(&mut self) {
         let jobs = std::mem::take(&mut self.in_flight_jobs);
         for (_, addr) in jobs {
@@ -495,22 +495,41 @@ impl LayerResourceStore {
     /// the resources no tile holds.
     pub(crate) fn sweep(&mut self) {
         self.loads.retain(|_, load| {
-            load.waiters.retain(|waiter| waiter.strong_count() > 0);
+            let mut i = 0;
+            while i < load.waiters.len() {
+                if load.waiters[i].strong_count() > 0 {
+                    i += 1;
+                } else {
+                    load.waiters.swap_remove(i);
+                }
+            }
             !load.waiters.is_empty()
         });
-        let dead_decodes: Vec<usize> = self
-            .decodes
-            .iter()
-            .filter_map(|(&addr, state)| (state.resource.strong_count() == 0).then_some(addr))
-            .collect();
+        let mut dead_decodes = Vec::new();
+        for (&addr, state) in &self.decodes {
+            if state.resource.strong_count() == 0 {
+                dead_decodes.push(addr);
+            }
+        }
         for addr in dead_decodes {
             self.remove_decode(addr);
         }
-        self.queued_decodes.retain(|addr| self.decodes.contains_key(addr));
+        let queued = self.queued_decodes.len();
+        for _ in 0..queued {
+            if let Some(addr) = self.queued_decodes.pop_front()
+                && self.decodes.contains_key(&addr)
+            {
+                self.queued_decodes.push_back(addr);
+            }
+        }
         self.resources.retain(|_, resource| resource.strong_count() > 0);
         self.failed_layouts.retain(|_, resource| resource.strong_count() > 0);
     }
 
+    #[cfg_attr(
+        target_family = "wasm",
+        expect(clippy::trivially_copy_pass_by_ref, clippy::clone_on_copy, reason = "Error is !Copy on native")
+    )]
     fn report_if_still_unreported(&mut self, resource: &LayerResource, error: &Error) {
         if let Some(epoch) = self.active_still
             && resource.reported_still() < epoch
@@ -520,8 +539,12 @@ impl LayerResourceStore {
         }
     }
 
+    #[cfg_attr(
+        target_family = "wasm",
+        expect(clippy::trivially_copy_pass_by_ref, clippy::clone_on_copy, reason = "Error is !Copy on native")
+    )]
     fn fail(&mut self, resource: &LayerResource, error: &Error, retry: bool) {
-        tracing::error!(
+        crate::log_error!(
             target: log_target::STYLE,
             layer_type = resource.layer_type().style_type().info().name,
             url = resource.url(),
@@ -548,7 +571,7 @@ fn load_result(response: Response) -> LoadResult {
             Err(LoadFailure { error: Error::failed(error.message), retry })
         }
         None if response.no_content => {
-            Err(LoadFailure { error: Error::failed("the response has no content"), retry: false })
+            Err(LoadFailure { error: crate::eng_err!(Failed, "the response has no content"), retry: false })
         }
         None => Ok(response.data.unwrap_or_default()),
     }

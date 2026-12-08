@@ -14,14 +14,19 @@
 
 pub(crate) mod builtin;
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::borrow::Cow;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 pub use self::builtin::register_builtin_functions;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::color::Color;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::expression::EvalResult;
 use crate::expression::parse::is_special_form;
 use crate::expression::type_::Type;
-use crate::expression::{Dependency, EvalResult, EvaluationContext, EvaluationResult, Expr};
+use crate::expression::{Dependency, EvaluationContext, EvaluationResult, Expr};
+#[cfg(not(target_family = "wasm"))]
 use crate::hash::HashMap;
 
 /// The parameter list of an overload: fixed types, or any number of
@@ -82,22 +87,36 @@ pub trait DynamicEvaluator: Send + Sync + std::fmt::Debug {
 /// for stateful external functions.
 #[derive(Clone, Debug)]
 pub enum Eval {
+    #[cfg(not(target_arch = "wasm32"))]
     Number(fn(&[Expr], &EvaluationContext<'_>) -> EvalResult<f64>),
+    #[cfg(not(target_arch = "wasm32"))]
     Boolean(fn(&[Expr], &EvaluationContext<'_>) -> EvalResult<bool>),
+    #[cfg(not(target_arch = "wasm32"))]
     String(for<'e> fn(&'e [Expr], &EvaluationContext<'_>) -> EvalResult<Cow<'e, str>>),
+    #[cfg(not(target_arch = "wasm32"))]
     Color(fn(&[Expr], &EvaluationContext<'_>) -> EvalResult<Color>),
+    #[cfg(not(target_arch = "wasm32"))]
     Value(fn(&[Expr], &EvaluationContext<'_>) -> EvaluationResult),
+    #[cfg(target_arch = "wasm32")]
+    Builtin(builtin::BuiltinOp),
     Dynamic(Arc<dyn DynamicEvaluator>),
 }
 
 impl Eval {
     fn matches(&self, result: &Type) -> bool {
         match self {
+            #[cfg(not(target_arch = "wasm32"))]
             Eval::Number(_) => *result == Type::Number,
+            #[cfg(not(target_arch = "wasm32"))]
             Eval::Boolean(_) => *result == Type::Boolean,
+            #[cfg(not(target_arch = "wasm32"))]
             Eval::String(_) => *result == Type::String,
+            #[cfg(not(target_arch = "wasm32"))]
             Eval::Color(_) => *result == Type::Color,
+            #[cfg(not(target_arch = "wasm32"))]
             Eval::Value(_) => !matches!(result, Type::Number | Type::Boolean | Type::String | Type::Color),
+            #[cfg(target_arch = "wasm32")]
+            Eval::Builtin(_) => true,
             Eval::Dynamic(_) => !matches!(result, Type::Collator | Type::Error),
         }
     }
@@ -142,7 +161,7 @@ impl Overload {
 }
 
 /// A function: its name and its overloads, in the order parsing tries them.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct FunctionDef {
     name: Arc<str>,
     overloads: Box<[Arc<Overload>]>,
@@ -163,37 +182,56 @@ impl FunctionDef {
 /// Why a registration was refused: a function by [`Functions::add_dynamic`], or a
 /// layer type, a source type, an extension member or a projection by the
 /// runtime's registry.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RegisterError {
-    #[error("\"{0}\" is already registered")]
     Duplicate(String),
-    #[error("\"{0}\" is an expression form, not a function")]
     SpecialForm(String),
-    #[error("\"{0}\" needs between 1 and 256 overloads")]
     OverloadCount(String),
-    #[error("two overloads of \"{0}\" take the same number of arguments")]
     AmbiguousArity(String),
-    #[error("an overload of \"{0}\" evaluates to another type than its result")]
     EvalMismatch(String),
-    #[error("\"{0}\" claims a role that another function has")]
     RoleTaken(String),
-    #[error(
-        "the projection name \"{0}\" must be non-empty, at most 127 bytes, free of NUL bytes, and contain a colon or \
-         dot (such as \"EPSG:2193\" or \"org.maplibre.planar\")"
-    )]
     ProjectionName(String),
-    #[error("the projection \"{0}\" is invalid: {1}")]
     InvalidProjection(String, String),
-    #[error("expression function name must not be empty")]
     EmptyFunctionName,
-    #[error("an overload of \"{0}\" declares unsupported dependencies ({1})")]
     InvalidDependencies(String, Dependency),
 }
 
+impl std::fmt::Display for RegisterError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = self;
+            f.write_str("registration error")
+        }
+        #[cfg(not(target_family = "wasm"))]
+        match self {
+            Self::Duplicate(n) => write!(f, "\"{n}\" is already registered"),
+            Self::SpecialForm(n) => write!(f, "\"{n}\" is an expression form, not a function"),
+            Self::OverloadCount(n) => write!(f, "\"{n}\" needs between 1 and 256 overloads"),
+            Self::AmbiguousArity(n) => write!(f, "two overloads of \"{n}\" take the same number of arguments"),
+            Self::EvalMismatch(n) => write!(f, "an overload of \"{n}\" evaluates to another type than its result"),
+            Self::RoleTaken(n) => write!(f, "\"{n}\" claims a role that another function has"),
+            Self::ProjectionName(n) => write!(
+                f,
+                "the projection name \"{n}\" must be non-empty, at most 127 bytes, free of NUL bytes, and contain a \
+                 colon or dot (such as \"EPSG:2193\" or \"org.maplibre.planar\")"
+            ),
+            Self::InvalidProjection(n, err) => write!(f, "the projection \"{n}\" is invalid: {err}"),
+            Self::EmptyFunctionName => f.write_str("expression function name must not be empty"),
+            Self::InvalidDependencies(n, deps) => {
+                write!(f, "an overload of \"{n}\" declares unsupported dependencies ({deps})")
+            }
+        }
+    }
+}
+
+impl std::error::Error for RegisterError {}
+
 /// The expression functions that parsing resolves names against.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Functions {
     defs: Vec<FunctionDef>,
+    #[cfg(not(target_family = "wasm"))]
     by_name: HashMap<Arc<str>, usize>,
 }
 
@@ -208,33 +246,38 @@ impl Functions {
     /// value, built on the first: it never changes, so sharing it is a cache.
     #[must_use]
     pub fn with_builtins() -> Arc<Functions> {
-        static BUILTINS: LazyLock<Arc<Functions>> = LazyLock::new(|| {
+        static BUILTINS: crate::once::OnceCell<Arc<Functions>> = crate::once::OnceCell::new();
+        Arc::clone(BUILTINS.get_or_init(|| {
             let mut functions = Functions::new();
             // Into no functions, the built-ins register: no two share a name
             // or a role, and none is an expression form.
             let registered = register_builtin_functions(&mut functions);
             debug_assert_eq!(registered, Ok(()));
             Arc::new(functions)
-        });
-        Arc::clone(&BUILTINS)
+        }))
     }
 
-    /// Checks whether a dynamically registered function `name` with `overloads`
-    /// would be accepted by [`add_dynamic`](Self::add_dynamic) without mutating
-    /// this registry.
-    pub fn validate_dynamic(&self, name: &str, overloads: &[DynamicOverload]) -> Result<(), RegisterError> {
+    fn validate_header(&self, name: &str, count: usize) -> Result<(), RegisterError> {
         if name.is_empty() {
             return Err(RegisterError::EmptyFunctionName);
         }
         if is_special_form(name) {
             return Err(RegisterError::SpecialForm(name.to_owned()));
         }
-        if self.by_name.contains_key(name) {
+        if self.contains(name) {
             return Err(RegisterError::Duplicate(name.to_owned()));
         }
-        if overloads.is_empty() || overloads.len() > usize::from(u8::MAX) + 1 {
+        if count == 0 || count > usize::from(u8::MAX) + 1 {
             return Err(RegisterError::OverloadCount(name.to_owned()));
         }
+        Ok(())
+    }
+
+    /// Checks whether a dynamically registered function `name` with `overloads`
+    /// would be accepted by [`add_dynamic`](Self::add_dynamic) without mutating
+    /// this registry.
+    pub fn validate_dynamic(&self, name: &str, overloads: &[DynamicOverload]) -> Result<(), RegisterError> {
+        self.validate_header(name, overloads.len())?;
         for (i, a) in overloads.iter().enumerate() {
             if !a.dependencies.is_subset_of(Dependency::DYNAMIC_CAPABILITIES) {
                 return Err(RegisterError::InvalidDependencies(name.to_owned(), a.dependencies));
@@ -258,16 +301,16 @@ impl Functions {
     /// [`Dependency::DYNAMIC_CAPABILITIES`].
     pub fn add_dynamic(&mut self, name: &str, overloads: Vec<DynamicOverload>) -> Result<(), RegisterError> {
         self.validate_dynamic(name, &overloads)?;
-        let specs = overloads
-            .into_iter()
-            .map(|o| OverloadSpec {
+        let mut specs = Vec::with_capacity(overloads.len());
+        for o in overloads {
+            specs.push(OverloadSpec {
                 result: o.result,
                 params: o.params,
                 dependencies: o.dependencies,
                 role: Role::Plain,
                 eval: Eval::Dynamic(o.eval),
-            })
-            .collect();
+            });
+        }
         self.add(name, specs)
     }
 
@@ -277,27 +320,16 @@ impl Functions {
     /// another type than its overload's result, or a role that only one
     /// function may have and another has.
     pub(crate) fn add(&mut self, name: &str, overloads: Vec<OverloadSpec>) -> Result<(), RegisterError> {
-        if name.is_empty() {
-            return Err(RegisterError::EmptyFunctionName);
-        }
-        if is_special_form(name) {
-            return Err(RegisterError::SpecialForm(name.to_owned()));
-        }
-        if self.by_name.contains_key(name) {
-            return Err(RegisterError::Duplicate(name.to_owned()));
-        }
-        if overloads.is_empty() || overloads.len() > usize::from(u8::MAX) + 1 {
-            return Err(RegisterError::OverloadCount(name.to_owned()));
-        }
+        self.validate_header(name, overloads.len())?;
         // Parsing parses the arguments for the one overload that takes as many
         // as it finds, so two of one arity would leave the second unreachable.
         for (i, a) in overloads.iter().enumerate() {
             if overloads[..i].iter().any(|b| a.params.overlaps(&b.params)) {
                 return Err(RegisterError::AmbiguousArity(name.to_owned()));
             }
-        }
-        if overloads.iter().any(|overload| !overload.eval.matches(&overload.result)) {
-            return Err(RegisterError::EvalMismatch(name.to_owned()));
+            if !a.eval.matches(&a.result) {
+                return Err(RegisterError::EvalMismatch(name.to_owned()));
+            }
         }
         for role in [Role::Zoom, Role::GlobalState] {
             let claims = |def: &FunctionDef| def.overloads.iter().any(|overload| overload.role == role);
@@ -306,20 +338,20 @@ impl Functions {
             }
         }
         let name: Arc<str> = Arc::from(name);
-        let overloads = (0u8..=u8::MAX)
-            .zip(overloads)
-            .map(|(index, spec)| {
-                Arc::new(Overload {
-                    name: Arc::clone(&name),
-                    index,
-                    result: spec.result,
-                    params: spec.params,
-                    dependencies: spec.dependencies,
-                    role: spec.role,
-                    eval: spec.eval,
-                })
-            })
-            .collect();
+        let mut built = Vec::with_capacity(overloads.len());
+        for (index, spec) in overloads.into_iter().enumerate() {
+            built.push(Arc::new(Overload {
+                name: Arc::clone(&name),
+                index: index as u8,
+                result: spec.result,
+                params: spec.params,
+                dependencies: spec.dependencies,
+                role: spec.role,
+                eval: spec.eval,
+            }));
+        }
+        let overloads = built.into_boxed_slice();
+        #[cfg(not(target_family = "wasm"))]
         self.by_name.insert(Arc::clone(&name), self.defs.len());
         self.defs.push(FunctionDef { name, overloads });
         Ok(())
@@ -327,12 +359,26 @@ impl Functions {
 
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&FunctionDef> {
-        self.by_name.get(name).map(|&index| &self.defs[index])
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.by_name.get(name).map(|&index| &self.defs[index])
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.defs.iter().find(|def| def.name.as_ref() == name)
+        }
     }
 
     #[must_use]
     pub fn contains(&self, name: &str) -> bool {
-        self.by_name.contains_key(name)
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.by_name.contains_key(name)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.get(name).is_some()
+        }
     }
 
     /// Names of all registered functions, in registration order.
@@ -342,25 +388,10 @@ impl Functions {
 }
 
 /// A context in which reading an [`Expr`] from the worker codec resolves
-/// compound expressions against these functions.
+/// expressions against these functions.
 impl mln_wire::Context for &Functions {
     fn provide<'a>(&'a mut self, request: &mut mln_wire::Request<'a>) {
         request.give::<Functions>(self);
-    }
-}
-
-/// The overload `index` of `name` among the functions in `r`'s context.
-pub(crate) fn decoding_overload(
-    r: &mut mln_wire::Reader<'_>,
-    name: &str,
-    index: u8,
-) -> Result<Arc<Overload>, &'static str> {
-    match r.context::<Functions>() {
-        None => Err("an expression function without functions to resolve it against"),
-        Some(functions) => match functions.get(name) {
-            None => Err("unknown expression function"),
-            Some(def) => def.overloads.get(usize::from(index)).cloned().ok_or("no such overload of a function"),
-        },
     }
 }
 

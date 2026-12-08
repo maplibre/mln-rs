@@ -1,9 +1,6 @@
 use std::hash::{Hash, Hasher};
 
-use serde::Serialize;
-
 use crate::color::Color;
-use crate::conversion::value_to_json;
 use crate::expression::formatted::Formatted;
 use crate::expression::image::Image;
 use crate::expression::locale::collator::Collator;
@@ -25,7 +22,7 @@ use crate::types::{
 pub type ObjectType = crate::collections::VecMap<String, Value>;
 
 /// An expression value.
-#[derive(Clone, Debug, Default, PartialEq, mln_wire::Wire)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum Value {
     #[default]
     Null,
@@ -37,7 +34,7 @@ pub enum Value {
     ColorArray(ColorArray),
     VariableAnchorOffsetCollection(VariableAnchorOffsetCollection),
     /// Only made while evaluating, so never part of an expression's data.
-    Collator(#[wire(with = "no_collator")] Collator),
+    Collator(Collator),
     Formatted(Formatted),
     Image(Image),
     Padding(Padding),
@@ -46,18 +43,94 @@ pub enum Value {
     Object(ObjectType),
 }
 
-/// A collator value has no wire form: collators exist only while an
-/// expression evaluates.
-mod no_collator {
-
-    use crate::expression::locale::collator::Collator;
-
-    pub(super) fn write(_: &Collator, w: &mut mln_wire::Writer<'_>) {
-        w.fail("a collator value doesn't cross".to_owned());
+/// Encodes primitive, color, image, array, and object values directly and
+/// delegates rare typed style values (`NumberArray`, `ColorArray`, `Padding`,
+/// `Formatted`, `VariableAnchorOffsetCollection`, `ProjectionDefinition`) to
+/// their serialized style-JSON form + expected [`Type`], avoiding binary
+/// `Wire` codegen for all of those types.
+impl mln_wire::Wire for Value {
+    #[inline(never)]
+    fn write(&self, w: &mut mln_wire::Writer<'_>) {
+        match self {
+            Value::Null => mln_wire::write_tag(w, 0),
+            Value::Bool(v) => {
+                mln_wire::write_tag(w, 1);
+                v.write(w);
+            }
+            Value::Number(v) => {
+                mln_wire::write_tag(w, 2);
+                v.write(w);
+            }
+            Value::String(v) => {
+                mln_wire::write_tag(w, 3);
+                v.write(w);
+            }
+            Value::Color(v) => {
+                mln_wire::write_tag(w, 4);
+                v.write(w);
+            }
+            Value::Image(v) => {
+                mln_wire::write_tag(w, 5);
+                v.write(w);
+            }
+            Value::Array(v) => {
+                mln_wire::write_tag(w, 6);
+                v.write(w);
+            }
+            Value::Object(v) => {
+                mln_wire::write_tag(w, 7);
+                v.write(w);
+            }
+            Value::Collator(_) => {
+                w.fail(crate::error::diag_str!("invalid wire", "a collator value doesn't cross").to_owned());
+            }
+            Value::NumberArray(_)
+            | Value::ColorArray(_)
+            | Value::VariableAnchorOffsetCollection(_)
+            | Value::Formatted(_)
+            | Value::Padding(_)
+            | Value::ProjectionDefinition(_) => {
+                mln_wire::write_tag(w, 8);
+                type_of(self).write(w);
+                let serialized = to_feature_value(self);
+                let expr_val = match self {
+                    Value::Formatted(_) => serialized,
+                    _ if matches!(serialized, FeatureValue::Array(_)) => {
+                        FeatureValue::Array(vec![FeatureValue::String("literal".to_owned()), serialized])
+                    }
+                    _ => serialized,
+                };
+                expr_val.write(w);
+            }
+        }
     }
 
-    pub(super) fn read(r: &mut mln_wire::Reader<'_>) -> Option<Collator> {
-        r.fail("a collator value doesn't cross")
+    #[inline(never)]
+    fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
+        match r.tag()? {
+            0 => Some(Value::Null),
+            1 => bool::read(r).map(Value::Bool),
+            2 => f64::read(r).map(Value::Number),
+            3 => String::read(r).map(Value::String),
+            4 => Color::read(r).map(Value::Color),
+            5 => Image::read(r).map(Value::Image),
+            6 => Vec::<Value>::read(r).map(Value::Array),
+            7 => ObjectType::read(r).map(Value::Object),
+            8 => {
+                let expected = Type::read(r)?;
+                let value = FeatureValue::read(r)?;
+                let functions = crate::expression::Functions::with_builtins();
+                let mut ctx = crate::expression::ParsingContext::with_expected(&functions, expected);
+                let Some(expr) = ctx.parse_expression(&crate::conversion::Convertible::from(&value), None) else {
+                    return r.fail(crate::error::diag_str!("invalid wire", "invalid expression value"));
+                };
+                match expr.evaluate(&EvaluationContext::default()) {
+                    Ok(v) => Some(v),
+                    Err(_) => r.fail(crate::error::diag_str!("invalid wire", "invalid expression value")),
+                }
+            }
+            _ => r.fail_tag(),
+        }
     }
 }
 
@@ -87,14 +160,6 @@ impl Value {
     pub(crate) fn as_number(&self) -> Option<f64> {
         match self {
             Value::Number(n) => Some(*n),
-            _ => None,
-        }
-    }
-
-    #[must_use]
-    pub(crate) fn as_bool(&self) -> Option<bool> {
-        match self {
-            Value::Bool(b) => Some(*b),
             _ => None,
         }
     }
@@ -251,55 +316,11 @@ pub(crate) fn to_string(value: &Value) -> String {
         Value::Bool(b) => if *b { "true" } else { "false" }.to_owned(),
         Value::Number(n) => to_string_double(*n),
         Value::Color(c) => c.stringify(),                          // avoid quoting
-        Value::VariableAnchorOffsetCollection(v) => v.to_string(), // avoid quoting
-        Value::Formatted(f) => f.to_string(),
+        Value::VariableAnchorOffsetCollection(v) => v.stringify(), // avoid quoting
+        Value::Formatted(f) => f.to_plain_string(),
         Value::Image(i) => i.id().to_owned(),
         Value::String(s) => s.clone(), // avoid quoting
         v => stringify(v),
-    }
-}
-
-/// A JSON number, or `null` for NaN and infinities, as `JSON.stringify`
-/// writes them.
-fn json_number(n: f64) -> serde_json::Value {
-    serde_json::Number::from_f64(n).map_or(serde_json::Value::Null, serde_json::Value::Number)
-}
-
-fn to_json(value: &Value) -> serde_json::Value {
-    use serde_json::Value as Json;
-    match value {
-        Value::Null => Json::Null,
-        Value::Bool(b) => Json::Bool(*b),
-        Value::Number(n) => json_number(*n),
-        Value::String(s) => Json::String(s.clone()),
-        Value::Color(c) => Json::String(c.stringify()),
-        Value::NumberArray(v) => value_to_json(&v.serialize()),
-        Value::ColorArray(v) => Json::Array(v.iter().map(|c| Json::String(c.stringify())).collect()),
-        // `toArray()`: top, right, bottom, left.
-        Value::Padding(p) => Json::Array([p.top, p.right, p.bottom, p.left].map(|v| json_number(v.into())).into()),
-        Value::ProjectionDefinition(p) => value_to_json(&p.serialize()),
-        Value::VariableAnchorOffsetCollection(v) => value_to_json(&v.serialize()),
-        Value::Collator(_) => {
-            // Collators are excluded from constant folding and there's no
-            // Literal parser for them so there shouldn't be any way to
-            // serialize this value.
-            debug_assert!(false, "stringify of a Collator");
-            Json::Null
-        }
-        // Serialization strategy for Formatted objects is to return the
-        // constant expression that would generate them.
-        Value::Formatted(_) | Value::Image(_) => value_to_json(&to_feature_value(value)),
-        Value::Array(arr) => Json::Array(arr.iter().map(to_json).collect()),
-        Value::Object(obj) => Json::Object(obj.iter().map(|(k, v)| (k.clone(), to_json(v))).collect()),
-    }
-}
-
-/// Writes numbers as JavaScript does (see [`to_string_double`]).
-struct JsNumbers;
-
-impl serde_json::ser::Formatter for JsNumbers {
-    fn write_f64<W: ?Sized + std::io::Write>(&mut self, writer: &mut W, value: f64) -> std::io::Result<()> {
-        writer.write_all(to_string_double(value).as_bytes())
     }
 }
 
@@ -308,10 +329,7 @@ impl serde_json::ser::Formatter for JsNumbers {
 /// and `null` for NaN and infinities.
 #[must_use]
 pub fn stringify(value: &Value) -> String {
-    let mut json = Vec::new();
-    // Writing to a Vec doesn't fail, and serde_json writes UTF-8.
-    let _ = to_json(value).serialize(&mut serde_json::Serializer::with_formatter(&mut json, JsNumbers));
-    String::from_utf8(json).unwrap_or_default()
+    crate::conversion::json_write::stringify_expr_value(value)
 }
 
 #[must_use]
@@ -322,9 +340,19 @@ pub fn from_feature_value(value: &FeatureValue) -> Value {
 /// [`from_feature_value`] for a borrowed value.
 pub(crate) fn from_feature_value_ref(value: FeatureValueRef<'_>) -> Value {
     match value {
-        FeatureValueRef::Array(v) => Value::Array(v.iter().map(from_feature_value).collect()),
+        FeatureValueRef::Array(v) => {
+            let mut out = Vec::with_capacity(v.len());
+            for item in v {
+                out.push(from_feature_value(item));
+            }
+            Value::Array(out)
+        }
         FeatureValueRef::Object(v) => {
-            Value::Object(v.iter().map(|(k, v)| (k.clone(), from_feature_value(v))).collect())
+            let mut out = ObjectType::new();
+            for (k, val) in v {
+                out.insert(k.clone(), from_feature_value(val));
+            }
+            Value::Object(out)
         }
         FeatureValueRef::String(s) => Value::String(s.to_owned()),
         FeatureValueRef::Bool(b) => Value::Bool(b),
@@ -335,6 +363,7 @@ pub(crate) fn from_feature_value_ref(value: FeatureValueRef<'_>) -> Value {
     }
 }
 
+#[must_use]
 pub fn to_feature_value(value: &Value) -> FeatureValue {
     match value {
         Value::Color(color) => color.serialize(),
@@ -377,19 +406,21 @@ pub fn to_feature_value(value: &Value) -> FeatureValue {
                 }
 
                 if let Some(font_stack) = &section.font_stack {
-                    let font_stack: Vec<FeatureValue> =
-                        font_stack.iter().map(|f| FeatureValue::String(f.clone())).collect();
+                    let mut fonts = Vec::with_capacity(font_stack.len());
+                    for f in font_stack {
+                        fonts.push(FeatureValue::String(f.clone()));
+                    }
                     options.insert(
                         "text-font".to_owned(),
                         FeatureValue::Array(vec![
                             FeatureValue::String("literal".to_owned()),
-                            FeatureValue::Array(font_stack),
+                            FeatureValue::Array(fonts),
                         ]),
                     );
                 }
 
                 if let Some(text_color) = &section.text_color {
-                    options.insert("text-color".to_owned(), to_feature_value(&Value::Color(*text_color)));
+                    options.insert("text-color".to_owned(), text_color.serialize());
                 }
 
                 serialized.push(FeatureValue::Object(options));
@@ -397,9 +428,19 @@ pub fn to_feature_value(value: &Value) -> FeatureValue {
             FeatureValue::Array(serialized)
         }
         Value::Image(i) => i.to_value(),
-        Value::Array(values) => FeatureValue::Array(values.iter().map(to_feature_value).collect()),
+        Value::Array(values) => {
+            let mut out = Vec::with_capacity(values.len());
+            for item in values {
+                out.push(to_feature_value(item));
+            }
+            FeatureValue::Array(out)
+        }
         Value::Object(values) => {
-            FeatureValue::Object(values.iter().map(|(k, v)| (k.clone(), to_feature_value(v))).collect())
+            let mut out = ValueObject::new();
+            for (k, v) in values {
+                out.insert(k.clone(), to_feature_value(v));
+            }
+            FeatureValue::Object(out)
         }
         Value::Null => FeatureValue::Null,
         Value::Bool(b) => FeatureValue::Bool(*b),
@@ -419,12 +460,59 @@ pub trait ValueConverter: Sized {
     /// default for properties declared with `derive(PropertySet)`.
     const INTERPOLATED: bool = false;
 
+    /// Whether this value type is [`Image`](crate::expression::image::Image).
+    #[doc(hidden)]
+    const IS_IMAGE: bool = false;
+
+    /// NUL-separated style-spec variant names for `#[repr(u8)]` style enums so
+    /// generic property code shares one non-generic `u8` implementation.
+    #[doc(hidden)]
+    const ENUM_NAMES: Option<&'static str> = None;
+
+    #[doc(hidden)]
+    #[must_use]
+    fn from_enum_u8(_index: u8) -> Option<Self> {
+        None
+    }
+
+    #[doc(hidden)]
+    fn to_enum_u8(&self) -> u8 {
+        0
+    }
+
     /// Evaluates `expression`, of this type, to a `Self`: `None` when it
     /// fails or gives another type. The types that typed evaluation covers
     /// skip building a [`Value`].
     #[must_use]
     fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
         Self::from_expression_value(&expression.evaluate(context).ok()?)
+    }
+
+    /// Evaluates a [`PropertyExpressionBase`](crate::property::expression::PropertyExpressionBase)
+    /// to `Self`, falling back to its legacy `default_value` and then
+    /// `final_default`. Style enums override this to share one non-generic
+    /// `u8` evaluator.
+    #[doc(hidden)]
+    #[must_use]
+    fn evaluate_property(
+        base: &crate::property::expression::PropertyExpressionBase,
+        context: &EvaluationContext<'_>,
+        final_default: Self,
+    ) -> Self {
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Some(value) = base.evaluate_value(context).as_ref().and_then(Self::from_expression_value) {
+                return value;
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let effective = base.effective_context(context);
+            if let Some(value) = Self::evaluate(base.expression(), &effective) {
+                return value;
+            }
+        }
+        base.default_value().and_then(Self::from_expression_value).unwrap_or(final_default)
     }
 }
 
@@ -435,7 +523,11 @@ pub fn from_expression_value<T: ValueConverter>(value: &Value) -> Option<T> {
 
 #[must_use]
 pub fn from_expression_values<T: ValueConverter>(values: &[Option<Value>]) -> Vec<Option<T>> {
-    values.iter().map(|value| value.as_ref().and_then(from_expression_value::<T>)).collect()
+    let mut out = Vec::with_capacity(values.len());
+    for value in values {
+        out.push(value.as_ref().and_then(from_expression_value::<T>));
+    }
+    out
 }
 
 impl ValueConverter for Value {
@@ -488,6 +580,7 @@ impl ValueConverter for f64 {
     fn expression_type() -> Type {
         Type::Number
     }
+    #[cfg(not(target_arch = "wasm32"))]
     fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
         if !expression.has_type(&Type::Number) {
             return Self::from_expression_value(&expression.evaluate(context).ok()?);
@@ -502,24 +595,39 @@ impl ValueConverter for f64 {
     }
 }
 
-fn evaluate_as_value<T: ValueConverter>(expression: &Expr, context: &EvaluationContext<'_>) -> Option<T> {
-    T::from_expression_value(&expression.evaluate(context).ok()?)
-}
-
+#[cfg(not(target_arch = "wasm32"))]
 fn evaluate_bool(expression: &Expr, context: &EvaluationContext<'_>) -> Option<bool> {
     expression.eval_bool(context).ok()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn evaluate_string(expression: &Expr, context: &EvaluationContext<'_>) -> Option<String> {
     expression.eval_str(context).ok().map(std::borrow::Cow::into_owned)
 }
 
 macro_rules! simple_value_converter {
     ($t:ty, $variant:ident, $ty:expr) => {
-        simple_value_converter!($t, $variant, $ty, false, evaluate_as_value);
+        simple_value_converter!($t, $variant, $ty, false);
     };
     ($t:ty, $variant:ident, $ty:expr, interpolated) => {
-        simple_value_converter!($t, $variant, $ty, true, evaluate_as_value);
+        simple_value_converter!($t, $variant, $ty, true);
+    };
+    ($t:ty, $variant:ident, $ty:expr, $interpolated:expr) => {
+        impl ValueConverter for $t {
+            const INTERPOLATED: bool = $interpolated;
+            fn expression_type() -> Type {
+                $ty
+            }
+            fn to_expression_value(&self) -> Value {
+                Value::$variant(self.clone())
+            }
+            fn from_expression_value(value: &Value) -> Option<Self> {
+                match value {
+                    Value::$variant(v) => Some(v.clone()),
+                    _ => None,
+                }
+            }
+        }
     };
     ($t:ty, $variant:ident, $ty:expr, $interpolated:expr, $evaluate:path) => {
         impl ValueConverter for $t {
@@ -527,6 +635,7 @@ macro_rules! simple_value_converter {
             fn expression_type() -> Type {
                 $ty
             }
+            #[cfg(not(target_arch = "wasm32"))]
             fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
                 if !expression.has_type(&$ty) {
                     return Self::from_expression_value(&expression.evaluate(context).ok()?);
@@ -553,6 +662,7 @@ impl ValueConverter for Color {
     fn expression_type() -> Type {
         Type::Color
     }
+    #[cfg(not(target_arch = "wasm32"))]
     fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
         if !expression.has_type(&Type::Color) {
             return Self::from_expression_value(&expression.evaluate(context).ok()?);
@@ -581,7 +691,21 @@ simple_value_converter!(
 );
 simple_value_converter!(Collator, Collator, Type::Collator);
 simple_value_converter!(Formatted, Formatted, Type::Formatted);
-simple_value_converter!(Image, Image, Type::Image);
+impl ValueConverter for Image {
+    const IS_IMAGE: bool = true;
+    fn expression_type() -> Type {
+        Type::Image
+    }
+    fn to_expression_value(&self) -> Value {
+        Value::Image(self.clone())
+    }
+    fn from_expression_value(value: &Value) -> Option<Self> {
+        match value {
+            Value::Image(v) => Some(v.clone()),
+            _ => None,
+        }
+    }
+}
 simple_value_converter!(ObjectType, Object, Type::Object);
 
 impl<T: ValueConverter> ValueConverter for Vec<T> {
@@ -589,13 +713,21 @@ impl<T: ValueConverter> ValueConverter for Vec<T> {
         Type::array(T::expression_type())
     }
     fn to_expression_value(&self) -> Value {
-        Value::Array(self.iter().map(T::to_expression_value).collect())
+        let mut out = Vec::with_capacity(self.len());
+        for item in self {
+            out.push(item.to_expression_value());
+        }
+        Value::Array(out)
     }
     fn from_expression_value(value: &Value) -> Option<Self> {
-        match value {
-            Value::Array(v) => v.iter().map(T::from_expression_value).collect(),
-            _ => None,
+        let Value::Array(v) = value else {
+            return None;
+        };
+        let mut out = Vec::with_capacity(v.len());
+        for item in v {
+            out.push(T::from_expression_value(item)?);
         }
+        Some(out)
     }
 }
 
@@ -605,20 +737,24 @@ impl<T: ValueConverter, const N: usize> ValueConverter for [T; N] {
         Type::array_n(T::expression_type(), N)
     }
     fn to_expression_value(&self) -> Value {
-        Value::Array(self.iter().map(T::to_expression_value).collect())
+        let mut out = Vec::with_capacity(N);
+        for item in self {
+            out.push(item.to_expression_value());
+        }
+        Value::Array(out)
     }
     fn from_expression_value(value: &Value) -> Option<Self> {
-        match value {
-            Value::Array(v) => {
-                if v.len() != N {
-                    return None;
-                }
-                let items: Option<Vec<T>> = v.iter().map(T::from_expression_value).collect();
-                let items = items?;
-                items.try_into().ok()
-            }
-            _ => None,
+        let Value::Array(v) = value else {
+            return None;
+        };
+        if v.len() != N {
+            return None;
         }
+        let mut items = Vec::with_capacity(N);
+        for item in v {
+            items.push(T::from_expression_value(item)?);
+        }
+        items.try_into().ok()
     }
 }
 
@@ -666,27 +802,64 @@ impl ValueConverter for LatLng {
     }
 }
 
+#[inline(never)]
+fn evaluate_enum_u8(expression: &Expr, context: &EvaluationContext<'_>, names: &str) -> Option<u8> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if expression.has_type(&Type::String) {
+        return crate::types::parse_enum_u8(&expression.eval_str(context).ok()?, names);
+    }
+    from_expr_enum_u8(&expression.evaluate(context).ok()?, names)
+}
+
+#[inline(never)]
+fn from_expr_enum_u8(value: &Value, names: &str) -> Option<u8> {
+    match value {
+        Value::String(v) => crate::types::parse_enum_u8(v, names),
+        _ => None,
+    }
+}
+
+#[inline(never)]
+fn to_expr_enum(name: &str) -> Value {
+    Value::String(name.to_owned())
+}
+
 macro_rules! enum_value_converter {
     ($($t:ty),* $(,)?) => {
         $(
             impl ValueConverter for $t {
+                const ENUM_NAMES: Option<&'static str> = Some(<$t as crate::types::StyleEnum>::NAMES);
+
+                fn from_enum_u8(index: u8) -> Option<Self> {
+                    <$t as crate::types::StyleEnum>::from_u8(index)
+                }
+
+                fn to_enum_u8(&self) -> u8 {
+                    <$t as crate::types::StyleEnum>::to_u8(*self)
+                }
+
                 fn expression_type() -> Type {
                     Type::String
                 }
                 fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
-                    if !expression.has_type(&Type::String) {
-                        return Self::from_expression_value(&expression.evaluate(context).ok()?);
-                    }
-                    expression.eval_str(context).ok()?.parse().ok()
+                    use crate::types::StyleEnum;
+                    evaluate_enum_u8(expression, context, Self::NAMES).and_then(Self::from_u8)
                 }
                 fn to_expression_value(&self) -> Value {
-                    Value::String(self.as_str().to_owned())
+                    to_expr_enum(self.as_str())
                 }
                 fn from_expression_value(value: &Value) -> Option<Self> {
-                    match value {
-                        Value::String(v) => v.parse().ok(),
-                        _ => None,
-                    }
+                    use crate::types::StyleEnum;
+                    from_expr_enum_u8(value, Self::NAMES).and_then(Self::from_u8)
+                }
+                fn evaluate_property(
+                    base: &crate::property::expression::PropertyExpressionBase,
+                    context: &EvaluationContext<'_>,
+                    final_default: Self,
+                ) -> Self {
+                    use crate::types::StyleEnum;
+                    Self::from_u8(base.evaluate_enum(context, Self::NAMES, final_default.to_u8()))
+                        .unwrap_or(final_default)
                 }
             }
         )*

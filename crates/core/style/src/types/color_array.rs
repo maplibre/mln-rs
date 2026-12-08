@@ -26,7 +26,8 @@ impl ColorArray {
     /// lengths differ.
     pub fn interpolate_in_space(a: &Self, b: &Self, t: f64, color_space: ColorSpace) -> Result<Self, String> {
         if a.values.len() != b.values.len() {
-            return Err(format!(
+            return Err(crate::error::diag_owned!(
+                "interpolation error",
                 "Cannot interpolate values of different length. from: {}, to: {}",
                 a.values.len(),
                 b.values.len()

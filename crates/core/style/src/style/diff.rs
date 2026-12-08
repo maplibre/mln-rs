@@ -71,17 +71,19 @@ impl LayerChanges {
         if Arc::ptr_eq(old, new) {
             return LayerChanges::default();
         }
-        let mut changes: Vec<(Arc<str>, LayerChange)> = Vec::new();
+        let mut changes: VecMap<Arc<str>, LayerChange> = VecMap::new();
         let mut order_changed = false;
         let mut previous_index = None;
         for layer in new.iter() {
             let Some((index, before)) = old.get_full(layer.id()) else {
-                changes.push((Arc::from(layer.id()), LayerChange::Added));
+                changes.insert(Arc::from(layer.id()), LayerChange::Added);
+                order_changed = true;
                 continue;
             };
             let (before, after) = (before.style(), layer.style());
             if before.info().name != after.info().name {
-                changes.push((Arc::from(layer.id()), LayerChange::Replaced));
+                changes.insert(Arc::from(layer.id()), LayerChange::Replaced);
+                order_changed = true;
                 continue;
             }
             order_changed |= previous_index.is_some_and(|previous| index < previous);
@@ -90,16 +92,14 @@ impl LayerChanges {
                 continue;
             }
             let change = if before.layout_difference(&**after) { LayerChange::Relaid } else { LayerChange::Restyled };
-            changes.push((Arc::from(layer.id()), change));
+            changes.insert(Arc::from(layer.id()), change);
         }
         for layer in old.iter() {
             if new.get(layer.id()).is_none() {
-                changes.push((Arc::from(layer.id()), LayerChange::Removed));
+                changes.insert(Arc::from(layer.id()), LayerChange::Removed);
+                order_changed = true;
             }
         }
-        sort::sort_by(&mut changes, |(a, _), (b, _)| a.cmp(b));
-        let changes: VecMap<Arc<str>, LayerChange> = changes.into_iter().collect();
-        let order_changed = order_changed || changes.values().any(|change| !change.restyles());
         LayerChanges { changes, order_changed }
     }
 
@@ -138,6 +138,65 @@ impl<V> Default for ItemChanges<V> {
     }
 }
 
+enum MatchKind {
+    Same,
+    Changed,
+    Replaced,
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn diff_sorted_indices(
+    old_len: usize,
+    new_len: usize,
+    cmp_id: &mut dyn FnMut(usize, usize) -> Ordering,
+    classify: &mut dyn FnMut(usize, usize) -> MatchKind,
+) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+    let (mut rem, mut add, mut chg) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < old_len || j < new_len {
+        let order = if i >= old_len {
+            Ordering::Greater
+        } else if j >= new_len {
+            Ordering::Less
+        } else {
+            cmp_id(i, j)
+        };
+        match order {
+            Ordering::Less => {
+                rem.push(i);
+                i += 1;
+            }
+            Ordering::Greater => {
+                add.push(j);
+                j += 1;
+            }
+            Ordering::Equal => {
+                match classify(i, j) {
+                    MatchKind::Replaced => {
+                        rem.push(i);
+                        add.push(j);
+                    }
+                    MatchKind::Changed => chg.push(j),
+                    MatchKind::Same => {}
+                }
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    (rem, add, chg)
+}
+
+fn pick_items<V: Clone>(items: &[V], indices: &[usize], id: &impl Fn(&V) -> &str) -> VecMap<String, V> {
+    let mut keys = Vec::with_capacity(indices.len());
+    let mut vals = Vec::with_capacity(indices.len());
+    for &idx in indices {
+        keys.push(id(&items[idx]).to_owned());
+        vals.push(items[idx].clone());
+    }
+    VecMap::from_sorted_unique(keys, vals)
+}
+
 impl<V: Clone> ItemChanges<V> {
     /// Merges `old` and `new`, both sorted by id with unique ids. An item
     /// whose id is in both but that `same_kind` tells apart is removed and
@@ -149,32 +208,22 @@ impl<V: Clone> ItemChanges<V> {
         same_kind: impl Fn(&V, &V) -> bool,
         same: impl Fn(&V, &V) -> bool,
     ) -> ItemChanges<V> {
-        let (mut removed, mut added, mut changed) = (Vec::new(), Vec::new(), Vec::new());
-        let (mut old_items, mut new_items) = (old.iter().peekable(), new.iter().peekable());
-        loop {
-            let order = match (old_items.peek(), new_items.peek()) {
-                (None, None) => break,
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                (Some(before), Some(after)) => id(before).cmp(id(after)),
-            };
-            match order {
-                Ordering::Less => removed.extend(old_items.next()),
-                Ordering::Greater => added.extend(new_items.next()),
-                Ordering::Equal => {
-                    let (Some(before), Some(after)) = (old_items.next(), new_items.next()) else { break };
-                    if !same_kind(before, after) {
-                        removed.push(before);
-                        added.push(after);
-                    } else if !same(before, after) {
-                        changed.push(after);
-                    }
+        let (rem, add, chg) =
+            diff_sorted_indices(old.len(), new.len(), &mut |i, j| id(&old[i]).cmp(id(&new[j])), &mut |i, j| {
+                let (before, after) = (&old[i], &new[j]);
+                if !same_kind(before, after) {
+                    MatchKind::Replaced
+                } else if !same(before, after) {
+                    MatchKind::Changed
+                } else {
+                    MatchKind::Same
                 }
-            }
+            });
+        ItemChanges {
+            added: pick_items(new, &add, &id),
+            removed: pick_items(old, &rem, &id),
+            changed: pick_items(new, &chg, &id),
         }
-        // Each list is in id order, which the maps keep.
-        let map = |items: Vec<&V>| items.into_iter().map(|item| (id(item).to_owned(), item.clone())).collect();
-        ItemChanges { added: map(added), removed: map(removed), changed: map(changed) }
     }
 }
 
@@ -188,7 +237,10 @@ impl<V> ItemChanges<V> {
 /// The sources of `list` in id order.
 #[must_use]
 pub fn sources_by_id(list: &SourceList) -> Vec<Source> {
-    let mut sources: Vec<_> = list.iter().cloned().collect();
+    let mut sources = Vec::with_capacity(list.len());
+    for source in list.iter() {
+        sources.push(source.clone());
+    }
     sort::sort_by(&mut sources, |a, b| a.id().cmp(b.id()));
     sources
 }

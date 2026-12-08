@@ -16,6 +16,7 @@ pub enum TextFit {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, mln_wire::Wire)]
+#[wire(default)]
 pub struct ImageContent {
     pub left: f32,
     pub top: f32,
@@ -103,16 +104,32 @@ impl StyleImage {
         text_fit_width: Option<TextFit>,
         text_fit_height: Option<TextFit>,
     ) -> Result<Self, Error> {
+        #[cfg_attr(
+            target_family = "wasm",
+            expect(clippy::if_same_then_else, reason = "wasm uses compact static diagnostics")
+        )]
         if !image.valid() {
-            return Err(Error::invalid_argument("dimensions may not be zero"));
+            return Err(Error::invalid_argument(crate::error::diag_str!(
+                "invalid image",
+                "dimensions may not be zero"
+            )));
         } else if pixel_ratio <= 0.0 {
-            return Err(Error::invalid_argument("pixelRatio may not be <= 0"));
+            return Err(Error::invalid_argument(crate::error::diag_str!(
+                "invalid image",
+                "pixelRatio may not be <= 0"
+            )));
         } else if !validate_stretch(&stretch_x, image.size.width as f32) {
-            return Err(Error::invalid_argument("stretchX is out of bounds or overlapping"));
+            return Err(Error::invalid_argument(crate::error::diag_str!(
+                "invalid image",
+                "stretchX is out of bounds or overlapping"
+            )));
         } else if !validate_stretch(&stretch_y, image.size.height as f32) {
-            return Err(Error::invalid_argument("stretchY is out of bounds or overlapping"));
+            return Err(Error::invalid_argument(crate::error::diag_str!(
+                "invalid image",
+                "stretchY is out of bounds or overlapping"
+            )));
         } else if content.as_ref().is_some_and(|content| !validate_content(content, image.size)) {
-            return Err(Error::invalid_argument("content area is invalid"));
+            return Err(Error::invalid_argument(crate::error::diag_str!("invalid image", "content area is invalid")));
         }
         Ok(StyleImage {
             id,

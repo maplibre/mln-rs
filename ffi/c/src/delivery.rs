@@ -8,13 +8,14 @@
 //! their calls, and reports the user data that it leaves unreleased to its
 //! `release_abandoned_user_data`.
 
-use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use mln_style::error::ErrorKind;
-use mln_style::hash::HashMap;
-use parking_lot::Mutex;
+use mln_engine::exec::sync::Mutex;
+#[cfg(target_family = "wasm")]
+use mln_style::collections::VecMap as HeldMap;
+#[cfg(not(target_family = "wasm"))]
+use mln_style::hash::HashMap as HeldMap;
 
 use crate::callback::{UserData, Wake};
 use crate::error::Error;
@@ -66,11 +67,12 @@ pub(crate) struct Queue {
 
 #[derive(Default)]
 struct State {
-    pending: VecDeque<Call>,
+    pending: Vec<Call>,
     /// The calls that the running dispatch took and hasn't run yet, which a
     /// release from inside one of them abandons.
-    running: VecDeque<Call>,
-    held: HashMap<u64, UserData>,
+    running: Vec<Option<Call>>,
+    running_head: usize,
+    held: HeldMap<u64, UserData>,
     next_hold: u64,
     closed: bool,
     wake: Option<Arc<Wake>>,
@@ -89,10 +91,11 @@ impl Queue {
     /// Holds `user_data` for the abandon hook, if the queue has one. Fails
     /// when the queue was released, which then can't report the user data,
     /// so the call that names the queue fails and leaves it with the caller.
+    #[inline(never)]
     pub(crate) fn hold(self: &Arc<Self>, user_data: UserData) -> Result<Option<Hold>, Error> {
         let mut state = self.state.lock();
         if state.closed {
-            return Err(Error::invalid_state("the delivery queue was released"));
+            return Err(crate::error::c_err!(InvalidState, "the delivery queue was released"));
         }
         if self.abandon.is_none() {
             return Ok(None);
@@ -119,6 +122,7 @@ impl Queue {
         self.append(call, settled)
     }
 
+    #[inline(never)]
     fn append(&self, mut call: Call, settled: Option<u64>) -> Result<(), Call> {
         let wake = {
             let mut state = self.state.lock();
@@ -130,7 +134,7 @@ impl Queue {
                 call.abandons = state.held.remove(&id);
             }
             let was_empty = state.pending.is_empty();
-            state.pending.push_back(call);
+            state.pending.push(call);
             // The clone keeps the wake alive across the call, even when the
             // host releases the queue from inside it.
             if was_empty { state.wake.clone() } else { None }
@@ -143,6 +147,7 @@ impl Queue {
 
     /// Runs the queued calls on this thread, in push order. Returns false
     /// when another dispatch is running, which then runs them instead.
+    #[inline(never)]
     pub(crate) fn dispatch(&self) -> bool {
         self.dispatch_requested.store(true, Ordering::Release);
         let mut acquired = false;
@@ -168,8 +173,14 @@ impl Queue {
             if state.closed || process_exit::exiting() {
                 return;
             }
-            let State { pending, running, .. } = &mut *state;
-            running.append(pending);
+            let State { pending, running, running_head, .. } = &mut *state;
+            if *running_head == running.len() {
+                running.clear();
+                *running_head = 0;
+            }
+            for call in pending.drain(..) {
+                running.push(Some(call));
+            }
         }
         loop {
             let call = {
@@ -177,10 +188,18 @@ impl Queue {
                 if state.closed || process_exit::exiting() {
                     return;
                 }
-                match state.running.pop_front() {
-                    Some(call) => call,
-                    None => return,
-                }
+                let head = state.running_head;
+                let Some(slot) = state.running.get_mut(head) else {
+                    state.running.clear();
+                    state.running_head = 0;
+                    return;
+                };
+                let call = slot.take();
+                state.running_head = head + 1;
+                let Some(call) = call else {
+                    continue;
+                };
+                call
             };
             (call.run)();
         }
@@ -189,10 +208,12 @@ impl Queue {
     /// Refuses later calls, turns the wake off, drops the queued calls, and
     /// reports the user data of the held registrations and of the abandoned
     /// last calls.
+    #[inline(never)]
     fn close(&self) {
         let (running, pending, held, wake) = {
             let mut state = self.state.lock();
             state.closed = true;
+            state.running_head = 0;
             (
                 core::mem::take(&mut state.running),
                 core::mem::take(&mut state.pending),
@@ -207,11 +228,17 @@ impl Queue {
             drop(wake);
         }
         let mut abandoned: Vec<UserData> = Vec::new();
-        for call in running.into_iter().chain(pending) {
+        for call in running.into_iter().flatten() {
             abandoned.extend(call.abandons);
             drop(call.run);
         }
-        abandoned.extend(held.into_values());
+        for call in pending {
+            abandoned.extend(call.abandons);
+            drop(call.run);
+        }
+        for (_, user_data) in held {
+            abandoned.push(user_data);
+        }
         if let Some(abandon) = self.abandon
             && !process_exit::exiting()
         {
@@ -265,7 +292,7 @@ pub(crate) unsafe extern "C" fn mln_delivery_queue_create(
             unsafe { abi::read_sized(options) }?
         };
         if options.wake.queue != handles::NULL {
-            return Err(Error::invalid_argument("a delivery queue's own wake must not name a queue"));
+            return Err(crate::error::c_err!(InvalidArgument, "a delivery queue's own wake must not name a queue"));
         }
         let wake = Arc::new(Wake::new(&options.wake)?);
         // SAFETY: the caller's contract.
@@ -280,7 +307,9 @@ pub(crate) unsafe extern "C" fn mln_delivery_queue_create(
 /// `mln_delivery_queue_release()`.
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn mln_delivery_queue_release(queue: mln_delivery_queue) {
-    crate::export::catch_and_log(|| drop(release(queue)));
+    crate::export::catch_and_log(|| {
+        let _ = release(queue);
+    });
 }
 
 /// Releases `queue`, as `mln_delivery_queue_release()` does.
@@ -303,7 +332,7 @@ pub(crate) unsafe extern "C" fn mln_delivery_queue_dispatch(
         if QUEUES.get(queue)?.dispatch() {
             Ok(())
         } else {
-            Err(Error::new(ErrorKind::Busy, "the delivery queue is already dispatching"))
+            Err(crate::error::c_err!(Busy, "the delivery queue is already dispatching"))
         }
     })
 }

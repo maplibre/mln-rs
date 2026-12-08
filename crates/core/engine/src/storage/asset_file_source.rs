@@ -120,9 +120,9 @@ fn asset_response(root: &str, resource: &Resource) -> Response {
     {
         let _ = root;
         if !accepts_url(&resource.url) {
-            return error_response(Reason::Other, "Invalid asset URL");
+            return error_response(Reason::Other, crate::eng_msg!("Invalid asset URL"));
         }
-        error_response(Reason::Other, "Asset URLs are unavailable in the browser")
+        error_response(Reason::Other, crate::eng_msg!("Asset URLs are unavailable in the browser"))
     }
     #[cfg(not(target_family = "wasm"))]
     {

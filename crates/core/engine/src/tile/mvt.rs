@@ -9,21 +9,286 @@
 // geometry command stream fails `MvtFeature::geometry`.
 
 use std::cell::OnceCell;
-#[cfg(test)]
-use std::collections::BTreeSet;
 use std::ops::{Deref, Range};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
+#[cfg(target_family = "wasm")]
+use compact_mvt::{MvtLazyFeature, MvtLazyLayer, MvtLazyReader, MvtValueRef};
+#[cfg(not(target_family = "wasm"))]
 use fast_mvt::{MvtLazyFeature, MvtLazyLayer, MvtLazyReader, MvtValueRef};
 use mln_style::constants::EXTENT;
 use mln_style::feature::{GeometryCollection, Identifier, PropertyMap, Value, ValueRef};
 use mln_style::geometry::{FeatureType, Point};
+#[cfg(not(target_family = "wasm"))]
 use mln_style::hash::HashMap;
 use mln_style::sources::tileset::PromoteId;
 
+use crate::exec::sync::OnceLock;
 use crate::tile::TileError;
 use crate::tile::geometry_tile_data::fixup_polygons;
-use crate::tile::tile_data::FeatureGroups;
+#[cfg(not(target_family = "wasm"))]
+use crate::tile::tile_data::{FeatureGroups, GroupBuilder};
+
+#[cfg(any(target_family = "wasm", test))]
+mod compact_mvt {
+    use crate::text::glyph_pbf::pb;
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub(super) enum MvtValueRef<'a> {
+        String(&'a str),
+        Float(f32),
+        Double(f64),
+        Int(i64),
+        UInt(u64),
+        SInt(i64),
+        Bool(bool),
+        Null,
+    }
+
+    pub(super) struct LayerSlice<'a> {
+        name: &'a str,
+        data: &'a [u8],
+    }
+
+    impl<'a> LayerSlice<'a> {
+        pub(super) fn name(&self) -> &'a str {
+            self.name
+        }
+
+        pub(super) fn data(&self) -> &'a [u8] {
+            self.data
+        }
+    }
+
+    pub(super) struct MvtLazyReader<'a> {
+        layers: Vec<LayerSlice<'a>>,
+    }
+
+    impl<'a> MvtLazyReader<'a> {
+        #[inline(never)]
+        pub(super) fn new(mut bytes: &'a [u8]) -> Result<Self, ()> {
+            let mut layers = Vec::new();
+            while !bytes.is_empty() {
+                let (field, wire) = pb::read_tag(&mut bytes)?;
+                if field == 3 && wire == 2 {
+                    let data = pb::read_bytes(&mut bytes)?;
+                    let mut scan = data;
+                    let mut name = None;
+                    while !scan.is_empty() {
+                        let (lf, lw) = pb::read_tag(&mut scan)?;
+                        if lf == 1 && lw == 2 {
+                            name = Some(pb::read_str(&mut scan)?);
+                        } else {
+                            pb::skip_field(lw, &mut scan)?;
+                        }
+                    }
+                    let name = name.ok_or(())?;
+                    layers.push(LayerSlice { name, data });
+                } else {
+                    pb::skip_field(wire, &mut bytes)?;
+                }
+            }
+            Ok(Self { layers })
+        }
+
+        pub(super) fn layers(&self) -> impl Iterator<Item = &LayerSlice<'a>> {
+            self.layers.iter()
+        }
+    }
+
+    pub(super) struct MvtLazyLayer<'a> {
+        name: &'a str,
+        version: u32,
+        extent: u32,
+        keys: Vec<&'a str>,
+        values: Vec<MvtValueRef<'a>>,
+        features: Vec<&'a [u8]>,
+    }
+
+    fn decode_value(mut data: &[u8]) -> Result<MvtValueRef<'_>, ()> {
+        let mut value = MvtValueRef::Null;
+        while !data.is_empty() {
+            let (field, wire) = pb::read_tag(&mut data)?;
+            match (field, wire) {
+                (1, 2) => value = MvtValueRef::String(pb::read_str(&mut data)?),
+                (2, 5) => value = MvtValueRef::Float(f32::from_le_bytes(pb::read_fixed32(&mut data)?)),
+                (3, 1) => value = MvtValueRef::Double(f64::from_le_bytes(pb::read_fixed64(&mut data)?)),
+                (4, 0) => value = MvtValueRef::Int(pb::read_varint(&mut data)? as i64),
+                (5, 0) => value = MvtValueRef::UInt(pb::read_varint(&mut data)?),
+                (6, 0) => value = MvtValueRef::SInt(pb::zigzag64(pb::read_varint(&mut data)?)),
+                (7, 0) => value = MvtValueRef::Bool(pb::read_varint(&mut data)? != 0),
+                _ => pb::skip_field(wire, &mut data)?,
+            }
+        }
+        Ok(value)
+    }
+
+    fn validate_packed_u32(mut data: &[u8]) -> Result<(), ()> {
+        while !data.is_empty() {
+            pb::read_varint(&mut data)?;
+        }
+        Ok(())
+    }
+
+    pub(super) struct PackedU32<'a>(&'a [u8]);
+
+    impl Iterator for PackedU32<'_> {
+        type Item = u32;
+
+        fn next(&mut self) -> Option<u32> {
+            if self.0.is_empty() {
+                return None;
+            }
+            pb::read_varint(&mut self.0).ok().map(|v| v as u32)
+        }
+    }
+
+    pub(super) struct MvtLazyFeature<'a, 'b> {
+        layer: &'b MvtLazyLayer<'a>,
+        id: Option<u64>,
+        geom_type: Option<i32>,
+        tags: &'a [u8],
+        geometry: &'a [u8],
+    }
+
+    impl<'a> MvtLazyLayer<'a> {
+        #[inline(never)]
+        pub(super) fn decode(mut data: &'a [u8]) -> Result<Self, ()> {
+            let mut name = None;
+            let mut version = 1u32;
+            let mut extent = 4096u32;
+            let mut keys = Vec::new();
+            let mut values = Vec::new();
+            let mut features = Vec::new();
+            while !data.is_empty() {
+                let (field, wire) = pb::read_tag(&mut data)?;
+                match (field, wire) {
+                    (1, 2) => name = Some(pb::read_str(&mut data)?),
+                    (2, 2) => features.push(pb::read_bytes(&mut data)?),
+                    (3, 2) => keys.push(pb::read_str(&mut data)?),
+                    (4, 2) => values.push(decode_value(pb::read_bytes(&mut data)?)?),
+                    (5, 0) => extent = pb::read_varint(&mut data)? as u32,
+                    (15, 0) => version = pb::read_varint(&mut data)? as u32,
+                    _ => pb::skip_field(wire, &mut data)?,
+                }
+            }
+            let name = name.ok_or(())?;
+            Ok(Self { name, version, extent, keys, values, features })
+        }
+
+        pub(super) fn name(&self) -> &'a str {
+            self.name
+        }
+
+        pub(super) fn version(&self) -> u32 {
+            self.version
+        }
+
+        pub(super) fn extent(&self) -> u32 {
+            self.extent
+        }
+
+        pub(super) fn keys(&self) -> &[&'a str] {
+            &self.keys
+        }
+
+        #[cfg(test)]
+        pub(super) fn values(&self) -> &[MvtValueRef<'a>] {
+            &self.values
+        }
+
+        pub(super) fn feature_count(&self) -> usize {
+            self.features.len()
+        }
+
+        #[inline(never)]
+        pub(super) fn feature(&self, index: usize) -> Option<Result<MvtLazyFeature<'a, '_>, ()>> {
+            let mut data = *self.features.get(index)?;
+            let mut id = None;
+            let mut geom_type = None;
+            let mut tags = &[][..];
+            let mut geometry = &[][..];
+            while !data.is_empty() {
+                let Ok((field, wire)) = pb::read_tag(&mut data) else { return Some(Err(())) };
+                match (field, wire) {
+                    (1, 0) => match pb::read_varint(&mut data) {
+                        Ok(v) => id = Some(v),
+                        Err(()) => return Some(Err(())),
+                    },
+                    (2, 2) => match pb::read_bytes(&mut data) {
+                        Ok(b) if validate_packed_u32(b).is_ok() => tags = b,
+                        _ => return Some(Err(())),
+                    },
+                    (3, 0) => match pb::read_varint(&mut data) {
+                        Ok(v) => geom_type = Some(v as i32),
+                        Err(()) => return Some(Err(())),
+                    },
+                    (4, 2) => match pb::read_bytes(&mut data) {
+                        Ok(b) if validate_packed_u32(b).is_ok() => geometry = b,
+                        _ => return Some(Err(())),
+                    },
+                    _ => {
+                        if pb::skip_field(wire, &mut data).is_err() {
+                            return Some(Err(()));
+                        }
+                    }
+                }
+            }
+            Some(Ok(MvtLazyFeature { layer: self, id, geom_type, tags, geometry }))
+        }
+
+        #[cfg(test)]
+        pub(super) fn features(&self) -> impl Iterator<Item = Result<MvtLazyFeature<'a, '_>, ()>> {
+            (0..self.features.len()).filter_map(move |i| self.feature(i))
+        }
+    }
+
+    pub(super) struct PropertiesIter<'a, 'b> {
+        layer: &'b MvtLazyLayer<'a>,
+        tags: PackedU32<'a>,
+    }
+
+    impl<'a> Iterator for PropertiesIter<'a, '_> {
+        type Item = Result<(&'a str, MvtValueRef<'a>), ()>;
+
+        fn next(&mut self) -> Option<Self::Item> {
+            let key_idx = self.tags.next()?;
+            let Some(val_idx) = self.tags.next() else {
+                return Some(Err(()));
+            };
+            let Some(&key) = self.layer.keys.get(key_idx as usize) else {
+                return Some(Err(()));
+            };
+            let Some(&val) = self.layer.values.get(val_idx as usize) else {
+                return Some(Err(()));
+            };
+            Some(Ok((key, val)))
+        }
+    }
+
+    impl<'a, 'b> MvtLazyFeature<'a, 'b> {
+        pub(super) fn id(&self) -> Option<u64> {
+            self.id
+        }
+
+        pub(super) fn geom_type_value(&self) -> Option<i32> {
+            self.geom_type
+        }
+
+        #[cfg(test)]
+        pub(super) fn tags(&self) -> PackedU32<'a> {
+            PackedU32(self.tags)
+        }
+
+        pub(super) fn geometry_commands(&self) -> PackedU32<'a> {
+            PackedU32(self.geometry)
+        }
+
+        pub(super) fn properties(&self) -> PropertiesIter<'a, 'b> {
+            PropertiesIter { layer: self.layer, tags: PackedU32(self.tags) }
+        }
+    }
+}
 
 /// The MVT geometry types, as fast-mvt reads a feature's type.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -131,7 +396,8 @@ impl MvtTile {
     #[cfg(test)]
     pub(crate) fn layer_names(&self) -> Result<Vec<String>, TileError> {
         let bytes = &self.0.bytes;
-        let names: BTreeSet<&[u8]> = self.layers()?.iter().filter_map(|entry| bytes.get(entry.name.clone())).collect();
+        let names: mln_style::collections::VecSet<&[u8]> =
+            self.layers()?.iter().filter_map(|entry| bytes.get(entry.name.clone())).collect();
         Ok(names.into_iter().map(|name| String::from_utf8_lossy(name).into_owned()).collect())
     }
 }
@@ -148,7 +414,9 @@ impl<'a> MvtLayers<'a> {
     pub(crate) fn new(tile: &'a MvtTile) -> Self {
         // A tile whose layers can't be found keeps none: `layer` fails.
         let count = tile.layers().map_or(0, <[LayerEntry]>::len);
-        MvtLayers { tile, decoded: (0..count).map(|_| OnceCell::new()).collect() }
+        let mut decoded = Vec::with_capacity(count);
+        decoded.resize_with(count, OnceCell::new);
+        MvtLayers { tile, decoded: decoded.into_boxed_slice() }
     }
 
     /// [`MvtTile::layer`], decoded once.
@@ -191,6 +459,7 @@ impl<'a> Deref for Decoded<'a> {
 /// Extracted per-feature geometry type and MVT value-table indices for a
 /// subset of property keys in one MVT layer, shared across all filters on
 /// that source layer so features are scanned once rather than per key subset.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) struct MvtKeyCodes {
     /// Raw MVT geometry type value per feature (`0` when absent).
     pub(crate) geom_types: Box<[u8]>,
@@ -202,10 +471,12 @@ pub(crate) struct MvtKeyCodes {
 
 /// A feature's value-table index for one key: the index of the first tag
 /// with that key, or [`ValueCode::ABSENT`] for a feature without one.
+#[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(transparent)]
 pub(crate) struct ValueCode(u32);
 
+#[cfg(not(target_family = "wasm"))]
 impl ValueCode {
     pub(crate) const ABSENT: ValueCode = ValueCode(u32::MAX);
 
@@ -230,6 +501,7 @@ impl MvtLayer<'_> {
 
     /// The decoded value-table entry at `index`; `None` for out-of-range or
     /// null.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn value_at(&self, index: u32) -> Option<ValueRef<'_>> {
         match to_value_ref(*self.layer.values().get(index as usize)?) {
             ValueRef::Null => None,
@@ -254,6 +526,7 @@ impl MvtLayer<'_> {
     /// Extracts raw geometry types and value-table indices for every key in
     /// `keys` not yet present in `target`, scanning the layer's features at
     /// most once. Returns `false` if any feature or tag is malformed.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn extract_key_codes(&self, keys: &[String], target: &mut MvtKeyCodes) -> bool {
         let need_geom = target.geom_types.is_empty() && self.layer.feature_count() > 0;
         let mut missing_present: Vec<String> = Vec::new();
@@ -273,28 +546,23 @@ impl MvtLayer<'_> {
         }
         let count = self.layer.feature_count();
         let value_count = self.layer.values().len();
-        let slots: Vec<Option<usize>> =
-            layer_keys.iter().map(|key| missing_present.iter().position(|k| k == key)).collect();
+        let slots = build_key_slots(layer_keys, &missing_present);
         let mut geom_types = if need_geom { vec![0u8; count] } else { Vec::new() };
-        let mut cols: Vec<Vec<ValueCode>> =
-            (0..missing_present.len()).map(|_| vec![ValueCode::ABSENT; count]).collect();
+        let mut cols: Vec<Vec<ValueCode>> = Vec::with_capacity(missing_present.len());
+        for _ in 0..missing_present.len() {
+            cols.push(vec![ValueCode::ABSENT; count]);
+        }
         for (i, feature) in self.layer.features().enumerate() {
             let Ok(feature) = feature else { return false };
             if need_geom {
                 geom_types[i] = feature.geom_type_value().unwrap_or(0) as u8;
             }
-            let mut tags = feature.tags();
-            while let Some(key) = tags.next() {
-                let Some(value) = tags.next() else { return false };
-                let Some(&slot) = slots.get(key as usize) else { return false };
-                if value as usize >= value_count {
-                    return false;
-                }
-                if let Some(slot) = slot
-                    && cols[slot][i] == ValueCode::ABSENT
-                {
+            if !scan_feature_tags(feature.tags(), &slots, value_count, |slot, value| {
+                if cols[slot][i] == ValueCode::ABSENT {
                     cols[slot][i] = ValueCode(value);
                 }
+            }) {
+                return false;
             }
         }
         if need_geom {
@@ -310,86 +578,84 @@ impl MvtLayer<'_> {
     /// first tag, as `value` reads it: equal indices are equal values.
     /// Equal values at distinct indices only split a group. `None` for a
     /// malformed feature, leaving its error to `feature`.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn group_features(&self, keys: &[String]) -> Option<FeatureGroups> {
         const ABSENT: u32 = ValueCode::ABSENT.0;
         let count = self.layer.feature_count();
-        // Grouping costs about as much as evaluating each feature once.
-        let limit = count / 4 + 8;
         let value_count = self.layer.values().len();
-        let slots: Vec<Option<usize>> =
-            (self.layer.keys().iter()).map(|key| keys.iter().position(|k| k == key)).collect();
-        let mut index: HashMap<Box<[u32]>, u32> = HashMap::default();
+        let slots = build_key_slots(self.layer.keys(), keys);
+        let mut builder = GroupBuilder::new(count);
         let mut codes = vec![ABSENT; keys.len() + 1];
-        let mut of_feature = Vec::with_capacity(count);
-        let mut first = Vec::new();
         for (i, feature) in self.layer.features().enumerate() {
             let feature = feature.ok()?;
             codes.fill(ABSENT);
             codes[keys.len()] = feature.geom_type_value().unwrap_or(0) as u32;
-            let mut tags = feature.tags();
-            while let Some(key) = tags.next() {
-                let value = tags.next()?;
-                let slot = *slots.get(key as usize)?;
-                if value as usize >= value_count {
-                    return None;
-                }
-                if let Some(slot) = slot
-                    && codes[slot] == ABSENT
-                {
+            if !scan_feature_tags(feature.tags(), &slots, value_count, |slot, value| {
+                if codes[slot] == ABSENT {
                     codes[slot] = value;
                 }
+            }) {
+                return None;
             }
-            let group = if let Some(&group) = index.get(codes.as_slice()) {
-                group
-            } else {
-                if first.len() == limit {
-                    return None;
-                }
-                let group = first.len() as u32;
-                index.insert(codes.as_slice().into(), group);
-                first.push(i);
-                group
-            };
-            of_feature.push(group);
+            if !builder.push(i, &codes) {
+                return None;
+            }
         }
-        Some(FeatureGroups::from_assignments(&of_feature, first))
+        Some(builder.finish())
     }
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn build_key_slots(layer_keys: &[&str], keys: &[String]) -> Vec<u32> {
+    let mut out = Vec::with_capacity(layer_keys.len());
+    for &key in layer_keys {
+        out.push(keys.iter().position(|k| k == key).map_or(u32::MAX, |i| i as u32));
+    }
+    out
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn scan_feature_tags(
+    mut tags: impl Iterator<Item = u32>,
+    slots: &[u32],
+    value_count: usize,
+    mut on_match: impl FnMut(usize, u32),
+) -> bool {
+    while let Some(key) = tags.next() {
+        let Some(value) = tags.next() else { return false };
+        let Some(&slot) = slots.get(key as usize) else { return false };
+        if value as usize >= value_count {
+            return false;
+        }
+        if slot != u32::MAX {
+            on_match(slot as usize, value);
+        }
+    }
+    true
 }
 
 /// Groups features using previously extracted MVT geometry types and value
 /// indices (`MvtKeyCodes`), without re-decoding any MVT protobufs.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn group_from_mvt_codes(codes: &MvtKeyCodes, keys: &[String], count: usize) -> Option<FeatureGroups> {
-    let limit = count / 4 + 8;
-    let active_cols: Vec<&[ValueCode]> = keys
-        .iter()
-        .filter_map(|key| {
-            let col = codes.columns.get(key)?;
-            col.as_deref()
-        })
-        .collect();
-    let mut index: HashMap<Box<[u32]>, u32> = HashMap::default();
+    let mut active_cols: Vec<&[ValueCode]> = Vec::new();
+    for key in keys {
+        if let Some(Some(col)) = codes.columns.get(key) {
+            active_cols.push(col);
+        }
+    }
+    let mut builder = GroupBuilder::new(count);
     let mut tuple = vec![0u32; active_cols.len() + 1];
-    let mut of_feature = Vec::with_capacity(count);
-    let mut first = Vec::new();
     for i in 0..count {
         tuple[active_cols.len()] = u32::from(codes.geom_types[i]);
         for (slot, col) in tuple.iter_mut().zip(&active_cols) {
             *slot = col[i].0;
         }
-        let group = if let Some(&group) = index.get(tuple.as_slice()) {
-            group
-        } else {
-            if first.len() == limit {
-                return None;
-            }
-            let group = first.len() as u32;
-            index.insert(tuple.as_slice().into(), group);
-            first.push(i);
-            group
-        };
-        of_feature.push(group);
+        if !builder.push(i, &tuple) {
+            return None;
+        }
     }
-    Some(FeatureGroups::from_assignments(&of_feature, first))
+    Some(builder.finish())
 }
 
 /// A feature of an [`MvtLayer`], whose tags are known to be well formed.
@@ -435,7 +701,7 @@ impl MvtFeature<'_> {
         let mut tags = Vec::with_capacity(self.layer.keys().len());
         tags.extend(self.tags());
         // Stable, so the first of a repeated key stays first and is kept.
-        tags.sort_by_key(|&(key, _)| key);
+        mln_style::sort::sort_by_key(&mut tags, |&(key, _)| key);
         tags.dedup_by(|(a, _), (b, _)| a == b);
         tags.into_iter().map(|(key, value)| (key.to_owned(), Value::from(to_value_ref(value)))).collect()
     }
@@ -444,9 +710,7 @@ impl MvtFeature<'_> {
     /// through [`fixup_polygons`].
     pub(crate) fn geometry(&self) -> Result<GeometryCollection, TileError> {
         let scale = EXTENT as f32 / self.layer.extent() as f32;
-        let lines = GeometryCollection::from(
-            decode_geometry(self.feature.geometry_commands(), scale).map_err(TileError::Geometry)?,
-        );
+        let lines = GeometryCollection::from(decode_geometry(self.feature.geometry_commands(), scale)?);
         Ok(
             if self.layer.version() < 2
                 && self.feature.geom_type_value().and_then(MvtGeometryType::from_i32) == Some(MvtGeometryType::Polygon)
@@ -477,7 +741,7 @@ fn to_value_ref(value: MvtValueRef<'_>) -> ValueRef<'_> {
 /// the ring's first point, and no commands give one empty ring. Fails for
 /// an unknown command, a command short of its parameters, or a coordinate
 /// outside the `i16` range.
-fn decode_geometry(mut commands: impl Iterator<Item = u32>, scale: f32) -> Result<Vec<Vec<Point<i16>>>, String> {
+fn decode_geometry(mut commands: impl Iterator<Item = u32>, scale: f32) -> Result<Vec<Vec<Point<i16>>>, TileError> {
     #[derive(Clone, Copy, PartialEq, Eq)]
     #[repr(u32)]
     enum MvtCommand {
@@ -516,7 +780,7 @@ fn decode_geometry(mut commands: impl Iterator<Item = u32>, scale: f32) -> Resul
                 }
                 for _ in 0..count {
                     let (Some(dx), Some(dy)) = (commands.next(), commands.next()) else {
-                        return Err("geometry command parameters past the end".to_owned());
+                        return Err(TileError::geometry("geometry command parameters past the end"));
                     };
                     if id == MvtCommand::MoveTo && !ring.is_empty() {
                         rings.push(std::mem::take(&mut ring));
@@ -526,7 +790,7 @@ fn decode_geometry(mut commands: impl Iterator<Item = u32>, scale: f32) -> Resul
                     let px = (x as f32 * scale).round();
                     let py = (y as f32 * scale).round();
                     if px > max || px < min || py > max || py < min {
-                        return Err("geometry coordinates outside the i16 range".to_owned());
+                        return Err(TileError::geometry("geometry coordinates outside the i16 range"));
                     }
                     // A NaN scale passes the range check and becomes 0.
                     ring.push(Point::new(px as i16, py as i16));
@@ -537,7 +801,7 @@ fn decode_geometry(mut commands: impl Iterator<Item = u32>, scale: f32) -> Resul
                     ring.push(first);
                 }
             }
-            None => return Err("unknown command".to_owned()),
+            None => return Err(TileError::geometry("unknown command")),
         }
     }
     rings.push(ring);
@@ -593,9 +857,69 @@ mod tests {
 
     #[test]
     fn rejects_malformed_commands() {
-        let error = |commands: &[u32], scale| decode_geometry(commands.iter().copied(), scale).unwrap_err();
+        let error = |commands: &[u32], scale| decode_geometry(commands.iter().copied(), scale).unwrap_err().to_string();
         assert_eq!(error(&[3], 1.0), "unknown command");
         assert_eq!(error(&[17, 2, 4, 2], 1.0), "geometry command parameters past the end");
         assert_eq!(error(&[9, 2, 0], 40000.0), "geometry coordinates outside the i16 range");
+    }
+
+    #[test]
+    fn compact_mvt_matches_fast_mvt_on_fixture() {
+        let bytes: &[u8] = &MVT;
+        let ref_reader = fast_mvt::MvtLazyReader::new(bytes).unwrap();
+        let cmp_reader = super::compact_mvt::MvtLazyReader::new(bytes).unwrap();
+        let ref_layers: Vec<_> = ref_reader.layers().collect();
+        let cmp_layers: Vec<_> = cmp_reader.layers().collect();
+        assert_eq!(cmp_layers.len(), ref_layers.len());
+        for (rl, cl) in ref_layers.iter().zip(&cmp_layers) {
+            assert_eq!(cl.name(), rl.name());
+            assert_eq!(cl.data(), rl.data());
+            let rdec = MvtLazyLayer::decode(rl.data()).unwrap();
+            let cdec = super::compact_mvt::MvtLazyLayer::decode(cl.data()).unwrap();
+            assert_eq!(cdec.name(), rdec.name());
+            assert_eq!(cdec.version(), rdec.version());
+            assert_eq!(cdec.extent(), rdec.extent());
+            assert_eq!(cdec.keys(), rdec.keys());
+            assert_eq!(cdec.values().len(), rdec.values().len());
+            assert_eq!(cdec.feature_count(), rdec.feature_count());
+            assert_eq!(cdec.features().count(), rdec.feature_count());
+            for i in 0..rdec.feature_count() {
+                let rf = rdec.feature(i).unwrap().unwrap();
+                let cf = cdec.feature(i).unwrap().unwrap();
+                assert_eq!(cf.id(), rf.id());
+                assert_eq!(cf.geom_type_value(), rf.geom_type_value());
+                assert_eq!(cf.tags().collect::<Vec<_>>(), rf.tags().collect::<Vec<_>>());
+                assert_eq!(cf.geometry_commands().collect::<Vec<_>>(), rf.geometry_commands().collect::<Vec<_>>());
+                let rprops: Vec<_> = rf
+                    .properties()
+                    .map(|r| {
+                        let (k, v) = r.unwrap();
+                        (k, super::to_value_ref(v))
+                    })
+                    .collect();
+                let cprops: Vec<_> = cf
+                    .properties()
+                    .map(|r| {
+                        let (k, v) = r.unwrap();
+                        let vr = match v {
+                            super::compact_mvt::MvtValueRef::String(s) => mln_style::feature::ValueRef::String(s),
+                            super::compact_mvt::MvtValueRef::Float(f) => {
+                                mln_style::feature::ValueRef::Double(f64::from(f))
+                            }
+                            super::compact_mvt::MvtValueRef::Double(d) => mln_style::feature::ValueRef::Double(d),
+                            super::compact_mvt::MvtValueRef::Int(n) | super::compact_mvt::MvtValueRef::SInt(n) => {
+                                mln_style::feature::ValueRef::Int(n)
+                            }
+                            super::compact_mvt::MvtValueRef::UInt(u) => mln_style::feature::ValueRef::Uint(u),
+                            super::compact_mvt::MvtValueRef::Bool(b) => mln_style::feature::ValueRef::Bool(b),
+                            super::compact_mvt::MvtValueRef::Null => mln_style::feature::ValueRef::Null,
+                        };
+                        (k, vr)
+                    })
+                    .collect();
+                assert_eq!(cprops, rprops);
+            }
+        }
+        assert!(super::compact_mvt::MvtLazyReader::new(&bytes[..bytes.len() / 2]).is_err());
     }
 }

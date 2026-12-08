@@ -14,9 +14,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use mln_style::error::Error;
-use parking_lot::Mutex;
 
 use crate::exec::event_queue::Waker;
+use crate::exec::sync::Mutex;
 use crate::render::update_parameters::UpdateParameters;
 
 /// An update that a slot published.
@@ -133,7 +133,7 @@ impl UpdateSlot {
         let shown = {
             let mut state = self.shared.state.lock();
             if state.group_depth == 0 {
-                return Err(Error::invalid_state("the map has no open command group"));
+                return Err(crate::eng_err!(InvalidState, "the map has no open command group"));
             }
             state.group_depth -= 1;
             Self::show_held(&mut state)
@@ -239,8 +239,13 @@ impl UpdateReader {
     /// unlocked, and schedules the reader's work rather than drawing there.
     pub fn set_waker(&self, waker: Option<Waker>) {
         let mut wakers = self.shared.wakers.lock();
-        wakers.retain(|(id, _)| *id != self.id);
-        if let Some(waker) = waker {
+        if let Some(pos) = wakers.iter().position(|(id, _)| *id == self.id) {
+            if let Some(waker) = waker {
+                wakers[pos].1 = waker;
+            } else {
+                wakers.swap_remove(pos);
+            }
+        } else if let Some(waker) = waker {
             wakers.push((self.id, waker));
         }
     }

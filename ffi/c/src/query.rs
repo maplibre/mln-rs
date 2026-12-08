@@ -10,7 +10,7 @@ use mln_style::filter::Filter;
 
 use crate::abi::{self, Fields};
 use crate::buffer::LentText;
-use crate::completion::CompletionValue;
+use crate::completion::{self, CompletionValue, ErasedCompletionValue};
 use crate::error::Error;
 use crate::generated::abi::{KNOWN_RENDERED_FEATURE_QUERY_OPTION_FIELDS, KNOWN_SOURCE_FEATURE_QUERY_OPTION_FIELDS};
 use crate::generated::types::{
@@ -20,7 +20,9 @@ use crate::generated::types::{
     mln_render_session, mln_rendered_feature, mln_rendered_feature_query_options, mln_rendered_query_geometry,
     mln_screen_point, mln_source_feature, mln_source_feature_query_options, mln_status,
 };
-use crate::{buffer, parse_thread, render_session};
+#[cfg(not(target_family = "wasm"))]
+use crate::parse_thread;
+use crate::{buffer, render_session};
 
 fn point(point: mln_screen_point) -> ScreenCoordinate {
     ScreenCoordinate::new(point.x, point.y)
@@ -33,6 +35,7 @@ fn point(point: mln_screen_point) -> ScreenCoordinate {
 ///
 /// `geometry` is null or points to a readable struct of the size it
 /// declares, whose line string points are valid.
+#[inline(never)]
 unsafe fn geometry(geometry: *const mln_rendered_query_geometry) -> Result<RenderedQueryGeometry, Error> {
     // SAFETY: the caller's contract.
     let geometry = unsafe { abi::read_sized(geometry) }?;
@@ -47,16 +50,20 @@ unsafe fn geometry(geometry: *const mln_rendered_query_geometry) -> Result<Rende
             MLN_RENDERED_QUERY_GEOMETRY_TYPE_LINE_STRING => {
                 let line = geometry.data.line_string;
                 if line.point_count == 0 {
-                    return Err(Error::invalid_argument("query line string must contain points"));
+                    return Err(crate::error::c_err!(InvalidArgument, "query line string must contain points"));
                 }
                 if line.points.is_null() {
-                    return Err(Error::invalid_argument("query line string points must not be null"));
+                    return Err(crate::error::c_err!(InvalidArgument, "query line string points must not be null"));
                 }
                 // SAFETY: non-null, and the caller's contract.
                 let points = core::slice::from_raw_parts(line.points, line.point_count);
-                RenderedQueryGeometry::LineString(points.iter().copied().map(point).collect())
+                let mut out = Vec::with_capacity(points.len());
+                for &p in points {
+                    out.push(point(p));
+                }
+                RenderedQueryGeometry::LineString(out)
             }
-            _ => return Err(Error::invalid_argument("rendered query geometry type is invalid")),
+            _ => return Err(crate::error::c_err!(InvalidArgument, "rendered query geometry type is invalid")),
         }
     })
 }
@@ -67,25 +74,47 @@ unsafe fn geometry(geometry: *const mln_rendered_query_geometry) -> Result<Rende
 ///
 /// `views` is null or points to `count` readable views, each valid for
 /// [`buffer::text`].
+#[inline]
 unsafe fn texts(views: *const mln_buffer_view, count: usize, name: &str) -> Result<Vec<String>, Error> {
+    #[cfg(target_family = "wasm")]
+    let _ = name;
+    // SAFETY: the caller's contract.
+    unsafe {
+        texts_inner(
+            views,
+            count,
+            #[cfg(not(target_family = "wasm"))]
+            name,
+        )
+    }
+}
+
+#[inline(never)]
+unsafe fn texts_inner(
+    views: *const mln_buffer_view,
+    count: usize,
+    #[cfg(not(target_family = "wasm"))] name: &str,
+) -> Result<Vec<String>, Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
     if count == 0 {
         return Ok(Vec::new());
     }
     if views.is_null() {
-        return Err(Error::invalid_argument(format!("{name} must not be null")));
+        return Err(crate::error::c_fmt!(InvalidArgument, "{name} must not be null"));
     }
     // SAFETY: non-null, and the caller's contract.
     let views = unsafe { core::slice::from_raw_parts(views, count) };
-    views
-        .iter()
-        .map(|view| {
-            if view.data.is_null() && view.size != 0 {
-                return Err(Error::invalid_argument(format!("{name} has a view without bytes")));
-            }
-            // SAFETY: the caller's contract.
-            unsafe { buffer::text(*view, name) }.map(str::to_owned)
-        })
-        .collect()
+    let mut out = Vec::with_capacity(views.len());
+    for view in views {
+        #[cfg(not(target_family = "wasm"))]
+        if view.data.is_null() && view.size != 0 {
+            return Err(crate::error::c_fmt!(InvalidArgument, "{name} has a view without bytes"));
+        }
+        // SAFETY: the caller's contract.
+        out.push(unsafe { buffer::text(*view, name) }?.to_owned());
+    }
+    Ok(out)
 }
 
 /// The filter that a caller's JSON names, parsed against `functions` on the
@@ -94,21 +123,30 @@ unsafe fn texts(views: *const mln_buffer_view, count: usize, name: &str) -> Resu
 /// # Safety
 ///
 /// As for [`buffer::text`].
+#[inline(never)]
 unsafe fn filter(view: mln_buffer_view, functions: &Arc<Functions>) -> Result<Option<Filter>, Error> {
     // SAFETY: the caller's contract.
     let json = unsafe { buffer::text(view, "query filter") }?;
     if json.is_empty() {
         return Ok(None);
     }
-    let (json, functions) = (json.to_owned(), Arc::clone(functions));
-    parse_thread::run(move || {
-        let document: serde_json::Value = serde_json::from_str(&json)
-            .map_err(|error| Error::invalid_argument(format!("query filter is not valid JSON: {error}")))?;
+    let parse = |json: &str, functions: &Arc<Functions>| {
+        let document = mln_style::conversion::json_write::parse_borrowed(json)
+            .map_err(|error| crate::error::c_fmt!(InvalidArgument, "query filter is not valid JSON: {error}"))?;
         let mut error = mln_style::conversion::Error::default();
-        mln_style::filter::convert_filter(&mln_style::conversion::Convertible::from(&document), &functions, &mut error)
+        mln_style::filter::convert_filter(&mln_style::conversion::Convertible::from(&document), functions, &mut error)
             .map(Some)
-            .ok_or_else(|| Error::invalid_argument(format!("query filter is invalid: {}", error.message)))
-    })?
+            .ok_or_else(|| crate::error::c_fmt!(InvalidArgument, "query filter is invalid: {}", error.message))
+    };
+    #[cfg(target_family = "wasm")]
+    {
+        parse(json, functions)
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let (json, functions) = (json.to_owned(), Arc::clone(functions));
+        parse_thread::run(move || parse(&json, &functions))?
+    }
 }
 
 /// The options that `options` names, its filter parsed against `functions`.
@@ -117,6 +155,7 @@ unsafe fn filter(view: mln_buffer_view, functions: &Arc<Functions>) -> Result<Op
 ///
 /// `options` is null or points to a readable struct of the size it
 /// declares, whose views are valid.
+#[inline(never)]
 unsafe fn rendered_options(
     options: *const mln_rendered_feature_query_options,
     functions: &Arc<Functions>,
@@ -147,6 +186,7 @@ unsafe fn rendered_options(
 ///
 /// `options` is null or points to a readable struct of the size it
 /// declares, whose views are valid.
+#[inline(never)]
 unsafe fn source_options(
     options: *const mln_source_feature_query_options,
     functions: &Arc<Functions>,
@@ -176,44 +216,39 @@ unsafe fn source_options(
 /// # Safety
 ///
 /// As for [`buffer::text`].
+#[inline]
 unsafe fn source_id(view: mln_buffer_view) -> Result<String, Error> {
     // SAFETY: the caller's contract.
-    let source_id = unsafe { buffer::text(view, "source_id") }?;
-    if source_id.is_empty() {
-        return Err(Error::invalid_argument("source_id must not be empty"));
-    }
-    Ok(source_id.to_owned())
+    unsafe { crate::style::required_text(view, "source_id") }
 }
 
 fn feature_json(feature: &mln_engine::tile::feature::Feature) -> LentText {
-    LentText::new(&geojson::Feature::from(&feature.to_geojson_feature()).to_string())
+    LentText::new(&mln_style::conversion::json_write::feature_to_geojson_string(&feature.to_geojson_feature()))
 }
 
 /// The texts of rendered features, which their result lends.
 struct RenderedFeatures(Vec<[LentText; 5]>);
 
 impl RenderedFeatures {
+    #[inline(never)]
     fn new(features: &[mln_engine::tile::feature::Feature]) -> Self {
-        Self(
-            features
-                .iter()
-                .map(|feature| {
-                    let state = if feature.state.is_empty() {
-                        LentText::default()
-                    } else {
-                        let state = mln_style::feature::Value::Object(feature.state.clone());
-                        LentText::new(&mln_style::conversion::value_to_json(&state).to_string())
-                    };
-                    [
-                        feature_json(feature),
-                        LentText::new(&feature.layer),
-                        LentText::new(&feature.source),
-                        LentText::new(&feature.source_layer),
-                        state,
-                    ]
-                })
-                .collect(),
-        )
+        let mut out = Vec::with_capacity(features.len());
+        for feature in features {
+            let state = if feature.state.is_empty() {
+                LentText::default()
+            } else {
+                let state = mln_style::feature::Value::Object(feature.state.clone());
+                LentText::new(&mln_style::conversion::json_write::value_to_string(&state))
+            };
+            out.push([
+                feature_json(feature),
+                LentText::new(&feature.layer),
+                LentText::new(&feature.source),
+                LentText::new(&feature.source_layer),
+                state,
+            ]);
+        }
+        Self(out)
     }
 }
 
@@ -221,17 +256,16 @@ impl CompletionValue for RenderedFeatures {
     type Item = mln_rendered_feature;
 
     fn lend<R>(&self, f: impl FnOnce(&[mln_rendered_feature]) -> R) -> R {
-        let items: Vec<_> = self
-            .0
-            .iter()
-            .map(|[feature, layer_id, source_id, source_layer_id, state]| mln_rendered_feature {
+        let mut items = Vec::with_capacity(self.0.len());
+        for [feature, layer_id, source_id, source_layer_id, state] in &self.0 {
+            items.push(mln_rendered_feature {
                 feature: feature.view(),
                 layer_id: layer_id.view(),
                 source_id: source_id.view(),
                 source_layer_id: source_layer_id.view(),
                 state: state.view(),
-            })
-            .collect();
+            });
+        }
         f(&items)
     }
 }
@@ -243,26 +277,39 @@ impl CompletionValue for SourceFeatures {
     type Item = mln_source_feature;
 
     fn lend<R>(&self, f: impl FnOnce(&[mln_source_feature]) -> R) -> R {
-        let items: Vec<_> = self
-            .0
-            .iter()
-            .map(|[feature, source_layer_id]| mln_source_feature {
-                feature: feature.view(),
-                source_layer_id: source_layer_id.view(),
-            })
-            .collect();
+        let mut items = Vec::with_capacity(self.0.len());
+        for [feature, source_layer_id] in &self.0 {
+            items.push(mln_source_feature { feature: feature.view(), source_layer_id: source_layer_id.view() });
+        }
         f(&items)
     }
 }
 
+#[inline(never)]
+fn convert_rendered_features(boxed: completion::BoxedAny) -> Result<Option<Box<dyn ErasedCompletionValue>>, Error> {
+    completion::downcast_as::<Vec<mln_engine::tile::feature::Feature>, _>(boxed, |features| {
+        RenderedFeatures::new(&features)
+    })
+}
+
+#[inline(never)]
+fn convert_source_features(boxed: completion::BoxedAny) -> Result<Option<Box<dyn ErasedCompletionValue>>, Error> {
+    completion::downcast_as::<Vec<mln_engine::tile::feature::Feature>, _>(boxed, |features| {
+        let mut out = Vec::with_capacity(features.len());
+        for feature in &features {
+            out.push([feature_json(feature), LentText::new(&feature.source_layer)]);
+        }
+        SourceFeatures(out)
+    })
+}
+
 fn feature_collection(features: &[mln_style::feature::Feature<f64>]) -> LentText {
-    // Not `collect()`: geojson's `FromIterator` gives an empty collection the
-    // bounding box `[]`, which isn't valid GeoJSON.
-    let collection = geojson::FeatureCollection {
-        features: features.iter().map(geojson::Feature::from).collect(),
-        ..geojson::FeatureCollection::default()
-    };
-    LentText::new(&collection.to_string())
+    LentText::new(&mln_style::conversion::json_write::features_to_geojson_collection_string(features))
+}
+
+#[inline(never)]
+fn convert_feature_collection(boxed: completion::BoxedAny) -> Result<Option<Box<dyn ErasedCompletionValue>>, Error> {
+    completion::downcast_as::<Vec<mln_style::feature::Feature<f64>>, _>(boxed, |features| feature_collection(&features))
 }
 
 /// `mln_render_session_query_rendered_features()`.
@@ -288,7 +335,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_query_rendered_features(
                 session,
                 completion,
                 |session| session.query_rendered_features(geometry, options),
-                |features| RenderedFeatures::new(&features),
+                convert_rendered_features,
             )
         }
     })
@@ -317,14 +364,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_query_source_features(
                 session,
                 completion,
                 |session| session.query_source_features(source_id, options),
-                |features| {
-                    SourceFeatures(
-                        features
-                            .iter()
-                            .map(|feature| [feature_json(feature), LentText::new(&feature.source_layer)])
-                            .collect(),
-                    )
-                },
+                convert_source_features,
             )
         }
     })
@@ -352,7 +392,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_get_cluster_children(
                 session,
                 completion,
                 |session| session.cluster_children(source_id, cluster_id),
-                |features| feature_collection(&features),
+                convert_feature_collection,
             )
         }
     })
@@ -382,7 +422,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_get_cluster_leaves(
                 session,
                 completion,
                 |session| session.cluster_leaves(source_id, cluster_id, limit, offset),
-                |features| feature_collection(&features),
+                convert_feature_collection,
             )
         }
     })
@@ -410,7 +450,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_get_cluster_expansion_zoom(
                 session,
                 completion,
                 |session: &RenderSession| session.cluster_expansion_zoom(source_id, cluster_id),
-                u32::from,
+                |boxed| completion::downcast_as::<u8, _>(boxed, u32::from),
             )
         }
     })

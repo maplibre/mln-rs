@@ -16,8 +16,10 @@
 //! tear themselves down in exit handlers of their own. So a host ends every
 //! render session's graphics calls, with an abandon, before it exits.
 
+#[cfg(not(target_family = "wasm"))]
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(not(target_family = "wasm"))]
 static EXITING: AtomicBool = AtomicBool::new(false);
 
 /// Registers the exit handler that marks the start of process exit, once per
@@ -46,6 +48,14 @@ pub(crate) fn watch() {
 
 /// Whether the process has begun to exit, so that the library starts no host
 /// callback.
+#[inline]
 pub(crate) fn exiting() -> bool {
-    EXITING.load(Ordering::Acquire)
+    #[cfg(target_family = "wasm")]
+    {
+        false
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        EXITING.load(Ordering::Acquire)
+    }
 }

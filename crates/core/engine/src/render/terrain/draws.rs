@@ -147,8 +147,15 @@ impl TerrainDraws {
                 *set = Some(StackDraws::default());
             }
         }
-        for stack in self.stacks.iter_mut().chain(&mut self.depth).chain(&mut self.ground) {
-            stack.tiles.set_tiles(cover.tiles.iter().map(|tile| tile.id));
+        let set_tiles = |stack: &mut StackDraws| stack.tiles.set_tiles(cover.tiles.iter().map(|tile| tile.id));
+        for stack in &mut self.stacks {
+            set_tiles(stack);
+        }
+        if let Some(stack) = &mut self.depth {
+            set_tiles(stack);
+        }
+        if let Some(stack) = &mut self.ground {
+            set_tiles(stack);
         }
         for (index, tile) in cover.tiles.iter().enumerate() {
             let bound = tile.dem.and_then(|(id, coords)| Some((dems.dem(&id)?, coords)));
@@ -172,9 +179,9 @@ impl TerrainDraws {
             let surface_mesh = mesh(&mut self.meshes, context, surface.skirts, poles);
             let ground_mesh = self.ground.is_some().then(|| mesh(&mut self.meshes, context, false, poles));
             let meshes = &self.meshes;
-            for (set, draws) in sets(&mut self.stacks, &mut self.depth, &mut self.ground) {
+            let mut push_tile_set = |set: Set, draws: &mut StackDraws| {
                 let Some(entry) = draws.tiles.entry(&tile.id) else {
-                    continue;
+                    return;
                 };
                 // Where a stack draws nothing in the tile, it has no drape
                 // and no draw, but the first stack's draw writes the depth
@@ -183,7 +190,7 @@ impl TerrainDraws {
                 let mut drape_coords = [1.0, 0.0, 0.0, 0.0];
                 let draw = if matches!(set, Set::Ground) {
                     let Some(mesh) = ground_mesh.map(|index| &meshes[index]) else {
-                        continue;
+                        return;
                     };
                     let mesh = || mesh_objects(context, &depth_shader, ColorMode::unblended(), mesh, cull_face_mode);
                     entry.value.get_or_insert_with(mesh)
@@ -196,7 +203,7 @@ impl TerrainDraws {
                     };
                     let Some((drape, coords)) = drape else {
                         *entry.value = None;
-                        continue;
+                        return;
                     };
                     let drape = drape.clone();
                     drape_coords = coords;
@@ -229,12 +236,30 @@ impl TerrainDraws {
                 } else {
                     draws.frame.push_at(draw, tile.id, &projection, frame_draw, (drawable, light.unwrap_or_default()));
                 }
+            };
+            for (stack, draws) in self.stacks.iter_mut().enumerate() {
+                push_tile_set(Set::Stack(stack), draws);
+            }
+            if let Some(draws) = &mut self.depth {
+                push_tile_set(Set::Depth, draws);
+            }
+            if let Some(draws) = &mut self.ground {
+                push_tile_set(Set::Ground, draws);
             }
         }
         let surface_ubo = TerrainSurfaceUBO::new(&surface.props, &fog);
-        for (set, StackDraws { frame, .. }) in sets(&mut self.stacks, &mut self.depth, &mut self.ground) {
+        let mut finish_set = |set: Set, StackDraws { frame, .. }: &mut StackDraws| {
             let light = set.stack().and_then(|stack| lights.light(stack)).map(|light| light.props).unwrap_or_default();
             frame.block(&surface_ubo).block(&light).finish(gpu, context, None, []);
+        };
+        for (stack, draws) in self.stacks.iter_mut().enumerate() {
+            finish_set(Set::Stack(stack), draws);
+        }
+        if let Some(draws) = &mut self.depth {
+            finish_set(Set::Depth, draws);
+        }
+        if let Some(draws) = &mut self.ground {
+            finish_set(Set::Ground, draws);
         }
     }
 
@@ -261,7 +286,7 @@ impl TerrainDraws {
             .map(|program| context.shader_key(program, Uniforms::default(), variant));
         if let Err(error) = shaders.iter().try_for_each(|shader| context.shader(gpu, shader).map(|_| ())) {
             self.failed = true;
-            tracing::warn!(target: log_target::RENDER, error = %error, "Terrain draws nothing on this backend");
+            crate::log_warn!(target: log_target::RENDER, error = %error, "Terrain draws nothing on this backend");
             return None;
         }
         Some(self.shaders.insert((variant, shaders)).1.clone())
@@ -269,7 +294,13 @@ impl TerrainDraws {
 
     /// Uploads the meshes of the frame's draws.
     pub(crate) fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context) {
-        for StackDraws { frame, .. } in self.stacks.iter_mut().chain(&mut self.depth).chain(&mut self.ground) {
+        for StackDraws { frame, .. } in &mut self.stacks {
+            frame.upload(gpu, context, None);
+        }
+        if let Some(StackDraws { frame, .. }) = &mut self.depth {
+            frame.upload(gpu, context, None);
+        }
+        if let Some(StackDraws { frame, .. }) = &mut self.ground {
             frame.upload(gpu, context, None);
         }
     }
@@ -324,19 +355,6 @@ impl Set {
             Set::Depth | Set::Ground => None,
         }
     }
-}
-
-/// The sets of draws: each of `stacks`, then `depth` and `ground` where the
-/// frame has them.
-fn sets<'a>(
-    stacks: &'a mut [StackDraws],
-    depth: &'a mut Option<StackDraws>,
-    ground: &'a mut Option<StackDraws>,
-) -> impl Iterator<Item = (Set, &'a mut StackDraws)> {
-    let stacks = stacks.iter_mut().enumerate().map(|(stack, draws)| (Set::Stack(stack), draws));
-    stacks
-        .chain(depth.iter_mut().map(|draws| (Set::Depth, draws)))
-        .chain(ground.iter_mut().map(|draws| (Set::Ground, draws)))
 }
 
 /// The variant of the surface's shader in `view`: the globe's while it

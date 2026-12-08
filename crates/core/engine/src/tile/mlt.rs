@@ -7,9 +7,10 @@
 //
 // A tile mlt-core can't decode is logged and reads as a tile without layers.
 
+#[cfg(not(target_family = "wasm"))]
 use std::cell::Cell;
 use std::ops::Range;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use mln_style::constants::EXTENT;
 use mln_style::feature::{
@@ -20,9 +21,11 @@ use mln_style::hash::HashMap;
 use mln_style::sources::tileset::PromoteId;
 use mlt_core::{GeometryType, GeometryValues, ParsedLayer01, ParsedProperty};
 
+use crate::exec::sync::OnceLock;
 use crate::log_target;
 use crate::tile::TileError;
-use crate::tile::tile_data::FeatureGroups;
+#[cfg(not(target_family = "wasm"))]
+use crate::tile::tile_data::{FeatureGroups, GroupBuilder};
 
 /// A single layer's framed byte range in an MLT tile and its lazily decoded
 /// columns.
@@ -75,7 +78,7 @@ impl MltTile {
     fn slots(&self) -> &[LayerSlot] {
         self.0.slots.get_or_init(|| {
             index_layers(&self.0.bytes).unwrap_or_else(|e| {
-                tracing::warn!(target: log_target::PARSE_TILE, error = %e, "MLT parse failed");
+                crate::log_warn!(target: log_target::PARSE_TILE, error = %e, "MLT parse failed");
                 Vec::new()
             })
         })
@@ -95,7 +98,7 @@ impl MltTile {
             .get_or_init(|| match decode_layer(&self.0.bytes[slot.bytes.clone()]) {
                 Ok(layer) => Some(layer),
                 Err(e) => {
-                    tracing::warn!(target: log_target::PARSE_TILE, error = %e, "MLT parse failed");
+                    crate::log_warn!(target: log_target::PARSE_TILE, error = %e, "MLT parse failed");
                     None
                 }
             })
@@ -126,35 +129,66 @@ fn read_varint_u32(bytes: &[u8]) -> Option<(u32, usize)> {
 
 /// Scans layer framing headers and records each Tag01 layer's name and byte
 /// range without parsing column headers or decompressing any streams.
-fn index_layers(data: &[u8]) -> Result<Vec<LayerSlot>, String> {
+#[cfg_attr(target_family = "wasm", inline(never))]
+fn index_layers(data: &[u8]) -> Result<Vec<LayerSlot>, &'static str> {
+    #[cfg(target_family = "wasm")]
+    const ERR: &str = "MLT";
     let mut slots = Vec::new();
     let mut pos = 0usize;
     while pos < data.len() {
         let start = pos;
-        let (size, varint_len) =
-            read_varint_u32(&data[pos..]).ok_or_else(|| "truncated MLT layer header".to_owned())?;
-        let body_len = size.checked_sub(1).ok_or_else(|| "zero MLT layer size".to_owned())? as usize;
-        let tag_pos = pos.checked_add(varint_len).ok_or_else(|| "MLT layer size overflow".to_owned())?;
-        let body_start = tag_pos.checked_add(1).ok_or_else(|| "MLT layer size overflow".to_owned())?;
-        let end = body_start
-            .checked_add(body_len)
-            .filter(|&end| end <= data.len())
-            .ok_or_else(|| "MLT layer size out of bounds".to_owned())?;
+        #[cfg(target_family = "wasm")]
+        let (size, varint_len) = read_varint_u32(&data[pos..]).ok_or(ERR)?;
+        #[cfg(not(target_family = "wasm"))]
+        let (size, varint_len) = read_varint_u32(&data[pos..]).ok_or("truncated MLT layer header")?;
+        #[cfg(target_family = "wasm")]
+        let body_len = size.checked_sub(1).ok_or(ERR)? as usize;
+        #[cfg(not(target_family = "wasm"))]
+        let body_len = size.checked_sub(1).ok_or("zero MLT layer size")? as usize;
+        #[cfg(target_family = "wasm")]
+        let tag_pos = pos.checked_add(varint_len).ok_or(ERR)?;
+        #[cfg(not(target_family = "wasm"))]
+        let tag_pos = pos.checked_add(varint_len).ok_or("MLT layer size overflow")?;
+        #[cfg(target_family = "wasm")]
+        let body_start = tag_pos.checked_add(1).ok_or(ERR)?;
+        #[cfg(not(target_family = "wasm"))]
+        let body_start = tag_pos.checked_add(1).ok_or("MLT layer size overflow")?;
+        #[cfg(target_family = "wasm")]
+        let end = body_start.checked_add(body_len).filter(|&end| end <= data.len()).ok_or(ERR)?;
+        #[cfg(not(target_family = "wasm"))]
+        let end =
+            body_start.checked_add(body_len).filter(|&end| end <= data.len()).ok_or("MLT layer size out of bounds")?;
         let tag = data[tag_pos];
         if tag >= 0x80 {
-            return Err("invalid MLT layer tag".to_owned());
+            #[cfg(target_family = "wasm")]
+            return Err(ERR);
+            #[cfg(not(target_family = "wasm"))]
+            return Err("invalid MLT layer tag");
         }
         if tag == 1 {
             let body = &data[body_start..end];
-            let (name_len, name_varint_len) =
-                read_varint_u32(body).ok_or_else(|| "truncated MLT layer name".to_owned())?;
+            #[cfg(target_family = "wasm")]
+            let (name_len, name_varint_len) = read_varint_u32(body).ok_or(ERR)?;
+            #[cfg(not(target_family = "wasm"))]
+            let (name_len, name_varint_len) = read_varint_u32(body).ok_or("truncated MLT layer name")?;
+            #[cfg(target_family = "wasm")]
+            let name_end =
+                name_varint_len.checked_add(name_len as usize).filter(|&end| end <= body.len()).ok_or(ERR)?;
+            #[cfg(not(target_family = "wasm"))]
             let name_end = name_varint_len
                 .checked_add(name_len as usize)
                 .filter(|&end| end <= body.len())
-                .ok_or_else(|| "truncated MLT layer name".to_owned())?;
-            let name = std::str::from_utf8(&body[name_varint_len..name_end]).map_err(|e| e.to_string())?;
+                .ok_or("truncated MLT layer name")?;
+            #[cfg(target_family = "wasm")]
+            let name = std::str::from_utf8(&body[name_varint_len..name_end]).map_err(|_| ERR)?;
+            #[cfg(not(target_family = "wasm"))]
+            let name =
+                std::str::from_utf8(&body[name_varint_len..name_end]).map_err(|_| "invalid UTF-8 in MLT layer name")?;
             if name.is_empty() {
-                return Err("missing MLT layer name".to_owned());
+                #[cfg(target_family = "wasm")]
+                return Err(ERR);
+                #[cfg(not(target_family = "wasm"))]
+                return Err("missing MLT layer name");
             }
             slots.push(LayerSlot { name: name.to_owned(), bytes: start..end, decoded: OnceLock::new() });
         }
@@ -163,6 +197,7 @@ fn index_layers(data: &[u8]) -> Result<Vec<LayerSlot>, String> {
     Ok(slots)
 }
 
+#[cfg(not(target_family = "wasm"))]
 thread_local! {
     /// Per-thread `mlt_core::Decoder` whose scratch buffers are reused across
     /// layer decodes while resetting the memory budget each call.
@@ -171,24 +206,46 @@ thread_local! {
 
 /// Decodes a single framed Tag01 layer slice.
 fn decode_layer(bytes: &[u8]) -> Result<Layer, String> {
+    #[cfg(target_family = "wasm")]
+    let error = |_: mlt_core::MltError| "MLT decode failed".to_owned();
+    #[cfg(not(target_family = "wasm"))]
     let error = |e: mlt_core::MltError| e.to_string();
     let mut parser = mlt_core::Parser::default();
     let mut layers = parser.parse_layers(bytes).map_err(error)?;
     let Some(mlt_core::Layer::Tag01(layer)) = layers.pop() else {
         return Err("missing MLT layer".to_owned());
     };
+    #[cfg(target_family = "wasm")]
+    {
+        let mut decoder = mlt_core::Decoder::default();
+        let mut parsed = layer.decode_all(&mut decoder).map_err(error)?;
+        Layer::new(&mut parsed)
+    }
+    #[cfg(not(target_family = "wasm"))]
     MLT_DECODER.with(|cell| {
         let mut decoder = cell.take();
         decoder.reset_budget();
-        let result = layer.decode_all(&mut decoder).map_err(error).and_then(|parsed| Layer::new(&parsed));
+        let result = layer.decode_all(&mut decoder).map_err(error).and_then(|mut parsed| Layer::new(&mut parsed));
         cell.set(decoder);
         result
     })
 }
 
+/// Packs `is_present(0..feature_count)` into a `u64` bitmask.
+#[cfg_attr(target_family = "wasm", inline(never))]
+fn build_presence(feature_count: usize, is_present: &dyn Fn(usize) -> bool) -> Box<[u64]> {
+    let mut present = vec![0u64; feature_count.div_ceil(64)];
+    for i in 0..feature_count {
+        if is_present(i) {
+            present[i / 64] |= 1u64 << (i % 64);
+        }
+    }
+    present.into_boxed_slice()
+}
+
 /// Compact per-feature storage for a scalar column: avoids `Option<T>` padding
-/// and preserves native element widths (`i8`/`u8`/`i32`/`u32`/`f32`) instead
-/// of widening to 16-byte `Option<i64/u64/f64>`.
+/// and stores raw unsigned bit patterns at native widths (`u8`, `u32`, `u64`)
+/// so all eight scalar types share three storage instantiations.
 enum PresentVec<T: Copy> {
     All(Box<[T]>),
     Optional {
@@ -199,19 +256,23 @@ enum PresentVec<T: Copy> {
 }
 
 impl<T: Copy + Default> PresentVec<T> {
-    fn from_present(dense: &[T], feature_count: usize, iter: impl Iterator<Item = Option<T>>) -> Self {
+    #[cfg_attr(target_family = "wasm", inline(never))]
+    fn from_present(dense: &[T], feature_count: usize, is_present: &dyn Fn(usize) -> bool) -> Self {
         if dense.len() == feature_count {
             return PresentVec::All(dense.into());
         }
+        let present = build_presence(feature_count, is_present);
         let mut values = vec![T::default(); feature_count];
-        let mut present = vec![0u64; feature_count.div_ceil(64)];
-        for (i, value) in iter.enumerate() {
-            if let Some(value) = value {
-                values[i] = value;
-                present[i / 64] |= 1u64 << (i % 64);
+        let mut d = 0usize;
+        for (i, slot) in values.iter_mut().enumerate() {
+            if (present[i / 64] >> (i % 64)) & 1 != 0
+                && let Some(&value) = dense.get(d)
+            {
+                *slot = value;
+                d += 1;
             }
         }
-        PresentVec::Optional { values: values.into_boxed_slice(), present: present.into_boxed_slice() }
+        PresentVec::Optional { values: values.into_boxed_slice(), present }
     }
 
     #[inline]
@@ -229,18 +290,37 @@ impl<T: Copy + Default> PresentVec<T> {
 /// Sentinel span start marking an absent string value.
 const ABSENT_SPAN: u32 = u32::MAX;
 
+#[derive(Clone, Copy)]
+enum Kind4 {
+    I32,
+    U32,
+    F32,
+}
+
+#[derive(Clone, Copy)]
+enum Kind8 {
+    I64,
+    U64,
+    F64,
+}
+
 /// A property column: each feature's value, `None` for an absent one.
 enum Values {
     /// 0 = absent, 1 = false, 2 = true.
     Bool(Box<[u8]>),
-    I8(PresentVec<i8>),
-    U8(PresentVec<u8>),
-    I32(PresentVec<i32>),
-    U32(PresentVec<u32>),
-    I64(PresentVec<i64>),
-    U64(PresentVec<u64>),
-    F32(PresentVec<f32>),
-    F64(PresentVec<f64>),
+    #[cfg(not(target_family = "wasm"))]
+    B1 {
+        signed: bool,
+        data: PresentVec<u8>,
+    },
+    B4 {
+        kind: Kind4,
+        data: PresentVec<u32>,
+    },
+    B8 {
+        kind: Kind8,
+        data: PresentVec<u64>,
+    },
     /// Strings back to back (possibly shared across `SharedDict` children),
     /// and each feature's byte range (`(ABSENT_SPAN, 0)` for absent).
     Str {
@@ -248,6 +328,7 @@ enum Values {
         spans: Box<[(u32, u32)]>,
         /// True when `spans` point into a deduplicated `SharedDict` corpus,
         /// so `(start, end)` already acts as a direct value code.
+        #[cfg(not(target_family = "wasm"))]
         shared_dict: bool,
     },
     /// Dictionary-coded string column: unique entries back to back, entry
@@ -260,33 +341,48 @@ enum Values {
 }
 
 impl Values {
-    fn from_bools(dense: &[bool], feature_count: usize, iter: impl Iterator<Item = Option<bool>>) -> Values {
-        let packed: Box<[u8]> = if dense.len() == feature_count {
-            dense.iter().map(|&b| if b { 2 } else { 1 }).collect()
+    #[cfg_attr(target_family = "wasm", inline(never))]
+    fn from_bools(dense: &[bool], feature_count: usize, is_present: &dyn Fn(usize) -> bool) -> Values {
+        let mut packed = Vec::with_capacity(feature_count);
+        if dense.len() == feature_count {
+            for &b in dense {
+                packed.push(if b { 2 } else { 1 });
+            }
         } else {
-            iter.map(|v| match v {
-                None => 0,
-                Some(false) => 1,
-                Some(true) => 2,
-            })
-            .collect()
-        };
-        Values::Bool(packed)
+            let mut d = 0usize;
+            for i in 0..feature_count {
+                if is_present(i) {
+                    let b = dense.get(d).copied().unwrap_or(false);
+                    d += 1;
+                    packed.push(if b { 2 } else { 1 });
+                } else {
+                    packed.push(0);
+                }
+            }
+        }
+        Values::Bool(packed.into_boxed_slice())
     }
 
     fn plain_strings<'a>(len: usize, get: impl Fn(usize) -> Option<&'a str>) -> Values {
         let mut data = String::new();
-        let spans: Box<[(u32, u32)]> = (0..len)
-            .map(|i| match get(i) {
+        let mut spans = Vec::with_capacity(len);
+        for i in 0..len {
+            let span = match get(i) {
                 Some(s) => {
                     let start = data.len() as u32;
                     data.push_str(s);
                     (start, data.len() as u32)
                 }
                 None => (ABSENT_SPAN, 0),
-            })
-            .collect();
-        Values::Str { data: Arc::from(data), spans, shared_dict: false }
+            };
+            spans.push(span);
+        }
+        Values::Str {
+            data: Arc::from(data),
+            spans: spans.into_boxed_slice(),
+            #[cfg(not(target_family = "wasm"))]
+            shared_dict: false,
+        }
     }
 
     fn dict_strings<'a>(entries_iter: impl ExactSizeIterator<Item = &'a str>, codes: &[u32]) -> Values {
@@ -309,14 +405,20 @@ impl Values {
                 2 => Some(ValueRef::Bool(true)),
                 _ => None,
             },
-            Values::I8(v) => v.get(i).map(|x| ValueRef::Int(i64::from(x))),
-            Values::U8(v) => v.get(i).map(|x| ValueRef::Uint(u64::from(x))),
-            Values::I32(v) => v.get(i).map(|x| ValueRef::Int(i64::from(x))),
-            Values::U32(v) => v.get(i).map(|x| ValueRef::Uint(u64::from(x))),
-            Values::I64(v) => v.get(i).map(ValueRef::Int),
-            Values::U64(v) => v.get(i).map(ValueRef::Uint),
-            Values::F32(v) => v.get(i).map(|x| ValueRef::Double(f64::from(x))),
-            Values::F64(v) => v.get(i).map(ValueRef::Double),
+            #[cfg(not(target_family = "wasm"))]
+            Values::B1 { signed, data } => data
+                .get(i)
+                .map(|x| if *signed { ValueRef::Int(i64::from(x as i8)) } else { ValueRef::Uint(u64::from(x)) }),
+            Values::B4 { kind, data } => data.get(i).map(|x| match kind {
+                Kind4::I32 => ValueRef::Int(i64::from(x as i32)),
+                Kind4::U32 => ValueRef::Uint(u64::from(x)),
+                Kind4::F32 => ValueRef::Double(f64::from(f32::from_bits(x))),
+            }),
+            Values::B8 { kind, data } => data.get(i).map(|x| match kind {
+                Kind8::I64 => ValueRef::Int(x as i64),
+                Kind8::U64 => ValueRef::Uint(x),
+                Kind8::F64 => ValueRef::Double(f64::from_bits(x)),
+            }),
             Values::Str { data, spans, .. } => {
                 let &(start, end) = spans.get(i)?;
                 (start != ABSENT_SPAN).then(|| ValueRef::String(&data[start as usize..end as usize]))
@@ -338,15 +440,18 @@ struct Column {
     /// Each string's code for plain (non-dictionary) string columns, numbered
     /// by first use on the first [`Column::codes`]; `None` if the strings are
     /// too varied to be worth coding.
+    #[cfg(not(target_family = "wasm"))]
     string_codes: OnceLock<Option<Box<[u32]>>>,
 }
 
 /// Equal codes for equal values ([`Column::codes`]).
+#[cfg(not(target_family = "wasm"))]
 struct ValueCodes<'a> {
     values: &'a Values,
     strings: &'a [u32],
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl ValueCodes<'_> {
     /// The code of feature `i`'s value, `None` for an absent value.
     fn get(&self, i: usize) -> Option<u64> {
@@ -356,14 +461,16 @@ impl ValueCodes<'_> {
                 2 => Some(1),
                 _ => None,
             },
-            Values::I8(v) => v.get(i).map(|x| i64::from(x) as u64),
-            Values::U8(v) => v.get(i).map(u64::from),
-            Values::I32(v) => v.get(i).map(|x| i64::from(x) as u64),
-            Values::U32(v) => v.get(i).map(u64::from),
-            Values::I64(v) => v.get(i).map(|x| x as u64),
-            Values::U64(v) => v.get(i),
-            Values::F32(v) => v.get(i).map(|x| f64::from(x).to_bits()),
-            Values::F64(v) => v.get(i).map(f64::to_bits),
+            #[cfg(not(target_family = "wasm"))]
+            Values::B1 { signed, data } => {
+                data.get(i).map(|x| if *signed { i64::from(x as i8) as u64 } else { u64::from(x) })
+            }
+            Values::B4 { kind, data } => data.get(i).map(|x| match kind {
+                Kind4::I32 => i64::from(x as i32) as u64,
+                Kind4::U32 => u64::from(x),
+                Kind4::F32 => f64::from(f32::from_bits(x)).to_bits(),
+            }),
+            Values::B8 { data, .. } => data.get(i),
             Values::Dict { codes, .. } => codes.get(i).copied().filter(|&code| code != u32::MAX).map(u64::from),
             Values::Str { spans, shared_dict: true, .. } => {
                 let &(start, end) = spans.get(i)?;
@@ -378,7 +485,11 @@ impl ValueCodes<'_> {
 
 impl Column {
     fn new(values: Values) -> Self {
-        Column { values, string_codes: OnceLock::new() }
+        Column {
+            values,
+            #[cfg(not(target_family = "wasm"))]
+            string_codes: OnceLock::new(),
+        }
     }
 
     /// A code for each value, equal codes for equal values (equal values may
@@ -386,6 +497,7 @@ impl Column {
     /// shared-dictionary strings yield codes directly; plain strings are
     /// numbered on the first call. `None` for a string column with more
     /// distinct strings than about a quarter of its values.
+    #[cfg(not(target_family = "wasm"))]
     fn codes(&self) -> Option<ValueCodes<'_>> {
         let strings = match &self.values {
             Values::Dict { entries, codes, .. } => {
@@ -456,48 +568,146 @@ struct Layer {
     triangles: OnceLock<Option<Triangles>>,
 }
 
+#[cold]
+#[inline(never)]
+fn offset_out_of_range(what: &str) -> TileError {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = what;
+        TileError
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        TileError::Geometry(format!("MLT {what} out of range"))
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn missing_topology(geometry_type: GeometryType) -> TileError {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = geometry_type;
+        TileError
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        TileError::Geometry(format!("MLT {geometry_type} geometry without topology"))
+    }
+}
+
+#[cfg_attr(target_family = "wasm", inline(never))]
+fn mlt_offset(level: &[u32], i: usize, what: &str) -> Result<usize, TileError> {
+    level.get(i).map(|&v| v as usize).ok_or_else(|| offset_out_of_range(what))
+}
+
+#[cfg_attr(target_family = "wasm", inline(never))]
+fn mlt_span(level: &[u32], i: usize, what: &str) -> Result<Range<usize>, TileError> {
+    Ok(mlt_offset(level, i, what)?..mlt_offset(level, i + 1, what)?)
+}
+
 impl Layer {
-    fn new(parsed: &ParsedLayer01<'_>) -> Result<Layer, String> {
+    #[cfg_attr(target_family = "wasm", inline(never))]
+    fn new(parsed: &mut ParsedLayer01<'_>) -> Result<Layer, String> {
+        #[cfg(target_family = "wasm")]
+        let geometry = parsed.take_geometry();
+        #[cfg(not(target_family = "wasm"))]
+        let geometry = parsed.geometry_values().clone();
         let mut layer = Layer {
             name: parsed.name().to_owned(),
             extent: parsed.extent().get(),
-            geometry: parsed.geometry_values().clone(),
+            geometry,
             ids: parsed
                 .id()
-                .map(|id| PresentVec::from_present(id.dense_values(), id.feature_count(), id.iter_optional())),
+                .map(|id| PresentVec::from_present(id.dense_values(), id.feature_count(), &|i| id.is_present(i))),
             columns: Vec::new(),
             column_index: HashMap::default(),
             triangles: OnceLock::new(),
         };
+        #[cfg(target_family = "wasm")]
+        let mut names = parsed.iterate_prop_names().map(mlt_core::PropName::to_owned_name);
+        #[cfg(not(target_family = "wasm"))]
         let mut names = parsed.iterate_prop_names().map(|name| name.to_string());
         let mut next_name = || names.next().ok_or_else(|| "property column count mismatch".to_owned());
         for column in parsed.properties() {
             let values = match column {
-                ParsedProperty::Bool(s) => Values::from_bools(s.dense_values(), s.feature_count(), s.iter_optional()),
-                ParsedProperty::I8(s) => {
-                    Values::I8(PresentVec::from_present(s.dense_values(), s.feature_count(), s.iter_optional()))
+                ParsedProperty::Bool(s) => {
+                    Values::from_bools(s.dense_values(), s.feature_count(), &|i| s.is_present(i))
                 }
-                ParsedProperty::U8(s) => {
-                    Values::U8(PresentVec::from_present(s.dense_values(), s.feature_count(), s.iter_optional()))
+                #[cfg(target_family = "wasm")]
+                ParsedProperty::I32(s) | ParsedProperty::U32(s) | ParsedProperty::F32(s) => {
+                    let kind = match column {
+                        ParsedProperty::I32(_) => Kind4::I32,
+                        ParsedProperty::U32(_) => Kind4::U32,
+                        _ => Kind4::F32,
+                    };
+                    Values::B4 {
+                        kind,
+                        data: PresentVec::from_present(s.dense_values(), s.feature_count(), &|i| s.is_present(i)),
+                    }
                 }
-                ParsedProperty::I32(s) => {
-                    Values::I32(PresentVec::from_present(s.dense_values(), s.feature_count(), s.iter_optional()))
+                #[cfg(target_family = "wasm")]
+                ParsedProperty::I64(s) | ParsedProperty::U64(s) | ParsedProperty::F64(s) => {
+                    let kind = match column {
+                        ParsedProperty::I64(_) => Kind8::I64,
+                        ParsedProperty::U64(_) => Kind8::U64,
+                        _ => Kind8::F64,
+                    };
+                    Values::B8 {
+                        kind,
+                        data: PresentVec::from_present(s.dense_values(), s.feature_count(), &|i| s.is_present(i)),
+                    }
                 }
-                ParsedProperty::U32(s) => {
-                    Values::U32(PresentVec::from_present(s.dense_values(), s.feature_count(), s.iter_optional()))
-                }
-                ParsedProperty::I64(s) => {
-                    Values::I64(PresentVec::from_present(s.dense_values(), s.feature_count(), s.iter_optional()))
-                }
-                ParsedProperty::U64(s) => {
-                    Values::U64(PresentVec::from_present(s.dense_values(), s.feature_count(), s.iter_optional()))
-                }
-                ParsedProperty::F32(s) => {
-                    Values::F32(PresentVec::from_present(s.dense_values(), s.feature_count(), s.iter_optional()))
-                }
-                ParsedProperty::F64(s) => {
-                    Values::F64(PresentVec::from_present(s.dense_values(), s.feature_count(), s.iter_optional()))
-                }
+                #[cfg(not(target_family = "wasm"))]
+                ParsedProperty::I8(s) => Values::B1 {
+                    signed: true,
+                    data: PresentVec::from_present(bytemuck::cast_slice(s.dense_values()), s.feature_count(), &|i| {
+                        s.is_present(i)
+                    }),
+                },
+                #[cfg(not(target_family = "wasm"))]
+                ParsedProperty::U8(s) => Values::B1 {
+                    signed: false,
+                    data: PresentVec::from_present(s.dense_values(), s.feature_count(), &|i| s.is_present(i)),
+                },
+                #[cfg(not(target_family = "wasm"))]
+                ParsedProperty::I32(s) => Values::B4 {
+                    kind: Kind4::I32,
+                    data: PresentVec::from_present(bytemuck::cast_slice(s.dense_values()), s.feature_count(), &|i| {
+                        s.is_present(i)
+                    }),
+                },
+                #[cfg(not(target_family = "wasm"))]
+                ParsedProperty::U32(s) => Values::B4 {
+                    kind: Kind4::U32,
+                    data: PresentVec::from_present(s.dense_values(), s.feature_count(), &|i| s.is_present(i)),
+                },
+                #[cfg(not(target_family = "wasm"))]
+                ParsedProperty::I64(s) => Values::B8 {
+                    kind: Kind8::I64,
+                    data: PresentVec::from_present(bytemuck::cast_slice(s.dense_values()), s.feature_count(), &|i| {
+                        s.is_present(i)
+                    }),
+                },
+                #[cfg(not(target_family = "wasm"))]
+                ParsedProperty::U64(s) => Values::B8 {
+                    kind: Kind8::U64,
+                    data: PresentVec::from_present(s.dense_values(), s.feature_count(), &|i| s.is_present(i)),
+                },
+                #[cfg(not(target_family = "wasm"))]
+                ParsedProperty::F32(s) => Values::B4 {
+                    kind: Kind4::F32,
+                    data: PresentVec::from_present(bytemuck::cast_slice(s.dense_values()), s.feature_count(), &|i| {
+                        s.is_present(i)
+                    }),
+                },
+                #[cfg(not(target_family = "wasm"))]
+                ParsedProperty::F64(s) => Values::B8 {
+                    kind: Kind8::F64,
+                    data: PresentVec::from_present(bytemuck::cast_slice(s.dense_values()), s.feature_count(), &|i| {
+                        s.is_present(i)
+                    }),
+                },
                 ParsedProperty::Str(s) => match s.dictionary() {
                     Some((entries, codes)) => Values::dict_strings(entries, codes),
                     None => Values::plain_strings(s.feature_count(), |i| s.get(i as u32)),
@@ -509,23 +719,36 @@ impl Layer {
                     let corpus: Arc<str> = Arc::from(raw_corpus);
                     let corpus_base = raw_corpus.as_ptr() as usize;
                     for item in dict.items() {
-                        let spans: Box<[(u32, u32)]> = (0..item.feature_count())
-                            .map(|i| match item.get(dict, i) {
+                        let count = item.feature_count();
+                        let mut spans = Vec::with_capacity(count);
+                        for i in 0..count {
+                            let span = match item.get(dict, i) {
                                 Some(s) => {
                                     let start = (s.as_ptr() as usize - corpus_base) as u32;
                                     (start, start + s.len() as u32)
                                 }
                                 None => (ABSENT_SPAN, 0),
-                            })
-                            .collect();
+                            };
+                            spans.push(span);
+                        }
                         layer.insert_column(
                             next_name()?,
-                            Values::Str { data: Arc::clone(&corpus), spans, shared_dict: true },
+                            Values::Str {
+                                data: Arc::clone(&corpus),
+                                spans: spans.into_boxed_slice(),
+                                #[cfg(not(target_family = "wasm"))]
+                                shared_dict: true,
+                            },
                         );
                     }
                     continue;
                 }
-                _ => return Err(format!("unsupported property column type {:?}", column.kind())),
+                _ => {
+                    #[cfg(target_family = "wasm")]
+                    return Err("unsupported property column type".to_owned());
+                    #[cfg(not(target_family = "wasm"))]
+                    return Err(format!("unsupported property column type {:?}", column.kind()));
+                }
             };
             layer.insert_column(next_name()?, values);
         }
@@ -562,80 +785,63 @@ impl Layer {
         let geoms = values.geometry_offsets();
         let parts = values.part_offsets();
         let rings = values.ring_offsets();
-        let malformed = |what: &str| TileError::Geometry(format!("MLT {what} out of range"));
-        let offset =
-            |level: &[u32], i: usize, what: &str| level.get(i).map(|&v| v as usize).ok_or_else(|| malformed(what));
-        let span = |level: &[u32], i: usize, what: &str| {
-            Ok::<_, TileError>(offset(level, i, what)?..offset(level, i + 1, what)?)
-        };
-        let no_topology = || TileError::Geometry(format!("MLT {geometry_type} geometry without topology"));
-        // The geometry, else this feature's first part.
-        let first = |i: usize| geoms.map_or(Ok(i), |g| offset(g, i, "geometry offset"));
-        // A line: a range of rings, else of parts.
-        let line = |part: usize, p: &[u32]| match rings {
-            Some(r) => span(r, offset(p, part, "part offset")?, "ring offset"),
-            None => span(p, part, "part offset"),
+        let is_multi = matches!(
+            geometry_type,
+            GeometryType::MultiPoint | GeometryType::MultiLineString | GeometryType::MultiPolygon
+        );
+        let geom_range = || -> Result<Range<usize>, TileError> {
+            if is_multi {
+                let g = geoms.ok_or_else(|| missing_topology(geometry_type))?;
+                mlt_span(g, index, "geometry offset")
+            } else {
+                let i = geoms.map_or(Ok(index), |g| mlt_offset(g, index, "geometry offset"))?;
+                Ok(i..i + 1)
+            }
         };
 
         if parts.is_none() && values.index_buffer().is_some() {
             // Tessellated without topology: only points can be read.
             return match geometry_type {
                 GeometryType::Point => Ok(Parts::Points(vec![index])),
-                _ => Err(no_topology()),
+                _ => Err(missing_topology(geometry_type)),
             };
         }
-        Ok(match geometry_type {
-            GeometryType::Point => {
-                let mut i = first(index)?;
+        if matches!(geometry_type, GeometryType::Point | GeometryType::MultiPoint) {
+            let mut points = Vec::new();
+            for mut i in geom_range()? {
                 if let Some(p) = parts {
-                    i = offset(p, i, "part offset")?;
+                    i = mlt_offset(p, i, "part offset")?;
                 }
-                if let Some(r) = rings {
-                    i = offset(r, i, "ring offset")?;
+                if let Some(r) = rings
+                    && (geometry_type == GeometryType::Point || parts.is_some())
+                {
+                    i = mlt_offset(r, i, "ring offset")?;
                 }
-                Parts::Points(vec![i])
+                points.push(i);
             }
-            GeometryType::MultiPoint => {
-                let g = geoms.ok_or_else(no_topology)?;
-                let mut points = Vec::new();
-                for i in span(g, index, "geometry offset")? {
-                    points.push(match (parts, rings) {
-                        (Some(p), Some(r)) => offset(r, offset(p, i, "part offset")?, "ring offset")?,
-                        (Some(p), None) => offset(p, i, "part offset")?,
-                        (None, _) => i,
-                    });
-                }
-                Parts::Points(points)
+            return Ok(Parts::Points(points));
+        }
+
+        let p = parts.ok_or_else(|| missing_topology(geometry_type))?;
+        let mut ranges = Vec::new();
+        if matches!(geometry_type, GeometryType::LineString | GeometryType::MultiLineString) {
+            for i in geom_range()? {
+                let range = match rings {
+                    Some(r) => mlt_span(r, mlt_offset(p, i, "part offset")?, "ring offset")?,
+                    None => mlt_span(p, i, "part offset")?,
+                };
+                ranges.push(range);
             }
-            GeometryType::LineString => Parts::Lines(vec![line(first(index)?, parts.ok_or_else(no_topology)?)?]),
-            GeometryType::MultiLineString => {
-                let lines = span(geoms.ok_or_else(no_topology)?, index, "geometry offset")?;
-                let mut result = Vec::with_capacity(lines.len());
-                for i in lines {
-                    result.push(line(i, parts.ok_or_else(no_topology)?)?);
+            Ok(Parts::Lines(ranges))
+        } else {
+            let r = rings.ok_or_else(|| missing_topology(geometry_type))?;
+            for polygon in geom_range()? {
+                for i in mlt_span(p, polygon, "part offset")? {
+                    ranges.push(mlt_span(r, i, "ring offset")?);
                 }
-                Parts::Lines(result)
             }
-            GeometryType::Polygon => {
-                let (p, r) = (parts.ok_or_else(no_topology)?, rings.ok_or_else(no_topology)?);
-                let mut result = Vec::new();
-                for i in span(p, first(index)?, "part offset")? {
-                    result.push(span(r, i, "ring offset")?);
-                }
-                Parts::Rings(result)
-            }
-            GeometryType::MultiPolygon => {
-                let polygons = span(geoms.ok_or_else(no_topology)?, index, "geometry offset")?;
-                let mut result = Vec::new();
-                for polygon in polygons {
-                    let (p, r) = (parts.ok_or_else(no_topology)?, rings.ok_or_else(no_topology)?);
-                    for i in span(p, polygon, "part offset")? {
-                        result.push(span(r, i, "ring offset")?);
-                    }
-                }
-                Parts::Rings(result)
-            }
-        })
+            Ok(Parts::Rings(ranges))
+        }
     }
 
     /// The geometry of feature `index`, scaled to [`EXTENT`]. Decoding
@@ -645,9 +851,7 @@ impl Layer {
         let vertices = self.geometry.vertices().unwrap_or(&[]);
         let scale = f64::from(EXTENT) / f64::from(self.extent);
         let vertex = |i: usize| -> Result<GeometryCoordinate, TileError> {
-            let v = vertices
-                .get(2 * i..2 * i + 2)
-                .ok_or_else(|| TileError::Geometry("MLT vertex out of range".to_owned()))?;
+            let v = vertices.get(2 * i..2 * i + 2).ok_or_else(|| TileError::geometry("MLT vertex out of range"))?;
             let convert = |c: i32| (f64::from(c) * scale).round() as i16;
             Ok(GeometryCoordinate::new(convert(v[0]), convert(v[1])))
         };
@@ -663,13 +867,25 @@ impl Layer {
         };
         let mut geometry = match self.parts(index)? {
             Parts::Points(points) => {
-                GeometryCollection::from(vec![points.into_iter().map(vertex).collect::<Result<Vec<_>, _>>()?])
+                let mut coords = Vec::with_capacity(points.len());
+                for p in points {
+                    coords.push(vertex(p)?);
+                }
+                GeometryCollection::from(vec![coords])
             }
             Parts::Lines(lines) => {
-                GeometryCollection::from(lines.into_iter().map(|l| line(l, false)).collect::<Result<Vec<_>, _>>()?)
+                let mut out = Vec::with_capacity(lines.len());
+                for l in lines {
+                    out.push(line(l, false)?);
+                }
+                GeometryCollection::from(out)
             }
             Parts::Rings(rings) => {
-                GeometryCollection::from(rings.into_iter().map(|r| line(r, true)).collect::<Result<Vec<_>, _>>()?)
+                let mut out = Vec::with_capacity(rings.len());
+                for r in rings {
+                    out.push(line(r, true)?);
+                }
+                GeometryCollection::from(out)
             }
         };
         if self.geometry.index_buffer().is_some()
@@ -705,7 +921,9 @@ impl Layer {
                 continue;
             };
             ring_lens.clear();
-            ring_lens.extend(rings.iter().map(|r| (r.len() as u32, (r.len() + usize::from(!r.is_empty())) as u32)));
+            for r in &rings {
+                ring_lens.push((r.len() as u32, (r.len() + usize::from(!r.is_empty())) as u32));
+            }
             let first = rebased.len();
             if rebase_triangles(corners, vertices.start as u32, &ring_lens, &mut ring_shifts, &mut rebased) {
                 of_feature[index] = Some(first..rebased.len());
@@ -718,35 +936,37 @@ impl Layer {
     /// ([`Column::codes`]): equal codes are equal values, and equal values
     /// with distinct codes only split a group. A key without a column is
     /// absent from every feature.
+    #[cfg(not(target_family = "wasm"))]
     fn group_features(&self, keys: &[String]) -> Option<FeatureGroups> {
         let count = self.len();
-        // Grouping costs about as much as evaluating each feature once.
-        let limit = count / 4 + 8;
-        let columns: Vec<ValueCodes<'_>> =
-            keys.iter().filter_map(|key| self.column(key)).map(Column::codes).collect::<Option<_>>()?;
-        let mut index: HashMap<Box<[Option<u64>]>, u32> = HashMap::default();
-        let mut codes = vec![None; columns.len() + 1];
-        let mut of_feature = Vec::with_capacity(count);
-        let mut first = Vec::new();
-        for i in 0..count {
-            codes[columns.len()] = Some(self.feature_type(i) as u64);
-            for (code, column) in codes.iter_mut().zip(&columns) {
-                *code = column.get(i);
+        let mut columns = Vec::with_capacity(keys.len());
+        for key in keys {
+            if let Some(column) = self.column(key) {
+                columns.push(column.codes()?);
             }
-            let group = if let Some(&group) = index.get(codes.as_slice()) {
-                group
-            } else {
-                if first.len() == limit {
-                    return None;
-                }
-                let group = first.len() as u32;
-                index.insert(codes.as_slice().into(), group);
-                first.push(i);
-                group
-            };
-            of_feature.push(group);
         }
-        Some(FeatureGroups::from_assignments(&of_feature, first))
+        let mask_words = columns.len().div_ceil(32);
+        let mut builder = GroupBuilder::new(count);
+        let mut tuple = vec![0u32; 1 + mask_words + columns.len() * 2];
+        for i in 0..count {
+            tuple[0] = self.feature_type(i) as u32;
+            tuple[1..=mask_words].fill(0);
+            for (col_idx, column) in columns.iter().enumerate() {
+                let base = 1 + mask_words + col_idx * 2;
+                if let Some(code) = column.get(i) {
+                    tuple[1 + col_idx / 32] |= 1u32 << (col_idx % 32);
+                    tuple[base] = code as u32;
+                    tuple[base + 1] = (code >> 32) as u32;
+                } else {
+                    tuple[base] = 0;
+                    tuple[base + 1] = 0;
+                }
+            }
+            if !builder.push(i, &tuple) {
+                return None;
+            }
+        }
+        Some(builder.finish())
     }
 }
 
@@ -777,6 +997,7 @@ impl<'a> MltLayer<'a> {
         }
     }
 
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn group_features(self, keys: &[String]) -> Option<FeatureGroups> {
         self.0.group_features(keys)
     }
@@ -805,9 +1026,11 @@ impl MltFeature<'_> {
 
     /// Every property; an absent value is a null.
     pub(crate) fn properties(&self) -> PropertyMap {
-        (self.layer.columns.iter())
-            .map(|(key, column)| (key.clone(), column.values.get(self.index).map_or(Value::Null, Value::from)))
-            .collect()
+        let mut map = PropertyMap::new();
+        for (key, column) in &self.layer.columns {
+            map.insert(key.clone(), column.values.get(self.index).map_or(Value::Null, Value::from));
+        }
+        map
     }
 
     pub(crate) fn geometry(&self) -> Result<GeometryCollection, TileError> {
@@ -1016,5 +1239,266 @@ mod tests {
         }
         let groups = decoded.group_features(&["name:en".to_owned(), "name:fr".to_owned()]).unwrap();
         assert_eq!(groups.first.len(), 3);
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn wasm_decoder_matches_upstream_on_fixtures_and_generated_tiles() {
+        use mlt_core::wasm_decoder as wd;
+
+        fn assert_parity(label: &str, bytes: &[u8]) {
+            let up_res = mlt_core::Parser::default().parse_layers(bytes).and_then(|layers| {
+                let mut dec = mlt_core::Decoder::default();
+                layers
+                    .into_iter()
+                    .map(|l| match l {
+                        mlt_core::Layer::Tag01(l) => Ok(Some(l.decode_all(&mut dec)?)),
+                        _ => Ok(None),
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            });
+            let wd_res = wd::Parser::default().parse_layers(bytes).and_then(|layers| {
+                let mut dec = wd::Decoder::default();
+                layers
+                    .into_iter()
+                    .map(|l| match l {
+                        wd::Layer::Tag01(l) => Ok(Some(l.decode_all(&mut dec)?)),
+                        wd::Layer::Unknown(_) => Ok(None),
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            });
+            match (up_res, wd_res) {
+                (Err(_), Err(_)) => {}
+                (Ok(up_layers), Ok(wd_layers)) => {
+                    assert_eq!(up_layers.len(), wd_layers.len(), "{label}: layer count");
+                    for (up, wd_l) in up_layers.iter().zip(wd_layers.iter()) {
+                        match (up, wd_l) {
+                            (None, None) => {}
+                            (Some(u), Some(w)) => {
+                                assert_eq!(u.name(), w.name(), "{label}: name");
+                                assert_eq!(u.extent().get(), w.extent().get(), "{label}: extent");
+                                let (ug, wg) = (u.geometry_values(), w.geometry_values());
+                                assert_eq!(ug.feature_count(), wg.feature_count(), "{label}: feature_count");
+                                let ut: Vec<u8> = ug.vector_types().iter().map(|t| *t as u8).collect();
+                                let wt: Vec<u8> = wg.vector_types().iter().map(|t| *t as u8).collect();
+                                assert_eq!(ut, wt, "{label}: vector_types");
+                                assert_eq!(ug.geometry_offsets(), wg.geometry_offsets(), "{label}: geom_offsets");
+                                assert_eq!(ug.part_offsets(), wg.part_offsets(), "{label}: part_offsets");
+                                assert_eq!(ug.ring_offsets(), wg.ring_offsets(), "{label}: ring_offsets");
+                                assert_eq!(ug.vertices(), wg.vertices(), "{label}: vertices");
+                                assert_eq!(ug.index_buffer(), wg.index_buffer(), "{label}: index_buffer");
+                                assert_eq!(ug.triangle_offsets(), wg.triangle_offsets(), "{label}: tri_offsets");
+                                for i in 0..ug.feature_count() {
+                                    assert_eq!(ug.vertex_range(i).ok(), wg.vertex_range(i).ok(), "{label}: vr {i}");
+                                }
+                                match (u.id(), w.id()) {
+                                    (None, None) => {}
+                                    (Some(ui), Some(wi)) => {
+                                        assert_eq!(ui.feature_count(), wi.feature_count(), "{label}: id count");
+                                        assert_eq!(ui.dense_values(), wi.dense_values(), "{label}: id vals");
+                                        for i in 0..ui.feature_count() {
+                                            assert_eq!(ui.is_present(i), wi.is_present(i), "{label}: id pres {i}");
+                                        }
+                                    }
+                                    _ => panic!("{label}: id presence mismatch"),
+                                }
+                                let un: Vec<String> = u.iterate_prop_names().map(|n| n.to_string()).collect();
+                                let wn: Vec<String> = w.iterate_prop_names().map(|n| n.to_string()).collect();
+                                assert_eq!(un, wn, "{label}: prop names");
+                                assert_eq!(u.properties().len(), w.properties().len(), "{label}: prop len");
+                                for (up, wp) in u.properties().iter().zip(w.properties().iter()) {
+                                    match (up, wp) {
+                                        (ParsedProperty::Bool(a), wd::ParsedProperty::Bool(b)) => {
+                                            assert_eq!(a.dense_values(), b.dense_values(), "{label}");
+                                            assert_eq!(a.feature_count(), b.feature_count(), "{label}");
+                                            for i in 0..a.feature_count() {
+                                                assert_eq!(a.is_present(i), b.is_present(i), "{label}");
+                                            }
+                                        }
+                                        (ParsedProperty::I32(a), wd::ParsedProperty::I32(b)) => {
+                                            assert_eq!(
+                                                bytemuck::cast_slice::<i32, u32>(a.dense_values()),
+                                                b.dense_values(),
+                                                "{label}"
+                                            );
+                                            assert_eq!(a.feature_count(), b.feature_count(), "{label}");
+                                        }
+                                        (ParsedProperty::U32(a), wd::ParsedProperty::U32(b)) => {
+                                            assert_eq!(a.dense_values(), b.dense_values(), "{label}");
+                                            assert_eq!(a.feature_count(), b.feature_count(), "{label}");
+                                        }
+                                        (ParsedProperty::I64(a), wd::ParsedProperty::I64(b)) => {
+                                            assert_eq!(
+                                                bytemuck::cast_slice::<i64, u64>(a.dense_values()),
+                                                b.dense_values(),
+                                                "{label}"
+                                            );
+                                            assert_eq!(a.feature_count(), b.feature_count(), "{label}");
+                                        }
+                                        (ParsedProperty::U64(a), wd::ParsedProperty::U64(b)) => {
+                                            assert_eq!(a.dense_values(), b.dense_values(), "{label}");
+                                            assert_eq!(a.feature_count(), b.feature_count(), "{label}");
+                                        }
+                                        (ParsedProperty::F32(a), wd::ParsedProperty::F32(b)) => {
+                                            assert_eq!(
+                                                bytemuck::cast_slice::<f32, u32>(a.dense_values()),
+                                                b.dense_values(),
+                                                "{label}"
+                                            );
+                                            assert_eq!(a.feature_count(), b.feature_count(), "{label}");
+                                        }
+                                        (ParsedProperty::F64(a), wd::ParsedProperty::F64(b)) => {
+                                            assert_eq!(
+                                                bytemuck::cast_slice::<f64, u64>(a.dense_values()),
+                                                b.dense_values(),
+                                                "{label}"
+                                            );
+                                            assert_eq!(a.feature_count(), b.feature_count(), "{label}");
+                                        }
+                                        (ParsedProperty::Str(a), wd::ParsedProperty::Str(b)) => {
+                                            assert_eq!(a.feature_count(), b.feature_count(), "{label}");
+                                            for i in 0..a.feature_count() {
+                                                assert_eq!(a.get(i as u32), b.get(i as u32), "{label}");
+                                            }
+                                            assert_eq!(a.dictionary().is_some(), b.dictionary().is_some(), "{label}");
+                                            if let (Some((ae, ac)), Some((be, bc))) = (a.dictionary(), b.dictionary()) {
+                                                assert_eq!(ae.collect::<Vec<_>>(), be.collect::<Vec<_>>(), "{label}");
+                                                assert_eq!(ac, bc, "{label}");
+                                            }
+                                        }
+                                        (ParsedProperty::SharedDict(a), wd::ParsedProperty::SharedDict(b)) => {
+                                            assert_eq!(a.corpus(), b.corpus(), "{label}");
+                                            assert_eq!(a.items().len(), b.items().len(), "{label}");
+                                            for (ai, bi) in a.items().iter().zip(b.items().iter()) {
+                                                assert_eq!(ai.feature_count(), bi.feature_count(), "{label}");
+                                                for i in 0..ai.feature_count() {
+                                                    assert_eq!(ai.get(a, i), bi.get(b, i), "{label}");
+                                                }
+                                            }
+                                        }
+                                        _ => panic!("{label}: property variant mismatch"),
+                                    }
+                                }
+                            }
+                            _ => panic!("{label}: layer variant mismatch"),
+                        }
+                    }
+                }
+                (u, w) => panic!("{label}: result mismatch upstream={:?} wasm={:?}", u.is_ok(), w.is_ok()),
+            }
+        }
+
+        // Check shipped engine fixtures (including FastPFOR + Morton + SharedDict + FSST).
+        let base =
+            Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("testdata/test/fixtures/map/issue12432");
+        for file in ["0-0-0.mlt", "0-0-0-fastpfor.mlt"] {
+            let bytes = std::fs::read(base.join(file)).unwrap();
+            assert_parity(file, &bytes);
+            assert_parity("truncated", &bytes[..bytes.len() / 2]);
+        }
+
+        // Check style-spec render test MLT tiles when present.
+        let spec_tiles = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+            .join("../../../tools/render-test/testdata/style-spec/assets/tiles");
+        if spec_tiles.exists() {
+            for rel in [
+                "0-0-0.mlt",
+                "counties-7-37-48.mlt",
+                "extent1024-14-8802-5374.mlt",
+                "14-8802-5374.mlt",
+                "mlt/5/17/10.mlt",
+                "mlt/5/22/12.mlt",
+                "mlt/14/8716/5685.mlt",
+                "mlt/14/8717/5679.mlt",
+                "mlt-untessellated/5/22/12.mlt",
+                "mlt-untessellated/14/8716/5685.mlt",
+            ] {
+                let path = spec_tiles.join(rel);
+                if let Ok(bytes) = std::fs::read(&path) {
+                    assert_parity(rel, &bytes);
+                }
+            }
+        }
+
+        // Check generated tiles across profiles and networks (covering all scalar/string/geometry types).
+        assert_parity("generated-basic", &tile());
+        for profile in [
+            Profile::Web(Network::Offline),
+            Profile::Web(Network::Cellular4G),
+            Profile::Native(Network::Offline),
+            Profile::Native(Network::Cellular4G),
+        ] {
+            let mut layer = LayerWriter::new("all", 4096).unwrap();
+            let p_bool = layer.add_property("b", PropKind::Bool).unwrap();
+            let p_i32 = layer.add_property("i32", PropKind::I32).unwrap();
+            let p_u32 = layer.add_property("u32", PropKind::U32).unwrap();
+            let p_i64 = layer.add_property("i64", PropKind::I64).unwrap();
+            let p_u64 = layer.add_property("u64", PropKind::U64).unwrap();
+            let p_f32 = layer.add_property("f32", PropKind::F32).unwrap();
+            let p_f64 = layer.add_property("f64", PropKind::F64).unwrap();
+            let p_str = layer.add_property("s", PropKind::Str).unwrap();
+            let p_en = layer.add_property("name:en", PropKind::Str).unwrap();
+            let p_fr = layer.add_property("name:fr", PropKind::Str).unwrap();
+            for i in 0..32i32 {
+                let gt = match i % 6 {
+                    0 => GeometryType::Point,
+                    1 => GeometryType::MultiPoint,
+                    2 => GeometryType::LineString,
+                    3 => GeometryType::MultiLineString,
+                    4 => GeometryType::Polygon,
+                    _ => GeometryType::MultiPolygon,
+                };
+                let mut f = layer.feature(gt);
+                match gt {
+                    GeometryType::Point => f.points([Coord { x: i * 10, y: i * 20 }]),
+                    GeometryType::MultiPoint => f.points([Coord { x: i, y: i }, Coord { x: i + 5, y: i + 10 }]),
+                    GeometryType::LineString => f.line([Coord { x: 0, y: 0 }, Coord { x: i * 10, y: 50 }]),
+                    GeometryType::MultiLineString => {
+                        f.line([Coord { x: 0, y: 0 }, Coord { x: 10, y: 20 }]).unwrap();
+                        f.line([Coord { x: 30, y: 40 }, Coord { x: 50, y: 60 }])
+                    }
+                    GeometryType::Polygon => {
+                        f.exterior_ring([Coord { x: 0, y: 0 }, Coord { x: 100, y: 0 }, Coord { x: 100, y: 100 }])
+                    }
+                    GeometryType::MultiPolygon => {
+                        f.exterior_ring([Coord { x: 0, y: 0 }, Coord { x: 50, y: 0 }, Coord { x: 50, y: 50 }]).unwrap();
+                        f.exterior_ring([Coord { x: 100, y: 100 }, Coord { x: 150, y: 100 }, Coord { x: 150, y: 150 }])
+                    }
+                }
+                .unwrap();
+                if i % 3 != 0 {
+                    f.id(Some(1_000_000_000_000u64 + i as u64));
+                }
+                if i % 2 == 0 {
+                    f.property(p_bool, i % 4 == 0).unwrap();
+                    f.property(p_i32, -i * 17 + 3).unwrap();
+                    f.property(p_u32, (i as u32) * 1000).unwrap();
+                    f.property(p_i64, -i64::from(i) * 1_000_000_000).unwrap();
+                    f.property(p_u64, (i as u64) * 999_999_999).unwrap();
+                    f.property(p_f32, i as f32 * 0.25).unwrap();
+                    f.property(p_f64, f64::from(i) * 0.125).unwrap();
+                }
+                if i % 5 != 0 {
+                    let s = match i % 4 {
+                        0 => "San Francisco Bay Area",
+                        1 => "Golden Gate Bridge",
+                        2 => "Pacific Ocean",
+                        _ => "Market Street",
+                    };
+                    f.property(p_str, s).unwrap();
+                    f.property(p_en, s).unwrap();
+                    if i % 2 == 0 {
+                        f.property(p_fr, "Baie de San Francisco").unwrap();
+                    }
+                }
+                f.finish().unwrap();
+            }
+            let bytes = layer.encode(EncoderConfig::from_profile(profile)).unwrap();
+            assert_parity("generated-all", &bytes);
+        }
+
+        for bad in [&[0u8][..], &[1, 1], &[5, 1, 0, 0x80, 0x20, 0], &[0x80, 0x80, 0x80]] {
+            assert_parity("malformed", bad);
+        }
     }
 }

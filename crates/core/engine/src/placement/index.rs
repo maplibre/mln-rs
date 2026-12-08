@@ -9,7 +9,13 @@ use glam::{DVec2, Vec2};
 use mln_style::feature::{GeometryCoordinate, GeometryCoordinates};
 use mln_style::geometry::Point;
 use mln_style::hash::{HashMap, HashSet};
+#[cfg(not(target_family = "wasm"))]
 use smallvec::SmallVec;
+
+#[cfg(not(target_family = "wasm"))]
+type GroupIds<'a> = SmallVec<[&'a str; 4]>;
+#[cfg(target_family = "wasm")]
+type GroupIds<'a> = Vec<&'a str>;
 
 use super::grid::{Aabb, Grid, Shape};
 use crate::camera::View;
@@ -87,13 +93,13 @@ impl CollisionGroup {
 
 /// The collision groups of the sources of a placement's layers.
 pub(crate) struct CollisionGroups<'a> {
-    ids: SmallVec<[&'a str; 4]>,
+    ids: GroupIds<'a>,
     cross_source_collisions: bool,
 }
 
 impl<'a> CollisionGroups<'a> {
     pub(crate) fn new(cross_source_collisions: bool) -> Self {
-        CollisionGroups { ids: SmallVec::new(), cross_source_collisions }
+        CollisionGroups { ids: GroupIds::new(), cross_source_collisions }
     }
 
     /// The group of the shapes of the layers on `source`.
@@ -283,20 +289,20 @@ impl CollisionIndex {
 
     /// Whether `shape`, placed with `overlap`, collides with a shape of
     /// `group` placed before it.
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     #[must_use]
     pub fn collides(&self, shape: &Shape, overlap: Overlap, group: CollisionGroup) -> bool {
-        match overlap {
-            Overlap::Never => self.collision_grid.any(shape, |placed| group.matches(placed.collision_group_id)),
-            Overlap::Always => false,
-            Overlap::Cooperative => self
-                .collision_grid
-                .any(shape, |placed| placed.overlap_mode == Overlap::Never && group.matches(placed.collision_group_id)),
+        if overlap == Overlap::Always {
+            return false;
         }
+        let allow_coop = overlap == Overlap::Cooperative;
+        self.collision_grid.any(shape, |placed| {
+            (!allow_coop || placed.overlap_mode == Overlap::Never) && group.matches(placed.collision_group_id)
+        })
     }
 
     /// Inserts `shapes`, which stand for `item`, in `group`.
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     pub fn insert(&mut self, shapes: &[Option<Shape>], item: &Item<'_>, group: CollisionGroup) {
         let mut iter = shapes.iter().flatten();
         let Some(&first) = iter.next() else {
@@ -330,7 +336,13 @@ impl CollisionIndex {
     /// Keeps `data` for queries of the features of the bucket of `record`,
     /// unless the index keeps the bucket's already.
     pub fn retain(&mut self, record: u32, data: impl FnOnce() -> RetainedQueryData) {
-        self.retained_query_data.entry(record).or_insert_with(data);
+        if !self.retained_query_data.contains_key(&record) {
+            self.insert_retained(record, data());
+        }
+    }
+
+    fn insert_retained(&mut self, record: u32, data: RetainedQueryData) {
+        self.retained_query_data.insert(record, data);
     }
 
     /// Has queries return the features of the bucket of `record` in
@@ -343,7 +355,9 @@ impl CollisionIndex {
 
     /// The query data of a bucket instance; `Err` if there is none.
     pub(crate) fn query_data(&self, record: u32) -> Result<&RetainedQueryData, String> {
-        self.retained_query_data.get(&record).ok_or_else(|| format!("no query data of the bucket instance {record}"))
+        self.retained_query_data
+            .get(&record)
+            .ok_or_else(|| crate::eng_msg!("no query data of the bucket instance {record}"))
     }
 
     /// The features whose shapes `query_geometry`, in viewport pixels,
@@ -370,25 +384,24 @@ impl CollisionIndex {
         }
         let envelope = Shape::Box(envelope);
 
-        let features = self
-            .collision_grid
-            .query(&envelope)
-            .map(|(placed, shape)| (&self.features[placed.feature as usize], shape))
-            .chain(self.ignored_grid.query(&envelope).map(|(&idx, shape)| (&self.features[idx as usize], shape)));
         let mut seen_buckets: HashMap<u32, HashSet<usize>> = HashMap::default();
-        for (feature, shape) in features {
-            // Skip already seen features.
+        let mut visit = |feature_idx: u32, shape: &Shape| {
+            let feature = &self.features[feature_idx as usize];
             let seen_features = seen_buckets.entry(feature.bucket_instance_id).or_default();
             if seen_features.contains(&feature.index) {
-                continue;
+                return;
             }
-
             if !polygon_intersects_box(&integer_query, &shape.bounds()) || !shows(feature) {
-                continue;
+                return;
             }
-
             seen_features.insert(feature.index);
             result.entry(feature.bucket_instance_id).or_default().push(feature.clone());
+        };
+        for (placed, shape) in self.collision_grid.query(&envelope) {
+            visit(placed.feature, shape);
+        }
+        for (&idx, shape) in self.ignored_grid.query(&envelope) {
+            visit(idx, shape);
         }
 
         result

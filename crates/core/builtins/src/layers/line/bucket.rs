@@ -1,4 +1,4 @@
-use std::sync::Once;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use mln_engine::layer::binders::{
     CrossFadedPaintPropertyBinder, InterleavedVertexBuffer, InterleavedVertexData, LayerBinders, PaintPropertyBinder,
@@ -23,6 +23,7 @@ use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::LineCapType;
 
+use crate::layers::evaluated_or_max;
 use crate::layers::line::dashes::{DashAtlas, LinePatternCap};
 use crate::layers::line::mesh::{LineClip, LineLayoutVertex, LineOptions, LineProgressVertex, add_line, line_length};
 use crate::layers::segments::{Indexed, SegmentBase};
@@ -47,8 +48,9 @@ mln_engine::paint_property_binders!(
 /// The binder of `line-dasharray`. Where the dash array differs by feature,
 /// each feature's vertices hold its pattern's [`DashEntry`] in the bucket's
 /// [`DashAtlas`], as four floats with the last unused.
-#[derive(Clone, Debug, mln_wire::Wire)]
+#[derive(Clone, Debug, Default, mln_wire::Wire)]
 pub(crate) enum DashArrayBinder {
+    #[default]
     Constant,
     PerFeature(Box<PerFeatureDashes>),
 }
@@ -158,9 +160,15 @@ impl PaintPropertyBinderBase for DashArrayBinder {
     }
 }
 
-#[derive(Clone, mln_wire::Wire)]
+#[derive(Default, mln_wire::Wire)]
+#[wire(default)]
 pub(crate) struct LineBucket {
+    /// Only read while tessellating features on the layout worker.
+    #[wire(skip)]
     pub(crate) layout: LineLayoutProperties<PossiblyEvaluated>,
+    /// Whether the bucket's shared dash pattern uses round caps (derived from
+    /// `layout.line_cap` at bucket creation).
+    pub(crate) dash_pattern_cap_round: bool,
     pub(crate) vertices: GeometryVec<LineLayoutVertex>,
     /// A vertex for each of `vertices` once a line is clipped, and none
     /// before: zeros for the vertices of a line that isn't.
@@ -180,6 +188,25 @@ pub(crate) struct LineBucket {
     subdivision_granularity: SubdivisionGranularitySetting,
 }
 
+impl Clone for LineBucket {
+    fn clone(&self) -> Self {
+        LineBucket {
+            layout: LineLayoutProperties::default(),
+            dash_pattern_cap_round: self.dash_pattern_cap_round,
+            vertices: self.vertices.clone(),
+            progress: self.progress.clone(),
+            clips: self.clips.clone(),
+            max_clip_length: self.max_clip_length,
+            triangles: self.triangles.clone(),
+            segments: self.segments.clone(),
+            paint_property_binders: self.paint_property_binders.clone(),
+            zoom: self.zoom,
+            overscaling: self.overscaling,
+            subdivision_granularity: self.subdivision_granularity,
+        }
+    }
+}
+
 impl LineBucket {
     /// A bucket with no features, for the tile `tile`, of the layers of
     /// `paint_property_binders`, laid out as `layout` says and split as
@@ -194,8 +221,10 @@ impl LineBucket {
         for binders in paint_property_binders.values_mut() {
             binders.line_dasharray.set_line_cap(&layout.line_cap);
         }
+        let dash_pattern_cap_round = layout.line_cap.constant_or(&LineCapType::Butt) == LineCapType::Round;
         LineBucket {
             layout,
+            dash_pattern_cap_round,
             vertices: GeometryVec::default(),
             progress: GeometryVec::default(),
             clips: Vec::new(),
@@ -326,16 +355,9 @@ impl LineBucket {
 /// can't draw a source's points, such as a GeoJSON `MultiPoint`. The layer
 /// and source aren't known here.
 fn warn_invalid_geometry() {
-    static WARNED_INVALID_GEOMETRY: Once = Once::new();
-    WARNED_INVALID_GEOMETRY.call_once(|| tracing::warn!(target: log_target::GENERAL, "Invalid geometry in line layer"));
-}
-
-/// A data-driven property's largest value over the bucket's features, from
-/// its binder's `statistics_max`, or else its constant value or default.
-fn evaluated_or_max(evaluated_constant: Option<f32>, default_value: f32, statistics_max: Option<f32>) -> f32 {
-    match statistics_max {
-        Some(max) => max,
-        None => evaluated_constant.unwrap_or(default_value),
+    static WARNED_INVALID_GEOMETRY: AtomicBool = AtomicBool::new(false);
+    if !WARNED_INVALID_GEOMETRY.swap(true, Ordering::Relaxed) {
+        mln_engine::log_warn!(target: log_target::GENERAL, "Invalid geometry in line layer");
     }
 }
 

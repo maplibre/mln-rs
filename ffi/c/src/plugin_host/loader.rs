@@ -1,10 +1,11 @@
 //! Plugin module loading (`mln_registry_builder_load_plugin`) across all three
 //! module kinds: `LIBRARY_PATH`, `ENTRY_POINT`, and `WEB_MODULE`.
 
-use core::ffi::{CStr, c_void};
+#[cfg(not(target_family = "wasm"))]
+use core::ffi::CStr;
+use core::ffi::c_void;
 
 use mln_plugin_abi::{ABI_VERSION, raw};
-use mln_style::error::ErrorKind;
 
 use crate::error::Error;
 use crate::generated::types::{
@@ -21,11 +22,10 @@ mod native_loader {
     use std::sync::LazyLock;
 
     use libloading::Library;
+    use mln_engine::exec::sync::Mutex;
     use mln_plugin_abi::DEFAULT_SYMBOL;
     use mln_plugin_abi::raw::PluginEntryFn;
-    use mln_style::error::ErrorKind;
     use mln_style::hash::HashMap;
-    use parking_lot::Mutex;
 
     use crate::error::Error;
 
@@ -51,9 +51,9 @@ mod native_loader {
                 || matches!(err, libloading::Error::DlOpen { .. } | libloading::Error::LoadLibraryExW { .. })
                     && !key.is_file();
             if missing {
-                Error::new(ErrorKind::NotFound, format!("plugin library '{}' not found: {err}", path.display()))
+                crate::error::c_fmt!(NotFound, "plugin library '{}' not found: {err}", path.display())
             } else {
-                Error::failed(format!("failed to load plugin library '{}': {err}", path.display()))
+                crate::error::c_fmt!(Failed, "failed to load plugin library '{}': {err}", path.display())
             }
         })?;
         let mut cache = LOADED_LIBRARIES.lock();
@@ -69,11 +69,12 @@ mod native_loader {
 
     pub(super) fn resolve_library_entry(path_str: &str, symbol_str: &str) -> Result<PluginEntryFn, Error> {
         if path_str.is_empty() {
-            return Err(Error::invalid_argument("plugin.library_path.path must not be empty"));
+            return Err(crate::error::c_err!(InvalidArgument, "plugin.library_path.path must not be empty"));
         }
         let symbol_name = if symbol_str.is_empty() { DEFAULT_SYMBOL } else { symbol_str };
-        let c_symbol = CString::new(symbol_name)
-            .map_err(|_| Error::invalid_argument("plugin.library_path.symbol must not contain NUL bytes"))?;
+        let c_symbol = CString::new(symbol_name).map_err(|_| {
+            crate::error::c_err!(InvalidArgument, "plugin.library_path.symbol must not contain NUL bytes")
+        })?;
         let lib = open_library(Path::new(path_str))?;
         // SAFETY: `lib` is leaked for process lifetime and `c_symbol` is NUL-terminated.
         let sym = unsafe {
@@ -85,7 +86,7 @@ mod native_loader {
             ) -> mln_plugin_abi::raw::Status>(c_symbol.as_bytes_with_nul())
         }
         .map_err(|err| {
-            Error::new(ErrorKind::NotFound, format!("plugin symbol '{symbol_name}' not found in '{path_str}': {err}"))
+            crate::error::c_fmt!(NotFound, "plugin symbol '{symbol_name}' not found in '{path_str}': {err}")
         })?;
         Ok(Some(*sym))
     }
@@ -106,7 +107,7 @@ unsafe extern "C" fn native_host_call(
         let req_bytes = if request.size == 0 {
             &[]
         } else if request.data.is_null() {
-            return Err(Error::invalid_argument("request.data is null with nonzero size"));
+            return Err(crate::error::c_err!(InvalidArgument, "request.data is null with nonzero size"));
         } else {
             // SAFETY: non-null with `request.size` readable bytes.
             unsafe { core::slice::from_raw_parts(request.data.cast::<u8>(), request.size) }
@@ -114,7 +115,7 @@ unsafe extern "C" fn native_host_call(
         let payload_bytes = if payload.size == 0 {
             &[]
         } else if payload.data.is_null() {
-            return Err(Error::invalid_argument("payload.data is null with nonzero size"));
+            return Err(crate::error::c_err!(InvalidArgument, "payload.data is null with nonzero size"));
         } else {
             // SAFETY: non-null with `payload.size` readable bytes.
             unsafe { core::slice::from_raw_parts(payload.data.cast::<u8>(), payload.size) }
@@ -186,7 +187,7 @@ fn invoke_native_entry(
     config: &[u8],
 ) -> Result<(), Error> {
     let Some(entry_fn) = entry else {
-        return Err(Error::invalid_argument("plugin entry function pointer must not be null"));
+        return Err(crate::error::c_err!(InvalidArgument, "plugin entry function pointer must not be null"));
     };
     registry::checkout_builder_for_load(builder, |target| {
         let mut staged = StagedLoad::default();
@@ -209,24 +210,27 @@ fn invoke_native_entry(
             match outcome {
                 Ok(raw::STATUS_OK) => Ok(()),
                 Ok(status) => {
-                    // SAFETY: `diag.message` is zero-initialized and NUL-terminated.
-                    let msg = unsafe { CStr::from_ptr(diag.message.as_ptr()) }.to_string_lossy();
-                    let msg = if msg.is_empty() {
-                        format!("plugin entry failed with status {status}")
-                    } else {
-                        msg.into_owned()
-                    };
-                    Err(status_to_error(status, msg))
+                    #[cfg(target_family = "wasm")]
+                    {
+                        Err(status_to_error(status))
+                    }
+                    #[cfg(not(target_family = "wasm"))]
+                    {
+                        // SAFETY: `diag.message` is zero-initialized and NUL-terminated.
+                        let msg = unsafe { CStr::from_ptr(diag.message.as_ptr()) }.to_string_lossy();
+                        let msg = if msg.is_empty() {
+                            format!("plugin entry failed with status {status}")
+                        } else {
+                            msg.into_owned()
+                        };
+                        Err(status_to_error(status, msg))
+                    }
                 }
                 Err(panic_msg) => Err(crate::export::panicked(&panic_msg)),
             }
         };
         status?;
         staged.commit(target.builder, target.keep_alive)?;
-        #[cfg(target_family = "wasm")]
-        {
-            *target.has_in_process_plugins = true;
-        }
         Ok(())
     })
 }
@@ -247,9 +251,9 @@ pub(crate) unsafe fn load_plugin(
             #[cfg(target_family = "wasm")]
             {
                 let _ = builder;
-                Err(Error::new(
-                    ErrorKind::Unsupported,
-                    "MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH is not supported on WebAssembly",
+                Err(crate::error::c_err!(
+                    Unsupported,
+                    "MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH is not supported on WebAssembly"
                 ))
             }
             #[cfg(not(target_family = "wasm"))]
@@ -272,7 +276,7 @@ pub(crate) unsafe fn load_plugin(
             // SAFETY: caller's buffer views.
             let config = unsafe { buffer::bytes(spec.config, "plugin.entry_point.config") }?;
             let Some(entry_fn) = spec.entry else {
-                return Err(Error::invalid_argument("plugin.entry_point.entry must not be null"));
+                return Err(crate::error::c_err!(InvalidArgument, "plugin.entry_point.entry must not be null"));
             };
             // SAFETY: `mln_plugin_entry_fn` in `registry.h` has identical ABI to `mln_plugin_abi::raw::PluginEntryFn`.
             let raw_entry: raw::PluginEntryFn = Some(unsafe {
@@ -297,9 +301,9 @@ pub(crate) unsafe fn load_plugin(
             #[cfg(not(target_family = "wasm"))]
             {
                 let _ = builder;
-                Err(Error::new(
-                    ErrorKind::Unsupported,
-                    "MLN_PLUGIN_MODULE_KIND_WEB_MODULE is only supported on WebAssembly",
+                Err(crate::error::c_err!(
+                    Unsupported,
+                    "MLN_PLUGIN_MODULE_KIND_WEB_MODULE is only supported on WebAssembly"
                 ))
             }
             #[cfg(target_family = "wasm")]
@@ -342,13 +346,10 @@ pub(crate) unsafe fn load_plugin(
                     // `ReleaseRegistration`, and (3) `guard` calls `dropInstance`.
                     target.keep_alive.push(owner_teardown);
                     target.keep_alive.push(guard);
-                    target.web_steps.push(mln_runtime::web::WebWorkerRegistryStep::Plugin(
-                        mln_runtime::web::WebWorkerPlugin { module: js_module, config: config.to_vec() },
-                    ));
                     Ok(())
                 })
             }
         }
-        other => Err(Error::invalid_argument(format!("unknown mln_plugin_module_kind {other}"))),
+        other => Err(crate::error::c_fmt!(InvalidArgument, "unknown mln_plugin_module_kind {other}")),
     }
 }

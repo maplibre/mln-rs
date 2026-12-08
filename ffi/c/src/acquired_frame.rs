@@ -2,28 +2,35 @@
 //! and their textures (`texture.h`).
 
 use core::ffi::c_void;
+#[cfg(any(not(target_family = "wasm"), feature = "gl"))]
 use std::sync::Arc;
+#[cfg(any(not(target_family = "wasm"), feature = "gl"))]
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use ::mln_runtime::{
-    AcquiredFrame, ConsumerSync, ExportedImage, FrameDepth, FrameTexture, FrameTextureKind, FrameView, GpuSync,
-    NativeTexture, SyncKind,
-};
+#[cfg(any(not(target_family = "wasm"), feature = "gl"))]
+use ::mln_runtime::{AcquiredFrame, ConsumerSync, FrameTexture, FrameTextureKind, FrameView};
+#[cfg(not(target_family = "wasm"))]
+use ::mln_runtime::{ExportedImage, FrameDepth, NativeTexture};
+use ::mln_runtime::{GpuSync, SyncKind};
+#[cfg(any(not(target_family = "wasm"), feature = "gl"))]
+use mln_engine::exec::sync::Mutex;
 use mln_style::error::ErrorKind;
-use parking_lot::Mutex;
 
 use crate::error::Error;
+#[cfg(not(target_family = "wasm"))]
+use crate::generated::types::mln_dma_buf_plane;
 use crate::generated::types::{
     mln_acquired_frame, mln_acquired_frame_info, mln_android_hardware_buffer_frame, mln_d3d12_texture_frame,
-    mln_diagnostic, mln_dma_buf_frame, mln_dma_buf_plane, mln_dxgi_shared_texture_frame, mln_gpu_sync,
-    mln_io_surface_frame, mln_metal_texture_frame, mln_opaque_fd_frame, mln_open_gl_texture_frame,
-    mln_render_frame_result, mln_render_session, mln_status, mln_vulkan_texture_frame, mln_web_gl_texture_frame,
-    mln_web_gpu_texture_frame,
+    mln_diagnostic, mln_dma_buf_frame, mln_dxgi_shared_texture_frame, mln_gpu_sync, mln_io_surface_frame,
+    mln_metal_texture_frame, mln_opaque_fd_frame, mln_open_gl_texture_frame, mln_render_frame_result,
+    mln_render_session, mln_status, mln_vulkan_texture_frame, mln_web_gl_texture_frame, mln_web_gpu_texture_frame,
 };
-use crate::handles::{self, HandleKind, HandleTable};
-use crate::{abi, render_session};
+#[cfg(any(not(target_family = "wasm"), feature = "gl"))]
+use crate::handles::{HandleKind, HandleTable};
+use crate::{abi, handles, render_session};
 
 /// An acquired frame, until the host releases or discards it.
+#[cfg(any(not(target_family = "wasm"), feature = "gl"))]
 struct FrameObject {
     frame: Mutex<Held>,
     /// The views that keep the frame in place.
@@ -33,6 +40,7 @@ struct FrameObject {
     initial_scale_factor: f64,
     /// The planes of an exported dmabuf, which `mln_dma_buf_frame.planes`
     /// points into while the frame lives.
+    #[cfg(not(target_family = "wasm"))]
     dma_buf_planes: Vec<mln_dma_buf_plane>,
     /// The web object handles of a WebGL2 frame's color and depth textures,
     /// kept alive until the frame and all its views end.
@@ -53,6 +61,7 @@ impl Drop for FrameObject {
 }
 
 /// What a frame's handle holds.
+#[cfg(any(not(target_family = "wasm"), feature = "gl"))]
 #[derive(Default)]
 struct Held {
     /// The frame, until the host releases or discards it.
@@ -62,6 +71,7 @@ struct Held {
     discarded: Option<AcquiredFrame>,
 }
 
+#[cfg(any(not(target_family = "wasm"), feature = "gl"))]
 impl Held {
     fn as_ref(&self) -> Option<&AcquiredFrame> {
         self.frame.as_ref()
@@ -72,39 +82,40 @@ impl Held {
     }
 }
 
+#[cfg(any(not(target_family = "wasm"), feature = "gl"))]
 static FRAMES: HandleTable<FrameObject> = HandleTable::new(HandleKind::AcquiredFrame);
 
+#[cfg(all(target_family = "wasm", feature = "gl"))]
+#[inline]
+fn unsupported(_message: impl Into<std::borrow::Cow<'static, str>>) -> Error {
+    Error::kind(ErrorKind::Unsupported)
+}
+
+#[cfg(not(target_family = "wasm"))]
 fn unsupported(message: impl Into<std::borrow::Cow<'static, str>>) -> Error {
     Error::new(ErrorKind::Unsupported, message)
 }
 
+#[cfg(any(not(target_family = "wasm"), feature = "gl"))]
 fn target_lost() -> Error {
-    Error::new(ErrorKind::TargetLost, "the render session failed, or was detached, abandoned, or disposed")
+    crate::error::c_err!(TargetLost, "the render session failed, or was detached, abandoned, or disposed")
 }
 
-/// Runs `read` on the frame `frame` names.
-fn with_frame<R>(
+#[cfg(any(not(target_family = "wasm"), feature = "gl"))]
+#[inline(never)]
+fn with_frame_dyn(
     frame: mln_acquired_frame,
-    read: impl FnOnce(&FrameObject, &AcquiredFrame) -> Result<R, Error>,
-) -> Result<R, Error> {
+    require_live: bool,
+    read: &mut dyn FnMut(&FrameObject, &AcquiredFrame) -> Result<(), Error>,
+) -> Result<(), Error> {
     let object = FRAMES.get(frame)?;
     let held = object.frame.lock();
-    let acquired = held.as_ref().ok_or_else(|| Error::invalid_state("acquired frame was already released"))?;
+    let acquired =
+        held.as_ref().ok_or_else(|| crate::error::c_err!(InvalidState, "acquired frame was already released"))?;
+    if require_live && !acquired.session_live() {
+        return Err(target_lost());
+    }
     read(&object, acquired)
-}
-
-/// Runs `read` on the frame `frame` names, while its session can still
-/// render: the frame's objects are valid until then.
-fn with_live_frame<R>(
-    frame: mln_acquired_frame,
-    read: impl FnOnce(&FrameObject, &AcquiredFrame) -> Result<R, Error>,
-) -> Result<R, Error> {
-    with_frame(frame, |object, acquired| {
-        if !acquired.session_live() {
-            return Err(target_lost());
-        }
-        read(object, acquired)
-    })
 }
 
 /// `mln_render_session_acquire_frame()`.
@@ -118,6 +129,17 @@ pub(crate) unsafe extern "C" fn mln_render_session_acquire_frame(
     out_frame: *mut mln_acquired_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(all(target_family = "wasm", not(feature = "gl")))]
+    {
+        export!(out_diagnostic, {
+            // SAFETY: the caller's contract.
+            unsafe { handles::out_handle(out_frame, "out_frame") }?;
+            let object = render_session::resolve(session)?;
+            let _ = object.session.acquire_frame()?;
+            Ok(())
+        })
+    }
+    #[cfg(any(not(target_family = "wasm"), feature = "gl"))]
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         let out_frame = unsafe { handles::out_handle(out_frame, "out_frame") }?;
@@ -125,6 +147,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_acquire_frame(
         let Some(frame) = object.session.acquire_frame()? else {
             return Ok(());
         };
+        #[cfg(not(target_family = "wasm"))]
         let dma_buf_planes = match frame.texture().map(|texture| &texture.kind) {
             Some(FrameTextureKind::Exported(ExportedImage::DmaBuf { planes, .. })) => planes
                 .iter()
@@ -144,6 +167,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_acquire_frame(
             frame: Mutex::new(Held { frame: Some(frame), discarded: None }),
             views: AtomicU32::new(0),
             initial_scale_factor: object.initial_scale_factor,
+            #[cfg(not(target_family = "wasm"))]
             dma_buf_planes,
             #[cfg(all(target_family = "wasm", feature = "gl"))]
             web_gl_textures,
@@ -165,18 +189,29 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_result(
     out_result: *mut mln_render_frame_result,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(all(target_family = "wasm", not(feature = "gl")))]
+    {
+        let _ = frame;
+        export!(out_diagnostic, non_null(out_result), {
+            // SAFETY: the caller's contract.
+            unsafe { abi::check_out_size(out_result) }?;
+            Err(Error::kind(ErrorKind::InvalidArgument))
+        })
+    }
+    #[cfg(any(not(target_family = "wasm"), feature = "gl"))]
     export!(out_diagnostic, non_null(out_result), {
         // SAFETY: the caller's contract.
         unsafe { abi::check_out_size(out_result) }?;
-        let result = with_frame(frame, |object, acquired| {
-            Ok(render_session::frame_result(acquired.result(), object.initial_scale_factor))
-        })?;
-        // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_result, &result) }
+        with_frame_dyn(frame, false, &mut |object, acquired| {
+            let result = render_session::frame_result(acquired.result(), object.initial_scale_factor);
+            // SAFETY: the caller's contract.
+            unsafe { abi::write_sized(out_result, &result) }
+        })
     })
 }
 
 /// The texture of `acquired`.
+#[cfg(any(not(target_family = "wasm"), feature = "gl"))]
 fn frame_texture(acquired: &AcquiredFrame) -> Result<&FrameTexture, Error> {
     acquired.texture().ok_or_else(|| unsupported("the frame has no texture"))
 }
@@ -192,24 +227,34 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_info(
     out_info: *mut mln_acquired_frame_info,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(all(target_family = "wasm", not(feature = "gl")))]
+    {
+        let _ = frame;
+        export!(out_diagnostic, non_null(out_info), {
+            // SAFETY: the caller's contract.
+            unsafe { abi::check_out_size(out_info) }?;
+            Err(Error::kind(ErrorKind::InvalidArgument))
+        })
+    }
+    #[cfg(any(not(target_family = "wasm"), feature = "gl"))]
     export!(out_diagnostic, non_null(out_info), {
         // SAFETY: the caller's contract.
         unsafe { abi::check_out_size(out_info) }?;
-        let info = with_frame(frame, |object, acquired| {
+        with_frame_dyn(frame, false, &mut |object, acquired| {
             let texture = frame_texture(acquired)?;
             let scale_factor = acquired.result().view.as_ref().map_or(object.initial_scale_factor, |view| {
                 crate::map::exact_scale_factor(object.initial_scale_factor, view.extent.scale_factor)
             });
-            Ok(mln_acquired_frame_info {
+            let info = mln_acquired_frame_info {
                 size: size_of::<mln_acquired_frame_info>() as u32,
                 width: texture.size.width,
                 height: texture.size.height,
                 scale_factor,
                 slot: acquired.slot() as u32,
-            })
-        })?;
-        // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_info, &info) }
+            };
+            // SAFETY: the caller's contract.
+            unsafe { abi::write_sized(out_info, &info) }
+        })
     })
 }
 
@@ -235,12 +280,23 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_producer_sync(
     out_sync: *mut mln_gpu_sync,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(all(target_family = "wasm", not(feature = "gl")))]
+    {
+        let _ = frame;
+        export!(out_diagnostic, non_null(out_sync), {
+            // SAFETY: the caller's contract.
+            unsafe { abi::check_out_size(out_sync) }?;
+            Err(Error::kind(ErrorKind::InvalidArgument))
+        })
+    }
+    #[cfg(any(not(target_family = "wasm"), feature = "gl"))]
     export!(out_diagnostic, non_null(out_sync), {
         // SAFETY: the caller's contract.
         unsafe { abi::check_out_size(out_sync) }?;
-        let sync = with_live_frame(frame, |_, acquired| Ok(acquired.producer_sync()))?;
-        // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_sync, &c_sync(sync)) }
+        with_frame_dyn(frame, true, &mut |_, acquired| {
+            // SAFETY: the caller's contract.
+            unsafe { abi::write_sized(out_sync, &c_sync(acquired.producer_sync())) }
+        })
     })
 }
 
@@ -260,17 +316,19 @@ pub(crate) fn c_sync(sync: GpuSync) -> mln_gpu_sync {
 ///
 /// Fails with [`ErrorKind::InvalidArgument`] for another negative value, or
 /// one that is no `int`.
+#[cfg(not(target_family = "wasm"))]
 fn sync_file_descriptor(handle: u64) -> Result<Option<i32>, Error> {
     let fd = i32::try_from(handle as i64).ok().or_else(|| (handle == u64::from(u32::MAX)).then_some(-1));
     match fd {
         Some(-1) => Ok(None),
         Some(fd) if fd >= 0 => Ok(Some(fd)),
-        _ => Err(Error::invalid_argument("a sync file's handle must be a file descriptor, or -1")),
+        _ => Err(crate::error::c_err!(InvalidArgument, "a sync file's handle must be a file descriptor, or -1")),
     }
 }
 
 /// The kind of the host's consumer `sync`, a known one, and a sync file of
 /// -1 as a finished read.
+#[cfg(not(target_family = "wasm"))]
 fn consumer_kind(sync: GpuSync) -> Result<GpuSync, Error> {
     if sync.kind == SyncKind::SyncFd && sync_file_descriptor(sync.handle)?.is_none() {
         return Ok(GpuSync::of(SyncKind::CpuComplete));
@@ -284,6 +342,7 @@ fn consumer_kind(sync: GpuSync) -> Result<GpuSync, Error> {
 ///
 /// A sync file's descriptor, which [`consumer_kind`] checked, is the host's
 /// to hand over.
+#[cfg(any(not(target_family = "wasm"), feature = "gl"))]
 unsafe fn consumer_sync(sync: GpuSync) -> ConsumerSync {
     #[cfg(unix)]
     if sync.kind == SyncKind::SyncFd {
@@ -311,54 +370,77 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_release(
 ) -> mln_status {
     export!(out_diagnostic, {
         if frame == handles::NULL {
-            return Err(Error::invalid_argument("frame must be a live acquired frame handle"));
+            return Err(crate::error::c_err!(InvalidArgument, "frame must be a live acquired frame handle"));
         }
         if consumer_completion.is_null() {
-            return Err(Error::invalid_argument("consumer_completion must not be null"));
+            return Err(crate::error::c_err!(InvalidArgument, "consumer_completion must not be null"));
         }
         // SAFETY: the caller's contract.
         let sync = unsafe { abi::read_sized(consumer_completion) }?;
         let kind = crate::gpu_device::sync_kind_of(sync.kind);
         if kind.is_some_and(|kind| kind.names_object() && kind != SyncKind::SyncFd) && sync.handle == 0 {
-            return Err(Error::invalid_argument("consumer synchronization must have a nonzero handle"));
+            return Err(crate::error::c_err!(InvalidArgument, "consumer synchronization must have a nonzero handle"));
         }
-        // A sync file of -1 is a finished read, which every session takes.
-        let consumer =
-            kind.map(|kind| consumer_kind(GpuSync { kind, handle: sync.handle, value: sync.value })).transpose()?;
-        let object = FRAMES.get(frame)?;
-        let mut held = object.frame.lock();
-        if object.views.load(Ordering::Acquire) != 0 {
-            return Err(Error::new(ErrorKind::Busy, "acquired frame has active borrowed views"));
+        #[cfg(all(target_family = "wasm", not(feature = "gl")))]
+        {
+            Err(Error::kind(ErrorKind::InvalidArgument))
         }
-        let acquired = held.as_ref().ok_or_else(|| Error::invalid_state("acquired frame was already released"))?;
-        let Some(consumer) = consumer.filter(|consumer| acquired.accepts(consumer.kind)) else {
-            return Err(unsupported("render backend does not support this gpu sync kind"));
-        };
-        let acquired = held.take().ok_or_else(|| Error::invalid_state("acquired frame was already released"))?;
-        drop(held);
-        let _ = FRAMES.remove(frame);
-        // SAFETY: the host hands over a sync file with a release that
-        // succeeds, which this is from here on.
-        let consumer = unsafe { consumer_sync(consumer) };
-        acquired.release(consumer).map_err(|(_, _, error)| Error::from(error))
+        #[cfg(any(not(target_family = "wasm"), feature = "gl"))]
+        {
+            // A sync file of -1 is a finished read, which every session takes.
+            #[cfg(not(target_family = "wasm"))]
+            let consumer =
+                kind.map(|kind| consumer_kind(GpuSync { kind, handle: sync.handle, value: sync.value })).transpose()?;
+            #[cfg(target_family = "wasm")]
+            let consumer = kind.map(|kind| GpuSync { kind, handle: sync.handle, value: sync.value });
+            let object = FRAMES.get(frame)?;
+            let mut held = object.frame.lock();
+            if object.views.load(Ordering::Acquire) != 0 {
+                return Err(crate::error::c_err!(Busy, "acquired frame has active borrowed views"));
+            }
+            let acquired = held
+                .as_ref()
+                .ok_or_else(|| crate::error::c_err!(InvalidState, "acquired frame was already released"))?;
+            let Some(consumer) = consumer.filter(|consumer| acquired.accepts(consumer.kind)) else {
+                return Err(unsupported("render backend does not support this gpu sync kind"));
+            };
+            let Some(acquired) = held.take() else {
+                return Err(crate::error::c_err!(InvalidState, "acquired frame was already released"));
+            };
+            drop(held);
+            let _ = FRAMES.remove(frame);
+            // SAFETY: the host hands over a sync file with a release that
+            // succeeds, which this is from here on.
+            let consumer = unsafe { consumer_sync(consumer) };
+            acquired.release(consumer).map_err(|(_, _, error)| Error::from(error))
+        }
     })
 }
 
 /// Gives up `frame` without a consumer sync, as
 /// `mln_acquired_frame_discard()` does.
 pub(crate) fn discard(frame: mln_acquired_frame) -> Result<(), Error> {
-    let object = FRAMES.get(frame)?;
-    let mut held = object.frame.lock();
-    let acquired = held.take().ok_or_else(|| Error::invalid_state("acquired frame was already released"))?;
-    let _ = FRAMES.remove(frame);
-    // A view keeps the frame's sync objects in place until it ends.
-    if object.views.load(Ordering::Acquire) != 0 {
-        held.discarded = Some(acquired);
-        return Ok(());
+    #[cfg(all(target_family = "wasm", not(feature = "gl")))]
+    {
+        let _ = frame;
+        Err(Error::kind(ErrorKind::InvalidArgument))
     }
-    drop(held);
-    acquired.discard();
-    Ok(())
+    #[cfg(any(not(target_family = "wasm"), feature = "gl"))]
+    {
+        let object = FRAMES.get(frame)?;
+        let mut held = object.frame.lock();
+        let acquired =
+            held.take().ok_or_else(|| crate::error::c_err!(InvalidState, "acquired frame was already released"))?;
+        let _ = FRAMES.remove(frame);
+        // A view keeps the frame's sync objects in place until it ends.
+        if object.views.load(Ordering::Acquire) != 0 {
+            held.discarded = Some(acquired);
+            return Ok(());
+        }
+        drop(held);
+        acquired.discard();
+        Ok(())
+    }
 }
 
 /// `mln_acquired_frame_discard()`.
@@ -376,6 +458,7 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_discard(
 
 /// A view's scope: the frame it holds in place, and the session's count of
 /// it.
+#[cfg(any(not(target_family = "wasm"), feature = "gl"))]
 struct ViewScope(Arc<FrameObject>, FrameView);
 
 /// `mln_acquired_frame_view_begin()`.
@@ -389,14 +472,22 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_view_begin(
     out_scope: *mut *mut c_void,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(all(target_family = "wasm", not(feature = "gl")))]
+    {
+        let _ = frame;
+        export!(out_diagnostic, non_null(out_scope), { Err(Error::kind(ErrorKind::InvalidArgument)) })
+    }
+    #[cfg(any(not(target_family = "wasm"), feature = "gl"))]
     export!(out_diagnostic, {
         if out_scope.is_null() {
-            return Err(Error::invalid_argument("out_scope must not be null"));
+            return Err(crate::error::c_err!(InvalidArgument, "out_scope must not be null"));
         }
         let object = FRAMES.get(frame)?;
         let view = {
             let held = object.frame.lock();
-            let acquired = held.as_ref().ok_or_else(|| Error::invalid_state("acquired frame was already released"))?;
+            let acquired = held
+                .as_ref()
+                .ok_or_else(|| crate::error::c_err!(InvalidState, "acquired frame was already released"))?;
             // The session counts the view, and checks that it can still
             // render, in one step with an abandon's check of the count.
             let view = acquired.view()?;
@@ -418,33 +509,43 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_view_begin(
 /// and no call ended yet.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn mln_acquired_frame_view_end(scope: *mut c_void) {
-    if scope.is_null() {
-        return;
+    #[cfg(all(target_family = "wasm", not(feature = "gl")))]
+    {
+        let _ = scope;
     }
-    // SAFETY: the caller's contract: a scope of `view_begin`, ended once.
-    let ViewScope(object, view) = *unsafe { Box::from_raw(scope.cast::<ViewScope>()) };
-    crate::export::catch_and_log(|| {
-        let mut held = object.frame.lock();
-        drop(view);
-        let discarded = (object.views.fetch_sub(1, Ordering::AcqRel) == 1).then(|| held.discarded.take()).flatten();
-        drop(held);
-        if let Some(frame) = discarded {
-            frame.discard();
+    #[cfg(any(not(target_family = "wasm"), feature = "gl"))]
+    {
+        if scope.is_null() {
+            return;
         }
-    });
+        // SAFETY: the caller's contract: a scope of `view_begin`, ended once.
+        let ViewScope(object, view) = *unsafe { Box::from_raw(scope.cast::<ViewScope>()) };
+        crate::export::catch_and_log(|| {
+            let mut held = object.frame.lock();
+            drop(view);
+            let discarded = (object.views.fetch_sub(1, Ordering::AcqRel) == 1).then(|| held.discarded.take()).flatten();
+            drop(held);
+            if let Some(frame) = discarded {
+                frame.discard();
+            }
+        });
+    }
 }
 
 /// Constructs a texture or exported-image frame struct with its `size` set.
+#[cfg(any(not(target_family = "wasm"), feature = "gl"))]
 macro_rules! frame_record {
     ($ty:ident { $($field:ident $(: $value:expr)?),* $(,)? }) => {
         $ty { size: size_of::<$ty>() as u32, $($field $(: $value)?),* }
     };
 }
 
+#[cfg(any(not(target_family = "wasm"), feature = "gl"))]
 fn different_backend() -> Error {
     unsupported("the frame's texture is of a different render backend")
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn other_export() -> Error {
     unsupported("the frame's ring shares its textures in another way")
 }
@@ -455,6 +556,7 @@ fn other_export() -> Error {
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
+#[cfg(any(not(target_family = "wasm"), feature = "gl"))]
 unsafe fn get_frame_texture<T: abi::Versioned>(
     frame: mln_acquired_frame,
     out_frame: *mut T,
@@ -464,9 +566,16 @@ unsafe fn get_frame_texture<T: abi::Versioned>(
     export!(out_diagnostic, non_null(out_frame), {
         // SAFETY: the caller's contract.
         unsafe { abi::check_out_size(out_frame) }?;
-        let record = with_live_frame(frame, |object, acquired| build(object, frame_texture(acquired)?))?;
-        // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_frame, &record) }
+        let mut build = Some(build);
+        with_frame_dyn(frame, true, &mut |object, acquired| {
+            let texture = frame_texture(acquired)?;
+            let Some(build) = build.take() else {
+                return Err(crate::error::c_err!(InvalidState, "acquired frame was already released"));
+            };
+            let record = build(object, texture)?;
+            // SAFETY: the caller's contract.
+            unsafe { abi::write_sized(out_frame, &record) }
+        })
     })
 }
 
@@ -475,6 +584,7 @@ unsafe fn get_frame_texture<T: abi::Versioned>(
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
+#[cfg(not(target_family = "wasm"))]
 unsafe fn get_exported_frame<T: abi::Versioned>(
     frame: mln_acquired_frame,
     out_frame: *mut T,
@@ -503,6 +613,13 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_vulkan_texture(
     out_frame: *mut mln_vulkan_texture_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (frame, out_frame);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     // SAFETY: the caller's contract.
     unsafe {
         get_frame_texture(frame, out_frame, out_diagnostic, |_, texture| {
@@ -541,6 +658,13 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_d3d12_texture(
     out_frame: *mut mln_d3d12_texture_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (frame, out_frame);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     // SAFETY: the caller's contract.
     unsafe {
         get_frame_texture(frame, out_frame, out_diagnostic, |_, texture| {
@@ -577,6 +701,13 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_metal_texture(
     out_frame: *mut mln_metal_texture_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (frame, out_frame);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     // SAFETY: the caller's contract.
     unsafe {
         get_frame_texture(frame, out_frame, out_diagnostic, |_, texture| {
@@ -611,6 +742,13 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_open_gl_texture(
     out_frame: *mut mln_open_gl_texture_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (frame, out_frame);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     // SAFETY: the caller's contract.
     unsafe {
         get_frame_texture(frame, out_frame, out_diagnostic, |_, texture| {
@@ -639,6 +777,13 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_web_gl_texture(
     out_frame: *mut mln_web_gl_texture_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(all(target_family = "wasm", not(feature = "gl")))]
+    {
+        let _ = (frame, out_frame);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(any(not(target_family = "wasm"), feature = "gl"))]
     // SAFETY: the caller's contract.
     unsafe {
         get_frame_texture(frame, out_frame, out_diagnostic, |object, texture| {
@@ -673,8 +818,17 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_web_gpu_texture(
     out_frame: *mut mln_web_gpu_texture_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (frame, out_frame);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     // SAFETY: the caller's contract.
-    unsafe { get_frame_texture(frame, out_frame, out_diagnostic, |_, _| Err(different_backend())) }
+    unsafe {
+        get_frame_texture(frame, out_frame, out_diagnostic, |_, _| Err(different_backend()))
+    }
 }
 
 /// `mln_acquired_frame_get_io_surface()`.
@@ -688,6 +842,13 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_io_surface(
     out_frame: *mut mln_io_surface_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (frame, out_frame);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     // SAFETY: the caller's contract.
     unsafe {
         get_exported_frame(frame, out_frame, out_diagnostic, |_, image, _| {
@@ -710,6 +871,13 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_dma_buf(
     out_frame: *mut mln_dma_buf_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (frame, out_frame);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     // SAFETY: the caller's contract.
     unsafe {
         get_exported_frame(frame, out_frame, out_diagnostic, |object, image, _| {
@@ -737,6 +905,13 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_opaque_fd(
     out_frame: *mut mln_opaque_fd_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (frame, out_frame);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     // SAFETY: the caller's contract.
     unsafe {
         get_exported_frame(frame, out_frame, out_diagnostic, |_, image, depth| {
@@ -775,6 +950,13 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_android_hardware_buffer(
     out_frame: *mut mln_android_hardware_buffer_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (frame, out_frame);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     // SAFETY: the caller's contract.
     unsafe {
         get_exported_frame(frame, out_frame, out_diagnostic, |_, image, _| {
@@ -797,6 +979,13 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_dxgi_shared_texture(
     out_frame: *mut mln_dxgi_shared_texture_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (frame, out_frame);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     // SAFETY: the caller's contract.
     unsafe {
         get_exported_frame(frame, out_frame, out_diagnostic, |_, image, _| {

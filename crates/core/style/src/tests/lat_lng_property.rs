@@ -63,8 +63,13 @@ fn converts_and_writes_longitude_first() {
 
 #[test]
 fn crosses_the_wire() {
-    let properties = set(lat_lng(-33.9, 151.2), PropertyTransition::default());
-    let decoded: PositionProperties = mln_wire::from_slice(&mln_wire::to_vec(&properties).unwrap()).unwrap();
+    use crate::property::stage::PossiblyEvaluated;
+
+    let properties = set(lat_lng(-33.9, 151.2), PropertyTransition::default())
+        .untransitioned()
+        .evaluate(&PropertyEvaluationParameters::new(0.0));
+    let decoded: PositionProperties<PossiblyEvaluated> =
+        mln_wire::from_slice(&mln_wire::to_vec(&properties).unwrap()).unwrap();
     assert_eq!(decoded, properties);
 }
 

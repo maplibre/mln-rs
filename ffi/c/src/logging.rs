@@ -16,21 +16,34 @@
 //! receives is the event's message followed by each other field as
 //! ` name=value`.
 
+#[cfg(not(target_family = "wasm"))]
 use core::cell::Cell;
+#[cfg(not(target_family = "wasm"))]
 use core::fmt;
+#[cfg(not(target_family = "wasm"))]
+use std::sync::Once;
+#[cfg(target_family = "wasm")]
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Once, mpsc};
+#[cfg(not(target_family = "wasm"))]
+use std::sync::mpsc;
 
-use parking_lot::{Mutex, RwLock};
+#[cfg(not(target_family = "wasm"))]
+use mln_engine::exec::sync::Mutex;
+use mln_engine::exec::sync::RwLock;
+#[cfg(not(target_family = "wasm"))]
 use tracing::field::{Field, Visit};
+#[cfg(not(target_family = "wasm"))]
 use tracing::span::{Attributes, Id, Record as SpanRecord};
+#[cfg(not(target_family = "wasm"))]
 use tracing::{Event, Level, Metadata, Subscriber};
+#[cfg(not(target_family = "wasm"))]
 use tracing_log::NormalizeEvent;
 
 use crate::abi::{self, Fields};
 use crate::buffer::LentText;
 use crate::callback::Registration;
-use crate::error::Error;
+use crate::error::c_err;
 use crate::export::ForbidReentry;
 use crate::generated::abi::KNOWN_LOG_SEVERITY_FLAGS;
 use crate::generated::types::{
@@ -64,14 +77,41 @@ static HANDLER: RwLock<Option<Handler>> = RwLock::new(None);
 /// The severities that go to the log thread.
 static ASYNC_SEVERITIES: AtomicU32 = AtomicU32::new(MLN_LOG_SEVERITY_FLAG_DEFAULT);
 
+#[cfg(not(target_family = "wasm"))]
 thread_local! {
     /// Whether this thread is in a log callback, where a record that the
     /// host's code logs goes to the platform's log instead.
     static IN_CALLBACK: Cell<bool> = const { Cell::new(false) };
 }
 
+#[cfg(target_family = "wasm")]
+static IN_CALLBACK: AtomicBool = AtomicBool::new(false);
+
+fn in_callback() -> bool {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        IN_CALLBACK.get()
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        IN_CALLBACK.load(Ordering::Relaxed)
+    }
+}
+
+fn replace_in_callback(value: bool) -> bool {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        IN_CALLBACK.replace(value)
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        IN_CALLBACK.swap(value, Ordering::Relaxed)
+    }
+}
+
 /// The events that the library's targets name: each target's name for it,
 /// its value, and its name in the platform's log.
+#[cfg(not(target_family = "wasm"))]
 const EVENTS: [(&str, mln_log_event, &str); 14] = [
     ("general", MLN_LOG_EVENT_GENERAL, "General"),
     ("setup", MLN_LOG_EVENT_SETUP, "Setup"),
@@ -89,6 +129,24 @@ const EVENTS: [(&str, mln_log_event, &str); 14] = [
     ("timing", MLN_LOG_EVENT_TIMING, "Timing"),
 ];
 
+#[cfg(target_family = "wasm")]
+const EVENTS: [(&str, mln_log_event); 14] = [
+    ("general", MLN_LOG_EVENT_GENERAL),
+    ("setup", MLN_LOG_EVENT_SETUP),
+    ("parse_style", MLN_LOG_EVENT_PARSE_STYLE),
+    ("parse_tile", MLN_LOG_EVENT_PARSE_TILE),
+    ("render", MLN_LOG_EVENT_RENDER),
+    ("style", MLN_LOG_EVENT_STYLE),
+    ("database", MLN_LOG_EVENT_DATABASE),
+    ("http_request", MLN_LOG_EVENT_HTTP_REQUEST),
+    ("sprite", MLN_LOG_EVENT_SPRITE),
+    ("image", MLN_LOG_EVENT_IMAGE),
+    ("graphics_backend", MLN_LOG_EVENT_GRAPHICS_BACKEND),
+    ("crash", MLN_LOG_EVENT_CRASH),
+    ("glyph", MLN_LOG_EVENT_GLYPH),
+    ("timing", MLN_LOG_EVENT_TIMING),
+];
+
 /// One record, as the log thread carries it.
 struct Record {
     severity: mln_log_severity,
@@ -99,12 +157,23 @@ struct Record {
 
 /// The severity of an event of `level`; debug events have none, and go to
 /// the platform's log only.
+#[cfg(not(target_family = "wasm"))]
 fn severity(level: Level) -> Option<mln_log_severity> {
     match level {
         Level::ERROR => Some(MLN_LOG_SEVERITY_ERROR),
         Level::WARN => Some(MLN_LOG_SEVERITY_WARNING),
         Level::INFO => Some(MLN_LOG_SEVERITY_INFO),
         Level::DEBUG | Level::TRACE => None,
+    }
+}
+
+#[cfg(target_family = "wasm")]
+fn wasm_severity(level: u8) -> Option<mln_log_severity> {
+    match level {
+        mln_style::log::LEVEL_ERROR => Some(MLN_LOG_SEVERITY_ERROR),
+        mln_style::log::LEVEL_WARN => Some(MLN_LOG_SEVERITY_WARNING),
+        mln_style::log::LEVEL_INFO => Some(MLN_LOG_SEVERITY_INFO),
+        _ => None,
     }
 }
 
@@ -119,7 +188,7 @@ fn deliver(record: &Record) {
     let Some(handler) = &*handler else { return };
     let callback = handler.callback;
     let _forbid = ForbidReentry::enter(REENTRY);
-    let previous = IN_CALLBACK.replace(true);
+    let previous = replace_in_callback(true);
     let message = LentText::new(&record.message);
     let Record { severity, event, code, .. } = *record;
     let code = code.unwrap_or(NO_CODE);
@@ -129,19 +198,17 @@ fn deliver(record: &Record) {
         // lives until it returns.
         unsafe { callback(user_data.get(), severity, event, code, message.view()) };
     });
-    IN_CALLBACK.set(previous);
+    let _ = replace_in_callback(previous);
 }
 
 /// The log thread's queue, once it has started.
+#[cfg(not(target_family = "wasm"))]
 static LOG_THREAD: Mutex<Option<mpsc::Sender<Record>>> = Mutex::new(None);
 
 /// Sends `record` to the log thread, or returns it when the thread can't
 /// start.
+#[cfg(not(target_family = "wasm"))]
 fn deliver_later(record: Record) -> Result<(), Record> {
-    // The browser's instance has no other thread.
-    if cfg!(target_family = "wasm") {
-        return Err(record);
-    }
     let mut thread = LOG_THREAD.lock();
     if thread.is_none() {
         let (sender, receiver) = mpsc::channel::<Record>();
@@ -158,10 +225,16 @@ fn deliver_later(record: Record) -> Result<(), Record> {
     }
 }
 
+/// Sends `record` to the log thread; the browser's instance has no other thread.
+#[cfg(target_family = "wasm")]
+fn deliver_later(record: Record) -> Result<(), Record> {
+    Err(record)
+}
+
 /// Hands a record to the host's handler, if there is one, now or on the log
 /// thread. Returns whether the record stays out of the platform's log.
 fn forward(severity: mln_log_severity, event: mln_log_event, code: Option<i64>, message: &str) -> bool {
-    if IN_CALLBACK.get() {
+    if in_callback() {
         return false;
     }
     let platform = {
@@ -183,12 +256,14 @@ fn forward(severity: mln_log_severity, event: mln_log_event, code: Option<i64>, 
 }
 
 /// Writes a record to the platform's log, stderr.
+#[cfg(not(target_family = "wasm"))]
 #[cfg_attr(not(test), expect(clippy::print_stderr, reason = "the platform log fallback writes to stderr"))]
 fn platform_record(level: Level, event: &str, code: Option<i64>, message: &str) {
     eprintln!("{}", platform_line(level, event, code, message));
 }
 
 /// A record's line in the platform's log.
+#[cfg(not(target_family = "wasm"))]
 fn platform_line(level: Level, event: &str, code: Option<i64>, message: &str) -> String {
     let severity = match level {
         Level::ERROR => "ERROR",
@@ -196,11 +271,25 @@ fn platform_line(level: Level, event: &str, code: Option<i64>, message: &str) ->
         Level::INFO => "INFO",
         Level::DEBUG | Level::TRACE => "DEBUG",
     };
-    let thread = std::thread::current();
-    let thread = thread.name().unwrap_or_default();
+    let current = std::thread::current();
+    let thread = current.name().unwrap_or_default();
     let code = code.map(|code| format!("({code})")).unwrap_or_default();
     let separator = if message.is_empty() { "" } else { ": " };
     format!("[{severity}] {{{thread}}}[{event}]{code}{separator}{message}")
+}
+
+/// Direct log sink for `wasm32`: routes events to the host's callback without
+/// pulling in `tracing_core` or `once_cell`.
+#[cfg(target_family = "wasm")]
+fn wasm_log_sink(level: u8, target: &'static str, message: &str) {
+    if in_callback() || HANDLER.read().is_none() {
+        return;
+    }
+    let Some(severity) = wasm_severity(level) else {
+        return;
+    };
+    let (kind, _) = event(target);
+    let _ = forward(severity, kind, None, message);
 }
 
 /// The process's subscriber: it hands events to the host's handler, or to
@@ -210,11 +299,14 @@ fn platform_line(level: Level, event: &str, code: Option<i64>, message: &str) ->
 /// prints in debug builds only, and other crates' warnings and errors: what
 /// wgpu and naga log below that is detail about the graphics API that C hosts
 /// haven't asked for.
+#[cfg(not(target_family = "wasm"))]
 struct Bridge;
 
 /// The most detailed level of the library's own events.
+#[cfg(not(target_family = "wasm"))]
 const LIBRARY_LEVEL: Level = if cfg!(debug_assertions) { Level::DEBUG } else { Level::INFO };
 
+#[cfg(not(target_family = "wasm"))]
 impl Subscriber for Bridge {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
         let floor = if library_crate(metadata.target()).is_some() { LIBRARY_LEVEL } else { Level::WARN };
@@ -263,6 +355,7 @@ impl Subscriber for Bridge {
 ///
 /// The fields `tracing-log` adds to a `log` record's event, which are named
 /// `log.`, are the record's metadata, and are left out.
+#[cfg(not(target_family = "wasm"))]
 #[derive(Default)]
 struct EventFields {
     message: String,
@@ -272,6 +365,7 @@ struct EventFields {
     fields: String,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl EventFields {
     /// The text that goes to the host's callback and the platform's log.
     fn text(mut self) -> (Option<i64>, String) {
@@ -280,15 +374,21 @@ impl EventFields {
     }
 
     /// Adds `field` with `value`, as Display or Debug text.
-    fn push(&mut self, field: &Field, value: impl fmt::Display) {
+    #[inline(never)]
+    fn push_args(&mut self, field: &Field, value: fmt::Arguments<'_>) {
         use fmt::Write;
         let name = field.name();
         if name != "code" && !name.starts_with("log.") {
             let _ = write!(self.fields, " {name}={value}");
         }
     }
+
+    fn push(&mut self, field: &Field, value: impl fmt::Display) {
+        self.push_args(field, format_args!("{value}"));
+    }
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl Visit for EventFields {
     fn record_i64(&mut self, field: &Field, value: i64) {
         if field.name() == "code" {
@@ -334,7 +434,7 @@ impl Visit for EventFields {
         if field.name() == "message" {
             self.message = format!("{value:?}");
         } else {
-            self.push(field, format_args!("{value:?}"));
+            self.push_args(field, format_args!("{value:?}"));
         }
     }
 }
@@ -342,8 +442,18 @@ impl Visit for EventFields {
 /// The rest of `target` after its crate's name, if the crate is one of the
 /// library's.
 fn library_crate(target: &str) -> Option<&str> {
-    let (krate, rest) = target.split_once("::").unwrap_or((target, ""));
-    krate.starts_with("mln_").then_some(rest)
+    if !target.starts_with("mln_") {
+        return None;
+    }
+    let bytes = target.as_bytes();
+    let mut i = 4;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b':' && bytes[i + 1] == b':' {
+            return Some(&target[i + 2..]);
+        }
+        i += 1;
+    }
+    Some("")
 }
 
 /// The event kind that `target` names, and its name in the platform's log.
@@ -353,22 +463,48 @@ fn event(target: &str) -> (mln_log_event, &'static str) {
         None if target.starts_with("wgpu") || target.starts_with("naga") => "graphics_backend",
         None => "general",
     };
-    let (_, event, name) = EVENTS.iter().find(|(known, ..)| *known == name).unwrap_or(&EVENTS[0]);
-    (*event, name)
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let (_, event, name) = EVENTS.iter().find(|(known, ..)| *known == name).unwrap_or(&EVENTS[0]);
+        (*event, name)
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let (_, event) = EVENTS.iter().find(|(known, _)| *known == name).unwrap_or(&EVENTS[0]);
+        (*event, "")
+    }
 }
 
 /// Makes [`Bridge`] the process's subscriber, and `log`'s records its events,
 /// once, before the library first logs: when an entry point first runs. A Rust
 /// program that links the library and installed a subscriber of its own keeps
 /// it, and reads the library's events there.
+#[inline(never)]
 pub(crate) fn install_logger() {
-    static LOGGER: Once = Once::new();
-    LOGGER.call_once(|| {
+    let install = || {
+        #[cfg(not(target_family = "wasm"))]
         if tracing::subscriber::set_global_default(Bridge).is_ok() {
             // Only wgpu's and naga's warnings and errors reach the handler.
             let _ = tracing_log::LogTracer::init_with_filter(tracing_log::log::LevelFilter::Warn);
         }
-    });
+        #[cfg(target_family = "wasm")]
+        {
+            mln_style::log::set_wasm_log_sink(wasm_log_sink);
+            mln_gfx::log::set_wasm_log_sink(wasm_log_sink);
+        }
+    };
+    #[cfg(not(target_family = "wasm"))]
+    {
+        static LOGGER: Once = Once::new();
+        LOGGER.call_once(install);
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        static INSTALLED: AtomicBool = AtomicBool::new(false);
+        if !INSTALLED.swap(true, Ordering::Relaxed) {
+            install();
+        }
+    }
 }
 
 /// Replaces the handler, and releases the one it replaces as a log callback's
@@ -391,13 +527,13 @@ pub(crate) unsafe extern "C" fn mln_log_set_callback(
 ) -> mln_status {
     export!(out_diagnostic, {
         if handler.is_null() {
-            return Err(Error::invalid_argument("log handler must not be null"));
+            return Err(c_err!(InvalidArgument, "log handler must not be null"));
         }
         // SAFETY: the caller's contract.
         let handler = unsafe { abi::read_sized(handler) }?;
         Fields::new(handler.platform_severities, KNOWN_LOG_SEVERITY_FLAGS, "log handler platform_severities")?;
         let Some(callback) = handler.callback else {
-            return Err(Error::invalid_argument("log handler requires a callback"));
+            return Err(c_err!(InvalidArgument, "log handler requires a callback"));
         };
         let registration =
             Registration::new("log handler", true, handler.user_data, handler.release_user_data, handler.queue)?;

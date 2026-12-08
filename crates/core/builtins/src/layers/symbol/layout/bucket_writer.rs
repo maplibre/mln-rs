@@ -41,17 +41,20 @@ fn tile_distances(line: &[GeometryCoordinate], anchor: &Anchor) -> Vec<f32> {
     let Some(segment) = anchor.segment.filter(|&segment| segment < line.len()) else {
         return distances;
     };
-    let point = |i: usize| Vec2::new(f32::from(line[i].x), f32::from(line[i].y));
-    let mut walk = |vertices: &mut dyn Iterator<Item = usize>| {
-        let (mut sum, mut previous) = (0.0, anchor.point);
-        for i in vertices {
-            sum += previous.distance(point(i));
-            distances[i] = sum;
-            previous = point(i);
-        }
+    let step = |i: usize, sum: &mut f32, prev: &mut Vec2, distances: &mut [f32]| {
+        let pt = Vec2::new(f32::from(line[i].x), f32::from(line[i].y));
+        *sum += prev.distance(pt);
+        distances[i] = *sum;
+        *prev = pt;
     };
-    walk(&mut (segment + 1..line.len()));
-    walk(&mut (0..=segment).rev());
+    let (mut sum, mut prev) = (0.0, anchor.point);
+    for i in segment + 1..line.len() {
+        step(i, &mut sum, &mut prev, &mut distances);
+    }
+    let (mut sum, mut prev) = (0.0, anchor.point);
+    for i in (0..=segment).rev() {
+        step(i, &mut sum, &mut prev, &mut distances);
+    }
     distances
 }
 
@@ -86,6 +89,7 @@ struct RunInfo {
 
 impl BucketWriter<'_> {
     /// Adds `laid_out`'s runs, and returns its symbol with them set.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn add(&mut self, laid_out: LaidOutSymbol, feature: &SymbolFeature) -> SymbolInstance {
         let LaidOutSymbol { mut symbol, quads, text_offset, icon_offset, .. } = laid_out;
         let (anchor, height_offset) = (symbol.anchor, symbol.height_offset);
@@ -115,7 +119,7 @@ impl BucketWriter<'_> {
             let mut add = |run_quads: &[SymbolQuad], writing_modes| {
                 let line = PoolRange::extend(&mut buffer.pools.lines, quads.line.iter().copied());
                 let info = run(size, icon_offset, writing_modes, line, PoolRange::default(), map_aligned);
-                add_run(buffer, &info, run_quads, |_, _| {})
+                add_run(buffer, &info, run_quads, None)
             };
             icon.run = add(quads.icon.as_deref().unwrap_or_default(), WritingMode::None);
             icon.vertical_run = quads.vertical_icon.as_deref().map(|run_quads| add(run_quads, WritingMode::Vertical));
@@ -152,38 +156,21 @@ impl BucketWriter<'_> {
                 _ => formatted_text.sections(),
             };
             let mut section: Option<&SectionOptions> = None;
-            let mut populate_section = |section: Option<&SectionOptions>, length: usize| {
-                let section = section.map_or_else(
-                    || Value::Object(mln_style::expression::value::ObjectType::new()),
-                    section_options_to_value,
-                );
-                for binders in paint_properties.values_mut() {
-                    binders.text_binders.populate(
-                        feature,
-                        length,
-                        feature.index,
-                        &ImagePositions::default(),
-                        None,
-                        canonical,
-                        world,
-                        &section,
-                    );
-                }
-            };
             let mut add = |run_quads: &[SymbolQuad], writing_modes| {
                 let sections =
                     if writing_modes == WritingMode::Vertical { vertical_sections } else { formatted_text.sections() };
                 let info = run(size, text_offset, writing_modes, line, tile_distances, false);
-                add_run(buffer, &info, run_quads, |quad, length| {
+                let mut on_quad = |quad: &SymbolQuad, length: usize| {
                     if *section_overrides && let Some(current) = sections.get(quad.section_index) {
                         if let Some(previous) = section
                             && !std::ptr::eq(previous, current)
                         {
-                            populate_section(Some(previous), length);
+                            populate_text_section(paint_properties, feature, Some(previous), length, canonical, world);
                         }
                         section = Some(current);
                     }
-                })
+                };
+                add_run(buffer, &info, run_quads, Some(&mut on_quad))
             };
             let writing_modes = quads.text_writing_modes();
             if quads.single_line {
@@ -200,26 +187,60 @@ impl BucketWriter<'_> {
                 text.runs.vertical = Some(add(&quads.vertical, WritingMode::Vertical));
             }
             let length = buffer.attribute_data.len();
-            populate_section(section.or_else(|| formatted_text.sections().first()), length);
+            populate_text_section(
+                paint_properties,
+                feature,
+                section.or_else(|| formatted_text.sections().first()),
+                length,
+                canonical,
+                world,
+            );
         }
         symbol
     }
 }
 
+/// Populates the text binders of `paint_properties` up to `length` vertices
+/// with the section `options` of `feature`'s text, or an empty section for
+/// none.
+fn populate_text_section(
+    paint_properties: &mut VecMap<String, PaintProperties>,
+    feature: &SymbolFeature,
+    options: Option<&SectionOptions>,
+    length: usize,
+    canonical: &CanonicalTileID,
+    world: &WorldMapping,
+) {
+    let section = options
+        .map_or_else(|| Value::Object(mln_style::expression::value::ObjectType::new()), section_options_to_value);
+    for binders in paint_properties.values_mut() {
+        binders.text_binders.populate(
+            feature,
+            length,
+            feature.index,
+            &ImagePositions::default(),
+            None,
+            canonical,
+            world,
+            &section,
+        );
+    }
+}
+
+type BeforeQuadFn<'a> = &'a mut dyn FnMut(&SymbolQuad, usize);
+
 /// Adds `quads` to `buffer` as one run, and returns the run's index.
-/// `before_quad` takes each quad, and the buffer's vertex count before its
-/// vertices.
-fn add_run(
-    buffer: &mut Buffer,
-    run: &RunInfo,
-    quads: &[SymbolQuad],
-    mut before_quad: impl FnMut(&SymbolQuad, usize),
-) -> u32 {
+/// `before_quad`, if given, takes each quad and the buffer's vertex count
+/// before its vertices.
+#[inline(never)]
+fn add_run(buffer: &mut Buffer, run: &RunInfo, quads: &[SymbolQuad], mut before_quad: Option<BeforeQuadFn<'_>>) -> u32 {
     let mut glyph_offsets = PoolRange::at_end(&buffer.pools.glyph_offsets);
     let mut start_index = None;
     let (mut min_x, mut max_x) = (f32::INFINITY, f32::NEG_INFINITY);
     for quad in quads {
-        before_quad(quad, buffer.attribute_data.len());
+        if let Some(cb) = before_quad.as_deref_mut() {
+            cb(quad, buffer.attribute_data.len());
+        }
         let index = add_quad(buffer, run, quad);
         start_index.get_or_insert(index);
         let x = quad.glyph_offset.x;
@@ -261,24 +282,25 @@ fn add_quad(buffer: &mut Buffer, run: &RunInfo, quad: &SymbolQuad) -> usize {
     ];
     let anchor = run.anchor.point;
     let first = buffer.attribute_data.len();
-    buffer
-        .attribute_data
-        .get_mut()
-        .extend(corners.map(|corner| SymbolBucket::layout_vertex(anchor, quad, corner, run.size, run.height_offset)));
+    let attrs = buffer.attribute_data.get_mut();
+    for corner in corners {
+        attrs.push(SymbolBucket::layout_vertex(anchor, quad, corner, run.size, run.height_offset));
+    }
     // Placement writes these before the quad draws; until then they agree
     // in count with the layout vertices.
-    buffer.dynamic_attribute_data.extend([SymbolBucket::dynamic_layout_attributes(anchor, 0.0, 0.0); 4]);
-    buffer.opacity_attribute_data.extend([SymbolBucket::opacity_attributes(true, 1.0); 4]);
+    buffer.dynamic_attribute_data.extend_from_slice(&[SymbolBucket::dynamic_layout_attributes(anchor, 0.0, 0.0); 4]);
+    buffer.opacity_attribute_data.extend_from_slice(&[SymbolBucket::opacity_attributes(true, 1.0); 4]);
     // The icons that turn with the map and the rest draw the same vertices
     // with triangles of their own. A segment ends where the other's quads
     // come between, so that drawing the segments of both in the order of
     // their vertices keeps the quads' order.
     let triangles = if run.map_aligned { &mut buffer.map_triangles } else { &mut buffer.triangles };
     let mut triangles = Indexed { indexes: &mut triangles.indexes, segments: &mut triangles.segments };
-    triangles.add_keyed(buffer.attribute_data.get_mut(), first, run.sort_key, [[0, 1, 2], [1, 2, 3]])
+    triangles.add_slice_keyed(buffer.attribute_data.get_mut(), first, run.sort_key, &[[0, 1, 2], [1, 2, 3]])
 }
 
 impl SymbolLayout {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn build_bucket(
         &mut self,
         first_load: bool,
@@ -287,6 +309,8 @@ impl SymbolLayout {
     ) -> SymbolBucket {
         let style = SymbolBucketStyle {
             layout: Arc::clone(&self.layout),
+            leader_style: Arc::clone(&self.leader_style),
+            global_state: self.global_state.clone(),
             paint_properties: &self.layer_paint_properties,
             text_size: &self.text_size,
             icon_size: &self.icon_size,
@@ -317,13 +341,12 @@ impl SymbolLayout {
             canonical,
             world,
         };
-        let symbols: Vec<SymbolInstance> = std::mem::take(&mut self.symbols)
-            .into_iter()
-            .map(|laid_out| {
-                let feature = &self.features[laid_out.feature];
-                writer.add(laid_out, feature)
-            })
-            .collect();
+        let laid_out_symbols = std::mem::take(&mut self.symbols);
+        let mut symbols = Vec::with_capacity(laid_out_symbols.len());
+        for laid_out in laid_out_symbols {
+            let feature = &self.features[laid_out.feature];
+            symbols.push(writer.add(laid_out, feature));
+        }
         bucket.max_height_offset = max_height_offset(&symbols);
         state.symbol_instances = symbols;
         state.just_reloaded = !first_load;

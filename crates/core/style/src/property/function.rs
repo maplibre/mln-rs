@@ -12,16 +12,41 @@ use crate::sort;
 /// The parser's errors for an expression a conversion wrote, without their
 /// positions: those are in that expression, not in the style.
 pub(crate) fn conversion_errors(ctx: &ParsingContext) -> String {
-    ctx.errors().into_iter().map(|e| e.message).collect::<Vec<_>>().join("\n")
+    #[cfg(target_family = "wasm")]
+    {
+        ctx.combined_errors()
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        ctx.errors().into_iter().map(|e| e.message).collect::<Vec<_>>().join("\n")
+    }
 }
 
 /// `[name, args...]`.
-pub(crate) fn op(name: &str, args: impl IntoIterator<Item = Value>) -> Value {
-    Value::Array(std::iter::once(Value::from(name)).chain(args).collect())
+#[cfg_attr(target_family = "wasm", inline(never))]
+pub(crate) fn op_vec(name: &str, mut args: Vec<Value>) -> Value {
+    args.insert(0, Value::from(name));
+    Value::Array(args)
 }
 
+#[cfg_attr(target_family = "wasm", inline(never))]
+pub(crate) fn op0(name: &str) -> Value {
+    Value::Array(vec![Value::from(name)])
+}
+
+#[cfg_attr(target_family = "wasm", inline(never))]
+pub(crate) fn op1(name: &str, a: Value) -> Value {
+    Value::Array(vec![Value::from(name), a])
+}
+
+#[cfg_attr(target_family = "wasm", inline(never))]
+pub(crate) fn op2(name: &str, a: Value, b: Value) -> Value {
+    Value::Array(vec![Value::from(name), a, b])
+}
+
+#[cfg_attr(target_family = "wasm", inline(never))]
 pub(crate) fn get(key: &str) -> Value {
-    op("get", [key.into()])
+    op1("get", key.into())
 }
 
 /// A copy of `value`.
@@ -29,7 +54,12 @@ pub(crate) fn owned(value: &Convertible<'_>) -> Value {
     if value.is_undefined() {
         Value::Null
     } else if value.is_array() {
-        Value::Array((0..value.array_length()).map(|i| owned(&value.array_member(i))).collect())
+        let len = value.array_length();
+        let mut out = Vec::with_capacity(len);
+        for i in 0..len {
+            out.push(owned(&value.array_member(i)));
+        }
+        Value::Array(out)
     } else if value.is_object() {
         let mut object = ValueObject::new();
         value.each_member(|key, member| {
@@ -45,7 +75,7 @@ pub(crate) fn owned(value: &Convertible<'_>) -> Value {
 /// An expression that evaluates to `value`.
 pub(crate) fn literal(value: Value) -> Value {
     match value {
-        Value::Array(_) | Value::Object(_) => op("literal", [value]),
+        Value::Array(_) | Value::Object(_) => op1("literal", value),
         value => value,
     }
 }
@@ -62,10 +92,13 @@ pub(crate) fn number(value: &Value) -> Option<f64> {
 /// The largest integer that `match` takes as a label, 2^53 - 1.
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
+fn is_matchable_int(label: &Value) -> bool {
+    number(label).is_some_and(|n| n.fract() == 0.0 && n.abs() <= MAX_SAFE_INTEGER)
+}
+
 /// Whether `match` takes `labels` as they are: all strings, or all integers.
 pub(crate) fn matchable(labels: &[Value]) -> bool {
-    labels.iter().all(|label| matches!(label, Value::String(_)))
-        || labels.iter().all(|label| number(label).is_some_and(|n| n.fract() == 0.0 && n.abs() <= MAX_SAFE_INTEGER))
+    labels.iter().all(|label| matches!(label, Value::String(_))) || labels.iter().all(is_matchable_int)
 }
 
 enum Piece<'a> {
@@ -109,14 +142,15 @@ pub(crate) fn has_tokens(source: &str) -> bool {
 /// name.
 #[must_use]
 pub(crate) fn token_string_expression(source: &str) -> Value {
-    let mut inputs: Vec<Value> = pieces(source)
-        .into_iter()
-        .map(|piece| match piece {
+    let ps = pieces(source);
+    let mut inputs = Vec::with_capacity(ps.len());
+    for piece in ps {
+        inputs.push(match piece {
             Piece::Text(text) => text.into(),
             Piece::Token(key) => get(key),
-        })
-        .collect();
-    if inputs.len() == 1 { op("to-string", inputs.pop()) } else { op("concat", inputs) }
+        });
+    }
+    if inputs.len() == 1 { op_vec("to-string", inputs) } else { op_vec("concat", inputs) }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -126,38 +160,62 @@ enum Kind {
     Categorical,
 }
 
-fn fail<T>(error: &mut Error, message: &str) -> Option<T> {
-    error.message = message.to_owned();
+#[cfg(target_family = "wasm")]
+#[cold]
+#[inline(never)]
+fn fail_invalid(error: &mut Error) {
+    error.set("invalid function");
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[cold]
+#[inline(never)]
+fn fail_msg<T>(error: &mut Error, message: &str) -> Option<T> {
+    error.set(message);
     None
 }
 
+macro_rules! fail {
+    ($error:expr, $message:literal) => {{
+        #[cfg(target_family = "wasm")]
+        {
+            fail_invalid($error);
+            None
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            fail_msg($error, $message)
+        }
+    }};
+}
+
 /// The function's stops, each its input and the expression of its output.
-fn stops(
-    function: &Convertible<'_>,
-    error: &mut Error,
-    output: &dyn Fn(Value) -> Value,
-) -> Option<Vec<(Value, Value)>> {
+fn stops(function: &Convertible<'_>, error: &mut Error, convert_tokens: bool) -> Option<Vec<(Value, Value)>> {
     let Some(stops) = function.object_member("stops") else {
-        return fail(error, "function value must specify stops");
+        return fail!(error, "function value must specify stops");
     };
     if !stops.is_array() {
-        return fail(error, "function stops must be an array");
+        return fail!(error, "function stops must be an array");
     }
     if stops.array_length() == 0 {
-        return fail(error, "function must have at least one stop");
+        return fail!(error, "function must have at least one stop");
     }
-    (0..stops.array_length())
-        .map(|i| {
-            let stop = stops.array_member(i);
-            if !stop.is_array() {
-                return fail(error, "function stop must be an array");
-            }
-            if stop.array_length() != 2 {
-                return fail(error, "function stop must have two elements");
-            }
-            Some((owned(&stop.array_member(0)), output(owned(&stop.array_member(1)))))
-        })
-        .collect()
+    let mut out = Vec::with_capacity(stops.array_length());
+    for i in 0..stops.array_length() {
+        let stop = stops.array_member(i);
+        if !stop.is_array() {
+            return fail!(error, "function stop must be an array");
+        }
+        if stop.array_length() != 2 {
+            return fail!(error, "function stop must have two elements");
+        }
+        let val = match owned(&stop.array_member(1)) {
+            Value::String(s) if convert_tokens && has_tokens(&s) => token_string_expression(&s),
+            output => literal(output),
+        };
+        out.push((owned(&stop.array_member(0)), val));
+    }
+    Some(out)
 }
 
 /// Stops with numeric inputs, in ascending order, keeping the first of
@@ -166,7 +224,7 @@ fn numeric(stops: Vec<(Value, Value)>, error: &mut Error) -> Option<Vec<(f64, Va
     let mut numeric = Vec::with_capacity(stops.len());
     for (input, output) in stops {
         let Some(input) = number(&input) else {
-            return fail(error, "stop domain value must be a number");
+            return fail!(error, "stop domain value must be a number");
         };
         numeric.push((input, output));
     }
@@ -186,7 +244,8 @@ fn step(input: Value, stops: Vec<(f64, Value)>) -> Value {
     }
     // "step" takes at least one stop besides its base.
     if expression.len() == 3 {
-        expression.extend([0.0.into(), base]);
+        expression.push(0.0.into());
+        expression.push(base);
     }
     Value::Array(expression)
 }
@@ -202,7 +261,7 @@ impl Curve {
             None => 1.0,
             Some(base) => match base.to_double() {
                 Some(base) => base,
-                None => return fail(error, "function base must be a number"),
+                None => return fail!(error, "function base must be a number"),
             },
         };
         let color_space = function.object_member("colorSpace").and_then(|c| c.to_string());
@@ -218,10 +277,11 @@ impl Curve {
     }
 
     fn interpolate(&self, input: Value, stops: Vec<(f64, Value)>) -> Value {
-        let interpolation = if self.base == 1.0 { op("linear", []) } else { op("exponential", [self.base.into()]) };
+        let interpolation = if self.base == 1.0 { op0("linear") } else { op1("exponential", self.base.into()) };
         let mut expression = vec![self.operator.into(), interpolation, input];
         for (label, output) in stops {
-            expression.extend([label.into(), output]);
+            expression.push(label.into());
+            expression.push(output);
         }
         Value::Array(expression)
     }
@@ -232,7 +292,7 @@ fn number_or(property: &str, expression: Value, default: Option<&Value>) -> Valu
     match default {
         None => expression,
         Some(default) => {
-            op("case", [op("==", [op("typeof", [get(property)]), "number".into()]), expression, default.clone()])
+            op_vec("case", vec![op2("==", op1("typeof", get(property)), "number".into()), expression, default.clone()])
         }
     }
 }
@@ -250,7 +310,7 @@ fn categorical(
             Value::String(_) | Value::Bool(_) => input,
             _ => match number(&input) {
                 Some(n) => n.into(),
-                None => return fail(error, "stop domain value must be a number, string, or boolean"),
+                None => return fail!(error, "stop domain value must be a number, string, or boolean"),
             },
         };
         if !branches.iter().any(|(label, _)| *label == input) {
@@ -258,18 +318,22 @@ fn categorical(
         }
     }
     // Without a default, the property's default value replaces the error.
-    let fallback = default.cloned().unwrap_or_else(|| op("error", ["replaced with default".into()]));
-    let labels: Vec<Value> = branches.iter().map(|(label, _)| label.clone()).collect();
+    let fallback = default.cloned().unwrap_or_else(|| op1("error", "replaced with default".into()));
+    let is_matchable = branches.iter().all(|(l, _)| matches!(l, Value::String(_)))
+        || branches.iter().all(|(l, _)| is_matchable_int(l));
     let mut expression = Vec::with_capacity(2 * branches.len() + 2);
-    if matchable(&labels) {
-        expression.extend(["match".into(), get(property)]);
-        for branch in branches {
-            expression.extend(<[_; 2]>::from(branch));
+    if is_matchable {
+        expression.push("match".into());
+        expression.push(get(property));
+        for (label, output) in branches {
+            expression.push(label);
+            expression.push(output);
         }
     } else {
         expression.push("case".into());
         for (label, output) in branches {
-            expression.extend([op("==", [get(property), label]), output]);
+            expression.push(op2("==", get(property), label));
+            expression.push(output);
         }
     }
     expression.push(fallback);
@@ -282,26 +346,27 @@ fn identity(ty: &Type, property: &str, default: Option<Value>) -> Value {
     let Some(default) = default else {
         // The parser asserts or coerces a value to the property's type, but
         // it coerces to a string, which a function asserts.
-        return if *ty == Type::String { op("string", [get]) } else { get };
+        return if *ty == Type::String { op1("string", get) } else { get };
     };
-    match ty {
-        Type::Number => op("number", [get, default]),
-        Type::String => op("string", [get, default]),
-        Type::Boolean => op("boolean", [get, default]),
-        Type::Color => op("to-color", [get, default]),
-        Type::Padding => op("to-padding", [get, default]),
-        Type::Array(array) => {
-            let item = match array.item_type {
-                Type::Number => "number",
-                Type::String => "string",
-                Type::Boolean => "boolean",
-                _ => "value",
-            };
-            let length = array.n.map_or(Value::Null, |n| Value::Uint(n as u64));
-            op("array", [item.into(), length, get, default])
-        }
-        _ => op("coalesce", [get, default]),
+    if let Type::Array(array) = ty {
+        let item = match array.item_type {
+            Type::Number => "number",
+            Type::String => "string",
+            Type::Boolean => "boolean",
+            _ => "value",
+        };
+        let length = array.n.map_or(Value::Null, |n| Value::Uint(n as u64));
+        return op_vec("array", vec![item.into(), length, get, default]);
     }
+    let op_name = match ty {
+        Type::Number => "number",
+        Type::String => "string",
+        Type::Boolean => "boolean",
+        Type::Color => "to-color",
+        Type::Padding => "to-padding",
+        _ => "coalesce",
+    };
+    op2(op_name, get, default)
 }
 
 /// `function`, a legacy function, as the expression it stands for, whose
@@ -331,7 +396,7 @@ pub(crate) fn parse_converted(
     let mut ctx = ParsingContext::with_expected(functions, ty.clone());
     let parsed = ctx.parse_layer_property_expression(&Convertible::from(expression));
     if parsed.is_none() {
-        error.message = conversion_errors(&ctx);
+        error.set(conversion_errors(&ctx));
     }
     parsed
 }
@@ -344,7 +409,7 @@ fn function_expression(
     error: &mut Error,
 ) -> Option<Value> {
     if !function.is_object() {
-        return fail(error, "function must be an object");
+        return fail!(error, "function must be an object");
     }
 
     // None for an identity function.
@@ -355,61 +420,49 @@ fn function_expression(
         Some(Some(t)) if t == "exponential" && interpolated => Some(Kind::Exponential),
         Some(Some(t)) if t == "categorical" => Some(Kind::Categorical),
         Some(Some(t)) if t == "identity" => None,
-        Some(_) => return fail(error, "unsupported function type"),
+        Some(_) => return fail!(error, "unsupported function type"),
     };
     let default = function.object_member("default").map(|d| literal(owned(&d)));
 
     let Some(property) = function.object_member("property") else {
-        let output = |output: Value| match output {
-            Value::String(s) if convert_tokens && has_tokens(&s) => token_string_expression(&s),
-            output => literal(output),
-        };
-        let stops = numeric(stops(function, error, &output)?, error)?;
-        let zoom = op("zoom", []);
+        let stops = numeric(stops(function, error, convert_tokens)?, error)?;
+        let zoom = op0("zoom");
         return match kind {
             Some(Kind::Interval) => Some(step(zoom, stops)),
             Some(Kind::Exponential) => Some(Curve::new(function, ty, error)?.interpolate(zoom, stops)),
-            Some(Kind::Categorical) | None => fail(error, "unsupported function type"),
+            Some(Kind::Categorical) | None => fail!(error, "unsupported function type"),
         };
     };
     let Some(property) = property.to_string() else {
-        return fail(error, "function property must be a string");
+        return fail!(error, "function property must be a string");
     };
 
     let Some(kind) = kind else {
         return Some(identity(ty, &property, default));
     };
 
-    let stops = stops(function, error, &literal)?;
+    let stops = stops(function, error, false)?;
     let curve = Curve::new(function, ty, error)?;
-    let input = op("number", [get(&property)]);
-    // The expression of a property function, over `stops`.
-    let by_property = |stops: Vec<(Value, Value)>, error: &mut Error| match kind {
-        Kind::Interval => Some(number_or(&property, step(input.clone(), numeric(stops, error)?), default.as_ref())),
-        Kind::Exponential => {
-            Some(number_or(&property, curve.interpolate(input.clone(), numeric(stops, error)?), default.as_ref()))
-        }
-        Kind::Categorical => categorical(&property, stops, default.as_ref(), error),
-    };
+    let input = op1("number", get(&property));
 
     if !matches!(stops[0].0, Value::Object(_)) {
-        return by_property(stops, error);
+        return by_property_fn(kind, &property, &curve, &input, default.as_ref(), stops, error);
     }
 
     // A zoom-and-property function: a property function at each zoom.
     let mut zooms: Vec<(f64, Vec<(Value, Value)>)> = Vec::new();
     for (input, output) in stops {
         let Value::Object(input) = input else {
-            return fail(error, "stop input must be an object");
+            return fail!(error, "stop input must be an object");
         };
         let Some(zoom) = input.get("zoom") else {
-            return fail(error, "stop input must specify zoom");
+            return fail!(error, "stop input must specify zoom");
         };
         let Some(zoom) = number(zoom) else {
-            return fail(error, "stop domain value must be a number");
+            return fail!(error, "stop domain value must be a number");
         };
         let Some(value) = input.get("value") else {
-            return fail(error, "stop input must specify value");
+            return fail!(error, "stop input must specify value");
         };
         let i = zooms.partition_point(|(z, _)| *z < zoom);
         if zooms.get(i).is_none_or(|(z, _)| *z != zoom) {
@@ -417,14 +470,35 @@ fn function_expression(
         }
         zooms[i].1.push((value.clone(), output));
     }
-    let zoom_stops =
-        zooms.into_iter().map(|(zoom, stops)| Some((zoom, by_property(stops, error)?))).collect::<Option<Vec<_>>>()?;
-    let zoom = op("zoom", []);
+    let mut zoom_stops = Vec::with_capacity(zooms.len());
+    for (zoom, stops) in zooms {
+        zoom_stops.push((zoom, by_property_fn(kind, &property, &curve, &input, default.as_ref(), stops, error)?));
+    }
+    let zoom = op0("zoom");
     Some(if interpolated {
         Curve { operator: curve.operator, base: 1.0 }.interpolate(zoom, zoom_stops)
     } else {
         step(zoom, zoom_stops)
     })
+}
+
+#[cfg_attr(target_family = "wasm", inline(never))]
+fn by_property_fn(
+    kind: Kind,
+    property: &str,
+    curve: &Curve,
+    input: &Value,
+    default: Option<&Value>,
+    stops: Vec<(Value, Value)>,
+    error: &mut Error,
+) -> Option<Value> {
+    match kind {
+        Kind::Interval => Some(number_or(property, step(input.clone(), numeric(stops, error)?), default)),
+        Kind::Exponential => {
+            Some(number_or(property, curve.interpolate(input.clone(), numeric(stops, error)?), default))
+        }
+        Kind::Categorical => categorical(property, stops, default, error),
+    }
 }
 
 #[cfg(test)]

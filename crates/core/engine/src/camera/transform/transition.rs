@@ -361,7 +361,7 @@ impl Transform {
         match self.state.view().screen_coordinate_to_lat_lng_at(&anchor, anchor_height, WrapMode::Unwrapped) {
             Ok(lat_lng) => Some((anchor, lat_lng, anchor_height)),
             Err(e) => {
-                tracing::error!(target: log_target::GENERAL, error = %e.message, "Ignoring an anchor that has no location");
+                crate::log_error!(target: log_target::GENERAL, error = %e.message, "Ignoring an anchor that has no location");
                 None
             }
         }
@@ -381,7 +381,7 @@ impl Transform {
         let location =
             self.state.view().screen_coordinate_to_lat_lng_at(&anchor, height, WrapMode::Unwrapped).unwrap_or_else(
                 |e| {
-                    tracing::error!(
+                    crate::log_error!(
                         target: log_target::GENERAL,
                         error = %e.message,
                         "Zooming around the anchor's location at the start, as it has none now"
@@ -390,6 +390,20 @@ impl Transform {
                 },
             );
         Some((location, self.state.view().zoom()))
+    }
+
+    /// The anchor of the latest running command that holds the center, with
+    /// its location, height and index.
+    fn running_anchor(&self) -> Option<(ScreenCoordinate, LatLng, f64, Option<usize>)> {
+        for index in (0..self.transitions.len()).rev() {
+            let transition = &self.transitions[index];
+            if transition.fields & CENTER != 0
+                && let Some(anchor) = transition.anchor
+            {
+                return Some((anchor, transition.anchor_lat_lng, transition.anchor_height, Some(index)));
+            }
+        }
+        None
     }
 
     /// Applies an active anchor after placing the camera, zooming around it on
@@ -444,12 +458,10 @@ impl Transform {
         let change = CameraChange { mode: CameraChangeMode::Immediate, source: self.source, parts: self.parts };
         self.emit(TransformEvent::CameraWillChange(change));
 
-        let anchored = own_anchor.map(|(anchor, lat_lng, height)| (anchor, lat_lng, height, None)).or_else(|| {
-            self.transitions.iter().enumerate().rev().find_map(|(index, transition)| {
-                let anchor = transition.anchor.filter(|_| transition.fields & CENTER != 0)?;
-                Some((anchor, transition.anchor_lat_lng, transition.anchor_height, Some(index)))
-            })
-        });
+        let anchored = match own_anchor {
+            Some((anchor, lat_lng, height)) => Some((anchor, lat_lng, height, None)),
+            None => self.running_anchor(),
+        };
         let globe_zoom_around = anchored.and_then(|(a, ll, h, _)| self.globe_anchor_zoom_start(a, ll, h));
 
         let before_center = self.state.view().center(WrapMode::Unwrapped);
@@ -622,10 +634,7 @@ impl Transform {
 
         // An active anchor also applies to immediate changes of other
         // properties.
-        let anchored = self.transitions.iter().enumerate().rev().find_map(|(index, transition)| {
-            let anchor = transition.anchor.filter(|_| transition.fields & CENTER != 0)?;
-            Some((anchor, transition.anchor_lat_lng, transition.anchor_height, Some(index)))
-        });
+        let anchored = self.running_anchor();
 
         let globe_zoom_around = anchored.and_then(|(a, ll, h, _)| self.globe_anchor_zoom_start(a, ll, h));
 
@@ -671,13 +680,17 @@ impl Transform {
             return;
         }
         if let Err(e) = self.state.move_lat_lng_at(location, anchor, height) {
-            tracing::error!(target: log_target::GENERAL, error = %e.message, "Can't hold the anchor at its location");
+            crate::log_error!(target: log_target::GENERAL, error = %e.message, "Can't hold the anchor at its location");
         }
     }
 
     /// Records the fields the running commands move.
     pub(super) fn update_movement_flags(&mut self) {
-        self.moving = self.transitions.iter().fold(0, |moving, t| moving | (t.fields & t.moving_fields));
+        let mut moving = 0;
+        for t in &self.transitions {
+            moving |= t.fields & t.moving_fields;
+        }
+        self.moving = moving;
     }
 
     /// Ends `finished`: the gestures whose momentum they are, then the
@@ -743,13 +756,27 @@ impl Transform {
             self.keep_clear_of_ground();
         }
 
-        let finished: Vec<_> = self.transitions.extract_if(.., |t| t.has_run_out(now) || t.fields == 0).collect();
+        let finished = self.extract_transitions(&mut |t| t.has_run_out(now) || t.fields == 0);
         self.update_movement_flags();
         if !self.transitions.is_empty() {
             self.emit(TransformEvent::CameraIsChanging);
         }
 
         self.finish_transitions(finished);
+    }
+
+    #[cfg_attr(target_family = "wasm", inline(never))]
+    fn extract_transitions(&mut self, pred: &mut dyn FnMut(&Transition) -> bool) -> Vec<Transition> {
+        let mut extracted = Vec::new();
+        let mut i = 0;
+        while i < self.transitions.len() {
+            if pred(&self.transitions[i]) {
+                extracted.push(self.transitions.remove(i));
+            } else {
+                i += 1;
+            }
+        }
+        extracted
     }
 
     /// Takes `fields` from the running commands, and returns the ones left
@@ -771,7 +798,7 @@ impl Transform {
                 active.ended_by(TransitionOutcome::Replaced);
             }
         }
-        self.transitions.extract_if(.., |active| active.fields == 0).collect()
+        self.extract_transitions(&mut |active| active.fields == 0)
     }
 
     /// Runs `start` as a camera command, and returns the command. The
@@ -779,15 +806,19 @@ impl Transform {
     /// command that fails or has nothing to move. Within a command being
     /// started, `start` is part of that command.
     pub(super) fn command(&mut self, start: impl FnOnce(&mut Self)) -> CameraCommandId {
-        if let Some(command) = self.command {
-            start(self);
-            return command;
-        }
-        let command = CameraCommandId(self.next_command);
-        self.next_command += 1;
-        self.command = Some(command);
+        let outer = self.command;
+        let command = if let Some(command) = outer {
+            command
+        } else {
+            let command = CameraCommandId(self.next_command);
+            self.next_command += 1;
+            self.command = Some(command);
+            command
+        };
         start(self);
-        self.command = None;
+        if outer.is_none() {
+            self.command = None;
+        }
         command
     }
 
@@ -849,10 +880,8 @@ impl Transform {
     /// `transition_id`, leaves the others running, and returns whether any
     /// command ended.
     pub(crate) fn cancel_transitions_with_id(&mut self, transition_id: u64) -> bool {
-        let mut finished: Vec<_> = self
-            .transitions
-            .extract_if(.., |transition| transition.animation.transition_id == Some(transition_id))
-            .collect();
+        let mut finished =
+            self.extract_transitions(&mut |transition| transition.animation.transition_id == Some(transition_id));
         if finished.is_empty() {
             return false;
         }

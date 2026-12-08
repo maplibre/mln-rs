@@ -2,8 +2,8 @@ use crate::conversion::Convertible;
 use crate::expression::forms::length::char_byte_offset;
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::Type;
-use crate::expression::value::{Value, type_of};
-use crate::expression::{EvaluationContext, EvaluationError, EvaluationResult, Expr, Node, type_};
+use crate::expression::value::Value;
+use crate::expression::{EvaluationContext, EvaluationError, EvaluationResult, Expr, Node};
 
 /// A `slice` index as JavaScript's `slice` resolves it against a length:
 /// truncated toward zero, counted from the end when negative, and clamped to
@@ -14,8 +14,12 @@ fn resolve_index(index: f64, len: usize) -> usize {
     (if index < 0.0 { (len + index).max(0.0) } else { index.min(len) }) as usize
 }
 
+fn resolve_range(len: usize, from: f64, to: Option<f64>) -> (usize, usize) {
+    (resolve_index(from, len), to.map_or(len, |to| resolve_index(to, len)))
+}
+
 /// `["slice", input, from, to?]`, of a string or an array.
-#[derive(Clone, PartialEq, mln_wire::Wire)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Slice {
     input: Expr,
     from_index: Expr,
@@ -29,16 +33,13 @@ impl Slice {
     }
 
     fn evaluate_for_array_input(array: &[Value], from: f64, to: Option<f64>) -> Value {
-        let from = resolve_index(from, array.len());
-        let to = to.map_or(array.len(), |to| resolve_index(to, array.len()));
+        let (from, to) = resolve_range(array.len(), from, to);
         Value::Array(array.get(from..to).unwrap_or_default().to_vec())
     }
 
     /// Slices by chars (Unicode scalar values).
     fn evaluate_for_string_input(string: &str, from: f64, to: Option<f64>) -> Value {
-        let length = string.chars().count();
-        let from = resolve_index(from, length);
-        let to = to.map_or(length, |to| resolve_index(to, length));
+        let (from, to) = resolve_range(string.chars().count(), from, to);
         if from >= to {
             return Value::String(String::new());
         }
@@ -52,7 +53,7 @@ impl Slice {
 
         let length = value.array_length();
         if length != 3 && length != 4 {
-            ctx.error(format!("Expected 2 or 3 arguments, but found {} instead.", length - 1));
+            ctx.error_expected_args("2 or 3 arguments", length - 1);
             return None;
         }
 
@@ -64,10 +65,7 @@ impl Slice {
 
         let input_type = input.ty();
         if !(input_type.is_array() || input_type == Type::String || input_type == Type::Value) {
-            ctx.error(format!(
-                "Expected first argument to be of type array or string, but found {} instead",
-                type_::to_string(&input_type)
-            ));
+            ctx.error_expected_arg_type("first", "array or string", &input_type, false);
             return None;
         }
 
@@ -85,10 +83,7 @@ impl Slice {
         match &*evaluated_input {
             Value::String(s) => Ok(Self::evaluate_for_string_input(s, from, to)),
             Value::Array(v) => Ok(Self::evaluate_for_array_input(v, from, to)),
-            _ => Err(EvaluationError::new(format!(
-                "Expected first argument to be of type array or string, but found {} instead.",
-                type_::to_string(&type_of(&evaluated_input))
-            ))),
+            _ => Err(EvaluationError::expected_arg_type_of("first", "array or string", &evaluated_input)),
         }
     }
 

@@ -467,9 +467,7 @@ impl Program {
 
     /// The attributes, each with its location and the step of its buffer.
     pub fn locations(&self) -> impl Iterator<Item = (usize, VertexStep, &'static Attribute)> + use<> {
-        let vertex = self.attributes.iter().map(|attribute| (VertexStep::Vertex, attribute));
-        let instance = self.instance_attributes.iter().map(|attribute| (VertexStep::Instance, attribute));
-        vertex.chain(instance).enumerate().map(|(location, (step, attribute))| (location, step, attribute))
+        LocationsIter { attributes: self.attributes, instance_attributes: self.instance_attributes, index: 0 }
     }
 
     /// The defines of the variants that read some of its buffers,
@@ -488,7 +486,13 @@ impl Program {
                 Variants::All | Variants::Standing | Variants::PerVertex => None,
             })
             .collect();
-        defines.sort_unstable();
+        for i in 1..defines.len() {
+            let mut j = i;
+            while j > 0 && defines[j - 1] > defines[j] {
+                defines.swap(j - 1, j);
+                j -= 1;
+            }
+        }
         defines.dedup();
         defines
     }
@@ -567,8 +571,11 @@ impl Program {
     /// Every buffer the program reads: the paint parameters (with the stages
     /// that read them), the projection buffer if any, and its own buffers.
     pub fn all_buffers(&self) -> impl Iterator<Item = ProgramBuffer> + use<'_> {
-        let paint_params = self.paint_params.map(|stages| ProgramBuffer { stages, ..PAINT_PARAMS });
-        paint_params.into_iter().chain(self.projection_buffer().copied()).chain(self.buffers.iter().copied())
+        AllBuffersIter {
+            paint_params: self.paint_params.map(|stages| ProgramBuffer { stages, ..PAINT_PARAMS }),
+            projection: self.projection_buffer().copied(),
+            buffers: self.buffers,
+        }
     }
 
     /// Whether `attribute` carries the per-vertex values of one of this
@@ -578,24 +585,64 @@ impl Program {
         self.properties.iter().any(|property| property.name == attribute.name)
     }
 
+    /// Appends the preprocessor `#if` line (with trailing `\n`) for `variants`
+    /// directly to `out`, returning the number of `#if` blocks opened (0 or 1).
+    #[inline(never)]
+    pub fn push_variant_guard(&self, out: &mut String, variants: Variants) -> usize {
+        match variants {
+            Variants::All => 0,
+            Variants::Standing | Variants::Defined(_) => {
+                let name = match variants {
+                    Variants::Defined(name) => name,
+                    _ => TERRAIN_DEFINE,
+                };
+                out.push_str("#if defined(");
+                out.push_str(name);
+                out.push_str(")\n");
+                1
+            }
+            Variants::PerVertex if self.properties.is_empty() => 0,
+            Variants::PerVertex => {
+                out.push_str("#if ");
+                for (i, property) in self.properties.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(" || ");
+                    }
+                    out.push_str("!defined(HAS_UNIFORM_u_");
+                    out.push_str(property.name);
+                    out.push(')');
+                }
+                out.push('\n');
+                1
+            }
+        }
+    }
+
+    /// Appends the preprocessor `#if` lines (each with trailing `\n`) that
+    /// guard `attribute` directly to `out`, returning the number of `#if`
+    /// blocks opened (0, 1, or 2).
+    #[inline(never)]
+    pub fn push_attribute_guard(&self, out: &mut String, attribute: &Attribute) -> usize {
+        let mut depth = self.push_variant_guard(out, attribute.variants);
+        if self.is_property(attribute) {
+            out.push_str("#if !defined(HAS_UNIFORM_u_");
+            out.push_str(attribute.name);
+            out.push_str(")\n");
+            depth += 1;
+        }
+        depth
+    }
+
     /// The preprocessor `#if` directive that guards items read only in
     /// `variants`, or `None` when every variant reads them.
     #[must_use]
     pub fn variant_condition(&self, variants: Variants) -> Option<String> {
-        match variants {
-            Variants::All => None,
-            Variants::Standing => Some(format!("#if defined({TERRAIN_DEFINE})")),
-            Variants::PerVertex if self.properties.is_empty() => None,
-            Variants::PerVertex => {
-                let uniforms: Vec<String> = self
-                    .properties
-                    .iter()
-                    .map(|property| format!("!defined(HAS_UNIFORM_u_{})", property.name))
-                    .collect();
-                Some(format!("#if {}", uniforms.join(" || ")))
-            }
-            Variants::Defined(name) => Some(format!("#if defined({name})")),
+        let mut out = String::new();
+        if self.push_variant_guard(&mut out, variants) == 0 {
+            return None;
         }
+        out.pop();
+        Some(out)
     }
 
     /// The preprocessor `#if` directives (one per line) that guard
@@ -603,12 +650,12 @@ impl Program {
     /// property, `!defined(HAS_UNIFORM_u_<name>)`.
     #[must_use]
     pub fn attribute_condition(&self, attribute: &Attribute) -> Option<String> {
-        let property = self.is_property(attribute).then(|| format!("#if !defined(HAS_UNIFORM_u_{})", attribute.name));
-        match (self.variant_condition(attribute.variants), property) {
-            (None, None) => None,
-            (Some(condition), None) | (None, Some(condition)) => Some(condition),
-            (Some(variants), Some(property)) => Some(format!("{variants}\n{property}")),
+        let mut out = String::new();
+        if self.push_attribute_guard(&mut out, attribute) == 0 {
+            return None;
         }
+        out.pop();
+        Some(out)
     }
 
     /// The key of the variant compiled with `parameters` that reads
@@ -624,14 +671,105 @@ impl Program {
         uniforms: impl IntoIterator<Item = &'a Property>,
         variant: ProjectionVariant,
     ) -> ShaderKey {
-        let parameters = parameters
-            .defines()
-            .iter()
-            .map(|(name, value)| if value.is_empty() { name.clone() } else { format!("{name}={value}") });
-        let uniforms = uniforms.into_iter().map(|property| format!("HAS_UNIFORM_u_{}", property.name));
-        let globe = variant.is_globe().then(|| GLOBE_DEFINE.to_owned());
-        let terrain = variant.stands().then(|| TERRAIN_DEFINE.to_owned());
-        ShaderKey::new(self, parameters.chain(uniforms).chain(globe).chain(terrain))
+        self.variant_key_iter(parameters, &mut uniforms.into_iter(), variant)
+    }
+
+    #[inline(never)]
+    fn variant_key_iter(
+        &'static self,
+        parameters: &ProgramParameters,
+        uniforms: &mut dyn Iterator<Item = &Property>,
+        variant: ProjectionVariant,
+    ) -> ShaderKey {
+        let mut defines = Self::init_variant_defines(parameters);
+        for property in uniforms {
+            let mut define = String::with_capacity("HAS_UNIFORM_u_".len() + property.name.len());
+            define.push_str("HAS_UNIFORM_u_");
+            define.push_str(property.name);
+            defines.push(define);
+        }
+        self.finish_variant_key(defines, variant)
+    }
+
+    #[inline(never)]
+    fn init_variant_defines(parameters: &ProgramParameters) -> Vec<String> {
+        let src = parameters.defines();
+        let mut defines = Vec::with_capacity(src.len() + 2);
+        for (name, value) in src {
+            if value.is_empty() {
+                defines.push(name.clone());
+            } else {
+                let mut define = String::with_capacity(name.len() + 1 + value.len());
+                define.push_str(name);
+                define.push('=');
+                define.push_str(value);
+                defines.push(define);
+            }
+        }
+        defines
+    }
+
+    #[inline(never)]
+    fn finish_variant_key(&'static self, mut defines: Vec<String>, variant: ProjectionVariant) -> ShaderKey {
+        if variant.is_globe() {
+            defines.push(GLOBE_DEFINE.to_owned());
+        }
+        if variant.stands() {
+            defines.push(TERRAIN_DEFINE.to_owned());
+        }
+        ShaderKey::from_vec(self, defines)
+    }
+}
+
+struct LocationsIter {
+    attributes: &'static [Attribute],
+    instance_attributes: &'static [Attribute],
+    index: usize,
+}
+
+impl Iterator for LocationsIter {
+    type Item = (usize, VertexStep, &'static Attribute);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let location = self.index;
+        let item = if let Some(attribute) = self.attributes.get(location) {
+            (location, VertexStep::Vertex, attribute)
+        } else {
+            let attribute = self.instance_attributes.get(location - self.attributes.len())?;
+            (location, VertexStep::Instance, attribute)
+        };
+        self.index = location + 1;
+        Some(item)
+    }
+}
+
+struct AllBuffersIter {
+    paint_params: Option<ProgramBuffer>,
+    projection: Option<ProgramBuffer>,
+    buffers: &'static [ProgramBuffer],
+}
+
+impl Iterator for AllBuffersIter {
+    type Item = ProgramBuffer;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(buffer) = self.paint_params.take() {
+            return Some(buffer);
+        }
+        if let Some(buffer) = self.projection.take() {
+            return Some(buffer);
+        }
+        let (first, rest) = self.buffers.split_first()?;
+        self.buffers = rest;
+        Some(*first)
+    }
+}
+
+/// Appends `count` `#endif\n` lines to `out`.
+#[inline(never)]
+pub fn push_endifs(out: &mut String, count: usize) {
+    for _ in 0..count {
+        out.push_str("#endif\n");
     }
 }
 
@@ -653,13 +791,23 @@ pub fn try_write_conditional<E>(
     let Some(condition) = condition else {
         return write(out);
     };
+    write_condition_header(out, condition);
+    write(out)?;
+    write_endifs(out, condition);
+    Ok(())
+}
+
+#[inline(never)]
+fn write_condition_header(out: &mut String, condition: &str) {
     out.push_str(condition);
     out.push('\n');
-    write(out)?;
+}
+
+#[inline(never)]
+fn write_endifs(out: &mut String, condition: &str) {
     for _ in condition.lines() {
         out.push_str("#endif\n");
     }
-    Ok(())
 }
 
 /// The index of the attribute `name` in `attributes`.

@@ -11,59 +11,142 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use mln_engine::exec::queue::Queue;
+use mln_engine::query::{RenderedQueryOptions, SourceQueryOptions};
 use mln_engine::{RendererEvent, RendererEvents, Update, UpdateReader};
+use mln_gfx::ConsumerSync;
 use mln_style::error::Error;
+use mln_style::size::Size;
 
 use self::frames::{Behind, PendingDemand, StillDemand};
 use self::init::Gfx;
 #[cfg(target_family = "wasm")]
 pub(crate) use self::init::prepare;
 pub(crate) use self::init::{Init, TargetInit, build};
-use super::frame::{DemandOrigin, FrameDisposition, FrameResult};
+#[cfg(not(panic = "abort"))]
+use super::frame::FrameResult;
+use super::frame::{DemandMode, DemandOrigin, FrameDisposition};
 use super::local::LocalTarget;
-use super::session::{RedrawAction, RenderSessionState, SessionShared, WorkId};
-use super::target::{BorrowedRing, Driver, SurfaceOverlay};
-use crate::completion::Resolver;
+use super::query::RenderedQueryGeometry;
+use super::session::{DemandGuard, RedrawAction, RenderSessionState, RetargetGuard, SessionShared, WorkId};
+use super::target::{BorrowedRing, Driver, SentSurface, SurfaceOverlay};
+use crate::completion::{BoxedValue, box_result};
 use crate::log_target;
-use crate::map::Published as MapPublished;
+use crate::map::{Applied, Published as MapPublished};
 use crate::runtime::Outbox;
 
 /// The work of the thread that runs a session, which owns the session's
 /// worker once it is built.
 pub(crate) type SessionQueue = Queue<Option<Worker>>;
 
+/// An operation queued on a render session behind earlier resizes and demands.
+#[cfg(all(feature = "bench", not(target_family = "wasm")))]
+pub(crate) type CustomWorkerFn = Box<dyn FnOnce(&mut Worker, &mut Outbox) -> Result<BoxedValue, Error> + Send>;
+
+pub(crate) enum SessionOp {
+    ReleaseTarget(Option<RetargetGuard>),
+    Barrier,
+    ReduceMemoryUse,
+    ClearData,
+    DumpDebugLogs,
+    ReadTexture,
+    QueryRenderedFeatures(RenderedQueryGeometry, RenderedQueryOptions),
+    QuerySourceFeatures(String, SourceQueryOptions),
+    ClusterChildren(String, u32),
+    ClusterLeaves(String, u32, u32, u32),
+    ClusterExpansionZoom(String, u32),
+    #[cfg(all(feature = "bench", not(target_family = "wasm")))]
+    Custom(CustomWorkerFn),
+}
+
+/// Which resize/retarget action follows a map resize.
+pub(crate) enum ResizeKind {
+    Resize,
+    SetRing(BorrowedRing, RetargetGuard),
+    SetSurface(SentSurface),
+    RestoreExported(RetargetGuard),
+}
+
+/// All work sent to a render session's worker thread, dispatched through one
+/// concrete enum instead of per-call closure monomorphizations.
+pub(crate) enum WorkerTask {
+    Op {
+        work: WorkId,
+        resizes: u64,
+        op: SessionOp,
+    },
+    ResizeResult {
+        work: WorkId,
+        size: Size,
+        scale_factor: f64,
+        result: Result<Applied, Error>,
+        kind: ResizeKind,
+        landing: ResizeLanding,
+    },
+    Bound(Result<(u64, UpdateReader, RendererEvents, Arc<MapPublished>), Error>),
+    MapApplied(u64),
+    MapSampled(u64),
+    OnUpdate,
+    Pump,
+    ForwardEvents,
+    StillImageChanged,
+    ResizeLanded,
+    ReleaseViewed,
+    Detach,
+    Finish,
+    Demand {
+        mode: DemandMode,
+        origin: DemandOrigin,
+        resizes: u64,
+        sequence: u64,
+        sample: u64,
+        guard: DemandGuard,
+    },
+    ReleaseSlot {
+        slot: usize,
+        consumer: ConsumerSync,
+    },
+    DiscardSlot {
+        slot: usize,
+    },
+    #[cfg(not(target_family = "wasm"))]
+    Signal(std::sync::mpsc::SyncSender<()>),
+    #[cfg(target_family = "wasm")]
+    Noop,
+}
+
 /// Runs `task` on the session whose thread runs `queue`, after the work sent
 /// before.
-pub(crate) fn post(queue: &SessionQueue, task: impl FnOnce(&mut Worker, &mut Outbox) + Send + 'static) {
-    queue.post(move |worker| run(worker, task));
+pub(crate) fn post(queue: &SessionQueue, task: WorkerTask) {
+    queue.post(move |worker| run_task(worker, task));
 }
 
 /// Runs `task` on the session, then delivers what it sends to the host, with
 /// the session unlocked: a driver call, which the delivery is part of. A
 /// session that was abandoned lets go of its graphics objects first.
-fn run(worker: &mut Option<Worker>, task: impl FnOnce(&mut Worker, &mut Outbox)) {
+fn run_task(worker: &mut Option<Worker>, task: WorkerTask) {
     let Some(worker) = worker.as_mut() else { return };
     let shared = Arc::clone(&worker.shared);
     let _call = shared.enter_call();
     let mut outbox = Outbox::default();
     {
+        #[cfg(not(target_family = "wasm"))]
         let _gate = shared.gate.lock();
         let ran = mln_engine::exec::panic::catch(|| {
             if !worker.torn_down && shared.state.lock().lifecycle == RenderSessionState::Abandoned {
                 worker.tear_down(&mut outbox);
             }
-            task(worker, &mut outbox);
+            worker.dispatch(task, &mut outbox);
         });
+        #[cfg(not(panic = "abort"))]
         if let Err(message) = ran {
             worker.fail_after_panic(&message, &mut outbox);
         }
+        #[cfg(panic = "abort")]
+        let _ = ran;
     }
     shared.wait_for_senders();
     outbox.deliver();
 }
-
-/// Work for the session's thread.
-pub(crate) type Task = Box<dyn FnOnce(&mut Worker, &mut Outbox) + Send>;
 
 /// Tells the session's thread that a resize sent to the map has landed:
 /// [`land`](Self::land) when the resize reaches the session, or on drop
@@ -84,7 +167,7 @@ impl ResizeLanding {
 impl Drop for ResizeLanding {
     fn drop(&mut self) {
         if let Some(queue) = self.0.take() {
-            post(&queue, Worker::resize_landed);
+            post(&queue, WorkerTask::ResizeLanded);
         }
     }
 }
@@ -165,7 +248,7 @@ impl Drop for Worker {
 }
 
 fn target_lost() -> Error {
-    Error::target_lost("the render session lost its renderer")
+    crate::rt_err!(TargetLost, "the render session lost its renderer")
 }
 
 impl Worker {
@@ -173,14 +256,13 @@ impl Worker {
         let renderer_events = RendererEvents::new();
         let queue = shared.queue.clone();
         renderer_events.set_waker(Some(Arc::new(move || {
-            post(&queue, |worker, _| {
-                worker.forward_events();
-            });
+            post(&queue, WorkerTask::ForwardEvents);
         })));
         // A session that a detach or abandon reached first needs no renderer.
         let attaching = shared.state.lock().lifecycle == RenderSessionState::Attaching;
         let scale_factor = init.scale_factor;
         let ring = match &init.target {
+            #[cfg(any(not(target_family = "wasm"), has_webgl))]
             TargetInit::Borrowed { ring, .. } => Some(ring.clone()),
             _ => None,
         };
@@ -243,9 +325,105 @@ impl Worker {
         }
     }
 
-    /// The completion of the work `id`, unless an abandon completed it.
-    pub(crate) fn take_work<T: Send + 'static>(&self, id: WorkId) -> Option<Resolver<T>> {
-        self.shared.take_work(id)
+    /// Dispatches a [`WorkerTask`] on the session's thread.
+    fn dispatch(&mut self, task: WorkerTask, outbox: &mut Outbox) {
+        match task {
+            WorkerTask::Op { work, resizes, op } => self.after_earlier_work(resizes, work, op, outbox),
+            WorkerTask::ResizeResult { work, size, scale_factor, result, kind, landing } => {
+                if let Some(resolver) = self.take_work_inner(work) {
+                    let outcome: Result<BoxedValue, Error> = result.and_then(|applied| match kind {
+                        ResizeKind::Resize => {
+                            self.resize(size, scale_factor, outbox)?;
+                            box_result(Ok(applied))
+                        }
+                        ResizeKind::SetRing(ring, _guard) => {
+                            let sync = self.set_ring(size, scale_factor, &ring, outbox)?;
+                            box_result(Ok((applied, sync)))
+                        }
+                        ResizeKind::SetSurface(surface) => {
+                            self.set_surface(size, scale_factor, surface.receive()?, outbox)?;
+                            box_result(Ok(applied))
+                        }
+                        ResizeKind::RestoreExported(_guard) => {
+                            self.restore_exported(size, scale_factor, outbox)?;
+                            box_result(Ok(applied))
+                        }
+                    });
+                    outbox.resolve_inner(resolver, outcome);
+                }
+                landing.land(self, outbox);
+            }
+            WorkerTask::Bound(Ok((sequence, reader, events, published))) => {
+                self.bound(sequence, reader, events, published, outbox);
+            }
+            WorkerTask::Bound(Err(error)) => self.bind_failed(error, outbox),
+            WorkerTask::MapApplied(sequence) => self.map_applied(sequence, outbox),
+            WorkerTask::MapSampled(sample) => self.map_sampled(sample, outbox),
+            WorkerTask::OnUpdate => self.on_update(outbox),
+            WorkerTask::Pump => self.pump(outbox),
+            WorkerTask::ForwardEvents => self.forward_events(),
+            WorkerTask::StillImageChanged => self.still_image_changed(outbox),
+            WorkerTask::ResizeLanded => self.resize_landed(outbox),
+            WorkerTask::ReleaseViewed => self.release_viewed(),
+            WorkerTask::Detach => self.detach(outbox),
+            WorkerTask::Finish => self.finish(outbox),
+            WorkerTask::Demand { mode, origin, resizes, sequence, sample, guard } => {
+                self.demand(mode, origin, resizes, sequence, sample, guard, outbox);
+            }
+            WorkerTask::ReleaseSlot { slot, consumer } => self.release_slot(slot, consumer, outbox),
+            WorkerTask::DiscardSlot { slot } => self.discard_slot(slot, outbox),
+            #[cfg(not(target_family = "wasm"))]
+            WorkerTask::Signal(sender) => {
+                let _ = sender.send(());
+            }
+            #[cfg(target_family = "wasm")]
+            WorkerTask::Noop => {}
+        }
+    }
+
+    /// Runs a queued [`SessionOp`] and resolves its work completion.
+    pub(super) fn run_session_op(&mut self, work: WorkId, op: SessionOp, outbox: &mut Outbox) {
+        let Some(resolver) = self.take_work_inner(work) else { return };
+        let result: Result<BoxedValue, Error> = match op {
+            SessionOp::ReleaseTarget(_guard) => box_result(self.release_target(outbox)),
+            SessionOp::Barrier => {
+                self.barrier(outbox);
+                Ok(Box::new(()))
+            }
+            SessionOp::ReduceMemoryUse => box_result(self.reduce_memory_use()),
+            SessionOp::ClearData => box_result(self.clear_data(outbox)),
+            SessionOp::DumpDebugLogs => box_result(self.dump_debug_logs()),
+            SessionOp::ReadTexture => box_result(self.read_texture()),
+            SessionOp::QueryRenderedFeatures(geometry, options) => {
+                let features = match geometry.within(self.size()).map(|geometry| geometry.points()) {
+                    Some(points) => points.and_then(|pts| self.renderer()?.query_rendered_features(&pts, &options)),
+                    None => Ok(Vec::new()),
+                };
+                box_result(features)
+            }
+            SessionOp::QuerySourceFeatures(source_id, options) => {
+                box_result(self.renderer().and_then(|r| r.query_source_features(&source_id, &options)))
+            }
+            SessionOp::ClusterChildren(source_id, cluster_id) => {
+                box_result(self.cluster(&source_id, cluster_id, |_, children| Ok(children)))
+            }
+            SessionOp::ClusterLeaves(source_id, cluster_id, limit, offset) => {
+                box_result(
+                    self.cluster(&source_id, cluster_id, |clusters, _| clusters.leaves(cluster_id, limit, offset)),
+                )
+            }
+            SessionOp::ClusterExpansionZoom(source_id, cluster_id) => {
+                box_result(self.cluster(&source_id, cluster_id, |clusters, _| clusters.expansion_zoom(cluster_id)))
+            }
+            #[cfg(all(feature = "bench", not(target_family = "wasm")))]
+            SessionOp::Custom(task) => task(self, outbox),
+        };
+        outbox.resolve_inner(resolver, result);
+    }
+
+    /// The type-erased completion of the work `id`, unless an abandon completed it.
+    pub(crate) fn take_work_inner(&self, id: WorkId) -> Option<crate::completion::ResolverInner> {
+        self.shared.take_work_inner(id)
     }
 
     // MARK: - The map
@@ -276,7 +454,7 @@ impl Worker {
                 wake();
             }
             if !scheduled.swap(true, Ordering::SeqCst) {
-                post(&queue, Worker::on_update);
+                post(&queue, WorkerTask::OnUpdate);
             }
         })));
         self.reader = Some(reader);
@@ -298,7 +476,7 @@ impl Worker {
         // The demands that came while the session attached wait for the
         // attach to complete, which the outbox delivers once this task ends,
         // so they render in a task of their own.
-        post(&self.shared.queue, Worker::pump);
+        post(&self.shared.queue, WorkerTask::Pump);
     }
 
     /// The map couldn't bind the session.
@@ -402,7 +580,7 @@ impl Worker {
     /// render on again. Returns whether it failed.
     fn fail_if_device_lost(&mut self, outbox: &mut Outbox) -> bool {
         let Some(error) = self.gfx.as_ref().and_then(|gfx| gfx.target.device().lost()) else { return false };
-        tracing::error!(target: log_target::RENDER, error = %error.message, "The render session's device was lost");
+        mln_engine::log_error!(target: log_target::RENDER, error = %error.message, "The render session's device was lost");
         self.fail(error, outbox);
         true
     }
@@ -430,6 +608,7 @@ impl Worker {
     /// it lets go of its renderer and target, which the panic may have left
     /// half-changed, and ends the attach and the demands on their way. A
     /// detach or release still ends the session.
+    #[cfg(not(panic = "abort"))]
     fn fail_after_panic(&mut self, message: &str, outbox: &mut Outbox) {
         let error = Error::failed(format!("the render session stopped after a panic in the library: {message}"));
         tracing::error!(target: log_target::CRASH, error = message, "The render session stopped after a panic in the library");
@@ -472,7 +651,7 @@ impl Worker {
         self.has_frame = false;
         let attach = self.shared.state.lock().attach.take();
         if let Some(attach) = attach {
-            outbox.resolve(attach, Err(Error::target_lost("the render session ended before it attached")));
+            outbox.resolve(attach, Err(crate::rt_err!(TargetLost, "the render session ended before it attached")));
         }
     }
 
@@ -533,9 +712,12 @@ impl Worker {
     pub(crate) fn detach(&mut self, outbox: &mut Outbox) {
         // A panic in the teardown, such as a custom layer's, still detaches
         // the session.
+        #[cfg(not(panic = "abort"))]
         if let Err(message) = mln_engine::exec::panic::catch(|| self.tear_down(outbox)) {
             self.fail_after_panic(&message, outbox);
         }
+        #[cfg(panic = "abort")]
+        self.tear_down(outbox);
         let map = self.shared.state.lock().map.clone();
         if let Some(map) = map {
             map.unbind_session(self.shared.id);

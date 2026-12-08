@@ -9,7 +9,6 @@ use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 
 use super::{FillExtrusionBucket, shared_wall_normals};
-use crate::layers::fill_extrusion::rings::is_boundary_edge;
 use crate::layers::segments::MAX_SEGMENT_VERTICES;
 use crate::layers::subdivision::subdivide_polygon;
 use crate::layers::tessellator::Tessellator;
@@ -23,7 +22,7 @@ fn walls_by_clip_lines_keep_their_own_normals() {
     // The edge from (-64, 100) to (-64, 0) is a clip line, and the ring goes
     // on almost straight from it.
     let ring = [(-64, 100), (-64, 0), (-60, -100), (-56, -200)].map(|(x, y)| Point::new(x, y));
-    let shared = shared_wall_normals(&ring, |a, b| a != b && !is_boundary_edge(a, b));
+    let shared = shared_wall_normals(&ring);
     assert_eq!(shared[1], None);
     assert!(shared[2].is_some());
 }

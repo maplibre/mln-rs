@@ -4,6 +4,7 @@
 
 use std::ops::{Mul, Sub};
 
+#[cfg(not(target_family = "wasm"))]
 use geojson::GeoJson;
 
 use crate::geometry::Point;
@@ -160,6 +161,7 @@ pub(super) fn point_within_polygon<T: Scalar>(
 
 /// The geometry of each feature of `geojson` that has one; a bare geometry
 /// is one.
+#[cfg(not(target_family = "wasm"))]
 pub(super) fn geojson_geometries(geojson: &GeoJson) -> Vec<&geojson::Geometry> {
     match geojson {
         GeoJson::Geometry(geometry) => vec![geometry],

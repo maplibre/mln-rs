@@ -208,16 +208,20 @@ impl Tracking {
             step.pitch != 0.0,
         ];
         let start = self.trackers.iter().all(VelocityTracker::is_empty);
-        for ((tracker, value), moved) in self.trackers.iter_mut().zip(values).zip(moved) {
-            if moved || start || !tracker.is_empty() {
-                tracker.add(now, value);
+        for i in 0..DELTA_PARTS {
+            if moved[i] || start || !self.trackers[i].is_empty() {
+                self.trackers[i].add(now, values[i]);
             }
         }
     }
 
     /// The release at `now`.
     fn release(&mut self, now: f64) -> Release {
-        let [x, y, zoom, bearing, pitch] = self.trackers.each_ref().map(|t| t.velocity(now));
+        let x = self.trackers[0].velocity(now);
+        let y = self.trackers[1].velocity(now);
+        let zoom = self.trackers[2].velocity(now);
+        let bearing = self.trackers[3].velocity(now);
+        let pitch = self.trackers[4].velocity(now);
         // Every velocity that reaches a release is finite and moving.
         let some = |v: f64| (v != 0.0 && v.is_finite()).then_some(v);
         let mut release = Release {
@@ -337,8 +341,12 @@ impl StepEase {
         anchor: Option<DVec2>,
         now: f64,
         duration: f64,
-        limit: impl Fn(f64) -> f64,
+        clamp_bounds: Option<(f64, f64)>,
     ) -> StepEase {
+        let limit = |value: f64| match clamp_bounds {
+            Some((lo, hi)) => value.clamp(lo, hi),
+            None => value,
+        };
         let (distance, (x1, y1)) = match ease {
             Some(ease) if ease.progress(now, duration) < 1.0 => {
                 // Whatever the ease hasn't applied yet carries over.
@@ -623,7 +631,14 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         };
         let single_tap = self.last_tap.and_then(|tap| tap.confirm_at);
         let idle = self.deltas.map(|deltas| deltas.idle_until);
-        long_press.into_iter().chain(single_tap).chain(idle).min_by(f64::total_cmp).map(NextTick::At)
+        let mut earliest: Option<f64> = None;
+        for candidate in [long_press, single_tap, idle].into_iter().flatten() {
+            earliest = Some(match earliest {
+                Some(best) => best.min(candidate),
+                None => candidate,
+            });
+        }
+        earliest.map(NextTick::At)
     }
 
     /// Whether a press held still may yet become a long press.
@@ -1464,8 +1479,8 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                         if now - pointer.down_at >= self.long_press_ms() {
                             self.events.push(GestureEvent::LongPress { id, position });
                         } else {
-                            self.events
-                                .extend([GestureEvent::Tap { id, position }, GestureEvent::DoubleTap { id, position }]);
+                            self.events.push(GestureEvent::Tap { id, position });
+                            self.events.push(GestureEvent::DoubleTap { id, position });
                             self.double_tap_zoom(pointer, origin, now);
                         }
                     }
@@ -1641,6 +1656,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         }
         self.begin();
         if discrete && duration > 0.0 {
+            let zoom_bounds = zoom_delta_bounds(&self.camera);
             for (part, amount) in amounts.into_iter().enumerate() {
                 if amount == 0.0 {
                     continue;
@@ -1649,17 +1665,13 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                 // The zoom stops at its range: levels past a limit would hold
                 // the zoom there once the input turns back, until it undid
                 // them.
-                gesture.eases[part] = Some(if part == DELTA_ZOOM {
-                    StepEase::retarget(ease, amount, anchor, now, duration, |levels| {
-                        within_zoom_range(&self.camera, levels)
-                    })
-                } else {
-                    StepEase::retarget(ease, amount, anchor, now, duration, |amount| amount)
-                });
+                let bounds = (part == DELTA_ZOOM).then_some(zoom_bounds);
+                gesture.eases[part] = Some(StepEase::retarget(ease, amount, anchor, now, duration, bounds));
             }
         } else {
             if discrete {
-                amounts[DELTA_ZOOM] = within_zoom_range(&self.camera, amounts[DELTA_ZOOM]);
+                let (lo, hi) = zoom_delta_bounds(&self.camera);
+                amounts[DELTA_ZOOM] = amounts[DELTA_ZOOM].clamp(lo, hi);
             } else {
                 amounts[DELTA_ZOOM] = amounts[DELTA_ZOOM].clamp(-max_zoom, max_zoom);
             }
@@ -1766,12 +1778,12 @@ fn clamp_zoom(camera: &impl GestureCamera, zoom: f64) -> f64 {
     zoom.max(range.min).min(range.max)
 }
 
-/// `levels` of zoom from the camera's zoom, cut at its zoom range. A zoom
+/// Bounds on a zoom delta from the camera's zoom to its zoom range. A zoom
 /// outside the range may still move toward it.
-fn within_zoom_range(camera: &impl GestureCamera, levels: f64) -> f64 {
+fn zoom_delta_bounds(camera: &impl GestureCamera) -> (f64, f64) {
     let zoom = zoom_of(camera);
     let range = camera.zoom_range();
-    levels.clamp((range.min - zoom).min(0.0), (range.max - zoom).max(0.0))
+    ((range.min - zoom).min(0.0), (range.max - zoom).max(0.0))
 }
 
 /// The clockwise angle from `a` to `b` on screen, in degrees.

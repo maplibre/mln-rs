@@ -1,9 +1,10 @@
 //! A font face that the map shapes text with and draws glyphs from.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use skrifa::{Font, GlyphId, HintOptions, ScalerFont};
 
+use crate::exec::sync::OnceLock;
 use crate::text::glyph::{FontData, Glyph, GlyphID};
 
 /// The size glyphs are drawn and shaped at, in pixels per em.

@@ -185,7 +185,7 @@ impl<T> Grid<T> {
             ids.push(id);
             false
         });
-        ids.sort_unstable();
+        mln_style::sort::sort(&mut ids);
         ids.dedup();
         ids.into_iter()
             .map(|id| {

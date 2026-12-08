@@ -33,10 +33,10 @@ fn dynamic_vertices_take_updates_of_as_many_vertices() {
         assert!(context.vertices(&vertices).is_some_and(|stored| stored.bytes()
             == bytemuck::cast_slice::<i16, u8>(&[5, 6, 7, 8])
             && stored.needs_upload()));
-        let before = context.rendering_stats().clone();
+        let before = *context.rendering_stats();
         let rewritten = context.upload_vertices(gpu, &vertices).expect("uploads").expect("a buffer");
         assert_eq!(buffer, rewritten);
-        let after = context.rendering_stats().clone();
+        let after = *context.rendering_stats();
         assert_eq!(after.vertex_update_bytes, before.vertex_update_bytes + 8);
         assert_eq!(after.buffer_updates, before.buffer_updates + 1);
         assert_eq!(after.num_vertex_buffers, before.num_vertex_buffers);
@@ -77,7 +77,7 @@ fn dynamic_vertices_write_only_what_changed() {
             continue;
         }
         assert_eq!(context.vertices(&typed).is_some_and(Vertices::needs_upload), !changed.is_empty());
-        let before = context.rendering_stats().clone();
+        let before = *context.rendering_stats();
         context.upload_vertices(&mut gpu, &typed).expect("uploads");
         let after = context.rendering_stats();
         let written = after.vertex_update_bytes - before.vertex_update_bytes;

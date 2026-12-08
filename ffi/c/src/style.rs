@@ -17,7 +17,9 @@ use mln_style::tileset::{RasterEncoding, Scheme, VectorEncoding};
 use mln_style::{HostTransitionSettings, PropertyTransition};
 
 use crate::buffer::LentText;
-use crate::completion::{self, CompletionValue, PendingCompletion, Plain};
+use crate::completion::{
+    self, BoxedAny, CompletionValue, ErasedCompletionValue, ErasedConverter, PendingCompletion, Plain,
+};
 use crate::error::Error;
 use crate::generated::abi::{
     KNOWN_GEO_JSON_SOURCE_OPTION_FIELDS, KNOWN_STYLE_IMAGE_OPTION_FIELDS, KNOWN_STYLE_TRANSITION_OPTION_FIELDS,
@@ -45,8 +47,10 @@ use crate::generated::types::{
     mln_style_layer_info, mln_style_source_info, mln_style_source_tile_info, mln_style_source_type,
     mln_style_transition_options, mln_style_vector_tile_encoding, mln_unit_bezier,
 };
-use crate::map::{self, command, query};
-use crate::{abi, buffer, geo, parse_thread};
+use crate::map::{self, command, export_query_0, query};
+#[cfg(not(target_family = "wasm"))]
+use crate::parse_thread;
+use crate::{abi, buffer, geo};
 
 // MARK: - Inputs
 
@@ -56,9 +60,29 @@ use crate::{abi, buffer, geo, parse_thread};
 /// # Safety
 ///
 /// As for [`buffer::text`].
+#[inline]
 pub(crate) unsafe fn required_text(view: mln_buffer_view, name: &str) -> Result<String, Error> {
+    #[cfg(target_family = "wasm")]
+    let _ = name;
+    // SAFETY: the caller's contract.
+    unsafe {
+        required_text_inner(
+            view,
+            #[cfg(not(target_family = "wasm"))]
+            name,
+        )
+    }
+}
+
+#[inline(never)]
+unsafe fn required_text_inner(
+    view: mln_buffer_view,
+    #[cfg(not(target_family = "wasm"))] name: &str,
+) -> Result<String, Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
     if view.size == 0 {
-        return Err(Error::invalid_argument(format!("{name} must not be empty")));
+        return Err(crate::error::c_fmt!(InvalidArgument, "{name} must not be empty"));
     }
     // SAFETY: the caller's contract.
     unsafe { buffer::text(view, name) }.map(str::to_owned)
@@ -69,7 +93,27 @@ pub(crate) unsafe fn required_text(view: mln_buffer_view, name: &str) -> Result<
 /// # Safety
 ///
 /// As for [`buffer::text`].
+#[inline]
 pub(crate) unsafe fn optional_text(view: mln_buffer_view, name: &str) -> Result<Option<String>, Error> {
+    #[cfg(target_family = "wasm")]
+    let _ = name;
+    // SAFETY: the caller's contract.
+    unsafe {
+        optional_text_inner(
+            view,
+            #[cfg(not(target_family = "wasm"))]
+            name,
+        )
+    }
+}
+
+#[inline(never)]
+unsafe fn optional_text_inner(
+    view: mln_buffer_view,
+    #[cfg(not(target_family = "wasm"))] name: &str,
+) -> Result<Option<String>, Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
     // SAFETY: the caller's contract.
     let text = unsafe { buffer::text(view, name) }?;
     Ok(Some(text).filter(|text| !text.is_empty()).map(str::to_owned))
@@ -83,15 +127,17 @@ pub(crate) unsafe fn optional_text(view: mln_buffer_view, name: &str) -> Result<
 /// # Safety
 ///
 /// `completion` is null or valid for the header's use of it.
+#[inline(never)]
 pub(crate) unsafe fn fail_in_order(map: mln_map, completion: *const mln_completion, error: Error) -> Result<(), Error> {
     let object = map::resolve(map)?;
     // SAFETY: the caller's contract.
     let pending = unsafe { PendingCompletion::optional(completion) }?;
     let sent = object.map.with_core(|_| ())?;
     let handle = object.map.clone();
-    completion::forward(sent, pending.map(PendingCompletion::accept), move |_| {
-        (Err::<(), _>(error), map::snapshot_generations(&handle))
-    });
+    let sink = pending.map(PendingCompletion::accept);
+    sent.on_complete_erased(Box::new(move |_| {
+        completion::complete_or_log_erased(sink, Err(error), map::snapshot_generations(&handle));
+    }));
     Ok(())
 }
 
@@ -122,7 +168,7 @@ pub(crate) fn tile_id(tile: mln_canonical_tile_id) -> Result<CanonicalTileID, Er
         Some(z) if u64::from(tile.x) < 1u64 << z && u64::from(tile.y) < 1u64 << z => {
             Ok(CanonicalTileID::new(z, tile.x, tile.y))
         }
-        _ => Err(Error::invalid_argument("tile_id must be a tile within zoom bounds, with z at most 32")),
+        _ => Err(crate::error::c_err!(InvalidArgument, "tile_id must be a tile within zoom bounds, with z at most 32")),
     }
 }
 
@@ -132,7 +178,7 @@ pub(crate) fn bounds(bounds: mln_lat_lng_bounds) -> Result<LatLngBounds, Error> 
     let southwest = geo::lat_lng(bounds.southwest)?;
     let northeast = geo::lat_lng(bounds.northeast)?;
     if southwest.latitude() > northeast.latitude() || southwest.longitude() > northeast.longitude() {
-        return Err(Error::invalid_argument("bounds southwest must be less than or equal to northeast"));
+        return Err(crate::error::c_err!(InvalidArgument, "bounds southwest must be less than or equal to northeast"));
     }
     Ok(LatLngBounds::hull(southwest, northeast))
 }
@@ -143,29 +189,30 @@ pub(crate) fn bounds(bounds: mln_lat_lng_bounds) -> Result<LatLngBounds, Error> 
 ///
 /// `image` is null or points to a readable image of the size it declares,
 /// whose `pixels` hold `byte_length` readable bytes.
+#[inline(never)]
 unsafe fn image(image: *const mln_premultiplied_rgba8_image) -> Result<PremultipliedImage, Error> {
     if image.is_null() {
-        return Err(Error::invalid_argument("image must not be null"));
+        return Err(crate::error::c_err!(InvalidArgument, "image must not be null"));
     }
     // SAFETY: the caller's contract.
     let image = unsafe { abi::read_sized(image) }?;
     if image.width == 0 || image.height == 0 {
-        return Err(Error::invalid_argument("image dimensions must be positive"));
+        return Err(crate::error::c_err!(InvalidArgument, "image dimensions must be positive"));
     }
     let row = usize::try_from(image.width).ok().and_then(|width| width.checked_mul(4));
     let Some(row) = row.filter(|row| u32::try_from(*row).is_ok()) else {
-        return Err(Error::invalid_argument("image row byte length overflows"));
+        return Err(crate::error::c_err!(InvalidArgument, "image row byte length overflows"));
     };
     let stride = image.stride as usize;
     if stride < row {
-        return Err(Error::invalid_argument("image stride must be at least width * 4"));
+        return Err(crate::error::c_err!(InvalidArgument, "image stride must be at least width * 4"));
     }
     if image.pixels.is_null() {
-        return Err(Error::invalid_argument("image pixels must not be null"));
+        return Err(crate::error::c_err!(InvalidArgument, "image pixels must not be null"));
     }
     let required = (image.height as usize - 1).checked_mul(stride).and_then(|rows| rows.checked_add(row));
     if required.is_none_or(|required| image.byte_length < required) {
-        return Err(Error::invalid_argument("image byte_length is too small"));
+        return Err(crate::error::c_err!(InvalidArgument, "image byte_length is too small"));
     }
     // SAFETY: non-null, and `byte_length` readable bytes by the caller's
     // contract.
@@ -182,25 +229,44 @@ unsafe fn image(image: *const mln_premultiplied_rgba8_image) -> Result<Premultip
 /// # Safety
 ///
 /// `coordinates` is null or points to `count` readable coordinates.
+#[inline(never)]
 unsafe fn corners(coordinates: *const mln_lat_lng, count: usize) -> Result<[LatLng; 4], Error> {
     if count != 4 {
-        return Err(Error::invalid_argument("image source coordinate_count must be 4"));
+        return Err(crate::error::c_err!(InvalidArgument, "image source coordinate_count must be 4"));
     }
     // SAFETY: the caller's contract.
     let corners = unsafe { geo::lat_lngs(coordinates, count) }?;
-    let corners: [LatLng; 4] = corners.try_into().map_err(|_| Error::invalid_argument("coordinates must be 4"))?;
+    let corners: [LatLng; 4] =
+        corners.try_into().map_err(|_| crate::error::c_err!(InvalidArgument, "coordinates must be 4"))?;
     if corners.iter().all(|corner| *corner == corners[0]) {
-        return Err(Error::invalid_argument("image source coordinates must not all match"));
+        return Err(crate::error::c_err!(InvalidArgument, "image source coordinates must not all match"));
     }
     Ok(corners)
 }
 
+#[inline]
 fn text_fit(value: mln_style_image_text_fit, name: &str) -> Result<TextFit, Error> {
+    #[cfg(target_family = "wasm")]
+    let _ = name;
+    text_fit_inner(
+        value,
+        #[cfg(not(target_family = "wasm"))]
+        name,
+    )
+}
+
+#[inline(never)]
+fn text_fit_inner(
+    value: mln_style_image_text_fit,
+    #[cfg(not(target_family = "wasm"))] name: &str,
+) -> Result<TextFit, Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
     match value {
         MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_OR_SHRINK => Ok(TextFit::StretchOrShrink),
         MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_ONLY => Ok(TextFit::StretchOnly),
         MLN_STYLE_IMAGE_TEXT_FIT_PROPORTIONAL => Ok(TextFit::Proportional),
-        _ => Err(Error::invalid_argument(format!("{name} is invalid"))),
+        _ => Err(crate::error::c_fmt!(InvalidArgument, "{name} is invalid")),
     }
 }
 
@@ -218,32 +284,53 @@ fn from_text_fit(value: Option<TextFit>) -> mln_style_image_text_fit {
 /// # Safety
 ///
 /// `stretches` is null or points to `count` readable intervals.
+#[inline]
 unsafe fn stretches(stretches: *const mln_image_stretch, count: usize, name: &str) -> Result<Vec<(f32, f32)>, Error> {
+    #[cfg(target_family = "wasm")]
+    let _ = name;
+    // SAFETY: the caller's contract.
+    unsafe {
+        stretches_inner(
+            stretches,
+            count,
+            #[cfg(not(target_family = "wasm"))]
+            name,
+        )
+    }
+}
+
+#[inline(never)]
+unsafe fn stretches_inner(
+    stretches: *const mln_image_stretch,
+    count: usize,
+    #[cfg(not(target_family = "wasm"))] name: &str,
+) -> Result<Vec<(f32, f32)>, Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
     if count == 0 {
         return Ok(Vec::new());
     }
     if stretches.is_null() {
-        return Err(Error::invalid_argument(format!("{name} must not be null when its count is non-zero")));
+        return Err(crate::error::c_fmt!(InvalidArgument, "{name} must not be null when its count is non-zero"));
     }
     // SAFETY: non-null, and the caller's contract.
     let stretches = unsafe { core::slice::from_raw_parts(stretches, count) };
     let mut last = f32::NEG_INFINITY;
-    stretches
-        .iter()
-        .map(|stretch| {
-            if !stretch.from.is_finite() || !stretch.to.is_finite() {
-                return Err(Error::invalid_argument(format!("{name} intervals must be finite")));
-            }
-            if stretch.from >= stretch.to {
-                return Err(Error::invalid_argument(format!("{name} intervals must have a positive width")));
-            }
-            if stretch.from < last {
-                return Err(Error::invalid_argument(format!("{name} intervals must increase and must not overlap")));
-            }
-            last = stretch.to;
-            Ok((stretch.from, stretch.to))
-        })
-        .collect()
+    let mut out = Vec::with_capacity(stretches.len());
+    for stretch in stretches {
+        if !stretch.from.is_finite() || !stretch.to.is_finite() {
+            return Err(crate::error::c_fmt!(InvalidArgument, "{name} intervals must be finite"));
+        }
+        if stretch.from >= stretch.to {
+            return Err(crate::error::c_fmt!(InvalidArgument, "{name} intervals must have a positive width"));
+        }
+        if stretch.from < last {
+            return Err(crate::error::c_fmt!(InvalidArgument, "{name} intervals must increase and must not overlap"));
+        }
+        last = stretch.to;
+        out.push((stretch.from, stretch.to));
+    }
+    Ok(out)
 }
 
 /// A style image named `id` from a caller's image and options.
@@ -269,60 +356,84 @@ unsafe fn style_image(
         KNOWN_STYLE_IMAGE_OPTION_FIELDS,
         "mln_style_image_options.fields",
     )?;
-    let Some(options) = options else {
-        return StyleImage::new(id, pixels, 1.0, false, Vec::new(), Vec::new(), None, None, None).map_err(Error::from);
-    };
-    let pixel_ratio = fields.get(MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO, options.pixel_ratio).unwrap_or(1.0);
-    if !pixel_ratio.is_finite() || pixel_ratio <= 0.0 {
-        return Err(Error::invalid_argument("pixel_ratio must be finite and positive"));
-    }
-    // SAFETY: the caller's contract, for the intervals the fields name.
-    let (stretch_x, stretch_y) = unsafe {
-        (
-            match fields.get(MLN_STYLE_IMAGE_OPTION_STRETCH_X, ()) {
-                Some(()) => stretches(options.stretch_x, options.stretch_x_count, "stretch_x")?,
-                None => Vec::new(),
-            },
-            match fields.get(MLN_STYLE_IMAGE_OPTION_STRETCH_Y, ()) {
-                Some(()) => stretches(options.stretch_y, options.stretch_y_count, "stretch_y")?,
-                None => Vec::new(),
-            },
-        )
-    };
-    let content = match fields.get(MLN_STYLE_IMAGE_OPTION_CONTENT, options.content) {
-        None => None,
-        Some(content) => {
-            let insets = [content.left, content.top, content.right, content.bottom];
-            if !insets.iter().all(|inset| inset.is_finite()) {
-                return Err(Error::invalid_argument("content insets must be finite"));
+    let (pixel_ratio, stretch_x, stretch_y, content, text_fit_width, text_fit_height, sdf, keep_unused) =
+        if let Some(options) = options {
+            let pixel_ratio = fields.get(MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO, options.pixel_ratio).unwrap_or(1.0);
+            if !pixel_ratio.is_finite() || pixel_ratio <= 0.0 {
+                return Err(crate::error::c_err!(InvalidArgument, "pixel_ratio must be finite and positive"));
             }
-            if content.left > content.right || content.top > content.bottom {
-                return Err(Error::invalid_argument("content insets must not run backwards"));
-            }
-            Some(ImageContent { left: content.left, top: content.top, right: content.right, bottom: content.bottom })
-        }
-    };
-    let text_fit_width = fields
-        .get(MLN_STYLE_IMAGE_OPTION_TEXT_FIT_WIDTH, options.text_fit_width)
-        .map(|fit| text_fit(fit, "text_fit_width"))
-        .transpose()?;
-    let text_fit_height = fields
-        .get(MLN_STYLE_IMAGE_OPTION_TEXT_FIT_HEIGHT, options.text_fit_height)
-        .map(|fit| text_fit(fit, "text_fit_height"))
-        .transpose()?;
-    let sdf = fields.get(MLN_STYLE_IMAGE_OPTION_SDF, options.sdf).unwrap_or(false);
+            // SAFETY: the caller's contract, for the intervals the fields name.
+            let (stretch_x, stretch_y) = unsafe {
+                (
+                    match fields.get(MLN_STYLE_IMAGE_OPTION_STRETCH_X, ()) {
+                        Some(()) => stretches(options.stretch_x, options.stretch_x_count, "stretch_x")?,
+                        None => Vec::new(),
+                    },
+                    match fields.get(MLN_STYLE_IMAGE_OPTION_STRETCH_Y, ()) {
+                        Some(()) => stretches(options.stretch_y, options.stretch_y_count, "stretch_y")?,
+                        None => Vec::new(),
+                    },
+                )
+            };
+            let content = match fields.get(MLN_STYLE_IMAGE_OPTION_CONTENT, options.content) {
+                None => None,
+                Some(content) => {
+                    let insets = [content.left, content.top, content.right, content.bottom];
+                    if !insets.iter().all(|inset| inset.is_finite()) {
+                        return Err(crate::error::c_err!(InvalidArgument, "content insets must be finite"));
+                    }
+                    if content.left > content.right || content.top > content.bottom {
+                        return Err(crate::error::c_err!(InvalidArgument, "content insets must not run backwards"));
+                    }
+                    Some(ImageContent {
+                        left: content.left,
+                        top: content.top,
+                        right: content.right,
+                        bottom: content.bottom,
+                    })
+                }
+            };
+            let text_fit_width = fields
+                .get(MLN_STYLE_IMAGE_OPTION_TEXT_FIT_WIDTH, options.text_fit_width)
+                .map(|fit| text_fit(fit, "text_fit_width"))
+                .transpose()?;
+            let text_fit_height = fields
+                .get(MLN_STYLE_IMAGE_OPTION_TEXT_FIT_HEIGHT, options.text_fit_height)
+                .map(|fit| text_fit(fit, "text_fit_height"))
+                .transpose()?;
+            let sdf = fields.get(MLN_STYLE_IMAGE_OPTION_SDF, options.sdf).unwrap_or(false);
+            let keep_unused = fields.get(MLN_STYLE_IMAGE_OPTION_KEEP_UNUSED, options.keep_unused).unwrap_or(false);
+            (pixel_ratio, stretch_x, stretch_y, content, text_fit_width, text_fit_height, sdf, keep_unused)
+        } else {
+            (1.0, Vec::new(), Vec::new(), None, None, None, false, false)
+        };
     let mut image =
         StyleImage::new(id, pixels, pixel_ratio, sdf, stretch_x, stretch_y, content, text_fit_width, text_fit_height)?;
-    image.keep_unused = fields.get(MLN_STYLE_IMAGE_OPTION_KEEP_UNUSED, options.keep_unused).unwrap_or(false);
+    image.keep_unused = keep_unused;
     Ok(image)
 }
 
 /// A whole zoom level from 0 to `maximum`.
+#[inline]
 pub(crate) fn whole_zoom(zoom: f64, maximum: u8, name: &str) -> Result<u8, Error> {
+    #[cfg(target_family = "wasm")]
+    let _ = name;
+    whole_zoom_inner(
+        zoom,
+        maximum,
+        #[cfg(not(target_family = "wasm"))]
+        name,
+    )
+}
+
+#[inline(never)]
+fn whole_zoom_inner(zoom: f64, maximum: u8, #[cfg(not(target_family = "wasm"))] name: &str) -> Result<u8, Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
     if zoom.is_finite() && (0.0..=f64::from(maximum)).contains(&zoom) && zoom.fract() == 0.0 {
         Ok(zoom as u8)
     } else {
-        Err(Error::invalid_argument(format!("{name} must be an integer within [0, {maximum}]")))
+        Err(crate::error::c_fmt!(InvalidArgument, "{name} must be an integer within [0, {maximum}]"))
     }
 }
 
@@ -330,17 +441,31 @@ pub(crate) fn tolerance(tolerance: f64) -> Result<f64, Error> {
     if tolerance.is_finite() && tolerance >= 0.0 {
         Ok(tolerance)
     } else {
-        Err(Error::invalid_argument("tolerance must be finite and non-negative"))
+        Err(crate::error::c_err!(InvalidArgument, "tolerance must be finite and non-negative"))
     }
 }
 
 /// A zoom level as a whole number, which saturates at the largest `u8`, so
 /// that the runtime reports a level past its limit.
+#[inline]
 fn whole_zoom_level(zoom: f64, name: &str) -> Result<u8, Error> {
+    #[cfg(target_family = "wasm")]
+    let _ = name;
+    whole_zoom_level_inner(
+        zoom,
+        #[cfg(not(target_family = "wasm"))]
+        name,
+    )
+}
+
+#[inline(never)]
+fn whole_zoom_level_inner(zoom: f64, #[cfg(not(target_family = "wasm"))] name: &str) -> Result<u8, Error> {
+    #[cfg(target_family = "wasm")]
+    let name = "";
     if zoom.is_finite() && zoom >= 0.0 && zoom.fract() == 0.0 {
         Ok(zoom.min(f64::from(u8::MAX)) as u8)
     } else {
-        Err(Error::invalid_argument(format!("{name} must be a whole zoom level")))
+        Err(crate::error::c_fmt!(InvalidArgument, "{name} must be a whole zoom level"))
     }
 }
 
@@ -384,7 +509,7 @@ unsafe fn geojson_options(
     }
     if let Some(points) = fields.get(MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MIN_POINTS, options.cluster_min_points) {
         result.cluster_min_points = usize::try_from(points)
-            .map_err(|_| Error::invalid_argument(format!("cluster_min_points must be at most {}", usize::MAX)))?;
+            .map_err(|_| crate::error::c_fmt!(InvalidArgument, "cluster_min_points must be at most {}", usize::MAX))?;
     }
     result.line_metrics = fields.get(MLN_GEO_JSON_SOURCE_OPTION_LINE_METRICS, options.line_metrics).unwrap_or(false);
     result.cluster = fields.get(MLN_GEO_JSON_SOURCE_OPTION_CLUSTER, options.cluster).unwrap_or(false);
@@ -392,10 +517,15 @@ unsafe fn geojson_options(
     let properties = unsafe { buffer::text(options.cluster_properties, "cluster_properties") }?;
     if !properties.is_empty() {
         result.cluster_properties = Some(properties.to_owned());
-        // The header rejects malformed cluster properties from the call
-        // itself, so they parse here first, on the parse thread.
-        let (checked, functions) = (result.clone(), Arc::clone(functions));
-        parse_thread::run(move || checked.check_cluster_properties(&functions))??;
+        #[cfg(target_family = "wasm")]
+        result.check_cluster_properties(functions)?;
+        #[cfg(not(target_family = "wasm"))]
+        {
+            // The header rejects malformed cluster properties from the call
+            // itself, so they parse here first, on the parse thread.
+            let (checked, functions) = (result.clone(), Arc::clone(functions));
+            parse_thread::run(move || checked.check_cluster_properties(&functions))??;
+        }
     }
     Ok(result)
 }
@@ -456,13 +586,21 @@ struct LentSource {
 }
 
 impl LentSource {
+    #[inline(never)]
     fn new(info: SourceInfo) -> Self {
+        let mut tile_urls = Vec::new();
+        if let Some(tiles) = &info.tiles {
+            tile_urls.reserve(tiles.urls.len());
+            for url in &tiles.urls {
+                tile_urls.push(LentText::new(url));
+            }
+        }
         Self {
             kind: source_type(info.source_type),
             id: LentText::new(&info.id),
             attribution: LentText::new(info.attribution.as_deref().unwrap_or_default()),
             url: LentText::new(info.url.as_deref().unwrap_or_default()),
-            tile_urls: info.tiles.iter().flat_map(|tiles| &tiles.urls).map(|url| LentText::new(url)).collect(),
+            tile_urls,
             cluster_properties: LentText::new(
                 info.geojson.as_ref().and_then(|geojson| geojson.cluster_properties.as_deref()).unwrap_or_default(),
             ),
@@ -554,9 +692,18 @@ impl CompletionValue for LentSources {
     type Item = mln_style_source_info;
 
     fn lend<R>(&self, f: impl FnOnce(&[mln_style_source_info]) -> R) -> R {
-        let urls: Vec<Vec<mln_buffer_view>> =
-            self.0.iter().map(|source| source.tile_urls.iter().map(LentText::view).collect()).collect();
-        let items: Vec<_> = self.0.iter().zip(&urls).map(|(source, urls)| source.item(urls)).collect();
+        let mut urls = Vec::with_capacity(self.0.len());
+        let mut items = Vec::with_capacity(self.0.len());
+        for source in &self.0 {
+            let mut source_urls = Vec::with_capacity(source.tile_urls.len());
+            for url in &source.tile_urls {
+                source_urls.push(url.view());
+            }
+            urls.push(source_urls);
+        }
+        for (source, source_urls) in self.0.iter().zip(&urls) {
+            items.push(source.item(source_urls));
+        }
         f(&items)
     }
 }
@@ -571,6 +718,7 @@ struct LentLayer {
 }
 
 impl LentLayer {
+    #[inline(never)]
     fn new(info: LayerInfo) -> Self {
         Self {
             id: LentText::new(&info.id),
@@ -604,7 +752,10 @@ impl CompletionValue for LentLayers {
     type Item = mln_style_layer_info;
 
     fn lend<R>(&self, f: impl FnOnce(&[mln_style_layer_info]) -> R) -> R {
-        let items: Vec<_> = self.0.iter().map(LentLayer::item).collect();
+        let mut items = Vec::with_capacity(self.0.len());
+        for layer in &self.0 {
+            items.push(layer.item());
+        }
         f(&items)
     }
 }
@@ -624,7 +775,11 @@ fn lend_stretches(stretches: &[mln_image_stretch]) -> *const mln_image_stretch {
 impl LentImage {
     fn new(image: Arc<StyleImage>) -> Self {
         let intervals = |stretches: &[(f32, f32)]| {
-            stretches.iter().map(|&(from, to)| mln_image_stretch { from, to }).collect::<Vec<_>>()
+            let mut out = Vec::with_capacity(stretches.len());
+            for &(from, to) in stretches {
+                out.push(mln_image_stretch { from, to });
+            }
+            out
         };
         Self { stretch_x: intervals(&image.stretch_x), stretch_y: intervals(&image.stretch_y), image }
     }
@@ -665,27 +820,308 @@ impl CompletionValue for LentImages {
     type Item = mln_style_image_info;
 
     fn lend<R>(&self, f: impl FnOnce(&[mln_style_image_info]) -> R) -> R {
-        let items: Vec<_> = self.0.iter().map(LentImage::item).collect();
-        f(&items)
-    }
-}
-
-/// Text that a query may have none of.
-struct OptionalText(Option<LentText>);
-
-impl CompletionValue for OptionalText {
-    type Item = mln_buffer_view;
-
-    fn lend<R>(&self, f: impl FnOnce(&[mln_buffer_view]) -> R) -> R {
         match &self.0 {
-            Some(text) => f(&[text.view()]),
+            Some(image) => f(&[image.item()]),
             None => f(&[]),
         }
     }
 }
 
-fn optional_text_value(text: Option<&str>) -> OptionalText {
-    OptionalText(text.map(LentText::new))
+#[inline(never)]
+fn convert_optional_string(boxed: BoxedAny) -> Result<Option<Box<dyn ErasedCompletionValue>>, Error> {
+    match boxed.downcast::<Option<String>>() {
+        Ok(text) => Ok(text.as_deref().and_then(|text| completion::erase(LentText::new(text)))),
+        Err(_) => Err(crate::error::c_err!(Failed, "completion returned an unexpected value type")),
+    }
+}
+
+#[inline(never)]
+fn convert_sources_vec(boxed: BoxedAny) -> Result<Option<Box<dyn ErasedCompletionValue>>, Error> {
+    completion::downcast_as::<Vec<SourceInfo>, _>(boxed, |sources| {
+        let mut out = Vec::with_capacity(sources.len());
+        for info in sources {
+            out.push(LentSource::new(info));
+        }
+        LentSources(out)
+    })
+}
+
+#[inline(never)]
+fn convert_source_opt(boxed: BoxedAny) -> Result<Option<Box<dyn ErasedCompletionValue>>, Error> {
+    completion::downcast_as::<Option<SourceInfo>, _>(boxed, |info| {
+        let mut out = Vec::new();
+        if let Some(info) = info {
+            out.push(LentSource::new(info));
+        }
+        LentSources(out)
+    })
+}
+
+#[inline(never)]
+fn convert_layers_vec(boxed: BoxedAny) -> Result<Option<Box<dyn ErasedCompletionValue>>, Error> {
+    completion::downcast_as::<Vec<LayerInfo>, _>(boxed, |layers| {
+        let mut out = Vec::with_capacity(layers.len());
+        for info in layers {
+            out.push(LentLayer::new(info));
+        }
+        LentLayers(out)
+    })
+}
+
+#[inline(never)]
+fn convert_layer_opt(boxed: BoxedAny) -> Result<Option<Box<dyn ErasedCompletionValue>>, Error> {
+    completion::downcast_as::<Option<LayerInfo>, _>(boxed, |info| {
+        let mut out = Vec::new();
+        if let Some(info) = info {
+            out.push(LentLayer::new(info));
+        }
+        LentLayers(out)
+    })
+}
+
+// MARK: - Shared export trampolines
+
+#[inline]
+unsafe fn export_cmd_1req(
+    map: mln_map,
+    a: mln_buffer_view,
+    a_name: &str,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+    send: fn(&::mln_runtime::Map, String) -> Result<::mln_runtime::Completion<Applied>, mln_style::error::Error>,
+) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    let _ = a_name;
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_cmd_1req_inner(
+            map,
+            a,
+            #[cfg(not(target_family = "wasm"))]
+            a_name,
+            completion,
+            out_diagnostic,
+            send,
+        )
+    }
+}
+
+#[inline(never)]
+unsafe fn export_cmd_1req_inner(
+    map: mln_map,
+    a: mln_buffer_view,
+    #[cfg(not(target_family = "wasm"))] a_name: &str,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+    send: fn(&::mln_runtime::Map, String) -> Result<::mln_runtime::Completion<Applied>, mln_style::error::Error>,
+) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    let a_name = "";
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let a = unsafe { required_text(a, a_name) }?;
+        // SAFETY: the caller's contract.
+        unsafe { command(map, completion, |map| send(map, a)) }
+    })
+}
+
+type CmdResult = Result<::mln_runtime::Completion<Applied>, mln_style::error::Error>;
+
+#[inline]
+unsafe fn export_cmd_2req(
+    map: mln_map,
+    a: mln_buffer_view,
+    b: mln_buffer_view,
+    names: (&str, &str),
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+    send: fn(&::mln_runtime::Map, String, String) -> CmdResult,
+) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    let _ = names;
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_cmd_2req_inner(
+            map,
+            a,
+            b,
+            #[cfg(not(target_family = "wasm"))]
+            names,
+            completion,
+            out_diagnostic,
+            send,
+        )
+    }
+}
+
+#[inline(never)]
+unsafe fn export_cmd_2req_inner(
+    map: mln_map,
+    a: mln_buffer_view,
+    b: mln_buffer_view,
+    #[cfg(not(target_family = "wasm"))] names: (&str, &str),
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+    send: fn(&::mln_runtime::Map, String, String) -> CmdResult,
+) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    let (a_name, b_name) = ("", "");
+    #[cfg(not(target_family = "wasm"))]
+    let (a_name, b_name) = names;
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let (a, b) = unsafe { (required_text(a, a_name)?, required_text(b, b_name)?) };
+        // SAFETY: the caller's contract.
+        unsafe { command(map, completion, |map| send(map, a, b)) }
+    })
+}
+
+#[inline]
+unsafe fn export_cmd_req_opt(
+    map: mln_map,
+    a: mln_buffer_view,
+    b: mln_buffer_view,
+    names: (&str, &str),
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+    send: fn(&::mln_runtime::Map, String, Option<String>) -> CmdResult,
+) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    let _ = names;
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_cmd_req_opt_inner(
+            map,
+            a,
+            b,
+            #[cfg(not(target_family = "wasm"))]
+            names,
+            completion,
+            out_diagnostic,
+            send,
+        )
+    }
+}
+
+#[inline(never)]
+unsafe fn export_cmd_req_opt_inner(
+    map: mln_map,
+    a: mln_buffer_view,
+    b: mln_buffer_view,
+    #[cfg(not(target_family = "wasm"))] names: (&str, &str),
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+    send: fn(&::mln_runtime::Map, String, Option<String>) -> CmdResult,
+) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    let (a_name, b_name) = ("", "");
+    #[cfg(not(target_family = "wasm"))]
+    let (a_name, b_name) = names;
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let (a, b) = unsafe { (required_text(a, a_name)?, optional_text(b, b_name)?) };
+        // SAFETY: the caller's contract.
+        unsafe { command(map, completion, |map| send(map, a, b)) }
+    })
+}
+
+#[inline]
+unsafe fn export_cmd_req_bool(
+    map: mln_map,
+    a: mln_buffer_view,
+    a_name: &str,
+    flag: bool,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+    send: fn(&::mln_runtime::Map, String, bool) -> Result<::mln_runtime::Completion<Applied>, mln_style::error::Error>,
+) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    let _ = a_name;
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_cmd_req_bool_inner(
+            map,
+            a,
+            #[cfg(not(target_family = "wasm"))]
+            a_name,
+            flag,
+            completion,
+            out_diagnostic,
+            send,
+        )
+    }
+}
+
+#[inline(never)]
+unsafe fn export_cmd_req_bool_inner(
+    map: mln_map,
+    a: mln_buffer_view,
+    #[cfg(not(target_family = "wasm"))] a_name: &str,
+    flag: bool,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+    send: fn(&::mln_runtime::Map, String, bool) -> Result<::mln_runtime::Completion<Applied>, mln_style::error::Error>,
+) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    let a_name = "";
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let a = unsafe { required_text(a, a_name) }?;
+        // SAFETY: the caller's contract.
+        unsafe { command(map, completion, |map| send(map, a, flag)) }
+    })
+}
+
+#[inline]
+unsafe fn export_query_1req<T: Send + 'static>(
+    map: mln_map,
+    a: mln_buffer_view,
+    a_name: &str,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+    send: fn(&::mln_runtime::Map, String) -> Result<::mln_runtime::Completion<T>, mln_style::error::Error>,
+    convert: ErasedConverter,
+) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    let _ = a_name;
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_query_1req_erased(
+            map,
+            a,
+            #[cfg(not(target_family = "wasm"))]
+            a_name,
+            completion,
+            out_diagnostic,
+            &mut |map, a| send(map, a).map(::mln_runtime::Completion::into_erased),
+            convert,
+        )
+    }
+}
+
+#[inline(never)]
+unsafe fn export_query_1req_erased(
+    map: mln_map,
+    a: mln_buffer_view,
+    #[cfg(not(target_family = "wasm"))] a_name: &str,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+    send: &mut dyn FnMut(
+        &::mln_runtime::Map,
+        String,
+    ) -> Result<::mln_runtime::ErasedCompletion, mln_style::error::Error>,
+    convert: ErasedConverter,
+) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    let a_name = "";
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let a = unsafe { required_text(a, a_name) }?;
+        // SAFETY: the caller's contract.
+        let (map, pending) = unsafe { map::prepare_query(map, completion) }?;
+        let sent = send(&map, a);
+        map::finish_query(map, pending, sent, convert)
+    })
 }
 
 // MARK: - Global state
@@ -723,10 +1159,10 @@ pub(crate) unsafe extern "C" fn mln_map_get_global_state(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe { query(map, completion, ::mln_runtime::Map::global_state, |json| LentText::new(&json)) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_query_0(map, completion, out_diagnostic, ::mln_runtime::Map::global_state, completion::convert_string)
+    }
 }
 
 // MARK: - Sources
@@ -744,13 +1180,18 @@ pub(crate) unsafe extern "C" fn mln_map_add_style_source_json(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract, for each view.
-        let (id, json) =
-            unsafe { (required_text(source_id, "source_id")?, required_text(source_json, "source_json")?) };
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.add_style_source_json(id, json)) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_cmd_2req(
+            map,
+            source_id,
+            source_json,
+            ("source_id", "source_json"),
+            completion,
+            out_diagnostic,
+            ::mln_runtime::Map::add_style_source_json,
+        )
+    }
 }
 
 /// `mln_map_remove_style_source()`.
@@ -765,12 +1206,17 @@ pub(crate) unsafe extern "C" fn mln_map_remove_style_source(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let id = unsafe { required_text(source_id, "source_id") }?;
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.remove_style_source(id)) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_cmd_1req(
+            map,
+            source_id,
+            "source_id",
+            completion,
+            out_diagnostic,
+            ::mln_runtime::Map::remove_style_source,
+        )
+    }
 }
 
 /// `mln_map_get_style_source()`.
@@ -785,19 +1231,18 @@ pub(crate) unsafe extern "C" fn mln_map_get_style_source(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let id = unsafe { required_text(source_id, "source_id") }?;
-        // SAFETY: the caller's contract.
-        unsafe {
-            query(
-                map,
-                completion,
-                |map| map.style_source(id),
-                |info| LentSources(info.into_iter().map(LentSource::new).collect()),
-            )
-        }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_query_1req(
+            map,
+            source_id,
+            "source_id",
+            completion,
+            out_diagnostic,
+            ::mln_runtime::Map::style_source,
+            convert_source_opt,
+        )
+    }
 }
 
 /// `mln_map_set_style_source_volatile()`.
@@ -813,12 +1258,18 @@ pub(crate) unsafe extern "C" fn mln_map_set_style_source_volatile(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let id = unsafe { required_text(source_id, "source_id") }?;
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.set_style_source_volatile(id, is_volatile)) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_cmd_req_bool(
+            map,
+            source_id,
+            "source_id",
+            is_volatile,
+            completion,
+            out_diagnostic,
+            ::mln_runtime::Map::set_style_source_volatile,
+        )
+    }
 }
 
 /// `mln_map_list_style_sources()`.
@@ -832,14 +1283,8 @@ pub(crate) unsafe extern "C" fn mln_map_list_style_sources(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe {
-            query(map, completion, ::mln_runtime::Map::style_sources, |sources| {
-                LentSources(sources.into_iter().map(LentSource::new).collect())
-            })
-        }
-    })
+    // SAFETY: the caller's contract.
+    unsafe { export_query_0(map, completion, out_diagnostic, ::mln_runtime::Map::style_sources, convert_sources_vec) }
 }
 
 // MARK: - GeoJSON sources
@@ -887,12 +1332,18 @@ pub(crate) unsafe extern "C" fn mln_map_set_geo_json_source_url(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract, for each view.
-        let (id, url) = unsafe { (required_text(source_id, "source_id")?, required_text(url, "url")?) };
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.set_geojson_source_url(id, url)) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_cmd_2req(
+            map,
+            source_id,
+            url,
+            ("source_id", "url"),
+            completion,
+            out_diagnostic,
+            ::mln_runtime::Map::set_geojson_source_url,
+        )
+    }
 }
 
 /// `mln_map_set_geo_json_source_data()`.
@@ -912,14 +1363,14 @@ pub(crate) unsafe extern "C" fn mln_map_set_geo_json_source_data(
         // SAFETY: the caller's contract, for each view.
         let id = unsafe { required_text(source_id, "source_id") }?;
         if data.size == 0 {
-            return Err(Error::invalid_argument("data must not be empty"));
+            return Err(crate::error::c_err!(InvalidArgument, "data must not be empty"));
         }
         // SAFETY: the caller's contract.
         let bytes = unsafe { buffer::bytes(data, "data") }?;
         // Text that isn't UTF-8 isn't JSON, which the command reports.
         let checked = core::str::from_utf8(bytes)
             .map(str::to_owned)
-            .map_err(|error| Error::invalid_argument(format!("GeoJSON data is not valid JSON: {error}")));
+            .map_err(|error| crate::error::c_fmt!(InvalidArgument, "GeoJSON data is not valid JSON: {error}"));
         // SAFETY: the caller's contract.
         unsafe { command_with(map, completion, checked, |map, json| map.set_geojson_source_data(id, json)) }
     })
@@ -938,12 +1389,18 @@ pub(crate) unsafe extern "C" fn mln_map_set_geo_json_source_synchronous_tiling(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let id = unsafe { required_text(source_id, "source_id") }?;
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.set_geojson_source_synchronous_tiling(id, enabled)) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_cmd_req_bool(
+            map,
+            source_id,
+            "source_id",
+            enabled,
+            completion,
+            out_diagnostic,
+            ::mln_runtime::Map::set_geojson_source_synchronous_tiling,
+        )
+    }
 }
 
 // MARK: - Images
@@ -982,12 +1439,10 @@ pub(crate) unsafe extern "C" fn mln_map_remove_style_image(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let id = unsafe { required_text(image_id, "image_id") }?;
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.remove_style_image(id)) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_cmd_1req(map, image_id, "image_id", completion, out_diagnostic, ::mln_runtime::Map::remove_style_image)
+    }
 }
 
 /// `mln_map_get_style_image()`.
@@ -1002,12 +1457,22 @@ pub(crate) unsafe extern "C" fn mln_map_get_style_image(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let id = unsafe { required_text(image_id, "image_id") }?;
-        // SAFETY: the caller's contract.
-        unsafe { query(map, completion, |map| map.style_image(id), |image| LentImages(image.map(LentImage::new))) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_query_1req(
+            map,
+            image_id,
+            "image_id",
+            completion,
+            out_diagnostic,
+            ::mln_runtime::Map::style_image,
+            |boxed| {
+                completion::downcast_as::<Option<Arc<StyleImage>>, _>(boxed, |image| {
+                    LentImages(image.map(LentImage::new))
+                })
+            },
+        )
+    }
 }
 
 // MARK: - Image sources
@@ -1050,12 +1515,18 @@ pub(crate) unsafe extern "C" fn mln_map_set_image_source_url(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract, for each view.
-        let (id, url) = unsafe { (required_text(source_id, "source_id")?, required_text(url, "url")?) };
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.set_image_source_url(id, url)) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_cmd_2req(
+            map,
+            source_id,
+            url,
+            ("source_id", "url"),
+            completion,
+            out_diagnostic,
+            ::mln_runtime::Map::set_image_source_url,
+        )
+    }
 }
 
 /// `mln_map_set_image_source_image()`.
@@ -1114,14 +1585,18 @@ pub(crate) unsafe extern "C" fn mln_map_get_image_source_coordinates(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let id = unsafe { required_text(source_id, "source_id") }?;
-        // SAFETY: the caller's contract.
-        unsafe {
-            query(map, completion, |map| map.image_source_coordinates(id), |corners| corners.map(geo::from_lat_lng))
-        }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_query_1req(
+            map,
+            source_id,
+            "source_id",
+            completion,
+            out_diagnostic,
+            ::mln_runtime::Map::image_source_coordinates,
+            |boxed| completion::downcast_as::<[LatLng; 4], _>(boxed, |corners| corners.map(geo::from_lat_lng)),
+        )
+    }
 }
 
 // MARK: - Layers
@@ -1139,13 +1614,18 @@ pub(crate) unsafe extern "C" fn mln_map_add_style_layer_json(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract, for each view.
-        let (json, before) =
-            unsafe { (required_text(layer_json, "layer_json")?, optional_text(before_layer_id, "before_layer_id")?) };
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.add_style_layer_json(json, before)) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_cmd_req_opt(
+            map,
+            layer_json,
+            before_layer_id,
+            ("layer_json", "before_layer_id"),
+            completion,
+            out_diagnostic,
+            ::mln_runtime::Map::add_style_layer_json,
+        )
+    }
 }
 
 /// `mln_map_remove_style_layer()`.
@@ -1160,12 +1640,10 @@ pub(crate) unsafe extern "C" fn mln_map_remove_style_layer(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let id = unsafe { required_text(layer_id, "layer_id") }?;
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.remove_style_layer(id)) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_cmd_1req(map, layer_id, "layer_id", completion, out_diagnostic, ::mln_runtime::Map::remove_style_layer)
+    }
 }
 
 /// `mln_map_get_style_layer()`.
@@ -1180,19 +1658,18 @@ pub(crate) unsafe extern "C" fn mln_map_get_style_layer(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let id = unsafe { required_text(layer_id, "layer_id") }?;
-        // SAFETY: the caller's contract.
-        unsafe {
-            query(
-                map,
-                completion,
-                |map| map.style_layer(id),
-                |layer| LentLayers(layer.into_iter().map(LentLayer::new).collect()),
-            )
-        }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_query_1req(
+            map,
+            layer_id,
+            "layer_id",
+            completion,
+            out_diagnostic,
+            ::mln_runtime::Map::style_layer,
+            convert_layer_opt,
+        )
+    }
 }
 
 /// `mln_map_list_style_layers()`.
@@ -1206,14 +1683,8 @@ pub(crate) unsafe extern "C" fn mln_map_list_style_layers(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe {
-            query(map, completion, ::mln_runtime::Map::style_layers, |layers| {
-                LentLayers(layers.into_iter().map(LentLayer::new).collect())
-            })
-        }
-    })
+    // SAFETY: the caller's contract.
+    unsafe { export_query_0(map, completion, out_diagnostic, ::mln_runtime::Map::style_layers, convert_layers_vec) }
 }
 
 /// `mln_map_move_style_layer()`.
@@ -1229,13 +1700,18 @@ pub(crate) unsafe extern "C" fn mln_map_move_style_layer(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract, for each view.
-        let (id, before) =
-            unsafe { (required_text(layer_id, "layer_id")?, optional_text(before_layer_id, "before_layer_id")?) };
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.move_style_layer(id, before)) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_cmd_req_opt(
+            map,
+            layer_id,
+            before_layer_id,
+            ("layer_id", "before_layer_id"),
+            completion,
+            out_diagnostic,
+            ::mln_runtime::Map::move_style_layer,
+        )
+    }
 }
 
 /// `mln_map_get_style_layer_json()`.
@@ -1250,12 +1726,18 @@ pub(crate) unsafe extern "C" fn mln_map_get_style_layer_json(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let id = unsafe { required_text(layer_id, "layer_id") }?;
-        // SAFETY: the caller's contract.
-        unsafe { query(map, completion, |map| map.style_layer_json(id), |text| optional_text_value(text.as_deref())) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_query_1req(
+            map,
+            layer_id,
+            "layer_id",
+            completion,
+            out_diagnostic,
+            ::mln_runtime::Map::style_layer_json,
+            convert_optional_string,
+        )
+    }
 }
 
 /// `mln_map_set_style_layer_property()`.
@@ -1304,14 +1786,7 @@ pub(crate) unsafe extern "C" fn mln_map_get_style_layer_property(
         let (id, name) =
             unsafe { (required_text(layer_id, "layer_id")?, required_text(property_name, "property_name")?) };
         // SAFETY: the caller's contract.
-        unsafe {
-            query(
-                map,
-                completion,
-                |map| map.style_layer_property(id, name),
-                |text| optional_text_value(text.as_deref()),
-            )
-        }
+        unsafe { query(map, completion, |map| map.style_layer_property(id, name), convert_optional_string) }
     })
 }
 
@@ -1330,12 +1805,18 @@ pub(crate) unsafe extern "C" fn mln_map_set_style_root_property(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract, for each view.
-        let (name, value) = unsafe { (required_text(property_name, "property_name")?, required_text(value, "value")?) };
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.set_style_root_property(name, value)) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_cmd_2req(
+            map,
+            property_name,
+            value,
+            ("property_name", "value"),
+            completion,
+            out_diagnostic,
+            ::mln_runtime::Map::set_style_root_property,
+        )
+    }
 }
 
 /// `mln_map_get_style_root_property()`.
@@ -1350,14 +1831,18 @@ pub(crate) unsafe extern "C" fn mln_map_get_style_root_property(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let name = unsafe { required_text(property_name, "property_name") }?;
-        // SAFETY: the caller's contract.
-        unsafe {
-            query(map, completion, |map| map.style_root_property(name), |text| optional_text_value(text.as_deref()))
-        }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_query_1req(
+            map,
+            property_name,
+            "property_name",
+            completion,
+            out_diagnostic,
+            ::mln_runtime::Map::style_root_property,
+            convert_optional_string,
+        )
+    }
 }
 
 // MARK: - Transitions
@@ -1420,7 +1905,7 @@ pub(crate) unsafe extern "C" fn mln_map_set_style_transition_options(
 ) -> mln_status {
     export!(out_diagnostic, {
         if options.is_null() {
-            return Err(Error::invalid_argument("options must not be null"));
+            return Err(crate::error::c_err!(InvalidArgument, "options must not be null"));
         }
         // SAFETY: the caller's contract.
         let options = unsafe { abi::read_sized(options) }?;
@@ -1446,14 +1931,14 @@ pub(crate) unsafe extern "C" fn mln_map_get_style_transition_options(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe {
-            query(map, completion, ::mln_runtime::Map::style_transition_options, |options| {
+    // SAFETY: the caller's contract.
+    unsafe {
+        export_query_0(map, completion, out_diagnostic, ::mln_runtime::Map::style_transition_options, |boxed| {
+            completion::downcast_as::<(PropertyTransition, HostTransitionSettings), _>(boxed, |options| {
                 Plain(from_transition_options(options))
             })
-        }
-    })
+        })
+    }
 }
 
 #[cfg(test)]

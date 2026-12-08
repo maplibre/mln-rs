@@ -23,7 +23,10 @@ pub(crate) struct FillBuffers<'a> {
     /// vertex itself where none does.
     pub(crate) outline_ends: &'a mut Vec<FillLayoutVertex>,
     pub(crate) triangles: Indexed<'a>,
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) lines: Indexed<'a>,
+    #[cfg(target_family = "wasm")]
+    pub(crate) has_outlines: &'a mut bool,
     /// Of a bucket whose fills round their corners, how each vertex moves
     /// with the corner distance, and each outline end.
     pub(crate) arcs: Option<ArcBuffers<'a>>,
@@ -59,6 +62,7 @@ impl FillBuffers<'_> {
     /// cells per axis, for the globe. Otherwise a geometry that carries
     /// triangles, as MLT tiles' do, is filled with them unless they point
     /// past its vertices or the bucket rounds corners.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn add_polygons(
         &mut self,
         geometry: &GeometryCollection,
@@ -85,12 +89,20 @@ impl FillBuffers<'_> {
                 if mesh.triangles.is_empty() && mesh.lines.is_empty() {
                     continue;
                 }
-                self.vertices.extend(mesh.vertices.iter().map(|&p| FillLayoutVertex::new(p)));
-                self.triangles.add(self.vertices, first, mesh.triangles.iter().copied());
-                self.lines.add(self.vertices, first, mesh.lines.iter().copied());
+                self.vertices.reserve(mesh.vertices.len());
+                for &p in &mesh.vertices {
+                    self.vertices.push(FillLayoutVertex::new(p));
+                }
+                self.triangles.add_slice(self.vertices, first, &mesh.triangles);
+                #[cfg(not(target_family = "wasm"))]
+                self.lines.add_slice(self.vertices, first, &mesh.lines);
+                #[cfg(target_family = "wasm")]
+                if !mesh.lines.is_empty() {
+                    *self.has_outlines = true;
+                }
                 self.add_outline_ends(first, &mesh.lines);
             } else {
-                self.add_rings(&polygon, tessellator.triangulate(&polygon), |_| true);
+                self.add_rings(&polygon, tessellator.triangulate(&polygon), false);
             }
             self.extend_arcs();
         }
@@ -108,6 +120,7 @@ impl FillBuffers<'_> {
     /// Adds the mesh of `rounded`, the polygon of the tile `canonical` with
     /// its corners rounded, subdivided as [`FillBuffers::add_polygons`]
     /// subdivides with `granularity`.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn add_rounded(
         &mut self,
         rounded: &RoundedPolygon,
@@ -115,20 +128,29 @@ impl FillBuffers<'_> {
         granularity: u32,
         tessellator: &mut Tessellator,
     ) {
-        let core_rings: Vec<Vec<Point<f64>>> = rounded
-            .core
-            .iter()
-            .map(|ring| ring.iter().map(|&i| point(rounded.vertices[i as usize].at_max())).collect())
-            .collect();
-        let core_vertices: Vec<u32> = rounded.core.iter().flatten().copied().collect();
-        let mut triangles: Vec<[u32; 3]> =
-            tessellator.triangulate(&core_rings).iter().map(|t| t.map(|i| core_vertices[i as usize])).collect();
+        let mut core_rings = Vec::with_capacity(rounded.core.len());
+        let mut core_vertices = Vec::new();
+        for ring in &rounded.core {
+            let mut pts = Vec::with_capacity(ring.len());
+            for &i in ring {
+                pts.push(point(rounded.vertices[i as usize].at_max()));
+                core_vertices.push(i);
+            }
+            core_rings.push(pts);
+        }
+        let tri_slice = tessellator.triangulate(&core_rings);
+        let mut triangles = Vec::with_capacity(tri_slice.len() + rounded.corners.len());
+        for t in tri_slice {
+            triangles.push([core_vertices[t[0] as usize], core_vertices[t[1] as usize], core_vertices[t[2] as usize]]);
+        }
         triangles.extend_from_slice(&rounded.corners);
 
         let mut lines = Vec::new();
         let vertices: Vec<Moving> = if granularity < 2 {
             for outline in &rounded.outlines {
-                lines.extend(closed_lines(outline));
+                for k in 0..outline.len() {
+                    lines.push([outline[k], outline[(k + 1) % outline.len()]]);
+                }
             }
             rounded.vertices.clone()
         } else {
@@ -136,8 +158,17 @@ impl FillBuffers<'_> {
             triangles = subdivided;
             add_subdivided_outlines(rounded, granularity, &mut vertices, &mut lines);
             if canonical.z == 0 {
-                let inside = |i: &u32| (0.0..=f64::from(EXTENT)).contains(&vertices[*i as usize].at_max().x);
-                lines.retain(|line| line.iter().all(inside));
+                let mut write = 0;
+                for read in 0..lines.len() {
+                    let line = lines[read];
+                    if (0.0..=f64::from(EXTENT)).contains(&vertices[line[0] as usize].at_max().x)
+                        && (0.0..=f64::from(EXTENT)).contains(&vertices[line[1] as usize].at_max().x)
+                    {
+                        lines[write] = line;
+                        write += 1;
+                    }
+                }
+                lines.truncate(write);
             }
             vertices
         };
@@ -156,8 +187,13 @@ impl FillBuffers<'_> {
             arcs.vertices.push(arc);
         }
         let mut buffer = WithArcs { vertices: self.vertices, arcs: arcs.vertices };
-        self.triangles.add(&mut buffer, first, triangles);
-        self.lines.add(&mut buffer, first, lines.iter().copied());
+        self.triangles.add_slice(&mut buffer, first, &triangles);
+        #[cfg(not(target_family = "wasm"))]
+        self.lines.add_slice(&mut buffer, first, &lines);
+        #[cfg(target_family = "wasm")]
+        if !lines.is_empty() {
+            *self.has_outlines = true;
+        }
         self.add_outline_ends(first, &lines);
     }
 
@@ -168,31 +204,57 @@ impl FillBuffers<'_> {
         let (triangles, []) = geometry.triangles().as_chunks::<3>() else {
             return false;
         };
-        let vertex_count: usize = geometry.iter().map(Vec::len).sum();
-        if triangles.is_empty() || triangles.iter().flatten().any(|&i| i as usize >= vertex_count) {
+        if triangles.is_empty() {
             return false;
+        }
+        let mut vertex_count = 0usize;
+        for ring in geometry.iter() {
+            vertex_count += ring.len();
+        }
+        for tri in triangles {
+            for &i in tri {
+                if i as usize >= vertex_count {
+                    return false;
+                }
+            }
         }
         // The rings that earcut would outline: classify_rings drops those
         // without an area, unless there is only one.
-        let single = geometry.len() <= 1;
-        self.add_rings(geometry, triangles, |ring| single || signed_area(ring) != 0.0);
+        self.add_rings(geometry, triangles, geometry.len() > 1);
         true
     }
 
     /// Adds the mesh of `rings`, filled with `triangles` and outlined
-    /// around each ring that `outlined` picks.
-    fn add_rings(
-        &mut self,
-        rings: &[Vec<Point<i16>>],
-        triangles: &[[u32; 3]],
-        outlined: impl Fn(&[Point<i16>]) -> bool + Clone,
-    ) {
+    /// around each ring (skipping zero-area rings when `check_area` is set).
+    #[inline(never)]
+    fn add_rings(&mut self, rings: &[Vec<Point<i16>>], triangles: &[[u32; 3]], check_area: bool) {
         let first = self.vertices.len();
+        #[cfg(not(target_family = "wasm"))]
+        let mut ring_lines: Vec<[u32; 2]> = Vec::new();
+        #[cfg(not(target_family = "wasm"))]
+        let mut ring_start = 0u32;
         for ring in rings {
-            self.vertices.extend(ring.iter().map(|&p| FillLayoutVertex::new(p)));
+            self.vertices.reserve(ring.len());
+            for &p in ring {
+                self.vertices.push(FillLayoutVertex::new(p));
+            }
+            #[cfg(not(target_family = "wasm"))]
+            {
+                let ring_end = ring_start + ring.len() as u32;
+                if (!check_area || signed_area(ring) != 0.0) && ring_end > ring_start {
+                    for i in ring_start..ring_end - 1 {
+                        ring_lines.push([i, i + 1]);
+                    }
+                    if ring.first() != ring.last() {
+                        ring_lines.push([ring_end - 1, ring_start]);
+                    }
+                }
+                ring_start = ring_end;
+            }
         }
-        self.triangles.add(self.vertices, first, triangles.iter().copied());
-        self.lines.add(self.vertices, first, ring_outlines(rings, outlined.clone()));
+        self.triangles.add_slice(self.vertices, first, triangles);
+        #[cfg(not(target_family = "wasm"))]
+        self.lines.add_slice(self.vertices, first, &ring_lines);
 
         // Each vertex of an outlined ring ends at the next, and its last at
         // its first. The copies that drawing the mesh made end where they
@@ -200,9 +262,13 @@ impl FillBuffers<'_> {
         let mut start = first;
         for ring in rings {
             let end = start + ring.len();
-            if outlined(ring) && end > start {
+            if (!check_area || signed_area(ring) != 0.0) && end > start {
                 self.outline_ends.extend_from_slice(&self.vertices[start + 1..end]);
                 self.outline_ends.push(self.vertices[start]);
+                #[cfg(target_family = "wasm")]
+                if end - start > 1 || ring.first() != ring.last() {
+                    *self.has_outlines = true;
+                }
             } else {
                 self.outline_ends.extend_from_slice(&self.vertices[start..end]);
             }
@@ -221,6 +287,7 @@ impl FillBuffers<'_> {
     /// Of a bucket that rounds corners, the arcs of the outline ends follow
     /// their vertices', and a vertex is the same as another only with the
     /// same arc.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn add_outline_ends(&mut self, first: usize, lines: &[[u32; 2]]) {
         let start = self.outline_ends.len();
         self.outline_ends.extend_from_slice(&self.vertices[start..]);
@@ -258,12 +325,6 @@ fn point(p: DVec2) -> Point<f64> {
     Point::new(p.x, p.y)
 }
 
-/// The lines that join `ring`'s vertices in order, and its last to its
-/// first.
-fn closed_lines(ring: &[u32]) -> impl Iterator<Item = [u32; 2]> + '_ {
-    (0..ring.len()).map(|k| [ring[k], ring[(k + 1) % ring.len()]])
-}
-
 /// The vertices and `triangles` of `rounded`, triangulated with its
 /// vertices at their corners' greatest distances, subdivided on the tile
 /// `canonical`'s grid of `granularity` cells per axis, with tile border
@@ -273,39 +334,42 @@ fn closed_lines(ring: &[u32]) -> impl Iterator<Item = [u32; 2]> + '_ {
 /// interpolated from its vertices, which move with one corner or not at
 /// all: each piece of a triangle moves as the triangle does, and so stays
 /// inside it at every distance.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn subdivide_rounded(
     rounded: &RoundedPolygon,
     triangles: &[[u32; 3]],
     canonical: &CanonicalTileID,
     granularity: u32,
 ) -> (Vec<Moving>, Vec<[u32; 3]>) {
-    let points: Vec<Point<i16>> = rounded.vertices.iter().map(|v| tile_point(v.at_max())).collect();
+    let mut points = Vec::with_capacity(rounded.vertices.len());
+    for v in &rounded.vertices {
+        points.push(tile_point(v.at_max()));
+    }
     let (mut mesh, sources) = subdivide_triangles(&points, triangles, canonical, granularity);
     let position = |p: Point<i16>| DVec2::new(f64::from(p.x), f64::from(p.y));
-    let mut vertices: Vec<Moving> = mesh
-        .vertices
-        .iter()
-        .zip(&sources)
-        .enumerate()
-        .map(|(i, (&p, &source))| {
-            // The polygon's own vertices come first, each its own.
-            if let Some(vertex) = rounded.vertices.get(i) {
-                return *vertex;
-            }
+    let mut vertices = Vec::with_capacity(mesh.vertices.len());
+    for (i, (&p, &source)) in mesh.vertices.iter().zip(&sources).enumerate() {
+        // The polygon's own vertices come first, each its own.
+        let vertex = if let Some(&vertex) = rounded.vertices.get(i) {
+            vertex
+        } else {
             let p = position(p);
             triangles
                 .get(source as usize)
                 .and_then(|triangle| {
                     let corners = triangle.map(|i| position(points[i as usize]));
                     let weights = weights(p, corners)?;
-                    let vertices = triangle.map(|i| &rounded.vertices[i as usize]);
-                    Moving::mix(&[(weights[0], vertices[0]), (weights[1], vertices[1]), (weights[2], vertices[2])])
+                    let verts = triangle.map(|i| &rounded.vertices[i as usize]);
+                    Moving::mix(&[(weights[0], verts[0]), (weights[1], verts[1]), (weights[2], verts[2])])
                 })
                 .unwrap_or_else(|| Moving::fixed(p))
-        })
-        .collect();
+        };
+        vertices.push(vertex);
+    }
     add_tile_border_strips(&mut mesh, canonical, TILE_BORDER_STRIP_WIDTH);
-    vertices.extend(mesh.vertices[vertices.len()..].iter().map(|&p| Moving::fixed(position(p))));
+    for &p in &mesh.vertices[vertices.len()..] {
+        vertices.push(Moving::fixed(position(p)));
+    }
     (vertices, mesh.triangles)
 }
 
@@ -321,29 +385,33 @@ fn weights(p: DVec2, corners: [DVec2; 3]) -> Option<[f64; 3]> {
     if area == 0.0 {
         return None;
     }
-    let nearest_edge = (0..3)
-        .filter_map(|k| {
-            let (a, b) = (corners[(k + 1) % 3], corners[(k + 2) % 3]);
-            let edge = b - a;
-            let length_squared = edge.length_squared();
-            (length_squared > 0.0).then(|| {
-                let t = ((p - a).dot(edge) / length_squared).clamp(0.0, 1.0);
-                ((a + edge * t - p).length(), k, t)
-            })
-        })
-        .filter(|&(distance, _, _)| distance < ON_EDGE)
-        .min_by(|a, b| a.0.total_cmp(&b.0));
-    if let Some((_, k, t)) = nearest_edge {
+    let mut best: Option<(f64, usize, f64)> = None;
+    for k in 0..3 {
+        let (a, b) = (corners[(k + 1) % 3], corners[(k + 2) % 3]);
+        let edge = b - a;
+        let length_squared = edge.length_squared();
+        if length_squared > 0.0 {
+            let t = ((p - a).dot(edge) / length_squared).clamp(0.0, 1.0);
+            let dist = (a + edge * t - p).length();
+            if dist < ON_EDGE && best.is_none_or(|b| dist < b.0) {
+                best = Some((dist, k, t));
+            }
+        }
+    }
+    if let Some((_, k, t)) = best {
         let mut weights = [0.0; 3];
         weights[(k + 1) % 3] = 1.0 - t;
         weights[(k + 2) % 3] = t;
         return Some(weights);
     }
-    let weight =
-        |k: usize| ((corners[(k + 2) % 3] - corners[(k + 1) % 3]).perp_dot(p - corners[(k + 1) % 3]) / area).max(0.0);
-    let weights = [weight(0), weight(1), weight(2)];
-    let sum: f64 = weights.iter().sum();
-    (sum > 0.0).then(|| weights.map(|w| w / sum))
+    let mut weights = [0.0; 3];
+    let mut sum = 0.0;
+    for k in 0..3 {
+        let w = ((corners[(k + 2) % 3] - corners[(k + 1) % 3]).perp_dot(p - corners[(k + 1) % 3]) / area).max(0.0);
+        weights[k] = w;
+        sum += w;
+    }
+    (sum > 0.0).then(|| [weights[0] / sum, weights[1] / sum, weights[2] / sum])
 }
 
 /// Appends to `vertices` the outlines of `rounded`, subdivided on a grid of
@@ -357,21 +425,27 @@ fn add_subdivided_outlines(
 ) {
     for outline in &rounded.outlines {
         let ring_first = vertices.len() as u32;
-        for [from, to] in closed_lines(outline) {
+        let n = outline.len();
+        for k in 0..n {
+            let (from, to) = (outline[k], outline[(k + 1) % n]);
             let (a, b) = (&rounded.vertices[from as usize], &rounded.vertices[to as usize]);
             vertices.push(*a);
             let (pa, pb) = (a.at_max(), b.at_max());
             let edge = pb - pa;
             let crossings = subdivide_vertex_line(&[tile_point(pa), tile_point(pb)], granularity, false);
-            for p in crossings.iter().skip(1).take(crossings.len().saturating_sub(2)) {
-                let p = DVec2::new(f64::from(p.x), f64::from(p.y));
-                let t = ((p - pa).dot(edge) / edge.length_squared()).clamp(0.0, 1.0);
-                vertices.push(Moving::mix(&[(1.0 - t, a), (t, b)]).unwrap_or_else(|| Moving::fixed(p)));
+            if crossings.len() > 2 {
+                for p in &crossings[1..crossings.len() - 1] {
+                    let p = DVec2::new(f64::from(p.x), f64::from(p.y));
+                    let t = ((p - pa).dot(edge) / edge.length_squared()).clamp(0.0, 1.0);
+                    vertices.push(Moving::mix(&[(1.0 - t, a), (t, b)]).unwrap_or_else(|| Moving::fixed(p)));
+                }
             }
         }
         let ring_end = vertices.len() as u32;
         if ring_end > ring_first {
-            lines.extend((ring_first..ring_end).map(|i| [i, if i + 1 == ring_end { ring_first } else { i + 1 }]));
+            for i in ring_first..ring_end {
+                lines.push([i, if i + 1 == ring_end { ring_first } else { i + 1 }]);
+            }
         }
     }
 }
@@ -379,60 +453,6 @@ fn add_subdivided_outlines(
 /// `p` rounded to a tile coordinate.
 fn tile_point(p: DVec2) -> Point<i16> {
     Point::new(p.x.round() as i16, p.y.round() as i16)
-}
-
-/// The lines around each of `rings` that `outlined` picks, between the
-/// vertices of all of them laid end to end.
-fn ring_outlines<R: AsRef<[Point<i16>]>, F: Fn(&[Point<i16>]) -> bool + Clone>(
-    rings: &[R],
-    outlined: F,
-) -> RingOutlines<'_, R, F> {
-    RingOutlines { rings, outlined, start: 0, next: 0, end: 0, closing: None }
-}
-
-/// The iterator of [`ring_outlines`].
-#[derive(Clone)]
-struct RingOutlines<'a, R, F> {
-    rings: &'a [R],
-    outlined: F,
-    /// Where the next ring's vertices start.
-    start: u32,
-    /// The current ring's next line starts at `next`, until `end`, and then
-    /// the line that closes it, if it doesn't repeat its first point.
-    next: u32,
-    end: u32,
-    closing: Option<[u32; 2]>,
-}
-
-impl<R: AsRef<[Point<i16>]>, F: Fn(&[Point<i16>]) -> bool> Iterator for RingOutlines<'_, R, F> {
-    type Item = [u32; 2];
-
-    fn next(&mut self) -> Option<[u32; 2]> {
-        loop {
-            if self.next + 1 < self.end {
-                self.next += 1;
-                return Some([self.next - 1, self.next]);
-            }
-            if let Some(closing) = self.closing.take() {
-                return Some(closing);
-            }
-            let (ring, rest) = self.rings.split_first()?;
-            let ring = ring.as_ref();
-            self.rings = rest;
-            let start = self.start;
-            self.start += ring.len() as u32;
-            if (self.outlined)(ring) {
-                (self.next, self.end) = (start, self.start);
-                self.closing = (ring.first() != ring.last()).then(|| [self.start - 1, start]);
-            }
-        }
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        // The current ring's lines; later rings may add more.
-        let lines = self.end.saturating_sub(self.next + 1) as usize + usize::from(self.closing.is_some());
-        (lines, None)
-    }
 }
 
 #[cfg(test)]

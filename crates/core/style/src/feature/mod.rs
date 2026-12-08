@@ -12,10 +12,12 @@
 mod convert;
 pub mod geojson;
 pub(crate) mod geojson_feature;
+pub(crate) mod geojson_parse;
 mod item;
 mod tile_feature;
 mod value;
 
+pub(crate) use convert::for_each_coord_mut;
 pub use convert::{
     OutOfRange, classify_rings, convert_geometry, convert_geometry_to_tile, convert_geometry_to_world, signed_area,
     to_geometry_collection,

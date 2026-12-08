@@ -119,7 +119,7 @@ impl Target {
         let pass = match begun {
             Ok(pass) => pass,
             Err(error) => {
-                parameters.context.fail(format!("Beginning a render target's pass failed: {error}"));
+                parameters.context.fail(crate::eng_msg!("Beginning a render target's pass failed: {error}"));
                 return;
             }
         };
@@ -142,7 +142,7 @@ impl Target {
         }
         let ended = parameters.end_pass(gpu);
         if let Err(error) = &ended {
-            parameters.context.fail(format!("Ending a render target's pass failed: {error}"));
+            parameters.context.fail(crate::eng_msg!("Ending a render target's pass failed: {error}"));
         }
         (
             parameters.scissor_rect,

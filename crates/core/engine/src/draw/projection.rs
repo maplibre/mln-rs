@@ -10,11 +10,11 @@ use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_style::constants::EXTENT;
 use mln_style::hash::HashMap;
 use mln_style::types::TranslateAnchorType;
-use parking_lot::Mutex;
 
 pub use crate::camera::ProjectionData;
 use crate::camera::View;
 use crate::draw::draws::LayerFrame;
+use crate::exec::sync::Mutex;
 use crate::geo::constants::M2PI;
 use crate::render::paint_parameters::TransformParameters;
 use crate::render::tile::RenderTile;

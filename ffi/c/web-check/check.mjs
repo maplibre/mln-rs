@@ -215,8 +215,10 @@ try {
     const label = `${backend}, ${driver} driver`;
     console.log(`${label}: ${JSON.stringify(result)}`);
     if (!result?.ok) failed = true;
-    else if (result.spawned === 0) {
-      console.log(`${label}: the library started no tile worker`);
+    else if (result.spawned !== 0) {
+      console.log(
+        `${label}: expected zero spawned tile workers (unified Pool::local), got ${result.spawned}`,
+      );
       failed = true;
     }
     if (errors.length) {

@@ -10,6 +10,7 @@ use mln_style::collections::{VecMap, VecSet};
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::{GlobalStateMap, UnavailableImages};
+#[cfg(not(target_family = "wasm"))]
 use mln_style::hash::HashMap;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_wire::sorted;
@@ -27,7 +28,9 @@ use crate::text::atlas::ImagePositions;
 use crate::text::glyph::{FontFaces, GlyphDependencies, GlyphPositions};
 use crate::text::glyph_store::ShapeResults;
 use crate::text::tagged_string::font_stack_hash;
-use crate::tile::{OverscaledTileID, TileData, TileLayers};
+#[cfg(not(target_family = "wasm"))]
+use crate::tile::TileData;
+use crate::tile::{OverscaledTileID, TileLayers};
 use crate::tile_store::contents::LayoutBuckets;
 
 /// How a tile is laid out, apart from its style and data.
@@ -75,6 +78,7 @@ impl LayoutInput<'_> {
 
 /// What a tile's layout needs from glyphs and images.
 #[derive(Clone, Debug, Default, mln_wire::Wire)]
+#[wire(default)]
 pub(crate) struct Dependencies {
     /// The glyph ids per font stack, and the text that font faces shape.
     pub(crate) glyphs: GlyphDependencies,
@@ -125,21 +129,23 @@ impl Dependencies {
 /// What a layout's dependencies resolved to: where its glyphs and images are
 /// in the atlas pages the render thread packed them into, the shaping of
 /// the text that font faces draw, and any decoded layout resource data.
-#[derive(Debug, Default, mln_wire::Wire)]
+#[derive(Debug, Default)]
+#[cfg_attr(not(target_family = "wasm"), derive(mln_wire::Wire))]
+#[cfg_attr(not(target_family = "wasm"), wire(default))]
 pub struct Resolved {
     /// `None` for a glyph that no font has, or whose range failed.
     pub(crate) glyphs: GlyphPositions,
     pub(crate) shaping: ShapeResults,
-    #[wire(with = "sorted::map")]
+    #[cfg_attr(not(target_family = "wasm"), wire(with = "sorted::map"))]
     pub(crate) icons: ImagePositions,
-    #[wire(with = "sorted::map")]
+    #[cfg_attr(not(target_family = "wasm"), wire(with = "sorted::map"))]
     pub(crate) patterns: ImagePositions,
     /// The requested images that are missing, which a layout lays out
     /// without.
     pub(crate) missing_images: VecSet<String>,
     /// Compact layout data for the files the layout reads; `None` for one
     /// that failed, which it lays out without.
-    #[wire(with = "crate::layer::layer_resource::resolved_wire")]
+    #[cfg_attr(not(target_family = "wasm"), wire(with = "crate::layer::layer_resource::resolved_wire"))]
     pub(crate) layer_resources: VecMap<LayoutResourceKey, Option<Arc<LayoutResource>>>,
 }
 
@@ -192,6 +198,7 @@ pub struct Built {
     pub(crate) unavailable_images: UnavailableImages,
 }
 
+#[cfg(not(target_family = "wasm"))]
 #[derive(PartialEq, Eq)]
 enum FilterKeys<'a> {
     Equality(&'a str),
@@ -219,7 +226,9 @@ pub(crate) fn discover(input: &LayoutInput<'_>) -> Result<Discovered, Error> {
     // Per source layer: (first filter's key set, whether >= 2 distinct key sets
     // appear on this source layer). Only source layers with multiple distinct
     // key sets benefit from extracting a shared MVT key-code table once.
+    #[cfg(not(target_family = "wasm"))]
     let mut seen: Vec<(&str, FilterKeys<'_>, bool)> = Vec::new();
+    #[cfg(not(target_family = "wasm"))]
     let collect_planned = matches!(data, TileData::Mvt(_));
     for layers in input.groups {
         let base = layers[0].style().base();
@@ -227,6 +236,7 @@ pub(crate) fn discover(input: &LayoutInput<'_>) -> Result<Discovered, Error> {
         if !in_zoom || !data.has_layer(&base.source_layer)? {
             continue;
         }
+        #[cfg(not(target_family = "wasm"))]
         if collect_planned {
             let fk = if let Some(equality) = base.filter.tile_filter().equality() {
                 equality.operand.as_property_get().map(FilterKeys::Equality)
@@ -245,6 +255,7 @@ pub(crate) fn discover(input: &LayoutInput<'_>) -> Result<Discovered, Error> {
         }
         active_groups.push(layers);
     }
+    #[cfg(not(target_family = "wasm"))]
     if collect_planned && seen.iter().any(|(_, _, multi)| *multi) {
         let mut planned: HashMap<String, Vec<String>> = HashMap::default();
         for layers in &active_groups {

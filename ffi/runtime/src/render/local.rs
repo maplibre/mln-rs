@@ -18,29 +18,41 @@
 use std::sync::Arc;
 
 use mln_engine::{Renderer, UpdateParameters};
+#[cfg(not(target_family = "wasm"))]
+use mln_gfx::ExportedFrame;
+#[cfg(not(target_family = "wasm"))]
+use mln_gfx::Window;
 use mln_gfx::gpu::Gpu;
 #[cfg(any(not(target_family = "wasm"), has_webgl))]
 use mln_gfx::offscreen_target::OffscreenTarget;
 use mln_gfx::rendering_stats::RenderingStats;
-use mln_gfx::ring::{self, Exporter, RingBackend};
+#[cfg(not(target_family = "wasm"))]
+use mln_gfx::ring::Exporter;
+#[cfg(any(not(target_family = "wasm"), has_webgl))]
+use mln_gfx::ring::{self, RingBackend};
 use mln_gfx::{
-    ConsumerSync, ExportKind, ExportedFrame, ExportedRing, FrameImage, FrameTarget, GpuSync, Handoff, RendererBackend,
-    SyncKind, Window,
+    ConsumerSync, ExportKind, ExportedRing, FrameImage, FrameTarget, GpuSync, Handoff, RendererBackend, SyncKind,
 };
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::error::Error;
 use mln_style::size::Size;
 
-use super::target::{
-    BorrowedRing, Device, DeviceOptions, FrameTexture, RingKind, Surface, SurfaceKind, SurfaceOverlay,
-};
+#[cfg(not(has_webgl))]
+use super::target::DeviceOptions;
+use super::target::{BorrowedRing, Device, FrameTexture, RingKind, Surface, SurfaceKind, SurfaceOverlay};
 use super::{backends, gfx_error, gfx_size};
 
 /// A target of the backend `B` that a session draws into.
+#[cfg(not(any(all(has_wasm_webgpu, not(has_webgl)), all(has_webgl, not(has_wasm_webgpu)))))]
 pub(super) type Target<B> = Box<dyn FrameTarget<Gpu = <B as RendererBackend>::Gpu>>;
+#[cfg(all(has_wasm_webgpu, not(has_webgl)))]
+pub(super) type Target<B> = <B as LocalBackend>::SurfaceTarget;
+#[cfg(all(has_webgl, not(has_wasm_webgpu)))]
+pub(super) type Target<B> = <B as LocalBackend>::SurfaceTarget;
 
 /// Frames given back to the host: a ring of its textures, on the backend
 /// `B`.
+#[cfg(any(not(target_family = "wasm"), has_webgl))]
 pub(super) trait Borrowed<B: LocalBackend>: FrameTarget<Gpu = B::Gpu> {
     fn select(&mut self, slot: usize);
     fn release(&mut self, gpu: &mut B::Gpu, slot: usize, consumer: ConsumerSync) -> Result<(), mln_gfx::Error>;
@@ -56,6 +68,7 @@ pub(super) trait Borrowed<B: LocalBackend>: FrameTarget<Gpu = B::Gpu> {
 
 /// Frames queued for the host: a ring of the target's own images, which it
 /// exports, on the backend `B`.
+#[cfg(not(target_family = "wasm"))]
 pub(super) trait Exported<B: RendererBackend>: FrameTarget<Gpu = B::Gpu> {
     fn select(&mut self, slot: usize);
     fn release(&mut self, gpu: &mut B::Gpu, slot: usize, consumer: ConsumerSync) -> Result<(), mln_gfx::Error>;
@@ -67,6 +80,7 @@ pub(super) trait Exported<B: RendererBackend>: FrameTarget<Gpu = B::Gpu> {
     fn image(&self, slot: usize) -> Option<ExportedFrame>;
 }
 
+#[cfg(any(not(target_family = "wasm"), has_webgl))]
 impl<R: RingBackend + 'static> Borrowed<R::Renderer> for ring::BorrowedTarget<R>
 where
     R::Renderer: LocalBackend<RingTextures = R::Textures>,
@@ -88,6 +102,7 @@ where
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl<E: Exporter> Exported<<E::Ring as RingBackend>::Renderer> for ring::ExportedTarget<E> {
     fn select(&mut self, slot: usize) {
         ring::ExportedTarget::select(self, slot);
@@ -130,6 +145,7 @@ impl<E: Exporter> Exported<<E::Ring as RingBackend>::Renderer> for ring::Exporte
 }
 
 /// What a [`BackendGfx`] draws into, which it makes on its backend.
+#[cfg(not(target_family = "wasm"))]
 pub(super) enum FramesInit<'a> {
     Offscreen(mln_gfx::Size),
     Borrowed(BorrowedRing, SyncKind),
@@ -137,12 +153,22 @@ pub(super) enum FramesInit<'a> {
     Surface(Surface, Option<SurfaceOverlay>, mln_gfx::Size),
 }
 
+/// What a [`BackendGfx`] draws into, which it makes on its backend.
+#[cfg(target_family = "wasm")]
+pub(super) enum FramesInit<'a> {
+    Offscreen(mln_gfx::Size),
+    #[cfg(has_webgl)]
+    Borrowed(BorrowedRing, SyncKind),
+    Surface(Surface, Option<SurfaceOverlay>, mln_gfx::Size),
+    _Phantom(core::marker::PhantomData<&'a ()>),
+}
+
 fn no_ring() -> Error {
-    Error::unsupported("the session's backend renders into no ring of this kind")
+    crate::rt_err!(Unsupported, "the session's backend renders into no ring of this kind")
 }
 
 pub(super) fn no_surface() -> Error {
-    Error::unsupported("the session's backend presents to no surface of this kind")
+    crate::rt_err!(Unsupported, "the session's backend presents to no surface of this kind")
 }
 
 /// A backend of the build, and the targets that the session makes on it.
@@ -151,7 +177,19 @@ pub(super) trait LocalBackend: RendererBackend + Sized {
     /// The host's textures of a ring that the backend renders into.
     type RingTextures;
 
+    /// Concrete surface target on single-backend `wasm32` builds.
+    #[cfg(any(all(has_wasm_webgpu, not(has_webgl)), all(has_webgl, not(has_wasm_webgpu))))]
+    type SurfaceTarget: FrameTarget<Gpu = Self::Gpu>;
+
+    /// Concrete borrowed ring target on WebGL2-only `wasm32`.
+    #[cfg(all(has_webgl, not(has_wasm_webgpu)))]
+    type BorrowedTarget: Borrowed<Self>;
+
     /// The backend's textures of `ring`, `None` for another backend's.
+    #[cfg_attr(
+        all(target_family = "wasm", not(has_webgl)),
+        expect(dead_code, reason = "browser WebGPU has no borrowed rings")
+    )]
     fn ring_textures(ring: RingKind) -> Option<Self::RingTextures>;
 
     /// The backend, by its type.
@@ -159,14 +197,20 @@ pub(super) trait LocalBackend: RendererBackend + Sized {
 
     /// A target on the backend that renders into the ring of `textures`,
     /// handing frames over with sync of the kind `producer`.
+    #[cfg(any(not(target_family = "wasm"), all(has_webgl, has_wasm_webgpu)))]
     fn borrowed(&mut self, textures: Self::RingTextures, producer: SyncKind) -> Result<Box<dyn Borrowed<Self>>, Error> {
         let _ = (textures, producer);
         Err(no_ring())
     }
 
+    /// Concrete borrowed ring target on WebGL2-only `wasm32`.
+    #[cfg(all(has_webgl, not(has_wasm_webgpu)))]
+    fn borrowed(&mut self, textures: Self::RingTextures, producer: SyncKind) -> Result<Self::BorrowedTarget, Error>;
+
     /// A target on the backend that renders into a ring of `ring.depth`
     /// images of `size` pixels, which it exports as `kind`, and hands frames
     /// over with sync of the kind `producer`.
+    #[cfg(not(target_family = "wasm"))]
     fn exported(
         &mut self,
         device: &Device,
@@ -176,7 +220,7 @@ pub(super) trait LocalBackend: RendererBackend + Sized {
         producer: SyncKind,
     ) -> Result<Box<dyn Exported<Self>>, Error> {
         let _ = (device, ring, kind, size, producer);
-        Err(Error::unsupported("the session's backend exports no ring"))
+        Err(crate::rt_err!(Unsupported, "the session's backend exports no ring"))
     }
 
     /// A target on the backend that presents to `surface`, at `size`
@@ -210,10 +254,15 @@ pub(super) trait Gfx {
     fn select_slot(&mut self, slot: usize) -> Result<(), Error>;
     fn release_slot(&mut self, slot: usize, consumer: ConsumerSync) -> Result<(), Error>;
     fn discard_slot(&mut self, slot: usize) -> Result<(), Error>;
+    #[cfg(not(target_family = "wasm"))]
     fn exported_size(&self) -> Option<mln_gfx::Size>;
+    #[cfg(not(target_family = "wasm"))]
     fn resize_exported(&mut self, size: mln_gfx::Size, held: &[usize]) -> Result<bool, Error>;
+    #[cfg(not(target_family = "wasm"))]
     fn restore_exported(&mut self, size: mln_gfx::Size) -> Result<(), Error>;
+    #[cfg(not(target_family = "wasm"))]
     fn exported_image(&self, slot: usize) -> Option<ExportedFrame>;
+    #[cfg(any(not(target_family = "wasm"), has_webgl))]
     fn set_ring(&mut self, ring: BorrowedRing) -> Result<GpuSync, Error>;
     fn resize(&mut self, size: mln_gfx::Size);
     fn read_image(&mut self) -> Result<PremultipliedImage, Error>;
@@ -231,20 +280,35 @@ pub(super) trait Gfx {
 pub(super) enum FramesKind {
     Offscreen,
     Presenting,
-    Borrowed { released: bool },
+    Borrowed {
+        released: bool,
+    },
+    #[cfg(not(target_family = "wasm"))]
     Exported,
 }
+
+/// What a session draws with and into, stored concretely on single-backend
+/// `wasm32` builds to eliminate the `dyn Gfx` vtable and allow dead-stripping
+/// unused `LocalTarget` methods, and behind `Box<dyn Gfx>` otherwise.
+#[cfg(all(has_wasm_webgpu, not(has_webgl)))]
+pub(super) type GfxHandle = Box<BackendGfx<mln_webgpu::RendererBackend>>;
+#[cfg(all(has_webgl, not(has_wasm_webgpu)))]
+pub(super) type GfxHandle = Box<BackendGfx<mln_gl::RendererBackend>>;
+#[cfg(not(any(all(has_wasm_webgpu, not(has_webgl)), all(has_webgl, not(has_wasm_webgpu)))))]
+pub(super) type GfxHandle = Box<dyn Gfx>;
 
 /// A backend's GPU objects, which the session owns by value: the backend,
 /// the target it draws into, and the renderer that draws, once there is
 /// one. Each call that reaches the backend's `Gpu` lends it, for its scope,
 /// to the renderer and the target. Dropping it tears the renderer and the
 /// target down on the `Gpu`, and drops the target before the backend.
-struct BackendGfx<B: LocalBackend> {
+pub(super) struct BackendGfx<B: LocalBackend> {
     // Fields drop in order: the target's native objects, such as a swap
     // chain, go while the backend's device and `Gpu` live.
     frames: Frames<B>,
-    renderer: Option<Renderer>,
+    // Always moved out in `Drop::drop` before `tear_down`, so `ManuallyDrop`
+    // avoids emitting unreachable `drop_in_place::<Option<Renderer>>` glue.
+    renderer: core::mem::ManuallyDrop<Option<Renderer>>,
     backend: B,
 }
 
@@ -257,59 +321,164 @@ enum Frames<B: LocalBackend> {
     Presenting(Option<Target<B>>),
     /// `released` once the target let go of the ring's textures, which it
     /// keeps without them until it gets new ones.
-    Borrowed {
-        target: Box<dyn Borrowed<B>>,
-        released: bool,
-        producer: SyncKind,
-    },
+    #[cfg(any(not(target_family = "wasm"), all(has_webgl, has_wasm_webgpu)))]
+    Borrowed { target: Box<dyn Borrowed<B>>, released: bool, producer: SyncKind },
+    #[cfg(all(has_webgl, not(has_wasm_webgpu)))]
+    Borrowed { target: B::BorrowedTarget, released: bool, producer: SyncKind },
+    #[cfg(not(target_family = "wasm"))]
     Exported(Box<dyn Exported<B>>),
 }
 
 impl<B: LocalBackend> Frames<B> {
     /// The target to draw into, or `None` while there is no surface or ring.
+    #[cfg(not(any(all(has_wasm_webgpu, not(has_webgl)), all(has_webgl, not(has_wasm_webgpu)))))]
     fn target(&mut self) -> Option<&mut dyn FrameTarget<Gpu = B::Gpu>> {
         match self {
             #[cfg(any(not(target_family = "wasm"), has_webgl))]
             Frames::Offscreen(target) => Some(target),
             Frames::Presenting(target) => Some(&mut **target.as_mut()?),
+            #[cfg(any(not(target_family = "wasm"), has_webgl))]
             Frames::Borrowed { target, released: false, .. } => Some(&mut **target),
+            #[cfg(any(not(target_family = "wasm"), has_webgl))]
             Frames::Borrowed { released: true, .. } => None,
+            #[cfg(not(target_family = "wasm"))]
             Frames::Exported(target) => Some(&mut **target),
         }
     }
 
+    #[cfg(all(has_wasm_webgpu, not(has_webgl)))]
+    fn begin_frame(&mut self, gpu: &mut B::Gpu) -> Option<FrameImage> {
+        let Frames::Presenting(target) = self;
+        target.as_mut()?.begin_frame(gpu)
+    }
+
+    #[cfg(all(has_wasm_webgpu, not(has_webgl)))]
+    fn end_frame(&mut self, gpu: &mut B::Gpu) -> Result<Handoff, mln_gfx::Error> {
+        let Frames::Presenting(target) = self;
+        match target.as_mut() {
+            Some(target) => target.end_frame(gpu),
+            None => Ok(Handoff::Dropped),
+        }
+    }
+
+    #[cfg(all(has_wasm_webgpu, not(has_webgl)))]
+    fn resize(&mut self, gpu: &mut B::Gpu, size: mln_gfx::Size) {
+        let Frames::Presenting(target) = self;
+        if let Some(target) = target.as_mut() {
+            target.resize(gpu, size);
+        }
+    }
+
+    #[cfg(all(has_wasm_webgpu, not(has_webgl)))]
+    fn tear_down(&mut self, gpu: &mut B::Gpu) {
+        let Frames::Presenting(target) = self;
+        if let Some(target) = target.as_mut() {
+            target.tear_down(gpu);
+        }
+    }
+
+    #[cfg(all(has_wasm_webgpu, not(has_webgl)))]
+    fn has_target(&self) -> bool {
+        let Frames::Presenting(target) = self;
+        target.is_some()
+    }
+
+    #[cfg(all(has_webgl, not(has_wasm_webgpu)))]
+    fn has_target(&self) -> bool {
+        match self {
+            Frames::Offscreen(_) | Frames::Borrowed { released: false, .. } => true,
+            Frames::Presenting(target) => target.is_some(),
+            Frames::Borrowed { released: true, .. } => false,
+        }
+    }
+
+    #[cfg(all(has_webgl, not(has_wasm_webgpu)))]
+    fn begin_frame(&mut self, gpu: &mut B::Gpu) -> Option<FrameImage> {
+        match self {
+            Frames::Offscreen(target) => target.begin_frame(gpu),
+            Frames::Presenting(target) => target.as_mut()?.begin_frame(gpu),
+            Frames::Borrowed { target, released: false, .. } => target.begin_frame(gpu),
+            Frames::Borrowed { released: true, .. } => None,
+        }
+    }
+
+    #[cfg(all(has_webgl, not(has_wasm_webgpu)))]
+    fn end_frame(&mut self, gpu: &mut B::Gpu) -> Result<Handoff, mln_gfx::Error> {
+        match self {
+            Frames::Offscreen(target) => target.end_frame(gpu),
+            Frames::Presenting(Some(target)) => target.end_frame(gpu),
+            Frames::Borrowed { target, released: false, .. } => target.end_frame(gpu),
+            Frames::Presenting(None) | Frames::Borrowed { released: true, .. } => Ok(Handoff::Dropped),
+        }
+    }
+
+    #[cfg(all(has_webgl, not(has_wasm_webgpu)))]
+    fn resize(&mut self, gpu: &mut B::Gpu, size: mln_gfx::Size) {
+        match self {
+            Frames::Offscreen(target) => target.resize(gpu, size),
+            Frames::Presenting(Some(target)) => target.resize(gpu, size),
+            Frames::Borrowed { target, released: false, .. } => target.resize(gpu, size),
+            Frames::Presenting(None) | Frames::Borrowed { released: true, .. } => {}
+        }
+    }
+
+    #[cfg(all(has_webgl, not(has_wasm_webgpu)))]
+    fn tear_down(&mut self, gpu: &mut B::Gpu) {
+        match self {
+            Frames::Offscreen(target) => target.tear_down(gpu),
+            Frames::Presenting(Some(target)) => target.tear_down(gpu),
+            Frames::Borrowed { target, .. } => target.tear_down(gpu),
+            Frames::Presenting(None) => {}
+        }
+    }
+
     /// The ring that the frames draw into.
+    #[cfg(any(not(target_family = "wasm"), all(has_webgl, has_wasm_webgpu)))]
     fn ring(&mut self) -> Result<&mut dyn Borrowed<B>, Error> {
         match self {
             Frames::Borrowed { target, released: false, .. } => Ok(&mut **target),
-            Frames::Borrowed { released: true, .. } => Err(Error::invalid_state("the ring was released")),
-            _ => Err(Error::unsupported("the target has no ring")),
+            Frames::Borrowed { released: true, .. } => Err(crate::rt_err!(InvalidState, "the ring was released")),
+            _ => Err(crate::rt_err!(Unsupported, "the target has no ring")),
+        }
+    }
+
+    /// The ring that the frames draw into on WebGL2-only `wasm32`.
+    #[cfg(all(has_webgl, not(has_wasm_webgpu)))]
+    fn ring(&mut self) -> Result<&mut B::BorrowedTarget, Error> {
+        match self {
+            Frames::Borrowed { target, released: false, .. } => Ok(target),
+            Frames::Borrowed { released: true, .. } => Err(crate::rt_err!(InvalidState, "the ring was released")),
+            _ => Err(crate::rt_err!(Unsupported, "the target has no ring")),
         }
     }
 }
 
 /// `backend`, and what `init` says it draws into, made on it.
-pub(super) fn gfx<B: LocalBackend>(mut backend: B, init: FramesInit<'_>) -> Result<Box<dyn Gfx>, Error> {
+pub(super) fn gfx<B: LocalBackend>(mut backend: B, init: FramesInit<'_>) -> Result<Box<BackendGfx<B>>, Error> {
     let frames = match init {
         #[cfg(any(not(target_family = "wasm"), has_webgl))]
         FramesInit::Offscreen(size) => Frames::Offscreen(OffscreenTarget::new(size)),
         #[cfg(all(target_family = "wasm", not(has_webgl)))]
         FramesInit::Offscreen(size) => {
             let _ = size;
-            return Err(Error::unsupported("the browser WebGPU build renders into canvases only"));
+            return Err(crate::rt_err!(Unsupported, "the browser WebGPU build renders into canvases only"));
         }
+        #[cfg(any(not(target_family = "wasm"), has_webgl))]
         FramesInit::Borrowed(ring, producer) => {
             let textures = B::ring_textures(ring.kind).ok_or_else(no_ring)?;
             Frames::Borrowed { target: backend.borrowed(textures, producer)?, released: false, producer }
         }
+        #[cfg(not(target_family = "wasm"))]
         FramesInit::Exported { device, ring, kind, size, producer } => {
             Frames::Exported(backend.exported(device, ring, kind, size, producer)?)
         }
         FramesInit::Surface(surface, overlay, size) => {
             Frames::Presenting(Some(backend.surface(surface, overlay, size)?))
         }
+        #[cfg(target_family = "wasm")]
+        FramesInit::_Phantom(_) => return Err(crate::rt_err!(Unsupported, "not supported on this platform")),
     };
-    Ok(Box::new(BackendGfx { backend, frames, renderer: None }))
+    Ok(Box::new(BackendGfx { backend, frames, renderer: core::mem::ManuallyDrop::new(None) }))
 }
 
 /// `backend`, presenting with `target`.
@@ -317,11 +486,26 @@ pub(super) fn gfx<B: LocalBackend>(mut backend: B, init: FramesInit<'_>) -> Resu
     not(any(feature = "gl", has_vulkan)),
     expect(dead_code, reason = "only Vulkan and OpenGL make backends of a surface's own")
 )]
+#[cfg(not(any(all(has_wasm_webgpu, not(has_webgl)), all(has_webgl, not(has_wasm_webgpu)))))]
 pub(super) fn presenting<B: LocalBackend>(
     backend: B,
     target: impl FrameTarget<Gpu = B::Gpu> + 'static,
-) -> Box<dyn Gfx> {
-    Box::new(BackendGfx { backend, frames: Frames::Presenting(Some(Box::new(target))), renderer: None })
+) -> Box<BackendGfx<B>> {
+    Box::new(BackendGfx {
+        backend,
+        frames: Frames::Presenting(Some(Box::new(target))),
+        renderer: core::mem::ManuallyDrop::new(None),
+    })
+}
+
+/// `backend`, presenting with its concrete surface `target` on single-backend `wasm32`.
+#[cfg(all(has_webgl, not(has_wasm_webgpu)))]
+pub(super) fn presenting<B: LocalBackend>(backend: B, target: Target<B>) -> Box<BackendGfx<B>> {
+    Box::new(BackendGfx {
+        backend,
+        frames: Frames::Presenting(Some(target)),
+        renderer: core::mem::ManuallyDrop::new(None),
+    })
 }
 
 impl<B: LocalBackend> Gfx for BackendGfx<B> {
@@ -334,7 +518,9 @@ impl<B: LocalBackend> Gfx for BackendGfx<B> {
             #[cfg(any(not(target_family = "wasm"), has_webgl))]
             Frames::Offscreen(_) => FramesKind::Offscreen,
             Frames::Presenting(_) => FramesKind::Presenting,
+            #[cfg(any(not(target_family = "wasm"), has_webgl))]
             Frames::Borrowed { released, .. } => FramesKind::Borrowed { released: *released },
+            #[cfg(not(target_family = "wasm"))]
             Frames::Exported(_) => FramesKind::Exported,
         }
     }
@@ -363,57 +549,107 @@ impl<B: LocalBackend> Gfx for BackendGfx<B> {
 
     fn render(&mut self, update: &Arc<UpdateParameters>) -> Option<Result<Handoff, Error>> {
         let renderer = self.renderer.as_mut()?;
+        #[cfg(not(any(all(has_wasm_webgpu, not(has_webgl)), all(has_webgl, not(has_wasm_webgpu)))))]
         let target = self.frames.target()?;
+        #[cfg(any(all(has_wasm_webgpu, not(has_webgl)), all(has_webgl, not(has_wasm_webgpu))))]
+        if !self.frames.has_target() {
+            return None;
+        }
         let mut gpu = self.backend.gpu();
         let gpu = &mut *gpu;
         let frame = renderer.update(gpu, update)?;
+        #[cfg(not(any(all(has_wasm_webgpu, not(has_webgl)), all(has_webgl, not(has_wasm_webgpu)))))]
         let image = target.begin_frame(gpu)?;
+        #[cfg(any(all(has_wasm_webgpu, not(has_webgl)), all(has_webgl, not(has_wasm_webgpu))))]
+        let image = self.frames.begin_frame(gpu)?;
         let drawn = renderer.render(gpu, &image, frame);
+        #[cfg(not(any(all(has_wasm_webgpu, not(has_webgl)), all(has_webgl, not(has_wasm_webgpu)))))]
         let handoff = target.end_frame(gpu);
+        #[cfg(any(all(has_wasm_webgpu, not(has_webgl)), all(has_webgl, not(has_wasm_webgpu))))]
+        let handoff = self.frames.end_frame(gpu);
+        #[cfg_attr(target_family = "wasm", expect(clippy::clone_on_copy, reason = "non-Copy on native"))]
         let result = handoff.clone().map_err(gfx_error);
         renderer.finish_frame(gpu, drawn, handoff);
         Some(result)
     }
 
     fn ready_for_frame(&mut self) -> bool {
-        let Some(target) = self.frames.target() else { return false };
-        target.begin_frame(&mut self.backend.gpu()).is_some()
+        #[cfg(not(any(all(has_wasm_webgpu, not(has_webgl)), all(has_webgl, not(has_wasm_webgpu)))))]
+        {
+            let Some(target) = self.frames.target() else { return false };
+            target.begin_frame(&mut self.backend.gpu()).is_some()
+        }
+        #[cfg(any(all(has_wasm_webgpu, not(has_webgl)), all(has_webgl, not(has_wasm_webgpu))))]
+        self.frames.begin_frame(&mut self.backend.gpu()).is_some()
     }
 
     fn with_frame(&mut self, draw: &mut dyn FnMut(&mut dyn Gpu, &FrameImage)) {
+        #[cfg(not(any(all(has_wasm_webgpu, not(has_webgl)), all(has_webgl, not(has_wasm_webgpu)))))]
         let Some(target) = self.frames.target() else { return };
         let mut gpu = self.backend.gpu();
-        if let Some(image) = target.begin_frame(&mut gpu) {
+        #[cfg(not(any(all(has_wasm_webgpu, not(has_webgl)), all(has_webgl, not(has_wasm_webgpu)))))]
+        let image = target.begin_frame(&mut gpu);
+        #[cfg(any(all(has_wasm_webgpu, not(has_webgl)), all(has_webgl, not(has_wasm_webgpu))))]
+        let image = self.frames.begin_frame(&mut gpu);
+        if let Some(image) = image {
             draw(&mut *gpu, &image);
         }
     }
 
     fn select_slot(&mut self, slot: usize) -> Result<(), Error> {
-        match &mut self.frames {
-            Frames::Exported(target) => target.select(slot),
-            frames => frames.ring()?.select(slot),
+        #[cfg(all(target_family = "wasm", not(has_webgl)))]
+        {
+            let _ = slot;
+            Err(crate::rt_err!(Unsupported, "the target has no ring"))
         }
-        Ok(())
+        #[cfg(any(not(target_family = "wasm"), has_webgl))]
+        {
+            match &mut self.frames {
+                #[cfg(not(target_family = "wasm"))]
+                Frames::Exported(target) => target.select(slot),
+                frames => frames.ring()?.select(slot),
+            }
+            Ok(())
+        }
     }
 
     fn release_slot(&mut self, slot: usize, consumer: ConsumerSync) -> Result<(), Error> {
-        let gpu = &mut *self.backend.gpu();
-        match &mut self.frames {
-            Frames::Exported(target) => target.release(gpu, slot, consumer),
-            frames => frames.ring()?.release(gpu, slot, consumer),
+        #[cfg(all(target_family = "wasm", not(has_webgl)))]
+        {
+            let _ = (slot, consumer);
+            Err(crate::rt_err!(Unsupported, "the target has no ring"))
         }
-        .map_err(gfx_error)
+        #[cfg(any(not(target_family = "wasm"), has_webgl))]
+        {
+            let gpu = &mut *self.backend.gpu();
+            match &mut self.frames {
+                #[cfg(not(target_family = "wasm"))]
+                Frames::Exported(target) => target.release(gpu, slot, consumer),
+                frames => frames.ring()?.release(gpu, slot, consumer),
+            }
+            .map_err(gfx_error)
+        }
     }
 
     fn discard_slot(&mut self, slot: usize) -> Result<(), Error> {
-        let gpu = &mut *self.backend.gpu();
-        match &mut self.frames {
-            Frames::Exported(target) => target.discard(gpu, slot),
-            frames => frames.ring()?.discard(gpu, slot),
+        #[cfg(all(target_family = "wasm", not(has_webgl)))]
+        {
+            let _ = slot;
+            Err(crate::rt_err!(Unsupported, "the target has no ring"))
         }
-        Ok(())
+        #[cfg(any(not(target_family = "wasm"), has_webgl))]
+        {
+            let gpu = &mut *self.backend.gpu();
+            match &mut self.frames {
+                #[cfg(not(target_family = "wasm"))]
+                Frames::Exported(target) => target.discard(gpu, slot),
+                frames => frames.ring()?.discard(gpu, slot),
+            }
+            Ok(())
+        }
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn exported_size(&self) -> Option<mln_gfx::Size> {
         match &self.frames {
             Frames::Exported(target) => target.size(),
@@ -421,20 +657,23 @@ impl<B: LocalBackend> Gfx for BackendGfx<B> {
         }
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn resize_exported(&mut self, size: mln_gfx::Size, held: &[usize]) -> Result<bool, Error> {
         match &mut self.frames {
             Frames::Exported(target) => target.resize_images(&mut self.backend, size, held).map_err(gfx_error),
-            _ => Err(Error::unsupported("the target exports no ring")),
+            _ => Err(crate::rt_err!(Unsupported, "the target exports no ring")),
         }
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn restore_exported(&mut self, size: mln_gfx::Size) -> Result<(), Error> {
         match &mut self.frames {
             Frames::Exported(target) => target.renew_images(&mut self.backend, size).map_err(gfx_error),
-            _ => Err(Error::unsupported("the target exports no ring")),
+            _ => Err(crate::rt_err!(Unsupported, "the target exports no ring")),
         }
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn exported_image(&self, slot: usize) -> Option<ExportedFrame> {
         match &self.frames {
             Frames::Exported(target) => target.image(slot),
@@ -442,9 +681,10 @@ impl<B: LocalBackend> Gfx for BackendGfx<B> {
         }
     }
 
+    #[cfg(any(not(target_family = "wasm"), has_webgl))]
     fn set_ring(&mut self, ring: BorrowedRing) -> Result<GpuSync, Error> {
         let Frames::Borrowed { target, released, producer } = &mut self.frames else {
-            return Err(Error::unsupported("the target has no ring"));
+            return Err(crate::rt_err!(Unsupported, "the target has no ring"));
         };
         let textures = B::ring_textures(ring.kind).ok_or_else(no_ring)?;
         if !*released {
@@ -459,9 +699,12 @@ impl<B: LocalBackend> Gfx for BackendGfx<B> {
     }
 
     fn resize(&mut self, size: mln_gfx::Size) {
+        #[cfg(not(any(all(has_wasm_webgpu, not(has_webgl)), all(has_webgl, not(has_wasm_webgpu)))))]
         if let Some(target) = self.frames.target() {
             target.resize(&mut self.backend.gpu(), size);
         }
+        #[cfg(any(all(has_wasm_webgpu, not(has_webgl)), all(has_webgl, not(has_wasm_webgpu))))]
+        self.frames.resize(&mut self.backend.gpu(), size);
     }
 
     fn read_image(&mut self) -> Result<PremultipliedImage, Error> {
@@ -471,10 +714,13 @@ impl<B: LocalBackend> Gfx for BackendGfx<B> {
                 let pixels = target.read_image(&mut self.backend.gpu()).map_err(gfx_error)?;
                 Ok(PremultipliedImage::from_vec(Size::new(pixels.size.width, pixels.size.height), pixels.data))
             }
-            Frames::Presenting(_) => Err(Error::unsupported("a surface session can't read its frames back")),
+            Frames::Presenting(_) => Err(crate::rt_err!(Unsupported, "a surface session can't read its frames back")),
+            #[cfg(not(target_family = "wasm"))]
             Frames::Borrowed { .. } | Frames::Exported(_) => {
-                Err(Error::unsupported("a ring's frames are the host's to read"))
+                Err(crate::rt_err!(Unsupported, "a ring's frames are the host's to read"))
             }
+            #[cfg(all(target_family = "wasm", has_webgl))]
+            Frames::Borrowed { .. } => Err(crate::rt_err!(Unsupported, "a ring's frames are the host's to read")),
         }
     }
 
@@ -487,7 +733,9 @@ impl<B: LocalBackend> Gfx for BackendGfx<B> {
                 }
                 Ok(None)
             }
+            #[cfg(any(not(target_family = "wasm"), has_webgl))]
             Frames::Borrowed { released: true, .. } => Ok(Some(GpuSync::of(SyncKind::CpuComplete))),
+            #[cfg(any(not(target_family = "wasm"), has_webgl))]
             Frames::Borrowed { target, released, .. } => {
                 let sync = target.release_textures(gpu).map_err(gfx_error)?;
                 *released = true;
@@ -495,6 +743,7 @@ impl<B: LocalBackend> Gfx for BackendGfx<B> {
             }
             #[cfg(any(not(target_family = "wasm"), has_webgl))]
             Frames::Offscreen(_) => Ok(None),
+            #[cfg(not(target_family = "wasm"))]
             Frames::Exported(target) => {
                 target.release_images(gpu);
                 Ok(None)
@@ -521,34 +770,43 @@ impl<B: LocalBackend> Gfx for BackendGfx<B> {
 
 impl<B: LocalBackend> Drop for BackendGfx<B> {
     fn drop(&mut self) {
+        let renderer = self.renderer.take();
         let mut gpu = self.backend.gpu();
-        if let Some(renderer) = self.renderer.take() {
+        if let Some(renderer) = renderer {
             renderer.tear_down(&mut *gpu);
         }
-        // A released ring keeps the objects that its release's sync names.
-        if let Frames::Borrowed { target, .. } = &mut self.frames {
-            target.tear_down(&mut gpu);
-        } else if let Some(target) = self.frames.target() {
-            target.tear_down(&mut gpu);
+        #[cfg(any(all(has_wasm_webgpu, not(has_webgl)), all(has_webgl, not(has_wasm_webgpu))))]
+        self.frames.tear_down(&mut gpu);
+        #[cfg(not(any(all(has_wasm_webgpu, not(has_webgl)), all(has_webgl, not(has_wasm_webgpu)))))]
+        {
+            // A released ring keeps the objects that its release's sync names.
+            #[cfg(any(not(target_family = "wasm"), has_webgl))]
+            if let Frames::Borrowed { target, .. } = &mut self.frames {
+                target.tear_down(&mut gpu);
+                return;
+            }
+            if let Some(target) = self.frames.target() {
+                target.tear_down(&mut gpu);
+            }
         }
     }
 }
 
 /// A backend on `device`, and what `init` says it draws into.
-fn new_gfx(device: &Device, init: FramesInit<'_>) -> Result<Box<dyn Gfx>, Error> {
+fn new_gfx(device: &Device, init: FramesInit<'_>) -> Result<GfxHandle, Error> {
     match device {
         #[cfg(feature = "webgpu")]
-        Device::WebGpu(device) => backends::webgpu::new_gfx(device, init),
+        Device::WebGpu(device) => Ok(backends::webgpu::new_gfx(device, init)?),
         #[cfg(has_metal)]
-        Device::Metal(device) => backends::metal::new_gfx(device, init),
+        Device::Metal(device) => Ok(backends::metal::new_gfx(device, init)?),
         #[cfg(has_vulkan)]
-        Device::Vulkan(device) => backends::vulkan::new_gfx(device, init),
+        Device::Vulkan(device) => Ok(backends::vulkan::new_gfx(device, init)?),
         #[cfg(has_d3d12)]
-        Device::D3d12(device) => backends::d3d12::new_gfx(device, init),
+        Device::D3d12(device) => Ok(backends::d3d12::new_gfx(device, init)?),
         #[cfg(has_native_gl)]
-        Device::Gl(device) => backends::gl::new_gfx_native(device, init),
+        Device::Gl(device) => Ok(backends::gl::new_gfx_native(device, init)?),
         #[cfg(has_webgl)]
-        Device::WebGl(device) => backends::gl::new_gfx_webgl(device.as_ref(), init),
+        Device::WebGl(device) => Ok(backends::gl::new_gfx_webgl(device.as_ref(), init)?),
     }
 }
 
@@ -565,7 +823,7 @@ pub(super) fn overlay_of<T>(
     overlay
         .map(own)
         .transpose()
-        .map_err(|_| Error::unsupported("the surface's overlay is for another backend than the session's"))
+        .map_err(|_| crate::rt_err!(Unsupported, "the surface's overlay is for another backend than the session's"))
 }
 
 /// A backend of the target's own on `device` and a target that presents to
@@ -578,28 +836,28 @@ fn surface_backend(
     surface: Surface,
     overlay: Option<SurfaceOverlay>,
     size: mln_gfx::Size,
-) -> Result<Box<dyn Gfx>, Error> {
+) -> Result<GfxHandle, Error> {
     let cap_frame_rate = surface.cap_frame_rate;
     match (device, surface.kind) {
         #[cfg(has_vulkan)]
         (Device::Vulkan(device), SurfaceKind::Window(window)) => {
-            backends::vulkan::window_surface_gfx(device, window, overlay, size, cap_frame_rate)
+            Ok(backends::vulkan::window_surface_gfx(device, window, overlay, size, cap_frame_rate)?)
         }
         #[cfg(has_vulkan)]
         (Device::Vulkan(device), kind @ SurfaceKind::Vulkan(_)) => {
-            backends::vulkan::host_surface_gfx(device, kind, overlay, size, cap_frame_rate)
+            Ok(backends::vulkan::host_surface_gfx(device, kind, overlay, size, cap_frame_rate)?)
         }
         #[cfg(has_native_gl)]
         (Device::Gl(device), SurfaceKind::Gl(host)) => {
-            backends::gl::host_surface_gfx(device, host, overlay.as_ref(), size)
+            Ok(backends::gl::host_surface_gfx(device, host, overlay.as_ref(), size)?)
         }
         #[cfg(has_gl_window)]
         (Device::Gl(_), SurfaceKind::Window(window)) => {
-            backends::gl::window_surface_gfx(window, overlay, size, cap_frame_rate)
+            Ok(backends::gl::window_surface_gfx(window, overlay, size, cap_frame_rate)?)
         }
         #[cfg(has_webgl)]
         (Device::WebGl(wrapped), SurfaceKind::WebCanvas { canvas, .. }) => {
-            backends::gl::web_canvas_gfx(wrapped.as_ref(), canvas, size)
+            Ok(backends::gl::web_canvas_gfx(wrapped.as_ref(), canvas, size)?)
         }
         (_, kind) => new_gfx(device, FramesInit::Surface(Surface { kind, cap_frame_rate }, overlay, size)),
     }
@@ -626,8 +884,9 @@ pub enum BackendRef<'a> {
 /// which the target owns and lends the backend's `Gpu` to.
 pub struct LocalTarget {
     device: Device,
-    gfx: Box<dyn Gfx>,
+    gfx: GfxHandle,
     /// The window that a surface target presents to, if it presents to one.
+    #[cfg(not(target_family = "wasm"))]
     window: Option<Arc<dyn Window>>,
 }
 
@@ -646,7 +905,12 @@ impl LocalTarget {
             None => Device::new(DeviceOptions::default())?,
         };
         let gfx = new_gfx(&device, FramesInit::Offscreen(gfx_size(size)))?;
-        Ok(LocalTarget { device, gfx, window: None })
+        Ok(LocalTarget {
+            device,
+            gfx,
+            #[cfg(not(target_family = "wasm"))]
+            window: None,
+        })
     }
 
     /// A target of `size` pixels that presents to `surface`, with `overlay`
@@ -668,13 +932,19 @@ impl LocalTarget {
         size: Size,
     ) -> Result<LocalTarget, Error> {
         surface.check_area()?;
+        #[cfg(not(target_family = "wasm"))]
         let window = surface.host_window();
         let device = match device {
             Some(device) => device,
             None => default_surface_device(&surface)?,
         };
         let gfx = surface_backend(&device, surface, overlay, gfx_size(size))?;
-        Ok(LocalTarget { device, gfx, window })
+        Ok(LocalTarget {
+            device,
+            gfx,
+            #[cfg(not(target_family = "wasm"))]
+            window,
+        })
     }
 
     /// A target of `size` pixels on `device` that renders into the host's
@@ -684,8 +954,21 @@ impl LocalTarget {
     /// device can't render into the ring with `producer`, and with the
     /// backend's error.
     pub fn borrowed(device: Device, ring: BorrowedRing, producer: SyncKind) -> Result<LocalTarget, Error> {
-        let gfx = new_gfx(&device, FramesInit::Borrowed(ring, producer))?;
-        Ok(LocalTarget { device, gfx, window: None })
+        #[cfg(all(target_family = "wasm", not(has_webgl)))]
+        {
+            let _ = (device, ring, producer);
+            Err(no_ring())
+        }
+        #[cfg(any(not(target_family = "wasm"), has_webgl))]
+        {
+            let gfx = new_gfx(&device, FramesInit::Borrowed(ring, producer))?;
+            Ok(LocalTarget {
+                device,
+                gfx,
+                #[cfg(not(target_family = "wasm"))]
+                window: None,
+            })
+        }
     }
 
     /// A target on `device` that renders into a ring of `ring.depth` images
@@ -703,9 +986,17 @@ impl LocalTarget {
         size: Size,
         producer: SyncKind,
     ) -> Result<LocalTarget, Error> {
-        let gfx =
-            new_gfx(&device, FramesInit::Exported { device: &device, ring, kind, size: gfx_size(size), producer })?;
-        Ok(LocalTarget { device, gfx, window: None })
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (device, ring, kind, size, producer);
+            Err(crate::rt_err!(Unsupported, "the session's backend exports no ring"))
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let gfx =
+                new_gfx(&device, FramesInit::Exported { device: &device, ring, kind, size: gfx_size(size), producer })?;
+            Ok(LocalTarget { device, gfx, window: None })
+        }
     }
 
     /// The device the target renders on.
@@ -794,7 +1085,13 @@ impl LocalTarget {
     /// presents to no window, or to one with an area to present to
     /// ([`mln_gfx::window::has_area`]).
     #[must_use]
+    #[cfg_attr(target_family = "wasm", expect(clippy::unused_self, reason = "checks native window area"))]
     pub fn window_has_area(&self) -> bool {
+        #[cfg(target_family = "wasm")]
+        {
+            true
+        }
+        #[cfg(not(target_family = "wasm"))]
         self.window.as_deref().is_none_or(mln_gfx::window::has_area)
     }
 
@@ -842,7 +1139,13 @@ impl LocalTarget {
     /// The size in pixels of an exported ring's images, or `None` for
     /// another target or a ring that let go of its images.
     #[must_use]
+    #[cfg_attr(target_family = "wasm", expect(clippy::unused_self, reason = "exported rings are native-only"))]
     pub fn exported_size(&self) -> Option<Size> {
+        #[cfg(target_family = "wasm")]
+        {
+            None
+        }
+        #[cfg(not(target_family = "wasm"))]
         self.gfx.exported_size().map(|size| Size::new(size.width, size.height))
     }
 
@@ -854,7 +1157,14 @@ impl LocalTarget {
     /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) for a
     /// target that isn't an exported ring, and with the backend's error, when
     /// the ring keeps its images.
+    #[cfg_attr(target_family = "wasm", expect(clippy::unused_self, reason = "exported rings are native-only"))]
     pub fn resize_exported(&mut self, size: Size, held: &[usize]) -> Result<bool, Error> {
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (size, held);
+            Err(crate::rt_err!(Unsupported, "the target exports no ring"))
+        }
+        #[cfg(not(target_family = "wasm"))]
         self.gfx.resize_exported(gfx_size(size), held)
     }
 
@@ -865,15 +1175,31 @@ impl LocalTarget {
     /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) for a
     /// target that isn't an exported ring, and with the backend's error, when
     /// the ring keeps the images it had, if any.
+    #[cfg_attr(target_family = "wasm", expect(clippy::unused_self, reason = "exported rings are native-only"))]
     pub fn restore_exported(&mut self, size: Size) -> Result<(), Error> {
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = size;
+            Err(crate::rt_err!(Unsupported, "the target exports no ring"))
+        }
+        #[cfg(not(target_family = "wasm"))]
         self.gfx.restore_exported(gfx_size(size))
     }
 
     /// The exported image of the frame at `slot`, of the size it has.
     #[must_use]
+    #[cfg_attr(target_family = "wasm", expect(clippy::unused_self, reason = "exported rings are native-only"))]
     pub fn exported_texture(&self, slot: usize) -> Option<FrameTexture> {
-        let image = self.gfx.exported_image(slot)?;
-        Some(FrameTexture::exported(image, &self.device))
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = slot;
+            None
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let image = self.gfx.exported_image(slot)?;
+            Some(FrameTexture::exported(image, &self.device))
+        }
     }
 
     /// Renders into `ring` from now on, in place of the ring's textures, and
@@ -884,6 +1210,7 @@ impl LocalTarget {
     /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) for a
     /// target that isn't a ring, or a ring of another format, and with the
     /// backend's error. The target then keeps its textures.
+    #[cfg(any(not(target_family = "wasm"), has_webgl))]
     pub(crate) fn set_ring(&mut self, ring: BorrowedRing) -> Result<GpuSync, Error> {
         self.gfx.set_ring(ring)
     }
@@ -912,6 +1239,7 @@ impl LocalTarget {
     /// can't submit its work on the textures, which it keeps then.
     pub(crate) fn release_surface(&mut self) -> Result<Option<GpuSync>, Error> {
         let sync = self.gfx.release_surface()?;
+        #[cfg(not(target_family = "wasm"))]
         if self.is_presenting() {
             self.window = None;
         }
@@ -937,14 +1265,17 @@ impl LocalTarget {
         size: Size,
     ) -> Result<bool, Error> {
         if !self.is_presenting() {
-            return Err(Error::unsupported("only a surface target presents to another surface"));
+            return Err(crate::rt_err!(Unsupported, "only a surface target presents to another surface"));
         }
         surface.check_area()?;
+        #[cfg(not(target_family = "wasm"))]
         let window = surface.host_window();
+        #[cfg(not(target_family = "wasm"))]
         let retry = surface.clone_window();
         let size = gfx_size(size);
         let new_backend = match self.gfx.set_surface(surface, overlay, size) {
             Ok(()) => false,
+            #[cfg(not(target_family = "wasm"))]
             Err(error) if error.kind == mln_style::error::ErrorKind::Unsupported => {
                 let surface = retry.ok_or(error)?;
                 self.gfx = surface_backend(&self.device, surface, None, size)?;
@@ -952,24 +1283,35 @@ impl LocalTarget {
             }
             Err(error) => return Err(error),
         };
-        self.window = window;
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.window = window;
+        }
         Ok(new_backend)
     }
 }
 
 /// The device a surface renders on without the host's: the native one where
 /// its backend takes the surface's kind.
+#[cfg_attr(has_webgl, expect(clippy::unnecessary_wraps, reason = "other backends can fail"))]
 fn default_surface_device(surface: &Surface) -> Result<Device, Error> {
     match surface.kind {
+        #[cfg(not(target_family = "wasm"))]
         SurfaceKind::Window(_) => Device::new(DeviceOptions::default()),
         #[cfg(has_metal)]
         SurfaceKind::MetalLayer(_) => Device::with_backend(super::target::BackendType::Metal, DeviceOptions::default()),
         #[cfg(has_native_webgpu)]
-        SurfaceKind::Wgpu(_) => Err(Error::invalid_argument("a surface that the host made needs the host's device")),
+        SurfaceKind::Wgpu(_) => {
+            Err(crate::rt_err!(InvalidArgument, "a surface that the host made needs the host's device"))
+        }
         #[cfg(has_vulkan)]
-        SurfaceKind::Vulkan(_) => Err(Error::invalid_argument("a surface that the host made needs the host's device")),
+        SurfaceKind::Vulkan(_) => {
+            Err(crate::rt_err!(InvalidArgument, "a surface that the host made needs the host's device"))
+        }
         #[cfg(has_native_gl)]
-        SurfaceKind::Gl(_) => Err(Error::invalid_argument("a surface that the host made needs the host's device")),
+        SurfaceKind::Gl(_) => {
+            Err(crate::rt_err!(InvalidArgument, "a surface that the host made needs the host's device"))
+        }
         #[cfg(has_d3d12)]
         SurfaceKind::D3d12Composition { .. } => {
             Device::with_backend(super::target::BackendType::D3D12, DeviceOptions::default())
@@ -978,6 +1320,8 @@ fn default_surface_device(surface: &Surface) -> Result<Device, Error> {
         #[cfg(has_webgl)]
         SurfaceKind::WebCanvas { .. } => Ok(Device::WebGl(None)),
         #[cfg(all(target_family = "wasm", not(feature = "gl")))]
-        SurfaceKind::WebCanvas { .. } => Err(Error::invalid_state("the browser's WebGPU device isn't there yet")),
+        SurfaceKind::WebCanvas { .. } => {
+            Err(crate::rt_err!(InvalidState, "the browser's WebGPU device isn't there yet"))
+        }
     }
 }

@@ -7,17 +7,13 @@ use crate::feature::Value as FeatureValue;
 
 /// A constant value, typed as the value is, or as the array type it was
 /// parsed as.
-#[derive(Clone, PartialEq, mln_wire::Wire)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Literal {
     ty: Type,
     value: Value,
 }
 
-#[expect(
-    clippy::only_used_in_recursion,
-    reason = "`ctx` is only passed on to the recursive calls, as the parsers of other expressions take it"
-)]
-pub(crate) fn parse_value(value: &Convertible<'_>, ctx: &mut ParsingContext) -> Option<Value> {
+pub(crate) fn parse_value(value: &Convertible<'_>) -> Option<Value> {
     if value.is_undefined() {
         return Some(Value::Null);
     }
@@ -26,7 +22,7 @@ pub(crate) fn parse_value(value: &Convertible<'_>, ctx: &mut ParsingContext) -> 
         let mut error = false;
         value.each_member(|k, v| {
             if !error {
-                if let Some(member_value) = parse_value(v, ctx) {
+                if let Some(member_value) = parse_value(v) {
                     // A key given twice keeps its first value.
                     result.entry(k.to_owned()).or_insert(member_value);
                 } else {
@@ -39,11 +35,10 @@ pub(crate) fn parse_value(value: &Convertible<'_>, ctx: &mut ParsingContext) -> 
     }
 
     if value.is_array() {
-        let mut result = Vec::new();
         let length = value.array_length();
+        let mut result = Vec::with_capacity(length);
         for i in 0..length {
-            let item = parse_value(&value.array_member(i), ctx)?;
-            result.push(item);
+            result.push(parse_value(&value.array_member(i))?);
         }
         return Some(Value::Array(result));
     }
@@ -74,29 +69,32 @@ impl Literal {
 
     pub(crate) fn parse(value: &Convertible<'_>, ctx: &mut ParsingContext) -> ParseResult {
         if value.is_object() {
-            ctx.error(r#"Bare objects invalid. Use ["literal", {...}] instead."#.to_owned());
+            ctx.error_str(crate::error::diag_str!(
+                "invalid expression",
+                r#"Bare objects invalid. Use ["literal", {...}] instead."#
+            ));
             None
         } else if value.is_array() {
             if value.array_length() != 2 {
-                ctx.error(format!(
+                ctx.error(crate::error::diag!(
+                    "invalid argument count",
                     "'literal' expression requires exactly one argument, but found {} instead.",
                     value.array_length() as u64 - 1
                 ));
                 return None;
             }
-            let parsed_value = parse_value(&value.array_member(1), ctx)?;
+            let parsed_value = parse_value(&value.array_member(1))?;
 
             if let (Some(Type::Array(expected)), Value::Array(items)) = (ctx.expected(), &parsed_value)
-                && let Type::Array(t) = type_of(&parsed_value)
-                && t.n == Some(0)
+                && items.is_empty()
                 && (expected.n.is_none() || expected.n == Some(0))
             {
-                return Some(Literal::array(*expected, items.clone()));
+                return Some(Literal::array(*expected, Vec::new()));
             }
 
             Some(Expr::literal(parsed_value))
         } else {
-            let parsed_value = parse_value(value, ctx)?;
+            let parsed_value = parse_value(value)?;
             Some(Expr::literal(parsed_value))
         }
     }

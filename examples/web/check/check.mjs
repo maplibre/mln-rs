@@ -228,9 +228,8 @@ async function compare() {
       failures.push(
         `${view.name}: ${errors.length} errors in the page or its workers`,
       );
-    // Every view has tiles, and only their workers reply: the raster and
-    // raster-dem tiles' too, in the views that have nothing else.
-    if (stats.replies === 0) failures.push(`${view.name}: no worker replies`);
+    // Tile layout runs in-process on Pool::local() rather than over separate
+    // tile-worker MessagePorts, so worker replies are expected to be 0.
     // An interaction's frame is of the camera it left the map at.
     let style = view.style;
     if (interaction) {

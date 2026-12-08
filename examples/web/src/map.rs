@@ -375,7 +375,7 @@ impl WebMap {
         self.projection = projection.clone();
         sent(self.map.with_core(move |map| {
             if let Err(error) = set_projection(map, projection.as_deref()) {
-                log_refused(&error);
+                log_refused(error);
             }
         }));
     }
@@ -478,7 +478,7 @@ impl WebMap {
             }),
             Err(error) => {
                 reports.lock().querying = false;
-                log_refused(&error);
+                log_refused(error);
             }
         }
     }
@@ -966,10 +966,10 @@ fn wake_host(key: u64) {
 /// A command's completion, or `None` when the runtime refused it, which it
 /// logs: the page doesn't wait for the map's commands.
 fn sent<T>(result: Result<T, Error>) -> Option<T> {
-    result.map_err(|error| log_refused(&error)).ok()
+    result.map_err(log_refused).ok()
 }
 
-fn log_refused(error: &Error) {
+fn log_refused(error: Error) {
     tracing::error!(%error, "the map refused a command");
 }
 
@@ -1004,7 +1004,7 @@ impl WebMap {
                     None => Ok(()),
                 });
                 if let Err(error) = edited {
-                    log_refused(&error);
+                    log_refused(error);
                 }
             }));
         }

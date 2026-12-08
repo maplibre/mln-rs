@@ -1,17 +1,17 @@
 // Cached glyphs are held through `std::sync::Weak`, in a map from hash to a
 // bucket of weak references.
 
-use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::sync::{Arc, Weak};
 
+use mln_style::collections::VecMap;
 use mln_style::hash::{HashMap, RandomState};
-use parking_lot::Mutex;
 
+use crate::exec::sync::Mutex;
 use crate::text::glyph::{Glyph, GlyphID};
 
 /// The glyphs parsed from one glyph range.
-pub(crate) type GlyphCacheRange = BTreeMap<GlyphID, Arc<Glyph>>;
+pub(crate) type GlyphCacheRange = VecMap<GlyphID, Arc<Glyph>>;
 
 /// The table sizes below which expired entries are left in place.
 const MIN_SWEEP: usize = 4096;
@@ -72,10 +72,21 @@ impl<T> Table<T> {
     /// doubled, so sweeping costs constant time per insertion.
     fn sweep(&mut self) {
         self.buckets.retain(|_, bucket| {
-            bucket.retain(|weak| weak.strong_count() > 0);
+            let mut i = 0;
+            while i < bucket.len() {
+                if bucket[i].strong_count() > 0 {
+                    i += 1;
+                } else {
+                    bucket.swap_remove(i);
+                }
+            }
             !bucket.is_empty()
         });
-        self.len = self.buckets.values().map(Vec::len).sum();
+        let mut len = 0;
+        for bucket in self.buckets.values() {
+            len += bucket.len();
+        }
+        self.len = len;
         self.next_sweep = MIN_SWEEP.max(2 * self.len);
     }
 }
@@ -95,13 +106,17 @@ impl GlyphCache {
     /// The cached range of the cached glyphs equal to `glyphs`, each glyph
     /// cached if it wasn't. A glyph is shared by every range that has it.
     pub(crate) fn intern_range(&self, glyphs: Vec<Glyph>) -> Arc<GlyphCacheRange> {
-        let hashes: Vec<u64> = glyphs.iter().map(|glyph| self.hash_glyph(glyph)).collect();
+        let mut hashes = Vec::with_capacity(glyphs.len());
+        for glyph in &glyphs {
+            hashes.push(self.hash_glyph(glyph));
+        }
         let mut inner = self.inner.lock();
-        let range: GlyphCacheRange = glyphs
-            .into_iter()
-            .zip(hashes)
-            .map(|(glyph, hash)| (glyph.id, inner.glyphs.intern(hash, glyph, |a, b| a == b)))
-            .collect();
+        let mut range = GlyphCacheRange::new();
+        for (glyph, hash) in glyphs.into_iter().zip(hashes) {
+            let id = glyph.id;
+            let interned = inner.glyphs.intern(hash, glyph, |a, b| a == b);
+            range.insert(id, interned);
+        }
         let mut hasher = self.hasher.build_hasher();
         for (id, glyph) in &range {
             GlyphID::hash(*id).hash(&mut hasher);

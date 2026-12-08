@@ -31,7 +31,11 @@ pub(crate) fn segments(line: &[GeometryCoordinate]) -> impl Iterator<Item = (Vec
 /// The length of `line`.
 #[must_use]
 pub(crate) fn line_length(line: &[GeometryCoordinate]) -> f32 {
-    segments(line).map(|(a, b)| a.distance(b)).sum()
+    let mut len = 0.0;
+    for i in 1..line.len() {
+        len += to_vec2(line[i - 1]).distance(to_vec2(line[i]));
+    }
+    len
 }
 
 /// Walks back along `line` from `point`, which is on the segment that starts

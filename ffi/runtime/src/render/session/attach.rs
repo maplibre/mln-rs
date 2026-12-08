@@ -1,19 +1,26 @@
 #[cfg(target_family = "wasm")]
 use std::cell::Cell;
-use std::collections::BTreeMap;
 use std::sync::Arc;
+#[cfg(target_family = "wasm")]
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+#[cfg(not(target_family = "wasm"))]
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(not(target_family = "wasm"))]
 use std::thread::ThreadId;
 
+use mln_engine::exec::sync::Mutex;
+#[cfg(not(target_family = "wasm"))]
 use mln_engine::exec::thread::Joined;
+use mln_style::collections::VecMap;
 use mln_style::error::Error;
-use parking_lot::Mutex;
 
 use super::shared::{RingSlot, SessionId, SessionShared, SessionState, wake_unlocked, with_unlocked_wakes};
 use super::{RenderSession, RenderSessionCapabilities, RenderSessionState, SessionHandle};
 use crate::completion::Completion;
 use crate::map::Map;
-use crate::render::target::{AttachOptions, Device, Driver, ExportPlan, RenderTarget, SentSurface, SyncKinds};
+use crate::render::target::{AttachOptions, Driver, RenderTarget, SentSurface, SyncKinds};
+#[cfg(not(target_family = "wasm"))]
+use crate::render::target::{Device, ExportPlan};
 use crate::render::worker::{self, Init, SessionQueue, TargetInit};
 
 /// Attaches a session to `map`, as [`Map::attach`] documents, and runs `then`
@@ -28,24 +35,36 @@ pub(crate) fn attach<R>(
     // The wakes that the attach runs, such as a caller-driven session's
     // driver-work wake, wait for the release of the session's sending lock,
     // so a host's wake that services the session can't wait for it.
-    with_unlocked_wakes(|| attach_unlocked(map, target, options, then))
+    let mut then = Some(then);
+    let mut out = None;
+    with_unlocked_wakes(|| {
+        attach_unlocked(map, target, options, &mut |session, completion| {
+            if let Some(then) = then.take() {
+                out = Some(then(session, completion));
+            }
+        })
+    })?;
+    out.ok_or_else(|| crate::rt_err!(Failed, "attach callback did not run"))
 }
 
-fn attach_unlocked<R>(
+fn attach_unlocked(
     map: &Map,
     target: RenderTarget,
     options: AttachOptions,
-    then: impl FnOnce(&RenderSession, Completion<()>) -> R,
-) -> Result<R, Error> {
+    then: &mut dyn FnMut(&RenderSession, Completion<()>),
+) -> Result<(), Error> {
     static NEXT_ID: AtomicU64 = AtomicU64::new(1);
     let id = SessionId(NEXT_ID.fetch_add(1, Ordering::Relaxed));
     let mut ring = None;
+    #[cfg(not(target_family = "wasm"))]
     let mut export_kind = None;
+    #[cfg(target_family = "wasm")]
+    let export_kind = None;
     let (size, target) = match target {
         RenderTarget::Offscreen { size, device } => (size, TargetInit::Offscreen(device)),
         RenderTarget::Surface { size, surface, device } => {
             if device.is_none() && !surface.needs_no_device() {
-                return Err(Error::invalid_argument("a surface that the host made needs the host's device"));
+                return Err(crate::rt_err!(InvalidArgument, "a surface that the host made needs the host's device"));
             }
             surface.check_area()?;
             surface.check_pixel_format(device.as_ref())?;
@@ -54,23 +73,28 @@ fn attach_unlocked<R>(
         RenderTarget::Borrowed { size, ring: borrowed, device } => {
             let sync = device.borrowed_sync_kinds(&borrowed)?;
             let picked = options.producer_sync_kinds.pick(sync.producer).ok_or_else(|| {
-                Error::unsupported("render target supports none of the requested producer sync kinds")
+                crate::rt_err!(Unsupported, "render target supports none of the requested producer sync kinds")
             })?;
             if borrowed.depth() == 0 || borrowed.physical_size().is_empty() {
-                return Err(Error::invalid_argument("a borrowed ring needs textures of a size"));
+                return Err(crate::rt_err!(InvalidArgument, "a borrowed ring needs textures of a size"));
             }
             ring = Some((borrowed.depth(), picked, sync.consumer));
             (size, TargetInit::Borrowed { ring: borrowed, device, producer: picked })
         }
+        #[cfg(target_family = "wasm")]
+        RenderTarget::Exported { .. } => {
+            return Err(crate::rt_err!(Unsupported, "the browser has no library devices"));
+        }
+        #[cfg(not(target_family = "wasm"))]
         RenderTarget::Exported { size, ring: exported, device } => {
             if exported.depth == 0 {
-                return Err(Error::invalid_argument("an exported ring needs at least one image"));
+                return Err(crate::rt_err!(InvalidArgument, "an exported ring needs at least one image"));
             }
             if exported.kinds.is_empty() {
-                return Err(Error::invalid_argument("an exported ring needs a kind of image to share"));
+                return Err(crate::rt_err!(InvalidArgument, "an exported ring needs a kind of image to share"));
             }
             if size.is_empty() {
-                return Err(Error::invalid_argument("the target's size must not be empty"));
+                return Err(crate::rt_err!(InvalidArgument, "the target's size must not be empty"));
             }
             let device = match device {
                 Some(device) => device,
@@ -78,7 +102,7 @@ fn attach_unlocked<R>(
             };
             let ExportPlan { kind, sync } = device.export_plan(&exported)?;
             let picked = options.producer_sync_kinds.pick(sync.producer).ok_or_else(|| {
-                Error::unsupported("render target supports none of the requested producer sync kinds")
+                crate::rt_err!(Unsupported, "render target supports none of the requested producer sync kinds")
             })?;
             ring = Some((exported.depth, picked, sync.consumer));
             export_kind = Some(kind);
@@ -86,7 +110,7 @@ fn attach_unlocked<R>(
         }
     };
     if size.is_empty() {
-        return Err(Error::invalid_argument("the target's size must not be empty"));
+        return Err(crate::rt_err!(InvalidArgument, "the target's size must not be empty"));
     }
     let (target, lease) = target.lease();
     let presentation = matches!(target, TargetInit::Surface { .. });
@@ -110,7 +134,9 @@ fn attach_unlocked<R>(
         id,
         driver: options.driver,
         queue: queue.clone(),
+        #[cfg(not(target_family = "wasm"))]
         thread: Arc::default(),
+        #[cfg(not(target_family = "wasm"))]
         runtime_thread: map.runtime_thread(),
         #[cfg(not(target_family = "wasm"))]
         detached_sessions: map.detached_sessions(),
@@ -130,11 +156,12 @@ fn attach_unlocked<R>(
             frame_woken: false,
             redraw_armed: true,
             pending_demands: 0,
+            #[cfg(not(target_family = "wasm"))]
             pacing: None,
             attach: None,
             detach_waiters: Vec::new(),
             release_waiters: Vec::new(),
-            pending: BTreeMap::new(),
+            pending: VecMap::new(),
             next_work: 0,
             map: Some(map.clone()),
             init: Some(Box::new(Init {
@@ -166,6 +193,7 @@ fn attach_unlocked<R>(
             redraw_wake: options.redraw_wake,
             driver_work_wake,
         }),
+        #[cfg(not(target_family = "wasm"))]
         gate: Mutex::new(()),
         lease,
         capabilities: RenderSessionCapabilities {
@@ -183,7 +211,10 @@ fn attach_unlocked<R>(
         awaited_command: Arc::new(AtomicU64::new(u64::MAX)),
         preparing: AtomicBool::new(false),
         in_call: AtomicBool::new(false),
+        #[cfg(not(target_family = "wasm"))]
         sending: Mutex::new(()),
+        #[cfg(target_family = "wasm")]
+        sending_depth: AtomicU32::new(0),
     });
     let (completion, resolver) = shared.completion();
     shared.state.lock().attach = Some(resolver);
@@ -192,8 +223,10 @@ fn attach_unlocked<R>(
     let sending = Arc::clone(&shared);
     let held = sending.hold_sending();
     map.claim_session(id, Arc::downgrade(&shared))?;
+    #[cfg(not(target_family = "wasm"))]
     let mut thread_end = None;
     if options.driver == Driver::CoreWorker {
+        #[cfg(not(target_family = "wasm"))]
         match start_thread(Arc::clone(&shared)) {
             Ok((thread, end)) => {
                 let _ = shared.thread.set(thread);
@@ -204,8 +237,16 @@ fn attach_unlocked<R>(
                 return Err(error);
             }
         }
+        #[cfg(target_family = "wasm")]
+        start_thread(Arc::clone(&shared));
     }
-    let session = RenderSession { handle: Arc::new(SessionHandle { shared, thread_end }) };
+    let session = RenderSession {
+        handle: Arc::new(SessionHandle {
+            shared,
+            #[cfg(not(target_family = "wasm"))]
+            thread_end,
+        }),
+    };
     if let Err(error) = map.bind_session(id, queue, Arc::clone(&session.shared().awaited_command), size) {
         // The map was released meanwhile: the session lets go of it. Its
         // drop waits for its thread, which waits for the sending lock.
@@ -221,11 +262,11 @@ fn attach_unlocked<R>(
         // from the runtime's thread, woke it already.
         session.shared().queue.wake();
     }
-    let attached = then(&session, completion);
+    then(&session, completion);
     // Before the session, whose drop may wait for its thread, which waits
     // for the sending lock.
     drop(held);
-    Ok(attached)
+    Ok(())
 }
 
 /// Starts a core worker's thread, which builds the session's renderer, then
@@ -262,8 +303,7 @@ fn start_thread(shared: Arc<SessionShared>) -> Result<(ThreadId, Option<Joined>)
 /// may take the browser's WebGPU a while, then runs the session's queue until
 /// the session ends.
 #[cfg(target_family = "wasm")]
-#[expect(clippy::unnecessary_wraps, reason = "the threads of other builds can fail to start")]
-fn start_thread(shared: Arc<SessionShared>) -> Result<(ThreadId, Option<Joined>), Error> {
+fn start_thread(shared: Arc<SessionShared>) {
     let prepared = worker::prepare(&shared);
     wasm_bindgen_futures::spawn_local(async move {
         prepared.await;
@@ -289,7 +329,6 @@ fn start_thread(shared: Arc<SessionShared>) -> Result<(ThreadId, Option<Joined>)
             }
         });
     });
-    Ok((std::thread::current().id(), None))
 }
 
 /// In the browser, asks for the device that a caller-driven session's build

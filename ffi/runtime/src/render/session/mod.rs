@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use mln_engine::camera::LogicalExtent;
+#[cfg(not(target_family = "wasm"))]
 use mln_engine::exec::thread::Joined;
 use mln_engine::query::{RenderedQueryOptions, SourceQueryOptions};
 use mln_engine::tile::feature::Feature;
@@ -18,18 +19,23 @@ use mln_style::size::Size;
 
 pub use self::acquired::{AcquiredFrame, FrameView};
 pub(crate) use self::attach::attach;
+#[cfg(not(target_family = "wasm"))]
+use self::shared::Pacing;
 pub(crate) use self::shared::{Abandoner, Published, RedrawAction, SessionId, SessionShared, WorkId};
-use self::shared::{Pacing, check_usable, released, with_unlocked_wakes};
+use self::shared::{check_usable, released, with_unlocked_wakes};
 use super::driver::DriverWork;
 use super::frame::{DemandOrigin, FrameDemand, FrameResult};
 use super::query::RenderedQueryGeometry;
 use super::target::{
     BorrowedRing, Driver, ExportKind, ExportedRing, GpuSync, SentSurface, Surface, SyncKind, SyncKinds,
 };
-use super::worker::{self, Worker};
-use crate::completion::Completion;
+#[cfg(all(feature = "bench", not(target_family = "wasm")))]
+use super::worker::Worker;
+use super::worker::{self, ResizeKind, SessionOp, WorkerTask};
+use crate::completion::{Completion, CompletionInner, ErasedCallback};
 use crate::frame_pacer::FramePacer;
 use crate::map::Applied;
+#[cfg(all(feature = "bench", not(target_family = "wasm")))]
 use crate::runtime::Outbox;
 
 /// Where a render session is in its life.
@@ -93,7 +99,7 @@ pub struct RenderSessionCapabilities {
 pub(crate) fn physical_size(size: Size, scale_factor: f64) -> Result<Size, Error> {
     LogicalExtent::new(size, scale_factor)
         .physical_size()
-        .ok_or_else(|| Error::invalid_argument(format!("{size:?} at scale factor {scale_factor} has no physical size")))
+        .ok_or_else(|| crate::rt_err!(InvalidArgument, "{size:?} at scale factor {scale_factor} has no physical size"))
 }
 
 /// A render session: a renderer that draws a map into a target, on a thread
@@ -131,12 +137,14 @@ pub struct RenderSession {
 /// Disposes of the session when the last handle drops.
 struct SessionHandle {
     shared: Arc<SessionShared>,
+    #[cfg(not(target_family = "wasm"))]
     thread_end: ThreadEnd,
 }
 
 /// A core worker's thread, which the last of the host's handles, frames and
 /// views of the session to drop waits for. A caller-driven session has no
 /// thread, and in the browser the thread is the host's.
+#[cfg(not(target_family = "wasm"))]
 type ThreadEnd = Option<Arc<Joined>>;
 
 impl Drop for SessionHandle {
@@ -162,9 +170,39 @@ impl PartialEq for RenderSession {
 
 impl Eq for RenderSession {}
 
+/// Guard held while a session command is enqueued and its completion callback
+/// installed, keeping driver wakes deferred until the send completes.
+#[doc(hidden)]
+pub struct SendScope<'a> {
+    sending: Option<shared::Sending<'a>>,
+    _wake: shared::WakeScope,
+}
+
 impl RenderSession {
     fn shared(&self) -> &Arc<SessionShared> {
         &self.handle.shared
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    #[inline(never)]
+    pub fn begin_send(&self) -> SendScope<'_> {
+        let wake = shared::WakeScope::enter();
+        let sending = self.shared().hold_sending();
+        SendScope { sending, _wake: wake }
+    }
+
+    #[doc(hidden)]
+    #[inline(never)]
+    pub fn finish_send(mut scope: SendScope<'_>, sent: crate::completion::ErasedCompletion, callback: ErasedCallback) {
+        let ready = sent.0.take_or_install_erased(callback);
+        drop(scope.sending.take());
+        // A result that came without the session's thread, such as a
+        // command dropped unrun, goes to the callback here.
+        if let Some((callback, result)) = ready {
+            callback(result);
+        }
+        drop(scope);
     }
 
     /// Sends a command with `send`, such as [`barrier`](Self::barrier), and
@@ -180,19 +218,23 @@ impl RenderSession {
         send: impl FnOnce(&RenderSession) -> Result<Completion<T>, Error>,
         callback: impl FnOnce(Result<T, Error>) + Send + 'static,
     ) -> Result<(), Error> {
-        // The wakes that the command runs wait for the lock's release, so a
-        // host's wake that services the session can't wait for it.
+        let scope = self.begin_send();
+        let sent = send(self)?;
+        Self::finish_send(scope, sent.into_erased(), crate::completion::erase_callback(callback));
+        Ok(())
+    }
+
+    fn send_op(&self, op: SessionOp) -> Result<CompletionInner, Error> {
+        let shared = self.shared();
         with_unlocked_wakes(|| {
-            let ready = {
-                let _sending = self.shared().hold_sending();
-                send(self)?.on_complete_unless_ready(callback)
-            };
-            // A result that came without the session's thread, such as a
-            // command dropped unrun, goes to the callback here.
-            if let Some((callback, result)) = ready {
-                callback(result);
-            }
-            Ok(())
+            let mut state = shared.state.lock();
+            check_usable(&state)?;
+            let (completion, resolver) = shared.completion_inner();
+            let work = state.register_inner(resolver);
+            let resizes = state.resizes_sent;
+            worker::post(&shared.queue, WorkerTask::Op { work, resizes, op });
+            drop(state);
+            Ok(completion)
         })
     }
 
@@ -200,28 +242,15 @@ impl RenderSession {
     /// resizes included, and completes with its result. A session that lost
     /// its graphics objects before the task runs completes it with
     /// [`ErrorKind::TargetLost`](mln_style::error::ErrorKind).
+    #[cfg(all(feature = "bench", not(target_family = "wasm")))]
     pub(crate) fn operation<T: Send + 'static>(
         &self,
         task: impl FnOnce(&mut Worker, &mut Outbox) -> Result<T, Error> + Send + 'static,
     ) -> Result<Completion<T>, Error> {
-        let shared = self.shared();
-        with_unlocked_wakes(|| {
-            let mut state = shared.state.lock();
-            check_usable(&state)?;
-            let (completion, resolver) = shared.completion();
-            let work = state.register(resolver);
-            let resizes = state.resizes_sent;
-            worker::post(&shared.queue, move |worker, outbox| {
-                let task: worker::Task = Box::new(move |worker, outbox| {
-                    let Some(resolver) = worker.take_work(work) else { return };
-                    let result = task(worker, outbox);
-                    outbox.resolve(resolver, result);
-                });
-                worker.after_earlier_work(resizes, task, outbox);
-            });
-            drop(state);
-            Ok(completion)
-        })
+        self.send_op(SessionOp::Custom(Box::new(move |worker, outbox| {
+            crate::completion::box_result(task(worker, outbox))
+        })))
+        .map(Completion::from_inner)
     }
 
     /// Hands out the work of a [`Driver::CallerThread`] session, for the
@@ -238,11 +267,12 @@ impl RenderSession {
     pub fn take_driver_work(&self) -> Result<DriverWork, Error> {
         let shared = self.shared();
         if shared.driver != Driver::CallerThread {
-            return Err(Error::unsupported("the render session runs on a core worker"));
+            return Err(crate::rt_err!(Unsupported, "the render session runs on a core worker"));
         }
         if shared.driver_work_taken.swap(true, Ordering::SeqCst) {
-            return Err(Error::invalid_state("the render session's driver work was taken already"));
+            return Err(crate::rt_err!(InvalidState, "the render session's driver work was taken already"));
         }
+        #[cfg(not(target_family = "wasm"))]
         let _ = shared.thread.set(std::thread::current().id());
         Ok(DriverWork::new(Arc::clone(shared)))
     }
@@ -288,7 +318,7 @@ impl RenderSession {
         let mut state = shared.state.lock();
         check_usable(&state)?;
         if !shared.capabilities.frame_acquisition {
-            return Err(Error::unsupported("render session does not expose acquired texture frames"));
+            return Err(crate::rt_err!(Unsupported, "render session does not expose acquired texture frames"));
         }
         if state.pending_retargets != 0 {
             return Ok(None);
@@ -312,6 +342,7 @@ impl RenderSession {
         state.acquired_frames += 1;
         Ok(Some(AcquiredFrame {
             shared: Arc::clone(shared),
+            #[cfg(not(target_family = "wasm"))]
             thread_end: self.handle.thread_end.clone(),
             slot: index,
             frame,
@@ -337,16 +368,23 @@ impl RenderSession {
             let mut state = shared.state.lock();
             check_usable(&state)?;
             if shared.capabilities.readback {
-                return Err(Error::unsupported("an offscreen session keeps its target"));
+                return Err(crate::rt_err!(Unsupported, "an offscreen session keeps its target"));
             }
             if !shared.capabilities.frame_acquisition {
-                return Err(Error::unsupported("a surface session takes no caller-owned texture"));
+                return Err(crate::rt_err!(Unsupported, "a surface session takes no caller-owned texture"));
             }
+            #[cfg(not(target_family = "wasm"))]
             if shared.capabilities.export_kind.is_some() {
-                return Err(Error::unsupported("an exported ring takes an exported ring, not the host's textures"));
+                return Err(crate::rt_err!(
+                    Unsupported,
+                    "an exported ring takes an exported ring, not the host's textures"
+                ));
             }
             if state.acquired_frames != 0 {
-                return Err(Error::invalid_state("cannot replace the render target while a texture frame is acquired"));
+                return Err(crate::rt_err!(
+                    InvalidState,
+                    "cannot replace the render target while a texture frame is acquired"
+                ));
             }
             if ring.depth() != state.ring.len() {
                 return Err(Error::invalid_argument(
@@ -356,12 +394,7 @@ impl RenderSession {
             state.pending_retargets += 1;
         }
         let guard = RetargetGuard(Arc::clone(&shared));
-        // The guard goes with the closure, whether the closure runs or the
-        // resize drops it.
-        self.resize_then(size, None, move |worker, size, scale_factor, applied, outbox| {
-            let _guard = guard;
-            Ok((applied, worker.set_ring(size, scale_factor, &ring, outbox)?))
-        })
+        self.resize_with(size, None, ResizeKind::SetRing(ring, guard)).map(Completion::from_inner)
     }
 
     /// Asks the session to render a frame, which shows the map commands sent
@@ -402,27 +435,45 @@ impl RenderSession {
     /// session with a redraw wake.
     pub fn set_frame_pacer(&self, pacer: Option<Arc<FramePacer>>) -> Result<(), Error> {
         let shared = self.shared();
-        let request = {
-            let mut state = shared.state.lock();
+        #[cfg(target_family = "wasm")]
+        {
+            let state = shared.state.lock();
             check_usable(&state)?;
             if state.redraw_wake.is_some() {
-                return Err(Error::invalid_state("a render session with a redraw wake takes no frame pacer"));
+                return Err(crate::err::kind(mln_style::error::ErrorKind::InvalidState));
             }
-            let same = match (&state.pacing, &pacer) {
-                (Some(pacing), Some(pacer)) => Arc::ptr_eq(&pacing.pacer, pacer),
-                (None, None) => true,
-                _ => false,
-            };
-            if same {
-                return Ok(());
+            if pacer.is_some() {
+                return Err(crate::err::kind(mln_style::error::ErrorKind::Unsupported));
             }
-            state.pacing = pacer.map(|pacer| Pacing::new(pacer, Arc::downgrade(shared)));
-            state.pacing.as_ref().filter(|_| !state.redraw_armed).map(Pacing::request)
-        };
-        if let Some(request) = request {
-            request();
+            Ok(())
         }
-        Ok(())
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let request = {
+                let mut state = shared.state.lock();
+                check_usable(&state)?;
+                if state.redraw_wake.is_some() {
+                    return Err(crate::rt_err!(
+                        InvalidState,
+                        "a render session with a redraw wake takes no frame pacer"
+                    ));
+                }
+                let same = match (&state.pacing, &pacer) {
+                    (Some(pacing), Some(pacer)) => Arc::ptr_eq(&pacing.pacer, pacer),
+                    (None, None) => true,
+                    _ => false,
+                };
+                if same {
+                    return Ok(());
+                }
+                state.pacing = pacer.map(|pacer| Pacing::new(pacer, Arc::downgrade(shared)));
+                state.pacing.as_ref().filter(|_| !state.redraw_armed).map(Pacing::request)
+            };
+            if let Some(request) = request {
+                request();
+            }
+            Ok(())
+        }
     }
 
     /// Takes the frame results that wait, oldest first. Fails with
@@ -455,51 +506,40 @@ impl RenderSession {
         check_usable(&self.shared().state.lock())?;
         let capabilities = self.shared().capabilities;
         if capabilities.frame_acquisition && capabilities.export_kind.is_none() {
-            return Err(Error::unsupported("a borrowed ring is sized by its owner: give it new textures instead"));
+            return Err(crate::rt_err!(
+                Unsupported,
+                "a borrowed ring is sized by its owner: give it new textures instead"
+            ));
         }
         let LogicalExtent { size, scale_factor } = extent;
         if !scale_factor.is_finite() || scale_factor <= 0.0 {
-            return Err(Error::invalid_argument(format!("scale factor {scale_factor} isn't finite and positive")));
+            return Err(crate::rt_err!(InvalidArgument, "scale factor {scale_factor} isn't finite and positive"));
         }
-        self.resize_then(size, Some(scale_factor), |worker, size, scale_factor, applied, outbox| {
-            worker.resize(size, scale_factor, outbox).map(|()| applied)
-        })
+        self.resize_with(size, Some(scale_factor), ResizeKind::Resize).map(Completion::from_inner)
     }
 
     /// Sends a map command that resizes the map to `size`, at
-    /// `scale_factor` or the session's when that is `None`, then runs
-    /// `change` on the session's thread with the map's change, which resizes
-    /// or replaces the target, and completes with its result.
-    fn resize_then<T: Send + 'static>(
-        &self,
-        size: Size,
-        scale_factor: Option<f64>,
-        change: impl FnOnce(&mut Worker, Size, f64, Applied, &mut Outbox) -> Result<T, Error> + Send + 'static,
-    ) -> Result<Completion<T>, Error> {
+    /// `scale_factor` or the session's when that is `None`, then runs `kind`
+    /// on the session's thread with the map's change, which resizes or
+    /// replaces the target, and completes with its result.
+    fn resize_with(&self, size: Size, scale_factor: Option<f64>, kind: ResizeKind) -> Result<CompletionInner, Error> {
         if size.is_empty() {
-            return Err(Error::invalid_argument("the target's size must not be empty"));
+            return Err(crate::rt_err!(InvalidArgument, "the target's size must not be empty"));
         }
         let shared = self.shared();
         with_unlocked_wakes(|| {
             let mut state = shared.state.lock();
             check_usable(&state)?;
-            let map = state.map.clone().ok_or_else(|| Error::invalid_state("the render session has no map"))?;
+            let map = state.map.clone().ok_or_else(|| crate::rt_err!(InvalidState, "the render session has no map"))?;
             let scale_factor = scale_factor.unwrap_or(state.sent_scale_factor);
             state.sent_scale_factor = scale_factor;
-            let (completion, resolver) = shared.completion();
-            let work = state.register(resolver);
+            let (completion, resolver) = shared.completion_inner();
+            let work = state.register_inner(resolver);
             // The work sent after waits for the resize to land, which it
             // does even when the map drops it.
             state.resizes_sent += 1;
             let landing = worker::ResizeLanding::new(shared.queue.clone());
-            let sent =
-                map.resize_for_session(size, scale_factor, shared.queue.clone(), move |worker, result, outbox| {
-                    if let Some(resolver) = worker.take_work::<T>(work) {
-                        let result = result.and_then(|applied| change(worker, size, scale_factor, applied, outbox));
-                        outbox.resolve(resolver, result);
-                    }
-                    landing.land(worker, outbox);
-                });
+            let sent = map.resize_for_session(work, size, scale_factor, shared.queue.clone(), kind, landing);
             if let Err(error) = sent {
                 state.pending.remove(&work);
                 return Err(error);
@@ -537,13 +577,13 @@ impl RenderSession {
         let capabilities = shared.capabilities;
         if !capabilities.presentation && !capabilities.frame_acquisition {
             check_usable(&shared.state.lock())?;
-            return Err(Error::unsupported("an offscreen session keeps its target"));
+            return Err(crate::rt_err!(Unsupported, "an offscreen session keeps its target"));
         }
         let guard = {
             let mut state = shared.state.lock();
             check_usable(&state)?;
             if state.acquired_frames != 0 {
-                return Err(Error::invalid_state("release every acquired frame before the target"));
+                return Err(crate::rt_err!(InvalidState, "release every acquired frame before the target"));
             }
             if let Some(pacing) = state.pacing.as_mut() {
                 pacing.clear();
@@ -555,10 +595,7 @@ impl RenderSession {
                 RetargetGuard(Arc::clone(&shared))
             })
         };
-        self.operation(move |worker, outbox| {
-            let _guard = guard;
-            worker.release_target(outbox)
-        })
+        self.send_op(SessionOp::ReleaseTarget(guard)).map(Completion::from_inner)
     }
 
     /// Gives a session that exports its ring new images of `size` logical
@@ -583,24 +620,22 @@ impl RenderSession {
             check_usable(&state)?;
             let capabilities = shared.capabilities;
             let Some(kind) = capabilities.export_kind else {
-                return Err(Error::unsupported("only a session that exports its ring takes an exported ring"));
+                return Err(crate::rt_err!(Unsupported, "only a session that exports its ring takes an exported ring"));
             };
             if ring.depth != capabilities.texture_ring_depth as usize || !ring.kinds.contains(kind) {
-                return Err(Error::invalid_argument(
-                    "an exported ring takes the depth and kinds that it attached with",
+                return Err(crate::rt_err!(
+                    InvalidArgument,
+                    "an exported ring takes the depth and kinds that it attached with"
                 ));
             }
             if state.acquired_frames != 0 {
-                return Err(Error::invalid_state("release every acquired frame before the target"));
+                return Err(crate::rt_err!(InvalidState, "release every acquired frame before the target"));
             }
             // No frame is acquired until the new images replace the old.
             state.pending_retargets += 1;
         }
         let guard = RetargetGuard(Arc::clone(&shared));
-        self.resize_then(size, None, move |worker, size, scale_factor, applied, outbox| {
-            let _guard = guard;
-            worker.restore_exported(size, scale_factor, outbox).map(|()| applied)
-        })
+        self.resize_with(size, None, ResizeKind::RestoreExported(guard)).map(Completion::from_inner)
     }
 
     /// Gives a surface session a new surface of `size` logical pixels, after
@@ -628,16 +663,14 @@ impl RenderSession {
         check_usable(&self.shared().state.lock())?;
         let capabilities = self.shared().capabilities;
         if capabilities.frame_acquisition {
-            return Err(Error::unsupported("a borrowed texture session takes no native surface"));
+            return Err(crate::rt_err!(Unsupported, "a borrowed texture session takes no native surface"));
         }
         if !capabilities.presentation {
-            return Err(Error::unsupported("an offscreen session keeps its target"));
+            return Err(crate::rt_err!(Unsupported, "an offscreen session keeps its target"));
         }
         surface.check_area()?;
         let surface = SentSurface::new(surface, self.shared().id);
-        self.resize_then(size, None, move |worker, size, scale_factor, applied, outbox| {
-            worker.set_surface(size, scale_factor, surface.receive()?, outbox).map(|()| applied)
-        })
+        self.resize_with(size, None, ResizeKind::SetSurface(surface)).map(Completion::from_inner)
     }
 
     /// Ends the frame demands on their way, including those that wait for a
@@ -646,26 +679,23 @@ impl RenderSession {
     /// once the work sent before it has run. A still image that still waits
     /// gets a new demand once the barrier ran.
     pub fn barrier(&self) -> Result<Completion<()>, Error> {
-        self.operation(|worker, outbox| {
-            worker.barrier(outbox);
-            Ok(())
-        })
+        self.send_op(SessionOp::Barrier).map(Completion::from_inner)
     }
 
     /// Frees memory that the renderer can rebuild, such as caches.
     pub fn reduce_memory_use(&self) -> Result<Completion<()>, Error> {
-        self.operation(|worker, _| worker.reduce_memory_use())
+        self.send_op(SessionOp::ReduceMemoryUse).map(Completion::from_inner)
     }
 
     /// Clears what the renderer holds, such as loaded tiles, so that the
     /// next frame loads and draws the map again.
     pub fn clear_data(&self) -> Result<Completion<()>, Error> {
-        self.operation(Worker::clear_data)
+        self.send_op(SessionOp::ClearData).map(Completion::from_inner)
     }
 
     /// Logs the renderer's sources and tiles.
     pub fn dump_debug_logs(&self) -> Result<Completion<()>, Error> {
-        self.operation(|worker, _| worker.dump_debug_logs())
+        self.send_op(SessionOp::DumpDebugLogs).map(Completion::from_inner)
     }
 
     /// The pixels of the last frame that an offscreen session rendered:
@@ -679,9 +709,9 @@ impl RenderSession {
     pub fn read_texture(&self) -> Result<Completion<PremultipliedImage>, Error> {
         check_usable(&self.shared().state.lock())?;
         if !self.shared().capabilities.readback {
-            return Err(Error::unsupported("a surface session can't read its frames back"));
+            return Err(crate::rt_err!(Unsupported, "a surface session can't read its frames back"));
         }
-        self.operation(|worker, _| worker.read_texture())
+        self.send_op(SessionOp::ReadTexture).map(Completion::from_inner)
     }
 
     /// The features that the session drew in an area of the screen, in its
@@ -698,10 +728,7 @@ impl RenderSession {
         options: RenderedQueryOptions,
     ) -> Result<Completion<Vec<Feature>>, Error> {
         geometry.points()?;
-        self.operation(move |worker, _| match geometry.within(worker.size()).map(|geometry| geometry.points()) {
-            Some(points) => worker.renderer()?.query_rendered_features(&points?, &options),
-            None => Ok(Vec::new()),
-        })
+        self.send_op(SessionOp::QueryRenderedFeatures(geometry, options)).map(Completion::from_inner)
     }
 
     /// The features of the source `source_id` in the tiles that it loaded
@@ -716,7 +743,7 @@ impl RenderSession {
         options: SourceQueryOptions,
     ) -> Result<Completion<Vec<Feature>>, Error> {
         let source_id = source_id_of(source_id)?;
-        self.operation(move |worker, _| worker.renderer()?.query_source_features(&source_id, &options))
+        self.send_op(SessionOp::QuerySourceFeatures(source_id, options)).map(Completion::from_inner)
     }
 
     /// The clusters and points that a cluster of a clustered GeoJSON source
@@ -737,7 +764,7 @@ impl RenderSession {
         cluster_id: u32,
     ) -> Result<Completion<Vec<mln_style::feature::Feature<f64>>>, Error> {
         let source_id = source_id_of(source_id)?;
-        self.operation(move |worker, _| worker.cluster(&source_id, cluster_id, |_, children| Ok(children)))
+        self.send_op(SessionOp::ClusterChildren(source_id, cluster_id)).map(Completion::from_inner)
     }
 
     /// The points in a cluster of a clustered GeoJSON source: it skips the
@@ -751,9 +778,7 @@ impl RenderSession {
         offset: u32,
     ) -> Result<Completion<Vec<mln_style::feature::Feature<f64>>>, Error> {
         let source_id = source_id_of(source_id)?;
-        self.operation(move |worker, _| {
-            worker.cluster(&source_id, cluster_id, |clusters, _| clusters.leaves(cluster_id, limit, offset))
-        })
+        self.send_op(SessionOp::ClusterLeaves(source_id, cluster_id, limit, offset)).map(Completion::from_inner)
     }
 
     /// The zoom level at which a cluster of a clustered GeoJSON source splits
@@ -765,9 +790,7 @@ impl RenderSession {
         cluster_id: u32,
     ) -> Result<Completion<u8>, Error> {
         let source_id = source_id_of(source_id)?;
-        self.operation(move |worker, _| {
-            worker.cluster(&source_id, cluster_id, |clusters, _| clusters.expansion_zoom(cluster_id))
-        })
+        self.send_op(SessionOp::ClusterExpansionZoom(source_id, cluster_id)).map(Completion::from_inner)
     }
 
     /// Detaches the session from its map and frees its graphics objects. The
@@ -784,7 +807,7 @@ impl RenderSession {
                 return Err(released());
             }
             if state.acquired_frames != 0 {
-                return Err(Error::invalid_state("release every acquired frame before the session detaches"));
+                return Err(crate::rt_err!(InvalidState, "release every acquired frame before the session detaches"));
             }
             let (completion, resolver) = shared.completion();
             state.detach_waiters.push(resolver);
@@ -871,6 +894,7 @@ impl RenderSession {
     /// Leaves a core worker's thread to end alone, for a release or
     /// disposal, which don't wait for it.
     fn detach_thread(&self) {
+        #[cfg(not(target_family = "wasm"))]
         if let Some(thread) = &self.handle.thread_end {
             thread.detach();
         }
@@ -890,7 +914,7 @@ impl Drop for DemandGuard {
 
 /// Counts a ring replacement or release on its way until it runs, or never
 /// will.
-struct RetargetGuard(Arc<SessionShared>);
+pub(crate) struct RetargetGuard(Arc<SessionShared>);
 
 impl Drop for RetargetGuard {
     fn drop(&mut self) {
@@ -902,7 +926,7 @@ impl Drop for RetargetGuard {
 fn source_id_of(source_id: impl Into<String>) -> Result<String, Error> {
     let source_id = source_id.into();
     if source_id.is_empty() {
-        return Err(Error::invalid_argument("the source ID must not be empty"));
+        return Err(crate::rt_err!(InvalidArgument, "the source ID must not be empty"));
     }
     Ok(source_id)
 }

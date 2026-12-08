@@ -179,7 +179,7 @@ pub fn feature_property_keys(expression: &Expr) -> Option<Vec<String>> {
     if !collect_feature_property_keys(expression, &mut keys) {
         return None;
     }
-    keys.sort_unstable();
+    crate::sort::sort(&mut keys);
     keys.dedup();
     Some(keys)
 }

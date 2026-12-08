@@ -11,6 +11,7 @@ use mln_style::tile_id::CanonicalTileID;
 use mln_wire::sorted;
 
 use crate::layers::fill::corners::FillArcVertex;
+#[cfg(not(target_family = "wasm"))]
 use crate::layers::fill::layer::draws_outline_quads;
 use crate::layers::fill::mesh::{ArcBuffers, FillBuffers};
 use crate::layers::segments::{Indexed, SegmentBase};
@@ -40,10 +41,15 @@ impl FillLayoutVertex {
     }
 }
 
-#[derive(Clone, mln_wire::Wire)]
+#[derive(Clone, Default, mln_wire::Wire)]
+#[wire(default)]
 pub(crate) struct FillBucket {
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) basic_lines: GeometryVec<u16>,
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) basic_line_segments: Vec<SegmentBase>,
+    #[cfg(target_family = "wasm")]
+    pub(crate) has_outlines: bool,
 
     pub(crate) vertices: GeometryVec<FillLayoutVertex>,
     /// Where the outline segment that starts at each vertex ends, the
@@ -79,8 +85,12 @@ impl FillBucket {
         rounds_corners: bool,
     ) -> Self {
         FillBucket {
+            #[cfg(not(target_family = "wasm"))]
             basic_lines: GeometryVec::default(),
+            #[cfg(not(target_family = "wasm"))]
             basic_line_segments: Vec::new(),
+            #[cfg(target_family = "wasm")]
+            has_outlines: false,
             vertices: GeometryVec::default(),
             outline_ends: GeometryVec::default(),
             triangles: GeometryVec::default(),
@@ -106,7 +116,10 @@ impl FillBucket {
             vertices: self.vertices.get_mut(),
             outline_ends: self.outline_ends.get_mut(),
             triangles: Indexed { indexes: self.triangles.get_mut(), segments: &mut self.triangle_segments },
+            #[cfg(not(target_family = "wasm"))]
             lines: Indexed { indexes: self.basic_lines.get_mut(), segments: &mut self.basic_line_segments },
+            #[cfg(target_family = "wasm")]
+            has_outlines: &mut self.has_outlines,
             arcs: self
                 .rounds_corners
                 .then(|| ArcBuffers { vertices: self.arcs.get_mut(), outline_ends: self.outline_end_arcs.get_mut() }),
@@ -115,10 +128,23 @@ impl FillBucket {
         buffers.add_polygons(geometry, canonical, granularity, tessellator);
     }
 
+    /// Whether the bucket has outlines to draw.
+    #[must_use]
+    pub(crate) fn has_outlines(&self) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            !self.basic_line_segments.is_empty()
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.has_outlines
+        }
+    }
+
     /// Whether the bucket has anything to draw.
     #[must_use]
     pub(crate) fn has_data(&self) -> bool {
-        !self.triangle_segments.is_empty() || !self.basic_line_segments.is_empty()
+        !self.triangle_segments.is_empty() || self.has_outlines()
     }
 
     /// Records whether the layer `layer_id` draws a pattern that is an SDF
@@ -130,7 +156,7 @@ impl FillBucket {
             }
             Some(&existing) => {
                 if existing != sdf && self.mixed_sdf_pattern_layers.insert(layer_id.to_owned()) {
-                    tracing::warn!(
+                    mln_engine::log_warn!(
                         target: log_target::STYLE,
                         layer_id = %layer_id,
                         "Cannot mix SDF and non-SDF fill patterns in a layer"
@@ -155,6 +181,15 @@ impl Bucket for FillBucket {
             up.vec(&mut self.arcs);
         }
         if let Some(caps) = up.caps() {
+            #[cfg(target_family = "wasm")]
+            {
+                let _ = caps;
+                up.vec(&mut self.outline_ends);
+                if self.rounds_corners {
+                    up.vec(&mut self.outline_end_arcs);
+                }
+            }
+            #[cfg(not(target_family = "wasm"))]
             if draws_outline_quads(caps) {
                 self.basic_lines.discard();
                 up.vec(&mut self.outline_ends);

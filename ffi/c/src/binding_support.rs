@@ -49,7 +49,7 @@ pub(crate) unsafe extern "C" fn mln_binding_owner_finalize(token: *mut c_void) {
     let mut disposed = Ok(());
     crate::export::catch_and_log(|| disposed = dispose_owner(token.handle));
     if let Err(error) = disposed {
-        tracing::error!(
+        mln_engine::log_error!(
             target: log_target::GENERAL,
             handle = token.handle,
             status = error.status(),
@@ -75,7 +75,7 @@ unsafe fn take(token: *mut c_void) -> Option<Box<OwnerToken>> {
 /// objects are gone, so a render session keeps its graphics objects.
 fn dispose_owner(handle: u64) -> Result<(), Error> {
     let Some(kind) = HandleKind::of(handle) else {
-        return Err(Error::invalid_argument(format!("{handle:#x} is not a handle that owns an object")));
+        return Err(crate::error::c_fmt!(InvalidArgument, "{handle:#x} is not a handle that owns an object"));
     };
     match kind {
         HandleKind::Runtime => runtime::dispose(handle),
@@ -186,7 +186,7 @@ pub(crate) unsafe extern "C" fn mln_binding_dart_wake_create(
 ) -> mln_status {
     export!(out_diagnostic, non_null(post_cobject, out_wake), {
         if port == 0 {
-            return Err(Error::invalid_argument("port must not be zero"));
+            return Err(crate::error::c_err!(InvalidArgument, "port must not be zero"));
         }
         // SAFETY: the caller's contract: a non-null `post_cobject` is the
         // address of a function of `DartPost`'s signature.

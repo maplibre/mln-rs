@@ -31,7 +31,6 @@ use mln_gfx::gpu::{DepthStencilAttachment, Gpu, GpuError, StoreOp, TargetFormats
 use mln_gfx::types::TextureChannelDataType;
 use mln_gfx::{Rgba, Size};
 use mln_style::Style;
-use mln_style::collections::VecMap;
 use mln_style::hash::HashMap;
 
 use crate::draw::context::Context;
@@ -91,7 +90,7 @@ pub(crate) fn resolve_target_size(frame_size: Size, pixel_ratio: f32, max_scale:
 pub struct Routes {
     targets: Vec<(Arc<str>, TextureChannelDataType, Option<f32>)>,
     /// Each route by layer id, the last given for a layer.
-    routes: VecMap<Box<str>, Arc<str>>,
+    routes: Vec<(Box<str>, Arc<str>)>,
 }
 
 impl Routes {
@@ -116,7 +115,11 @@ impl Routes {
     /// Routes the draws of the layer `layer` into the shared target `target`
     /// instead of the map, in place of an earlier route of the layer.
     pub fn route(&mut self, layer: &str, target: &str) {
-        self.routes.insert(Box::from(layer), Arc::from(target));
+        if let Some((_, existing)) = self.routes.iter_mut().find(|(k, _)| &**k == layer) {
+            *existing = Arc::from(target);
+        } else {
+            self.routes.push((Box::from(layer), Arc::from(target)));
+        }
     }
 }
 
@@ -142,14 +145,15 @@ impl Routing {
             targets.iter().position(|(declared, _, _)| declared == name).ok_or_else(|| Arc::clone(name))
         };
         // In the style's order, which is the render layers'.
-        let routes = style
-            .layers()
-            .filter_map(|layer| {
-                let to = routes.get(layer.id())?;
-                Some((*indexes.get(layer.id())?, target(to)))
-            })
-            .collect();
-        Routing { targets, routes }
+        let mut resolved = Vec::new();
+        for layer in style.layers() {
+            if let Some((_, to)) = routes.iter().find(|(k, _)| &**k == layer.id())
+                && let Some(&index) = indexes.get(layer.id())
+            {
+                resolved.push((index, target(to)));
+            }
+        }
+        Routing { targets, routes: resolved }
     }
 
     /// Whether the routers route nothing and declare no target.
@@ -187,29 +191,29 @@ enum Warning {
 impl Warning {
     fn log(self, id: &str, name: &str) {
         match self {
-            Warning::Undeclared => tracing::warn!(
+            Warning::Undeclared => crate::log_warn!(
                 target: log_target::RENDER,
                 layer_id = id,
                 shared_target = name,
                 "Layer draws on the map: its shared target isn't declared"
             ),
-            Warning::Unroutable => tracing::warn!(
+            Warning::Unroutable => crate::log_warn!(
                 target: log_target::RENDER,
                 layer_id = id,
                 "Layer draws on the map: its type draws on the map alone"
             ),
-            Warning::Backdrop => tracing::warn!(
+            Warning::Backdrop => crate::log_warn!(
                 target: log_target::RENDER,
                 layer_id = id,
                 "Layer draws on the map: its blend reads what is behind it, which needs the map"
             ),
-            Warning::Cycle => tracing::warn!(
+            Warning::Cycle => crate::log_warn!(
                 target: log_target::RENDER,
                 layer_id = id,
                 shared_target = name,
                 "Layer draws on the map: drawing into its shared target would make it read what it draws"
             ),
-            Warning::UndeclaredRead => tracing::warn!(
+            Warning::UndeclaredRead => crate::log_warn!(
                 target: log_target::RENDER,
                 layer_id = id,
                 shared_target = name,

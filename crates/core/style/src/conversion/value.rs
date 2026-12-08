@@ -96,8 +96,28 @@ impl ConversionTraits for Value {
 
     /// The JSON front end's conversion of the JSON the value stringifies to
     /// (the GeoJSON argument of "within" and "distance").
+    #[cfg(not(target_family = "wasm"))]
     fn to_geojson(&self, error: &mut Error) -> Option<geojson::GeoJson> {
-        super::json_conversion::to_geojson(&value_to_json(self), error)
+        let text = super::json_write::value_to_string(self);
+        match crate::feature::geojson::parse_str(&text) {
+            Ok(geojson) => Some(geojson),
+            Err(err) => {
+                let _ = &err;
+                error.set(crate::error::diag!("invalid geojson", "{err}"));
+                None
+            }
+        }
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn to_parsed_geojson(&self, error: &mut Error) -> Option<crate::feature::geojson::ParsedGeoJson> {
+        let text = super::json_write::value_to_string(self);
+        if let Ok(geojson) = crate::feature::geojson::parse_str_direct(&text) {
+            Some(geojson)
+        } else {
+            error.set("invalid geojson");
+            None
+        }
     }
 }
 

@@ -2,10 +2,10 @@
 //! style lists, that the TileJSON at the source's URL gives, or both, the
 //! style's members winning. One generic type registers as all three.
 
-use std::collections::BTreeMap;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use crate::collections::VecMap;
 use crate::constants;
 use crate::conversion::tileset::{convert_tileset, optional_member};
 use crate::conversion::{Convertible, Error};
@@ -67,7 +67,7 @@ pub enum PromoteId {
     Property(String),
     /// The property of each source layer's features, by source layer. The
     /// features of a source layer it doesn't name keep their ids.
-    ByLayer(BTreeMap<String, String>),
+    ByLayer(VecMap<String, String>),
 }
 
 impl PromoteId {
@@ -86,7 +86,7 @@ impl PromoteId {
         if !value.is_object() {
             return value.to_string().map(PromoteId::Property);
         }
-        let mut properties = BTreeMap::new();
+        let mut properties = VecMap::new();
         let mut valid = true;
         value.each_member(|layer, property| {
             match property.to_string() {
@@ -117,11 +117,15 @@ impl TilesetSourceOptions {
     /// When `tilejson` isn't a valid TileJSON, or neither it nor the style
     /// lists tiles.
     pub fn tileset_with_tilejson(&self, tilejson: &[u8], tiles: SourceKind) -> Result<Tileset, String> {
-        let document: serde_json::Value = serde_json::from_slice(tilejson).map_err(|e| e.to_string())?;
+        let text = core::str::from_utf8(tilejson).map_err(|e| {
+            let _ = &e;
+            crate::error::diag_owned!("invalid UTF-8", "{e}")
+        })?;
+        let document = mln_wire::json::parse(text)?;
         let document = convert_tileset(&Convertible::from(&document), tiles)?;
         let tileset = self.tileset.clone().or(document);
         if tileset.tiles.is_none() {
-            return Err("source must have tiles".to_owned());
+            return Err(crate::error::diag_str!("invalid source", "source must have tiles").to_owned());
         }
         Ok(tileset.into())
     }
@@ -134,7 +138,7 @@ fn convert_options(value: &Convertible<'_>, tiles: SourceKind) -> Result<Tileset
     let url = optional_member(value, "url", Convertible::to_string)?;
     let tileset = convert_tileset(value, tiles)?;
     if url.is_none() && tileset.tiles.is_none() {
-        return Err("source must have a url or tiles".to_owned());
+        return Err(crate::error::diag_str!("invalid source", "source must have a url or tiles").to_owned());
     }
     let tile_size = optional_member(value, "tileSize", |size| {
         size.to_number().filter(|size| (0.0..=f32::from(u16::MAX)).contains(size)).map(|size| size as u16)
@@ -161,7 +165,7 @@ impl<K: TilesetKind> StyleSourceType for TilesetSourceType<K> {
         match convert_options(value, K::INFO.layer_kind) {
             Ok(options) => Some(SourceData::new(options)),
             Err(message) => {
-                error.message = message;
+                error.set(message);
                 None
             }
         }

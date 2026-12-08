@@ -15,10 +15,10 @@ use std::sync::Arc;
 
 use harfrust::{Buffer, Direction, Language, Script, ShapeOptions, ShapePlan, ShaperFont, Tag};
 use mln_style::hash::HashMap;
-use parking_lot::Mutex;
 use smallvec::SmallVec;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
+use crate::exec::sync::Mutex;
 use crate::text::face::{Face, SDF_FONT_SIZE};
 use crate::text::glyph::{FontData, Glyph, GlyphFont, GlyphID};
 

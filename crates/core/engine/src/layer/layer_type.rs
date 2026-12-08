@@ -14,14 +14,19 @@ use mln_style::CrossfadeParameters;
 use mln_style::collections::VecSet;
 use mln_style::error::Error;
 use mln_style::expression::Dependency;
-use mln_style::layer::{ErasedLayerStyle, ErasedStyleLayerType, LayerStyle, PaintSet, StyleLayerType, style_entry};
+use mln_style::layer::{
+    ErasedLayerStyle, ErasedStyleLayerType, LayerStyle, PaintSet, SourceKind, StyleLayerType, style_entry,
+};
+#[cfg(not(target_family = "wasm"))]
 use mln_style::wire::SharedLayer;
+#[cfg(not(target_family = "wasm"))]
 use mln_wire::{Reader, Wire, Writer, shared};
+#[cfg(not(target_family = "wasm"))]
 use smallvec::SmallVec;
 
 use crate::layer::bucket::{ErasedBucket, Stored};
 use crate::layer::bucket_parameters::BucketParameters;
-use crate::layer::layout::{BuildCx, Layout, LayoutCx, LayoutParameters, layers_by_id};
+use crate::layer::layout::{BuildCx, Layout, LayoutCx, LayoutParameters};
 use crate::layer::render_layer::{Hosted, Layer, RenderLayer};
 use crate::layer::tile_input::input::Find;
 use crate::layer::tile_layout::{Built, Resolved};
@@ -89,6 +94,12 @@ impl<T: StyleLayerType> EvaluatedLayer<T> {
 
 impl<T: StyleLayerType> std::fmt::Debug for EvaluatedLayer<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        #[cfg(target_family = "wasm")]
+        {
+            let erased: &dyn ErasedEvaluatedLayer = self;
+            std::fmt::Debug::fmt(erased, f)
+        }
+        #[cfg(not(target_family = "wasm"))]
         f.debug_struct("EvaluatedLayer")
             .field("type", &T::INFO.name)
             .field("id", &self.style.id)
@@ -122,7 +133,48 @@ pub trait ErasedEvaluatedLayer: Any + Send + Sync {
     fn collect_evaluated_host_function_refs(&self, _refs: &mut VecSet<String>) {}
 
     /// Writes the values for their type's [`ErasedLayerType::read_evaluated`].
+    #[cfg(not(target_family = "wasm"))]
     fn write(&self, w: &mut Writer<'_>);
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn write_evaluated_layer_with(
+    style: &Arc<dyn ErasedLayerStyle>,
+    crossfade: &CrossfadeParameters,
+    render_passes: Passes,
+    w: &mut Writer<'_>,
+    write_paint: &mut dyn FnMut(&mut Writer<'_>),
+) {
+    shared::write::<SharedLayer>(style, w);
+    write_paint(w);
+    crossfade.write(w);
+    render_passes.write(w);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[cold]
+#[inline(never)]
+fn fail_no_worker_layout_write(w: &mut Writer<'_>) {
+    w.fail("layer type does not lay out on workers".to_owned());
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[cold]
+#[inline(never)]
+fn fail_no_worker_layout_read<T>(r: &mut Reader<'_>) -> Option<T> {
+    r.fail("layer type does not lay out on workers")
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[cold]
+#[inline(never)]
+fn fail_wrong_evaluated_layer_type<T>(r: &mut Reader<'_>) -> Option<T> {
+    r.fail("the evaluated values of a layer of another type")
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn read_evaluated_trailer(r: &mut Reader<'_>) -> Option<(CrossfadeParameters, Passes)> {
+    Some((Wire::read(r)?, Wire::read(r)?))
 }
 
 impl<T: StyleLayerType> ErasedEvaluatedLayer for EvaluatedLayer<T> {
@@ -154,11 +206,15 @@ impl<T: StyleLayerType> ErasedEvaluatedLayer for EvaluatedLayer<T> {
         T::PaintProperties::collect_evaluated_host_function_refs(&self.paint, refs);
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn write(&self, w: &mut Writer<'_>) {
-        shared::write::<SharedLayer>(&self.shared_style(), w);
-        self.paint.write(w);
-        self.crossfade.write(w);
-        self.render_passes.write(w);
+        if const { !matches!(T::INFO.source, SourceKind::Geometry | SourceKind::Any) } {
+            fail_no_worker_layout_write(w);
+            return;
+        }
+        write_evaluated_layer_with(&self.shared_style(), &self.crossfade, self.render_passes, w, &mut |w| {
+            T::PaintProperties::write_evaluated_for_worker(&self.paint, w);
+        });
     }
 }
 
@@ -211,9 +267,11 @@ pub trait ErasedLayerType: Sync {
 
     /// Reads the values that [`ErasedEvaluatedLayer::write`] wrote for a
     /// layer of the type.
+    #[cfg(not(target_family = "wasm"))]
     fn read_evaluated(&self, r: &mut Reader<'_>) -> Option<Arc<dyn ErasedEvaluatedLayer>>;
 
     /// Reads a bucket of the type, which [`ErasedBucket::write_wire`] wrote.
+    #[cfg(not(target_family = "wasm"))]
     fn read_bucket(&self, r: &mut Reader<'_>) -> Option<Box<dyn ErasedBucket>>;
 
     /// This layer type if it is a runtime-defined dynamic layer type.
@@ -243,6 +301,9 @@ impl<L: Layer> ErasedLayerType for LayerEntry<L> {
     }
 
     fn tile_fade(&self, layer: &Arc<dyn ErasedEvaluatedLayer>) -> Duration {
+        if const { !matches!(<L::Input as Find<L::Style>>::KIND, SourceKind::Raster) } {
+            return Duration::ZERO;
+        }
         EvaluatedLayer::<L::Style>::recover(layer).map_or(Duration::ZERO, |layer| L::tile_fade(&layer))
     }
 
@@ -263,26 +324,30 @@ impl<L: Layer> ErasedLayerType for LayerEntry<L> {
     }
 
     fn query_radius(&self, contents: &GeometryContents, layer: &Arc<dyn ErasedEvaluatedLayer>) -> f32 {
+        if const { !matches!(<L::Input as Find<L::Style>>::KIND, SourceKind::Geometry | SourceKind::Any) } {
+            return 0.0;
+        }
         let Some(layer) = EvaluatedLayer::<L::Style>::recover(layer) else {
             return 0.0;
         };
         <L::Input as Find<L::Style>>::laid(contents, &layer.style.id).map_or(0.0, |data| L::query_radius(data, &layer))
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn read_evaluated(&self, r: &mut Reader<'_>) -> Option<Arc<dyn ErasedEvaluatedLayer>> {
+        if const { !matches!(L::Style::INFO.source, SourceKind::Geometry | SourceKind::Any) } {
+            return fail_no_worker_layout_read(r);
+        }
         let style = shared::read::<SharedLayer>(r)?;
         let Some(style) = LayerStyle::<L::Style>::recover(&style) else {
-            return r.fail("the evaluated values of a layer of another type");
+            return fail_wrong_evaluated_layer_type(r);
         };
-        Some(Arc::new(EvaluatedLayer::<L::Style> {
-            style,
-            paint: Wire::read(r)?,
-            crossfade: Wire::read(r)?,
-            render_passes: Wire::read(r)?,
-            layer_type: entry::<L>(),
-        }))
+        let paint = <L::Style as StyleLayerType>::PaintProperties::read_evaluated_for_worker(r)?;
+        let (crossfade, render_passes) = read_evaluated_trailer(r)?;
+        Some(Arc::new(EvaluatedLayer::<L::Style> { style, paint, crossfade, render_passes, layer_type: entry::<L>() }))
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn read_bucket(&self, r: &mut Reader<'_>) -> Option<Box<dyn ErasedBucket>> {
         <L::Input as Find<L::Style>>::read_bucket(r)
     }
@@ -308,19 +373,44 @@ pub(crate) fn create_layout<T: StyleLayerType, L: Layout<T>>(
     Ok(Box::new(TypedLayout::<T, L> { layout, layers, needs_resources }))
 }
 
+#[cfg(not(target_family = "wasm"))]
+type LayerGroup<T> = SmallVec<[Arc<EvaluatedLayer<T>>; 4]>;
+#[cfg(target_family = "wasm")]
+type LayerGroup<T> = Vec<Arc<EvaluatedLayer<T>>>;
+
+#[cold]
+#[inline(never)]
+pub(crate) fn wrong_layer_type_error(actual: &str, expected: &str) -> Error {
+    let _ = (actual, expected);
+    crate::eng_err!(Failed, format!("a {actual} layer in a group of {expected} layers"))
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn add_bucket_for_layers(
+    built: &mut Built,
+    bucket: Box<dyn ErasedBucket>,
+    layers: Vec<Arc<dyn ErasedEvaluatedLayer>>,
+) {
+    let mut by_id: mln_style::collections::VecMap<String, Arc<dyn ErasedEvaluatedLayer>> =
+        mln_style::collections::VecMap::new();
+    for layer in layers {
+        by_id.entry(layer.style().base().id.clone()).or_insert(layer);
+    }
+    built.buckets.add(bucket, by_id);
+}
+
 /// `group`'s layers as `T` layers' values; fails if one is another type's.
 // Inline for small groups, since a tile's layout recovers each of its groups.
-fn recover_group<T: StyleLayerType>(
-    group: &[Arc<dyn ErasedEvaluatedLayer>],
-) -> Result<SmallVec<[Arc<EvaluatedLayer<T>>; 4]>, Error> {
-    group
-        .iter()
-        .map(|layer| {
-            EvaluatedLayer::recover(layer).ok_or_else(|| {
-                Error::failed(format!("a {} layer in a group of {} layers", layer.style().info().name, T::INFO.name))
-            })
-        })
-        .collect()
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn recover_group<T: StyleLayerType>(group: &[Arc<dyn ErasedEvaluatedLayer>]) -> Result<LayerGroup<T>, Error> {
+    let mut out = LayerGroup::with_capacity(group.len());
+    for layer in group {
+        let Some(recovered) = EvaluatedLayer::recover(layer) else {
+            return Err(wrong_layer_type_error(layer.style().info().name, T::INFO.name));
+        };
+        out.push(recovered);
+    }
+    Ok(out)
 }
 
 /// A layout, whichever its layer type.
@@ -347,7 +437,7 @@ pub trait ErasedLayout: Send {
 /// A layout with the group it lays out.
 struct TypedLayout<T: StyleLayerType, L> {
     layout: L,
-    layers: SmallVec<[Arc<EvaluatedLayer<T>>; 4]>,
+    layers: LayerGroup<T>,
     needs_resources: bool,
 }
 
@@ -377,10 +467,11 @@ impl<T: StyleLayerType, L: Layout<T>> ErasedLayout for TypedLayout<T, L> {
         let Some(bucket) = layout.build(&mut cx)? else {
             return Ok(());
         };
-        let layers = layers_by_id(&layers)
-            .into_iter()
-            .map(|(id, layer)| -> (String, Arc<dyn ErasedEvaluatedLayer>) { (id, layer) });
-        built.buckets.add(Box::new(Stored::new(bucket)), layers);
+        let mut erased: Vec<Arc<dyn ErasedEvaluatedLayer>> = Vec::with_capacity(layers.len());
+        for layer in layers {
+            erased.push(layer);
+        }
+        add_bucket_for_layers(built, Box::new(Stored::new(bucket)), erased);
         Ok(())
     }
 }

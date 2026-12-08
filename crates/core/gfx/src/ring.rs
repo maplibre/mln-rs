@@ -11,7 +11,7 @@
 //! the ring has again keeps across a replacement, and the older generations
 //! that a resize leaves to the frames the host holds.
 
-use crate::error::Error;
+use crate::error::{Error, gfx_err, gfx_fmt};
 use crate::export::{ExportKind, ExportedFrame, ExportedRing, Generations};
 use crate::frame::{ConsumerSync, FrameImage, FrameTarget, GpuSync, Handoff, SyncKind};
 use crate::gpu::{Gpu, GpuError, ResourceId, TargetFormats, TextureDesc, TextureId, TextureUsage, destroy_unused};
@@ -198,7 +198,7 @@ impl Imports {
     fn import<B: RingBackend>(&mut self, gpu: &mut B::Gpu, textures: &B::Textures) -> Result<(), Error> {
         let import = |gpu: &mut B::Gpu, slot, depth| {
             B::import(gpu, textures, slot, depth)
-                .map_err(|error| Error::failed(format!("Importing a borrowed texture failed: {error}")))
+                .map_err(|error| gfx_fmt!(Failed, "Importing a borrowed texture failed: {error}"))
         };
         let slots = textures.images().len();
         for slot in 0..slots {
@@ -212,7 +212,7 @@ impl Imports {
             let format = self
                 .targets
                 .depth_stencil
-                .ok_or_else(|| Error::unsupported("the ring names no format of its depth and stencil"))?;
+                .ok_or_else(|| gfx_err!(Unsupported, "the ring names no format of its depth and stencil"))?;
             let desc = TextureDesc {
                 label: "BorrowedDepthStencil",
                 size: self.size,
@@ -222,7 +222,7 @@ impl Imports {
             };
             let texture = gpu
                 .create_texture(&desc)
-                .map_err(|error| Error::failed(format!("Making the depth and stencil texture failed: {error}")))?;
+                .map_err(|error| gfx_fmt!(Failed, "Making the depth and stencil texture failed: {error}"))?;
             self.own_depth = Some(texture);
         }
         Ok(())
@@ -242,8 +242,14 @@ impl Imports {
     /// Destroys the imports in `gpu`, which keeps what the work submitted
     /// so far uses until it finishes.
     fn tear_down(&mut self, gpu: &mut (impl Gpu + ?Sized)) {
-        let textures = self.color.drain(..).chain(self.depth.drain(..)).chain(self.own_depth.take());
-        destroy_unused(gpu, textures.map(ResourceId::Texture));
+        for list in [&mut self.color, &mut self.depth] {
+            for id in list.drain(..) {
+                destroy_unused(gpu, [ResourceId::Texture(id)]);
+            }
+        }
+        if let Some(id) = self.own_depth.take() {
+            destroy_unused(gpu, [ResourceId::Texture(id)]);
+        }
     }
 }
 
@@ -309,7 +315,11 @@ impl<B: RingBackend> BorrowedTarget<B> {
     pub fn new(backend: &mut B::Renderer, textures: B::Textures, producer: SyncKind) -> Result<Self, Error> {
         let ring = B::new(backend, &textures, producer)?;
         let imports = Imports::new::<B>(&mut backend.gpu(), &textures)?;
-        let slots = textures.images().iter().map(|_| Slot::new(None)).collect();
+        let slots = if const { size_of::<Option<B::Wait>>() == 0 && size_of::<Option<B::Handed>>() == 0 } {
+            Vec::new()
+        } else {
+            textures.images().iter().map(|_| Slot::new(None)).collect()
+        };
         Ok(BorrowedTarget {
             textures: Some(textures),
             imports,
@@ -341,8 +351,15 @@ impl<B: RingBackend> BorrowedTarget<B> {
     /// slot the ring doesn't have, and as [`RingBackend::wait_for`] does,
     /// after which the next frame drawn into the slot waits for nothing.
     pub fn release(&mut self, gpu: &mut B::Gpu, slot: usize, consumer: ConsumerSync) -> Result<(), Error> {
+        if const { size_of::<Option<B::Wait>>() == 0 && size_of::<Option<B::Handed>>() == 0 } {
+            if slot >= self.imports.color.len() {
+                return Err(gfx_err!(InvalidArgument, "the ring has no such slot"));
+            }
+            let _ = self.ring.wait_for(gpu, consumer)?;
+            return Ok(());
+        }
         let Some(state) = self.slots.get_mut(slot) else {
-            return Err(Error::invalid_argument("the ring has no such slot"));
+            return Err(gfx_err!(InvalidArgument, "the ring has no such slot"));
         };
         state.forget(gpu);
         state.wait = self.ring.wait_for(gpu, consumer)?;
@@ -353,6 +370,9 @@ impl<B: RingBackend> BorrowedTarget<B> {
     /// end: the target lets go of what the slot's last frame handed over,
     /// and never draws into the texture again.
     pub fn discard(&mut self, gpu: &mut B::Gpu, slot: usize) {
+        if const { size_of::<Option<B::Wait>>() == 0 && size_of::<Option<B::Handed>>() == 0 } {
+            return;
+        }
         if let Some(state) = self.slots.get_mut(slot) {
             state.forget(gpu);
         }
@@ -373,22 +393,34 @@ impl<B: RingBackend> BorrowedTarget<B> {
     /// keeps its textures.
     pub fn replace(&mut self, gpu: &mut B::Gpu, textures: B::Textures) -> Result<GpuSync, Error> {
         let Some(current) = &self.textures else {
-            return Err(Error::invalid_state("the ring let go of its textures"));
+            return Err(gfx_err!(InvalidState, "the ring let go of its textures"));
         };
         if textures.images().len() != current.images().len() {
-            return Err(Error::invalid_argument("a ring keeps its depth"));
+            return Err(gfx_err!(InvalidArgument, "a ring keeps its depth"));
         }
         self.ring.check_replacement(current, &textures)?;
         let mut imports = Imports::new::<B>(gpu, &textures)?;
-        let kept: Vec<Option<usize>> = current
-            .images()
-            .iter()
-            .map(|old| textures.images().iter().position(|image| B::Textures::same_image(old, image)))
-            .collect();
+        if const { size_of::<Option<B::Wait>>() == 0 && size_of::<Option<B::Handed>>() == 0 } {
+            let sync = match self.end_work(gpu) {
+                Ok(sync) => sync,
+                Err(error) => {
+                    imports.tear_down(gpu);
+                    return Err(error);
+                }
+            };
+            std::mem::replace(&mut self.imports, imports).tear_down(gpu);
+            self.textures = Some(textures);
+            return Ok(sync);
+        }
+        let mut kept: Vec<Option<usize>> = Vec::with_capacity(current.images().len());
+        for old in current.images() {
+            kept.push(textures.images().iter().position(|image| B::Textures::same_image(old, image)));
+        }
         // A texture that the new ring has again keeps its wait for its
         // next frame, unless a pass of the frame begun on it took it.
-        for (slot, _) in self.slots.iter_mut().zip(&kept).filter(|(_, kept)| kept.is_some()) {
-            if slot.detach(gpu)
+        for (slot, k) in self.slots.iter_mut().zip(&kept) {
+            if k.is_some()
+                && slot.detach(gpu)
                 && let Some(wait) = slot.wait.take()
             {
                 B::waited(gpu, wait);
@@ -402,7 +434,10 @@ impl<B: RingBackend> BorrowedTarget<B> {
             }
         };
         std::mem::replace(&mut self.imports, imports).tear_down(gpu);
-        let mut slots: Vec<Slot<B>> = textures.images().iter().map(|_| Slot::new(None)).collect();
+        let mut slots: Vec<Slot<B>> = Vec::with_capacity(textures.images().len());
+        for _ in textures.images() {
+            slots.push(Slot::new(None));
+        }
         for (mut slot, kept) in std::mem::take(&mut self.slots).into_iter().zip(kept) {
             match kept.and_then(|index| slots.get_mut(index)) {
                 Some(next) => {
@@ -431,11 +466,15 @@ impl<B: RingBackend> BorrowedTarget<B> {
     /// work or make the sync. It keeps its textures then.
     pub fn release_textures(&mut self, gpu: &mut B::Gpu) -> Result<GpuSync, Error> {
         if self.textures.is_none() {
-            return Err(Error::invalid_state("the ring let go of its textures"));
+            return Err(gfx_err!(InvalidState, "the ring let go of its textures"));
         }
         let sync = self.end_work(gpu)?;
-        for mut slot in std::mem::take(&mut self.slots) {
-            slot.forget(gpu);
+        if const { size_of::<Option<B::Wait>>() == 0 && size_of::<Option<B::Handed>>() == 0 } {
+            self.slots.clear();
+        } else {
+            for mut slot in std::mem::take(&mut self.slots) {
+                slot.forget(gpu);
+            }
         }
         self.imports.tear_down(gpu);
         self.textures = None;
@@ -448,17 +487,19 @@ impl<B: RingBackend> BorrowedTarget<B> {
     /// for: a pass that drew took the wait into the submit, which the wait
     /// outlives, and a frame that drew nothing waits for no host.
     fn end_work(&mut self, gpu: &mut B::Gpu) -> Result<GpuSync, Error> {
-        for slot in self.slots.iter_mut().filter(|slot| slot.attached.is_some()) {
-            slot.forget(gpu);
+        if const { size_of::<Option<B::Wait>>() > 0 || size_of::<Option<B::Handed>>() > 0 } {
+            for slot in self.slots.iter_mut().filter(|slot| slot.attached.is_some()) {
+                slot.forget(gpu);
+            }
         }
         if let Some(textures) = &self.textures {
             let _ = self.ring.prepare_submit(gpu, textures, None);
         }
         self.ring.signal_after_next_submit(gpu);
         let wait = self.producer == SyncKind::CpuComplete;
-        gpu.flush(wait).map_err(|error| Error::failed(format!("Submitting a ring's frames failed: {error}")))?;
+        gpu.flush(wait).map_err(|error| gfx_fmt!(Failed, "Submitting a ring's frames failed: {error}"))?;
         let (sync, handed) =
-            self.producer_sync(gpu).ok_or_else(|| Error::failed("Making the sync of a ring's frames failed"))?;
+            self.producer_sync(gpu).ok_or_else(|| gfx_err!(Failed, "Making the sync of a ring's frames failed"))?;
         if let Some(old) = std::mem::replace(&mut self.handed, handed) {
             B::release_handed(gpu, old);
         }
@@ -489,7 +530,8 @@ impl<B: RingBackend> FrameTarget for BorrowedTarget<B> {
             && let Some(wait) = &state.wait
         {
             if let Err(error) = B::wait_before_using(gpu, image.color, wait) {
-                tracing::error!(target: log_target::RENDER, error = %error, "Waiting for the host's reads failed");
+                let _ = &error;
+                crate::gfx_log_error!(target: log_target::RENDER, error = %error, "Waiting for the host's reads failed");
             }
             state.attached = Some(image.color);
         }
@@ -506,7 +548,7 @@ impl<B: RingBackend> FrameTarget for BorrowedTarget<B> {
         if let Some(textures) = &self.textures
             && !self.ring.prepare_submit(gpu, textures, Some(slot))
         {
-            return Err(Error::failed("Preparing a ring's frame for submission failed"));
+            return Err(gfx_err!(Failed, "Preparing a ring's frame for submission failed"));
         }
         // What no pass took yet, such as where the frame drew nothing.
         B::take_waits_into_next_submit(gpu, color);
@@ -520,11 +562,11 @@ impl<B: RingBackend> FrameTarget for BorrowedTarget<B> {
             B::waited(gpu, wait);
         }
         if let Err(error) = submitted {
-            tracing::error!(target: log_target::RENDER, error = %error, "Submitting a borrowed texture's frame failed");
-            return Err(Error::failed(format!("Submitting a borrowed texture's frame failed: {error}")));
+            crate::gfx_log_error!(target: log_target::RENDER, error = %error, "Submitting a borrowed texture's frame failed");
+            return Err(gfx_fmt!(Failed, "Submitting a borrowed texture's frame failed: {error}"));
         }
         let Some((sync, handed)) = self.producer_sync(gpu) else {
-            return Err(Error::failed("Making the sync of a ring's frame failed"));
+            return Err(gfx_err!(Failed, "Making the sync of a ring's frame failed"));
         };
         if let Some(handed) = handed
             && let Some(state) = self.slots.get_mut(slot)
@@ -539,14 +581,17 @@ impl<B: RingBackend> FrameTarget for BorrowedTarget<B> {
     /// far, and destroys the imports and the ring's objects once the frames
     /// drawn so far are done, without blocking.
     fn tear_down(&mut self, gpu: &mut B::Gpu) {
-        for mut slot in std::mem::take(&mut self.slots) {
-            slot.forget(gpu);
-        }
-        if let Some(handed) = self.handed.take() {
-            B::release_handed(gpu, handed);
+        if const { size_of::<Option<B::Wait>>() > 0 || size_of::<Option<B::Handed>>() > 0 } {
+            for mut slot in std::mem::take(&mut self.slots) {
+                slot.forget(gpu);
+            }
+            if let Some(handed) = self.handed.take() {
+                B::release_handed(gpu, handed);
+            }
         }
         if let Err(error) = gpu.flush(false) {
-            tracing::error!(
+            let _ = &error;
+            crate::gfx_log_error!(
                 target: log_target::RENDER,
                 error = %error, "Submitting the frames before a borrowed target's deletion failed"
             );
@@ -568,11 +613,13 @@ impl<B: RingBackend> Drop for BorrowedTarget<B> {
         if !self.torn_down {
             self.ring.wait_for_frames("borrowed target deletion");
         }
-        for slot in self.slots.drain(..) {
-            if slot.attached.is_none()
-                && let Some(wait) = slot.wait
-            {
-                B::forget(wait);
+        if const { size_of::<Option<B::Wait>>() > 0 } {
+            for slot in self.slots.drain(..) {
+                if slot.attached.is_none()
+                    && let Some(wait) = slot.wait
+                {
+                    B::forget(wait);
+                }
             }
         }
     }

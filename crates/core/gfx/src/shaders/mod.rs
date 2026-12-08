@@ -4,7 +4,9 @@
 
 pub mod bindings;
 pub mod block;
+pub mod helpers;
 pub mod layer_ubo;
+pub mod minify;
 pub mod program;
 pub mod program_parameters;
 pub mod source;

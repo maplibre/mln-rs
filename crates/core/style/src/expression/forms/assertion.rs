@@ -1,21 +1,26 @@
+#[cfg(not(target_arch = "wasm32"))]
 use std::borrow::Cow;
 
 use crate::conversion::Convertible;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::expression::functions::builtin::{feature_value_type_name, read_feature};
 use crate::expression::parse::{ParseResult, ParsingContext};
-use crate::expression::type_::{self, Type, check_subtype};
+use crate::expression::type_::{self, Type, is_subtype};
 use crate::expression::value::{Value, type_of};
-use crate::expression::{EvalResult, EvaluationContext, EvaluationError, EvaluationResult, Expr, Node, Output};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::expression::{EvalResult, Output};
+use crate::expression::{EvaluationContext, EvaluationError, EvaluationResult, Expr, Node};
 use crate::feature::Value as FeatureValue;
 
 /// `["number", ...]` and the other type assertions: the first input whose
 /// value has the type, or an error.
-#[derive(Clone, PartialEq, mln_wire::Wire)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Assertion {
     ty: Type,
     inputs: Box<[Expr]>,
     /// Whether each input has the asserted type, so its typed evaluation
     /// needs no check.
+    #[cfg(not(target_arch = "wasm32"))]
     typed: Box<[bool]>,
 }
 
@@ -32,8 +37,14 @@ fn assertion_type(name: &str) -> Option<Type> {
 impl Assertion {
     pub(crate) fn new_expr(ty: Type, inputs: Vec<Expr>) -> Expr {
         debug_assert!(!inputs.is_empty(), "Assertion without inputs");
+        #[cfg(not(target_arch = "wasm32"))]
         let typed = inputs.iter().map(|input| input.ty() == ty).collect();
-        Expr::new(Node::Assertion(Box::new(Assertion { ty, inputs: inputs.into(), typed })))
+        Expr::new(Node::Assertion(Box::new(Assertion {
+            ty,
+            inputs: inputs.into(),
+            #[cfg(not(target_arch = "wasm32"))]
+            typed,
+        })))
     }
 
     pub(crate) fn ty(&self) -> &Type {
@@ -44,46 +55,49 @@ impl Assertion {
         &self.inputs
     }
 
-    pub(crate) fn parse(value: &Convertible<'_>, ctx: &mut ParsingContext) -> ParseResult {
+    pub(crate) fn parse(ty: Option<Type>, value: &Convertible<'_>, ctx: &mut ParsingContext) -> ParseResult {
         let length = value.array_length();
 
         if length < 2 {
-            ctx.error("Expected at least one argument.".to_owned());
+            ctx.error_str(crate::error::diag_str!("invalid expression", "Expected at least one argument."));
             return None;
         }
 
         let mut i = 1;
-
-        let Some(name) = value.array_member(0).to_string() else {
-            ctx.error("Expected the assertion name to be a string.".to_owned());
-            return None;
-        };
-        let ty = if name == "array" {
-            let item_type;
-            if length > 2 {
+        let ty = if let Some(ty) = ty {
+            ty
+        } else {
+            let item_type = if length > 2 {
                 let item_type_name = value.array_member(1).to_string();
                 let it = item_type_name.as_deref().and_then(assertion_type);
-                match it {
-                    Some(t) if t != Type::Object => item_type = t,
-                    _ => {
-                        ctx.error_at(
-                            r#"The item type argument of "array" must be one of string, number, boolean"#.to_owned(),
-                            1,
-                        );
-                        return None;
-                    }
-                }
+                let Some(t) = it.filter(|t| *t != Type::Object) else {
+                    ctx.error_str_at(
+                        crate::error::diag_str!(
+                            "invalid expression",
+                            r#"The item type argument of "array" must be one of string, number, boolean"#
+                        ),
+                        1,
+                    );
+                    return None;
+                };
                 i += 1;
+                t
             } else {
-                item_type = Type::Value;
-            }
+                Type::Value
+            };
 
             let mut n = None;
             if length > 3 {
                 let m = value.array_member(2);
                 let num = m.to_number();
                 if !m.is_undefined() && num.is_none_or(|v| v < 0.0 || v != v.floor()) {
-                    ctx.error_at(r#"The length argument to "array" must be a positive integer literal."#.to_owned(), 2);
+                    ctx.error_str_at(
+                        crate::error::diag_str!(
+                            "invalid expression",
+                            r#"The length argument to "array" must be a positive integer literal."#
+                        ),
+                        2,
+                    );
                     return None;
                 }
                 if let Some(num) = num {
@@ -93,21 +107,9 @@ impl Assertion {
             }
 
             type_::Array::with_n(item_type, n).into()
-        } else {
-            let Some(ty) = assertion_type(&name) else {
-                ctx.error(format!("Unknown assertion type {name}."));
-                return None;
-            };
-            ty
         };
 
-        let mut parsed = Vec::with_capacity(length - 1);
-        while i < length {
-            let input = ctx.parse(&value.array_member(i), i, Some(Type::Value), None)?;
-            parsed.push(input);
-            i += 1;
-        }
-
+        let parsed = ctx.parse_args(value, i, &Type::Value)?;
         Some(Assertion::new_expr(ty, parsed))
     }
 
@@ -116,7 +118,7 @@ impl Assertion {
         let mut mismatch = Value::Null;
         for input in &self.inputs {
             let value = input.evaluate(params)?;
-            if check_subtype(&self.ty, &type_of(&value)).is_ok() {
+            if is_subtype(&self.ty, &type_of(&value)) {
                 return Ok(value);
             }
             mismatch = value;
@@ -128,16 +130,15 @@ impl Assertion {
         EvaluationError::type_mismatch(&self.ty, value)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn mismatch_type(&self, found: &str) -> EvaluationError {
-        EvaluationError::new(format!(
-            "Expected value to be of type {}, but found {found} instead.",
-            type_::to_string(&self.ty)
-        ))
+        EvaluationError::expected_type(&type_::to_string(&self.ty), found)
     }
 
     /// The typed evaluations: an input of the asserted type evaluates typed,
     /// and a feature accessor (`["get", k]`, `["id"]`, `["feature-state", k]`,
     /// `["global-state", k]`) is read without building a value first.
+    #[cfg(not(target_arch = "wasm32"))]
     fn eval_typed<'e, T: Output<'e>>(&'e self, params: &EvaluationContext<'_>) -> EvalResult<T> {
         let Some(last_idx) = self.inputs.len().checked_sub(1) else {
             return Err(self.mismatch(&Value::Null));
@@ -158,7 +159,7 @@ impl Assertion {
                 continue;
             }
             let value = input.evaluate(params)?;
-            if check_subtype(&self.ty, &type_of(&value)).is_ok() {
+            if is_subtype(&self.ty, &type_of(&value)) {
                 return T::from_value(value);
             }
             if is_last {
@@ -168,21 +169,22 @@ impl Assertion {
         Err(self.mismatch(&Value::Null))
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn eval_num(&self, params: &EvaluationContext<'_>) -> EvalResult<f64> {
         self.eval_typed(params)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn eval_bool(&self, params: &EvaluationContext<'_>) -> EvalResult<bool> {
         self.eval_typed(params)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn eval_str<'e>(&'e self, params: &EvaluationContext<'_>) -> EvalResult<Cow<'e, str>> {
         self.eval_typed(params)
     }
 
-    pub(crate) fn serialize(&self) -> FeatureValue {
-        let mut serialized = vec![FeatureValue::String(self.operator().to_owned())];
-
+    pub(crate) fn serialize_args(&self, serialized: &mut Vec<FeatureValue>) {
         if let Type::Array(array) = &self.ty
             && matches!(array.item_type, Type::String | Type::Number | Type::Boolean)
         {
@@ -197,8 +199,6 @@ impl Assertion {
         for input in &self.inputs {
             serialized.push(input.serialize());
         }
-
-        FeatureValue::Array(serialized)
     }
 
     pub(crate) fn operator(&self) -> &'static str {

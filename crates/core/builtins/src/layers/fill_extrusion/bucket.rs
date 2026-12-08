@@ -5,17 +5,16 @@ use std::f64::consts::PI;
 
 use mln_engine::camera::View;
 use mln_engine::geo::constants::{EARTH_RADIUS_M, M2PI};
-use mln_engine::layer::binders::{
-    CrossFadedPaintPropertyBinder, LayerBinders, PaintBinders, PaintPropertyBinder, PatternLayerMap,
-};
+#[cfg(not(target_family = "wasm"))]
+use mln_engine::layer::binders::PaintBinders;
+use mln_engine::layer::binders::{CrossFadedPaintPropertyBinder, LayerBinders, PaintPropertyBinder, PatternLayerMap};
 use mln_engine::layer::{Bucket, BuildCx, EvaluatedLayer, GeometryVec, Upload};
 use mln_engine::tile::geometry_tile_data::limit_holes;
 use mln_style::PropertyEvaluationParameters;
 use mln_style::constants::EXTENT;
-use mln_style::crs::WorldMapping;
 use mln_style::expression::Image;
 use mln_style::feature::{GeometryCollection, GeometryCoordinates, GeometryTileFeature, classify_rings};
-use mln_style::geometry::{FeatureType, Point};
+use mln_style::geometry::Point;
 use mln_style::layers::FillExtrusion;
 use mln_style::layers::fill_extrusion_layer_properties::{FillExtrusionLayoutProperties, FillExtrusionPaintProperties};
 use mln_style::property::evaluated::Evaluated;
@@ -26,6 +25,7 @@ use mln_style::types::LightAnchorType;
 
 use super::elevation::{FillExtrusionColorBinder, add_elevation_colors};
 use super::rings::{is_boundary_edge, is_entirely_outside, round_polygon_corners};
+#[cfg(not(target_family = "wasm"))]
 use crate::layers::fill_extrusion::layer::instanced_walls;
 use crate::layers::pattern_layout::PatternLayoutSpec;
 use crate::layers::segments::{Indexed, MAX_SEGMENT_VERTICES, SegmentBase};
@@ -56,10 +56,9 @@ mln_engine::vertex_attributes!(FillExtrusionLayoutVertex { a1 => "pos": Short2, 
 /// The point an extrusion of `polygon` stands on over terrain: the floored
 /// mean of the vertices of its rings, holes too, each ring's closing vertex
 /// left out.
-pub(crate) fn polygon_centroid<R: AsRef<[Point<i16>]>>(polygon: &[R]) -> [i16; 2] {
+pub(crate) fn polygon_centroid(polygon: &[GeometryCoordinates]) -> [i16; 2] {
     let (mut x, mut y, mut count) = (0i64, 0i64, 0i64);
     for ring in polygon {
-        let ring = ring.as_ref();
         let closed = ring.len() > 1 && ring.first() == ring.last();
         for p in &ring[..ring.len() - usize::from(closed)] {
             x += i64::from(p.x);
@@ -78,6 +77,7 @@ pub(crate) type FillExtrusionStaticVertex = [i16; 2];
 /// A corner of a wall drawn without instancing, and the outline vertex the
 /// wall starts at. A wall reads the next outline vertex four corners
 /// further on.
+#[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 pub(crate) struct FillExtrusionWallVertex {
@@ -90,18 +90,22 @@ pub(crate) use mln_engine::draw::EvaluatedLight;
 /// The quads of the walls of `vertices`: each vertex with each corner of the
 /// static quad, in its order. The quad of the wall from a vertex is its four
 /// corners, and the next four are the next vertex's.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn wall_quad_vertices(vertices: &[FillExtrusionLayoutVertex]) -> Vec<FillExtrusionWallVertex> {
     let corners = crate::layers::fill_extrusion::fill_extrusion_vertices();
-    let quads: Vec<FillExtrusionWallVertex> = vertices
-        .iter()
-        .flat_map(|&vertex| corners.iter().map(move |&corner| FillExtrusionWallVertex { corner, vertex }))
-        .collect();
+    let mut quads = Vec::with_capacity(vertices.len() * corners.len());
+    for &vertex in vertices {
+        for &corner in &corners {
+            quads.push(FillExtrusionWallVertex { corner, vertex });
+        }
+    }
     quads
 }
 
 /// The paint values of the quads of `wall_quad_vertices`: those of each of
 /// the first `walls` vertices in `paint`, `stride` bytes each, for each
 /// corner of its wall.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn wall_quad_paint(paint: &[u8], stride: usize, walls: usize) -> Vec<u8> {
     let mut values = Vec::with_capacity(4 * stride * walls);
     if stride > 0 {
@@ -114,8 +118,11 @@ pub(crate) fn wall_quad_paint(paint: &[u8], stride: usize, walls: usize) -> Vec<
     values
 }
 
-#[derive(Clone, mln_wire::Wire)]
+#[derive(Default, mln_wire::Wire)]
+#[wire(default)]
 pub(crate) struct FillExtrusionBucket {
+    /// Only read while extruding features on the layout worker.
+    #[wire(skip)]
     pub(crate) layout: FillExtrusionLayoutProperties<PossiblyEvaluated>,
 
     pub(crate) vertices: GeometryVec<FillExtrusionLayoutVertex>,
@@ -128,6 +135,20 @@ pub(crate) struct FillExtrusionBucket {
     pub(crate) subdivision_granularity: SubdivisionGranularitySetting,
 
     pub(crate) paint_property_binders: LayerBinders<FillExtrusionBinders>,
+}
+
+impl Clone for FillExtrusionBucket {
+    fn clone(&self) -> Self {
+        FillExtrusionBucket {
+            layout: FillExtrusionLayoutProperties::default(),
+            vertices: self.vertices.clone(),
+            centroids: self.centroids.clone(),
+            triangles: self.triangles.clone(),
+            triangle_segments: self.triangle_segments.clone(),
+            subdivision_granularity: self.subdivision_granularity,
+            paint_property_binders: self.paint_property_binders.clone(),
+        }
+    }
 }
 
 /// The tile units in a meter at the center of `tile`, the scale that
@@ -145,40 +166,37 @@ pub(crate) fn tile_units_per_meter(tile: &CanonicalTileID) -> f64 {
 /// normals weighted by their lengths. At a sharper turn, or next to an edge
 /// that `has_wall` rejects, each wall keeps its own (`None`). A closed ring's
 /// first and last vertex join its last and first wall.
-fn shared_wall_normals(
-    ring: &[Point<i16>],
-    has_wall: impl Fn(Point<i16>, Point<i16>) -> bool,
-) -> Vec<Option<Point<f64>>> {
+fn shared_wall_normals(ring: &[Point<i16>]) -> Vec<Option<Point<f64>>> {
     let n = ring.len();
     // The normal of the wall from vertex i to vertex i + 1, as long as it.
-    let perps: Vec<Option<Point<f64>>> = ring
-        .windows(2)
-        .map(|edge| {
-            has_wall(edge[0], edge[1]).then(|| {
-                Point::new(-(f64::from(edge[1].y) - f64::from(edge[0].y)), f64::from(edge[1].x) - f64::from(edge[0].x))
-            })
-        })
-        .collect();
+    let mut perps = Vec::with_capacity(n.saturating_sub(1));
+    for edge in ring.windows(2) {
+        let perp = (edge[0] != edge[1] && !is_boundary_edge(edge[0], edge[1])).then(|| {
+            Point::new(-(f64::from(edge[1].y) - f64::from(edge[0].y)), f64::from(edge[1].x) - f64::from(edge[0].x))
+        });
+        perps.push(perp);
+    }
     let closed = n > 2 && ring[0] == ring[n - 1];
-    (0..n)
-        .map(|i| {
-            let incoming = if i > 0 {
-                perps[i - 1]
-            } else if closed {
-                perps[n - 2]
-            } else {
-                None
-            };
-            let outgoing = if i + 1 < n {
-                perps[i]
-            } else if closed {
-                perps[0]
-            } else {
-                None
-            };
-            let (a, b) = (incoming?, outgoing?);
+    let min_cos = mln_style::math::deg2rad(35.0).cos();
+    let mut normals = Vec::with_capacity(n);
+    for i in 0..n {
+        let incoming = if i > 0 {
+            perps[i - 1]
+        } else if closed {
+            perps[n - 2]
+        } else {
+            None
+        };
+        let outgoing = if i + 1 < n {
+            perps[i]
+        } else if closed {
+            perps[0]
+        } else {
+            None
+        };
+        let normal = incoming.zip(outgoing).and_then(|(a, b)| {
             let (len_a, len_b) = (a.x.hypot(a.y), b.x.hypot(b.y));
-            if a.x * b.x + a.y * b.y < mln_style::math::deg2rad(35.0).cos() * len_a * len_b {
+            if a.x * b.x + a.y * b.y < min_cos * len_a * len_b {
                 None
             } else if len_a >= 2.0 * len_b {
                 Some(a)
@@ -187,8 +205,10 @@ fn shared_wall_normals(
             } else {
                 Some(Point::new(a.x + b.x, a.y + b.y))
             }
-        })
-        .collect()
+        });
+        normals.push(normal);
+    }
+    normals
 }
 
 /// The distance from `a` to `b`, cast to `u16` through a wider integer,
@@ -248,13 +268,12 @@ impl FillExtrusionBucket {
     /// the lines the tile was clipped at have no walls, and neither do rings
     /// in the tile's buffer, which the neighbouring tile draws. With rounded
     /// corners, the walls of an arc share their normals.
-    fn add_outline<R: AsRef<[Point<i16>]>>(&mut self, polygon: &[R]) {
+    fn add_outline(&mut self, polygon: &[GeometryCoordinates]) {
         let rounded = *self.layout.fill_extrusion_rounded_corner_distance.uniform() > 0.0;
         let vertices = self.vertices.get_mut();
         for ring in polygon {
-            let ring = ring.as_ref();
             let outside = is_entirely_outside(ring);
-            let normals = rounded.then(|| shared_wall_normals(ring, |a, b| a != b && !is_boundary_edge(a, b)));
+            let normals = rounded.then(|| shared_wall_normals(ring));
             let mut edge_distance: usize = 0;
             for (i, &p) in ring.iter().enumerate() {
                 let next = ring.get(i + 1).copied();
@@ -281,9 +300,9 @@ impl FillExtrusionBucket {
     /// Adds the walls and the roof of one polygon, an outer ring and its
     /// holes. The roof's vertices are the outline's, unless it is the
     /// globe's subdivided `roof`, which has vertices of its own.
-    fn add_polygon<R: AsRef<[Point<i16>]>>(
+    fn add_polygon(
         &mut self,
-        polygon: &[R],
+        polygon: &[GeometryCoordinates],
         roof: Option<&SubdividedPolygon>,
         tessellator: &mut Tessellator,
     ) {
@@ -296,7 +315,7 @@ impl FillExtrusionBucket {
         if let Some(roof) = roof {
             let roof_first = vertices.len();
             vertices.extend(roof.vertices.iter().map(|&p| roof_vertex(p)));
-            triangles.add(vertices, roof_first, roof.triangles.iter().copied());
+            triangles.add_slice(vertices, roof_first, &roof.triangles);
         } else {
             // A roof too large for a segment copies the vertices it
             // spreads over several, and copies of the outline's would
@@ -305,12 +324,16 @@ impl FillExtrusionBucket {
                 first
             } else {
                 let roof_first = vertices.len();
-                vertices.extend(polygon.iter().flat_map(|ring| ring.as_ref().iter().map(|&p| roof_vertex(p))));
+                for ring in polygon {
+                    for &p in ring {
+                        vertices.push(roof_vertex(p));
+                    }
+                }
                 roof_first
             };
             // Counter-clockwise.
-            let roof = tessellator.triangulate(polygon).iter().map(|&[a, b, c]| [a, c, b]);
-            triangles.add(vertices, roof_first, roof);
+            let roof = tessellator.triangulate_reversed(polygon);
+            triangles.add_slice(vertices, roof_first, roof);
         }
     }
 
@@ -330,12 +353,12 @@ impl FillExtrusionBucket {
         }
     }
 
-    /// The light of [`Self::light_position`] in the unit sphere's frame. On
-    /// the globe, the light falls on the map's center as it does on the flat
-    /// map: from the same direction in the frame of the sphere's surface
-    /// there, whose x points east, y south and z up.
-    pub(crate) fn globe_light_position(light: &EvaluatedLight, state: &View) -> [f32; 3] {
-        let [x, y, z] = Self::light_position(light, state).map(f64::from);
+    /// `light_position` in the unit sphere's frame. On the globe, the light
+    /// falls on the map's center as it does on the flat map: from the same
+    /// direction in the frame of the sphere's surface there, whose x points
+    /// east, y south and z up.
+    pub(crate) fn globe_light_position(light_position: [f32; 3], state: &View) -> [f32; 3] {
+        let [x, y, z] = light_position.map(f64::from);
         let center = state.center(mln_style::geo::WrapMode::Unwrapped);
         let (sin_lng, cos_lng) = center.longitude().to_radians().sin_cos();
         let (sin_lat, cos_lat) = center.latitude().to_radians().sin_cos();
@@ -388,8 +411,10 @@ impl FillExtrusionBucket {
             let granularity = self.subdivision_granularity.fill.granularity_for_zoom_level(canonical.z);
             let first = self.vertices.len();
             if granularity >= 2 {
-                let subdivided_rings: Vec<GeometryCoordinates> =
-                    polygon.iter().map(|ring| subdivide_vertex_line(ring, granularity, true)).collect();
+                let mut subdivided_rings = Vec::with_capacity(polygon.len());
+                for ring in polygon.iter() {
+                    subdivided_rings.push(subdivide_vertex_line(ring, granularity, true));
+                }
                 let roof = subdivide_polygon(&polygon, canonical, granularity, false, tessellator);
                 self.add_polygon(&subdivided_rings, Some(&roof), tessellator);
             } else {
@@ -404,13 +429,17 @@ impl Bucket for FillExtrusionBucket {
     fn upload(&mut self, up: &mut Upload<'_>) {
         // Walls that aren't instances of the static quad are quads of their
         // own, made of the vertices and paint values before those move.
+        #[cfg(not(target_family = "wasm"))]
         let walls = self.vertices.len().saturating_sub(1);
+        #[cfg(not(target_family = "wasm"))]
         let wall_quads = up.caps().is_some_and(|caps| !instanced_walls(caps));
+        #[cfg(not(target_family = "wasm"))]
         if wall_quads {
             up.derive(&self.vertices, wall_quad_vertices);
         }
         up.vec(&mut self.vertices);
         up.indexes(&mut self.triangles);
+        #[cfg(not(target_family = "wasm"))]
         if wall_quads {
             for binders in self.paint_property_binders.values() {
                 if !binders.depends_on_feature_state() {
@@ -443,26 +472,7 @@ impl PatternLayoutSpec for FillExtrusionLayoutSpec {
         &layer.paint.fill_extrusion_pattern
     }
 
-    fn draws(feature: &dyn GeometryTileFeature) -> bool {
-        // Only polygons have an area to extrude.
-        feature.feature_type() == FeatureType::Polygon
-    }
-
-    fn sorted(_leader: &EvaluatedLayer<FillExtrusion>) -> bool {
-        // Fill extrusions have no sort key.
-        false
-    }
-
-    fn sort_key(
-        _layout: &Self::Layout,
-        _feature: &dyn GeometryTileFeature,
-        _zoom: f64,
-        _canonical: &CanonicalTileID,
-        _world: &WorldMapping,
-    ) -> f32 {
-        // SortKeyPropertyType = void
-        0.0
-    }
+    const POLYGONS_ONLY: bool = true;
 
     fn create_bucket(layout: &Self::Layout, cx: &BuildCx<'_, FillExtrusion>) -> FillExtrusionBucket {
         FillExtrusionBucket::new(layout.clone(), cx.binders(), cx.subdivision_granularity())

@@ -21,10 +21,6 @@
 
 use std::borrow::Cow;
 
-#[cfg(target_family = "wasm")]
-use mln_wire::host_bytes::HostBytes;
-#[cfg(target_family = "wasm")]
-use mln_wire::payload::Payload;
 use mln_wire::payload::pod;
 
 use crate::draw::context::Context;
@@ -50,9 +46,6 @@ pub struct GeometryVec<T> {
 enum Data<T> {
     /// In memory.
     Vec(Vec<T>),
-    /// In the JS array it arrived in.
-    #[cfg(target_family = "wasm")]
-    Host(HostBytes),
     /// Moved out, `len` elements of it.
     Moved { len: usize },
 }
@@ -87,8 +80,6 @@ impl<T> GeometryVec<T> {
     pub fn len(&self) -> usize {
         match &self.data {
             Data::Vec(v) => v.len(),
-            #[cfg(target_family = "wasm")]
-            Data::Host(bytes) => bytes.len() / size_of::<T>(),
             Data::Moved { len } => *len,
         }
     }
@@ -126,22 +117,14 @@ impl<T: bytemuck::Pod> Data<T> {
     fn data(&self) -> Cow<'_, [T]> {
         match self {
             Data::Vec(v) => Cow::Borrowed(v),
-            #[cfg(target_family = "wasm")]
-            Data::Host(bytes) => Cow::Owned(bytes.to_pod_vec()),
             Data::Moved { .. } => Cow::Borrowed(&[]),
         }
     }
 
-    /// The data's vector, which replaces the data where it isn't in memory:
-    /// a copy of the JS array's, or an empty one where it moved out.
+    /// The data's vector, which replaces the data where it isn't in memory.
     fn vec_mut(&mut self) -> &mut Vec<T> {
         match self {
             Data::Vec(v) => v,
-            #[cfg(target_family = "wasm")]
-            host @ Data::Host(_) => {
-                *host = Data::Vec(host.data().into_owned());
-                host.vec_mut()
-            }
             moved @ Data::Moved { .. } => {
                 *moved = Data::Vec(Vec::new());
                 moved.vec_mut()
@@ -160,8 +143,6 @@ impl<T: bytemuck::Pod> GeometryVec<T> {
     fn store_vertices(&mut self, context: &mut Context) -> VertexBuffer {
         match self.take() {
             Data::Vec(v) => context.add_vertices(v),
-            #[cfg(target_family = "wasm")]
-            Data::Host(bytes) => context.add_host_vertices::<T>(bytes),
             Data::Moved { .. } => context.add_vertices(Vec::<T>::new()),
         }
     }
@@ -172,8 +153,6 @@ impl GeometryVec<u16> {
     fn indexes(&mut self) -> Indexes {
         match self.take() {
             Data::Vec(v) => Indexes::new(v),
-            #[cfg(target_family = "wasm")]
-            Data::Host(bytes) => Indexes::from_host(bytes),
             Data::Moved { .. } => Indexes::new(Vec::new()),
         }
     }
@@ -192,20 +171,21 @@ impl<T> From<Vec<T>> for GeometryVec<T> {
 }
 
 /// As the plain values' bytes (`payload::pod`). Workers send buckets before
-/// the render thread moves anything out. A payload the host kept in JS
-/// stays there (`mln_wire::host_bytes`).
+/// the render thread moves anything out.
 impl<T: bytemuck::Pod> mln_wire::Wire for GeometryVec<T> {
+    #[inline(never)]
     fn write(&self, w: &mut mln_wire::Writer<'_>) {
         debug_assert!(!self.is_moved());
-        pod::write(&self.data(), w);
+        match &self.data {
+            Data::Vec(v) => mln_wire::payload::bytes::write(bytemuck::cast_slice(v), w),
+            Data::Moved { .. } => mln_wire::payload::bytes::write(&[], w),
+        }
     }
 
+    #[inline(never)]
     fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
-        Some(match pod::read_payload::<T>(r)? {
-            #[cfg(target_family = "wasm")]
-            Payload::Host(bytes) => GeometryVec::of(Data::Host(bytes)),
-            bytes => GeometryVec::new(bytemuck::pod_collect_to_vec(&bytes.into_vec())),
-        })
+        let bytes = pod::read_payload_sized(r, size_of::<T>())?;
+        Some(GeometryVec::new(bytemuck::pod_collect_to_vec(&bytes.into_vec())))
     }
 }
 
@@ -217,6 +197,7 @@ pub struct BucketGeometry {
     vertices: Kept<VertexBuffer>,
     indexes: Kept<IndexBuffer>,
     /// The vertices a layer made of a bucket's vector.
+    #[cfg(not(target_family = "wasm"))]
     derived: Kept<VertexBuffer>,
 }
 
@@ -238,6 +219,7 @@ impl BucketGeometry {
     pub(crate) fn shrink(&mut self) {
         self.vertices.shrink();
         self.indexes.shrink();
+        #[cfg(not(target_family = "wasm"))]
         self.derived.shrink();
     }
 }
@@ -279,11 +261,19 @@ impl<T> Kept<T> {
         if self.get(key).is_some() {
             return true;
         }
-        let Some(shared) = others.find_map(|other| other.get(key)) else {
-            return false;
-        };
-        self.insert(key, shared.clone());
-        true
+        #[cfg(all(target_family = "wasm", not(feature = "bench")))]
+        {
+            let _ = &mut others;
+            false
+        }
+        #[cfg(any(not(target_family = "wasm"), feature = "bench"))]
+        {
+            let Some(shared) = others.find_map(|other| other.get(key)) else {
+                return false;
+            };
+            self.insert(key, shared.clone());
+            true
+        }
     }
 
     fn shrink(&mut self) {
@@ -362,6 +352,7 @@ impl<'a> GeometryUpload<'a> {
     /// Keeps the vertices that `make` makes of the data of `vec`, a
     /// bucket's, for [`derived_vertices`], unless it or a copy has some.
     /// Before the data moves.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn derive_vertices<V: bytemuck::Pod, D: bytemuck::Pod>(
         &mut self,
         vec: &GeometryVec<V>,
@@ -380,9 +371,17 @@ impl<'a> GeometryUpload<'a> {
 /// keeps.
 #[must_use]
 pub fn derived_vertices<V>(geometry: &BucketGeometry, vec: &GeometryVec<V>) -> Option<VertexBuffer> {
-    let derived = geometry.derived.get(vec.key);
-    debug_assert!(derived.is_some(), "vertices that the bucket's upload didn't derive");
-    derived.cloned()
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let derived = geometry.derived.get(vec.key);
+        debug_assert!(derived.is_some(), "vertices that the bucket's upload didn't derive");
+        derived.cloned()
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (geometry, vec);
+        None
+    }
 }
 
 /// The vertices that a bucket's upload moved `vec`, one of its vectors,

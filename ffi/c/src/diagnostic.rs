@@ -46,8 +46,17 @@ pub(crate) unsafe fn write(diagnostic: *mut mln_diagnostic, message: &str) {
     reason = "the generated stub of a function that reports a diagnostic calls it, and no such function is a stub today"
 )]
 pub(crate) unsafe fn unsupported(diagnostic: *mut mln_diagnostic, function: &str) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = function;
+        // SAFETY: the caller's contract.
+        unsafe { write(diagnostic, "unsupported") };
+    }
+    #[cfg(not(target_family = "wasm"))]
     // SAFETY: the caller's contract.
-    unsafe { write(diagnostic, &format!("{function} is not implemented")) };
+    unsafe {
+        write(diagnostic, &format!("{function} is not implemented"));
+    };
     MLN_STATUS_UNSUPPORTED
 }
 

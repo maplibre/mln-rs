@@ -1,57 +1,237 @@
 //! The browser build: what a wasm instance needs to run mln-rs in a
-//! browser, on the model of examples/web: wasm32-unknown-unknown without
-//! atomics, one instance per Web Worker, each with its own memory and one
-//! thread.
+//! browser (`wasm32-unknown-unknown` without atomics, single-threaded).
 //!
-//! - [`pump`]: the instance's work on its own event loop. Its queues and
-//!   pools wake it, and it runs them in slices of a few milliseconds, each a
-//!   task of its own, so that input, worker replies and animation frames
-//!   get in between.
-//! - [`tile_workers`]: the map side of tile workers in other Web Workers,
-//!   for `mln_engine`'s `RemoteWorkers`, over a `MessagePort` to each.
-//! - [`tile_worker`]: the side of a Web Worker that runs tile workers, one
-//!   `TileWorkerHost` per port that a map connected. The app's module
-//!   exports its entry point, so that the Web Worker lays out with the
-//!   app's registrations.
+//! - [`pump`]: the instance's work on its own event loop. Its pool and timers
+//!   wake it, and it runs them in short slices so input, fetches, and
+//!   animation frames get in between.
 //! - [`shaper`]: the font-face shaper as a second module, which the map's
 //!   instance loads the first time a style declares font faces.
-//!
-//! The instance has no other threads, so a runtime's queue and pool, its
-//! network loading's queue and each render session's queue run on the
-//! thread that made them, in the slices of the instance's pump, which the
-//! queues and the pool wake. Nothing waits: a command runs in a later slice,
-//! never inside the call that sent it. Each session's renderer runs its
-//! tiles' jobs in Web Workers of the instance's own, and shapes font faces
-//! with the shaper module (the runtime's font-face engine) once a style
-//! declares them.
-//!
-//! JavaScript values stay on this thread with what owns them: the fetch
-//! preloads with the network loading's core, which the pump runs, and the
-//! canvases that a session's attach and surface changes hand its worker in
-//! the session's side here, until the worker takes them.
+//! - [`tile_workers`] / [`tile_worker`]: compatibility shims; tiles lay out
+//!   directly in-process on the runtime's time-sliced `Pool::local()`.
 
-mod frames;
 pub mod pump;
 pub mod shaper;
 pub mod tile_worker;
 pub mod tile_workers;
 
-use std::cell::Cell;
-use std::rc::Rc;
+use std::cell::UnsafeCell;
 use std::sync::Arc;
 
-use mln_engine::Registry;
-use mln_engine::exec::pool::Pool;
 use mln_engine::storage::OnlineFileSource;
 use mln_engine::storage::network_status::NetworkStatus;
-use mln_engine::worker::worker_codec::RemoteWorkers;
-use mln_style::hash::HashMap;
-use mln_style::time::Instant;
 pub use tile_workers::{WebWorkerPlugin, WebWorkerRegistryPlan, WebWorkerRegistryStep};
 
-use crate::log_target;
-use crate::render::{SessionId, SessionQueue};
-use crate::runtime::{CoreQueue, RuntimeCore};
+/// Single-threaded `RefCell` wrapper that implements `Send + Sync` on
+/// `wasm32-unknown-unknown` (no threads/atomics), avoiding `thread_local!` +
+/// `LocalTable` indirection for `!Send` browser state.
+#[expect(clippy::disallowed_types, reason = "single-threaded wasm32 cell with try_borrow_mut re-entrancy guard")]
+pub(crate) struct WasmRefCell<T>(std::cell::RefCell<T>);
+
+#[cfg(not(target_feature = "atomics"))]
+// SAFETY: wasm32-unknown-unknown without atomics has one thread.
+#[expect(unsafe_code, reason = "single-threaded wasm32 cell avoids thread_local! and LocalTable overhead")]
+unsafe impl<T> Send for WasmRefCell<T> {}
+#[cfg(not(target_feature = "atomics"))]
+// SAFETY: wasm32-unknown-unknown without atomics has one thread.
+#[expect(unsafe_code, reason = "single-threaded wasm32 cell avoids thread_local! and LocalTable overhead")]
+unsafe impl<T> Sync for WasmRefCell<T> {}
+
+impl<T> WasmRefCell<T> {
+    pub(crate) const fn new(value: T) -> Self {
+        #[expect(clippy::disallowed_types, reason = "single-threaded wasm32 cell")]
+        Self(std::cell::RefCell::new(value))
+    }
+
+    #[inline]
+    pub(crate) fn borrow(&self) -> std::cell::Ref<'_, T> {
+        self.0.borrow()
+    }
+
+    #[inline]
+    pub(crate) fn borrow_mut(&self) -> std::cell::RefMut<'_, T> {
+        self.0.borrow_mut()
+    }
+
+    #[inline]
+    pub(crate) fn try_borrow_mut(&self) -> Result<std::cell::RefMut<'_, T>, std::cell::BorrowMutError> {
+        self.0.try_borrow_mut()
+    }
+}
+
+/// Single-threaded write-once cell for `wasm32-unknown-unknown`, avoiding
+/// `std::sync::OnceLock` and `thread_local!` initialization overhead.
+pub(crate) struct WasmOnceCell<T>(UnsafeCell<Option<T>>);
+
+#[cfg(not(target_feature = "atomics"))]
+// SAFETY: wasm32-unknown-unknown without atomics has one thread.
+#[expect(unsafe_code, reason = "single-threaded wasm32 write-once cell avoids OnceLock overhead")]
+unsafe impl<T> Send for WasmOnceCell<T> {}
+#[cfg(not(target_feature = "atomics"))]
+// SAFETY: wasm32-unknown-unknown without atomics has one thread.
+#[expect(unsafe_code, reason = "single-threaded wasm32 write-once cell avoids OnceLock overhead")]
+unsafe impl<T> Sync for WasmOnceCell<T> {}
+
+impl<T> WasmOnceCell<T> {
+    pub(crate) const fn new() -> Self {
+        Self(UnsafeCell::new(None))
+    }
+
+    #[inline]
+    #[expect(unsafe_code, reason = "single-threaded wasm32 write-once cell")]
+    pub(crate) fn get(&self) -> Option<&T> {
+        // SAFETY: single-threaded wasm32; once set, value is never overwritten.
+        unsafe { (*self.0.get()).as_ref() }
+    }
+
+    #[inline]
+    #[expect(unsafe_code, reason = "single-threaded wasm32 write-once cell")]
+    pub(crate) fn set(&self, value: T) -> Result<(), T> {
+        // SAFETY: single-threaded wasm32; no concurrent access.
+        unsafe {
+            let slot = &mut *self.0.get();
+            if slot.is_some() {
+                return Err(value);
+            }
+            *slot = Some(value);
+            Ok(())
+        }
+    }
+
+    #[inline]
+    #[expect(unsafe_code, reason = "single-threaded wasm32 write-once cell")]
+    pub(crate) fn get_or_init(&self, init: fn() -> T) -> &T {
+        // SAFETY: single-threaded wasm32; `init` does not re-enter this cell,
+        // and once set, the value is never overwritten.
+        unsafe {
+            let slot = &mut *self.0.get();
+            if slot.is_none() {
+                *slot = Some(init());
+            }
+            match slot.as_ref() {
+                Some(v) => v,
+                None => core::hint::unreachable_unchecked(),
+            }
+        }
+    }
+}
+
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+let mc,pCb=null,tid=0,sm=null,se=null,shCb=null,b0=null,b1=null,uA=[],pR=null,pP=null;
+const F=[null],FF=[],u8=a=>new Uint8Array(a.buffer,a.byteOffset,a.byteLength);
+export function rtErr(v){const e=v===undefined?se:v;return e instanceof Error?e.message:typeof e==="string"?e:"js error";}
+export function rtPump(op,arg,val){
+if(op===0){pCb=val;try{mc=new MessageChannel();mc.port1.onmessage=()=>pCb(0);return 1;}catch(e){console.error(e);return 0;}}
+if(op===1){if(mc)mc.port2.postMessage(null);return 0;}
+if(op===2){if(tid)clearTimeout(tid);tid=setTimeout(()=>{tid=0;pCb(1);},arg);return 0;}
+if(op===3){if(tid){clearTimeout(tid);tid=0;}return 0;}
+if(op===4){console.error(val);globalThis.mlnPanic=val;return 0;}
+if(op===5){shCb=val;return 0;}
+if(op===6){try{const p=val();if(!(p instanceof Promise))throw new TypeError("not a Promise");p.then(m=>{sm=m;shCb(0);},e=>{se=e;shCb(1);});}catch(e){Promise.resolve().then(()=>{se=e;shCb(1);});}return 0;}
+if(op===7){uA.push(val);return 0;}
+if(op===8){val?.close?.();return 0;}
+try{val.dropInstance(arg>>>0);return 0;}catch(_){return 1;}}
+export function rtShOp(op,a,b,c,s,bytes){
+try{
+if(op===0){if(!sm){se="shaper unloaded";return -1;}const f=sm.openFace(a,bytes,b,c);if(!f)return 0;const i=FF.length?FF.pop():F.length;F[i]=f;return i;}
+const f=F[a];
+if(op===1){const r=f.glyphOf(String.fromCodePoint(b));return r==null?-1:r;}
+if(op===2){F[a]=null;FF.push(a);if(f)f.free();return 0;}
+if(op===3){b0=u8(f.shape(s.slice(c),b,s.slice(0,c)));return 1;}
+if(op===4){const r=f.rasterize(b);b0=u8(r[0]);b1=r[1];return 1;}
+if(op===5){const n=b*4,r=f.shapeBatch(s.slice(c),new Uint32Array(bytes.slice(0,n).buffer),bytes.subarray(n),s.slice(0,c));b0=u8(r[0]);b1=u8(r[1]);return 1;}
+const r=f.rasterizeSdfBatch(new Uint16Array(bytes.slice().buffer));b0=u8(r[0]);b1=r[1];return 1;
+}catch(e){se=e;return -2;}}
+export function rtShTake(w){const v=w?b1:b0;if(w)b1=null;else b0=null;return v||new Uint8Array(0);}
+export function cUp(f){const x=uA;uA=[];return f.apply(null,x);}
+export function cPlg(b,i,o,m,h,r,p){const s=m!=null?b.loadModule(i,m,o,new Uint8Array(r)):b.invoke(i,o,h,new Uint8Array(r),new Uint8Array(p));if(typeof s?.status!=='number')throw 0;if(m==null){pR=s.reply;pP=s.payload;}return s.status|0;}
+export function cTake(k){const v=k?pP:pR;if(k)pP=null;else pR=null;if(v==null)return new Uint8Array(0);if(!(v instanceof Uint8Array))throw 0;return v;}
+export function cRes(s,r,p,d){return{status:s,reply:r.length?new Uint8Array(r):null,payload:p.length?new Uint8Array(p):null,diagnostic:d||null};}
+"#)]
+extern "C" {
+    #[wasm_bindgen(js_name = rtErr)]
+    pub(crate) fn rt_err(v: &wasm_bindgen::JsValue) -> String;
+
+    #[wasm_bindgen(js_name = rtPump)]
+    pub(crate) fn rt_pump(op: u8, arg: i32, val: &wasm_bindgen::JsValue) -> i32;
+
+    #[wasm_bindgen(js_name = rtShOp)]
+    pub(crate) fn rt_sh_op(op: u8, a: u32, b: u32, c: u32, s: &str, bytes: &[u8]) -> i32;
+
+    #[wasm_bindgen(js_name = rtShTake)]
+    pub(crate) fn rt_sh_take(which: u8) -> Vec<u8>;
+
+    #[wasm_bindgen(catch, js_name = cUp)]
+    fn c_up(f: &wasm_bindgen::JsValue) -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>;
+
+    #[wasm_bindgen(catch, js_name = cPlg)]
+    fn c_plg(
+        bridge: &wasm_bindgen::JsValue,
+        instance_id: u32,
+        op_or_ver: u32,
+        module: &wasm_bindgen::JsValue,
+        handle: u64,
+        req: &[u8],
+        payload: &[u8],
+    ) -> Result<i32, wasm_bindgen::JsValue>;
+
+    #[wasm_bindgen(catch, js_name = cTake)]
+    fn c_take(slot: u8) -> Result<Vec<u8>, wasm_bindgen::JsValue>;
+
+    #[wasm_bindgen(js_name = cRes)]
+    fn c_res(status: i32, reply: &[u8], payload: &[u8], diag: &str) -> wasm_bindgen::JsValue;
+}
+
+/// Shared JavaScript bridge helpers for `mln-rs-c`, reusing `mln-rs-runtime`'s
+/// inline JS snippet so the shipped browser bundle avoids an extra snippet file.
+#[doc(hidden)]
+pub mod c_bridge {
+    use wasm_bindgen::JsValue;
+
+    #[inline]
+    pub fn push_arg(arg: &JsValue) {
+        let _ = super::rt_pump(7, 0, arg);
+    }
+
+    #[inline]
+    pub fn call_upcall(dispatcher: &JsValue) -> Result<JsValue, JsValue> {
+        super::c_up(dispatcher)
+    }
+
+    #[inline]
+    pub fn close_port(port: &JsValue) {
+        let _ = super::rt_pump(8, 0, port);
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn drop_plugin(bridge: &JsValue, instance_id: u32) -> bool {
+        super::rt_pump(9, instance_id as i32, bridge) == 0
+    }
+
+    #[inline]
+    pub fn plugin_call(
+        bridge: &JsValue,
+        instance_id: u32,
+        op_or_ver: u32,
+        module: &JsValue,
+        handle: u64,
+        req: &[u8],
+        payload: &[u8],
+    ) -> Result<i32, JsValue> {
+        super::c_plg(bridge, instance_id, op_or_ver, module, handle, req, payload)
+    }
+
+    #[inline]
+    pub fn take_plugin_bytes(slot: u8) -> Result<Vec<u8>, JsValue> {
+        super::c_take(slot)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn host_result(status: i32, reply: &[u8], payload: &[u8], diag: &str) -> JsValue {
+        super::c_res(status, reply, payload, diag)
+    }
+}
 
 /// Logs a panic's message to the console, and leaves it in the global
 /// `mlnPanic`, for the JavaScript that runs the instance: wasm32-unknown-unknown
@@ -60,31 +240,8 @@ use crate::runtime::{CoreQueue, RuntimeCore};
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = mlnWebSetPanicHook)]
 pub fn set_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
-        let message = wasm_bindgen::JsValue::from_str(&info.to_string());
-        web_sys::console::error_1(&message);
-        let _ = js_sys::Reflect::set(&js_sys::global(), &wasm_bindgen::JsValue::from_str("mlnPanic"), &message);
+        let _ = rt_pump(4, 0, &wasm_bindgen::JsValue::from_str(&info.to_string()));
     }));
-}
-
-/// Runs a runtime's `queue` with its `core` in the pump's slices until the
-/// queue stops, and with it its `pool`'s tasks.
-pub(crate) fn drive(pool: &Pool, queue: CoreQueue, mut core: Option<RuntimeCore>) {
-    queue.set_waker(Some(pump::waker()));
-    pool.set_waker(Some(pump::waker()));
-    let mut tasks = Some(pump::add_pool(pool.clone()));
-    pump::add_timed(move |deadline| {
-        pump::run_queue(&queue, &mut core, deadline);
-        let stopped = queue.is_stopped() && !queue.has_pending();
-        if stopped {
-            queue.close();
-            drop(core.take());
-            drop(tasks.take());
-        } else {
-            wake_for_timed(&queue);
-        }
-        !stopped
-    })
-    .detach();
 }
 
 /// Asks the pump for a slice once `queue`'s earliest timed task is due.
@@ -117,173 +274,4 @@ pub(crate) fn online(network: Arc<NetworkStatus>, fetch_preloads: Option<js_sys:
     })
     .detach();
     online
-}
-
-/// How a core worker session's queue runs on this thread.
-struct SessionLoop {
-    run: Box<dyn Fn(Option<Instant>)>,
-    running: Cell<bool>,
-}
-
-/// What this thread holds of a session: how a core worker's queue runs,
-/// which [`run_session_now`] finds by the session's id, and the canvases
-/// that the session's attach and surface changes hand its worker, until it
-/// takes them.
-#[derive(Default)]
-struct SessionSide {
-    run: Option<Rc<SessionLoop>>,
-    canvases: HashMap<u64, wasm_bindgen::JsValue>,
-}
-
-/// The sessions' sides on this thread, by the session's id.
-#[derive(Default)]
-struct Sessions {
-    sides: HashMap<SessionId, SessionSide>,
-    /// The key of the next canvas handed to a session.
-    next_canvas: u64,
-}
-
-impl Sessions {
-    /// Drops `id`'s side once it holds nothing.
-    fn prune(&mut self, id: SessionId) {
-        if self.sides.get(&id).is_some_and(|side| side.run.is_none() && side.canvases.is_empty()) {
-            self.sides.remove(&id);
-        }
-    }
-}
-
-thread_local! {
-    #[expect(clippy::disallowed_types, reason = "thread-local !Send browser render session map on single-threaded wasm32")]
-    static SESSIONS: std::cell::RefCell<Sessions> = std::cell::RefCell::default();
-}
-
-/// Runs `f` with the sessions' sides, unless this thread is ending. `f`
-/// must not call out of this module.
-fn with_sessions<R>(f: impl FnOnce(&mut Sessions) -> R) -> Option<R> {
-    SESSIONS.try_with(|sessions| f(&mut sessions.borrow_mut())).ok()
-}
-
-/// A canvas handed to a session's worker: its key in the session's side,
-/// where it waits on this thread until the worker [`take`](Self::take)s it
-/// or this drops.
-pub(crate) struct HandedCanvas {
-    session: SessionId,
-    key: u64,
-}
-
-/// Hands `canvas` to the worker of session `session`, which runs on this
-/// thread.
-pub(crate) fn hand_canvas(session: SessionId, canvas: wasm_bindgen::JsValue) -> HandedCanvas {
-    let key = with_sessions(|sessions| {
-        let key = sessions.next_canvas;
-        sessions.next_canvas += 1;
-        sessions.sides.entry(session).or_default().canvases.insert(key, canvas);
-        key
-    });
-    // A thread that is ending hands nothing over: the key names no canvas.
-    HandedCanvas { session, key: key.unwrap_or(u64::MAX) }
-}
-
-impl HandedCanvas {
-    /// The canvas, unless this thread is ending.
-    pub(crate) fn take(self) -> Option<wasm_bindgen::JsValue> {
-        self.remove()
-    }
-
-    fn remove(&self) -> Option<wasm_bindgen::JsValue> {
-        with_sessions(|sessions| {
-            let canvas = sessions.sides.get_mut(&self.session)?.canvases.remove(&self.key);
-            sessions.prune(self.session);
-            canvas
-        })
-        .flatten()
-    }
-}
-
-impl Drop for HandedCanvas {
-    fn drop(&mut self) {
-        drop(self.remove());
-    }
-}
-
-/// Runs a core worker session in the pump's slices until its `queue`
-/// stops, with `run` once per slice, and lets [`run_session_now`] run it too.
-pub(crate) fn drive_session(id: SessionId, queue: SessionQueue, run: impl Fn(Option<Instant>) + 'static) {
-    queue.set_waker(Some(pump::waker()));
-    let session = Rc::new(SessionLoop { run: Box::new(run), running: Cell::new(false) });
-    with_sessions(|sessions| sessions.sides.entry(id).or_default().run = Some(Rc::clone(&session)));
-    pump::add_timed(move |deadline| {
-        run_session(&session, Some(deadline));
-        let stopped = queue.is_stopped() && !queue.has_pending();
-        if stopped {
-            with_sessions(|sessions| {
-                if let Some(side) = sessions.sides.get_mut(&id) {
-                    side.run = None;
-                }
-                sessions.prune(id);
-            });
-        } else {
-            wake_for_timed(&queue);
-        }
-        !stopped
-    })
-    .detach();
-}
-
-fn run_session(session: &SessionLoop, deadline: Option<Instant>) {
-    if !session.running.replace(true) {
-        (session.run)(deadline);
-        session.running.set(false);
-    }
-}
-
-/// Runs a core worker session's queue once now, unless it runs already or
-/// has yet to start: what a thread that waits for a session's next task
-/// does elsewhere.
-pub(crate) fn run_session_now(id: SessionId) {
-    let session = with_sessions(|sessions| {
-        let side = sessions.sides.get(&id)?;
-        side.run.clone()
-    })
-    .flatten();
-    if let Some(session) = session {
-        run_session(&session, None);
-    }
-}
-
-/// Tile workers for a renderer, in the instance's tile worker Web Workers,
-/// whose jobs name `registry`'s registrations, or `None` where none start,
-/// which leaves the tiles' jobs on the runtime's pool, in the pump's slices.
-/// A Web Worker that panics is replaced by a new one.
-pub(crate) fn tile_workers(
-    registry: &Arc<Registry>,
-    plugins: &tile_workers::WebPluginsHandle,
-) -> Option<RemoteWorkers> {
-    let steps = match plugins.get() {
-        tile_workers::StoredWebRegistryPlan::DefaultBuiltins => None,
-        tile_workers::StoredWebRegistryPlan::ReplaySteps(steps) => Some(steps),
-        tile_workers::StoredWebRegistryPlan::LocalOnly => {
-            tracing::info!(
-                target: log_target::GENERAL,
-                "The registry contains in-process plugins that stock tile workers cannot replay; laying out tiles on this thread"
-            );
-            return None;
-        }
-    };
-    let fatal = |instance: usize, message: wasm_bindgen::JsValue| {
-        let message = message.as_string().unwrap_or_else(|| format!("{message:?}"));
-        tracing::error!(target: log_target::GENERAL, instance, error = message, "A tile worker failed");
-    };
-    let on_respawn_error = |instance: usize, error: String| {
-        tracing::error!(target: log_target::GENERAL, instance, error = %error, "No tile worker took a lost one's place");
-    };
-    tile_workers::connect_workers(Arc::clone(registry), steps, fatal, on_respawn_error)
-        .inspect_err(|error| {
-            tracing::warn!(
-                target: log_target::GENERAL,
-                error = %error,
-                "The tile workers didn't start, so tiles load on this thread"
-            );
-        })
-        .ok()
 }

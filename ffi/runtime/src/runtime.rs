@@ -2,19 +2,29 @@
 //! and offline regions that they share.
 
 use std::cell::OnceCell;
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+#[cfg(not(panic = "abort"))]
+use std::sync::OnceLock;
+#[cfg(target_family = "wasm")]
+use std::sync::Weak;
 #[cfg(not(target_family = "wasm"))]
 use std::sync::atomic::AtomicBool;
+#[cfg(not(target_family = "wasm"))]
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+#[cfg(target_family = "wasm")]
+use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(not(target_family = "wasm"))]
 use std::thread::ThreadId;
 
 use mln_engine::Registry;
 use mln_engine::exec::pool::Pool;
 #[cfg(not(target_family = "wasm"))]
 use mln_engine::exec::queue::WeakQueue;
+#[cfg(not(target_family = "wasm"))]
 use mln_engine::exec::queue::{Queue, TimedTask};
+use mln_engine::exec::sync::Mutex;
+#[cfg(not(target_family = "wasm"))]
 use mln_engine::exec::thread::Joined;
 #[cfg(has_cache_database)]
 use mln_engine::offline::RegionDatabase;
@@ -25,12 +35,16 @@ use mln_engine::storage::resource_transform::{FinishedCallback, ResourceTransfor
 use mln_engine::storage::{FileSource, Loader, OnlineFileSource, ResourceOptions};
 use mln_engine::text::GlyphCache;
 use mln_engine::text::font_face_engine::FontFaceEngine;
+use mln_style::collections::VecMap;
 use mln_style::error::Error;
+#[cfg(not(target_family = "wasm"))]
 use mln_style::time::Instant;
-use parking_lot::Mutex;
 
-use crate::completion::{Completion, Home, Resolver};
+#[cfg(not(target_family = "wasm"))]
+use crate::completion::Home;
+use crate::completion::{BoxedValue, Completion, Resolver, ResolverInner};
 use crate::event::{EventHandler, RuntimeEvent};
+#[cfg(not(panic = "abort"))]
 use crate::log_target;
 use crate::map::{Applied, Map, MapEntry, MapId, MapOptions, MapShared, Published};
 use crate::offline::Offline;
@@ -77,23 +91,6 @@ pub struct RuntimeOptions {
 /// [`dispose`](Self::dispose), or until its last handle and its last map
 /// are dropped. A handler or provider that holds a handle keeps it alive
 /// until then.
-///
-/// Unless the runtime was released or disposed, the drop of the last of its
-/// handles and maps returns once the runtime's threads have ended: its own
-/// and its file sources'. A worker that loads over HTTP and is stuck in a
-/// name lookup or a TCP connect is waited for up to a second, then left to
-/// end alone. The host's handlers, providers and transforms that the runtime
-/// holds are dropped on its thread meanwhile, so they mustn't wait for the
-/// thread that drops it. A drop on a thread of the library, such as in a
-/// handler or callback that the library runs, doesn't wait: it leaves the
-/// runtime's threads to end alone.
-///
-/// A panic in the work of the runtime or its maps is a bug in the library,
-/// and stops the runtime instead of the process. It logs the panic, the
-/// command that panicked fails with
-/// [`ErrorKind::Failed`](mln_style::error::ErrorKind), those that waited are
-/// cancelled, and the commands sent to the runtime and its maps after fail
-/// with `ErrorKind::Failed`. Release its maps and the runtime then.
 #[derive(Clone)]
 pub struct Runtime {
     pub(crate) shared: Arc<RuntimeShared>,
@@ -101,7 +98,10 @@ pub struct Runtime {
 
 impl std::fmt::Debug for Runtime {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Runtime").field("thread", &self.shared.thread).finish()
+        let mut s = f.debug_struct("Runtime");
+        #[cfg(not(target_family = "wasm"))]
+        s.field("thread", &self.shared.thread);
+        s.finish()
     }
 }
 
@@ -204,19 +204,31 @@ impl DetachedSessions {
     }
 }
 
+/// What an orderly [`Runtime::release`] hands its shutdown: the release's
+/// completion, and the released sessions' threads to join before it.
+#[cfg(not(target_family = "wasm"))]
 struct OrderlyRelease {
     done: Resolver<()>,
-    #[cfg(not(target_family = "wasm"))]
     session_threads: Vec<std::thread::JoinHandle<()>>,
 }
 
 pub(crate) struct RuntimeShared {
+    #[cfg(not(target_family = "wasm"))]
     queue: CoreQueue,
     /// The tasks that [`post`](Self::post) sent and the thread hasn't run.
+    #[cfg(not(target_family = "wasm"))]
     queued: Arc<AtomicUsize>,
+    #[cfg(not(target_family = "wasm"))]
     thread: ThreadId,
+    /// Single-threaded runtime state owned directly on `wasm32`.
+    #[cfg(target_family = "wasm")]
+    core: crate::web::WasmRefCell<Option<RuntimeCore>>,
+    /// Deliveries deferred from calls where the C layer holds a lock (e.g. `create_map`).
+    #[cfg(target_family = "wasm")]
+    deferred_deliveries: Mutex<Vec<Delivery>>,
     lifecycle: Mutex<Lifecycle>,
     /// Why the runtime stopped, once a panic in its work stopped it.
+    #[cfg(not(panic = "abort"))]
     failure: Arc<OnceLock<Error>>,
     next_map_id: AtomicU64,
     /// The glyphs that the renderers of the runtime's maps parse, which they
@@ -227,10 +239,6 @@ pub(crate) struct RuntimeShared {
     /// declares font faces.
     pub(crate) font_face_engine: Arc<dyn FontFaceEngine>,
     pub(crate) registry: Arc<Registry>,
-    /// The standalone WebAssembly plugins forwarded to each tile worker Web
-    /// Worker that the runtime's maps connect to.
-    #[cfg(target_family = "wasm")]
-    pub(crate) web_plugins: crate::web::tile_workers::WebPluginsHandle,
     /// Where the runtime's background work runs: its maps', and their
     /// render sessions'.
     pub(crate) pool: Pool,
@@ -241,65 +249,42 @@ pub(crate) struct RuntimeShared {
     /// How many worker instances behind the worker codec the tile workers
     /// of the renderers that sessions make from now on run in, or 0 for
     /// none: they run on `pool` (`testing::set_tile_worker_codec`).
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) tile_worker_instances: AtomicUsize,
     /// The runtime's thread, which the drop waits for after the shutdown
     /// unless a release or disposal detached it, except in the browser,
     /// where the thread is the host's.
+    #[cfg(not(target_family = "wasm"))]
     thread_end: Option<Joined>,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl RuntimeShared {
     /// Runs `task` on the runtime's thread, after everything sent before it,
     /// in the burst of the tasks queued with it.
-    pub(crate) fn post(&self, task: impl FnOnce(&mut RuntimeCore, &mut Outbox) + Send + 'static) {
+    pub(crate) fn post_task(&self, task: RuntimeTask) {
         self.queued.fetch_add(1, Ordering::SeqCst);
-        self.queue.post(move |core| run(core, task, true));
-    }
-
-    /// Runs `task` with `value` on the runtime's thread, after everything
-    /// sent before it, or `stopped` with `value` there instead once the
-    /// runtime has let go of its state, for work that ends the same either
-    /// way, such as a release.
-    pub(crate) fn post_or_stopped<V: Send + 'static>(
-        &self,
-        value: V,
-        task: impl FnOnce(&mut RuntimeCore, &mut Outbox, V) + Send + 'static,
-        stopped: impl FnOnce(V) + Send + 'static,
-    ) {
-        self.queued.fetch_add(1, Ordering::SeqCst);
-        self.queue.post(move |core| {
-            if core.is_some() {
-                run(core, move |core, outbox| task(core, outbox, value), true);
-            } else {
-                stopped(value);
-            }
-        });
+        post_core(&self.queue, task, true);
     }
 
     /// Runs `task` on the runtime's thread, after everything sent before it,
-    /// outside the bursts of the tasks that [`post`](Self::post) sends: it
-    /// neither starts one nor counts in one.
-    pub(crate) fn post_apart(&self, task: impl FnOnce(&mut RuntimeCore, &mut Outbox) + Send + 'static) {
-        post(&self.queue, task);
+    /// outside the bursts of the tasks that [`post_task`](Self::post_task)
+    /// sends: it neither starts one nor counts in one.
+    pub(crate) fn post_task_apart(&self, task: RuntimeTask) {
+        post_core(&self.queue, task, false);
     }
 
-    /// Runs `task` with `value` on the runtime's thread, after everything
-    /// sent before it, or `instead` with `value` on this thread when the
-    /// runtime has shut down, so that what must happen either way isn't lost
-    /// with the runtime's queue.
-    pub(crate) fn post_or<V: Send + 'static>(
-        &self,
-        value: V,
-        task: impl FnOnce(&mut RuntimeCore, &mut Outbox, V) + Send + 'static,
-        instead: impl FnOnce(V),
-    ) {
+    /// Runs `task` on the runtime's thread, after everything sent before it,
+    /// or drops `task` on this thread (after releasing the lifecycle lock)
+    /// when the runtime has shut down.
+    pub(crate) fn post_task_if_live(&self, task: RuntimeTask) {
         // Posting with the lock held orders the task before a shutdown.
         let lifecycle = self.lifecycle.lock();
         if lifecycle.shut_down {
             drop(lifecycle);
-            instead(value);
+            drop(task);
         } else {
-            self.post(move |core, outbox| task(core, outbox, value));
+            self.post_task(task);
         }
     }
 
@@ -334,7 +319,14 @@ impl RuntimeShared {
 
     /// Fails once a panic in the runtime's work stopped it.
     pub(crate) fn check_running(&self) -> Result<(), Error> {
-        self.failure.get().map_or(Ok(()), |failure| Err(failure.clone()))
+        #[cfg(not(panic = "abort"))]
+        {
+            self.failure.get().map_or(Ok(()), |failure| Err(failure.clone()))
+        }
+        #[cfg(panic = "abort")]
+        {
+            Ok(())
+        }
     }
 
     /// A map of the runtime was released or dropped. A disposed runtime shuts
@@ -364,13 +356,10 @@ impl RuntimeShared {
                 // Join released session threads while the pool is still active
                 // (in case a session is finishing renderer teardown), then stop
                 // and join the pool's workers before completing the release.
-                #[cfg(not(target_family = "wasm"))]
-                {
-                    let current = std::thread::current().id();
-                    for handle in release.session_threads {
-                        if handle.thread().id() != current {
-                            let _ = handle.join();
-                        }
+                let current = std::thread::current().id();
+                for handle in release.session_threads {
+                    if handle.thread().id() != current {
+                        let _ = handle.join();
                     }
                 }
                 pool.shut_down_and_wait();
@@ -382,12 +371,144 @@ impl RuntimeShared {
     }
 }
 
+#[cfg(target_family = "wasm")]
+impl RuntimeShared {
+    fn check_live(&self) -> Result<(), Error> {
+        if self.lifecycle.lock().released {
+            return Err(released());
+        }
+        self.check_running()
+    }
+
+    #[expect(clippy::unused_self, clippy::unnecessary_wraps, reason = "checks the core thread's failure on native")]
+    pub(crate) fn check_running(&self) -> Result<(), Error> {
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn with_core_inner(&self, defer: bool, f: &mut dyn FnMut(&mut RuntimeCore, &mut Outbox)) -> bool {
+        let outbox = {
+            let mut slot = self.core.borrow_mut();
+            let Some(core) = slot.as_mut() else { return false };
+            let mut outbox = Outbox { deliveries: std::mem::take(&mut core.spare_deliveries) };
+            f(core, &mut outbox);
+            outbox
+        };
+        if defer {
+            if !outbox.deliveries.is_empty() {
+                self.deferred_deliveries.lock().extend(outbox.deliveries);
+                crate::web::pump::wake();
+            }
+        } else {
+            let spare = outbox.deliver();
+            if let Ok(mut slot) = self.core.try_borrow_mut()
+                && let Some(core) = slot.as_mut()
+            {
+                core.spare_deliveries = spare;
+            }
+        }
+        true
+    }
+
+    pub(crate) fn with_core_dyn(&self, f: &mut dyn FnMut(&mut RuntimeCore, &mut Outbox)) -> bool {
+        self.with_core_inner(false, f)
+    }
+
+    fn with_core_deferred_dyn(&self, f: &mut dyn FnMut(&mut RuntimeCore, &mut Outbox)) -> bool {
+        self.with_core_inner(true, f)
+    }
+
+    /// One slice of this runtime's pump step: delivers deferred outbox items,
+    /// flushes any maps that reported updates or reached `repaint_at`, and
+    /// re-arms the earliest remaining `repaint_at` timer.
+    fn pump_step(weak: &Weak<Self>) -> bool {
+        let Some(shared) = weak.upgrade() else { return false };
+        let deferred = std::mem::take(&mut *shared.deferred_deliveries.lock());
+        if !deferred.is_empty() {
+            Outbox { deliveries: deferred }.deliver();
+        }
+        let (alive, next_repaint, outbox) = {
+            let Ok(mut slot) = shared.core.try_borrow_mut() else { return true };
+            let Some(core) = slot.as_mut() else { return false };
+            let mut outbox = Outbox { deliveries: std::mem::take(&mut core.spare_deliveries) };
+            let now = mln_style::time::Instant::now();
+            let mut ids = Vec::with_capacity(core.maps.len());
+            for (&id, _) in &core.maps {
+                ids.push(id);
+            }
+            let mut earliest: Option<mln_style::time::Instant> = None;
+            for id in ids {
+                let (needs_flush, due_repaint) = match core.maps.get(&id) {
+                    Some(entry) => (
+                        entry.flush_pending.is_set() || entry.core.has_reports(),
+                        entry.repaint_at.is_some_and(|at| at <= now),
+                    ),
+                    None => continue,
+                };
+                if due_repaint {
+                    if let Some(entry) = core.maps.get_mut(&id) {
+                        entry.repaint_at = None;
+                        if entry.core.repaint_at().is_some() && entry.core.frame_clock().held().is_none() {
+                            entry.core.trigger_repaint();
+                        }
+                    }
+                    crate::map::flush(core, id, &mut outbox);
+                } else if needs_flush {
+                    crate::map::flush(core, id, &mut outbox);
+                }
+                if let Some(at) = core.maps.get(&id).and_then(|entry| entry.repaint_at) {
+                    earliest = Some(earliest.map_or(at, |prev| prev.min(at)));
+                }
+            }
+            (true, earliest, outbox)
+        };
+        if let Some(at) = next_repaint {
+            crate::web::pump::wake_at(at);
+        }
+        let spare = outbox.deliver();
+        if let Ok(mut slot) = shared.core.try_borrow_mut()
+            && let Some(core) = slot.as_mut()
+        {
+            core.spare_deliveries = spare;
+        }
+        alive
+    }
+
+    pub(crate) fn map_released(&self) {
+        let shut_down = {
+            let mut lifecycle = self.lifecycle.lock();
+            lifecycle.live_maps -= 1;
+            let shut_down = lifecycle.released && lifecycle.live_maps == 0 && !lifecycle.shut_down;
+            lifecycle.shut_down |= shut_down;
+            shut_down
+        };
+        if shut_down {
+            self.shut_down();
+        }
+    }
+
+    fn shut_down(&self) {
+        if let Ok(mut slot) = self.core.try_borrow_mut() {
+            let core = slot.take();
+            drop(slot);
+            drop(core);
+        }
+        let deferred = std::mem::take(&mut *self.deferred_deliveries.lock());
+        if !deferred.is_empty() {
+            Outbox { deliveries: deferred }.deliver();
+        }
+    }
+}
+
 impl Drop for RuntimeShared {
     /// Shuts the runtime down unless it has, then waits for its thread as
     /// `thread_end` drops.
     fn drop(&mut self) {
         if !self.lifecycle.get_mut().shut_down {
+            #[cfg(not(target_family = "wasm"))]
             self.shut_down(None);
+            #[cfg(target_family = "wasm")]
+            self.shut_down();
         }
     }
 }
@@ -395,11 +516,7 @@ impl Drop for RuntimeShared {
 /// The error of a call that needs the cache database, on a runtime without one.
 #[cfg(not(has_cache_database))]
 pub(crate) fn no_database() -> Error {
-    Error::unsupported(if cfg!(target_family = "wasm") {
-        "the browser build has no cache database: the browser caches the requests"
-    } else {
-        "mln-rs was built without its `sqlite-cache` feature, so it has no cache database"
-    })
+    crate::rt_err!(Unsupported, "mln-rs was built without its `sqlite-cache` feature, so it has no cache database")
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -430,56 +547,239 @@ fn runtime_pool() -> Pool {
 }
 
 fn released() -> Error {
-    Error::invalid_state("the runtime was released")
+    crate::rt_err!(InvalidState, "the runtime was released")
 }
 
 /// The work of a runtime's thread, which owns the runtime's state: `None`
 /// once the runtime shut down.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) type CoreQueue = Queue<Option<RuntimeCore>>;
 
 /// Where a runtime's background work runs, and where its results come back.
+#[cfg(not(target_family = "wasm"))]
 #[derive(Clone)]
 pub(crate) struct Background {
     pub(crate) pool: Pool,
     pub(crate) queue: CoreQueue,
 }
 
+/// All work dispatched to the runtime's thread through a single concrete enum.
+#[cfg(has_cache_database)]
+pub(crate) type OfflineCommandFn = Box<dyn FnOnce(&RegionDatabase, &RuntimeCore) + Send>;
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) enum RuntimeTask {
+    CreateMap {
+        id: MapId,
+        options: Box<MapOptions>,
+        published: Arc<Published>,
+        resolver: Resolver<Applied>,
+    },
+    SetEventHandler {
+        handler: Option<EventHandler>,
+        resolver: Resolver<()>,
+    },
+    ReplaceProvider {
+        provider: Option<Box<dyn ResourceProvider>>,
+        resolver: Resolver<()>,
+    },
+    SetResourceTransform {
+        transform: Option<ResourceTransform>,
+        resolver: Resolver<()>,
+    },
+    SetHttpHeaderTransform {
+        transform: HttpHeaderTransform,
+        resolver: Resolver<()>,
+    },
+    #[cfg(any(has_cache_database, has_memory_cache))]
+    CacheDatabaseOp {
+        operation: CacheDatabaseOperation,
+        resolver: Resolver<()>,
+    },
+    #[cfg(any(has_cache_database, has_memory_cache))]
+    SetMaxAmbientCacheSize {
+        size: u64,
+        resolver: Resolver<()>,
+    },
+    #[cfg(has_cache_database)]
+    OfflineCommand(OfflineCommandFn),
+    #[cfg(has_cache_database)]
+    SendEvent(RuntimeEvent),
+    MapOp {
+        id: MapId,
+        sequence: u64,
+        op: Box<crate::map::MapOp>,
+        resolver: ResolverInner,
+    },
+    MapRemove {
+        id: MapId,
+        done: Option<Resolver<()>>,
+    },
+    MapBindSession(crate::map::BindSessionTask),
+    MapUnbindSession {
+        map_id: MapId,
+        id: crate::render::SessionId,
+        finish: Option<crate::map::FinishGuard>,
+    },
+    MapResizeForSession(crate::map::ResizeForSessionTask),
+    MapSampleFrame(MapId),
+    MapFlushIfPending {
+        id: MapId,
+        flag: crate::map::FlushFlag,
+    },
+    MapRepaint(MapId),
+    MapInstallGeoJson(Box<crate::style::InstallGeoJson>),
+}
+
 /// Posts `task` to the runtime thread that runs `queue`.
-pub(crate) fn post(queue: &CoreQueue, task: impl FnOnce(&mut RuntimeCore, &mut Outbox) + Send + 'static) {
-    queue.post(move |core| run(core, task, false));
+#[cfg(not(target_family = "wasm"))]
+fn post_core(queue: &CoreQueue, task: RuntimeTask, in_burst: bool) {
+    queue.post(move |core| run_task(core, task, in_burst));
+}
+
+/// Posts `task` to the runtime thread that runs `queue`, outside bursts.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn post_task(queue: &CoreQueue, task: RuntimeTask) {
+    post_core(queue, task, false);
 }
 
 /// Posts `task` to the runtime thread that runs `queue`, to run once
 /// `deadline` passed.
-pub(crate) fn post_at(
-    queue: &CoreQueue,
-    deadline: Instant,
-    task: impl FnOnce(&mut RuntimeCore, &mut Outbox) + Send + 'static,
-) -> TimedTask {
-    queue.post_at(deadline, move |core| run(core, task, false))
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn post_task_at(queue: &CoreQueue, deadline: Instant, task: RuntimeTask) -> TimedTask {
+    queue.post_at(deadline, move |core| run_task(core, task, false))
 }
 
 /// Runs `task` on the runtime's state, then delivers what it sends to the
-/// host. A task that comes after the runtime shut down drops, which cancels
-/// its completions. A task that [`RuntimeShared::post`] sent runs in its
-/// burst.
-fn run(core: &mut Option<RuntimeCore>, task: impl FnOnce(&mut RuntimeCore, &mut Outbox), in_burst: bool) {
-    let Some(state) = core.as_mut() else { return };
+/// host. A task that comes after the runtime shut down drops (which cancels
+/// its completions), except `MapRemove`, whose completion resolves with `Ok`.
+/// A task that [`RuntimeShared::post_task`] sent runs in its burst.
+#[cfg(not(target_family = "wasm"))]
+fn run_task(core: &mut Option<RuntimeCore>, task: RuntimeTask, in_burst: bool) {
+    let Some(state) = core.as_mut() else {
+        if let RuntimeTask::MapRemove { done: Some(done), .. } = task {
+            done.resolve(Ok(()));
+        }
+        return;
+    };
     let mut outbox = Outbox { deliveries: std::mem::take(&mut state.spare_deliveries) };
     let ran = mln_engine::exec::panic::catch(|| {
         if in_burst {
             state.begin_burst_task();
         }
-        task(state, &mut outbox);
+        dispatch_task(state, task, &mut outbox);
         if in_burst {
             state.end_burst_task(&mut outbox);
         }
     });
     match ran {
         Ok(()) => state.spare_deliveries = outbox.deliver(),
+        #[cfg(not(panic = "abort"))]
         Err(message) => {
             fail(core, &message);
             outbox.deliver();
+        }
+        #[cfg(panic = "abort")]
+        Err(_) => {}
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn dispatch_task(core: &mut RuntimeCore, task: RuntimeTask, outbox: &mut Outbox) {
+    match task {
+        RuntimeTask::CreateMap { id, options, published, resolver } => {
+            crate::map::create(core, id, &options, published, resolver, outbox);
+        }
+        RuntimeTask::SetEventHandler { handler, resolver } => {
+            let previous = match handler {
+                Some(handler) => core.event_handler.replace(handler),
+                None => core.event_handler.take(),
+            };
+            outbox.drop_event_handler(previous);
+            outbox.resolve(resolver, Ok(()));
+        }
+        RuntimeTask::ReplaceProvider { provider, resolver } => {
+            let previous = core.hooks.set_provider(provider);
+            outbox.drop_provider(previous);
+            outbox.resolve(resolver, Ok(()));
+        }
+        RuntimeTask::SetResourceTransform { transform, resolver } => {
+            let is_set = transform.is_some();
+            core.online().set_resource_transform(transform);
+            core.hooks.set_transform_set(is_set);
+            outbox.resolve(resolver, Ok(()));
+        }
+        RuntimeTask::SetHttpHeaderTransform { transform, resolver } => {
+            core.online().set_http_header_transform(transform);
+            outbox.resolve(resolver, Ok(()));
+        }
+        #[cfg(has_memory_cache)]
+        RuntimeTask::CacheDatabaseOp { operation, resolver } => {
+            let cache = core.memory_cache();
+            match operation {
+                CacheDatabaseOperation::Clear | CacheDatabaseOperation::Reset => cache.clear_ambient_cache(),
+                CacheDatabaseOperation::Invalidate => cache.invalidate_ambient_cache(),
+                CacheDatabaseOperation::Pack => {}
+            }
+            outbox.resolve(resolver, Ok(()));
+        }
+        #[cfg(has_cache_database)]
+        RuntimeTask::CacheDatabaseOp { operation, resolver } => {
+            let database = core.database();
+            let reply = reply_on(core.queue.clone(), resolver);
+            match operation {
+                CacheDatabaseOperation::Clear => database.clear_ambient_cache(reply),
+                CacheDatabaseOperation::Invalidate => database.invalidate_ambient_cache(reply),
+                CacheDatabaseOperation::Pack => database.pack_database(reply),
+                CacheDatabaseOperation::Reset => database.reset_database(reply),
+            }
+        }
+        #[cfg(has_memory_cache)]
+        RuntimeTask::SetMaxAmbientCacheSize { size, resolver } => {
+            core.memory_cache().set_maximum_ambient_cache_size(size);
+            outbox.resolve(resolver, Ok(()));
+        }
+        #[cfg(has_cache_database)]
+        RuntimeTask::SetMaxAmbientCacheSize { size, resolver } => {
+            core.database().set_maximum_ambient_cache_size(size, reply_on(core.queue.clone(), resolver));
+        }
+        #[cfg(has_cache_database)]
+        RuntimeTask::OfflineCommand(command) => {
+            command(core.database(), core);
+        }
+        #[cfg(has_cache_database)]
+        RuntimeTask::SendEvent(event) => {
+            core.send_events(vec![event], outbox);
+        }
+        RuntimeTask::MapOp { id, sequence, op, resolver } => {
+            crate::map::execute_op(core, id, sequence, *op, resolver, outbox);
+        }
+        RuntimeTask::MapRemove { id, done } => {
+            crate::map::remove(core, id, done, outbox);
+        }
+        RuntimeTask::MapBindSession(task) => {
+            crate::map::execute_bind_session(core, task, outbox);
+        }
+        RuntimeTask::MapUnbindSession { map_id, id, finish } => {
+            crate::map::unbind(core, map_id, id);
+            drop(finish);
+        }
+        RuntimeTask::MapResizeForSession(task) => {
+            crate::map::execute_resize_for_session(core, task, outbox);
+        }
+        RuntimeTask::MapSampleFrame(id) => {
+            crate::map::sample_frame(core, id, outbox);
+        }
+        RuntimeTask::MapFlushIfPending { id, flag } => {
+            if flag.is_set() {
+                crate::map::flush(core, id, outbox);
+            }
+        }
+        RuntimeTask::MapRepaint(id) => {
+            crate::map::repaint(core, id, outbox);
+        }
+        RuntimeTask::MapInstallGeoJson(install) => {
+            crate::style::install_geojson(core, *install, outbox);
         }
     }
 }
@@ -487,6 +787,7 @@ fn run(core: &mut Option<RuntimeCore>, task: impl FnOnce(&mut RuntimeCore, &mut 
 /// Stops the runtime after a panic in its work, a bug in the library: its
 /// state drops, as at a shutdown, which cancels the completions of the
 /// commands that it held, and the commands sent from now on fail.
+#[cfg(all(not(panic = "abort"), not(target_family = "wasm")))]
 fn fail(core: &mut Option<RuntimeCore>, message: &str) {
     let Some(state) = core.take() else { return };
     let error = Error::failed(format!("the runtime stopped after a panic in the library: {message}"));
@@ -497,31 +798,70 @@ fn fail(core: &mut Option<RuntimeCore>, message: &str) {
     let _ = mln_engine::exec::panic::catch(move || drop(state));
 }
 
+/// An item queued in an [`Outbox`], delivered once the runtime or session lock
+/// is released.
+pub(crate) enum Delivery {
+    Resolve(ResolverInner, Result<BoxedValue, Error>),
+    Events(EventHandler, Vec<RuntimeEvent>),
+    DropEventHandler(EventHandler),
+    DropProvider(Box<dyn ResourceProvider>),
+    Custom(Box<dyn FnOnce() + Send>),
+}
+
 /// What a task sends to the host: event batches and results, in order. They
 /// go out once the task is done with the runtime's state, so host code that
 /// runs never finds it borrowed.
 #[derive(Default)]
 pub(crate) struct Outbox {
-    deliveries: Vec<Box<dyn FnOnce()>>,
+    pub(crate) deliveries: Vec<Delivery>,
 }
 
 impl Outbox {
-    pub(crate) fn push(&mut self, delivery: impl FnOnce() + 'static) {
-        self.deliveries.push(Box::new(delivery));
+    #[inline]
+    pub(crate) fn push(&mut self, delivery: impl FnOnce() + Send + 'static) {
+        self.push_boxed(Box::new(delivery));
     }
 
-    pub(crate) fn resolve<T: 'static>(&mut self, resolver: Resolver<T>, result: Result<T, Error>) {
+    #[inline(never)]
+    fn push_boxed(&mut self, delivery: Box<dyn FnOnce() + Send>) {
+        self.deliveries.push(Delivery::Custom(delivery));
+    }
+
+    pub(crate) fn resolve<T: Send + 'static>(&mut self, resolver: Resolver<T>, result: Result<T, Error>) {
+        self.resolve_inner(resolver.into_inner(), crate::completion::box_result(result));
+    }
+
+    #[inline(never)]
+    pub(crate) fn resolve_inner(&mut self, resolver: ResolverInner, result: Result<BoxedValue, Error>) {
         // A success whose result is discarded runs nothing.
         if resolver.discards() && result.is_ok() {
             return resolver.resolve(result);
         }
-        self.push(move || resolver.resolve(result));
+        self.deliveries.push(Delivery::Resolve(resolver, result));
+    }
+
+    fn drop_event_handler(&mut self, handler: Option<EventHandler>) {
+        if let Some(handler) = handler {
+            self.deliveries.push(Delivery::DropEventHandler(handler));
+        }
+    }
+
+    fn drop_provider(&mut self, provider: Option<Box<dyn ResourceProvider>>) {
+        if let Some(provider) = provider {
+            self.deliveries.push(Delivery::DropProvider(provider));
+        }
     }
 
     /// Delivers what the outbox holds, and returns its emptied buffer.
-    pub(crate) fn deliver(mut self) -> Vec<Box<dyn FnOnce()>> {
+    pub(crate) fn deliver(mut self) -> Vec<Delivery> {
         for delivery in self.deliveries.drain(..) {
-            delivery();
+            match delivery {
+                Delivery::Resolve(resolver, result) => resolver.resolve(result),
+                Delivery::Events(handler, events) => handler(&events),
+                Delivery::DropEventHandler(handler) => drop(handler),
+                Delivery::DropProvider(provider) => drop(provider),
+                Delivery::Custom(delivery) => delivery(),
+            }
         }
         self.deliveries
     }
@@ -530,7 +870,7 @@ impl Outbox {
 /// The runtime's state, on its thread.
 pub(crate) struct RuntimeCore {
     /// Declared first, so the maps go before the file sources they use.
-    pub(crate) maps: BTreeMap<MapId, MapEntry>,
+    pub(crate) maps: VecMap<MapId, MapEntry>,
     pub(crate) event_handler: Option<EventHandler>,
     hooks: Arc<ResourceHooks>,
     resource_options: ResourceOptions,
@@ -551,30 +891,37 @@ pub(crate) struct RuntimeCore {
     network_options: NetworkOptions,
     network: OnceCell<Arc<dyn FileSource>>,
     /// The runtime's thread's work.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) queue: CoreQueue,
     pub(crate) registry: Arc<Registry>,
     /// [`RuntimeShared::pool`].
     pub(crate) pool: Pool,
     /// [`RuntimeShared::queued`].
+    #[cfg(not(target_family = "wasm"))]
     queued: Arc<AtomicUsize>,
     /// [`RuntimeShared::failure`].
+    #[cfg(all(not(panic = "abort"), not(target_family = "wasm")))]
     failure: Arc<OnceLock<Error>>,
     /// The tasks of the burst in progress that haven't finished.
+    #[cfg(not(target_family = "wasm"))]
     burst_left: usize,
     /// Whether the maps hold their updates back for the burst.
+    #[cfg(not(target_family = "wasm"))]
     holding: bool,
     /// The buffer of the outbox that the next task takes, so that each task
     /// reuses the last one's.
-    spare_deliveries: Vec<Box<dyn FnOnce()>>,
+    pub(crate) spare_deliveries: Vec<Delivery>,
+    /// Keeps the runtime's pool and flush/timer step registered on `web::pump`
+    /// until the runtime shuts down.
+    #[cfg(target_family = "wasm")]
+    pump_pool: Option<crate::web::pump::PoolGuard>,
+    #[cfg(target_family = "wasm")]
+    pump_step: Option<crate::web::pump::Step>,
 }
 
 impl Drop for RuntimeCore {
     /// Stops the file sources' threads, and waits for them, after the maps
-    /// have gone. The sources can outlive the runtime's handles of them: a
-    /// response's callback holds the loader while it runs on a source's
-    /// thread, and a provider's request holds the online source, so their
-    /// last handles can drop where a drop doesn't wait, such as on the
-    /// source's own thread.
+    /// have gone.
     fn drop(&mut self) {
         self.maps.clear();
         #[cfg(has_cache_database)]
@@ -604,14 +951,14 @@ impl RuntimeCore {
     fn new(
         (resource_options, loader): (ResourceOptions, Option<Arc<dyn FileSource>>),
         network_options: NetworkOptions,
-        queue: CoreQueue,
-        queued: Arc<AtomicUsize>,
-        failure: Arc<OnceLock<Error>>,
+        #[cfg(not(target_family = "wasm"))] queue: CoreQueue,
+        #[cfg(not(target_family = "wasm"))] queued: Arc<AtomicUsize>,
+        #[cfg(all(not(panic = "abort"), not(target_family = "wasm")))] failure: Arc<OnceLock<Error>>,
         registry: Arc<Registry>,
         pool: Pool,
     ) -> Self {
         RuntimeCore {
-            maps: BTreeMap::new(),
+            maps: VecMap::new(),
             event_handler: None,
             hooks: Arc::new(ResourceHooks::default()),
             resource_options,
@@ -623,23 +970,27 @@ impl RuntimeCore {
             online: OnceCell::new(),
             network_options,
             network: OnceCell::new(),
+            #[cfg(not(target_family = "wasm"))]
             queue,
             registry,
             pool,
+            #[cfg(not(target_family = "wasm"))]
             queued,
+            #[cfg(all(not(panic = "abort"), not(target_family = "wasm")))]
             failure,
+            #[cfg(not(target_family = "wasm"))]
             burst_left: 0,
+            #[cfg(not(target_family = "wasm"))]
             holding: false,
             spare_deliveries: Vec::new(),
+            #[cfg(target_family = "wasm")]
+            pump_pool: None,
+            #[cfg(target_family = "wasm")]
+            pump_step: None,
         }
     }
 
-    /// Starts a task that [`RuntimeShared::post`] sent. The tasks that were
-    /// queued when a burst's first one starts make up the burst, and while a
-    /// burst of more than one runs, the maps hold their updates back, so that
-    /// a render session draws what the whole burst changed in one frame. A
-    /// task sent during a burst is in the next one, so a host that keeps
-    /// sending holds no update back for longer than a burst.
+    #[cfg(not(target_family = "wasm"))]
     fn begin_burst_task(&mut self) {
         let queued = self.queued.fetch_sub(1, Ordering::SeqCst);
         if self.burst_left == 0 {
@@ -651,14 +1002,16 @@ impl RuntimeCore {
         }
     }
 
-    /// Ends a task of the burst, and after its last, shows what the maps
-    /// held back, and tells their sessions what ran meanwhile.
+    #[cfg(not(target_family = "wasm"))]
     fn end_burst_task(&mut self, outbox: &mut Outbox) {
         self.burst_left = self.burst_left.saturating_sub(1);
         if self.burst_left > 0 || !std::mem::take(&mut self.holding) {
             return;
         }
-        let ids: Vec<MapId> = self.maps.keys().copied().collect();
+        let mut ids = Vec::with_capacity(self.maps.len());
+        for (&id, _) in &self.maps {
+            ids.push(id);
+        }
         for id in ids {
             if let Some(entry) = self.maps.get_mut(&id) {
                 entry.core.release_updates();
@@ -671,6 +1024,7 @@ impl RuntimeCore {
     }
 
     /// Whether the maps hold their updates back for a burst.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn holding_updates(&self) -> bool {
         self.holding
     }
@@ -718,6 +1072,7 @@ impl RuntimeCore {
     }
 
     /// Where the runtime's background work runs, and its results come back.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn background(&self) -> Background {
         Background { pool: self.pool.clone(), queue: self.queue.clone() }
     }
@@ -728,7 +1083,7 @@ impl RuntimeCore {
             return;
         }
         if let Some(handler) = self.event_handler.clone() {
-            outbox.push(move || handler(&events));
+            outbox.deliveries.push(Delivery::Events(handler, events));
         }
     }
 
@@ -754,9 +1109,7 @@ impl RuntimeCore {
 }
 
 /// Delivers a database result on the runtime's thread, so it keeps its
-/// place among the runtime's other results and events. It needs no runtime
-/// state, so a result that arrives while the runtime shuts down, which waits
-/// for the database's work, still resolves rather than being cancelled.
+/// place among the runtime's other results and events.
 #[cfg(has_cache_database)]
 pub(crate) fn reply_on<T: Send + 'static, E: Into<Error>>(
     queue: CoreQueue,
@@ -783,6 +1136,7 @@ fn resource_options(options: &RuntimeOptions) -> Result<ResourceOptions, Error> 
     if options.cache_path.is_some() {
         return Err(no_database());
     }
+    #[cfg(has_cache_database)]
     if let Some(cache_path) = &options.cache_path {
         let path = utf8(cache_path, "cache path")?;
         std::fs::OpenOptions::new()
@@ -807,54 +1161,34 @@ fn resource_options(options: &RuntimeOptions) -> Result<ResourceOptions, Error> 
 }
 
 fn utf8<'a>(path: &'a Path, what: &str) -> Result<&'a str, Error> {
-    path.to_str().ok_or_else(|| Error::invalid_argument(format!("the {what} {} isn't UTF-8", path.display())))
+    #[cfg(target_family = "wasm")]
+    let _ = what;
+    path.to_str().ok_or_else(|| crate::rt_err!(InvalidArgument, "the {what} {} isn't UTF-8", path.display()))
 }
 
 impl Runtime {
     /// Starts a runtime and its thread, with the built-in registrations.
-    ///
-    /// In the browser, the runtime's thread is the one that calls this, which
-    /// a wasm instance has only one of, and the runtime never blocks it: its
-    /// commands run in tasks of their own on the browser's event loop
-    /// (`web::pump`), never inside the call that sends them.
-    ///
-    /// Fails with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) when the
-    /// cache database file can't be opened or created, or `user_agent` isn't a
-    /// valid HTTP `User-Agent` header value, and in the browser
-    /// with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) for a cache path.
     pub fn new(options: &RuntimeOptions) -> Result<Runtime, Error> {
         Self::with_registry(options, mln_builtins::registry())
     }
 
     /// Starts a runtime and its thread, whose maps parse their styles
-    /// against `registry`, and whose renderers and tile workers use it. In
-    /// the browser, the tile workers' Web Workers must serve with registries
-    /// filled by the same calls (`web::tile_worker::serve`), or use
-    /// `with_registry_and_web_worker_plan` (available on `wasm32`)
-    /// when `registry` was assembled from custom built-in and plugin steps.
-    ///
-    /// Fails as [`new`](Self::new) does.
+    /// against `registry`, and whose renderers and tile workers use it.
     pub fn with_registry(options: &RuntimeOptions, registry: Arc<Registry>) -> Result<Runtime, Error> {
         Self::with_parts(options, registry, runtime_pool(), None)
     }
 
-    /// Starts a runtime as [`with_registry`](Self::with_registry) does, and
-    /// configures browser tile workers according to `plan`.
+    /// Starts a runtime as [`with_registry`](Self::with_registry) does.
     ///
-    /// Fails as [`new`](Self::new) does.
+    /// Tiles lay out directly in-process on `Pool::local()`, so `plan` is a
+    /// compatibility parameter and is ignored.
     #[cfg(target_family = "wasm")]
     pub fn with_registry_and_web_worker_plan(
         options: &RuntimeOptions,
         registry: Arc<Registry>,
-        plan: crate::web::WebWorkerRegistryPlan,
+        _plan: crate::web::WebWorkerRegistryPlan,
     ) -> Result<Runtime, Error> {
-        Self::build(
-            options,
-            registry,
-            crate::web::tile_workers::WebPluginsHandle::from_plan(plan),
-            runtime_pool(),
-            None,
-        )
+        Self::with_registry(options, registry)
     }
 
     /// Starts a runtime as [`with_registry`](Self::with_registry) does,
@@ -863,23 +1197,6 @@ impl Runtime {
     pub(crate) fn with_parts(
         options: &RuntimeOptions,
         registry: Arc<Registry>,
-        pool: Pool,
-        loader: Option<Arc<dyn FileSource>>,
-    ) -> Result<Runtime, Error> {
-        Self::build(
-            options,
-            registry,
-            #[cfg(target_family = "wasm")]
-            crate::web::tile_workers::WebPluginsHandle::default(),
-            pool,
-            loader,
-        )
-    }
-
-    fn build(
-        options: &RuntimeOptions,
-        registry: Arc<Registry>,
-        #[cfg(target_family = "wasm")] web_plugins: crate::web::tile_workers::WebPluginsHandle,
         pool: Pool,
         loader: Option<Arc<dyn FileSource>>,
     ) -> Result<Runtime, Error> {
@@ -901,48 +1218,77 @@ impl Runtime {
             #[cfg(target_family = "wasm")]
             fetch_preloads: options.fetch_preloads.clone(),
         };
-        let queued = Arc::new(AtomicUsize::new(0));
-        let failure = Arc::new(OnceLock::new());
-        let queue = CoreQueue::default();
-        // A panic in a task of the runtime's maps or their sessions stops the
-        // runtime, as one on its thread does.
-        let failing = queue.downgrade();
-        pool.set_panic_handler(Some(Arc::new(move |message| {
-            if let Some(queue) = failing.upgrade() {
-                queue.post(move |core| fail(core, &message));
-            }
-        })));
-        let (thread, thread_end) = Self::start(
-            (resource_options, loader),
-            network_options,
-            queue.clone(),
-            Arc::clone(&queued),
-            Arc::clone(&failure),
-            Arc::clone(&registry),
-            pool.clone(),
-        )?;
+
         #[cfg(not(target_family = "wasm"))]
-        let detached_sessions = DetachedSessions::new(queue.downgrade());
-        Ok(Runtime {
-            shared: Arc::new(RuntimeShared {
-                queue,
-                queued,
-                thread,
+        {
+            let queued = Arc::new(AtomicUsize::new(0));
+            #[cfg(not(panic = "abort"))]
+            let failure = Arc::new(OnceLock::new());
+            let queue = CoreQueue::default();
+            #[cfg(not(panic = "abort"))]
+            {
+                let failing = queue.downgrade();
+                pool.set_panic_handler(Some(Arc::new(move |message| {
+                    if let Some(queue) = failing.upgrade() {
+                        queue.post(move |core| fail(core, &message));
+                    }
+                })));
+            }
+            let (thread, thread_end) = Self::start(
+                (resource_options, loader),
+                network_options,
+                queue.clone(),
+                Arc::clone(&queued),
+                #[cfg(not(panic = "abort"))]
+                Arc::clone(&failure),
+                Arc::clone(&registry),
+                pool.clone(),
+            )?;
+            let detached_sessions = DetachedSessions::new(queue.downgrade());
+            Ok(Runtime {
+                shared: Arc::new(RuntimeShared {
+                    queue,
+                    queued,
+                    thread,
+                    lifecycle: Mutex::new(Lifecycle { released: false, live_maps: 0, shut_down: false }),
+                    #[cfg(not(panic = "abort"))]
+                    failure,
+                    next_map_id: AtomicU64::new(1),
+                    glyph_cache: Arc::default(),
+                    font_face_engine: font_face_engine(),
+                    registry,
+                    pool,
+                    detached_sessions,
+                    tile_worker_instances: AtomicUsize::new(0),
+                    thread_end,
+                }),
+            })
+        }
+
+        #[cfg(target_family = "wasm")]
+        {
+            pool.set_waker(Some(crate::web::pump::waker()));
+            let pump_pool = crate::web::pump::add_pool(pool.clone());
+            let mut core =
+                RuntimeCore::new((resource_options, loader), network_options, Arc::clone(&registry), pool.clone());
+            core.pump_pool = Some(pump_pool);
+            let shared = Arc::new(RuntimeShared {
+                core: crate::web::WasmRefCell::new(Some(core)),
+                deferred_deliveries: Mutex::new(Vec::new()),
                 lifecycle: Mutex::new(Lifecycle { released: false, live_maps: 0, shut_down: false }),
-                failure,
                 next_map_id: AtomicU64::new(1),
                 glyph_cache: Arc::default(),
                 font_face_engine: font_face_engine(),
                 registry,
-                #[cfg(target_family = "wasm")]
-                web_plugins,
                 pool,
-                #[cfg(not(target_family = "wasm"))]
-                detached_sessions,
-                tile_worker_instances: AtomicUsize::new(0),
-                thread_end,
-            }),
-        })
+            });
+            let weak = Arc::downgrade(&shared);
+            let step = crate::web::pump::add(move || RuntimeShared::pump_step(&weak));
+            if let Some(core) = shared.core.borrow_mut().as_mut() {
+                core.pump_step = Some(step);
+            }
+            Ok(Runtime { shared })
+        }
     }
 
     /// Builds the runtime's state on a thread of its own, which owns it and
@@ -953,7 +1299,7 @@ impl Runtime {
         network_options: NetworkOptions,
         queue: CoreQueue,
         queued: Arc<AtomicUsize>,
-        failure: Arc<OnceLock<Error>>,
+        #[cfg(not(panic = "abort"))] failure: Arc<OnceLock<Error>>,
         registry: Arc<Registry>,
         pool: Pool,
     ) -> Result<(ThreadId, Option<Joined>), Error> {
@@ -964,51 +1310,19 @@ impl Runtime {
                 network_options,
                 queue.clone(),
                 queued,
+                #[cfg(not(panic = "abort"))]
                 failure,
                 registry,
                 pool,
             ));
             queue.run(&mut core);
-            // What comes after the shutdown drops at once, so tasks that hold
-            // the queue can't keep it alive.
             queue.close();
             drop(core);
-            // Nothing of the runtime runs after this, but a render session
-            // that kept its graphics forgot its renderer, which holds the
-            // pool: its workers stop here rather than with the last handle.
             own_pool.shut_down();
         })
         .map_err(|error| Error::failed(format!("can't start the runtime's thread: {error}")))?;
         let thread_id = thread.thread().id();
-        // The thread ends by itself once the runtime shuts down.
         Ok((thread_id, Some(Joined::new(thread))))
-    }
-
-    /// Builds the runtime's state on this thread, where the instance's pump
-    /// runs `queue` with it until the runtime shuts down.
-    #[cfg(target_family = "wasm")]
-    #[expect(clippy::unnecessary_wraps, reason = "the threads of other builds can fail to start")]
-    fn start(
-        (resource_options, loader): (ResourceOptions, Option<Arc<dyn FileSource>>),
-        network_options: NetworkOptions,
-        queue: CoreQueue,
-        queued: Arc<AtomicUsize>,
-        failure: Arc<OnceLock<Error>>,
-        registry: Arc<Registry>,
-        pool: Pool,
-    ) -> Result<(ThreadId, Option<Joined>), Error> {
-        let core = RuntimeCore::new(
-            (resource_options, loader),
-            network_options,
-            queue.clone(),
-            queued,
-            failure,
-            registry,
-            pool,
-        );
-        let pool = core.pool.clone();
-        crate::web::drive(&pool, queue, Some(core));
-        Ok((std::thread::current().id(), None))
     }
 
     /// What the runtime's maps parse against, their renderers draw and
@@ -1018,45 +1332,26 @@ impl Runtime {
         &self.shared.registry
     }
 
-    /// Sends a command to the runtime's thread.
-    fn command<T: Send + 'static>(
-        &self,
-        command: impl FnOnce(&mut RuntimeCore, &mut Outbox, Resolver<T>) + Send + 'static,
-    ) -> Result<Completion<T>, Error> {
+    /// Checks that the runtime is live and creates a unit completion.
+    #[cfg(not(target_family = "wasm"))]
+    fn prepare_unit(&self) -> Result<(Completion<()>, Resolver<()>), Error> {
         self.shared.check_live()?;
-        let (completion, resolver) = self.shared.completion();
-        self.shared.post(move |core, outbox| command(core, outbox, resolver));
-        Ok(completion)
-    }
-
-    /// Sends a command that runs on the runtime's state and completes at once.
-    fn apply<T: Send + 'static>(
-        &self,
-        apply: impl FnOnce(&mut RuntimeCore) -> Result<T, Error> + Send + 'static,
-    ) -> Result<Completion<T>, Error> {
-        self.command(move |core, outbox, resolver| {
-            let result = apply(core);
-            outbox.resolve(resolver, result);
-        })
+        Ok(self.shared.completion())
     }
 
     /// Creates a map on the runtime.
-    ///
-    /// The map's handle is ready at once, and the commands sent to it wait
-    /// for the map to be built. If building fails, the completion reports
-    /// why and those commands fail with
-    /// [`ErrorKind::InvalidState`](mln_style::error::ErrorKind).
-    ///
-    /// Fails with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for an
-    /// empty size or a pixel ratio that isn't finite and positive.
+    #[cfg_attr(
+        target_family = "wasm",
+        expect(clippy::needless_pass_by_value, reason = "public API takes MapOptions by value")
+    )]
     pub fn create_map(&self, options: MapOptions) -> Result<(Map, Completion<Applied>), Error> {
         let size = options.map.size;
         let pixel_ratio = options.map.pixel_ratio;
         if size.is_empty() {
-            return Err(Error::invalid_argument("the map's size must not be empty"));
+            return Err(crate::rt_err!(InvalidArgument, "the map's size must not be empty"));
         }
         if !pixel_ratio.is_finite() || pixel_ratio <= 0.0 {
-            return Err(Error::invalid_argument("the map's pixel ratio must be finite and positive"));
+            return Err(crate::rt_err!(InvalidArgument, "the map's pixel ratio must be finite and positive"));
         }
         self.shared.check_running()?;
         {
@@ -1072,9 +1367,32 @@ impl Runtime {
         let id = MapId(self.shared.next_map_id.fetch_add(1, Ordering::Relaxed));
         let published = Arc::new(Published::new(options.event_mask));
         let map = Map::new(MapShared::new(id, Arc::clone(&self.shared), &options, Arc::clone(&published)));
-        let (completion, resolver) = self.shared.completion();
-        self.shared.post(move |core, outbox| crate::map::create(core, id, &options, published, resolver, outbox));
-        Ok((map, completion))
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let (completion, resolver) = self.shared.completion();
+            self.shared.post_task(RuntimeTask::CreateMap { id, options: Box::new(options), published, resolver });
+            Ok((map, completion))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let mut published = Some(published);
+            let mut result = None;
+            self.shared.with_core_deferred_dyn(&mut |core, outbox| {
+                if let Some(published) = published.take() {
+                    result = Some(crate::map::create_direct(core, id, &options, published, outbox));
+                }
+            });
+            let result = result.unwrap_or_else(|| Err(crate::map::missing_map()));
+            Ok((map, Completion::ready(result)))
+        }
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[inline(never)]
+    fn run_unit_cmd(&self, f: &mut dyn FnMut(&mut RuntimeCore, &mut Outbox)) -> Result<Completion<()>, Error> {
+        self.shared.check_live()?;
+        self.shared.with_core_dyn(f);
+        Ok(Completion::ready(Ok(())))
     }
 
     /// Sends the events of the runtime and its maps to `handler`, in batches
@@ -1083,21 +1401,32 @@ impl Runtime {
         &self,
         handler: impl Fn(&[RuntimeEvent]) + Send + Sync + 'static,
     ) -> Result<Completion<()>, Error> {
-        let handler: EventHandler = Arc::new(handler);
-        self.command(move |core, outbox, resolver| {
-            let previous = core.event_handler.replace(handler);
-            outbox.push(move || drop(previous));
-            outbox.resolve(resolver, Ok(()));
-        })
+        self.replace_event_handler(Some(Arc::new(handler)))
     }
 
     /// Stops sending events to a handler.
     pub fn clear_event_handler(&self) -> Result<Completion<()>, Error> {
-        self.command(move |core, outbox, resolver| {
-            let previous = core.event_handler.take();
-            outbox.push(move || drop(previous));
-            outbox.resolve(resolver, Ok(()));
-        })
+        self.replace_event_handler(None)
+    }
+
+    fn replace_event_handler(&self, handler: Option<EventHandler>) -> Result<Completion<()>, Error> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let (completion, resolver) = self.prepare_unit()?;
+            self.shared.post_task(RuntimeTask::SetEventHandler { handler, resolver });
+            Ok(completion)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let mut handler = handler;
+            self.run_unit_cmd(&mut |core, outbox| {
+                let previous = match handler.take() {
+                    Some(handler) => core.event_handler.replace(handler),
+                    None => core.event_handler.take(),
+                };
+                outbox.drop_event_handler(previous);
+            })
+        }
     }
 
     /// Serves the runtime's network requests that `provider` serves through
@@ -1113,49 +1442,56 @@ impl Runtime {
     }
 
     fn replace_provider(&self, provider: Option<Box<dyn ResourceProvider>>) -> Result<Completion<()>, Error> {
-        self.command(move |core, outbox, resolver| {
-            let previous = core.hooks.set_provider(provider);
-            outbox.push(move || drop(previous));
-            outbox.resolve(resolver, Ok(()));
-        })
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let (completion, resolver) = self.prepare_unit()?;
+            self.shared.post_task(RuntimeTask::ReplaceProvider { provider, resolver });
+            Ok(completion)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let mut provider = provider;
+            self.run_unit_cmd(&mut |core, outbox| {
+                let previous = core.hooks.set_provider(provider.take());
+                outbox.drop_provider(previous);
+            })
+        }
     }
 
-    /// Rewrites the URLs of the runtime's network requests before they go
-    /// out: `transform` gets the resource's kind and URL, and answers through
-    /// the callback, now or later and on any thread, with the URL to load or
-    /// the error to fail the request with. It replaces the transform before.
+    /// Rewrites the URLs of the runtime's network requests before they go out.
     pub fn set_resource_transform(
         &self,
         transform: impl Fn(Kind, &str, FinishedCallback) + Send + Sync + 'static,
     ) -> Result<Completion<()>, Error> {
-        let transform: ResourceTransform = Arc::new(transform);
-        self.apply(move |core| {
-            core.online().set_resource_transform(Some(transform));
-            core.hooks.set_transform_set(true);
-            Ok(())
-        })
+        self.replace_resource_transform(Some(Arc::new(transform)))
     }
 
     /// Stops rewriting request URLs.
     pub fn clear_resource_transform(&self) -> Result<Completion<()>, Error> {
-        self.apply(move |core| {
-            core.online().set_resource_transform(None);
-            core.hooks.set_transform_set(false);
-            Ok(())
-        })
+        self.replace_resource_transform(None)
     }
 
-    /// Adds the headers that `transform` returns to the runtime's HTTP
-    /// requests: it gets the resource's kind and the URL after any resource
-    /// transform, and runs for each attempt of a request, which waits for
-    /// it. Names that the library manages, such as `Range` or `Host`, are
-    /// dropped, and a later value of a name replaces an earlier one. `Accept`
-    /// and `User-Agent` replace the defaults the library sends. It replaces
-    /// the transform before.
-    ///
-    /// In the browser, cross-origin requests with added headers require the
-    /// server's CORS preflight, and requests with added headers do not follow
-    /// redirects so headers cannot leak across origins.
+    #[inline(never)]
+    fn replace_resource_transform(&self, transform: Option<ResourceTransform>) -> Result<Completion<()>, Error> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let (completion, resolver) = self.prepare_unit()?;
+            self.shared.post_task(RuntimeTask::SetResourceTransform { transform, resolver });
+            Ok(completion)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let mut transform = transform;
+            self.run_unit_cmd(&mut |core, _outbox| {
+                let transform = transform.take();
+                let is_set = transform.is_some();
+                core.online().set_resource_transform(transform);
+                core.hooks.set_transform_set(is_set);
+            })
+        }
+    }
+
+    /// Adds the headers that `transform` returns to the runtime's HTTP requests.
     pub fn set_http_header_transform(
         &self,
         transform: impl Fn(Kind, &str) -> HttpHeaders + Send + Sync + 'static,
@@ -1163,25 +1499,34 @@ impl Runtime {
         let transform = HttpHeaderTransform::new(Some(Arc::new(move |kind: Kind, url: &str| {
             crate::resources::sanitize_headers(transform(kind, url))
         })));
-        self.apply(move |core| {
-            core.online().set_http_header_transform(transform);
-            Ok(())
-        })
+        self.replace_http_header_transform(transform)
     }
 
     /// Stops adding headers to HTTP requests.
     pub fn clear_http_header_transform(&self) -> Result<Completion<()>, Error> {
-        self.apply(move |core| {
-            core.online().set_http_header_transform(HttpHeaderTransform::default());
-            Ok(())
-        })
+        self.replace_http_header_transform(HttpHeaderTransform::default())
+    }
+
+    #[inline(never)]
+    fn replace_http_header_transform(&self, transform: HttpHeaderTransform) -> Result<Completion<()>, Error> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let (completion, resolver) = self.prepare_unit()?;
+            self.shared.post_task(RuntimeTask::SetHttpHeaderTransform { transform, resolver });
+            Ok(completion)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let mut transform = Some(transform);
+            self.run_unit_cmd(&mut |core, _outbox| {
+                if let Some(transform) = transform.take() {
+                    core.online().set_http_header_transform(transform);
+                }
+            })
+        }
     }
 
     /// Runs a maintenance action on the cache database.
-    ///
-    /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind)
-    /// when there is no ambient cache: in the browser, or natively with
-    /// neither `sqlite-cache` nor `memory-cache`.
     #[cfg(not(any(has_cache_database, has_memory_cache)))]
     #[expect(clippy::unused_self, reason = "the call of a runtime with a cache")]
     pub fn run_cache_database_operation(&self, operation: CacheDatabaseOperation) -> Result<Completion<()>, Error> {
@@ -1189,43 +1534,15 @@ impl Runtime {
         Err(no_database())
     }
 
-    /// Runs a maintenance action on the in-memory ambient cache.
-    ///
-    /// `Clear` and `Reset` empty it, `Invalidate` marks every entry stale,
-    /// and `Pack` does nothing.
-    #[cfg(has_memory_cache)]
+    /// Runs a maintenance action on the cache database or in-memory ambient cache.
+    #[cfg(any(has_cache_database, has_memory_cache))]
     pub fn run_cache_database_operation(&self, operation: CacheDatabaseOperation) -> Result<Completion<()>, Error> {
-        self.apply(move |core| {
-            let cache = core.memory_cache();
-            match operation {
-                CacheDatabaseOperation::Clear | CacheDatabaseOperation::Reset => cache.clear_ambient_cache(),
-                CacheDatabaseOperation::Invalidate => cache.invalidate_ambient_cache(),
-                CacheDatabaseOperation::Pack => {}
-            }
-            Ok(())
-        })
-    }
-
-    /// Runs a maintenance action on the cache database.
-    #[cfg(has_cache_database)]
-    pub fn run_cache_database_operation(&self, operation: CacheDatabaseOperation) -> Result<Completion<()>, Error> {
-        self.command(move |core, _, resolver| {
-            let database = core.database();
-            let reply = reply_on(core.queue.clone(), resolver);
-            match operation {
-                CacheDatabaseOperation::Clear => database.clear_ambient_cache(reply),
-                CacheDatabaseOperation::Invalidate => database.invalidate_ambient_cache(reply),
-                CacheDatabaseOperation::Pack => database.pack_database(reply),
-                CacheDatabaseOperation::Reset => database.reset_database(reply),
-            }
-        })
+        let (completion, resolver) = self.prepare_unit()?;
+        self.shared.post_task(RuntimeTask::CacheDatabaseOp { operation, resolver });
+        Ok(completion)
     }
 
     /// Limits the ambient cache to `size` bytes.
-    ///
-    /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind)
-    /// when there is no ambient cache: in the browser, or natively with
-    /// neither `sqlite-cache` nor `memory-cache`.
     #[cfg(not(any(has_cache_database, has_memory_cache)))]
     #[expect(clippy::unused_self, reason = "the call of a runtime with a cache")]
     pub fn set_maximum_ambient_cache_size(&self, size: u64) -> Result<Completion<()>, Error> {
@@ -1233,23 +1550,13 @@ impl Runtime {
         Err(no_database())
     }
 
-    /// Limits the in-memory ambient cache to `size` bytes, counted
-    /// uncompressed, evicting entries to fit. 0 disables it.
-    #[cfg(has_memory_cache)]
-    pub fn set_maximum_ambient_cache_size(&self, size: u64) -> Result<Completion<()>, Error> {
-        self.apply(move |core| {
-            core.memory_cache().set_maximum_ambient_cache_size(size);
-            Ok(())
-        })
-    }
-
     /// Limits the ambient cache to `size` bytes. Offline regions don't count
     /// toward it.
-    #[cfg(has_cache_database)]
+    #[cfg(any(has_cache_database, has_memory_cache))]
     pub fn set_maximum_ambient_cache_size(&self, size: u64) -> Result<Completion<()>, Error> {
-        self.command(move |core, _, resolver| {
-            core.database().set_maximum_ambient_cache_size(size, reply_on(core.queue.clone(), resolver));
-        })
+        let (completion, resolver) = self.prepare_unit()?;
+        self.shared.post_task(RuntimeTask::SetMaxAmbientCacheSize { size, resolver });
+        Ok(completion)
     }
 
     /// The offline regions in the runtime's cache database.
@@ -1275,32 +1582,31 @@ impl Runtime {
                 return Err(released());
             }
             if lifecycle.live_maps > 0 {
-                return Err(Error::invalid_state("release the runtime's maps first"));
+                return Err(crate::rt_err!(InvalidState, "release the runtime's maps first"));
             }
             lifecycle.released = true;
             lifecycle.shut_down = true;
         }
-        self.shared.detach_thread();
         #[cfg(not(target_family = "wasm"))]
-        let (session_threads, detached_session_ids) = self.shared.detached_sessions.take_for_release();
-        let (completion, resolver) = Completion::at(Home::RuntimeRelease {
-            thread: self.shared.thread,
-            pool: self.shared.pool.clone(),
-            #[cfg(not(target_family = "wasm"))]
-            detached_session_ids,
-        });
-        self.shared.shut_down(Some(OrderlyRelease {
-            done: resolver,
-            #[cfg(not(target_family = "wasm"))]
-            session_threads,
-        }));
-        Ok(completion)
+        {
+            self.shared.detach_thread();
+            let (session_threads, detached_session_ids) = self.shared.detached_sessions.take_for_release();
+            let (completion, resolver) = Completion::at(Home::RuntimeRelease {
+                thread: self.shared.thread,
+                pool: self.shared.pool.clone(),
+                detached_session_ids,
+            });
+            self.shared.shut_down(Some(OrderlyRelease { done: resolver, session_threads }));
+            Ok(completion)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.shared.shut_down();
+            Ok(Completion::ready(Ok(())))
+        }
     }
 
-    /// Releases the runtime whatever its state, without waiting: it shuts
-    /// down once its last map is released, and nothing waits for its thread
-    /// to end. Every call on the runtime fails with
-    /// [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) after.
+    /// Releases the runtime whatever its state, without waiting.
     pub fn dispose(&self) -> Result<(), Error> {
         let shut_down = {
             let mut lifecycle = self.shared.lifecycle.lock();
@@ -1312,9 +1618,16 @@ impl Runtime {
             lifecycle.shut_down |= shut_down;
             shut_down
         };
-        self.shared.detach_thread();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.shared.detach_thread();
+            if shut_down {
+                self.shared.shut_down(None);
+            }
+        }
+        #[cfg(target_family = "wasm")]
         if shut_down {
-            self.shared.shut_down(None);
+            self.shared.shut_down();
         }
         Ok(())
     }
@@ -1325,7 +1638,12 @@ impl Runtime {
         &self,
         command: impl FnOnce(&RegionDatabase, &RuntimeCore, Resolver<T>) + Send + 'static,
     ) -> Result<Completion<T>, Error> {
-        self.command(move |core, _, resolver| command(core.database(), core, resolver))
+        self.shared.check_live()?;
+        let (completion, resolver) = self.shared.completion();
+        self.shared.post_task(RuntimeTask::OfflineCommand(Box::new(move |database, core| {
+            command(database, core, resolver);
+        })));
+        Ok(completion)
     }
 }
 

@@ -13,26 +13,23 @@
 use std::time::Duration;
 
 use mln_engine::draw::projection::{TileTransform, tile_projection};
-use mln_engine::draw::{
-    Composite, Draws, Group, LayerFrame, Mesh, MeshDesc, Resources, Texture, Textures, Uniforms, VertexBinding,
-};
+use mln_engine::draw::{Composite, Draws, Group, LayerFrame, Mesh, Resources, Texture, Textures, Uniforms};
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, FrameTile, ImageId, ImageQuad, Layer, LayerValues, OnTerrain, PrepareCx,
-    RasterLayoutVertex, RasterTile, TileCx, TileData, TileFade,
+    RasterTile, TileCx, TileData, TileFade,
 };
 use mln_engine::source::RasterTiles;
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
+use mln_gfx::ColorMode;
 use mln_gfx::gpu::ShaderKey;
 use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
-use mln_gfx::{ColorMode, CullFaceMode, DrawMode};
-use mln_style::hash::HashMap;
 use mln_style::layers::Raster;
 use mln_style::types::{RasterResamplingType, ResamplingType};
 
-use crate::layers::quads::{MaskedTileGeometry, TileGeometry};
+use crate::layers::quads::{MaskedTileGeometry, TileGeometry, raster_tile_mesh};
 use crate::layers::raster::programs;
 use crate::layers::raster::ubo::{RasterDrawableUBO, RasterEvaluatedPropsUBO};
 use crate::layers::{opaque_2d, opaque_image};
@@ -49,7 +46,7 @@ pub(crate) struct RenderRasterLayer {
     geometry: MaskedTileGeometry,
     /// The textures of the images that the frame's tiles fade with, of
     /// parents that the layer doesn't draw, by image.
-    parent_textures: HashMap<ImageId, ImageTexture>,
+    parent_textures: Vec<(ImageId, ImageTexture)>,
 }
 
 /// The texture of an image, and whether every texel of the image is opaque.
@@ -169,11 +166,14 @@ impl RenderRasterLayer {
         }
         let mipmapped = matches!(image, RasterTile::Tile(_));
         let sampler = Self::sampler_state(cx.values, mipmapped);
-        let texture = self
-            .parent_textures
-            .entry(image.id())
-            .or_insert_with(|| Self::texture(None, sampler, mipmapped, &mut cx.res, image))
-            .clone();
+        let id = image.id();
+        let texture = if let Some((_, texture)) = self.parent_textures.iter().find(|(k, _)| *k == id) {
+            texture.clone()
+        } else {
+            let texture = Self::texture(None, sampler, mipmapped, &mut cx.res, image);
+            self.parent_textures.push((id, texture.clone()));
+            texture
+        };
         cx.res.set_sampler(&texture.texture, sampler);
         texture
     }
@@ -199,7 +199,7 @@ impl RenderRasterLayer {
             image_warp: quad.warp,
         };
         group.composite(composite);
-        group.block(&props);
+        crate::layers::push_block(group, &props);
     }
 }
 
@@ -218,7 +218,7 @@ fn raster_draw(
     let (color_mode, draw) = opaque_2d(opaque, mesh.seq());
     mesh.set_color_mode(res, color_mode);
     let (drawable, projection) = RenderRasterLayer::uniforms(&tile_id.to_unwrapped(), fade, frame);
-    group.push_at(mesh, tile_id, &projection, draw, drawable);
+    crate::layers::push_draw_at(group, mesh, tile_id, &projection, draw, &drawable);
 }
 
 /// How a draw of a tile fades: how much of its parent's image it shows,
@@ -284,19 +284,7 @@ fn new_mesh(
     let mut textures = Textures::default();
     textures[IMAGE0_SLOT] = Some(texture.clone());
     textures[IMAGE1_SLOT] = Some(parent.clone());
-    let TileGeometry { vertices, vertex_count, indexes, ranges } = geometry.clone();
-    res.mesh(MeshDesc {
-        shader: shader.clone(),
-        color_mode: ColorMode::alpha_blended(),
-        cull_face_mode: CullFaceMode::disabled(),
-        mode: DrawMode::Triangles(),
-        vertices: vec![VertexBinding::of::<RasterLayoutVertex>(&vertices)],
-        vertex_count,
-        instances: None,
-        indexes,
-        ranges,
-        textures,
-    })
+    raster_tile_mesh(res, shader.clone(), ColorMode::alpha_blended(), geometry.clone(), textures)
 }
 
 impl Layer for RenderRasterLayer {
@@ -306,12 +294,18 @@ impl Layer for RenderRasterLayer {
     const TERRAIN: OnTerrain = OnTerrain::Drapes;
 
     fn new(_values: &LayerValues<Raster>) -> Self {
-        RenderRasterLayer { geometry: MaskedTileGeometry::new(), parent_textures: HashMap::default() }
+        RenderRasterLayer { geometry: MaskedTileGeometry::new(), parent_textures: Vec::new() }
     }
 
     fn tile_fade(values: &EvaluatedLayer<Raster>) -> Duration {
-        let milliseconds = f64::from(values.paint.raster_fade_duration.uniform().max(0.0));
-        Duration::try_from_secs_f64(milliseconds / 1000.0).unwrap_or(Duration::MAX)
+        let ms = *values.paint.raster_fade_duration.uniform();
+        if ms <= 0.0 || ms.is_nan() {
+            Duration::ZERO
+        } else if ms >= 1.8e13 {
+            Duration::MAX
+        } else {
+            Duration::from_nanos((f64::from(ms) * 1_000_000.0).round() as u64)
+        }
     }
 
     /// The layer may draw in the opaque pass where it draws opaque images
@@ -418,7 +412,16 @@ impl Layer for RenderRasterLayer {
             };
             raster_draw(&mut cx.res, mesh, opaque, tile.draw_id(), fade, cx.frame, out.main());
         }
-        self.parent_textures.retain(|image, _| parent_images.contains(image));
+        let mut kept_len = 0;
+        for i in 0..self.parent_textures.len() {
+            if parent_images.contains(&self.parent_textures[i].0) {
+                if kept_len != i {
+                    self.parent_textures.swap(kept_len, i);
+                }
+                kept_len += 1;
+            }
+        }
+        self.parent_textures.truncate(kept_len);
 
         let quad = render_tiles.iter().find_map(|tile| tile.data()).map_or(ImageQuad::TILE, RasterTile::quad);
         Self::share_frame_draws(cx.values, out.main(), &quad);

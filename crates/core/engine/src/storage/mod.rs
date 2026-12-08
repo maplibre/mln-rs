@@ -27,6 +27,7 @@ mod http_timeout;
 #[cfg(target_os = "android")]
 mod http_url_connection_transport;
 mod loader;
+#[cfg(any(not(target_family = "wasm"), feature = "sqlite-cache"))]
 mod local_file_request;
 mod local_file_source;
 #[cfg(feature = "sqlite-cache")]

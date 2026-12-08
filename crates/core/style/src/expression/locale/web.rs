@@ -12,14 +12,12 @@
 //! its own `Intl` objects, made on first use.
 
 use std::cmp::Ordering;
-use std::collections::hash_map::Entry;
 
 use js_sys::{Object, Reflect};
 use wasm_bindgen::prelude::*;
 
 use super::keywords::CollationKeywords;
-use super::{FractionDigits, Sensitivity, Style, Unit, default_locale_override};
-use crate::hash::HashMap;
+use super::{FractionDigits, Sensitivity, Style, default_locale_override};
 
 mod intl {
     use js_sys::Object;
@@ -67,101 +65,193 @@ mod intl {
     }
 }
 
-fn set(object: &Object, key: &str, value: impl Into<JsValue>) {
+#[inline(never)]
+fn set_val(object: &Object, key: &str, value: &JsValue) {
     // Setting a property of a plain object can't fail.
-    let _ = Reflect::set(object, &JsValue::from_str(key), &value.into());
+    let _ = Reflect::set(object, &JsValue::from_str(key), value);
+}
+
+#[inline(never)]
+fn set_str(object: &Object, key: &str, value: &str) {
+    set_val(object, key, &JsValue::from_str(value));
 }
 
 /// Makes an `Intl` object for a language tag, or for the default locale when
 /// the tag is empty or `Intl` rejects it.
-fn construct<T>(tag: &str, options: &Object, new: fn(&JsValue, &Object) -> Result<T, JsValue>) -> Result<T, String> {
-    [tag, default_locale_override().unwrap_or_default()]
-        .into_iter()
-        .filter(|tag| !tag.is_empty())
-        .find_map(|tag| new(&JsValue::from_str(tag), options).ok())
-        .map_or_else(|| new(&JsValue::UNDEFINED, options), Ok)
-        .map_err(|error| error.as_string().unwrap_or_else(|| format!("{error:?}")))
+#[inline(never)]
+fn construct(tag: &str, options: &Object, is_collator: bool) -> Result<JsValue, String> {
+    let make = |locales: &JsValue| {
+        if is_collator {
+            intl::Collator::new(locales, options).map(JsValue::from)
+        } else {
+            intl::NumberFormat::new(locales, options).map(JsValue::from)
+        }
+    };
+    for candidate in [tag, default_locale_override().unwrap_or_default()] {
+        if !candidate.is_empty()
+            && let Ok(val) = make(&JsValue::from_str(candidate))
+        {
+            return Ok(val);
+        }
+    }
+    make(&JsValue::UNDEFINED).map_err(|error| error.as_string().unwrap_or_else(|| "intl error".to_owned()))
 }
 
-/// What makes an `Intl.Collator`.
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct CollatorSettings {
-    tag: String,
-    sensitivity: Sensitivity,
-    keywords: CollationKeywords,
+#[inline(never)]
+fn construct_collator(tag: &str, sensitivity: Sensitivity, keywords: &CollationKeywords) -> Result<JsValue, String> {
+    let options = Object::new();
+    // Never "search": see the collator contract in the parent module.
+    set_str(&options, "usage", "sort");
+    let sensitivity = match (sensitivity.diacritics, sensitivity.case) {
+        (false, false) => "base",
+        (false, true) => "case",
+        (true, false) => "accent",
+        (true, true) => "variant",
+    };
+    set_str(&options, "sensitivity", sensitivity);
+    if let Some(collation) = &keywords.collation {
+        set_str(&options, "collation", collation);
+    }
+    if let Some(case_first) = keywords.case_first {
+        set_str(&options, "caseFirst", case_first.as_str());
+    }
+    if let Some(numeric) = keywords.numeric {
+        set_val(&options, "numeric", &JsValue::from_bool(numeric));
+    }
+    construct(tag, &options, true)
 }
 
-impl CollatorSettings {
-    fn construct(&self) -> Result<intl::Collator, String> {
-        let options = Object::new();
-        // Never "search": see the collator contract in the parent module.
-        set(&options, "usage", "sort");
-        let sensitivity = match (self.sensitivity.diacritics, self.sensitivity.case) {
-            (false, false) => "base",
-            (false, true) => "case",
-            (true, false) => "accent",
-            (true, true) => "variant",
-        };
-        set(&options, "sensitivity", sensitivity);
-        if let Some(collation) = &self.keywords.collation {
-            set(&options, "collation", collation.as_str());
-        }
-        if let Some(case_first) = self.keywords.case_first {
-            set(&options, "caseFirst", case_first.as_str());
-        }
-        if let Some(numeric) = self.keywords.numeric {
-            set(&options, "numeric", numeric);
-        }
-        construct(&self.tag, &options, intl::Collator::new)
+#[derive(PartialEq, Eq)]
+enum CacheKey {
+    Collator(String, Sensitivity),
+    NumberFormat(String, u8, String, FractionDigits),
+}
+
+#[cfg(not(target_feature = "atomics"))]
+#[expect(unsafe_code, reason = "wasm32 without atomics is single-threaded, avoiding thread_local! overhead")]
+mod cache {
+    use std::cell::UnsafeCell;
+
+    use wasm_bindgen::JsValue;
+
+    use super::CacheKey;
+
+    struct CacheCell(UnsafeCell<Vec<(CacheKey, JsValue)>>);
+
+    // SAFETY: wasm32 without atomics has a single thread of execution, and
+    // `with_cache` never invokes user callbacks while holding a mutable reference.
+    unsafe impl Sync for CacheCell {}
+
+    static INTL_CACHE: CacheCell = CacheCell(UnsafeCell::new(Vec::new()));
+
+    pub(super) fn with_cache<R>(f: impl FnOnce(&mut Vec<(CacheKey, JsValue)>) -> R) -> R {
+        // SAFETY: single-threaded wasm32; callers do not re-enter `with_cache`.
+        f(unsafe { &mut *INTL_CACHE.0.get() })
     }
 }
 
-thread_local! {
-    #[expect(clippy::disallowed_types, reason = "thread-local !Send JS Intl.Collator cache on single-threaded wasm32")]
-    static COLLATORS: std::cell::RefCell<HashMap<CollatorSettings, intl::Collator>> =
-        std::cell::RefCell::new(HashMap::default());
-    #[expect(clippy::disallowed_types, reason = "thread-local !Send JS Intl.NumberFormat cache on single-threaded wasm32")]
-    static NUMBER_FORMATS: std::cell::RefCell<HashMap<NumberFormatSettings, intl::NumberFormat>> =
-        std::cell::RefCell::new(HashMap::default());
+#[cfg(target_feature = "atomics")]
+mod cache {
+    use wasm_bindgen::JsValue;
+
+    use super::CacheKey;
+
+    thread_local! {
+        #[expect(clippy::disallowed_types, reason = "thread-local !Send JS Intl cache")]
+        static INTL_CACHE: std::cell::RefCell<Vec<(CacheKey, JsValue)>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    pub(super) fn with_cache<R>(f: impl FnOnce(&mut Vec<(CacheKey, JsValue)>) -> R) -> R {
+        INTL_CACHE.with_borrow_mut(f)
+    }
+}
+
+use cache::with_cache;
+
+#[inline(never)]
+fn cache_put(key: CacheKey, value: JsValue) -> usize {
+    with_cache(|cache| {
+        if let Some((idx, (_, existing))) = cache.iter_mut().enumerate().find(|(_, (k, _))| *k == key) {
+            *existing = value;
+            idx
+        } else {
+            let idx = cache.len();
+            cache.push((key, value));
+            idx
+        }
+    })
 }
 
 /// An `Intl.Collator`'s settings, with the collator in each thread's cache.
 pub(crate) struct Collator {
-    settings: CollatorSettings,
+    #[cfg(not(target_feature = "atomics"))]
+    cache_idx: usize,
+    #[cfg(target_feature = "atomics")]
+    tag: String,
+    #[cfg(target_feature = "atomics")]
+    sensitivity: Sensitivity,
     resolved_locale: String,
 }
 
 impl Collator {
+    #[inline(never)]
     pub(crate) fn new(tag: &str, sensitivity: Sensitivity) -> Result<Self, String> {
-        let settings = CollatorSettings { tag: tag.to_owned(), sensitivity, keywords: CollationKeywords::parse(tag) };
-        let collator = settings.construct()?;
-        let resolved = collator.resolved_options();
-        let requested = &settings.keywords;
+        let keywords = CollationKeywords::parse(tag);
+        let collator_js = construct_collator(tag, sensitivity, &keywords)?;
+        let resolved = collator_js.unchecked_ref::<intl::Collator>().resolved_options();
         let honored = CollationKeywords {
-            collation: requested.collation.clone().filter(|collation| resolved.collation().as_ref() == Some(collation)),
-            case_first: requested
+            collation: keywords.collation.filter(|collation| resolved.collation().as_ref() == Some(collation)),
+            case_first: keywords
                 .case_first
                 .filter(|case_first| resolved.case_first().as_deref() == Some(case_first.as_str())),
-            numeric: requested.numeric.filter(|numeric| resolved.numeric() == Some(*numeric)),
+            numeric: keywords.numeric.filter(|numeric| resolved.numeric() == Some(*numeric)),
         };
         let locale = resolved.locale();
-        let resolved_locale = honored.append_to(locale.split("-u-").next().unwrap_or_default());
-        COLLATORS.with_borrow_mut(|collators| collators.insert(settings.clone(), collator));
-        Ok(Collator { settings, resolved_locale })
+        let base = locale.as_bytes().windows(3).position(|w| w == b"-u-").map_or(locale.as_str(), |i| &locale[..i]);
+        let resolved_locale = honored.append_to(base);
+        let cache_idx = cache_put(CacheKey::Collator(tag.to_owned(), sensitivity), collator_js);
+        #[cfg(not(target_feature = "atomics"))]
+        {
+            Ok(Collator { cache_idx, resolved_locale })
+        }
+        #[cfg(target_feature = "atomics")]
+        {
+            let _ = cache_idx;
+            Ok(Collator { tag: tag.to_owned(), sensitivity, resolved_locale })
+        }
     }
 
+    #[inline(never)]
     pub(crate) fn compare(&self, lhs: &str, rhs: &str) -> Ordering {
-        COLLATORS.with_borrow_mut(|collators| {
-            let collator = match collators.entry(self.settings.clone()) {
-                Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => match self.settings.construct() {
-                    Ok(collator) => entry.insert(collator),
-                    // Not in practice: `new` made one with these settings.
-                    Err(_) => return lhs.cmp(rhs),
-                },
+        #[cfg(not(target_feature = "atomics"))]
+        let cmp = with_cache(|cache| {
+            cache.get(self.cache_idx).map(|(_, val)| val.unchecked_ref::<intl::Collator>().compare(lhs, rhs))
+        });
+        #[cfg(target_feature = "atomics")]
+        let cmp = {
+            let existing = with_cache(|cache| {
+                cache
+                    .iter()
+                    .find(|(k, _)| matches!(k, CacheKey::Collator(t, s) if t == &self.tag && *s == self.sensitivity))
+                    .map(|(_, v)| v.clone())
+            });
+            let val = match existing {
+                Some(v) => Ok(v),
+                None => {
+                    let keywords = CollationKeywords::parse(&self.tag);
+                    construct_collator(&self.tag, self.sensitivity, &keywords).map(|v| {
+                        cache_put(CacheKey::Collator(self.tag.clone(), self.sensitivity), v.clone());
+                        v
+                    })
+                }
             };
-            collator.compare(lhs, rhs).partial_cmp(&0.0).unwrap_or(Ordering::Equal)
-        })
+            val.ok().map(|v| v.unchecked_ref::<intl::Collator>().compare(lhs, rhs))
+        };
+        match cmp {
+            Some(c) => c.partial_cmp(&0.0).unwrap_or(Ordering::Equal),
+            None => lhs.cmp(rhs),
+        }
     }
 
     pub(crate) fn resolved_locale(&self) -> &str {
@@ -169,70 +259,53 @@ impl Collator {
     }
 }
 
-/// An owned [`Style`].
-#[derive(Clone, PartialEq, Eq, Hash)]
-enum NumberStyle {
-    Decimal,
-    Currency(String),
-    Unit(Unit),
-}
-
-/// What makes an `Intl.NumberFormat`.
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct NumberFormatSettings {
-    tag: String,
-    style: NumberStyle,
-    digits: FractionDigits,
-}
-
-impl NumberFormatSettings {
-    fn construct(&self) -> Result<intl::NumberFormat, String> {
-        let options = Object::new();
-        match &self.style {
-            NumberStyle::Decimal => set(&options, "style", "decimal"),
-            NumberStyle::Currency(currency) => {
-                set(&options, "style", "currency");
-                set(&options, "currency", currency.as_str());
-            }
-            NumberStyle::Unit(unit) => {
-                set(&options, "style", "unit");
-                set(&options, "unit", unit.to_string());
-                set(&options, "unitDisplay", "short");
-            }
-        }
-        if let Some(min) = self.digits.min {
-            set(&options, "minimumFractionDigits", min);
-        }
-        if let Some(max) = self.digits.max {
-            set(&options, "maximumFractionDigits", max);
-        }
-        set(&options, "roundingMode", "halfEven");
-        construct(&self.tag, &options, intl::NumberFormat::new)
-    }
-}
-
 /// Formats with an `Intl.NumberFormat` in the decimal, currency or unit
 /// style, which applies the default fraction limits itself.
+#[inline(never)]
 pub(crate) fn format_number(
     number: f64,
     tag: &str,
     style: Style<'_>,
     digits: FractionDigits,
 ) -> Result<String, String> {
-    let style = match style {
-        Style::Decimal => NumberStyle::Decimal,
-        Style::Currency(currency) => NumberStyle::Currency(currency.to_owned()),
-        Style::Unit(unit) => NumberStyle::Unit(unit),
+    let (kind, param) = match style {
+        Style::Decimal => (0u8, ""),
+        Style::Currency(currency) => (1u8, currency),
+        Style::Unit(unit) => (2u8, unit),
     };
-    let settings = NumberFormatSettings { tag: tag.to_owned(), style, digits };
-    NUMBER_FORMATS.with_borrow_mut(|formats| {
-        let format = match formats.entry(settings) {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => {
-                let format = entry.key().construct()?;
-                entry.insert(format)
-            }
-        };
-        Ok(format.format(number))
-    })
+    if let Some(formatted) = with_cache(|cache| {
+        cache
+            .iter()
+            .find(|(k, _)| matches!(k, CacheKey::NumberFormat(t, k, p, d) if t == tag && *k == kind && p == param && *d == digits))
+            .map(|(_, val)| val.unchecked_ref::<intl::NumberFormat>().format(number))
+    }) {
+        return Ok(formatted);
+    }
+    let options = Object::new();
+    set_str(
+        &options,
+        "style",
+        match kind {
+            0 => "decimal",
+            1 => "currency",
+            _ => "unit",
+        },
+    );
+    if kind == 1 {
+        set_str(&options, "currency", param);
+    } else if kind == 2 {
+        set_str(&options, "unit", param);
+        set_str(&options, "unitDisplay", "short");
+    }
+    if let Some(min) = digits.min {
+        set_val(&options, "minimumFractionDigits", &JsValue::from_f64(f64::from(min)));
+    }
+    if let Some(max) = digits.max {
+        set_val(&options, "maximumFractionDigits", &JsValue::from_f64(f64::from(max)));
+    }
+    set_str(&options, "roundingMode", "halfEven");
+    let val = construct(tag, &options, false)?;
+    let formatted = val.unchecked_ref::<intl::NumberFormat>().format(number);
+    with_cache(|cache| cache.push((CacheKey::NumberFormat(tag.to_owned(), kind, param.to_owned(), digits), val)));
+    Ok(formatted)
 }

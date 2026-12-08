@@ -5,9 +5,7 @@
 use std::path::Path;
 
 use super::*;
-use crate::conversion::{Convertible, Error, value_to_json};
-use crate::expression::{Functions, ParsingContext};
-use crate::feature::Value;
+use crate::conversion::{Error, value_to_json};
 use crate::layer::{Layer, convert_layer};
 use crate::layers::FillExtrusion;
 use crate::tests::util::{parse_json, style_of};

@@ -5,6 +5,8 @@ use mln_style::feature::{
     GeometryCollection, GeometryTileFeature, Identifier, PropertyMap, ValueRef, to_geometry_collection,
 };
 use mln_style::geometry::{FeatureType, to_feature_type};
+#[cfg(not(target_family = "wasm"))]
+use mln_style::hash::HashMap;
 use mln_style::sources::tileset::PromoteId;
 use mln_wire::{Reader, Wire, Writer, payload};
 
@@ -197,6 +199,7 @@ impl TileLayer<'_> {
     /// expression reading only those of a feature gives every member the
     /// same result. `None` if the layer can't group them cheaply, or nearly
     /// every feature would be a group of its own.
+    #[cfg(not(target_family = "wasm"))]
     #[must_use]
     pub(crate) fn group_features(&self, keys: &[String]) -> Option<FeatureGroups> {
         match self {
@@ -221,6 +224,7 @@ pub struct FeatureGroups {
     pub(crate) len: usize,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl FeatureGroups {
     /// Packs per-feature group assignments into CSR-style per-group member
     /// slices, preserving ascending feature order within each group.
@@ -249,6 +253,53 @@ impl FeatureGroups {
             *slot += 1;
         }
         FeatureGroups { first, offsets, members: Arc::from(members), len: of_feature.len() }
+    }
+}
+
+/// Shared key-tuple grouper used by MVT and MLT feature grouping.
+/// Keeps a single `HashMap<Box<[u32]>, u32>` instantiation across tile formats.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) struct GroupBuilder {
+    index: HashMap<Box<[u32]>, u32>,
+    of_feature: Vec<u32>,
+    first: Vec<usize>,
+    limit: usize,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl GroupBuilder {
+    #[cfg_attr(target_family = "wasm", inline(never))]
+    pub(crate) fn new(count: usize) -> Self {
+        GroupBuilder {
+            index: HashMap::default(),
+            of_feature: Vec::with_capacity(count),
+            first: Vec::new(),
+            // Grouping costs about as much as evaluating each feature once.
+            limit: count / 4 + 8,
+        }
+    }
+
+    /// Assigns `feature_index` to the group for `key`. Returns `false` if the
+    /// distinct group count would exceed the cardinality limit.
+    #[cfg_attr(target_family = "wasm", inline(never))]
+    pub(crate) fn push(&mut self, feature_index: usize, key: &[u32]) -> bool {
+        let group = if let Some(&group) = self.index.get(key) {
+            group
+        } else {
+            if self.first.len() == self.limit {
+                return false;
+            }
+            let group = self.first.len() as u32;
+            self.index.insert(key.into(), group);
+            self.first.push(feature_index);
+            group
+        };
+        self.of_feature.push(group);
+        true
+    }
+
+    pub(crate) fn finish(self) -> FeatureGroups {
+        FeatureGroups::from_assignments(&self.of_feature, self.first)
     }
 }
 

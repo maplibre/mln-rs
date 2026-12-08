@@ -22,8 +22,8 @@ use mln_gfx::{Rgba, Size};
 use crate::bundles::{self, BundleCache, BundleDraw, BundleFormats, MIN_BUNDLE_DRAWS};
 use crate::index_table::IndexTable;
 use crate::mipmaps::Mipmapper;
-use crate::shaders::declaration;
-use crate::shaders::shader_program::{self, BindingInfo, BindingType, ShaderProgram, validated};
+use crate::shaders::declaration::{self, BindingInfo, BindingType};
+use crate::shaders::shader_program::{self, ShaderProgram, validated};
 use crate::writes::Writes;
 use crate::{CustomLayerEncoder, CustomLayerPass, Device};
 
@@ -444,7 +444,7 @@ pub struct WebGpu {
     /// reused across passes and frames.
     pending_draws: Vec<BundleDraw>,
     /// Cached `wgpu::RenderBundle`s for steady-state draw runs.
-    bundles: BundleCache,
+    bundles: BundleCache<wgpu::TextureFormat, wgpu::RenderBundle>,
     /// The first error reported asynchronously by a browser submit error
     /// scope, drained on the next flush.
     #[cfg(target_family = "wasm")]
@@ -1049,7 +1049,7 @@ fn encode_direct_draws(
 /// transitions across consecutive draws within the bundle.
 fn record_bundle(
     device: &wgpu::Device,
-    formats: BundleFormats,
+    formats: BundleFormats<wgpu::TextureFormat>,
     draws: &[BundleDraw],
     pipelines: &SlotMap<PipelineId, Pipeline>,
     bindings_map: &SlotMap<BindingsId, Bindings>,

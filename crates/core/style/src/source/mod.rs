@@ -63,7 +63,7 @@ pub trait StyleSourceType: Sized + Send + Sync + 'static {
     /// parse against `functions`. Only a type whose [`INFO`](Self::INFO)
     /// has `from_json` is asked.
     fn from_json(_value: &Convertible<'_>, _functions: &Arc<Functions>, error: &mut Error) -> Option<SourceData<Self>> {
-        error.message = "invalid source type".to_owned();
+        error.set("invalid source type");
         None
     }
 }
@@ -73,7 +73,7 @@ fn warn_if_overscale_factor_caps_prefetch_delta(overscale: Option<u8>, prefetch:
     if let Some(overscale) = overscale
         && overscale < prefetch_delta
     {
-        tracing::warn!(
+        crate::log_warn!(
             target: log_target::STYLE,
             delta = i32::from(overscale),
             "Parent tile overscale factor caps the prefetch delta"

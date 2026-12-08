@@ -2,12 +2,11 @@ use crate::conversion::Convertible;
 use crate::expression::forms::length::char_byte_offset;
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::Type;
-use crate::expression::value::{Value, type_of};
-use crate::expression::{EvalResult, EvaluationContext, EvaluationError, Expr, Node, type_};
-use crate::string::to_string_double;
+use crate::expression::value::{Value, to_string};
+use crate::expression::{EvalResult, EvaluationContext, EvaluationError, Expr, Node};
 
 /// `["index-of", keyword, input, from_index?]`.
-#[derive(Clone, PartialEq, mln_wire::Wire)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct IndexOf {
     keyword: Expr,
     input: Expr,
@@ -25,20 +24,17 @@ impl IndexOf {
     }
 
     fn evaluate_for_string_input(string: &str, keyword_value: &Value, from_index_value: usize) -> f64 {
-        let keyword_string = match keyword_value {
-            Value::String(s) => s.clone(),
-            Value::Bool(b) => if *b { "true" } else { "false" }.to_owned(),
-            Value::Null => "null".to_owned(),
-            Value::Number(n) => to_string_double(*n),
+        let owned;
+        let keyword_str = match keyword_value {
+            Value::String(s) => s.as_str(),
+            Value::Null => "null",
             _ => {
-                // Unreachable: `eval_num` checks the keyword's type.
-                debug_assert!(false);
-                String::new()
+                owned = to_string(keyword_value);
+                owned.as_str()
             }
         };
         let from_index_byte_offset = char_byte_offset(string, from_index_value);
-        let Some(byte_index) =
-            string[from_index_byte_offset..].find(keyword_string.as_str()).map(|i| i + from_index_byte_offset)
+        let Some(byte_index) = string[from_index_byte_offset..].find(keyword_str).map(|i| i + from_index_byte_offset)
         else {
             return -1.0;
         };
@@ -52,7 +48,7 @@ impl IndexOf {
 
         let length = value.array_length();
         if length != 3 && length != 4 {
-            ctx.error(format!("Expected 2 or 3 arguments, but found {} instead.", length - 1));
+            ctx.error_expected_args("2 or 3 arguments", length - 1);
             return None;
         }
 
@@ -63,11 +59,8 @@ impl IndexOf {
         };
 
         let keyword_type = keyword.ty();
-        if ![Type::Boolean, Type::String, Type::Number, Type::Null, Type::Value].contains(&keyword_type) {
-            ctx.error(format!(
-                "Expected first argument to be of type boolean, string, number or null, but found {} instead",
-                type_::to_string(&keyword_type)
-            ));
+        if !matches!(keyword_type, Type::Boolean | Type::String | Type::Number | Type::Null | Type::Value) {
+            ctx.error_expected_arg_type("first", "boolean, string, number or null", &keyword_type, false);
             return None;
         }
 
@@ -84,10 +77,11 @@ impl IndexOf {
         let evaluated_input = evaluated_input?;
 
         if !matches!(*evaluated_keyword, Value::Number(_) | Value::String(_) | Value::Bool(_) | Value::Null) {
-            return Err(EvaluationError::new(format!(
-                "Expected first argument to be of type boolean, string, number or null, but found {} instead.",
-                type_::to_string(&type_of(&evaluated_keyword))
-            )));
+            return Err(EvaluationError::expected_arg_type_of(
+                "first",
+                "boolean, string, number or null",
+                &evaluated_keyword,
+            ));
         }
 
         let from_index = match &self.from_index {
@@ -105,10 +99,7 @@ impl IndexOf {
                 let from_index = if from_index < 0.0 { v.len() as f64 + from_index } else { from_index };
                 Ok(Self::evaluate_for_array_input(v, &evaluated_keyword, from_index.max(0.0) as usize))
             }
-            _ => Err(EvaluationError::new(format!(
-                "Expected second argument to be of type array or string, but found {} instead.",
-                type_::to_string(&type_of(&evaluated_input))
-            ))),
+            _ => Err(EvaluationError::expected_arg_type_of("second", "array or string", &evaluated_input)),
         }
     }
 

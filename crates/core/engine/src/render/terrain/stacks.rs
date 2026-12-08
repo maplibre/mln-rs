@@ -1,9 +1,25 @@
 //! The stacks of draped layers: the runs of the frame's layers that drape,
 //! each drawn into its own drapes and shown by its own surface draw.
 
+#[cfg(not(target_family = "wasm"))]
 use smallvec::SmallVec;
 
 use super::SurfaceLight;
+
+#[cfg(not(target_family = "wasm"))]
+type StackLayers = SmallVec<[u32; 16]>;
+#[cfg(target_family = "wasm")]
+type StackLayers = Vec<u32>;
+
+#[cfg(not(target_family = "wasm"))]
+type StackEnds = SmallVec<[(usize, Option<SurfaceLight>); 4]>;
+#[cfg(target_family = "wasm")]
+type StackEnds = Vec<(usize, Option<SurfaceLight>)>;
+
+#[cfg(not(target_family = "wasm"))]
+type StackRun = SmallVec<[(u32, Draped); 16]>;
+#[cfg(target_family = "wasm")]
+type StackRun = Vec<(u32, Draped)>;
 
 /// How a frame layer that drapes takes part in its stack.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,10 +45,10 @@ pub(crate) enum Draped {
 pub(crate) struct DrapeStacks {
     /// The draped layers' style indexes, stack after stack, each stack in
     /// drawing order.
-    layers: SmallVec<[u32; 16]>,
+    layers: StackLayers,
     /// Where each stack's layers end in `layers`, and the light the surface
     /// shades the stack's drapes with, if it does.
-    ends: SmallVec<[(usize, Option<SurfaceLight>); 4]>,
+    ends: StackEnds,
 }
 
 impl DrapeStacks {
@@ -40,7 +56,7 @@ impl DrapeStacks {
     /// with how it drapes, or `None` if it doesn't.
     pub(crate) fn of(layers: impl IntoIterator<Item = (u32, Option<Draped>)>) -> DrapeStacks {
         let mut stacks = DrapeStacks::default();
-        let mut run: SmallVec<[(u32, Draped); 16]> = SmallVec::new();
+        let mut run = StackRun::new();
         for (index, draped) in layers {
             match draped {
                 Some(draped) => run.push((index, draped)),
@@ -52,7 +68,7 @@ impl DrapeStacks {
     }
 
     /// Adds the stacks of `run`, a run of draped layers, and empties it.
-    fn end_run(&mut self, run: &mut SmallVec<[(u32, Draped); 16]>) {
+    fn end_run(&mut self, run: &mut StackRun) {
         // The layers under the last that blends are in its drapes.
         let blended = run.iter().rposition(|(_, draped)| *draped == Draped::Blends).map_or(0, |last| last + 1);
         for (at, (index, draped)) in run.drain(..).enumerate() {
@@ -101,6 +117,7 @@ impl DrapeStacks {
 
     /// The style index of each stack's first layer, where its surface draws,
     /// bottom up.
+    #[cfg(test)]
     pub(crate) fn starts(&self) -> impl Iterator<Item = u32> + '_ {
         (0..self.len()).map(|stack| self.layers(stack)[0])
     }

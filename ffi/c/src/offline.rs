@@ -1,32 +1,47 @@
 //! `map.h`'s offline regions: the regions in a runtime's cache database,
 //! their downloads, and the events that a download reports.
 
+#[cfg(not(target_family = "wasm"))]
 use ::mln_runtime::{EventMask, Offline};
+#[cfg(not(target_family = "wasm"))]
 use geo_types::Geometry;
+#[cfg(not(target_family = "wasm"))]
 use mln_engine::storage::chrono::Timestamp;
+#[cfg(not(target_family = "wasm"))]
 use mln_engine::storage::offline::{
     OfflineGeometryRegionDefinition, OfflineRegion, OfflineRegionDefinition, OfflineRegionDownloadState,
     OfflineRegionExpiry, OfflineRegionStatus, OfflineTilePyramidRegionDefinition,
 };
+#[cfg(not(target_family = "wasm"))]
 use mln_style::geo::LatLngBounds;
+#[cfg(not(target_family = "wasm"))]
 use mln_style::geometry::for_each_point;
 
+#[cfg(not(target_family = "wasm"))]
 use crate::buffer::LentText;
+#[cfg(not(target_family = "wasm"))]
 use crate::completion::{self, CompletionValue, Generations, PendingCompletion};
+#[cfg(not(target_family = "wasm"))]
 use crate::error::Error;
+#[cfg(not(target_family = "wasm"))]
 use crate::events::offline_status;
+#[cfg(not(target_family = "wasm"))]
 use crate::generated::types::{
     MLN_OFFLINE_REGION_DEFINITION_GEOMETRY, MLN_OFFLINE_REGION_DEFINITION_TILE_PYRAMID,
     MLN_OFFLINE_REGION_DOWNLOAD_ACTIVE, MLN_OFFLINE_REGION_DOWNLOAD_INACTIVE, MLN_OFFLINE_REGION_EXPIRY_STALE_AFTER,
-    MLN_OFFLINE_REGION_EXPIRY_USABLE_OFFLINE_UNTIL, mln_buffer_view, mln_completion, mln_diagnostic,
-    mln_lat_lng_bounds, mln_offline_geometry_region_definition, mln_offline_region_definition,
-    mln_offline_region_definition_data, mln_offline_region_download_state, mln_offline_region_expiry,
-    mln_offline_region_id, mln_offline_region_info, mln_offline_region_status,
-    mln_offline_tile_pyramid_region_definition, mln_runtime, mln_runtime_event_flags, mln_status,
+    MLN_OFFLINE_REGION_EXPIRY_USABLE_OFFLINE_UNTIL, mln_lat_lng_bounds, mln_offline_geometry_region_definition,
+    mln_offline_region_definition_data, mln_offline_region_expiry, mln_offline_region_info, mln_offline_region_status,
+    mln_offline_tile_pyramid_region_definition,
 };
+use crate::generated::types::{
+    mln_buffer_view, mln_completion, mln_diagnostic, mln_offline_region_definition, mln_offline_region_download_state,
+    mln_offline_region_id, mln_runtime, mln_runtime_event_flags, mln_status,
+};
+#[cfg(not(target_family = "wasm"))]
 use crate::{abi, buffer, geo, runtime};
 
 /// What a region's definition covers, as a completion lends it.
+#[cfg(not(target_family = "wasm"))]
 enum Shape {
     TilePyramid(mln_lat_lng_bounds),
     /// The geometry as GeoJSON text.
@@ -35,6 +50,7 @@ enum Shape {
 
 /// A region that a completion lends as an `mln_offline_region_info`, with the
 /// text and bytes that its views point into.
+#[cfg(not(target_family = "wasm"))]
 struct LentRegion {
     id: mln_offline_region_id,
     shape: Shape,
@@ -46,6 +62,7 @@ struct LentRegion {
     metadata: Vec<u8>,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl LentRegion {
     fn new(region: &OfflineRegion) -> Self {
         Self::from_parts(region.id, &region.definition, &region.metadata)
@@ -58,7 +75,9 @@ impl LentRegion {
                 northeast: geo::from_lat_lng(pyramid.bounds.northeast()),
             }),
             OfflineRegionDefinition::Geometry(shaped) => {
-                Shape::Geometry(LentText::new(&geojson::Geometry::new((&shaped.geometry).into()).to_string()))
+                let mut text = String::new();
+                mln_style::conversion::json_write::write_geometry(&mut text, &shaped.geometry);
+                Shape::Geometry(LentText::new(&text))
             }
         };
         LentRegion {
@@ -118,14 +137,17 @@ impl LentRegion {
 
 /// Regions: `value` holds one `mln_offline_region_info` for each, or is null
 /// for none.
+#[cfg(not(target_family = "wasm"))]
 struct Regions(Vec<LentRegion>);
 
+#[cfg(not(target_family = "wasm"))]
 impl Regions {
     fn new<'a>(regions: impl IntoIterator<Item = &'a OfflineRegion>) -> Self {
         Regions(regions.into_iter().map(LentRegion::new).collect())
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl CompletionValue for Regions {
     type Item = mln_offline_region_info;
 
@@ -136,6 +158,7 @@ impl CompletionValue for Regions {
 }
 
 /// A download's progress: `value` is one `mln_offline_region_status`.
+#[cfg(not(target_family = "wasm"))]
 impl CompletionValue for mln_offline_region_status {
     type Item = mln_offline_region_status;
 
@@ -146,6 +169,7 @@ impl CompletionValue for mln_offline_region_status {
 
 /// How long a region's resources stay usable: `value` is one
 /// `mln_offline_region_expiry`.
+#[cfg(not(target_family = "wasm"))]
 impl CompletionValue for mln_offline_region_expiry {
     type Item = mln_offline_region_expiry;
 
@@ -154,6 +178,7 @@ impl CompletionValue for mln_offline_region_expiry {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn expiry(expiry: &OfflineRegionExpiry) -> mln_offline_region_expiry {
     let unix_ms = |time: Timestamp| time.secs_since_epoch().saturating_mul(1000);
     let mut fields = 0;
@@ -179,6 +204,7 @@ fn expiry(expiry: &OfflineRegionExpiry) -> mln_offline_region_expiry {
 /// # Safety
 ///
 /// `completion` is null or valid for the header's use of it.
+#[cfg(not(target_family = "wasm"))]
 unsafe fn operation<T: Send + 'static, V: CompletionValue>(
     runtime: mln_runtime,
     completion: *const mln_completion,
@@ -201,6 +227,7 @@ unsafe fn operation<T: Send + 'static, V: CompletionValue>(
 /// # Safety
 ///
 /// `metadata` is null or points to `size` readable bytes.
+#[cfg(not(target_family = "wasm"))]
 unsafe fn metadata(metadata: *const u8, size: usize) -> Result<Vec<u8>, Error> {
     let view = mln_buffer_view { data: metadata.cast(), size };
     // SAFETY: the caller's contract.
@@ -212,19 +239,21 @@ unsafe fn metadata(metadata: *const u8, size: usize) -> Result<Vec<u8>, Error> {
 /// # Safety
 ///
 /// As for [`buffer::text`].
+#[cfg(not(target_family = "wasm"))]
 unsafe fn style_url(view: mln_buffer_view) -> Result<String, Error> {
     // SAFETY: the caller's contract.
     let url = unsafe { buffer::text(view, "offline region style URL") }?;
     if url.is_empty() {
-        return Err(Error::invalid_argument("offline region style URL must not be empty"));
+        return Err(crate::error::c_err!(InvalidArgument, "offline region style URL must not be empty"));
     }
     Ok(url.to_owned())
 }
 
 /// The bounds of a tile pyramid, whose southwest corner must not be north or
 /// east of its northeast corner.
+#[cfg(not(target_family = "wasm"))]
 fn bounds(bounds: mln_lat_lng_bounds) -> Result<LatLngBounds, Error> {
-    let invalid = || Error::invalid_argument("offline region bounds are invalid");
+    let invalid = || crate::error::c_err!(InvalidArgument, "offline region bounds are invalid");
     let southwest = geo::lat_lng(bounds.southwest).map_err(|_| invalid())?;
     let northeast = geo::lat_lng(bounds.northeast).map_err(|_| invalid())?;
     if southwest.latitude() > northeast.latitude() || southwest.longitude() > northeast.longitude() {
@@ -235,15 +264,19 @@ fn bounds(bounds: mln_lat_lng_bounds) -> Result<LatLngBounds, Error> {
 
 /// The GeoJSON geometry of a geometry region, parsed on the parse thread. It
 /// must have at least one coordinate.
+#[cfg(not(target_family = "wasm"))]
 fn geometry(json: &str) -> Result<Geometry<f64>, Error> {
     if json.is_empty() {
-        return Err(Error::invalid_argument("geometry must not be empty"));
+        return Err(crate::error::c_err!(InvalidArgument, "geometry must not be empty"));
     }
     let geometry = geo::geometry(json, "geometry")?;
     let mut points = 0usize;
     for_each_point(&geometry, &mut |_| points += 1);
     if points == 0 {
-        return Err(Error::invalid_argument("offline region geometry must contain at least one coordinate"));
+        return Err(crate::error::c_err!(
+            InvalidArgument,
+            "offline region geometry must contain at least one coordinate"
+        ));
     }
     Ok(geometry)
 }
@@ -255,6 +288,7 @@ fn geometry(json: &str) -> Result<Geometry<f64>, Error> {
 /// `definition` is null or points to a readable definition of the size it
 /// declares, whose member for its type is initialized and whose views are
 /// valid.
+#[cfg(not(target_family = "wasm"))]
 unsafe fn definition(definition: *const mln_offline_region_definition) -> Result<OfflineRegionDefinition, Error> {
     // SAFETY: the caller's contract.
     let definition = unsafe { abi::read_sized(definition) }?;
@@ -291,7 +325,7 @@ unsafe fn definition(definition: *const mln_offline_region_definition) -> Result
             )?
             .into())
         }
-        other => Err(Error::invalid_argument(format!("offline region definition type {other} names no type"))),
+        other => Err(crate::error::c_fmt!(InvalidArgument, "offline region definition type {other} names no type")),
     }
 }
 
@@ -309,6 +343,13 @@ pub(crate) unsafe extern "C" fn mln_runtime_create_offline_region(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (runtime, definition, metadata, metadata_size, completion);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         let definition = unsafe { self::definition(definition) }?;
@@ -338,6 +379,13 @@ pub(crate) unsafe extern "C" fn mln_runtime_get_offline_region(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (runtime, region_id, completion);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         unsafe {
@@ -357,6 +405,13 @@ pub(crate) unsafe extern "C" fn mln_runtime_list_offline_regions(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (runtime, completion);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         unsafe { operation(runtime, completion, |offline| offline.regions(), |regions| Regions::new(&regions)) }
@@ -375,6 +430,13 @@ pub(crate) unsafe extern "C" fn mln_runtime_merge_offline_regions(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (runtime, side_database_path, completion);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         let path = unsafe { buffer::text(side_database_path, "side_database_path") }?.to_owned();
@@ -399,6 +461,13 @@ pub(crate) unsafe extern "C" fn mln_runtime_update_offline_region_metadata(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (runtime, region_id, metadata, metadata_size, completion);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         let metadata = unsafe { self::metadata(metadata, metadata_size) }?;
@@ -426,6 +495,13 @@ pub(crate) unsafe extern "C" fn mln_runtime_get_offline_region_status(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (runtime, region_id, completion);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         unsafe {
@@ -451,6 +527,13 @@ pub(crate) unsafe extern "C" fn mln_runtime_get_offline_region_expiry(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (runtime, region_id, completion);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         unsafe {
@@ -472,9 +555,16 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_offline_region_observed(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (runtime, region_id, events, completion);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     export!(out_diagnostic, {
-        let events =
-            EventMask::from_bits(events).ok_or_else(|| Error::invalid_argument("event mask contains unknown bits"))?;
+        let events = EventMask::from_bits(events)
+            .ok_or_else(|| crate::error::c_err!(InvalidArgument, "event mask contains unknown bits"))?;
         // SAFETY: the caller's contract.
         unsafe { operation(runtime, completion, |offline| offline.set_region_observed(region_id, events), |()| ()) }
     })
@@ -493,6 +583,13 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_offline_region_download_state(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (runtime, region_id, state, completion);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     export!(out_diagnostic, {
         let state = match abi::enum_value(
             state,
@@ -521,6 +618,13 @@ pub(crate) unsafe extern "C" fn mln_runtime_invalidate_offline_region(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (runtime, region_id, completion);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         unsafe { operation(runtime, completion, |offline| offline.invalidate_region(region_id), |()| ()) }
@@ -539,6 +643,13 @@ pub(crate) unsafe extern "C" fn mln_runtime_delete_offline_region(
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (runtime, region_id, completion);
+        // SAFETY: the caller's contract.
+        unsafe { crate::export::unsupported(out_diagnostic) }
+    }
+    #[cfg(not(target_family = "wasm"))]
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         unsafe { operation(runtime, completion, |offline| offline.delete_region(region_id), |()| ()) }

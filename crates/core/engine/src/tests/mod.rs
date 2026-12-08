@@ -469,7 +469,7 @@ pub(crate) fn style(
         font_faces: None,
         glyph_pbfs: true,
         world: mln_style::crs::WorldMapping::default(),
-        layer_groups: std::sync::OnceLock::new(),
+        layer_groups: crate::exec::sync::OnceLock::new(),
     })
 }
 

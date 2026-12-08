@@ -178,7 +178,8 @@ impl OfflineRegionDefinition {
 pub(crate) fn decode_offline_region_definition(region: &[u8]) -> Result<OfflineRegionDefinition, Error> {
     let malformed = || Error::failed("Malformed offline region definition");
 
-    let doc: Json = serde_json::from_slice(region).map_err(|_| malformed())?;
+    let text = core::str::from_utf8(region).map_err(|_| malformed())?;
+    let doc: Json = serde_json::from_str(text).map_err(|_| malformed())?;
     let doc = doc.as_object().ok_or_else(malformed)?;
     let member = |name: &str| doc.get(name);
     let number = |name: &str| member(name).map(|v| v.as_f64().ok_or_else(malformed)).transpose();
@@ -207,10 +208,9 @@ pub(crate) fn decode_offline_region_definition(region: &[u8]) -> Result<OfflineR
         .into())
     } else {
         let geometry = member("geometry").filter(|g| g.is_object()).ok_or_else(malformed)?;
-        let geometry = serde_json::from_value::<geojson::Geometry>(geometry.clone())
-            .map_err(geojson::Error::from)
-            .and_then(mln_style::feature::geojson::geometry)
-            .map_err(|e| Error::failed(e.to_string()))?;
+        let geometry = mln_style::feature::geojson::parse_geometry_value(geometry)
+            .and_then(|g| mln_style::feature::geojson::geometry(g).map_err(|e| e.to_string()))
+            .map_err(Error::failed)?;
         Ok(OfflineGeometryRegionDefinition::new(
             style_url,
             geometry,

@@ -13,6 +13,7 @@ use mln_style::sources::tileset::PromoteId;
 
 use crate::log_target;
 use crate::tile::TileError;
+#[cfg(not(target_family = "wasm"))]
 use crate::tile::tile_data::FeatureGroups;
 
 struct MltData {
@@ -86,6 +87,7 @@ impl<'a> MltLayer<'a> {
         match self.0 {}
     }
 
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn group_features(self, _keys: &[String]) -> Option<FeatureGroups> {
         match self.0 {}
     }

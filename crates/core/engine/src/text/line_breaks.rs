@@ -7,6 +7,7 @@
 use mln_style::collections::VecSet;
 use mln_style::i18n;
 use unicode_linebreak::{BreakOpportunity, linebreaks};
+use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
 use crate::text::atlas::ImagePositions;
 use crate::text::glyph::GlyphPositions;
@@ -39,12 +40,11 @@ fn is_mandatory_break(c: char) -> bool {
 
 /// The text of `text` as line breaking reads it.
 fn line_text(text: &TaggedString) -> String {
-    (0..text.len())
-        .map(|i| match text.text()[i] {
-            SHAPED_GLYPH if text.section_of(i).shaped.is_some() => SHAPED_GLYPH_STAND_IN,
-            c => c,
-        })
-        .collect()
+    let mut out = String::with_capacity(text.len());
+    for (i, &c) in text.text().iter().enumerate() {
+        out.push(if c == SHAPED_GLYPH && text.section_of(i).shaped.is_some() { SHAPED_GLYPH_STAND_IN } else { c });
+    }
+    out
 }
 
 /// The places in `text`, whose [`line_text`] is `line`, where a line may
@@ -53,14 +53,26 @@ fn line_text(text: &TaggedString) -> String {
 /// word, as in "Freiburg(Breisgau)".
 fn opportunities<'a>(text: &'a TaggedString, line: &'a str) -> impl Iterator<Item = Opportunity> + 'a {
     let len = text.len();
-    let mut uax14 = linebreaks(line).peekable();
+    let mut uax14 = linebreaks(line);
+    let mut next_uax14 = uax14.next();
     let mut previous = None;
     line.char_indices().enumerate().filter_map(move |(index, (byte_offset, c))| {
         let before = previous.replace(c)?;
-        let uax14_break = uax14.next_if(|&(offset, _)| offset == byte_offset);
+        let uax14_break = if next_uax14.is_some_and(|(offset, _)| offset == byte_offset) {
+            let found = next_uax14;
+            next_uax14 = uax14.next();
+            found
+        } else {
+            None
+        };
         let breaks = uax14_break.is_some()
             || text.section_of(index - 1).image_id.is_some()
-            || (c == '(' && index + 1 < len && before.is_alphanumeric());
+            || (c == '('
+                && index + 1 < len
+                && matches!(
+                    before.general_category_group(),
+                    GeneralCategoryGroup::Letter | GeneralCategoryGroup::Number
+                ));
         let mandatory = uax14_break.is_some_and(|(_, opportunity)| opportunity == BreakOpportunity::Mandatory);
         breaks.then_some(Opportunity { index, mandatory })
     })
@@ -140,7 +152,7 @@ pub(crate) fn determine_line_breaks(
     }
 
     let chars = text.text();
-    let advances: Vec<f32> = glyph_advances(text, spacing, glyphs, image_positions, layout_text_size).collect();
+    let advances = glyph_advances(text, spacing, glyphs, image_positions, layout_text_size);
     let advance = |i: usize| advances[i];
     let total_width: f32 = advances.iter().sum();
     // The count stays a float: a `max_width` of 0 makes it infinite, and the

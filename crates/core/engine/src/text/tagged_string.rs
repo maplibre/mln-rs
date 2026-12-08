@@ -1,3 +1,6 @@
+#[cfg(target_family = "wasm")]
+use std::hash::BuildHasher as _;
+#[cfg(not(target_family = "wasm"))]
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
@@ -32,9 +35,16 @@ pub(crate) type FontStackHash = u64;
 /// names. Every thread and worker of one build computes the same key.
 #[must_use]
 pub fn font_stack_hash(font_stack: &FontStack) -> FontStackHash {
-    let mut hasher = DefaultHasher::new();
-    font_stack.hash(&mut hasher);
-    hasher.finish()
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let mut hasher = DefaultHasher::new();
+        font_stack.hash(&mut hasher);
+        hasher.finish()
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        mln_style::hash::RandomState::default().hash_one(font_stack)
+    }
 }
 
 /// The options of a section of a [`TaggedString`]: a run of text in one
@@ -190,7 +200,7 @@ impl TaggedString {
     /// warning and drops any more.
     pub fn add_image_section(&mut self, image_id: &str, vertical_align: VerticalAlign) {
         let Some(next) = self.next_image_char() else {
-            tracing::warn!(target: log_target::STYLE, "Exceeded maximum number of images in a label.");
+            crate::log_warn!(target: log_target::STYLE, "Exceeded maximum number of images in a label.");
             return;
         };
         self.styled_text.text.push(next);

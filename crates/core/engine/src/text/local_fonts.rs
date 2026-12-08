@@ -51,7 +51,11 @@ pub trait LocalGlyphRasterizer: Send + Sync {
     /// entry in `glyph_ids` in the same order. Defaults to calling
     /// [`rasterize_glyph`](Self::rasterize_glyph) for each glyph.
     fn rasterize_glyphs(&self, font_stack: &FontStack, glyph_ids: &[GlyphID]) -> Vec<Option<Glyph>> {
-        glyph_ids.iter().map(|&glyph_id| self.rasterize_glyph(font_stack, glyph_id)).collect()
+        let mut out = Vec::with_capacity(glyph_ids.len());
+        for &glyph_id in glyph_ids {
+            out.push(self.rasterize_glyph(font_stack, glyph_id));
+        }
+        out
     }
 }
 

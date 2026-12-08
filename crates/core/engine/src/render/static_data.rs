@@ -37,6 +37,12 @@ impl RenderStaticData {
     #[must_use]
     pub(crate) fn quads_indices() -> Vec<u16> {
         let quad = Self::quad_indices();
-        (0..SEGMENT_QUADS as u16).flat_map(|wall| quad.iter().map(move |&index| 4 * wall + index)).collect()
+        let mut out = Vec::with_capacity(SEGMENT_QUADS * quad.len());
+        for wall in 0..SEGMENT_QUADS as u16 {
+            for &index in &quad {
+                out.push(4 * wall + index);
+            }
+        }
+        out
     }
 }

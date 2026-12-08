@@ -43,13 +43,29 @@ impl Array {
 
     #[must_use]
     pub(crate) fn name(&self) -> String {
-        if let Some(n) = self.n {
-            format!("array<{}, {}>", to_string(&self.item_type), n)
-        } else if self.item_type == Type::Value {
-            "array".to_owned()
-        } else {
-            format!("array<{}>", to_string(&self.item_type))
+        let mut out = String::from("array");
+        if self.n.is_some() || self.item_type != Type::Value {
+            out.push('<');
+            out.push_str(&to_string(&self.item_type));
+            if let Some(mut n) = self.n {
+                out.push_str(", ");
+                let mut buf = [0u8; 20];
+                let mut i = buf.len();
+                loop {
+                    i -= 1;
+                    buf[i] = b'0' + (n % 10) as u8;
+                    n /= 10;
+                    if n == 0 {
+                        break;
+                    }
+                }
+                if let Ok(digits) = std::str::from_utf8(&buf[i..]) {
+                    out.push_str(digits);
+                }
+            }
+            out.push('>');
         }
+        out
     }
 }
 
@@ -85,25 +101,29 @@ impl Type {
 
     #[must_use]
     pub(crate) fn name(&self) -> String {
-        match self {
-            Type::Null => "null".to_owned(),
-            Type::Number => "number".to_owned(),
-            Type::Boolean => "boolean".to_owned(),
-            Type::String => "string".to_owned(),
-            Type::Color => "color".to_owned(),
-            Type::NumberArray => "numberArray".to_owned(),
-            Type::ColorArray => "colorArray".to_owned(),
-            Type::Padding => "padding".to_owned(),
-            Type::ProjectionDefinition => "projectionDefinition".to_owned(),
-            Type::VariableAnchorOffsetCollection => "variableAnchorOffsetCollection".to_owned(),
-            Type::Object => "object".to_owned(),
-            Type::Value => "value".to_owned(),
-            Type::Array(a) => a.name(),
-            Type::Collator => "collator".to_owned(),
-            Type::Formatted => "formatted".to_owned(),
-            Type::Error => "error".to_owned(),
-            Type::Image => "resolvedImage".to_owned(),
+        if let Type::Array(a) = self {
+            return a.name();
         }
+        let s = match self {
+            Type::Null => "null",
+            Type::Number => "number",
+            Type::Boolean => "boolean",
+            Type::String => "string",
+            Type::Color => "color",
+            Type::NumberArray => "numberArray",
+            Type::ColorArray => "colorArray",
+            Type::Padding => "padding",
+            Type::ProjectionDefinition => "projectionDefinition",
+            Type::VariableAnchorOffsetCollection => "variableAnchorOffsetCollection",
+            Type::Object => "object",
+            Type::Value => "value",
+            Type::Array(_) => "array",
+            Type::Collator => "collator",
+            Type::Formatted => "formatted",
+            Type::Error => "error",
+            Type::Image => "resolvedImage",
+        };
+        s.to_owned()
     }
 }
 
@@ -118,39 +138,24 @@ impl fmt::Display for Type {
     }
 }
 
-/// A type that isn't a subtype of the type expected of it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TypeMismatch {
-    pub(crate) expected: Type,
-    pub(crate) found: Type,
-}
-
-impl fmt::Display for TypeMismatch {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Expected {} but found {} instead.", self.expected, self.found)
-    }
-}
-
-pub(crate) fn check_subtype(expected: &Type, t: &Type) -> Result<(), TypeMismatch> {
-    let mismatch = || Err(TypeMismatch { expected: expected.clone(), found: t.clone() });
+/// Whether `t` is a subtype of `expected`: whether a value of type `t` may be
+/// used where `expected` is.
+#[must_use]
+pub(crate) fn is_subtype(expected: &Type, t: &Type) -> bool {
     if *t == Type::Error {
-        return Ok(());
+        return true;
     }
-
     match expected {
         Type::Array(expected_array) => {
             let Type::Array(actual_array) = t else {
-                return mismatch();
+                return false;
             };
             if (actual_array.n.is_none_or(|n| n != 0) || actual_array.item_type != Type::Value)
-                && check_subtype(&expected_array.item_type, &actual_array.item_type).is_err()
+                && !is_subtype(&expected_array.item_type, &actual_array.item_type)
             {
-                return mismatch();
+                return false;
             }
-            if expected_array.n.is_some() && expected_array.n != actual_array.n {
-                return mismatch();
-            }
-            Ok(())
+            expected_array.n.is_none() || expected_array.n == actual_array.n
         }
         Type::Value => match t {
             Type::Null
@@ -166,25 +171,37 @@ pub(crate) fn check_subtype(expected: &Type, t: &Type) -> Result<(), TypeMismatc
             | Type::Formatted
             | Type::Image
             | Type::Value
-            | Type::Error => Ok(()),
-            Type::Array(actual_array) => {
-                if check_subtype(expected, &actual_array.item_type).is_err() {
-                    return mismatch();
-                }
-                Ok(())
-            }
-            Type::Collator | Type::VariableAnchorOffsetCollection => mismatch(),
+            | Type::Error => true,
+            Type::Array(actual_array) => is_subtype(expected, &actual_array.item_type),
+            Type::Collator | Type::VariableAnchorOffsetCollection => false,
         },
-        _ => {
-            if expected != t {
-                return mismatch();
-            }
-            Ok(())
-        }
+        _ => expected == t,
     }
 }
 
-#[cfg(test)]
+/// A type that isn't a subtype of the type expected of it.
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TypeMismatch {
+    pub(crate) expected: Type,
+    pub(crate) found: Type,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl fmt::Display for TypeMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Expected {} but found {} instead.", self.expected, self.found)
+    }
+}
+
+/// [`is_subtype`], with the mismatch that names both whole types when it
+/// isn't. On `wasm32`, callers use [`is_subtype`] and report a static message.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn check_subtype(expected: &Type, t: &Type) -> Result<(), TypeMismatch> {
+    if is_subtype(expected, t) { Ok(()) } else { Err(TypeMismatch { expected: expected.clone(), found: t.clone() }) }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
 

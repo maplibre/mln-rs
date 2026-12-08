@@ -199,10 +199,11 @@ impl RenderTerrain {
     ///
     /// [`bind`]: Self::bind
     /// [`make_shader`]: Self::make_shader
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn update<'a>(
         &mut self,
         parameters: &UpdateParameters,
-        dem: impl FnOnce(&str) -> Option<&'a SourceTiles>,
+        dem: &dyn Fn(&str) -> Option<&'a SourceTiles>,
     ) -> Option<&TerrainCover> {
         let mut ranges = self.cover.take().map(|cover| cover.ranges).unwrap_or_default();
         let style = &parameters.style;
@@ -253,9 +254,10 @@ impl RenderTerrain {
     /// ([`RendererEvent::TerrainElevation`]), before the frame finishes.
     /// The ground keeps its `Arc` while the tiles, the DEM data they read and
     /// how it decodes stay the same.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn bind<'a>(
         &mut self,
-        dem: impl FnOnce(&str) -> Option<&'a SourceTiles>,
+        dem: &dyn Fn(&str) -> Option<&'a SourceTiles>,
         parameters: &UpdateParameters,
         events: &mut Vec<RendererEvent>,
     ) -> bool {
@@ -333,10 +335,11 @@ impl RenderTerrain {
     /// source, which `dem` finds by its id, that the tiles of the last
     /// update's cover read, for the surface's draws; drops them in a frame
     /// without terrain.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn update_dems<'a>(
         &mut self,
         parameters: &mut PaintParameters<'_>,
-        dem: impl FnOnce(&str) -> Option<&'a SourceTiles>,
+        dem: &dyn Fn(&str) -> Option<&'a SourceTiles>,
     ) {
         let Some(cover) = &self.cover else {
             self.dem_textures = DemTextures::default();
@@ -393,6 +396,7 @@ impl RenderTerrain {
     /// [`update_dems`]: Self::update_dems
     /// [`render_depth`]: Self::render_depth
     /// [`render_ground`]: Self::render_ground
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn update_draws(
         &mut self,
         gpu: &mut dyn Gpu,
@@ -436,12 +440,14 @@ impl RenderTerrain {
 
     /// Uploads the drapes' draws and makes what they draw with, through
     /// `gpu`, the context of `parameters`, the frame's.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn upload_drapes(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>) {
         self.drapes.upload(gpu, parameters);
     }
 
     /// Draws the drapes into their textures, outside any pass, before the
     /// frame's passes, whose surface samples them.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn render_drapes(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>) {
         self.drapes.render(gpu, parameters);
     }
@@ -471,12 +477,12 @@ impl RenderTerrain {
             return;
         };
         if let Err(error) = parameters.begin_self_contained_pass(gpu, pass) {
-            parameters.context.fail(format!("Beginning the ground's pass failed: {error}"));
+            parameters.context.fail(crate::eng_msg!("Beginning the ground's pass failed: {error}"));
             return;
         }
         self.draws.render_ground(gpu, parameters);
         if let Err(error) = parameters.end_pass(gpu) {
-            parameters.context.fail(format!("Ending the ground's pass failed: {error}"));
+            parameters.context.fail(crate::eng_msg!("Ending the ground's pass failed: {error}"));
         }
     }
 

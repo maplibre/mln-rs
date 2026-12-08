@@ -67,14 +67,18 @@ impl VariableAnchorOffsetCollection {
     /// collections' lengths or anchors differ.
     pub fn interpolate(a: &Self, b: &Self, t: f64) -> Result<Self, String> {
         if a.len() != b.len() {
-            return Err(format!("Cannot interpolate values of different length. from: {a}, to: {b}"));
+            return Err(crate::error::diag_owned!(
+                "interpolation error",
+                "Cannot interpolate values of different length. from: {a}, to: {b}"
+            ));
         }
         let mut offset_map = Vec::with_capacity(a.len());
         for index in 0..a.len() {
             let a_pair = &a[index];
             let b_pair = &b[index];
             if a_pair.anchor_type != b_pair.anchor_type {
-                return Err(format!(
+                return Err(crate::error::diag_owned!(
+                    "interpolation error",
                     "Cannot interpolate values containing mismatched anchors. index: {}, from: {}, to: {}",
                     index,
                     a_pair.anchor_type.as_str(),
@@ -87,19 +91,33 @@ impl VariableAnchorOffsetCollection {
 
         Ok(VariableAnchorOffsetCollection::new(offset_map))
     }
+    /// The collection as JSON, an array of anchor names each followed by its
+    /// offset, with ECMAScript's number formatting, as `to-string` writes it.
+    #[must_use]
+    pub fn stringify(&self) -> String {
+        let mut out = String::from("[");
+        for (i, entry) in self.anchor_offsets.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push('"');
+            out.push_str(entry.anchor_type.as_str());
+            out.push_str("\",[");
+            out.push_str(&to_string_double(f64::from(entry.offset[0])));
+            out.push(',');
+            out.push_str(&to_string_double(f64::from(entry.offset[1])));
+            out.push(']');
+        }
+        out.push(']');
+        out
+    }
 }
 
 /// The collection as JSON, an array of anchor names each followed by its
 /// offset, with ECMAScript's number formatting, as `to-string` writes it.
 impl std::fmt::Display for VariableAnchorOffsetCollection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("[")?;
-        for (i, entry) in self.anchor_offsets.iter().enumerate() {
-            let separator = if i == 0 { "" } else { "," };
-            let [x, y] = entry.offset.map(|v| to_string_double(v.into()));
-            write!(f, "{separator}\"{}\",[{x},{y}]", entry.anchor_type.as_str())?;
-        }
-        f.write_str("]")
+        f.write_str(&self.stringify())
     }
 }
 

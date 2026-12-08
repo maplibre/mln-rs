@@ -23,12 +23,10 @@ use mln_gfx::shaders::bindings::{BlockBinding, TextureSlot};
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::texture2d::{MAX_ACTIVE_TEXTURE_UNITS, SamplerState};
 use mln_gfx::types::{DepthMaskType, TextureFilterType};
-use mln_gfx::util_hash::HashMap;
 
 use crate::bytes::Bytes;
 use crate::custom_layer::{CustomLayerEncoder, CustomLayerPass, lend_context};
 use crate::enums::{self, AttributeFormat};
-use crate::log_target;
 use crate::renderer_backend::GlContext;
 use crate::shaders::declarations::{GLOBAL_INDEX, Stage, element_offset};
 use crate::shaders::shader_source::{ElementArray, compose, uniform_block};
@@ -38,6 +36,7 @@ use crate::types::FenceID;
 use crate::types::{
     BufferID, FramebufferID, Gl, ProgramID, SamplerID, ShaderID, TextureID, UniformLocationID, VertexArrayID,
 };
+use crate::{gl_invalid, gl_unsupported, log_target};
 
 /// `GL_TEXTURE_MAX_ANISOTROPY_EXT` (`EXT_texture_filter_anisotropic`).
 const TEXTURE_MAX_ANISOTROPY: u32 = 0x84FE;
@@ -98,7 +97,7 @@ impl Elements {
             return Ok(object);
         }
         let count = self.data.len() / element_size;
-        let unsupported = || GpuError::Unsupported(format!("a GL buffer of {count} elements of {element_size} bytes"));
+        let unsupported = || gl_unsupported!("a GL buffer of {count} elements of {element_size} bytes");
         let size = windows.buffer_size(count).ok_or_else(unsupported)?;
         let gl_size = i32::try_from(size).map_err(|_| unsupported())?;
         let allocate = self.object.is_none() || self.capacity < size;
@@ -374,6 +373,7 @@ impl Bindings {
     /// `textures`, the textures. `gl`'s context is current, with the state
     /// `state`, `uploads` hands it the elements' bytes, and `spaced` is the
     /// scratch [`Elements::upload`] spaces them out in.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn bind(
         &self,
         (gl, state, uploads): (&Gl, &mut State, Bytes<'_>),
@@ -473,9 +473,9 @@ struct OpenPass {
     attachments: (bool, bool),
     /// The attachments of `framebuffer` that the pass discards when it
     /// ends, for `glInvalidateFramebuffer`.
-    discards: Vec<u32>,
+    discards: ([u32; 2], usize),
     /// The attachments' ids.
-    textures: Vec<TextureId>,
+    textures: [Option<TextureId>; 2],
     /// The attachments destroyed while the pass draws into them, whose
     /// framebuffers, and GL textures if the backend made them, go when it
     /// ends: deleting an attachment of the bound framebuffer detaches it.
@@ -528,6 +528,7 @@ fn buffer_target(usage: BufferUsage) -> u32 {
 /// The major and minor version of the Mesa that `vendor_info`, what
 /// `GL_VERSION` says after its version number, names, as in
 /// `(Core Profile) Mesa 25.1.0`.
+#[cfg(any(not(target_family = "wasm"), test))]
 pub(crate) fn mesa_version(vendor_info: &str) -> Option<(u32, u32)> {
     let mut numbers = vendor_info.split_once("Mesa ")?.1.split(|c: char| !c.is_ascii_digit());
     Some((numbers.next()?.parse().ok()?, numbers.next()?.parse().ok()?))
@@ -562,10 +563,12 @@ pub struct GlGpu {
     context: GlContext,
     /// `GL_RENDERER`: the name of the GL implementation.
     renderer: String,
+    #[cfg(not(target_family = "wasm"))]
     desktop: bool,
     /// Whether the context has `glInvalidateFramebuffer`, which passes
     /// discard their depth and stencil with: OpenGL ES 3.0 and WebGL2 do,
     /// desktop OpenGL from 4.3 or with `ARB_invalidate_subdata`.
+    #[cfg(not(target_family = "wasm"))]
     invalidates: bool,
     caps: Caps,
     /// The most anisotropy that samplers filter with: 1 without
@@ -594,12 +597,14 @@ pub struct GlGpu {
     dependents: validation::Dependents,
     /// The framebuffer of each pair of attachments a pass has drawn into,
     /// or a readback has read.
-    framebuffers: HashMap<(Option<TextureId>, Option<TextureId>), FramebufferID>,
+    #[expect(clippy::type_complexity, reason = "compact attachment-pair cache")]
+    framebuffers: Vec<((Option<TextureId>, Option<TextureId>), FramebufferID)>,
     pass: Option<OpenPass>,
     /// The texels each readback read.
     readbacks: SlotMap<ReadbackId, Vec<u8>>,
     /// Whether storage buffers pack elements into 16 KiB `std140` UBO windows
     /// (WebGL2) instead of binding one element per uniform block (native GL/GLES).
+    #[cfg(not(target_family = "wasm"))]
     packed_storage_windows: bool,
     /// The time queries of each pass, where the context has them.
     #[cfg(feature = "bench")]
@@ -607,6 +612,54 @@ pub struct GlGpu {
 }
 
 impl GlGpu {
+    #[inline]
+    fn is_desktop(&self) -> bool {
+        #[cfg(target_family = "wasm")]
+        {
+            false
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.desktop
+        }
+    }
+
+    #[inline]
+    fn packed_storage_windows(&self) -> bool {
+        #[cfg(target_family = "wasm")]
+        {
+            true
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.packed_storage_windows
+        }
+    }
+
+    #[inline]
+    fn invalidates(&self) -> bool {
+        #[cfg(target_family = "wasm")]
+        {
+            true
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.invalidates
+        }
+    }
+
+    #[inline]
+    fn is_cpu_rasterizer(&self) -> bool {
+        #[cfg(target_family = "wasm")]
+        {
+            false
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.caps.cpu_rasterizer
+        }
+    }
+
     /// A backend on a context of its own in `device`'s share group.
     #[cfg(test)]
     #[cfg(not(target_family = "wasm"))]
@@ -619,10 +672,14 @@ impl GlGpu {
     pub(crate) fn on(mut context: GlContext) -> GlGpu {
         context.make_current();
         let gl = context.gl();
+        #[cfg(target_family = "wasm")]
+        let desktop = false;
+        #[cfg(not(target_family = "wasm"))]
         let desktop = !gl.version().is_embedded;
         // SAFETY: the context is current, and the parameters and the
         // capability are GL ES 3.0's or desktop OpenGL 3.0's.
         let (caps, max_anisotropy, line_widths, renderer, invalidates) = unsafe {
+            #[cfg(not(target_family = "wasm"))]
             if desktop {
                 // OpenGL ES encodes what it writes to an sRGB framebuffer as
                 // sRGB; desktop OpenGL only with this.
@@ -631,15 +688,32 @@ impl GlGpu {
             let alignment = gl.get_parameter_i32(glow::UNIFORM_BUFFER_OFFSET_ALIGNMENT);
             let max_texture_size = gl.get_parameter_i32(glow::MAX_TEXTURE_SIZE);
             let extensions = gl.supported_extensions();
-            let has = |name: &str| extensions.contains(name) || extensions.contains(&format!("GL_{name}"));
-            let version = gl.version();
-            let invalidates = !desktop || (version.major, version.minor) >= (4, 3) || has("ARB_invalidate_subdata");
+            let has = |name: &str| {
+                #[cfg(target_family = "wasm")]
+                {
+                    extensions.contains(name)
+                }
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    extensions.contains(name) || extensions.contains(&format!("GL_{name}"))
+                }
+            };
+            #[cfg(target_family = "wasm")]
+            let invalidates = true;
+            #[cfg(not(target_family = "wasm"))]
+            let invalidates = {
+                let version = gl.version();
+                !desktop || (version.major, version.minor) >= (4, 3) || has("ARB_invalidate_subdata")
+            };
             // Mesa's software rasterizers, also under zink, whose renderer
             // names the Vulkan device it runs on.
             let renderer = gl.get_parameter_string(glow::RENDERER);
             // Before Mesa 25.1, llvmpipe picks too coarse a mip when it
             // samples anisotropically, which blurs even a texture drawn at
             // its own size, so its samplers take no anisotropy.
+            #[cfg(target_family = "wasm")]
+            let coarse_anisotropy = false;
+            #[cfg(not(target_family = "wasm"))]
             let coarse_anisotropy = renderer.contains("llvmpipe")
                 && mesa_version(&gl.version().vendor_info).is_some_and(|version| version < (25, 1));
             let max_anisotropy = if has("EXT_texture_filter_anisotropic") && !coarse_anisotropy {
@@ -653,6 +727,9 @@ impl GlGpu {
             let mut line_widths = [1.0; 2];
             gl.get_parameter_f32_slice(glow::ALIASED_LINE_WIDTH_RANGE, &mut line_widths);
             // A forward-compatible desktop context draws no wide lines.
+            #[cfg(target_family = "wasm")]
+            let forward_compatible = false;
+            #[cfg(not(target_family = "wasm"))]
             let forward_compatible = desktop
                 && gl.get_parameter_i32(glow::CONTEXT_FLAGS) as u32 & glow::CONTEXT_FLAG_FORWARD_COMPATIBLE_BIT != 0;
             let max_line_width = if forward_compatible { 1.0 } else { line_widths[1].max(1.0) };
@@ -663,6 +740,9 @@ impl GlGpu {
                 clip_depth: ClipDepthRange::NegativeOneToOne,
                 render_target_depth: None,
                 stencil_clear: StencilClearMethod::Draw,
+                #[cfg(target_family = "wasm")]
+                cpu_rasterizer: false,
+                #[cfg(not(target_family = "wasm"))]
                 cpu_rasterizer: renderer.contains("llvmpipe") || renderer.contains("softpipe"),
                 max_line_width,
                 binds_vertex_buffers: false,
@@ -673,10 +753,14 @@ impl GlGpu {
         #[cfg(feature = "bench")]
         let timer = crate::bench::Timer::new(gl, caps.cpu_rasterizer);
         context.done_current();
+        #[cfg(target_family = "wasm")]
+        let _ = invalidates;
         GlGpu {
             context,
             renderer,
+            #[cfg(not(target_family = "wasm"))]
             desktop,
+            #[cfg(not(target_family = "wasm"))]
             invalidates,
             caps,
             max_anisotropy,
@@ -693,10 +777,11 @@ impl GlGpu {
             bindings: SlotMap::with_key(),
             geometries: SlotMap::with_key(),
             dependents: validation::Dependents::default(),
-            framebuffers: HashMap::default(),
+            framebuffers: Vec::new(),
             pass: None,
             readbacks: SlotMap::with_key(),
-            packed_storage_windows: cfg!(target_family = "wasm"),
+            #[cfg(not(target_family = "wasm"))]
+            packed_storage_windows: false,
             #[cfg(feature = "bench")]
             timer,
         }
@@ -704,6 +789,7 @@ impl GlGpu {
 
     /// Overrides packed `std140` storage windows for unit tests.
     #[cfg(test)]
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn set_packed_storage_windows(&mut self, packed: bool) {
         self.packed_storage_windows = packed;
     }
@@ -914,22 +1000,28 @@ impl GlGpu {
     fn compile(&mut self, key: &ShaderKey, highp_fragment: bool) -> Result<Program, GpuError> {
         let declared = key.program();
         let name = declared.name;
-        let source = declared.sources.glsl_es.ok_or_else(|| GpuError::Unsupported(format!("{name} has no GLSL ES")))?;
+        let source = declared.sources.glsl_es.ok_or_else(|| gl_unsupported!("{name} has no GLSL ES"))?;
         // Desktop OpenGL compiles GLSL ES 3.00 only with
         // `GL_ARB_ES3_compatibility`, and every 3.3 context the GLSL 3.30
         // that the shaders are as well: what they use of GLSL ES is in it,
         // and it ignores their precision qualifiers.
-        let version = if self.desktop { "#version 330 core\n" } else { "#version 300 es\n" };
-        let defines: String =
-            key.define_values().flat_map(|(name, value)| ["#define ", name, " ", value, "\n"]).collect();
+        let version = if self.is_desktop() { "#version 330 core\n" } else { "#version 300 es\n" };
+        let mut defines = String::new();
+        for (define_name, value) in key.define_values() {
+            defines.push_str("#define ");
+            defines.push_str(define_name);
+            defines.push(' ');
+            defines.push_str(value);
+            defines.push('\n');
+        }
         let fragment_defines = if highp_fragment { "#define HIGHP_FRAGMENT\n" } else { "" };
         let alignment = self.caps.buffer_offset_alignment as usize;
-        let packed = self.packed_storage_windows;
+        let packed = self.packed_storage_windows();
         let (gl, state) = self.context.parts();
         let shader = |stage, stage_defines| {
             let text =
                 compose(source, declared, stage, &[version, &defines, stage_defines].concat(), alignment, packed)
-                    .map_err(|error| GpuError::Invalid(format!("{name}: {error}")))?;
+                    .map_err(|error| gl_invalid!("{name}: {error}"))?;
             let stage = match stage {
                 Stage::Vertex => glow::VERTEX_SHADER,
                 Stage::Fragment => glow::FRAGMENT_SHADER,
@@ -944,7 +1036,7 @@ impl GlGpu {
                 }
                 let log = gl.get_shader_info_log(shader);
                 gl.delete_shader(shader);
-                Err(GpuError::Invalid(format!("{name} doesn't compile: {log}")))
+                Err(gl_invalid!("{name} doesn't compile: {log}"))
             }
         };
         let vertex: ShaderID = shader(Stage::Vertex, "")?;
@@ -968,7 +1060,7 @@ impl GlGpu {
                 }
                 let log = gl.get_program_info_log(program);
                 gl.delete_program(program);
-                Err(GpuError::Invalid(format!("{name} doesn't link: {log}")))
+                Err(gl_invalid!("{name} doesn't link: {log}"))
             });
             gl.delete_shader(vertex);
             gl.delete_shader(fragment);
@@ -991,11 +1083,10 @@ impl GlGpu {
             // names asked about are the ones it reports or its sources declare.
             unsafe {
                 let block_count = gl.get_program_parameter_i32(object, glow::ACTIVE_UNIFORM_BLOCKS).max(0) as u32;
-                (0..block_count).try_for_each(|index| {
+                for index in 0..block_count {
                     let block_name = gl.get_active_uniform_block_name(object, index);
-                    let info = uniform_block(declared, &block_name, alignment, packed).ok_or_else(|| {
-                        GpuError::Invalid(format!("{name}'s uniform block {block_name} has no buffer"))
-                    })?;
+                    let info = uniform_block(declared, &block_name, alignment, packed)
+                        .ok_or_else(|| gl_invalid!("{name}'s uniform block {block_name} has no buffer"))?;
                     let size = gl.get_active_uniform_block_parameter_i32(object, index, glow::UNIFORM_BLOCK_DATA_SIZE);
                     gl.uniform_block_binding(object, index, info.id.index() as u32);
                     let elements = info.elements.map(|(size, windows)| {
@@ -1006,25 +1097,32 @@ impl GlGpu {
                         BlockElements { size, windows, offset: offset.map(IntUniform::new) }
                     });
                     program.blocks.push(Block { id: info.id, size: size.max(0) as usize, elements });
-                    Ok(())
-                })?;
+                }
                 program.global_index =
                     packed.then(|| gl.get_uniform_location(object, GLOBAL_INDEX)).flatten().map(IntUniform::new);
 
                 state.use_program(gl, Some(object));
-                for (slot, texture) in
-                    TextureSlot::all().zip(declared.textures).filter(|(_, texture)| !texture.is_unused())
-                {
-                    if let Some(location) = gl.get_uniform_location(object, &format!("u_{}", texture.name)) {
+                let mut gl_name = String::new();
+                for (slot, texture) in TextureSlot::all().zip(declared.textures) {
+                    if texture.is_unused() {
+                        continue;
+                    }
+                    gl_name.clear();
+                    gl_name.push_str("u_");
+                    gl_name.push_str(texture.name);
+                    if let Some(location) = gl.get_uniform_location(object, &gl_name) {
                         if slot.index() >= MAX_ACTIVE_TEXTURE_UNITS as usize {
-                            return Err(GpuError::Unsupported(format!("{name} samples texture slot {slot}")));
+                            return Err(gl_unsupported!("{name} samples texture slot {slot}"));
                         }
                         gl.uniform_1_i32(Some(&location), slot.index() as i32);
                         program.textures.push(slot);
                     }
                 }
                 for (location, step, attribute) in declared.locations() {
-                    if let Some(gl_location) = gl.get_attrib_location(object, &format!("a_{}", attribute.name)) {
+                    gl_name.clear();
+                    gl_name.push_str("a_");
+                    gl_name.push_str(attribute.name);
+                    if let Some(gl_location) = gl.get_attrib_location(object, &gl_name) {
                         let locations = match step {
                             VertexStep::Vertex => &mut program.vertex_locations,
                             VertexStep::Instance => &mut program.instance_locations,
@@ -1063,12 +1161,12 @@ impl GlGpu {
             (None, Some(framebuffer)) if color.is_none() => return Ok(framebuffer),
             (Some(color), Some(depth_stencil)) if color == depth_stencil => return Ok(color),
             _ => {
-                return Err(GpuError::Invalid(format!(
+                return Err(gl_invalid!(
                     "{label}: an attachment of an imported framebuffer with another framebuffer's"
-                )));
+                ));
             }
         }
-        if let Some(&framebuffer) = framebuffers.get(&(color, depth_stencil)) {
+        if let Some(&(_, framebuffer)) = framebuffers.iter().find(|&&(key, _)| key == (color, depth_stencil)) {
             return Ok(Some(framebuffer));
         }
         let color_object = color.and_then(|id| textures.get(id)).map(|texture| &texture.object);
@@ -1125,11 +1223,11 @@ impl GlGpu {
                 let (gl, state) = context.parts();
                 state.forget_framebuffer(framebuffer);
                 gl.delete_framebuffer(framebuffer);
-                return Err(GpuError::Invalid(format!("{label}: GL can't draw into its attachments ({status:#x})")));
+                return Err(gl_invalid!("{label}: GL can't draw into its attachments ({status:#x})"));
             }
             framebuffer
         };
-        framebuffers.insert((color, depth_stencil), framebuffer);
+        framebuffers.push(((color, depth_stencil), framebuffer));
         Ok(Some(framebuffer))
     }
 
@@ -1139,7 +1237,7 @@ impl GlGpu {
         let mut current = self.enter();
         let gpu = &mut *current;
         let (gl, state) = gpu.context.parts();
-        gpu.framebuffers.retain(|&(color, depth_stencil), &mut framebuffer| {
+        gpu.framebuffers.retain(|&((color, depth_stencil), framebuffer)| {
             if color != Some(texture) && depth_stencil != Some(texture) {
                 return true;
             }
@@ -1157,6 +1255,7 @@ impl GlGpu {
 
     /// Binds the vertex array of `geometry` that draws from `bases`, the
     /// base vertex and first instance, made at its first draw.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn bind_vertex_array(&mut self, geometry: GeometryId, bases: DrawOffsets) -> Result<VertexArrayID, GpuError> {
         let entry = self.geometries.get_mut(geometry).ok_or(GpuError::UnknownId("geometry"))?;
         let (gl, state) = self.context.parts();
@@ -1208,14 +1307,22 @@ fn discarded_attachments(
     framebuffer: Option<FramebufferID>,
     attachment: DepthStencilAttachment,
     has_stencil: bool,
-) -> Vec<u32> {
+) -> ([u32; 2], usize) {
     let (depth, stencil) = match framebuffer {
         Some(_) => (glow::DEPTH_ATTACHMENT, glow::STENCIL_ATTACHMENT),
         None => (glow::DEPTH, glow::STENCIL),
     };
-    let depth = (attachment.depth_store == StoreOp::Discard).then_some(depth);
-    let stencil = (has_stencil && attachment.stencil_store == StoreOp::Discard).then_some(stencil);
-    depth.into_iter().chain(stencil).collect()
+    let mut out = [0u32; 2];
+    let mut len = 0;
+    if attachment.depth_store == StoreOp::Discard {
+        out[len] = depth;
+        len += 1;
+    }
+    if has_stencil && attachment.stencil_store == StoreOp::Discard {
+        out[len] = stencil;
+        len += 1;
+    }
+    (out, len)
 }
 
 /// Sets, on `gl`'s context of the state `state`, the state of a draw in
@@ -1223,6 +1330,7 @@ fn discarded_attachments(
 /// `changed`, and `dynamic`, where it differs from the last draw's. Leaves
 /// alone the attachments that the pass doesn't name. Lines are drawn at
 /// widths in `line_widths`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn set_state(
     (gl, state): (&Gl, &mut State),
     open: &OpenPass,
@@ -1317,7 +1425,7 @@ fn attribute_pointers(
             let format = enums::attribute_format(attribute.format);
             let start = offset as i64 + i64::from(attribute.offset) + i64::from(layout.stride) * first;
             let start = i32::try_from(start)
-                .map_err(|_| GpuError::Invalid(format!("vertex attribute {} at offset {start}", attribute.location)))?;
+                .map_err(|_| gl_invalid!("vertex attribute {} at offset {start}", attribute.location))?;
             pointers.push(AttributePointer {
                 location,
                 buffer: object,
@@ -1396,7 +1504,7 @@ impl Gpu for GlGpu {
 
     fn create_buffer(&mut self, desc: &BufferDesc<'_>) -> Result<BufferId, GpuError> {
         let size = desc.size.next_multiple_of(4);
-        let unsupported = || GpuError::Unsupported(format!("{size} bytes"));
+        let unsupported = || gl_unsupported!("{size} bytes");
         if desc.usage == BufferUsage::Storage {
             let data = vec![0u8; usize::try_from(size).map_err(|_| unsupported())?];
             let elements = Elements { object: None, data, dirty: 0..0, layout: None, capacity: 0 };
@@ -1496,11 +1604,12 @@ impl Gpu for GlGpu {
     }
 
     fn create_texture(&mut self, desc: &TextureDesc<'_>) -> Result<TextureId, GpuError> {
-        let (internal_format, format, kind) = texture_format(desc.format, self.desktop)
-            .ok_or_else(|| GpuError::Unsupported(format!("{:?} textures on OpenGL ES 3.0", desc.format)))?;
+        let desktop = self.is_desktop();
+        let (internal_format, format, kind) = texture_format(desc.format, desktop)
+            .ok_or_else(|| gl_unsupported!("{:?} textures on OpenGL ES 3.0", desc.format))?;
         let max = self.caps.max_texture_size;
         if desc.size.width == 0 || desc.size.height == 0 || desc.size.width > max || desc.size.height > max {
-            return Err(GpuError::Invalid(format!("{}: a texture of {:?}", desc.label, desc.size)));
+            return Err(gl_invalid!("{}: a texture of {:?}", desc.label, desc.size));
         }
         let levels = validation::check_mips(desc)?;
         let object = self.current(|gpu| {
@@ -1525,7 +1634,7 @@ impl Gpu for GlGpu {
                 }
                 // Its levels and no more, so that it is complete.
                 gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAX_LEVEL, levels as i32 - 1);
-                if desc.format == TextureFormat::A8Unorm && gpu.desktop {
+                if desc.format == TextureFormat::A8Unorm && desktop {
                     for (name, source) in ALPHA_SWIZZLE {
                         gl.tex_parameter_i32(glow::TEXTURE_2D, name, source as i32);
                     }
@@ -1541,12 +1650,12 @@ impl Gpu for GlGpu {
     fn write_texture(&mut self, texture: TextureId, region: TextureRegion, data: &[u8]) -> Result<(), GpuError> {
         let entry = self.textures.get(texture).ok_or(GpuError::UnknownId("texture"))?;
         if !entry.usage.sampled {
-            return Err(GpuError::Invalid("a write to a texture that isn't sampled".to_owned()));
+            return Err(gl_invalid!("a write to a texture that isn't sampled"));
         }
         region.write_bytes_per_row(entry.size, entry.format, data)?;
-        let object = entry.object.name().ok_or_else(|| GpuError::Invalid("a write to a framebuffer".to_owned()))?;
+        let object = entry.object.name().ok_or_else(|| gl_invalid!("a write to a framebuffer"))?;
         let format = entry.format;
-        let (_, gl_format, kind) = texture_format(format, self.desktop).ok_or(GpuError::UnknownId("texture"))?;
+        let (_, gl_format, kind) = texture_format(format, self.is_desktop()).ok_or(GpuError::UnknownId("texture"))?;
         self.current(|gpu| {
             let (gl, state, uploads) = gpu.context.parts_with_bytes();
             state.set_pixel_store_unpack_alignment(gl, 1);
@@ -1574,17 +1683,18 @@ impl Gpu for GlGpu {
     ) -> Result<(), GpuError> {
         let entry = self.textures.get(texture).ok_or(GpuError::UnknownId("texture"))?;
         if !entry.usage.sampled || entry.format != TextureFormat::Rgba8Unorm {
-            return Err(GpuError::Invalid("a bitmap written to a texture that isn't sampled RGBA8".to_owned()));
+            return Err(gl_invalid!("a bitmap written to a texture that isn't sampled RGBA8"));
         }
         let (width, height) = (bitmap.width(), bitmap.height());
         if width == 0 || height == 0 {
-            return Err(GpuError::Invalid("a bitmap that was closed or transferred".to_owned()));
+            return Err(gl_invalid!("a bitmap that was closed or transferred"));
         }
         if width > entry.size.width.saturating_sub(x) || height > entry.size.height.saturating_sub(y) {
-            return Err(GpuError::Invalid("a bitmap written outside its texture".to_owned()));
+            return Err(gl_invalid!("a bitmap written outside its texture"));
         }
-        let object = entry.object.name().ok_or_else(|| GpuError::Invalid("a write to a framebuffer".to_owned()))?;
-        let (_, gl_format, kind) = texture_format(entry.format, self.desktop).ok_or(GpuError::UnknownId("texture"))?;
+        let object = entry.object.name().ok_or_else(|| gl_invalid!("a write to a framebuffer"))?;
+        let (_, gl_format, kind) =
+            texture_format(entry.format, self.is_desktop()).ok_or(GpuError::UnknownId("texture"))?;
         self.current(|gpu| {
             use web_sys::WebGl2RenderingContext as Gl;
             let (gl, state) = gpu.context.parts();
@@ -1617,7 +1727,7 @@ impl Gpu for GlGpu {
             }
             written
         })
-        .map_err(|error| GpuError::Invalid(format!("texSubImage2D of a bitmap: {error:?}")))
+        .map_err(|error| gl_invalid!("texSubImage2D of a bitmap: {error:?}"))
     }
 
     fn generate_mipmaps(&mut self, texture: TextureId) -> Result<(), GpuError> {
@@ -1629,7 +1739,7 @@ impl Gpu for GlGpu {
             .object
             .name()
             .filter(|_| entry.mipmapped)
-            .ok_or_else(|| GpuError::Invalid("generating the mips of a texture without them".to_owned()))?;
+            .ok_or_else(|| gl_invalid!("generating the mips of a texture without them"))?;
         self.current(|gpu| {
             let (gl, state) = gpu.context.parts();
             state.activate_texture(gl, 0, Some(object));
@@ -1685,7 +1795,7 @@ impl Gpu for GlGpu {
     fn create_shader(&mut self, key: &ShaderKey) -> Result<ShaderId, GpuError> {
         // Mesa's CPU rasterizers lower mediump to half floats, which cost
         // them more instructions than highp.
-        let highp_fragment = self.caps.cpu_rasterizer;
+        let highp_fragment = self.is_cpu_rasterizer();
         let program = self.current(|gpu| gpu.compile(key, highp_fragment))?;
         Ok(self.shaders.insert(program))
     }
@@ -1700,10 +1810,7 @@ impl Gpu for GlGpu {
                     layout.step == step && layout.attributes.iter().any(|attribute| attribute.location == id)
                 });
                 if !given {
-                    return Err(GpuError::Invalid(format!(
-                        "{} reads attribute {id}, which no buffer gives",
-                        program.name
-                    )));
+                    return Err(gl_invalid!("{} reads attribute {id}, which no buffer gives", program.name));
                 }
             }
         }
@@ -1719,12 +1826,16 @@ impl Gpu for GlGpu {
     fn create_bindings(&mut self, desc: &BindingsDesc<'_>) -> Result<BindingsId, GpuError> {
         let program = self.shaders.require(desc.shader)?;
         // A block that reads a storage buffer reads one element of it.
-        let blocks = program.blocks.iter().map(|block| ShaderBinding::Buffer {
-            id: block.id.into(),
-            min_size: block.elements.as_ref().map_or(block.size, |elements| elements.size) as u64,
-        });
-        let textures = program.textures.iter().map(|&slot| ShaderBinding::Texture { slot });
-        let reads: Vec<ShaderBinding> = blocks.chain(textures).collect();
+        let mut reads = Vec::with_capacity(program.blocks.len() + program.textures.len());
+        for block in &program.blocks {
+            reads.push(ShaderBinding::Buffer {
+                id: block.id.into(),
+                min_size: block.elements.as_ref().map_or(block.size, |elements| elements.size) as u64,
+            });
+        }
+        for &slot in &program.textures {
+            reads.push(ShaderBinding::Texture { slot });
+        }
         let elements = {
             let (buffer, texture) = self.lookup();
             let sampler = |id| self.samplers.contains_key(id);
@@ -1737,36 +1848,49 @@ impl Gpu for GlGpu {
                 &lookup,
             )?
         };
-        let invalid = |block: &Block, problem: &str| {
-            GpuError::Invalid(format!("{}: {} block {}: {problem}", desc.label, program.name, block.id))
-        };
         let mut blocks = Vec::with_capacity(program.blocks.len());
         for block in &program.blocks {
-            let BufferRange { buffer, offset, size } =
-                desc.buffer(block.id.into()).ok_or_else(|| invalid(block, "no entry binds it"))?;
+            let BufferRange { buffer, offset, size } = desc
+                .buffer(block.id.into())
+                .ok_or_else(|| gl_invalid!("{}: {} block {}: no entry binds it", desc.label, program.name, block.id))?;
             let buffer = self.buffers.require(buffer)?;
             let range = match (buffer.object, &block.elements) {
                 (BufferObject::Elements(elements), Some(of)) => {
                     if !offset.is_multiple_of(of.size as u64) {
-                        return Err(invalid(block, "a storage buffer bound between elements"));
+                        return Err(gl_invalid!(
+                            "{}: {} block {}: a storage buffer bound between elements",
+                            desc.label,
+                            program.name,
+                            block.id
+                        ));
                     }
                     BlockRange::Element { elements, first: offset / of.size as u64 }
                 }
                 (BufferObject::Elements(_), None) => {
-                    return Err(invalid(block, "a storage buffer bound to a block that reads no elements"));
+                    return Err(gl_invalid!(
+                        "{}: {} block {}: a storage buffer bound to a block that reads no elements",
+                        desc.label,
+                        program.name,
+                        block.id
+                    ));
                 }
                 (BufferObject::Buffer(buffer), None) => BlockRange::Uniform { buffer, offset, size },
                 (BufferObject::Buffer(_), Some(_)) => {
-                    return Err(invalid(block, "a uniform buffer bound to a block of a storage buffer's elements"));
+                    return Err(gl_invalid!(
+                        "{}: {} block {}: a uniform buffer bound to a block of a storage buffer's elements",
+                        desc.label,
+                        program.name,
+                        block.id
+                    ));
                 }
             };
             blocks.push(BoundBlock { id: block.id, range, size: block.size });
         }
         let mut textures = Vec::with_capacity(program.textures.len());
         for &texture_slot in &program.textures {
-            let (texture, sampler) = desc.texture(texture_slot).ok_or_else(|| {
-                GpuError::Invalid(format!("{} samples texture {texture_slot}, which no entry binds", program.name))
-            })?;
+            let (texture, sampler) = desc
+                .texture(texture_slot)
+                .ok_or_else(|| gl_invalid!("{} samples texture {texture_slot}, which no entry binds", program.name))?;
             let texture_entry = self.textures.require(texture)?;
             let sampler_entry = self.samplers.require(sampler)?;
             textures.push(TextureBinding {
@@ -1796,13 +1920,12 @@ impl Gpu for GlGpu {
         };
         let native = |id| match self.buffers.require(id)?.object {
             BufferObject::Buffer(object) => Ok(object),
-            BufferObject::Elements(_) => Err(GpuError::Invalid("geometry of a storage buffer".to_owned())),
+            BufferObject::Elements(_) => Err(gl_invalid!("geometry of a storage buffer")),
         };
-        let vertex_buffers = desc
-            .vertex_buffers
-            .iter()
-            .map(|binding| Ok((native(binding.slice.buffer)?, binding.slice.offset)))
-            .collect::<Result<Vec<_>, GpuError>>()?;
+        let mut vertex_buffers = Vec::with_capacity(desc.vertex_buffers.len());
+        for binding in desc.vertex_buffers {
+            vertex_buffers.push((native(binding.slice.buffer)?, binding.slice.offset));
+        }
         let index_buffer = native(desc.index_buffer)?;
         let layouts = desc.vertex_buffers.iter().map(|binding| binding.layout);
         let tags = GeometryTags { layout: self.layout_tags.tag(desc.shader, layouts.clone()), ranges };
@@ -1839,17 +1962,22 @@ impl Gpu for GlGpu {
             ResourceId::Texture(id) => {
                 let Some(texture) = self.textures.remove(id) else { return Ok(()) };
                 match &mut self.pass {
-                    Some(pass) if pass.textures.contains(&id) => pass.destroyed.push((id, texture.object.owned())),
+                    Some(pass) if pass.textures.contains(&Some(id)) => {
+                        pass.destroyed.push((id, texture.object.owned()));
+                    }
                     _ => self.delete_texture(id, texture.object.owned()),
                 }
             }
             ResourceId::Sampler(id) => {
                 if let Some(sampler) = self.samplers.remove(id) {
                     self.delete(|gl, state| {
-                        for object in [Some(sampler.object), sampler.unmipmapped].into_iter().flatten() {
-                            state.forget_sampler(object);
-                            // SAFETY: the sampler is alive, and only this backend's.
-                            unsafe { gl.delete_sampler(object) };
+                        #[expect(clippy::manual_flatten, reason = "avoid Flatten monomorphization on wasm32")]
+                        for object in [Some(sampler.object), sampler.unmipmapped] {
+                            if let Some(object) = object {
+                                state.forget_sampler(object);
+                                // SAFETY: the sampler is alive, and only this backend's.
+                                unsafe { gl.delete_sampler(object) };
+                            }
                         }
                     });
                 }
@@ -1888,14 +2016,14 @@ impl Gpu for GlGpu {
         let color = desc.color.map(|attachment| attachment.texture);
         let depth_stencil = desc.depth_stencil.map(|attachment| attachment.texture);
         let framebuffer = self.current(|gpu| gpu.framebuffer_of(color, depth_stencil, desc.label))?;
-        let textures = [color, depth_stencil].into_iter().flatten().collect();
+        let textures = [color, depth_stencil];
         let discards = match desc.depth_stencil {
-            Some(attachment) if self.invalidates => {
+            Some(attachment) if self.invalidates() => {
                 let has_stencil =
                     self.textures.get(attachment.texture).is_some_and(|texture| texture.format.has_stencil());
                 discarded_attachments(framebuffer, attachment, has_stencil)
             }
-            _ => Vec::new(),
+            _ => ([0; 2], 0),
         };
         // Ended by `end_pass`.
         self.context.make_current();
@@ -2028,13 +2156,14 @@ impl Gpu for GlGpu {
             // The pass has the context current.
             timer.end(self.context.gl());
         }
-        if !pass.discards.is_empty() {
+        let discards = &pass.discards.0[..pass.discards.1];
+        if !discards.is_empty() {
             self.current(|gpu| {
                 let (gl, state) = gpu.context.parts();
                 state.bind_framebuffer(gl, pass.framebuffer);
                 // SAFETY: the context is current and has the call, and the
                 // framebuffer bound has the attachments.
-                unsafe { gl.invalidate_framebuffer(glow::FRAMEBUFFER, &pass.discards) };
+                unsafe { gl.invalidate_framebuffer(glow::FRAMEBUFFER, discards) };
             });
         }
         for &(id, owned) in &pass.destroyed {
@@ -2078,8 +2207,8 @@ impl Gpu for GlGpu {
         let red = match readback.format {
             TextureFormat::Rgba8Unorm | TextureFormat::Rgba8UnormSrgb => false,
             TextureFormat::R8Unorm => true,
-            TextureFormat::A8Unorm if self.desktop => true,
-            format => return Err(GpuError::Unsupported(format!("reading {format:?} texels back"))),
+            TextureFormat::A8Unorm if self.is_desktop() => true,
+            format => return Err(gl_unsupported!("reading {format:?} texels back")),
         };
         let rgba = self.current(|gpu| {
             let framebuffer = gpu.framebuffer_of(Some(texture), None, "readback")?;
@@ -2102,7 +2231,7 @@ impl Gpu for GlGpu {
             }
             let rgba = read_pixels((gl, state, bytes), height, region);
             if let Some(error) = take_errors(gl).next() {
-                return Err(GpuError::Invalid(format!("reading the texture back failed (GL error {error:#x})")));
+                return Err(gl_invalid!("reading the texture back failed (GL error {error:#x})"));
             }
             // Reading the pixels waited for the passes before it.
             #[cfg(feature = "bench")]
@@ -2162,7 +2291,7 @@ impl Drop for GlGpu {
                     gl.delete_sampler(object);
                 }
             }
-            for &framebuffer in self.framebuffers.values() {
+            for &(_, framebuffer) in &self.framebuffers {
                 state.forget_framebuffer(framebuffer);
                 gl.delete_framebuffer(framebuffer);
             }

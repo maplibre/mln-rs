@@ -3,8 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use parking_lot::Mutex;
-
+use crate::exec::sync::Mutex;
 use crate::storage::response::Response;
 
 /// Receives a request's responses, on the thread that sends each one.
@@ -65,7 +64,18 @@ impl Request {
     /// A request whose responses `callback` receives on the thread that sends
     /// each one.
     pub fn new(callback: impl FnMut(Response) + Send + 'static) -> (Request, Responder) {
-        let shared = Shared::new(Box::new(callback), false);
+        Self::new_boxed(Box::new(callback))
+    }
+
+    #[inline(never)]
+    pub(crate) fn new_boxed(callback: Callback) -> (Request, Responder) {
+        let shared = Shared::new(callback, false);
+        (Request { shared: Arc::clone(&shared) }, Responder { shared })
+    }
+
+    #[inline(never)]
+    fn new_once_boxed(callback: Callback) -> (Request, Responder) {
+        let shared = Shared::new(callback, true);
         (Request { shared: Arc::clone(&shared) }, Responder { shared })
     }
 
@@ -75,15 +85,11 @@ impl Request {
     /// when the request drops.
     pub fn once(callback: impl FnOnce(Response) + Send + 'static) -> (Request, Responder) {
         let mut callback = Some(callback);
-        let shared = Shared::new(
-            Box::new(move |response| {
-                if let Some(callback) = callback.take() {
-                    callback(response);
-                }
-            }),
-            true,
-        );
-        (Request { shared: Arc::clone(&shared) }, Responder { shared })
+        Self::new_once_boxed(Box::new(move |response| {
+            if let Some(callback) = callback.take() {
+                callback(response);
+            }
+        }))
     }
 }
 
@@ -126,7 +132,12 @@ impl Responder {
     /// Runs `on_cancel` when the requester cancels the request, on the thread
     /// that cancels it, or now if it has. It replaces the one before.
     pub fn on_cancel(&self, on_cancel: impl FnOnce() + Send + 'static) {
-        *self.shared.on_cancel.lock() = Some(Box::new(on_cancel));
+        self.on_cancel_boxed(Box::new(on_cancel));
+    }
+
+    #[inline(never)]
+    fn on_cancel_boxed(&self, on_cancel: Box<dyn FnOnce() + Send>) {
+        *self.shared.on_cancel.lock() = Some(on_cancel);
         // The request may have been cancelled before `on_cancel` was there.
         if self.is_cancelled() {
             let on_cancel = self.shared.on_cancel.lock().take();

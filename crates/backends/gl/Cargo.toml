@@ -21,15 +21,15 @@ doctest = false
 bench = []
 
 [dependencies]
-bytemuck.workspace = true
-glow.workspace = true
 tracing.workspace = true
 mln_gfx = { workspace = true, features = ["glsl-es"] }
-parking_lot.workspace = true
 
-# The headless backend's context: EGL, whose library is loaded at run time.
+# Native OpenGL/GLES runs on `glow` and EGL/WGL/CGL.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+bytemuck.workspace = true
+glow.workspace = true
 khronos-egl.workspace = true
+parking_lot.workspace = true
 
 # The window backend: libwayland-egl, loaded at run time, for a Wayland
 # surface. The exported ring: libgbm, loaded at run time, and the system calls
@@ -49,15 +49,15 @@ libc.workspace = true
 [target.'cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))'.dependencies]
 raw-window-handle.workspace = true
 
-# The canvas backend's context: the browser's WebGL2.
+# Direct browser WebGL2 driver via wasm-bindgen.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys.workspace = true
 wasm-bindgen.workspace = true
 web-sys = { workspace = true, features = [
   "HtmlCanvasElement",
   "ImageBitmap",
+  "OffscreenCanvas",
   "WebGl2RenderingContext",
-  "WebGlContextAttributes",
   "WebGlFramebuffer",
   "WebGlTexture",
 ] }

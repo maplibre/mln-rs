@@ -26,9 +26,12 @@
 //! and a CoreText font's tables are copied into a file then, but for
 //! outlines in Apple's `hvgl` format, which CoreText draws.
 
+#[cfg(not(target_family = "wasm"))]
 use std::sync::OnceLock;
 
-use crate::text::glyph::{FontFace, FontFaceRange};
+use crate::text::glyph::FontFace;
+#[cfg(not(target_family = "wasm"))]
+use crate::text::glyph::FontFaceRange;
 
 #[cfg(not(target_family = "wasm"))]
 mod glyphs;
@@ -54,25 +57,30 @@ mod fontconfig;
 pub use glyphs::SystemFonts;
 
 /// The ranges of `shaped_ranges`, once found.
+#[cfg(not(target_family = "wasm"))]
 static SHAPED: OnceLock<Vec<FontFaceRange>> = OnceLock::new();
 
 /// Starts loading the platform's font matcher and finding
 /// `shaped_ranges` on a thread of their own, unless that has started, so
 /// that the first map that needs them waits less.
 pub fn prefetch() {
-    static STARTED: OnceLock<()> = OnceLock::new();
-    if SHAPED.get().is_some() {
-        return;
+    #[cfg(not(target_family = "wasm"))]
+    {
+        static STARTED: OnceLock<()> = OnceLock::new();
+        if SHAPED.get().is_some() {
+            return;
+        }
+        STARTED.get_or_init(|| {
+            // Without a thread, the first `shaped_ranges` finds them.
+            let _ = crate::exec::thread::builder("system fonts").spawn(shaped_ranges);
+        });
     }
-    STARTED.get_or_init(|| {
-        // Without a thread, the first `shaped_ranges` finds them.
-        let _ = crate::exec::thread::builder("system fonts").spawn(shaped_ranges);
-    });
 }
 
 /// The code points of the scripts that glyph PBFs can't shape that the
 /// system has a font for. Finds them the first time, which can take a
 /// moment; then it returns the same ranges.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn shaped_ranges() -> &'static [FontFaceRange] {
     SHAPED.get_or_init(find)
 }
@@ -86,11 +94,6 @@ pub fn font_face() -> Option<FontFace> {
     return None;
     #[cfg(not(target_family = "wasm"))]
     system().fonts.is_some().then(|| FontFace::system(shaped_ranges().to_vec()))
-}
-
-#[cfg(target_family = "wasm")]
-fn find() -> Vec<FontFaceRange> {
-    Vec::new()
 }
 
 #[cfg(not(target_family = "wasm"))]

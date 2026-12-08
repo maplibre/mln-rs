@@ -518,28 +518,93 @@ fn defaults(krate: &TokenStream2, properties: &[Property]) -> TokenStream2 {
     quote! { #(#defaults)* }
 }
 
-/// The methods of a stage whose fields each evaluate to a value or one per
-/// feature: `value` reads that from a field.
-fn evaluated_methods(krate: &TokenStream2, properties: &[Property], value: &TokenStream2) -> TokenStream2 {
-    let fields: Vec<_> = properties.iter().map(|property| &property.field).collect();
+/// The `dependencies`, `collect_global_state_refs`, and
+/// `collect_host_function_refs` methods for a `PossiblyEvaluated` stage,
+/// delegating through one slot-index helper without closure vtables.
+fn possibly_evaluated_methods(krate: &TokenStream2, properties: &[Property]) -> TokenStream2 {
+    let count = properties.len();
+    let arms = properties.iter().enumerate().map(|(slot, property)| {
+        let field = &property.field;
+        quote! { #slot => self.#field.expression_base(), }
+    });
     quote! {
+        #[inline(never)]
+        fn evaluated_expression(&self, slot: usize) -> ::core::option::Option<&#krate::property::expression::PropertyExpressionBase> {
+            match slot {
+                #(#arms)*
+                _ => ::core::option::Option::None,
+            }
+        }
+
         /// The combined dependencies of the values.
         pub fn dependencies(&self) -> #krate::expression::Dependency {
-            #krate::expression::Dependency::NONE #(| self.#fields #value.dependencies())*
+            let mut deps = #krate::expression::Dependency::NONE;
+            for slot in 0..#count {
+                deps |= #krate::property::set::expr_dependencies(self.evaluated_expression(slot));
+            }
+            deps
         }
 
         /// Adds the global-state keys that the values read to `refs`.
         pub fn collect_global_state_refs(&self, refs: &mut #krate::collections::VecSet<::std::string::String>) {
-            #(if let ::core::option::Option::Some(property_refs) = self.#fields #value.global_state_refs() {
-                refs.extend(property_refs.iter().cloned());
-            })*
+            for slot in 0..#count {
+                #krate::property::set::extend_expr_refs(refs, self.evaluated_expression(slot), false);
+            }
         }
 
         /// Adds the host functions that the values call to `refs`.
         pub fn collect_host_function_refs(&self, refs: &mut #krate::collections::VecSet<::std::string::String>) {
-            #(if let ::core::option::Option::Some(property_refs) = self.#fields #value.host_function_refs() {
-                refs.extend(property_refs.iter().cloned());
-            })*
+            for slot in 0..#count {
+                #krate::property::set::extend_expr_refs(refs, self.evaluated_expression(slot), true);
+            }
+        }
+    }
+}
+
+/// The `has_transition`, `dependencies`, `collect_global_state_refs`, and
+/// `collect_host_function_refs` methods for a `Transitioning` stage.
+fn transitioning_methods(krate: &TokenStream2, properties: &[Property]) -> TokenStream2 {
+    let count = properties.len();
+    let fields: Vec<_> = properties.iter().map(|property| &property.field).collect();
+    let arms = properties.iter().enumerate().map(|(slot, property)| {
+        let field = &property.field;
+        quote! { #slot => self.#field.value().value_refs(), }
+    });
+    quote! {
+        #[inline(never)]
+        fn transitioning_refs(&self, slot: usize) -> #krate::property::set::ValueRefs<'_> {
+            match slot {
+                #(#arms)*
+                _ => #krate::property::set::ValueRefs::None,
+            }
+        }
+
+        /// Whether a value is still in transition.
+        pub fn has_transition(&self) -> bool {
+            #(self.#fields.has_transition())||*
+        }
+
+        /// The combined dependencies of the values.
+        pub fn dependencies(&self) -> #krate::expression::Dependency {
+            let mut deps = #krate::expression::Dependency::NONE;
+            for slot in 0..#count {
+                deps |= self.transitioning_refs(slot).dependencies();
+            }
+            deps
+        }
+
+        /// Adds the global-state keys that the values read to `refs`.
+        pub fn collect_global_state_refs(&self, refs: &mut #krate::collections::VecSet<::std::string::String>) {
+            for slot in 0..#count {
+                self.transitioning_refs(slot).extend_refs(refs, false);
+            }
+        }
+
+        /// Adds the host functions that the values call to `refs`.
+        pub fn collect_host_function_refs(&self, refs: &mut #krate::collections::VecSet<::std::string::String>) {
+            for slot in 0..#count {
+                self.transitioning_refs(slot).extend_refs(refs, true);
+            }
         }
     }
 }
@@ -596,84 +661,181 @@ impl<'a> PerProperty<'a> {
     }
 }
 
-/// `Wire` for `name<stage>`, which writes `properties` in order.
+/// `Wire` for `name<PossiblyEvaluated>`, which writes `properties` in order.
+/// Uses `Default::default()` + `read_into_wire` to avoid per-field drop ladders
+/// on `?`, and serializes `Kind::Constant` and `Kind::ColorRamp` fields
+/// directly as `T` instead of `Evaluated<T>`.
 fn wire(set: &PropertySet, stage: &TokenStream2, properties: &[&Property]) -> TokenStream2 {
     let (krate, name) = (&set.krate, &set.name);
     let wire = quote! { #krate::__private::mln_wire };
-    let fields: Vec<_> = properties.iter().map(|property| &property.field).collect();
+    let writes = properties.iter().map(|property| {
+        let field = &property.field;
+        if matches!(property.kind, Kind::Constant | Kind::ColorRamp) {
+            quote! { #wire::Wire::write(self.#field.uniform(), w); }
+        } else {
+            quote! { #wire::Wire::write(&self.#field, w); }
+        }
+    });
+    let reads = properties.iter().map(|property| {
+        let field = &property.field;
+        if matches!(property.kind, Kind::Constant | Kind::ColorRamp) {
+            quote! { value.#field.read_constant_into_wire(r); }
+        } else {
+            quote! { value.#field.read_into_wire(r); }
+        }
+    });
     quote! {
         #[automatically_derived]
         impl #wire::Wire for #name<#stage> {
+            #[inline(never)]
             fn write(&self, w: &mut #wire::Writer<'_>) {
-                #(#wire::Wire::write(&self.#fields, w);)*
+                #(#writes)*
             }
 
+            #[inline(never)]
             fn read(r: &mut #wire::Reader<'_>) -> ::core::option::Option<Self> {
-                let mut value: Self = ::core::default::Default::default();
-                #(#wire::read_into(&mut value.#fields, r)?;)*
-                ::core::option::Option::Some(value)
+                let mut value = #krate::property::set::default_set::<Self>();
+                #(#reads)*
+                r.finish(value)
             }
         }
     }
 }
 
-/// `TABLE` and `visit` of `PaintSet` or `LayoutSet`: the set's style
-/// properties, and the field of each.
+/// Worker-only `PaintSet` codec methods: serializes only data-driven paint
+/// properties so non-data-driven `Wire` impls are not linked for tile workers.
+fn worker_wire_methods(set: &PropertySet, properties: &[Property]) -> TokenStream2 {
+    let krate = &set.krate;
+    let wire = quote! { #krate::__private::mln_wire };
+    let data_driven: Vec<&Ident> =
+        properties.iter().filter(|property| property.kind.data_driven()).map(|property| &property.field).collect();
+    quote! {
+        #[inline(never)]
+        fn write_evaluated_for_worker(evaluated: &Self::PossiblyEvaluated, w: &mut #wire::Writer<'_>) {
+            #(#wire::Wire::write(&evaluated.#data_driven, w);)*
+        }
+
+        #[inline(never)]
+        fn read_evaluated_for_worker(r: &mut #wire::Reader<'_>) -> ::core::option::Option<Self::PossiblyEvaluated> {
+            let mut value = #krate::property::set::default_set::<Self::PossiblyEvaluated>();
+            #(value.#data_driven.read_into_wire(r);)*
+            r.finish(value)
+        }
+    }
+}
+
+/// `TABLE`, `field` and `field_mut` of `PaintSet` or `LayoutSet`: the set's
+/// style properties, and the field of each.
 fn table(set: &PropertySet) -> TokenStream2 {
-    let (krate, name) = (&set.krate, &set.name);
+    let krate = &set.krate;
     let table = quote! { #krate::property::table };
-    let (scope, home, associated) = match set.scope {
-        Scope::Paint => (
-            format_ident!("paint"),
-            quote! { #krate::property::stage::Transitionable },
-            format_ident!("PaintProperties"),
-        ),
-        Scope::Layout => (
-            format_ident!("layout"),
-            quote! { #krate::property::stage::Unevaluated },
-            format_ident!("LayoutProperties"),
-        ),
+    let scope = match set.scope {
+        Scope::Paint => format_ident!("paint"),
+        Scope::Layout => format_ident!("layout"),
     };
     let styled: Vec<&Property> = set.properties.iter().filter(|property| property.source.is_none()).collect();
     let count = styled.len();
     let mut by_name: Vec<usize> = (0..count).collect();
     by_name.sort_by_key(|&slot| styled[slot].name.as_str());
     let by_name = by_name.iter().map(|&slot| u8::try_from(slot).unwrap_or(u8::MAX));
-    let infos = styled.iter().map(|property| {
-        let name = &property.name;
-        let data_driven = property.kind.data_driven().then(|| quote! { .data_driven() });
-        let cross_faded = matches!(property.kind, Kind::CrossFadedDataDriven | Kind::CrossFadedOrDataDriven)
-            .then(|| quote! { .cross_faded() });
-        let flags = &property.flags;
-        let ty = value_type(krate, property);
-        let interpolated = property.interpolated.map_or_else(
-            || quote! { <#ty as #krate::expression::ValueConverter>::INTERPOLATED },
-            |interpolated| quote! { #interpolated },
-        );
-        quote! {{
-            let info = #table::PropertyInfo::#scope(#name) #data_driven #cross_faded #(.#flags())*;
-            if #interpolated { info.interpolated() } else { info }
-        }}
-    });
-    let arms = styled.iter().enumerate().map(|(slot, property)| {
+    let infos: Vec<_> = styled
+        .iter()
+        .map(|property| {
+            let name = &property.name;
+            let data_driven = property.kind.data_driven().then(|| quote! { .data_driven() });
+            let cross_faded = matches!(property.kind, Kind::CrossFadedDataDriven | Kind::CrossFadedOrDataDriven)
+                .then(|| quote! { .cross_faded() });
+            let flags = &property.flags;
+            let ty = value_type(krate, property);
+            let interpolated = property.interpolated.map_or_else(
+                || quote! { <#ty as #krate::expression::ValueConverter>::INTERPOLATED },
+                |interpolated| quote! { #interpolated },
+            );
+            quote! {{
+                let info = #table::PropertyInfo::#scope(#name) #data_driven #cross_faded #(.#flags())*;
+                if #interpolated { info.interpolated() } else { info }
+            }}
+        })
+        .collect();
+    let packed_names = styled.iter().map(|property| property.name.as_str());
+    let packed_flags = infos.iter().map(|info| quote! { (#info).flags_bits() });
+    let ref_arms = styled.iter().enumerate().map(|(slot, property)| {
         let field = &property.field;
-        quote! { #slot => visitor.#scope(|s| &s.#scope.#field, |s| &mut s.#scope.#field), }
+        quote! { #slot => #table::FieldRef::#scope(&self.#field), }
+    });
+    let set_fn = match set.scope {
+        Scope::Paint => format_ident!("set_paint_field"),
+        Scope::Layout => format_ident!("set_layout_field"),
+    };
+    let set_arms = styled.iter().enumerate().map(|(slot, property)| {
+        let field = &property.field;
+        quote! { #slot => #table::#set_fn(&mut self.#field, value, functions, info), }
+    });
+    let diff_fn = match set.scope {
+        Scope::Paint => format_ident!("paint_field_differs"),
+        Scope::Layout => format_ident!("layout_field_differs"),
+    };
+    let diff_arms = styled.iter().enumerate().map(|(slot, property)| {
+        let field = &property.field;
+        quote! { #slot => #table::#diff_fn(&self.#field, &other.#field, checks), }
+    });
+    let set_transition = (set.scope == Scope::Paint).then(|| {
+        let trans_arms = styled.iter().enumerate().map(|(slot, property)| {
+            let field = &property.field;
+            quote! { #slot => #table::set_paint_transition(&mut self.#field, options), }
+        });
+        quote! {
+            #[inline(never)]
+            fn set_transition_slot(&mut self, slot: usize, options: #krate::property::transition::PropertyTransition) {
+                match slot {
+                    #(#trans_arms)*
+                    _ => {}
+                }
+            }
+        }
     });
     quote! {
+        #[cfg(target_arch = "wasm32")]
+        const TABLE: #table::SetTable = {
+            const FLAGS: [u8; #count] = [#(#packed_flags),*];
+            #table::SetTable::from_packed(::core::concat!(#(#packed_names, "\0",)*), &FLAGS)
+        };
+        #[cfg(not(target_arch = "wasm32"))]
         const TABLE: #table::SetTable = {
             const PROPERTIES: [#table::PropertyInfo; #count] = [#(#infos),*];
             #table::SetTable::new(&PROPERTIES, &[#(#by_name),*])
         };
 
-        fn visit<L, V>(slot: usize, visitor: V) -> ::core::option::Option<V::Output>
-        where
-            L: #krate::layer::StyleLayerType<#associated = #name<#home>>,
-            V: #table::PropertyVisitor<#krate::layer::LayerStyle<L>>,
-        {
+        #[inline(never)]
+        fn field(&self, slot: usize) -> ::core::option::Option<#table::FieldRef<'_>> {
             ::core::option::Option::Some(match slot {
-                #(#arms)*
+                #(#ref_arms)*
                 _ => return ::core::option::Option::None,
             })
+        }
+
+        #[inline(never)]
+        fn set_slot(
+            &mut self,
+            slot: usize,
+            value: &#krate::conversion::Convertible<'_>,
+            functions: &::std::sync::Arc<#krate::expression::Functions>,
+            info: &#table::PropertyInfo,
+        ) -> ::core::result::Result<(), #krate::conversion::Error> {
+            match slot {
+                #(#set_arms)*
+                _ => ::core::result::Result::Ok(()),
+            }
+        }
+
+        #set_transition
+
+        #[inline(never)]
+        fn slot_differs(&self, other: &Self, slot: usize, checks: #table::DiffChecks) -> bool {
+            match slot {
+                #(#diff_arms)*
+                _ => false,
+            }
         }
     }
 }
@@ -686,7 +848,7 @@ fn expand_paint(set: &PropertySet) -> TokenStream2 {
     let transitioning = quote! { #krate::property::set::TransitioningValue };
 
     let styled: Vec<&Property> = properties.iter().filter(|property| property.source.is_none()).collect();
-    let styled_fields: Vec<_> = styled.iter().map(|property| &property.field).collect();
+    let styled_count = styled.len();
 
     let transitioned = properties.iter().map(|property| {
         let field = &property.field;
@@ -704,11 +866,11 @@ fn expand_paint(set: &PropertySet) -> TokenStream2 {
     });
 
     let defaults = defaults(krate, properties);
-    let transitioning_methods = evaluated_methods(krate, properties, &quote! { .value() });
-    let possibly_evaluated_methods = evaluated_methods(krate, properties, &quote! {});
+    let transitioning_methods = transitioning_methods(krate, properties);
+    let possibly_evaluated_methods = possibly_evaluated_methods(krate, properties);
     let constants_mask = constants_mask(properties);
-    let wire_transitionable = wire(set, &quote! { #stage::Transitionable }, &styled);
     let table = table(set);
+    let worker_wire = worker_wire_methods(set, properties);
     let wire_possibly_evaluated =
         wire(set, &quote! { #stage::PossiblyEvaluated }, &properties.iter().collect::<Vec<_>>());
 
@@ -728,7 +890,11 @@ fn expand_paint(set: &PropertySet) -> TokenStream2 {
 
             /// The combined dependencies of the values.
             pub fn dependencies(&self) -> #dependency {
-                #dependency::NONE #(| self.#styled_fields.value.dependencies())*
+                let mut deps = #dependency::NONE;
+                for slot in 0..#styled_count {
+                    deps |= #krate::property::table::field_dependencies(<Self as #krate::layer::PaintSet>::field(self, slot));
+                }
+                deps
             }
         }
 
@@ -777,14 +943,11 @@ fn expand_paint(set: &PropertySet) -> TokenStream2 {
             fn collect_evaluated_host_function_refs(evaluated: &Self::PossiblyEvaluated, refs: &mut #refs) {
                 evaluated.collect_host_function_refs(refs);
             }
+
+            #worker_wire
         }
 
         impl #name<#stage::Transitioning> {
-            /// Whether a value is still in transition.
-            pub fn has_transition(&self) -> bool {
-                #(self.#fields.has_transition())||*
-            }
-
             /// Evaluates each property at a zoom.
             pub fn evaluate(&mut self, parameters: &#parameters) -> #name<#stage::PossiblyEvaluated> {
                 #name { #(#fields: self.#fields.evaluate(#evaluations, parameters, #name::<#stage::Transitionable>::#default_fns()),)* }
@@ -811,7 +974,6 @@ fn expand_paint(set: &PropertySet) -> TokenStream2 {
             #constants_mask
         }
 
-        #wire_transitionable
         #wire_possibly_evaluated
     }
 }
@@ -820,14 +982,12 @@ fn expand_layout(set: &PropertySet) -> TokenStream2 {
     let (krate, name, properties) = (&set.krate, &set.name, set.properties.as_slice());
     let Paths { stage, dependency, refs, parameters } = Paths::new(krate);
     let PerProperty { fields, evaluations, default_fns } = PerProperty::new(krate, properties);
+    let count = properties.len();
 
     let defaults = defaults(krate, properties);
-    let methods = evaluated_methods(krate, properties, &quote! {});
+    let possibly_evaluated_methods = possibly_evaluated_methods(krate, properties);
     let constants_mask = constants_mask(properties);
-    let all: Vec<_> = properties.iter().collect();
-    let wire_unevaluated = wire(set, &quote! { #stage::Unevaluated }, &all);
     let table = table(set);
-    let wire_possibly_evaluated = wire(set, &quote! { #stage::PossiblyEvaluated }, &all);
 
     quote! {
         impl #name<#stage::Unevaluated> {
@@ -835,10 +995,31 @@ fn expand_layout(set: &PropertySet) -> TokenStream2 {
 
             /// Evaluates each property at a zoom.
             pub fn evaluate(&self, parameters: &#parameters) -> #name<#stage::PossiblyEvaluated> {
-                #name { #(#fields: self.#fields.evaluate(#evaluations, parameters, Self::#default_fns()),)* }
+                #name { #(#fields: #evaluations(&self.#fields, parameters, Self::#default_fns()),)* }
             }
 
-            #methods
+            /// The combined dependencies of the values.
+            pub fn dependencies(&self) -> #dependency {
+                let mut deps = #dependency::NONE;
+                for slot in 0..#count {
+                    deps |= #krate::property::table::field_dependencies(<Self as #krate::layer::LayoutSet>::field(self, slot));
+                }
+                deps
+            }
+
+            /// Adds the global-state keys that the values read to `refs`.
+            pub fn collect_global_state_refs(&self, refs: &mut #refs) {
+                for slot in 0..#count {
+                    #krate::property::table::extend_field_refs(refs, <Self as #krate::layer::LayoutSet>::field(self, slot), false);
+                }
+            }
+
+            /// Adds the host functions that the values call to `refs`.
+            pub fn collect_host_function_refs(&self, refs: &mut #refs) {
+                for slot in 0..#count {
+                    #krate::property::table::extend_field_refs(refs, <Self as #krate::layer::LayoutSet>::field(self, slot), true);
+                }
+            }
         }
 
         #[automatically_derived]
@@ -863,12 +1044,9 @@ fn expand_layout(set: &PropertySet) -> TokenStream2 {
                 #name { #(#fields: self.#fields.evaluate(context),)* }
             }
 
-            #methods
+            #possibly_evaluated_methods
             #constants_mask
         }
-
-        #wire_unevaluated
-        #wire_possibly_evaluated
     }
 }
 

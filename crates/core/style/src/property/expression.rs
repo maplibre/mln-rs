@@ -38,6 +38,11 @@ pub struct PropertyExpressionBase {
     captured_global_state: Option<Arc<GlobalStateMap>>,
     global_state_refs: Option<Arc<VecSet<String>>>,
     host_function_refs: Option<Arc<VecSet<String>>>,
+    /// A legacy function's `default`, for values its expression can't
+    /// convert to `T`, such as a string that names no enum value. Held as
+    /// a value rather than a `T`, so that only one copy of the code that
+    /// clones and sends it is compiled.
+    default_value: Option<Value>,
     use_integer_zoom: bool,
     global_state_pinned: bool,
     is_zoom_constant: bool,
@@ -46,7 +51,13 @@ pub struct PropertyExpressionBase {
 }
 
 impl PropertyExpressionBase {
+    #[inline(never)]
     pub(crate) fn new(expression: Arc<Expr>) -> Self {
+        Self::with_default_value(expression, None)
+    }
+
+    #[inline(never)]
+    pub(crate) fn with_default_value(expression: Arc<Expr>, default_value: Option<Value>) -> Self {
         let global_state_refs = collect_global_state_refs_shared(expression.as_ref());
         let host_function_refs = collect_host_function_refs_shared(expression.as_ref());
         let is_zoom_constant = !expression.has(Dependency::ZOOM);
@@ -59,12 +70,60 @@ impl PropertyExpressionBase {
             captured_global_state: None,
             global_state_refs,
             host_function_refs,
+            default_value,
             use_integer_zoom: false,
             global_state_pinned: false,
             is_zoom_constant,
             is_feature_constant,
             is_runtime_constant,
         }
+    }
+
+    #[inline(never)]
+    pub(crate) fn new_arc(expression: Arc<Expr>, default_value: Option<Value>) -> Arc<Self> {
+        Arc::new(Self::with_default_value(expression, default_value))
+    }
+
+    #[must_use]
+    pub(crate) fn default_value(&self) -> Option<&Value> {
+        self.default_value.as_ref()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    #[inline(never)]
+    pub(crate) fn evaluate_value(&self, context: &EvaluationContext<'_>) -> Option<Value> {
+        let effective = self.effective_context(context);
+        self.expression.evaluate(&effective).ok()
+    }
+
+    #[inline(never)]
+    pub(crate) fn evaluate_enum(&self, context: &EvaluationContext<'_>, names: &str, default: u8) -> u8 {
+        #[cfg(target_arch = "wasm32")]
+        let eval = self.evaluate_value(context).and_then(|v| match &v {
+            Value::String(s) => crate::types::parse_enum_u8(s, names),
+            _ => None,
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        let eval = {
+            let effective = self.effective_context(context);
+            if self.expression.has_type(&crate::expression::Type::String) {
+                self.expression.eval_str(&effective).ok().and_then(|s| crate::types::parse_enum_u8(&s, names))
+            } else {
+                self.expression.evaluate(&effective).ok().and_then(|v| match &v {
+                    Value::String(s) => crate::types::parse_enum_u8(s, names),
+                    _ => None,
+                })
+            }
+        };
+        if let Some(index) = eval {
+            return index;
+        }
+        if let Some(Value::String(s)) = self.default_value.as_ref()
+            && let Some(index) = crate::types::parse_enum_u8(s, names)
+        {
+            return index;
+        }
+        default
     }
 
     #[must_use]
@@ -183,6 +242,17 @@ impl PropertyExpressionBase {
         self.expression.dependencies()
     }
 
+    /// Resolves `global_state` onto `context` once (shared across every `T`).
+    #[inline(never)]
+    pub(crate) fn effective_context<'a>(&'a self, context: &EvaluationContext<'a>) -> EvaluationContext<'a> {
+        match &self.captured_global_state {
+            Some(captured) if self.global_state_pinned || context.global_state.is_none() => {
+                context.with_global_state(Some(captured.as_ref()))
+            }
+            _ => *context,
+        }
+    }
+
     /// The expression's zoom curve (recomputed, see the struct comment).
     #[must_use]
     pub(crate) fn zoom_curve(&self) -> Option<ZoomCurve<'_>> {
@@ -203,6 +273,7 @@ impl mln_wire::Wire for PropertyExpressionBase {
         self.captured_global_state.write(w);
         self.use_integer_zoom.write(w);
         self.global_state_pinned.write(w);
+        self.default_value.write(w);
     }
 
     #[inline(never)]
@@ -211,42 +282,88 @@ impl mln_wire::Wire for PropertyExpressionBase {
         base.captured_global_state = mln_wire::Wire::read(r)?;
         base.use_integer_zoom = mln_wire::Wire::read(r)?;
         base.global_state_pinned = mln_wire::Wire::read(r)?;
+        base.default_value = mln_wire::Wire::read(r)?;
         Some(base)
     }
 }
 
-#[derive(Clone, Debug, mln_wire::Wire)]
-pub struct PropertyExpression<T> {
-    base: PropertyExpressionBase,
-    /// A legacy function's `default`, for values its expression can't
-    /// convert to `T`, such as a string that names no enum value. Held as
-    /// a value rather than a `T`, so that only one copy of the code that
-    /// clones and sends it is compiled.
+#[inline(never)]
+pub(crate) fn read_expression_arc(r: &mut mln_wire::Reader<'_>) -> Option<Arc<PropertyExpressionBase>> {
+    <PropertyExpressionBase as mln_wire::Wire>::read(r).map(Arc::new)
+}
+
+#[inline(never)]
+fn eq_expression_arc(a: &Arc<PropertyExpressionBase>, b: &Arc<PropertyExpressionBase>) -> bool {
+    Arc::ptr_eq(a, b) || a.expression == b.expression
+}
+
+#[inline(never)]
+fn with_default_arc(
+    mut base: Arc<PropertyExpressionBase>,
     default_value: Option<Value>,
+) -> Arc<PropertyExpressionBase> {
+    Arc::make_mut(&mut base).default_value = default_value;
+    base
+}
+
+#[derive(Debug)]
+struct SharedExprBase(Arc<PropertyExpressionBase>);
+
+impl Clone for SharedExprBase {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn clone(&self) -> Self {
+        SharedExprBase(Arc::clone(&self.0))
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Drop for SharedExprBase {
+    #[inline(never)]
+    fn drop(&mut self) {
+        // Outlined so structs with dozens of `PropertyValue<T>` fields call one
+        // shared helper per field instead of inlining `Arc::drop` each time.
+    }
+}
+
+#[derive(Debug)]
+pub struct PropertyExpression<T> {
+    base: SharedExprBase,
     output: std::marker::PhantomData<fn() -> T>,
+}
+
+impl<T> Clone for PropertyExpression<T> {
+    fn clone(&self) -> Self {
+        PropertyExpression { base: self.base.clone(), output: std::marker::PhantomData }
+    }
+}
+
+impl<T> mln_wire::Wire for PropertyExpression<T> {
+    fn write(&self, w: &mut mln_wire::Writer<'_>) {
+        self.base.0.write(w);
+    }
+
+    fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
+        read_expression_arc(r).map(PropertyExpression::from_arc)
+    }
 }
 
 impl<T> std::ops::Deref for PropertyExpression<T> {
     type Target = PropertyExpressionBase;
     fn deref(&self) -> &PropertyExpressionBase {
-        &self.base
+        &self.base.0
     }
 }
 
 impl<T> std::ops::DerefMut for PropertyExpression<T> {
     fn deref_mut(&mut self) -> &mut PropertyExpressionBase {
-        &mut self.base
+        Arc::make_mut(&mut self.base.0)
     }
 }
 
 impl<T> PropertyExpression<T> {
     #[must_use]
     pub fn new(expression: Arc<Expr>) -> Self {
-        PropertyExpression {
-            base: PropertyExpressionBase::new(expression),
-            default_value: None,
-            output: std::marker::PhantomData,
-        }
+        PropertyExpression::from_arc(PropertyExpressionBase::new_arc(expression, None))
     }
 
     #[must_use]
@@ -254,10 +371,17 @@ impl<T> PropertyExpression<T> {
         PropertyExpression::new(Arc::new(expression))
     }
 
-    /// `base` evaluated as a `T`, with a `default_value` as in
-    /// [`Self::with_default`].
-    pub(crate) fn from_parts(base: PropertyExpressionBase, default_value: Option<Value>) -> Self {
-        PropertyExpression { base, default_value, output: std::marker::PhantomData }
+    /// Wraps a shared `PropertyExpressionBase` with output type `T`.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_arc(base: Arc<PropertyExpressionBase>) -> Self {
+        PropertyExpression { base: SharedExprBase(base), output: std::marker::PhantomData }
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn as_arc(&self) -> &Arc<PropertyExpressionBase> {
+        &self.base.0
     }
 
     /// Evaluates to `default_value` where the expression fails or its value
@@ -267,37 +391,29 @@ impl<T> PropertyExpression<T> {
     where
         T: ValueConverter,
     {
-        PropertyExpression { default_value: default_value.map(|d| d.to_expression_value()), ..self }
+        PropertyExpression {
+            base: SharedExprBase(with_default_arc(
+                Arc::clone(&self.base.0),
+                default_value.map(|d| d.to_expression_value()),
+            )),
+            output: std::marker::PhantomData,
+        }
     }
 }
 
 impl<T: Clone + ValueConverter> PropertyExpression<T> {
     pub fn evaluate(&self, context: &EvaluationContext<'_>, final_default_value: T) -> T {
-        // A pinned snapshot wins, and the captured one fills in for a context
-        // that carries no state.
-        match &self.base.captured_global_state {
-            Some(captured) if self.base.global_state_pinned || context.global_state.is_none() => {
-                let context_with_state = context.with_global_state(Some(captured.as_ref()));
-                self.evaluate_context(&context_with_state, final_default_value)
-            }
-            _ => self.evaluate_context(context, final_default_value),
-        }
+        T::evaluate_property(&self.base.0, context, final_default_value)
     }
 
     pub(crate) fn possible_outputs(&self) -> Vec<Option<T>> {
-        from_expression_values::<T>(&self.base.expression.possible_outputs())
-    }
-
-    fn evaluate_context(&self, context: &EvaluationContext<'_>, final_default_value: T) -> T {
-        T::evaluate(&self.base.expression, context)
-            .or_else(|| self.default_value.as_ref().and_then(T::from_expression_value))
-            .unwrap_or(final_default_value)
+        from_expression_values::<T>(&self.base.0.expression.possible_outputs())
     }
 }
 
 impl<T> PartialEq for PropertyExpression<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.base.expression == other.base.expression
+        eq_expression_arc(&self.base.0, &other.base.0)
     }
 }
 

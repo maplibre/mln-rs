@@ -12,6 +12,7 @@ use mln_wire::Wire;
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct WireColor {
     pub r: f32,
     pub g: f32,
@@ -20,30 +21,35 @@ pub struct WireColor {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct WireVec2 {
     pub x: f32,
     pub y: f32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct WireLatLng {
     pub latitude: f64,
     pub longitude: f64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct WireScreenPoint {
     pub x: f64,
     pub y: f64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct WirePointI16 {
     pub x: i16,
     pub y: i16,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Wire)]
+#[wire(default)]
 pub struct WireCanonicalTileId {
     pub z: u32,
     pub x: u32,
@@ -51,6 +57,7 @@ pub struct WireCanonicalTileId {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Wire)]
+#[wire(default)]
 pub struct WireTileId {
     pub overscaled_z: u32,
     pub wrap: i32,
@@ -60,6 +67,7 @@ pub struct WireTileId {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct WireDrawRange {
     pub first_index: u32,
     pub index_count: u32,
@@ -69,6 +77,7 @@ pub struct WireDrawRange {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct WireProjectionUbo {
     pub matrix: [f32; 16],
     pub fallback_matrix: [f32; 16],
@@ -93,29 +102,33 @@ pub struct WireCollisionShape {
     pub placed: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
 pub enum WireMapMode {
+    #[default]
     Continuous,
     Static,
     Tile,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
 pub enum WireProjectionVariant {
+    #[default]
     Mercator,
     Globe,
     MercatorStanding,
     GlobeStanding,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
 pub enum WireAlignment {
+    #[default]
     Map,
     Viewport,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
 pub enum WireFeatureType {
+    #[default]
     Unknown,
     Point,
     LineString,
@@ -129,7 +142,8 @@ pub enum WireFeatureId {
     String(String),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct WireStyleImageInfo {
     pub width: u32,
     pub height: u32,
@@ -137,21 +151,24 @@ pub struct WireStyleImageInfo {
     pub sdf: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
 pub enum WireTextureChannelType {
+    #[default]
     UnsignedByte,
     HalfFloat,
     Float,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct WireSharedTargetInfo {
     pub width: u32,
     pub height: u32,
     pub channel_type: WireTextureChannelType,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct WireTileTransform {
     pub translate: [f32; 2],
     pub translate_anchor: WireAlignment,
@@ -161,13 +178,15 @@ pub struct WireTileTransform {
     pub depth_setback: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
 pub enum WireLightAnchor {
+    #[default]
     Map,
     Viewport,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct WireLightInfo {
     pub anchor: WireLightAnchor,
     pub position: [f32; 3],
@@ -175,7 +194,8 @@ pub struct WireLightInfo {
     pub intensity: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct WireCollisionItem {
     pub anchor: [f32; 2],
     pub elevation: f32,
@@ -186,12 +206,14 @@ pub struct WireCollisionItem {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct WirePlacementItemState {
     pub opacity: f32,
     pub placed: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct WireFrameInfo {
     pub width: u32,
     pub height: u32,
@@ -207,7 +229,8 @@ pub struct WireFrameInfo {
     pub placement_fade: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct WireViewInfo {
     pub width: u32,
     pub height: u32,
@@ -223,7 +246,8 @@ pub struct WireViewInfo {
     pub fov_rad: f64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct WireProjectedPoint {
     pub clip_x: f64,
     pub clip_y: f64,
@@ -231,36 +255,41 @@ pub struct WireProjectedPoint {
     pub occluded: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
 pub enum WireColorMode {
+    #[default]
     AlphaBlended,
     Unblended,
     Additive,
     Disabled,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
 pub enum WireCullFaceSide {
+    #[default]
     Back,
     Front,
     FrontAndBack,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
 pub enum WireCullFaceWinding {
+    #[default]
     Ccw,
     Cw,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct WireCullFaceMode {
     pub enabled: bool,
     pub side: WireCullFaceSide,
     pub winding: WireCullFaceWinding,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
 pub enum WireDrawMode {
+    #[default]
     Triangles,
     TriangleStrip,
     TriangleFan,
@@ -270,14 +299,21 @@ pub enum WireDrawMode {
     Points(f32),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
 pub enum WireDepthMode {
-    Layer { sub_layer: u8, write: bool },
+    Layer {
+        sub_layer: u8,
+        write: bool,
+    },
+    #[default]
     Off,
-    Volume { write: bool },
+    Volume {
+        write: bool,
+    },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct WireDrawOptions {
     pub order: i64,
     pub opaque: bool,
@@ -285,8 +321,9 @@ pub struct WireDrawOptions {
     pub clip: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
 pub enum WireTextureFormat {
+    #[default]
     Rgba8Unorm,
     R8Unorm,
     A8Unorm,
@@ -296,19 +333,22 @@ pub enum WireTextureFormat {
     Rgba32Float,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
 pub enum WireTextureFilter {
+    #[default]
     Nearest,
     Linear,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
 pub enum WireTextureWrap {
+    #[default]
     Clamp,
     Repeat,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct WireSamplerState {
     pub filter: WireTextureFilter,
     pub wrap_u: WireTextureWrap,
@@ -317,8 +357,9 @@ pub struct WireSamplerState {
     pub mipmapped: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
 pub enum WireLayerBlend {
+    #[default]
     Normal,
     Multiply,
     Screen,
@@ -338,21 +379,24 @@ pub enum WireLayerBlend {
     PlusLighter,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct WireComposite {
     pub opacity: f32,
     pub blend: WireLayerBlend,
     pub frame_depth: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Wire)]
 pub enum WireImageAlpha {
+    #[default]
     Premultiplied,
     Straight,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
 pub enum WireAttributeFormat {
+    #[default]
     Byte,
     Byte2,
     Byte3,
@@ -384,20 +428,23 @@ pub enum WireAttributeFormat {
     UByte4Normalized,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
 pub enum WirePropertyScope {
+    #[default]
     Paint,
     Layout,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct WireVertexAttribute {
     pub name: String,
     pub format: WireAttributeFormat,
     pub offset: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct WireVertexBinding {
     pub buffer_handle: u64,
     pub stride: u32,
@@ -405,7 +452,8 @@ pub struct WireVertexBinding {
     pub attributes: Vec<WireVertexAttribute>,
 }
 
-#[derive(Clone, Debug, PartialEq, Wire)]
+#[derive(Clone, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct WireMeshDesc {
     pub program_handle: u64,
     pub projection_variant: WireProjectionVariant,
@@ -422,7 +470,8 @@ pub struct WireMeshDesc {
     pub texture_handles: Vec<Option<u64>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct WireLoadedFeatureInfo {
     pub feature_index: u32,
     pub feature_type: WireFeatureType,
@@ -465,30 +514,34 @@ pub struct StringReply {
 }
 
 /// Guest-owned style extension member value reference returned by host lookups.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct MemberValueRef {
     pub registration_id: u64,
     pub value_handle: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
 pub struct OptionalMemberValueReply {
     pub value: Option<MemberValueRef>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct TextureInfoReply {
     pub handle: u64,
     pub id: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct MeshInfoReply {
     pub handle: u64,
     pub seq: i64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct LoadedResourceMeta {
     pub handle: u64,
     pub id: u64,
@@ -496,21 +549,24 @@ pub struct LoadedResourceMeta {
     pub image_count: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct DecodedImageMeta {
     pub width: u32,
     pub height: u32,
     pub alpha: WireImageAlpha,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct RasterTileMeta {
     pub image_id: u64,
     pub width: u32,
     pub height: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct VertexStreamInfo {
     pub count: u32,
     pub stride: u32,
@@ -521,7 +577,8 @@ pub struct VertexStreamInfo {
 // ---------------------------------------------------------------------------
 
 /// `HOST_OP_GROUND_HEIGHTS_APPLY` (`payload` holds packed `PointI16` centers).
-#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct GroundHeightsApplyReq {
     pub mesh_handle: u64,
     pub resources_handle: u64,
@@ -534,8 +591,9 @@ pub struct GroundHeightsApplyReq {
 // EvaluatedLayer & EvaluateCx
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
 pub enum EvaluatedPaintQuery {
+    #[default]
     IsConstant,
     F32,
     F32ConstantOr(f32),
@@ -550,7 +608,8 @@ pub enum EvaluatedPaintQuery {
 }
 
 /// `HOST_OP_EVALUATED_LAYER_PAINT`.
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct EvaluatedPaintReq {
     pub slot: u32,
     pub query: EvaluatedPaintQuery,
@@ -575,8 +634,15 @@ pub enum CompiledExprValue {
     Vec2(WireVec2),
 }
 
+impl Default for CompiledExprValue {
+    fn default() -> Self {
+        Self::F32(0.0)
+    }
+}
+
 /// `HOST_OP_EVALUATE_CX_EVAL_EXPR`.
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct EvalCompiledExprReq {
     pub expr_handle: u64,
     pub fallback: CompiledExprValue,
@@ -587,7 +653,8 @@ pub struct EvalCompiledExprReq {
 // ---------------------------------------------------------------------------
 
 /// `HOST_OP_VIEW_PROJECT_TILE_POINT`.
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct ProjectTilePointReq {
     pub tile_id: WireTileId,
     pub x: f64,
@@ -596,7 +663,8 @@ pub struct ProjectTilePointReq {
 }
 
 /// `HOST_OP_VIEW_MAP_ALIGNED_SCALE_AT`.
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct TilePointF64Req {
     pub tile_id: WireTileId,
     pub x: f64,
@@ -604,7 +672,8 @@ pub struct TilePointF64Req {
 }
 
 /// `HOST_OP_VIEW_TILE_UNIT_TRANSLATION`.
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct TileUnitTranslationReq {
     pub tile_id: WireTileId,
     pub translate: WireVec2,
@@ -612,7 +681,8 @@ pub struct TileUnitTranslationReq {
 }
 
 /// `HOST_OP_FRAME_INFO`.
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct FrameMetaReply {
     pub info: WireFrameInfo,
     pub view_handle: u64,
@@ -620,21 +690,24 @@ pub struct FrameMetaReply {
 }
 
 /// `HOST_OP_FRAME_TILE_PROJECTION`.
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct TileProjectionReq {
     pub tile_id: WireTileId,
     pub transform: WireTileTransform,
 }
 
 /// `HOST_OP_FRAME_CAMERA_RELATIVE_PROJECTION`.
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct CameraRelativeProjectionReq {
     pub origin_world: [f64; 3],
     pub volume_depth: bool,
 }
 
 /// `HOST_OP_FRAME_GROUND_HEIGHT` and `HOST_OP_FRAME_QUERY_CX_GROUND_HEIGHT`.
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct GroundHeightF32Req {
     pub tile_id: WireTileId,
     pub x: f32,
@@ -646,7 +719,8 @@ pub struct GroundHeightF32Req {
 // ---------------------------------------------------------------------------
 
 /// `HOST_OP_TILE_INFO`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct TileInfoReply {
     pub id: WireTileId,
     pub draw_id: WireTileId,
@@ -658,14 +732,16 @@ pub struct TileInfoReply {
 }
 
 /// `HOST_OP_TILE_PAINT_ATTRIBUTES`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct TilePaintAttributesReq {
     pub resources_handle: u64,
     pub evaluated_handle: u64,
 }
 
 /// `HOST_OP_TILE_GEOMETRY_INFO` (`payload` carries raw metadata bytes).
-#[derive(Clone, Debug, PartialEq, Wire)]
+#[derive(Clone, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct TileGeometryInfoReply {
     pub vertex_streams: Vec<VertexStreamInfo>,
     pub index_counts: Vec<u32>,
@@ -674,7 +750,8 @@ pub struct TileGeometryInfoReply {
 }
 
 /// `HOST_OP_TILE_GEOMETRY_BINDER_INTERPOLATION_FACTOR`.
-#[derive(Clone, Debug, PartialEq, Wire)]
+#[derive(Clone, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct BinderInterpReq {
     pub layer_id: String,
     pub paint_slot: u32,
@@ -682,7 +759,8 @@ pub struct BinderInterpReq {
 }
 
 /// `HOST_OP_TILE_GEOMETRY_BINDER_STATISTICS_MAX_F32`.
-#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct BinderStatsReq {
     pub layer_id: String,
     pub paint_slot: u32,
@@ -693,14 +771,16 @@ pub struct BinderStatsReq {
 // ---------------------------------------------------------------------------
 
 /// `HOST_OP_UPDATE_CX_INFO`.
-#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct UpdateCxInfoReply {
     pub source_max_zoom: Option<u8>,
     pub tile_handles: Vec<u64>,
 }
 
 /// `HOST_OP_PREPARE_CX_INFO`.
-#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct PrepareCxInfoReply {
     pub resources_handle: u64,
     pub tile_handles: Vec<u64>,
@@ -710,7 +790,8 @@ pub struct PrepareCxInfoReply {
 }
 
 /// `HOST_OP_PREPARE_CX_STYLE_IMAGE`.
-#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct StyleImageReq {
     pub name: String,
     pub include_pixels: bool,
@@ -721,7 +802,8 @@ pub struct StyleImageReq {
 // ---------------------------------------------------------------------------
 
 /// `HOST_OP_TILE_BUILD_CX_INFO`.
-#[derive(Clone, Debug, PartialEq, Wire)]
+#[derive(Clone, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct TileBuildCxInfoReply {
     pub tile_id: WireTileId,
     pub zoom: f64,
@@ -732,8 +814,9 @@ pub struct TileBuildCxInfoReply {
     pub layer_handles: Vec<u64>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
 pub enum LayoutValueKind {
+    #[default]
     F32,
     Bool,
     Color,
@@ -745,7 +828,8 @@ pub enum LayoutValueKind {
 }
 
 /// `HOST_OP_TILE_BUILD_CX_EVAL_LAYOUT`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct TileBuildEvalLayoutReq {
     pub layer_index: u32,
     pub layout_slot: u32,
@@ -754,7 +838,8 @@ pub struct TileBuildEvalLayoutReq {
 }
 
 /// `HOST_OP_TILE_BUILD_CX_EVAL_DRAW_RESOURCE` and `EVAL_LAYOUT_RESOURCE`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct TileBuildResourceReq {
     pub layer_index: u32,
     pub layout_slot: u32,
@@ -762,7 +847,8 @@ pub struct TileBuildResourceReq {
 }
 
 /// `HOST_OP_TILE_GEOM_BUILDER_ADD_VERTICES` (`payload` carries raw vertex bytes).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct AddVerticesReq {
     pub vertex_count: u32,
     pub stride: u32,
@@ -773,7 +859,8 @@ pub struct AddVerticesReq {
 // ---------------------------------------------------------------------------
 
 /// `HOST_OP_RESOURCES_CREATE_VERTICES` (`payload` carries raw vertex bytes).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct CreateVerticesReq {
     pub vertex_count: u32,
     pub stride: u32,
@@ -781,14 +868,16 @@ pub struct CreateVerticesReq {
 }
 
 /// `HOST_OP_RESOURCES_CREATE_TEXTURE`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct CreateTextureReq {
     pub format: WireTextureFormat,
     pub sampler: WireSamplerState,
 }
 
 /// `HOST_OP_RESOURCES_WRITE_TEXTURE` (`payload` carries raw texel bytes).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct WriteTextureReq {
     pub texture_handle: u64,
     pub x: u32,
@@ -799,7 +888,8 @@ pub struct WriteTextureReq {
 }
 
 /// `HOST_OP_RESOURCES_CREATE_TARGET`.
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct CreateTargetReq {
     pub width: u32,
     pub height: u32,
@@ -808,7 +898,8 @@ pub struct CreateTargetReq {
 }
 
 /// `HOST_OP_RESOURCES_TARGET_SET_SIZE`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct TargetSetSizeReq {
     pub target_handle: u64,
     pub width: u32,
@@ -816,7 +907,8 @@ pub struct TargetSetSizeReq {
 }
 
 /// `HOST_OP_RESOURCES_MESH_SET_TEXTURE`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct MeshSetTextureReq {
     pub mesh_handle: u64,
     pub slot: u32,
@@ -824,7 +916,8 @@ pub struct MeshSetTextureReq {
 }
 
 /// `HOST_OP_RESOURCES_MESH_SET_SAMPLER`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct MeshSetSamplerReq {
     pub mesh_handle: u64,
     pub slot: u32,
@@ -832,20 +925,23 @@ pub struct MeshSetSamplerReq {
 }
 
 /// `HOST_OP_RESOURCES_MESH_SET_PAINT`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct MeshSetPaintReq {
     pub mesh_handle: u64,
     pub paint_handle: u64,
 }
 
 /// `HOST_OP_RESOURCES_MESH_BIND_VERTICES`.
-#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct MeshBindVerticesReq {
     pub mesh_handle: u64,
     pub binding: WireVertexBinding,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct TileDrawAt {
     pub tile_id: WireTileId,
     pub projection: WireProjectionUbo,
@@ -853,7 +949,8 @@ pub struct TileDrawAt {
 
 /// `HOST_OP_DRAWS_PUSH` (`payload` carries concatenated block bytes described by
 /// `block_lengths`).
-#[derive(Clone, Debug, PartialEq, Wire)]
+#[derive(Clone, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct DrawsPushReq {
     pub target_handle: Option<u64>,
     pub mesh_handle: u64,
@@ -863,7 +960,8 @@ pub struct DrawsPushReq {
 }
 
 /// `HOST_OP_DRAWS_SET_BLOCK` (`payload` carries raw uniform block bytes).
-#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct DrawsSetBlockReq {
     pub target_handle: Option<u64>,
     pub program_handle: u64,
@@ -871,7 +969,8 @@ pub struct DrawsSetBlockReq {
 }
 
 /// `HOST_OP_DRAWS_SET_COMPOSITE`.
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct DrawsSetCompositeReq {
     pub target_handle: Option<u64>,
     pub composite: Option<WireComposite>,
@@ -882,7 +981,8 @@ pub struct DrawsSetCompositeReq {
 // ---------------------------------------------------------------------------
 
 /// `HOST_OP_HIT_CX_INFO`.
-#[derive(Clone, Debug, PartialEq, Wire)]
+#[derive(Clone, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct HitCxInfoReply {
     pub evaluated_handle: u64,
     pub view_handle: u64,
@@ -894,8 +994,9 @@ pub struct HitCxInfoReply {
     pub feature_ring_count: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
 pub enum HitValueKind {
+    #[default]
     F32,
     Bool,
     Color,
@@ -906,7 +1007,8 @@ pub enum HitValueKind {
 }
 
 /// `HOST_OP_HIT_CX_EVAL_PROPERTY`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct HitEvalPropertyReq {
     pub scope: WirePropertyScope,
     pub slot: u32,
@@ -914,14 +1016,16 @@ pub struct HitEvalPropertyReq {
 }
 
 /// `HOST_OP_HIT_CX_TRANSLATED_QUERY_GEOMETRY`.
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct HitTranslatedGeometryReq {
     pub translate: WireVec2,
     pub anchor: WireAlignment,
 }
 
 /// `HOST_OP_HIT_CX_PLANE_GEOMETRY`.
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct HitPlaneGeometryReq {
     pub elevation_m: f64,
     pub translate: WireVec2,
@@ -929,7 +1033,8 @@ pub struct HitPlaneGeometryReq {
 }
 
 /// `HOST_OP_HIT_CX_VIEWPORT_POINT` and `HOST_OP_HIT_CX_SHOWS`.
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct HitPoint3Req {
     pub x: f64,
     pub y: f64,
@@ -937,7 +1042,8 @@ pub struct HitPoint3Req {
 }
 
 /// `HOST_OP_HIT_CX_PITCH_SCALED_SIZE`.
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct HitPitchScaledSizeReq {
     pub size: f32,
     pub point: WirePointI16,
@@ -947,7 +1053,8 @@ pub struct HitPitchScaledSizeReq {
 }
 
 /// `HOST_OP_FRAME_QUERY_CX_INFO`.
-#[derive(Clone, Debug, PartialEq, Wire)]
+#[derive(Clone, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct FrameQueryCxInfoReply {
     pub evaluated_handle: u64,
     pub view_handle: u64,
@@ -956,7 +1063,8 @@ pub struct FrameQueryCxInfoReply {
 }
 
 /// `HOST_OP_FRAME_QUERY_CX_GROUND_VISIBILITY`.
-#[derive(Clone, Copy, Debug, PartialEq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct GroundVisibilityReq {
     pub tile_id: WireTileId,
     pub x: f64,
@@ -968,28 +1076,31 @@ pub struct GroundVisibilityReq {
 // Style extensions (ExprCompileCx, StyleView & Routes)
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
 pub enum CompiledExprKind {
+    #[default]
     F32,
     Color,
     Vec2,
 }
 
 /// `HOST_OP_EXPR_COMPILE` (`payload` carries UTF-8 JSON expression bytes).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Wire)]
 pub struct ExprCompileReq {
     pub kind: CompiledExprKind,
 }
 
 /// `HOST_OP_STYLE_VIEW_LAYER_MEMBER`.
-#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct StyleViewLayerMemberReq {
     pub layer_index: u32,
     pub name: String,
 }
 
 /// `HOST_OP_ROUTES_TARGET`.
-#[derive(Clone, Debug, PartialEq, Wire)]
+#[derive(Clone, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct RoutesTargetReq {
     pub name: String,
     pub channel_type: WireTextureChannelType,
@@ -997,7 +1108,8 @@ pub struct RoutesTargetReq {
 }
 
 /// `HOST_OP_ROUTES_ROUTE`.
-#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct RoutesRouteReq {
     pub layer_id: String,
     pub target_name: String,
@@ -1008,7 +1120,8 @@ pub struct RoutesRouteReq {
 // ---------------------------------------------------------------------------
 
 /// `GUEST_OP_LAYER_DECODE_RESOURCE` (`payload` carries raw resource file bytes).
-#[derive(Clone, Debug, PartialEq, Eq, Wire)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Wire)]
+#[wire(default)]
 pub struct DecodeResourceReq {
     pub kind: u32,
     pub url: String,
@@ -1026,6 +1139,7 @@ pub enum LayerHitReply {
 
 /// Camera context inside `GUEST_OP_EXPR_EVAL`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Wire)]
+#[wire(default)]
 pub struct WireExprCamera {
     pub zoom: f64,
     pub bearing: f64,
@@ -1165,25 +1279,17 @@ pub fn encode_expr_eval_req_into<E>(
     camera: Option<WireExprCamera>,
     tile: Option<WireCanonicalTileId>,
 ) -> Result<Result<(), E>, crate::AbiError> {
-    out.clear();
-    let mut writer = mln_wire::Writer::from_vec(core::mem::take(out));
+    let mut writer = crate::begin_wire_into(out);
     overload_index.write(&mut writer);
     mln_wire::write_varint(&mut writer, arg_count as u64);
     if let Err(err) = write_args(&mut writer) {
-        if let Ok(bytes) = writer.finish() {
-            *out = bytes;
-        }
+        let _ = crate::finish_wire_into(out, writer);
         return Ok(Err(err));
     }
     camera.write(&mut writer);
     tile.write(&mut writer);
-    match writer.finish() {
-        Ok(bytes) => {
-            *out = bytes;
-            Ok(Ok(()))
-        }
-        Err(err) => Err(crate::AbiError::WireEncode(err)),
-    }
+    crate::finish_wire_into(out, writer)?;
+    Ok(Ok(()))
 }
 
 /// Decodes [`ExprEvalReq`] borrowing string arguments directly from `bytes`.
@@ -1197,48 +1303,41 @@ pub fn decode_expr_eval_req_borrowed<'a, R>(
     const STACK_ARGS: usize = 8;
     let mut r = mln_wire::Reader::new(bytes);
     let Some(overload_index) = u32::read(&mut r) else {
-        return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));
+        return Err(crate::decode_wire_err(&r, false));
     };
     let Some(arg_len) = r.length() else {
-        return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));
+        return Err(crate::decode_wire_err(&r, false));
     };
-    if arg_len <= STACK_ARGS {
-        let mut stack_args = [WireExprArgRef::Null; STACK_ARGS];
+    let mut stack_args = [WireExprArgRef::Null; STACK_ARGS];
+    let mut heap_args = Vec::new();
+    let args: &[WireExprArgRef<'a>] = if arg_len <= STACK_ARGS {
         for slot in &mut stack_args[..arg_len] {
             let Some(arg) = WireExprArgRef::read(&mut r) else {
-                return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));
+                return Err(crate::decode_wire_err(&r, false));
             };
             *slot = arg;
         }
-        let Some(camera) = Option::<WireExprCamera>::read(&mut r) else {
-            return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));
-        };
-        let Some(tile) = Option::<WireCanonicalTileId>::read(&mut r) else {
-            return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));
-        };
-        if !r.rest().is_empty() {
-            return Err(crate::AbiError::WireDecode("bytes after the end"));
-        }
-        Ok(f(ExprEvalMeta { overload_index, camera, tile }, &stack_args[..arg_len]))
+        &stack_args[..arg_len]
     } else {
-        let mut heap_args = Vec::with_capacity(arg_len.min(r.rest().len()));
+        heap_args.reserve(arg_len.min(r.rest().len()));
         for _ in 0..arg_len {
             let Some(arg) = WireExprArgRef::read(&mut r) else {
-                return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));
+                return Err(crate::decode_wire_err(&r, false));
             };
             heap_args.push(arg);
         }
-        let Some(camera) = Option::<WireExprCamera>::read(&mut r) else {
-            return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));
-        };
-        let Some(tile) = Option::<WireCanonicalTileId>::read(&mut r) else {
-            return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));
-        };
-        if !r.rest().is_empty() {
-            return Err(crate::AbiError::WireDecode("bytes after the end"));
-        }
-        Ok(f(ExprEvalMeta { overload_index, camera, tile }, &heap_args))
+        &heap_args
+    };
+    let Some(camera) = Option::<WireExprCamera>::read(&mut r) else {
+        return Err(crate::decode_wire_err(&r, false));
+    };
+    let Some(tile) = Option::<WireCanonicalTileId>::read(&mut r) else {
+        return Err(crate::decode_wire_err(&r, false));
+    };
+    if !r.rest().is_empty() {
+        return Err(crate::decode_wire_err(&r, true));
     }
+    Ok(f(ExprEvalMeta { overload_index, camera, tile }, args))
 }
 
 /// Encodes [`BinderInterpReq`] into `out` without cloning `layer_id`.
@@ -1248,33 +1347,20 @@ pub fn encode_binder_interp_req_into(
     paint_slot: u32,
     zoom: f32,
 ) -> Result<(), crate::AbiError> {
-    out.clear();
-    let mut writer = mln_wire::Writer::from_vec(core::mem::take(out));
+    let mut writer = crate::begin_wire_into(out);
     mln_wire::write_str(&mut writer, layer_id);
     paint_slot.write(&mut writer);
     zoom.write(&mut writer);
-    match writer.finish() {
-        Ok(bytes) => {
-            *out = bytes;
-            Ok(())
-        }
-        Err(err) => Err(crate::AbiError::WireEncode(err)),
-    }
+    crate::finish_wire_into(out, writer)
 }
 
 /// Decodes [`BinderInterpReq`] borrowing `layer_id` from `bytes`.
 pub fn decode_binder_interp_req_borrowed(bytes: &[u8]) -> Result<(&str, u32, f32), crate::AbiError> {
     let mut r = mln_wire::Reader::new(bytes);
-    let result = (|| {
-        let layer_id = mln_wire::read_str(&mut r)?;
-        let paint_slot = u32::read(&mut r)?;
-        let zoom = f32::read(&mut r)?;
-        Some((layer_id, paint_slot, zoom))
-    })();
+    let result = (|| Some((mln_wire::read_str(&mut r)?, u32::read(&mut r)?, f32::read(&mut r)?)))();
     match result {
-        Some(_) if !r.rest().is_empty() => Err(crate::AbiError::WireDecode("bytes after the end")),
-        Some(v) => Ok(v),
-        None => Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error()))),
+        Some(v) if r.rest().is_empty() => Ok(v),
+        v => Err(crate::decode_wire_err(&r, v.is_some())),
     }
 }
 
@@ -1285,33 +1371,20 @@ pub fn encode_draws_set_block_req_into(
     program_handle: u64,
     buffer_name: &str,
 ) -> Result<(), crate::AbiError> {
-    out.clear();
-    let mut writer = mln_wire::Writer::from_vec(core::mem::take(out));
+    let mut writer = crate::begin_wire_into(out);
     target_handle.write(&mut writer);
     program_handle.write(&mut writer);
     mln_wire::write_str(&mut writer, buffer_name);
-    match writer.finish() {
-        Ok(bytes) => {
-            *out = bytes;
-            Ok(())
-        }
-        Err(err) => Err(crate::AbiError::WireEncode(err)),
-    }
+    crate::finish_wire_into(out, writer)
 }
 
 /// Decodes [`DrawsSetBlockReq`] borrowing `buffer_name` from `bytes`.
 pub fn decode_draws_set_block_req_borrowed(bytes: &[u8]) -> Result<(Option<u64>, u64, &str), crate::AbiError> {
     let mut r = mln_wire::Reader::new(bytes);
-    let result = (|| {
-        let target_handle = Option::<u64>::read(&mut r)?;
-        let program_handle = u64::read(&mut r)?;
-        let buffer_name = mln_wire::read_str(&mut r)?;
-        Some((target_handle, program_handle, buffer_name))
-    })();
+    let result = (|| Some((Option::<u64>::read(&mut r)?, u64::read(&mut r)?, mln_wire::read_str(&mut r)?)))();
     match result {
-        Some(_) if !r.rest().is_empty() => Err(crate::AbiError::WireDecode("bytes after the end")),
-        Some(v) => Ok(v),
-        None => Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error()))),
+        Some(v) if r.rest().is_empty() => Ok(v),
+        v => Err(crate::decode_wire_err(&r, v.is_some())),
     }
 }
 
@@ -1324,24 +1397,20 @@ pub fn encode_draws_push_req_into(
     options: WireDrawOptions,
     blocks: &[&[u8]],
 ) -> Result<(), crate::AbiError> {
-    out.clear();
-    let mut writer = mln_wire::Writer::from_vec(core::mem::take(out));
+    let mut writer = crate::begin_wire_into(out);
     target_handle.write(&mut writer);
     mesh_handle.write(&mut writer);
     tile.write(&mut writer);
     options.write(&mut writer);
     mln_wire::write_varint(&mut writer, blocks.len() as u64);
     for block in blocks {
-        let len = u32::try_from(block.len()).map_err(|_| crate::AbiError::InvalidValue("block exceeds u32::MAX"))?;
+        let Ok(len) = u32::try_from(block.len()) else {
+            let _ = crate::finish_wire_into(out, writer);
+            return Err(crate::invalid_value("block exceeds u32::MAX"));
+        };
         len.write(&mut writer);
     }
-    match writer.finish() {
-        Ok(bytes) => {
-            *out = bytes;
-            Ok(())
-        }
-        Err(err) => Err(crate::AbiError::WireEncode(err)),
-    }
+    crate::finish_wire_into(out, writer)
 }
 
 /// Decoded fields of [`DrawsPushReq`] with block slices carved directly out of
@@ -1353,62 +1422,49 @@ pub fn decode_draws_push_borrowed<'p, R>(
 ) -> Result<R, crate::AbiError> {
     const STACK_BLOCKS: usize = 8;
     let mut r = mln_wire::Reader::new(req);
-    let header = (|| {
-        let target_handle = Option::<u64>::read(&mut r)?;
-        let mesh_handle = u64::read(&mut r)?;
-        let tile = Option::<TileDrawAt>::read(&mut r)?;
-        let options = WireDrawOptions::read(&mut r)?;
-        let block_count = r.length()?;
-        Some((target_handle, mesh_handle, tile, options, block_count))
-    })();
-    let Some((target_handle, mesh_handle, tile, options, block_count)) = header else {
-        return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));
+    let Some((target_handle, mesh_handle, tile, options, block_count)) = (|| {
+        Some((
+            Option::<u64>::read(&mut r)?,
+            u64::read(&mut r)?,
+            Option::<TileDrawAt>::read(&mut r)?,
+            WireDrawOptions::read(&mut r)?,
+            r.length()?,
+        ))
+    })() else {
+        return Err(crate::decode_wire_err(&r, false));
+    };
+
+    let mut stack_slices: [&'p [u8]; STACK_BLOCKS] = [&[]; STACK_BLOCKS];
+    let mut heap_slices = Vec::new();
+    let dst: &mut [&'p [u8]] = if block_count <= STACK_BLOCKS {
+        &mut stack_slices[..block_count]
+    } else {
+        heap_slices.resize(block_count.min(r.rest().len()), &[][..]);
+        if heap_slices.len() < block_count {
+            return Err(crate::decode_wire_err(&r, false));
+        }
+        &mut heap_slices
     };
 
     let mut offset = 0usize;
-    if block_count <= STACK_BLOCKS {
-        let mut stack_slices: [&'p [u8]; STACK_BLOCKS] = [&[]; STACK_BLOCKS];
-        for slot in &mut stack_slices[..block_count] {
-            let Some(len) = u32::read(&mut r) else {
-                return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));
-            };
-            let end = offset
-                .checked_add(len as usize)
-                .ok_or(crate::AbiError::InvalidValue("draws_push block_lengths overflow"))?;
-            if end > payload.len() {
-                return Err(crate::AbiError::InvalidValue("draws_push block_lengths exceed payload size"));
-            }
-            *slot = &payload[offset..end];
-            offset = end;
-        }
-        if !r.rest().is_empty() {
-            return Err(crate::AbiError::WireDecode("bytes after the end"));
-        }
-        if offset != payload.len() {
-            return Err(crate::AbiError::InvalidValue("draws_push payload size does not match sum of block_lengths"));
-        }
-        Ok(f(target_handle, mesh_handle, tile, options, &stack_slices[..block_count]))
-    } else {
-        let mut slices = Vec::with_capacity(block_count.min(r.rest().len()));
-        for _ in 0..block_count {
-            let Some(len) = u32::read(&mut r) else {
-                return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));
-            };
-            let end = offset
-                .checked_add(len as usize)
-                .ok_or(crate::AbiError::InvalidValue("draws_push block_lengths overflow"))?;
-            if end > payload.len() {
-                return Err(crate::AbiError::InvalidValue("draws_push block_lengths exceed payload size"));
-            }
-            slices.push(&payload[offset..end]);
-            offset = end;
-        }
-        if !r.rest().is_empty() {
-            return Err(crate::AbiError::WireDecode("bytes after the end"));
-        }
-        if offset != payload.len() {
-            return Err(crate::AbiError::InvalidValue("draws_push payload size does not match sum of block_lengths"));
-        }
-        Ok(f(target_handle, mesh_handle, tile, options, &slices))
+    for slot in dst.iter_mut() {
+        let Some(len) = u32::read(&mut r) else {
+            return Err(crate::decode_wire_err(&r, false));
+        };
+        let end = offset
+            .checked_add(len as usize)
+            .ok_or_else(|| crate::invalid_value("draws_push block_lengths overflow"))?;
+        let Some(slice) = payload.get(offset..end) else {
+            return Err(crate::invalid_value("draws_push block_lengths exceed payload size"));
+        };
+        *slot = slice;
+        offset = end;
     }
+    if !r.rest().is_empty() {
+        return Err(crate::decode_wire_err(&r, true));
+    }
+    if offset != payload.len() {
+        return Err(crate::invalid_value("draws_push payload size does not match sum of block_lengths"));
+    }
+    Ok(f(target_handle, mesh_handle, tile, options, dst))
 }

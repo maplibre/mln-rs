@@ -10,8 +10,6 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use mln_gfx::gpu::{BufferId, BufferUsage, Gpu, GpuError};
-#[cfg(target_family = "wasm")]
-use mln_wire::host_bytes::HostBytes;
 
 use crate::draw::buffer::Buffer;
 use crate::draw::owned::Held;
@@ -33,10 +31,6 @@ enum VertexData {
     /// Dynamic vertices' bytes that the last upload wrote, whose storage the
     /// next update fills.
     Written(Vec<u8>),
-    /// The bytes in the JS array they arrived in, which the upload writes
-    /// from there.
-    #[cfg(target_family = "wasm")]
-    Host(HostBytes),
     /// Freed once in a buffer.
     Freed,
 }
@@ -98,13 +92,10 @@ impl VertexData {
     /// The bytes, while they are in wasm memory, to change.
     fn bytes_mut(&mut self) -> Option<&mut [u8]> {
         match self {
-            VertexData::Bytes(bytes) => Some(bytes),
+            VertexData::Bytes(bytes) | VertexData::Dynamic(bytes) => Some(bytes),
             VertexData::Halves(data) => Some(bytemuck::cast_slice_mut(data)),
             VertexData::Words(data) => Some(bytemuck::cast_slice_mut(data)),
             VertexData::Doubles(data) => Some(bytemuck::cast_slice_mut(data)),
-            VertexData::Dynamic(bytes) => Some(bytes),
-            #[cfg(target_family = "wasm")]
-            VertexData::Host(_) => None,
             VertexData::Written(_) | VertexData::Freed => None,
         }
     }
@@ -112,13 +103,10 @@ impl VertexData {
     /// The bytes, while they are in wasm memory.
     fn bytes(&self) -> Option<&[u8]> {
         match self {
-            VertexData::Bytes(bytes) => Some(bytes),
+            VertexData::Bytes(bytes) | VertexData::Dynamic(bytes) => Some(bytes),
             VertexData::Halves(data) => Some(bytemuck::cast_slice(data)),
             VertexData::Words(data) => Some(bytemuck::cast_slice(data)),
             VertexData::Doubles(data) => Some(bytemuck::cast_slice(data)),
-            VertexData::Dynamic(bytes) => Some(bytes),
-            #[cfg(target_family = "wasm")]
-            VertexData::Host(_) => None,
             VertexData::Written(_) | VertexData::Freed => None,
         }
     }
@@ -136,14 +124,6 @@ impl Vertices {
     fn dynamic<V: bytemuck::Pod>(vertices: &[V]) -> Vertices {
         let data = VertexData::Dynamic(bytemuck::cast_slice(vertices).to_vec());
         Vertices { data, count: vertices.len(), vertex_size: size_of::<V>(), buffer: None, dirty: None }
-    }
-
-    /// The vertices of `vertex_size` bytes each in a JS array.
-    #[cfg(target_family = "wasm")]
-    fn from_host(bytes: HostBytes, vertex_size: usize) -> Vertices {
-        debug_assert!(bytes.len().is_multiple_of(vertex_size.max(1)));
-        let count = bytes.len() / vertex_size.max(1);
-        Vertices { data: VertexData::Host(bytes), count, vertex_size, buffer: None, dirty: None }
     }
 
     /// The number of vertices, which stays once the upload freed them.
@@ -241,8 +221,9 @@ impl Vertices {
             let id = buffer.id();
             if let VertexData::Dynamic(bytes) = &self.data {
                 if let Some(range) = self.dirty.clone() {
-                    let changed =
-                        bytes.get(range.clone()).ok_or(GpuError::Invalid("a dirty range out of bounds".to_owned()))?;
+                    let changed = bytes
+                        .get(range.clone())
+                        .ok_or_else(|| crate::draw::gpu_invalid("a dirty range out of bounds"))?;
                     device.write_at(gpu, buffer, range.start, changed)?;
                 }
                 self.written();
@@ -257,17 +238,11 @@ impl Vertices {
             self.written();
             return Ok(None);
         }
-        let buffer = match &self.data {
-            #[cfg(target_family = "wasm")]
-            VertexData::Host(bytes) => device.buffer_from_host(gpu, BufferUsage::Vertex, bytes)?,
-            data => {
-                let Some(bytes) = data.bytes() else {
-                    debug_assert!(false, "vertices without data or a buffer");
-                    return Err(GpuError::Invalid("vertices without data or a buffer".to_owned()));
-                };
-                device.buffer(gpu, BufferUsage::Vertex, &bytes[..size])?
-            }
+        let Some(bytes) = self.data.bytes() else {
+            debug_assert!(false, "vertices without data or a buffer");
+            return Err(crate::draw::gpu_invalid("vertices without data or a buffer"));
         };
+        let buffer = device.buffer(gpu, BufferUsage::Vertex, &bytes[..size])?;
         let id = buffer.id();
         self.buffer = Some(buffer);
         self.written();
@@ -292,13 +267,6 @@ impl VertexStore {
     /// [`add`](Self::add) does.
     pub(crate) fn add_dynamic<V: bytemuck::Pod>(&mut self, vertices: &[V], queue: &Rc<ReleaseQueue>) -> VertexBuffer {
         self.insert(Vertices::dynamic(vertices), queue)
-    }
-
-    /// Keeps the vertices of the type `V` in the JS array `bytes`, as
-    /// [`add`](Self::add) does.
-    #[cfg(target_family = "wasm")]
-    pub(crate) fn add_host<V: bytemuck::Pod>(&mut self, bytes: HostBytes, queue: &Rc<ReleaseQueue>) -> VertexBuffer {
-        self.insert(Vertices::from_host(bytes, size_of::<V>()), queue)
     }
 
     fn insert(&mut self, vertices: Vertices, queue: &Rc<ReleaseQueue>) -> VertexBuffer {

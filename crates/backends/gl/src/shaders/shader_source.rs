@@ -19,6 +19,18 @@ use super::prelude::{PRELUDE_FRAGMENT, PRELUDE_VERTEX};
 /// blocks hold (`GL_MAX_UNIFORM_BLOCK_SIZE`).
 const WINDOW_SIZE: usize = 16384;
 
+/// Shader composition error: full prose on native, 1-byte `Copy` [`GpuError`]
+/// on `wasm32` (zero `String` drop glue on early `?` returns).
+#[cfg(target_family = "wasm")]
+pub(crate) type ShaderError = mln_gfx::gpu::GpuError;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) type ShaderError = String;
+
+#[cfg(target_family = "wasm")]
+pub(crate) fn shader_err(_msg: &str) -> ShaderError {
+    mln_gfx::gpu::GpuError::wasm_invalid()
+}
+
 /// How a uniform block holds a window of a storage buffer's elements, which
 /// the GL buffer holds `stride` bytes apart: `len` of them, from an element
 /// whose offset GL binds at.
@@ -42,8 +54,11 @@ impl ElementArray {
     /// The windows of elements of `element_size` bytes, a multiple of 16,
     /// that GL binds at multiples of `alignment` bytes. Fails for an element
     /// of another size, or one larger than a window.
-    pub(crate) fn new(element_size: usize, alignment: usize) -> Result<ElementArray, String> {
+    pub(crate) fn new(element_size: usize, alignment: usize) -> Result<ElementArray, ShaderError> {
         if element_size == 0 || !element_size.is_multiple_of(16) {
+            #[cfg(target_family = "wasm")]
+            return Err(shader_err("bad std140 size"));
+            #[cfg(not(target_family = "wasm"))]
             return Err(format!("a storage buffer of elements of {element_size} bytes, which std140 doesn't lay out"));
         }
         let alignment = alignment.max(1);
@@ -58,13 +73,17 @@ impl ElementArray {
                 return Ok(ElementArray { stride, len, step });
             }
         }
+        #[cfg(target_family = "wasm")]
+        return Err(shader_err("element too large"));
+        #[cfg(not(target_family = "wasm"))]
         Err(format!("a storage buffer of elements of {element_size} bytes, larger than a uniform block"))
     }
 
     /// A single-element uniform block layout: each element starts at a
     /// multiple of `alignment`, and draws bind one element at a time without
     /// array indexing or index uniforms.
-    pub(crate) fn single(element_size: usize, alignment: usize) -> Result<ElementArray, String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn single(element_size: usize, alignment: usize) -> Result<ElementArray, ShaderError> {
         if element_size == 0 || !element_size.is_multiple_of(16) {
             return Err(format!("a storage buffer of elements of {element_size} bytes, which std140 doesn't lay out"));
         }
@@ -79,7 +98,17 @@ impl ElementArray {
     /// per uniform block when false (native OpenGL / OpenGL ES, where
     /// per-draw `glBindBufferRange` is cheap and dynamic UBO array indexing
     /// inhibits shader constant-register promotion).
-    pub(crate) fn for_context(element_size: usize, alignment: usize, packed: bool) -> Result<ElementArray, String> {
+    pub(crate) fn for_context(
+        element_size: usize,
+        alignment: usize,
+        packed: bool,
+    ) -> Result<ElementArray, ShaderError> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = packed;
+            Self::new(element_size, alignment)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         if packed { Self::new(element_size, alignment) } else { Self::single(element_size, alignment) }
     }
 
@@ -117,7 +146,7 @@ fn gcd(mut a: usize, mut b: usize) -> usize {
 /// stage's prelude, the declarations of what the stage reads of the
 /// program, and the stage. GL binds windows of storage buffers at multiples
 /// of `alignment` bytes. Fails where the program has what GL ES can't
-/// declare ([`declarations::program`]).
+/// declare ([`declarations::write_program`]).
 pub(crate) fn compose(
     source: &GlslEsSource,
     program: &Program,
@@ -125,14 +154,18 @@ pub(crate) fn compose(
     header: &str,
     alignment: usize,
     packed: bool,
-) -> Result<String, String> {
+) -> Result<String, ShaderError> {
     let (prelude, text) = match stage {
         Stage::Vertex => (PRELUDE_VERTEX, source.vertex),
         Stage::Fragment => (PRELUDE_FRAGMENT, source.fragment),
     };
-    let engine = declarations::engine(program, stage, alignment, packed)?;
-    let declarations = declarations::program(program, source.declarations, stage, alignment, packed)?;
-    Ok([header, &engine, prelude, &declarations, text].concat())
+    let mut out = String::with_capacity(header.len() + prelude.len() + text.len() + 512);
+    out.push_str(header);
+    declarations::write_engine(&mut out, program, stage, alignment, packed)?;
+    out.push_str(prelude);
+    declarations::write_program(&mut out, program, source.declarations, stage, alignment, packed)?;
+    out.push_str(text);
+    Ok(out)
 }
 
 /// Where a uniform block of a program's GLSL binds.

@@ -3,7 +3,7 @@
 use crate::feature::Value;
 
 /// A set of four numbers representing padding around a box.
-#[derive(Clone, Copy, Debug, Default, PartialEq, mln_wire::Wire)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Padding {
     pub top: f32,
     pub right: f32,

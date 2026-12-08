@@ -154,9 +154,16 @@ impl ElevationRanges {
         }
         let zoom = dem_zoom(tile.z, self.dem_zooms)?;
         let tile = OverscaledTileID::from(tile);
-        let &(min, max) =
-            (self.dem_zooms.min..=zoom).rev().find_map(|z| self.dem_tiles.get(&tile.scaled_to(z).canonical))?;
-        Some((f64::from(min) * self.exaggeration, f64::from(max) * self.exaggeration))
+        let mut z = zoom;
+        loop {
+            if let Some(&(min, max)) = self.dem_tiles.get(&tile.scaled_to(z).canonical) {
+                return Some((f64::from(min) * self.exaggeration, f64::from(max) * self.exaggeration));
+            }
+            if z <= self.dem_zooms.min {
+                return None;
+            }
+            z -= 1;
+        }
     }
 
     /// How many DEM tiles' ranges it holds.
@@ -188,16 +195,32 @@ impl TerrainTile {
         TerrainTile { id, dem: None }
     }
 
-    /// The DEM tiles the tile loads, in `dem_zooms`: the one it reads, and
-    /// a coarser one whose range culls it while that loads.
-    fn dem_reads(&self, dem_zooms: Range<u8>) -> impl Iterator<Item = OverscaledTileID> {
+    /// Appends the DEM tiles the tile loads, in `dem_zooms`: the one it reads,
+    /// and a coarser one whose range culls it while that loads, deduplicating
+    /// through `seen`.
+    fn push_dem_reads(
+        &self,
+        dem_zooms: Range<u8>,
+        seen: &mut HashSet<OverscaledTileID>,
+        out: &mut Vec<OverscaledTileID>,
+    ) {
         let z = self.id.canonical.z;
-        let read = dem_zoom(z, dem_zooms);
+        let Some(read) = dem_zoom(z, dem_zooms) else {
+            return;
+        };
+        let id = self.id.scaled_to(read);
+        if seen.insert(id) {
+            out.push(id);
+        }
         // Not `clamp`, which panics on a DEM whose lowest zoom is above its
         // highest; that one has no `read`.
         let culling = z.min(CULLING_DEM_MAX_ZOOM).min(dem_zooms.max).max(dem_zooms.min);
-        let culling = read.filter(|&read| culling < read).map(|_| culling);
-        [read, culling].into_iter().flatten().map(move |zoom| self.id.scaled_to(zoom))
+        if culling < read {
+            let id = self.id.scaled_to(culling);
+            if seen.insert(id) {
+                out.push(id);
+            }
+        }
     }
 
     /// Binds the DEM the tile draws with, of the DEM tiles of `dem` (of the
@@ -228,7 +251,17 @@ impl TerrainTile {
 /// Of the DEM tile `id` of `dem` and its ancestors down to `min_zoom`, the
 /// deepest that has data.
 fn loaded_dem(dem: &SourceTiles, id: OverscaledTileID, min_zoom: u8) -> Option<OverscaledTileID> {
-    (min_zoom..=id.canonical.z).rev().map(|z| id.scaled_to(z)).find(|id| dem.tile(id).and_then(dem_data).is_some())
+    let mut z = id.canonical.z;
+    loop {
+        let candidate = id.scaled_to(z);
+        if dem.tile(&candidate).and_then(dem_data).is_some() {
+            return Some(candidate);
+        }
+        if z <= min_zoom {
+            return None;
+        }
+        z -= 1;
+    }
 }
 
 /// The terrain tiles that cover a view, the DEM tiles they read and what
@@ -269,8 +302,11 @@ impl TerrainCover {
         dem_zooms: Range<u8>,
         ranges: ElevationRanges,
     ) -> Self {
-        let tiles: Vec<TerrainTile> =
-            cover_tiles(view, dem_tile_size, &ranges).into_iter().map(TerrainTile::new).collect();
+        let raw_tiles = cover_tiles(view, dem_tile_size, &ranges);
+        let mut tiles = Vec::with_capacity(raw_tiles.len());
+        for id in raw_tiles {
+            tiles.push(TerrainTile::new(id));
+        }
         // In the world copy that tile 0/0/0 is, on the square's rows.
         let center = view.center_world();
         let x = if view.world().wraps() { center.x.rem_euclid(1.0) } else { center.x };
@@ -283,12 +319,13 @@ impl TerrainCover {
             TerrainTile::new(OverscaledTileID::with_zxy(z, 0, z, x.min(max), y.min(max)))
         });
         let mut seen = HashSet::default();
-        let dem_tiles = tiles
-            .iter()
-            .chain(&center)
-            .flat_map(|tile| tile.dem_reads(dem_zooms))
-            .filter(|id| seen.insert(*id))
-            .collect();
+        let mut dem_tiles = Vec::new();
+        for tile in &tiles {
+            tile.push_dem_reads(dem_zooms, &mut seen, &mut dem_tiles);
+        }
+        if let Some(tile) = &center {
+            tile.push_dem_reads(dem_zooms, &mut seen, &mut dem_tiles);
+        }
         let tile_size = terrain_tile_size(dem_tile_size);
         let world = view.world().clone();
         TerrainCover { source_id: source_id.to_owned(), tile_size, tiles, center, dem_tiles, ranges, world }
@@ -297,7 +334,10 @@ impl TerrainCover {
     /// Binds each tile's DEM from the tiles of `dem`, the terrain's source.
     pub(crate) fn bind(&mut self, dem: Option<&SourceTiles>) {
         let dem_zooms = self.ranges.dem_zooms;
-        for tile in self.tiles.iter_mut().chain(&mut self.center) {
+        for tile in &mut self.tiles {
+            tile.bind(dem, dem_zooms);
+        }
+        if let Some(tile) = &mut self.center {
             tile.bind(dem, dem_zooms);
         }
     }

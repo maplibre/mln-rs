@@ -50,8 +50,18 @@ use wasm_bindgen::prelude::*;
 fn start() {
     // The Web Worker's script reads a panic's message from `mlnPanic`.
     mln_runtime::web::set_panic_hook();
+    mln_style::log::set_wasm_log_sink(wasm_console_log);
     if tracing::subscriber::set_global_default(ConsoleLog).is_ok() {
         let _ = tracing_log::LogTracer::init_with_filter(tracing_log::log::LevelFilter::Info);
+    }
+}
+
+fn wasm_console_log(level: u8, target: &'static str, msg: &str) {
+    let line = JsValue::from_str(&format!("[{target}] {msg}"));
+    match level {
+        mln_style::log::LEVEL_ERROR => web_sys::console::error_1(&line),
+        mln_style::log::LEVEL_WARN => web_sys::console::warn_1(&line),
+        _ => web_sys::console::log_1(&line),
     }
 }
 

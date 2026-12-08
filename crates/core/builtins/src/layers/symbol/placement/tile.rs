@@ -249,29 +249,28 @@ impl Placer<'_> {
                 borders: collision::project_tile_boundaries(index, &matrix),
             }
         };
-        let neighbors = [neighbor(0, -1), neighbor(0, 1), neighbor(-1, 0), neighbor(1, 0)];
+        let tiles = [
+            Neighbor { shift: Vec2::ZERO, matrix: render_tile.matrix, borders: tile_borders },
+            neighbor(0, -1),
+            neighbor(0, 1),
+            neighbor(-1, 0),
+            neighbor(1, 0),
+        ];
         let crossing = |collision_box: &CollisionBox, shift: Vec2| {
-            let own = collision::intersects_tile_edges(
-                index,
-                collision_box,
-                shift,
-                &render_tile.matrix,
-                ctx.pixel_ratio,
-                &tile_borders,
-            );
-            std::iter::once(own)
-                .chain(neighbors.iter().map(|neighbor| {
-                    collision::intersects_tile_edges(
-                        index,
-                        collision_box,
-                        shift + neighbor.shift,
-                        &neighbor.matrix,
-                        ctx.pixel_ratio,
-                        &neighbor.borders,
-                    )
-                }))
-                .find(|status| status.flags != IntersectStatus::NONE)
-                .unwrap_or_default()
+            for tile in &tiles {
+                let status = collision::intersects_tile_edges(
+                    index,
+                    collision_box,
+                    shift + tile.shift,
+                    &tile.matrix,
+                    ctx.pixel_ratio,
+                    &tile.borders,
+                );
+                if status.flags != IntersectStatus::NONE {
+                    return status;
+                }
+            }
+            IntersectStatus::default()
         };
 
         let pools = &ctx.bucket.state.symbol_instance_pools;
@@ -313,19 +312,20 @@ impl Placer<'_> {
             status
         };
 
-        ctx.bucket_symbols()
-            .into_iter()
-            .filter_map(|symbol_index| {
-                let symbol = &ctx.bucket.state.symbol_instances[symbol_index];
-                let status = symbol_crossing(symbol);
-                (status.flags != IntersectStatus::NONE).then_some(Intersection {
+        let mut out = Vec::new();
+        for symbol_index in ctx.bucket_symbols() {
+            let symbol = &ctx.bucket.state.symbol_instances[symbol_index];
+            let status = symbol_crossing(symbol);
+            if status.flags != IntersectStatus::NONE {
+                out.push(Intersection {
                     ctx: ctx_index,
                     symbol: symbol_index,
                     anchor_point: symbol.anchor.point,
                     status,
                     priority,
-                })
-            })
-            .collect()
+                });
+            }
+        }
+        out
     }
 }

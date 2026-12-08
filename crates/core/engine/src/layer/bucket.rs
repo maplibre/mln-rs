@@ -9,7 +9,9 @@
 use std::any::Any;
 
 use mln_gfx::gpu::Caps;
-use mln_wire::{Wire, Writer};
+use mln_wire::Wire;
+#[cfg(not(target_family = "wasm"))]
+use mln_wire::Writer;
 
 use crate::draw::context::Context;
 use crate::draw::identity::SimpleIdentity;
@@ -102,14 +104,18 @@ impl Upload<'_> {
     /// Keeps the vertices that `make` makes of the data of `vec`, for
     /// [`derived_vertices`](crate::layer::bucket_geometry::derived_vertices).
     /// Before `vec` is named.
+    #[cfg_attr(target_family = "wasm", expect(clippy::unused_self, reason = "derived vertices are native-only"))]
     pub fn derive<V: bytemuck::Pod, D: bytemuck::Pod>(
         &mut self,
         vec: &GeometryVec<V>,
         make: impl FnOnce(&[V]) -> Vec<D>,
     ) {
+        #[cfg(not(target_family = "wasm"))]
         if let Kind::Geometry(geometry) = &mut self.kind {
             geometry.derive_vertices(vec, make);
         }
+        #[cfg(target_family = "wasm")]
+        let _ = (vec, make);
     }
 
     /// Names `binders`, whose values the bucket's draws read
@@ -190,10 +196,12 @@ pub trait ErasedBucket: Any + Send {
     fn max_elevation(&self) -> f32;
 
     /// A copy, for the tile in another world copy.
+    #[cfg(any(not(target_family = "wasm"), feature = "bench"))]
     fn clone_bucket(&self) -> Box<dyn ErasedBucket>;
 
     /// Writes the bucket for its layer type's
     /// `read_bucket`.
+    #[cfg(not(target_family = "wasm"))]
     fn write_wire(&self, w: &mut Writer<'_>);
 }
 
@@ -222,10 +230,12 @@ impl<B: Bucket> ErasedBucket for Stored<B> {
         self.bucket.max_elevation()
     }
 
+    #[cfg(any(not(target_family = "wasm"), feature = "bench"))]
     fn clone_bucket(&self) -> Box<dyn ErasedBucket> {
         Box::new(self.clone())
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn write_wire(&self, w: &mut Writer<'_>) {
         self.bucket.write(w);
     }

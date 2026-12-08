@@ -2,8 +2,8 @@
 //! programs.
 
 use mln_gfx::shaders::block::UniformBlock;
+use mln_gfx::shaders::source::GlslEsDeclarations;
 use mln_gfx::shaders::source::Precision::{Low, Medium};
-use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
 use super::ubo::HeatmapDrawableUBO;
 
@@ -14,152 +14,104 @@ const HEATMAP_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
     ..GlslEsDeclarations::DEFAULT
 };
 
+/// The heatmaps' kernel vertex stage, with `$extrude` the expression of a
+/// vertex's corner of its kernel's unit square: decoded from the low bits of
+/// `a_pos` for a quad, or the grid template's `a_extrude` for an instanced
+/// grid.
 macro_rules! heatmap_vertex {
     ($extrude:literal) => {
         concat!(
-            r#"
-
-// Effective "0" in the kernel density texture to adjust the kernel size to;
-// this empirically chosen number minimizes artifacts on overlapping kernels
-// for typical heatmap cases (assuming clustered source)
-const highp float ZERO = 1.0 / 255.0 / 16.0;
-
-// Gaussian kernel coefficient: 1 / sqrt(2 * PI)
-#define GAUSS_COEF 0.3989422804014327
-
-#if !defined(HAS_UNIFORM_u_weight)
-MLN_LOC(0) out highp float v_weight;
+            r"
+const highp float Z0 = 1.0 / 255.0 / 16.0;
+#ifndef HAS_UNIFORM_u_weight
+MLN_LOC(0) out highp float v_w;
 #endif
-MLN_LOC(1) out vec2 v_extrude;
-
+MLN_LOC(1) out vec2 v_e;
 void main() {
-#if defined(HAS_UNIFORM_u_weight)
-    highp float weight = props.weight;
+#ifdef HAS_UNIFORM_u_weight
+    highp float w = props.weight;
 #else
-    highp float weight = unpack_mix_float(a_weight, MLN_ELEM(drawableVector).weight_t);
+    highp float w = unpack_mix_float(a_weight, MLN_ELEM(drawableVector).weight_t);
 #endif
-
-#if defined(HAS_UNIFORM_u_radius)
-    mediump float radius = props.radius;
+#ifdef HAS_UNIFORM_u_radius
+    mediump float r = props.radius;
 #else
-    mediump float radius = unpack_mix_float(a_radius, MLN_ELEM(drawableVector).radius_t);
+    mediump float r = unpack_mix_float(a_radius, MLN_ELEM(drawableVector).radius_t);
 #endif
-
-"#,
+    vec2 p = vec2(a_pos), ue = ",
             $extrude,
-            r#"
-
-    // This 'extrude' comes in ranging from [-1, -1], to [1, 1].  We'll use
-    // it to produce the vertices of a square mesh framing the point feature
-    // we're adding to the kernel density texture.  We'll also pass it as
-    // a varying, so that the fragment shader can determine the distance of
-    // each fragment from the point feature.
-    // Before we do so, we need to scale it up sufficiently so that the
-    // kernel falls effectively to zero at the edge of the mesh.
-    // That is, we want to know S such that
-    // weight * intensity * GAUSS_COEF * exp(-0.5 * 3.0^2 * S^2) == ZERO
-    // Which solves to:
-    // S = sqrt(-2.0 * log(ZERO / (weight * intensity * GAUSS_COEF))) / 3.0
-    float S = sqrt(-2.0 * log(ZERO / (max(weight, ZERO) * max(props.intensity, ZERO) * GAUSS_COEF))) / 3.0;
-
-    // Pass the varying in units of radius
-    vec2 extrude = S * unscaled_extrude;
-
-    // Scale by radius and the zoom-based scale factor to produce actual
-    // mesh position
-    vec2 scaled_extrude = extrude * radius * MLN_ELEM(drawableVector).extrude_scale;
-
-    // multiply a_pos by 0.5, since we had it * 2 in order to sneak
-    // in extrusion data
-    vec2 circle_center = floor(vec2(a_pos) * 0.5);
-    // Over terrain, the kernel lies flat at the height of the ground under
-    // its center. The ground in front of it doesn't hide it: its density
-    // adds up in screen space.
+            r";
+    float s = sqrt(-2.0 * log(Z0 / (max(w, Z0) * max(props.intensity, Z0) * 0.3989422804014327))) / 3.0;
+    vec2 ex = s * ue, se = ex * r * MLN_ELEM(drawableVector).extrude_scale, cc = floor(p * 0.5);
 #ifdef TERRAIN
-    highp float ele = a_ground_height;
+    highp float el = a_ground_height;
 #else
-    highp float ele = 0.0;
+    highp float el = 0.0;
 #endif
 #ifdef PROJECTION_GLOBE
-    vec3 center_vector = projectToSphere(circle_center, vec2(0.0, 0.0));
-    vec3 corner_vector = globeRotateVector(center_vector, extrude * radius * MLN_ELEM(drawableVector).globe_extrude_scale);
-    gl_Position = interpolateProjection(circle_center + scaled_extrude, corner_vector, ele);
+    vec3 cv = projectToSphere(cc, vec2(0.0));
+    gl_Position = interpolateProjection(cc + se, globeRotateVector(cv, ex * r * MLN_ELEM(drawableVector).globe_extrude_scale), el);
 #else
-    gl_Position = MLN_ELEM(drawableVector).matrix * vec4(circle_center + scaled_extrude, ele, 1.0);
+    gl_Position = MLN_ELEM(drawableVector).matrix * vec4(cc + se, el, 1.0);
 #endif
-
-#if !defined(HAS_UNIFORM_u_weight)
-    v_weight = weight;
+#ifndef HAS_UNIFORM_u_weight
+    v_w = w;
 #endif
-    v_extrude = extrude;
+    v_e = ex;
 }
-"#,
+",
         )
     };
 }
 
-const HEATMAP_FRAGMENT: &str = r"
-
-// Gaussian kernel coefficient: 1 / sqrt(2 * PI)
-#define GAUSS_COEF 0.3989422804014327
-
-#if !defined(HAS_UNIFORM_u_weight)
-MLN_LOC(0) in highp float v_weight;
+mln_gfx::glsl_es_pair! {
+    HEATMAP, HEATMAP_ES,
+    vertex: heatmap_vertex!("mod(p, 2.0) * 2.0 - 1.0"),
+    fragment: r"
+#ifndef HAS_UNIFORM_u_weight
+MLN_LOC(0) in highp float v_w;
 #endif
-MLN_LOC(1) in vec2 v_extrude;
-
+MLN_LOC(1) in vec2 v_e;
 void main() {
-    // Kernel density estimation with a Gaussian kernel of size 5x5
-    float d = -0.5 * 3.0 * 3.0 * dot(v_extrude, v_extrude);
-#if defined(HAS_UNIFORM_u_weight)
-    highp float weight = props.weight;
+#ifdef HAS_UNIFORM_u_weight
+    highp float w = props.weight;
 #else
-    highp float weight = v_weight;
+    highp float w = v_w;
 #endif
-    float val = weight * props.intensity * GAUSS_COEF * exp(d);
-
-    fragColor = vec4(val, 1.0, 1.0, 1.0);
+    fragColor = vec4(w * props.intensity * 0.3989422804014327 * exp(-4.5 * dot(v_e, v_e)), 1.0, 1.0, 1.0);
 }
-";
+",
+    declarations: &HEATMAP_DECLARATIONS,
+}
 
-pub(crate) const HEATMAP: GlslSource = GlslSource {
-    vertex: heatmap_vertex!("    vec2 unscaled_extrude = mod(vec2(a_pos), 2.0) * 2.0 - 1.0;"),
-    fragment: HEATMAP_FRAGMENT,
-};
+mln_gfx::glsl_es_pair! {
+    HEATMAP_GRID, HEATMAP_GRID_ES,
+    vertex_helpers: "",
+    vertex: heatmap_vertex!("a_extrude"),
+    fragment_const: HEATMAP.fragment,
+    fragment_es_const: HEATMAP_ES.fragment,
+    declarations: &HEATMAP_DECLARATIONS,
+}
 
-pub(crate) const HEATMAP_ES: GlslEsSource = HEATMAP.es(&HEATMAP_DECLARATIONS);
-
-pub(crate) const HEATMAP_GRID: GlslSource =
-    GlslSource { vertex: heatmap_vertex!("    vec2 unscaled_extrude = a_extrude;"), fragment: HEATMAP_FRAGMENT };
-
-pub(crate) const HEATMAP_GRID_ES: GlslEsSource = HEATMAP_GRID.es(&HEATMAP_DECLARATIONS);
-
-pub(crate) const HEATMAP_TEXTURE: GlslSource = GlslSource {
+mln_gfx::glsl_es_pair! {
+    HEATMAP_TEXTURE, HEATMAP_TEXTURE_ES,
     vertex: r"
-
-MLN_LOC(0) out highp vec2 v_pos;
-
+MLN_LOC(0) out highp vec2 v_p;
 void main() {
-    vec2 pos = vec2(a_pos);
-    gl_Position = ubo.matrix * vec4(pos * paintParams.world_size, 0.0, 1.0);
-
+    vec2 p = vec2(a_pos);
+    gl_Position = ubo.matrix * vec4(p * paintParams.world_size, 0.0, 1.0);
 #ifdef MLN_GL
-    v_pos = vec2(pos.x, 1.0 - pos.y);
+    v_p = vec2(p.x, 1.0 - p.y);
 #else
-    v_pos = pos;
+    v_p = p;
 #endif
 }
 ",
     fragment: r"
-
-MLN_LOC(0) in highp vec2 v_pos;
-
+MLN_LOC(0) in highp vec2 v_p;
 void main() {
-    float t = texture(u_image, v_pos).r;
-    vec4 color = texture(u_color_ramp, vec2(t, 0.5));
-    fragColor = color * ubo.opacity;
+    fragColor = texture(u_color_ramp, vec2(texture(u_image, v_p).r, 0.5)) * ubo.opacity;
 }
 ",
-};
-
-pub(crate) const HEATMAP_TEXTURE_ES: GlslEsSource = HEATMAP_TEXTURE.es(&GlslEsDeclarations::DEFAULT);
+    declarations: &GlslEsDeclarations::DEFAULT,
+}

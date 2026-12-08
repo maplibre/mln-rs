@@ -2,19 +2,30 @@
 //! tell apart, or once per feature for all the layers that compare the same
 //! value, rather than once per feature for each layer.
 
+#[cfg(not(target_family = "wasm"))]
 use std::ops::Range;
+#[cfg(not(target_family = "wasm"))]
 use std::sync::Arc;
 
+#[cfg(not(target_family = "wasm"))]
 use mln_style::crs::WorldMapping;
-use mln_style::expression::{EvaluationContext, Expr, Value};
+#[cfg(not(target_family = "wasm"))]
+use mln_style::expression::EvaluationContext;
+#[cfg(not(target_family = "wasm"))]
+use mln_style::expression::{Expr, Value};
+#[cfg(not(target_family = "wasm"))]
 use mln_style::feature::{GeometryTileFeature, ValueRef};
+#[cfg(not(target_family = "wasm"))]
 use mln_style::filter::Filter;
+#[cfg(not(target_family = "wasm"))]
 use mln_style::hash::HashMap;
 
+#[cfg(not(target_family = "wasm"))]
 use crate::tile::{FeatureGroups, MvtKeyCodes, TileLayer, group_from_mvt_codes};
 
 /// Which features of a source layer a filter selected, stored sparsely so
 /// layouts don't scan rejected features or allocate a per-feature `Vec<bool>`.
+#[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Debug)]
 pub(crate) enum Selected {
     /// No feature matched.
@@ -27,6 +38,7 @@ pub(crate) enum Selected {
     Bits(Vec<u64>),
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl Selected {
     #[inline]
     pub(crate) fn contains(&self, index: usize) -> bool {
@@ -52,12 +64,14 @@ impl Selected {
 }
 
 /// Iterates candidate feature indices in ascending order.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) enum SelectedIter<'a> {
     Range(Range<usize>),
     Slice(std::slice::Iter<'a, u32>),
     Bits { words: &'a [u64], word_index: usize, current: u64, len: usize },
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl Iterator for SelectedIter<'_> {
     type Item = usize;
 
@@ -82,6 +96,7 @@ impl Iterator for SelectedIter<'_> {
 
 /// Inverted index from scalar operand values to matching feature indices,
 /// packed into one shared slice so equality lookups allocate nothing.
+#[cfg(not(target_family = "wasm"))]
 struct FeatureIndex {
     null: Range<usize>,
     bools: [Range<usize>; 2],
@@ -91,6 +106,7 @@ struct FeatureIndex {
     len: usize,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl FeatureIndex {
     fn select(&self, value: &Value) -> Option<Selected> {
         let range = match value {
@@ -114,6 +130,7 @@ impl FeatureIndex {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 #[derive(Default)]
 struct FeatureIndexBuilder {
     null: Vec<u32>,
@@ -122,6 +139,7 @@ struct FeatureIndexBuilder {
     strings: HashMap<String, Vec<u32>>,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl FeatureIndexBuilder {
     fn push_number(&mut self, n: f64, i: u32) {
         if !n.is_nan() {
@@ -168,6 +186,7 @@ impl FeatureIndexBuilder {
         }
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn finish(self, len: usize) -> FeatureIndex {
         let total = self.null.len()
             + self.bools[0].len()
@@ -189,6 +208,7 @@ impl FeatureIndexBuilder {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn is_indexable_literal(value: &Value) -> bool {
     match value {
         Value::Null | Value::Bool(_) | Value::String(_) => true,
@@ -202,6 +222,7 @@ fn is_indexable_literal(value: &Value) -> bool {
 /// an index serves only evaluations with the same ones. The global state,
 /// font faces and available images are compared by address, so a
 /// `FilterGroups` serves only evaluations whose inputs outlive it.
+#[cfg(not(target_family = "wasm"))]
 #[derive(Clone, PartialEq)]
 struct Inputs {
     zoom: Option<f64>,
@@ -212,6 +233,7 @@ struct Inputs {
     available_images: Option<usize>,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl Inputs {
     fn of(context: &EvaluationContext<'_>) -> Inputs {
         Inputs {
@@ -226,6 +248,7 @@ impl Inputs {
 }
 
 /// The features of a source layer by the value an operand gives each.
+#[cfg(not(target_family = "wasm"))]
 struct Index {
     layer: String,
     inputs: Inputs,
@@ -242,26 +265,33 @@ struct Index {
 pub(crate) struct FilterGroups {
     /// Per source layer and set of keys: its groups, or none when the layer
     /// gave none.
+    #[cfg(not(target_family = "wasm"))]
     sets: Vec<(String, Box<[String]>, Option<FeatureGroups>)>,
+    #[cfg(not(target_family = "wasm"))]
     indexes: Vec<Index>,
     /// Union of filter property keys planned per source layer, so an MVT
     /// layer extracts all needed columns in one scan instead of once per
     /// distinct key subset.
+    #[cfg(not(target_family = "wasm"))]
     planned_keys: HashMap<String, Vec<String>>,
     /// Extracted MVT geometry types and value-table codes per source layer;
     /// `None` marks a layer with a malformed feature.
+    #[cfg(not(target_family = "wasm"))]
     mvt_codes: HashMap<String, Option<MvtKeyCodes>>,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl FilterGroups {
     /// Creates a `FilterGroups` pre-seeded with the union of property keys
     /// each source layer's filters read, so MVT layers scan features once.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn with_planned_keys(planned_keys: HashMap<String, Vec<String>>) -> Self {
         FilterGroups { planned_keys, ..FilterGroups::default() }
     }
 
     /// Ensures `mvt_codes` for `name` has extracted `keys` (plus any planned
     /// keys on first scan of `name`). Returns `None` if a feature is malformed.
+    #[cfg(not(target_family = "wasm"))]
     fn mvt_codes_for(&mut self, name: &str, mvt: &crate::tile::MvtLayer<'_>, keys: &[String]) -> Option<&MvtKeyCodes> {
         if !self.mvt_codes.contains_key(name) {
             let mut extracted = MvtKeyCodes { geom_types: Box::new([]), columns: HashMap::default() };
@@ -304,6 +334,21 @@ impl FilterGroups {
         context: &EvaluationContext<'_>,
         passes: impl Fn(&dyn GeometryTileFeature) -> bool,
     ) -> Option<Selected> {
+        self.select_dyn(name, layer, filter, context, &passes)
+    }
+
+    #[inline(never)]
+    fn select_dyn(
+        &mut self,
+        name: &str,
+        layer: &TileLayer<'_>,
+        filter: &Filter,
+        context: &EvaluationContext<'_>,
+        passes: &dyn Fn(&dyn GeometryTileFeature) -> bool,
+    ) -> Option<Selected> {
+        #[cfg(target_family = "wasm")]
+        let _ = context;
+        #[cfg(not(target_family = "wasm"))]
         if let Some(equality) = filter.equality() {
             // A literal that no value equals (NaN) is left to the filter.
             if !is_indexable_literal(equality.value) {
@@ -335,17 +380,23 @@ impl FilterGroups {
         let at = if let Some(at) = self.sets.iter().position(|(n, k, _)| n == name && **k == *keys) {
             at
         } else {
-            let use_mvt_cache = self.planned_keys.contains_key(name) || self.mvt_codes.contains_key(name);
-            let grouped = match layer {
-                TileLayer::Mvt(mvt, _) if use_mvt_cache => {
-                    self.mvt_codes_for(name, mvt, keys).and_then(|codes| group_from_mvt_codes(codes, keys, mvt.len()))
+            #[cfg(not(target_family = "wasm"))]
+            let grouped = {
+                let use_mvt_cache = self.planned_keys.contains_key(name) || self.mvt_codes.contains_key(name);
+                match layer {
+                    TileLayer::Mvt(mvt, _) if use_mvt_cache => self
+                        .mvt_codes_for(name, mvt, keys)
+                        .and_then(|codes| group_from_mvt_codes(codes, keys, mvt.len())),
+                    _ => layer.group_features(keys),
                 }
-                _ => layer.group_features(keys),
             };
+            #[cfg(target_family = "wasm")]
+            let grouped = layer.group_features(keys);
             self.sets.push((name.to_owned(), keys.into(), grouped));
             self.sets.len() - 1
         };
         let groups = self.sets[at].2.as_ref()?;
+        #[cfg(not(target_arch = "wasm32"))]
         if groups.first.len() <= 64 {
             let mut passing_mask = 0u64;
             let mut passing_features = 0usize;
@@ -379,36 +430,46 @@ impl FilterGroups {
             }
             return Some(Selected::Bits(bits));
         }
-        let mut passing_groups = Vec::new();
+        let mut first_passing = None;
+        let mut bits: Vec<u64> = Vec::new();
         let mut passing_features = 0usize;
+        let mark_group = |bits: &mut [u64], g: usize| {
+            let range = groups.offsets[g] as usize..groups.offsets[g + 1] as usize;
+            for &idx in &groups.members[range] {
+                let i = idx as usize;
+                bits[i / 64] |= 1u64 << (i % 64);
+            }
+        };
         for (g, &first) in groups.first.iter().enumerate() {
             let feature = layer.feature(first).ok()?;
             if passes(&feature) {
-                passing_groups.push(g);
                 passing_features += (groups.offsets[g + 1] - groups.offsets[g]) as usize;
+                if let Some(first_g) = first_passing {
+                    if bits.is_empty() {
+                        bits.resize(groups.len.div_ceil(64), 0);
+                        mark_group(&mut bits, first_g);
+                    }
+                    mark_group(&mut bits, g);
+                } else {
+                    first_passing = Some(g);
+                }
             }
         }
         if passing_features == 0 {
             Some(Selected::Empty)
         } else if passing_features == groups.len {
             Some(Selected::All)
-        } else if passing_groups.len() == 1 {
-            let g = passing_groups[0];
+        } else if !bits.is_empty() {
+            Some(Selected::Bits(bits))
+        } else if let Some(g) = first_passing {
             let range = groups.offsets[g] as usize..groups.offsets[g + 1] as usize;
             Some(Selected::Slice(Arc::clone(&groups.members), range))
         } else {
-            let mut bits = vec![0u64; groups.len.div_ceil(64)];
-            for g in passing_groups {
-                let range = groups.offsets[g] as usize..groups.offsets[g + 1] as usize;
-                for &idx in &groups.members[range] {
-                    let i = idx as usize;
-                    bits[i / 64] |= 1u64 << (i % 64);
-                }
-            }
-            Some(Selected::Bits(bits))
+            Some(Selected::Empty)
         }
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn build_index(
         &mut self,
         name: &str,

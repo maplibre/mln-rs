@@ -75,7 +75,9 @@ impl NotchWatch {
             let Some(value) = axis.value(camera) else { continue };
             let (capture, _) = axis.capture_and_rearm();
             state.last = Some(value);
-            state.disarmed = reached(axis, &options.axis(axis).notches, value, 0.0, capture).collect();
+            for_each_reached(axis, &options.axis(axis).notches, value, 0.0, capture, &mut |key| {
+                state.disarmed.push(key);
+            });
         }
         watch
     }
@@ -111,7 +113,8 @@ impl NotchWatch {
                 // a notch it rests on when the gesture takes it up is silent,
                 // as one a gesture starts at is.
                 state.disarmed.clear();
-                state.disarmed.extend(reached(axis, notches, to, 0.0, capture));
+                let disarmed = &mut state.disarmed;
+                for_each_reached(axis, notches, to, 0.0, capture, &mut |key| disarmed.push(key));
                 continue;
             }
             let travel = if axis.circular() { bearing_delta(from, to) } else { to - from };
@@ -119,16 +122,22 @@ impl NotchWatch {
                 continue;
             }
             let mut first = None;
-            for key in reached(axis, notches, from, travel, capture) {
-                if state.disarmed.contains(&key) {
-                    continue;
+            for_each_reached(axis, notches, from, travel, capture, &mut |key| {
+                if !state.disarmed.contains(&key) {
+                    state.disarmed.push(key);
+                    first.get_or_insert(key);
                 }
-                state.disarmed.push(key);
-                first.get_or_insert(key);
-            }
-            state.disarmed.retain(|&key| {
-                notches.get(key.0).is_some_and(|notch| distance(axis, notch_value(axis, notch, key.1), to) <= rearm)
             });
+            let mut i = 0;
+            while i < state.disarmed.len() {
+                let key = state.disarmed[i];
+                if notches.get(key.0).is_some_and(|notch| distance(axis, notch_value(axis, notch, key.1), to) <= rearm)
+                {
+                    i += 1;
+                } else {
+                    state.disarmed.swap_remove(i);
+                }
+            }
             let Some((index, step)) = first else { continue };
             if state.last_event.is_some_and(|last| now - last < MIN_INTERVAL_MS) {
                 continue;
@@ -140,42 +149,37 @@ impl NotchWatch {
     }
 }
 
-/// The notches that a move from `from` by `travel` reaches, within `capture`
-/// of its path, in the order of the axis's list.
-fn reached(axis: Axis, notches: &[Notch], from: f64, travel: f64, capture: f64) -> impl Iterator<Item = Key> {
+/// Calls `visit` for each notch reached by a move from `from` by `travel`,
+/// within `capture` of its path, in the order of the axis's list.
+fn for_each_reached(axis: Axis, notches: &[Notch], from: f64, travel: f64, capture: f64, visit: &mut dyn FnMut(Key)) {
     let (low, high) = (from + travel.min(0.0) - capture, from + travel.max(0.0) + capture);
-    notches
-        .iter()
-        .enumerate()
-        .flat_map(move |(index, notch)| steps(axis, notch, low, high).into_iter().map(move |step| (index, step)))
-}
-
-/// The steps of `notch` from `low` to `high`, at most [`MAX_CROSSED`]. On
-/// the bearing's circle, the notches lie within one turn from the offset, as
-/// snap targets do.
-fn steps(axis: Axis, notch: &Notch, low: f64, high: f64) -> Vec<i64> {
-    // Saturating float-to-int conversions keep a huge range finite.
-    let between = |low: f64, high: f64, min: f64, max: f64| {
-        let first = ((low - notch.offset) / notch.spacing).ceil().max(min) as i64;
-        let end = ((high - notch.offset) / notch.spacing).floor().min(max) as i64;
-        first..=end.min(first.saturating_add(MAX_CROSSED - 1))
-    };
-    if !axis.circular() {
-        return between(low, high, f64::MIN, f64::MAX).collect();
-    }
-    // The steps within a turn, and the turns that the range spans.
-    let last = ((360.0 / notch.spacing).ceil() - 1.0).max(0.0);
-    let first_turn = ((low - notch.offset) / 360.0).floor() as i64;
-    let last_turn = ((high - notch.offset) / 360.0).floor() as i64;
-    let mut steps = Vec::new();
-    for turn in first_turn..=last_turn {
-        let shift = 360.0 * turn as f64;
-        steps.extend(between(low - shift, high - shift, 0.0, last));
-        if steps.len() >= MAX_CROSSED as usize {
-            break;
+    for (index, notch) in notches.iter().enumerate() {
+        let between = |low: f64, high: f64, min: f64, max: f64| {
+            let first = ((low - notch.offset) / notch.spacing).ceil().max(min) as i64;
+            let end = ((high - notch.offset) / notch.spacing).floor().min(max) as i64;
+            first..=end.min(first.saturating_add(MAX_CROSSED - 1))
+        };
+        if !axis.circular() {
+            for step in between(low, high, f64::MIN, f64::MAX) {
+                visit((index, step));
+            }
+            continue;
+        }
+        let last = ((360.0 / notch.spacing).ceil() - 1.0).max(0.0);
+        let first_turn = ((low - notch.offset) / 360.0).floor() as i64;
+        let last_turn = ((high - notch.offset) / 360.0).floor() as i64;
+        let mut count = 0usize;
+        for turn in first_turn..=last_turn {
+            let shift = 360.0 * turn as f64;
+            for step in between(low - shift, high - shift, 0.0, last) {
+                visit((index, step));
+                count += 1;
+            }
+            if count >= MAX_CROSSED as usize {
+                break;
+            }
         }
     }
-    steps
 }
 
 /// The value of `notch`'s step; on the bearing's circle, in [0°, 360°).

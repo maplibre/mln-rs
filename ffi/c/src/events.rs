@@ -4,10 +4,11 @@
 use ::mln_engine::map::{CameraChange, CameraChangeMode, CameraChangeSource, CameraParts, MapEvent};
 use ::mln_engine::{RenderMode, TileOperation};
 use ::mln_runtime::{EventSource, MapId, RuntimeEvent, RuntimeEventKind};
+#[cfg(not(target_family = "wasm"))]
 use mln_engine::storage::offline::{OfflineRegionDownloadState, OfflineRegionStatus};
+#[cfg(not(target_family = "wasm"))]
 use mln_engine::storage::response::Reason;
 use mln_engine::text::glyph::{GlyphFont, GlyphRange};
-use mln_style::StyleLoadError;
 use mln_style::sprite::Sprite;
 
 use crate::buffer::LentText;
@@ -15,24 +16,27 @@ use crate::generated::types::{
     MLN_CAMERA_CHANGE_MODE_ANIMATED, MLN_CAMERA_CHANGE_MODE_IMMEDIATE, MLN_CAMERA_CHANGE_PART_BEARING,
     MLN_CAMERA_CHANGE_PART_PAN, MLN_CAMERA_CHANGE_PART_PITCH, MLN_CAMERA_CHANGE_PART_ZOOM,
     MLN_CAMERA_CHANGE_SOURCE_COMMAND, MLN_CAMERA_CHANGE_SOURCE_GESTURE, MLN_CAMERA_CHANGE_SOURCE_MOMENTUM,
-    MLN_MAP_LOAD_ERROR_STYLE_LOAD, MLN_MAP_LOAD_ERROR_STYLE_PARSE, MLN_OFFLINE_REGION_DOWNLOAD_ACTIVE,
-    MLN_OFFLINE_REGION_DOWNLOAD_INACTIVE, MLN_RENDER_MODE_FULL, MLN_RENDER_MODE_PARTIAL,
-    MLN_RESOURCE_ERROR_REASON_CONNECTION, MLN_RESOURCE_ERROR_REASON_NOT_FOUND, MLN_RESOURCE_ERROR_REASON_OTHER,
-    MLN_RESOURCE_ERROR_REASON_RATE_LIMIT, MLN_RESOURCE_ERROR_REASON_SERVER, MLN_RUNTIME_EVENT_PAYLOAD_CAMERA_CHANGE,
-    MLN_RUNTIME_EVENT_PAYLOAD_GLYPHS, MLN_RUNTIME_EVENT_PAYLOAD_LOADING_FAILED, MLN_RUNTIME_EVENT_PAYLOAD_NONE,
-    MLN_RUNTIME_EVENT_PAYLOAD_OFFLINE_REGION_RESPONSE_ERROR, MLN_RUNTIME_EVENT_PAYLOAD_OFFLINE_REGION_STATUS,
-    MLN_RUNTIME_EVENT_PAYLOAD_RENDER_FRAME, MLN_RUNTIME_EVENT_PAYLOAD_SOURCE_CHANGED, MLN_RUNTIME_EVENT_PAYLOAD_SPRITE,
-    MLN_RUNTIME_EVENT_PAYLOAD_STYLE_IMAGE, MLN_RUNTIME_EVENT_PAYLOAD_TILE_ACTION, MLN_RUNTIME_EVENT_SOURCE_MAP,
-    MLN_RUNTIME_EVENT_SOURCE_RUNTIME, MLN_TILE_OPERATION_CANCELLED, MLN_TILE_OPERATION_END_PARSE,
-    MLN_TILE_OPERATION_ERROR, MLN_TILE_OPERATION_LOAD_FROM_CACHE, MLN_TILE_OPERATION_LOAD_FROM_NETWORK,
-    MLN_TILE_OPERATION_NULL, MLN_TILE_OPERATION_REQUESTED_FROM_CACHE, MLN_TILE_OPERATION_REQUESTED_FROM_NETWORK,
-    MLN_TILE_OPERATION_START_PARSE, mln_buffer_view, mln_camera_change_mode, mln_camera_change_source,
-    mln_event_batch_view, mln_offline_region_status, mln_rendering_stats, mln_resource_error_reason, mln_runtime_event,
-    mln_runtime_event_camera_change, mln_runtime_event_glyphs, mln_runtime_event_loading_failed,
-    mln_runtime_event_offline_region_response_error, mln_runtime_event_offline_region_status,
+    MLN_MAP_LOAD_ERROR_STYLE_LOAD, MLN_MAP_LOAD_ERROR_STYLE_PARSE, MLN_RENDER_MODE_FULL, MLN_RENDER_MODE_PARTIAL,
+    MLN_RUNTIME_EVENT_PAYLOAD_CAMERA_CHANGE, MLN_RUNTIME_EVENT_PAYLOAD_GLYPHS,
+    MLN_RUNTIME_EVENT_PAYLOAD_LOADING_FAILED, MLN_RUNTIME_EVENT_PAYLOAD_NONE, MLN_RUNTIME_EVENT_PAYLOAD_RENDER_FRAME,
+    MLN_RUNTIME_EVENT_PAYLOAD_SOURCE_CHANGED, MLN_RUNTIME_EVENT_PAYLOAD_SPRITE, MLN_RUNTIME_EVENT_PAYLOAD_STYLE_IMAGE,
+    MLN_RUNTIME_EVENT_PAYLOAD_TILE_ACTION, MLN_RUNTIME_EVENT_SOURCE_MAP, MLN_RUNTIME_EVENT_SOURCE_RUNTIME,
+    MLN_TILE_OPERATION_CANCELLED, MLN_TILE_OPERATION_END_PARSE, MLN_TILE_OPERATION_ERROR,
+    MLN_TILE_OPERATION_LOAD_FROM_CACHE, MLN_TILE_OPERATION_LOAD_FROM_NETWORK, MLN_TILE_OPERATION_NULL,
+    MLN_TILE_OPERATION_REQUESTED_FROM_CACHE, MLN_TILE_OPERATION_REQUESTED_FROM_NETWORK, MLN_TILE_OPERATION_START_PARSE,
+    mln_buffer_view, mln_camera_change_mode, mln_camera_change_source, mln_event_batch_view, mln_rendering_stats,
+    mln_runtime_event, mln_runtime_event_camera_change, mln_runtime_event_glyphs, mln_runtime_event_loading_failed,
     mln_runtime_event_payload, mln_runtime_event_payload_type, mln_runtime_event_render_frame,
     mln_runtime_event_source_changed, mln_runtime_event_sprite, mln_runtime_event_style_image,
     mln_runtime_event_tile_action, mln_tile_id, mln_tile_operation,
+};
+#[cfg(not(target_family = "wasm"))]
+use crate::generated::types::{
+    MLN_OFFLINE_REGION_DOWNLOAD_ACTIVE, MLN_OFFLINE_REGION_DOWNLOAD_INACTIVE, MLN_RESOURCE_ERROR_REASON_CONNECTION,
+    MLN_RESOURCE_ERROR_REASON_NOT_FOUND, MLN_RESOURCE_ERROR_REASON_OTHER, MLN_RESOURCE_ERROR_REASON_RATE_LIMIT,
+    MLN_RESOURCE_ERROR_REASON_SERVER, MLN_RUNTIME_EVENT_PAYLOAD_OFFLINE_REGION_RESPONSE_ERROR,
+    MLN_RUNTIME_EVENT_PAYLOAD_OFFLINE_REGION_STATUS, mln_offline_region_status, mln_resource_error_reason,
+    mln_runtime_event_offline_region_response_error, mln_runtime_event_offline_region_status,
 };
 
 /// Events as C structs, with the text they lend. The structs point into
@@ -69,7 +73,10 @@ impl Builder {
     }
 
     fn font_stack(&mut self, fonts: &[String]) -> (*const mln_buffer_view, usize) {
-        let views: Vec<_> = fonts.iter().map(|font| self.text(font)).collect();
+        let mut views = Vec::with_capacity(fonts.len());
+        for font in fonts {
+            views.push(self.text(font));
+        }
         let pointer = if views.is_empty() { core::ptr::null() } else { views.as_ptr() };
         let count = views.len();
         self.font_stacks.push(views);
@@ -87,28 +94,27 @@ fn zeroed_payload() -> mln_runtime_event_payload {
 impl EventBatch {
     /// The batch of `events`, which the runtime `runtime` raised: a map event
     /// names its map by the handle that `map_handle` gives.
+    #[inline(never)]
     pub(crate) fn new(events: &[RuntimeEvent], runtime: u64, map_handle: impl Fn(MapId) -> u64) -> Self {
         let mut builder = Builder::default();
-        let events = events
-            .iter()
-            .map(|event| {
-                let (source_type, source, generation) = match event.source {
-                    EventSource::Runtime => (MLN_RUNTIME_EVENT_SOURCE_RUNTIME, runtime, 0),
-                    EventSource::Map { id, generation } => (MLN_RUNTIME_EVENT_SOURCE_MAP, map_handle(id), generation),
-                };
-                let (payload_type, payload, message) = payload(&event.kind, &mut builder);
-                mln_runtime_event {
-                    type_: event.kind.event_type() as u32,
-                    source_type,
-                    source,
-                    generation,
-                    payload_type,
-                    message: builder.text(message.unwrap_or("")),
-                    payload,
-                }
-            })
-            .collect();
-        EventBatch { events, _texts: builder.texts, _font_stacks: builder.font_stacks }
+        let mut out = Vec::with_capacity(events.len());
+        for event in events {
+            let (source_type, source, generation) = match event.source {
+                EventSource::Runtime => (MLN_RUNTIME_EVENT_SOURCE_RUNTIME, runtime, 0),
+                EventSource::Map { id, generation } => (MLN_RUNTIME_EVENT_SOURCE_MAP, map_handle(id), generation),
+            };
+            let (payload_type, payload, message) = payload(&event.kind, &mut builder);
+            out.push(mln_runtime_event {
+                type_: event.kind.event_type() as u32,
+                source_type,
+                source,
+                generation,
+                payload_type,
+                message: builder.text(message.unwrap_or("")),
+                payload,
+            });
+        }
+        EventBatch { events: out, _texts: builder.texts, _font_stacks: builder.font_stacks }
     }
 
     /// Calls `f` with a view of the batch, valid until it returns.
@@ -131,11 +137,13 @@ fn payload<'a>(
     let mut payload = zeroed_payload();
     let (payload_type, message) = match kind {
         RuntimeEventKind::Map(event) => return map_payload(event, builder),
+        #[cfg(not(target_family = "wasm"))]
         RuntimeEventKind::OfflineRegionStatusChanged { region_id, status } => {
             payload.offline_region_status =
                 mln_runtime_event_offline_region_status { region_id: *region_id, status: offline_status(status) };
             (MLN_RUNTIME_EVENT_PAYLOAD_OFFLINE_REGION_STATUS, None)
         }
+        #[cfg(not(target_family = "wasm"))]
         RuntimeEventKind::OfflineRegionResponseError { region_id, error } => {
             payload.offline_region_response_error = mln_runtime_event_offline_region_response_error {
                 region_id: *region_id,
@@ -143,7 +151,12 @@ fn payload<'a>(
             };
             (MLN_RUNTIME_EVENT_PAYLOAD_OFFLINE_REGION_RESPONSE_ERROR, Some(error.message.as_str()))
         }
+        #[cfg(target_family = "wasm")]
+        RuntimeEventKind::OfflineRegionStatusChanged { .. } | RuntimeEventKind::OfflineRegionResponseError { .. } => {
+            (MLN_RUNTIME_EVENT_PAYLOAD_NONE, None)
+        }
     };
+    let _ = &mut payload;
     (payload_type, payload, message)
 }
 
@@ -158,14 +171,12 @@ fn map_payload<'a>(
             (MLN_RUNTIME_EVENT_PAYLOAD_CAMERA_CHANGE, None)
         }
         MapEvent::LoadingFailed(error) => {
-            let error_kind = match error {
-                StyleLoadError::Parse(_) => MLN_MAP_LOAD_ERROR_STYLE_PARSE,
-                StyleLoadError::Load(_) => MLN_MAP_LOAD_ERROR_STYLE_LOAD,
-            };
+            let error_kind =
+                if error.is_parse() { MLN_MAP_LOAD_ERROR_STYLE_PARSE } else { MLN_MAP_LOAD_ERROR_STYLE_LOAD };
             payload.loading_failed = mln_runtime_event_loading_failed { error: error_kind };
             (MLN_RUNTIME_EVENT_PAYLOAD_LOADING_FAILED, Some(error.message()))
         }
-        MapEvent::RenderError(error) => (MLN_RUNTIME_EVENT_PAYLOAD_NONE, Some(error.message.as_str())),
+        MapEvent::RenderError(error) => (MLN_RUNTIME_EVENT_PAYLOAD_NONE, Some(error.message())),
         MapEvent::RenderFrameFinished(status) => {
             let stats = &status.rendering_stats;
             payload.render_frame = mln_runtime_event_render_frame {
@@ -244,15 +255,19 @@ fn camera_change(change: CameraChange) -> mln_runtime_event_camera_change {
         CameraChangeSource::Momentum => MLN_CAMERA_CHANGE_SOURCE_MOMENTUM,
     };
     let CameraParts { pan, zoom, bearing, pitch } = change.parts;
-    let parts = [
-        (pan, MLN_CAMERA_CHANGE_PART_PAN),
-        (zoom, MLN_CAMERA_CHANGE_PART_ZOOM),
-        (bearing, MLN_CAMERA_CHANGE_PART_BEARING),
-        (pitch, MLN_CAMERA_CHANGE_PART_PITCH),
-    ]
-    .into_iter()
-    .filter(|&(moved, _)| moved)
-    .fold(0, |parts, (_, part)| parts | part);
+    let mut parts = 0;
+    if pan {
+        parts |= MLN_CAMERA_CHANGE_PART_PAN;
+    }
+    if zoom {
+        parts |= MLN_CAMERA_CHANGE_PART_ZOOM;
+    }
+    if bearing {
+        parts |= MLN_CAMERA_CHANGE_PART_BEARING;
+    }
+    if pitch {
+        parts |= MLN_CAMERA_CHANGE_PART_PITCH;
+    }
     mln_runtime_event_camera_change { mode, source, parts }
 }
 
@@ -293,6 +308,7 @@ fn sprite(sprite: Option<&Sprite>, builder: &mut Builder) -> mln_runtime_event_s
     mln_runtime_event_sprite { id: builder.text(id), url: builder.text(url) }
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn error_reason(reason: Reason) -> mln_resource_error_reason {
     match reason {
         Reason::NotFound => MLN_RESOURCE_ERROR_REASON_NOT_FOUND,
@@ -303,6 +319,7 @@ pub(crate) fn error_reason(reason: Reason) -> mln_resource_error_reason {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn offline_status(status: &OfflineRegionStatus) -> mln_offline_region_status {
     mln_offline_region_status {
         download_state: match status.download_state {

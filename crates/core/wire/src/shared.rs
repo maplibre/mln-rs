@@ -112,8 +112,9 @@ impl<T: ?Sized> Origin<T> {
         for key in &forget {
             self.by_key.remove(key);
         }
-        forget.sort_unstable();
-        forget
+        let mut order: Vec<usize> = (0..forget.len()).collect();
+        crate::sorted::sort_indices(&mut order, &mut |a, b| forget[a].cmp(&forget[b]));
+        order.into_iter().map(|i| forget[i]).collect()
     }
 }
 

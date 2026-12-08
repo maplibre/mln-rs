@@ -9,12 +9,10 @@
 use core::ffi::c_void;
 use std::sync::Arc;
 
-use mln_style::error::ErrorKind;
-
 use crate::buffer::{LentText, Strided};
 use crate::callback::{self, UserData};
 use crate::delivery::{Call, Hold, Queue};
-use crate::error::Error;
+use crate::error::{Error, c_err};
 use crate::generated::types::{
     MLN_STATUS_CANCELLED, MLN_STATUS_OK, mln_buffer_view, mln_completion, mln_completion_result,
 };
@@ -98,6 +96,100 @@ impl CompletionValue for u32 {
     }
 }
 
+pub(crate) trait ErasedCompletionValue: Send + 'static {
+    fn lend_strided(&self, f: &mut dyn FnMut(Strided));
+}
+
+impl<V: CompletionValue> ErasedCompletionValue for V {
+    fn lend_strided(&self, f: &mut dyn FnMut(Strided)) {
+        self.lend(|items| f(Strided::new(items)));
+    }
+}
+
+/// Boxes a completion value behind [`ErasedCompletionValue`], or returns `None`
+/// for zero-sized empty values like `()`.
+pub(crate) fn erase<V: CompletionValue>(value: V) -> Option<Box<dyn ErasedCompletionValue>> {
+    if size_of::<V>() == 0 && size_of::<V::Item>() == 0 { None } else { Some(Box::new(value)) }
+}
+
+pub(crate) type BoxedAny = Box<dyn std::any::Any + Send>;
+pub(crate) type ErasedResult = Result<BoxedAny, mln_style::error::Error>;
+pub(crate) type ErasedCallback = Box<dyn FnOnce(ErasedResult) + Send>;
+pub(crate) type ErasedConverter = fn(BoxedAny) -> Result<Option<Box<dyn ErasedCompletionValue>>, Error>;
+
+#[cold]
+#[inline(never)]
+fn wrong_type() -> Error {
+    c_err!(Failed, "completion returned an unexpected value type")
+}
+
+/// Downcasts `boxed` to `T` and boxes the mapped C completion value.
+#[inline]
+pub(crate) fn downcast_as<T: 'static, V: CompletionValue>(
+    boxed: BoxedAny,
+    map: impl FnOnce(T) -> V,
+) -> Result<Option<Box<dyn ErasedCompletionValue>>, Error> {
+    match boxed.downcast::<T>() {
+        Ok(value) => Ok(erase(map(*value))),
+        Err(_) => Err(wrong_type()),
+    }
+}
+
+/// Shared non-capturing converter for unit completions.
+#[expect(clippy::unnecessary_wraps, reason = "ErasedConverter signature")]
+pub(crate) fn convert_unit(_boxed: BoxedAny) -> Result<Option<Box<dyn ErasedCompletionValue>>, Error> {
+    Ok(None)
+}
+
+/// Shared non-capturing converter for owned `String` text completions.
+#[inline(never)]
+pub(crate) fn convert_string(boxed: BoxedAny) -> Result<Option<Box<dyn ErasedCompletionValue>>, Error> {
+    downcast_as::<String, _>(boxed, |text| LentText::new(&text))
+}
+
+/// Non-generic erased callback for unit completions with default generations.
+#[inline(never)]
+pub(crate) fn unit_callback(sink: Option<Completion>) -> ErasedCallback {
+    Box::new(move |result: ErasedResult| {
+        complete_or_log_erased(sink, result.map(|_| None).map_err(Error::from), Generations::default());
+    })
+}
+
+/// Non-generic erased callback for `Applied` map/session completions.
+#[inline(never)]
+pub(crate) fn applied_callback(map: ::mln_runtime::Map, sink: Option<Completion>) -> ErasedCallback {
+    Box::new(move |result: ErasedResult| {
+        let applied = match result {
+            Ok(boxed) => boxed.downcast::<::mln_runtime::Applied>().map(|v| *v).map_err(|_| wrong_type()),
+            Err(error) => Err(Error::from(error)),
+        };
+        let generations = match &applied {
+            Ok(applied) => {
+                Generations { snapshot: applied.generation, render_update: applied.render_update_generation }
+            }
+            Err(_) => crate::map::snapshot_generations(&map),
+        };
+        complete_or_log_erased(sink, applied.map(|_| None), generations);
+    })
+}
+
+/// Non-generic erased callback for queries/operations reporting map snapshot generations.
+#[inline(never)]
+pub(crate) fn map_snapshot_callback(
+    map: ::mln_runtime::Map,
+    sink: Option<Completion>,
+    convert: ErasedConverter,
+) -> ErasedCallback {
+    Box::new(move |result: ErasedResult| {
+        let generations = crate::map::snapshot_generations(&map);
+        let value = match result {
+            Ok(boxed) => convert(boxed),
+            Err(error) => Err(Error::from(error)),
+        };
+        complete_or_log_erased(sink, value, generations);
+    })
+}
+
 type Callback = unsafe extern "C" fn(*mut c_void, *const mln_completion_result);
 
 struct Sink {
@@ -110,12 +202,17 @@ struct Sink {
 
 impl Sink {
     fn deliver<V: CompletionValue>(self, result: Result<V, Error>, generations: Generations) {
+        self.deliver_erased(result.map(erase), generations);
+    }
+
+    #[inline(never)]
+    fn deliver_erased(self, result: Result<Option<Box<dyn ErasedCompletionValue>>, Error>, generations: Generations) {
         let Self { callback, user_data, release, queue, hold } = self;
         let run = move || {
             if process_exit::exiting() {
                 return;
             }
-            invoke(callback, user_data, &result, generations);
+            invoke_erased(callback, user_data, &result, generations);
             if let Some(release) = release
                 && !process_exit::exiting()
             {
@@ -133,18 +230,18 @@ impl Sink {
     }
 }
 
-fn invoke<V: CompletionValue>(
+#[inline(never)]
+fn invoke_erased(
     callback: Callback,
     user_data: UserData,
-    result: &Result<V, Error>,
+    result: &Result<Option<Box<dyn ErasedCompletionValue>>, Error>,
     generations: Generations,
 ) {
     let (status, diagnostic) = match result {
         Ok(_) => (MLN_STATUS_OK, LentText::default()),
         Err(error) => (error.status(), LentText::new(error.message())),
     };
-    let call = |items: &[V::Item]| {
-        let value = Strided::new(items);
+    let mut call = |value: Strided| {
         let result = mln_completion_result {
             size: size_of::<mln_completion_result>() as u32,
             status,
@@ -160,8 +257,8 @@ fn invoke<V: CompletionValue>(
         unsafe { callback(user_data.get(), &raw const result) };
     };
     match result {
-        Ok(value) => value.lend(call),
-        Err(_) => call(&[]),
+        Ok(Some(value)) => value.lend_strided(&mut call),
+        Ok(None) | Err(_) => call(Strided::new::<()>(&[])),
     }
 }
 
@@ -176,14 +273,15 @@ impl PendingCompletion {
     ///
     /// `descriptor` is null or points to a readable `mln_completion` of the
     /// size it declares.
+    #[inline(never)]
     pub(crate) unsafe fn new(descriptor: *const mln_completion) -> Result<Self, Error> {
         if descriptor.is_null() {
-            return Err(Error::invalid_argument("completion must not be null"));
+            return Err(c_err!(InvalidArgument, "completion must not be null"));
         }
         // SAFETY: the caller's contract.
         let descriptor = unsafe { abi::read_sized(descriptor) }?;
         let Some(callback) = descriptor.callback else {
-            return Err(Error::invalid_argument("completion requires a callback"));
+            return Err(c_err!(InvalidArgument, "completion requires a callback"));
         };
         let queue = callback::resolve_queue(descriptor.queue)?;
         let user_data = UserData::new(descriptor.user_data);
@@ -199,6 +297,7 @@ impl PendingCompletion {
     /// # Safety
     ///
     /// As for [`Self::new`].
+    #[inline(never)]
     pub(crate) unsafe fn optional(descriptor: *const mln_completion) -> Result<Option<Self>, Error> {
         if descriptor.is_null() {
             return Ok(None);
@@ -226,12 +325,23 @@ impl Completion {
             sink.deliver(result, generations);
         }
     }
+
+    fn complete_erased(
+        mut self,
+        result: Result<Option<Box<dyn ErasedCompletionValue>>, Error>,
+        generations: Generations,
+    ) {
+        if let Some(sink) = self.0.take() {
+            sink.deliver_erased(result, generations);
+        }
+    }
 }
 
 /// Delivers the result of a runtime command to `sink` once it arrives:
 /// `finish` turns it into the completion's result and generations, on the
 /// thread that resolves it. Without a sink, a failure that isn't a
 /// cancellation is logged as one warning, so it isn't lost.
+#[cfg(any(not(target_family = "wasm"), test))]
 pub(crate) fn forward<T: Send + 'static, V: CompletionValue>(
     completion: mln_runtime::Completion<T>,
     sink: Option<Completion>,
@@ -243,15 +353,20 @@ pub(crate) fn forward<T: Send + 'static, V: CompletionValue>(
     });
 }
 
-/// Delivers a command's result to `sink`. Without a sink, a failure that
-/// isn't a cancellation is logged as one warning, so it isn't lost.
-pub(crate) fn complete_or_log<V: CompletionValue>(
+/// Delivers a unit runtime completion directly to `sink` with default generations.
+#[inline(never)]
+pub(crate) fn forward_unit(completion: mln_runtime::Completion<()>, sink: Option<Completion>) {
+    completion.on_complete_erased(unit_callback(sink));
+}
+
+#[inline(never)]
+pub(crate) fn complete_or_log_erased(
     sink: Option<Completion>,
-    result: Result<V, Error>,
+    result: Result<Option<Box<dyn ErasedCompletionValue>>, Error>,
     generations: Generations,
 ) {
     match sink {
-        Some(sink) => sink.complete(result, generations),
+        Some(sink) => sink.complete_erased(result, generations),
         None => {
             if let Err(error) = result {
                 log_discarded(&error);
@@ -260,26 +375,40 @@ pub(crate) fn complete_or_log<V: CompletionValue>(
     }
 }
 
+/// Delivers a command's result to `sink`. Without a sink, a failure that
+/// isn't a cancellation is logged as one warning, so it isn't lost.
+#[cfg(any(not(target_family = "wasm"), test))]
+pub(crate) fn complete_or_log<V: CompletionValue>(
+    sink: Option<Completion>,
+    result: Result<V, Error>,
+    generations: Generations,
+) {
+    complete_or_log_erased(sink, result.map(erase), generations);
+}
+
 /// Logs the failure of a command whose caller passed no completion as one
 /// warning, so it isn't lost. A cancellation isn't logged.
+#[inline(never)]
+#[cfg_attr(target_family = "wasm", expect(clippy::trivially_copy_pass_by_ref, reason = "Error is non-Copy on native"))]
 pub(crate) fn log_discarded(error: &Error) {
     let status = error.status();
     if status != MLN_STATUS_CANCELLED {
-        tracing::warn!(target: log_target::GENERAL, status, error = error.message(), "discarded command failed");
+        mln_engine::log_warn!(target: log_target::GENERAL, status, error = error.message(), "discarded command failed");
     }
 }
 
 impl Drop for Completion {
     fn drop(&mut self) {
         if let Some(sink) = self.0.take() {
-            let cancelled = Error::new(ErrorKind::Cancelled, "asynchronous work was abandoned");
-            sink.deliver::<()>(Err(cancelled), Generations::default());
+            let cancelled = c_err!(Cancelled, "asynchronous work was abandoned");
+            sink.deliver_erased(Err(cancelled), Generations::default());
         }
     }
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use mln_style::error::ErrorKind;
     use parking_lot::Mutex;
 
     use super::*;

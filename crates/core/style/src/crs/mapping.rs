@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+#[cfg(not(target_family = "wasm"))]
 use smallvec::{SmallVec, smallvec};
 
 use super::{Crs, CrsLatLng, CrsPoint, TileMatrixSet};
@@ -28,11 +29,32 @@ const BOX_SAMPLE_STEPS: usize = 16;
 /// How many samples a side of a lng/lat box has, its corners included.
 const BOX_SAMPLE_SIDE: usize = BOX_SAMPLE_STEPS + 1;
 
-/// Positions for one call of a converter, inline for a single one, so that
-/// converting one position allocates nothing.
+/// Positions for one call of a converter, inline for a single one on native so
+/// converting one position allocates nothing; plain `Vec` on wasm32 for size.
+#[cfg(not(target_family = "wasm"))]
 type CrsPoints = SmallVec<[CrsPoint; 1]>;
+#[cfg(not(target_family = "wasm"))]
 type Coords = SmallVec<[CrsLatLng; 1]>;
+#[cfg(not(target_family = "wasm"))]
 type Copies = SmallVec<[f64; 1]>;
+
+#[cfg(target_family = "wasm")]
+type CrsPoints = Vec<CrsPoint>;
+#[cfg(target_family = "wasm")]
+type Coords = Vec<CrsLatLng>;
+#[cfg(target_family = "wasm")]
+type Copies = Vec<f64>;
+
+fn crs_points_filled(len: usize) -> CrsPoints {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        smallvec![CrsPoint::INVALID; len]
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        vec![CrsPoint::INVALID; len]
+    }
+}
 
 /// A rectangle in the world square, its sides along the axes.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -105,17 +127,18 @@ impl BoxSamples {
         // one batch.
         let mut coords = Vec::with_capacity(BOX_SAMPLE_SIDE * BOX_SAMPLE_SIDE + 4 * BOX_SAMPLE_STEPS);
         for row in 0..BOX_SAMPLE_SIDE {
-            coords.extend((0..BOX_SAMPLE_SIDE).map(|column| CrsLatLng::new(latitude_at(row), longitude_at(column))));
+            let lat = latitude_at(row);
+            for column in 0..BOX_SAMPLE_SIDE {
+                coords.push(CrsLatLng::new(lat, longitude_at(column)));
+            }
         }
         for step in 0..BOX_SAMPLE_STEPS {
             let longitude_halfway = f64::midpoint(longitude_at(step), longitude_at(step + 1));
             let latitude_halfway = f64::midpoint(latitude_at(step), latitude_at(step + 1));
-            coords.extend([
-                CrsLatLng::new(bounds.north(), longitude_halfway),
-                CrsLatLng::new(bounds.south(), longitude_halfway),
-                CrsLatLng::new(latitude_halfway, bounds.west()),
-                CrsLatLng::new(latitude_halfway, bounds.east()),
-            ]);
+            coords.push(CrsLatLng::new(bounds.north(), longitude_halfway));
+            coords.push(CrsLatLng::new(bounds.south(), longitude_halfway));
+            coords.push(CrsLatLng::new(latitude_halfway, bounds.west()));
+            coords.push(CrsLatLng::new(latitude_halfway, bounds.east()));
         }
         let mut world = vec![[0.0; 2]; coords.len()];
         world_from_lat_lngs(&coords, &mut world);
@@ -123,12 +146,13 @@ impl BoxSamples {
         let at = |row: usize, column: usize| grid[row * BOX_SAMPLE_SIDE + column];
 
         let mut bulge = 0.0;
-        for (step, &[north, south, west, east]) in halfway.as_chunks::<4>().0.iter().enumerate() {
+        for step in 0..BOX_SAMPLE_STEPS {
+            let h = &halfway[step * 4..];
             let edges = [
-                (at(0, step), at(0, step + 1), north),
-                (at(BOX_SAMPLE_STEPS, step), at(BOX_SAMPLE_STEPS, step + 1), south),
-                (at(step, 0), at(step + 1, 0), west),
-                (at(step, BOX_SAMPLE_STEPS), at(step + 1, BOX_SAMPLE_STEPS), east),
+                (at(0, step), at(0, step + 1), h[0]),
+                (at(BOX_SAMPLE_STEPS, step), at(BOX_SAMPLE_STEPS, step + 1), h[1]),
+                (at(step, 0), at(step + 1, 0), h[2]),
+                (at(step, BOX_SAMPLE_STEPS), at(step + 1, BOX_SAMPLE_STEPS), h[3]),
             ];
             for (start, end, middle) in edges {
                 let chord = [end[0] - start[0], end[1] - start[1]];
@@ -142,7 +166,11 @@ impl BoxSamples {
                 bulge = f64::max(bulge, distance);
             }
         }
-        BoxSamples { points: grid.iter().map(|point| Point::new(point[0], point[1])).collect(), bulge }
+        let mut points = Vec::with_capacity(grid.len());
+        for point in grid {
+            points.push(Point::new(point[0], point[1]));
+        }
+        BoxSamples { points, bulge }
     }
 
     /// The rectangle around the samples, grown by their bulge.
@@ -200,11 +228,11 @@ impl CrsMapping {
         if coords.is_empty() {
             return;
         }
-        let mut points: CrsPoints = smallvec![CrsPoint::INVALID; coords.len()];
+        let mut points = crs_points_filled(coords.len());
         let TileMatrixSet { origin, extent_at_zoom0: extent } = self.crs.tile_matrix_set;
         if self.crs.wraps {
-            let mut wrapped: Coords = SmallVec::with_capacity(coords.len());
-            let mut copies: Copies = SmallVec::with_capacity(coords.len());
+            let mut wrapped = Coords::with_capacity(coords.len());
+            let mut copies = Copies::with_capacity(coords.len());
             for &coord in coords {
                 if coord.is_finite() && (coord.longitude < -180.0 || coord.longitude > 180.0) {
                     let copy = (coord.longitude + 180.0).div_euclid(360.0);
@@ -216,13 +244,17 @@ impl CrsMapping {
                 }
             }
             self.crs.converter.forward(&wrapped, &mut points);
-            for ((out, point), copy) in world.iter_mut().zip(&points).zip(&copies) {
-                *out = [(point.x - origin.x) / extent + *copy, (origin.y - point.y) / extent];
+            let len = world.len().min(points.len()).min(copies.len());
+            for i in 0..len {
+                let point = points[i];
+                world[i] = [(point.x - origin.x) / extent + copies[i], (origin.y - point.y) / extent];
             }
         } else {
             self.crs.converter.forward(coords, &mut points);
-            for (out, point) in world.iter_mut().zip(&points) {
-                *out = [(point.x - origin.x) / extent, (origin.y - point.y) / extent];
+            let len = world.len().min(points.len());
+            for i in 0..len {
+                let point = points[i];
+                world[i] = [(point.x - origin.x) / extent, (origin.y - point.y) / extent];
             }
         }
     }
@@ -233,24 +265,25 @@ impl CrsMapping {
     /// `valid_world_box`, or else the last one with an answer on the line to
     /// its center, or else the converter's own finite answer there; NaN where
     /// there is none of these.
+    #[cfg_attr(target_family = "wasm", inline(never))]
     pub(crate) fn lat_lngs_from_world(&self, world: &[[f64; 2]], coords: &mut [CrsLatLng]) {
         self.own_answers(world, coords);
         let mut rest: Vec<usize> = Vec::new();
         let mut inside: Vec<[f64; 2]> = Vec::new();
         let WorldBox { min, max } = self.valid_world_box;
-        for (index, (point, coord)) in world.iter().zip(coords.iter()).enumerate() {
-            if !coord.is_finite() {
-                rest.push(index);
+        let len = world.len().min(coords.len());
+        for i in 0..len {
+            if !coords[i].is_finite() {
+                rest.push(i);
+                let point = world[i];
                 let x = if self.crs.wraps { point[0] } else { point[0].clamp(min.x, max.x) };
                 let y = point[1].clamp(min.y, max.y);
                 inside.push([x, y]);
             }
         }
-        fall_back(&mut rest, &mut inside, coords, |inside, found| self.own_answers(inside, found));
-        fall_back(&mut rest, &mut inside, coords, |inside, found| self.answers_toward_center(inside, found));
-        fall_back(&mut rest, &mut inside, coords, |inside, found| {
-            self.raw_inverses(inside, found);
-        });
+        fall_back(self, &mut rest, &mut inside, coords, CrsMapping::own_answers);
+        fall_back(self, &mut rest, &mut inside, coords, CrsMapping::answers_toward_center);
+        fall_back(self, &mut rest, &mut inside, coords, CrsMapping::raw_inverses);
         for coord in coords {
             coord.latitude = coord.latitude.clamp(-90.0, 90.0);
         }
@@ -300,21 +333,30 @@ impl CrsMapping {
         }
     }
 
-    /// Raw finite inverses of world points (applying world-copy shift when
-    /// wrapping), without round-trip verification.
-    fn raw_inverses(&self, world: &[[f64; 2]], coords: &mut [CrsLatLng]) {
-        let mut positions: CrsPoints = SmallVec::with_capacity(world.len());
-        let mut copies: Copies = SmallVec::with_capacity(world.len());
+    /// Splits `world` into CRS positions and world-copy offsets, then writes
+    /// their finite inverses into `coords`.
+    fn split_and_invert(&self, world: &[[f64; 2]], coords: &mut [CrsLatLng]) -> (CrsPoints, Copies) {
+        let mut positions = CrsPoints::with_capacity(world.len());
+        let mut copies = Copies::with_capacity(world.len());
         for &point in world {
             let (copy, local_x) = self.split_copy(point[0]);
             positions.push(self.crs_position([local_x, point[1]]));
             copies.push(copy);
         }
         self.finite_inverses(&positions, coords);
+        (positions, copies)
+    }
+
+    /// Raw finite inverses of world points (applying world-copy shift when
+    /// wrapping), without round-trip verification.
+    #[cfg_attr(target_family = "wasm", inline(never))]
+    fn raw_inverses(&self, world: &[[f64; 2]], coords: &mut [CrsLatLng]) {
+        let (_, copies) = self.split_and_invert(world, coords);
         if self.crs.wraps {
-            for (coord, copy) in coords.iter_mut().zip(&copies) {
-                if coord.is_finite() {
-                    coord.longitude += copy * 360.0;
+            let len = coords.len().min(copies.len());
+            for i in 0..len {
+                if coords[i].is_finite() {
+                    coords[i].longitude += copies[i] * 360.0;
                 }
             }
         }
@@ -323,39 +365,35 @@ impl CrsMapping {
     /// The answer of each place in the world square of its own: the
     /// converter's inverse, where `forward` takes it back to the place's
     /// position within the tolerance; `INVALID` elsewhere.
+    #[cfg_attr(target_family = "wasm", inline(never))]
     pub(crate) fn own_answers(&self, world: &[[f64; 2]], coords: &mut [CrsLatLng]) {
         if world.is_empty() {
             return;
         }
-        let mut positions: CrsPoints = SmallVec::with_capacity(world.len());
-        let mut copies: Copies = SmallVec::with_capacity(world.len());
-        for &point in world {
-            let (copy, local_x) = self.split_copy(point[0]);
-            positions.push(self.crs_position([local_x, point[1]]));
-            copies.push(copy);
-        }
-        self.finite_inverses(&positions, coords);
+        let (mut positions, copies) = self.split_and_invert(world, coords);
         let Some(first) = coords.iter().copied().find(|coord| coord.is_finite()) else {
             return;
         };
+        let len = coords.len().min(positions.len());
         // A position without an answer sends the first answer in its place,
         // so the converter sees only answers, and its own position becomes
         // INVALID, so that the comparison fails.
-        for (coord, position) in coords.iter_mut().zip(positions.iter_mut()) {
-            if !coord.is_finite() {
-                *coord = first;
-                *position = CrsPoint::INVALID;
+        for i in 0..len {
+            if !coords[i].is_finite() {
+                coords[i] = first;
+                positions[i] = CrsPoint::INVALID;
             }
         }
-        let mut back: CrsPoints = smallvec![CrsPoint::INVALID; world.len()];
+        let mut back = crs_points_filled(world.len());
         self.crs.converter.forward(coords, &mut back);
         let tolerance = ROUND_TRIP_TOLERANCE * self.crs.tile_matrix_set.extent_at_zoom0;
-        for (((coord, forward), position), copy) in coords.iter_mut().zip(&back).zip(&positions).zip(&copies) {
-            let distance = (forward.x - position.x).hypot(forward.y - position.y);
+        let check_len = len.min(back.len()).min(copies.len());
+        for i in 0..check_len {
+            let distance = (back[i].x - positions[i].x).hypot(back[i].y - positions[i].y);
             if distance.is_nan() || distance > tolerance {
-                *coord = CrsLatLng::INVALID;
+                coords[i] = CrsLatLng::INVALID;
             } else if self.crs.wraps {
-                coord.longitude += copy * 360.0;
+                coords[i].longitude += copies[i] * 360.0;
             }
         }
     }
@@ -364,59 +402,64 @@ impl CrsMapping {
     /// the center of `valid_world_box`, found by halving the line: it assumes
     /// the answers form one stretch from the center outwards. `INVALID` where
     /// the center has no answer either.
+    #[cfg_attr(target_family = "wasm", inline(never))]
     fn answers_toward_center(&self, world: &[[f64; 2]], coords: &mut [CrsLatLng]) {
         let [cx, cy] = self.valid_world_box.center();
-        let along_at = |point: &[f64; 2], fraction: f64| {
-            let (copy, local_x) = self.split_copy(point[0]);
-            [copy + cx + (local_x - cx) * fraction, cy + (point[1] - cy) * fraction]
-        };
-        let mut answered = vec![0.0; world.len()];
-        let mut unanswered = vec![1.0; world.len()];
-        let mut along = vec![[0.0; 2]; world.len()];
-        for _ in 0..EDGE_SEARCH_STEPS {
-            for (((along, point), answered), unanswered) in along.iter_mut().zip(world).zip(&answered).zip(&unanswered)
-            {
-                *along = along_at(point, f64::midpoint(*answered, *unanswered));
+        let n = world.len();
+        let mut bounds = vec![(0.0f64, 1.0f64); n];
+        let mut along = vec![[0.0; 2]; n];
+        for step in 0..=EDGE_SEARCH_STEPS {
+            for i in 0..n {
+                let (lo, hi) = bounds[i];
+                let fraction = if step == EDGE_SEARCH_STEPS { lo } else { f64::midpoint(lo, hi) };
+                let (copy, local_x) = self.split_copy(world[i][0]);
+                along[i] = [copy + cx + (local_x - cx) * fraction, cy + (world[i][1] - cy) * fraction];
             }
             self.own_answers(&along, coords);
-            for ((coord, answered), unanswered) in coords.iter().zip(&mut answered).zip(&mut unanswered) {
-                let fraction = f64::midpoint(*answered, *unanswered);
-                if coord.is_finite() {
-                    *answered = fraction;
+            if step == EDGE_SEARCH_STEPS {
+                break;
+            }
+            let len = coords.len().min(n);
+            for i in 0..len {
+                let (lo, hi) = &mut bounds[i];
+                let fraction = f64::midpoint(*lo, *hi);
+                if coords[i].is_finite() {
+                    *lo = fraction;
                 } else {
-                    *unanswered = fraction;
+                    *hi = fraction;
                 }
             }
         }
-        for ((along, point), answered) in along.iter_mut().zip(world).zip(&answered) {
-            *along = along_at(point, *answered);
-        }
-        self.own_answers(&along, coords);
     }
 }
 
 /// Answers the positions of `coords` that `rest` names, by index, with
 /// `answer` of their places `inside` the valid world box, in one batch, and
 /// leaves in `rest` and `inside` those still without an answer.
+#[cfg_attr(target_family = "wasm", inline(never))]
 fn fall_back(
+    mapping: &CrsMapping,
     rest: &mut Vec<usize>,
     inside: &mut Vec<[f64; 2]>,
     coords: &mut [CrsLatLng],
-    answer: impl FnOnce(&[[f64; 2]], &mut [CrsLatLng]),
+    answer: fn(&CrsMapping, &[[f64; 2]], &mut [CrsLatLng]),
 ) {
     if rest.is_empty() {
         return;
     }
     let mut found = vec![CrsLatLng::INVALID; rest.len()];
-    answer(inside, &mut found);
-    let (mut still, mut still_inside) = (Vec::new(), Vec::new());
-    for ((&index, &point), &found) in rest.iter().zip(inside.iter()).zip(&found) {
-        if found.is_finite() {
-            coords[index] = found;
+    answer(mapping, inside, &mut found);
+    let len = rest.len().min(inside.len()).min(found.len());
+    let mut write = 0;
+    for i in 0..len {
+        if found[i].is_finite() {
+            coords[rest[i]] = found[i];
         } else {
-            still.push(index);
-            still_inside.push(point);
+            rest[write] = rest[i];
+            inside[write] = inside[i];
+            write += 1;
         }
     }
-    (*rest, *inside) = (still, still_inside);
+    rest.truncate(write);
+    inside.truncate(write);
 }

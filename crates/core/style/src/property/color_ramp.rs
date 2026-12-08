@@ -121,7 +121,7 @@ impl StyleValue for ColorRampPropertyValue {
     fn convert(value: &Convertible<'_>, info: &PropertyInfo, functions: &Arc<Functions>) -> Result<Self, Error> {
         let mut error = Error::default();
         let value = convert_color_ramp_property_value(value, &mut error, functions).ok_or(error)?;
-        check_elevation(value.dependencies(), info.elevation)?;
+        check_elevation(value.dependencies(), info.allows_elevation())?;
         check_tile(value.dependencies(), false)?;
         Ok(value)
     }
@@ -157,6 +157,10 @@ impl StyleValue for ColorRampPropertyValue {
     fn host_function_refs(&self) -> Option<&VecSet<String>> {
         self.host_function_refs.as_deref()
     }
+
+    fn value_refs(&self) -> crate::property::set::ValueRefs<'_> {
+        crate::property::set::ValueRefs::ColorRamp(self)
+    }
 }
 
 /// Converts a color ramp property value, an expression that parses against
@@ -171,23 +175,23 @@ pub(crate) fn convert_color_ramp_property_value(
     } else if is_expression(value, functions) {
         let mut ctx = ParsingContext::with_expected(functions, Type::Color);
         let Some(expression) = ctx.parse_layer_property_expression(value) else {
-            error.message = ctx.combined_errors();
+            error.set(ctx.combined_errors());
             return None;
         };
 
         let deps = expression.dependencies();
         if deps.intersects(Dependency::FEATURE) && !deps.intersects(Dependency::ELEVATION) {
-            error.message = "data expressions not supported".to_owned();
+            error.set(crate::error::diag_str!("invalid expression", "data expressions not supported"));
             return None;
         }
         if deps.intersects(Dependency::ZOOM) {
-            error.message = "zoom expressions not supported".to_owned();
+            error.set(crate::error::diag_str!("invalid expression", "zoom expressions not supported"));
             return None;
         }
 
         Some(ColorRampPropertyValue::new(Some(Arc::from(expression))))
     } else {
-        error.message = "color ramp must be an expression".to_owned();
+        error.set(crate::error::diag_str!("invalid expression", "color ramp must be an expression"));
         None
     }
 }

@@ -5,7 +5,6 @@
 // the next time it packs or uploads.
 
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
 
 use mln_gfx::gpu::Gpu;
 use mln_gfx::types::TexturePixelType;
@@ -20,6 +19,7 @@ use super::dynamic_texture::QueuedPixels;
 use super::dynamic_texture::{DynamicTexture, DynamicTextureBinId, TextureHandle};
 use crate::draw::context::Context;
 use crate::draw::store::Texture;
+use crate::exec::sync::mpsc::{Receiver, Sender, channel};
 use crate::image::image_store::{ImageMap, ImageType};
 use crate::text::atlas::{ImagePosition, ImagePositions, RectU16};
 use crate::text::glyph::{Glyph, GlyphID, GlyphMap, GlyphPosition, GlyphPositions};
@@ -222,7 +222,12 @@ impl DynamicTextureAtlas {
     pub(crate) fn retain(&mut self, lease: &AtlasLease, mut keep: impl FnMut(&BinUse) -> bool) -> AtlasLease {
         let mut texture_handles = Vec::new();
         let mut uses = Vec::new();
-        if let Some(page) = self.pages.iter_mut().chain(&mut self.dummies).find(|page| page.id == lease.page) {
+        let page = self
+            .pages
+            .iter_mut()
+            .find(|page| page.id == lease.page)
+            .or_else(|| self.dummies.iter_mut().find(|page| page.id == lease.page));
+        if let Some(page) = page {
             for (handle, bin_use) in lease.texture_handles.iter().zip(&lease.uses) {
                 if !keep(bin_use) {
                     continue;
@@ -270,17 +275,16 @@ impl DynamicTextureAtlas {
     /// positions too, and one without a bitmap has an empty rectangle.
     pub(crate) fn pack_glyphs(&mut self, glyphs: &GlyphMap) -> GlyphPage {
         self.free_released();
-        let drawn: Vec<(BinUse, &Arc<Glyph>)> = glyphs
-            .iter()
-            .flat_map(|(font_stack, glyphs)| {
-                glyphs.iter().filter_map(|(id, glyph)| {
-                    glyph
-                        .as_ref()
-                        .filter(|glyph| glyph.bitmap.valid())
-                        .map(|glyph| (BinUse::Glyph(*font_stack, *id), glyph))
-                })
-            })
-            .collect();
+        let mut drawn: Vec<(BinUse, &Arc<Glyph>)> = Vec::new();
+        for (&font_stack, font_glyphs) in glyphs {
+            for (&id, glyph) in font_glyphs {
+                if let Some(glyph) = glyph.as_ref()
+                    && glyph.bitmap.valid()
+                {
+                    drawn.push((BinUse::Glyph(font_stack, id), glyph));
+                }
+            }
+        }
         let (lease, texture_handles) = if drawn.is_empty() {
             (self.dummy_lease(TexturePixelType::Alpha), Vec::new())
         } else {
@@ -294,13 +298,15 @@ impl DynamicTextureAtlas {
                 true
             });
             let texture = &mut self.pages[index].texture;
-            for (tex_handle, (_, glyph)) in texture_handles.iter_mut().zip(&drawn) {
+            let mut rects = Vec::with_capacity(texture_handles.len());
+            let mut uses = Vec::with_capacity(drawn.len());
+            for (tex_handle, (bin_use, glyph)) in texture_handles.iter_mut().zip(drawn) {
                 if tex_handle.is_upload_needed() {
                     texture.upload_glyph(Arc::clone(glyph), PADDING, tex_handle);
                 }
+                rects.push(*tex_handle.rectangle());
+                uses.push(bin_use);
             }
-            let rects: Vec<RectU16> = texture_handles.iter().map(|handle| *handle.rectangle()).collect();
-            let uses = drawn.into_iter().map(|(bin_use, _)| bin_use).collect();
             (self.lease(&self.pages[index], texture_handles, uses), rects)
         };
 
@@ -334,11 +340,13 @@ impl DynamicTextureAtlas {
             let lease = self.dummy_lease(TexturePixelType::Rgba);
             return ImagePage { icons: positions.0, patterns: positions.1, lease };
         }
-        let images: Vec<(&Arc<StyleImage>, ImageType)> = icons
-            .values()
-            .map(|icon| (icon, ImageType::Icon))
-            .chain(patterns.values().map(|pattern| (pattern, ImageType::Pattern)))
-            .collect();
+        let mut images: Vec<(&Arc<StyleImage>, ImageType)> = Vec::with_capacity(icons.len() + patterns.len());
+        for icon in icons.values() {
+            images.push((icon, ImageType::Icon));
+        }
+        for pattern in patterns.values() {
+            images.push((pattern, ImageType::Pattern));
+        }
         let (index, mut texture_handles) = self.place(TexturePixelType::Rgba, |atlas, page, handles| {
             for (image, kind) in &images {
                 let Some(handle) = atlas.reserve_image(page, image, *kind) else {
@@ -501,14 +509,22 @@ impl DynamicTextureAtlas {
     /// Makes the pages' GPU textures and uploads what was queued for them.
     pub(crate) fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context) {
         self.free_released();
-        for page in self.pages.iter_mut().chain(&mut self.dummies) {
+        for page in &mut self.pages {
+            page.texture.upload(gpu, context);
+        }
+        for page in &mut self.dummies {
             page.texture.upload(gpu, context);
         }
     }
 
     /// The GPU texture of the page `page`, once the atlas uploaded it.
     pub(crate) fn page_texture(&self, page: PageId) -> Option<&Texture> {
-        self.pages.iter().chain(&self.dummies).find(|candidate| candidate.id == page)?.texture.texture()
+        let found = self
+            .pages
+            .iter()
+            .find(|candidate| candidate.id == page)
+            .or_else(|| self.dummies.iter().find(|candidate| candidate.id == page));
+        found?.texture.texture()
     }
 
     /// The pages, for tests.

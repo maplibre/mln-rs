@@ -49,9 +49,9 @@ pub(crate) fn build_crs<P: ProjectionPlugin>(plugin: P) -> Crs {
 pub(crate) fn map_register_error(err: RegisterError) -> PluginError {
     match err {
         RegisterError::Duplicate(name) => {
-            PluginError::already_exists(format!("projection '{name}' is already registered"))
+            PluginError::already_exists(crate::eng_msg!("projection '{name}' is already registered"))
         }
-        other => PluginError::invalid_argument(other.to_string()),
+        other => PluginError::invalid_argument(crate::eng_msg!("{other}")),
     }
 }
 

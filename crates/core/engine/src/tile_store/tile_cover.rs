@@ -306,20 +306,66 @@ pub(crate) fn covering_zoom_level(zoom: f64, round_zoom: bool, size: u16) -> i32
     if round_zoom { zoom.round() as i32 } else { zoom.floor() as i32 }
 }
 
+/// A quadtree node shared by globe, flat, and terrain tile covers.
+#[derive(Clone, Copy, Debug)]
+struct CoverNode {
+    zoom: u8,
+    x: u32,
+    y: u32,
+    wrap: i16,
+    fully_visible: bool,
+}
+
+fn init_cover_stack(wraps: bool) -> Vec<CoverNode> {
+    let mut stack = Vec::with_capacity(64);
+    let root = |wrap: i16| CoverNode { zoom: 0, x: 0, y: 0, wrap, fully_visible: false };
+    if wraps {
+        for i in 1..=3i16 {
+            stack.push(root(-i));
+            stack.push(root(i));
+        }
+    }
+    stack.push(root(0));
+    stack
+}
+
+fn push_cover_children(stack: &mut Vec<CoverNode>, node: CoverNode) {
+    for i in 0..4u32 {
+        stack.push(CoverNode {
+            zoom: node.zoom.wrapping_add(1),
+            x: (node.x << 1).wrapping_add(i & 1),
+            y: (node.y << 1).wrapping_add(i >> 1),
+            wrap: node.wrap,
+            fully_visible: node.fully_visible,
+        });
+    }
+}
+
+fn cover_node_aabb(node: CoverNode, scale: f64, min_z: f64, max_z: f64) -> Aabb {
+    if node.zoom == 0 {
+        let x0 = f64::from(node.wrap) * scale;
+        return Aabb::new(DVec3::new(x0, 0.0, min_z), DVec3::new(x0 + scale, scale, max_z));
+    }
+    let parent_size = scale / 2.0f64.powi(i32::from(node.zoom - 1));
+    let x0 = f64::from(node.wrap) * scale + f64::from(node.x >> 1) * parent_size;
+    let y0 = f64::from(node.y >> 1) * parent_size;
+    let quad = (((node.y & 1) << 1) | (node.x & 1)) as usize;
+    Aabb::new(DVec3::new(x0, y0, min_z), DVec3::new(x0 + parent_size, y0 + parent_size, max_z)).quadrant(quad)
+}
+
 /// The globe tile cover. Tiles are tested against the camera
 /// frustum in unit-sphere space with a convex bounding volume each, and
 /// against the horizon plane, so the far side of the planet loads nothing.
 mod globe {
-    use std::cmp::Ordering;
     use std::f64::consts::PI;
 
     use glam::{DVec3, DVec4, Vec4Swizzles};
+    use mln_style::constants;
     use mln_style::geometry::Point;
     use mln_style::range::Range;
     use mln_style::tile_id::CanonicalTileID;
-    use mln_style::{constants, sort};
 
-    use super::TileCoverParameters;
+    use super::{TileCoverParameters, finish_cover, init_cover_stack, push_cover_children};
     use crate::camera::VerticalPerspectiveProjection;
     use crate::geo::bounding_volumes::{Frustum, IntersectionResult};
     use crate::geo::projection::Projection;
@@ -351,14 +397,20 @@ mod globe {
         }
     }
 
-    fn passes(plane: &DVec4, point: &DVec3) -> bool {
-        plane.dot(point.extend(1.0)) >= 0.0
+    fn count_passing(points: &[DVec3], plane: &DVec4) -> usize {
+        let mut passed = 0;
+        for point in points {
+            if plane.dot(point.extend(1.0)) >= 0.0 {
+                passed += 1;
+            }
+        }
+        passed
     }
 
     fn intersects_frustum(volume: &ConvexVolume, frustum: &Frustum) -> IntersectionResult {
         let mut fully_inside = true;
         for plane in frustum.planes() {
-            let passed = volume.points().iter().filter(|point| passes(plane, point)).count();
+            let passed = count_passing(volume.points(), plane);
             if passed == 0 {
                 return IntersectionResult::Separate;
             }
@@ -370,8 +422,7 @@ mod globe {
             return IntersectionResult::Contains;
         }
         for plane in &volume.planes {
-            let passed = frustum.points().iter().filter(|point| passes(plane, point)).count();
-            if passed == 0 {
+            if count_passing(frustum.points(), plane) == 0 {
                 return IntersectionResult::Separate;
             }
         }
@@ -379,7 +430,7 @@ mod globe {
     }
 
     fn intersects_plane(volume: &ConvexVolume, plane: &DVec4) -> IntersectionResult {
-        let positive = volume.points().iter().filter(|point| passes(plane, point)).count();
+        let positive = count_passing(volume.points(), plane);
         if positive == volume.point_count {
             return IntersectionResult::Contains;
         }
@@ -411,6 +462,26 @@ mod globe {
             return DVec3::ZERO;
         }
         (n1.cross(n2) * -p0.w - n2.cross(n0) * p1.w - n0.cross(n1) * p2.w) / det
+    }
+
+    fn add_edge_points(
+        volume: &mut ConvexVolume,
+        edge: DVec4,
+        east: DVec4,
+        west: DVec4,
+        up: DVec4,
+        down: DVec4,
+        at_pole: bool,
+    ) {
+        if at_pole {
+            volume.add_point(three_plane_intersection(west, east, up));
+            volume.add_point(three_plane_intersection(west, east, down));
+        } else {
+            for side in [east, west] {
+                volume.add_point(three_plane_intersection(edge, side, up));
+                volume.add_point(three_plane_intersection(edge, side, down));
+            }
+        }
     }
 
     fn aabb_volume(min: DVec3, max: DVec3) -> ConvexVolume {
@@ -521,11 +592,8 @@ mod globe {
         extreme_count += 1;
         // The edge midpoint that bulges away from the center: the north edge
         // in the south hemisphere, the south edge in the north.
-        extremes[extreme_count] = if tile.y >= (1u32 << tile.z) / 2 {
-            to_sphere(extent / 2.0, 0.0, tile) * max_radius
-        } else {
-            to_sphere(extent / 2.0, extent, tile) * max_radius
-        };
+        extremes[extreme_count] =
+            to_sphere(extent / 2.0, if tile.y >= (1u32 << tile.z) / 2 { 0.0 } else { extent }, tile) * max_radius;
         extreme_count += 1;
         let extreme_span = &extremes[..extreme_count];
 
@@ -539,24 +607,8 @@ mod globe {
         let plane_west = axis_west.extend(0.0);
 
         let mut volume = ConvexVolume::new();
-        if tile.y == 0 {
-            volume.add_point(three_plane_intersection(plane_west, plane_east, plane_up));
-            volume.add_point(three_plane_intersection(plane_west, plane_east, plane_down));
-        } else {
-            volume.add_point(three_plane_intersection(plane_north, plane_east, plane_up));
-            volume.add_point(three_plane_intersection(plane_north, plane_east, plane_down));
-            volume.add_point(three_plane_intersection(plane_north, plane_west, plane_up));
-            volume.add_point(three_plane_intersection(plane_north, plane_west, plane_down));
-        }
-        if tile.y == last_row {
-            volume.add_point(three_plane_intersection(plane_west, plane_east, plane_up));
-            volume.add_point(three_plane_intersection(plane_west, plane_east, plane_down));
-        } else {
-            volume.add_point(three_plane_intersection(plane_south, plane_east, plane_up));
-            volume.add_point(three_plane_intersection(plane_south, plane_east, plane_down));
-            volume.add_point(three_plane_intersection(plane_south, plane_west, plane_up));
-            volume.add_point(three_plane_intersection(plane_south, plane_west, plane_down));
-        }
+        add_edge_points(&mut volume, plane_north, plane_east, plane_west, plane_up, plane_down, tile.y == 0);
+        add_edge_points(&mut volume, plane_south, plane_east, plane_west, plane_up, plane_down, tile.y == last_row);
         volume.planes = [plane_up, plane_down, plane_north, plane_south, plane_east, plane_west];
         volume
     }
@@ -587,15 +639,13 @@ mod globe {
         let corner_x = f64::from(tile.x) / scale;
         let corner_y = f64::from(tile.y) / scale;
         let mut smallest = 2.0;
-        smallest = f64::min(smallest, distance_to_tile_wrap_x(point_x, point_y, corner_x, corner_y, tile_size));
-        smallest = f64::min(
-            smallest,
-            distance_to_tile_wrap_x(point_x, point_y, corner_x + 0.5, -corner_y - tile_size, tile_size),
-        );
-        smallest = f64::min(
-            smallest,
-            distance_to_tile_wrap_x(point_x, point_y, corner_x + 0.5, 2.0 - corner_y - tile_size, tile_size),
-        );
+        for (cx, cy) in [
+            (corner_x, corner_y),
+            (corner_x + 0.5, -corner_y - tile_size),
+            (corner_x + 0.5, 2.0 - corner_y - tile_size),
+        ] {
+            smallest = f64::min(smallest, distance_to_tile_wrap_x(point_x, point_y, cx, cy, tile_size));
+        }
         smallest
     }
 
@@ -629,21 +679,6 @@ mod globe {
         overscaled_z: Option<u8>,
         ranges: Option<&ElevationRanges>,
     ) -> Vec<OverscaledTileID> {
-        #[derive(Clone, Copy, Debug)]
-        struct Node {
-            zoom: u8,
-            x: u32,
-            y: u32,
-            wrap: i16,
-            fully_visible: bool,
-        }
-
-        #[derive(Clone, Copy, Debug)]
-        struct ResultTile {
-            id: OverscaledTileID,
-            sqr_dist: f64,
-        }
-
         let transform = &state.view;
         let projection = transform.projection_data(&UnwrappedTileID::new(0, 0, 0));
         let Some(inverse) = projection.main_matrix.try_inverse() else {
@@ -728,9 +763,8 @@ mod globe {
         );
         let allowance = (f64::min(0.0, culling_elevation), f64::max(0.0, culling_elevation));
 
-        let mut stack: Vec<Node> = Vec::with_capacity(64);
-        let mut result: Vec<ResultTile> = Vec::with_capacity(64);
-        stack.push(Node { zoom: 0, x: 0, y: 0, wrap: 0, fully_visible: false });
+        let mut stack = init_cover_stack(false);
+        let mut result: Vec<(OverscaledTileID, f64)> = Vec::with_capacity(64);
 
         while let Some(mut node) = stack.pop() {
             let tile = CanonicalTileID::new(node.zoom, node.x, node.y);
@@ -774,41 +808,22 @@ mod globe {
                 // nominal zoom.
                 let dx = num_tiles * first_copy_center_x - 0.5 - f64::from(node.x);
                 let dy = num_tiles * center_coord[1] - 0.5 - f64::from(node.y);
-                result.push(ResultTile {
-                    id: OverscaledTileID::with_zxy(
+                result.push((
+                    OverscaledTileID::with_zxy(
                         if node.zoom == max_zoom { overscaled_zoom } else { node.zoom },
                         node.wrap,
                         node.zoom,
                         node.x,
                         node.y,
                     ),
-                    sqr_dist: dx * dx + dy * dy,
-                });
+                    dx * dx + dy * dy,
+                ));
                 continue;
             }
-            for i in 0..4u32 {
-                stack.push(Node {
-                    zoom: node.zoom + 1,
-                    x: (node.x << 1) + (i % 2),
-                    y: (node.y << 1) + (i >> 1),
-                    wrap: node.wrap,
-                    fully_visible: node.fully_visible,
-                });
-            }
+            push_cover_children(&mut stack, node);
         }
 
-        // The sort is stable: equally distant tiles, as around a pole, keep
-        // the order they were found in.
-        sort::sort_by(&mut result, |a, b| {
-            if a.sqr_dist < b.sqr_dist {
-                Ordering::Less
-            } else if b.sqr_dist < a.sqr_dist {
-                Ordering::Greater
-            } else {
-                Ordering::Equal
-            }
-        });
-        result.iter().map(|tile| tile.id).collect()
+        finish_cover(result)
     }
 
     pub(super) fn level_cover(
@@ -855,39 +870,9 @@ pub fn tile_cover(
     zoom_range: Range<u8>,
     overscaled_z: Option<u8>,
 ) -> Vec<OverscaledTileID> {
-    #[derive(Clone, Copy, Debug)]
-    struct Node {
-        aabb: Aabb,
-        zoom: u8,
-        x: u32,
-        y: u32,
-        wrap: i16,
-        fully_visible: bool,
-    }
-
-    #[derive(Clone, Copy, Debug)]
-    struct ResultTile {
-        id: OverscaledTileID,
-        sqr_dist: f64,
-    }
-
     if state.view.is_globe() {
         return globe::tile_cover(state, z, zoom_range, overscaled_z, None);
     }
-
-    let children_of = |node: &Node| -> Vec<Node> {
-        let mut children = vec![*node; 4];
-        for (i, child) in children.iter_mut().enumerate() {
-            let child_x = (node.x << 1).wrapping_add(i as u32 % 2);
-            let child_y = (node.y << 1).wrapping_add(i as u32 >> 1);
-
-            child.aabb = node.aabb.quadrant(i);
-            child.zoom = node.zoom.wrapping_add(1);
-            child.x = child_x;
-            child.y = child_y;
-        }
-        children
-    };
 
     let transform = &state.view;
     let num_tiles = 2.0f64.powf(f64::from(z));
@@ -937,20 +922,6 @@ pub fn tile_cover(
         * num_tiles;
     let (min_z, max_z) = (f64::min(0.0, culling_elevation), f64::max(0.0, culling_elevation));
 
-    let new_root_tile = |wrap: i16| -> Node {
-        Node {
-            aabb: Aabb::new(
-                DVec3::new(f64::from(wrap) * num_tiles, 0.0, min_z),
-                DVec3::new(f64::from(i32::from(wrap) + 1) * num_tiles, num_tiles, max_z),
-            ),
-            zoom: 0,
-            x: 0,
-            y: 0,
-            wrap,
-            fully_visible: false,
-        }
-    };
-
     // A tile that touches the view's edge is in it when its content
     // overflows. The frustum's planes land only to within a tiny fraction of
     // a pixel, so a touching tile grows by a sixteenth of one to reach them.
@@ -959,20 +930,8 @@ pub fn tile_cover(
     let culling_box = |aabb: &Aabb| Aabb::new(aabb.min - edge, aabb.max + edge);
 
     // Perform depth-first traversal on tile tree to find visible tiles
-    let mut stack: Vec<Node> = Vec::new();
-    let mut result: Vec<ResultTile> = Vec::new();
-    stack.reserve(128);
-
-    // World copies shall be rendered three times on both sides from closest to
-    // farthest, in a world that wraps
-    if transform.world().wraps() {
-        for i in 1..=3i16 {
-            stack.push(new_root_tile(-i));
-            stack.push(new_root_tile(i));
-        }
-    }
-
-    stack.push(new_root_tile(0));
+    let mut stack = init_cover_stack(transform.world().wraps());
+    let mut result: Vec<(OverscaledTileID, f64)> = Vec::new();
 
     let valid = transform.world().valid_world_box();
 
@@ -980,9 +939,10 @@ pub fn tile_cover(
         if !valid.overlaps_tile(node.zoom, node.x, node.y) {
             continue;
         }
+        let aabb = cover_node_aabb(node, num_tiles, min_z, max_z);
         // Use cached visibility information of ancestor nodes
         if !node.fully_visible {
-            let intersection = frustum.intersects(&culling_box(&node.aabb));
+            let intersection = frustum.intersects(&culling_box(&aabb));
 
             if intersection == IntersectionResult::Separate {
                 continue;
@@ -994,7 +954,7 @@ pub fn tile_cover(
         let should_split_tile = if state.tile_lod_mode == TileLodMode::Distance {
             // The camera's z is in other units than the box's, so a tile's
             // detail goes by its ground footprint.
-            let ground = Aabb::new(node.aabb.min.with_z(0.0), node.aabb.max.with_z(0.0));
+            let ground = Aabb::new(aabb.min.with_z(0.0), aabb.max.with_z(0.0));
             let cam_to_tile_mercator = ground.distance_xyz(camera_coord) / world_size;
             let distance_to_tile_mercator = cam_to_tile_mercator.length();
             let cos_pitch_to_tile = f64::max(0.0, cam_to_tile_mercator.z / distance_to_tile_mercator);
@@ -1004,7 +964,7 @@ pub fn tile_cover(
                 < cos_pitch_to_tile.powf(pitch_exponent) * camera_to_center_distance_mercator / state.tile_lod_scale
                     * nominal_scale
         } else {
-            let distance_xyz = node.aabb.distance_xyz(center_coord);
+            let distance_xyz = aabb.distance_xyz(center_coord);
 
             // We're using distance based heuristics to determine if a tile should
             // be split into quadrants or not. radiusOfMaxLvlLodInTiles defines that
@@ -1026,7 +986,7 @@ pub fn tile_cover(
             // Perform precise intersection test between the frustum and aabb.
             // This will cull < 1% false positives missed by the original test
             if node.fully_visible
-                || frustum.intersects_precise(&culling_box(&node.aabb), true) != IntersectionResult::Separate
+                || frustum.intersects_precise(&culling_box(&aabb), true) != IntersectionResult::Separate
             {
                 let id = OverscaledTileID::with_zxy(
                     if node.zoom == max_zoom { overscaled_zoom } else { node.zoom },
@@ -1040,23 +1000,14 @@ pub fn tile_cover(
                 let dx = f64::from(node.wrap) * num_tiles + f64::from(node.x) + 0.5 - coord_to_load_first[0];
                 let dy = f64::from(node.y) + 0.5 - coord_to_load_first[1];
 
-                result.push(ResultTile { id, sqr_dist: dx * dx + dy * dy });
+                result.push((id, dx * dx + dy * dy));
             }
         } else {
-            let children = children_of(&node);
-            stack.extend(children);
+            push_cover_children(&mut stack, node);
         }
     }
 
-    sort_by_distance(&mut result, |tile| tile.sqr_dist);
-
-    let mut ids = Vec::with_capacity(result.len());
-
-    for tile in &result {
-        ids.push(tile.id);
-    }
-
-    ids
+    finish_cover(result)
 }
 
 /// The cover of a view over terrain, and of every source while terrain
@@ -1077,15 +1028,6 @@ pub(crate) fn terrain_tile_cover(
     overscaled_z: Option<u8>,
     ranges: &ElevationRanges,
 ) -> Vec<OverscaledTileID> {
-    #[derive(Clone, Copy, Debug)]
-    struct Node {
-        zoom: u8,
-        x: u32,
-        y: u32,
-        wrap: i16,
-        fully_visible: bool,
-    }
-
     if state.view.is_globe() {
         return globe::tile_cover(state, z, zoom_range, overscaled_z, Some(ranges));
     }
@@ -1119,16 +1061,8 @@ pub(crate) fn terrain_tile_cover(
     let num_tiles = 2.0f64.powi(i32::from(z));
     let center_point = center_coord * num_tiles;
 
-    let mut stack: Vec<Node> = Vec::with_capacity(64);
+    let mut stack = init_cover_stack(transform.world().wraps());
     let mut result: Vec<(OverscaledTileID, f64)> = Vec::with_capacity(64);
-    let root = |wrap: i16| Node { zoom: 0, x: 0, y: 0, wrap, fully_visible: false };
-    if transform.world().wraps() {
-        for i in 1..=3i16 {
-            stack.push(root(-i));
-            stack.push(root(i));
-        }
-    }
-    stack.push(root(0));
 
     let valid = transform.world().valid_world_box();
 
@@ -1139,19 +1073,7 @@ pub(crate) fn terrain_tile_cover(
         let tile = CanonicalTileID::new(node.zoom, node.x, node.y);
         let (min_elevation, max_elevation) =
             ranges.range(tile).unwrap_or((f64::min(0.0, culling_elevation), f64::max(0.0, culling_elevation)));
-        let tiles_at_zoom = 2.0f64.powi(i32::from(node.zoom));
-        let aabb = Aabb::new(
-            DVec3::new(
-                f64::from(node.wrap) + f64::from(node.x) / tiles_at_zoom,
-                f64::from(node.y) / tiles_at_zoom,
-                min_elevation,
-            ),
-            DVec3::new(
-                f64::from(node.wrap) + (f64::from(node.x) + 1.0) / tiles_at_zoom,
-                (f64::from(node.y) + 1.0) / tiles_at_zoom,
-                max_elevation,
-            ),
-        );
+        let aabb = cover_node_aabb(node, 1.0, min_elevation, max_elevation);
 
         if !node.fully_visible {
             let intersection = frustum.intersects_box(&aabb);
@@ -1191,25 +1113,21 @@ pub(crate) fn terrain_tile_cover(
             ));
             continue;
         }
-        for i in 0..4u32 {
-            stack.push(Node {
-                zoom: node.zoom + 1,
-                x: (node.x << 1) + (i % 2),
-                y: (node.y << 1) + (i >> 1),
-                wrap: node.wrap,
-                fully_visible: node.fully_visible,
-            });
-        }
+        push_cover_children(&mut stack, node);
     }
 
-    sort_by_distance(&mut result, |tile| tile.1);
-    result.into_iter().map(|tile| tile.0).collect()
+    finish_cover(result)
 }
 
-/// Sorts `tiles` nearest first by `sqr_dist`. The sort is stable: equally
-/// distant tiles keep the order they were found in.
-fn sort_by_distance<T>(tiles: &mut [T], sqr_dist: impl Fn(&T) -> f64) {
-    sort::sort_by(tiles, |a, b| sqr_dist(a).total_cmp(&sqr_dist(b)));
+/// Sorts `tiles` nearest first by squared distance, preserving order on ties,
+/// and returns their IDs.
+fn finish_cover(mut tiles: Vec<(OverscaledTileID, f64)>) -> Vec<OverscaledTileID> {
+    sort::sort_by(&mut tiles, |a, b| a.1.total_cmp(&b.1));
+    let mut ids = Vec::with_capacity(tiles.len());
+    for (id, _) in tiles {
+        ids.push(id);
+    }
+    ids
 }
 
 #[must_use]

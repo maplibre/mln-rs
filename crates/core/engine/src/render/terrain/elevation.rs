@@ -12,6 +12,7 @@ use mln_style::geometry::Point;
 use mln_style::hash::HashMap;
 use mln_style::sort;
 use mln_style::tile_id::CanonicalTileID;
+#[cfg(not(target_family = "wasm"))]
 use smallvec::SmallVec;
 
 use crate::camera::{Elevation, TileCoordinate, TileProjector, VerticalPerspectiveProjection, View};
@@ -45,6 +46,11 @@ struct DrawnTileStamp {
     dem: Option<(OverscaledTileID, DemCoords, u64)>,
 }
 
+#[cfg(not(target_family = "wasm"))]
+type StampTiles = SmallVec<[DrawnTileStamp; 4]>;
+#[cfg(target_family = "wasm")]
+type StampTiles = Vec<DrawnTileStamp>;
+
 /// Identity of the subset of a [`TerrainElevation`] surface that overlaps one
 /// tile's sampled points, so adding or dropping distant terrain tiles does not
 /// invalidate unaffected tiles' cached ground heights.
@@ -53,7 +59,7 @@ pub(crate) struct TileGroundStamp {
     unpack: DemUnpack,
     exaggeration_bits: u32,
     valid_y_bits: (u64, u64),
-    tiles: SmallVec<[DrawnTileStamp; 4]>,
+    tiles: StampTiles,
 }
 
 /// A terrain tile as a frame drew it.
@@ -102,6 +108,12 @@ pub struct TerrainElevation {
 
 impl fmt::Debug for TerrainElevation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = self;
+            f.write_str("TerrainElevation")
+        }
+        #[cfg(not(target_family = "wasm"))]
         f.debug_struct("TerrainElevation")
             .field("tiles", &self.tiles.len())
             .field("unpack", &self.unpack)
@@ -130,11 +142,13 @@ impl TerrainElevation {
         unpack: DemUnpack,
         exaggeration: f32,
     ) -> TerrainElevation {
-        let drawn = cover.tiles.iter().map(|tile| (tile, true));
-        let tiles: Vec<DrawnTile> = drawn
-            .chain(cover.center.iter().map(|tile| (tile, false)))
-            .map(|(tile, drawn)| DrawnTile { id: tile.id, dem: drawn_dem(dem, tile.dem), drawn })
-            .collect();
+        let mut tiles = Vec::with_capacity(cover.tiles.len() + usize::from(cover.center.is_some()));
+        for tile in &cover.tiles {
+            tiles.push(DrawnTile { id: tile.id, dem: drawn_dem(dem, tile.dem), drawn: true });
+        }
+        if let Some(tile) = &cover.center {
+            tiles.push(DrawnTile { id: tile.id, dem: drawn_dem(dem, tile.dem), drawn: false });
+        }
         TerrainElevation::of_drawn(tiles, unpack, exaggeration, cover.world.clone())
     }
 
@@ -214,7 +228,7 @@ impl TerrainElevation {
         let qy0 = ((f64::from(tile.canonical.y) + f64::from(bounds.0[1]) / extent) / tiles).clamp(0.0, 1.0);
         let qy1 = ((f64::from(tile.canonical.y) + f64::from(bounds.1[1]) / extent) / tiles).clamp(0.0, 1.0);
 
-        let mut matched: SmallVec<[DrawnTileStamp; 4]> = SmallVec::new();
+        let mut matched: StampTiles = StampTiles::new();
         for drawn in self.tiles.iter().filter(|drawn| drawn.drawn) {
             let dtiles = (1u64 << drawn.id.canonical.z) as f64;
             let dx0 = f64::from(drawn.id.wrap) + f64::from(drawn.id.canonical.x) / dtiles;
@@ -239,13 +253,15 @@ impl TerrainElevation {
     /// This ground, with the DEM tiles with data that `dem`, the terrain's
     /// source's tiles, holds, drawn or not, for [`Elevation::clearance_at`].
     pub(crate) fn with_clearance(mut self, dem: Option<&SourceTiles>) -> TerrainElevation {
-        for slot in dem.into_iter().flat_map(SourceTiles::slots) {
-            let Some(data) = dem_contents(&slot.tile).map(DemContents::dem) else { continue };
-            let Ok(dim) = u32::try_from(data.dim) else { continue };
-            let id = slot.tile.id.canonical;
-            self.clearance.entry(id).or_insert_with(|| (Arc::clone(data.shared_image()), dim));
-            if !self.clearance_zooms.contains(&id.z) {
-                self.clearance_zooms.push(id.z);
+        if let Some(dem) = dem {
+            for slot in dem.slots() {
+                let Some(data) = dem_contents(&slot.tile).map(DemContents::dem) else { continue };
+                let Ok(dim) = u32::try_from(data.dim) else { continue };
+                let id = slot.tile.id.canonical;
+                self.clearance.entry(id).or_insert_with(|| (Arc::clone(data.shared_image()), dim));
+                if !self.clearance_zooms.contains(&id.z) {
+                    self.clearance_zooms.push(id.z);
+                }
             }
         }
         sort::sort_by(&mut self.clearance_zooms, |a, b| b.cmp(a));

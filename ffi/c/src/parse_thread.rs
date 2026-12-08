@@ -13,7 +13,7 @@ use std::cell::Cell;
 use std::sync::mpsc;
 
 #[cfg(not(target_family = "wasm"))]
-use parking_lot::Mutex;
+use mln_engine::exec::sync::Mutex;
 
 use crate::error::Error;
 
@@ -46,7 +46,7 @@ fn jobs() -> Result<mpsc::Sender<Job>, Error> {
                 job();
             }
         })
-        .map_err(|error| Error::failed(format!("the parse thread didn't start: {error}")))?;
+        .map_err(|error| crate::error::c_fmt!(Failed, "the parse thread didn't start: {error}"))?;
     *jobs = Some(sender.clone());
     Ok(sender)
 }
@@ -71,7 +71,7 @@ pub(crate) fn run<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) 
         let _ = reply.send(mln_engine::exec::panic::catch(work));
     });
     // The thread catches its jobs' panics, so it never ends.
-    let ended = || Error::failed("the parse thread ended");
+    let ended = || crate::error::c_err!(Failed, "the parse thread ended");
     jobs()?.send(job).map_err(|_| ended())?;
     match result.recv() {
         Ok(Ok(value)) => Ok(value),

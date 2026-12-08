@@ -15,11 +15,11 @@ pub(crate) fn decode_webp(data: &[u8]) -> Result<PremultipliedImage, Error> {
 }
 
 pub(crate) fn decode_webp_straight(data: &[u8]) -> Result<UnassociatedImage, Error> {
-    let invalid = |e: image_webp::DecodingError| Error::invalid_argument(format!("invalid WebP: {e}"));
+    let invalid = |e: image_webp::DecodingError| crate::eng_fmt!(InvalidArgument, "invalid WebP: {e}");
     let mut decoder = image_webp::WebPDecoder::new(Cursor::new(data)).map_err(invalid)?;
 
     let (width, height) = decoder.dimensions();
-    let too_large = || Error::invalid_argument("invalid WebP: image too large");
+    let too_large = || crate::eng_err!(InvalidArgument, "invalid WebP: image too large");
     // RGBA, with opaque alpha for images without alpha: an RGB image decodes
     // to the front of the RGBA one, which then widens its pixels in place.
     let bytes = (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4)).ok_or_else(too_large)?;

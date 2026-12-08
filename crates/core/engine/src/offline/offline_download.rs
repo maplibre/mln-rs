@@ -10,7 +10,6 @@
 // again only through a task.
 
 use std::collections::VecDeque;
-use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 use geo_types::Geometry;
@@ -18,7 +17,7 @@ use mln_style::Parser;
 use mln_style::collections::VecMap;
 use mln_style::crs::{WorldBox, WorldMapping};
 use mln_style::feature::Feature;
-use mln_style::hash::{HashMap, HashSet};
+use mln_style::hash::{Entry, HashMap, HashSet};
 use mln_style::i18n::glyph_range_is_entirely_locally_generated;
 use mln_style::layer::SourceKind;
 use mln_style::range::Range;

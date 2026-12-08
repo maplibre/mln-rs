@@ -6,7 +6,7 @@ use geo_types::{Coord, Geometry, LineString, MultiLineString, MultiPoint, MultiP
 use mln_style::feature::{Feature as TileFeature, PropertyMap, Value};
 
 use super::TileId;
-use super::geometry::{Feature, Geometry as VtGeometry, Line, Parts, Ring, Vertex};
+use super::geometry::{Feature, Geometry as VtGeometry, Line, Parts, Ring, Vertex, parts_into_vec};
 use crate::sources::geojson::TileFeatures;
 
 /// A tile's features.
@@ -57,33 +57,53 @@ impl Writer {
             VtGeometry::Points(points) => match points[..] {
                 [] => return,
                 [p] => Geometry::Point(Point(self.transform(p))),
-                _ => Geometry::MultiPoint(MultiPoint(points.iter().map(|&p| Point(self.transform(p))).collect())),
+                _ => {
+                    let mut out_pts = Vec::with_capacity(points.len());
+                    for &p in points {
+                        out_pts.push(Point(self.transform(p)));
+                    }
+                    Geometry::MultiPoint(MultiPoint(out_pts))
+                }
             },
             VtGeometry::Lines(lines) => {
-                let mut kept: Parts<(&Line, LineString<i16>)> = lines
-                    .iter()
-                    .filter(|line| line.length > self.tolerance)
-                    .map(|line| (line, self.line(line)))
-                    .collect();
+                let mut kept: Parts<LineString<i16>> = Parts::new();
+                let mut first_line = None;
+                for line in lines {
+                    if line.length > self.tolerance {
+                        if first_line.is_none() {
+                            first_line = Some(line);
+                        }
+                        kept.push(self.line(line));
+                    }
+                }
                 match kept.len() {
                     0 => return,
                     1 => {
-                        let (line, coords) = kept.swap_remove(0);
-                        if self.line_metrics {
+                        let Some(coords) = kept.pop() else { return };
+                        if self.line_metrics
+                            && let Some(line) = first_line
+                        {
                             properties = Arc::new(with_clip_range(&feature.properties, line));
                         }
                         Geometry::LineString(coords)
                     }
-                    _ => Geometry::MultiLineString(MultiLineString(kept.into_iter().map(|(_, l)| l).collect())),
+                    _ => Geometry::MultiLineString(MultiLineString(parts_into_vec(kept))),
                 }
             }
             VtGeometry::Polygons(polygons) => {
-                let mut polygons: Parts<Polygon<i16>> =
-                    polygons.iter().filter_map(|rings| self.polygon(rings)).collect();
-                match polygons.len() {
+                let mut kept: Parts<Polygon<i16>> = Parts::new();
+                for rings in polygons {
+                    if let Some(poly) = self.polygon(rings) {
+                        kept.push(poly);
+                    }
+                }
+                match kept.len() {
                     0 => return,
-                    1 => Geometry::Polygon(polygons.swap_remove(0)),
-                    _ => Geometry::MultiPolygon(MultiPolygon(polygons.into_vec())),
+                    1 => {
+                        let Some(poly) = kept.pop() else { return };
+                        Geometry::Polygon(poly)
+                    }
+                    _ => Geometry::MultiPolygon(MultiPolygon(parts_into_vec(kept))),
                 }
             }
         };
@@ -99,7 +119,13 @@ impl Writer {
 
     /// The points of `points` that matter more than the tolerance.
     fn kept(&self, points: &[Vertex]) -> Vec<Coord<i16>> {
-        points.iter().filter(|p| p.importance > self.sq_tolerance).map(|&p| self.transform(p)).collect()
+        let mut out = Vec::new();
+        for &p in points {
+            if p.importance > self.sq_tolerance {
+                out.push(self.transform(p));
+            }
+        }
+        out
     }
 
     fn line(&self, line: &Line) -> LineString<i16> {
@@ -108,13 +134,22 @@ impl Writer {
 
     /// The polygon of the rings larger than the tolerance, if any is.
     fn polygon(&self, rings: &[Ring]) -> Option<Polygon<i16>> {
-        let mut kept = rings.iter().enumerate().filter(|(_, ring)| ring.area > self.sq_tolerance).map(|(i, ring)| {
+        let mut exterior = None;
+        let mut interiors = Vec::new();
+        for (i, ring) in rings.iter().enumerate() {
+            if ring.area <= self.sq_tolerance {
+                continue;
+            }
             let mut coords = self.kept(&ring.points);
             rewind(&mut coords, i == 0);
-            LineString(coords)
-        });
-        let exterior = kept.next()?;
-        Some(Polygon::new(exterior, kept.collect()))
+            let line = LineString(coords);
+            if exterior.is_none() {
+                exterior = Some(line);
+            } else {
+                interiors.push(line);
+            }
+        }
+        Some(Polygon::new(exterior?, interiors))
     }
 }
 
@@ -124,8 +159,11 @@ impl Writer {
 /// them.
 fn with_clip_range(properties: &PropertyMap, line: &Line) -> PropertyMap {
     let mut properties = properties.clone();
-    properties.entry("mapbox_clip_start".to_owned()).or_insert(Value::Double(line.start / line.length));
-    properties.entry("mapbox_clip_end".to_owned()).or_insert(Value::Double(line.end / line.length));
+    for (key, value) in [("mapbox_clip_start", line.start / line.length), ("mapbox_clip_end", line.end / line.length)] {
+        if !properties.contains_key(key) {
+            properties.insert(key.to_owned(), Value::Double(value));
+        }
+    }
     properties
 }
 

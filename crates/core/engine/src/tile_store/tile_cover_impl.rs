@@ -1,6 +1,5 @@
 // Tile coordinates outside the `i64` range (or NaN) saturate (`as i64`).
 
-use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::iter::Peekable;
 
@@ -11,6 +10,7 @@ use mln_style::geo::LatLng;
 use mln_style::geometry::{FeatureType, Point, to_feature_type};
 use mln_style::math::clamp_f64;
 
+use crate::exec::sync::Fifo;
 use crate::geo::projection::Projection;
 use crate::tile::UnwrappedTileID;
 
@@ -245,7 +245,7 @@ fn scan_row(y: u64, active_bounds: &mut Bounds, is_closed: bool) -> Vec<TileSpan
         !(bound.current_point == bound.points.len() - 1 && bound.points[bound.current_point].y <= y1 as f64)
     });
     // Sort the X-extents of each crossing bound by x_min, x_max
-    tile_range.sort_by_key(|span| (span.xmin, span.xmax));
+    mln_style::sort::sort_by_key(&mut tile_range, |span| (span.xmin, span.xmax));
 
     tile_range
 }
@@ -481,7 +481,7 @@ fn clip_world_geometry(geom: &Geometry<f64>, valid: mln_style::crs::WorldBox, wr
     }
 }
 
-type TileSpans = VecDeque<(i64, i64)>;
+type TileSpans = Fifo<(i64, i64)>;
 
 /// Implements a modified scan-line algorithm to provide a streaming interface
 /// for tile cover on arbitrary shapes. A `BoundsMap` is generated from the

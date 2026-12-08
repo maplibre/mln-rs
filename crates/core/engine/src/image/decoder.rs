@@ -20,9 +20,6 @@ use crate::tile_store::raster::RasterImage;
 #[derive(Clone, Copy)]
 pub(crate) enum Source<'a> {
     Memory(&'a [u8]),
-    /// In a JS array.
-    #[cfg(target_family = "wasm")]
-    Host(&'a mln_wire::host_bytes::HostBytes),
 }
 
 impl<'a> Source<'a> {
@@ -33,9 +30,7 @@ impl<'a> Source<'a> {
             Payload::Bytes(bytes) => Some(Source::Memory(bytes)),
             Payload::Shared(bytes) => Some(Source::Memory(bytes)),
             #[cfg(target_family = "wasm")]
-            Payload::Host(bytes) => Some(Source::Host(bytes)),
-            #[cfg(target_family = "wasm")]
-            Payload::Bitmap(_) => None,
+            Payload::Host(_) | Payload::Bitmap(_) => None,
         }
     }
 
@@ -43,20 +38,11 @@ impl<'a> Source<'a> {
     fn kind(self) -> Option<ImageType> {
         match self {
             Source::Memory(bytes) => image_type(bytes),
-            #[cfg(target_family = "wasm")]
-            Source::Host(bytes) => {
-                let mut head = [0; 16];
-                let len = bytes.len().min(head.len());
-                let array = bytes.array()?;
-                array.subarray(0, len as u32).copy_to(&mut head[..len]);
-                image_type(&head[..len])
-            }
         }
     }
 
     /// The bytes in memory.
-    #[cfg(not(target_family = "wasm"))]
-    fn bytes(self) -> &'a [u8] {
+    pub(crate) fn bytes(self) -> &'a [u8] {
         match self {
             Source::Memory(bytes) => bytes,
         }

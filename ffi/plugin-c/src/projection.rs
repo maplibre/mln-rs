@@ -63,7 +63,7 @@ impl<P: ProjectionPlugin> GuestRegistration for ProjReg<P> {
     ) -> Result<GuestReply> {
         let (chunks, rem) = payload.as_chunks::<16>();
         if !rem.is_empty() {
-            return Err(abi_err(AbiError::InvalidPayloadStride { stride: 16, actual: payload.len() }));
+            return Err(abi_err(AbiError::invalid_payload_stride(16, payload.len())));
         }
         match op {
             GuestOp::ProjectionForward => {
@@ -123,7 +123,7 @@ impl<P: ProjectionPlugin> GuestRegistration for ProjReg<P> {
 
 pub(crate) fn register_projection<P: ProjectionPlugin>(host: HostClient, plugin: P) -> Result<()> {
     let desc = projection_desc_to_json(&plugin.desc());
-    let desc_json = mln_plugin_abi::encode_json(&desc).map_err(abi_err)?;
-    host.register(HostOp::RegisterProjection, &desc_json, Arc::new(ProjReg { plugin }))?;
+    let desc_bytes = mln_plugin_abi::encode_descriptor(&desc).map_err(abi_err)?;
+    host.register(HostOp::RegisterProjection, &desc_bytes, Arc::new(ProjReg { plugin }))?;
     Ok(())
 }

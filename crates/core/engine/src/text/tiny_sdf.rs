@@ -2,6 +2,7 @@
 // the Felzenszwalb/Huttenlocher distance transform paper
 // (https://cs.brown.edu/~pff/papers/dt-final.pdf).
 
+#[cfg(not(target_family = "wasm"))]
 use std::cell::Cell;
 
 use mln_style::bitmap::AlphaImage;
@@ -72,12 +73,18 @@ fn edt1d(line: &mut [f32], envelope: &mut Vec<Parabola>) {
 /// 2D Euclidean distance transform of `data`, `width` pixels wide, in place:
 /// squared along the columns, then the rows' square roots.
 fn edt(data: &mut [f32], width: usize, column: &mut Vec<f32>, envelope: &mut Vec<Parabola>) {
+    if width == 0 {
+        return;
+    }
+    let height = data.len() / width;
     for x in 0..width {
         column.clear();
-        column.extend(data[x..].iter().step_by(width));
+        for y in 0..height {
+            column.push(data[y * width + x]);
+        }
         edt1d(column, envelope);
-        for (pixel, &value) in data[x..].iter_mut().step_by(width).zip(column.iter()) {
-            *pixel = value;
+        for (y, &value) in column.iter().enumerate() {
+            data[y * width + x] = value;
         }
     }
     for row in data.chunks_exact_mut(width) {
@@ -97,6 +104,7 @@ pub struct SdfScratch {
     envelope: Vec<Parabola>,
 }
 
+#[cfg(not(target_family = "wasm"))]
 thread_local! {
     static SDF_SCRATCH: Cell<SdfScratch> = const {
         Cell::new(SdfScratch {
@@ -108,16 +116,34 @@ thread_local! {
     };
 }
 
+#[cfg(target_family = "wasm")]
+static SDF_SCRATCH: crate::exec::sync::LocalCell<SdfScratch> = crate::exec::sync::LocalCell::new(SdfScratch {
+    grid_outer: Vec::new(),
+    grid_inner: Vec::new(),
+    column: Vec::new(),
+    envelope: Vec::new(),
+});
+
 /// Turns an alpha raster into a signed distance field of the same size,
 /// reusing thread-local scratch buffers.
 #[must_use]
 pub fn transform_raster_to_sdf(raster_input: &AlphaImage, radius: f64, cutoff: f64) -> AlphaImage {
-    SDF_SCRATCH.with(|cell| {
-        let mut scratch = cell.take();
+    #[cfg(not(target_family = "wasm"))]
+    {
+        SDF_SCRATCH.with(|cell| {
+            let mut scratch = cell.take();
+            let sdf = transform_raster_to_sdf_with(raster_input, radius, cutoff, &mut scratch);
+            cell.set(scratch);
+            sdf
+        })
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let mut scratch = SDF_SCRATCH.take();
         let sdf = transform_raster_to_sdf_with(raster_input, radius, cutoff, &mut scratch);
-        cell.set(scratch);
+        SDF_SCRATCH.set(scratch);
         sdf
-    })
+    }
 }
 
 /// Turns an alpha raster into a signed distance field of the same size using

@@ -18,7 +18,6 @@ use crate::terrain::Terrain;
 use crate::types::VisibilityType;
 
 /// A change to a style, which [`Style::apply`](crate::Style::apply) makes.
-#[expect(clippy::large_enum_variant, reason = "an edit is made and applied at once, not stored")]
 pub enum Edit {
     /// Adds `layer` below the layer `before`, or on top when `before` is
     /// `None` or names no layer.
@@ -43,7 +42,10 @@ pub enum Edit {
     SetLayerProperty {
         layer: String,
         name: String,
+        #[cfg(not(target_family = "wasm"))]
         value: serde_json::Value,
+        #[cfg(target_family = "wasm")]
+        value: Value,
     },
     SetLayerFilter {
         layer: String,
@@ -71,7 +73,10 @@ pub enum Edit {
     /// that the registry's member of the name doesn't take.
     SetMember {
         name: String,
+        #[cfg(not(target_family = "wasm"))]
         value: serde_json::Value,
+        #[cfg(target_family = "wasm")]
+        value: Value,
     },
     /// Sets the style's default transition, its root `transition`.
     SetTransition(PropertyTransition),
@@ -138,8 +143,13 @@ impl Edit {
         change: impl FnOnce(&mut SourceData<T>) -> bool + Send + 'static,
     ) -> Edit {
         let update = move |source: &Source| {
+            let _ = kind;
             let Some(data) = SourceData::<T>::recover(source) else {
-                return Err(Error::invalid_argument(format!("source \"{}\" is not {kind}", source.id())));
+                return Err(Error::invalid_argument(crate::error::diag!(
+                    "invalid source",
+                    "source \"{}\" is not {kind}",
+                    source.id()
+                )));
             };
             let mut data = data.clone();
             Ok(change(&mut data).then(|| source.with_data(data)))

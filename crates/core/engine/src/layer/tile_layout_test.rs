@@ -1,6 +1,5 @@
 // A tile's layout in two stages, and the job that runs them.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use geo_types::{Geometry, LineString, Polygon};
@@ -208,12 +207,12 @@ fn dependencies_are_satisfied_once_each_is_answered() {
     .unwrap();
     let position = ImagePosition::new(RectU16::default(), &image);
     let answered = || Resolved {
-        glyphs: VecMap::from([(font_stack_hash(&stack), BTreeMap::from([(a, None)]))]),
+        glyphs: VecMap::from([(font_stack_hash(&stack), VecMap::from([(a, None)]))]),
         shaping: VecMap::from([(
             stack.clone(),
             VecMap::from([(
                 (GlyphFont::SYSTEM, TextOrientation::Horizontal),
-                BTreeMap::from([(text.clone(), Arc::default())]),
+                VecMap::from([(text.clone(), Arc::default())]),
             )]),
         )]),
         icons: [("icon".to_owned(), position.clone())].into_iter().collect(),

@@ -2,7 +2,10 @@
 
 use std::sync::Arc;
 
-use etagere::{AllocId, BucketedAtlasAllocator, size2};
+#[cfg(not(target_family = "wasm"))]
+use etagere::{AllocId, AtlasAllocator, size2};
+#[cfg(target_family = "wasm")]
+use mln_engine::draw::compact_atlas::{AllocId, AtlasAllocator};
 use mln_engine::draw::{Resources, Texture};
 use mln_engine::image::ImageStore;
 use mln_engine::text::atlas::{ImagePosition, RectU16};
@@ -10,7 +13,6 @@ use mln_gfx::gpu::TextureFormat;
 use mln_gfx::texture2d::SamplerState;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::geometry::Point;
-use mln_style::hash::HashMap;
 use mln_style::image::StyleImage;
 use mln_style::size::Size;
 
@@ -30,16 +32,34 @@ struct Pattern {
 /// A background layer's pattern images, packed into one texture, each with
 /// a padding that wraps it.
 pub(crate) struct PatternAtlas {
-    allocator: BucketedAtlasAllocator,
-    patterns: HashMap<String, Pattern>,
+    allocator: AtlasAllocator,
+    patterns: Vec<(String, Pattern)>,
     atlas_image: PremultipliedImage,
     texture: Option<Texture>,
     dirty: bool,
 }
 
+/// Copies `src` into `atlas` at `bin`, with 1-pixel wrapped padding on each side.
+fn blit_pattern(src: &PremultipliedImage, atlas: &mut PremultipliedImage, bin: RectU16) {
+    let x = u32::from(bin.x) + u32::from(PADDING);
+    let y = u32::from(bin.y) + u32::from(PADDING);
+    let w = src.size.width;
+    let h = src.size.height;
+    let copies = [
+        (0, 0, x, y, w, h),
+        (0, h.wrapping_sub(1), x, y - 1, w, 1),
+        (0, 0, x, y + h, w, 1),
+        (w.wrapping_sub(1), 0, x - 1, y, 1, h),
+        (0, 0, x + w, y, 1, h),
+    ];
+    for (sx, sy, dx, dy, cw, ch) in copies {
+        let _ = PremultipliedImage::copy(src, atlas, Point::new(sx, sy), Point::new(dx, dy), Size::new(cw, ch));
+    }
+}
+
 /// Clears `pattern` from the atlas's `image` and frees its bin in
 /// `allocator`.
-fn clear(image: &mut PremultipliedImage, allocator: &mut BucketedAtlasAllocator, pattern: &Pattern) {
+fn clear(image: &mut PremultipliedImage, allocator: &mut AtlasAllocator, pattern: &Pattern) {
     let b = pattern.position.padded_rect;
     let _ = PremultipliedImage::clear(
         image,
@@ -58,23 +78,31 @@ impl Default for PatternAtlas {
 impl PatternAtlas {
     #[must_use]
     pub(crate) fn new() -> Self {
+        #[cfg(not(target_family = "wasm"))]
+        let allocator = AtlasAllocator::new(size2(64, 64));
+        #[cfg(target_family = "wasm")]
+        let allocator = AtlasAllocator::new(64, 64);
         PatternAtlas {
-            allocator: BucketedAtlasAllocator::new(size2(64, 64)),
-            patterns: HashMap::default(),
+            allocator,
+            patterns: Vec::new(),
             atlas_image: PremultipliedImage::new(Size::new(0, 0)),
             texture: None,
             dirty: true,
         }
     }
 
+    fn contains(&self, id: &str) -> bool {
+        self.patterns.iter().any(|(k, _)| k == id)
+    }
+
     #[must_use]
     pub(crate) fn pattern(&self, id: &str) -> Option<ImagePosition> {
-        self.patterns.get(id).map(|pattern| pattern.position.clone())
+        self.patterns.iter().find(|(k, _)| k == id).map(|(_, pattern)| pattern.position.clone())
     }
 
     /// Packs the image `id` of `images` unless the atlas holds it.
     pub(crate) fn add(&mut self, id: &str, images: &ImageStore) {
-        if !self.patterns.contains_key(id)
+        if !self.contains(id)
             && let Some(image) = images.image(id)
         {
             self.add_pattern(image);
@@ -84,18 +112,21 @@ impl PatternAtlas {
     /// Drops the patterns whose images `images` no longer has, or has
     /// replaced since they were packed.
     pub(crate) fn remove_stale(&mut self, images: &ImageStore) {
-        let PatternAtlas { allocator, patterns, atlas_image, .. } = self;
-        patterns.retain(|id, pattern| {
-            let current = images.image(id).is_some_and(|image| Arc::ptr_eq(image, &pattern.image));
-            if !current {
-                clear(atlas_image, allocator, pattern);
+        let mut i = 0;
+        while i < self.patterns.len() {
+            let current =
+                images.image(&self.patterns[i].0).is_some_and(|image| Arc::ptr_eq(image, &self.patterns[i].1.image));
+            if current {
+                i += 1;
+            } else {
+                let (_, pattern) = self.patterns.swap_remove(i);
+                clear(&mut self.atlas_image, &mut self.allocator, &pattern);
             }
-            current
-        });
+        }
     }
 
     pub(crate) fn add_pattern(&mut self, image: &Arc<StyleImage>) -> Option<ImagePosition> {
-        if self.patterns.contains_key(&image.id) {
+        if self.contains(&image.id) {
             return None;
         }
         let width = u16::try_from(image.image.size.width).ok()?.checked_add(PADDING * 2)?;
@@ -105,71 +136,97 @@ impl PatternAtlas {
 
         let size = self.pixel_size();
         self.atlas_image.resize(size);
-
-        let src = &image.image;
-        let x = u32::from(bin.x) + u32::from(PADDING);
-        let y = u32::from(bin.y) + u32::from(PADDING);
-        let w = src.size.width;
-        let h = src.size.height;
-
-        let atlas = &mut self.atlas_image;
-        let _ = PremultipliedImage::copy(src, atlas, Point::new(0, 0), Point::new(x, y), Size::new(w, h));
-
-        // Add 1 pixel wrapped padding on each side of the image.
-        let _ = PremultipliedImage::copy(
-            src,
-            atlas,
-            Point::new(0, h.wrapping_sub(1)),
-            Point::new(x, y - 1),
-            Size::new(w, 1),
-        ); // T
-        let _ = PremultipliedImage::copy(src, atlas, Point::new(0, 0), Point::new(x, y + h), Size::new(w, 1)); // B
-        let _ = PremultipliedImage::copy(
-            src,
-            atlas,
-            Point::new(w.wrapping_sub(1), 0),
-            Point::new(x - 1, y),
-            Size::new(1, h),
-        ); // L
-        let _ = PremultipliedImage::copy(src, atlas, Point::new(0, 0), Point::new(x + w, y), Size::new(1, h)); // R
+        blit_pattern(&image.image, &mut self.atlas_image, bin);
 
         self.dirty = true;
 
         let position = ImagePosition::new(bin, image);
         let pattern = Pattern { alloc_id, position: position.clone(), image: Arc::clone(image) };
-        self.patterns.insert(image.id.clone(), pattern);
+        self.patterns.push((image.id.clone(), pattern));
         Some(position)
     }
 
     #[must_use]
     pub(crate) fn pixel_size(&self) -> Size {
-        let size = self.allocator.size();
-        Size::new(size.width as u32, size.height as u32)
+        #[cfg(not(target_family = "wasm"))]
+        let (w, h) = {
+            let size = self.allocator.size();
+            (size.width as u32, size.height as u32)
+        };
+        #[cfg(target_family = "wasm")]
+        let (w, h) = {
+            let (w, h) = self.allocator.size();
+            (u32::from(w), u32::from(h))
+        };
+        Size::new(w, h)
     }
 
-    /// Allocates a `width` × `height` bin, growing the atlas until it fits:
-    /// each step doubles the shorter side (the width when they're equal),
-    /// or grows a side the bin is longer than to twice the bin's. The bin is
-    /// at the corner of its allocation, which can be larger.
+    /// Allocates a `width` × `height` bin, growing and repacking the atlas
+    /// until it fits: each step doubles the shorter side (the width when
+    /// they're equal), or grows a side the bin is longer than to twice the
+    /// bin's.
     fn allocate(&mut self, width: u16, height: u16) -> Option<(AllocId, RectU16)> {
+        let try_alloc = |alloc: &mut AtlasAllocator, w: u16, h: u16| -> Option<(AllocId, RectU16)> {
+            #[cfg(not(target_family = "wasm"))]
+            {
+                let a = alloc.allocate(size2(i32::from(w), i32::from(h)))?;
+                Some((a.id, RectU16 { x: a.rectangle.min.x as u16, y: a.rectangle.min.y as u16, w, h }))
+            }
+            #[cfg(target_family = "wasm")]
+            {
+                let (id, x, y) = alloc.allocate(w, h)?;
+                Some((id, RectU16 { x, y, w, h }))
+            }
+        };
+        if let Some(hit) = try_alloc(&mut self.allocator, width, height) {
+            return Some(hit);
+        }
+        let cur = self.pixel_size();
+        let (mut cur_w, mut cur_h) = (cur.width as i32, cur.height as i32);
         let (w, h) = (i32::from(width), i32::from(height));
+        let mut packed = Vec::new();
         loop {
-            if let Some(allocation) = self.allocator.allocate(size2(w, h)) {
-                let min = allocation.rectangle.min;
-                return Some((allocation.id, RectU16 { x: min.x as u16, y: min.y as u16, w: width, h: height }));
+            let (mut grown_w, mut grown_h) = (cur_w, cur_h);
+            if cur_w <= cur_h || w > cur_w {
+                grown_w = w.max(cur_w) * 2;
             }
-            let size = self.allocator.size();
-            let mut grown = size;
-            if size.width <= size.height || w > size.width {
-                grown.width = w.max(size.width) * 2;
+            if cur_h < cur_w || h > cur_h {
+                grown_h = h.max(cur_h) * 2;
             }
-            if size.height < size.width || h > size.height {
-                grown.height = h.max(size.height) * 2;
-            }
-            if grown.width >= i32::from(u16::MAX) || grown.height >= i32::from(u16::MAX) {
+            if grown_w >= i32::from(u16::MAX) || grown_h >= i32::from(u16::MAX) {
                 return None;
             }
-            self.allocator.grow(grown);
+            cur_w = grown_w;
+            cur_h = grown_h;
+            #[cfg(not(target_family = "wasm"))]
+            let mut next = AtlasAllocator::new(size2(cur_w, cur_h));
+            #[cfg(target_family = "wasm")]
+            let mut next = AtlasAllocator::new(cur_w as u16, cur_h as u16);
+            packed.clear();
+            let mut fit = true;
+            for (_, p) in &self.patterns {
+                let r = p.position.padded_rect;
+                let Some(alloc) = try_alloc(&mut next, r.w, r.h) else {
+                    fit = false;
+                    break;
+                };
+                packed.push(alloc);
+            }
+            if !fit {
+                continue;
+            }
+            let Some(allocation) = try_alloc(&mut next, width, height) else {
+                continue;
+            };
+            let mut atlas = PremultipliedImage::new(Size::new(cur_w as u32, cur_h as u32));
+            for ((_, p), &(alloc_id, bin)) in self.patterns.iter_mut().zip(&packed) {
+                blit_pattern(&p.image.image, &mut atlas, bin);
+                p.alloc_id = alloc_id;
+                p.position = ImagePosition::new(bin, &p.image);
+            }
+            self.allocator = next;
+            self.atlas_image = atlas;
+            return Some(allocation);
         }
     }
 
@@ -187,7 +244,7 @@ impl PatternAtlas {
         let image = &self.atlas_image;
         let size = mln_gfx::Size::new(image.size.width, image.size.height);
         if let Err(error) = res.write_texture(texture, &image.data, size) {
-            res.fail(format!("Uploading the pattern atlas failed: {error}"));
+            res.fail(crate::builtins_msg!("Uploading the pattern atlas failed: {error}"));
         }
         self.dirty = false;
     }

@@ -9,8 +9,9 @@
 
 mod reproject;
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
+#[cfg(not(target_family = "wasm"))]
 use geojson::GeoJson;
 pub use reproject::features_to_world;
 
@@ -116,7 +117,7 @@ impl std::fmt::Debug for GeoJSONOptions {
 impl GeoJSONOptions {
     /// The default options, as one shared instance.
     pub fn default_options() -> Arc<GeoJSONOptions> {
-        static OPTIONS: OnceLock<Arc<GeoJSONOptions>> = OnceLock::new();
+        static OPTIONS: crate::once::OnceCell<Arc<GeoJSONOptions>> = crate::once::OnceCell::new();
         Arc::clone(OPTIONS.get_or_init(|| Arc::new(GeoJSONOptions::default())))
     }
 }
@@ -126,7 +127,14 @@ pub struct GeoJsonSourceType;
 
 /// GeoJSON that the style gives as a source's `data`, or why it isn't
 /// GeoJSON, which fails the source as it loads rather than the style.
+#[cfg(not(target_family = "wasm"))]
 pub type InlineGeoJson = Arc<Result<GeoJson, String>>;
+
+/// GeoJSON that the style gives as a source's `data` on `wasm32`, stored
+/// directly as [`ParsedGeoJson`](crate::feature::geojson::ParsedGeoJson) to
+/// avoid linking `geojson::GeoJson` / `serde_json::Map`.
+#[cfg(target_family = "wasm")]
+pub type InlineGeoJson = Arc<Result<crate::feature::geojson::ParsedGeoJson, String>>;
 
 /// A GeoJSON source's options.
 #[derive(Clone, Debug)]

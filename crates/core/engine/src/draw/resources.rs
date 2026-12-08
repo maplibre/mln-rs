@@ -258,7 +258,7 @@ impl Device {
     /// Logs `message`, why something of the frame being encoded failed on
     /// the GPU, and keeps it as the frame's failure unless one came first.
     pub(crate) fn fail(&mut self, message: String) {
-        tracing::error!(target: log_target::RENDER, error = message, "A GPU operation of the frame failed");
+        crate::log_error!(target: log_target::RENDER, error = message, "A GPU operation of the frame failed");
         self.failure.get_or_insert(message);
     }
 
@@ -296,24 +296,6 @@ impl Device {
         let buffer = self.allocate(gpu, usage, size)?;
         write_bytes(gpu, &buffer, 0, data)?;
         buffer::count_write(&mut self.stats, usage, data.len(), false);
-        Ok(buffer)
-    }
-
-    /// A buffer of `usage` holding the bytes of `data`, written from the JS
-    /// array they're in.
-    #[cfg(target_family = "wasm")]
-    pub(crate) fn buffer_from_host(
-        &mut self,
-        gpu: &mut dyn Gpu,
-        usage: BufferUsage,
-        data: &mln_wire::host_bytes::HostBytes,
-    ) -> Result<Buffer, GpuError> {
-        let buffer = self.allocate(gpu, usage, data.len())?;
-        if !data.is_empty()
-            && let Some(array) = data.array()
-        {
-            gpu.write_buffer_from_host(buffer.id(), 0, &array)?;
-        }
         Ok(buffer)
     }
 
@@ -364,7 +346,7 @@ impl Device {
         let usage = if storage { BufferUsage::Storage } else { BufferUsage::Uniform };
         if let Some(buffer) = slot.as_ref().filter(|buffer| buffer.usage() == usage && buffer.size() >= data.len()) {
             if let Err(error) = self.write(gpu, buffer, data) {
-                self.fail(format!("Writing a buffer failed: {error}"));
+                self.fail(crate::eng_msg!("Writing a buffer failed: {error}"));
             }
             return false;
         }
@@ -376,7 +358,7 @@ impl Device {
         *slot = match self.buffer_of_size(gpu, usage, data, size) {
             Ok(buffer) => Some(buffer),
             Err(error) => {
-                self.fail(format!("Making a buffer failed: {error}"));
+                self.fail(crate::eng_msg!("Making a buffer failed: {error}"));
                 None
             }
         };
@@ -433,11 +415,11 @@ pub(crate) fn attachment_bytes(size: Size, format: TextureFormat) -> u64 {
 /// buffer from there.
 fn write_bytes(gpu: &mut dyn Gpu, buffer: &Buffer, offset: usize, data: &[u8]) -> Result<(), GpuError> {
     if !offset.is_multiple_of(4) || offset.checked_add(data.len()).is_none_or(|end| end > buffer.size()) {
-        return Err(GpuError::Invalid(format!(
+        return Err(crate::eng_gpu_invalid!(
             "a write of {} bytes at {offset} to a buffer of {}",
             data.len(),
             buffer.size()
-        )));
+        ));
     }
     if data.is_empty() {
         return Ok(());
@@ -517,6 +499,6 @@ impl Resources<'_> {
     /// The rendering stats so far.
     #[must_use]
     pub fn test_rendering_stats(&mut self) -> RenderingStats {
-        self.context.rendering_stats().clone()
+        *self.context.rendering_stats()
     }
 }
