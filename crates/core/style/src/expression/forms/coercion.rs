@@ -365,7 +365,7 @@ pub(crate) struct Coercion {
 
 impl Coercion {
     pub(crate) fn new_expr(ty: Type, inputs: Vec<Expr>) -> Expr {
-        assert!(!inputs.is_empty(), "Coercion without inputs");
+        debug_assert!(!inputs.is_empty(), "Coercion without inputs");
         // A coercion to an image adds no image dependency: only an `image`
         // expression reads the available images.
         Expr::new(Node::Coercion(Box::new(Coercion { ty, inputs: inputs.into() })))

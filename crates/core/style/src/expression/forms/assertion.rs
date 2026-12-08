@@ -31,7 +31,7 @@ fn assertion_type(name: &str) -> Option<Type> {
 
 impl Assertion {
     pub(crate) fn new_expr(ty: Type, inputs: Vec<Expr>) -> Expr {
-        assert!(!inputs.is_empty(), "Assertion without inputs");
+        debug_assert!(!inputs.is_empty(), "Assertion without inputs");
         let typed = inputs.iter().map(|input| input.ty() == ty).collect();
         Expr::new(Node::Assertion(Box::new(Assertion { ty, inputs: inputs.into(), typed })))
     }

@@ -1,6 +1,6 @@
 use super::parse_expression;
 use crate::expression::value::Value;
-use crate::expression::{EvaluationContext, GlobalStateMap, evaluate_feature_with_context};
+use crate::expression::{EvaluationContext, EvaluationError, GlobalStateMap, evaluate_feature_with_context};
 use crate::feature::{Feature, FeatureState, Value as FeatureValue};
 use crate::font_face::{FontFace, FontFaces};
 use crate::tile_id::CanonicalTileID;
@@ -138,5 +138,19 @@ fn typed_fast_paths_match_value_evaluation_across_feature_and_state() {
         assert_eq!(value_result, Ok(expected.clone()), "{json}");
         let typed_result = crate::expression::with_geojson_feature(&feature, params, |cx| expr.evaluate_typed(cx));
         assert_eq!(typed_result, Ok(expected), "typed mismatch for {json}");
+    }
+}
+
+/// An `error` fits where any type is expected, so it reaches the forms that
+/// check their inputs' types.
+#[test]
+fn an_error_typed_input_parses_and_evaluates_to_its_error() {
+    for json in [
+        serde_json::json!(["step", ["error", "x"], 0, 1, 1]),
+        serde_json::json!(["interpolate", ["linear"], ["error", "x"], 0, 0, 1, 1]),
+        serde_json::json!(["at", 0, ["error", "x"]]),
+    ] {
+        let expression = parse_expression(&json).unwrap();
+        assert_eq!(expression.evaluate(&EvaluationContext::default()), Err(EvaluationError::new("x")), "{json}");
     }
 }

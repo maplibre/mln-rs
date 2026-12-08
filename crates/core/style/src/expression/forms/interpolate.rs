@@ -453,6 +453,5 @@ pub(crate) fn create_interpolate(
             return None;
         }
     };
-    assert_eq!(input.ty(), Type::Number);
     Some(Expr::new(Node::Interpolate(Box::new(Interpolate { ty, interpolator, color_space, input, stops, output }))))
 }

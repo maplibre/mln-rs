@@ -129,13 +129,18 @@ pub fn gt(lhs: Expr, rhs: Expr) -> Expr {
     Comparison::new_expr(CmpOp::Gt, lhs, rhs, None)
 }
 
+/// A `step` expression of two outputs, or `None` when the input isn't a
+/// number.
 #[must_use]
-pub fn step(input: Expr, output0: Expr, input1: f64, output1: Expr) -> Expr {
+pub fn step(input: Expr, output0: Expr, input1: f64, output1: Expr) -> Option<Expr> {
+    if input.ty() != Type::Number {
+        return None;
+    }
     let ty = output0.ty();
     let mut stops = Stops::new();
     stops.insert_or_assign(f64::NEG_INFINITY, output0);
     stops.insert_or_assign(input1, output1);
-    Step::new_expr(ty, input, stops)
+    Some(Step::new_expr(ty, input, stops))
 }
 
 #[must_use]
@@ -181,8 +186,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn interpolate_rejects_a_non_number_input() {
-        let stops = vec![(0.0, literal(Value::Number(1.0)))];
-        assert!(interpolate(linear(), literal_str("x"), stops).is_none());
+    fn curves_reject_a_non_number_input() {
+        let one = || literal(Value::Number(1.0));
+        assert!(step(literal_str("x"), one(), 1.0, one()).is_none());
+        assert!(interpolate(linear(), literal_str("x"), vec![(0.0, one())]).is_none());
     }
 }
