@@ -29,6 +29,10 @@ impl GestureCamera for Map {
         self.projection().lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).ok()
     }
 
+    fn camera_for_box(&self, a: ScreenCoordinate, b: ScreenCoordinate) -> Option<(LatLng, f64)> {
+        self.projection().camera_for_box(a, b)
+    }
+
     fn apply_camera_delta(&mut self, delta: &CameraDelta) {
         if let Err(error) = self.apply_camera_delta(delta) {
             tracing::warn!(target: log_target::GENERAL, error = %error, "A gesture's camera delta failed");

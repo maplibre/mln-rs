@@ -24,6 +24,21 @@ pub trait GestureCamera {
     /// [`zoom_range`]).
     fn zoom_range(&self) -> Range<f64>;
     fn lat_lng_for_pixel(&self, pixel: ScreenCoordinate) -> Option<LatLng>;
+    /// The `(center, zoom)` that fits the screen box from `a` to `b` (logical
+    /// pixels, y down) in the viewport, or `None` when the box is degenerate or
+    /// covers no visible ground (such as a box drawn in the sky).
+    fn camera_for_box(&self, a: ScreenCoordinate, b: ScreenCoordinate) -> Option<(LatLng, f64)> {
+        let width = (b.x - a.x).abs();
+        let height = (b.y - a.y).abs();
+        if width < 1.0 || height < 1.0 {
+            return None;
+        }
+        let center = self.lat_lng_for_pixel(ScreenCoordinate::new(f64::midpoint(a.x, b.x), f64::midpoint(a.y, b.y)))?;
+        let Size { width: vw, height: vh } = self.viewport();
+        let zoom_delta = (f64::from(vw) / width).min(f64::from(vh) / height).log2();
+        let current_zoom = self.camera().zoom.unwrap_or(0.0);
+        zoom_delta.is_finite().then_some((center, current_zoom + zoom_delta))
+    }
     /// Applies a delta as [`Map::apply_camera_delta`](crate::map::Map::apply_camera_delta)
     /// does. The recognizer only sends valid deltas.
     fn apply_camera_delta(&mut self, delta: &CameraDelta);

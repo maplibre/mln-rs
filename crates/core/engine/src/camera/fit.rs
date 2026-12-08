@@ -3,10 +3,13 @@
 use glam::{DMat4, DVec3};
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
+use mln_style::geometry::Point;
 use mln_style::types::{ProjectionDefinition, ProjectionType};
 
-use crate::camera::transform::Transform;
-use crate::camera::{CameraOptions, VerticalPerspectiveProjection, scale_zoom, zoom_scale};
+use crate::camera::map_projection::lat_lng_for_pixel;
+use crate::camera::transform::{Transform, flip_y};
+use crate::camera::view::max_mercator_horizon_angle;
+use crate::camera::{CameraOptions, Elevation, VerticalPerspectiveProjection, View, scale_zoom, zoom_scale};
 use crate::geo::projection::Projection;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::log_target;
@@ -416,4 +419,362 @@ fn globe_bounds(transform: &Transform) -> Result<LatLngBounds, Error> {
         east = 180.0;
     }
     Ok(LatLngBounds::hull(LatLng::new(south, west)?, LatLng::new(north, east)?))
+}
+
+/// Maximum forward ground reach (in multiples of `camera_to_center_distance`)
+/// included when clipping a tilted box-zoom rectangle against the horizon.
+/// Unclipped everywhere at 0°–60° pitch; prevents extreme 75°–85° horizon boxes
+/// from stretching tens of thousands of ground pixels.
+const BOX_MAX_GROUND_REACH: f64 = 4.0;
+
+/// Computes the target `(center, zoom)` that fits the screen-space box from
+/// `a` to `b` (logical pixels, y down) into the padded viewport of `view` at
+/// its current bearing, pitch, and roll, over `ground` when terrain is drawn.
+///
+/// Returns `None` for degenerate boxes (< 1 px) or boxes that cover no visible
+/// ground (such as a box drawn entirely in the sky above the horizon or off
+/// the globe).
+#[must_use]
+pub(crate) fn camera_for_box(
+    view: &View,
+    ground: Option<&dyn Elevation>,
+    a: ScreenCoordinate,
+    b: ScreenCoordinate,
+) -> Option<(LatLng, f64)> {
+    let size = view.size();
+    if size.is_empty() || !a.x.is_finite() || !a.y.is_finite() || !b.x.is_finite() || !b.y.is_finite() {
+        return None;
+    }
+    let (x0, x1) = (a.x.min(b.x), a.x.max(b.x));
+    let (y0, y1) = (a.y.min(b.y), a.y.max(b.y));
+    if x1 - x0 < 1.0 || y1 - y0 < 1.0 {
+        return None;
+    }
+
+    let padding = view.padding();
+    let mut vw = f64::from(size.width) - padding.left - padding.right;
+    let mut vh = f64::from(size.height) - padding.top - padding.bottom;
+    if vw <= 0.0 || vh <= 0.0 {
+        vw = f64::from(size.width);
+        vh = f64::from(size.height);
+    }
+
+    if view.is_globe() {
+        return camera_for_box_globe(view, ground, [x0, x1, y0, y1], (vw, vh));
+    }
+
+    let (sin_p, cos_p) = view.pitch().sin_cos();
+    if view.params().axonometric || sin_p.abs() < 1e-9 {
+        let mid = ScreenCoordinate::new(f64::midpoint(x0, x1), f64::midpoint(y0, y1));
+        if !view.has_lat_lng_at(&flip_y(view, &mid), view.center_altitude()) {
+            return None;
+        }
+        let center = lat_lng_for_pixel(view, ground, &mid, WrapMode::Unwrapped).ok()?;
+        let zoom_delta = (vw / (x1 - x0)).min(vh / (y1 - y0)).log2();
+        return zoom_delta.is_finite().then_some((center, view.zoom() + zoom_delta));
+    }
+
+    let d = 0.5 * f64::from(size.height) / (view.perspective_fov() / 2.0).tan();
+    let padded_center = padding.center_in(size);
+    let (sin_psi, cos_psi) = (view.roll() - view.north_orientation_angle()).sin_cos();
+    let to_unrolled = |p: ScreenCoordinate| {
+        let sx = p.x - padded_center.x;
+        let sy = padded_center.y - p.y;
+        (sx * cos_psi + sy * sin_psi, -sx * sin_psi + sy * cos_psi)
+    };
+    let to_screen = |u: f64, v: f64| {
+        let sx = u * cos_psi - v * sin_psi;
+        let sy = u * sin_psi + v * cos_psi;
+        ScreenCoordinate::new(padded_center.x + sx, padded_center.y - sy)
+    };
+
+    // Clip the box polygon in unrolled screen space against the visible ground
+    // below the horizon (and within `BOX_MAX_GROUND_REACH * d`).
+    let v_far = d * (max_mercator_horizon_angle() - view.pitch()).tan() * 0.95;
+    let v_reach = d * (BOX_MAX_GROUND_REACH * cos_p) / (BOX_MAX_GROUND_REACH * sin_p + 1.0);
+    let v_limit = v_far.min(v_reach);
+
+    let screen_corners = [
+        ScreenCoordinate::new(x0, y0),
+        ScreenCoordinate::new(x1, y0),
+        ScreenCoordinate::new(x1, y1),
+        ScreenCoordinate::new(x0, y1),
+    ];
+    let unrolled_corners = screen_corners.map(to_unrolled);
+    let clipped = clip_polygon_v_le(&unrolled_corners, v_limit);
+
+    let mut ground_points = Vec::with_capacity(5);
+    if clipped.len() >= 3 {
+        let (mut u_min, mut u_max) = (f64::INFINITY, f64::NEG_INFINITY);
+        let (mut v_min, mut v_max) = (f64::INFINITY, f64::NEG_INFINITY);
+        for &(u, v) in &clipped {
+            u_min = u_min.min(u);
+            u_max = u_max.max(u);
+            v_min = v_min.min(v);
+            v_max = v_max.max(v);
+        }
+        if u_max - u_min < 1.0 && v_max - v_min < 1.0 {
+            return None;
+        }
+        let center_alt = view.center_altitude();
+        for &(u, v) in &clipped {
+            let pt_yup = flip_y(view, &to_screen(u, v));
+            if let Some(hit) = ground.and_then(|g| view.ground_under(&pt_yup, g)) {
+                ground_points.push(hit.location(view.world(), WrapMode::Unwrapped));
+            } else if view.has_lat_lng_at(&pt_yup, center_alt)
+                && let Ok(ll) = view.screen_coordinate_to_lat_lng_at(&pt_yup, center_alt, WrapMode::Unwrapped)
+            {
+                ground_points.push(ll);
+            }
+        }
+    } else if let Some(ground) = ground {
+        // A box above the sea-level horizon may still cover a tall mountain peak.
+        let samples = [
+            screen_corners[0],
+            screen_corners[1],
+            screen_corners[2],
+            screen_corners[3],
+            ScreenCoordinate::new(f64::midpoint(x0, x1), f64::midpoint(y0, y1)),
+        ];
+        for pt in samples {
+            if let Some(hit) = view.ground_under(&flip_y(view, &pt), ground) {
+                ground_points.push(hit.location(view.world(), WrapMode::Unwrapped));
+            }
+        }
+    }
+
+    if ground_points.len() < 2 {
+        return None;
+    }
+
+    // Project ground vertices into the camera's unrolled ground-pixel basis
+    // (`gx` right along horizon, `gy` forward along the camera sight line).
+    let scale = view.scale();
+    let world = view.world();
+    let center_world = world.project(&view.center(WrapMode::Unwrapped), scale);
+    let (sin_a, cos_a) = view.angle().sin_cos();
+    let (mut gx_min, mut gx_max) = (f64::INFINITY, f64::NEG_INFINITY);
+    let (mut gy_min, mut gy_max) = (f64::INFINITY, f64::NEG_INFINITY);
+    for ll in &ground_points {
+        let p = world.project(ll, scale);
+        let (wx, wy) = (p.x - center_world.x, p.y - center_world.y);
+        let gx = wx * cos_a - wy * sin_a;
+        let gy = -wx * sin_a - wy * cos_a;
+        gx_min = gx_min.min(gx);
+        gx_max = gx_max.max(gx);
+        gy_min = gy_min.min(gy);
+        gy_max = gy_max.max(gy);
+    }
+
+    let gx_mid = f64::midpoint(gx_min, gx_max);
+    let gy_mid = f64::midpoint(gy_min, gy_max);
+    let hx = 0.5 * (gx_max - gx_min);
+    let hy = 0.5 * (gy_max - gy_min);
+    if !(hx > 0.0 || hy > 0.0) {
+        return None;
+    }
+
+    let wx_mid = gx_mid * cos_a - gy_mid * sin_a;
+    let wy_mid = -gx_mid * sin_a - gy_mid * cos_a;
+    let target_center = world
+        .unproject(&Point::new(center_world.x + wx_mid, center_world.y + wy_mid), scale, WrapMode::Unwrapped)
+        .ok()?;
+
+    let half_u = f64::midpoint(vw * cos_psi.abs(), vh * sin_psi.abs());
+    let half_v = f64::midpoint(vw * sin_psi.abs(), vh * cos_psi.abs());
+    let fit_scale = perspective_box_scale(hx, hy, half_u, half_v, d, sin_p, cos_p)?;
+    Some((target_center, view.zoom() + fit_scale.log2()))
+}
+
+/// Clips a convex polygon in `(u, v)` coordinates against `v <= v_max`.
+fn clip_polygon_v_le(polygon: &[(f64, f64)], v_max: f64) -> Vec<(f64, f64)> {
+    let mut out = Vec::with_capacity(polygon.len() + 1);
+    let len = polygon.len();
+    for i in 0..len {
+        let a = polygon[i];
+        let b = polygon[(i + 1) % len];
+        let a_in = a.1 <= v_max;
+        let b_in = b.1 <= v_max;
+        if a_in {
+            out.push(a);
+        }
+        if a_in != b_in {
+            let t = (v_max - a.1) / (b.1 - a.1);
+            out.push((a.0 + (b.0 - a.0) * t, v_max));
+        }
+    }
+    out
+}
+
+/// Scale factor `s = 2^delta_zoom` that fits a ground rectangle of half-extents
+/// `(hx, hy)` centered at the camera center inside a padded viewport of
+/// half-extents `(half_u, half_v)` at focal length `d` and pitch `(sin_p, cos_p)`.
+fn perspective_box_scale(hx: f64, hy: f64, half_u: f64, half_v: f64, d: f64, sin_p: f64, cos_p: f64) -> Option<f64> {
+    let mut s = f64::INFINITY;
+    if hy > 0.0 {
+        // Near edge (`y = -s * hy`) must stay above the bottom edge (`v >= -half_v`).
+        s = s.min(d * half_v / (hy * (d * cos_p + half_v * sin_p)));
+        // Far edge (`y = +s * hy`) must stay below the top edge (`v <= +half_v`)
+        // when the horizon is above the viewport.
+        let top_denom = d * cos_p - half_v * sin_p;
+        if top_denom > 0.0 {
+            s = s.min(d * half_v / (hy * top_denom));
+        }
+    }
+    // Near-left/right corners (`x = ±s * hx, y = -s * hy`) must stay inside `|u| <= half_u`.
+    let side_denom = d * hx + half_u * hy * sin_p;
+    if side_denom > 0.0 {
+        s = s.min(d * half_u / side_denom);
+    }
+    (s.is_finite() && s > 0.0).then_some(s)
+}
+
+/// Globe path of [`camera_for_box`]: samples the box against the planet surface
+/// (plus limb intersections for edges straddling the horizon) and fits the
+/// resulting surface patch into the padded viewport.
+fn camera_for_box_globe(
+    view: &View,
+    ground: Option<&dyn Elevation>,
+    [x0, x1, y0, y1]: [f64; 4],
+    (vw, vh): (f64, f64),
+) -> Option<(LatLng, f64)> {
+    let height = view.center_altitude();
+    let sample_globe = |pt: ScreenCoordinate| -> Option<DVec3> {
+        let pt_yup = flip_y(view, &pt);
+        if let Some(hit) = ground.and_then(|g| view.ground_under(&pt_yup, g)) {
+            let ll = hit.location(view.world(), WrapMode::Unwrapped);
+            return Some(VerticalPerspectiveProjection::surface_vector(&ll));
+        }
+        if !VerticalPerspectiveProjection::screen_coordinate_hits_globe(view, &pt_yup, height) {
+            return None;
+        }
+        let ll =
+            VerticalPerspectiveProjection::screen_coordinate_to_lat_lng(view, &pt_yup, height, WrapMode::Unwrapped)?;
+        Some(VerticalPerspectiveProjection::surface_vector(&ll))
+    };
+
+    let corners = [
+        ScreenCoordinate::new(x0, y0),
+        ScreenCoordinate::new(x1, y0),
+        ScreenCoordinate::new(x1, y1),
+        ScreenCoordinate::new(x0, y1),
+    ];
+    let mids = [
+        ScreenCoordinate::new(f64::midpoint(x0, x1), y0),
+        ScreenCoordinate::new(x1, f64::midpoint(y0, y1)),
+        ScreenCoordinate::new(f64::midpoint(x0, x1), y1),
+        ScreenCoordinate::new(x0, f64::midpoint(y0, y1)),
+        ScreenCoordinate::new(f64::midpoint(x0, x1), f64::midpoint(y0, y1)),
+    ];
+
+    let corner_hits = corners.map(sample_globe);
+    let mut vectors: Vec<DVec3> = corner_hits.into_iter().flatten().collect();
+    for mid in mids {
+        if let Some(v) = sample_globe(mid) {
+            vectors.push(v);
+        }
+    }
+    // For edges straddling the globe limb, bisect to find the limb crossing.
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        if corner_hits[i].is_some() != corner_hits[j].is_some() {
+            let (mut in_pt, mut out_pt) =
+                if corner_hits[i].is_some() { (corners[i], corners[j]) } else { (corners[j], corners[i]) };
+            let mut last_hit = corner_hits[i].or(corner_hits[j]);
+            for _ in 0..10 {
+                let mid = ScreenCoordinate::new(f64::midpoint(in_pt.x, out_pt.x), f64::midpoint(in_pt.y, out_pt.y));
+                if let Some(v) = sample_globe(mid) {
+                    in_pt = mid;
+                    last_hit = Some(v);
+                } else {
+                    out_pt = mid;
+                }
+            }
+            if let Some(v) = last_hit {
+                vectors.push(v);
+            }
+        }
+    }
+
+    if vectors.len() < 2 {
+        return None;
+    }
+
+    let size = view.size();
+    let d = 0.5 * f64::from(size.height) / (view.perspective_fov() / 2.0).tan();
+    let view_center = view.center(WrapMode::Unwrapped);
+    let view_center_vec = VerticalPerspectiveProjection::surface_vector(&view_center);
+    let radius_px = VerticalPerspectiveProjection::globe_radius_pixels(
+        Projection::world_size(view.scale()),
+        view_center.latitude(),
+    );
+    let max_arc = (BOX_MAX_GROUND_REACH * d / radius_px).min(std::f64::consts::FRAC_PI_2);
+
+    // Pull horizon-grazing points at high zoom inside `BOX_MAX_GROUND_REACH * d`.
+    for v in &mut vectors {
+        let angle = view_center_vec.dot(*v).clamp(-1.0, 1.0).acos();
+        if angle > max_arc && angle > 1e-9 {
+            let t = max_arc / angle;
+            let sin_a = angle.sin();
+            *v = (view_center_vec * (((1.0 - t) * angle).sin() / sin_a) + *v * ((t * angle).sin() / sin_a)).normalize();
+        }
+    }
+
+    let sum = vectors.iter().copied().fold(DVec3::ZERO, |acc, v| acc + v);
+    if sum.length_squared() < 1e-12 {
+        return None;
+    }
+    let mean = sum.normalize();
+    let target_center = VerticalPerspectiveProjection::surface_vector_to_lat_lng(mean)?;
+
+    // Build a camera-aligned tangent basis `(right, forward)` at `mean`.
+    let north_raw = DVec3::Y - mean * mean.y;
+    let north = if north_raw.length_squared() > 1e-12 {
+        north_raw.normalize()
+    } else {
+        let alt = DVec3::Z - mean * mean.z;
+        alt.normalize()
+    };
+    let east = north.cross(mean).normalize();
+    // `view.angle()` is `-bearing` (CCW); rotating north clockwise by bearing
+    // rotates it by `-view.angle()` toward east.
+    let (sin_a, cos_a) = view.angle().sin_cos();
+    let forward = north * cos_a - east * sin_a;
+    let right = east * cos_a + north * sin_a;
+
+    let (mut gx_min, mut gx_max) = (f64::INFINITY, f64::NEG_INFINITY);
+    let (mut gy_min, mut gy_max) = (f64::INFINITY, f64::NEG_INFINITY);
+    for &v in &vectors {
+        let angle = mean.dot(v).clamp(-1.0, 1.0).acos();
+        let tangent = v - mean * mean.dot(v);
+        let t_len = tangent.length();
+        let (gx, gy) = if t_len > 1e-12 {
+            let dir = tangent / t_len;
+            let dist = angle * radius_px;
+            (dir.dot(right) * dist, dir.dot(forward) * dist)
+        } else {
+            (0.0, 0.0)
+        };
+        gx_min = gx_min.min(gx);
+        gx_max = gx_max.max(gx);
+        gy_min = gy_min.min(gy);
+        gy_max = gy_max.max(gy);
+    }
+
+    let hx = 0.5 * (gx_max - gx_min);
+    let hy = 0.5 * (gy_max - gy_min);
+    if !(hx > 0.0 || hy > 0.0) {
+        return None;
+    }
+
+    let (sin_p, cos_p) = view.pitch().sin_cos();
+    let (sin_psi, cos_psi) = (view.roll() - view.north_orientation_angle()).sin_cos();
+    let half_u = f64::midpoint(vw * cos_psi.abs(), vh * sin_psi.abs());
+    let half_v = f64::midpoint(vw * sin_psi.abs(), vh * cos_psi.abs());
+    let fit_scale = perspective_box_scale(hx, hy, half_u, half_v, d, sin_p, cos_p)?;
+    let lat_adj = VerticalPerspectiveProjection::zoom_adjustment(
+        view_center.wrapped().latitude(),
+        target_center.wrapped().latitude(),
+    );
+    Some((target_center, view.zoom() + fit_scale.log2() + lat_adj))
 }

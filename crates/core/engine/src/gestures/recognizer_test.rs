@@ -9,6 +9,7 @@ use approx::assert_abs_diff_eq;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::hash::HashMap;
 use mln_style::range::Range;
+use mln_style::size::Size;
 use mln_style::time::Instant;
 use mln_style::types::ProjectionDefinition;
 
@@ -76,6 +77,10 @@ impl GestureCamera for TestCamera {
 
     fn lat_lng_for_pixel(&self, pixel: ScreenCoordinate) -> Option<LatLng> {
         self.transform.screen_coordinate_to_lat_lng(&pixel, WrapMode::Unwrapped).ok()
+    }
+
+    fn camera_for_box(&self, a: ScreenCoordinate, b: ScreenCoordinate) -> Option<(LatLng, f64)> {
+        crate::camera::MapProjection::from_state(self.transform.state().clone()).camera_for_box(a, b)
     }
 
     fn apply_camera_delta(&mut self, delta: &CameraDelta) {
@@ -3282,4 +3287,26 @@ fn confirm_tap_ignores_stale_paired_or_already_confirmed_taps() {
     );
     assert!(!rig.input.handle(Input::ConfirmTap { id: 1 }, rig.now));
     assert_eq!(rig.input.take_events(), []);
+}
+
+#[test]
+fn box_zoom_in_sky_at_extreme_tilt_does_not_move_camera() {
+    let mut rig = Rig::new();
+    let mut limits = *rig.input.camera().transform.state().limits();
+    limits.max_pitch = mln_style::math::deg2rad(85.0);
+    rig.input.camera_mut().transform.set_limits(limits).unwrap();
+    rig.input.camera_mut().transform.jump_to(&CameraOptions { pitch: Some(85.0), ..Default::default() });
+    let before = rig.input.camera().camera();
+
+    rig.input.handle(Input::Modes(BOX), rig.now);
+    rig.down(1, PointerKind::Mouse, 200.0, 20.0);
+    rig.now += 16.0;
+    rig.to(1, 500.0, 140.0);
+    rig.now += 16.0;
+    rig.up(1, 500.0, 140.0);
+    rig.settle();
+
+    let after = rig.input.camera().camera();
+    assert_eq!(before.center, after.center);
+    assert_eq!(before.zoom, after.zoom);
 }

@@ -102,6 +102,16 @@ impl MapProjection {
         lat_lng_for_pixel(self.state.view(), self.ground.as_deref(), pixel, wrap_mode)
     }
 
+    /// The `(center, zoom)` that fits the screen box from `a` to `b` (logical
+    /// pixels, y down) into the padded viewport at the current bearing, pitch,
+    /// and roll, over the projection's ground. Returns `None` when the box is
+    /// degenerate or covers no visible ground (such as a box drawn in the sky
+    /// or off the globe).
+    #[must_use]
+    pub fn camera_for_box(&self, a: ScreenCoordinate, b: ScreenCoordinate) -> Option<(LatLng, f64)> {
+        crate::camera::fit::camera_for_box(self.state.view(), self.ground.as_deref(), a, b)
+    }
+
     /// Moves the camera as a map's [`jump_to`](Map::jump_to) would, without
     /// its constraints. On the projection's ground, as on the map's, a move
     /// around an anchor holds the ground under it, and the eye stays above

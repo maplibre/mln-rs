@@ -5,10 +5,10 @@
 use approx::assert_abs_diff_eq;
 use geo_types::{Geometry, GeometryCollection, LineString, MultiPoint, Point, Polygon};
 use mln_style::error::ErrorKind;
-use mln_style::geo::{LatLng, LatLngBounds};
+use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::size::Size;
 
-use crate::camera::{BoundOptions, CameraFitOptions, CameraOptions};
+use crate::camera::{BoundOptions, CameraFitOptions, CameraOptions, LogicalExtent};
 use crate::exec::queue::Queue;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::map::{Map, MapOptions};
@@ -197,4 +197,112 @@ fn the_globe_gives_the_area_a_camera_shows() {
         assert_abs_diff_eq!(east, area.east(), epsilon = 1e-5);
         assert_abs_diff_eq!(north, area.north(), epsilon = 1e-5);
     }
+}
+
+/// Box zoom at extreme tilt ignores boxes drawn entirely in the sky (never
+/// falling back to the near plane), clips boxes straddling the horizon to
+/// visible ground, accounts for perspective foreshortening between distant and
+/// foreground boxes, and respects roll and globe projection.
+#[test]
+fn camera_for_box_handles_extreme_tilt_sky_and_globe() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(&run_loop);
+    map.resize(LogicalExtent { size: Size::new(800, 600), scale_factor: 1.0 }).unwrap();
+    map.set_bounds(&BoundOptions { max_pitch: Some(85.0), ..Default::default() }).unwrap();
+    map.jump_to(&CameraOptions {
+        center: Some(ll(35.0, 139.0)),
+        zoom: Some(12.0),
+        pitch: Some(85.0),
+        ..Default::default()
+    });
+
+    // At 85° pitch on 800×600 (`d = 900`), the horizon sits around `y ≈ 221`.
+    // A box drawn entirely in the sky produces no move instead of jumping to
+    // the near plane behind the view center.
+    let proj = map.projection();
+    assert_eq!(proj.camera_for_box(ScreenCoordinate::new(200.0, 20.0), ScreenCoordinate::new(600.0, 150.0)), None);
+
+    // A box straddling the horizon clips to visible ground ahead of center
+    // (north of 35°) with finite zoom.
+    let (straddle_center, straddle_zoom) =
+        proj.camera_for_box(ScreenCoordinate::new(300.0, 100.0), ScreenCoordinate::new(500.0, 320.0)).unwrap();
+    assert!(straddle_center.latitude() > 35.0, "center={straddle_center:?}");
+    assert!(straddle_zoom.is_finite());
+
+    // Two equal-sized 100×80 screen boxes: foreground covers far less ground
+    // than near-horizon, so perspective-aware box zoom zooms deeper on the
+    // foreground box and keeps the boxed corners inside the viewport.
+    let fg_box = (ScreenCoordinate::new(350.0, 460.0), ScreenCoordinate::new(450.0, 540.0));
+    let far_box = (ScreenCoordinate::new(350.0, 240.0), ScreenCoordinate::new(450.0, 320.0));
+    let (fg_center, fg_zoom) = proj.camera_for_box(fg_box.0, fg_box.1).unwrap();
+    let (far_center, far_zoom) = proj.camera_for_box(far_box.0, far_box.1).unwrap();
+    assert!(fg_center.latitude() < 35.0);
+    assert!(far_center.latitude() > 35.0);
+    assert!(fg_zoom > far_zoom + 1.5, "fg_zoom={fg_zoom}, far_zoom={far_zoom}");
+
+    // Verify the foreground boxed ground corners land inside the viewport after
+    // applying the returned camera.
+    let fg_corners = [
+        proj.lat_lng_for_pixel(&fg_box.0, WrapMode::Unwrapped).unwrap(),
+        proj.lat_lng_for_pixel(&ScreenCoordinate::new(fg_box.1.x, fg_box.0.y), WrapMode::Unwrapped).unwrap(),
+        proj.lat_lng_for_pixel(&fg_box.1, WrapMode::Unwrapped).unwrap(),
+        proj.lat_lng_for_pixel(&ScreenCoordinate::new(fg_box.0.x, fg_box.1.y), WrapMode::Unwrapped).unwrap(),
+    ];
+    map.jump_to(&CameraOptions { center: Some(fg_center), zoom: Some(fg_zoom), ..Default::default() });
+    let after = map.projection();
+    for corner in fg_corners {
+        let px = after.pixel_for_lat_lng(&corner);
+        assert!(px.x >= -1.0 && px.x <= 801.0 && px.y >= -1.0 && px.y <= 601.0, "corner {px:?} outside viewport");
+    }
+
+    // Rolled 90° at 85° pitch puts the sky on one side of the viewport.
+    map.jump_to(&CameraOptions {
+        center: Some(ll(35.0, 139.0)),
+        zoom: Some(12.0),
+        pitch: Some(85.0),
+        roll: Some(90.0),
+        ..Default::default()
+    });
+    let rolled = map.projection();
+    let left_box = (ScreenCoordinate::new(10.0, 200.0), ScreenCoordinate::new(120.0, 400.0));
+    let right_box = (ScreenCoordinate::new(680.0, 200.0), ScreenCoordinate::new(790.0, 400.0));
+    let left_res = rolled.camera_for_box(left_box.0, left_box.1);
+    let right_res = rolled.camera_for_box(right_box.0, right_box.1);
+    assert!(
+        left_res.is_none() ^ right_res.is_none(),
+        "rolled horizon should reject sky side and accept ground side: {left_res:?} {right_res:?}"
+    );
+
+    // On the globe, a box in empty space (at whole-planet zoom or above the
+    // horizon at city zoom / 85° pitch) produces no move, while a ground box fits.
+    map.load_style_json(r#"{"version":8,"projection":{"type":"globe"},"sources":{},"layers":[]}"#);
+    map.process_events();
+    map.jump_to(&CameraOptions {
+        center: Some(ll(35.0, 139.0)),
+        zoom: Some(1.0),
+        pitch: Some(0.0),
+        roll: Some(0.0),
+        ..Default::default()
+    });
+    assert_eq!(
+        map.projection().camera_for_box(ScreenCoordinate::new(5.0, 5.0), ScreenCoordinate::new(60.0, 60.0)),
+        None
+    );
+
+    map.jump_to(&CameraOptions {
+        center: Some(ll(35.0, 139.0)),
+        zoom: Some(12.0),
+        pitch: Some(85.0),
+        ..Default::default()
+    });
+    let globe_proj = map.projection();
+    assert_eq!(
+        globe_proj.camera_for_box(ScreenCoordinate::new(200.0, 20.0), ScreenCoordinate::new(600.0, 140.0)),
+        None
+    );
+    let (g_fg_center, g_fg_zoom) = globe_proj.camera_for_box(fg_box.0, fg_box.1).unwrap();
+    let (g_far_center, g_far_zoom) = globe_proj.camera_for_box(far_box.0, far_box.1).unwrap();
+    assert!(g_fg_center.latitude() < 35.0);
+    assert!(g_far_center.latitude() > 35.0);
+    assert!(g_fg_zoom > g_far_zoom + 1.5, "g_fg_zoom={g_fg_zoom}, g_far_zoom={g_far_zoom}");
 }

@@ -5,7 +5,6 @@
 use std::time::Duration;
 
 use glam::DVec2;
-use mln_style::size::Size;
 use mln_style::unitbezier::UnitBezier;
 
 use crate::camera::{
@@ -1621,21 +1620,19 @@ impl<C: GestureCamera> GestureRecognizer<C> {
     }
 
     /// Zooms so the box from `a` to `b` fills the view, centred on its
-    /// middle; a box without area does nothing.
+    /// ground footprint; a box without area or covering no visible ground does
+    /// nothing.
     fn zoom_to_box(&mut self, a: DVec2, b: DVec2) {
         let size = (b - a).abs();
         if size.x < 1.0 || size.y < 1.0 {
             return;
         }
-        let Some(center) = self.camera.lat_lng_for_pixel(to_screen((a + b) / 2.0)) else {
+        let Some((center, zoom)) = self.camera.camera_for_box(to_screen(a), to_screen(b)) else {
             return;
         };
-        let Size { width, height } = self.camera.viewport();
-        let viewport = DVec2::new(f64::from(width), f64::from(height));
-        let zoom = (viewport.x / size.x).min(viewport.y / size.y).log2();
         // The box is what the user sees now: setting the zoom stops a
         // running notch ease.
-        let target = clamp_zoom(&self.camera, zoom_of(&self.camera) + zoom);
+        let target = clamp_zoom(&self.camera, zoom);
         let duration = self.options.gestures.box_zoom.duration;
         let (mode, animation) = if duration.is_zero() {
             (CameraUpdateMode::Jump, AnimationOptions::default())
