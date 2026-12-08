@@ -351,6 +351,37 @@ fn camera_for_box_handles_extreme_tilt_sky_and_globe() {
     assert!(disk_center.latitude().abs() < 5.0 && disk_center.longitude().abs() < 5.0, "center={disk_center:?}");
     assert!(disk_zoom > 0.5, "disk_zoom={disk_zoom}");
 
+    // Regional tilted globe preserves spherical depth so foreground box corners
+    // stay inside the viewport after applying the returned camera.
+    for roll in [0.0, 45.0] {
+        map.jump_to(&CameraOptions {
+            center: Some(ll(0.0, 0.0)),
+            zoom: Some(3.0),
+            pitch: Some(60.0),
+            roll: Some(roll),
+            ..Default::default()
+        });
+        let tilted_proj = map.projection();
+        let box_min = ScreenCoordinate::new(300.0, 300.0);
+        let box_max = ScreenCoordinate::new(500.0, 500.0);
+        let box_corners = [
+            tilted_proj.lat_lng_for_pixel(&box_min, WrapMode::Unwrapped).unwrap(),
+            tilted_proj.lat_lng_for_pixel(&ScreenCoordinate::new(box_max.x, box_min.y), WrapMode::Unwrapped).unwrap(),
+            tilted_proj.lat_lng_for_pixel(&box_max, WrapMode::Unwrapped).unwrap(),
+            tilted_proj.lat_lng_for_pixel(&ScreenCoordinate::new(box_min.x, box_max.y), WrapMode::Unwrapped).unwrap(),
+        ];
+        let (tilted_center, tilted_zoom) = tilted_proj.camera_for_box(box_min, box_max).unwrap();
+        map.jump_to(&CameraOptions { center: Some(tilted_center), zoom: Some(tilted_zoom), ..Default::default() });
+        let after_tilted = map.projection();
+        for corner in box_corners {
+            let px = after_tilted.pixel_for_lat_lng(&corner);
+            assert!(
+                px.x >= -1.0 && px.x <= 801.0 && px.y >= -1.0 && px.y <= 601.0,
+                "roll={roll}: tilted globe corner {px:?} outside viewport"
+            );
+        }
+    }
+
     // High-zoom globe (zoom 24) preserves small angular separations cleanly.
     map.jump_to(&CameraOptions {
         center: Some(ll(0.0, 0.0)),
