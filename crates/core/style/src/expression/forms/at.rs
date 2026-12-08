@@ -28,7 +28,6 @@ impl At {
         let (Some(index), Some(input)) = (index, input) else {
             return None;
         };
-        debug_assert!(input.ty().is_array());
         Some(Expr::new(Node::At(Box::new(At { index, input }))))
     }
 

@@ -20,7 +20,7 @@ use crate::layer::render_layer::Layer;
 use crate::layer::tile_input::TileData;
 use crate::layer::tile_input::input::Find;
 use crate::render::paint_parameters::TransformParameters;
-use crate::render::pass::RenderPass;
+use crate::render::pass::{Pass, Passes};
 use crate::source::render_image_source::ImageTile;
 use crate::tile::{OverscaledTileID, UnwrappedTileID};
 use crate::tile_store::contents::Contents;
@@ -364,8 +364,13 @@ impl<'a, T: Layer> FrameTile<'a, T> {
     }
 
     /// [`data`](Self::data), if it was laid out to draw in `pass`.
-    pub fn data_for_pass(self, pass: RenderPass) -> Option<TileData<'a, T>> {
-        self.data.filter(|&data| <T::Input as Find<T::Style>>::passes(data) & pass != RenderPass::NONE)
+    pub fn data_for_pass(self, pass: Pass) -> Option<TileData<'a, T>> {
+        self.data.filter(|&data| <T::Input as Find<T::Style>>::passes(data).contains(pass))
+    }
+
+    /// [`data`](Self::data), if it was laid out to draw in any of `passes`.
+    pub fn data_for_any_pass(self, passes: Passes) -> Option<TileData<'a, T>> {
+        self.data.filter(|&data| <T::Input as Find<T::Style>>::passes(data).intersects(passes))
     }
 
     /// The tile's id.

@@ -17,12 +17,15 @@ pub mod hillshade;
 pub mod line;
 mod pattern;
 mod pattern_layout;
+mod point_grid;
 mod quads;
 pub mod raster;
 mod segments;
 mod subdivision;
 pub mod symbol;
 mod tessellator;
+
+use std::cmp::Ordering;
 
 use mln_engine::RegistryBuilder;
 use mln_engine::draw::{Depth, Draw};
@@ -33,19 +36,19 @@ use mln_style::expression::functions::RegisterError;
 use mln_style::sort;
 use smallvec::SmallVec;
 
-/// Adds the style specification's layer types. Fails for a name that an
-/// earlier call took.
+/// Adds the style specification's layer types, each as its module's
+/// `register` does. Fails for a name that an earlier call took.
 pub fn register_layer_types(builder: &mut RegistryBuilder) -> Result<(), RegisterError> {
-    builder.add_layer_type::<fill::layer::RenderFillLayer>()?;
-    builder.add_layer_type::<line::layer::RenderLineLayer>()?;
-    builder.add_layer_type::<circle::layer::RenderCircleLayer>()?;
-    builder.add_layer_type::<raster::layer::RenderRasterLayer>()?;
-    builder.add_layer_type::<background::layer::RenderBackgroundLayer>()?;
-    builder.add_layer_type::<hillshade::layer::RenderHillshadeLayer>()?;
-    builder.add_layer_type::<color_relief::layer::RenderColorReliefLayer>()?;
-    builder.add_layer_type::<fill_extrusion::layer::RenderFillExtrusionLayer>()?;
-    builder.add_layer_type::<heatmap::layer::RenderHeatmapLayer>()?;
-    builder.add_placing_layer_type::<symbol::placement::SymbolPlacement>()
+    fill::register(builder)?;
+    line::register(builder)?;
+    circle::register(builder)?;
+    raster::register(builder)?;
+    background::register(builder)?;
+    hillshade::register(builder)?;
+    color_relief::register(builder)?;
+    fill_extrusion::register(builder)?;
+    heatmap::register(builder)?;
+    symbol::register(builder)
 }
 
 /// Orders features by their sort keys, as a layer's `*-sort-key` asks: a
@@ -54,10 +57,13 @@ pub fn register_layer_types(builder: &mut RegistryBuilder) -> Result<(), Registe
 fn sort_by_sort_key<T>(features: &mut [T], sort_key: impl Fn(&T) -> f32) {
     features.reverse();
     // Stable, so the reversal orders the features with equal keys.
-    sort::sort_by(features, |a, b| {
-        let (a, b) = (sort_key(a), sort_key(b));
-        a.partial_cmp(&b).unwrap_or_else(|| b.is_nan().cmp(&a.is_nan()))
-    });
+    sort::sort_by(features, |a, b| compare_sort_keys(sort_key(a), sort_key(b)));
+}
+
+/// The order of two sort keys that [`sort_by_sort_key`] sorts by: NaN
+/// first, and zeros of either sign equal.
+fn compare_sort_keys(a: f32, b: f32) -> Ordering {
+    a.partial_cmp(&b).unwrap_or_else(|| b.is_nan().cmp(&a.is_nan()))
 }
 
 /// Whether every texel of `image` is opaque, so that a draw of it at full

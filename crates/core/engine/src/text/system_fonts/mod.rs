@@ -23,7 +23,8 @@
 //! The matcher loads once per process, on a thread of its own
 //! ([`prefetch`]), and each font the first time a map needs it, off the
 //! render thread. A font's file is memory-mapped when it is first chosen,
-//! and a CoreText font's tables are copied into a file then.
+//! and a CoreText font's tables are copied into a file then, but for
+//! outlines in Apple's `hvgl` format, which CoreText draws.
 
 use std::sync::OnceLock;
 
@@ -43,7 +44,7 @@ mod source;
 #[cfg(target_os = "android")]
 pub mod android;
 #[cfg(target_vendor = "apple")]
-mod apple;
+pub(crate) mod apple;
 #[cfg(windows)]
 mod directwrite;
 #[cfg(all(unix, not(any(target_vendor = "apple", target_os = "android"))))]
@@ -262,7 +263,12 @@ mod tests {
                 sample.chars().map(|c| font.charmap().map(c).map_or(0, |glyph| glyph.to_u32() as u16)).collect();
             let shaper = Shaper::at_weight(face.font, data, f32::from(face.weight));
             let mut shaped = ShapedText::default();
-            shaper.shape(&sample.chars().collect::<Vec<_>>(), false, &mut shaped);
+            shaper.shape(
+                &sample.chars().collect::<Vec<_>>(),
+                crate::text::ShapeDirection::LeftToRight,
+                None,
+                &mut shaped,
+            );
             let glyphs: Vec<u16> = shaped.glyphs.iter().map(|id| id.code).collect();
             let moved = shaped.adjusts.iter().any(|adjust| adjust.x_offset != 0.0 || adjust.y_offset != 0.0);
             println!("{}: {sample} {nominal:?} -> {glyphs:?}{}", face.url, if moved { " moved" } else { "" });

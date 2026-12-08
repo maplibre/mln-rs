@@ -2,10 +2,10 @@
 
 use mln_gfx::shaders::source::MslSource;
 
-pub(crate) const HEATMAP: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: r#"
+macro_rules! heatmap_source {
+    ($extrude:literal) => {
+        concat!(
+            r#"
 
 struct FragmentStage {
     float4 position [[position, invariant]];
@@ -38,8 +38,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const auto radius = unpack_mix_float(vertx.radius, drawable.radius_t);
 #endif
 
-    // unencode the extrusion vector that we snuck into the a_pos vector
-    const float2 unscaled_extrude = float2(glMod(float2(vertx.pos), 2.0) * 2.0 - 1.0);
+"#,
+            $extrude,
+            r#"
 
     // This 'extrude' comes in ranging from [-1, -1], to [1, 1].  We'll use
     // it to produce the vertices of a square mesh framing the point feature
@@ -103,6 +104,21 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     return half4(val, 1.0, 1.0, 1.0);
 }
 "#,
+        )
+    };
+}
+
+pub(crate) const HEATMAP: MslSource = MslSource {
+    vertex_main_function: r"vertexMain",
+    fragment_main_function: r"fragmentMain",
+    source: heatmap_source!("    const float2 unscaled_extrude = float2(glMod(float2(vertx.pos), 2.0) * 2.0 - 1.0);"),
+    fast_math: true,
+};
+
+pub(crate) const HEATMAP_GRID: MslSource = MslSource {
+    vertex_main_function: r"vertexMain",
+    fragment_main_function: r"fragmentMain",
+    source: heatmap_source!("    const float2 unscaled_extrude = vertx.extrude;"),
     fast_math: true,
 };
 

@@ -18,7 +18,7 @@ use crate::light::{Light, convert_light};
 use crate::log_target;
 use crate::member::{Members, Place, is_extension_member};
 use crate::projection::{Projection, convert_projection};
-use crate::property::transition::TransitionOptions;
+use crate::property::transition::PropertyTransition;
 use crate::registry::StyleRegistry;
 use crate::sky::{Sky, convert_sky};
 use crate::source::{Source, convert_source};
@@ -39,7 +39,7 @@ pub struct Parser {
     pub sources: Vec<Source>,
     pub(crate) layers: Vec<Layer>,
 
-    pub(crate) transition: TransitionOptions,
+    pub(crate) transition: PropertyTransition,
     pub(crate) light: Light,
     pub(crate) sky: Option<Sky>,
     pub(crate) terrain: Option<Terrain>,
@@ -71,7 +71,7 @@ impl Parser {
             font_faces: None,
             sources: Vec::new(),
             layers: Vec::new(),
-            transition: TransitionOptions::with_duration(DEFAULT_TRANSITION_DURATION),
+            transition: PropertyTransition::with_duration(DEFAULT_TRANSITION_DURATION),
             light: Light::new(),
             sky: None,
             terrain: None,
@@ -238,7 +238,7 @@ impl Parser {
 
     fn parse_transition(&mut self, value: &Json<'_>) {
         let mut error = Error::default();
-        let Some(converted) = convert::<TransitionOptions>(&Convertible::from(value), &mut error) else {
+        let Some(converted) = convert::<PropertyTransition>(&Convertible::from(value), &mut error) else {
             tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style transition is invalid");
             return;
         };

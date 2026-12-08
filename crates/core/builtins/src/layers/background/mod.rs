@@ -1,5 +1,5 @@
-//! The backgrounds' programs, the blocks they read, and their text in each
-//! language.
+//! The background layer type, which [`register`] adds to a registry: its
+//! programs, the blocks they read, and their text in each language.
 
 pub(crate) mod layer;
 #[rustfmt::skip]
@@ -10,3 +10,11 @@ pub(crate) mod pattern_atlas;
 pub mod programs;
 pub mod ubo;
 mod wgsl;
+
+/// Adds the `background` layer type. Fails when an earlier registration took its
+/// name.
+pub fn register(
+    builder: &mut mln_engine::RegistryBuilder,
+) -> Result<(), mln_style::expression::functions::RegisterError> {
+    builder.add_layer_type::<layer::RenderBackgroundLayer>()
+}

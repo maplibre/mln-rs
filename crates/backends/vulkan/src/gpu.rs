@@ -17,8 +17,8 @@ use mln_gfx::gpu::validation::{
     no_pass, open_pass,
 };
 use mln_gfx::gpu::{
-    BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, BufferWindows, Caps, ClipDepthRange, Draw,
-    GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId, ReadbackId,
+    BindingsDesc, BindingsId, BufferDesc, BufferId, BufferRange, BufferUsage, BufferWindows, Caps, ClipDepthRange,
+    Draw, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId, ReadbackId,
     ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StagingPages, StencilClearMethod, StoreOp, TargetFormats,
     TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexStep, WindowRing,
 };
@@ -179,7 +179,7 @@ struct Pipeline {
 /// A resource a descriptor set binds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Resource {
-    Buffer(BufferId, u64, u64),
+    Buffer(BufferRange),
     Texture(TextureId),
     Sampler(SamplerId),
 }
@@ -1353,7 +1353,7 @@ impl VulkanGpu {
             let shape = buffer_shape(kind, self.caps.binds_vertex_buffers);
             for binding in 0..shape.len() as u32 {
                 let storage = shape.is_storage(binding as usize);
-                let info = if let Some(Resource::Buffer(id, offset, size)) = resource(binding) {
+                let info = if let Some(Resource::Buffer(BufferRange { buffer: id, offset, size })) = resource(binding) {
                     let buffer = self.buffers.get(id).ok_or(GpuError::UnknownId("buffer"))?;
                     let expected = match binding as usize {
                         binding if binding < shape.storage => BufferUsage::Storage,
@@ -1787,9 +1787,7 @@ impl VulkanGpu {
             let mut resources = Vec::with_capacity(bindings.len());
             for &(binding, read) in bindings {
                 let resource = match read {
-                    layout::Resource::Buffer(id) => {
-                        desc.buffer(id).map(|(buffer, offset, size)| Resource::Buffer(buffer, offset, size))
-                    }
+                    layout::Resource::Buffer(id) => desc.buffer(id).map(Resource::Buffer),
                     layout::Resource::Texture(slot) => {
                         desc.texture(slot).map(|(texture, _)| Resource::Texture(texture))
                     }
@@ -2323,10 +2321,12 @@ impl Gpu for VulkanGpu {
             validation::check_geometry(desc, &buffer)?
         };
         let native = |id| Ok::<_, GpuError>(self.buffers.require(id)?.allocation.buffer());
-        let buffers = desc.vertex_buffers.iter().map(|&(buffer, _)| native(buffer)).collect::<Result<_, _>>()?;
-        let offsets = desc.vertex_buffers.iter().map(|&(_, offset)| offset).collect();
+        let buffers =
+            desc.vertex_buffers.iter().map(|binding| native(binding.slice.buffer)).collect::<Result<_, _>>()?;
+        let offsets = desc.vertex_buffers.iter().map(|binding| binding.slice.offset).collect();
         let index_buffer = native(desc.index_buffer)?;
-        let tags = GeometryTags { layout: self.layout_tags.tag(desc.shader, desc.layouts), ranges };
+        let layouts = desc.vertex_buffers.iter().map(|binding| binding.layout);
+        let tags = GeometryTags { layout: self.layout_tags.tag(desc.shader, layouts), ranges };
         Ok(self.dependents.insert_geometry(
             &mut self.geometries,
             desc,
@@ -2524,7 +2524,7 @@ impl Gpu for VulkanGpu {
                 draw.index_count,
                 draw.instance_count,
                 draw.first_index,
-                draw.base_vertex,
+                i32::from(draw.base_vertex),
                 draw.first_instance,
             );
         }

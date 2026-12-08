@@ -79,7 +79,7 @@ impl LayerInstance for ModelInstance {
 
     fn create_tile_resources(&mut self, cx: &mut TileCx<'_>, _previous: Option<&mut ()>) -> Result<Option<()>> {
         let model = cx.resource(0).map(|resource| {
-            *self.record.weak.lock() = Some(resource.downgrade());
+            *self.record.weak.lock() = Some(resource.downgrade().expect("downgrade"));
             let meta = String::from_utf8(resource.buffer(0).unwrap_or(&[]).to_vec()).unwrap();
             let buf = resource.buffer(1).unwrap_or(&[]).to_vec();
             let (w, h) = resource.image(0).map_or((0, 0), |img| (img.width, img.height));

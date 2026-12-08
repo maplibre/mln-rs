@@ -39,8 +39,8 @@ use mln_engine::camera::View;
 use mln_engine::draw::ground::{FrameGround, GroundHeights, height_binding};
 use mln_engine::draw::projection::{TileTransform, tile_projection, zero_to_one_clip_z};
 use mln_engine::draw::{
-    Composite, Depth, Draw, DrawRange, Draws, EvaluatedLight, IndexBuffer, LayerFrame, Mesh, MeshDesc, RenderPass,
-    Resources, Texture, VertexAttribute, VertexBinding, VertexBuffer,
+    Composite, Depth, Draw, DrawRange, Draws, EvaluatedLight, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Resources,
+    Texture, VertexAttribute, VertexBinding, VertexBuffer,
 };
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
@@ -81,7 +81,7 @@ const IMAGE_SLOT: TextureSlot = programs::FILL_EXTRUSION_PATTERN.texture_slot("i
 const ELEVATION_COLORS_SLOT: TextureSlot = programs::FILL_EXTRUSION.texture_slot("elevation_colors");
 
 /// The pass the layer's draws draw in.
-const RENDER_PASS: RenderPass = RenderPass::TRANSLUCENT;
+const RENDER_PASS: Pass = Pass::Translucent;
 
 /// How far behind its surfaces a draw into depth only writes their depth, in
 /// the clip space depth that runs from 0 to 1: 16 steps of a 24-bit depth

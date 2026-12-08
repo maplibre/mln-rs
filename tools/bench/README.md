@@ -118,8 +118,11 @@ its sizes are the ones it uses.
 | `micro/draw/fill-extrusion/data-driven` | What does drawing a city's buildings as extrusions of their own height, coloured by it, cost, seen tilted?                                              |
 | `micro/draw/circle/constant`            | What does drawing a month's earthquakes over the world as circles of one size and colour cost?                                                          |
 | `micro/draw/circle/data-driven`         | What does drawing a month's earthquakes over the world as circles sized by magnitude and coloured by depth cost?                                        |
+| `micro/draw/circle/globe`               | What does drawing a month's earthquakes over the globe as circles of one size and colour cost?                                                          |
+| `micro/draw/circle/globe-map`           | What does drawing a month's earthquakes over the globe as large map-aligned circles cost?                                                               |
 | `micro/draw/heatmap/constant`           | What does drawing a month's earthquakes over the world as a heatmap of equal weights cost?                                                              |
 | `micro/draw/heatmap/data-driven`        | What does drawing a month's earthquakes over the world as a heatmap weighted by magnitude cost?                                                         |
+| `micro/draw/heatmap/globe`              | What does drawing a month's earthquakes over the globe as a heatmap of equal weights cost?                                                              |
 | `micro/draw/symbol/icon`                | What does drawing a city's points of interest as icons cost, those that collide hidden?                                                                 |
 | `micro/draw/symbol/text`                | What does drawing a city's points of interest as haloed labels cost, those that collide hidden?                                                         |
 | `micro/draw/symbol/text-and-icon`       | What does drawing a city's points of interest as haloed labels led by their icon cost, those that collide hidden?                                       |
@@ -178,10 +181,12 @@ expressions, a sparse and a dense street tile as MVT and MLT, Tokyo's labels,
 the glyph ranges and fonts they need, and Natural Earth's countries as GeoJSON.
 `micro/draw` draws one layer type over the street tiles, the earthquakes or the
 terrain tiles, with its paint constant, which its shader programs take as
-uniforms, or read from each feature, which they take per vertex. A stage whose
-cost grows with its input runs at two sizes, named by a last segment (`small`
-and `large`, or `sparse` and `dense` for a tile), so that a change in how its
-cost grows shows as a changed ratio between the two.
+uniforms, or read from each feature, which they take per vertex; the earthquakes
+are also drawn on the globe, both at default sizes and as large map-aligned
+circles curved onto the planet. A stage whose cost grows with its input runs at
+two sizes, named by a last segment (`small` and `large`, or `sparse` and `dense`
+for a tile), so that a change in how its cost grows shows as a changed ratio
+between the two.
 
 Macro scenarios drive a map over the fixtures one step at a time on the
 scenario's own thread (see [Driving a map](#driving-a-map)), the core that the

@@ -19,7 +19,7 @@ use self::init::Gfx;
 #[cfg(target_family = "wasm")]
 pub(crate) use self::init::prepare;
 pub(crate) use self::init::{Init, TargetInit, build};
-use super::frame::{FrameDisposition, FrameResult};
+use super::frame::{DemandOrigin, FrameDisposition, FrameResult};
 use super::local::LocalTarget;
 use super::session::{RedrawAction, RenderSessionState, SessionShared, WorkId};
 use super::target::{BorrowedRing, Driver, SurfaceOverlay};
@@ -120,9 +120,9 @@ pub(crate) struct Worker {
     /// The demands that wait for a borrowed ring to free a texture, ahead of
     /// the queue.
     parked: VecDeque<PendingDemand>,
-    /// The token of the demand that the session is rendering, which a panic
-    /// on the way ends with the others.
-    rendering: Option<u64>,
+    /// The origin of the host's or the pacer's demand that the session is
+    /// rendering, which a panic on the way ends with the others.
+    rendering: Option<DemandOrigin>,
     /// The textures of a borrowed ring.
     ring: Option<BorrowedRing>,
     /// The update generation and session generation of the last render.
@@ -355,9 +355,9 @@ impl Worker {
     fn wake_for_redraw(&mut self, outbox: &mut Outbox) {
         match self.shared.take_redraw_action() {
             Some(RedrawAction::Wake(wake)) => outbox.push(move || wake()),
-            Some(RedrawAction::Demand { demand, resizes, sequence, sample, guard, follow_up }) => {
+            Some(RedrawAction::Demand { mode, origin, resizes, sequence, sample, guard, follow_up }) => {
                 outbox.push(move || follow_up());
-                self.demand(demand, resizes, sequence, sample, guard, outbox);
+                self.demand(mode, origin, resizes, sequence, sample, guard, outbox);
             }
             None => {}
         }
@@ -446,8 +446,8 @@ impl Worker {
         }
         // These run on the state that the panic left, so they may panic too.
         let _ = mln_engine::exec::panic::catch(|| {
-            if let Some(token) = self.rendering.take() {
-                let result = FrameResult::unrendered(Some(token), FrameDisposition::Failed, self.latest_generation());
+            if let Some(origin) = self.rendering.take() {
+                let result = FrameResult::unrendered(origin, FrameDisposition::Failed, self.latest_generation());
                 self.publish(&result, outbox);
             }
             self.end_demands(FrameDisposition::Failed, outbox);

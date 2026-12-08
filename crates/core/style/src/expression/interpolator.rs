@@ -36,13 +36,8 @@ impl mln_wire::Wire for CubicBezierInterpolator {
     }
 
     fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
-        <[f64; 4]>::read(r).map(Self::from)
-    }
-}
-
-impl From<[f64; 4]> for CubicBezierInterpolator {
-    fn from([x1, y1, x2, y2]: [f64; 4]) -> Self {
-        CubicBezierInterpolator::new(x1, y1, x2, y2)
+        let [x1, y1, x2, y2] = <[f64; 4]>::read(r)?;
+        Self::try_new(x1, y1, x2, y2).or_else(|| r.fail("invalid cubic Bézier control points"))
     }
 }
 
@@ -53,6 +48,15 @@ impl From<CubicBezierInterpolator> for [f64; 4] {
 }
 
 impl CubicBezierInterpolator {
+    /// The curve through the control points (x1, y1, x2, y2), or `None`
+    /// unless every point is finite and x1 and x2 are within [0, 1].
+    #[must_use]
+    pub fn try_new(x1: f64, y1: f64, x2: f64, y2: f64) -> Option<Self> {
+        let finite = [x1, y1, x2, y2].iter().all(|value| value.is_finite());
+        (finite && (0.0..=1.0).contains(&x1) && (0.0..=1.0).contains(&x2))
+            .then(|| CubicBezierInterpolator::new(x1, y1, x2, y2))
+    }
+
     #[must_use]
     pub(crate) fn new(x1: f64, y1: f64, x2: f64, y2: f64) -> Self {
         CubicBezierInterpolator { bezier: UnitBezier::new(x1, y1, x2, y2), control_points: [x1, y1, x2, y2] }
@@ -96,5 +100,26 @@ impl From<ExponentialInterpolator> for Interpolator {
 impl From<CubicBezierInterpolator> for Interpolator {
     fn from(i: CubicBezierInterpolator) -> Self {
         Interpolator::CubicBezier(i)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cubic_bezier_needs_finite_points_and_x_within_zero_and_one() {
+        assert!(CubicBezierInterpolator::try_new(0.0, -0.5, 1.0, 1.5).is_some());
+        for [x1, y1, x2, y2] in
+            [[-0.1, 0.0, 0.5, 1.0], [0.0, 0.0, 1.1, 1.0], [f64::NAN, 0.0, 0.5, 1.0], [0.0, f64::INFINITY, 0.5, 1.0]]
+        {
+            assert!(CubicBezierInterpolator::try_new(x1, y1, x2, y2).is_none(), "{:?}", [x1, y1, x2, y2]);
+        }
+    }
+
+    #[test]
+    fn invalid_cubic_bezier_control_points_fail_to_decode() {
+        let encoded = mln_wire::to_vec(&[2.0, 0.0, 0.5, 1.0]).unwrap();
+        assert!(mln_wire::from_slice::<CubicBezierInterpolator>(&encoded).is_err());
     }
 }

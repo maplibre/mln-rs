@@ -18,6 +18,10 @@ pub(crate) mod dem_data; // dem-heatmap
 mod error;
 pub mod feature;
 pub mod geometry_tile_data;
+#[cfg(feature = "mlt")]
+mod mlt;
+#[cfg(not(feature = "mlt"))]
+#[path = "no_mlt.rs"]
 mod mlt;
 mod mvt;
 mod tile_data;

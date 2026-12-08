@@ -6,9 +6,9 @@ use std::sync::{Arc, Once};
 use mln_engine::map::MapMode;
 use mln_engine::storage::Response;
 use mln_runtime::{
-    AttachOptions, BackendType, Completion, DemandMode, Device, DeviceOptions, Error, ErrorKind, FrameDemand,
-    FrameResult, Map, MapOptions, RenderSession, RenderTarget, ResourceRequest, Runtime, RuntimeEvent, RuntimeOptions,
-    Wake,
+    AttachOptions, BackendType, Completion, DemandMode, DemandOrigin, Device, DeviceOptions, Error, ErrorKind,
+    FrameDemand, FrameResult, Map, MapOptions, RenderSession, RenderTarget, ResourceRequest, Runtime, RuntimeEvent,
+    RuntimeOptions, Wake,
 };
 use mln_style::size::Size;
 use parking_lot::{Condvar, Mutex};
@@ -316,9 +316,9 @@ impl Session {
         let mut results = Vec::new();
         until(&self.frame_wakes, || {
             results.extend(self.drain_frame_results().unwrap());
-            results.iter().any(|result| result.token == Some(token))
+            results.iter().any(|result| result.origin == DemandOrigin::Host(token))
         });
-        results.into_iter().find(|result| result.token == Some(token)).unwrap()
+        results.into_iter().find(|result| result.origin == DemandOrigin::Host(token)).unwrap()
     }
 
     /// Demands a frame in `mode`, with a token of the session's own, and

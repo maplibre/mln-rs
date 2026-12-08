@@ -11,7 +11,7 @@ use crate::layer::render_layer::RenderLayer;
 use crate::map::MapMode;
 use crate::render::frame::Frame;
 use crate::render::paint_parameters::PaintParameters;
-use crate::render::pass::RenderPass;
+use crate::render::pass::Pass;
 use crate::render::shared_targets::Run;
 use crate::render::terrain::{DrapeStacks, Draped};
 use crate::render::update_parameters::UpdateParameters;
@@ -111,7 +111,7 @@ impl RenderOrchestrator {
         order: DrawOrder,
     ) {
         match order {
-            DrawOrder::BottomUp if parameters.pass == RenderPass::TRANSLUCENT && !self.stacks.is_empty() => {
+            DrawOrder::BottomUp if parameters.pass == Pass::Translucent && !self.stacks.is_empty() => {
                 let mut starts = self.stacks.starts().enumerate().peekable();
                 for (index, layer) in self.layers.iter_mut().enumerate() {
                     if let Some((stack, _)) = starts.next_if(|&(_, start)| start as usize == index) {
@@ -199,7 +199,7 @@ impl RenderOrchestrator {
         let cutoffs = pass_cutoffs_of(shared.writers(target).map(|index| (&*layers[index], true)));
         parameters.depth_test_cutoff = cutoffs.depth_test;
         parameters.opaque_pass_cutoff = cutoffs.opaque_pass;
-        parameters.pass = RenderPass::OPAQUE;
+        parameters.pass = Pass::Opaque;
         if parameters.view.is_globe() {
             parameters.current_layer = groups.wrapping_sub(1);
             for index in shared.writers(target) {
@@ -211,7 +211,7 @@ impl RenderOrchestrator {
                 layers[index].render(gpu, parameters, DrawOrder::TopDown, true);
             }
         }
-        parameters.pass = RenderPass::TRANSLUCENT;
+        parameters.pass = Pass::Translucent;
         parameters.current_layer = groups.wrapping_sub(1);
         for index in shared.writers(target) {
             layers[index].render(gpu, parameters, DrawOrder::BottomUp, true);

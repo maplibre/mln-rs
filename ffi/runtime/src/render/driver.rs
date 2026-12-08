@@ -42,8 +42,15 @@ impl std::fmt::Debug for DriverWork {
     }
 }
 
-fn ended() -> Error {
-    Error::invalid_state("the render session ended")
+/// What a [`DriverWork::service`] found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceOutcome {
+    /// The service ran the session's work that was ready.
+    Ran,
+    /// The session ended before the call: its detach or release completed,
+    /// or it was abandoned. A service of an abandoned session lets go of its
+    /// graphics objects before it reports this.
+    Ended,
 }
 
 impl DriverWork {
@@ -79,14 +86,10 @@ impl DriverWork {
     /// again.
     ///
     /// Fails with [`ErrorKind::Busy`](mln_style::error::ErrorKind) inside a service
-    /// that is running, which takes the work instead, and with
-    /// [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) once the session
-    /// ended before the call: its detach or release completed, or it was
-    /// abandoned. A service of an abandoned session lets go of its graphics
-    /// objects before it fails.
-    pub fn service(&self) -> Result<(), Error> {
+    /// that is running, which takes the work instead.
+    pub fn service(&self) -> Result<ServiceOutcome, Error> {
         if self.finished.get() {
-            return Err(ended());
+            return Ok(ServiceOutcome::Ended);
         }
         if self.servicing.replace(true) {
             return Err(Error::busy("the render session's driver work is running on this thread"));
@@ -98,7 +101,7 @@ impl DriverWork {
             // The session's device is on its way, and the wake runs once it
             // is here.
             self.servicing.set(false);
-            return Ok(());
+            return Ok(ServiceOutcome::Ran);
         }
         {
             let _call = self.shared.enter_call();
@@ -131,7 +134,7 @@ impl DriverWork {
             }
         }
         self.servicing.set(false);
-        if abandoned { Err(ended()) } else { Ok(()) }
+        Ok(if abandoned { ServiceOutcome::Ended } else { ServiceOutcome::Ran })
     }
 
     /// Whether the session ended, so the host needn't service it again.

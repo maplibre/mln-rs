@@ -244,7 +244,7 @@ impl LayerInstance for DynamicLayerInstance {
         let tile_ids: Vec<_> = cx.tiles().map(|t| t.id()).collect();
         let mut main = draws.main();
         for tile_id in tile_ids {
-            if let Some(tile_res) = cx.tile_resources_mut(tile_id) {
+            if let Ok(Some(tile_res)) = cx.tile_resources_mut(tile_id) {
                 let options =
                     DrawOptions { order: tile_res.mesh.seq(), opaque: false, depth: DepthMode::Off, clip: false };
                 let _ = main.push(&tile_res.mesh, options, &[]);

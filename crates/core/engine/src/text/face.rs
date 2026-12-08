@@ -17,6 +17,10 @@ pub(crate) struct Face {
     font: Option<Font>,
     /// The hinted glyph loader at `SDF_FONT_SIZE`, made on first use.
     scaler: Arc<OnceLock<ScalerFont>>,
+    /// The outlines from CoreText, at the face's weight, of a system font
+    /// whose outlines are in a format the map doesn't read.
+    #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
+    core_text_outlines: Option<crate::text::system_fonts::apple::Outlines>,
 }
 
 impl Face {
@@ -28,14 +32,25 @@ impl Face {
     /// The face reads `font_data` instead of copying it, unless it is a WOFF
     /// or WOFF2 file: then it reads the font decoded from it, and isn't valid
     /// when that fails. A variable font is at the OpenType `weight` within
-    /// its `wght` axis.
+    /// its `wght` axis. Its outlines come from CoreText where `font_data`
+    /// says so.
     pub(crate) fn new(font_data: impl Into<FontData>, weight: f32) -> Self {
-        let font = crate::text::woff::to_sfnt(font_data.into())
-            .ok()
+        let data = crate::text::woff::to_sfnt(font_data.into()).ok();
+        let font = data
+            .as_ref()
             .and_then(|data| Font::new(data.shared(), data.face_index()))
-            .filter(|font| font.charmap().has_unicode())
-            .map(|font| crate::text::weight::at_weight(font, weight));
-        Face { font, scaler: Arc::default() }
+            .filter(|font| font.charmap().has_unicode());
+        #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
+        let core_text_outlines =
+            font.as_ref().zip(data.as_ref().and_then(FontData::core_text_outlines)).map(|(font, outlines)| {
+                crate::text::system_fonts::apple::Outlines::new(outlines, crate::text::weight::on_axis(font, weight))
+            });
+        Face {
+            font: font.map(|font| crate::text::weight::at_weight(font, weight)),
+            scaler: Arc::default(),
+            #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
+            core_text_outlines,
+        }
     }
 
     #[must_use]
@@ -61,12 +76,22 @@ impl Face {
 
     /// The index of the glyph the font maps `c` to, if the map can draw it:
     /// a glyph other than `.notdef`, whose index fits a glyph ID and whose
-    /// outline the map reads.
+    /// outline the map reads, or CoreText draws.
     pub(crate) fn glyph_of(&self, c: char) -> Option<u16> {
         let glyph = self.font()?.charmap().map_unicode(c)?;
         let index = u16::try_from(glyph.to_u32()).ok().filter(|&index| index != 0)?;
+        #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
+        if let Some(outlines) = &self.core_text_outlines {
+            return outlines.has_glyph(index).then_some(index);
+        }
         self.scaler()?.outline(GlyphId::new(u32::from(index)))?;
         Some(index)
+    }
+
+    /// The outlines from CoreText, if the face's outlines come from there.
+    #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
+    pub(crate) fn core_text_outlines(&self) -> Option<&crate::text::system_fonts::apple::Outlines> {
+        self.core_text_outlines.as_ref()
     }
 
     #[must_use]
@@ -94,8 +119,8 @@ impl FontFile {
     }
 
     /// Whether the map can draw `c` from the font: the font maps it to a
-    /// glyph whose outline the map reads. A font whose outlines are in a
-    /// format the map doesn't read has none.
+    /// glyph whose outline the map reads, or CoreText draws. A font whose
+    /// outlines are in a format neither reads has none.
     #[must_use]
     pub(crate) fn has_char(&self, c: char) -> bool {
         self.face.glyph_of(c).is_some()

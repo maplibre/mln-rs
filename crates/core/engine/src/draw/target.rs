@@ -23,7 +23,7 @@ use crate::draw::context::Context;
 use crate::draw::resources::{GpuTexture, Resources};
 use crate::draw::store::{Shared, TargetKey, Texture};
 use crate::render::paint_parameters::{OpenPass, PaintParameters};
-use crate::render::pass::RenderPass;
+use crate::render::pass::Pass;
 
 /// A texture that a layer's draws draw into ahead of the frame, which its
 /// other draws sample: a handle of the target in the context's store, which
@@ -134,7 +134,7 @@ impl Target {
         parameters.opaque_pass_cutoff = 0;
         let num_sublayers = PaintParameters::NUM_SUBLAYERS as usize;
         let mut drawn = true;
-        for pass in [RenderPass::OPAQUE, RenderPass::TRANSLUCENT] {
+        for pass in [Pass::Opaque, Pass::Translucent] {
             parameters.pass = pass;
             parameters.depth_range_size = 1.0 - (3 * num_sublayers) as f32 * PaintParameters::DEPTH_EPSILON;
             parameters.current_layer = 0;

@@ -152,37 +152,77 @@ pub(crate) fn check_subtype(expected: &Type, t: &Type) -> Result<(), TypeMismatc
             }
             Ok(())
         }
-        Type::Value => {
-            if *t == Type::Value {
-                return Ok(());
+        Type::Value => match t {
+            Type::Null
+            | Type::Boolean
+            | Type::Number
+            | Type::String
+            | Type::Object
+            | Type::Color
+            | Type::NumberArray
+            | Type::ColorArray
+            | Type::Padding
+            | Type::ProjectionDefinition
+            | Type::Formatted
+            | Type::Image
+            | Type::Value
+            | Type::Error => Ok(()),
+            Type::Array(actual_array) => {
+                if check_subtype(expected, &actual_array.item_type).is_err() {
+                    return mismatch();
+                }
+                Ok(())
             }
-
-            let members = [
-                Type::Null,
-                Type::Boolean,
-                Type::Number,
-                Type::String,
-                Type::Object,
-                Type::Color,
-                Type::NumberArray,
-                Type::ColorArray,
-                Type::Padding,
-                Type::ProjectionDefinition,
-                Type::Formatted,
-                Type::Image,
-                Array::new(Type::Value).into(),
-            ];
-
-            if members.iter().any(|member| check_subtype(member, t).is_ok()) {
-                return Ok(());
-            }
-            mismatch()
-        }
+            Type::Collator | Type::VariableAnchorOffsetCollection => mismatch(),
+        },
         _ => {
             if expected != t {
                 return mismatch();
             }
             Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn value_holds_every_type_but_collators_and_anchor_offsets() {
+        let array = |item_type, n| Type::from(Array::with_n(item_type, n));
+
+        for held in [
+            Type::Null,
+            Type::Boolean,
+            Type::Number,
+            Type::String,
+            Type::Object,
+            Type::Color,
+            Type::NumberArray,
+            Type::ColorArray,
+            Type::Padding,
+            Type::ProjectionDefinition,
+            Type::Formatted,
+            Type::Image,
+            Type::Value,
+            Type::Error,
+            array(Type::Value, Some(0)),
+            array(Type::Number, Some(2)),
+            array(array(Type::Error, None), None),
+        ] {
+            assert_eq!(check_subtype(&Type::Value, &held), Ok(()), "{held}");
+        }
+
+        // The mismatch names the whole type, not the item an array failed on.
+        for other in [
+            Type::Collator,
+            Type::VariableAnchorOffsetCollection,
+            array(Type::Collator, Some(0)),
+            array(array(Type::VariableAnchorOffsetCollection, None), None),
+        ] {
+            let mismatch = TypeMismatch { expected: Type::Value, found: other.clone() };
+            assert_eq!(check_subtype(&Type::Value, &other), Err(mismatch), "{other}");
         }
     }
 }

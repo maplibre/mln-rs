@@ -2,7 +2,7 @@
 
 use mln_gfx::shaders::source::MslSource;
 
-/// The line programs' `LINE_NORMAL_SCALE` and `MAX_LINE_DISTANCE`.
+/// The line programs' `LINE_NORMAL_SCALE`.
 macro_rules! line_constants {
     () => {
         r#"
@@ -10,9 +10,6 @@ macro_rules! line_constants {
 // in a byte (-128..127). We scale regular normals up to length 63, but there are also
 // "special" normals that have a bigger length (of up to 126 in this case).
 #define LINE_NORMAL_SCALE (1.0 / (127 / 2))
-
-// The attribute conveying progress along a line is scaled to [0, 2^15).
-#define MAX_LINE_DISTANCE 32767.0
 "#
     };
 }
@@ -34,7 +31,7 @@ struct FragmentStage {
     float2 tex_a;
     float2 tex_b;
     half gamma_scale;
-    float lineprogress;
+    float2 uv;
 
 #if !defined(HAS_UNIFORM_u_blur)
     float blur;
@@ -85,7 +82,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     const float2 a_extrude = float2(vertx.data.xy) - 128.0;
     const float linesofar = (floor(float(vertx.data.z) / 4.0) + float(vertx.data.w) * 64.0) * LINE_DISTANCE_SCALE;
-    const float v_lineprogress = (floor(float(vertx.data.z) / 4.0) + float(vertx.data.w) * 64.0) * 2.0 / MAX_LINE_DISTANCE;
+    // Along the row of the tile's color ramp that covers the clipped line.
+    const float2 v_uv = float2(vertx.progress.x, (vertx.progress.y + 0.5) / drawable.ramp_height);
     const float2 pos = floor(float2(vertx.pos_normal) * 0.5);
 
     // x is 1 if it's a round cap, 0 otherwise
@@ -143,7 +141,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .tex_a        = float2(linesofar * patternscale_a.x / floorwidth, v_normal.y * patternscale_a.y + tex_y_a),
         .tex_b        = float2(linesofar * patternscale_b.x / floorwidth, v_normal.y * patternscale_b.y + tex_y_b),
         .gamma_scale  = half(extrude_length_without_perspective / extrude_length_with_perspective),
-        .lineprogress = v_lineprogress,
+        .uv           = v_uv,
 
 #if !defined(HAS_UNIFORM_u_blur)
         .blur         = unpack_mix_float(vertx.blur, drawable.blur_t),
@@ -205,8 +203,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     const float alpha = clamp(min(dist - (in.width2.y - blur2), in.width2.x - dist) / blur2, 0.0, 1.0) *
                         smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
 
-    // The gradient ramp is stored in a texture indexed by the ratio along the entire line.
-    const float4 color = image.sample(image_sampler, float2(in.lineprogress, 0.5));
+    const float4 color = image.sample(image_sampler, in.uv);
 
     return half4(color * (alpha * opacity));
 }
@@ -230,7 +227,7 @@ struct FragmentStage {
     float2 width2;
     half2 normal;
     half gamma_scale;
-    float lineprogress;
+    float2 uv;
 
 #if !defined(HAS_UNIFORM_u_blur)
     half blur;
@@ -271,7 +268,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const float ANTIALIASING = 1.0 / DEVICE_PIXEL_RATIO / 2.0;
 
     const float2 a_extrude = float2(vertx.data.xy) - 128.0;
-    const float v_lineprogress = (floor(float(vertx.data.z) / 4.0) + vertx.data.w * 64.0) * 2.0 / MAX_LINE_DISTANCE;
+    // Along the row of the tile's color ramp that covers the clipped line.
+    const float2 v_uv = float2(vertx.progress.x, (vertx.progress.y + 0.5) / drawable.ramp_height);
     const float2 pos = floor(float2(vertx.pos_normal) * 0.5);
 
     // x is 1 if it's a round cap, 0 otherwise
@@ -314,7 +312,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .width2       = float2(outset, inset),
         .normal       = half2(v_normal),
         .gamma_scale  = half(extrude_length_without_perspective / extrude_length_with_perspective),
-        .lineprogress = v_lineprogress,
+        .uv           = v_uv,
 
 #if !defined(HAS_UNIFORM_u_blur)
         .blur         = half(blur),
@@ -351,10 +349,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     const float blur2 = (blur + 1.0 / DEVICE_PIXEL_RATIO) * in.gamma_scale;
     const float alpha = clamp(min(dist - (in.width2.y - blur2), in.width2.x - dist) / blur2, 0.0, 1.0);
 
-    // For gradient lines, v_lineprogress is the ratio along the entire line,
-    // scaled to [0, 2^15), and the gradient ramp is stored in a texture.
-    constexpr sampler sampler2d(coord::normalized, filter::linear);
-    const float4 color = image.sample(sampler2d, float2(in.lineprogress, 0.5));
+    const float4 color = image.sample(image_sampler, in.uv);
 
     return half4(color * (alpha * opacity));
 }

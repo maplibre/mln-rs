@@ -2,13 +2,15 @@
 // bucket's upload moves into the context's stores, which its draws read.
 
 use mln_engine::draw::ground::point_center;
-use mln_engine::layer::binders::{LayerBinders, PaintPropertyBinder};
+use mln_engine::layer::binders::{LayerBinders, PaintBinders as _, PaintPropertyBinder};
 use mln_engine::layer::{Bucket, EvaluatedLayer, GeometryVec, Upload};
 use mln_style::color::Color;
+use mln_style::hash::HashMap;
 use mln_style::layers::Circle;
 use mln_style::layers::circle_layer_properties::CirclePaintProperties;
 use mln_style::property::stage::PossiblyEvaluated;
 
+use crate::layers::point_grid::{compact_quad_bytes, needs_compact_quad_paint};
 use crate::layers::segments::SegmentBase;
 
 mln_engine::paint_property_binders!(
@@ -39,8 +41,16 @@ pub(crate) struct CircleBucket {
     #[wire(skip)]
     pub(crate) centers: Vec<[i16; 2]>,
     pub(crate) triangles: GeometryVec<u16>,
+    /// In `circle-sort-key` order, each of the circles of one key, which a
+    /// frame orders across its tiles.
     pub(crate) segments: Vec<SegmentBase>,
     pub(crate) paint_property_binders: LayerBinders<CircleBinders>,
+    /// Compact per-point paint bytes (vertex 0 of each quad) for layers whose
+    /// `4 * stride` exceeds WebGL's 255-byte vertex-attribute stride limit,
+    /// kept for the instanced globe grid after `paint_property_binders` moves
+    /// to GPU storage.
+    #[wire(skip)]
+    pub(crate) compact_paint: HashMap<String, Vec<u8>>,
 }
 
 impl CircleBucket {
@@ -76,8 +86,22 @@ fn radius_or_width(evaluated_constant: Option<f32>, default_value: f32, statisti
 
 impl Bucket for CircleBucket {
     fn upload(&mut self, up: &mut Upload<'_>) {
-        if up.caps().is_some() && !self.vertices.is_moved() {
-            self.centers = self.vertices.data().iter().map(|vertex| point_center(vertex.a1)).collect();
+        if up.caps().is_some() {
+            if !self.vertices.is_moved() {
+                self.centers = self.vertices.data().iter().map(|vertex| point_center(vertex.a1)).collect();
+            }
+            for (layer_id, binders) in self.paint_property_binders.iter_mut() {
+                let buffer = &binders.interleaved_vertex_buffer;
+                if !binders.depends_on_feature_state()
+                    && !buffer.shared_vertex_vector.is_moved()
+                    && needs_compact_quad_paint(buffer.stride)
+                {
+                    self.compact_paint.insert(
+                        layer_id.to_owned(),
+                        compact_quad_bytes(&buffer.shared_vertex_vector.data(), buffer.stride),
+                    );
+                }
+            }
         }
         up.vec(&mut self.vertices);
         up.indexes(&mut self.triangles);

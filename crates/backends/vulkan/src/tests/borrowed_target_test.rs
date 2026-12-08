@@ -1,7 +1,7 @@
 use ash::vk;
 use mln_gfx::frame::FrameTarget as _;
 use mln_gfx::ring::Imports;
-use mln_gfx::{ErrorKind, RendererBackend as _, Size, SyncKind};
+use mln_gfx::{ErrorKind, RendererBackend as _, Size, SyncKind, SyncPlan};
 
 use crate::{BorrowedImage, BorrowedImages, BorrowedTarget, Device, ImageOwner, RendererBackend, VulkanRing};
 
@@ -252,7 +252,7 @@ fn a_frame_drawn_and_not_ended_is_submitted_with_its_waits() {
     };
     let mut owned = Owned::new(&device);
     let size = Size::new(8, 8);
-    let (producers, consumers) = device.sync_kinds();
+    let SyncPlan { producer: producers, consumer: consumers } = device.sync_kinds();
     let timelines = consumers.contains(SyncKind::VulkanTimelineSemaphore);
     let sync_files = cfg!(unix) && producers.contains(SyncKind::SyncFd) && consumers.contains(SyncKind::SyncFd);
     assert!(timelines || sync_files, "the device waits for neither timelines nor sync files");

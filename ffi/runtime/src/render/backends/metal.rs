@@ -1,6 +1,6 @@
 //! Metal backend glue for targets, rings, surfaces, and devices.
 
-use mln_gfx::{ExportKind, ExportedRing, SyncKind, SyncKinds};
+use mln_gfx::{ExportKind, ExportPlan, ExportedRing, SyncKind, SyncPlan};
 use mln_style::error::Error;
 use objc2::rc::Retained;
 
@@ -85,18 +85,14 @@ pub(in super::super) fn create_device(adapter: Option<Adapter>) -> Result<Device
 pub(in super::super) fn borrowed_sync_kinds(
     device: &mln_mtl::Device,
     textures: &mln_mtl::BorrowedTextures,
-) -> Result<(SyncKinds, SyncKinds), Error> {
+) -> Result<SyncPlan, Error> {
     textures.check(device).map_err(gfx_error)?;
     Ok(mln_mtl::BorrowedTextures::sync_kinds(device))
 }
 
-pub(in super::super) fn export_plan(
-    device: &mln_mtl::Device,
-    ring: &ExportedRing,
-) -> Result<(ExportKind, SyncKinds, SyncKinds), Error> {
+pub(in super::super) fn export_plan(device: &mln_mtl::Device, ring: &ExportedRing) -> Result<ExportPlan, Error> {
     let kind = mln_mtl::exported_target::plan(device, ring).map_err(gfx_error)?;
-    let (producer, consumer) = mln_mtl::exported_target::sync_kinds(device);
-    Ok((kind, producer, consumer))
+    Ok(ExportPlan { kind, sync: mln_mtl::exported_target::sync_kinds(device) })
 }
 
 impl LocalBackend for mln_mtl::RendererBackend {

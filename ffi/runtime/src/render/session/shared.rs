@@ -16,7 +16,7 @@ use crate::completion::{Completion, Home, Resolver};
 use crate::frame_pacer::{FramePacer, RefreshWaiter};
 use crate::log_target;
 use crate::map::Map;
-use crate::render::frame::{FrameDemand, FrameResult};
+use crate::render::frame::{DemandMode, DemandOrigin, FrameResult};
 use crate::render::target::{DeviceLease, Driver, FrameTexture, GpuSync, Wake};
 use crate::render::worker::{self, SessionQueue, Worker};
 #[cfg(not(target_family = "wasm"))]
@@ -271,7 +271,15 @@ impl Pacing {
 /// paced session's unspent refresh credit.
 pub(crate) enum RedrawAction {
     Wake(Wake),
-    Demand { demand: FrameDemand, resizes: u64, sequence: u64, sample: u64, guard: DemandGuard, follow_up: Wake },
+    Demand {
+        mode: DemandMode,
+        origin: DemandOrigin,
+        resizes: u64,
+        sequence: u64,
+        sample: u64,
+        guard: DemandGuard,
+        follow_up: Wake,
+    },
 }
 
 /// A paced session, as its pacer holds it while it waits for a refresh.
@@ -368,13 +376,13 @@ impl SessionShared {
             return None;
         }
         if state.pacing.as_ref().is_some_and(|pacing| pacing.phase == PacingPhase::Credit) {
-            let demand = FrameDemand::new(crate::render::DemandMode::IfChanged, 0);
             if let Ok((resizes, sequence, sample, guard)) = self.prepare_demand_locked(&mut state)
                 && let Some(pacing) = state.pacing.as_mut()
             {
                 pacing.phase = PacingPhase::FollowUp;
                 return Some(RedrawAction::Demand {
-                    demand,
+                    mode: DemandMode::IfChanged,
+                    origin: DemandOrigin::Paced,
                     resizes,
                     sequence,
                     sample,
@@ -401,9 +409,9 @@ impl SessionShared {
     pub(crate) fn take_redraw_wake(self: &Arc<Self>) -> Option<Wake> {
         with_unlocked_wakes(|| match self.take_redraw_action()? {
             RedrawAction::Wake(wake) => Some(wake),
-            RedrawAction::Demand { demand, resizes, sequence, sample, guard, follow_up } => {
+            RedrawAction::Demand { mode, origin, resizes, sequence, sample, guard, follow_up } => {
                 worker::post(&self.queue, move |worker, outbox| {
-                    worker.demand(demand, resizes, sequence, sample, guard, outbox);
+                    worker.demand(mode, origin, resizes, sequence, sample, guard, outbox);
                 });
                 Some(follow_up)
             }
@@ -429,11 +437,17 @@ impl SessionShared {
         Ok((resizes, sequence, sample, DemandGuard(Arc::clone(self))))
     }
 
-    /// Sends `demand` to the session's thread. The state is locked.
-    pub(super) fn demand_locked(self: &Arc<Self>, state: &mut SessionState, demand: FrameDemand) -> Result<(), Error> {
+    /// Sends a demand of `origin` in `mode` to the session's thread. The
+    /// state is locked.
+    pub(super) fn demand_locked(
+        self: &Arc<Self>,
+        state: &mut SessionState,
+        mode: DemandMode,
+        origin: DemandOrigin,
+    ) -> Result<(), Error> {
         let (resizes, sequence, sample, guard) = self.prepare_demand_locked(state)?;
         worker::post(&self.queue, move |worker, outbox| {
-            worker.demand(demand, resizes, sequence, sample, guard, outbox);
+            worker.demand(mode, origin, resizes, sequence, sample, guard, outbox);
         });
         Ok(())
     }
@@ -464,9 +478,7 @@ impl SessionShared {
                             None
                         }
                     }
-                } else if self
-                    .demand_locked(&mut state, FrameDemand::new(crate::render::DemandMode::IfChanged, 0))
-                    .is_ok()
+                } else if self.demand_locked(&mut state, DemandMode::IfChanged, DemandOrigin::Paced).is_ok()
                     && let Some(pacing) = state.pacing.as_mut()
                 {
                     pacing.phase = PacingPhase::FollowUp;

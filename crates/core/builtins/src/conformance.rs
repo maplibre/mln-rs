@@ -47,10 +47,11 @@ use mln_gfx::cull_face_mode::CullFaceMode;
 use mln_gfx::depth_mode::DepthMode;
 use mln_gfx::gfx_types::{AttributeDataType, DrawModeType};
 use mln_gfx::gpu::{
-    BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, ColorAttachment, DepthState,
-    DepthStencilAttachment, Draw, DynamicState, FixedState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc,
-    PipelineDesc, PipelineId, ResourceId, Scissor, ShaderId, ShaderKey, StencilState, StoreOp, TargetFormats,
-    TextureDesc, TextureFormat, TextureId, TextureUsage, VertexAttribute, VertexBufferLayout, VertexStep,
+    BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, BufferSlice, BufferUsage, ColorAttachment,
+    DepthState, DepthStencilAttachment, Draw, DynamicState, FixedState, GeometryDesc, GeometryId, Gpu, GpuError,
+    LoadOp, PassDesc, PipelineDesc, PipelineId, ResourceId, Scissor, ShaderId, ShaderKey, StencilState, StoreOp,
+    TargetFormats, TextureDesc, TextureFormat, TextureId, TextureUsage, VertexAttribute, VertexBufferBinding,
+    VertexBufferLayout, VertexStep,
 };
 use mln_gfx::shaders::bindings::{BufferBinding, PROJECTION_ID};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
@@ -141,6 +142,12 @@ fn whole(id: impl Into<BufferBinding>, buffer: BufferId, data: &[u8]) -> BindGro
 /// The location of `program`'s attribute `name`.
 fn location(program: &Program, name: &str) -> u32 {
     program.location(name) as u32
+}
+
+/// A vertex buffer slot of geometry, reading `buffer` from `offset` with
+/// `layout`.
+fn vertex_buffer(layout: &VertexBufferLayout, buffer: BufferId, offset: u64) -> VertexBufferBinding<'_> {
+    VertexBufferBinding { layout, slice: BufferSlice { buffer, offset } }
 }
 
 /// The layout of a buffer of `program`'s attribute `pos`, alone.
@@ -372,8 +379,7 @@ fn clipped_frame(gpu: &mut impl Gpu) -> Result<ClippedFrame, GpuError> {
         gpu.create_bindings(&BindingsDesc { label: "clip", shader: mask_shader, entries: &mask_entries })?;
     let mask_geometry = gpu.create_geometry(&GeometryDesc {
         shader: mask_shader,
-        layouts: &mask_layouts,
-        vertex_buffers: &[(quad, 0)],
+        vertex_buffers: &[vertex_buffer(&mask_layouts[0], quad, 0)],
         index_buffer: indices,
     })?;
 
@@ -416,8 +422,7 @@ fn clipped_frame(gpu: &mut impl Gpu) -> Result<ClippedFrame, GpuError> {
     })?;
     let background_geometry = gpu.create_geometry(&GeometryDesc {
         shader: background_shader,
-        layouts: &background_layouts,
-        vertex_buffers: &[(quad, 0)],
+        vertex_buffers: &[vertex_buffer(&background_layouts[0], quad, 0)],
         index_buffer: indices,
     })?;
     Ok(ClippedFrame {

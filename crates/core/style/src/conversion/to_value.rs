@@ -6,19 +6,13 @@ use crate::geo::LatLng;
 use crate::padding::Padding;
 use crate::property::color_ramp::ColorRampPropertyValue;
 use crate::property::table::{Kind, StyleProperty};
-use crate::property::transition::{PropertyTransition, TransitionOptions};
+use crate::property::transition::PropertyTransition;
 use crate::property::value::PropertyValue;
 use crate::types::{ColorArray, NumberArray, Position, ProjectionDefinition, Rotation, VariableAnchorOffsetCollection};
 
 /// Makes a `Value` from a style value.
 pub(crate) trait ValueFactory {
     fn make_value(&self) -> Value;
-}
-
-impl ValueFactory for TransitionOptions {
-    fn make_value(&self) -> Value {
-        self.serialize()
-    }
 }
 
 impl ValueFactory for Color {

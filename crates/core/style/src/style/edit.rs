@@ -11,7 +11,7 @@ use crate::image;
 use crate::layer::Layer;
 use crate::light::Light;
 use crate::projection::Projection;
-use crate::property::transition::TransitionOptions;
+use crate::property::transition::{HostTransitionSettings, PropertyTransition};
 use crate::sky::Sky;
 use crate::source::{ErasedDescription, Source, SourceCommon, SourceData, SourceInstance, StyleSourceType};
 use crate::terrain::Terrain;
@@ -73,7 +73,9 @@ pub enum Edit {
         name: String,
         value: serde_json::Value,
     },
-    SetTransition(TransitionOptions),
+    /// Sets the style's default transition, its root `transition`.
+    SetTransition(PropertyTransition),
+    SetHostTransitionSettings(HostTransitionSettings),
     /// Sets a value that `global-state` expressions read. Null resets it to
     /// the default that the style's `state` gives.
     SetGlobalState {

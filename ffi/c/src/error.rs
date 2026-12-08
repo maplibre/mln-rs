@@ -26,18 +26,37 @@ pub(crate) const fn status(kind: ErrorKind) -> mln_status {
     }
 }
 
-/// A failure: the status a C function returns or a completion carries, and
-/// the message its diagnostic shows.
+/// What kind of failure an [`Error`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Core(ErrorKind),
+    /// A call on a thread other than the one that an object belongs to,
+    /// which no core error reports.
+    WrongThread,
+}
+
+impl Kind {
+    /// The `mln_status` that reports a failure of this kind.
+    pub(crate) const fn status(self) -> mln_status {
+        match self {
+            Self::Core(kind) => status(kind),
+            Self::WrongThread => MLN_STATUS_WRONG_THREAD,
+        }
+    }
+}
+
+/// A failure: its kind, which gives the status a C function returns or a
+/// completion carries, and the message its diagnostic shows.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{message}")]
 pub(crate) struct Error {
-    status: mln_status,
+    kind: Kind,
     message: Cow<'static, str>,
 }
 
 impl Error {
     pub(crate) fn new(kind: ErrorKind, message: impl Into<Cow<'static, str>>) -> Self {
-        Self { status: status(kind), message: message.into() }
+        Self { kind: Kind::Core(kind), message: message.into() }
     }
 
     pub(crate) fn invalid_argument(message: impl Into<Cow<'static, str>>) -> Self {
@@ -52,15 +71,13 @@ impl Error {
         Self::new(ErrorKind::Failed, message)
     }
 
-    /// `MLN_STATUS_WRONG_THREAD`, which no core error reports: a call on a
-    /// thread other than the one that an object belongs to.
     pub(crate) fn wrong_thread(message: impl Into<Cow<'static, str>>) -> Self {
-        Self { status: MLN_STATUS_WRONG_THREAD, message: message.into() }
+        Self { kind: Kind::WrongThread, message: message.into() }
     }
 
     /// The status, never `MLN_STATUS_OK`.
     pub(crate) fn status(&self) -> mln_status {
-        self.status
+        self.kind.status()
     }
 
     pub(crate) fn message(&self) -> &str {
@@ -108,6 +125,7 @@ mod tests {
             assert_eq!(status(kind), expected);
             assert_eq!(Error::new(kind, "message").status(), expected);
         }
+        assert_eq!(Error::wrong_thread("message").status(), MLN_STATUS_WRONG_THREAD);
     }
 
     #[test]

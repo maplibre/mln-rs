@@ -6,10 +6,10 @@
 //! instance beside it. Once it is loaded, calls go to it synchronously,
 //! through JavaScript.
 
-use mln_engine::text::ShapedText;
 use mln_engine::text::font_face_engine::{FontFaceEngine, FontFaceShaper};
 use mln_engine::text::font_face_wire::{WireGlyph, WireMetrics};
 use mln_engine::text::glyph::{FontData, Glyph, GlyphFont, GlyphID};
+use mln_engine::text::{ShapeDirection, ShapedText};
 use mln_style::bitmap::AlphaImage;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
@@ -37,7 +37,7 @@ extern "C" {
     type Face;
 
     #[wasm_bindgen(method, catch)]
-    fn shape(this: &Face, text: &str, rtl: bool) -> Result<Vec<f32>, JsValue>;
+    fn shape(this: &Face, text: &str, direction: u8, language: &str) -> Result<Vec<f32>, JsValue>;
 
     #[wasm_bindgen(method, catch, js_name = glyphOf)]
     fn glyph_of(this: &Face, c: char) -> Result<Option<u16>, JsValue>;
@@ -46,7 +46,13 @@ extern "C" {
     fn rasterize(this: &Face, code: u16) -> Result<js_sys::Array, JsValue>;
 
     #[wasm_bindgen(method, catch, js_name = shapeBatch)]
-    fn shape_batch(this: &Face, texts: &str, byte_lengths: &[u32], rtls: &[u8]) -> Result<js_sys::Array, JsValue>;
+    fn shape_batch(
+        this: &Face,
+        texts: &str,
+        byte_lengths: &[u32],
+        directions: &[u8],
+        language: &str,
+    ) -> Result<js_sys::Array, JsValue>;
 
     #[wasm_bindgen(method, catch, js_name = rasterizeSdfBatch)]
     fn rasterize_sdf_batch(this: &Face, codes: &[u16]) -> Result<js_sys::Array, JsValue>;
@@ -189,8 +195,8 @@ struct ShaperFace {
 }
 
 impl FontFaceShaper for ShaperFace {
-    fn shape(&self, text: &[char], rtl: bool, shaped: &mut ShapedText) {
-        match self.face.shape(&text.iter().collect::<String>(), rtl) {
+    fn shape(&self, text: &[char], direction: ShapeDirection, language: Option<&str>, shaped: &mut ShapedText) {
+        match self.face.shape(&text.iter().collect::<String>(), direction.code(), language.unwrap_or_default()) {
             Ok(glyphs) => {
                 for &record in WireGlyph::records(&glyphs) {
                     let glyph = WireGlyph::decode(record);
@@ -234,20 +240,20 @@ impl FontFaceShaper for ShaperFace {
         Glyph { id: glyph, bitmap: AlphaImage::from_vec(size, bitmap), metrics }
     }
 
-    fn shape_batch(&self, runs: &[(&[char], bool)]) -> Vec<ShapedText> {
+    fn shape_batch(&self, runs: &[(&[char], ShapeDirection)], language: Option<&str>) -> Vec<ShapedText> {
         if runs.is_empty() {
             return Vec::new();
         }
         let mut texts = String::new();
         let mut byte_lengths = Vec::with_capacity(runs.len());
-        let mut rtls = Vec::with_capacity(runs.len());
-        for &(text, rtl) in runs {
+        let mut directions = Vec::with_capacity(runs.len());
+        for &(text, direction) in runs {
             let start = texts.len();
             texts.extend(text.iter().copied());
             byte_lengths.push((texts.len() - start) as u32);
-            rtls.push(u8::from(rtl));
+            directions.push(direction.code());
         }
-        let parts = match self.face.shape_batch(&texts, &byte_lengths, &rtls) {
+        let parts = match self.face.shape_batch(&texts, &byte_lengths, &directions, language.unwrap_or_default()) {
             Ok(parts) => parts,
             Err(error) => {
                 tracing::error!(target: log_target::GLYPH, error = %message(&error), "Batch shaping with a font face failed");

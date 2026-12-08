@@ -48,7 +48,7 @@ mod tests {
     use std::time::Duration;
 
     use approx::assert_ulps_eq;
-    use mln_style::property::transition::TransitionOptions;
+    use mln_style::property::transition::PropertyTransition;
     use mln_style::property::value::PropertyValue;
 
     use super::*;
@@ -67,7 +67,7 @@ mod tests {
         let duration = Duration::from_millis(100);
         render_sky.transition(&TransitionParameters::new(
             Some(start),
-            TransitionOptions { duration: Some(duration), ..TransitionOptions::default() },
+            PropertyTransition { duration: Some(duration), ..PropertyTransition::default() },
         ));
         assert!(render_sky.has_transition());
 

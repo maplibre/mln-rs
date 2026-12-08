@@ -382,8 +382,8 @@ fn capabilities(device: &Device) -> mln_gpu_device_capabilities {
             target_kinds |= types::MLN_RENDER_TARGET_KIND_FLAG_VULKAN_SURFACE;
         }
         target_kinds |= types::MLN_RENDER_TARGET_KIND_FLAG_VULKAN_BORROWED_TEXTURES;
-        let (producer, consumer) = vulkan.sync_kinds();
-        sync = producer.union(consumer);
+        let plan = vulkan.sync_kinds();
+        sync = plan.producer.union(plan.consumer);
     }
     #[cfg(backend_gl)]
     if let Device::Gl(gl) = device
@@ -391,33 +391,33 @@ fn capabilities(device: &Device) -> mln_gpu_device_capabilities {
     {
         target_kinds |= types::MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_SURFACE
             | types::MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_BORROWED_TEXTURES;
-        let (producer, consumer) = mln_gl::BorrowedTextures::sync_kinds();
-        sync = producer.union(consumer);
+        let plan = mln_gl::BorrowedTextures::sync_kinds();
+        sync = plan.producer.union(plan.consumer);
     }
     #[cfg(all(target_family = "wasm", feature = "gl"))]
     if device.is_wrapped_web_gl() {
         target_kinds |= types::MLN_RENDER_TARGET_KIND_FLAG_WEB_GL_BORROWED_TEXTURES;
-        let (producer, consumer) = mln_gl::BorrowedTextures::sync_kinds();
-        sync = producer.union(consumer);
+        let plan = mln_gl::BorrowedTextures::sync_kinds();
+        sync = plan.producer.union(plan.consumer);
     }
     #[cfg(backend_d3d12)]
     if let Device::D3d12(_) = device {
         target_kinds |= types::MLN_RENDER_TARGET_KIND_FLAG_D3D12_BORROWED_TEXTURES
             | types::MLN_RENDER_TARGET_KIND_FLAG_D3D12_COMPOSITION;
-        let (producer, consumer) = mln_d3d12::BorrowedTextures::sync_kinds();
-        sync = producer.union(consumer);
+        let plan = mln_d3d12::BorrowedTextures::sync_kinds();
+        sync = plan.producer.union(plan.consumer);
     }
     #[cfg(backend_metal)]
     if let Device::Metal(metal) = device {
         target_kinds |= types::MLN_RENDER_TARGET_KIND_FLAG_METAL_BORROWED_TEXTURES;
-        let (producer, consumer) = mln_mtl::BorrowedTextures::sync_kinds(metal);
-        sync = producer.union(consumer);
+        let plan = mln_mtl::BorrowedTextures::sync_kinds(metal);
+        sync = plan.producer.union(plan.consumer);
     }
     let exports = device.export_kinds();
     if !exports.is_empty() {
         target_kinds |= types::MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING;
-        let (producer, consumer) = device.export_sync_kinds();
-        sync = sync.union(producer).union(consumer);
+        let plan = device.export_sync_kinds();
+        sync = sync.union(plan.producer).union(plan.consumer);
     }
     mln_gpu_device_capabilities {
         size: size_of::<mln_gpu_device_capabilities>() as u32,

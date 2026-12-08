@@ -32,6 +32,21 @@ impl FrameDemand {
     }
 }
 
+/// Who demanded the frame that a [`FrameResult`] finishes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DemandOrigin {
+    /// The host's demand, with its [`FrameDemand::token`].
+    Host(u64),
+    /// The session's frame pacer, as
+    /// [`RenderSession::set_frame_pacer`](crate::RenderSession::set_frame_pacer)
+    /// sets it.
+    Paced,
+    /// The session's demand of a still image that
+    /// [`Map::request_still_image`](crate::Map::request_still_image) asked
+    /// for.
+    StillImage,
+}
+
 /// How a frame demand finished.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FrameDisposition {
@@ -50,11 +65,8 @@ pub enum FrameDisposition {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FrameResult {
     pub disposition: FrameDisposition,
-    /// The token of the demand that the result finishes, or `None` for the
-    /// session's demand of a still image that
-    /// [`Map::request_still_image`](crate::Map::request_still_image) asked
-    /// for.
-    pub token: Option<u64>,
+    /// The demand that the result finishes.
+    pub origin: DemandOrigin,
     /// The map update that a rendered frame shows, or the latest one for a
     /// demand that rendered nothing. The frame includes a command's change
     /// when this is at least the command's
@@ -80,10 +92,10 @@ pub struct FrameResult {
 
 impl FrameResult {
     /// The result of a demand that rendered nothing.
-    pub(crate) fn unrendered(token: Option<u64>, disposition: FrameDisposition, map_update_generation: u64) -> Self {
+    pub(crate) fn unrendered(origin: DemandOrigin, disposition: FrameDisposition, map_update_generation: u64) -> Self {
         FrameResult {
             disposition,
-            token,
+            origin,
             map_update_generation,
             generation: 0,
             frame_generation: 0,

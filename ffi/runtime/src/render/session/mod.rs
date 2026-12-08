@@ -21,7 +21,7 @@ pub(crate) use self::attach::attach;
 pub(crate) use self::shared::{Abandoner, Published, RedrawAction, SessionId, SessionShared, WorkId};
 use self::shared::{Pacing, check_usable, released, with_unlocked_wakes};
 use super::driver::DriverWork;
-use super::frame::{FrameDemand, FrameResult};
+use super::frame::{DemandOrigin, FrameDemand, FrameResult};
 use super::query::RenderedQueryGeometry;
 use super::target::{
     BorrowedRing, Driver, ExportKind, ExportedRing, GpuSync, SentSurface, Surface, SyncKind, SyncKinds,
@@ -370,7 +370,8 @@ impl RenderSession {
     /// frame at the display's pace. A demand sent while the session attaches
     /// waits for it.
     ///
-    /// Every demand finishes with one [`FrameResult`] that carries its token.
+    /// Every demand finishes with one [`FrameResult`] whose origin is
+    /// [`DemandOrigin::Host`] with its token.
     /// A demand that isn't [`DemandMode::Force`](super::DemandMode::Force)
     /// replaces the demands with the same mode still on their way, which
     /// finish as [`FrameDisposition::Superseded`](super::FrameDisposition).
@@ -381,7 +382,7 @@ impl RenderSession {
         let shared = self.shared();
         with_unlocked_wakes(|| {
             let mut state = shared.state.lock();
-            shared.demand_locked(&mut state, demand)?;
+            shared.demand_locked(&mut state, demand.mode, DemandOrigin::Host(demand.token))?;
             if let Some(pacing) = state.pacing.as_mut() {
                 pacing.clear();
             }
@@ -393,8 +394,9 @@ impl RenderSession {
     /// first refresh that the pacer allows after the map has something new to
     /// draw (or immediately when an update lands just after an active
     /// follow-up refresh), it demands a frame in
-    /// [`DemandMode::IfChanged`](super::DemandMode::IfChanged) with token 0,
-    /// unless a demand came first. One pacer can pace many sessions.
+    /// [`DemandMode::IfChanged`](super::DemandMode::IfChanged), whose result
+    /// has the origin [`DemandOrigin::Paced`], unless a demand came first.
+    /// One pacer can pace many sessions.
     ///
     /// Fails with [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) for a
     /// session with a redraw wake.

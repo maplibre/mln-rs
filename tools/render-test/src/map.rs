@@ -11,10 +11,10 @@ use mln_engine::storage::{FileSource, Request};
 use mln_engine::tile::feature::Feature;
 use mln_engine::{Registry, RenderMode};
 use mln_runtime::{
-    AttachOptions, BackendType, Completion, DemandMode, Device, DeviceOptions, Driver, DriverWork, Error, ErrorKind,
-    FeatureStateSelector, FrameDemand, FrameDisposition, GlApi, LogicalExtent, Map, MapOptions, RenderSession,
-    RenderSessionState, RenderTarget, RenderedQueryGeometry, RenderedQueryOptions, ResourceProvider, ResourceRequest,
-    Runtime, RuntimeOptions, TileOptions, ViewportOptions,
+    AttachOptions, BackendType, Completion, DemandMode, DemandOrigin, Device, DeviceOptions, Driver, DriverWork, Error,
+    ErrorKind, FeatureStateSelector, FrameDemand, FrameDisposition, GlApi, LogicalExtent, Map, MapOptions,
+    RenderSession, RenderSessionState, RenderTarget, RenderedQueryGeometry, RenderedQueryOptions, ResourceProvider,
+    ResourceRequest, Runtime, RuntimeOptions, TileOptions, ViewportOptions,
 };
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::conversion::{Convertible, convert};
@@ -399,7 +399,7 @@ impl RuntimeMap {
             self.next_frame += 1;
             self.session.demand_frame(FrameDemand::new(DemandMode::Force, token))?;
             let frame = self.driven.poll(|| match self.session.drain_frame_results() {
-                Ok(results) => results.into_iter().find(|result| result.token == Some(token)).map(Ok),
+                Ok(results) => results.into_iter().find(|result| result.origin == DemandOrigin::Host(token)).map(Ok),
                 Err(error) => Some(Err(error)),
             })?;
             if frame.disposition != FrameDisposition::Rendered {

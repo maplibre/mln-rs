@@ -18,7 +18,7 @@ use mln_gfx::texture2d::SamplerState;
 use mln_gfx::{Rgba, Size};
 use mln_style::tileset::RasterEncoding;
 
-use super::{EXTENT, buffer, draw, dynamic, fixed, location, whole};
+use super::{EXTENT, buffer, draw, dynamic, fixed, location, vertex_buffer, whole};
 use crate::conformance::programs;
 
 /// The most probes a frame draws, one per texel of a one-row target, which
@@ -278,8 +278,7 @@ fn probe(
     }];
     let geometry = gpu.create_geometry(&GeometryDesc {
         shader,
-        layouts: &layouts,
-        vertex_buffers: &[(vertices, 0)],
+        vertex_buffers: &[vertex_buffer(&layouts[0], vertices, 0)],
         index_buffer: indices,
     })?;
     let pipeline = gpu.create_pipeline(&PipelineDesc {

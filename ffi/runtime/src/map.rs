@@ -67,6 +67,10 @@ pub struct MapOptions {
     /// fallback font faces, then the system's) before glyph PBFs, rather than
     /// downloading a glyph PBF for every few characters. On by default.
     pub local_ideographs: bool,
+    /// The language the map shapes text from font files in, a BCP 47 tag
+    /// such as "sr" or "zh-Hant" (`Renderer::set_text_language`): `None`, the
+    /// default, for the fonts' default forms.
+    pub text_language: Option<String>,
     /// Whether the map's render sessions keep tiles in memory after they
     /// leave the view, so they show again without loading. On by default.
     pub tile_cache_enabled: bool,
@@ -80,6 +84,7 @@ impl Default for MapOptions {
             fallback_font_faces: None,
             system_fonts: true,
             local_ideographs: true,
+            text_language: None,
             tile_cache_enabled: true,
         }
     }
@@ -212,6 +217,7 @@ pub(crate) struct MapShared {
     tile_cache_enabled: bool,
     system_fonts: bool,
     local_ideographs: bool,
+    text_language: Option<Arc<str>>,
     /// The render session attached to the map, from its attach until its
     /// detach completes.
     session: Mutex<Option<SessionClaim>>,
@@ -236,6 +242,7 @@ impl MapShared {
             tile_cache_enabled: options.tile_cache_enabled,
             system_fonts: options.system_fonts,
             local_ideographs: options.local_ideographs,
+            text_language: options.text_language.as_deref().map(Arc::from),
             session: Mutex::new(None),
             sent: Mutex::new(1),
             released: AtomicBool::new(false),
@@ -750,7 +757,8 @@ impl Map {
     /// reports success.
     ///
     /// While the image waits, the session has a demand of its own for it,
-    /// whose [`FrameResult`](crate::FrameResult) has no token. The demand
+    /// whose [`FrameResult`](crate::FrameResult) has the origin
+    /// [`DemandOrigin::StillImage`](crate::DemandOrigin::StillImage). The demand
     /// waits for the map to load what the image needs, and parks while a
     /// borrowed ring has no texture to render into. It finishes with the
     /// image's frame, which completes the image once its result is queued:
@@ -824,6 +832,10 @@ impl Map {
 
     pub(crate) fn tile_cache_enabled(&self) -> bool {
         self.shared.tile_cache_enabled
+    }
+
+    pub(crate) fn text_language(&self) -> Option<Arc<str>> {
+        self.shared.text_language.clone()
     }
 
     /// Holds the map's frame clock at `time` (see [`FrameClock::hold`]).

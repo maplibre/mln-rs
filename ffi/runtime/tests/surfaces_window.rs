@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use mln_engine::map::MapMode;
 use mln_runtime::{
-    AttachOptions, DemandMode, Driver, DriverWork, FrameDemand, FrameDisposition, FrameResult, Map, MapOptions,
-    RenderSession, RenderTarget, Runtime, Surface,
+    AttachOptions, DemandMode, DemandOrigin, Driver, DriverWork, FrameDemand, FrameDisposition, FrameResult, Map,
+    MapOptions, RenderSession, RenderTarget, Runtime, Surface,
 };
 use mln_style::size::Size;
 use winit::dpi::PhysicalSize;
@@ -71,7 +71,7 @@ impl Presenting {
             !results.is_empty()
         });
         assert_eq!(1, results.len(), "{results:?}");
-        assert_eq!(Some(token), results[0].token);
+        assert_eq!(DemandOrigin::Host(token), results[0].origin);
         results.swap_remove(0)
     }
 

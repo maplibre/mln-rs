@@ -4,6 +4,7 @@
 //! - `LayerDesc::reads_style_images` + `TileBuildCx::depend_on_image`
 //! - `PrepareCx::{style_image_version, style_image_info, style_image_pixels}`
 //! - `PrepareCx::{request_repaint, request_repaint_after_ns}`
+//! - `PrepareCx::tile_resources_mut` errors for a tile id the host rejects
 //! - `mln_plugin_c::clock_now_ns()`
 
 #![expect(clippy::disallowed_types, reason = "test probe in mln-rs-plugin-c without parking_lot dev-dependency")]
@@ -16,7 +17,7 @@ use common::{CMapHost, RegistryBuilder};
 use mln_plugin::{
     DrawRange, Draws, EvaluateCx, EvaluatedLayer, Evaluation, FeatureId, LayerDesc, LayerInput, LayerInstance,
     LayerPlugin, PrepareCx, RenderPasses, Result, StyleImageInfo, TILE_EXTENT, TerrainMode, TileBuildCx,
-    TileGeometryBuilder, TileOrder,
+    TileGeometryBuilder, TileId, TileOrder,
 };
 
 #[derive(Default)]
@@ -28,6 +29,7 @@ struct Probe {
     seen_pixels: Option<Vec<u8>>,
     missing_info: Option<StyleImageInfo>,
     missing_pixels_present: bool,
+    invalid_tile_lookup_failed: bool,
 }
 
 struct Phase2Plugin {
@@ -100,6 +102,8 @@ impl LayerInstance for Phase2Instance {
         let pixels = cx.style_image_pixels("anim-icon").map(<[u8]>::to_vec);
         let missing_info = cx.style_image_info("does-not-exist");
         let missing_pixels_present = cx.style_image_pixels("does-not-exist").is_some();
+        let invalid_tile = TileId { overscaled_z: 0, wrap: 0, canonical_z: 1, canonical_x: 0, canonical_y: 0 };
+        let invalid_tile_lookup_failed = cx.tile_resources_mut(invalid_tile).is_err();
 
         let mut p = self.probe.lock().unwrap();
         p.seen_versions.push(version);
@@ -111,6 +115,7 @@ impl LayerInstance for Phase2Instance {
         }
         p.missing_info = missing_info;
         p.missing_pixels_present = missing_pixels_present;
+        p.invalid_tile_lookup_failed = invalid_tile_lookup_failed;
     }
 }
 
@@ -125,7 +130,7 @@ fn phase2_c_plugin_abi_surface() {
     builder
         .load_plugin(|reg| {
             let t0 = reg.clock_now_ns()?;
-            let t1 = mln_plugin_c::clock_now_ns();
+            let t1 = mln_plugin_c::clock_now_ns().expect("clock_now_ns() inside an entry point");
             assert!(t1 >= t0, "clock_now_ns() must be monotonic ({t0} -> {t1})");
             reg.register_layer(Phase2Plugin { probe: Arc::clone(&probe) })?;
             Ok(())
@@ -195,6 +200,7 @@ fn phase2_c_plugin_abi_surface() {
         assert_eq!(p.seen_pixels.as_deref(), Some(pixels_v1.as_slice()));
         assert_eq!(p.missing_info, None);
         assert!(!p.missing_pixels_present);
+        assert!(p.invalid_tile_lookup_failed, "a tile resources lookup the host rejects must be an error, not None");
         let v = *p.seen_versions.last().expect("at least one prepare call");
         assert!(v >= 1, "expected style_image_version >= 1 after adding image, got {v}");
         (v, p.build_count)

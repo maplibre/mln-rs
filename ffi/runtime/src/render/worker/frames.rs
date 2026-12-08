@@ -7,13 +7,15 @@ use mln_style::error::Error;
 
 use super::init::Gfx;
 use super::{Task, Worker, post};
-use crate::render::frame::{DemandMode, FrameDemand, FrameDisposition, FrameResult};
+use crate::render::frame::{DemandMode, DemandOrigin, FrameDisposition, FrameResult};
 use crate::render::session::{DemandGuard, Published, RenderSessionState};
 use crate::runtime::Outbox;
 
-/// A host's frame demand on its way, and the last command sent before it.
+/// A frame demand of the host or the pacer on its way, and the last command
+/// sent before it.
 pub(super) struct PendingDemand {
-    pub(super) demand: FrameDemand,
+    pub(super) mode: DemandMode,
+    pub(super) origin: DemandOrigin,
     /// How many of the session's resizes must land first.
     pub(super) resizes: u64,
     pub(super) sequence: u64,
@@ -27,7 +29,7 @@ pub(super) struct PendingDemand {
 }
 
 /// The demand that renders the map's still image while the image waits for
-/// a frame. Its result has no token.
+/// a frame. Its result has the origin [`DemandOrigin::StillImage`].
 pub(super) struct StillDemand {
     /// The `still_image_request_id` of the image.
     pub(super) request: u64,
@@ -113,11 +115,13 @@ impl Worker {
             && pending.sample <= self.map_sampled
     }
 
-    /// Takes a host's demand, which supersedes the demands with its mode on
-    /// their way unless it forces a frame.
+    /// Takes a demand of `origin` in `mode`, which supersedes the demands
+    /// with its mode on their way unless it forces a frame.
+    #[expect(clippy::too_many_arguments, reason = "the demand, what it waits for, and where its result goes")]
     pub(crate) fn demand(
         &mut self,
-        demand: FrameDemand,
+        mode: DemandMode,
+        origin: DemandOrigin,
         resizes: u64,
         sequence: u64,
         sample: u64,
@@ -125,26 +129,26 @@ impl Worker {
         outbox: &mut Outbox,
     ) {
         if self.torn_down {
-            let result = FrameResult::unrendered(Some(demand.token), FrameDisposition::TargetNotReady, 0);
+            let result = FrameResult::unrendered(origin, FrameDisposition::TargetNotReady, 0);
             return self.publish(&result, outbox);
         }
-        if demand.mode != DemandMode::Force {
+        if mode != DemandMode::Force {
             let latest = self.latest_generation();
-            let (superseded, kept): (Vec<_>, Vec<_>) =
-                self.queue.drain(..).partition(|pending| pending.demand.mode == demand.mode);
+            let (superseded, kept): (Vec<_>, Vec<_>) = self.queue.drain(..).partition(|pending| pending.mode == mode);
             self.queue = kept.into();
             let (waiting_superseded, waiting): (Vec<_>, Vec<_>) =
-                self.waiting.drain(..).partition(|(pending, _)| pending.demand.mode == demand.mode);
+                self.waiting.drain(..).partition(|(pending, _)| pending.mode == mode);
             self.waiting = waiting;
             let superseded = superseded.into_iter().chain(waiting_superseded.into_iter().map(|(pending, _)| pending));
             for pending in superseded {
-                let result = FrameResult::unrendered(Some(pending.demand.token), FrameDisposition::Superseded, latest);
+                let result = FrameResult::unrendered(pending.origin, FrameDisposition::Superseded, latest);
                 self.publish(&result, outbox);
             }
         }
         self.demands_received += 1;
         self.queue.push_back(PendingDemand {
-            demand,
+            mode,
+            origin,
             resizes,
             sequence,
             sample,
@@ -260,45 +264,45 @@ impl Worker {
     /// Renders the demand, or ends it, or has it wait for an update. Returns
     /// it when it waits for the ring to free a texture.
     fn evaluate(&mut self, pending: PendingDemand, outbox: &mut Outbox) -> Option<PendingDemand> {
-        let token = Some(pending.demand.token);
+        let origin = pending.origin;
         let latest = self.latest();
         let latest_generation = latest.as_ref().map_or(0, |update| update.generation);
         self.fail_if_device_lost(outbox);
         if self.gfx.is_none() {
             let failed = self.shared.state.lock().lifecycle == RenderSessionState::Failed;
             let disposition = if failed { FrameDisposition::Failed } else { FrameDisposition::TargetNotReady };
-            self.publish(&FrameResult::unrendered(token, disposition, latest_generation), outbox);
+            self.publish(&FrameResult::unrendered(origin, disposition, latest_generation), outbox);
             return None;
         }
         let changed = latest_generation != self.rendered_update || self.generation() != self.rendered_generation;
         let rendered = match latest {
-            Some(update) if pending.demand.mode == DemandMode::Force || changed => {
+            Some(update) if pending.mode == DemandMode::Force || changed => {
                 // The texture is picked and marked in one step, so the host
                 // can't acquire it in between.
                 let slot = match self.pick_slot() {
                     RingPick::Full => return Some(pending),
                     RingPick::Quarantined => {
                         let result =
-                            FrameResult::unrendered(token, FrameDisposition::TargetNotReady, latest_generation);
+                            FrameResult::unrendered(origin, FrameDisposition::TargetNotReady, latest_generation);
                         self.publish(&result, outbox);
                         return None;
                     }
                     RingPick::None => None,
                     RingPick::Slot(slot) => Some(slot),
                 };
-                self.rendering = token;
-                let frame = self.render(token, &update, slot);
+                self.rendering = Some(origin);
+                let frame = self.render(origin, &update, slot);
                 self.rendering = None;
                 let rendered = frame.result.disposition == FrameDisposition::Rendered;
                 self.publish_rendered(frame, outbox);
                 rendered
             }
-            _ if pending.demand.mode == DemandMode::WaitForUpdate => {
+            _ if pending.mode == DemandMode::WaitForUpdate => {
                 self.waiting.push((pending, latest_generation));
                 return None;
             }
             _ => {
-                self.publish(&FrameResult::unrendered(token, FrameDisposition::NoUpdate, latest_generation), outbox);
+                self.publish(&FrameResult::unrendered(origin, FrameDisposition::NoUpdate, latest_generation), outbox);
                 false
             }
         };
@@ -343,7 +347,8 @@ impl Worker {
         // waits, gets a demand of its own.
         if self.still.as_ref().is_some_and(|still| still.request != pending) {
             self.still = None;
-            let result = FrameResult::unrendered(None, FrameDisposition::NoUpdate, self.latest_generation());
+            let result =
+                FrameResult::unrendered(DemandOrigin::StillImage, FrameDisposition::NoUpdate, self.latest_generation());
             self.publish(&result, outbox);
         }
         if pending == 0 {
@@ -374,7 +379,10 @@ impl Worker {
             if self.gfx.as_ref().is_some_and(|gfx| gfx.target.is_offscreen()) {
                 self.still = None;
                 self.still_rendered = pending;
-                self.publish(&FrameResult::unrendered(None, FrameDisposition::NoUpdate, update.generation), outbox);
+                self.publish(
+                    &FrameResult::unrendered(DemandOrigin::StillImage, FrameDisposition::NoUpdate, update.generation),
+                    outbox,
+                );
                 let error = Error::invalid_state(
                     "the offscreen target has no pixels at its size and scale factor, or more than the device's textures take",
                 );
@@ -389,13 +397,17 @@ impl Worker {
             RingPick::Full => return,
             RingPick::Quarantined => {
                 self.still = None;
-                let result = FrameResult::unrendered(None, FrameDisposition::TargetNotReady, update.generation);
+                let result = FrameResult::unrendered(
+                    DemandOrigin::StillImage,
+                    FrameDisposition::TargetNotReady,
+                    update.generation,
+                );
                 return self.publish(&result, outbox);
             }
             RingPick::None => None,
             RingPick::Slot(slot) => Some(slot),
         };
-        let frame = self.render(None, &update, slot);
+        let frame = self.render(DemandOrigin::StillImage, &update, slot);
         // A tile that failed during the frame counts as loaded, so the frame
         // drew the map without it, but the map fails the image on the error,
         // as it does on the image's frame's own failure on the GPU. The
@@ -410,7 +422,8 @@ impl Worker {
         if fails {
             self.still = None;
             self.still_rendered = pending;
-            let result = FrameResult::unrendered(None, FrameDisposition::NoUpdate, update.generation);
+            let result =
+                FrameResult::unrendered(DemandOrigin::StillImage, FrameDisposition::NoUpdate, update.generation);
             self.publish_frame(frame.slot.map(|(slot, _)| (slot, None)), &result, outbox);
             return self.forward(frame.events);
         }
@@ -451,30 +464,29 @@ impl Worker {
         self.shared.state.lock().generation
     }
 
-    /// Renders `update` for the demand `token`, or for the still image's
-    /// demand when it has none, into the ring's `slot`, which
-    /// [`pick_slot`](Self::pick_slot) marked, or into a target without a
-    /// ring. Returns the frame, which
+    /// Renders `update` for the demand of `origin` into the ring's `slot`,
+    /// which [`pick_slot`](Self::pick_slot) marked, or into a target without
+    /// a ring. Returns the frame, which
     /// [`publish_rendered`](Self::publish_rendered) publishes. A still map draws no frame until everything that it shows
     /// has loaded, and a surface without a texture to render into takes no
     /// frame. A frame that a surface drops, having had no image for it after
     /// all, finishes as not ready, and the next demand draws the map again.
     /// Only the still image's own frame completes the image or fails it
     /// ([`disown_still`]).
-    fn render(&mut self, token: Option<u64>, update: &Update, slot: Option<usize>) -> RenderedFrame {
+    fn render(&mut self, origin: DemandOrigin, update: &Update, slot: Option<usize>) -> RenderedFrame {
         let ready = self.gfx.as_mut().is_some_and(|gfx| gfx.target.ready_for_frame());
         let Some(gfx) = self.gfx.as_mut().filter(|_| ready) else {
             if let Some(slot) = slot {
                 self.end_slot(slot, None);
             }
-            let result = FrameResult::unrendered(token, FrameDisposition::TargetNotReady, update.generation);
+            let result = FrameResult::unrendered(origin, FrameDisposition::TargetNotReady, update.generation);
             return RenderedFrame { result, events: Vec::new(), slot: None };
         };
         if let Some(slot) = slot
             && gfx.target.select_slot(slot).is_err()
         {
             self.end_slot(slot, None);
-            let result = FrameResult::unrendered(token, FrameDisposition::TargetNotReady, update.generation);
+            let result = FrameResult::unrendered(origin, FrameDisposition::TargetNotReady, update.generation);
             return RenderedFrame { result, events: Vec::new(), slot: None };
         }
         let handoff = gfx.target.render(&update.parameters);
@@ -485,7 +497,7 @@ impl Worker {
         let mut events = self.renderer_events.take();
         let dropped = matches!(handoff, Some(Err(_)))
             || (gfx.target.is_presenting() && matches!(handoff, Some(Ok(Handoff::Dropped))));
-        let outcome = if token.is_some() {
+        let outcome = if origin != DemandOrigin::StillImage {
             FrameOutcome::ForDemand
         } else if dropped {
             FrameOutcome::Dropped
@@ -494,7 +506,7 @@ impl Worker {
         };
         disown_still(&mut events, outcome);
         if dropped {
-            let result = FrameResult::unrendered(token, FrameDisposition::TargetNotReady, update.generation);
+            let result = FrameResult::unrendered(origin, FrameDisposition::TargetNotReady, update.generation);
             let slot = slot.map(|slot| (slot, None));
             return RenderedFrame { result, events, slot };
         }
@@ -507,7 +519,7 @@ impl Worker {
             && !Arc::ptr_eq(&previous, sources)
             && let Some(renderer) = gfx.target.renderer()
         {
-            if token.is_none() {
+            if origin == DemandOrigin::StillImage {
                 drop(previous);
             } else {
                 renderer.drop_on_workers(previous);
@@ -532,7 +544,7 @@ impl Worker {
                 };
                 FrameResult {
                     disposition: FrameDisposition::Rendered,
-                    token,
+                    origin,
                     map_update_generation: update.generation,
                     generation,
                     frame_generation,
@@ -542,7 +554,7 @@ impl Worker {
                     projection,
                 }
             }
-            None => FrameResult::unrendered(token, FrameDisposition::NoUpdate, update.generation),
+            None => FrameResult::unrendered(origin, FrameDisposition::NoUpdate, update.generation),
         };
         let slot = slot.map(|slot| {
             let published = match handoff {
@@ -613,10 +625,10 @@ impl Worker {
             .collect();
         let ended = !pending.is_empty();
         for pending in pending {
-            self.publish(&FrameResult::unrendered(Some(pending.demand.token), disposition, latest), outbox);
+            self.publish(&FrameResult::unrendered(pending.origin, disposition, latest), outbox);
         }
         if self.still.take().is_some() {
-            self.publish(&FrameResult::unrendered(None, disposition, latest), outbox);
+            self.publish(&FrameResult::unrendered(DemandOrigin::StillImage, disposition, latest), outbox);
         }
         ended
     }

@@ -72,7 +72,7 @@ pub(crate) fn hit(
                     continue;
                 }
                 let face = [top[i], top[j], bottom[j], bottom[i]];
-                if polygons_intersect(&query, &positions(&face)) {
+                if polygons_intersect(&query, &face.map(|p| p.at)) {
                     nearest = nearest.min(distance(&query, &face));
                 }
             }

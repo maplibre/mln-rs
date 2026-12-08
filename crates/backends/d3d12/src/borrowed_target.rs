@@ -9,7 +9,9 @@ use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 use mln_gfx::gpu::{GpuError, TargetFormats, TextureFormat, TextureId};
 use mln_gfx::ring::{self, RingBackend, RingTextures};
 use mln_gfx::util_hash::HashMap;
-use mln_gfx::{ConsumerSync, DepthStencilFormat, DepthStencilFormats, Error, GpuSync, Size, SyncKind, SyncKinds};
+use mln_gfx::{
+    ConsumerSync, DepthStencilFormat, DepthStencilFormats, Error, GpuSync, Size, SyncKind, SyncKinds, SyncPlan,
+};
 use windows::Win32::Foundation::{GENERIC_ALL, HANDLE};
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_FENCE_FLAG_SHARED, D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
@@ -66,14 +68,13 @@ impl BorrowedTextures {
         DepthStencilFormats::of(&DepthStencilFormat::BY_PREFERENCE)
     }
 
-    /// The kinds of sync with which the host can wait for a frame (the
-    /// producer's) and the target for the host's reads (the consumer's): a
-    /// finished frame, a shared fence, or the order of the device's queue,
-    /// which the host submits to as well.
+    /// The kinds of sync with which the host can wait for a frame and the
+    /// target for the host's reads: a finished frame, a shared fence, or the
+    /// order of the device's queue, which the host submits to as well.
     #[must_use]
-    pub fn sync_kinds() -> (SyncKinds, SyncKinds) {
+    pub fn sync_kinds() -> SyncPlan {
         let kinds = SyncKinds::of(&[SyncKind::CpuComplete, SyncKind::QueueOrder, SyncKind::D3d12Fence]);
-        (kinds, kinds)
+        SyncPlan { producer: kinds, consumer: kinds }
     }
 
     /// Checks the textures against their ring and `device`.
@@ -269,7 +270,7 @@ impl RingBackend for D3d12Ring {
     fn new(backend: &mut RendererBackend, textures: &BorrowedTextures, producer: SyncKind) -> Result<Self, Error> {
         let device = backend.device().clone();
         textures.check(&device)?;
-        if !BorrowedTextures::sync_kinds().0.contains(producer) {
+        if !BorrowedTextures::sync_kinds().producer.contains(producer) {
             return Err(Error::unsupported(format!("the D3D12 device can't hand frames over with {producer:?}")));
         }
         let fence = match producer {

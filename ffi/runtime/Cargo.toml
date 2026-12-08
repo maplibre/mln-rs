@@ -128,7 +128,9 @@ image_diff.workspace = true
 httpmock.workspace = true
 # Its own `testing` items, such as the display's refreshes. Without a
 # version, so `cargo package` leaves it out of the published manifest.
-mln_runtime = { package = "mln-rs-runtime", path = ".", features = ["testing"] }
+mln_runtime = { package = "mln-rs-runtime", path = ".", default-features = false, features = [
+  "testing",
+] }
 pollster.workspace = true
 tracing-subscriber.workspace = true
 

@@ -108,14 +108,6 @@ impl TextureHandle for AbiTexture {
         self.id
     }
 
-    fn clone_handle(&self) -> Box<dyn TextureHandle> {
-        let info = self
-            .host
-            .call_wire_no_req::<TextureInfoReply>(HostOp::TextureClone, self.handle)
-            .map_or(TextureInfoReply { handle: 0, id: self.id }, |(info, _)| info);
-        Box::new(Self { host: self.host, handle: info.handle, id: info.id })
-    }
-
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -223,11 +215,6 @@ impl Drop for AbiAfterGpu {
 impl AfterGpuHandle for AbiAfterGpu {
     fn push(&self, callback: Box<dyn FnOnce(GpuEnd) + Send + 'static>) -> Result<()> {
         self.host.push_after_gpu(self.handle, callback)
-    }
-
-    fn clone_handle(&self) -> Result<Arc<dyn AfterGpuHandle>> {
-        let cloned = self.host.call_u64(HostOp::AfterGpuClone, self.handle, &[], &[])?;
-        Ok(Arc::new(Self { host: self.host, handle: cloned }))
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -361,9 +348,9 @@ impl LoadedResourceHandle for AbiLoadedResource {
         Some(DecodedImage { width: img.width, height: img.height, alpha: img.alpha, pixels: &img.pixels })
     }
 
-    fn downgrade(&self) -> WeakResource {
-        let weak_handle = self.host.call_u64(HostOp::LoadedResourceDowngrade, self.handle, &[], &[]).unwrap_or(0);
-        WeakResource::from_handle(self.id, Arc::new(AbiWeakResource { host: self.host, handle: weak_handle }))
+    fn downgrade(&self) -> Result<WeakResource> {
+        let weak_handle = self.host.call_u64(HostOp::LoadedResourceDowngrade, self.handle, &[], &[])?;
+        Ok(WeakResource::from_handle(self.id, Arc::new(AbiWeakResource { host: self.host, handle: weak_handle })))
     }
 }
 

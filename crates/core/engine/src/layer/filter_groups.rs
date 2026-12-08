@@ -463,12 +463,17 @@ mod tests {
     use mln_style::feature::Value;
     use mln_style::filter::convert_filter;
     use mln_style::tile_id::CanonicalTileID;
+    #[cfg(feature = "mlt")]
     use mlt_core::encoder::{EncoderConfig, Network, Profile};
+    #[cfg(feature = "mlt")]
     use mlt_core::geo_types::Coord;
+    #[cfg(feature = "mlt")]
     use mlt_core::{GeometryType, LayerWriter, PropKind};
 
     use super::*;
-    use crate::tile::{MltTile, MvtTile, TileData};
+    #[cfg(feature = "mlt")]
+    use crate::tile::MltTile;
+    use crate::tile::{MvtTile, TileData};
 
     fn varint(out: &mut Vec<u8>, mut value: u64) {
         while value >= 0x80 {
@@ -753,6 +758,7 @@ mod tests {
     /// A road network as one MLT layer "roads", a column per key and type:
     /// few distinct values over many features, keys some features lack, a
     /// key unique to each feature, and every geometry type.
+    #[cfg(feature = "mlt")]
     fn roads_mlt() -> Vec<u8> {
         let classes = ["motorway", "primary", "minor", "path"];
         let names: Vec<String> = (0..400).map(|i| format!("road {i}")).collect();
@@ -813,6 +819,7 @@ mod tests {
 
     /// Filters select the same features of an MLT layer in groups as one by
     /// one; those that read more of a feature evaluate each feature.
+    #[cfg(feature = "mlt")]
     #[test]
     fn grouped_mlt_selection_matches_each_feature() {
         let data = TileData::Mlt(MltTile::new(Arc::new(roads_mlt())));

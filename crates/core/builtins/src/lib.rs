@@ -34,6 +34,12 @@ mod log_target {
 /// source types, and the `identity` projection
 /// ([`register_builtin_projections`]). Fails for a name that an earlier call
 /// took, or a role that an earlier function has.
+///
+/// An app that draws only some layer types can register those instead, each
+/// with its module's `register` (`layers::fill::register`, ...), and only the
+/// source types it uses (`RegistryBuilder::add_source_type`). Only the types
+/// it registers are linked into the app, and a style's layers of other types
+/// are left out of the map, with a warning.
 pub fn register_builtins(builder: &mut RegistryBuilder) -> Result<(), RegisterError> {
     register_builtin_functions(builder.functions_mut())?;
     register_builtin_projections(builder)?;

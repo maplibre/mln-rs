@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
 use mln_gfx::gpu::{
-    BindGroupEntry, BindingsDesc, BindingsId, BufferUsage, DepthState, Draw, DynamicState, FixedState, GeometryDesc,
-    GeometryId, Gpu, GpuError, PipelineId, PipelineKey, Scissor, ShaderId, ShaderKey, StencilState, TargetFormats,
-    VertexAttribute, VertexBufferLayout, VertexStep,
+    BindGroupEntry, BindingsDesc, BindingsId, BufferSlice, BufferUsage, DepthState, Draw, DynamicState, FixedState,
+    GeometryDesc, GeometryId, Gpu, GpuError, PipelineId, PipelineKey, Scissor, ShaderId, ShaderKey, StencilState,
+    TargetFormats, VertexAttribute, VertexBufferBinding, VertexBufferLayout, VertexStep,
 };
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::bindings::{BlockBinding, PROJECTION_ID};
@@ -75,8 +75,10 @@ impl Mesh {
         }
         let geometry = gpu.create_geometry(&GeometryDesc {
             shader,
-            layouts: &[layout()],
-            vertex_buffers: &[(self.vertices.id(), 0)],
+            vertex_buffers: &[VertexBufferBinding {
+                layout: &layout(),
+                slice: BufferSlice { buffer: self.vertices.id(), offset: 0 },
+            }],
             index_buffer: self.indices.id(),
         })?;
         self.geometry = Some(context.own(geometry, Vec::new()));

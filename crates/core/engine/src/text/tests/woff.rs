@@ -10,7 +10,7 @@ use std::sync::Arc;
 use crate::text::face::Face;
 use crate::text::glyph::{FontData, GlyphFont, GlyphID};
 use crate::text::woff::{self, WoffError};
-use crate::text::{GlyphAdjust, ShapedText, Shaper};
+use crate::text::{GlyphAdjust, ShapeDirection, ShapedText, Shaper};
 
 const TTF: &[u8] = include_bytes!("../../../tests/fixtures/khmer.ttf");
 const WOFF: &[u8] = include_bytes!("../../../tests/fixtures/khmer.woff");
@@ -25,7 +25,7 @@ fn shape(font: &[u8]) -> (Vec<GlyphID>, Vec<GlyphAdjust>, Vec<crate::text::glyph
     assert!(shaper.valid());
     let text: Vec<char> = KHMER.chars().collect();
     let mut shaped = ShapedText::default();
-    shaper.shape(&text, false, &mut shaped);
+    shaper.shape(&text, ShapeDirection::LeftToRight, None, &mut shaped);
     let (ids, adjusts) = (shaped.glyphs, shaped.adjusts);
     let glyphs = ids.iter().map(|&id| shaper.rasterize_glyph(id)).collect();
     (ids, adjusts, glyphs)

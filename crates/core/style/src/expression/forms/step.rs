@@ -16,10 +16,9 @@ pub struct Step {
 }
 
 impl Step {
-    /// A step over `input`, which is a number.
+    /// A step over `input`, whose type is a number or an error.
     #[must_use]
     pub fn new_expr(ty: Type, input: Expr, stops: Stops) -> Expr {
-        assert_eq!(input.ty(), Type::Number);
         Expr::new(Node::Step(Box::new(Step { ty, input, stops })))
     }
 

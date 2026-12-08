@@ -15,11 +15,11 @@ use mln_gfx::gpu::validation::{
     TextureInfo, no_pass, open_pass,
 };
 use mln_gfx::gpu::{
-    BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, BufferWindows, Caps, ClipDepthRange, DepthState, Draw,
-    FixedState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId,
-    ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StagingPages, StencilClearMethod, StencilState,
-    StoreOp, TargetFormats, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage,
-    VertexAttribute as GpuVertexAttribute, VertexBufferLayout, VertexStep, WindowRing,
+    BindingsDesc, BindingsId, BufferDesc, BufferId, BufferRange, BufferUsage, BufferWindows, Caps, ClipDepthRange,
+    DepthState, Draw, DrawOffsets, FixedState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState,
+    PipelineDesc, PipelineId, ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StagingPages,
+    StencilClearMethod, StencilState, StoreOp, TargetFormats, TextureDesc, TextureFormat, TextureId, TextureRegion,
+    TextureUsage, VertexAttribute as GpuVertexAttribute, VertexBufferLayout, VertexStep, WindowRing,
 };
 use mln_gfx::shaders::bindings::{BufferBinding, GLOBAL_INDEX_ID, TextureSlot};
 use mln_gfx::shaders::program::Program;
@@ -176,10 +176,10 @@ struct VertexBuffer {
 
 /// The byte offset at which a vertex or instance buffer starts when emulating
 /// `base_vertex` / `first_instance` on devices without hardware support.
-fn shifted_offset(vb: &VertexBuffer, base_vertex: i32, first_instance: u32) -> Result<usize, GpuError> {
+fn shifted_offset(vb: &VertexBuffer, offsets: DrawOffsets) -> Result<usize, GpuError> {
     let first = match vb.step {
-        VertexStep::Vertex => i64::from(base_vertex),
-        VertexStep::Instance => i64::from(first_instance),
+        VertexStep::Vertex => i64::from(offsets.base_vertex),
+        VertexStep::Instance => i64::from(offsets.first_instance),
     };
     if first == 0 {
         return Ok(vb.offset);
@@ -211,11 +211,11 @@ struct Readback {
 /// The open pass's encoder, and what the draws in it set so far.
 ///
 /// The geometry key includes, when emulating base vertex/instance offsets on
-/// devices without `base_vertex_instance`, the `(base_vertex, first_instance)`
-/// whose offsets are currently bound.
+/// devices without `base_vertex_instance`, the [`DrawOffsets`] whose offsets are
+/// currently bound.
 struct OpenPass {
     encoder: Id<dyn MTLRenderCommandEncoder>,
-    state: PassState<(GeometryId, i32, u32)>,
+    state: PassState<(GeometryId, DrawOffsets)>,
     bound: Bound,
     formats: AttachmentFormats,
 }
@@ -755,15 +755,7 @@ impl MetalGpu {
         if entry.table.is_some() {
             return Ok(());
         }
-        let layouts: Vec<VertexBufferLayout> = entry
-            .program
-            .locations()
-            .map(|(location, step, attribute)| VertexBufferLayout {
-                stride: attribute.format.stride() as u32,
-                step,
-                attributes: vec![GpuVertexAttribute { location: location as u32, format: attribute.format, offset: 0 }],
-            })
-            .collect();
+        let layouts = reflection_layouts(entry.program);
         let state = FixedState {
             primitive: DrawModeType::Triangles,
             cull: CullFaceMode::disabled(),
@@ -827,7 +819,7 @@ impl MetalGpu {
         let shader = self.shaders.get(desc.shader).ok_or(GpuError::UnknownId("shader"))?;
         let name = shader.program.name;
         let (vertex_descriptor, vertex_buffer_indices) =
-            vertex_descriptor(shader.program, shader.active_attributes, desc.vertex_buffers)?;
+            vertex_descriptor(shader.program, shader.active_attributes, desc.vertex_buffers.iter())?;
 
         let descriptor = MTLRenderPipelineDescriptor::new();
         descriptor.setLabel(Some(&NSString::from_str(name)));
@@ -957,16 +949,16 @@ impl MetalGpu {
 /// ([`first_vertex_buffer`]), which is past the indexes of the shader's own
 /// buffers. Which attributes a slot holds is the layouts' choice, not the
 /// tables' grouping of them.
-fn vertex_descriptor(
+fn vertex_descriptor<'a>(
     program: &Program,
     active: u32,
-    layouts: &[VertexBufferLayout],
+    layouts: impl ExactSizeIterator<Item = &'a VertexBufferLayout>,
 ) -> Result<(Retained<MTLVertexDescriptor>, Vec<Option<usize>>), GpuError> {
     let descriptor = MTLVertexDescriptor::vertexDescriptor();
     let name = program.name;
     let first = first_vertex_buffer(program);
     let mut buffer_indices: Vec<Option<usize>> = Vec::with_capacity(layouts.len());
-    for (slot, layout) in layouts.iter().enumerate() {
+    for (slot, layout) in layouts.enumerate() {
         let mut attributes = Vec::with_capacity(layout.attributes.len());
         for attribute in &layout.attributes {
             let location = attribute.location as usize;
@@ -1010,6 +1002,22 @@ fn vertex_descriptor(
     Ok((descriptor, buffer_indices))
 }
 
+/// The layouts of the pipeline that [`MetalGpu::reflect`] reflects: each
+/// attribute of `program` in a buffer of its own. A stride is a multiple of
+/// 4 bytes, which pre-`Apple5` GPUs (`Apple1`–`Apple4`, A7–A11) require of a
+/// pipeline: they reject the 2 bytes of a `Byte2` attribute, such as the
+/// line programs' `offset_normal`.
+fn reflection_layouts(program: &Program) -> Vec<VertexBufferLayout> {
+    program
+        .locations()
+        .map(|(location, step, attribute)| VertexBufferLayout {
+            stride: attribute.format.stride().next_multiple_of(4) as u32,
+            step,
+            attributes: vec![GpuVertexAttribute { location: location as u32, format: attribute.format, offset: 0 }],
+        })
+        .collect()
+}
+
 /// The attribute indexes that `function`, a vertex function, reads, by bit.
 fn active_attributes(function: &ProtocolObject<dyn MTLFunction>) -> u32 {
     function.vertexAttributes().map_or(0, |attributes| {
@@ -1047,6 +1055,11 @@ enum ReflectedKind {
 /// What the functions of the pipeline of `reflection` take. Metal reflects
 /// them as `MTLBinding`s from macOS 13 and iOS 16, and before that as the
 /// `MTLArgument`s those replace.
+///
+/// On iOS 16 (outside Xcode's Queue Debugging), `MTLBinding.isUsed` returns
+/// `false` for every binding of every pipeline while `MTLArgument.isActive`
+/// reports the actual usage. When `MTLBinding`s report nothing used, fall
+/// back to `MTLArgument`s rather than binding nothing and faulting the GPU.
 fn reflected(reflection: &MTLRenderPipelineReflection) -> Vec<Reflected> {
     if !reflection.respondsToSelector(sel!(vertexBindings)) {
         return reflected_arguments(reflection);
@@ -1078,11 +1091,20 @@ fn reflected(reflection: &MTLRenderPipelineReflection) -> Vec<Reflected> {
             });
         }
     }
+    if needs_argument_fallback(&reflected) && reflection.respondsToSelector(sel!(vertexArguments)) {
+        return reflected_arguments(reflection);
+    }
     reflected
 }
 
+/// Whether `reflected` hits the iOS 16 `MTLBinding.isUsed` bug, which marks
+/// every binding unused.
+fn needs_argument_fallback(reflected: &[Reflected]) -> bool {
+    !reflected.is_empty() && reflected.iter().all(|binding| !binding.used)
+}
+
 /// [`reflected`] from the `MTLArgument`s of `reflection`.
-#[expect(deprecated, reason = "MTLBinding, which replaces MTLArgument, needs iOS 16")]
+#[expect(deprecated, reason = "MTLBinding needs iOS 16 and its isUsed is broken on iOS 16")]
 fn reflected_arguments(reflection: &MTLRenderPipelineReflection) -> Vec<Reflected> {
     use objc2_metal::MTLArgumentType;
 
@@ -1641,7 +1663,8 @@ impl Gpu for MetalGpu {
             match binding.resource {
                 Resource::GlobalIndex => bindings.global_index.push(slot),
                 Resource::Buffer(id) => {
-                    let (buffer, offset, _) = desc.buffer(id).ok_or_else(|| missing(format!("buffer {id}")))?;
+                    let BufferRange { buffer, offset, size: _ } =
+                        desc.buffer(id).ok_or_else(|| missing(format!("buffer {id}")))?;
                     let buffer = self.buffers.require(buffer)?;
                     let stride = buffer.windows.as_ref().map_or(0, BufferWindows::stride);
                     bindings.buffers.push((slot, buffer.buffer.clone(), offset as usize, stride as usize));
@@ -1668,22 +1691,23 @@ impl Gpu for MetalGpu {
                 |id| self.buffers.get(id).map(|buffer: &Buffer| BufferInfo { usage: buffer.usage, size: buffer.size });
             validation::check_geometry(desc, &buffer)?
         };
-        let (_, indices) = vertex_descriptor(program, active_attributes, desc.layouts)?;
+        let layouts = desc.vertex_buffers.iter().map(|binding| binding.layout);
+        let (_, indices) = vertex_descriptor(program, active_attributes, layouts.clone())?;
         let native = |id| Ok::<_, GpuError>(self.buffers.require(id)?.buffer.clone());
         let mut vertex_buffers = Vec::with_capacity(desc.vertex_buffers.len());
-        for ((&(buffer, offset), layout), index) in desc.vertex_buffers.iter().zip(desc.layouts).zip(indices) {
+        for (binding, index) in desc.vertex_buffers.iter().zip(indices) {
             if let Some(index) = index {
                 vertex_buffers.push(VertexBuffer {
                     index,
-                    buffer: native(buffer)?,
-                    offset: offset as usize,
-                    stride: layout.stride as usize,
-                    step: layout.step,
+                    buffer: native(binding.slice.buffer)?,
+                    offset: binding.slice.offset as usize,
+                    stride: binding.layout.stride as usize,
+                    step: binding.layout.step,
                 });
             }
         }
         let index_buffer = native(desc.index_buffer)?;
-        let tags = GeometryTags { layout: self.layout_tags.tag(desc.shader, desc.layouts), ranges };
+        let tags = GeometryTags { layout: self.layout_tags.tag(desc.shader, layouts), ranges };
         Ok(self.dependents.insert_geometry(&mut self.geometries, desc, Geometry { vertex_buffers, index_buffer, tags }))
     }
 
@@ -1739,8 +1763,7 @@ impl Gpu for MetalGpu {
         let bindings = self.bindings.require(draw.bindings)?;
         let geometry = self.geometries.require(draw.geometry)?;
         validation::check_draw(draw, open.state.target.targets, &pipeline.tags, &bindings.tags, &geometry.tags)?;
-        let (bind_base_vertex, bind_first_instance) =
-            if self.base_vertex_instance { (0, 0) } else { (draw.base_vertex, draw.first_instance) };
+        let bind_offsets = if self.base_vertex_instance { DrawOffsets::default() } else { draw.offsets() };
         if !self.base_vertex_instance {
             if (draw.base_vertex != 0 && !geometry.vertex_buffers.iter().any(|vb| vb.step == VertexStep::Vertex))
                 || (draw.first_instance != 0
@@ -1749,7 +1772,7 @@ impl Gpu for MetalGpu {
                 return Err(GpuError::Unsupported("a draw from a base vertex or instance".to_owned()));
             }
             for vb in &geometry.vertex_buffers {
-                shifted_offset(vb, bind_base_vertex, bind_first_instance)?;
+                shifted_offset(vb, bind_offsets)?;
             }
         }
         if draw.index_count == 0 || draw.instance_count == 0 {
@@ -1828,9 +1851,9 @@ impl Gpu for MetalGpu {
                 }
             }
         }
-        if open.state.set_geometry((draw.geometry, bind_base_vertex, bind_first_instance)) {
+        if open.state.set_geometry((draw.geometry, bind_offsets)) {
             for vb in &geometry.vertex_buffers {
-                let offset = shifted_offset(vb, bind_base_vertex, bind_first_instance)?;
+                let offset = shifted_offset(vb, bind_offsets)?;
                 if record(&mut bound.vertex.buffers, vb.index, &vb.buffer, offset) {
                     unsafe { encoder.setVertexBuffer_offset_atIndex(Some(&vb.buffer), offset, vb.index) };
                 }

@@ -38,13 +38,13 @@ use crate::camera::{FrameProjection, View};
 use crate::draw::after_gpu::AfterGpu;
 use crate::draw::context::Context;
 use crate::draw::identity::SimpleIdentity;
-use crate::draw::objects::{DrawBuffers, Mesh};
+use crate::draw::objects::{DrawAt, DrawBuffers, Mesh};
 use crate::draw::target::Target;
 use crate::placement::TestedShape;
 use crate::render::layer_composite::Composite;
 use crate::render::light::EvaluatedLight;
 use crate::render::paint_parameters::{Composited, PaintParameters, StencilClear, TransformParameters};
-use crate::render::pass::RenderPass;
+use crate::render::pass::{Pass, Passes};
 use crate::render::terrain::FrameGround;
 use crate::tile::{OverscaledTileID, UnwrappedTileID};
 
@@ -200,8 +200,8 @@ impl Draw {
     };
 
     /// The passes the draw draws in.
-    fn passes(self) -> RenderPass {
-        if self.opaque { RenderPass::OPAQUE | RenderPass::TRANSLUCENT } else { RenderPass::TRANSLUCENT }
+    fn passes(self) -> Passes {
+        if self.opaque { Passes::ALL } else { Passes::only(Pass::Translucent) }
     }
 }
 
@@ -223,9 +223,11 @@ pub struct ClipLayerDepth {
 /// the entries at its index in the storage buffers of its group.
 struct GroupDraw {
     mesh: Mesh,
+    /// The mesh's ranges it draws, `None` for all of them.
+    ranges: Option<Range<usize>>,
     /// The tile whose mask it clips to.
     tile: Option<OverscaledTileID>,
-    pass: RenderPass,
+    passes: Passes,
     depth: Depth,
     clip: bool,
     /// Whether this draw's `ProjectionUBO::depth_offset` carries its clip-space
@@ -526,7 +528,7 @@ impl Group {
     /// that the mesh's program reads, in its order. The draw's projection,
     /// where its program reads one, is zeros.
     pub fn push<B: DrawBlocks>(&mut self, mesh: &Mesh, draw: Draw, blocks: B) -> &mut Self {
-        self.add(mesh, None, None, draw, blocks)
+        self.add(mesh, None, None, None, draw, blocks)
     }
 
     /// Adds a draw of `mesh` of the tile `tile` with `projection`, as
@@ -541,12 +543,29 @@ impl Group {
         draw: Draw,
         blocks: B,
     ) -> &mut Self {
-        self.add(mesh, Some(tile), Some(projection), draw, blocks)
+        self.add(mesh, None, Some(tile), Some(projection), draw, blocks)
+    }
+
+    /// Adds a draw of the ranges `ranges` of `mesh`, by their index among
+    /// its ranges, as [`push_at`](Self::push_at) does. Several draws of one
+    /// mesh can draw its ranges apart, with draws of other meshes between
+    /// them. A selection past the mesh's ranges draws none.
+    pub fn push_ranges_at<B: DrawBlocks>(
+        &mut self,
+        mesh: &Mesh,
+        ranges: Range<usize>,
+        tile: OverscaledTileID,
+        projection: &ProjectionUBO,
+        draw: Draw,
+        blocks: B,
+    ) -> &mut Self {
+        self.add(mesh, Some(ranges), Some(tile), Some(projection), draw, blocks)
     }
 
     fn add<B: DrawBlocks>(
         &mut self,
         mesh: &Mesh,
+        ranges: Option<Range<usize>>,
         tile: Option<OverscaledTileID>,
         projection: Option<&ProjectionUBO>,
         draw: Draw,
@@ -562,8 +581,9 @@ impl Group {
         self.order.push((draw.order, self.pending.len()));
         self.pending.push(Some(GroupDraw {
             mesh: mesh.clone(),
+            ranges,
             tile,
-            pass: draw.passes(),
+            passes: draw.passes(),
             depth: draw.depth,
             clip: draw.clip,
             clip_layer_depth: false,
@@ -655,8 +675,9 @@ impl Group {
         self.order.push((draw.order, self.pending.len()));
         self.pending.push(Some(GroupDraw {
             mesh: mesh.clone(),
+            ranges: None,
             tile,
-            pass: draw.passes(),
+            passes: draw.passes(),
             depth: draw.depth,
             clip: draw.clip,
             clip_layer_depth: false,
@@ -670,16 +691,17 @@ impl Group {
         Ok(self)
     }
 
-    /// Makes the draws composite onto the frame as `composite` says, or
-    /// draw straight onto it for `None`.
+    /// Makes the frame's draws composite onto the frame as `composite` says,
+    /// or draw straight onto it for `None`, which each frame starts with.
     pub fn composite(&mut self, composite: Option<Composite>) -> &mut Self {
         self.composite = composite;
         self
     }
 
-    /// Drops the draws, those pushed too, and the bindings of the meshes
-    /// that dropped.
+    /// Drops the draws, those pushed too, their composite, and the bindings
+    /// of the meshes that dropped.
     pub(crate) fn clear(&mut self) {
+        self.composite = None;
         self.draws.clear();
         self.projections.clear();
         self.clear_pushed();
@@ -793,19 +815,15 @@ impl Group {
         // the opaque where its layer draws there, and the translucent
         // otherwise. Drawn in both, it would cover itself. Each pass decides
         // by the frame's pass, before a composite takes its place.
-        let both = RenderPass::OPAQUE | RenderPass::TRANSLUCENT;
-        let drawn_in =
-            if parameters.opaque_pass_enabled_for_layer() { RenderPass::OPAQUE } else { RenderPass::TRANSLUCENT };
-        let composited = (self.composite.is_some() && parameters.pass == RenderPass::TRANSLUCENT)
+        let drawn_in = if parameters.opaque_pass_enabled_for_layer() { Pass::Opaque } else { Pass::Translucent };
+        let composited = (self.composite.is_some() && parameters.pass == Pass::Translucent)
             .then(|| parameters.begin_composited(gpu, self.id))
             .flatten();
         let drawing = composited.as_ref().is_none_or(Composited::draws);
         let draws = if drawing { &self.draws[..] } else { &[] };
         let pass = parameters.pass;
-        let skip = if pass & both != RenderPass::NONE && pass != drawn_in { both } else { RenderPass::NONE };
-        let in_pass = |draw: &&GroupDraw| {
-            draw.pass & pass != RenderPass::NONE && (skip == RenderPass::NONE || draw.pass & skip != skip)
-        };
+        let in_pass =
+            |draw: &&GroupDraw| draw.passes.contains(pass) && (pass == drawn_in || draw.passes != Passes::ALL);
         let (volume, volume_clips) =
             draws.iter().filter(in_pass).fold((false, false), |(volume, clips), draw| match draw.depth {
                 Depth::Volume { .. } => (true, clips || draw.clip),
@@ -842,7 +860,8 @@ impl Group {
                 debug_assert!(false, "a draw of a mesh the context doesn't have");
                 continue;
             };
-            drawn &= objects.draw(gpu, parameters, &mut self.buffers, depth, stencil, index as u32);
+            let at = DrawAt { global_index: index as u32, ranges: draw.ranges.clone() };
+            drawn &= objects.draw(gpu, parameters, &mut self.buffers, depth, stencil, at);
             parameters.context.put_mesh(&draw.mesh, objects);
         }
         if let Some(composited) = composited {

@@ -126,11 +126,11 @@ impl SdkPluginRegistrar for PluginRegistrar<'_> {
 /// same epoch as [`mln_plugin::FrameInfo::time_point_ns`], using the active
 /// plugin host transport.
 ///
-/// Returns `0` if called on a native target outside of an active plugin entry
-/// point or callback.
+/// Returns `None` if called on a native target outside of an active plugin
+/// entry point or callback, or if the host call fails.
 #[must_use]
-pub fn clock_now_ns() -> i64 {
-    HostClient::current().and_then(|host| host.clock_now_ns().ok()).unwrap_or(0)
+pub fn clock_now_ns() -> Option<i64> {
+    HostClient::current()?.clock_now_ns().ok()
 }
 
 #[doc(hidden)]
@@ -225,4 +225,12 @@ macro_rules! export_plugin {
             }
         }
     };
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod tests {
+    #[test]
+    fn clock_now_ns_is_none_outside_a_plugin_callback() {
+        assert_eq!(super::clock_now_ns(), None);
+    }
 }

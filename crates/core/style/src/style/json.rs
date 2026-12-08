@@ -16,7 +16,7 @@ use crate::light::{Light, convert_light};
 use crate::member::is_extension_member;
 use crate::projection::{Projection, convert_projection};
 use crate::property::table::{Kind, Properties, StyleProperty, defined_properties};
-use crate::property::transition::TransitionOptions;
+use crate::property::transition::PropertyTransition;
 use crate::sky::convert_sky;
 use crate::style::Style;
 use crate::style::edit::Edit;
@@ -244,16 +244,12 @@ impl Style {
                 self.apply(Edit::SetGlobalStateDefaults(defaults))?;
             }
             "transition" => {
-                let current = self.transition_options();
-                let mut transition = if value.is_null() {
-                    TransitionOptions::with_duration(DEFAULT_TRANSITION_DURATION)
+                let transition = if value.is_null() {
+                    PropertyTransition::with_duration(DEFAULT_TRANSITION_DURATION)
                 } else {
-                    TransitionOptions::convert(&convertible, &mut error)
+                    PropertyTransition::convert(&convertible, &mut error)
                         .ok_or_else(|| conversion_error(&context, &error))?
                 };
-                // The host's settings, which a style can't set, stay.
-                transition.enable_placement_transitions = current.enable_placement_transitions;
-                transition.easing = current.easing;
                 self.apply(Edit::SetTransition(transition))?;
             }
             _ => return Err(Error::unsupported(format!("{context} can't change while the style is loaded"))),
@@ -298,7 +294,7 @@ impl Style {
                 })
             }
             "transition" => {
-                let transition = self.transition_options();
+                let transition = self.transition();
                 let members = [("duration", transition.duration), ("delay", transition.delay)]
                     .into_iter()
                     .filter_map(|(name, duration)| Some((name.to_owned(), milliseconds_json(duration?))))

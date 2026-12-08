@@ -273,12 +273,35 @@ pub(crate) use mln_style::font_face::FontFaceRange;
 pub struct FontData {
     bytes: Arc<dyn AsRef<[u8]> + Send + Sync>,
     face_index: u32,
+    /// The CoreText font that draws the glyph outlines, for a system font
+    /// whose outlines are in a format the map doesn't read.
+    #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
+    core_text_outlines: Option<crate::text::system_fonts::apple::Font>,
 }
 
 impl FontData {
     /// The file's first face.
     pub(crate) fn new(bytes: Arc<dyn AsRef<[u8]> + Send + Sync>) -> Self {
-        FontData { bytes, face_index: 0 }
+        FontData {
+            bytes,
+            face_index: 0,
+            #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
+            core_text_outlines: None,
+        }
+    }
+
+    /// The font, with its glyph outlines drawn by CoreText's `font` rather
+    /// than read from its bytes.
+    #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
+    #[must_use]
+    pub(crate) fn with_core_text_outlines(self, font: crate::text::system_fonts::apple::Font) -> Self {
+        FontData { core_text_outlines: Some(font), ..self }
+    }
+
+    /// The CoreText font that draws the glyph outlines, if not the bytes.
+    #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
+    pub(crate) fn core_text_outlines(&self) -> Option<&crate::text::system_fonts::apple::Font> {
+        self.core_text_outlines.as_ref()
     }
 
     /// Face `index` of a collection, rather than its first.
@@ -450,12 +473,24 @@ pub(crate) fn style_font_faces(
     Some(Arc::new(style.chain(fallback.into_iter().flatten().cloned()).collect()))
 }
 
-/// The texts that each font face of each font stack shapes.
-pub(crate) type ShapeRequests = VecMap<FontStack, VecMap<GlyphFont, BTreeSet<Vec<char>>>>;
+/// How a font face shapes a text: along a horizontal line, in the
+/// direction its characters run, or upright down a vertical line, with the
+/// font's vertical forms.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, mln_wire::Wire)]
+pub enum TextOrientation {
+    #[default]
+    Horizontal,
+    Upright,
+}
 
-/// Each font-face text of each font stack, shaped by its face: what
-/// `ShapeRequests` resolve to.
-pub type ShapeResults = VecMap<FontStack, VecMap<GlyphFont, BTreeMap<Vec<char>, Arc<crate::text::ShapedText>>>>;
+/// The texts that each font face of each font stack shapes, in each
+/// orientation.
+pub(crate) type ShapeRequests = VecMap<FontStack, VecMap<(GlyphFont, TextOrientation), BTreeSet<Vec<char>>>>;
+
+/// Each font-face text of each font stack, shaped by its face in its
+/// orientation: what `ShapeRequests` resolve to.
+pub type ShapeResults =
+    VecMap<FontStack, VecMap<(GlyphFont, TextOrientation), BTreeMap<Vec<char>, Arc<crate::text::ShapedText>>>>;
 
 /// The glyphs and the shapings of text that a layout asks for: the
 /// glyphs of each font stack, by id, and the texts each font face of each

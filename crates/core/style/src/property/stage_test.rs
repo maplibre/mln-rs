@@ -10,7 +10,7 @@ use crate::property::convert::convert_property_value;
 use crate::property::evaluated::Faded;
 use crate::property::evaluation::{PropertyEvaluationParameters, ZoomHistory};
 use crate::property::table::{PropertyInfo, PropertyTable, SetTable};
-use crate::property::transition::{TransitionOptions, TransitionParameters};
+use crate::property::transition::{PropertyTransition, TransitionParameters};
 use crate::tests::util::{StubGeometryTileFeature, parse_json, start};
 use crate::types::LineCapType;
 
@@ -37,7 +37,7 @@ fn parameters_at(zoom: f64, millis: u64) -> PropertyEvaluationParameters {
 fn one_second_transition() -> TransitionParameters {
     TransitionParameters::new(
         Some(start()),
-        TransitionOptions { duration: Some(Duration::from_secs(1)), ..TransitionOptions::default() },
+        PropertyTransition { duration: Some(Duration::from_secs(1)), ..PropertyTransition::default() },
     )
 }
 

@@ -3,6 +3,7 @@
 
 use core::any::Any;
 use core::cell::{OnceCell, UnsafeCell};
+use core::num::NonZeroU64;
 use std::borrow::Cow;
 #[expect(clippy::disallowed_types, reason = "mln-rs-plugin-c intentionally avoids mln-rs-style dependency")]
 use std::collections::HashMap;
@@ -17,10 +18,10 @@ use mln_plugin::{
     Alignment, CollisionItem, CollisionShape, Color, CompiledExpr, Composite, DrawGroup, DrawOptions, DrawRange, Error,
     EvaluatedLayer, Frame, FrameInfo, GroundHeights, IndexBuffer, LatLng, LayoutResource, LendAt, LightInfo,
     LoadedFeatureInfo, LoadedResource, MAX_TEXTURES, MapMode, Mesh, MeshDesc, PaintAttributes, PlacementItemState,
-    PointI16, Program, ProgramDesc, ProjectedPoint, ProjectionUbo, RasterTileInfo, RenderPasses, ResourceId, Resources,
-    Result, SamplerState, SharedTargetInfo, StyleImageInfo, Target, Texture, TextureChannelType, TextureFormat,
-    TextureSlot, Tile, TileChanges, TileGeometry, TileId, TileTransform, Vec2, VertexBinding, VertexBuffer, View,
-    ViewInfo,
+    PointI16, Program, ProgramDesc, ProjectedPoint, ProjectionUbo, RasterTileInfo, RenderPass, RenderPasses,
+    ResourceId, Resources, Result, SamplerState, SharedTargetInfo, StyleImageInfo, Target, Texture, TextureChannelType,
+    TextureFormat, TextureSlot, Tile, TileChanges, TileGeometry, TileId, TileTransform, Vec2, VertexBinding,
+    VertexBuffer, View, ViewInfo,
 };
 use mln_plugin_abi::wire::{
     AddVerticesReq, BinderStatsReq, BoolReply, CameraRelativeProjectionReq, CompiledExprValue, CreateTargetReq,
@@ -618,6 +619,8 @@ pub(crate) struct AbiTile {
     host: HostClient,
     handle: u64,
     info: TileInfoReply,
+    render_passes: RenderPasses,
+    data_passes: RenderPasses,
     geometry: Option<AbiTileGeometry>,
     raster_info: OnceCell<Option<(RasterTileMeta, Vec<u8>)>>,
 }
@@ -635,8 +638,10 @@ impl AbiTile {
             },
             |(info, _)| info,
         );
+        let render_passes = RenderPasses::from_bits(info.render_passes).unwrap_or_default();
+        let data_passes = RenderPasses::from_bits(info.data_passes).unwrap_or_default();
         let geometry = (info.geometry_handle != 0).then(|| AbiTileGeometry::new(host, info.geometry_handle));
-        Self { host, handle, info, geometry, raster_info: OnceCell::new() }
+        Self { host, handle, info, render_passes, data_passes, geometry, raster_info: OnceCell::new() }
     }
 }
 
@@ -650,11 +655,11 @@ impl TileBackend for AbiTile {
     }
 
     fn render_passes(&self) -> RenderPasses {
-        RenderPasses::from_bits(self.info.render_passes)
+        self.render_passes
     }
 
-    fn has_data_for_pass(&self, pass: RenderPasses) -> bool {
-        (self.info.data_passes & pass.bits()) == pass.bits()
+    fn has_data_for_pass(&self, pass: RenderPass) -> bool {
+        self.data_passes.contains(pass.into())
     }
 
     fn geometry(&self) -> Option<TileGeometry<'_>> {
@@ -904,9 +909,9 @@ impl<'a, T: 'static> AbiPrepareCxMut<'a, T> {
         Self { host, handle, resources: AbiResources { host, handle: resources_handle }, tile_resources }
     }
 
-    fn lookup_tile_resources_handle(&self, tile_id: TileId) -> u64 {
+    fn lookup_tile_resources_handle(&self, tile_id: TileId) -> Result<Option<NonZeroU64>> {
         let req = tile_id_to_wire(tile_id);
-        self.host.call_wire_u64(HostOp::PrepareCxTileResources, self.handle, &req, &[]).unwrap_or(0)
+        Ok(NonZeroU64::new(self.host.call_wire_u64(HostOp::PrepareCxTileResources, self.handle, &req, &[])?))
     }
 }
 
@@ -915,35 +920,31 @@ impl<T: 'static> PrepareCxMutBackend for AbiPrepareCxMut<'_, T> {
         Resources::from_backend(&mut self.resources)
     }
 
-    fn tile_resources_mut(&mut self, tile_id: TileId) -> Option<&mut dyn Any> {
-        let res_handle = self.lookup_tile_resources_handle(tile_id);
-        if res_handle == 0 {
-            return None;
-        }
-        let slot: &mut dyn Any = self.tile_resources.get_mut(&res_handle)?;
-        Some(slot)
+    fn tile_resources_mut(&mut self, tile_id: TileId) -> Result<Option<&mut dyn Any>> {
+        let res_handle = self.lookup_tile_resources_handle(tile_id)?;
+        Ok(res_handle.and_then(|handle| self.tile_resources.get_mut(&handle.get())).map(|v| {
+            let any: &mut dyn Any = v;
+            any
+        }))
     }
 
-    fn tile_resources_and_allocator(&mut self, tile_id: TileId) -> (Option<&mut dyn Any>, Resources<'_>) {
-        let res_handle = self.lookup_tile_resources_handle(tile_id);
-        let slot: Option<&mut dyn Any> = if res_handle == 0 {
-            None
-        } else {
-            self.tile_resources.get_mut(&res_handle).map(|v| {
+    fn tile_resources_and_allocator(&mut self, tile_id: TileId) -> Result<(Option<&mut dyn Any>, Resources<'_>)> {
+        let res_handle = self.lookup_tile_resources_handle(tile_id)?;
+        let slot: Option<&mut dyn Any> =
+            res_handle.and_then(|handle| self.tile_resources.get_mut(&handle.get())).map(|v| {
                 let any: &mut dyn Any = v;
                 any
-            })
-        };
-        (slot, Resources::from_backend(&mut self.resources))
+            });
+        Ok((slot, Resources::from_backend(&mut self.resources)))
     }
 
     fn take_tile_changes(&mut self, tile_id: TileId) -> TileChanges {
         let req = tile_id_to_wire(tile_id);
-        let bits = self
-            .host
+        self.host
             .call_wire::<_, U32Reply>(HostOp::PrepareCxTakeTileChanges, self.handle, &req, &[])
-            .map_or(0, |(reply, _)| reply.value);
-        TileChanges::from_bits(bits)
+            .ok()
+            .and_then(|(reply, _)| TileChanges::from_bits(reply.value))
+            .unwrap_or_default()
     }
 
     fn read_shared_target(&mut self, name: &str) -> Option<Texture> {

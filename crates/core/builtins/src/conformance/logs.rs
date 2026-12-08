@@ -2,7 +2,7 @@
 //! it logs.
 
 use std::fmt::{self, Write as _};
-use std::sync::Arc;
+use std::sync::OnceLock;
 
 use parking_lot::Mutex;
 use tracing::field::{Field, Visit};
@@ -14,25 +14,65 @@ use tracing_subscriber::{Layer, registry};
 /// message followed by each other field as ` name=value`.
 pub type Caught = (Level, String, String);
 
-/// Collects the events of one crate.
-struct Catcher {
+/// Events caught for one [`capture`] call on the current thread.
+struct Sink {
     krate: &'static str,
-    caught: Arc<Mutex<Vec<Caught>>>,
+    caught: Vec<Caught>,
 }
+
+thread_local! {
+    static SINK: Mutex<Option<Sink>> = const { Mutex::new(None) };
+}
+
+/// Routes events on a thread with an active [`capture`] into its [`SINK`].
+///
+/// Installed once as the process's global default so `tracing`'s shared
+/// callsite interest cache never records `Interest::never()` when another
+/// thread hits a callsite first without a thread-local subscriber.
+struct Catcher;
 
 impl<S: Subscriber> Layer<S> for Catcher {
     fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
         let metadata = event.metadata();
-        if metadata.target().split("::").next() != Some(self.krate) {
+        let active = SINK.with(|slot| slot.lock().as_ref().map(|sink| sink.krate));
+        if active.is_none_or(|krate| metadata.target().split("::").next() != Some(krate)) {
             return;
         }
         let mut line = Line::default();
         event.record(&mut line);
-        self.caught.lock().push((
-            *metadata.level(),
-            metadata.target().to_owned(),
-            format!("{}{}", line.message, line.fields),
-        ));
+        let caught = (*metadata.level(), metadata.target().to_owned(), format!("{}{}", line.message, line.fields));
+        SINK.with(|slot| {
+            if let Some(sink) = slot.lock().as_mut() {
+                sink.caught.push(caught);
+            }
+        });
+    }
+}
+
+/// Restores the thread's previous [`SINK`] when a [`capture`] ends or unwinds.
+struct SinkGuard {
+    previous: Option<Sink>,
+    active: bool,
+}
+
+impl SinkGuard {
+    fn install(krate: &'static str) -> SinkGuard {
+        let previous = SINK.with(|slot| slot.lock().replace(Sink { krate, caught: Vec::new() }));
+        SinkGuard { previous, active: true }
+    }
+
+    fn finish(mut self) -> Vec<Caught> {
+        self.active = false;
+        let current = SINK.with(|slot| std::mem::replace(&mut *slot.lock(), self.previous.take()));
+        current.map_or_else(Vec::new, |sink| sink.caught)
+    }
+}
+
+impl Drop for SinkGuard {
+    fn drop(&mut self) {
+        if self.active {
+            SINK.with(|slot| *slot.lock() = self.previous.take());
+        }
     }
 }
 
@@ -60,10 +100,44 @@ impl Visit for Line {
 /// Runs `f` and returns its result with the events that it logged on this
 /// thread under the targets of the crate `krate`, such as `"mln_mtl"`.
 pub fn capture<T>(krate: &'static str, f: impl FnOnce() -> T) -> (T, Vec<Caught>) {
-    let caught = Arc::new(Mutex::new(Vec::new()));
-    let guard = tracing::subscriber::set_default(registry().with(Catcher { krate, caught: Arc::clone(&caught) }));
+    static GLOBAL: OnceLock<bool> = OnceLock::new();
+    let global = *GLOBAL.get_or_init(|| tracing::subscriber::set_global_default(registry().with(Catcher)).is_ok());
+    let _local = (!global).then(|| tracing::subscriber::set_default(registry().with(Catcher)));
+    let guard = SinkGuard::install(krate);
     let result = f();
-    drop(guard);
-    let caught = std::mem::take(&mut *caught.lock());
+    let caught = guard.finish();
     (result, caught)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Barrier};
+
+    use super::*;
+
+    fn emit_from_fresh_callsite(value: &str) {
+        tracing::info!(target: "mln_capture_test::render", value, "captured");
+    }
+
+    #[test]
+    fn capture_still_sees_callsite_registered_first_on_another_thread() {
+        let entered = Arc::new(Barrier::new(2));
+        let registered = Arc::new(Barrier::new(2));
+        let other_entered = Arc::clone(&entered);
+        let other_registered = Arc::clone(&registered);
+        let other = std::thread::spawn(move || {
+            other_entered.wait();
+            emit_from_fresh_callsite("other");
+            other_registered.wait();
+        });
+
+        let ((), caught) = capture("mln_capture_test", || {
+            entered.wait();
+            registered.wait();
+            emit_from_fresh_callsite("mine");
+        });
+        other.join().unwrap();
+
+        assert_eq!(caught, [(Level::INFO, "mln_capture_test::render".to_owned(), "captured value=mine".to_owned())]);
+    }
 }

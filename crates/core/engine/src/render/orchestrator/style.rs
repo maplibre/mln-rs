@@ -12,8 +12,8 @@ use mln_style::image::StyleImage;
 use mln_style::layer::{ErasedLayerStyle, SourceKind};
 use mln_style::time::Instant;
 use mln_style::{
-    GlobalStateChange, Layer, LayerList, PropertyEvaluationParameters, Source, Style, TransitionOptions,
-    TransitionParameters, layer,
+    GlobalStateChange, HostTransitionSettings, Layer, LayerList, PropertyEvaluationParameters, PropertyTransition,
+    Source, Style, TransitionParameters, layer,
 };
 use smallvec::SmallVec;
 
@@ -191,13 +191,14 @@ impl RenderOrchestrator {
         let zoom_changed = self.zoom_history.update(update_parameters.view.zoom(), crossed_at);
 
         let style = &update_parameters.style;
-        let transition_options = if continuous { style.transition_options() } else { TransitionOptions::default() };
-
-        let transition_duration = transition_options.duration.unwrap_or(if continuous {
-            DEFAULT_TRANSITION_DURATION
+        let (style_transition, host_transition) = if continuous {
+            (style.transition(), style.host_transition_settings())
         } else {
-            Duration::ZERO
-        });
+            (PropertyTransition::default(), HostTransitionSettings::default())
+        };
+
+        let transition_duration =
+            style_transition.duration.unwrap_or(if continuous { DEFAULT_TRANSITION_DURATION } else { Duration::ZERO });
 
         let new_global_state = Some(Arc::clone(style.global_state()));
         let global_state_changed = !ptr_eq_option(self.global_state.as_ref(), new_global_state.as_ref());
@@ -213,7 +214,10 @@ impl RenderOrchestrator {
 
         // A layer added this frame has shown nothing yet, so a global-state
         // change leaves it nothing to transition from.
-        let added_layer_transition = TransitionParameters::new(update_parameters.time_point, transition_options);
+        let added_layer_transition = TransitionParameters {
+            easing: host_transition.easing,
+            ..TransitionParameters::new(update_parameters.time_point, style_transition)
+        };
         let transition = TransitionParameters { global_state_change, ..added_layer_transition };
 
         // Transitions the values that read a changed global-state key, where

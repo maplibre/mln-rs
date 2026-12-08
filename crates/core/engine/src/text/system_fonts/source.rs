@@ -91,8 +91,9 @@ pub(crate) struct Files {
 
 impl Files {
     /// The bytes of `source`'s font: its file, memory-mapped, or a file of a
-    /// CoreText font's tables. `None` for a file that can't be mapped, which
-    /// logs a warning once.
+    /// CoreText font's tables, with CoreText drawing the outlines that the
+    /// map doesn't read. `None` for a file that can't be mapped, which logs
+    /// a warning once.
     pub(crate) fn data(&mut self, source: &Source) -> Option<FontData> {
         match source {
             Source::File { path, index } => {
@@ -102,7 +103,8 @@ impl Files {
             #[cfg(target_vendor = "apple")]
             Source::CoreText(font) => {
                 let file = self.fonts.entry(font.clone()).or_insert_with(|| Arc::new(font.file()));
-                Some(FontData::from(Arc::clone(file)))
+                let data = FontData::from(Arc::clone(file));
+                Some(if font.has_core_text_outlines() { data.with_core_text_outlines(font.clone()) } else { data })
             }
         }
     }

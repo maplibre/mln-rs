@@ -94,7 +94,7 @@ pub use crate::draw::vertex_attribute::Uniforms;
 pub use crate::draw::vertices::VertexBuffer;
 pub use crate::render::layer_composite::Composite;
 pub use crate::render::light::EvaluatedLight;
-pub use crate::render::pass::RenderPass;
+pub use crate::render::pass::{Pass, Passes};
 pub use crate::render::tile::RenderTile;
 
 /// The grid of a tile on the globe, which a layer that draws whole tiles

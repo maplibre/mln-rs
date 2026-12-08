@@ -11,10 +11,10 @@ use mln_plugin::{
     DrawOptions, DrawRange, Draws, Error, EvaluateCx, EvaluatedLayer, Evaluation, FeatureType, GroundHeights, Hit,
     HitCx, Host, ImageAlpha, IndexBuffer, LayerBlend, LayerDesc, LayerInput, LayerInstance, LayerPlugin, LightAnchor,
     LightInfo, LoadedResource, MapMode, Mesh, MeshDesc, PointI16, PrepareCx, Program, ProjectionVariant,
-    PropertyDefault, PropertyDesc, RenderPasses, ResourceBuilder, ResourceDecodeCx, ResourceId, ResourceUse, Resources,
-    Result, SamplerState, TILE_EXTENT, TerrainMode, Texture, TextureFormat, TextureSlot, Tile, TileBuildCx, TileCx,
-    TileGeometry, TileGeometryBuilder, TileOrder, TileTransform, VertexAttribute, VertexBinding, VertexBuffer,
-    ViewInfo, WeakResource,
+    PropertyDefault, PropertyDesc, RenderPass, RenderPasses, ResourceBuilder, ResourceDecodeCx, ResourceId,
+    ResourceUse, Resources, Result, SamplerState, TILE_EXTENT, TerrainMode, Texture, TextureFormat, TextureSlot, Tile,
+    TileBuildCx, TileCx, TileGeometry, TileGeometryBuilder, TileOrder, TileTransform, VertexAttribute, VertexBinding,
+    VertexBuffer, ViewInfo, WeakResource,
 };
 
 use crate::glb;
@@ -189,7 +189,7 @@ impl GltfInstance {
                 }
 
                 Ok(e.insert(CachedModel {
-                    weak: loaded.downgrade(),
+                    weak: loaded.downgrade()?,
                     vertices,
                     vertex_count,
                     indices,
@@ -496,7 +496,7 @@ impl LayerInstance for GltfInstance {
         _previous: Option<&mut Self::TileResources>,
     ) -> Result<Option<Self::TileResources>> {
         let tile = cx.tile();
-        if !tile.has_data_for_pass(RenderPasses::TRANSLUCENT) {
+        if !tile.has_data_for_pass(RenderPass::Translucent) {
             return Ok(None);
         }
         let Some(geometry) = tile.geometry() else {
@@ -544,7 +544,7 @@ impl LayerInstance for GltfInstance {
             let Some(tile) = cx.tile(idx) else {
                 continue;
             };
-            if !tile.has_data_for_pass(RenderPasses::TRANSLUCENT) {
+            if !tile.has_data_for_pass(RenderPass::Translucent) {
                 continue;
             }
             let Some(geometry) = tile.geometry() else {
@@ -554,7 +554,7 @@ impl LayerInstance for GltfInstance {
             let draw_id = tile.draw_id();
             let changes = cx.take_tile_changes(tile_id);
 
-            let (Some(tile_res), mut res) = cx.tile_resources_and_allocator(tile_id) else {
+            let Ok((Some(tile_res), mut res)) = cx.tile_resources_and_allocator(tile_id) else {
                 continue;
             };
 

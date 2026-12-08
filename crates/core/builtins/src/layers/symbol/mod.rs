@@ -6,6 +6,7 @@
 //! (`bucket`), the projections that draw and place them (`projection`), its
 //! part of placement, which decides which symbols show (`placement`), and its
 //! programs, the blocks they read, and their text in each language.
+//! [`register`] adds the layer type to a registry.
 
 pub(crate) mod anchor;
 pub(crate) mod anchors;
@@ -29,3 +30,11 @@ pub(crate) mod projection;
 pub(crate) mod quads;
 pub mod ubo;
 mod wgsl;
+
+/// Adds the `symbol` layer type. Fails when an earlier registration took its
+/// name.
+pub fn register(
+    builder: &mut mln_engine::RegistryBuilder,
+) -> Result<(), mln_style::expression::functions::RegisterError> {
+    builder.add_placing_layer_type::<placement::SymbolPlacement>()
+}

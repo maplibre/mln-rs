@@ -21,6 +21,7 @@ pub static PROGRAMS: &[&Program] = &[
     &background::programs::BACKGROUND,
     &background::programs::BACKGROUND_PATTERN,
     &circle::programs::CIRCLE,
+    &circle::programs::CIRCLE_GRID,
     &fill::programs::FILL,
     &fill::programs::FILL_OUTLINE,
     &fill::programs::FILL_PATTERN,
@@ -42,6 +43,7 @@ pub static PROGRAMS: &[&Program] = &[
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_INSTANCED,
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_WALL,
     &heatmap::programs::HEATMAP,
+    &heatmap::programs::HEATMAP_GRID,
     &heatmap::programs::HEATMAP_TEXTURE,
     &hillshade::programs::HILLSHADE,
     &hillshade::programs::HILLSHADE_PREPARE,
@@ -61,7 +63,9 @@ const _: () = Program::assert_textures_fit(PROGRAMS);
 /// of the built-in layer types that stand on it.
 pub static STANDING: &[&Program] = &[
     &circle::programs::CIRCLE,
+    &circle::programs::CIRCLE_GRID,
     &heatmap::programs::HEATMAP,
+    &heatmap::programs::HEATMAP_GRID,
     &fill_extrusion::programs::FILL_EXTRUSION,
     &fill_extrusion::programs::FILL_EXTRUSION_INSTANCED,
     &fill_extrusion::programs::FILL_EXTRUSION_WALL,

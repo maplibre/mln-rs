@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use mln_engine::RenderMode;
 use mln_engine::map::{MapEvent, MapMode};
 use mln_runtime::{
-    AttachOptions, BackendType, DemandMode, ErrorKind, FrameDisposition, FrameResult, LogicalExtent, Map, MapOptions,
-    RenderSession, RenderTarget, Runtime, RuntimeEventKind,
+    AttachOptions, BackendType, DemandMode, DemandOrigin, ErrorKind, FrameDisposition, FrameResult, LogicalExtent, Map,
+    MapOptions, RenderSession, RenderTarget, Runtime, RuntimeEventKind,
 };
 use mln_style::size::Size;
 
@@ -118,7 +118,7 @@ fn a_still_image_whose_frame_fails_ends_with_the_error() {
     assert_eq!(ErrorKind::Failed, error.kind);
     assert!(error.message.contains("Submitting the frame failed"), "{error}");
     let results = session.drain_frame_results().unwrap();
-    let still = |result: &FrameResult| result.token.is_none();
+    let still = |result: &FrameResult| result.origin == DemandOrigin::StillImage;
     assert!(
         matches!(&results[..], [result] if still(result) && result.disposition == FrameDisposition::NoUpdate),
         "{results:?}"
@@ -144,7 +144,7 @@ fn a_still_image_whose_frames_always_fail_ends_with_the_error_each_time() {
         assert!(error.message.contains("Submitting the frame failed"), "still {attempt}: {error}");
         let results = session.drain_frame_results().unwrap();
         assert!(
-            matches!(&results[..], [result] if result.token.is_none() && result.disposition == FrameDisposition::NoUpdate),
+            matches!(&results[..], [result] if result.origin == DemandOrigin::StillImage && result.disposition == FrameDisposition::NoUpdate),
             "still {attempt}: {results:?}"
         );
     }
@@ -163,7 +163,7 @@ fn a_still_image_whose_target_cant_make_its_textures_ends_with_the_error() {
     assert_eq!(ErrorKind::InvalidState, error.kind, "{error}");
     let results = session.drain_frame_results().unwrap();
     assert!(
-        matches!(&results[..], [result] if result.token.is_none() && result.disposition == FrameDisposition::NoUpdate),
+        matches!(&results[..], [result] if result.origin == DemandOrigin::StillImage && result.disposition == FrameDisposition::NoUpdate),
         "{results:?}"
     );
 }
@@ -188,7 +188,7 @@ fn a_still_image_of_a_target_without_pixels_ends_with_an_error() {
     assert!(error.message.contains("no pixels"), "{error}");
     let results = session.drain_frame_results().unwrap();
     assert!(
-        matches!(&results[..], [result] if result.token.is_none() && result.disposition == FrameDisposition::NoUpdate),
+        matches!(&results[..], [result] if result.origin == DemandOrigin::StillImage && result.disposition == FrameDisposition::NoUpdate),
         "{results:?}"
     );
     assert!(render_errors(&log).is_empty(), "{:?}", render_errors(&log));

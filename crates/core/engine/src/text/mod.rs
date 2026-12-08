@@ -48,10 +48,10 @@ pub use bidi::{BiDiRun, starts_right_to_left, visual_runs};
 pub(crate) use face::FontFile;
 pub use glyph::{
     Bounds, Glyph, GlyphFont, GlyphID, GlyphMap, GlyphMetrics, GlyphPosition, GlyphPositions, GlyphRange,
-    PositionedGlyph, PositionedLine, ShapeResults, Shaping,
+    PositionedGlyph, PositionedLine, ShapeResults, Shaping, TextOrientation,
 };
 pub use glyph_cache::GlyphCache;
-pub use shaper::{GlyphAdjust, ShapedText, Shaper};
+pub use shaper::{GlyphAdjust, ShapeDirection, ShapedText, Shaper};
 pub use shaping::{PositionedIcon, ShapingOptions, anchor_alignment, anchor_justification, shape_text};
 pub use tagged_string::{SectionOptions, TaggedString};
 
