@@ -355,19 +355,34 @@ pub(crate) unsafe extern "C" fn mln_runtime_merge_offline_regions(
 /// # Safety
 ///
 /// `update` is null or points to a readable update of the size it declares,
-/// whose metadata pointer is valid when its bit is set.
+/// whose members that `fields` marks are initialized, and whose metadata
+/// pointer is valid when its bit is set.
 unsafe fn region_update(update: *const mln_offline_region_update) -> Result<OfflineRegionUpdate, Error> {
     // SAFETY: the caller's contract.
-    let update = unsafe { abi::read_sized(update) }?;
-    let fields =
-        abi::Fields::new(update.fields, KNOWN_OFFLINE_REGION_UPDATE_FIELDS, "mln_offline_region_update.fields")?;
-    let metadata = match fields.get(MLN_OFFLINE_REGION_UPDATE_METADATA, (update.metadata, update.metadata_size)) {
+    let raw = unsafe { abi::read_sized_uninit(update) }?;
+    let update = raw.as_ptr();
+    // SAFETY: `size` and `fields` are initialized in every caller's struct,
+    // and each member below is read only when its bit marks it initialized.
+    let (metadata, download_state, observed_events) = unsafe {
+        let fields = abi::Fields::new(
+            (&raw const (*update).fields).read(),
+            KNOWN_OFFLINE_REGION_UPDATE_FIELDS,
+            "mln_offline_region_update.fields",
+        )?;
+        let metadata = fields.read(MLN_OFFLINE_REGION_UPDATE_METADATA, &raw const (*update).metadata);
+        let metadata_size = fields.read(MLN_OFFLINE_REGION_UPDATE_METADATA, &raw const (*update).metadata_size);
+        (
+            metadata.zip(metadata_size),
+            fields.read(MLN_OFFLINE_REGION_UPDATE_DOWNLOAD_STATE, &raw const (*update).download_state),
+            fields.read(MLN_OFFLINE_REGION_UPDATE_OBSERVED_EVENTS, &raw const (*update).observed_events),
+        )
+    };
+    let metadata = match metadata {
         // SAFETY: the caller's contract.
-        Some((bytes, size)) => Some(unsafe { metadata(bytes, size) }?),
+        Some((bytes, size)) => Some(unsafe { self::metadata(bytes, size) }?),
         None => None,
     };
-    let download_state = fields
-        .get(MLN_OFFLINE_REGION_UPDATE_DOWNLOAD_STATE, update.download_state)
+    let download_state = download_state
         .map(|state| {
             abi::enum_value(
                 state,
@@ -380,8 +395,7 @@ unsafe fn region_update(update: *const mln_offline_region_update) -> Result<Offl
             MLN_OFFLINE_REGION_DOWNLOAD_ACTIVE => OfflineRegionDownloadState::Active,
             _ => OfflineRegionDownloadState::Inactive,
         });
-    let observed_events = fields
-        .get(MLN_OFFLINE_REGION_UPDATE_OBSERVED_EVENTS, update.observed_events)
+    let observed_events = observed_events
         .map(|events| {
             EventMask::from_bits(events).ok_or_else(|| Error::invalid_argument("event mask contains unknown bits"))
         })

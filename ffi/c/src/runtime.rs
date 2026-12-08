@@ -302,15 +302,15 @@ pub(crate) unsafe extern "C" fn mln_network_get_state(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, non_null(out_state), {
-        let controller = NetworkController::global();
+        let (mode, status) = NetworkController::global().mode_and_status();
         let state = mln_network_state {
             size: 0,
-            mode: match controller.mode() {
+            mode: match mode {
                 NetworkMode::Automatic => MLN_NETWORK_MODE_AUTOMATIC,
                 NetworkMode::Online => MLN_NETWORK_MODE_ONLINE,
                 NetworkMode::Offline => MLN_NETWORK_MODE_OFFLINE,
             },
-            status: match controller.effective_status() {
+            status: match status {
                 Status::Online => MLN_NETWORK_STATUS_ONLINE,
                 Status::Offline => MLN_NETWORK_STATUS_OFFLINE,
             },

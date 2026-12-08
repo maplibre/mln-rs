@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use mln_engine::offline::DatabaseFileSourceExt;
+use mln_engine::offline::{DatabaseFileSourceExt, RegionDatabase};
 use mln_engine::storage::ResourceError;
 use mln_engine::storage::offline::{
     OfflineRegion, OfflineRegionDefinition, OfflineRegionExpiry, OfflineRegionMetadata, OfflineRegionObserver,
@@ -86,7 +86,8 @@ impl<'a> Offline<'a> {
         {
             return Err(Error::invalid_argument("an offline region reports only runtime events"));
         }
-        self.runtime.offline_command(move |_, core, resolver| update_region(core, region_id, update, resolver))
+        self.runtime
+            .offline_command(move |database, core, resolver| update_region(database, core, region_id, update, resolver))
     }
 
     /// A region's download progress.
@@ -123,52 +124,28 @@ impl<'a> Offline<'a> {
     }
 }
 
-/// Makes the changes that `update` holds one database call at a time, each
-/// once the one before succeeded, and resolves with the region. The first
-/// call fails for a missing region, so a missing region changes nothing.
+/// Makes the changes that `update` holds in one database task, and resolves
+/// with the region. A failure, such as a missing region, changes nothing, and
+/// updates apply in the order they were sent.
 fn update_region(
+    database: &RegionDatabase,
     core: &RuntimeCore,
-    region_id: i64,
-    mut update: OfflineRegionUpdate,
-    resolver: Resolver<OfflineRegion>,
-) {
-    let database = core.context.cache_database();
-    let queue = core.queue.clone();
-    if let Some(events) = update.observed_events.take() {
-        let observer = (events != EventMask::NONE).then(|| -> Box<dyn OfflineRegionObserver + Send> {
-            Box::new(RegionObserver { region_id, events, queue: queue.clone() })
-        });
-        database.set_offline_region_observer(region_id, observer, continue_update(queue, region_id, update, resolver));
-    } else if let Some(state) = update.download_state.take() {
-        database.set_offline_region_download_state(
-            region_id,
-            state,
-            continue_update(queue, region_id, update, resolver),
-        );
-    } else if let Some(metadata) = update.metadata.take() {
-        database.update_offline_metadata(region_id, &metadata, reply_on(queue, resolver));
-    } else {
-        database.get_offline_region(region_id, move |region| {
-            let region = region.map_err(Error::from).and_then(|region| {
-                region.ok_or_else(|| Error::not_found(format!("offline region {region_id} not found")))
-            });
-            reply_on(queue, resolver)(region);
-        });
-    }
-}
-
-/// What a step of [`update_region`] calls with its result: the next step on
-/// the runtime's thread, or the update's failure.
-fn continue_update<E: Into<Error>>(
-    queue: CoreQueue,
     region_id: i64,
     update: OfflineRegionUpdate,
     resolver: Resolver<OfflineRegion>,
-) -> impl FnOnce(Result<(), E>) + Send + 'static {
-    move |result| match result {
-        Ok(()) => post(&queue, move |core, _| update_region(core, region_id, update, resolver)),
-        Err(error) => reply_on(queue, resolver)(Err::<OfflineRegion, _>(error.into())),
-    }
+) {
+    let queue = core.queue.clone();
+    // An observer of no events reports nothing, as no observer would.
+    let observer = update.observed_events.map(|events| -> Box<dyn OfflineRegionObserver + Send> {
+        Box::new(RegionObserver { region_id, events, queue: queue.clone() })
+    });
+    database.update_offline_region(
+        region_id,
+        update.metadata,
+        observer,
+        update.download_state,
+        reply_on(queue, resolver),
+    );
 }
 
 /// Checks that `path` names an existing file that opens for reading. SQLite

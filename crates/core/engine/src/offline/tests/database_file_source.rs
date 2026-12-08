@@ -130,6 +130,16 @@ fn a_region_lives_from_creation_to_deletion() {
     assert!(not_found(wait(|done| source.invalidate_offline_region(id, done))));
     assert!(not_found(wait(|done| source.delete_offline_region(id, done))));
     assert!(not_found(wait(|done| source.update_offline_metadata(id, &Vec::new(), done)).map(|_| ())));
+    assert!(not_found(
+        wait(|done| source.update_offline_region(
+            id,
+            Some(Vec::new()),
+            None,
+            Some(OfflineRegionDownloadState::Active),
+            done
+        ))
+        .map(|_| ())
+    ));
 }
 
 #[test]

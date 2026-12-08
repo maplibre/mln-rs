@@ -176,7 +176,8 @@ MLN_API mln_status mln_style_expression_create(
   mln_buffer_view expression MLN_BINDING("encoding=json"),
   const mln_style_expression_options* options MLN_BINDING("nullable=true"),
   mln_style_expression* out_expression MLN_BINDING("direction=out"),
-  mln_style_expression_info* out_info MLN_BINDING("direction=out"),
+  mln_style_expression_info* out_info
+    MLN_BINDING("direction=out;nullable=true"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 

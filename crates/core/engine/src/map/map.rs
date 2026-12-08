@@ -1704,14 +1704,7 @@ impl Map {
     // MARK: - Bounds
 
     pub fn set_bounds(&mut self, options: &BoundOptions) -> Result<(), Error> {
-        let current = *self.transform.state().limits();
-        let limits = CameraLimits {
-            bounds: options.bounds.or(current.bounds),
-            min_zoom: options.min_zoom.unwrap_or(current.min_zoom),
-            max_zoom: options.max_zoom.unwrap_or(current.max_zoom),
-            min_pitch: options.min_pitch.map_or(current.min_pitch, mln_style::math::deg2rad),
-            max_pitch: options.max_pitch.map_or(current.max_pitch, mln_style::math::deg2rad),
-        };
+        let limits = merged_limits(self.transform.state().limits(), options);
         self.transform.set_limits(limits)?;
         if *options != BoundOptions::default() {
             self.changed();
@@ -1751,6 +1744,22 @@ impl Map {
             self.jump_to(&camera_options);
         }
         Ok(())
+    }
+
+    /// Fails, changing nothing, where [`set_bounds`](Self::set_bounds) with
+    /// `bounds` would fail after
+    /// [`set_viewport_options`](Self::set_viewport_options) with `viewport`:
+    /// the viewport decides the least zoom the view allows.
+    pub fn check_bounds_with_viewport(&self, viewport: &ViewportOptions, bounds: &BoundOptions) -> Result<(), Error> {
+        let mut state = self.transform.state().clone();
+        if let Some(orientation) = viewport.north_orientation {
+            state.set_north_orientation(orientation);
+        }
+        if let Some(mode) = viewport.constrain_mode {
+            state.set_constrain_mode(mode);
+        }
+        let limits = merged_limits(state.limits(), bounds);
+        state.set_limits(limits)
     }
 
     // MARK: - Map options
@@ -2087,4 +2096,15 @@ fn changed_sources(before: &Style, after: &Style) -> Vec<String> {
         })
         .map(|source| source.id().to_owned())
         .collect()
+}
+
+/// `current` with the limits that `options` sets.
+fn merged_limits(current: &CameraLimits, options: &BoundOptions) -> CameraLimits {
+    CameraLimits {
+        bounds: options.bounds.or(current.bounds),
+        min_zoom: options.min_zoom.unwrap_or(current.min_zoom),
+        max_zoom: options.max_zoom.unwrap_or(current.max_zoom),
+        min_pitch: options.min_pitch.map_or(current.min_pitch, mln_style::math::deg2rad),
+        max_pitch: options.max_pitch.map_or(current.max_pitch, mln_style::math::deg2rad),
+    }
 }

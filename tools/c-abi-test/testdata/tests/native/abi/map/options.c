@@ -443,6 +443,88 @@ static void a_rejected_limit_leaves_the_other_settings_as_they_were(void) {
   mln_test_destroy_runtime(runtime);
 }
 
+// A command that sets the limits or what decides the lowest zoom checks the
+// limits against the viewport it sets, not the one the map had; other viewport
+// settings check nothing. Each map takes a maximum zoom of 1 at 256 pixels
+// tall, then grows to 1536 pixels, where the world's height shows at zoom
+// log2(1536 / 512), so the height constraint rules that maximum out.
+static void limits_are_checked_against_the_viewport_their_command_sets(void) {
+  static const struct {
+    const char* label;
+    mln_constrain_mode initial_mode;
+    uint32_t fields;
+    mln_constrain_mode requested_mode;
+    mln_status expected;
+    mln_constrain_mode expected_mode;
+  } rows[] = {
+    {"lifting the constraint", MLN_CONSTRAIN_MODE_HEIGHT_ONLY,
+     MLN_MAP_OPTION_CONSTRAIN_MODE | MLN_MAP_OPTION_MAX_ZOOM,
+     MLN_CONSTRAIN_MODE_NONE, MLN_STATUS_OK, MLN_CONSTRAIN_MODE_NONE},
+    {"imposing the constraint", MLN_CONSTRAIN_MODE_NONE,
+     MLN_MAP_OPTION_CONSTRAIN_MODE | MLN_MAP_OPTION_MAX_ZOOM,
+     MLN_CONSTRAIN_MODE_HEIGHT_ONLY, MLN_STATUS_INVALID_ARGUMENT,
+     MLN_CONSTRAIN_MODE_NONE},
+    {"a frustum offset under limits the resize outgrew",
+     MLN_CONSTRAIN_MODE_HEIGHT_ONLY, MLN_MAP_OPTION_FRUSTUM_OFFSET,
+     MLN_CONSTRAIN_MODE_NONE, MLN_STATUS_OK, MLN_CONSTRAIN_MODE_HEIGHT_ONLY},
+  };
+  mln_runtime runtime = mln_test_create_runtime();
+  for (size_t index = 0; index < sizeof(rows) / sizeof(rows[0]); index += 1) {
+    const char* label = rows[index].label;
+    mln_map_create_options create = mln_test_map_options();
+    create.initial_extent.height = 256;
+    mln_map map = mln_test_create_map_with_options(runtime, &create);
+    MLN_TEST_AWAIT_OK(mln_map_set_options(
+      map,
+      &(mln_map_options){
+        .size = sizeof(mln_map_options),
+        .fields = MLN_MAP_OPTION_CONSTRAIN_MODE | MLN_MAP_OPTION_MAX_ZOOM,
+        .constrain_mode = rows[index].initial_mode,
+        .max_zoom = 1.0
+      },
+      &completion.descriptor, NULL
+    ));
+    MLN_TEST_AWAIT_OK(mln_map_resize(
+      map,
+      (mln_logical_extent){
+        .width = create.initial_extent.width,
+        .height = 1536,
+        .scale_factor = 1.0
+      },
+      &completion.descriptor, NULL
+    ));
+
+    MLN_TEST_AWAIT_COMMAND(
+      rows[index].expected,
+      mln_map_set_options(
+        map,
+        &(mln_map_options){
+          .size = sizeof(mln_map_options),
+          .fields = rows[index].fields,
+          .constrain_mode = rows[index].requested_mode,
+          .frustum_offset = {.top = 8.0},
+          .max_zoom = 1.0
+        },
+        &completion.descriptor, NULL
+      )
+    );
+
+    MLN_TEST_OK_MESSAGE(mln_test_map_fence(map), label);
+    const mln_map_snapshot after = read_snapshot(map);
+    TEST_ASSERT_EQUAL_DOUBLE_MESSAGE(1.0, after.bounds.max_zoom, label);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(
+      rows[index].expected_mode, after.view.viewport.constrain_mode, label
+    );
+    const bool offset_applied =
+      (rows[index].fields & MLN_MAP_OPTION_FRUSTUM_OFFSET) != 0;
+    TEST_ASSERT_EQUAL_DOUBLE_MESSAGE(
+      offset_applied ? 8.0 : 0.0, after.view.viewport.frustum_offset.top, label
+    );
+    mln_test_destroy_map(map);
+  }
+  mln_test_destroy_runtime(runtime);
+}
+
 static void map_extent_snapshot_tracks_resize_and_scale_factor(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map_create_options options = mln_test_map_options();
@@ -708,6 +790,7 @@ MLN_TEST_GROUP {
   RUN_TEST(every_option_command_round_trips_through_the_snapshot);
   RUN_TEST(option_descriptors_reject_what_they_cannot_express);
   RUN_TEST(a_rejected_limit_leaves_the_other_settings_as_they_were);
+  RUN_TEST(limits_are_checked_against_the_viewport_their_command_sets);
   RUN_TEST(map_extent_snapshot_tracks_resize_and_scale_factor);
   RUN_TEST(reapplying_the_reported_lod_pitch_threshold_changes_nothing);
   RUN_TEST(transition_settings_read_back_and_outlast_a_style_load);

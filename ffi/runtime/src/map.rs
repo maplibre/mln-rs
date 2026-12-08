@@ -140,6 +140,8 @@ pub(crate) struct Published {
 /// The map's state as of a flush.
 struct PublishedState {
     snapshot: MapSnapshot,
+    /// The events that the map reported as of the flush.
+    event_mask: EventMask,
     /// The ground the map draws (`mln_engine::map::Map::ground`).
     ground: Option<Arc<dyn Elevation>>,
 }
@@ -729,14 +731,22 @@ impl Map {
     /// Fails with [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) until the
     /// map is built, and after it is released.
     pub fn snapshot(&self) -> Result<MapSnapshot, Error> {
-        let mut snapshot = self.published(|state| state.snapshot.clone())?;
+        self.snapshot_and_event_mask().map(|(snapshot, _)| snapshot)
+    }
+
+    /// The [`snapshot`](Self::snapshot) and the events that the map reported
+    /// at the same point, so both show the same commands.
+    ///
+    /// Fails as [`snapshot`](Self::snapshot) does.
+    pub fn snapshot_and_event_mask(&self) -> Result<(MapSnapshot, EventMask), Error> {
+        let (mut snapshot, event_mask) = self.published(|state| (state.snapshot.clone(), state.event_mask))?;
         // The map publishes an update, which the renderer may draw at once,
         // before it copies the snapshot: count the updates as they are now, so
         // a frame never shows a later update than the snapshot.
         if let Some(updates) = self.shared().published.updates.get() {
             snapshot.update_generation = updates.generation();
         }
-        Ok(snapshot)
+        Ok((snapshot, event_mask))
     }
 
     /// A projection of `view`, or of the map's view as of
@@ -1621,20 +1631,32 @@ impl Map {
         })
     }
 
-    /// Changes the settings that `settings` sets, in one command. Fails as
-    /// [`set_bounds`](Self::set_bounds) does, changing nothing.
+    /// Changes the settings that `settings` sets, in one command. When it
+    /// sets bounds, the north orientation or the constrain mode, fails as
+    /// [`set_bounds`](Self::set_bounds) does under the viewport that
+    /// `settings` leaves, changing nothing.
     pub fn set_settings(&self, settings: &MapSettings) -> Result<Completion<Applied>, Error> {
         let settings = *settings;
         self.send(
             move |entry, _| {
                 let map = &mut entry.map;
-                // The only setting that can fail goes first, so a failure
-                // changes nothing.
-                if settings.bounds != BoundOptions::default() {
-                    map.set_bounds(&settings.bounds)?;
+                // A command that changes the limits or the settings that
+                // decide the lowest zoom checks the limits against the
+                // viewport it sets before anything changes, so a failure
+                // changes nothing. Other viewport settings never fail, even
+                // when a resize has left the limits short of the lowest zoom.
+                let sets_viewport = settings.viewport != ViewportOptions::default();
+                let sets_bounds = settings.bounds != BoundOptions::default();
+                let sets_lowest_zoom =
+                    settings.viewport.north_orientation.is_some() || settings.viewport.constrain_mode.is_some();
+                if sets_bounds || sets_lowest_zoom {
+                    map.check_bounds_with_viewport(&settings.viewport, &settings.bounds)?;
                 }
-                if settings.viewport != ViewportOptions::default() {
+                if sets_viewport {
                     map.set_viewport_options(&settings.viewport);
+                }
+                if sets_bounds {
+                    map.set_bounds(&settings.bounds)?;
                 }
                 if settings.tiles != TileOptions::default() {
                     map.set_tile_options(&settings.tiles);
@@ -2167,7 +2189,7 @@ fn flush_inner(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox, notify_co
     };
     // The renderer's ground changes the map's conversions, though not
     // always its state.
-    *published = Some(PublishedState { snapshot, ground: entry.map.ground() });
+    *published = Some(PublishedState { snapshot, event_mask: entry.mask, ground: entry.map.ground() });
     drop(published);
 
     let mut style_outcome = None;

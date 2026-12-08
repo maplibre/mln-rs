@@ -330,9 +330,28 @@ fn frustum_offset(offset: mln_edge_insets) -> Result<EdgeInsets, Error> {
 }
 
 /// The viewport settings of a caller's map options.
-pub(crate) fn viewport_options(fields: Fields, options: &mln_map_options) -> Result<ViewportOptions, Error> {
+///
+/// # Safety
+///
+/// `options` points to a readable `mln_map_options` whose members that
+/// `fields` marks are initialized.
+pub(crate) unsafe fn viewport_options(
+    fields: Fields,
+    options: *const mln_map_options,
+) -> Result<ViewportOptions, Error> {
+    // SAFETY: the caller's contract; each member is read only when its bit is
+    // set.
+    let (north_orientation, constrain_mode, frustum_offset, center_clamped_to_ground, globe_free_bearing) = unsafe {
+        (
+            fields.read(MLN_MAP_OPTION_NORTH_ORIENTATION, &raw const (*options).north_orientation),
+            fields.read(MLN_MAP_OPTION_CONSTRAIN_MODE, &raw const (*options).constrain_mode),
+            fields.read(MLN_MAP_OPTION_FRUSTUM_OFFSET, &raw const (*options).frustum_offset),
+            fields.read(MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND, &raw const (*options).center_clamped_to_ground),
+            fields.read(MLN_MAP_OPTION_GLOBE_FREE_BEARING, &raw const (*options).globe_free_bearing),
+        )
+    };
     let invalid = |name: &str| Error::invalid_argument(format!("{name} is invalid"));
-    let north_orientation = match fields.get(MLN_MAP_OPTION_NORTH_ORIENTATION, options.north_orientation) {
+    let north_orientation = match north_orientation {
         None => None,
         Some(MLN_NORTH_ORIENTATION_UP) => Some(NorthOrientation::Upwards),
         Some(MLN_NORTH_ORIENTATION_RIGHT) => Some(NorthOrientation::Rightwards),
@@ -340,7 +359,7 @@ pub(crate) fn viewport_options(fields: Fields, options: &mln_map_options) -> Res
         Some(MLN_NORTH_ORIENTATION_LEFT) => Some(NorthOrientation::Leftwards),
         Some(_) => return Err(invalid("north_orientation")),
     };
-    let constrain_mode = match fields.get(MLN_MAP_OPTION_CONSTRAIN_MODE, options.constrain_mode) {
+    let constrain_mode = match constrain_mode {
         None => None,
         Some(MLN_CONSTRAIN_MODE_NONE) => Some(ConstrainMode::None),
         Some(MLN_CONSTRAIN_MODE_HEIGHT_ONLY) => Some(ConstrainMode::HeightOnly),
@@ -348,11 +367,7 @@ pub(crate) fn viewport_options(fields: Fields, options: &mln_map_options) -> Res
         Some(MLN_CONSTRAIN_MODE_SCREEN) => Some(ConstrainMode::Screen),
         Some(_) => return Err(invalid("constrain_mode")),
     };
-    let frustum_offset =
-        fields.get(MLN_MAP_OPTION_FRUSTUM_OFFSET, options.frustum_offset).map(frustum_offset).transpose()?;
-    let center_clamped_to_ground =
-        fields.get(MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND, options.center_clamped_to_ground);
-    let globe_free_bearing = fields.get(MLN_MAP_OPTION_GLOBE_FREE_BEARING, options.globe_free_bearing);
+    let frustum_offset = frustum_offset.map(self::frustum_offset).transpose()?;
     Ok(ViewportOptions {
         north_orientation,
         constrain_mode,
@@ -363,22 +378,37 @@ pub(crate) fn viewport_options(fields: Fields, options: &mln_map_options) -> Res
 }
 
 /// The tile settings of a caller's map options.
-pub(crate) fn tile_options(fields: Fields, options: &mln_map_options) -> Result<TileOptions, Error> {
-    let prefetch_zoom_delta = fields
-        .get(MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA, options.prefetch_zoom_delta)
+///
+/// # Safety
+///
+/// As [`viewport_options`].
+pub(crate) unsafe fn tile_options(fields: Fields, options: *const mln_map_options) -> Result<TileOptions, Error> {
+    // SAFETY: the caller's contract; each member is read only when its bit is
+    // set.
+    let (prefetch_zoom_delta, lod_min_radius, lod_scale, lod_pitch_threshold, lod_zoom_shift, lod_mode) = unsafe {
+        (
+            fields.read(MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA, &raw const (*options).prefetch_zoom_delta),
+            fields.read(MLN_MAP_OPTION_LOD_MIN_RADIUS, &raw const (*options).lod_min_radius),
+            fields.read(MLN_MAP_OPTION_LOD_SCALE, &raw const (*options).lod_scale),
+            fields.read(MLN_MAP_OPTION_LOD_PITCH_THRESHOLD, &raw const (*options).lod_pitch_threshold),
+            fields.read(MLN_MAP_OPTION_LOD_ZOOM_SHIFT, &raw const (*options).lod_zoom_shift),
+            fields.read(MLN_MAP_OPTION_LOD_MODE, &raw const (*options).lod_mode),
+        )
+    };
+    let prefetch_zoom_delta = prefetch_zoom_delta
         .map(|delta| {
             u8::try_from(delta).map_err(|_| Error::invalid_argument("prefetch_zoom_delta must be at most 255"))
         })
         .transpose()?;
-    let number = |bit, value: f64| match fields.get(bit, value) {
+    let number = |value: Option<f64>| match value {
         Some(value) if !value.is_finite() => Err(Error::invalid_argument("tile LOD values must be finite")),
         value => Ok(value),
     };
-    let lod_min_radius = number(MLN_MAP_OPTION_LOD_MIN_RADIUS, options.lod_min_radius)?;
-    let lod_scale = number(MLN_MAP_OPTION_LOD_SCALE, options.lod_scale)?;
-    let lod_pitch_threshold = number(MLN_MAP_OPTION_LOD_PITCH_THRESHOLD, options.lod_pitch_threshold)?;
-    let lod_zoom_shift = number(MLN_MAP_OPTION_LOD_ZOOM_SHIFT, options.lod_zoom_shift)?;
-    let lod_mode = match fields.get(MLN_MAP_OPTION_LOD_MODE, options.lod_mode) {
+    let lod_min_radius = number(lod_min_radius)?;
+    let lod_scale = number(lod_scale)?;
+    let lod_pitch_threshold = number(lod_pitch_threshold)?;
+    let lod_zoom_shift = number(lod_zoom_shift)?;
+    let lod_mode = match lod_mode {
         None => None,
         Some(MLN_TILE_LOD_MODE_DEFAULT) => Some(TileLodMode::Default),
         Some(MLN_TILE_LOD_MODE_DISTANCE) => Some(TileLodMode::Distance),
@@ -388,19 +418,29 @@ pub(crate) fn tile_options(fields: Fields, options: &mln_map_options) -> Result<
 }
 
 /// The limits on the camera of a caller's map options.
-pub(crate) fn bound_options(fields: Fields, options: &mln_map_options) -> Result<BoundOptions, Error> {
+///
+/// # Safety
+///
+/// As [`viewport_options`].
+pub(crate) unsafe fn bound_options(fields: Fields, options: *const mln_map_options) -> Result<BoundOptions, Error> {
+    // SAFETY: the caller's contract; each member is read only when its bit is
+    // set.
+    let (bounds, min_zoom, max_zoom, min_pitch, max_pitch) = unsafe {
+        (
+            fields.read(MLN_MAP_OPTION_BOUNDS, &raw const (*options).bounds),
+            fields.read(MLN_MAP_OPTION_MIN_ZOOM, &raw const (*options).min_zoom),
+            fields.read(MLN_MAP_OPTION_MAX_ZOOM, &raw const (*options).max_zoom),
+            fields.read(MLN_MAP_OPTION_MIN_PITCH, &raw const (*options).min_pitch),
+            fields.read(MLN_MAP_OPTION_MAX_PITCH, &raw const (*options).max_pitch),
+        )
+    };
     let unbounded = fields.get(MLN_MAP_OPTION_UNBOUNDED, LatLngBounds::infinite());
-    let bounds = fields.get(MLN_MAP_OPTION_BOUNDS, options.bounds);
     if bounds.is_some() && unbounded.is_some() {
         return Err(Error::invalid_argument(
             "MLN_MAP_OPTION_BOUNDS and MLN_MAP_OPTION_UNBOUNDED are mutually exclusive",
         ));
     }
     let bounds = bounds.map(geo::lat_lng_bounds).transpose()?.or(unbounded);
-    let min_zoom = fields.get(MLN_MAP_OPTION_MIN_ZOOM, options.min_zoom);
-    let max_zoom = fields.get(MLN_MAP_OPTION_MAX_ZOOM, options.max_zoom);
-    let min_pitch = fields.get(MLN_MAP_OPTION_MIN_PITCH, options.min_pitch);
-    let max_pitch = fields.get(MLN_MAP_OPTION_MAX_PITCH, options.max_pitch);
     if ![min_zoom, max_zoom, min_pitch, max_pitch].iter().all(|value| value.is_none_or(f64::is_finite)) {
         return Err(Error::invalid_argument("bound numeric fields must be finite"));
     }
@@ -418,17 +458,24 @@ pub(crate) fn bound_options(fields: Fields, options: &mln_map_options) -> Result
 }
 
 /// The projection mode of a caller's map options.
-pub(crate) fn projection_mode(fields: Fields, options: &mln_map_options) -> Result<ProjectionMode, Error> {
-    let x_skew = fields.get(MLN_MAP_OPTION_X_SKEW, options.x_skew);
-    let y_skew = fields.get(MLN_MAP_OPTION_Y_SKEW, options.y_skew);
+///
+/// # Safety
+///
+/// As [`viewport_options`].
+pub(crate) unsafe fn projection_mode(fields: Fields, options: *const mln_map_options) -> Result<ProjectionMode, Error> {
+    // SAFETY: the caller's contract; each member is read only when its bit is
+    // set.
+    let (axonometric, x_skew, y_skew) = unsafe {
+        (
+            fields.read(MLN_MAP_OPTION_AXONOMETRIC, &raw const (*options).axonometric),
+            fields.read(MLN_MAP_OPTION_X_SKEW, &raw const (*options).x_skew),
+            fields.read(MLN_MAP_OPTION_Y_SKEW, &raw const (*options).y_skew),
+        )
+    };
     if !x_skew.is_none_or(f64::is_finite) || !y_skew.is_none_or(f64::is_finite) {
         return Err(Error::invalid_argument("projection skew values must be finite"));
     }
-    Ok(ProjectionMode {
-        axonometric: fields.get(MLN_MAP_OPTION_AXONOMETRIC, options.axonometric).map(AxonometricMode::from),
-        x_skew,
-        y_skew,
-    })
+    Ok(ProjectionMode { axonometric: axonometric.map(AxonometricMode::from), x_skew, y_skew })
 }
 
 // MARK: - Camera commands
@@ -890,7 +937,8 @@ mod tests {
         // SAFETY: zeros are valid map options.
         let mut options: mln_map_options = unsafe { core::mem::zeroed() };
         let bounds = |options: &mln_map_options| {
-            bound_options(Fields::new(options.fields, u32::MAX, "fields").unwrap(), options)
+            // SAFETY: a local struct whose members are all initialized.
+            unsafe { bound_options(Fields::new(options.fields, u32::MAX, "fields").unwrap(), options) }
         };
         options.fields = MLN_MAP_OPTION_UNBOUNDED;
         assert_eq!(bounds(&options).unwrap().bounds, Some(LatLngBounds::infinite()));

@@ -1364,7 +1364,8 @@ MLN_API mln_status mln_map_get_snapshot(
  * Completes with:
  * - MLN_STATUS_INVALID_ARGUMENT, changing nothing, when the minimum zoom would
  *   be above the maximum zoom, the minimum pitch above the maximum pitch, or
- *   the maximum zoom below the lowest zoom the map can show at its size.
+ *   the maximum zoom below the lowest zoom the map can show at its size with
+ *   the new settings.
  */
 MLN_BINDING("execution=command")
 MLN_API mln_status mln_map_set_options(

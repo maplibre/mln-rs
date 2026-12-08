@@ -430,8 +430,8 @@ pub(crate) unsafe extern "C" fn mln_map_get_snapshot(
 ) -> mln_status {
     export!(out_diagnostic, non_null(out_snapshot), {
         let object = resolve(map)?;
-        let snapshot = object.map.snapshot()?;
-        let mut snapshot = from_snapshot(&snapshot, object.map.event_mask().bits());
+        let (snapshot, event_mask) = object.map.snapshot_and_event_mask()?;
+        let mut snapshot = from_snapshot(&snapshot, event_mask.bits());
         snapshot.view.extent.scale_factor = exact_scale_factor(object.scale_factor, object.map.scale_factor());
         // SAFETY: the caller's contract.
         unsafe { abi::write_sized(out_snapshot, &snapshot) }
@@ -530,28 +530,41 @@ pub(crate) unsafe extern "C" fn mln_map_end_command_group(
 }
 
 /// The settings that a caller's map options change.
-fn map_settings(options: &mln_map_options) -> Result<MapSettings, Error> {
-    let fields = abi::Fields::new(options.fields, KNOWN_MAP_OPTION_FIELDS, "mln_map_options.fields")?;
-    let event_mask = fields
-        .get(MLN_MAP_OPTION_EVENT_MASK, options.event_mask)
-        .map(|mask| {
-            EventMask::from_bits(mask).ok_or_else(|| Error::invalid_argument("event mask contains unknown bits"))
+///
+/// # Safety
+///
+/// `options` is null or points to a readable struct of the size it declares,
+/// whose members that `fields` marks are initialized.
+unsafe fn map_settings(options: *const mln_map_options) -> Result<MapSettings, Error> {
+    // SAFETY: the caller's contract.
+    let raw = unsafe { abi::read_sized_uninit(options) }?;
+    let options = raw.as_ptr();
+    // SAFETY: `size` and `fields` are initialized in every caller's struct,
+    // and each member below is read only when its bit marks it initialized.
+    unsafe {
+        let fields =
+            abi::Fields::new((&raw const (*options).fields).read(), KNOWN_MAP_OPTION_FIELDS, "mln_map_options.fields")?;
+        let event_mask = fields
+            .read(MLN_MAP_OPTION_EVENT_MASK, &raw const (*options).event_mask)
+            .map(|mask| {
+                EventMask::from_bits(mask).ok_or_else(|| Error::invalid_argument("event mask contains unknown bits"))
+            })
+            .transpose()?;
+        let transition_easing = fields
+            .read(MLN_MAP_OPTION_TRANSITION_EASING, &raw const (*options).transition_easing)
+            .map(|easing| abi::unit_bezier(easing, "transition_easing"))
+            .transpose()?;
+        Ok(MapSettings {
+            viewport: camera::viewport_options(fields, options)?,
+            tiles: camera::tile_options(fields, options)?,
+            bounds: camera::bound_options(fields, options)?,
+            projection_mode: camera::projection_mode(fields, options)?,
+            event_mask,
+            transition_easing,
+            placement_transitions: fields
+                .read(MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS, &raw const (*options).enable_placement_transitions),
         })
-        .transpose()?;
-    let transition_easing = fields
-        .get(MLN_MAP_OPTION_TRANSITION_EASING, options.transition_easing)
-        .map(|easing| abi::unit_bezier(easing, "transition_easing"))
-        .transpose()?;
-    Ok(MapSettings {
-        viewport: camera::viewport_options(fields, options)?,
-        tiles: camera::tile_options(fields, options)?,
-        bounds: camera::bound_options(fields, options)?,
-        projection_mode: camera::projection_mode(fields, options)?,
-        event_mask,
-        transition_easing,
-        placement_transitions: fields
-            .get(MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS, options.enable_placement_transitions),
-    })
+    }
 }
 
 /// `mln_map_set_options()`.
@@ -568,7 +581,7 @@ pub(crate) unsafe extern "C" fn mln_map_set_options(
 ) -> mln_status {
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
-        let settings = map_settings(&unsafe { abi::read_sized(options) }?)?;
+        let settings = unsafe { map_settings(options) }?;
         // SAFETY: the caller's contract.
         unsafe { command(map, completion, |map| map.set_settings(&settings)) }
     })
@@ -1020,7 +1033,8 @@ pub(crate) mod tests {
         unread.event_mask = u64::MAX;
         unread.transition_easing.x1 = 2.0;
         unread.x_skew = f64::NAN;
-        assert_eq!(map_settings(&unread).unwrap(), MapSettings::default());
+        // SAFETY: a local struct whose members are all initialized.
+        assert_eq!(unsafe { map_settings(&raw const unread) }.unwrap(), MapSettings::default());
 
         let cases: [(_, fn(&mut mln_map_options), _); 6] = [
             (MLN_MAP_OPTION_EVENT_MASK, |o| o.event_mask = 1 << 31, "event mask contains unknown bits"),
@@ -1033,14 +1047,16 @@ pub(crate) mod tests {
         for (fields, edit, expected) in cases {
             let mut options = settings_options(fields);
             edit(&mut options);
-            let message = map_settings(&options).unwrap_err().message().to_owned();
+            // SAFETY: a local struct whose members are all initialized.
+            let message = unsafe { map_settings(&raw const options) }.unwrap_err().message().to_owned();
             assert!(message.contains(expected), "{message}");
         }
 
         let mut transitions =
             settings_options(MLN_MAP_OPTION_TRANSITION_EASING | MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS);
         transitions.transition_easing = mln_unit_bezier { x1: 0.0, y1: 0.0, x2: 0.25, y2: 1.0 };
-        let settings = map_settings(&transitions).unwrap();
+        // SAFETY: a local struct whose members are all initialized.
+        let settings = unsafe { map_settings(&raw const transitions) }.unwrap();
         assert_eq!(settings.transition_easing.map(<[f64; 4]>::from), Some([0.0, 0.0, 0.25, 1.0]));
         assert_eq!(settings.placement_transitions, Some(false));
     }
