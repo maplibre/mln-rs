@@ -541,11 +541,21 @@ impl Transform {
     /// The anchor `anchor` (from the top left) as a state point, from the
     /// bottom left, with the `LatLng` under it on the plane it holds it on
     /// and that plane's height ([`Self::anchor_height`]); `None` without
-    /// one, or for an anchor that has no `LatLng`, which is logged.
-    fn momentum_anchor(&self, anchor: Option<ScreenCoordinate>) -> Option<(ScreenCoordinate, LatLng, f64)> {
+    /// one, or for an anchor that has no `LatLng`, which is logged. A
+    /// bearing or pitch step (`pivot`) on the globe pivots around the point
+    /// [`VerticalPerspectiveProjection::conditioned_pivot_anchor`] gives
+    /// instead of the anchor.
+    fn momentum_anchor(
+        &self,
+        anchor: Option<ScreenCoordinate>,
+        pivot: bool,
+    ) -> Option<(ScreenCoordinate, LatLng, f64)> {
         let anchor = anchor?;
         let height = self.anchor_height(&anchor, &anchor);
-        let point = ScreenCoordinate::new(anchor.x, f64::from(self.state.view().size().height) - anchor.y);
+        let mut point = ScreenCoordinate::new(anchor.x, f64::from(self.state.view().size().height) - anchor.y);
+        if pivot {
+            point = VerticalPerspectiveProjection::conditioned_pivot_anchor(self.state.view(), &point, height)?;
+        }
         match self.state.view().screen_coordinate_to_lat_lng_at(&point, height, WrapMode::Unwrapped) {
             Ok(lat_lng) => Some((point, lat_lng, height)),
             Err(e) => {
@@ -696,7 +706,7 @@ impl Transform {
 
     fn step_zoom(&mut self, zoom: f64, anchor: Option<ScreenCoordinate>) -> bool {
         let before = self.state.view().zoom();
-        let anchor = self.momentum_anchor(anchor);
+        let anchor = self.momentum_anchor(anchor, false);
         let center = self.view().center(WrapMode::Unwrapped);
         let mut target = mln_style::math::clamp_f64(
             before + zoom,
@@ -727,7 +737,7 @@ impl Transform {
     }
 
     fn step_bearing(&mut self, bearing: f64, anchor: Option<ScreenCoordinate>) {
-        let anchor = self.momentum_anchor(anchor);
+        let anchor = self.momentum_anchor(anchor, true);
         self.state.set_angle(mln_style::math::wrap(
             self.state.view().angle() - mln_style::math::deg2rad(bearing),
             -PI,
@@ -737,7 +747,7 @@ impl Transform {
     }
 
     fn step_pitch(&mut self, pitch: f64, anchor: Option<ScreenCoordinate>) -> bool {
-        let anchor = self.momentum_anchor(anchor);
+        let anchor = self.momentum_anchor(anchor, true);
         let before = self.state.view().pitch();
         self.state.set_pitch(mln_style::math::clamp_f64(
             before + mln_style::math::deg2rad(pitch),

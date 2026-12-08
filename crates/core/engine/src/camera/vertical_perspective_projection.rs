@@ -183,6 +183,23 @@ fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
+// Where a bearing or pitch change stops pivoting around its anchor on the
+// globe and starts pivoting around the view's center, by how far the
+// anchor's location slides across the planet, in planet radii, for each
+// radian the camera turns about the center: the chord from the center to the
+// location over the cosine of the angle the ray through the anchor meets the
+// surface at. Holding the location moves the center by about as much, which
+// grows without bound as the ray nears the limb. Across a city the chord is
+// tiny however slanted the ground, and the anchor holds.
+const PIVOT_SLIDE_ANCHORED: f64 = 0.5;
+const PIVOT_SLIDE_CENTERED: f64 = 1.5;
+// The same, by how far the anchor's location is from the center: the sine of
+// the arc between them, as a fraction of the cosine of the anchor's latitude.
+// Holding a location with the bearing fixed has no center once that fraction
+// reaches 1, and its two solutions meet and swap as it nears 1.
+const PIVOT_POLE_ANCHORED: f64 = 0.40;
+const PIVOT_POLE_CENTERED: f64 = 0.75;
+
 impl VerticalPerspectiveProjection {
     /// The planet's radius, `GLOBE_RADIUS` in the shaders: the meters an
     /// elevation is measured against.
@@ -385,6 +402,61 @@ impl VerticalPerspectiveProjection {
     pub(crate) fn screen_coordinate_hits_globe(view: &View, point: &ScreenCoordinate, height: f64) -> bool {
         let direction = ray_direction_from_pixel(view, point, &view.inverse_globe_view_projection_matrix());
         ray_sphere_intersection(camera_over_sphere(view, height), direction).is_some()
+    }
+
+    /// The point (y up) a bearing or pitch change that keeps `anchor_yup`'s
+    /// location in place, on the sphere `height` meters above sea level,
+    /// pivots around instead, or `None` to pivot around the view's center.
+    ///
+    /// Where the planet faces the camera and the anchor's location is close
+    /// to the center for its latitude, that is the anchor itself. Toward the
+    /// limb, or as the anchor's location nears where no center can hold it
+    /// with the bearing fixed ([`Self::center_for_location_at_point`]), the
+    /// point slides smoothly to the padded view's center, which it reaches
+    /// before holding the location would make the center swing from step to
+    /// step; an anchor off the planet gives `None`. Off the globe it is the
+    /// anchor.
+    #[must_use]
+    pub(crate) fn conditioned_pivot_anchor(
+        view: &View,
+        anchor_yup: &ScreenCoordinate,
+        height: f64,
+    ) -> Option<ScreenCoordinate> {
+        if !view.is_globe() || view.size().is_empty() {
+            return Some(*anchor_yup);
+        }
+        let origin = camera_over_sphere(view, height);
+        let ray = ray_direction_from_pixel(view, anchor_yup, &view.inverse_globe_view_projection_matrix());
+        let surface = (origin + ray * ray_sphere_intersection(origin, ray)?).normalize();
+        let center = Self::surface_vector(&view.center(WrapMode::Unwrapped));
+        let size = view.size();
+        let view_center = view.padding().center_in(size);
+        let view_center_yup = ScreenCoordinate::new(view_center.x, f64::from(size.height) - view_center.y);
+
+        let slide = (surface - center).length() / (-ray).dot(surface).max(1e-9);
+        let rim_weight = smoothstep(PIVOT_SLIDE_CENTERED, PIVOT_SLIDE_ANCHORED, slide);
+
+        let arc_cos = surface.dot(center).clamp(-1.0, 1.0);
+
+        let arc_sin = (1.0 - arc_cos * arc_cos).max(0.0).sqrt();
+        let latitude_cos = surface.xz().length();
+        let pole_weight = if latitude_cos <= 1e-4 {
+            0.0
+        } else {
+            smoothstep(PIVOT_POLE_CENTERED, PIVOT_POLE_ANCHORED, arc_sin / latitude_cos)
+        };
+
+        let weight = rim_weight * pole_weight;
+        if weight <= 0.0 {
+            return None;
+        }
+        if weight >= 1.0 {
+            return Some(*anchor_yup);
+        }
+        Some(ScreenCoordinate::new(
+            view_center_yup.x + (anchor_yup.x - view_center_yup.x) * weight,
+            view_center_yup.y + (anchor_yup.y - view_center_yup.y) * weight,
+        ))
     }
 
     /// The location under a screen pixel (y up) on the sphere `height`
