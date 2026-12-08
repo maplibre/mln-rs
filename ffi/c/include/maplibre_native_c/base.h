@@ -98,6 +98,27 @@ typedef enum MLN_BINDING("kind=bitmask") mln_render_backend_flag : uint32_t {
 /** A set of mln_render_backend_flag bits. */
 typedef uint32_t mln_render_backend_flags;
 
+/** An OpenGL context platform, as a bit in a set. */
+typedef enum MLN_BINDING(
+  "kind=bitmask"
+) mln_open_gl_context_provider_flag : uint32_t {
+  MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL = 1u << 0u,
+  MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL = 1u << 1u,
+  MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WEB_GL = 1u << 2u,
+} mln_open_gl_context_provider_flag;
+
+/** A set of mln_open_gl_context_provider_flag bits. */
+typedef uint32_t mln_open_gl_context_provider_flags;
+
+/** What this build of the library renders with. */
+typedef struct mln_library_capabilities {
+  uint32_t size;
+  /** The render backends that this build draws with. */
+  mln_render_backend_flags render_backends;
+  /** The OpenGL context platforms that this build's OpenGL devices use. */
+  mln_open_gl_context_provider_flags open_gl_context_providers;
+} mln_library_capabilities;
+
 /** A render backend. */
 typedef enum mln_render_backend : uint32_t {
   MLN_RENDER_BACKEND_METAL = 1u,
@@ -276,9 +297,11 @@ typedef void (*mln_user_data_release)(void* user_data);
  */
 MLN_API uint32_t mln_c_version(void) MLN_NOEXCEPT;
 
-/** Returns the render backends that this build of the library draws with. */
-MLN_API mln_render_backend_flags
-mln_supported_render_backend_mask(void) MLN_NOEXCEPT;
+/** Reads what this build of the library renders with. */
+MLN_API mln_status mln_library_get_capabilities(
+  mln_library_capabilities* out_capabilities MLN_BINDING("direction=out"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
 
 // Helpers for C callers. Each binding has its own, so the generator skips
 // these.

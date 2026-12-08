@@ -103,12 +103,11 @@ static void attach(mln_map map, mln_test_render_fixture* fixture) {
 static mln_android_hardware_buffer_frame frame_buffer(
   mln_acquired_frame frame
 ) {
-  mln_android_hardware_buffer_frame buffer = {
-    .size = sizeof(mln_android_hardware_buffer_frame)
-  };
-  MLN_TEST_OK(mln_acquired_frame_get_android_hardware_buffer(
-    frame, &buffer, MLN_TEST_DIAGNOSTIC
-  ));
+  const mln_android_hardware_buffer_frame buffer =
+    mln_test_frame_texture(
+      frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_ANDROID_HARDWARE_BUFFER
+    )
+      .android_hardware_buffer;
   TEST_ASSERT_NOT_NULL(buffer.buffer);
   return buffer;
 }

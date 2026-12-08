@@ -50,6 +50,23 @@ pub const MLN_RENDER_BACKEND_FLAG_D3D12: mln_render_backend_flag = 16;
 pub type mln_render_backend_flag = u32;
 /// A set of mln_render_backend_flag bits.
 pub type mln_render_backend_flags = u32;
+pub const MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL: mln_open_gl_context_provider_flag = 1;
+pub const MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL: mln_open_gl_context_provider_flag = 2;
+pub const MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WEB_GL: mln_open_gl_context_provider_flag = 4;
+/// An OpenGL context platform, as a bit in a set.
+pub type mln_open_gl_context_provider_flag = u32;
+/// A set of mln_open_gl_context_provider_flag bits.
+pub type mln_open_gl_context_provider_flags = u32;
+/// What this build of the library renders with.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_library_capabilities {
+    pub size: u32,
+    /// The render backends that this build draws with.
+    pub render_backends: mln_render_backend_flags,
+    /// The OpenGL context platforms that this build's OpenGL devices use.
+    pub open_gl_context_providers: mln_open_gl_context_provider_flags,
+}
 pub const MLN_RENDER_BACKEND_METAL: mln_render_backend = 1;
 pub const MLN_RENDER_BACKEND_VULKAN: mln_render_backend = 2;
 pub const MLN_RENDER_BACKEND_OPEN_GL: mln_render_backend = 3;
@@ -3085,9 +3102,9 @@ pub struct mln_render_attach_options {
     pub driver_work_wake: mln_wake,
     /** Whether an exported ring keeps the depth and stencil of each frame for
  you, so that you can draw into the frame depth-tested against the map, as
- mln_frame_projection says. The getter of the device's API, such as
- mln_acquired_frame_get_vulkan_texture(), gets a frame's depth texture on
- the device, and mln_acquired_frame_get_opaque_fd() shares it across APIs
+ mln_frame_projection says. The texture of the device's API, such as
+ MLN_ACQUIRED_FRAME_TEXTURE_KIND_VULKAN, has a frame's depth texture on the
+ device, and MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPAQUE_FD shares it across APIs
  when mln_gpu_device_capabilities.depth_export_kinds has the ring's kind.
  Keeping depth costs memory bandwidth, most on tile-based GPUs. A borrowed
  ring keeps depth in the textures that you give it instead, a DXGI exported
@@ -3110,8 +3127,9 @@ pub struct mln_render_capabilities {
     /** The kinds of mln_gpu_sync that mln_acquired_frame_release() accepts.
  They depend on the target and on what the device supports.*/
     pub consumer_sync_kinds: mln_gpu_sync_kind_flags,
-    /** How an exported ring shares its textures, which says which getter gets an
- acquired frame's texture, or MLN_GPU_EXPORT_KIND_NONE for another target.*/
+    /** How an exported ring shares its textures, which says which
+ mln_acquired_frame_texture_kind an acquired frame's shared texture has, or
+ MLN_GPU_EXPORT_KIND_NONE for another target.*/
     pub export_kind: mln_gpu_export_kind,
 }
 /// A point in GPU work that the other side waits for before using a texture.
@@ -3124,13 +3142,6 @@ pub struct mln_gpu_sync {
     pub handle: u64,
     pub value: u64,
 }
-pub const MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL: mln_open_gl_context_provider_flag = 1;
-pub const MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL: mln_open_gl_context_provider_flag = 2;
-pub const MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WEB_GL: mln_open_gl_context_provider_flag = 4;
-/// An OpenGL context platform, as a bit in a set.
-pub type mln_open_gl_context_provider_flag = u32;
-/// A set of mln_open_gl_context_provider_flag bits.
-pub type mln_open_gl_context_provider_flags = u32;
 pub const MLN_OPEN_GL_CLIENT_API_UNSPECIFIED: mln_open_gl_client_api = 0;
 pub const MLN_OPEN_GL_CLIENT_API_GL: mln_open_gl_client_api = 1;
 pub const MLN_OPEN_GL_CLIENT_API_GLES: mln_open_gl_client_api = 2;
@@ -3332,13 +3343,6 @@ pub struct mln_open_gl_surface_target {
  with the context's pixel format.*/
     pub surface: *mut ::core::ffi::c_void,
 }
-/// A Metal texture of a borrowed ring.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_metal_borrowed_texture {
-    /// Your `MTLTexture`.
-    pub texture: *mut ::core::ffi::c_void,
-}
 /** A ring of your Metal textures to render into, on the Metal device that you
  attach on.
 
@@ -3362,9 +3366,11 @@ pub struct mln_metal_borrowed_textures_target {
     pub logical_size: mln_logical_size,
     pub physical_width: u32,
     pub physical_height: u32,
-    pub textures: *const mln_metal_borrowed_texture,
+    /// Your `MTLTexture`s.
+    pub textures: *const *mut ::core::ffi::c_void,
     pub texture_count: usize,
-    pub depth_textures: *const mln_metal_borrowed_texture,
+    /// Your `MTLTexture`s of depth and stencil.
+    pub depth_textures: *const *mut ::core::ffi::c_void,
     pub depth_texture_count: usize,
 }
 /// A Vulkan image of a borrowed ring.
@@ -3426,13 +3432,6 @@ pub struct mln_vulkan_borrowed_textures_target {
     /// The `VkImageLayout` that each frame leaves its depth image in.
     pub depth_final_layout: u32,
 }
-/// An OpenGL texture of a borrowed ring.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_open_gl_borrowed_texture {
-    /// Your texture name.
-    pub texture: u32,
-}
 /** A ring of your OpenGL textures to render into, on an OpenGL device that
  mln_gpu_device_wrap() made from your context.
 
@@ -3453,19 +3452,14 @@ pub struct mln_open_gl_borrowed_textures_target {
     pub logical_size: mln_logical_size,
     pub physical_width: u32,
     pub physical_height: u32,
-    pub textures: *const mln_open_gl_borrowed_texture,
+    /// Your texture names.
+    pub textures: *const u32,
     pub texture_count: usize,
     /// The textures' target. It must be `GL_TEXTURE_2D`.
     pub target: u32,
-    pub depth_textures: *const mln_open_gl_borrowed_texture,
+    /// Your texture names of depth and stencil.
+    pub depth_textures: *const u32,
     pub depth_texture_count: usize,
-}
-/// A WebGL2 texture of a borrowed ring.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_web_gl_borrowed_texture {
-    /// Your `WebGLTexture`.
-    pub texture: mln_web_object,
 }
 /** A ring of your WebGL2 textures to render into, on an OpenGL device that
  mln_gpu_device_wrap() made from your `WebGL2RenderingContext`.
@@ -3488,17 +3482,12 @@ pub struct mln_web_gl_borrowed_textures_target {
     pub logical_size: mln_logical_size,
     pub physical_width: u32,
     pub physical_height: u32,
-    pub textures: *const mln_web_gl_borrowed_texture,
+    /// Your `WebGLTexture`s.
+    pub textures: *const mln_web_object,
     pub texture_count: usize,
-    pub depth_textures: *const mln_web_gl_borrowed_texture,
+    /// Your `WebGLTexture`s of depth and stencil.
+    pub depth_textures: *const mln_web_object,
     pub depth_texture_count: usize,
-}
-/// A D3D12 texture of a borrowed ring.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_d3d12_borrowed_texture {
-    /// Your `ID3D12Resource`.
-    pub resource: *mut ::core::ffi::c_void,
 }
 /** A ring of your D3D12 textures to render into, on the D3D12 device that you
  attach on.
@@ -3528,11 +3517,13 @@ pub struct mln_d3d12_borrowed_textures_target {
     pub logical_size: mln_logical_size,
     pub physical_width: u32,
     pub physical_height: u32,
-    pub textures: *const mln_d3d12_borrowed_texture,
+    /// Your `ID3D12Resource`s.
+    pub textures: *const *mut ::core::ffi::c_void,
     pub texture_count: usize,
     /// The textures' `D3D12_RESOURCE_STATES`.
     pub state: u32,
-    pub depth_textures: *const mln_d3d12_borrowed_texture,
+    /// Your `ID3D12Resource`s of depth and stencil.
+    pub depth_textures: *const *mut ::core::ffi::c_void,
     pub depth_texture_count: usize,
     /// The depth textures' `D3D12_RESOURCE_STATES`.
     pub depth_state: u32,
@@ -3589,13 +3580,13 @@ pub struct mln_dma_buf_format {
 
  - MLN_GPU_EXPORT_KIND_IO_SURFACE: IOSurfaces of the pixel format
    kCVPixelFormatType_32BGRA, which Metal names MTLPixelFormatBGRA8Unorm.
-   Get each frame's surface with mln_acquired_frame_get_io_surface().
+   Get each frame's surface as MLN_ACQUIRED_FRAME_TEXTURE_KIND_IO_SURFACE.
  - MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER: hardware buffers of the
    format AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM, with the usage
    AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT,
    AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE, and the bits of
-   `android_hardware_buffer_usage`. Get each frame's buffer with
-   mln_acquired_frame_get_android_hardware_buffer().
+   `android_hardware_buffer_usage`. Get each frame's buffer as
+   MLN_ACQUIRED_FRAME_TEXTURE_KIND_ANDROID_HARDWARE_BUFFER.
  - MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE: textures of the format
    DXGI_FORMAT_B8G8R8A8_UNORM on the device's GPU, which bind as shader
    resources and render targets: D3D11 textures on a Vulkan or OpenGL device,
@@ -3603,17 +3594,17 @@ pub struct mln_dma_buf_format {
    each frame leaves in D3D12_RESOURCE_STATE_COMMON. Open them on a D3D11 or
    D3D12 device of the same adapter, which you pick with
    mln_gpu_device_options.adapter_luid on Vulkan and D3D12. Get each frame's
-   texture with mln_acquired_frame_get_dxgi_shared_texture(), and on a D3D12
-   device its resource with mln_acquired_frame_get_d3d12_texture().
+   texture as MLN_ACQUIRED_FRAME_TEXTURE_KIND_DXGI_SHARED_TEXTURE, and on a
+   D3D12 device its resource as MLN_ACQUIRED_FRAME_TEXTURE_KIND_D3D12.
  - MLN_GPU_EXPORT_KIND_DMA_BUF: dmabufs of a format and modifier from
-   `dma_buf_formats`. Get each frame's buffer with
-   mln_acquired_frame_get_dma_buf().
+   `dma_buf_formats`. Get each frame's buffer as
+   MLN_ACQUIRED_FRAME_TEXTURE_KIND_DMA_BUF.
  - MLN_GPU_EXPORT_KIND_OPAQUE_FD: the memory of Vulkan images, which only a
    Vulkan device or an OpenGL context with GL_EXT_memory_object_fd on the
    same GPU and driver imports. To pick the GPU, create the device with
    mln_gpu_device_options.adapter_uuid set to your context's
-   GL_DEVICE_UUID_EXT. Get each frame's memory with
-   mln_acquired_frame_get_opaque_fd().
+   GL_DEVICE_UUID_EXT. Get each frame's memory as
+   MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPAQUE_FD.
 
  mln_gpu_device_capabilities.export_kinds reports the kinds that a device
  exports. Attach with MLN_RENDER_DRIVER_CORE_WORKER. Without a device, the
@@ -3880,7 +3871,7 @@ pub struct mln_gpu_device_options {
  instead of having one each.*/
     pub open_gl_single_context: bool,
     /** Your lock on a Vulkan device's queue, when you submit to the queue that
- mln_gpu_device_get_vulkan_context() reports. Only a Vulkan device takes
+ mln_gpu_device_get_native_context() reports. Only a Vulkan device takes
  one.*/
     pub queue_lock: mln_queue_lock,
 }
@@ -3967,7 +3958,8 @@ pub struct mln_metal_device_descriptor {
  MLN_GPU_SYNC_QUEUE_ORDER.*/
     pub command_queue: *mut ::core::ffi::c_void,
 }
-/// Your D3D12 device and direct command queue, for mln_gpu_device_wrap().
+/** A D3D12 device and direct command queue: yours, for mln_gpu_device_wrap(),
+ or a device's, from mln_gpu_device_get_native_context().*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_d3d12_device_descriptor {
@@ -4012,19 +4004,20 @@ pub struct mln_web_gl_context_descriptor {
     /// Your `WebGL2RenderingContext`.
     pub context: mln_web_object,
 }
-/// Your Vulkan device and graphics queue.
+/// A Vulkan device and graphics queue.
 pub const MLN_GPU_DEVICE_KIND_VULKAN: mln_gpu_device_kind = 1;
-/// Your Metal device and optional command queue.
+/// A Metal device and optional command queue.
 pub const MLN_GPU_DEVICE_KIND_METAL: mln_gpu_device_kind = 2;
-/// Your D3D12 device and direct command queue.
+/// A D3D12 device and direct command queue.
 pub const MLN_GPU_DEVICE_KIND_D3D12: mln_gpu_device_kind = 3;
-/// Your WGL context, which each session's context shares objects with.
+/// A WGL context, which each session's context shares objects with.
 pub const MLN_GPU_DEVICE_KIND_WGL: mln_gpu_device_kind = 4;
-/// Your EGL context, which each session's context shares objects with.
+/// An EGL context, which each session's context shares objects with.
 pub const MLN_GPU_DEVICE_KIND_EGL: mln_gpu_device_kind = 5;
-/// Your WebGL2 context.
+/// A WebGL2 context.
 pub const MLN_GPU_DEVICE_KIND_WEB_GL: mln_gpu_device_kind = 6;
-/// The kind of a wrapped GPU device, which says what its descriptor holds.
+/** The kind of a GPU device's native objects, which says what a wrapped
+ device's descriptor and a device's native context hold.*/
 pub type mln_gpu_device_kind = u32;
 /// The descriptor of each kind of wrapped GPU device.
 #[repr(C)]
@@ -4046,24 +4039,26 @@ pub struct mln_gpu_device_descriptor {
     pub kind: mln_gpu_device_kind,
     pub data: mln_gpu_device_descriptor_data,
 }
-/** The D3D12 objects of a device, as mln_gpu_device_get_d3d12_context()
- reports them.*/
+/// The native objects of each kind of GPU device.
 #[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gpu_device_d3d12_context_result {
-    pub size: u32,
-    /// The `ID3D12Device`.
-    pub device: *mut ::core::ffi::c_void,
-    /// The direct `ID3D12CommandQueue` that sessions on the device submit to.
-    pub command_queue: *mut ::core::ffi::c_void,
+#[derive(Copy, Clone)]
+pub union mln_gpu_device_native_context_data {
+    /** The Vulkan instance, device, and graphics queue. The sessions on the
+ device share the queue. To submit to it yourself, create the device with
+ mln_gpu_device_options.queue_lock.*/
+    pub vulkan: mln_vulkan_context_descriptor,
+    /** The D3D12 device and the direct command queue that sessions on the device
+ submit to, which orders your reads after the frames submitted before them.*/
+    pub d3d12: mln_d3d12_device_descriptor,
 }
-/** The Vulkan objects of a device, as mln_gpu_device_get_vulkan_context()
- reports them.*/
+/** The native objects of a GPU device, as mln_gpu_device_get_native_context()
+ reports them: one kind of device, and its objects.*/
 #[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gpu_device_vulkan_context_result {
+#[derive(Copy, Clone)]
+pub struct mln_gpu_device_native_context {
     pub size: u32,
-    pub context: mln_vulkan_context_descriptor,
+    pub kind: mln_gpu_device_kind,
+    pub data: mln_gpu_device_native_context_data,
 }
 pub const MLN_LOG_SEVERITY_INFO: mln_log_severity = 1;
 pub const MLN_LOG_SEVERITY_WARNING: mln_log_severity = 2;
@@ -4630,7 +4625,8 @@ pub struct mln_acquired_frame_info {
  `textures`, or among an exported ring's textures.*/
     pub slot: u32,
 }
-/** The Metal texture of an acquired frame.
+/** The Metal texture of an acquired frame: a borrowed ring's, or an exported
+ ring's on a Metal device, which is the texture of the frame's IOSurface.
 
  The depth members are set when the frame has a depth texture: one of a
  borrowed ring's `depth_textures`, or an exported ring's with
@@ -4638,7 +4634,6 @@ pub struct mln_acquired_frame_info {
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_metal_texture_frame {
-    pub size: u32,
     /// The MTLTexture.
     pub texture: *mut ::core::ffi::c_void,
     /// The texture's MTLDevice.
@@ -4650,14 +4645,20 @@ pub struct mln_metal_texture_frame {
     /// The depth texture's MTLPixelFormat.
     pub depth_pixel_format: u64,
 }
-/** The Vulkan image of an acquired frame.
+/** The Vulkan image of an acquired frame: a borrowed ring's, or an exported
+ ring's on a Vulkan device, which is the image whose memory the ring shares.
+
+ A borrowed ring's frame leaves its images with the queue family that its
+ mln_vulkan_image_owner names. An exported ring's frame releases them to
+ VK_QUEUE_FAMILY_FOREIGN_EXT for Android hardware buffers, and for dmabufs on
+ a device with VK_EXT_queue_family_foreign, and to VK_QUEUE_FAMILY_EXTERNAL
+ otherwise. Acquire them from that queue family.
 
  The depth members are set when the frame has a depth image, as for
  mln_metal_texture_frame. Otherwise they are zero.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_vulkan_texture_frame {
-    pub size: u32,
     /// The VkImage.
     pub image: mln_vulkan_non_dispatchable_handle,
     /// The VkImageView.
@@ -4677,14 +4678,20 @@ pub struct mln_vulkan_texture_frame {
     /// The VkImageLayout that the frame left the depth image in.
     pub depth_layout: u32,
 }
-/** The OpenGL texture of an acquired frame.
+/** The OpenGL texture of an acquired frame, in the device's share group: a
+ borrowed ring's, or an exported ring's on an OpenGL device whose shared
+ memory stays bound as an OpenGL texture while acquired (a dmabuf or Android
+ hardware buffer).
+
+ An exported ring's textures hold the frame upside down from OpenGL's rows,
+ top row first, as the exported buffer's readers take it, so negate clip y to
+ draw into them.
 
  The depth members are set when the frame has a depth texture, as for
  mln_metal_texture_frame. Otherwise they are zero.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_open_gl_texture_frame {
-    pub size: u32,
     pub texture: u32,
     pub target: u32,
     /// The `GL_TEXTURE_2D` texture that holds the frame's depth and stencil.
@@ -4696,11 +4703,13 @@ pub struct mln_open_gl_texture_frame {
 /** The WebGL2 texture of an acquired frame.
 
  The depth member is set when the frame has a depth texture: one of a
- borrowed ring's `depth_textures`. Otherwise it is 0.*/
+ borrowed ring's `depth_textures`. Otherwise it is 0.
+
+ Lifetimes:
+ Don't release the handles.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_web_gl_texture_frame {
-    pub size: u32,
     /// The `WebGLTexture`.
     pub texture: mln_web_object,
     /// The texture's target (`GL_TEXTURE_2D`).
@@ -4708,11 +4717,15 @@ pub struct mln_web_gl_texture_frame {
     /// The `WebGLTexture` that holds the frame's depth and stencil.
     pub depth_texture: mln_web_object,
 }
-/// The IOSurface of an exported ring's acquired frame.
+/** The IOSurface of an exported ring's acquired frame.
+
+ For an API that takes a `CVPixelBuffer`, wrap the surface with
+ `CVPixelBufferCreateWithIOSurface`. A reference that you take with
+ `CFRetain`, or a pixel buffer that wraps the surface, keeps the surface's
+ memory, but not its contents.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_io_surface_frame {
-    pub size: u32,
     /// The `IOSurfaceRef`.
     pub surface: *mut ::core::ffi::c_void,
 }
@@ -4728,11 +4741,17 @@ pub struct mln_dma_buf_plane {
     /// The bytes from the start of one row to the start of the next.
     pub stride: u32,
 }
-/// The dmabuf of an exported ring's acquired frame.
+/** The dmabuf of an exported ring's acquired frame.
+
+ You can map a buffer with DRM_FORMAT_MOD_LINEAR, which has one plane, with
+ `mmap`, and bracket your reads with DMA_BUF_IOCTL_SYNC.
+
+ The session owns the planes' file descriptors, so don't close them. To keep
+ the buffer after you release the frame, duplicate each file descriptor with
+ `dup`. A duplicate keeps the buffer's memory, but not its contents.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_dma_buf_frame {
-    pub size: u32,
     pub fourcc: u32,
     pub modifier: u64,
     /** The buffer's planes, in the order that its fourcc and modifier define.
@@ -4741,22 +4760,25 @@ pub struct mln_dma_buf_frame {
     pub planes: *const mln_dma_buf_plane,
     pub plane_count: usize,
 }
-/// The Android hardware buffer of an exported ring's acquired frame.
+/** The Android hardware buffer of an exported ring's acquired frame.
+
+ A reference that you take with `AHardwareBuffer_acquire` keeps the buffer's
+ memory, but not its contents.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_android_hardware_buffer_frame {
-    pub size: u32,
     /// The `AHardwareBuffer*`.
     pub buffer: *mut ::core::ffi::c_void,
 }
-/** The D3D12 texture of an acquired frame.
+/** The D3D12 texture of an acquired frame: a borrowed ring's, or an exported
+ ring's on a D3D12 device, which is the resource whose memory the ring
+ shares.
 
  The depth members are set when the frame has a depth texture, as for
  mln_metal_texture_frame. Otherwise they are zero.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_d3d12_texture_frame {
-    pub size: u32,
     /// The `ID3D12Resource`.
     pub resource: *mut ::core::ffi::c_void,
     /// The resource's `ID3D12Device`.
@@ -4772,11 +4794,17 @@ pub struct mln_d3d12_texture_frame {
     /// The `D3D12_RESOURCE_STATES` that the frame left the depth resource in.
     pub depth_state: u32,
 }
-/// The DXGI shared texture of an exported ring's acquired frame.
+/** The DXGI shared texture of an exported ring's acquired frame.
+
+ Open the handle with `ID3D11Device1::OpenSharedResource1` or
+ `ID3D12Device::OpenSharedHandle`. A texture that you open keeps its memory,
+ but not its contents.
+
+ The session owns the handle, so don't close it. To keep the handle after you
+ release the frame, duplicate it with `DuplicateHandle`.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_dxgi_shared_texture_frame {
-    pub size: u32,
     /// The texture's `DXGI_FORMAT`.
     pub format: u32,
     /// The texture's shared NT `HANDLE`.
@@ -4804,11 +4832,14 @@ pub struct mln_dxgi_shared_texture_frame {
  VK_IMAGE_USAGE_TRANSFER_SRC_BIT. Each frame leaves it in
  VK_IMAGE_LAYOUT_GENERAL, released to VK_QUEUE_FAMILY_EXTERNAL. In OpenGL,
  make its texture with the internal format that mln_depth_stencil_format_flag
- names for `depth_format`.*/
+ names for `depth_format`.
+
+ The session owns the file descriptors, so don't close them. An import takes
+ a descriptor, so import a duplicate from `dup`. Memory that you import keeps
+ the image's memory, but not its contents.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_opaque_fd_frame {
-    pub size: u32,
     /// The file descriptor of the image's memory.
     pub fd: i32,
     /// The size of the memory in bytes.
@@ -4826,6 +4857,56 @@ pub struct mln_opaque_fd_frame {
     pub depth_dedicated: bool,
     /// The depth image's `VkFormat`.
     pub depth_format: u32,
+}
+pub const MLN_ACQUIRED_FRAME_TEXTURE_KIND_METAL: mln_acquired_frame_texture_kind = 1;
+pub const MLN_ACQUIRED_FRAME_TEXTURE_KIND_VULKAN: mln_acquired_frame_texture_kind = 2;
+pub const MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPEN_GL: mln_acquired_frame_texture_kind = 3;
+pub const MLN_ACQUIRED_FRAME_TEXTURE_KIND_WEB_GL: mln_acquired_frame_texture_kind = 4;
+pub const MLN_ACQUIRED_FRAME_TEXTURE_KIND_D3D12: mln_acquired_frame_texture_kind = 5;
+/// An exported ring's IOSurface: MLN_GPU_EXPORT_KIND_IO_SURFACE.
+pub const MLN_ACQUIRED_FRAME_TEXTURE_KIND_IO_SURFACE: mln_acquired_frame_texture_kind = 6;
+/// An exported ring's dmabuf: MLN_GPU_EXPORT_KIND_DMA_BUF.
+pub const MLN_ACQUIRED_FRAME_TEXTURE_KIND_DMA_BUF: mln_acquired_frame_texture_kind = 7;
+/** An exported ring's Android hardware buffer:
+ MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER.*/
+pub const MLN_ACQUIRED_FRAME_TEXTURE_KIND_ANDROID_HARDWARE_BUFFER: mln_acquired_frame_texture_kind = 8;
+/** An exported ring's DXGI shared texture:
+ MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE.*/
+pub const MLN_ACQUIRED_FRAME_TEXTURE_KIND_DXGI_SHARED_TEXTURE: mln_acquired_frame_texture_kind = 9;
+/** An exported ring's memory, as an opaque file descriptor:
+ MLN_GPU_EXPORT_KIND_OPAQUE_FD.*/
+pub const MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPAQUE_FD: mln_acquired_frame_texture_kind = 10;
+/** A kind of texture that an acquired frame can have, which says what
+ mln_acquired_frame_get_texture() gets.
+
+ A borrowed ring's frame has the texture of its device's backend. An exported
+ ring's frame has the shared texture that mln_render_capabilities.export_kind
+ names, and on some devices also the texture of the device's backend, as each
+ kind's struct says.*/
+pub type mln_acquired_frame_texture_kind = u32;
+/// The texture of each kind that an acquired frame can have.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_acquired_frame_texture_data {
+    pub metal: mln_metal_texture_frame,
+    pub vulkan: mln_vulkan_texture_frame,
+    pub open_gl: mln_open_gl_texture_frame,
+    pub web_gl: mln_web_gl_texture_frame,
+    pub d3d12: mln_d3d12_texture_frame,
+    pub io_surface: mln_io_surface_frame,
+    pub dma_buf: mln_dma_buf_frame,
+    pub android_hardware_buffer: mln_android_hardware_buffer_frame,
+    pub dxgi_shared_texture: mln_dxgi_shared_texture_frame,
+    pub opaque_fd: mln_opaque_fd_frame,
+}
+/** A texture of an acquired frame, as mln_acquired_frame_get_texture() gets
+ it: one kind of texture, and its description.*/
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_acquired_frame_texture {
+    pub size: u32,
+    pub kind: mln_acquired_frame_texture_kind,
+    pub data: mln_acquired_frame_texture_data,
 }
 /// The layout of the pixels that mln_map_read_texture() reads.
 #[repr(C)]

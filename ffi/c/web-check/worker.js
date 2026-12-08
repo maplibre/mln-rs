@@ -526,7 +526,7 @@ async function showBorrowedWebGl() {
 
   const syncBuf = alloc(24);
   const frameInfo = alloc(32);
-  const textureBuf = alloc(16);
+  const textureBuf = alloc(64);
   const acquiredOut = alloc(8);
   const pixels = new Uint8Array(SIZE * SIZE * 4);
   const hostPixel = new Uint8Array(4);
@@ -586,18 +586,19 @@ async function showBorrowedWebGl() {
         "borrowed WebGL: get info",
       );
       const slot = view().getUint32(frameInfo + 24, true);
-      view().setUint32(textureBuf, 16, true);
+      view().setUint32(textureBuf, 64, true); // sizeof(mln_acquired_frame_texture) on wasm32
       check(
-        wasm.mln_acquired_frame_get_web_gl_texture(
+        wasm.mln_acquired_frame_get_texture(
           frame,
+          4, // MLN_ACQUIRED_FRAME_TEXTURE_KIND_WEB_GL
           textureBuf,
           prepare(),
         ),
         "borrowed WebGL: get texture",
       );
-      const texHandle = view().getUint32(textureBuf + 4, true);
-      const glTarget = view().getUint32(textureBuf + 8, true);
-      const depthHandle = view().getUint32(textureBuf + 12, true);
+      const texHandle = view().getUint32(textureBuf + 8, true);
+      const glTarget = view().getUint32(textureBuf + 12, true);
+      const depthHandle = view().getUint32(textureBuf + 16, true);
       const colorTexture = glue.mlnWebObjectGet(texHandle);
       const depthTexture = depthHandle
         ? glue.mlnWebObjectGet(depthHandle)

@@ -71,10 +71,9 @@ static void attach(
 }
 
 static mln_io_surface_frame frame_surface(mln_acquired_frame frame) {
-  mln_io_surface_frame surface = {.size = sizeof(mln_io_surface_frame)};
-  MLN_TEST_OK(
-    mln_acquired_frame_get_io_surface(frame, &surface, MLN_TEST_DIAGNOSTIC)
-  );
+  const mln_io_surface_frame surface =
+    mln_test_frame_texture(frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_IO_SURFACE)
+      .io_surface;
   TEST_ASSERT_NOT_NULL(surface.surface);
   return surface;
 }
@@ -346,13 +345,6 @@ static void an_io_surface_ring_needs_the_metal_backend(void) {
 
 #endif
 
-static void getting_an_io_surface_needs_a_live_frame(void) {
-  mln_io_surface_frame surface = {.size = sizeof(mln_io_surface_frame)};
-  MLN_TEST_INVALID(
-    mln_acquired_frame_get_io_surface(MLN_HANDLE_NULL, &surface, NULL)
-  );
-}
-
 MLN_TEST_GROUP {
 #if defined(MLN_FFI_TEST_BACKEND_METAL)
   RUN_TEST(a_frame_renders_into_a_surface_that_the_host_reads);
@@ -363,5 +355,4 @@ MLN_TEST_GROUP {
 #else
   RUN_TEST(an_io_surface_ring_needs_the_metal_backend);
 #endif
-  RUN_TEST(getting_an_io_surface_needs_a_live_frame);
 }

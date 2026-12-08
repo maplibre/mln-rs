@@ -291,6 +291,12 @@ mln_diagnostic* mln_test_diagnostic(void) {
 
 const char* mln_test_last_error(void) { return test_diagnostic.message; }
 
+mln_library_capabilities mln_test_library_capabilities(void) {
+  mln_library_capabilities capabilities = {.size = sizeof(capabilities)};
+  MLN_TEST_OK(mln_library_get_capabilities(&capabilities, MLN_TEST_DIAGNOSTIC));
+  return capabilities;
+}
+
 mln_map_projection mln_test_map_create_projection(mln_map map) {
   mln_map_projection projection = MLN_HANDLE_NULL;
   MLN_TEST_OK(

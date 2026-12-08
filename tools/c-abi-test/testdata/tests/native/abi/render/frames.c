@@ -75,7 +75,7 @@ static void texture_readback_copies_the_latest_rendered_frame(void) {
   detach(runtime, map, &fixture);
 }
 
-// A preset without a texture getter, such as WebGPU, answers none of them.
+// A preset without a texture kind, such as WebGPU, answers none of them.
 enum frame_backend { METAL, VULKAN, OPENGL, NO_TEXTURE_GETTER };
 
 #if defined(MLN_FFI_TEST_BACKEND_METAL)
@@ -88,36 +88,42 @@ enum frame_backend { METAL, VULKAN, OPENGL, NO_TEXTURE_GETTER };
 #define PRESET_FRAME_BACKEND NO_TEXTURE_GETTER
 #endif
 
-// Every backend's frame record, so one call site can take any getter.
+// Every accessor's record, so one call site can take any accessor.
 typedef union frame_record {
   uint32_t size;
-  mln_metal_texture_frame metal;
-  mln_vulkan_texture_frame vulkan;
-  mln_open_gl_texture_frame opengl;
+  mln_acquired_frame_texture texture;
   mln_acquired_frame_info info;
   mln_render_frame_result result;
   mln_gpu_sync sync;
 } frame_record;
 
+static mln_status get_texture(
+  mln_acquired_frame_texture_kind kind, mln_acquired_frame frame,
+  frame_record* out, mln_diagnostic* diagnostic
+) {
+  return mln_acquired_frame_get_texture(
+    frame, kind, out == NULL ? NULL : &out->texture, diagnostic
+  );
+}
 static mln_status get_metal(
   mln_acquired_frame frame, frame_record* out, mln_diagnostic* diagnostic
 ) {
-  return mln_acquired_frame_get_metal_texture(
-    frame, out == NULL ? NULL : &out->metal, diagnostic
+  return get_texture(
+    MLN_ACQUIRED_FRAME_TEXTURE_KIND_METAL, frame, out, diagnostic
   );
 }
 static mln_status get_vulkan(
   mln_acquired_frame frame, frame_record* out, mln_diagnostic* diagnostic
 ) {
-  return mln_acquired_frame_get_vulkan_texture(
-    frame, out == NULL ? NULL : &out->vulkan, diagnostic
+  return get_texture(
+    MLN_ACQUIRED_FRAME_TEXTURE_KIND_VULKAN, frame, out, diagnostic
   );
 }
 static mln_status get_opengl(
   mln_acquired_frame frame, frame_record* out, mln_diagnostic* diagnostic
 ) {
-  return mln_acquired_frame_get_open_gl_texture(
-    frame, out == NULL ? NULL : &out->opengl, diagnostic
+  return get_texture(
+    MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPEN_GL, frame, out, diagnostic
   );
 }
 static mln_status get_info(
@@ -152,13 +158,13 @@ typedef struct accessor_entry {
 
 static const accessor_entry accessors[] = {
   [METAL] =
-    {"metal texture", get_metal, sizeof(mln_metal_texture_frame),
+    {"metal texture", get_metal, sizeof(mln_acquired_frame_texture),
      PRESET_FRAME_BACKEND == METAL},
   [VULKAN] =
-    {"vulkan texture", get_vulkan, sizeof(mln_vulkan_texture_frame),
+    {"vulkan texture", get_vulkan, sizeof(mln_acquired_frame_texture),
      PRESET_FRAME_BACKEND == VULKAN},
   [OPENGL] =
-    {"opengl texture", get_opengl, sizeof(mln_open_gl_texture_frame),
+    {"opengl texture", get_opengl, sizeof(mln_acquired_frame_texture),
      PRESET_FRAME_BACKEND == OPENGL},
   {"info", get_info, sizeof(mln_acquired_frame_info), true},
   {"result", get_result, sizeof(mln_render_frame_result), true},
@@ -178,24 +184,33 @@ static mln_status call_with_record(
 // The preset's texture record describes the frame the session rendered.
 static void expect_preset_texture(const frame_record* record) {
 #if defined(MLN_FFI_TEST_BACKEND_METAL)
-  const mln_metal_texture_frame* frame = &record->metal;
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_ACQUIRED_FRAME_TEXTURE_KIND_METAL, record->texture.kind
+  );
+  const mln_metal_texture_frame* frame = &record->texture.data.metal;
   TEST_ASSERT_NOT_NULL(frame->texture);
   TEST_ASSERT_NOT_NULL(frame->device);
   TEST_ASSERT_NOT_EQUAL_UINT64(0, frame->pixel_format);
 #elif defined(MLN_FFI_TEST_BACKEND_VULKAN)
-  const mln_vulkan_texture_frame* frame = &record->vulkan;
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_ACQUIRED_FRAME_TEXTURE_KIND_VULKAN, record->texture.kind
+  );
+  const mln_vulkan_texture_frame* frame = &record->texture.data.vulkan;
   TEST_ASSERT_NOT_EQUAL_UINT64(0, frame->image);
   TEST_ASSERT_NOT_EQUAL_UINT64(0, frame->image_view);
   TEST_ASSERT_NOT_NULL(frame->device);
   TEST_ASSERT_NOT_EQUAL_UINT32(0, frame->format);
 #elif defined(MLN_FFI_TEST_BACKEND_OPENGL)
-  const mln_open_gl_texture_frame* frame = &record->opengl;
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPEN_GL, record->texture.kind
+  );
+  const mln_open_gl_texture_frame* frame = &record->texture.data.open_gl;
   TEST_ASSERT_NOT_EQUAL_UINT32(0, frame->texture);
   // GL_TEXTURE_2D.
   TEST_ASSERT_EQUAL_HEX32(0x0DE1, frame->target);
 #else
   (void)record;
-  TEST_FAIL_MESSAGE("no texture getter answers this preset");
+  TEST_FAIL_MESSAGE("no texture kind answers this preset");
 #endif
 }
 
@@ -348,6 +363,11 @@ static void accessors_and_release_reject_a_broken_frame_or_record(void) {
       (void*)&accessors[index]
     );
   }
+
+  mln_acquired_frame_texture texture = {.size = sizeof(texture)};
+  MLN_TEST_INVALID(mln_acquired_frame_get_texture(
+    frame, (mln_acquired_frame_texture_kind)999, &texture, NULL
+  ));
 
   const mln_gpu_sync sync = {
     .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_CPU_COMPLETE

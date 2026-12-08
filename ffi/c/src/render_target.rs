@@ -26,8 +26,7 @@ use crate::generated::types::{
     MLN_RENDER_TARGET_KIND_WAYLAND_SURFACE, MLN_RENDER_TARGET_KIND_WEB_CANVAS,
     MLN_RENDER_TARGET_KIND_WEB_GL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_WIN32_WINDOW,
     MLN_RENDER_TARGET_KIND_XLIB_WINDOW, mln_completion, mln_diagnostic, mln_gpu_device, mln_gpu_sync,
-    mln_logical_extent, mln_logical_size, mln_map, mln_open_gl_context_provider_flags, mln_render_attach_options,
-    mln_render_target, mln_status,
+    mln_logical_extent, mln_logical_size, mln_map, mln_render_attach_options, mln_render_target, mln_status,
 };
 use crate::{abi, acquired_frame, gpu_device, map, render_session};
 
@@ -739,17 +738,17 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                     ring.physical_width,
                     ring.physical_height,
                     name,
-                    |t| t.texture,
+                    |&texture| texture,
                 )?;
                 let depth = depth_textures(ring.depth_textures, ring.depth_texture_count, textures, name)?;
-                if textures.iter().chain(depth).any(|texture| texture.texture.is_null()) {
+                if textures.iter().chain(depth).any(|texture| texture.is_null()) {
                     return Err(Error::invalid_argument(format!("{name} textures must not be null")));
                 }
                 #[cfg(backend_metal)]
                 {
                     // The loop above turned down null textures.
-                    let pointers = |textures: &[crate::generated::types::mln_metal_borrowed_texture]| {
-                        textures.iter().filter_map(|texture| NonNull::new(texture.texture)).collect()
+                    let pointers = |textures: &[*mut c_void]| {
+                        textures.iter().filter_map(|&texture| NonNull::new(texture)).collect()
                     };
                     let ring = PendingRing::Metal {
                         textures: pointers(textures),
@@ -772,10 +771,10 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                     ring.physical_width,
                     ring.physical_height,
                     name,
-                    |t| t.texture,
+                    |&texture| texture,
                 )?;
                 let depth = depth_textures(ring.depth_textures, ring.depth_texture_count, textures, name)?;
-                if textures.iter().chain(depth).any(|texture| texture.texture == 0) {
+                if textures.iter().chain(depth).any(|&texture| texture == 0) {
                     return Err(Error::invalid_argument(format!("{name} textures must not be zero")));
                 }
                 // GL_TEXTURE_2D.
@@ -785,9 +784,9 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                 #[cfg(backend_gl)]
                 {
                     let textures = mln_gl::BorrowedTextures {
-                        textures: textures.iter().map(|texture| texture.texture).collect(),
+                        textures: textures.to_vec(),
                         size: mln_gfx::Size::new(ring.physical_width, ring.physical_height),
-                        depth_textures: depth.iter().map(|texture| texture.texture).collect(),
+                        depth_textures: depth.to_vec(),
                     };
                     Target::Borrowed { size, ring: PendingRing::Ready(BorrowedRing::gl(textures)) }
                 }
@@ -802,25 +801,25 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                     ring.physical_width,
                     ring.physical_height,
                     name,
-                    |t| t.texture,
+                    |&texture| texture,
                 )?;
                 let depth = depth_textures(ring.depth_textures, ring.depth_texture_count, textures, name)?;
-                if textures.iter().chain(depth).any(|texture| texture.texture == 0) {
+                if textures.iter().chain(depth).any(|&texture| texture == 0) {
                     return Err(Error::invalid_argument(format!("{name} textures must not be 0")));
                 }
                 for (index, texture) in depth.iter().enumerate() {
-                    if depth[..index].iter().any(|earlier| earlier.texture == texture.texture) {
+                    if depth[..index].contains(texture) {
                         return Err(Error::invalid_argument(format!("{name} must name distinct depth textures")));
                     }
                 }
                 #[cfg(all(target_family = "wasm", feature = "gl"))]
                 {
                     use wasm_bindgen::JsCast as _;
-                    let resolve = |entries: &[crate::generated::types::mln_web_gl_borrowed_texture], field: &str| {
+                    let resolve = |entries: &[crate::generated::types::mln_web_object], field: &str| {
                         entries
                             .iter()
-                            .map(|entry| {
-                                let value = crate::web::required(entry.texture, field)?;
+                            .map(|&entry| {
+                                let value = crate::web::required(entry, field)?;
                                 let texture = value.dyn_into::<web_sys::WebGlTexture>().map_err(|_| {
                                     Error::invalid_argument(format!("{field} must name a WebGLTexture"))
                                 })?;
@@ -859,17 +858,17 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                     ring.physical_width,
                     ring.physical_height,
                     name,
-                    |t| t.resource,
+                    |&texture| texture,
                 )?;
                 let depth = depth_textures(ring.depth_textures, ring.depth_texture_count, textures, name)?;
-                if textures.iter().chain(depth).any(|texture| texture.resource.is_null()) {
+                if textures.iter().chain(depth).any(|texture| texture.is_null()) {
                     return Err(Error::invalid_argument(format!("{name} textures must not be null")));
                 }
                 #[cfg(backend_d3d12)]
                 {
                     // The loop above turned down null textures.
-                    let pointers = |textures: &[crate::generated::types::mln_d3d12_borrowed_texture]| {
-                        textures.iter().filter_map(|texture| NonNull::new(texture.resource)).collect()
+                    let pointers = |textures: &[*mut c_void]| {
+                        textures.iter().filter_map(|&texture| NonNull::new(texture)).collect()
                     };
                     let ring = PendingRing::D3d12 {
                         textures: pointers(textures),
@@ -1204,22 +1203,6 @@ pub(crate) unsafe extern "C" fn mln_map_set_target(
     })
 }
 
-/// `mln_open_gl_supported_context_provider_mask()`: EGL on Linux, FreeBSD,
-/// macOS (ANGLE), Android and `OpenHarmony`, WGL on Windows, and WebGL in a
-/// browser build that draws with OpenGL.
-#[unsafe(no_mangle)]
-pub(crate) extern "C" fn mln_open_gl_supported_context_provider_mask() -> mln_open_gl_context_provider_flags {
-    if cfg!(all(target_family = "wasm", feature = "gl", not(feature = "webgpu"))) {
-        crate::generated::types::MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WEB_GL
-    } else if cfg!(all(backend_gl, windows)) {
-        crate::generated::types::MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL
-    } else if cfg!(all(backend_gl, unix)) {
-        crate::generated::types::MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL
-    } else {
-        0
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1244,8 +1227,8 @@ mod tests {
     #[test]
     fn targets_check_their_kind_size_and_objects() {
         use crate::generated::types::{
-            mln_android_window_target, mln_metal_borrowed_texture, mln_metal_borrowed_textures_target,
-            mln_metal_layer_target, mln_offscreen_target, mln_render_target_data,
+            mln_android_window_target, mln_metal_borrowed_textures_target, mln_metal_layer_target,
+            mln_offscreen_target, mln_render_target_data,
         };
         let fake = NonNull::<c_void>::dangling().as_ptr();
         let Ok(Target::Surface { size, kind, .. }) = read(&wayland(fake, fake), Some(2.0)) else {
@@ -1294,7 +1277,7 @@ mod tests {
         assert_eq!(read(&metal(core::ptr::null_mut()), None).err(), Some(MLN_STATUS_INVALID_ARGUMENT));
 
         // Nor does reading a ring of Metal textures retain them.
-        let textures = [mln_metal_borrowed_texture { texture: fake }];
+        let textures = [fake];
         let ring = mln_metal_borrowed_textures_target {
             logical_size,
             physical_width: 8,
@@ -1704,19 +1687,5 @@ mod tests {
 
         release_map(map);
         release(runtime);
-    }
-
-    #[test]
-    fn each_platform_has_one_open_gl_provider() {
-        let egl = crate::generated::types::MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL;
-        let wgl = crate::generated::types::MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL;
-        let expected = if cfg!(all(backend_gl, windows)) {
-            wgl
-        } else if cfg!(all(backend_gl, unix)) {
-            egl
-        } else {
-            0
-        };
-        assert_eq!(mln_open_gl_supported_context_provider_mask(), expected);
     }
 }

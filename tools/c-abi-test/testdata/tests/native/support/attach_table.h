@@ -40,10 +40,10 @@ typedef struct mln_test_target_call {
   // call whose array still points at the original's storage, so an edit that
   // changes an entry first points the array here, at the copy's own.
   union {
-    mln_metal_borrowed_texture metal[MLN_TEST_RING_TEXTURES];
+    void* metal[MLN_TEST_RING_TEXTURES];
     mln_vulkan_borrowed_texture vulkan[MLN_TEST_RING_TEXTURES];
-    mln_open_gl_borrowed_texture opengl[MLN_TEST_RING_TEXTURES];
-    mln_web_gl_borrowed_texture webgl[MLN_TEST_RING_TEXTURES];
+    uint32_t opengl[MLN_TEST_RING_TEXTURES];
+    mln_web_object webgl[MLN_TEST_RING_TEXTURES];
   } textures;
 } mln_test_target_call;
 

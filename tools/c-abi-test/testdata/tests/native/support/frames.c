@@ -269,6 +269,26 @@ mln_acquired_frame_info mln_test_frame_info(mln_acquired_frame frame) {
   return info;
 }
 
+mln_acquired_frame_texture_data mln_test_frame_texture(
+  mln_acquired_frame frame, mln_acquired_frame_texture_kind kind
+) {
+  mln_acquired_frame_texture texture = {.size = sizeof(texture)};
+  MLN_TEST_OK(
+    mln_acquired_frame_get_texture(frame, kind, &texture, MLN_TEST_DIAGNOSTIC)
+  );
+  TEST_ASSERT_EQUAL_UINT32(kind, texture.kind);
+  return texture.data;
+}
+
+mln_status mln_test_frame_texture_status(
+  mln_acquired_frame frame, mln_acquired_frame_texture_kind kind
+) {
+  mln_acquired_frame_texture texture = {.size = sizeof(texture)};
+  return mln_acquired_frame_get_texture(
+    frame, kind, &texture, MLN_TEST_DIAGNOSTIC
+  );
+}
+
 mln_status mln_test_render_fence(
   mln_map map, const mln_completion* completion
 ) {

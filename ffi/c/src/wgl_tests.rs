@@ -19,11 +19,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SW_MINIMIZE, SW_SHOWNOACTIVATE, ShowWindow, TranslateMessage, WNDCLASSEXW, WS_POPUP,
 };
 
-use crate::acquired_frame::{
-    frame_info, mln_acquired_frame_get_dxgi_shared_texture, mln_acquired_frame_get_open_gl_texture,
-    mln_acquired_frame_release, mln_map_acquire_frame,
-};
+use crate::acquired_frame::{frame_info, mln_acquired_frame_release, mln_map_acquire_frame, texture_of};
 use crate::generated::types::{
+    MLN_ACQUIRED_FRAME_TEXTURE_KIND_DXGI_SHARED_TEXTURE, MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPEN_GL,
     MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_KIND_WGL, MLN_GPU_DEVICE_OPTION_BACKEND,
     MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API, MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE,
     MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE, MLN_GPU_SYNC_CPU_COMPLETE, MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE,
@@ -34,10 +32,9 @@ use crate::generated::types::{
     MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_SURFACE,
     MLN_RENDER_TARGET_KIND_FLAG_WIN32_WINDOW, MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES,
     MLN_RENDER_TARGET_KIND_OPEN_GL_SURFACE, MLN_RENDER_TARGET_KIND_WIN32_WINDOW, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED,
-    mln_diagnostic, mln_dxgi_shared_texture_frame, mln_exported_ring_target, mln_gpu_device,
-    mln_gpu_device_capabilities, mln_gpu_device_descriptor, mln_gpu_device_descriptor_data, mln_gpu_device_options,
-    mln_gpu_sync, mln_logical_size, mln_map, mln_open_gl_borrowed_texture, mln_open_gl_borrowed_textures_target,
-    mln_open_gl_surface_target, mln_open_gl_texture_frame, mln_render_capabilities, mln_render_target,
+    mln_diagnostic, mln_exported_ring_target, mln_gpu_device, mln_gpu_device_capabilities, mln_gpu_device_descriptor,
+    mln_gpu_device_descriptor_data, mln_gpu_device_options, mln_gpu_sync, mln_logical_size, mln_map,
+    mln_open_gl_borrowed_textures_target, mln_open_gl_surface_target, mln_render_capabilities, mln_render_target,
     mln_render_target_data, mln_wgl_context_descriptor, mln_win32_window_target,
 };
 use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_wrap};
@@ -47,7 +44,7 @@ use crate::render_session::mln_map_get_render_capabilities;
 use crate::render_session::tests::{
     attach_options, demand, detach_target, offscreen_target, read_pixel, sized, wait_for_result,
 };
-use crate::render_target::{mln_map_attach_target, mln_open_gl_supported_context_provider_mask};
+use crate::render_target::mln_map_attach_target;
 use crate::runtime::tests::{Waiter, create, release};
 
 const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
@@ -297,7 +294,10 @@ fn window_target(window: HWND) -> mln_render_target {
 // default, and no OpenGL ES.
 #[test]
 fn a_wgl_device_renders_desktop_open_gl_offscreen() {
-    assert_eq!(mln_open_gl_supported_context_provider_mask(), MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL);
+    assert_eq!(
+        crate::base::tests::library_capabilities().open_gl_context_providers,
+        MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL
+    );
     assert_eq!(gl_device(Some(MLN_OPEN_GL_CLIENT_API_GLES)), Err(MLN_STATUS_UNSUPPORTED));
     let explicit = gl_device(Some(MLN_OPEN_GL_CLIENT_API_GL)).expect("a desktop OpenGL device");
     crate::base::tests::dispose(explicit);
@@ -403,13 +403,12 @@ fn a_wrapped_wgl_context_renders_into_host_textures_and_surfaces() {
             glFinish();
         }
     });
-    let borrowed = textures.map(|texture| mln_open_gl_borrowed_texture { texture });
     let ring = mln_open_gl_borrowed_textures_target {
         logical_size: mln_logical_size { width: WIDTH, height: HEIGHT },
         physical_width: WIDTH,
         physical_height: HEIGHT,
-        textures: borrowed.as_ptr(),
-        texture_count: borrowed.len(),
+        textures: textures.as_ptr(),
+        texture_count: textures.len(),
         target: GL_TEXTURE_2D,
         depth_textures: core::ptr::null(),
         depth_texture_count: 0,
@@ -426,10 +425,8 @@ fn a_wrapped_wgl_context_renders_into_host_textures_and_surfaces() {
         let mut frame = 0;
         // SAFETY: a local output.
         assert_eq!(unsafe { mln_map_acquire_frame(map, &raw mut frame, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
-        let mut texture = sized::<mln_open_gl_texture_frame>();
-        // SAFETY: as above.
-        let status = unsafe { mln_acquired_frame_get_open_gl_texture(frame, &raw mut texture, NO_DIAGNOSTIC) };
-        assert_eq!(status, MLN_STATUS_OK);
+        // SAFETY: the variant that the kind names.
+        let texture = unsafe { texture_of(frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPEN_GL).unwrap().open_gl };
         let info = frame_info(frame);
         assert_eq!((info.width, info.height, texture.target), (WIDTH, HEIGHT, GL_TEXTURE_2D));
         let pixels = host.with(|| {
@@ -533,18 +530,10 @@ fn a_wgl_exported_ring_shares_dxgi_textures() {
         let mut frame = 0;
         // SAFETY: local output.
         assert_eq!(unsafe { mln_map_acquire_frame(map, &raw mut frame, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
-        let mut gl_texture = sized::<mln_open_gl_texture_frame>();
-        // SAFETY: local output.
-        assert_eq!(
-            unsafe { mln_acquired_frame_get_open_gl_texture(frame, &raw mut gl_texture, NO_DIAGNOSTIC) },
-            MLN_STATUS_UNSUPPORTED
-        );
-        let mut shared = sized::<mln_dxgi_shared_texture_frame>();
-        // SAFETY: local output.
-        assert_eq!(
-            unsafe { mln_acquired_frame_get_dxgi_shared_texture(frame, &raw mut shared, NO_DIAGNOSTIC) },
-            MLN_STATUS_OK
-        );
+        assert_eq!(texture_of(frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPEN_GL).err(), Some(MLN_STATUS_UNSUPPORTED));
+        let shared = texture_of(frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_DXGI_SHARED_TEXTURE).unwrap();
+        // SAFETY: the variant that the kind names.
+        let shared = unsafe { shared.dxgi_shared_texture };
         let info = frame_info(frame);
         assert_eq!((info.width, info.height), (WIDTH, HEIGHT));
         assert!(!shared.handle.is_null());
@@ -696,12 +685,9 @@ fn a_wgl_exported_ring_flushes_frames_for_cross_device_dxgi_reads() {
         let mut frame = 0;
         // SAFETY: local output.
         assert_eq!(unsafe { mln_map_acquire_frame(map, &raw mut frame, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
-        let mut shared = sized::<mln_dxgi_shared_texture_frame>();
-        // SAFETY: local output.
-        assert_eq!(
-            unsafe { mln_acquired_frame_get_dxgi_shared_texture(frame, &raw mut shared, NO_DIAGNOSTIC) },
-            MLN_STATUS_OK
-        );
+        let shared = texture_of(frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_DXGI_SHARED_TEXTURE).unwrap();
+        // SAFETY: the variant that the kind names.
+        let shared = unsafe { shared.dxgi_shared_texture };
         let reader = reader.get_or_insert_with(|| {
             D3d11Reader::open_for_handle(shared.handle).expect("a separate D3D11 device on the WGL adapter")
         });

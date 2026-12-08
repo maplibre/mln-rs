@@ -2,11 +2,15 @@
 //! handles of every kind.
 
 use crate::error::Error;
-use crate::generated::types::{MLN_C_VERSION, mln_diagnostic, mln_render_backend_flags, mln_status};
+use crate::generated::types::{
+    MLN_C_VERSION, MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL, MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WEB_GL,
+    MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL, mln_diagnostic, mln_library_capabilities,
+    mln_open_gl_context_provider_flags, mln_status,
+};
 use crate::handles::{self, HandleKind};
 use crate::{
-    acquired_frame, delivery, gesture, gpu_device, map, plugin_source, projection, registry, render_session, resources,
-    runtime, style_expression, transforms,
+    abi, acquired_frame, delivery, gesture, gpu_device, map, plugin_source, projection, registry, render_session,
+    resources, runtime, style_expression, transforms,
 };
 
 /// `mln_c_version()`: the API epoch of the headers this library implements.
@@ -15,11 +19,42 @@ pub(crate) extern "C" fn mln_c_version() -> u32 {
     MLN_C_VERSION
 }
 
-/// `mln_supported_render_backend_mask()`: the backends that
-/// `mln_gpu_device_create()` makes devices of on this platform.
+/// `mln_library_get_capabilities()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) extern "C" fn mln_supported_render_backend_mask() -> mln_render_backend_flags {
-    gpu_device::supported_backend_mask()
+pub(crate) unsafe extern "C" fn mln_library_get_capabilities(
+    out_capabilities: *mut mln_library_capabilities,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, non_null(out_capabilities), {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_capabilities) }?;
+        let capabilities = mln_library_capabilities {
+            size: size_of::<mln_library_capabilities>() as u32,
+            render_backends: gpu_device::supported_backend_mask(),
+            open_gl_context_providers: open_gl_context_providers(),
+        };
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_capabilities, &capabilities) }
+    })
+}
+
+/// The OpenGL context platforms of this build: EGL on Linux, FreeBSD, macOS
+/// (ANGLE), Android and `OpenHarmony`, WGL on Windows, and WebGL in a browser
+/// build that draws with OpenGL.
+fn open_gl_context_providers() -> mln_open_gl_context_provider_flags {
+    if cfg!(all(target_family = "wasm", feature = "gl", not(feature = "webgpu"))) {
+        MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WEB_GL
+    } else if cfg!(all(backend_gl, windows)) {
+        MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL
+    } else if cfg!(all(backend_gl, unix)) {
+        MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL
+    } else {
+        0
+    }
 }
 
 /// `mln_handle_dispose()`.
@@ -72,6 +107,28 @@ pub(crate) mod tests {
     pub(crate) fn dispose(handle: u64) {
         // SAFETY: a null diagnostic.
         assert_eq!(unsafe { mln_handle_dispose(handle, core::ptr::null_mut()) }, MLN_STATUS_OK);
+    }
+
+    /// What `mln_library_get_capabilities()` reports, which must succeed.
+    #[track_caller]
+    pub(crate) fn library_capabilities() -> mln_library_capabilities {
+        let mut capabilities = render_session::tests::sized::<mln_library_capabilities>();
+        // SAFETY: a local output, and a null diagnostic.
+        let status = unsafe { mln_library_get_capabilities(&raw mut capabilities, core::ptr::null_mut()) };
+        assert_eq!(status, MLN_STATUS_OK);
+        capabilities
+    }
+
+    #[test]
+    fn each_platform_has_one_open_gl_provider() {
+        let expected = if cfg!(all(backend_gl, windows)) {
+            MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL
+        } else if cfg!(all(backend_gl, unix)) {
+            MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL
+        } else {
+            0
+        };
+        assert_eq!(library_capabilities().open_gl_context_providers, expected);
     }
 
     #[test]

@@ -71,6 +71,9 @@ mln_diagnostic* mln_test_diagnostic(void);
 #define MLN_TEST_DIAGNOSTIC mln_test_diagnostic()
 const char* mln_test_last_error(void);
 
+// What this build of the library renders with, which the library must answer.
+mln_library_capabilities mln_test_library_capabilities(void);
+
 // These helpers track what they create per calling thread so the suite can
 // reclaim handles a test left behind. The matching destroy helpers untrack.
 mln_runtime mln_test_create_runtime(void);

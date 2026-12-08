@@ -91,6 +91,16 @@ mln_acquired_frame mln_test_render_and_acquire(
 // must answer.
 mln_acquired_frame_info mln_test_frame_info(mln_acquired_frame frame);
 
+// The texture of `kind` that `frame` has, which the frame must answer.
+mln_acquired_frame_texture_data mln_test_frame_texture(
+  mln_acquired_frame frame, mln_acquired_frame_texture_kind kind
+);
+
+// The status that getting `frame`'s texture of `kind` returns.
+mln_status mln_test_frame_texture_status(
+  mln_acquired_frame frame, mln_acquired_frame_texture_kind kind
+);
+
 // Sends a rendered feature query to `map`'s driver as a fence: it runs after
 // every work item that the driver already holds, and publishes no map update.
 mln_status mln_test_render_fence(mln_map map, const mln_completion* completion);

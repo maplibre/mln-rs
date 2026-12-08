@@ -63,10 +63,13 @@ static void a_wrap_checks_the_queue_family_against_the_physical_device(void) {
   // Without the host's extensions, the device offers nothing that needs one.
   TEST_ASSERT_EQUAL_HEX32(0, capabilities.export_kinds);
   TEST_ASSERT_BITS_LOW(MLN_GPU_SYNC_KIND_FLAG_SYNC_FD, capabilities.sync_kinds);
-  mln_gpu_device_vulkan_context_result result = {.size = sizeof(result)};
-  MLN_TEST_OK(mln_gpu_device_get_vulkan_context(device, &result, NULL));
-  TEST_ASSERT_EQUAL_PTR(context.vulkan_device, result.context.device);
-  TEST_ASSERT_EQUAL_PTR(context.vulkan_queue, result.context.graphics_queue);
+  mln_gpu_device_native_context result = {.size = sizeof(result)};
+  MLN_TEST_OK(mln_gpu_device_get_native_context(device, &result, NULL));
+  TEST_ASSERT_EQUAL_UINT32(MLN_GPU_DEVICE_KIND_VULKAN, result.kind);
+  TEST_ASSERT_EQUAL_PTR(context.vulkan_device, result.data.vulkan.device);
+  TEST_ASSERT_EQUAL_PTR(
+    context.vulkan_queue, result.data.vulkan.graphics_queue
+  );
   mln_handle_dispose(device, NULL);
   mln_test_graphics_destroy(graphics);
 }

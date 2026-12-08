@@ -6,11 +6,9 @@ const _: () = assert!(core::mem::offset_of!(mln_acquired_frame_info, size) == 0)
 unsafe impl crate::abi::Versioned for mln_acquired_frame_info {
     const NAME: &'static str = "mln_acquired_frame_info";
 }
-const _: () = assert!(
-    core::mem::offset_of!(mln_android_hardware_buffer_frame, size) == 0
-);
-unsafe impl crate::abi::Versioned for mln_android_hardware_buffer_frame {
-    const NAME: &'static str = "mln_android_hardware_buffer_frame";
+const _: () = assert!(core::mem::offset_of!(mln_acquired_frame_texture, size) == 0);
+unsafe impl crate::abi::Versioned for mln_acquired_frame_texture {
+    const NAME: &'static str = "mln_acquired_frame_texture";
 }
 const _: () = assert!(core::mem::offset_of!(mln_bound_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_bound_options {
@@ -48,10 +46,6 @@ const _: () = assert!(core::mem::offset_of!(mln_completion_result, size) == 0);
 unsafe impl crate::abi::Versioned for mln_completion_result {
     const NAME: &'static str = "mln_completion_result";
 }
-const _: () = assert!(core::mem::offset_of!(mln_d3d12_texture_frame, size) == 0);
-unsafe impl crate::abi::Versioned for mln_d3d12_texture_frame {
-    const NAME: &'static str = "mln_d3d12_texture_frame";
-}
 const _: () = assert!(core::mem::offset_of!(mln_delivery_queue_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_delivery_queue_options {
     const NAME: &'static str = "mln_delivery_queue_options";
@@ -59,14 +53,6 @@ unsafe impl crate::abi::Versioned for mln_delivery_queue_options {
 const _: () = assert!(core::mem::offset_of!(mln_diagnostic, size) == 0);
 unsafe impl crate::abi::Versioned for mln_diagnostic {
     const NAME: &'static str = "mln_diagnostic";
-}
-const _: () = assert!(core::mem::offset_of!(mln_dma_buf_frame, size) == 0);
-unsafe impl crate::abi::Versioned for mln_dma_buf_frame {
-    const NAME: &'static str = "mln_dma_buf_frame";
-}
-const _: () = assert!(core::mem::offset_of!(mln_dxgi_shared_texture_frame, size) == 0);
-unsafe impl crate::abi::Versioned for mln_dxgi_shared_texture_frame {
-    const NAME: &'static str = "mln_dxgi_shared_texture_frame";
 }
 const _: () = assert!(core::mem::offset_of!(mln_event_batch_view, size) == 0);
 unsafe impl crate::abi::Versioned for mln_event_batch_view {
@@ -108,33 +94,25 @@ const _: () = assert!(core::mem::offset_of!(mln_gpu_device_capabilities, size) =
 unsafe impl crate::abi::Versioned for mln_gpu_device_capabilities {
     const NAME: &'static str = "mln_gpu_device_capabilities";
 }
-const _: () = assert!(
-    core::mem::offset_of!(mln_gpu_device_d3d12_context_result, size) == 0
-);
-unsafe impl crate::abi::Versioned for mln_gpu_device_d3d12_context_result {
-    const NAME: &'static str = "mln_gpu_device_d3d12_context_result";
-}
 const _: () = assert!(core::mem::offset_of!(mln_gpu_device_descriptor, size) == 0);
 unsafe impl crate::abi::Versioned for mln_gpu_device_descriptor {
     const NAME: &'static str = "mln_gpu_device_descriptor";
+}
+const _: () = assert!(core::mem::offset_of!(mln_gpu_device_native_context, size) == 0);
+unsafe impl crate::abi::Versioned for mln_gpu_device_native_context {
+    const NAME: &'static str = "mln_gpu_device_native_context";
 }
 const _: () = assert!(core::mem::offset_of!(mln_gpu_device_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_gpu_device_options {
     const NAME: &'static str = "mln_gpu_device_options";
 }
-const _: () = assert!(
-    core::mem::offset_of!(mln_gpu_device_vulkan_context_result, size) == 0
-);
-unsafe impl crate::abi::Versioned for mln_gpu_device_vulkan_context_result {
-    const NAME: &'static str = "mln_gpu_device_vulkan_context_result";
-}
 const _: () = assert!(core::mem::offset_of!(mln_gpu_sync, size) == 0);
 unsafe impl crate::abi::Versioned for mln_gpu_sync {
     const NAME: &'static str = "mln_gpu_sync";
 }
-const _: () = assert!(core::mem::offset_of!(mln_io_surface_frame, size) == 0);
-unsafe impl crate::abi::Versioned for mln_io_surface_frame {
-    const NAME: &'static str = "mln_io_surface_frame";
+const _: () = assert!(core::mem::offset_of!(mln_library_capabilities, size) == 0);
+unsafe impl crate::abi::Versioned for mln_library_capabilities {
+    const NAME: &'static str = "mln_library_capabilities";
 }
 const _: () = assert!(core::mem::offset_of!(mln_log_handler, size) == 0);
 unsafe impl crate::abi::Versioned for mln_log_handler {
@@ -172,21 +150,9 @@ const _: () = assert!(core::mem::offset_of!(mln_map_viewport_options, size) == 0
 unsafe impl crate::abi::Versioned for mln_map_viewport_options {
     const NAME: &'static str = "mln_map_viewport_options";
 }
-const _: () = assert!(core::mem::offset_of!(mln_metal_texture_frame, size) == 0);
-unsafe impl crate::abi::Versioned for mln_metal_texture_frame {
-    const NAME: &'static str = "mln_metal_texture_frame";
-}
 const _: () = assert!(core::mem::offset_of!(mln_offline_region_definition, size) == 0);
 unsafe impl crate::abi::Versioned for mln_offline_region_definition {
     const NAME: &'static str = "mln_offline_region_definition";
-}
-const _: () = assert!(core::mem::offset_of!(mln_opaque_fd_frame, size) == 0);
-unsafe impl crate::abi::Versioned for mln_opaque_fd_frame {
-    const NAME: &'static str = "mln_opaque_fd_frame";
-}
-const _: () = assert!(core::mem::offset_of!(mln_open_gl_texture_frame, size) == 0);
-unsafe impl crate::abi::Versioned for mln_open_gl_texture_frame {
-    const NAME: &'static str = "mln_open_gl_texture_frame";
 }
 const _: () = assert!(core::mem::offset_of!(mln_plugin_module, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_module {
@@ -325,14 +291,6 @@ unsafe impl crate::abi::Versioned for mln_style_image_options {
 const _: () = assert!(core::mem::offset_of!(mln_style_transition_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_style_transition_options {
     const NAME: &'static str = "mln_style_transition_options";
-}
-const _: () = assert!(core::mem::offset_of!(mln_vulkan_texture_frame, size) == 0);
-unsafe impl crate::abi::Versioned for mln_vulkan_texture_frame {
-    const NAME: &'static str = "mln_vulkan_texture_frame";
-}
-const _: () = assert!(core::mem::offset_of!(mln_web_gl_texture_frame, size) == 0);
-unsafe impl crate::abi::Versioned for mln_web_gl_texture_frame {
-    const NAME: &'static str = "mln_web_gl_texture_frame";
 }
 pub const KNOWN_ANIMATION_OPTION_FIELDS: mln_animation_option_fields = MLN_ANIMATION_OPTION_DURATION
     | MLN_ANIMATION_OPTION_VELOCITY | MLN_ANIMATION_OPTION_MIN_ZOOM

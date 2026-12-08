@@ -116,10 +116,9 @@ static void attach(
 }
 
 static mln_dma_buf_frame frame_buffer(mln_acquired_frame frame) {
-  mln_dma_buf_frame buffer = {.size = sizeof(mln_dma_buf_frame)};
-  MLN_TEST_OK(
-    mln_acquired_frame_get_dma_buf(frame, &buffer, MLN_TEST_DIAGNOSTIC)
-  );
+  const mln_dma_buf_frame buffer =
+    mln_test_frame_texture(frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_DMA_BUF)
+      .dma_buf;
   TEST_ASSERT_EQUAL_HEX32(DRM_FORMAT_ABGR8888, buffer.fourcc);
   TEST_ASSERT_EQUAL_HEX64(DRM_FORMAT_MOD_LINEAR, buffer.modifier);
   TEST_ASSERT_EQUAL_size_t(1, buffer.plane_count);
@@ -432,13 +431,6 @@ static void a_dma_buf_ring_needs_formats(void) {
   destroy_map_and_runtime(map, runtime);
 }
 
-static void getting_a_dma_buf_needs_a_live_frame(void) {
-  mln_dma_buf_frame buffer = {.size = sizeof(mln_dma_buf_frame)};
-  MLN_TEST_INVALID(
-    mln_acquired_frame_get_dma_buf(MLN_HANDLE_NULL, &buffer, NULL)
-  );
-}
-
 MLN_TEST_GROUP {
   RUN_TEST(a_frame_renders_into_a_dma_buf_that_the_host_reads);
   RUN_TEST(a_held_frame_keeps_its_buffer);
@@ -447,5 +439,4 @@ MLN_TEST_GROUP {
   RUN_TEST(a_dma_buf_ring_rejects_the_callers_graphics_thread);
   RUN_TEST(a_dma_buf_ring_rejects_formats_that_it_cannot_render);
   RUN_TEST(a_dma_buf_ring_needs_formats);
-  RUN_TEST(getting_a_dma_buf_needs_a_live_frame);
 }

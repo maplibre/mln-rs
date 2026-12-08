@@ -325,11 +325,11 @@ static mln_gpu_device host_device(
 }
 
 #if defined(MLN_FFI_TEST_BACKEND_METAL)
-typedef mln_metal_borrowed_texture borrowed_entry;
+typedef void* borrowed_entry;
 #elif defined(MLN_FFI_TEST_BACKEND_VULKAN)
 typedef mln_vulkan_borrowed_texture borrowed_entry;
 #else
-typedef mln_open_gl_borrowed_texture borrowed_entry;
+typedef uint32_t borrowed_entry;
 #endif
 
 // Describes `textures` as a borrowed ring target of their size, for the
@@ -346,14 +346,14 @@ static bool describe_ring(
       return false;
     }
 #if defined(MLN_FFI_TEST_BACKEND_METAL)
-    entries[index] = (borrowed_entry){.texture = info.metal_texture};
+    entries[index] = info.metal_texture;
 #elif defined(MLN_FFI_TEST_BACKEND_VULKAN)
     entries[index] = (borrowed_entry){
       .image = info.vulkan_image,
       .image_view = info.vulkan_image_view,
     };
 #else
-    entries[index] = (borrowed_entry){.texture = info.opengl_texture};
+    entries[index] = info.opengl_texture;
 #endif
   }
   // Every texture of the ring shares the last one's format and size.
@@ -818,31 +818,34 @@ uint64_t mln_test_frame_texture_handle(
     return 0;
   }
   *out_slot = info.slot;
+  mln_acquired_frame_texture record = {.size = sizeof(record)};
 #if defined(MLN_FFI_TEST_BACKEND_METAL)
-  mln_metal_texture_frame record = {.size = sizeof(record)};
   if (
-    mln_acquired_frame_get_metal_texture(frame, &record, NULL) != MLN_STATUS_OK
+    mln_acquired_frame_get_texture(
+      frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_METAL, &record, NULL
+    ) != MLN_STATUS_OK
   ) {
     return 0;
   }
-  return (uint64_t)(uintptr_t)record.texture;
+  return (uint64_t)(uintptr_t)record.data.metal.texture;
 #elif defined(MLN_FFI_TEST_BACKEND_VULKAN)
-  mln_vulkan_texture_frame record = {.size = sizeof(record)};
   if (
-    mln_acquired_frame_get_vulkan_texture(frame, &record, NULL) != MLN_STATUS_OK
+    mln_acquired_frame_get_texture(
+      frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_VULKAN, &record, NULL
+    ) != MLN_STATUS_OK
   ) {
     return 0;
   }
-  return record.image;
+  return record.data.vulkan.image;
 #else
-  mln_open_gl_texture_frame record = {.size = sizeof(record)};
   if (
-    mln_acquired_frame_get_open_gl_texture(frame, &record, NULL) !=
-    MLN_STATUS_OK
+    mln_acquired_frame_get_texture(
+      frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPEN_GL, &record, NULL
+    ) != MLN_STATUS_OK
   ) {
     return 0;
   }
-  return record.texture;
+  return record.data.open_gl.texture;
 #endif
 }
 

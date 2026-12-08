@@ -82,8 +82,9 @@ static void a_rings_depth_images_hold_the_frames_depth(void) {
   mln_acquired_frame frame = mln_test_render_and_acquire(&fixture, 1);
   mln_render_frame_result result = {.size = sizeof(result)};
   MLN_TEST_OK(mln_acquired_frame_get_result(frame, &result, NULL));
-  mln_vulkan_texture_frame texture = {.size = sizeof(texture)};
-  MLN_TEST_OK(mln_acquired_frame_get_vulkan_texture(frame, &texture, NULL));
+  const mln_vulkan_texture_frame texture =
+    mln_test_frame_texture(frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_VULKAN)
+      .vulkan;
   mln_test_graphics_texture* depth =
     mln_test_render_fixture_depth_texture(
       &fixture, mln_test_frame_info(frame).slot

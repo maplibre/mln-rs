@@ -714,7 +714,7 @@ static mln_status submit_metal_texture(
   const mln_test_completion* completion
 ) {
 #if defined(MLN_FFI_TEST_BACKEND_METAL)
-  const mln_metal_borrowed_texture entry = {.texture = texture};
+  void* const entry = texture;
   const mln_render_target replacement = {
     .size = sizeof(mln_render_target),
     .kind = MLN_RENDER_TARGET_KIND_METAL_BORROWED_TEXTURES,

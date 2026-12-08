@@ -241,9 +241,9 @@ typedef struct mln_render_attach_options {
   /**
    * Whether an exported ring keeps the depth and stencil of each frame for
    * you, so that you can draw into the frame depth-tested against the map, as
-   * mln_frame_projection says. The getter of the device's API, such as
-   * mln_acquired_frame_get_vulkan_texture(), gets a frame's depth texture on
-   * the device, and mln_acquired_frame_get_opaque_fd() shares it across APIs
+   * mln_frame_projection says. The texture of the device's API, such as
+   * MLN_ACQUIRED_FRAME_TEXTURE_KIND_VULKAN, has a frame's depth texture on the
+   * device, and MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPAQUE_FD shares it across APIs
    * when mln_gpu_device_capabilities.depth_export_kinds has the ring's kind.
    * Keeping depth costs memory bandwidth, most on tile-based GPUs. A borrowed
    * ring keeps depth in the textures that you give it instead, a DXGI exported
@@ -271,8 +271,9 @@ typedef struct mln_render_capabilities {
    */
   mln_gpu_sync_kind_flags consumer_sync_kinds;
   /**
-   * How an exported ring shares its textures, which says which getter gets an
-   * acquired frame's texture, or MLN_GPU_EXPORT_KIND_NONE for another target.
+   * How an exported ring shares its textures, which says which
+   * mln_acquired_frame_texture_kind an acquired frame's shared texture has, or
+   * MLN_GPU_EXPORT_KIND_NONE for another target.
    */
   mln_gpu_export_kind export_kind;
 } mln_render_capabilities;
@@ -285,18 +286,6 @@ typedef struct mln_gpu_sync {
   uint64_t handle MLN_BINDING("lifetime=owner;native_object=true");
   uint64_t value;
 } mln_gpu_sync;
-
-/** An OpenGL context platform, as a bit in a set. */
-typedef enum MLN_BINDING(
-  "kind=bitmask"
-) mln_open_gl_context_provider_flag : uint32_t {
-  MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL = 1u << 0u,
-  MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL = 1u << 1u,
-  MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WEB_GL = 1u << 2u,
-} mln_open_gl_context_provider_flag;
-
-/** A set of mln_open_gl_context_provider_flag bits. */
-typedef uint32_t mln_open_gl_context_provider_flags;
 
 /** The OpenGL API that a context renders with. */
 typedef enum mln_open_gl_client_api : uint32_t {
@@ -526,12 +515,6 @@ typedef struct mln_open_gl_surface_target {
   void* surface MLN_BINDING("required=true");
 } mln_open_gl_surface_target;
 
-/** A Metal texture of a borrowed ring. */
-typedef struct mln_metal_borrowed_texture {
-  /** Your `MTLTexture`. */
-  void* texture MLN_BINDING("required=true");
-} mln_metal_borrowed_texture;
-
 /**
  * A ring of your Metal textures to render into, on the Metal device that you
  * attach on.
@@ -555,11 +538,11 @@ typedef struct mln_metal_borrowed_textures_target {
   mln_logical_size logical_size MLN_BINDING("required=true");
   uint32_t physical_width MLN_BINDING("required=true");
   uint32_t physical_height MLN_BINDING("required=true");
-  const mln_metal_borrowed_texture* textures
-    MLN_BINDING("length=texture_count;required=true");
+  /** Your `MTLTexture`s. */
+  void* const* textures MLN_BINDING("length=texture_count;required=true");
   size_t texture_count;
-  const mln_metal_borrowed_texture* depth_textures
-    MLN_BINDING("length=depth_texture_count");
+  /** Your `MTLTexture`s of depth and stencil. */
+  void* const* depth_textures MLN_BINDING("length=depth_texture_count");
   size_t depth_texture_count;
 } mln_metal_borrowed_textures_target;
 
@@ -630,12 +613,6 @@ typedef struct mln_vulkan_borrowed_textures_target {
   uint32_t depth_final_layout;
 } mln_vulkan_borrowed_textures_target;
 
-/** An OpenGL texture of a borrowed ring. */
-typedef struct mln_open_gl_borrowed_texture {
-  /** Your texture name. */
-  uint32_t texture MLN_BINDING("required=true;native_object=true");
-} mln_open_gl_borrowed_texture;
-
 /**
  * A ring of your OpenGL textures to render into, on an OpenGL device that
  * mln_gpu_device_wrap() made from your context.
@@ -656,21 +633,17 @@ typedef struct mln_open_gl_borrowed_textures_target {
   mln_logical_size logical_size MLN_BINDING("required=true");
   uint32_t physical_width MLN_BINDING("required=true");
   uint32_t physical_height MLN_BINDING("required=true");
-  const mln_open_gl_borrowed_texture* textures
-    MLN_BINDING("length=texture_count;required=true");
+  /** Your texture names. */
+  const uint32_t* textures
+    MLN_BINDING("length=texture_count;required=true;native_object=true");
   size_t texture_count;
   /** The textures' target. It must be `GL_TEXTURE_2D`. */
   uint32_t target MLN_BINDING("required=true");
-  const mln_open_gl_borrowed_texture* depth_textures
-    MLN_BINDING("length=depth_texture_count");
+  /** Your texture names of depth and stencil. */
+  const uint32_t* depth_textures
+    MLN_BINDING("length=depth_texture_count;native_object=true");
   size_t depth_texture_count;
 } mln_open_gl_borrowed_textures_target;
-
-/** A WebGL2 texture of a borrowed ring. */
-typedef struct mln_web_gl_borrowed_texture {
-  /** Your `WebGLTexture`. */
-  mln_web_object texture MLN_BINDING("required=true");
-} mln_web_gl_borrowed_texture;
 
 /**
  * A ring of your WebGL2 textures to render into, on an OpenGL device that
@@ -693,19 +666,15 @@ typedef struct mln_web_gl_borrowed_textures_target {
   mln_logical_size logical_size MLN_BINDING("required=true");
   uint32_t physical_width MLN_BINDING("required=true");
   uint32_t physical_height MLN_BINDING("required=true");
-  const mln_web_gl_borrowed_texture* textures
+  /** Your `WebGLTexture`s. */
+  const mln_web_object* textures
     MLN_BINDING("length=texture_count;required=true");
   size_t texture_count;
-  const mln_web_gl_borrowed_texture* depth_textures
+  /** Your `WebGLTexture`s of depth and stencil. */
+  const mln_web_object* depth_textures
     MLN_BINDING("length=depth_texture_count");
   size_t depth_texture_count;
 } mln_web_gl_borrowed_textures_target;
-
-/** A D3D12 texture of a borrowed ring. */
-typedef struct mln_d3d12_borrowed_texture {
-  /** Your `ID3D12Resource`. */
-  void* resource MLN_BINDING("required=true");
-} mln_d3d12_borrowed_texture;
 
 /**
  * A ring of your D3D12 textures to render into, on the D3D12 device that you
@@ -735,13 +704,13 @@ typedef struct mln_d3d12_borrowed_textures_target {
   mln_logical_size logical_size MLN_BINDING("required=true");
   uint32_t physical_width MLN_BINDING("required=true");
   uint32_t physical_height MLN_BINDING("required=true");
-  const mln_d3d12_borrowed_texture* textures
-    MLN_BINDING("length=texture_count;required=true");
+  /** Your `ID3D12Resource`s. */
+  void* const* textures MLN_BINDING("length=texture_count;required=true");
   size_t texture_count;
   /** The textures' `D3D12_RESOURCE_STATES`. */
   uint32_t state;
-  const mln_d3d12_borrowed_texture* depth_textures
-    MLN_BINDING("length=depth_texture_count");
+  /** Your `ID3D12Resource`s of depth and stencil. */
+  void* const* depth_textures MLN_BINDING("length=depth_texture_count");
   size_t depth_texture_count;
   /** The depth textures' `D3D12_RESOURCE_STATES`. */
   uint32_t depth_state;
@@ -806,13 +775,13 @@ typedef struct mln_dma_buf_format {
  *
  * - MLN_GPU_EXPORT_KIND_IO_SURFACE: IOSurfaces of the pixel format
  *   kCVPixelFormatType_32BGRA, which Metal names MTLPixelFormatBGRA8Unorm.
- *   Get each frame's surface with mln_acquired_frame_get_io_surface().
+ *   Get each frame's surface as MLN_ACQUIRED_FRAME_TEXTURE_KIND_IO_SURFACE.
  * - MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER: hardware buffers of the
  *   format AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM, with the usage
  *   AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT,
  *   AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE, and the bits of
- *   `android_hardware_buffer_usage`. Get each frame's buffer with
- *   mln_acquired_frame_get_android_hardware_buffer().
+ *   `android_hardware_buffer_usage`. Get each frame's buffer as
+ *   MLN_ACQUIRED_FRAME_TEXTURE_KIND_ANDROID_HARDWARE_BUFFER.
  * - MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE: textures of the format
  *   DXGI_FORMAT_B8G8R8A8_UNORM on the device's GPU, which bind as shader
  *   resources and render targets: D3D11 textures on a Vulkan or OpenGL device,
@@ -820,17 +789,17 @@ typedef struct mln_dma_buf_format {
  *   each frame leaves in D3D12_RESOURCE_STATE_COMMON. Open them on a D3D11 or
  *   D3D12 device of the same adapter, which you pick with
  *   mln_gpu_device_options.adapter_luid on Vulkan and D3D12. Get each frame's
- *   texture with mln_acquired_frame_get_dxgi_shared_texture(), and on a D3D12
- *   device its resource with mln_acquired_frame_get_d3d12_texture().
+ *   texture as MLN_ACQUIRED_FRAME_TEXTURE_KIND_DXGI_SHARED_TEXTURE, and on a
+ *   D3D12 device its resource as MLN_ACQUIRED_FRAME_TEXTURE_KIND_D3D12.
  * - MLN_GPU_EXPORT_KIND_DMA_BUF: dmabufs of a format and modifier from
- *   `dma_buf_formats`. Get each frame's buffer with
- *   mln_acquired_frame_get_dma_buf().
+ *   `dma_buf_formats`. Get each frame's buffer as
+ *   MLN_ACQUIRED_FRAME_TEXTURE_KIND_DMA_BUF.
  * - MLN_GPU_EXPORT_KIND_OPAQUE_FD: the memory of Vulkan images, which only a
  *   Vulkan device or an OpenGL context with GL_EXT_memory_object_fd on the
  *   same GPU and driver imports. To pick the GPU, create the device with
  *   mln_gpu_device_options.adapter_uuid set to your context's
- *   GL_DEVICE_UUID_EXT. Get each frame's memory with
- *   mln_acquired_frame_get_opaque_fd().
+ *   GL_DEVICE_UUID_EXT. Get each frame's memory as
+ *   MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPAQUE_FD.
  *
  * mln_gpu_device_capabilities.export_kinds reports the kinds that a device
  * exports. Attach with MLN_RENDER_DRIVER_CORE_WORKER. Without a device, the
@@ -949,10 +918,6 @@ typedef struct mln_render_target {
   mln_render_target_kind kind;
   mln_render_target_data data MLN_BINDING("tag=kind");
 } mln_render_target;
-
-/** Reports the OpenGL context platforms that this build of the library has. */
-MLN_API mln_open_gl_context_provider_flags
-mln_open_gl_supported_context_provider_mask(void) MLN_NOEXCEPT;
 
 /** How a frame demand finished. */
 typedef enum mln_render_result : uint32_t {

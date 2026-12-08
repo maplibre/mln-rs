@@ -4,49 +4,9 @@ use super::types::*;
 
 const _: unsafe extern "C" fn(
     mln_acquired_frame,
-    *mut mln_android_hardware_buffer_frame,
-    *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_android_hardware_buffer;
-const _: unsafe extern "C" fn(
-    mln_acquired_frame,
-    *mut mln_d3d12_texture_frame,
-    *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_d3d12_texture;
-const _: unsafe extern "C" fn(
-    mln_acquired_frame,
-    *mut mln_dma_buf_frame,
-    *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_dma_buf;
-const _: unsafe extern "C" fn(
-    mln_acquired_frame,
-    *mut mln_dxgi_shared_texture_frame,
-    *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_dxgi_shared_texture;
-const _: unsafe extern "C" fn(
-    mln_acquired_frame,
     *mut mln_acquired_frame_info,
     *mut mln_diagnostic,
 ) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_info;
-const _: unsafe extern "C" fn(
-    mln_acquired_frame,
-    *mut mln_io_surface_frame,
-    *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_io_surface;
-const _: unsafe extern "C" fn(
-    mln_acquired_frame,
-    *mut mln_metal_texture_frame,
-    *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_metal_texture;
-const _: unsafe extern "C" fn(
-    mln_acquired_frame,
-    *mut mln_opaque_fd_frame,
-    *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_opaque_fd;
-const _: unsafe extern "C" fn(
-    mln_acquired_frame,
-    *mut mln_open_gl_texture_frame,
-    *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_open_gl_texture;
 const _: unsafe extern "C" fn(
     mln_acquired_frame,
     *mut mln_gpu_sync,
@@ -59,14 +19,10 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_result;
 const _: unsafe extern "C" fn(
     mln_acquired_frame,
-    *mut mln_vulkan_texture_frame,
+    mln_acquired_frame_texture_kind,
+    *mut mln_acquired_frame_texture,
     *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_vulkan_texture;
-const _: unsafe extern "C" fn(
-    mln_acquired_frame,
-    *mut mln_web_gl_texture_frame,
-    *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_web_gl_texture;
+) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_texture;
 const _: unsafe extern "C" fn(
     mln_acquired_frame,
     *const mln_gpu_sync,
@@ -135,20 +91,19 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::gpu_device::mln_gpu_device_get_capabilities;
 const _: unsafe extern "C" fn(
     mln_gpu_device,
-    *mut mln_gpu_device_d3d12_context_result,
+    *mut mln_gpu_device_native_context,
     *mut mln_diagnostic,
-) -> mln_status = crate::gpu_device::mln_gpu_device_get_d3d12_context;
-const _: unsafe extern "C" fn(
-    mln_gpu_device,
-    *mut mln_gpu_device_vulkan_context_result,
-    *mut mln_diagnostic,
-) -> mln_status = crate::gpu_device::mln_gpu_device_get_vulkan_context;
+) -> mln_status = crate::gpu_device::mln_gpu_device_get_native_context;
 const _: unsafe extern "C" fn(
     *const mln_gpu_device_descriptor,
     *mut mln_gpu_device,
     *mut mln_diagnostic,
 ) -> mln_status = crate::gpu_device::mln_gpu_device_wrap;
 const _: unsafe extern "C" fn(u64, *mut mln_diagnostic) -> mln_status = crate::base::mln_handle_dispose;
+const _: unsafe extern "C" fn(
+    *mut mln_library_capabilities,
+    *mut mln_diagnostic,
+) -> mln_status = crate::base::mln_library_get_capabilities;
 const _: unsafe extern "C" fn(
     mln_log_severity_flags,
     *mut mln_diagnostic,
@@ -788,7 +743,6 @@ const _: unsafe extern "C" fn(
     *mut mln_diagnostic,
 ) -> mln_status = crate::runtime::mln_network_get_status;
 const _: unsafe extern "C" fn(mln_network_mode, *mut mln_diagnostic) -> mln_status = crate::runtime::mln_network_set_mode;
-const _: unsafe extern "C" fn() -> mln_open_gl_context_provider_flags = crate::render_target::mln_open_gl_supported_context_provider_mask;
 const _: unsafe extern "C" fn(
     mln_registry_builder,
     *mut mln_registry,
@@ -974,7 +928,6 @@ const _: unsafe extern "C" fn(
     *mut mln_style_expression_info,
     *mut mln_diagnostic,
 ) -> mln_status = crate::style_expression::mln_style_expression_get_info;
-const _: unsafe extern "C" fn() -> mln_render_backend_flags = crate::base::mln_supported_render_backend_mask;
 const _: unsafe extern "C" fn(
     mln_tile_request,
     *const mln_plugin_tile_response,

@@ -61,9 +61,9 @@ static void create_rejects_malformed_options(void) {
   MLN_TEST_INVALID(mln_gpu_device_get_capabilities(
     MLN_HANDLE_NULL, &capabilities, MLN_TEST_DIAGNOSTIC
   ));
-  mln_gpu_device_vulkan_context_result result = {.size = sizeof(result)};
-  MLN_TEST_INVALID(mln_gpu_device_get_vulkan_context(
-    MLN_HANDLE_NULL, &result, MLN_TEST_DIAGNOSTIC
+  mln_gpu_device_native_context context = {.size = sizeof(context)};
+  MLN_TEST_INVALID(mln_gpu_device_get_native_context(
+    MLN_HANDLE_NULL, &context, MLN_TEST_DIAGNOSTIC
   ));
 }
 
@@ -116,7 +116,7 @@ static mln_render_backend_flags backend_flag(mln_render_backend backend) {
 
 static void create_reports_each_backend_that_the_build_lacks(void) {
   const mln_render_backend_flags supported =
-    mln_supported_render_backend_mask();
+    mln_test_library_capabilities().render_backends;
   for (size_t index = 0; index < sizeof(all_backends) / sizeof(all_backends[0]);
        index += 1) {
     if ((supported & backend_flag(all_backends[index])) != 0) continue;
@@ -154,14 +154,15 @@ static void a_device_reports_its_backend_and_renders_offscreen(void) {
   const mln_gpu_device_capabilities capabilities = capabilities_of(native);
   mln_handle_dispose(native, NULL);
   TEST_ASSERT_NOT_EQUAL_UINT32(
-    0, mln_supported_render_backend_mask() & backend_flag(capabilities.backend)
+    0, mln_test_library_capabilities().render_backends &
+         backend_flag(capabilities.backend)
   );
   TEST_ASSERT_NOT_EQUAL_UINT32(
     0, capabilities.target_kinds & MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN
   );
 
   const mln_render_backend_flags supported =
-    mln_supported_render_backend_mask();
+    mln_test_library_capabilities().render_backends;
   for (size_t index = 0; index < sizeof(all_backends) / sizeof(all_backends[0]);
        index += 1) {
     if ((supported & backend_flag(all_backends[index])) == 0) continue;
@@ -245,11 +246,12 @@ static mln_gpu_device create_vulkan_device(const uint8_t* uuid) {
 }
 
 static mln_vulkan_context_descriptor device_context(mln_gpu_device device) {
-  mln_gpu_device_vulkan_context_result result = {.size = sizeof(result)};
+  mln_gpu_device_native_context context = {.size = sizeof(context)};
   MLN_TEST_OK(
-    mln_gpu_device_get_vulkan_context(device, &result, MLN_TEST_DIAGNOSTIC)
+    mln_gpu_device_get_native_context(device, &context, MLN_TEST_DIAGNOSTIC)
   );
-  return result.context;
+  TEST_ASSERT_EQUAL_UINT32(MLN_GPU_DEVICE_KIND_VULKAN, context.kind);
+  return context.data.vulkan;
 }
 
 static PFN_vkVoidFunction instance_function(

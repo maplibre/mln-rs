@@ -89,10 +89,9 @@ static void attach(
 static mln_opaque_fd_frame frame_memory(
   mln_acquired_frame frame, uint32_t logical_width, uint32_t logical_height
 ) {
-  mln_opaque_fd_frame memory = {.size = sizeof(mln_opaque_fd_frame)};
-  MLN_TEST_OK(
-    mln_acquired_frame_get_opaque_fd(frame, &memory, MLN_TEST_DIAGNOSTIC)
-  );
+  const mln_opaque_fd_frame memory =
+    mln_test_frame_texture(frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPAQUE_FD)
+      .opaque_fd;
   const mln_acquired_frame_info info = mln_test_frame_info(frame);
   mln_test_expect_physical_size(&info, logical_width, logical_height);
   TEST_ASSERT_EQUAL_UINT32(vulkan_rgba8, memory.format);
@@ -155,20 +154,18 @@ static void a_frame_renders_into_memory_that_the_host_imports(void) {
       frame = mln_test_render_and_acquire(&fixture, 1);
       const mln_opaque_fd_frame memory =
         frame_memory(frame, ring_width, ring_height);
-      // The ring's other getters report another kind of texture.
-      mln_dma_buf_frame buffer = {.size = sizeof(mln_dma_buf_frame)};
+      // The ring has no texture of another exported kind.
       MLN_TEST_STATUS(
         MLN_STATUS_UNSUPPORTED,
-        mln_acquired_frame_get_dma_buf(frame, &buffer, MLN_TEST_DIAGNOSTIC)
+        mln_test_frame_texture_status(
+          frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_DMA_BUF
+        )
       );
       // On the device, the ring's image is the one whose memory it shares.
       // The ring keeps no depth unless the attach asks it to.
-      mln_vulkan_texture_frame texture = {
-        .size = sizeof(mln_vulkan_texture_frame)
-      };
-      MLN_TEST_OK(mln_acquired_frame_get_vulkan_texture(
-        frame, &texture, MLN_TEST_DIAGNOSTIC
-      ));
+      const mln_vulkan_texture_frame texture =
+        mln_test_frame_texture(frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_VULKAN)
+          .vulkan;
       TEST_ASSERT_NOT_EQUAL_UINT64(0, texture.image);
       TEST_ASSERT_EQUAL_UINT32(memory.format, texture.format);
       TEST_ASSERT_EQUAL_UINT64(0, texture.depth_image);
@@ -252,12 +249,9 @@ static void a_ring_that_keeps_depth_shares_its_frames_depth(void) {
     frame = mln_test_render_and_acquire(&fixture, 1);
     const mln_opaque_fd_frame memory =
       frame_memory(frame, ring_width, ring_height);
-    mln_vulkan_texture_frame texture = {
-      .size = sizeof(mln_vulkan_texture_frame)
-    };
-    MLN_TEST_OK(mln_acquired_frame_get_vulkan_texture(
-      frame, &texture, MLN_TEST_DIAGNOSTIC
-    ));
+    const mln_vulkan_texture_frame texture =
+      mln_test_frame_texture(frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_VULKAN)
+        .vulkan;
     TEST_ASSERT_NOT_EQUAL_UINT64(0, texture.depth_image);
     TEST_ASSERT_NOT_EQUAL_UINT64(0, texture.depth_image_view);
     // VK_IMAGE_LAYOUT_GENERAL.
@@ -280,16 +274,8 @@ static void a_ring_that_keeps_depth_shares_its_frames_depth(void) {
   destroy_map_and_runtime(map, runtime);
 }
 
-static void getting_an_opaque_fd_needs_a_live_frame(void) {
-  mln_opaque_fd_frame memory = {.size = sizeof(mln_opaque_fd_frame)};
-  MLN_TEST_INVALID(
-    mln_acquired_frame_get_opaque_fd(MLN_HANDLE_NULL, &memory, NULL)
-  );
-}
-
 MLN_TEST_GROUP {
   RUN_TEST(a_frame_renders_into_memory_that_the_host_imports);
   RUN_TEST(a_resize_keeps_the_memory_of_a_held_frame);
   RUN_TEST(a_ring_that_keeps_depth_shares_its_frames_depth);
-  RUN_TEST(getting_an_opaque_fd_needs_a_live_frame);
 }
