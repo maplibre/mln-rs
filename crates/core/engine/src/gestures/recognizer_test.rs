@@ -1666,6 +1666,53 @@ fn a_delta_reports_zoom_notches() {
 }
 
 #[test]
+fn a_pan_reports_no_notches_on_the_zoom_it_carries_along() {
+    // A pan on the globe changes the zoom with the center's latitude, to keep
+    // the planet's size: here across a whole level, during the drag.
+    let mut rig = globe_rig(0.0, 2.5, 0.0);
+    let mut options = GestureOptions::default();
+    options.axes.zoom.notches = vec![Notch { spacing: 1.0, offset: 0.0, kind: 7 }];
+    rig.input.set_options(options).unwrap();
+    let path = line(p(400.0, 100.0), p(400.0, 500.0), 8.0);
+    rig.down(1, PointerKind::Mouse, path[0].x, path[0].y);
+    for at in &path[1..] {
+        rig.now += 16.0;
+        rig.to(1, at.x, at.y);
+        rig.frame();
+    }
+    assert!(rig.zoom() < 1.9, "the pan carried the zoom to {}", rig.zoom());
+    rig.up(1, 400.0, 500.0);
+    rig.settle();
+    assert_eq!(notch_events(&mut rig), []);
+}
+
+#[test]
+fn a_fling_and_a_command_in_a_gesture_report_the_notches_they_reach() {
+    let mut options = GestureOptions::default();
+    options.axes.zoom.notches = vec![Notch { spacing: 1.0, offset: 0.0, kind: 7 }];
+
+    // A fling the platform measured moves the zoom in its glide alone.
+    let mut rig = Rig::with(&options);
+    rig.input.camera.jump_to(&CameraOptions { zoom: Some(11.9), ..Default::default() });
+    assert!(rig.delta_end(Some(Fling { zoom: 2.0, ..Fling::default() })));
+    rig.settle();
+    assert!(rig.zoom() > 12.1, "{}", rig.zoom());
+    assert_eq!(notch_events(&mut rig), [(Axis::Zoom, 12.0, 7)]);
+
+    // A host's command under a press is an update of the press's gesture.
+    let mut rig = Rig::with(&options);
+    rig.down(1, PointerKind::Mouse, 400.0, 300.0);
+    rig.input.step_to(&CameraUpdate {
+        mode: CameraUpdateMode::Jump,
+        camera: CameraOptions { zoom: Some(13.5), ..Default::default() },
+        animation: AnimationOptions::default(),
+        phase: GesturePhase::None,
+    });
+    rig.frame();
+    assert_eq!(notch_events(&mut rig), [(Axis::Zoom, 13.0, 7)]);
+}
+
+#[test]
 fn commands_after_a_gesture_report_no_notches() {
     let mut rig = Rig::new();
     rig.input.camera.jump_to(&CameraOptions { bearing: Some(25.0), ..Default::default() });
