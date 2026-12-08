@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mln_engine::RenderMode;
 use mln_engine::storage::Response;
-use mln_runtime::{DemandMode, FrameDisposition, MapOptions, Runtime};
+use mln_runtime::{DemandMode, DemandOrigin, FrameDisposition, MapOptions, Runtime};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
 
@@ -34,7 +34,7 @@ fn a_still_image_over_terrain_without_its_dem_tile_ends() {
 
     // The still image completes once its frame's result is queued.
     let results = map.session.drain_frame_results().expect("the frame results");
-    let still = results.iter().find(|result| result.token.is_none()).expect("the still's frame");
+    let still = results.iter().find(|result| result.origin == DemandOrigin::StillImage).expect("the still's frame");
     assert_eq!(still.disposition, FrameDisposition::Rendered);
     assert_eq!(still.frame_generation, 1, "the still draws one frame");
     assert_eq!(map.map.snapshot().expect("a snapshot").view.camera.center_altitude, 0.0);

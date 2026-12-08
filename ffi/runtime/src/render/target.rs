@@ -17,7 +17,7 @@ use mln_gfx::Window;
 pub use mln_gfx::backend::Type as BackendType;
 pub use mln_gfx::{
     ConsumerSync, DepthStencilFormat, DepthStencilFormats, DmaBufFormat, DmaBufPlane, ExportKind, ExportKinds,
-    ExportedImage, ExportedRing, FrameDepth, GpuSync, NativeTexture, SyncKind, SyncKinds,
+    ExportPlan, ExportedImage, ExportedRing, FrameDepth, GpuSync, NativeTexture, SyncKind, SyncKinds, SyncPlan,
 };
 use mln_style::error::Error;
 use mln_style::size::Size;
@@ -991,13 +991,12 @@ impl Device {
     }
 
     /// The kinds of sync with which the host can wait for a frame of `ring`
-    /// on the device (the producer's), and with which a session waits for
-    /// the host's reads (the consumer's).
+    /// on the device, and with which a session waits for the host's reads.
     ///
     /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) when the
     /// device can't render into the ring: one of another backend, or one the
     /// device lacks a feature for.
-    pub fn borrowed_sync_kinds(&self, ring: &BorrowedRing) -> Result<(SyncKinds, SyncKinds), Error> {
+    pub fn borrowed_sync_kinds(&self, ring: &BorrowedRing) -> Result<SyncPlan, Error> {
         match (self, &ring.kind) {
             #[cfg(has_vulkan)]
             (Device::Vulkan(device), RingKind::Vulkan(images)) => backends::vulkan::borrowed_sync_kinds(device, images),
@@ -1077,12 +1076,12 @@ impl Device {
     }
 
     /// The kind that a session on the device shares `ring`'s images in, and
-    /// the kinds of sync with which the host can wait for a frame (the
-    /// producer's) and a session for the host's reads (the consumer's).
+    /// the kinds of sync with which the host can wait for a frame and a
+    /// session for the host's reads.
     ///
     /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) when the
     /// device exports none of the ring's kinds.
-    pub fn export_plan(&self, ring: &ExportedRing) -> Result<(ExportKind, SyncKinds, SyncKinds), Error> {
+    pub fn export_plan(&self, ring: &ExportedRing) -> Result<ExportPlan, Error> {
         match self {
             #[cfg(has_vulkan)]
             Device::Vulkan(device) => backends::vulkan::export_plan(device, ring),
@@ -1100,12 +1099,12 @@ impl Device {
     }
 
     /// The kinds of sync with which the host can wait for an exported
-    /// ring's frame (the producer's) and a session for the host's reads (the
-    /// consumer's), on a device that exports a ring.
+    /// ring's frame and a session for the host's reads, on a device that
+    /// exports a ring.
     #[must_use]
-    pub fn export_sync_kinds(&self) -> (SyncKinds, SyncKinds) {
+    pub fn export_sync_kinds(&self) -> SyncPlan {
         if self.export_kinds().is_empty() {
-            return (SyncKinds::NONE, SyncKinds::NONE);
+            return SyncPlan::default();
         }
         match self {
             #[cfg(has_vulkan)]
@@ -1116,7 +1115,7 @@ impl Device {
             Device::Gl(device) => mln_gl::exported_target::sync_kinds(device),
             #[cfg(has_d3d12)]
             Device::D3d12(_) => mln_d3d12::exported_target::sync_kinds(),
-            _ => (SyncKinds::NONE, SyncKinds::NONE),
+            _ => SyncPlan::default(),
         }
     }
 

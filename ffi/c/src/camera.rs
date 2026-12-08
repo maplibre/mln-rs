@@ -262,7 +262,10 @@ impl Animation {
             .get(MLN_ANIMATION_OPTION_EASING, animation.easing)
             .map(|easing| abi::unit_bezier(easing, "animation easing"))
             .transpose()?
-            .map(|[x1, y1, x2, y2]| UnitBezier::new(x1, y1, x2, y2));
+            .map(|easing| {
+                let [x1, y1, x2, y2] = easing.into();
+                UnitBezier::new(x1, y1, x2, y2)
+            });
         let handler = EndHandler::new(&animation.end_handler)?;
         Ok(Self {
             options: AnimationOptions {

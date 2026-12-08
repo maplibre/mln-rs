@@ -1,5 +1,5 @@
 //! The fallback font faces of a map's options, which shape text that the
-//! style has no glyphs for.
+//! style has no glyphs for, and the language they shape it in.
 
 use std::sync::Arc;
 
@@ -10,6 +10,9 @@ use crate::support::still::{StillMap, StillOptions, not_found, serve};
 
 /// A font of Khmer, with the glyphs of "ខ្មែរ".
 const KHMER_FONT: &[u8] = include_bytes!("../../../crates/core/engine/tests/fixtures/khmer.ttf");
+
+/// A font with "б" and the form it draws for Serbian.
+const SERBIAN_FORMS: &[u8] = include_bytes!("../../../crates/core/engine/tests/fixtures/serbian-forms.ttf");
 
 /// A map whose one fallback font face is a Khmer font loads it and draws a
 /// Khmer label with it, in a style without glyph PBFs, on a map that draws
@@ -41,4 +44,39 @@ fn a_maps_fallback_font_face_shapes_its_text() {
     assert!(requests.all().iter().any(|(_, url)| url == "fonts/khmer.ttf"), "the map loads its fallback font face");
     let text = image.data.as_chunks::<4>().0.iter().filter(|pixel| pixel[3] > 200).count();
     assert!(text > 0, "the label draws");
+}
+
+/// A map draws its text in the forms its fonts have for the map's text
+/// language.
+#[test]
+fn a_map_draws_its_text_languages_forms() {
+    let render = |text_language: Option<&str>| {
+        let map = StillMap::new(StillOptions {
+            map: MapOptions {
+                fallback_font_faces: Some(r#"[{"url": "fonts/serbian.ttf"}]"#.to_owned()),
+                system_fonts: false,
+                local_ideographs: false,
+                text_language: text_language.map(str::to_owned),
+                ..MapOptions::default()
+            },
+            ..StillOptions::default()
+        });
+        let _requests = serve(&map.runtime, |resource| match resource.url.as_str() {
+            "fonts/serbian.ttf" => Response { data: Some(Arc::new(SERBIAN_FORMS.to_vec())), ..Response::new() },
+            _ => not_found(),
+        });
+        map.load_json(
+            r#"{
+            "version": 8,
+            "sources": {"point": {"type": "geojson", "data": {"type": "Point", "coordinates": [0, 0]}}},
+            "layers": [{"id": "label", "type": "symbol", "source": "point",
+                        "layout": {"text-field": "б", "text-font": ["Any Font"], "text-size": 48}}]
+        }"#,
+        );
+        map.render().data
+    };
+    let [default, russian, serbian] = [None, Some("ru"), Some("sr")].map(render);
+    assert!(default.as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 200), "the label draws");
+    assert_eq!(russian, default, "Russian draws the font's default form");
+    assert_ne!(serbian, default, "Serbian draws its own form");
 }

@@ -8,22 +8,50 @@ use mln_gfx::shaders::source::Sources;
 
 use super::ubo::{HeatmapDrawableUBO, HeatmapEvaluatedPropsUBO, HeatmapTexturePropsUBO};
 use super::{glsl, msl, wgsl};
+use crate::layers::point_grid::EXTRUDE;
 use crate::shaders::IMAGE;
+
+const HEATMAP_BUFFERS: &[ProgramBuffer] = &[
+    ProgramBuffer::storage::<HeatmapDrawableUBO>("drawableVector", Stages::Vertex),
+    ProgramBuffer::uniform::<HeatmapEvaluatedPropsUBO>("props", 0, Stages::Both),
+];
+
+const HEATMAP_ATTRIBUTES: &[Attribute] =
+    &[POS, Attribute::new("weight", Float2), Attribute::new("radius", Float2), GROUND_HEIGHT];
+
+const HEATMAP_PROPERTIES: &[Property] = &[Property::new("weight"), Property::new("radius")];
 
 pub static HEATMAP: Program = Program {
     name: "HeatmapShader",
-    buffers: &[
-        ProgramBuffer::storage::<HeatmapDrawableUBO>("drawableVector", Stages::Vertex),
-        ProgramBuffer::uniform::<HeatmapEvaluatedPropsUBO>("props", 0, Stages::Both),
-    ],
+    buffers: HEATMAP_BUFFERS,
     paint_params: None,
     projection: Projection::PerDraw,
     clip_layer_depth: false,
-    attributes: &[POS, Attribute::new("weight", Float2), Attribute::new("radius", Float2), GROUND_HEIGHT],
+    attributes: HEATMAP_ATTRIBUTES,
     instance_attributes: &[],
     textures: &[],
-    properties: &[Property::new("weight"), Property::new("radius")],
+    properties: HEATMAP_PROPERTIES,
     sources: Sources::NONE.wgsl(&wgsl::HEATMAP).msl(&msl::HEATMAP).glsl(&glsl::HEATMAP).glsl_es(&glsl::HEATMAP_ES),
+};
+
+/// Draws each heatmap kernel as an instanced 3 by 3 grid whose per-vertex
+/// `extrude` coordinates curve over the globe, reading each point's position
+/// and paint attributes per instance from the bucket's quad buffers.
+pub static HEATMAP_GRID: Program = Program {
+    name: "HeatmapGridShader",
+    buffers: HEATMAP_BUFFERS,
+    paint_params: None,
+    projection: Projection::PerDraw,
+    clip_layer_depth: false,
+    attributes: &[EXTRUDE],
+    instance_attributes: HEATMAP_ATTRIBUTES,
+    textures: &[],
+    properties: HEATMAP_PROPERTIES,
+    sources: Sources::NONE
+        .wgsl(&wgsl::HEATMAP_GRID)
+        .msl(&msl::HEATMAP_GRID)
+        .glsl(&glsl::HEATMAP_GRID)
+        .glsl_es(&glsl::HEATMAP_GRID_ES),
 };
 
 pub static HEATMAP_TEXTURE: Program = Program {

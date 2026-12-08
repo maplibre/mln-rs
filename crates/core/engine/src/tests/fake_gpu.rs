@@ -187,8 +187,8 @@ impl Gpu for FakeGpu {
 
     fn create_geometry(&mut self, desc: &GeometryDesc<'_>) -> Result<GeometryId, GpuError> {
         self.shader(desc.shader)?;
-        for &(buffer, _) in desc.vertex_buffers {
-            self.buffer(buffer)?;
+        for binding in desc.vertex_buffers {
+            self.buffer(binding.slice.buffer)?;
         }
         self.buffer(desc.index_buffer)?;
         Ok(self.dependents.insert_geometry(&mut self.geometry, desc, ()))

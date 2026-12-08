@@ -29,9 +29,9 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 # The benchmark mode's fixtures and camera paths, the benchmarks' (benchmark.rs).
 mln_bench_workload.workspace = true
-# Only for its feature: the sessions shape the style's font faces, and the
-# system's fonts that the map falls back to, in-process.
-mln_engine = { workspace = true, features = ["font-face-shaper"] }
+# Only for its features: the sessions shape the style's font faces, and the
+# system's fonts that the map falls back to, in-process, and decode MLT.
+mln_engine = { workspace = true, features = ["font-face-shaper", "mlt"] }
 mln_runtime = { workspace = true, features = ["default", "webgpu"] }
 # The responses of the offline mode's resource provider.
 mln_style.workspace = true

@@ -12,10 +12,11 @@ use mln_gfx::gpu::validation::{
     no_pass, open_pass,
 };
 use mln_gfx::gpu::{
-    BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, BufferWindows, Caps, ClipDepthRange, Draw,
-    GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId, ReadbackId,
-    ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap, StagingPages, StencilClearMethod, StoreOp,
-    TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexStep, WindowRing, destroy_unused,
+    BindingsDesc, BindingsId, BufferDesc, BufferId, BufferRange, BufferUsage, BufferWindows, Caps, ClipDepthRange,
+    Draw, DrawOffsets, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId,
+    ReadbackId, ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap, StagingPages, StencilClearMethod,
+    StoreOp, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexStep, WindowRing,
+    destroy_unused,
 };
 use mln_gfx::shaders::bindings::{BufferBinding, TextureSlot};
 use mln_gfx::texture2d::SamplerState;
@@ -182,7 +183,7 @@ struct OpenPass {
     color: Option<Attachment>,
     depth_stencil: Option<Attachment>,
     /// The base vertex and the first instance in the special constants.
-    draw_offsets: Option<(i32, u32)>,
+    draw_offsets: Option<DrawOffsets>,
     /// The views of the vertex buffers bound, by slot, and of the index
     /// buffer: geometries of other indices or attributes often share them.
     vertex_buffers: Vec<D3D12_VERTEX_BUFFER_VIEW>,
@@ -1238,7 +1239,8 @@ impl Gpu for D3d12Gpu {
             |what: String| GpuError::Invalid(format!("{} reads {what}, which no entry binds", shader.program.name));
         let mut buffers = Vec::new();
         for &(id, parameter, view) in &shader.buffers {
-            let (buffer, offset, _) = desc.buffer(id).ok_or_else(|| missing(format!("buffer {id}")))?;
+            let BufferRange { buffer, offset, size: _ } =
+                desc.buffer(id).ok_or_else(|| missing(format!("buffer {id}")))?;
             let buffer = self.buffers.require(buffer)?;
             let stride = buffer.windows.as_ref().map_or(0, BufferWindows::stride);
             buffers.push(BoundBuffer { parameter, view, address: buffer.memory.address() + offset, stride });
@@ -1276,12 +1278,12 @@ impl Gpu for D3d12Gpu {
             validation::check_geometry(desc, &buffer)?
         };
         let mut vertex_views = Vec::new();
-        for (&(id, offset), layout) in desc.vertex_buffers.iter().zip(desc.layouts) {
-            let buffer = self.buffers.require(id)?;
+        for binding in desc.vertex_buffers {
+            let (buffer, offset) = (self.buffers.require(binding.slice.buffer)?, binding.slice.offset);
             vertex_views.push(D3D12_VERTEX_BUFFER_VIEW {
                 BufferLocation: buffer.memory.address() + offset,
                 SizeInBytes: (buffer.size - offset) as u32,
-                StrideInBytes: layout.stride,
+                StrideInBytes: binding.layout.stride,
             });
         }
         let index = self.buffers.require(desc.index_buffer)?;
@@ -1290,7 +1292,8 @@ impl Gpu for D3d12Gpu {
             SizeInBytes: index.size as u32,
             Format: DXGI_FORMAT_R16_UINT,
         };
-        let tags = GeometryTags { layout: self.layout_tags.tag(desc.shader, desc.layouts), ranges };
+        let layouts = desc.vertex_buffers.iter().map(|binding| binding.layout);
+        let tags = GeometryTags { layout: self.layout_tags.tag(desc.shader, layouts), ranges };
         Ok(self.dependents.insert_geometry(&mut self.geometries, desc, Geometry { vertex_views, index_view, tags }))
     }
 
@@ -1493,9 +1496,9 @@ impl Gpu for D3d12Gpu {
             if open.state.set_global_index(draw.global_index) {
                 list.SetGraphicsRoot32BitConstant(ROOT_CONSTANTS, draw.global_index, 0);
             }
-            let offsets = (draw.base_vertex, draw.first_instance);
+            let offsets = draw.offsets();
             if pipeline.reads_draw_offsets && open.draw_offsets != Some(offsets) {
-                list.SetGraphicsRoot32BitConstant(SPECIAL_CONSTANTS, draw.base_vertex as u32, 0);
+                list.SetGraphicsRoot32BitConstant(SPECIAL_CONSTANTS, u32::from(draw.base_vertex), 0);
                 list.SetGraphicsRoot32BitConstant(SPECIAL_CONSTANTS, draw.first_instance, 1);
                 open.draw_offsets = Some(offsets);
             }
@@ -1545,7 +1548,7 @@ impl Gpu for D3d12Gpu {
                 draw.index_count,
                 draw.instance_count,
                 draw.first_index,
-                draw.base_vertex,
+                i32::from(draw.base_vertex),
                 draw.first_instance,
             );
         }

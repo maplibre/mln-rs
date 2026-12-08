@@ -70,7 +70,7 @@ use crate::layer::tile_layout::{Built, Resolved};
 use crate::map::MapMode;
 use crate::query::feature_index::{FeatureIndexBuilder, Hit, QueryRegion};
 use crate::render::paint_parameters::PaintParameters;
-use crate::render::pass::RenderPass;
+use crate::render::pass::{Pass, Passes};
 use crate::render::shared_targets::SharedTargets;
 use crate::render::terrain::{SurfaceLight, TerrainElevation, TileGround};
 use crate::render::tile::{FoundTile, RenderTile, TileContent, ViewPlace};
@@ -444,7 +444,7 @@ impl Bucket for DynamicBucket {
 pub struct DynamicEvaluatedLayer {
     pub style: Arc<DynamicLayerStyle>,
     pub paint: DynamicEvaluatedPaint,
-    pub render_passes: u8,
+    pub render_passes: Passes,
     layer_type: &'static DynamicLayerType,
 }
 
@@ -452,7 +452,7 @@ impl DynamicEvaluatedLayer {
     #[must_use]
     pub fn new(style: Arc<DynamicLayerStyle>, layer_type: &'static DynamicLayerType) -> Self {
         let paint = style.dynamic_type().default_evaluated_paint();
-        DynamicEvaluatedLayer { style, paint, render_passes: 0, layer_type }
+        DynamicEvaluatedLayer { style, paint, render_passes: Passes::EMPTY, layer_type }
     }
 
     #[must_use]
@@ -541,13 +541,13 @@ impl DynamicLayerValues {
         DynamicEvaluatedLayer {
             style: Arc::clone(&self.style),
             paint,
-            render_passes: 0,
+            render_passes: Passes::EMPTY,
             layer_type: self.evaluated.layer_type,
         }
     }
 
     fn set_evaluated(&mut self, base: &mut RenderLayerBase, mut evaluated: DynamicEvaluatedLayer) {
-        evaluated.render_passes = base.passes.bits();
+        evaluated.render_passes = base.passes;
         self.evaluated = Arc::new(evaluated);
         base.evaluated_properties = Arc::<DynamicEvaluatedLayer>::clone(&self.evaluated);
     }
@@ -595,7 +595,7 @@ pub enum DynamicTileData<'a> {
         bucket_index: usize,
         geometry: &'a BucketGeometry,
         layer: &'a DynamicEvaluatedLayer,
-        render_passes: RenderPass,
+        render_passes: Passes,
     },
     Raster(RasterTile<'a>),
     Dem(&'a DemContents),
@@ -608,10 +608,10 @@ impl DynamicTileData<'_> {
     }
 
     #[must_use]
-    pub fn render_passes(&self) -> RenderPass {
+    pub fn render_passes(&self) -> Passes {
         match *self {
             Self::Geometry { render_passes, .. } => render_passes,
-            Self::None | Self::Raster(_) | Self::Dem(_) => RenderPass::NONE,
+            Self::None | Self::Raster(_) | Self::Dem(_) => Passes::EMPTY,
         }
     }
 
@@ -656,13 +656,13 @@ impl<'a> DynamicFrameTile<'a> {
     }
 
     #[must_use]
-    pub fn render_passes(&self) -> RenderPass {
+    pub fn render_passes(&self) -> Passes {
         self.data.render_passes()
     }
 
     #[must_use]
-    pub fn has_data_for_pass(&self, pass: RenderPass) -> bool {
-        self.data.render_passes() & pass != RenderPass::NONE
+    pub fn has_data_for_pass(&self, pass: Pass) -> bool {
+        self.data.render_passes().contains(pass)
     }
 
     #[must_use]
@@ -1232,7 +1232,7 @@ fn find_laid_dynamic<'a>(
         bucket_index: laid.bucket_index,
         geometry: &contents.bucket_geometry,
         layer,
-        render_passes: RenderPass(layer.render_passes),
+        render_passes: layer.render_passes,
     })
 }
 
@@ -1543,7 +1543,7 @@ impl DynamicHosted {
         into: DynamicDrawsFor<'_>,
         images: &ImageStore,
     ) {
-        if self.values.evaluated.render_passes == RenderPass::NONE.bits() {
+        if self.values.evaluated.render_passes.is_empty() {
             match into {
                 DynamicDrawsFor::Map(_) => self.draws.begin(),
                 DynamicDrawsFor::Drape(draws, _) => draws.begin(),
@@ -1872,7 +1872,7 @@ impl RenderLayer for DynamicHosted {
         if base.is_renderable && base.route.is_some() != routed {
             draws.skip(parameters, order);
         } else if base.is_renderable {
-            let lends = draws.lends(LendAt::Pass) && parameters.pass == RenderPass::TRANSLUCENT;
+            let lends = draws.lends(LendAt::Pass) && parameters.pass == Pass::Translucent;
             let mut lend_pass = |gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>| {
                 DynamicHosted::lend_commands(&mut **instance, gpu, parameters, LendAt::Pass);
             };

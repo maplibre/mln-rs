@@ -75,6 +75,7 @@ pub(crate) struct PlacementContext<'a> {
     scale: f32,
     pub(crate) rotate_text_with_map: bool,
     pub(crate) pitch_text_with_map: bool,
+    keep_text_upright: bool,
     /// The tile's projection; screen-space symbols are drawn over the view,
     /// so the planet doesn't hide them.
     pub(crate) tile_projector: TileProjector<'a>,
@@ -133,6 +134,7 @@ impl<'a> PlacementContext<'a> {
         let layout = &*bucket.layout;
         let rotate_text_with_map = *layout.text_rotation_alignment.uniform() == TextRotationAlignmentType::Map;
         let pitch_text_with_map = *layout.text_pitch_alignment.uniform() == AlignmentType::Map;
+        let keep_text_upright = *layout.text_keep_upright.uniform();
         let screen_space = *layout.symbol_screen_space.uniform();
         let text_translation = translation(&tile.id, &data.text_translate, view, screen_space);
         let icon_translation = translation(&tile.id, &data.icon_translate, view, screen_space);
@@ -158,6 +160,7 @@ impl<'a> PlacementContext<'a> {
             scale,
             rotate_text_with_map,
             pitch_text_with_map,
+            keep_text_upright,
             text_plane: plane(pitch_text_with_map, rotate_text_with_map, text_translation),
             heights,
             tile_projector,
@@ -226,6 +229,7 @@ impl<'a> PlacementContext<'a> {
             overlap_mode,
             pitch_with_map: self.pitch_text_with_map,
             rotate_with_map: self.rotate_text_with_map,
+            keep_upright: self.keep_text_upright,
             avoid_edges: self.avoid_edges.as_ref(),
             collision_group: self.collision_group,
             every_circle: self.records_shapes,

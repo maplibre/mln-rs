@@ -4,9 +4,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use mln_style::TransitionOptions;
 use mln_style::constants::DEFAULT_TRANSITION_DURATION;
 use mln_style::time::Instant;
+use mln_style::{HostTransitionSettings, PropertyTransition};
 
 use super::{CollisionIndex, PlacedSymbolData, TestedShape};
 use crate::camera::View;
@@ -21,7 +21,8 @@ use crate::render::update_parameters::UpdateParameters;
 pub(crate) struct PlacementInputs {
     mode: MapMode,
     view: View,
-    transition_options: TransitionOptions,
+    transition: PropertyTransition,
+    host_transition: HostTransitionSettings,
     /// The map's [`fade_duration`](crate::map::MapOptions::fade_duration).
     fade_duration: Option<Duration>,
     /// Whether what shows fades, or shows at once.
@@ -36,7 +37,8 @@ impl PartialEq for PlacementInputs {
     fn eq(&self, other: &Self) -> bool {
         self.mode == other.mode
             && self.view == other.view
-            && self.transition_options == other.transition_options
+            && self.transition == other.transition
+            && self.host_transition == other.host_transition
             && self.cross_source_collisions == other.cross_source_collisions
             && self.ground == other.ground
     }
@@ -64,7 +66,8 @@ impl PlacementInputs {
         PlacementInputs {
             mode: update_parameters.mode,
             view: update_parameters.view.clone(),
-            transition_options: update_parameters.style.transition_options(),
+            transition: update_parameters.style.transition(),
+            host_transition: update_parameters.style.host_transition_settings(),
             fade_duration: update_parameters.fade_duration,
             fades: update_parameters.fades,
             cross_source_collisions: update_parameters.cross_source_collisions,
@@ -193,7 +196,8 @@ pub(crate) struct PlacementState {
     inputs: Option<PlacementInputs>,
     collision_index: CollisionIndex,
 
-    transition_options: TransitionOptions,
+    transition: PropertyTransition,
+    host_transition: HostTransitionSettings,
 
     /// When what shows last began to fade; `None` for long ago.
     fade_start_time: Option<Instant>,
@@ -232,7 +236,8 @@ impl PlacementState {
     ) -> Self {
         PlacementState {
             collision_index,
-            transition_options: inputs.as_ref().map(|inputs| inputs.transition_options).unwrap_or_default(),
+            transition: inputs.as_ref().map(|inputs| inputs.transition).unwrap_or_default(),
+            host_transition: inputs.as_ref().map(|inputs| inputs.host_transition).unwrap_or_default(),
             fade_start_time: None,
             commit_time: None,
             placement_zoom: inputs.as_ref().map_or(0.0, |inputs| inputs.view.zoom() as f32),
@@ -335,7 +340,7 @@ impl PlacementState {
             inputs => inputs
                 .as_ref()
                 .and_then(|inputs| inputs.fade_duration)
-                .or(self.transition_options.duration)
+                .or(self.transition.duration)
                 .unwrap_or(DEFAULT_TRANSITION_DURATION),
         }
     }
@@ -354,7 +359,7 @@ impl PlacementState {
         // transition shorter than the default, placement waits for the
         // default before it runs again. Either is zero once the zoom
         // adjustment passes 1.
-        let style_duration = self.transition_options.duration.unwrap_or(DEFAULT_TRANSITION_DURATION);
+        let style_duration = self.transition.duration.unwrap_or(DEFAULT_TRANSITION_DURATION);
         let fade_duration = map_fade_duration.unwrap_or(style_duration.max(DEFAULT_TRANSITION_DURATION));
         fade_duration.mul_f64(f64::from(1.0 - self.zoom_adjustment(zoom)).max(0.0))
     }
@@ -362,7 +367,7 @@ impl PlacementState {
     /// Whether what shows fades between placements: only in continuous
     /// mode, where the style enables placement transitions.
     fn transitions_enabled(&self) -> bool {
-        self.mode() == MapMode::Continuous && self.transition_options.enable_placement_transitions
+        self.mode() == MapMode::Continuous && self.host_transition.placement_transitions
     }
 
     /// Whether what shows still fades at `now`.
@@ -407,7 +412,8 @@ mod tests {
         PlacementInputs {
             mode: MapMode::Continuous,
             view: View::default(),
-            transition_options: TransitionOptions::default(),
+            transition: PropertyTransition::default(),
+            host_transition: HostTransitionSettings::default(),
             fade_duration: None,
             fades: true,
             cross_source_collisions: true,

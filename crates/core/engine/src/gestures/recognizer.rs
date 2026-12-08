@@ -653,6 +653,16 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         if !self.begun {
             self.notch_watch = None;
         }
+        if let Some(watch) = &mut self.notch_watch {
+            // A command can repeat a value it doesn't change.
+            let current = self.camera.camera();
+            let moves = |to: Option<f64>, from: Option<f64>| to.is_some() && to != from;
+            watch.drive(
+                moves(set.zoom, current.zoom),
+                moves(set.bearing, current.bearing),
+                moves(set.pitch, current.pitch),
+            );
+        }
         let phase = if self.begun { GesturePhase::Update } else { GesturePhase::End };
         self.camera.update_camera(&CameraUpdate { phase, ..*update });
     }
@@ -848,6 +858,9 @@ impl<C: GestureCamera> GestureRecognizer<C> {
     /// One step of the gesture, at once.
     fn update(&mut self, delta: &CameraDelta) {
         self.begin();
+        if let Some(watch) = &mut self.notch_watch {
+            watch.drive(delta.scale.is_some(), delta.bearing.is_some(), delta.pitch.is_some());
+        }
         self.camera.apply_camera_delta(&CameraDelta { phase: GesturePhase::Update, ..*delta });
     }
 
@@ -856,6 +869,15 @@ impl<C: GestureCamera> GestureRecognizer<C> {
     fn end_phase(&mut self, momentum: Option<&CameraMomentum>) {
         if !std::mem::replace(&mut self.begun, false) {
             return;
+        }
+        // A glide can move an axis the gesture's steps didn't, as a fling
+        // the platform measured does; a snap settles only what they moved.
+        if let (Some(watch), Some(momentum)) = (&mut self.notch_watch, momentum) {
+            watch.drive(
+                momentum.zoom.glide.is_some(),
+                momentum.bearing.glide.is_some(),
+                momentum.pitch.glide.is_some(),
+            );
         }
         let animation =
             AnimationOptions { transition_id: Some(self.options.transition_id), ..AnimationOptions::default() };

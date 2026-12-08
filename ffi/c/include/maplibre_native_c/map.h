@@ -267,6 +267,15 @@ typedef struct mln_map_options {
    */
   uint64_t terrain_drape_memory_limit
     MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_TERRAIN_DRAPE_MEMORY_LIMIT");
+  /**
+   * The language of the map's text, a BCP 47 tag such as `sr` or `zh-Hant`.
+   * Fonts that draw some letters in forms of their own for a language, such
+   * as Serbian Cyrillic's or Traditional Chinese's, draw the text in that
+   * language's forms. It applies to the text that the map shapes with font
+   * files: a style's `font-faces`, `fallback_font_faces` and the system's
+   * fonts. Empty for each font's default forms.
+   */
+  mln_buffer_view text_language;
 } mln_map_options;
 
 /** A point on the screen, in logical pixels from the map's top-left corner. */
@@ -837,6 +846,9 @@ typedef struct mln_offline_region_expiry {
  * `metadata` holds any bytes to store with the region, such as its name. The
  * region doesn't download until mln_runtime_set_offline_region_download_state()
  * makes its download active.
+ *
+ * Returns:
+ * - MLN_STATUS_UNSUPPORTED in a browser, where the runtime has no cache file.
  */
 MLN_BINDING("execution=operation;result=mln_offline_region_info")
 MLN_API mln_status mln_runtime_create_offline_region(
@@ -850,6 +862,9 @@ MLN_API mln_status mln_runtime_create_offline_region(
  * Reads the offline region `region_id`.
  *
  * The result is null when the cache file has no region with that ID.
+ *
+ * Returns:
+ * - MLN_STATUS_UNSUPPORTED in a browser, where the runtime has no cache file.
  */
 MLN_BINDING("execution=query;result=mln_offline_region_info;nullable=true")
 MLN_API mln_status mln_runtime_get_offline_region(
@@ -857,7 +872,12 @@ MLN_API mln_status mln_runtime_get_offline_region(
   const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
-/** Lists the offline regions in the runtime's cache file. */
+/**
+ * Lists the offline regions in the runtime's cache file.
+ *
+ * Returns:
+ * - MLN_STATUS_UNSUPPORTED in a browser, where the runtime has no cache file.
+ */
 MLN_BINDING("execution=query;result=mln_offline_region_info;shape=array")
 MLN_API mln_status mln_runtime_list_offline_regions(
   mln_runtime runtime, const mln_completion* completion,
@@ -875,6 +895,7 @@ MLN_API mln_status mln_runtime_list_offline_regions(
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `side_database_path` isn't a readable
  *   database file.
+ * - MLN_STATUS_UNSUPPORTED in a browser, where the runtime has no cache file.
  */
 MLN_BINDING("execution=operation;result=mln_offline_region_info;shape=array")
 MLN_API mln_status mln_runtime_merge_offline_regions(
@@ -884,6 +905,9 @@ MLN_API mln_status mln_runtime_merge_offline_regions(
 
 /**
  * Replaces the metadata of the offline region `region_id`.
+ *
+ * Returns:
+ * - MLN_STATUS_UNSUPPORTED in a browser, where the runtime has no cache file.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the cache file has no region `region_id`.
@@ -904,6 +928,9 @@ MLN_API mln_status mln_runtime_update_offline_region_metadata(
  * only earlier versions of its style listed, so the completed counts can exceed
  * the required counts.
  *
+ * Returns:
+ * - MLN_STATUS_UNSUPPORTED in a browser, where the runtime has no cache file.
+ *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the cache file has no region `region_id`.
  */
@@ -915,6 +942,9 @@ MLN_API mln_status mln_runtime_get_offline_region_status(
 
 /**
  * Reads how long the resources of the offline region `region_id` stay usable.
+ *
+ * Returns:
+ * - MLN_STATUS_UNSUPPORTED in a browser, where the runtime has no cache file.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the cache file has no region `region_id`.
@@ -933,6 +963,9 @@ MLN_API mln_status mln_runtime_get_offline_region_expiry(
  * the region's previous selection. MLN_RUNTIME_EVENT_FLAG_NONE stops the
  * region's events.
  *
+ * Returns:
+ * - MLN_STATUS_UNSUPPORTED in a browser, where the runtime has no cache file.
+ *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the cache file has no region `region_id`.
  */
@@ -950,6 +983,9 @@ MLN_API mln_status mln_runtime_set_offline_region_observed(
  * that are stale with the server, keeping each stored copy until its refresh
  * arrives. Setting the state that the download already has does nothing. A
  * download stops when the runtime closes.
+ *
+ * Returns:
+ * - MLN_STATUS_UNSUPPORTED in a browser, where the runtime has no cache file.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the cache file has no region `region_id`.
@@ -973,6 +1009,9 @@ MLN_API mln_status mln_runtime_set_offline_region_download_state(
  * that the current style no longer lists stay in the region until it's
  * deleted.
  *
+ * Returns:
+ * - MLN_STATUS_UNSUPPORTED in a browser, where the runtime has no cache file.
+ *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the cache file has no region `region_id`.
  */
@@ -984,6 +1023,9 @@ MLN_API mln_status mln_runtime_invalidate_offline_region(
 
 /**
  * Deletes the offline region `region_id` from the runtime's cache file.
+ *
+ * Returns:
+ * - MLN_STATUS_UNSUPPORTED in a browser, where the runtime has no cache file.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the cache file has no region `region_id`.

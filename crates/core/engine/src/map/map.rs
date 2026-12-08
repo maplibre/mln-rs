@@ -1255,7 +1255,9 @@ impl Map {
     /// Over terrain, the area is where the view meets the plane through the
     /// camera's center, as [`camera_for_lat_lngs`](Self::camera_for_lat_lngs)
     /// fits it. In a registered projection, where north needn't be up, they
-    /// are the bounds of the locations at the view's four corners.
+    /// are the bounds of the locations at the view's corners and the middles
+    /// of its edges; with a pole inside the view where the projection's
+    /// meridians meet, they reach the pole and span every longitude.
     pub fn lat_lng_bounds_for_camera(&self, camera: &CameraOptions) -> Result<LatLngBounds, Error> {
         fit::lat_lng_bounds_for_transform(&self.fitting_transform(camera), false)
     }

@@ -7,7 +7,6 @@
 use std::any::Any;
 use std::borrow::Cow;
 use std::fmt::Debug;
-use std::sync::Arc;
 
 use crate::error::Result;
 use crate::extension::CompiledExpr;
@@ -20,9 +19,9 @@ use crate::program::{Program, ProgramDesc, TextureSlot};
 use crate::source::TileResponse;
 use crate::types::{
     Alignment, CollisionItem, CollisionShape, Color, DrawOptions, DrawRange, FrameInfo, GpuEnd, LatLng, LendAt,
-    LightInfo, MapMode, PlacementItemState, PointI16, ProjectedPoint, ProjectionUbo, RenderPasses, SamplerState,
-    ScreenPoint, SharedTargetInfo, StyleImageInfo, TextureChannelType, TextureFormat, TileChanges, TileId,
-    TileTransform, Vec2, ViewInfo,
+    LightInfo, MapMode, PlacementItemState, PointI16, ProjectedPoint, ProjectionUbo, RenderPass, RenderPasses,
+    SamplerState, ScreenPoint, SharedTargetInfo, StyleImageInfo, TextureChannelType, TextureFormat, TileChanges,
+    TileId, TileTransform, Vec2, ViewInfo,
 };
 
 // ---------------------------------------------------------------------------
@@ -50,7 +49,6 @@ pub trait IndexBufferHandle: Debug + Any {
 
 pub trait TextureHandle: Debug + Any {
     fn id(&self) -> u64;
-    fn clone_handle(&self) -> Box<dyn TextureHandle>;
     fn as_any(&self) -> &dyn Any;
 }
 
@@ -74,7 +72,6 @@ pub trait GroundHeightsHandle: Debug + Any {
 
 pub trait AfterGpuHandle: Send + Sync + Debug + Any {
     fn push(&self, callback: Box<dyn FnOnce(GpuEnd) + Send + 'static>) -> Result<()>;
-    fn clone_handle(&self) -> Result<Arc<dyn AfterGpuHandle>>;
     fn as_any(&self) -> &dyn Any;
 }
 
@@ -84,7 +81,7 @@ pub trait LoadedResourceHandle: Send + Sync + Debug + Any {
     fn buffer(&self, index: usize) -> Option<&[u8]>;
     fn image_count(&self) -> usize;
     fn image(&self, index: usize) -> Option<DecodedImage<'_>>;
-    fn downgrade(&self) -> WeakResource;
+    fn downgrade(&self) -> Result<WeakResource>;
 }
 
 pub trait WeakResourceHandle: Send + Sync + Debug + Any {
@@ -210,7 +207,7 @@ pub trait TileBackend {
     fn id(&self) -> TileId;
     fn draw_id(&self) -> TileId;
     fn render_passes(&self) -> RenderPasses;
-    fn has_data_for_pass(&self, pass: RenderPasses) -> bool;
+    fn has_data_for_pass(&self, pass: RenderPass) -> bool;
     fn geometry(&self) -> Option<TileGeometry<'_>>;
     fn geometry_vertices(&self, stream_index: usize) -> Option<VertexBuffer>;
     fn geometry_indexes(&self, stream_index: usize) -> Option<IndexBuffer>;
@@ -255,8 +252,8 @@ pub trait PrepareCxReadBackend: PaintResourcesBackend {
 
 pub trait PrepareCxMutBackend {
     fn resources(&mut self) -> Resources<'_>;
-    fn tile_resources_mut(&mut self, tile_id: TileId) -> Option<&mut dyn Any>;
-    fn tile_resources_and_allocator(&mut self, tile_id: TileId) -> (Option<&mut dyn Any>, Resources<'_>);
+    fn tile_resources_mut(&mut self, tile_id: TileId) -> Result<Option<&mut dyn Any>>;
+    fn tile_resources_and_allocator(&mut self, tile_id: TileId) -> Result<(Option<&mut dyn Any>, Resources<'_>)>;
     fn take_tile_changes(&mut self, tile_id: TileId) -> TileChanges;
     fn read_shared_target(&mut self, name: &str) -> Option<Texture>;
     fn shared_target_info(&self, name: &str) -> Option<SharedTargetInfo>;

@@ -578,6 +578,10 @@ impl RenderOrchestrator {
         self.placements.collect_placed_symbol_data(enable);
     }
 
+    pub(crate) fn set_text_language(&mut self, language: Option<&str>) {
+        self.tile_store.glyphs().set_language(language);
+    }
+
     pub(crate) fn set_tile_cache_enabled(&mut self, enable: bool) {
         self.tile_cache_enabled = enable;
         self.tile_store.set_cache_enabled(enable);

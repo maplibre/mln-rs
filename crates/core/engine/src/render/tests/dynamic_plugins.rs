@@ -530,7 +530,7 @@ impl mln_plugin::LayerInstance for ModelInstance {
         _previous: Option<&mut ()>,
     ) -> mln_plugin::Result<Option<()>> {
         let model = cx.resource(0).map(|resource| {
-            self.probe.lock().weak_handles.push(resource.downgrade());
+            self.probe.lock().weak_handles.push(resource.downgrade().expect("downgrade"));
             String::from_utf8(resource.buffer(0).unwrap_or(&[]).to_vec()).unwrap()
         });
         self.probe.lock().tile_resources.push(model);

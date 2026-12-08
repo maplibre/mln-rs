@@ -20,7 +20,7 @@ name = "mln_engine"
 doctest = false
 
 [features]
-default = ["font-face-shaper", "sqlite-cache", "system-fonts"]
+default = ["font-face-shaper", "mlt", "sqlite-cache", "system-fonts"]
 # The style's font faces shaped in-process with `text::Shaper`
 # (HarfRust), the default FontFaceEngine (src/text/font_face_engine.rs). The
 # workspace's packages depend on this crate without its default features,
@@ -29,6 +29,10 @@ default = ["font-face-shaper", "sqlite-cache", "system-fonts"]
 # off: HarfRust, skrifa and the glyph rasterizer go into its second module,
 # ffi/web-shaper, which its map loads only for styles with font faces.
 font-face-shaper = []
+# MapLibre Tiles (MLT), decoded with mlt-core. Without it, MLT sources draw
+# nothing: their tiles load, keep their bytes and read as tiles without
+# layers. The workspace's packages that read MLT tiles turn it on.
+mlt = ["dep:mlt-core"]
 # SQLite: OfflineDatabase, the Database file source (the ambient cache and
 # offline regions, under ResourceOptions::cache_path), the MBTiles file
 # source and offline downloads (`offline`). examples/web leaves it out and
@@ -51,6 +55,7 @@ system-fonts = [
   "dep:libloading",
   "dep:memmap2",
   "dep:objc2-core-foundation",
+  "dep:objc2-core-graphics",
   "dep:objc2-core-text",
   "dep:sys-locale",
   "dep:windows",
@@ -86,7 +91,7 @@ mln_wire = { workspace = true, features = [
   "js",
   "parking_lot",
 ] }
-mlt-core.workspace = true
+mlt-core = { workspace = true, optional = true }
 parking_lot.workspace = true
 percent-encoding.workspace = true
 pmtiles.workspace = true
@@ -118,8 +123,10 @@ objc2-foundation.workspace = true
 objc2-core-foundation = { workspace = true, optional = true, features = [
   "CFArray",
   "CFData",
+  "CFNumber",
   "CFString",
 ] }
+objc2-core-graphics = { workspace = true, optional = true }
 objc2-core-text = { workspace = true, optional = true, features = [
   "CTFontTraits",
 ] }
@@ -183,6 +190,7 @@ glam = { workspace = true, features = ["approx-05"] }
 # Serves the styles of the DatabaseFileSource region tests, and the
 # responses of the network tests.
 httpmock.workspace = true
+mlt-core = { workspace = true, features = ["full-encoding"] }
 proptest.workspace = true
 tempfile.workspace = true
 tracing-subscriber.workspace = true

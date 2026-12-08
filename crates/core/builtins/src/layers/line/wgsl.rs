@@ -2,12 +2,11 @@
 
 use mln_gfx::shaders::source::WgslSource;
 
-/// The line programs' `LINE_NORMAL_SCALE` and `MAX_LINE_DISTANCE`.
+/// The line programs' `LINE_NORMAL_SCALE`.
 macro_rules! line_constants {
     () => {
         r"
 const LINE_NORMAL_SCALE: f32 = 1.0 / 63.0;  // 1.0 / (127 / 2)
-const MAX_LINE_DISTANCE: f32 = 32767.0;
 "
     };
 }
@@ -35,7 +34,7 @@ struct VertexOutput {
 #ifndef HAS_UNIFORM_u_floorwidth
     @location(7) v_floorwidth: f32,
 #endif
-    @location(8) v_lineprogress: f32,
+    @location(8) v_uv: vec2<f32>,
 #ifdef PROJECTION_GLOBE
     @location(9) v_tile_x: f32,
 #else
@@ -60,7 +59,8 @@ fn main(in: VertexInput) -> VertexOutput {
     // Unpack vertex data
     let a_extrude = vec2<f32>(f32(in.data.x), f32(in.data.y)) - 128.0;
     let v_linesofar = (floor(f32(in.data.z) * 0.25) + f32(in.data.w) * 64.0) * LINE_DISTANCE_SCALE;
-    let v_lineprogress = (f32(in.data.z / 4u) + f32(in.data.w) * 64.0) * 2.0 / MAX_LINE_DISTANCE;
+    // Along the row of the tile's color ramp that covers the clipped line.
+    let v_uv = vec2<f32>(in.progress.x, (in.progress.y + 0.5) / drawable.ramp_height);
 
     // Unpack position and normal
     let pos = floor(vec2<f32>(f32(in.pos_normal.x), f32(in.pos_normal.y)) * 0.5);
@@ -161,7 +161,7 @@ fn main(in: VertexInput) -> VertexOutput {
     out.v_gamma_scale = extrude_length_without_perspective / extrude_length_with_perspective;
     out.v_tex_a = tex_a;
     out.v_tex_b = tex_b;
-    out.v_lineprogress = v_lineprogress;
+    out.v_uv = v_uv;
 
     return out;
 }
@@ -187,7 +187,7 @@ struct FragmentInput {
 #ifndef HAS_UNIFORM_u_floorwidth
     @location(7) v_floorwidth: f32,
 #endif
-    @location(8) v_lineprogress: f32,
+    @location(8) v_uv: vec2<f32>,
 #ifdef PROJECTION_GLOBE
     @location(9) v_tile_x: f32,
 #else
@@ -244,8 +244,8 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     // Calculate SDF alpha
     let sdf_alpha = smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
 
-    // The gradient ramp is stored in a texture indexed by the ratio along the entire line
-    let color = textureSample(image, image_sampler, vec2<f32>(in.v_lineprogress, 0.5));
+    // Sample gradient texture
+    let color = textureSample(image, image_sampler, in.v_uv);
 
 #ifndef PROJECTION_GLOBE
 #ifdef TILE_CLIP
@@ -278,7 +278,7 @@ struct VertexOutput {
     @location(0) v_width2: vec2<f32>,
     @location(1) v_normal: vec2<f32>,
     @location(2) v_gamma_scale: f32,
-    @location(3) v_lineprogress: f32,
+    @location(3) v_uv: vec2<f32>,
 #ifndef HAS_UNIFORM_u_blur
     @location(4) v_blur: f32,
 #endif
@@ -305,7 +305,8 @@ fn main(in: VertexInput) -> VertexOutput {
 
     // Unpack vertex data
     let a_extrude = vec2<f32>(f32(in.data.x), f32(in.data.y)) - 128.0;
-    let v_lineprogress = (f32(in.data.z / 4u) + f32(in.data.w) * 64.0) * 2.0 / MAX_LINE_DISTANCE;
+    // Along the row of the tile's color ramp that covers the clipped line.
+    let v_uv = vec2<f32>(in.progress.x, (in.progress.y + 0.5) / drawable.ramp_height);
 
     // Unpack position and normal
     let pos = floor(vec2<f32>(f32(in.pos_normal.x), f32(in.pos_normal.y)) * 0.5);
@@ -373,7 +374,7 @@ fn main(in: VertexInput) -> VertexOutput {
     out.v_width2 = vec2<f32>(outset, inset);
     out.v_normal = v_normal;
     out.v_gamma_scale = extrude_length_without_perspective / extrude_length_with_perspective;
-    out.v_lineprogress = v_lineprogress;
+    out.v_uv = v_uv;
 
     return out;
 }
@@ -388,7 +389,7 @@ struct FragmentInput {
     @location(0) v_width2: vec2<f32>,
     @location(1) v_normal: vec2<f32>,
     @location(2) v_gamma_scale: f32,
-    @location(3) v_lineprogress: f32,
+    @location(3) v_uv: vec2<f32>,
 #ifndef HAS_UNIFORM_u_blur
     @location(4) v_blur: f32,
 #endif
@@ -431,7 +432,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let alpha = clamp(min(dist - (in.v_width2.y - blur2), in.v_width2.x - dist) / blur2, 0.0, 1.0);
 
     // Sample gradient texture
-    let color = textureSample(image, image_sampler, vec2<f32>(in.v_lineprogress, 0.5));
+    let color = textureSample(image, image_sampler, in.v_uv);
 
 #ifndef PROJECTION_GLOBE
 #ifdef TILE_CLIP

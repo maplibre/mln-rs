@@ -6,7 +6,8 @@ use std::time::Duration;
 use mln_engine::RegistryBuilder;
 use mln_engine::map::MapMode;
 use mln_runtime::{
-    AttachOptions, DemandMode, FrameDemand, FrameDisposition, MapOptions, RenderTarget, Runtime, RuntimeOptions,
+    AttachOptions, DemandMode, DemandOrigin, FrameDemand, FrameDisposition, MapOptions, RenderTarget, Runtime,
+    RuntimeOptions,
 };
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
@@ -45,7 +46,7 @@ fn render_frames(style: &str, start: Instant, steps: &[Duration]) -> Vec<Premult
         session.demand_frame(FrameDemand::new(DemandMode::Force, token)).unwrap();
         loop {
             let results = session.drain_frame_results().unwrap();
-            if let Some(frame) = results.into_iter().find(|r| r.token == Some(token)) {
+            if let Some(frame) = results.into_iter().find(|r| r.origin == DemandOrigin::Host(token)) {
                 assert_eq!(frame.disposition, FrameDisposition::Rendered);
                 break;
             }

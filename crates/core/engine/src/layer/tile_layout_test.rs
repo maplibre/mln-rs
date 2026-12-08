@@ -21,7 +21,7 @@ use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::map::MapMode;
 use crate::tests::layer;
 use crate::text::atlas::{ImagePosition, RectU16};
-use crate::text::glyph::{GlyphDependencies, GlyphFont, GlyphID};
+use crate::text::glyph::{GlyphDependencies, GlyphFont, GlyphID, TextOrientation};
 use crate::text::tagged_string::font_stack_hash;
 use crate::tile::{OverscaledTileID, TileData, TileLayers};
 use crate::worker::job::{DataInput, DataKey, Job, JobId, JobResult, LayoutJob, Run, SourceKey, TileKey};
@@ -183,7 +183,10 @@ fn dependencies_are_satisfied_once_each_is_answered() {
     let dependencies = Dependencies {
         glyphs: GlyphDependencies {
             glyphs: VecMap::from([(stack.clone(), [a].into_iter().collect())]),
-            shapes: VecMap::from([(stack.clone(), VecMap::from([(GlyphFont::SYSTEM, [text.clone()].into())]))]),
+            shapes: VecMap::from([(
+                stack.clone(),
+                VecMap::from([((GlyphFont::SYSTEM, TextOrientation::Horizontal), [text.clone()].into())]),
+            )]),
         },
         images: [("icon".to_owned(), ImageType::Icon), ("pattern".to_owned(), ImageType::Pattern)]
             .into_iter()
@@ -208,7 +211,10 @@ fn dependencies_are_satisfied_once_each_is_answered() {
         glyphs: VecMap::from([(font_stack_hash(&stack), BTreeMap::from([(a, None)]))]),
         shaping: VecMap::from([(
             stack.clone(),
-            VecMap::from([(GlyphFont::SYSTEM, BTreeMap::from([(text.clone(), Arc::default())]))]),
+            VecMap::from([(
+                (GlyphFont::SYSTEM, TextOrientation::Horizontal),
+                BTreeMap::from([(text.clone(), Arc::default())]),
+            )]),
         )]),
         icons: [("icon".to_owned(), position.clone())].into_iter().collect(),
         patterns: [("pattern".to_owned(), position.clone())].into_iter().collect(),

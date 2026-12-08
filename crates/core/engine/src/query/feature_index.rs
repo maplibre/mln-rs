@@ -33,7 +33,7 @@ use crate::placement::Overlap;
 use crate::query::RenderedQueryOptions;
 use crate::source::source_state::SourceFeatureState;
 use crate::tile::feature::{Feature, feature_id_to_string};
-use crate::tile::{OverscaledTileID, TileData, UnwrappedTileID};
+use crate::tile::{OverscaledTileID, TileData, TileLayers, UnwrappedTileID};
 
 /// The render layers a query looks at, by id.
 pub(crate) type QueryLayers<'a> = HashMap<String, &'a dyn RenderLayer>;
@@ -528,9 +528,9 @@ impl FeatureIndex {
         selection: &FeatureSelection<'_>,
         region: &QueryRegion<'_>,
     ) -> Result<(), Error> {
-        if self.tile_data.is_none() {
+        let Some(tile_data) = &self.tile_data else {
             return Ok(());
-        }
+        };
         let Some(tree) = self.tree.get_or_init(|| build_tree(&self.boxes)) else {
             return Ok(());
         };
@@ -569,10 +569,11 @@ impl FeatureIndex {
         // Later features first, each once.
         features.sort_unstable_by_key(|feature| Reverse(feature.sort_index));
         features.dedup_by_key(|feature| feature.sort_index);
+        let tile_layers = TileLayers::new(tile_data);
         for feature in features {
             let origin = &self.origins[feature.origin as usize];
             let entry = (feature.index as usize, &*origin.source_layer_name, &*origin.bucket_leader_id);
-            self.add_feature(result, entry, selection, Some(region))?;
+            self.add_feature(result, &tile_layers, entry, selection, Some(region))?;
         }
         Ok(())
     }
@@ -586,9 +587,10 @@ impl FeatureIndex {
         feature_sort_order: Option<&Arc<Vec<usize>>>,
     ) -> Result<QueryResults, Error> {
         let mut result = QueryResults::default();
-        if self.tile_data.is_none() {
+        let Some(tile_data) = &self.tile_data else {
             return Ok(result);
-        }
+        };
+        let tile_layers = TileLayers::new(tile_data);
         let mut sorted_features: Vec<&IndexedSubfeature> = symbol_features.iter().collect();
 
         // Later features first, as elsewhere. Symbols can move in their
@@ -614,26 +616,25 @@ impl FeatureIndex {
 
         for feature in sorted_features {
             let entry = (feature.index, &*feature.source_layer_name, &*feature.bucket_leader_id);
-            self.add_feature(&mut result, entry, selection, None)?;
+            self.add_feature(&mut result, &tile_layers, entry, selection, None)?;
         }
         Ok(result)
     }
 
-    /// Adds the feature `index` of the source layer `source_layer_name`,
-    /// of the bucket of `bucket_leader_id`, to `result` under each layer of
-    /// `selection` it is in, where it touches `region`. A symbol layer's
-    /// features need no region: the collision index found them.
+    /// Adds the feature `index` of the source layer `source_layer_name` of
+    /// `tile_layers`, of the bucket of `bucket_leader_id`, to `result` under
+    /// each layer of `selection` it is in, where it touches `region`. A
+    /// symbol layer's features need no region: the collision index found
+    /// them.
     fn add_feature(
         &self,
         result: &mut QueryResults,
+        tile_layers: &TileLayers<'_>,
         (index, source_layer_name, bucket_leader_id): (usize, &str, &str),
         selection: &FeatureSelection<'_>,
         region: Option<&QueryRegion<'_>>,
     ) -> Result<(), Error> {
         let FeatureSelection { layers, options, global_state, tile_id, feature_state, world } = *selection;
-        let Some(tile_data) = &self.tile_data else {
-            return Ok(());
-        };
         // Every leader the index holds has its bucket's layers.
         let Some(layer_ids) = self.bucket_layer_ids.get(bucket_leader_id) else {
             debug_assert!(false, "unknown bucket leader {bucket_leader_id}");
@@ -646,7 +647,7 @@ impl FeatureIndex {
         if !layer_ids.iter().any(|layer_id| layers.contains_key(layer_id)) {
             return Ok(());
         }
-        let Some(source_layer) = tile_data.layer(source_layer_name)? else {
+        let Some(source_layer) = tile_layers.layer(source_layer_name)? else {
             debug_assert!(false, "source layer {source_layer_name} missing");
             return Ok(());
         };

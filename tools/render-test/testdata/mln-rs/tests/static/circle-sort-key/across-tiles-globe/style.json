@@ -1,0 +1,126 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "The circles of across-tiles on the globe, aligned with the map and large enough to draw as instanced grids: still stacked in the order of their sort keys across the tiles, the yellow one over the black, the green, the blue and the red, though the yellow and the red share a tile.",
+      "width": 64,
+      "height": 64
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 1,
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "key": 2,
+              "color": "green"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                -3,
+                3
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "key": 0,
+              "color": "red"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                3,
+                3
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "key": 3,
+              "color": "black"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                -3,
+                -3
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "key": 1,
+              "color": "blue"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                3,
+                -3
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "key": 4,
+              "color": "yellow"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                1,
+                5
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "circles",
+      "type": "circle",
+      "source": "points",
+      "layout": {
+        "circle-sort-key": [
+          "get",
+          "key"
+        ]
+      },
+      "paint": {
+        "circle-color": [
+          "get",
+          "color"
+        ],
+        "circle-radius": 14,
+        "circle-pitch-alignment": "map"
+      }
+    }
+  ],
+  "projection": {
+    "type": "globe"
+  }
+}

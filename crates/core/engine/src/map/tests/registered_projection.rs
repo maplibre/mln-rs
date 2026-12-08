@@ -343,6 +343,32 @@ fn the_bounds_a_camera_shows_hold_every_corner_of_the_view() {
     assert_eq!(bounds, map.lat_lng_bounds_for_camera_unwrapped(&CameraOptions::default()).unwrap());
 }
 
+/// A view around a pole where the meridians meet shows the pole and every
+/// longitude, though its corners and the middles of its edges are all south
+/// of the pole and leave out a quarter of the longitudes. With the pole
+/// above the view, the area's northmost location is in the middle of the
+/// view's top edge, north of both its ends.
+#[test]
+fn the_bounds_a_camera_shows_hold_a_pole_in_the_view_and_the_middles_of_its_edges() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(512, vec![crs::polar_stereographic("test:polar")], &run_loop);
+    map.load_style_json(&style("test:polar", [0.0, 90.0], 2.0));
+    let at = |map: &Map, x: f64, y: f64| map.lat_lng_for_pixel(&ScreenCoordinate::new(x, y), WrapMode::Unwrapped);
+
+    let around_the_pole = map.lat_lng_bounds_for_camera(&CameraOptions::default()).unwrap();
+    let corner = at(&map, 0.0, 0.0).unwrap();
+    assert_abs_diff_eq!(corner.latitude(), around_the_pole.south(), epsilon = 1e-9);
+    assert_eq!([90.0, -180.0, 180.0], [around_the_pole.north(), around_the_pole.west(), around_the_pole.east()]);
+
+    // North is up on the projection's central meridian.
+    map.jump_to(&CameraOptions { center: Some(ll(70.0, -45.0)), zoom: Some(3.0), ..CameraOptions::default() });
+    let below_the_pole = map.lat_lng_bounds_for_camera(&CameraOptions::default()).unwrap();
+    let (top_left, top_middle) = (at(&map, 0.0, 0.0).unwrap(), at(&map, 256.0, 0.0).unwrap());
+    assert!(top_left.latitude() < top_middle.latitude(), "{top_left:?} {top_middle:?}");
+    assert_eq!(top_middle.latitude(), below_the_pole.north());
+    assert!(below_the_pole.east() - below_the_pole.west() < 180.0, "{below_the_pole:?}");
+}
+
 /// Max bounds keep the center inside them, as Mercator's do, or with
 /// `ConstrainMode::Screen` the whole view: at zoom 4 the identity's 180
 /// degrees are 8192 pixels, and a 200-pixel view centered on the bounds'

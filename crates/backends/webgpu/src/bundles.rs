@@ -42,7 +42,7 @@ pub(crate) struct BundleDraw {
     pub(crate) geometry: GeometryId,
     pub(crate) first_index: u32,
     pub(crate) index_count: u32,
-    pub(crate) base_vertex: i32,
+    pub(crate) base_vertex: u16,
     pub(crate) first_instance: u32,
     pub(crate) instance_count: u32,
     pub(crate) global_index: u32,

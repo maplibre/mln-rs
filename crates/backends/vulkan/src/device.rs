@@ -17,7 +17,7 @@ use std::sync::{Arc, LazyLock, OnceLock, Weak};
 
 use ash::vk;
 use mln_gfx::util_hash::HashMap;
-use mln_gfx::{DepthStencilFormat, DepthStencilFormats, Error, ExportKinds, SyncKind, SyncKinds};
+use mln_gfx::{DepthStencilFormat, DepthStencilFormats, Error, ExportKinds, SyncKind, SyncKinds, SyncPlan};
 use parking_lot::Mutex;
 
 use crate::log_target;
@@ -1344,13 +1344,12 @@ impl Device {
     }
 
     /// The kinds of sync with which a host can wait for a borrowed image's
-    /// frame (the producer's), and with which a renderer can wait for the
-    /// host's reads (the consumer's). Both sides share the queue, so queue
-    /// order needs no sync object: the host orders its reads after a frame
-    /// with a barrier, and the next frame begins with one after the host's
-    /// reads.
+    /// frame, and with which a renderer can wait for the host's reads. Both
+    /// sides share the queue, so queue order needs no sync object: the host
+    /// orders its reads after a frame with a barrier, and the next frame
+    /// begins with one after the host's reads.
     #[must_use]
-    pub fn sync_kinds(&self) -> (SyncKinds, SyncKinds) {
+    pub fn sync_kinds(&self) -> SyncPlan {
         let features = self.shared.features;
         let mut producer = SyncKinds::of(&[SyncKind::CpuComplete, SyncKind::QueueOrder]);
         let mut consumer = producer;
@@ -1374,7 +1373,7 @@ impl Device {
             producer = producer.with(SyncKind::MetalSharedEvent);
             consumer = consumer.with(SyncKind::MetalSharedEvent);
         }
-        (producer, consumer)
+        SyncPlan { producer, consumer }
     }
 
     /// The device extensions enabled on the device: the library's, or the

@@ -7,11 +7,11 @@ use mln_gfx::cull_face_mode::CullFaceMode;
 use mln_gfx::depth_mode::DepthMode;
 use mln_gfx::gfx_types::{AttributeDataType, DrawModeType};
 use mln_gfx::gpu::{
-    BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, ColorAttachment, DepthState,
-    DepthStencilAttachment, Draw, DynamicState, FixedState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc,
-    PipelineDesc, PipelineId, ResourceId, Scissor, ShaderId, ShaderKey, StencilState, StoreOp, TargetFormats,
-    TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexAttribute, VertexBufferLayout,
-    VertexStep, read_texels,
+    BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, BufferSlice, BufferUsage, ColorAttachment,
+    DepthState, DepthStencilAttachment, Draw, DynamicState, FixedState, GeometryDesc, GeometryId, Gpu, GpuError,
+    LoadOp, PassDesc, PipelineDesc, PipelineId, ResourceId, Scissor, ShaderId, ShaderKey, StencilState, StoreOp,
+    TargetFormats, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexAttribute,
+    VertexBufferBinding, VertexBufferLayout, VertexStep, read_texels,
 };
 use mln_gfx::shaders::bindings::{BufferBinding, PROJECTION_ID};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
@@ -183,8 +183,10 @@ fn background(gpu: &mut GlGpu, props: &BackgroundPropsUBO, projections: &[Projec
     let geometry = gpu
         .create_geometry(&GeometryDesc {
             shader,
-            layouts: &layouts(),
-            vertex_buffers: &[(quad, 0)],
+            vertex_buffers: &[VertexBufferBinding {
+                layout: &layouts()[0],
+                slice: BufferSlice { buffer: quad, offset: 0 },
+            }],
             index_buffer: indices,
         })
         .unwrap();
@@ -242,7 +244,6 @@ fn draws_read_only_what_is_bound() {
     assert_eq!(read_texels(&mut gpu, color, TextureRegion::whole(size)).unwrap()[..4], [0, 255, 0, 255]);
 
     assert!(matches!(frame(&mut gpu, Draw { global_index: 1, ..draw }), Err(GpuError::Invalid(_))));
-    assert!(matches!(frame(&mut gpu, Draw { base_vertex: -1, ..draw }), Err(GpuError::Invalid(_))));
 }
 
 /// A draw at each global index reads the element there of a storage buffer

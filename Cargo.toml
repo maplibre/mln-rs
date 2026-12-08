@@ -144,9 +144,10 @@ earcut = { version = "0.4.5" }
 # roofs, and inscribed-circle centers for radial roofs).
 geo-straight-skeleton = { version = "0.1.1" }
 # MLT decoding: the Rust implementation of the MapLibre Tile spec.
-mlt-core = { version = "0.25.1" }
+mlt-core = { version = "0.26.0", default-features = false, features = [
+  "decoding",
+] }
 # The even-odd union that repairs the polygons of version 1 vector tiles.
-# mlt-core already depends on it through geo.
 i_overlay = { version = "9.2.1", default-features = false }
 # 2D vector maths (the symbol layout, placement and collision).
 glam = { version = "0.34.3", default-features = false, features = [
@@ -357,6 +358,11 @@ objc2-metal = { version = "0.3.2", default-features = false, features = [
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
   "std",
   "CFCGTypes",
+] }
+# Apple platforms: the outlines of the system fonts that CoreText draws.
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "CGPath",
 ] }
 # Apple platforms: the IOSurfaces of the Metal backend's exported rings.
 objc2-core-text = { version = "0.3.2", default-features = false, features = [
@@ -573,7 +579,7 @@ categories = ["graphics", "rendering::engine", "science::geo"]
 # The backends that sessions render with (ffi/runtime/Cargo.toml),
 # each with its crate re-exported: by default the native ones.
 [features]
-default = ["metal", "vulkan", "d3d12", "gl", "sqlite-cache"]
+default = ["metal", "vulkan", "d3d12", "gl", "mlt", "sqlite-cache"]
 webgpu = ["mln_runtime/webgpu", "dep:mln_webgpu"]
 metal = ["mln_runtime/metal", "dep:mln_mtl"]
 vulkan = ["mln_runtime/vulkan", "dep:mln_vulkan"]
@@ -585,6 +591,9 @@ gl = ["mln_runtime/gl", "dep:mln_gl"]
 # and offline regions fail with `ErrorKind::Unsupported`, as does the ambient
 # cache unless `memory-cache` is on.
 sqlite-cache = ["mln_runtime/sqlite-cache", "mln_engine/sqlite-cache"]
+# MapLibre Tiles (MLT) sources. Without this feature mln-rs links no MLT
+# decoder, and MLT sources draw nothing.
+mlt = ["mln_engine/mlt"]
 # An in-memory ambient cache, for apps that turn `sqlite-cache` off. Unused
 # when `sqlite-cache` is on too; does nothing in the browser.
 memory-cache = ["mln_runtime/memory-cache", "mln_engine/memory-cache"]

@@ -1,6 +1,6 @@
 //! WebGPU backend glue for targets, rings, surfaces, and devices.
 
-use mln_gfx::{SyncKind, SyncKinds};
+use mln_gfx::{SyncKind, SyncPlan};
 use mln_style::error::Error;
 
 #[cfg(has_native_webgpu)]
@@ -123,9 +123,7 @@ fn wgpu_power_preference(preference: PowerPreference) -> wgpu::PowerPreference {
     }
 }
 
-pub(in super::super) fn borrowed_sync_kinds(
-    textures: &mln_webgpu::BorrowedTextures,
-) -> Result<(SyncKinds, SyncKinds), Error> {
+pub(in super::super) fn borrowed_sync_kinds(textures: &mln_webgpu::BorrowedTextures) -> Result<SyncPlan, Error> {
     textures.check().map_err(gfx_error)?;
     Ok(mln_webgpu::BorrowedTextures::sync_kinds())
 }
@@ -142,7 +140,7 @@ fn surface(backend: &mln_webgpu::RendererBackend, kind: SurfaceKind) -> Result<w
     let made = match kind {
         #[cfg(has_native_webgpu)]
         SurfaceKind::Wgpu(surface) => return Ok(surface),
-        SurfaceKind::Window(window) => instance()?.create_surface(window),
+        SurfaceKind::Window(window) => instance()?.create_surface(mln_gfx::window::with_win32_hinstance(window)),
         #[cfg(target_family = "wasm")]
         SurfaceKind::WebCanvas { canvas, .. } => {
             use wasm_bindgen::JsCast as _;

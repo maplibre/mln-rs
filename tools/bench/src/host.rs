@@ -7,7 +7,7 @@
 //! covers only measurements of `mln-bench`. Builds and tests of other
 //! sessions still load the machine, which the load average shows.
 
-#![cfg_attr(unix, expect(unsafe_code, reason = "getloadavg is FFI"))]
+#![cfg_attr(all(unix, not(target_os = "android")), expect(unsafe_code, reason = "getloadavg is FFI"))]
 
 use std::fs::File;
 
@@ -49,12 +49,16 @@ pub(crate) fn measuring(timed: bool) -> Result<Measuring, String> {
 /// The machine's load average over the last minute, where the system keeps
 /// one: the processes running or waiting to run, this one's among them.
 pub(crate) fn load_average() -> Option<f64> {
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "android")))]
     {
         let mut load = [0.0f64; 1];
         // SAFETY: `load` holds the one sample the call is asked for.
         let samples = unsafe { libc::getloadavg(load.as_mut_ptr(), 1) };
         (samples == 1).then_some(load[0])
+    }
+    #[cfg(target_os = "android")]
+    {
+        std::fs::read_to_string("/proc/loadavg").ok()?.split_whitespace().next()?.parse().ok()
     }
     #[cfg(not(unix))]
     {

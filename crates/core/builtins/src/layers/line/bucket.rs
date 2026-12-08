@@ -13,7 +13,7 @@ use mln_style::color::Color;
 use mln_style::crs::WorldMapping;
 use mln_style::expression::{EvaluationContext, Image, Value};
 use mln_style::feature::{GeometryCoordinates, GeometryTileFeature};
-use mln_style::geometry::FeatureType;
+use mln_style::geometry::{FeatureType, Point};
 use mln_style::layers::Line;
 use mln_style::layers::line_layer_properties::{LineLayoutProperties, LinePaintProperties};
 use mln_style::property::evaluated::Evaluated;
@@ -24,7 +24,7 @@ use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::LineCapType;
 
 use crate::layers::line::dashes::{DashAtlas, LinePatternCap};
-use crate::layers::line::mesh::{LineLayoutVertex, LineOptions, add_line};
+use crate::layers::line::mesh::{LineClip, LineLayoutVertex, LineOptions, LineProgressVertex, add_line, line_length};
 use crate::layers::segments::{Indexed, SegmentBase};
 use crate::layers::subdivision::subdivide_vertex_line;
 use crate::layers::tessellator::Tessellator;
@@ -162,11 +162,21 @@ impl PaintPropertyBinderBase for DashArrayBinder {
 pub(crate) struct LineBucket {
     pub(crate) layout: LineLayoutProperties<PossiblyEvaluated>,
     pub(crate) vertices: GeometryVec<LineLayoutVertex>,
+    /// A vertex for each of `vertices` once a line is clipped, and none
+    /// before: zeros for the vertices of a line that isn't.
+    pub(crate) progress: GeometryVec<LineProgressVertex>,
+    /// The parts of their whole lines that the clipped lines are, from and
+    /// to a fraction of the whole line's length: a row each of the tile's
+    /// color ramp, which `progress` indexes.
+    pub(crate) clips: Vec<(f64, f64)>,
+    /// The length of the longest clipped line, in tile units.
+    pub(crate) max_clip_length: f64,
     pub(crate) triangles: GeometryVec<u16>,
     pub(crate) segments: Vec<SegmentBase>,
     pub(crate) paint_property_binders: LayerBinders<LineBinders>,
     zoom: f32,
-    overscaling: u32,
+    /// How many times the tile is magnified past its data's zoom.
+    pub(crate) overscaling: u32,
     subdivision_granularity: SubdivisionGranularitySetting,
 }
 
@@ -187,6 +197,9 @@ impl LineBucket {
         LineBucket {
             layout,
             vertices: GeometryVec::default(),
+            progress: GeometryVec::default(),
+            clips: Vec::new(),
+            max_clip_length: 0.0,
             triangles: GeometryVec::default(),
             segments: Vec::new(),
             paint_property_binders,
@@ -257,9 +270,28 @@ impl LineBucket {
             } else {
                 line
             };
+            let options = LineOptions { clip: options.clip.map(|clip| self.add_clip(clip, line)), ..*options };
+            let (vertices, progress) = (self.vertices.get_mut(), self.progress.get_mut());
+            if options.clip.is_some() {
+                progress.resize(vertices.len(), LineProgressVertex::default());
+            }
             let mut triangles = Indexed { indexes: self.triangles.get_mut(), segments: &mut self.segments };
-            add_line(self.vertices.get_mut(), &mut triangles, &mut tessellator.line, line, options);
+            add_line(vertices, progress, &mut triangles, &mut tessellator.line, line, &options);
+            if !progress.is_empty() {
+                progress.resize(vertices.len(), LineProgressVertex::default());
+            }
         }
+    }
+
+    /// `clip`, of the clipped line `line`, with the row of the color ramp
+    /// that covers it: the last row if the line before covered the same
+    /// part, and a new one otherwise.
+    fn add_clip(&mut self, clip: LineClip, line: &[Point<i16>]) -> LineClip {
+        self.max_clip_length = self.max_clip_length.max(line_length(line));
+        if self.clips.last() != Some(&(clip.start, clip.end)) {
+            self.clips.push((clip.start, clip.end));
+        }
+        LineClip { row: (self.clips.len() - 1) as u32, ..clip }
     }
 
     /// How the lines of `feature` draw: its layout values, and the range of
@@ -285,7 +317,7 @@ impl LineBucket {
             miter_limit: self.layout.line_miter_limit.evaluate(&context),
             round_limit: self.layout.line_round_limit.evaluate(&context),
             overscaling: self.overscaling,
-            clip: clip.filter(|(start, end)| start < end),
+            clip: clip.filter(|(start, end)| start <= end).map(|(start, end)| LineClip { start, end, row: 0 }),
         }
     }
 }
@@ -310,6 +342,9 @@ fn evaluated_or_max(evaluated_constant: Option<f32>, default_value: f32, statist
 impl Bucket for LineBucket {
     fn upload(&mut self, up: &mut Upload<'_>) {
         up.vec(&mut self.vertices);
+        if !self.clips.is_empty() {
+            up.vec(&mut self.progress);
+        }
         up.indexes(&mut self.triangles);
         up.binders(&mut self.paint_property_binders);
     }

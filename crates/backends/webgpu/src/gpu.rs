@@ -9,10 +9,10 @@ use mln_gfx::gpu::validation::{
     no_pass, open_pass,
 };
 use mln_gfx::gpu::{
-    BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, Caps, ClipDepthRange, Draw,
-    DynamicState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId,
-    ReadbackId, ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap, StencilClearMethod, StoreOp, TextureDesc,
-    TextureFormat, TextureId, TextureRegion, TextureUsage,
+    BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, BufferRange, BufferSlice, BufferUsage, Caps,
+    ClipDepthRange, Draw, DynamicState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState,
+    PipelineDesc, PipelineId, ReadbackId, ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap,
+    StencilClearMethod, StoreOp, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage,
 };
 use mln_gfx::shaders::bindings::BufferBinding;
 use mln_gfx::texture2d::SamplerState;
@@ -318,8 +318,8 @@ struct Geometry {
     index_buffer: (wgpu::Buffer, Range<u64>),
     /// The ids and offsets of the vertex buffers and of the index buffer,
     /// which a draw compares with what the pass has bound.
-    vertex_ids: Vec<(BufferId, u64)>,
-    index_id: (BufferId, u64),
+    vertex_ids: Vec<BufferSlice>,
+    index_id: BufferSlice,
     tags: GeometryTags,
 }
 
@@ -345,8 +345,8 @@ struct BoundResources {
     /// The vertex buffers bound, by slot, and the index buffer, as
     /// [`Geometry::vertex_ids`]: geometries of other indices or attributes often
     /// share vertex buffers.
-    vertex_buffers: Vec<(BufferId, u64)>,
-    index_buffer: Option<(BufferId, u64)>,
+    vertex_buffers: Vec<BufferSlice>,
+    index_buffer: Option<BufferSlice>,
     /// The bindings whose group each slot holds, by slot: consecutive
     /// draws' bindings often bind a group of the same resources.
     groups: Vec<Option<BindingsId>>,
@@ -1008,7 +1008,7 @@ fn encode_draw_run<'a>(
         }
         let indices = draw.first_index..draw.first_index + draw.index_count;
         let instances = draw.first_instance..draw.first_instance + draw.instance_count;
-        encoder.draw_indexed(indices, draw.base_vertex, instances);
+        encoder.draw_indexed(indices, i32::from(draw.base_vertex), instances);
     }
     Ok(())
 }
@@ -1538,7 +1538,7 @@ impl Gpu for WebGpu {
                 let resource = match info.kind {
                     BindingType::UniformBuffer | BindingType::ReadOnlyStorageBuffer => {
                         let id = BufferBinding::new(info.binding as usize).ok_or_else(missing)?;
-                        let (buffer, offset, size) = desc.buffer(id).ok_or_else(missing)?;
+                        let BufferRange { buffer, offset, size } = desc.buffer(id).ok_or_else(missing)?;
                         bound.push(BindGroupEntry::Buffer { id, buffer, offset, size });
                         let buffer = self.buffers.require(buffer)?;
                         wgpu::BindingResource::Buffer(wgpu::BufferBinding {
@@ -1583,22 +1583,24 @@ impl Gpu for WebGpu {
             let (buffer, _) = self.info();
             validation::check_geometry(desc, &buffer)?
         };
-        let native = |id: BufferId, offset: u64| {
-            let buffer = self.buffers.require(id)?;
-            Ok::<_, GpuError>((buffer.buffer.clone(), buffer.offset + offset..buffer.offset + buffer.size))
+        let native = |slice: BufferSlice| {
+            let buffer = self.buffers.require(slice.buffer)?;
+            Ok::<_, GpuError>((buffer.buffer.clone(), buffer.offset + slice.offset..buffer.offset + buffer.size))
         };
         let vertex_buffers =
-            desc.vertex_buffers.iter().map(|&(id, offset)| native(id, offset)).collect::<Result<Vec<_>, _>>()?;
-        let index_buffer = native(desc.index_buffer, 0)?;
-        let tags = GeometryTags { layout: self.layout_tags.tag(desc.shader, desc.layouts), ranges };
+            desc.vertex_buffers.iter().map(|binding| native(binding.slice)).collect::<Result<Vec<_>, _>>()?;
+        let index_id = BufferSlice { buffer: desc.index_buffer, offset: 0 };
+        let index_buffer = native(index_id)?;
+        let layouts = desc.vertex_buffers.iter().map(|binding| binding.layout);
+        let tags = GeometryTags { layout: self.layout_tags.tag(desc.shader, layouts), ranges };
         Ok(self.dependents.insert_geometry(
             &mut self.geometries,
             desc,
             Geometry {
                 vertex_buffers,
                 index_buffer,
-                vertex_ids: desc.vertex_buffers.to_vec(),
-                index_id: (desc.index_buffer, 0),
+                vertex_ids: desc.vertex_buffers.iter().map(|binding| binding.slice).collect(),
+                index_id,
                 tags,
             },
         ))

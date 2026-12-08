@@ -53,10 +53,14 @@ struct AxisWatch {
     disarmed: Vec<Key>,
     /// When the last event came, on the recognizer's clock.
     last_event: Option<f64>,
+    /// Whether the gesture has moved the axis itself.
+    driven: bool,
 }
 
 /// Watches the camera for notches from the start of a gesture until it, its
-/// glide and its snap end.
+/// glide and its snap end. An axis reports once the gesture has moved it
+/// ([`drive`](Self::drive)): until then the camera can carry it along, as a
+/// pan on the globe carries the zoom, without feedback.
 #[derive(Debug, Default)]
 pub(crate) struct NotchWatch {
     axes: [AxisWatch; 3],
@@ -76,8 +80,16 @@ impl NotchWatch {
         watch
     }
 
-    /// Samples the camera at `now`, and pushes an event for each axis that
-    /// reached an armed notch since the last sample.
+    /// The gesture moves these axes itself, now or in the glide and snap of
+    /// its release: they report from here on.
+    pub(crate) fn drive(&mut self, zoom: bool, bearing: bool, pitch: bool) {
+        for (state, driven) in self.axes.iter_mut().zip([zoom, bearing, pitch]) {
+            state.driven |= driven;
+        }
+    }
+
+    /// Samples the camera at `now`, and pushes an event for each driven axis
+    /// that reached an armed notch since the last sample.
     pub(crate) fn sample(
         &mut self,
         camera: &CameraOptions,
@@ -92,12 +104,20 @@ impl NotchWatch {
             if !axis_options.enabled || axis_options.notches.is_empty() {
                 continue;
             }
+            let (capture, rearm) = axis.capture_and_rearm();
+            let notches = &axis_options.notches;
+            if !state.driven {
+                // Watching starts over wherever the camera carries the axis:
+                // a notch it rests on when the gesture takes it up is silent,
+                // as one a gesture starts at is.
+                state.disarmed.clear();
+                state.disarmed.extend(reached(axis, notches, to, 0.0, capture));
+                continue;
+            }
             let travel = if axis.circular() { bearing_delta(from, to) } else { to - from };
             if travel == 0.0 {
                 continue;
             }
-            let (capture, rearm) = axis.capture_and_rearm();
-            let notches = &axis_options.notches;
             let mut first = None;
             for key in reached(axis, notches, from, travel, capture) {
                 if state.disarmed.contains(&key) {

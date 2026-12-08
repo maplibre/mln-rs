@@ -59,7 +59,7 @@ fn a_cross_fade_asks_for_frames_until_it_ends() {
 fn removing_a_pattern_with_a_transition_preserves_crossfade() {
     let mut style = style_of(PATTERN_STYLE);
     style
-        .apply(mln_style::Edit::SetTransition(mln_style::TransitionOptions {
+        .apply(mln_style::Edit::SetTransition(mln_style::PropertyTransition {
             duration: Some(Duration::from_millis(500)),
             ..Default::default()
         }))

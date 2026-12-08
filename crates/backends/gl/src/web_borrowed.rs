@@ -11,7 +11,7 @@ use std::convert::Infallible;
 
 use mln_gfx::gpu::{GpuError, TargetFormats, TextureDesc, TextureId, TextureUsage};
 use mln_gfx::ring::{self, RingBackend, RingTextures};
-use mln_gfx::{ConsumerSync, DepthStencilFormat, DepthStencilFormats, Error, Size, SyncKind, SyncKinds};
+use mln_gfx::{ConsumerSync, DepthStencilFormat, DepthStencilFormats, Error, Size, SyncKind, SyncKinds, SyncPlan};
 use web_sys::{WebGl2RenderingContext, WebGlTexture};
 
 use crate::frame_image::{COLOR, DEPTH_STENCIL};
@@ -140,13 +140,13 @@ pub struct BorrowedTextures {
 }
 
 impl BorrowedTextures {
-    /// The kinds of sync with which the host can wait for a frame (the
-    /// producer's) and the target for the host's reads (the consumer's):
-    /// command order in the shared WebGL2 context, or a finished frame.
+    /// The kinds of sync with which the host can wait for a frame and the
+    /// target for the host's reads: command order in the shared WebGL2
+    /// context, or a finished frame.
     #[must_use]
-    pub fn sync_kinds() -> (SyncKinds, SyncKinds) {
+    pub fn sync_kinds() -> SyncPlan {
         let kinds = SyncKinds::of(&[SyncKind::QueueOrder, SyncKind::CpuComplete]);
-        (kinds, kinds)
+        SyncPlan { producer: kinds, consumer: kinds }
     }
 
     /// The formats of the depth textures that frames draw into, which WebGL2
@@ -227,7 +227,7 @@ impl RingBackend for WebGlRing {
     /// producer kind the target can't hand over, and as
     /// [`BorrowedTextures::check`] does.
     fn new(_backend: &mut RendererBackend, textures: &BorrowedTextures, producer: SyncKind) -> Result<Self, Error> {
-        if !BorrowedTextures::sync_kinds().0.contains(producer) {
+        if !BorrowedTextures::sync_kinds().producer.contains(producer) {
             return Err(Error::unsupported(format!("a WebGL target hands frames over with no {producer:?}")));
         }
         textures.check()?;

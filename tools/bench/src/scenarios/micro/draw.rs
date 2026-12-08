@@ -62,10 +62,23 @@ scenarios! {
             &json!(["interpolate", ["linear"], ["get", "mag"], 0, 2, 7, 12]),
             &json!(["interpolate", ["linear"], ["coalesce", ["get", "depth"], 0], 0, "#d73027", 300, "#4575b4"]),
         ));
+    "micro/draw/circle/globe", "What does drawing a month's earthquakes over the globe as circles of one size and colour cost?",
+        circle_globe => Case::earthquakes_on_globe(|_| circle(&json!(4), &json!("#d73027")));
+    "micro/draw/circle/globe-map", "What does drawing a month's earthquakes over the globe as large map-aligned circles cost?",
+        circle_globe_map => Case::earthquakes_on_globe(|_| json!({
+            "id": "layer", "type": "circle", "source": "data",
+            "paint": {
+                "circle-radius": 16, "circle-color": "#d73027",
+                "circle-stroke-color": "#ffffff", "circle-stroke-width": 1,
+                "circle-pitch-alignment": "map", "circle-pitch-scale": "map",
+            },
+        }));
     "micro/draw/heatmap/constant", "What does drawing a month's earthquakes over the world as a heatmap of equal weights cost?",
         heatmap_constant => Case::earthquakes(|_| heatmap(&json!(1)));
     "micro/draw/heatmap/data-driven", "What does drawing a month's earthquakes over the world as a heatmap weighted by magnitude cost?",
         heatmap_data_driven => Case::earthquakes(|_| heatmap(&json!(["interpolate", ["linear"], ["get", "mag"], 0, 0, 6, 1])));
+    "micro/draw/heatmap/globe", "What does drawing a month's earthquakes over the globe as a heatmap of equal weights cost?",
+        heatmap_globe => Case::earthquakes_on_globe(|_| heatmap(&json!(1)));
     "micro/draw/symbol/icon", "What does drawing a city's points of interest as icons cost, those that collide hidden?",
         symbol_icon => Case::street(|_| json!({
             "id": "layer", "type": "symbol", "source": "openmaptiles", "source-layer": "poi",
@@ -109,22 +122,28 @@ scenarios! {
 /// tiles, if any.
 type Layer = Box<dyn Fn(&Fixtures) -> (Option<Value>, Value)>;
 
-/// What a scenario draws: its layer, and the camera.
+/// What a scenario draws: its layer, the camera, and whether the map is a
+/// globe.
 struct Case {
     layer: Layer,
     camera: Box<dyn Fn(&Fixtures) -> CameraOptions>,
+    globe: bool,
 }
 
 impl Case {
     /// A layer of the street tiles, over the street tile with the most
     /// features (South of Market) at zoom 14.
     fn street(layer: fn(&Fixtures) -> Value) -> Case {
-        Case { layer: Box::new(move |fixtures| (None, layer(fixtures))), camera: Box::new(|_| soma(0.0)) }
+        Case { layer: Box::new(move |fixtures| (None, layer(fixtures))), camera: Box::new(|_| soma(0.0)), globe: false }
     }
 
     /// [`Case::street`], tilted by 50 degrees and turned, so that walls show.
     fn tilted(layer: fn(&Fixtures) -> Value) -> Case {
-        Case { layer: Box::new(move |fixtures| (None, layer(fixtures))), camera: Box::new(|_| soma(50.0)) }
+        Case {
+            layer: Box::new(move |fixtures| (None, layer(fixtures))),
+            camera: Box::new(|_| soma(50.0)),
+            globe: false,
+        }
     }
 
     /// A layer of the earthquakes, over the Pacific at zoom 2, where most of
@@ -137,7 +156,13 @@ impl Case {
                 zoom: Some(2.0),
                 ..Default::default()
             }),
+            globe: false,
         }
+    }
+
+    /// [`Case::earthquakes`] on the globe.
+    fn earthquakes_on_globe(layer: fn(&Fixtures) -> Value) -> Case {
+        Case { globe: true, ..Case::earthquakes(layer) }
     }
 
     /// A layer of the terrain tiles, over Twin Peaks at zoom 12.
@@ -152,6 +177,7 @@ impl Case {
                 zoom: Some(12.0),
                 ..Default::default()
             }),
+            globe: false,
         }
     }
 
@@ -181,6 +207,7 @@ impl Case {
                 (Some(source), layer)
             }),
             camera: Box::new(|_| soma(0.0)),
+            globe: false,
         }
     }
 }
@@ -242,6 +269,9 @@ fn draw(bench: &mut Bench, case: &Case) {
         style["sources"]["data"] = source;
     }
     style["layers"] = json!([layer]);
+    if case.globe {
+        style["projection"] = json!({ "type": "globe" });
+    }
     let mut map =
         HeadlessMap::open(bench, &fixtures, VIEW, MapMode::Continuous, &style.to_string(), &(case.camera)(&fixtures));
     map.settle();

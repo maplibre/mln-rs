@@ -2,6 +2,7 @@
 //! ways a texture's memory crosses to another API or process, how a ring
 //! picks one of those that the host imports, and what each frame hands over.
 
+use crate::frame::SyncPlan;
 use crate::size::Size;
 
 /// A way to share a texture's memory with another API or process.
@@ -35,6 +36,14 @@ impl ExportKind {
     fn bit(self) -> u8 {
         1 << self as u8
     }
+}
+
+/// How a ring that a device allocates shares its images: the way their
+/// memory crosses to the host, and the sync of their frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ExportPlan {
+    pub kind: ExportKind,
+    pub sync: SyncPlan,
 }
 
 /// A set of [`ExportKind`]s.

@@ -104,8 +104,11 @@ impl FeatureSymbols<'_> {
         // Vertical text turns its boxes a quarter.
         const VERTICAL_ROTATION: f32 = 90.0;
         let line = &quads.line;
-        let along_line = (self.text_placement != SymbolPlacementType::Point)
-            .then_some(AlongLine { line, overscaling: self.overscaling });
+        let along_line = (self.text_placement != SymbolPlacementType::Point).then_some(AlongLine {
+            line,
+            overscaling: self.overscaling,
+            offset: self.shaped.text_offset,
+        });
         let text_feature = |shaping: &Shaping, rotate: f32, boxes: &mut Vec<CollisionBox>| {
             let layout = BoxLayout { scale: self.text_box_scale, padding: Padding::uniform(self.text_padding), rotate };
             CollisionFeature::new_text(&anchor, shaping, along_line, &layout, &self.indexed_feature, boxes)

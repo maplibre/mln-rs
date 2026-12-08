@@ -13,7 +13,7 @@ use std::num::NonZeroU16;
 
 use mln_engine::text::glyph::{FontData, GlyphFont, GlyphID};
 use mln_engine::text::tiny_sdf::{SdfScratch, transform_raster_to_sdf_with};
-use mln_engine::text::{ShapedText, Shaper};
+use mln_engine::text::{ShapeDirection, ShapedText, Shaper};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -50,12 +50,16 @@ pub struct Face {
 
 #[wasm_bindgen]
 impl Face {
-    /// Shapes `text`: per glyph, its index, then its x offset, y offset and
-    /// advance.
-    pub fn shape(&self, text: &str, rtl: bool) -> Vec<f32> {
+    /// Shapes `text` in the direction `ShapeDirection::code` numbered
+    /// `direction`, in `language`, a BCP 47 tag, or empty for the font's
+    /// default forms: per glyph, its index, then its x offset, y offset and
+    /// advance. An unknown direction shapes nothing.
+    pub fn shape(&self, text: &str, direction: u8, language: &str) -> Vec<f32> {
         let text: Vec<char> = text.chars().collect();
         let mut shaped = ShapedText::default();
-        self.shaper.shape(&text, rtl, &mut shaped);
+        if let Some(direction) = ShapeDirection::from_code(direction) {
+            self.shaper.shape(&text, direction, Some(language).filter(|tag| !tag.is_empty()), &mut shaped);
+        }
         shaped
             .glyphs
             .iter()
@@ -95,24 +99,27 @@ impl Face {
         js_sys::Array::of2(&metrics, &bitmap)
     }
 
-    /// Shapes a batch of concatenated UTF-8 runs in one Wasm call, returning
-    /// `[counts: Uint32Array, glyphs: Float32Array]` where each glyph takes
-    /// 4 floats (`[code, x_offset, y_offset, advance]`).
+    /// Shapes a batch of concatenated UTF-8 runs in `language`, as `shape`
+    /// does, in one Wasm call, each in the direction `ShapeDirection::code`
+    /// numbers, returning `[counts: Uint32Array, glyphs: Float32Array]`
+    /// where each glyph takes 4 floats (`[code, x_offset, y_offset,
+    /// advance]`). A run in an unknown direction shapes nothing.
     #[wasm_bindgen(js_name = shapeBatch)]
-    pub fn shape_batch(&self, texts: &str, byte_lengths: &[u32], rtls: &[u8]) -> js_sys::Array {
+    pub fn shape_batch(&self, texts: &str, byte_lengths: &[u32], directions: &[u8], language: &str) -> js_sys::Array {
+        let language = Some(language).filter(|tag| !tag.is_empty());
         let mut counts = Vec::with_capacity(byte_lengths.len());
         let mut glyphs = Vec::new();
         let mut chars = Vec::new();
         let mut shaped = ShapedText::default();
         let mut offset = 0usize;
-        for (&len, &rtl) in byte_lengths.iter().zip(rtls) {
+        for (&len, &direction) in byte_lengths.iter().zip(directions) {
             let end = offset.saturating_add(len as usize);
             chars.clear();
             shaped.glyphs.clear();
             shaped.adjusts.clear();
-            if let Some(slice) = texts.get(offset..end) {
+            if let (Some(slice), Some(direction)) = (texts.get(offset..end), ShapeDirection::from_code(direction)) {
                 chars.extend(slice.chars());
-                self.shaper.shape(&chars, rtl != 0, &mut shaped);
+                self.shaper.shape(&chars, direction, language, &mut shaped);
             }
             offset = end;
             counts.push(shaped.glyphs.len() as u32);

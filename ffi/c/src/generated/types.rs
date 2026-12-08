@@ -152,6 +152,15 @@ pub type mln_completion_callback = ::core::option::Option<
 >;
 /** The callback that receives an asynchronous function's result.
 
+ Threads:
+ Without a `queue`, the callback runs on a library thread, or on your own
+ thread during a library call: the call that takes the completion, when the
+ result is ready before it returns; mln_render_session_service_driver_work(),
+ for a session that your thread drives; or a call that ends the work, such
+ as mln_render_session_abandon(). In a browser, the library's tasks run on
+ the thread that loaded its module, in place of a library thread. Don't hold
+ a lock that the callback takes across a library call.
+
  Lifetimes:
  When the function returns MLN_STATUS_OK, the callback runs once, and it can
  run before the function returns. When the function fails, the callback
@@ -1133,6 +1142,13 @@ pub struct mln_map_options {
  it, the terrain farthest from the center of the view looks blurrier.
  Without it, there's no limit.*/
     pub terrain_drape_memory_limit: u64,
+    /** The language of the map's text, a BCP 47 tag such as `sr` or `zh-Hant`.
+ Fonts that draw some letters in forms of their own for a language, such
+ as Serbian Cyrillic's or Traditional Chinese's, draw the text in that
+ language's forms. It applies to the text that the map shapes with font
+ files: a style's `font-faces`, `fallback_font_faces` and the system's
+ fonts. Empty for each font's default forms.*/
+    pub text_language: mln_buffer_view,
 }
 /// A point on the screen, in logical pixels from the map's top-left corner.
 #[repr(C)]
@@ -4031,7 +4047,6 @@ pub type mln_log_severity_flag = u32;
 pub type mln_log_severity_flags = u32;
 pub const MLN_LOG_EVENT_GENERAL: mln_log_event = 0;
 pub const MLN_LOG_EVENT_SETUP: mln_log_event = 1;
-pub const MLN_LOG_EVENT_SHADER: mln_log_event = 2;
 pub const MLN_LOG_EVENT_PARSE_STYLE: mln_log_event = 3;
 pub const MLN_LOG_EVENT_PARSE_TILE: mln_log_event = 4;
 pub const MLN_LOG_EVENT_RENDER: mln_log_event = 5;
@@ -4041,8 +4056,6 @@ pub const MLN_LOG_EVENT_HTTP_REQUEST: mln_log_event = 8;
 pub const MLN_LOG_EVENT_SPRITE: mln_log_event = 9;
 pub const MLN_LOG_EVENT_IMAGE: mln_log_event = 10;
 pub const MLN_LOG_EVENT_GRAPHICS_BACKEND: mln_log_event = 11;
-pub const MLN_LOG_EVENT_JNI: mln_log_event = 12;
-pub const MLN_LOG_EVENT_ANDROID: mln_log_event = 13;
 pub const MLN_LOG_EVENT_CRASH: mln_log_event = 14;
 pub const MLN_LOG_EVENT_GLYPH: mln_log_event = 15;
 pub const MLN_LOG_EVENT_TIMING: mln_log_event = 16;
@@ -4489,7 +4502,8 @@ pub type mln_frame_demand_flags = u32;
 pub struct mln_frame_demand {
     pub size: u32,
     pub flags: mln_frame_demand_flags,
-    /// A value of your choice that the demand's frame result carries.
+    /** A value of your choice that the demand's frame result carries, other than
+ MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE and MLN_FRAME_DEMAND_TOKEN_PACED.*/
     pub token: u64,
 }
 /// How one frame demand finished.
@@ -4498,6 +4512,9 @@ pub struct mln_frame_demand {
 pub struct mln_render_frame_result {
     pub size: u32,
     pub disposition: mln_render_result,
+    /** The token of your demand, MLN_FRAME_DEMAND_TOKEN_PACED for a demand of the
+ session's frame pacing, or MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE for the
+ session's demand of a still image.*/
     pub token: u64,
     /** The map update that a rendered frame shows. The frame includes a command's
  change when this is at least the command's

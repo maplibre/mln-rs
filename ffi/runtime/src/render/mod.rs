@@ -9,8 +9,8 @@ mod session;
 mod target;
 mod worker;
 
-pub use driver::DriverWork;
-pub use frame::{DemandMode, FrameDemand, FrameDisposition, FrameResult};
+pub use driver::{DriverWork, ServiceOutcome};
+pub use frame::{DemandMode, DemandOrigin, FrameDemand, FrameDisposition, FrameResult};
 pub use local::{BackendRef, LocalTarget};
 use mln_style::error::{Error, ErrorKind};
 use mln_style::size::Size;
@@ -21,9 +21,9 @@ pub use session::{
 };
 pub use target::{
     Adapter, AttachOptions, BackendType, BorrowedRing, CanvasFormat, ConsumerSync, DepthStencilFormat,
-    DepthStencilFormats, Device, DeviceOptions, DmaBufFormat, DmaBufPlane, Driver, ExportKind, ExportKinds,
+    DepthStencilFormats, Device, DeviceOptions, DmaBufFormat, DmaBufPlane, Driver, ExportKind, ExportKinds, ExportPlan,
     ExportedImage, ExportedRing, FrameDepth, FrameTexture, FrameTextureKind, GlApi, GpuSync, NativeTexture,
-    PowerPreference, RenderTarget, Surface, SurfaceOverlay, SurfaceType, SyncKind, SyncKinds, Wake,
+    PowerPreference, RenderTarget, Surface, SurfaceOverlay, SurfaceType, SyncKind, SyncKinds, SyncPlan, Wake,
 };
 pub(crate) use worker::{SessionQueue, Worker, post as worker_post};
 

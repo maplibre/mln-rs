@@ -104,6 +104,22 @@ pub(crate) fn evaluate_size_for_feature(size: &ZoomEvaluatedSize, symbol: &Place
     }
 }
 
+/// The size, in the label plane, that a line label's glyphs of `font_size`
+/// draw at, its anchor `camera_to_anchor` from the camera: scaled by the
+/// perspective ratio the shaders scale them by, before the scale of a plane
+/// pitched with the map.
+#[must_use]
+pub(crate) fn drawn_font_size(
+    font_size: f32,
+    pitch_with_map: bool,
+    camera_to_anchor: f32,
+    camera_to_center: f32,
+) -> f32 {
+    let distance_ratio =
+        if pitch_with_map { camera_to_anchor / camera_to_center } else { camera_to_center / camera_to_anchor };
+    font_size * (0.5 + 0.5 * distance_ratio).clamp(0.0, 4.0)
+}
+
 /// Appends the four vertices of a glyph at `anchor`, turned by `angle`,
 /// raised to `height` where it is of a label along a line pitched with the
 /// map.
@@ -300,7 +316,8 @@ pub(crate) struct TileDistance {
     /// Along the line in tile units, to the start of the glyph's segment: 0
     /// on the anchor's segment.
     pub(crate) prev_tile_distance: f32,
-    /// Along the glyph's segment in the label plane, from its start.
+    /// Along the glyph's segment in the label plane, from its start to
+    /// beside the glyph.
     pub(crate) last_segment_viewport_distance: f32,
 }
 
@@ -352,7 +369,28 @@ impl<'a> LineLabel<'a> {
     }
 }
 
-/// Why a label's glyphs weren't placed.
+/// How a line label lays out along its line, before placing its middle glyphs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum LinePlacement {
+    /// No glyphs (`glyph_offsets` is empty).
+    Empty,
+    /// A single glyph, placed with `flip`.
+    Single { glyph: PlacedGlyph, flip: bool },
+    /// Two or more glyphs, with `first` and `last` placed with `flip`.
+    Span { first: PlacedGlyph, last: PlacedGlyph, flip: bool },
+}
+
+/// Why a line label did not lay out in its current writing mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LineUnplaced {
+    /// The line ends before a glyph, or is behind the globe's horizon.
+    NotEnoughRoom,
+    /// The line is steep enough on screen for the label's vertical glyphs
+    /// instead.
+    UseVertical,
+}
+
+/// Why a label's glyphs weren't placed in one attempt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Unplaced {
     /// The line ends before a glyph.
@@ -365,15 +403,31 @@ enum Unplaced {
 }
 
 /// One non-truncated segment along a line label's walk from its anchor in the
-/// label plane.
+/// label plane, and its part of the label's path: the segment's offset line,
+/// from `start_extension` before `prev` to `end_extension` past `current`,
+/// each negative where the path stops short of the vertex.
 #[derive(Clone, Copy)]
 struct WalkStep {
     prev: Vec2,
     current: Vec2,
     prev_vertex: Option<usize>,
     current_vertex: Option<usize>,
+    /// Along the label's path from the anchor to the start of this
+    /// segment's part of it.
     distance_to_prev: f32,
+    /// The length of this segment's part of the path.
+    path_length: f32,
+    /// From `prev` to `current`.
     segment_length: f32,
+    start_extension: f32,
+    end_extension: f32,
+}
+
+impl WalkStep {
+    /// Where the label's path ends: the distance along it from the anchor.
+    fn path_end(&self) -> f32 {
+        self.distance_to_prev + self.path_length
+    }
 }
 
 /// Reusable scratch buffers for [`LinePlacer`], kept across labels and frames.
@@ -484,112 +538,124 @@ impl LabelPlacer<'_, '_> {
     }
 
     /// The glyph `glyph_offset` (in units of a `ONE_EM` font) along the
-    /// line from the anchor, or `None` where the line ends first. A flipped
-    /// label reads against the line's direction.
+    /// label's path from the anchor, or `None` where the path ends first. A
+    /// flipped label reads against the line's direction.
+    ///
+    /// The path is the line, moved by the label's y offset to its side: each
+    /// segment's offset line, joined to the next where the two meet. Where
+    /// they meet farther from the vertex than either segment is long, as
+    /// where the line turns back on itself, the path jumps from one offset
+    /// line to the next instead.
     pub(crate) fn glyph_at(&mut self, glyph_offset: f32, flip: bool) -> Option<PlacedGlyph> {
         let offset = self.font_scale * glyph_offset;
         let offset = if flip { offset - self.line_offset.x } else { offset + self.line_offset.x };
         let forward = (offset > 0.0) != flip;
         let angle_offset = if flip { PI } else { 0.0 } + if forward { 0.0 } else { PI };
         let distance = offset.abs();
+        // The path's distance to the left of the line, as the walk faces.
+        let side = if forward { self.line_offset.y } else { -self.line_offset.y };
 
         let step = {
             let steps = if forward { &mut *self.forward_steps } else { &mut *self.backward_steps };
             if let Some(&last) = steps.last()
-                && last.distance_to_prev + last.segment_length > distance
+                && last.path_end() > distance
             {
-                let idx = steps.partition_point(|s| s.distance_to_prev + s.segment_length <= distance);
+                let idx = steps.partition_point(|s| s.path_end() <= distance);
                 *steps.get(idx)?
             } else {
-                let segment = self.label.segment;
-                let line_len = self.label.line.len();
-                let (
-                    mut prev,
-                    mut current,
-                    mut current_tile,
-                    mut prev_vertex,
-                    mut current_vertex,
-                    mut distance_to_prev,
-                    mut segment_length,
-                    mut next_vertex,
-                ) = if let Some(&last) = steps.last() {
-                    let idx = last.current_vertex?;
-                    let next = if forward { (idx + 1 < line_len).then_some(idx + 1) } else { idx.checked_sub(1) };
-                    (
-                        last.prev,
-                        last.current,
-                        tile_point(self.label.line[idx]),
-                        last.prev_vertex,
-                        last.current_vertex,
-                        last.distance_to_prev,
-                        last.segment_length,
-                        next,
-                    )
+                let line = self.label.line;
+                let next_index = |index: usize| {
+                    if forward { (index + 1 < line.len()).then_some(index + 1) } else { index.checked_sub(1) }
+                };
+                let (mut step, mut current_tile, mut next_vertex) = if let Some(&last) = steps.last() {
+                    let index = last.current_vertex?;
+                    (last, tile_point(line[index]), next_index(index))
                 } else {
-                    let first = if forward { segment + 1 } else { segment };
-                    (
-                        self.anchor,
-                        self.anchor,
-                        self.label.anchor,
-                        None,
-                        None,
-                        0.0,
-                        0.0,
-                        (first < line_len).then_some(first),
-                    )
+                    let first = if forward { self.label.segment + 1 } else { self.label.segment };
+                    let start = WalkStep {
+                        prev: self.anchor,
+                        current: self.anchor,
+                        prev_vertex: None,
+                        current_vertex: None,
+                        distance_to_prev: 0.0,
+                        path_length: 0.0,
+                        segment_length: 0.0,
+                        start_extension: 0.0,
+                        end_extension: 0.0,
+                    };
+                    (start, self.label.anchor, (first < line.len()).then_some(first))
                 };
 
                 // Once a vertex is behind the camera, its truncated endpoint
                 // depends on `distance` and must not be reused for other glyphs.
                 let mut cacheable = true;
-                while distance_to_prev + segment_length <= distance {
+                let label_plane = self.label_plane;
+                while step.path_end() <= distance {
                     let index = next_vertex?;
-                    next_vertex =
-                        if forward { (index + 1 < line_len).then_some(index + 1) } else { index.checked_sub(1) };
+                    next_vertex = next_index(index);
                     let prev_tile = current_tile;
-                    (prev, prev_vertex) = (current, current_vertex);
-                    (current_tile, current_vertex) = (tile_point(self.label.line[index]), Some(index));
-                    distance_to_prev += segment_length;
+                    current_tile = tile_point(line[index]);
+                    let prev = step.current;
+                    let distance_to_prev = step.path_end();
+                    let start_extension = step.end_extension;
 
-                    let (label_plane, line, occluded) = (self.label_plane, self.label.line, &mut self.occluded);
-                    let projected = *self.projections[index].get_or_insert_with(|| {
-                        let projected = label_plane.project(tile_point(line[index]));
-                        *occluded |= projected.occluded;
-                        projected
-                    });
-                    current = if projected.camera_distance > 0.0 {
+                    let projected = project_vertex(label_plane, line, self.projections, index);
+                    self.occluded |= projected.occluded;
+                    let current = if projected.camera_distance > 0.0 {
                         projected.point
                     } else {
                         cacheable = false;
                         // Behind the camera, the vertex has no projection. A point
                         // far enough along the segment for the glyph stands in.
-                        project_truncated_segment(
-                            prev_tile,
-                            current_tile,
-                            prev,
-                            distance - distance_to_prev + 1.0,
-                            |p| self.label_plane.project(p).point,
-                        )
+                        let min_length = (distance - distance_to_prev - start_extension).max(0.0) + 1.0;
+                        project_truncated_segment(prev_tile, current_tile, prev, min_length, |p| {
+                            label_plane.project(p).point
+                        })
                     };
-                    segment_length = prev.distance(current);
+                    let segment_length = prev.distance(current);
+                    // A truncated segment ends past the glyph, before any join.
+                    let end_extension = match next_vertex {
+                        Some(next) if side != 0.0 && cacheable => {
+                            let projected = project_vertex(label_plane, line, self.projections, next);
+                            let next_point = if projected.camera_distance > 0.0 {
+                                projected.point
+                            } else {
+                                // The next segment's direction, toward a point that
+                                // limits the join only by this segment's length.
+                                project_truncated_segment(
+                                    current_tile,
+                                    tile_point(line[next]),
+                                    current,
+                                    segment_length,
+                                    |p| label_plane.project(p).point,
+                                )
+                            };
+                            join_extension(prev, current, next_point, side)
+                        }
+                        _ => 0.0,
+                    };
+                    step = WalkStep {
+                        prev,
+                        current,
+                        prev_vertex: step.current_vertex,
+                        current_vertex: Some(index),
+                        distance_to_prev,
+                        path_length: (segment_length + start_extension + end_extension).max(0.0),
+                        segment_length,
+                        start_extension,
+                        end_extension,
+                    };
                     if cacheable {
-                        steps.push(WalkStep {
-                            prev,
-                            current,
-                            prev_vertex,
-                            current_vertex,
-                            distance_to_prev,
-                            segment_length,
-                        });
+                        steps.push(step);
                     }
                 }
-                WalkStep { prev, current, prev_vertex, current_vertex, distance_to_prev, segment_length }
+                step
             }
         };
 
-        let along_segment = distance - step.distance_to_prev;
+        // Along the segment from its start, to beside the glyph.
+        let along_segment = distance - step.distance_to_prev - step.start_extension;
         let direction = step.current - step.prev;
-        let side = if forward { self.line_offset.y } else { -self.line_offset.y };
         let t = along_segment / step.segment_length;
         let point = step.prev + direction * t + direction.perp() * (side / step.segment_length);
         let tile_distance = |vertex: Option<usize>| {
@@ -597,13 +663,17 @@ impl LabelPlacer<'_, '_> {
         };
         let prev_tile_distance = tile_distance(step.prev_vertex);
         // Where the glyph is along the line, at the fraction of its segment
-        // it is in the label plane, which the path's height follows.
+        // it is beside in the label plane, which the path's height follows.
+        let t = t.clamp(0.0, 1.0);
         let along_line = prev_tile_distance + (tile_distance(step.current_vertex) - prev_tile_distance) * t;
         Some(PlacedGlyph {
             point,
             height: self.line_height(if forward { along_line } else { -along_line }),
             angle: angle_offset + direction.y.atan2(direction.x),
-            tile_distance: TileDistance { prev_tile_distance, last_segment_viewport_distance: along_segment },
+            tile_distance: TileDistance {
+                prev_tile_distance,
+                last_segment_viewport_distance: along_segment.max(0.0).min(step.segment_length),
+            },
         })
     }
 
@@ -616,33 +686,22 @@ impl LabelPlacer<'_, '_> {
         (!self.occluded).then_some((first, last))
     }
 
-    /// Appends the vertices of the label's glyphs, turned to follow the line
-    /// where `rotate_to_line`. With `keep_upright`, an unflipped label that
-    /// would read upside down, or that its vertical glyphs should replace, is
-    /// left unplaced.
-    fn place_glyphs(
-        &mut self,
-        flip: bool,
-        keep_upright: bool,
-        rotate_to_line: bool,
-        vertices: &mut Vec<SymbolDynamicLayoutVertex>,
-    ) -> Result<(), Unplaced> {
+    /// Places the label's end glyphs in one direction; with `keep_upright` and
+    /// `!flip`, rejects a label that reads upside down or should switch to its
+    /// vertical glyphs.
+    fn place_ends(&mut self, flip: bool, keep_upright: bool) -> Result<LinePlacement, Unplaced> {
         let check_upright = keep_upright && !flip;
-        let mut push = |glyph: PlacedGlyph| {
-            let angle = if rotate_to_line { glyph.angle } else { 0.0 };
-            add_dynamic_attributes(glyph.point, angle, glyph.height, vertices);
-        };
         match self.label.glyph_offsets {
             // A label of glyphs that are all 0x0 has no vertices.
-            [] => {}
+            [] => Ok(LinePlacement::Empty),
             &[offset] => {
                 if check_upright {
                     self.check_segment_upright()?;
                 }
                 let glyph = self.glyph_at(offset, flip).filter(|_| !self.occluded).ok_or(Unplaced::NotEnoughRoom)?;
-                push(glyph);
+                Ok(LinePlacement::Single { glyph, flip })
             }
-            [_, middle @ .., _] => {
+            [_, .., _] => {
                 let (first, last) = self.first_and_last_glyph(flip).ok_or(Unplaced::NotEnoughRoom)?;
                 if check_upright {
                     let label_plane = self.label_plane;
@@ -652,17 +711,57 @@ impl LabelPlacer<'_, '_> {
                     );
                     self.check_upright(first_clip, last_clip)?;
                 }
+                Ok(LinePlacement::Span { first, last, flip })
+            }
+        }
+    }
+
+    /// Decides whether the label lays out unflipped or flipped to stay
+    /// upright, and places its end glyphs. Returns
+    /// [`LineUnplaced::UseVertical`] when `keep_upright` and a label with
+    /// both writing modes sits on a steep line.
+    pub(crate) fn orient(&mut self, keep_upright: bool) -> Result<LinePlacement, LineUnplaced> {
+        match self.place_ends(false, keep_upright) {
+            Ok(placed) => Ok(placed),
+            Err(Unplaced::NeedsFlipping) => match self.place_ends(true, false) {
+                Ok(placed) => Ok(placed),
+                Err(_) => Err(LineUnplaced::NotEnoughRoom),
+            },
+            Err(Unplaced::UseVertical) => Err(LineUnplaced::UseVertical),
+            Err(Unplaced::NotEnoughRoom) => Err(LineUnplaced::NotEnoughRoom),
+        }
+    }
+
+    /// Appends the vertices of the label's glyphs, turned to follow the line
+    /// where `rotate_to_line`, flipping if `keep_upright` finds the unflipped
+    /// label upside down.
+    fn place_glyphs(
+        &mut self,
+        keep_upright: bool,
+        rotate_to_line: bool,
+        vertices: &mut Vec<SymbolDynamicLayoutVertex>,
+    ) -> Result<(), LineUnplaced> {
+        let mut push = |glyph: PlacedGlyph| {
+            let angle = if rotate_to_line { glyph.angle } else { 0.0 };
+            add_dynamic_attributes(glyph.point, angle, glyph.height, vertices);
+        };
+        match self.orient(keep_upright)? {
+            LinePlacement::Empty => {}
+            LinePlacement::Single { glyph, .. } => push(glyph),
+            LinePlacement::Span { first, last, flip } => {
                 push(first);
-                for &offset in middle {
-                    // Between two glyphs that fit, every glyph fits; one that
-                    // rounding puts off the line is hidden.
-                    let glyph = self.glyph_at(offset, flip).unwrap_or(PlacedGlyph {
-                        point: Vec2::NEG_INFINITY,
-                        height: 0.0,
-                        angle: 0.0,
-                        tile_distance: TileDistance::default(),
-                    });
-                    push(glyph);
+                if let [_, middle @ .., _] = self.label.glyph_offsets {
+                    for &offset in middle {
+                        // Between two glyphs that fit, every glyph fits; one that
+                        // rounding puts off the line is hidden.
+                        let glyph = self.glyph_at(offset, flip).unwrap_or(PlacedGlyph {
+                            point: Vec2::NEG_INFINITY,
+                            height: 0.0,
+                            angle: 0.0,
+                            tile_distance: TileDistance::default(),
+                        });
+                        push(glyph);
+                    }
                 }
                 push(last);
             }
@@ -726,6 +825,30 @@ fn project_truncated_segment(
     let unit_back = project(prev_tile + (prev_tile - current_tile).normalize_or_zero());
     let unit_segment = prev - unit_back;
     prev + unit_segment * (min_length / unit_segment.length())
+}
+
+/// `line[index]` in the label plane, projected once per label.
+fn project_vertex(
+    label_plane: &LabelPlaneProjector<'_>,
+    line: &[GeometryCoordinate],
+    projections: &mut [Option<ProjectedPoint>],
+    index: usize,
+) -> ProjectedPoint {
+    *projections[index].get_or_insert_with(|| label_plane.project(tile_point(line[index])))
+}
+
+/// How far past `current` the line offset `side` to the left of the segment
+/// from `prev` meets the line offset to the left of the next segment, toward
+/// `next`: negative where it meets before `current`, on the inside of a turn.
+/// Zero where they meet farther from `current` than either segment is long,
+/// or don't meet, where the line turns back on itself.
+fn join_extension(prev: Vec2, current: Vec2, next: Vec2, side: f32) -> f32 {
+    let (incoming, outgoing) = (current - prev, next - current);
+    let (incoming_direction, outgoing_direction) = (incoming.normalize_or_zero(), outgoing.normalize_or_zero());
+    // `side` times the tangent of half the turn's angle.
+    let extension =
+        -side * incoming_direction.perp_dot(outgoing_direction) / (1.0 + incoming_direction.dot(outgoing_direction));
+    if extension.abs() <= incoming.length().min(outgoing.length()) { extension } else { 0.0 }
 }
 
 fn tile_point(p: GeometryCoordinate) -> Vec2 {
@@ -824,16 +947,12 @@ pub(crate) fn reproject_line_labels(
             continue;
         }
 
-        // The shaders scale the glyphs by the anchor's perspective ratio, so
-        // they are spaced along the line by it too.
-        let camera_to_anchor = anchor.signed_distance_from_camera as f32;
-        let distance_ratio = if alignment.pitch_with_map {
-            camera_to_anchor / camera_to_center
-        } else {
-            camera_to_center / camera_to_anchor
-        };
-        let perspective_ratio = (0.5 + 0.5 * distance_ratio).clamp(0.0, 4.0);
-        let font_size = evaluate_size_for_feature(&sizes, symbol) * perspective_ratio;
+        let font_size = drawn_font_size(
+            evaluate_size_for_feature(&sizes, symbol),
+            alignment.pitch_with_map,
+            anchor.signed_distance_from_camera as f32,
+            camera_to_center,
+        );
         let font_size = if alignment.pitch_with_map {
             font_size * tile_projector.map_aligned_scale_at(&tile_anchor) as f32
         } else {
@@ -841,13 +960,8 @@ pub(crate) fn reproject_line_labels(
         };
 
         let mut label = placer.begin(LineLabel::new(symbol, pools), font_size);
-        let mut place = |flip| label.place_glyphs(flip, alignment.keep_upright, alignment.rotate_with_map, vertices);
-        let placed = match place(false) {
-            Err(Unplaced::NeedsFlipping) => place(true),
-            placed => placed,
-        };
-        if let Err(unplaced) = placed {
-            show_vertical = unplaced == Unplaced::UseVertical;
+        if let Err(unplaced) = label.place_glyphs(alignment.keep_upright, alignment.rotate_with_map, vertices) {
+            show_vertical = unplaced == LineUnplaced::UseVertical;
             hide_glyphs(glyph_count, vertices);
         }
     }
@@ -899,6 +1013,10 @@ mod tests {
             line: PoolRange::extend(&mut pools.lines, line.iter().copied()),
             tile_distances: PoolRange::extend(&mut pools.tile_distances, vertices.iter().map(|v| v.distance(anchor))),
             glyph_offsets: PoolRange::extend(&mut pools.glyph_offsets, glyph_offsets.iter().copied()),
+            glyph_span: [
+                glyph_offsets.first().copied().unwrap_or_default(),
+                glyph_offsets.last().copied().unwrap_or_default(),
+            ],
             start_index: 0,
             angle: 0.0,
             height_offset: 0.0,

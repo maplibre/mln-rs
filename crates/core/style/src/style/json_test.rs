@@ -3,9 +3,10 @@
 
 use std::sync::Arc;
 
-use crate::StyleRegistry;
 use crate::error::{Error, ErrorKind};
+use crate::expression::CubicBezierInterpolator;
 use crate::style::Style;
+use crate::{HostTransitionSettings, StyleRegistry};
 
 const EMPTY_GEOJSON_SOURCE: &str = r#"{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"#;
 const DEM_SOURCE: &str = r#"{"type":"raster-dem","tiles":["https://example.com/dem/{z}/{x}/{y}.png"],"tileSize":256}"#;
@@ -307,22 +308,21 @@ fn the_light_and_the_transition_change_and_reset() {
     assert_eq!(root_property(&style, "light").as_deref(), Some(r#"{"anchor":"viewport","intensity":0.5}"#));
 
     // The host's settings, which the style can't set, outlast its edits.
-    let mut host = style.transition_options();
-    host.enable_placement_transitions = false;
-    host.easing = Some([0.0, 0.0, 0.25, 1.0]);
-    style.apply(crate::Edit::SetTransition(host)).unwrap();
+    let host = HostTransitionSettings {
+        easing: CubicBezierInterpolator::try_new(0.0, 0.0, 0.25, 1.0),
+        placement_transitions: false,
+    };
+    style.apply(crate::Edit::SetHostTransitionSettings(host)).unwrap();
     style.set_root_property_json("transition", r#"{"delay":50,"duration":300}"#).unwrap();
     assert_eq!(root_property(&style, "transition").as_deref(), Some(r#"{"duration":300,"delay":50}"#));
-    assert!(!style.transition_options().enable_placement_transitions);
-    assert_eq!(style.transition_options().easing, host.easing);
+    assert_eq!(style.host_transition_settings(), host);
     assert_fails(style.set_root_property_json("transition", "{"), ErrorKind::InvalidArgument, "not valid JSON");
 
     style.set_root_property_json("light", "null").unwrap();
     style.set_root_property_json("transition", "null").unwrap();
     assert_eq!(root_property(&style, "light"), None);
     assert_eq!(root_property(&style, "transition").as_deref(), Some(r#"{"duration":300}"#));
-    assert!(!style.transition_options().enable_placement_transitions);
-    assert_eq!(style.transition_options().easing, host.easing);
+    assert_eq!(style.host_transition_settings(), host);
 }
 
 #[test]

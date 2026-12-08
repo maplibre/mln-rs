@@ -12,7 +12,7 @@ use crate::layer::{Layer, LayerList, SourceKind};
 use crate::light::Light;
 use crate::member::{Members, Place, is_extension_member};
 use crate::projection::Projection;
-use crate::property::transition::TransitionOptions;
+use crate::property::transition::{HostTransitionSettings, PropertyTransition};
 use crate::registry::StyleRegistry;
 use crate::sky::Sky;
 use crate::source::{Source, SourceList};
@@ -98,7 +98,8 @@ pub struct Style {
     projection: Arc<Projection>,
     /// The root's extension members.
     members: Arc<Members>,
-    transition: TransitionOptions,
+    transition: PropertyTransition,
+    host_transition_settings: HostTransitionSettings,
     /// What the `global-state` expressions read.
     global_state: Arc<GlobalStateMap>,
     /// The defaults that the document's root `state` gives.
@@ -143,7 +144,8 @@ impl Style {
             terrain: None,
             projection: Arc::default(),
             members: Arc::default(),
-            transition: TransitionOptions::default(),
+            transition: PropertyTransition::default(),
+            host_transition_settings: HostTransitionSettings::default(),
             global_state: Arc::default(),
             global_state_defaults: Arc::default(),
             sprites: Arc::from([]),
@@ -261,9 +263,15 @@ impl Style {
         self.font_faces.as_ref()
     }
 
+    /// The style's default transition, its root `transition`.
     #[must_use]
-    pub fn transition_options(&self) -> TransitionOptions {
+    pub fn transition(&self) -> PropertyTransition {
         self.transition
+    }
+
+    #[must_use]
+    pub fn host_transition_settings(&self) -> HostTransitionSettings {
+        self.host_transition_settings
     }
 
     #[must_use]
@@ -447,7 +455,8 @@ impl Style {
                     Arc::make_mut(&mut self.members).set(&name, value);
                 }
             }
-            Edit::SetTransition(options) => self.transition = options,
+            Edit::SetTransition(transition) => self.transition = transition,
+            Edit::SetHostTransitionSettings(settings) => self.host_transition_settings = settings,
             Edit::SetGlobalState { name, value } => self.set_global_state(&name, &value),
             Edit::SetGlobalStateDefaults(defaults) => {
                 self.global_state_defaults = Arc::new(defaults);
@@ -534,6 +543,7 @@ impl Style {
             && Arc::ptr_eq(&self.projection, &other.projection)
             && Arc::ptr_eq(&self.members, &other.members)
             && self.transition == other.transition
+            && self.host_transition_settings == other.host_transition_settings
             && Arc::ptr_eq(&self.global_state, &other.global_state)
             && Arc::ptr_eq(&self.registry, &other.registry)
             && Arc::ptr_eq(&self.json, &other.json)

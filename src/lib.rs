@@ -29,6 +29,37 @@
 //! ([`Runtime::with_registry`]). Lower-level engine-internal layer and source
 //! contracts live in [`layer`] and [`source`].
 //!
+//! [`Runtime::new`] registers every built-in layer and source type. An app
+//! that draws only some of them, such as a browser build that wants a smaller
+//! module, builds its registry from `mln_builtins`' parts instead: the
+//! expression functions and projections, and only the layer and source types
+//! it uses. Only what it registers is linked in.
+//!
+//! ```no_run
+//! use mln_rs::mln_builtins::{layers, sources::VectorSource};
+//! use mln_rs::mln_engine::{RegistryBuilder, register_builtin_projections};
+//! use mln_rs::mln_style::expression::functions::register_builtin_functions;
+//! use mln_rs::{Runtime, RuntimeOptions};
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! # let options = RuntimeOptions::default();
+//! let mut builder = RegistryBuilder::new();
+//! register_builtin_functions(builder.functions_mut())?;
+//! register_builtin_projections(&mut builder)?;
+//! layers::background::register(&mut builder)?;
+//! layers::fill::register(&mut builder)?;
+//! layers::line::register(&mut builder)?;
+//! layers::symbol::register(&mut builder)?;
+//! builder.add_source_type::<VectorSource>()?;
+//! let runtime = Runtime::with_registry(&options, builder.build())?;
+//! # drop(runtime);
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! In the browser, the tile workers' Web Workers build theirs with the same
+//! calls.
+//!
 //! GeoJSON is the `geojson` crate's and feature geometry is `geo_types`'.
 //! Both crates are re-exported.
 //!
@@ -67,6 +98,11 @@
 //! cargo add mln-rs --no-default-features \
 //!     --features metal,vulkan,d3d12,gl,memory-cache
 //! ```
+//!
+//! The `mlt` feature, on by default, decodes the tiles of vector sources
+//! whose `encoding` is `"mlt"`. An app whose styles have none can turn it off
+//! to leave the MLT decoder out of its binary; MLT sources then draw nothing,
+//! and the first MLT tile logs a warning.
 
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]

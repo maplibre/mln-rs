@@ -332,6 +332,9 @@ pub(crate) struct PlacedSymbol {
     /// The x offset of each glyph, or of the icon, in its buffer's
     /// `pools.glyph_offsets`. There are four vertices for each.
     pub(crate) glyph_offsets: PoolRange,
+    /// Along-line extent `[left, right]` of the run's glyph quads relative to
+    /// its anchor, in `ONE_EM` units.
+    pub(crate) glyph_span: [f32; 2],
     /// The index of the run's first vertex.
     pub(crate) start_index: usize,
     pub(crate) angle: f32,

@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ::mln_runtime::{Applied, GeoJsonSourceOptions, LayerInfo, SourceInfo};
-use mln_style::TransitionOptions;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::expression::Functions;
 use mln_style::geo::{LatLng, LatLngBounds};
@@ -15,6 +14,7 @@ use mln_style::source::StyleSourceType;
 use mln_style::sources::{GeoJsonSourceType, ImageSourceType, RasterDemSourceType, RasterSourceType, VectorSourceType};
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::{RasterEncoding, Scheme, VectorEncoding};
+use mln_style::{HostTransitionSettings, PropertyTransition};
 
 use crate::buffer::LentText;
 use crate::completion::{self, CompletionValue, PendingCompletion, Plain};
@@ -1362,7 +1362,9 @@ pub(crate) unsafe extern "C" fn mln_map_get_style_root_property(
 
 // MARK: - Transitions
 
-fn transition_options(options: &mln_style_transition_options) -> Result<TransitionOptions, Error> {
+fn transition_options(
+    options: &mln_style_transition_options,
+) -> Result<(PropertyTransition, HostTransitionSettings), Error> {
     let fields =
         abi::Fields::new(options.fields, KNOWN_STYLE_TRANSITION_OPTION_FIELDS, "mln_style_transition_options.fields")?;
     let duration = fields
@@ -1373,29 +1375,32 @@ fn transition_options(options: &mln_style_transition_options) -> Result<Transiti
         .get(MLN_STYLE_TRANSITION_OPTION_DELAY, options.delay_ms)
         .map(|delay| abi::duration_ms(delay, "transition delay_ms"))
         .transpose()?;
-    let placement = fields
+    let placement_transitions = fields
         .get(MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS, options.enable_placement_transitions)
         .unwrap_or(true);
     let easing = fields
         .get(MLN_STYLE_TRANSITION_OPTION_EASING, options.easing)
         .map(|easing| abi::unit_bezier(easing, "transition easing"))
         .transpose()?;
-    Ok(TransitionOptions { easing, ..TransitionOptions::new(duration, delay, placement) })
+    Ok((PropertyTransition { duration, delay }, HostTransitionSettings { easing, placement_transitions }))
 }
 
-fn from_transition_options(options: TransitionOptions) -> mln_style_transition_options {
+fn from_transition_options(
+    (transition, host): (PropertyTransition, HostTransitionSettings),
+) -> mln_style_transition_options {
     let milliseconds = |duration: Duration| duration.as_nanos() as f64 / 1e6;
     mln_style_transition_options {
         size: size_of::<mln_style_transition_options>() as u32,
         // The style always holds whether placements fade.
         fields: MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS
-            | options.duration.map_or(0, |_| MLN_STYLE_TRANSITION_OPTION_DURATION)
-            | options.delay.map_or(0, |_| MLN_STYLE_TRANSITION_OPTION_DELAY)
-            | options.easing.map_or(0, |_| MLN_STYLE_TRANSITION_OPTION_EASING),
-        duration_ms: options.duration.map_or(0.0, milliseconds),
-        delay_ms: options.delay.map_or(0.0, milliseconds),
-        enable_placement_transitions: options.enable_placement_transitions,
-        easing: options.easing.map_or(mln_unit_bezier { x1: 0.0, y1: 0.0, x2: 0.0, y2: 0.0 }, |[x1, y1, x2, y2]| {
+            | transition.duration.map_or(0, |_| MLN_STYLE_TRANSITION_OPTION_DURATION)
+            | transition.delay.map_or(0, |_| MLN_STYLE_TRANSITION_OPTION_DELAY)
+            | host.easing.map_or(0, |_| MLN_STYLE_TRANSITION_OPTION_EASING),
+        duration_ms: transition.duration.map_or(0.0, milliseconds),
+        delay_ms: transition.delay.map_or(0.0, milliseconds),
+        enable_placement_transitions: host.placement_transitions,
+        easing: host.easing.map_or(mln_unit_bezier { x1: 0.0, y1: 0.0, x2: 0.0, y2: 0.0 }, |easing| {
+            let [x1, y1, x2, y2] = easing.into();
             mln_unit_bezier { x1, y1, x2, y2 }
         }),
     }
@@ -1423,8 +1428,8 @@ pub(crate) unsafe extern "C" fn mln_map_set_style_transition_options(
         // hold.
         // SAFETY: the caller's contract.
         unsafe {
-            command_with(map, completion, transition_options(&options), |map, options| {
-                map.set_style_transition_options(options)
+            command_with(map, completion, transition_options(&options), |map, (transition, host)| {
+                map.set_style_transition_options(transition, host)
             })
         }
     })

@@ -38,8 +38,9 @@ uniform_block! {
         pub gapwidth_t: f32,
         pub offset_t: f32,
         pub width_t: f32,
+        /// The rows of the tile's color ramp.
+        pub ramp_height: f32,
         pub pad1: f32,
-        pub pad2: f32,
     }
 }
 
@@ -103,7 +104,8 @@ uniform_block! {
         /// The height of the bucket's dash atlas, where the dash array differs
         /// by feature: the shaders then read the patterns from an attribute.
         pub atlas_height: f32,
-        pub pad2: f32,
+        /// The rows of the tile's color ramp, under dashes over a gradient.
+        pub ramp_height: f32,
     }
 }
 

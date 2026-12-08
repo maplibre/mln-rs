@@ -10,14 +10,18 @@ use mln_style::feature::{GeometryTileFeature, Identifier};
 use mln_style::geometry::FeatureType;
 use proptest::prelude::*;
 
-use crate::tile::{MltTile, MvtTile, TileData, TileError};
+#[cfg(feature = "mlt")]
+use crate::tile::MltTile;
+use crate::tile::{MvtTile, TileData, TileError};
 
 fn read_file(path: &str) -> Vec<u8> {
     std::fs::read(Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("testdata").join(path)).unwrap()
 }
 
 pub(crate) static MVT: LazyLock<Vec<u8>> = LazyLock::new(|| read_file("test/fixtures/map/issue12432/0-0-0.mvt"));
+#[cfg(feature = "mlt")]
 static MLT: LazyLock<Vec<u8>> = LazyLock::new(|| read_file("test/fixtures/map/issue12432/0-0-0.mlt"));
+#[cfg(feature = "mlt")]
 static MLT_FAST_PFOR: LazyLock<Vec<u8>> =
     LazyLock::new(|| read_file("test/fixtures/map/issue12432/0-0-0-fastpfor.mlt"));
 
@@ -185,14 +189,17 @@ fn values_are_found_by_key_name() {
 /// come in (MVT's sorted), and their features' ids and properties.
 #[test]
 fn fixtures_read_their_layers_and_features() {
-    let cases = [
-        (TileData::Mvt(MvtTile::new(Arc::new(MVT.clone()))), ["admin", "water"]),
+    #[cfg_attr(not(feature = "mlt"), expect(unused_mut, reason = "only MLT adds cases"))]
+    let mut cases = vec![(TileData::Mvt(MvtTile::new(Arc::new(MVT.clone()))), ["admin", "water"])];
+    #[cfg(feature = "mlt")]
+    cases.extend([
         (TileData::Mlt(MltTile::new(Arc::new(MLT.clone()))), ["water", "admin"]),
         (TileData::Mlt(MltTile::new(Arc::new(MLT_FAST_PFOR.clone()))), ["water", "admin"]),
-    ];
+    ]);
     for (i, (data, layer_names)) in cases.into_iter().enumerate() {
         let names = match &data {
             TileData::Mvt(tile) => tile.layer_names().unwrap(),
+            #[cfg(feature = "mlt")]
             TileData::Mlt(tile) => tile.layer_names(),
             _ => unreachable!(),
         };
@@ -255,6 +262,7 @@ proptest! {
         read_all(&TileData::Mvt(tile));
     }
 
+    #[cfg(feature = "mlt")]
     #[test]
     fn mutated_mlt_tiles_do_not_panic(mutation in mutation(8), fast_pfor in any::<bool>()) {
         let fixture: &[u8] = if fast_pfor { &MLT_FAST_PFOR } else { &MLT };

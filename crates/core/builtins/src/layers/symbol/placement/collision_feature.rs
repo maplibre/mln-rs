@@ -30,12 +30,35 @@ impl CollisionBox {
     }
 }
 
+/// How a feature's collision shapes are represented.
+#[derive(Clone, Copy, Debug, PartialEq, mln_wire::Wire)]
+pub(crate) enum LineCollision {
+    /// Not along a line: `boxes` holds a single box around the anchor.
+    None,
+    /// Pre-built circles along the line in `boxes`, for a label centred on
+    /// its anchor with no line offset, whose unflipped and flipped spans
+    /// match.
+    Prebuilt,
+    /// Circles built at placement time along the label's projected glyph
+    /// path, each with this `radius` in tile units. Used when the label is
+    /// off-centre along its line or has a line offset, so its span depends
+    /// on the view's flip or offset path.
+    AlongPath { radius: f32 },
+}
+
 #[derive(Clone, Debug, mln_wire::Wire)]
 pub(crate) struct CollisionFeature {
     /// The feature's boxes, in its bucket's `SymbolInstancePools`.
     pub(crate) boxes: PoolRange,
     pub(crate) indexed_feature: IndexedSubfeature,
-    pub(crate) along_line: bool,
+    pub(crate) line_collision: LineCollision,
+}
+
+impl CollisionFeature {
+    #[must_use]
+    pub(crate) fn along_line(&self) -> bool {
+        self.line_collision != LineCollision::None
+    }
 }
 
 /// How a label's shaped box is sized and placed as its collision box.
@@ -58,6 +81,8 @@ pub(crate) struct AlongLine<'a> {
     /// label's ends for the labels that grow as a pitched map shows them
     /// farther away.
     pub(crate) overscaling: f32,
+    /// `text-offset` / `text-radial-offset`, in `ONE_EM` units.
+    pub(crate) offset: [f32; 2],
 }
 
 impl CollisionFeature {
@@ -114,26 +139,38 @@ impl CollisionFeature {
         indexed_feature: &IndexedSubfeature,
         pool: &mut Vec<CollisionBox>,
     ) -> Self {
-        let boxes = match (label, along_line) {
-            (None, _) => PoolRange::at_end(pool),
+        let (boxes, line_collision) = match (label, along_line) {
+            (None, Some(_)) => (PoolRange::at_end(pool), LineCollision::Prebuilt),
+            (None, None) => (PoolRange::at_end(pool), LineCollision::None),
             (Some(label), Some(along_line)) => {
                 let size = label.max - label.min;
                 if size.y > 0.0 {
                     let diameter = size.y.max(10.0 * layout.scale);
-                    PoolRange::extend(pool, line_circles(along_line, anchor, size.x, diameter))
+                    let centered = along_line.offset == [0.0, 0.0] && (label.min.x + label.max.x).abs() <= 1e-3;
+                    if centered {
+                        (
+                            PoolRange::extend(pool, line_circles(along_line, anchor, size.x, diameter)),
+                            LineCollision::Prebuilt,
+                        )
+                    } else {
+                        (PoolRange::at_end(pool), LineCollision::AlongPath { radius: diameter / 2.0 })
+                    }
                 } else {
-                    PoolRange::at_end(pool)
+                    (PoolRange::at_end(pool), LineCollision::Prebuilt)
                 }
             }
             (Some(label), None) => {
                 let label = if layout.rotate == 0.0 { label } else { label.rotated_envelope(deg2radf(layout.rotate)) };
-                PoolRange::extend(
-                    pool,
-                    [CollisionBox::new(anchor.point, label.min.x, label.min.y, label.max.x, label.max.y, 0.0)],
+                (
+                    PoolRange::extend(
+                        pool,
+                        [CollisionBox::new(anchor.point, label.min.x, label.min.y, label.max.x, label.max.y, 0.0)],
+                    ),
+                    LineCollision::None,
                 )
             }
         };
-        CollisionFeature { boxes, indexed_feature: indexed_feature.clone(), along_line: along_line.is_some() }
+        CollisionFeature { boxes, indexed_feature: indexed_feature.clone(), line_collision }
     }
 }
 
@@ -186,7 +223,7 @@ fn line_circles<'a>(
     length: f32,
     diameter: f32,
 ) -> impl Iterator<Item = CollisionBox> + 'a {
-    let AlongLine { line, overscaling } = along_line;
+    let AlongLine { line, overscaling, .. } = along_line;
     let radius = diameter / 2.0;
     let label_circles = ((length / radius).floor() as i32).max(1);
     // Overscaled tiles get more padding circles, slowly, to keep their cost
@@ -250,7 +287,8 @@ mod tests {
     fn line_circles_cover_the_label_and_space_out_beyond_it() {
         let line = [Point::new(0, 0), Point::new(100, 0)];
         let anchor = Anchor::new(50.0, 0.0, 0.0, Some(0));
-        let circles: Vec<_> = line_circles(AlongLine { line: &line, overscaling: 1.0 }, &anchor, 20.0, 10.0).collect();
+        let circles: Vec<_> =
+            line_circles(AlongLine { line: &line, overscaling: 1.0, offset: [0.0; 2] }, &anchor, 20.0, 10.0).collect();
 
         let centers: Vec<_> = circles.iter().map(|circle| circle.anchor.x.round()).collect();
         assert_eq!(centers, [25.0, 35.0, 45.0, 50.0, 55.0, 60.0, 65.0, 75.0]);
@@ -263,14 +301,14 @@ mod tests {
     fn line_circles_stop_at_the_line_ends() {
         let line = [Point::new(0, 0), Point::new(58, 0)];
         let anchor = Anchor::new(50.0, 0.0, 0.0, Some(0));
-        let circles = line_circles(AlongLine { line: &line, overscaling: 1.0 }, &anchor, 20.0, 10.0);
+        let circles = line_circles(AlongLine { line: &line, overscaling: 1.0, offset: [0.0; 2] }, &anchor, 20.0, 10.0);
         assert_eq!(circles.map(|circle| circle.anchor.x.round()).collect::<Vec<_>>(), [25.0, 35.0, 45.0, 50.0, 55.0]);
 
         // The circles reach back only to the first vertex an eighth of the
         // label's length before its start.
         let line = [Point::new(0, 0), Point::new(40, 0), Point::new(100, 0)];
         let anchor = Anchor::new(50.0, 0.0, 0.0, Some(1));
-        let circles = line_circles(AlongLine { line: &line, overscaling: 1.0 }, &anchor, 20.0, 10.0);
+        let circles = line_circles(AlongLine { line: &line, overscaling: 1.0, offset: [0.0; 2] }, &anchor, 20.0, 10.0);
         assert_eq!(
             circles.map(|circle| circle.anchor.x.round()).collect::<Vec<_>>(),
             [45.0, 50.0, 55.0, 60.0, 65.0, 75.0]
@@ -278,6 +316,66 @@ mod tests {
 
         // Not even the label reaches back to the line's start.
         let anchor = Anchor::new(4.0, 0.0, 0.0, Some(0));
-        assert_eq!(line_circles(AlongLine { line: &line, overscaling: 1.0 }, &anchor, 20.0, 10.0).count(), 0);
+        assert_eq!(
+            line_circles(AlongLine { line: &line, overscaling: 1.0, offset: [0.0; 2] }, &anchor, 20.0, 10.0).count(),
+            0
+        );
+    }
+
+    #[test]
+    fn off_centre_or_offset_line_labels_use_along_path_collision() {
+        use std::sync::Arc;
+
+        use mln_engine::placement::Overlap;
+        use mln_engine::text::glyph::Bounds;
+
+        let line = [Point::new(0, 0), Point::new(100, 0)];
+        let layout = BoxLayout { scale: 1.0, padding: Padding::uniform(2.0), rotate: 0.0 };
+        let indexed = IndexedSubfeature {
+            index: 0,
+            source_layer_name: Arc::from(""),
+            bucket_leader_id: Arc::from(""),
+            sort_index: 0,
+            bucket_instance_id: 0,
+            collision_group_id: 0,
+            overlap_mode: Overlap::Never,
+            stands_at: None,
+        };
+        let shaping = |left: f32, right: f32| Shaping {
+            bounds: Bounds { left, top: -12.0, right, bottom: 12.0 },
+            ..Shaping::default()
+        };
+
+        let cases = [
+            ("centred un-offset", Anchor::new(50.0, 0.0, 0.0, Some(0)), -20.0, 20.0, [0.0, 0.0], false),
+            ("left-anchored", Anchor::new(50.0, 0.0, 0.0, Some(0)), 0.0, 40.0, [0.0, 0.0], true),
+            ("right-anchored", Anchor::new(50.0, 0.0, 0.0, Some(0)), -40.0, 0.0, [0.0, 0.0], true),
+            ("x-offset", Anchor::new(50.0, 0.0, 0.0, Some(0)), -10.0, 30.0, [10.0, 0.0], true),
+            ("y-offset", Anchor::new(50.0, 0.0, 0.0, Some(0)), -20.0, 20.0, [0.0, 12.0], true),
+            // Left-anchored shifted back by half-length cancels bounds.left + bounds.right,
+            // but line_offset.x does not mirror on flip so it still needs AlongPath.
+            ("cancelling x-offset", Anchor::new(50.0, 0.0, 0.0, Some(0)), -20.0, 20.0, [-20.0, 0.0], true),
+            // Anchor right at line start: Prebuilt would emit 0 circles, AlongPath still keeps its radius.
+            ("left-anchored at line start", Anchor::new(0.0, 0.0, 0.0, Some(0)), 0.0, 40.0, [0.0, 0.0], true),
+        ];
+
+        for (case, anchor, left, right, offset, expect_along_path) in cases {
+            let mut pool = Vec::new();
+            let feature = CollisionFeature::new_text(
+                &anchor,
+                &shaping(left, right),
+                Some(AlongLine { line: &line, overscaling: 1.0, offset }),
+                &layout,
+                &indexed,
+                &mut pool,
+            );
+            if expect_along_path {
+                assert_eq!(feature.line_collision, LineCollision::AlongPath { radius: 14.0 }, "{case}");
+                assert!(pool.is_empty(), "{case}: AlongPath should not populate pre-built boxes");
+            } else {
+                assert_eq!(feature.line_collision, LineCollision::Prebuilt, "{case}");
+                assert!(!pool.is_empty(), "{case}: Prebuilt should populate pre-built boxes");
+            }
+        }
     }
 }

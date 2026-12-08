@@ -15,8 +15,8 @@ use mln_gfx::window::raw_window_handle::{
     Win32WindowHandle, WindowHandle, WindowsDisplayHandle,
 };
 use mln_runtime::{
-    AttachOptions, BackendType, DemandMode, Device, DeviceOptions, ErrorKind, FrameDemand, FrameDisposition,
-    FrameResult, Map, MapOptions, RenderTarget, Runtime, Surface,
+    AttachOptions, BackendType, DemandMode, DemandOrigin, Device, DeviceOptions, ErrorKind, FrameDemand,
+    FrameDisposition, FrameResult, Map, MapOptions, RenderTarget, Runtime, Surface,
 };
 use mln_style::size::Size;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -160,7 +160,7 @@ fn map(runtime: &Runtime) -> Map {
 fn frame(session: &Session, token: u64) -> FrameResult {
     session.demand_frame(FrameDemand::new(DemandMode::Force, token)).unwrap();
     let result = session.take_one();
-    assert_eq!(Some(token), result.token);
+    assert_eq!(DemandOrigin::Host(token), result.origin);
     result
 }
 

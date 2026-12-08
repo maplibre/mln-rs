@@ -30,10 +30,11 @@ use mln_gfx::cull_face_mode::CullFaceMode;
 use mln_gfx::frame::FrameTarget as _;
 use mln_gfx::gfx_types::{AttributeDataType, DrawModeType};
 use mln_gfx::gpu::{
-    BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, ColorAttachment, DepthState,
-    DepthStencilAttachment, Draw, DynamicState, FixedState, GeometryDesc, GeometryId, Gpu as _, LoadOp, PassDesc,
-    PipelineDesc, ResourceId, Scissor, ShaderId, StencilState, StoreOp, TargetFormats, TextureDesc, TextureFormat,
-    TextureId, TextureRegion, TextureUsage, VertexAttribute, VertexBufferLayout, VertexStep,
+    BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, BufferSlice, BufferUsage, ColorAttachment,
+    DepthState, DepthStencilAttachment, Draw, DynamicState, FixedState, GeometryDesc, GeometryId, Gpu as _, LoadOp,
+    PassDesc, PipelineDesc, ResourceId, Scissor, ShaderId, StencilState, StoreOp, TargetFormats, TextureDesc,
+    TextureFormat, TextureId, TextureRegion, TextureUsage, VertexAttribute, VertexBufferBinding, VertexBufferLayout,
+    VertexStep,
 };
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::bindings::{BufferBinding, PROJECTION_ID};
@@ -230,8 +231,10 @@ impl Scene {
         let geometry = gpu
             .create_geometry(&GeometryDesc {
                 shader,
-                layouts: &layouts,
-                vertex_buffers: &[(vertices, 0)],
+                vertex_buffers: &[VertexBufferBinding {
+                    layout: &layouts[0],
+                    slice: BufferSlice { buffer: vertices, offset: 0 },
+                }],
                 index_buffer: indexes,
             })
             .expect("geometry");

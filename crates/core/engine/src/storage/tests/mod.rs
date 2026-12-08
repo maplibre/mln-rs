@@ -146,9 +146,10 @@ impl Drop for TempPath {
 /// errors.
 type Watch = Box<dyn Fn(&str) + Send>;
 
-static WATCH: Mutex<Option<Watch>> = Mutex::new(None);
+/// The process's watches, each with the id its guard removes it by.
+static WATCHES: Mutex<Vec<(usize, Watch)>> = Mutex::new(Vec::new());
 
-/// Hands the library's warnings and errors to the process's [`watch`].
+/// Hands the library's warnings and errors to the process's [`watch`]es.
 struct Watcher;
 
 impl<S: Subscriber> Layer<S> for Watcher {
@@ -162,7 +163,7 @@ impl<S: Subscriber> Layer<S> for Watcher {
             use std::fmt::Write as _;
             let _ = write!(message, " {}={value:?}", field.name());
         });
-        if let Some(watch) = WATCH.lock().as_ref() {
+        for (_, watch) in WATCHES.lock().iter() {
             watch(&message);
         }
     }
@@ -170,19 +171,21 @@ impl<S: Subscriber> Layer<S> for Watcher {
 
 /// Hands the rendered fields of every thread's warnings and errors to
 /// `watch` until the guard drops, for a test of work on a thread it doesn't
-/// own.
+/// own. It sees the records of the tests that share its process too.
 pub(crate) fn watch(watch: impl Fn(&str) + Send + 'static) -> impl Drop {
-    struct Unwatch;
+    struct Unwatch(usize);
     impl Drop for Unwatch {
         fn drop(&mut self) {
-            WATCH.lock().take();
+            WATCHES.lock().retain(|(id, _)| *id != self.0);
         }
     }
+    static NEXT_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     static INSTALL: Once = Once::new();
     INSTALL.call_once(|| {
         tracing::subscriber::set_global_default(tracing_subscriber::registry().with(Watcher))
             .expect("the test binary has no other global subscriber");
     });
-    *WATCH.lock() = Some(Box::new(watch));
-    Unwatch
+    let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    WATCHES.lock().push((id, Box::new(watch)));
+    Unwatch(id)
 }

@@ -16,7 +16,8 @@ use super::tests::{
 };
 use super::*;
 use crate::generated::types::{
-    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_UNSUPPORTED, mln_completion_result, mln_map, mln_runtime,
+    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_UNSUPPORTED, mln_completion_result, mln_map,
+    mln_runtime,
 };
 use crate::map::mln_map_set_style_json;
 use crate::map::tests::{create_map, options, release_map, view};
@@ -189,7 +190,7 @@ fn wait_for_paced_frame(session: mln_render_session, generation: u64) {
     loop {
         let seen = frame_wakes();
         for result in drain(session) {
-            assert_eq!(result.token, 0, "only the pacing demands frames");
+            assert_eq!(result.token, PACED_TOKEN, "only the pacing demands frames");
             if result.disposition == MLN_RENDER_RESULT_RENDERED && result.map_update_generation >= generation {
                 return;
             }

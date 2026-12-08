@@ -6,7 +6,7 @@ use std::sync::Arc;
 use httpmock::MockServer;
 use parking_lot::Mutex;
 
-use super::answer;
+use super::{answer, watch};
 use crate::storage::chrono::{Timestamp, now, rfc1123};
 use crate::storage::file_source::FileSourceExt as _;
 use crate::storage::http_file_source::{HTTPFileSource, HttpTransport, Transfer, TransferRequest, same_origin};
@@ -107,18 +107,22 @@ fn a_dropped_request_is_not_answered() {
     assert_eq!(vec![("kept", Some(Arc::new(b"Hello World!".to_vec())))], answers);
 }
 
+/// A server that honours `Range` sends the range's bytes, and one that
+/// ignores it sends the whole resource.
 #[test]
 fn a_range_request_returns_its_bytes() {
-    let server = MockServer::start();
-    server.mock(|when, then| {
-        when.method("GET").path("/test").header("Range", "bytes=3-8");
-        then.status(206).header("Content-Range", "bytes 3-8/12").body("lo Wor");
-    });
-    let mut resource = Resource::new(Kind::Unknown, server.url("/test"));
-    resource.data_range = Some((3, 8));
+    for (status, body) in [(206, "lo Wor"), (200, "Hello World!")] {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method("GET").path("/test").header("Range", "bytes=3-8");
+            then.status(status).body(body);
+        });
+        let mut resource = Resource::new(Kind::Unknown, server.url("/test"));
+        resource.data_range = Some((3, 8));
 
-    let res = answer(&http_file_source(), &resource);
-    assert_eq!((None, b"lo Wor".as_slice()), (res.error.clone(), data(&res)));
+        let res = answer(&http_file_source(), &resource);
+        assert_eq!((None, b"lo Wor".as_slice()), (res.error.clone(), data(&res)), "{status}");
+    }
 }
 
 #[test]
@@ -263,6 +267,32 @@ fn a_hosts_accept_replaces_a_tiles() {
     assert_eq!(None, res.error);
     assert_eq!(b"custom", data(&res));
     custom.assert_calls(1);
+}
+
+/// The platform's transport hands the file source the response's
+/// `Content-Type`, which it warns of on the thread the transfer ends on.
+#[test]
+fn a_tile_served_as_the_other_vector_format_warns_over_the_default_transport() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method("GET").path("/tile.mlt");
+        then.status(200).header("Content-Type", "application/x-protobuf").body("tile");
+    });
+    let url = server.url("/tile.mlt");
+    let (warned, warnings) = std::sync::mpsc::channel();
+    let _unwatch = watch({
+        let url = url.clone();
+        move |fields| {
+            if fields.contains("content type isn't the tileset's tile format") && fields.contains(&url) {
+                let _ = warned.send(());
+            }
+        }
+    });
+
+    let res = answer(&http_file_source(), &mlt_tile(&url));
+    assert_eq!(None, res.error);
+    // The warning comes before the answer.
+    assert_eq!(1, warnings.try_iter().count());
 }
 
 #[test]

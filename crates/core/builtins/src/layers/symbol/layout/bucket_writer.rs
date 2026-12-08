@@ -19,7 +19,7 @@ use crate::layers::symbol::bucket::{
     Buffer, PaintProperties, PlacedSymbol, QuadCorner, SymbolBucket, SymbolBucketState, SymbolBucketStyle,
     SymbolLayoutFlags, SymbolSizeBinder, max_height_offset,
 };
-use crate::layers::symbol::feature::SymbolFeature;
+use crate::layers::symbol::feature::{SymbolFeature, VerticalText};
 use crate::layers::symbol::instance::{Justification, LaidOutSymbol, SymbolInstance, WritingMode};
 use crate::layers::symbol::pool::PoolRange;
 use crate::layers::symbol::quads::SymbolQuad;
@@ -145,9 +145,18 @@ impl BucketWriter<'_> {
             let tile_distances = PoolRange::extend(&mut buffer.pools.tile_distances, distances);
             let line = PoolRange::extend(&mut buffer.pools.lines, quads.line.iter().copied());
 
-            let mut section = None;
-            let mut populate_section = |section: usize, length: usize| {
-                let section = section_options_to_value(&formatted_text.sections()[section]);
+            // A label laid out vertically can have sections of its own:
+            // font faces shape its upright and sideways runs apart.
+            let vertical_sections = match feature.vertical_text.as_deref() {
+                Some(VerticalText::Shaped(vertical)) => vertical.sections(),
+                _ => formatted_text.sections(),
+            };
+            let mut section: Option<&SectionOptions> = None;
+            let mut populate_section = |section: Option<&SectionOptions>, length: usize| {
+                let section = section.map_or_else(
+                    || Value::Object(mln_style::expression::value::ObjectType::new()),
+                    section_options_to_value,
+                );
                 for binders in paint_properties.values_mut() {
                     binders.text_binders.populate(
                         feature,
@@ -162,15 +171,17 @@ impl BucketWriter<'_> {
                 }
             };
             let mut add = |run_quads: &[SymbolQuad], writing_modes| {
+                let sections =
+                    if writing_modes == WritingMode::Vertical { vertical_sections } else { formatted_text.sections() };
                 let info = run(size, text_offset, writing_modes, line, tile_distances, false);
                 add_run(buffer, &info, run_quads, |quad, length| {
-                    if *section_overrides {
+                    if *section_overrides && let Some(current) = sections.get(quad.section_index) {
                         if let Some(previous) = section
-                            && previous != quad.section_index
+                            && !std::ptr::eq(previous, current)
                         {
-                            populate_section(previous, length);
+                            populate_section(Some(previous), length);
                         }
-                        section = Some(quad.section_index);
+                        section = Some(current);
                     }
                 })
             };
@@ -189,7 +200,7 @@ impl BucketWriter<'_> {
                 text.runs.vertical = Some(add(&quads.vertical, WritingMode::Vertical));
             }
             let length = buffer.attribute_data.len();
-            populate_section(section.unwrap_or(0), length);
+            populate_section(section.or_else(|| formatted_text.sections().first()), length);
         }
         symbol
     }
@@ -206,12 +217,17 @@ fn add_run(
 ) -> u32 {
     let mut glyph_offsets = PoolRange::at_end(&buffer.pools.glyph_offsets);
     let mut start_index = None;
+    let (mut min_x, mut max_x) = (f32::INFINITY, f32::NEG_INFINITY);
     for quad in quads {
         before_quad(quad, buffer.attribute_data.len());
         let index = add_quad(buffer, run, quad);
         start_index.get_or_insert(index);
-        glyph_offsets.push(&mut buffer.pools.glyph_offsets, quad.glyph_offset.x);
+        let x = quad.glyph_offset.x;
+        min_x = min_x.min(x + quad.tl.x.min(quad.tr.x).min(quad.bl.x).min(quad.br.x));
+        max_x = max_x.max(x + quad.tl.x.max(quad.tr.x).max(quad.bl.x).max(quad.br.x));
+        glyph_offsets.push(&mut buffer.pools.glyph_offsets, x);
     }
+    let glyph_span = if min_x <= max_x { [min_x, max_x] } else { [0.0, 0.0] };
     buffer.placed_symbols.push(PlacedSymbol {
         anchor_point: run.anchor.point,
         segment: run.anchor.segment.unwrap_or(0),
@@ -222,6 +238,7 @@ fn add_run(
         line: run.line,
         tile_distances: run.tile_distances,
         glyph_offsets,
+        glyph_span,
         start_index: start_index.unwrap_or(0),
         angle: run.angle,
         height_offset: run.height_offset,

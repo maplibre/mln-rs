@@ -214,7 +214,7 @@ pub(crate) mod input {
     use crate::layer::layer_drawing::MadeFrom;
     use crate::layer::layer_type::{self, ErasedEvaluatedLayer, ErasedLayout};
     use crate::layer::layout::{Layout, LayoutParameters};
-    use crate::render::pass::RenderPass;
+    use crate::render::pass::Passes;
     use crate::source::GeometryTiles;
     use crate::source::kind::Deliver;
     use crate::tile_store::contents::{Contents, GeometryContents};
@@ -287,11 +287,11 @@ pub(crate) mod input {
 
         /// The passes that `data` was laid out to draw in, which its layer
         /// draws in too; none for data that isn't laid out.
-        fn passes(_data: <Self as TileInput<T>>::Data<'_>) -> RenderPass
+        fn passes(_data: <Self as TileInput<T>>::Data<'_>) -> Passes
         where
             Self: TileInput<T>,
         {
-            RenderPass::NONE
+            Passes::EMPTY
         }
     }
 
@@ -341,8 +341,8 @@ pub(crate) mod input {
             data.layer.style.id == layer_id
         }
 
-        fn passes(data: <Self as TileInput<T>>::Data<'_>) -> RenderPass {
-            RenderPass(data.layer.render_passes)
+        fn passes(data: <Self as TileInput<T>>::Data<'_>) -> Passes {
+            data.layer.render_passes
         }
     }
 

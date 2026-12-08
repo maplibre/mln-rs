@@ -8,7 +8,9 @@ use glow::HasContext;
 use mln_gfx::frame::{FrameImage, FrameTarget, Handoff};
 use mln_gfx::gpu::{GpuError, TargetFormats, TextureDesc, TextureId, TextureUsage};
 use mln_gfx::ring::{self, RingBackend, RingTextures};
-use mln_gfx::{ConsumerSync, DepthStencilFormat, DepthStencilFormats, Error, GpuSync, Size, SyncKind, SyncKinds};
+use mln_gfx::{
+    ConsumerSync, DepthStencilFormat, DepthStencilFormats, Error, GpuSync, Size, SyncKind, SyncKinds, SyncPlan,
+};
 
 use crate::device::SurfaceSwap;
 use crate::frame_image::{COLOR, DEPTH_STENCIL, FrameImports, default_framebuffer};
@@ -29,13 +31,13 @@ pub struct BorrowedTextures {
 }
 
 impl BorrowedTextures {
-    /// The kinds of sync with which the host can wait for a frame (the
-    /// producer's) and the target for the host's reads (the consumer's): a
-    /// fence in the share group, or a finished frame.
+    /// The kinds of sync with which the host can wait for a frame and the
+    /// target for the host's reads: a fence in the share group, or a
+    /// finished frame.
     #[must_use]
-    pub fn sync_kinds() -> (SyncKinds, SyncKinds) {
+    pub fn sync_kinds() -> SyncPlan {
         let kinds = SyncKinds::of(&[SyncKind::CpuComplete, SyncKind::OpenGlFence]);
-        (kinds, kinds)
+        SyncPlan { producer: kinds, consumer: kinds }
     }
 
     /// The formats of the depth textures that frames draw into, which
@@ -122,7 +124,7 @@ impl RingBackend for GlRing {
     /// producer kind the target can't hand over, and when `textures` fails
     /// validation.
     fn new(_backend: &mut RendererBackend, textures: &BorrowedTextures, producer: SyncKind) -> Result<Self, Error> {
-        if !BorrowedTextures::sync_kinds().0.contains(producer) {
+        if !BorrowedTextures::sync_kinds().producer.contains(producer) {
             return Err(Error::unsupported(format!("an OpenGL target hands frames over with no {producer:?}")));
         }
         textures.check()?;

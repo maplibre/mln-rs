@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use mln_engine::RenderMode;
 use mln_runtime::{
     AttachOptions, BackendType, Completion, DemandMode, Device, DeviceOptions, Driver, DriverWork, FrameDemand,
-    FrameDisposition, Map, RenderSession, RenderTarget, Surface, SurfaceOverlay,
+    FrameDisposition, Map, RenderSession, RenderTarget, ServiceOutcome, Surface, SurfaceOverlay,
 };
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::error::Error;
@@ -213,10 +213,18 @@ impl WindowSurfaces {
     }
 }
 
+/// Runs `driver`'s work that is ready. Fails once its session ended.
+fn service(driver: &DriverWork) -> Result<(), Error> {
+    match driver.service()? {
+        ServiceOutcome::Ran => Ok(()),
+        ServiceOutcome::Ended => Err(Error::invalid_state("the render session ended")),
+    }
+}
+
 /// Services `driver` until `completion` completes, and returns its result.
 fn serviced<T: Send + 'static>(driver: &DriverWork, completion: Completion<T>) -> Result<T, Error> {
     while !completion.is_complete() {
-        driver.service()?;
+        service(driver)?;
         if !completion.is_complete() {
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -293,7 +301,7 @@ impl WindowSession {
 
     /// Runs the session's work that is ready: its frames among it.
     pub(crate) fn service(&self) -> Result<(), Error> {
-        self.driver.service()
+        service(&self.driver)
     }
 
     /// The GPU and how the map renders on it, for the status line. OpenGL
@@ -350,7 +358,7 @@ pub(crate) fn read_offscreen(
         mode = DemandMode::WaitForUpdate;
         let mut results = Vec::new();
         while results.is_empty() && Instant::now() < deadline {
-            driver.service()?;
+            service(&driver)?;
             results = session.drain_frame_results()?;
             if results.is_empty() {
                 std::thread::sleep(Duration::from_millis(1));

@@ -2,6 +2,7 @@ use mln_engine::layer::binders::LayerBinders;
 use mln_engine::layer::{Bucket as _, BucketGeometry, Upload, bucket_indexes};
 use mln_engine::tile::OverscaledTileID;
 use mln_style::crs::WorldMapping;
+use mln_style::feature::Value;
 use mln_style::geometry::FeatureType;
 use mln_style::layers::line_layer_properties::LineLayoutProperties;
 use mln_style::property::stage::PossiblyEvaluated;
@@ -19,11 +20,47 @@ fn line_bucket(features: &[(FeatureType, &[(i16, i16)])]) -> LineBucket {
     let mut bucket = LineBucket::new(layout, LayerBinders::default(), tile, SubdivisionGranularitySetting::none());
     for &(kind, line) in features {
         let geometry = collection(&[line]);
-        let feature = TestFeature::new(kind, &geometry);
-        let canonical = CanonicalTileID::new(0, 0, 0);
-        bucket.add_geometry(&geometry, &feature, &canonical, &WorldMapping::default(), &mut Tessellator::default());
+        add_feature(&mut bucket, &TestFeature::new(kind, &geometry));
     }
     bucket
+}
+
+fn add_feature(bucket: &mut LineBucket, feature: &TestFeature) {
+    let canonical = CanonicalTileID::new(0, 0, 0);
+    let world = WorldMapping::default();
+    bucket.add_geometry(&feature.geometry, feature, &canonical, &world, &mut Tessellator::default());
+}
+
+#[test]
+fn a_line_bucket_with_a_clipped_line_has_progress_for_every_vertex() {
+    let (half, other_half) = (Some((0.0, 0.5)), Some((0.5, 1.0)));
+    // The parts of their whole lines that the features' lines are, from and
+    // to a fraction of its length, and the rows of the ramp they make.
+    let cases = [
+        (&[None, None][..], &[][..]),
+        (&[None, half], &[(0.0, 0.5)]),
+        (&[half, None], &[(0.0, 0.5)]),
+        // Lines of the same part of a whole line share a row.
+        (&[half, half, other_half], &[(0.0, 0.5), (0.5, 1.0)]),
+        // A part that ends before it starts isn't one.
+        (&[Some((0.5, 0.0))], &[]),
+    ];
+    for (clips, rows) in cases {
+        let tile = OverscaledTileID::new(10, 0, CanonicalTileID::new(10, 0, 0));
+        let layout = LineLayoutProperties::<PossiblyEvaluated>::default();
+        let mut bucket = LineBucket::new(layout, LayerBinders::default(), tile, SubdivisionGranularitySetting::none());
+        for clip in clips {
+            let mut feature = TestFeature::new(FeatureType::LineString, &collection(&[&[(0, 0), (100, 0)]]));
+            if let Some((start, end)) = *clip {
+                feature.properties.insert("mapbox_clip_start".to_owned(), Value::Double(start));
+                feature.properties.insert("mapbox_clip_end".to_owned(), Value::Double(end));
+            }
+            add_feature(&mut bucket, &feature);
+        }
+        assert_eq!(bucket.clips, rows, "{clips:?}");
+        let progress = if rows.is_empty() { 0 } else { bucket.vertices.len() };
+        assert_eq!(bucket.progress.len(), progress, "{clips:?}");
+    }
 }
 
 #[test]

@@ -167,8 +167,10 @@ impl Placer<'_> {
     ) -> Option<PlacedText> {
         let state = &ctx.bucket.state;
         let run = &state.text.placed_symbols[text.runs.default_horizontal()?];
+        let vertical_symbol = text.runs.vertical.map(|i| &state.text.placed_symbols[i as usize]);
         let label = LabelRun {
             symbol: run,
+            vertical_symbol,
             pools: &state.text.pools,
             font_size: evaluate_size_for_feature(&ctx.text_size, run),
         };
@@ -196,7 +198,7 @@ impl Placer<'_> {
                 }
                 PlacedText { result, vertical, shift: None }
             })
-        } else if !text.collision.along_line && !state.symbol_instance_pools.boxes(&text.collision).is_empty() {
+        } else if !text.collision.along_line() && !state.symbol_instance_pools.boxes(&text.collision).is_empty() {
             let anchors = self.anchors_in_order(id, anchors, ctx);
             let placed = self.place_in_writing_modes(text, ctx, |this, vertical| {
                 if vertical && !(ctx.bucket.allow_vertical_placement && text.vertical_collision.is_some()) {
@@ -378,8 +380,12 @@ impl Placer<'_> {
         let shift = text.filter(|text| ctx.has_icon_text_fit && text.result.placed).and_then(|text| text.shift);
         let buffer = if icon.sdf { &state.sdf_icon } else { &state.icon };
         let run = &buffer.placed_symbols[icon.run as usize];
-        let label =
-            LabelRun { symbol: run, pools: &buffer.pools, font_size: evaluate_size_for_feature(&ctx.icon_size, run) };
+        let label = LabelRun {
+            symbol: run,
+            vertical_symbol: None,
+            pools: &buffer.pools,
+            font_size: evaluate_size_for_feature(&ctx.icon_size, run),
+        };
         let vertical = text.is_some_and(|text| text.vertical) && icon.vertical_collision.is_some();
         let feature = icon.collision(vertical);
         let result = collision::place_feature(

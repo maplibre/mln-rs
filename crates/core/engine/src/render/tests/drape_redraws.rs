@@ -817,7 +817,7 @@ fn a_finishing_paint_transition_redraws_even_while_zooming() {
     let (mut map, drapes) = settled(Tiles::default());
     let start = crate::tests::start_time();
     map.time_point = Some(start);
-    map.edit(Edit::SetTransition(mln_style::TransitionOptions {
+    map.edit(Edit::SetTransition(mln_style::PropertyTransition {
         duration: Some(Duration::from_millis(100)),
         ..Default::default()
     }));
