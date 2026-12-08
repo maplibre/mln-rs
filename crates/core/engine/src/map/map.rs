@@ -20,7 +20,7 @@ use mln_style::source::convert_source;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::time::Instant;
 use mln_style::types::{ProjectionDefinition, ProjectionType};
-use mln_style::{Edit, Layer, Source, Style, StyleLoadError};
+use mln_style::{Edit, HostTransitionSettings, Layer, Source, Style, StyleLoadError};
 use parking_lot::Mutex;
 
 use crate::camera::transform::{CameraCommandId, CommandEnd, FrameClock, TerrainGround, Transform, TransformEvent};
@@ -580,7 +580,13 @@ impl Map {
                     self.renderer_fully_loaded = false;
                     self.emit(MapEvent::LoadingStarted);
                 }
-                LoadEvent::Parsed(style, font_faces) => {
+                LoadEvent::Parsed(mut style, font_faces) => {
+                    // The host's transition settings are the map's, so a
+                    // style that loads keeps them.
+                    let host_transition = self.style.host_transition_settings();
+                    if style.host_transition_settings() != host_transition {
+                        let _ = Arc::make_mut(&mut style).apply(Edit::SetHostTransitionSettings(host_transition));
+                    }
                     self.style = style;
                     self.font_faces = font_faces;
                     self.watch_sources();
@@ -1820,6 +1826,14 @@ impl Map {
         self.on_update();
     }
 
+    // MARK: - Transitions
+
+    /// Sets how the style's transitions run. The settings are the map's: a
+    /// style that loads keeps them, and its edits don't change them.
+    pub fn set_host_transition_settings(&mut self, settings: HostTransitionSettings) {
+        self.apply_loaded_changes(Edit::SetHostTransitionSettings(settings));
+    }
+
     // MARK: - Transform
 
     /// The camera, the viewport and the limits the camera moves within.
@@ -2028,6 +2042,7 @@ impl Map {
             },
             view: state.view().map_view(f64::from(self.pixel_ratio)),
             globe_rendering: state.view().is_globe(),
+            host_transition: self.style.host_transition_settings(),
         }
     }
 

@@ -3,7 +3,8 @@
 
 use std::sync::Arc;
 
-use mln_style::StyleLoadError;
+use mln_style::expression::CubicBezierInterpolator;
+use mln_style::{HostTransitionSettings, StyleLoadError};
 
 use crate::exec::pool::Pool;
 use crate::exec::queue::Queue;
@@ -234,6 +235,28 @@ fn the_document_is_loaded_before_its_sources() {
 
     map.load_style_url("http://some-url");
     assert!(!map.style_document_loaded());
+}
+
+/// The host's transition settings are the map's, so styles that load from
+/// JSON or a URL keep them.
+#[test]
+fn a_style_that_loads_keeps_the_host_transition_settings() {
+    let (mut map, run_loop) = map_with_style_response(|_| Some(style_response(REMOTE)));
+    let host = HostTransitionSettings {
+        easing: CubicBezierInterpolator::try_new(0.0, 0.0, 0.25, 1.0),
+        placement_transitions: false,
+    };
+    map.set_host_transition_settings(host);
+    assert_eq!(map.snapshot().host_transition, host);
+
+    map.load_style_json(r#"{"version": 8, "sources": {}, "layers": []}"#);
+    assert_eq!(map.snapshot().host_transition, host);
+
+    map.load_style_url("http://some-url");
+    run_loop.run_once(&mut ());
+    finish_style_jobs(&mut map);
+    assert_eq!("Remote", map.style().name());
+    assert_eq!(map.snapshot().host_transition, host);
 }
 
 // Sprites.
