@@ -1051,7 +1051,8 @@ MLN_API void mln_resource_request_release(
  * Changes the runtime's network requests before the library sends them.
  *
  * The transform can rewrite a request's URL, add HTTP headers to it, or fail
- * it. It replaces the one set before.
+ * it. It replaces the one set before, whose unanswered requests still wait
+ * for their answers.
  */
 MLN_BINDING("execution=command")
 MLN_API mln_status mln_runtime_set_resource_transform(
@@ -1059,7 +1060,12 @@ MLN_API mln_status mln_runtime_set_resource_transform(
   const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
-/** Stops changing the runtime's network requests. */
+/**
+ * Stops changing the runtime's network requests.
+ *
+ * The requests that the transform has yet to answer still wait for their
+ * answers.
+ */
 MLN_BINDING("execution=command")
 MLN_API mln_status mln_runtime_clear_resource_transform(
   mln_runtime runtime, const mln_completion* completion,

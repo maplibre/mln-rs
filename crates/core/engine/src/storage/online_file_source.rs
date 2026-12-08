@@ -330,6 +330,12 @@ impl OnlineCore {
     fn set_transform_result(&mut self, id: u64, result: TransformResult) {
         let Some(req) = self.requests.get_mut(&id) else { return };
         req.transforming = None;
+        // The network may have been forced offline while the transform
+        // answered.
+        if result.is_ok() && self.waits_for_network(id) {
+            return;
+        }
+        let Some(req) = self.requests.get_mut(&id) else { return };
         match result {
             Ok(Transformed { url, headers }) => {
                 if let Some(url) = url {
@@ -459,25 +465,31 @@ impl OnlineCore {
         }
     }
 
+    /// Whether the network is forced offline, so that request `id` starts
+    /// again once the network is back. A requester that shows no copy of the
+    /// resource hears at once that it failed to connect; one that does keeps
+    /// it meanwhile.
+    fn waits_for_network(&mut self, id: u64) -> bool {
+        if self.network.get() != Status::Offline {
+            return false;
+        }
+        let Some(req) = self.requests.get_mut(&id) else { return true };
+        req.failure = Some(Failure { count: NonZeroU32::MIN, reason: Reason::Connection, retry_after: None });
+        let resource = &req.resource;
+        let has_copy = resource.prior_data.is_none()
+            && (resource.prior_caching.expires.is_some()
+                || resource.prior_etag.is_some()
+                || resource.prior_modified.is_some());
+        if !has_copy {
+            let mut error = Response::new();
+            error.error = Some(Box::new(ResourceError::new(Reason::Connection, "Online connectivity is disabled.")));
+            req.responder.send(error);
+        }
+        true
+    }
+
     fn activate(&mut self, id: u64) {
-        // With the network forced offline, a request starts again once the
-        // network is back. A requester that shows no copy of the resource
-        // hears at once that it failed to connect; one that does keeps it
-        // meanwhile.
-        if self.network.get() == Status::Offline {
-            let Some(req) = self.requests.get_mut(&id) else { return };
-            req.failure = Some(Failure { count: NonZeroU32::MIN, reason: Reason::Connection, retry_after: None });
-            let resource = &req.resource;
-            let has_copy = resource.prior_data.is_none()
-                && (resource.prior_caching.expires.is_some()
-                    || resource.prior_etag.is_some()
-                    || resource.prior_modified.is_some());
-            if !has_copy {
-                let mut error = Response::new();
-                error.error =
-                    Some(Box::new(ResourceError::new(Reason::Connection, "Online connectivity is disabled.")));
-                req.responder.send(error);
-            }
+        if self.waits_for_network(id) {
             return;
         }
         let Some(req) = self.requests.get(&id) else { return };

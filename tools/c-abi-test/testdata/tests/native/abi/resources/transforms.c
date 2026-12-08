@@ -203,7 +203,7 @@ static void expect_request_target(
   TEST_ASSERT_EQUAL_STRING(expected, target);
 }
 
-static void a_resource_transform_rewrites_until_cleared(void) {
+static void a_resource_transform_changes_requests_until_cleared(void) {
   static const mln_test_http_route routes[] = {
     {.path = "/b/first.json",
      .body = empty_style_json,
@@ -214,15 +214,16 @@ static void a_resource_transform_rewrites_until_cleared(void) {
   };
   mln_test_http_server* server = mln_test_http_server_start(routes, 2);
   mln_runtime runtime = mln_test_create_runtime();
-  transform_probe probe = {.rewrites_a_to_b = true};
+  transform_probe probe = {.rewrites_a_to_b = true, .adds_token = true};
   install_transform(runtime, &probe);
 
   load_from_server(runtime, server, "/a/first.json");
   TEST_ASSERT_EQUAL_INT(
-    1, mln_test_http_server_requests(server, "/b/first.json")
-  );
-  TEST_ASSERT_EQUAL_INT(
     0, mln_test_http_server_requests(server, "/a/first.json")
+  );
+  TEST_ASSERT_TRUE(request_carried_token(server, "/b/first.json"));
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_RESOURCE_KIND_STYLE, atomic_load(&probe.last_kind)
   );
   const int calls = atomic_load(&probe.calls);
   TEST_ASSERT_GREATER_OR_EQUAL_INT(1, calls);
@@ -232,41 +233,7 @@ static void a_resource_transform_rewrites_until_cleared(void) {
   TEST_ASSERT_EQUAL_INT(
     1, mln_test_http_server_requests(server, "/a/second.json")
   );
-  TEST_ASSERT_EQUAL_INT(
-    0, mln_test_http_server_requests(server, "/b/second.json")
-  );
-  TEST_ASSERT_EQUAL_INT(calls, atomic_load(&probe.calls));
-  mln_test_destroy_runtime(runtime);
-  mln_test_http_server_stop(server);
-}
-
-static void a_resource_transform_adds_headers_until_cleared(void) {
-  static const mln_test_http_route routes[] = {
-    {.path = "/with-token.json",
-     .body = empty_style_json,
-     .body_size = sizeof(empty_style_json) - 1},
-    {.path = "/after-clear.json",
-     .body = empty_style_json,
-     .body_size = sizeof(empty_style_json) - 1},
-  };
-  mln_test_http_server* server = mln_test_http_server_start(routes, 2);
-  mln_runtime runtime = mln_test_create_runtime();
-  transform_probe probe = {.adds_token = true};
-  install_transform(runtime, &probe);
-
-  load_from_server(runtime, server, "/with-token.json");
-  TEST_ASSERT_TRUE(request_carried_token(server, "/with-token.json"));
-  TEST_ASSERT_EQUAL_UINT32(
-    MLN_RESOURCE_KIND_STYLE, atomic_load(&probe.last_kind)
-  );
-  const int calls = atomic_load(&probe.calls);
-
-  MLN_TEST_OK(mln_test_clear_resource_transform(runtime));
-  load_from_server(runtime, server, "/after-clear.json");
-  TEST_ASSERT_EQUAL_INT(
-    1, mln_test_http_server_requests(server, "/after-clear.json")
-  );
-  TEST_ASSERT_FALSE(request_carried_token(server, "/after-clear.json"));
+  TEST_ASSERT_FALSE(request_carried_token(server, "/a/second.json"));
   TEST_ASSERT_EQUAL_INT(calls, atomic_load(&probe.calls));
   mln_test_destroy_runtime(runtime);
   mln_test_http_server_stop(server);
@@ -520,8 +487,7 @@ static void a_transforms_user_agent_replaces_the_runtimes(void) {
 MLN_TEST_GROUP {
   RUN_TEST(resource_transform_registration_validates_its_descriptor);
 #if MLN_TEST_PLATFORM_HTTP
-  RUN_TEST(a_resource_transform_rewrites_until_cleared);
-  RUN_TEST(a_resource_transform_adds_headers_until_cleared);
+  RUN_TEST(a_resource_transform_changes_requests_until_cleared);
   RUN_TEST(a_retry_asks_the_transform_again);
   RUN_TEST(a_passed_through_request_reaches_the_transform);
   RUN_TEST(an_image_source_request_reaches_the_transform_as_an_image);

@@ -517,6 +517,35 @@ fn the_resource_transform_runs_for_every_attempt() {
     assert_eq!(vec![attempt("1"), attempt("2")], network.server.requested_headers());
 }
 
+/// A transform's answer that comes once the network is forced offline starts
+/// no transfer: the request fails to connect, and asks the transform again
+/// when the network is back.
+#[test]
+fn a_transform_answer_that_comes_offline_waits_for_the_network() {
+    let mut network = hello();
+    let held: Arc<Mutex<Vec<FinishedCallback>>> = Arc::default();
+    let keep = Arc::clone(&held);
+    network.source.set_resource_transform(Some(Arc::new(
+        move |_kind: Kind, _url: &str, finished: FinishedCallback| keep.lock().push(finished),
+    )));
+    let (_request, answers) = network.request(&resource("/test"));
+    network.run();
+    network.status.set(Status::Offline);
+    let finished = held.lock().pop().expect("the transform's call");
+    finished(Ok(Transformed::default()));
+    network.run();
+    assert_eq!(Vec::<String>::new(), network.server.requested());
+    assert_error(&answers.lock()[0], Reason::Connection);
+
+    network.status.set(Status::Online);
+    network.run();
+    let finished = held.lock().pop().expect("the transform's call for the retry");
+    finished(Ok(Transformed::default()));
+    network.run();
+    assert_eq!(vec![url("/test")], network.server.requested());
+    assert_eq!(b"Hello World!", data(&answers.lock()[1]));
+}
+
 /// Offline, a request for a resource the requester has a copy of waits for
 /// the network quietly, and revalidates the copy once it is back.
 #[test]
