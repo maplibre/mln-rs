@@ -793,3 +793,49 @@ fn each_still_image_ends_its_own_demand() {
     );
     driven.release(&map);
 }
+
+#[test]
+fn a_caller_driven_attach_wakes_the_driver_only_after_then_returns() {
+    let runtime = runtime();
+    let map = map_of(&runtime, "#ff0000");
+    // Abandoning inside `then` must leave the driver unwoken: the wake must
+    // neither have been queued before `then` nor run from the runtime's thread
+    // while `then` is still publishing the target.
+    let wakes = Count::default();
+    let options = AttachOptions { driver_work_wake: Some(wakes.wake()), ..caller_options() };
+    let attached = map
+        .attach_target_then(offscreen(), options, |_id, completion| {
+            wait(map.camera());
+            assert_eq!(0, wakes.get(), "driver-work wake ran before attach_target_then returned");
+            map.abandon_target().unwrap();
+            completion
+        })
+        .unwrap();
+    assert_eq!(0, wakes.get(), "driver-work wake ran for a target abandoned inside attach_target_then");
+    assert_eq!(Err(ErrorKind::TargetLost), attached.wait().map_err(|error| error.kind));
+
+    // A normal attach wakes the driver once after `then` returns.
+    let published = Arc::new(AtomicBool::new(false));
+    let seen_early = Arc::new(AtomicBool::new(false));
+    let wakes = Count::default();
+    let flag = Arc::clone(&published);
+    let early = Arc::clone(&seen_early);
+    let wake: Wake = Arc::new(move || {
+        if !flag.load(Ordering::SeqCst) {
+            early.store(true, Ordering::SeqCst);
+        }
+    });
+    let options = AttachOptions { driver_work_wake: Some(wakes.wake_after(Some(wake))), ..caller_options() };
+    let attached = map
+        .attach_target_then(offscreen(), options, |_id, completion| {
+            wait(map.camera());
+            published.store(true, Ordering::SeqCst);
+            completion
+        })
+        .unwrap();
+    assert!(!seen_early.load(Ordering::SeqCst), "driver-work wake ran before attach_target_then published the target");
+    assert_eq!(1, wakes.get(), "driver-work wake did not run after attach_target_then returned");
+    let driven = Driven::of(&map, wakes);
+    driven.serviced(attached).unwrap();
+    driven.release(&map);
+}

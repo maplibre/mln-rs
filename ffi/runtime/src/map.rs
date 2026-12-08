@@ -1050,7 +1050,8 @@ impl Map {
 
     /// Attaches a render target as [`attach_target`](Self::attach_target) does,
     /// calling `then` with the attachment ID and attach completion before the
-    /// target's thread may deliver the attach's result.
+    /// target's thread may deliver the attach's result or a caller-driven
+    /// target's driver-work wake may run.
     pub fn attach_target_then<R>(
         &self,
         target: RenderTarget,
