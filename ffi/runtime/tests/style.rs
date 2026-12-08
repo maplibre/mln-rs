@@ -91,11 +91,14 @@ fn a_geojson_source_reports_json_that_adds_the_same_source() {
     wait(map.add_style_source_json("copy", reported.to_string()));
     assert_eq!(source_json(&map, "copy").unwrap(), reported);
 
-    // Data the API sets replaces the style's, which the JSON no longer
-    // reports, and keeps the attribution.
+    // Data the API sets replaces the style's, which the JSON then reports as
+    // an empty collection, and keeps the attribution.
     wait(map.set_geojson_source_data("clustered", point_collection("set")));
     let replaced = source_json(&map, "clustered").unwrap();
-    assert_eq!((replaced.get("data"), &replaced["attribution"]), (None, &json!("Fixture data")));
+    assert_eq!(
+        (&replaced["data"], &replaced["attribution"]),
+        (&json!({"type": "FeatureCollection", "features": []}), &json!("Fixture data"))
+    );
 }
 
 #[test]

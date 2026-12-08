@@ -174,18 +174,21 @@ impl StyleSourceType for GeoJsonSourceType {
     }
 
     /// Writes every option, and as `data` the source's URL or the GeoJSON
-    /// its style JSON gave, but not data set on the source later, which the
-    /// source doesn't keep as GeoJSON.
+    /// its style JSON gave. Data set on the source later, which the source
+    /// doesn't keep as GeoJSON, becomes an empty feature collection, so the
+    /// object stays a source that the style spec accepts.
     fn serialize(source: &GeoJsonSourceOptions, out: &mut JsonObject) {
         let mut put = |name: &str, value: serde_json::Value| {
             out.insert(name.to_owned(), value);
         };
         let inline = source.inline.as_deref().and_then(|inline| inline.as_ref().ok());
-        if let Some(url) = &source.url {
-            put("data", url.as_str().into());
-        } else if let Some(data) = inline.and_then(|geojson| serde_json::to_value(geojson).ok()) {
-            put("data", data);
-        }
+        let data = match &source.url {
+            Some(url) => url.as_str().into(),
+            None => inline
+                .and_then(|geojson| serde_json::to_value(geojson).ok())
+                .unwrap_or_else(|| serde_json::json!({"type": "FeatureCollection", "features": []})),
+        };
+        put("data", data);
         let options = &source.options;
         put("minzoom", options.minzoom.into());
         put("maxzoom", options.maxzoom.into());

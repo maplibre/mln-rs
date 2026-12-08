@@ -118,7 +118,8 @@ static void a_sources_json_adds_the_same_source(void) {
 }
 
 // A GeoJSON source keeps the attribution it was added with when new data
-// replaces its data, which the JSON then no longer reports.
+// replaces its data, which the JSON then reports as an empty feature
+// collection, so the JSON still adds a source.
 static void geojson_data_set_through_the_api_leaves_the_sources_json(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_styled_map(runtime);
@@ -139,7 +140,8 @@ static void geojson_data_set_through_the_api_leaves_the_sources_json(void) {
   TEST_ASSERT_NOT_NULL_MESSAGE(
     strstr(json, "\"attribution\":\"Fixture data\""), json
   );
-  TEST_ASSERT_NULL_MESSAGE(strstr(json, "\"data\""), json);
+  TEST_ASSERT_NOT_NULL_MESSAGE(strstr(json, "\"features\":[]"), json);
+  add_source_json(map, "readded", json);
 
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);

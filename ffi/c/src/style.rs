@@ -332,15 +332,26 @@ pub(crate) fn tolerance(tolerance: f64) -> Result<f64, Error> {
 ///
 /// # Safety
 ///
-/// `options` is null or points to a readable struct of the size it declares.
+/// `options` is null or points to a readable struct of the size it declares,
+/// whose members that `fields` marks are initialized.
 unsafe fn source_options(options: *const mln_style_source_options) -> Result<SourceOptions, Error> {
     // SAFETY: the caller's contract.
-    let options = unsafe { abi::read_sized(options) }?;
-    let fields = abi::Fields::new(options.fields, KNOWN_STYLE_SOURCE_OPTION_FIELDS, "mln_style_source_options.fields")?;
-    Ok(SourceOptions {
-        volatile: fields.get(MLN_STYLE_SOURCE_OPTION_VOLATILE, options.is_volatile),
-        synchronous_tiling: fields.get(MLN_STYLE_SOURCE_OPTION_SYNCHRONOUS_TILING, options.synchronous_tiling),
-    })
+    let raw = unsafe { abi::read_sized_uninit(options) }?;
+    let options = raw.as_ptr();
+    // SAFETY: `size` and `fields` are initialized in every caller's struct,
+    // and each member below is read only when its bit marks it initialized.
+    unsafe {
+        let fields = abi::Fields::new(
+            (&raw const (*options).fields).read(),
+            KNOWN_STYLE_SOURCE_OPTION_FIELDS,
+            "mln_style_source_options.fields",
+        )?;
+        Ok(SourceOptions {
+            volatile: fields.read(MLN_STYLE_SOURCE_OPTION_VOLATILE, &raw const (*options).is_volatile),
+            synchronous_tiling: fields
+                .read(MLN_STYLE_SOURCE_OPTION_SYNCHRONOUS_TILING, &raw const (*options).synchronous_tiling),
+        })
+    }
 }
 
 /// The corners and image that a caller's image source options set.
@@ -348,22 +359,35 @@ unsafe fn source_options(options: *const mln_style_source_options) -> Result<Sou
 /// # Safety
 ///
 /// `options` is null or points to a readable struct of the size it declares,
-/// whose members are valid for the header's use of them.
+/// whose members that `fields` marks are initialized and valid for the
+/// header's use of them.
 unsafe fn image_source_options(
     options: *const mln_image_source_options,
 ) -> Result<(Option<[LatLng; 4]>, Option<ImageSourceContent>), Error> {
     // SAFETY: the caller's contract.
-    let options = unsafe { abi::read_sized(options) }?;
-    let fields = abi::Fields::new(options.fields, KNOWN_IMAGE_SOURCE_OPTION_FIELDS, "mln_image_source_options.fields")?;
-    let coordinates = match fields.get(MLN_IMAGE_SOURCE_OPTION_COORDINATES, ()) {
+    let raw = unsafe { abi::read_sized_uninit(options) }?;
+    let options = raw.as_ptr();
+    // SAFETY: `size` and `fields` are initialized in every caller's struct,
+    // and each member below is read only when its bit marks it initialized.
+    let (coordinates, url, image) = unsafe {
+        let fields = abi::Fields::new(
+            (&raw const (*options).fields).read(),
+            KNOWN_IMAGE_SOURCE_OPTION_FIELDS,
+            "mln_image_source_options.fields",
+        )?;
+        let coordinates = fields
+            .read(MLN_IMAGE_SOURCE_OPTION_COORDINATES, &raw const (*options).coordinates)
+            .zip(fields.read(MLN_IMAGE_SOURCE_OPTION_COORDINATES, &raw const (*options).coordinate_count));
+        let url = fields.read(MLN_IMAGE_SOURCE_OPTION_URL, &raw const (*options).url);
+        let image = fields.read(MLN_IMAGE_SOURCE_OPTION_IMAGE, &raw const (*options).image);
+        (coordinates, url, image)
+    };
+    let coordinates = match coordinates {
         // SAFETY: the caller's contract.
-        Some(()) => Some(unsafe { corners(options.coordinates, options.coordinate_count) }?),
+        Some((coordinates, count)) => Some(unsafe { corners(coordinates, count) }?),
         None => None,
     };
-    let content = match (
-        fields.get(MLN_IMAGE_SOURCE_OPTION_URL, options.url),
-        fields.get(MLN_IMAGE_SOURCE_OPTION_IMAGE, options.image),
-    ) {
+    let content = match (url, image) {
         (Some(_), Some(_)) => {
             return Err(Error::invalid_argument("image source options must not set both a url and an image"));
         }
