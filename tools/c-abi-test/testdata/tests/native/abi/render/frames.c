@@ -76,7 +76,7 @@ static void texture_readback_copies_the_latest_rendered_frame(void) {
 }
 
 // A preset without a texture kind, such as WebGPU, answers none of them.
-enum frame_backend { METAL, VULKAN, OPENGL, NO_TEXTURE_GETTER };
+enum frame_backend { METAL, VULKAN, OPENGL, NO_TEXTURE_KIND };
 
 #if defined(MLN_FFI_TEST_BACKEND_METAL)
 #define PRESET_FRAME_BACKEND METAL
@@ -85,7 +85,7 @@ enum frame_backend { METAL, VULKAN, OPENGL, NO_TEXTURE_GETTER };
 #elif defined(MLN_FFI_TEST_BACKEND_OPENGL)
 #define PRESET_FRAME_BACKEND OPENGL
 #else
-#define PRESET_FRAME_BACKEND NO_TEXTURE_GETTER
+#define PRESET_FRAME_BACKEND NO_TEXTURE_KIND
 #endif
 
 // Every accessor's record, so one call site can take any accessor.

@@ -3963,9 +3963,9 @@ pub struct mln_metal_device_descriptor {
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_d3d12_device_descriptor {
-    /// Your `ID3D12Device`.
+    /// The `ID3D12Device`.
     pub device: *mut ::core::ffi::c_void,
-    /** Your `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT` on `device`,
+    /** The `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT` on `device`,
  which sessions on the device submit to. Submit your reads of a borrowed or
  exported ring's textures to it for MLN_GPU_SYNC_QUEUE_ORDER.*/
     pub command_queue: *mut ::core::ffi::c_void,

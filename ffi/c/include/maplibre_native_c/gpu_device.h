@@ -200,10 +200,10 @@ typedef struct mln_metal_device_descriptor {
  * or a device's, from mln_gpu_device_get_native_context().
  */
 typedef struct mln_d3d12_device_descriptor {
-  /** Your `ID3D12Device`. */
+  /** The `ID3D12Device`. */
   void* device MLN_BINDING("required=true");
   /**
-   * Your `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT` on `device`,
+   * The `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT` on `device`,
    * which sessions on the device submit to. Submit your reads of a borrowed or
    * exported ring's textures to it for MLN_GPU_SYNC_QUEUE_ORDER.
    */
@@ -419,6 +419,7 @@ MLN_API mln_status mln_gpu_device_get_capabilities(
  * The objects that `out_context` names stay valid until you dispose of the
  * device. Add a reference of your own to keep a D3D12 object longer.
  */
+MLN_BINDING("platforms=android,freebsd,linux,macos,ohos,windows")
 MLN_API mln_status mln_gpu_device_get_native_context(
   mln_gpu_device device,
   mln_gpu_device_native_context* out_context MLN_BINDING("direction=out"),

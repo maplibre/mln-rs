@@ -184,6 +184,16 @@ static void a_device_reports_its_backend_and_renders_offscreen(void) {
     TEST_ASSERT_NOT_EQUAL_UINT32(
       0, named.target_kinds & MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN
     );
+    // Of these backends, only a Vulkan device reports its native objects.
+    mln_gpu_device_native_context context = {.size = sizeof(context)};
+    const mln_status got =
+      mln_gpu_device_get_native_context(device, &context, MLN_TEST_DIAGNOSTIC);
+    if (all_backends[index] == MLN_RENDER_BACKEND_VULKAN) {
+      MLN_TEST_OK(got);
+      TEST_ASSERT_EQUAL_UINT32(MLN_GPU_DEVICE_KIND_VULKAN, context.kind);
+    } else {
+      TEST_ASSERT_EQUAL_INT(MLN_STATUS_UNSUPPORTED, got);
+    }
     mln_handle_dispose(device, NULL);
   }
 }
