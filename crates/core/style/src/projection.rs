@@ -139,10 +139,9 @@ impl Projection {
         }
     }
 
-    /// How finely tiles are subdivided for this projection, for the life of
-    /// the style: anything that can render a globe at some zoom gets the
-    /// globe granularity, so the Mercator hand-off at high zoom reuses the
-    /// same tiles.
+    /// How finely tiles are subdivided while this projection shows any of
+    /// the sphere: the globe granularity for a projection that can draw the
+    /// globe at some zoom, none for plain Mercator.
     #[must_use]
     pub fn subdivision_granularity(&self) -> SubdivisionGranularitySetting {
         if self.kind.is_undefined()

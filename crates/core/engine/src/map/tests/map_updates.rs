@@ -10,6 +10,7 @@ use mln_style::feature::{FeatureState, Value};
 use mln_style::size::Size;
 use mln_style::source::SourceData;
 use mln_style::sources::GeoJsonSourceType;
+use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use parking_lot::Mutex;
 
 use crate::camera::CameraOptions;
@@ -391,4 +392,33 @@ fn a_terrain_only_edit_publishes_a_style_with_the_terrain() {
     map.edit_style(|style| style.set_root_property_json("terrain", "null")).unwrap();
     assert_eq!(map.update_generation(), before + 3);
     assert_eq!(published_terrain(&reader), None);
+}
+
+#[test]
+fn tiles_are_subdivided_only_while_the_view_shows_the_sphere() {
+    const STEP: &str = r#"["step", ["zoom"], "vertical-perspective", 6, "mercator"]"#;
+    const BLEND: &str = r#"["interpolate", ["linear"], ["zoom"], 5, "vertical-perspective", 6, "mercator"]"#;
+    let globe = SubdivisionGranularitySetting::globe();
+    let none = SubdivisionGranularitySetting::none();
+    let cases = [
+        (r#""mercator""#, 2.0, none),
+        (r#""globe""#, 2.0, globe),
+        (r#""globe""#, 11.5, globe),
+        (r#""globe""#, 12.0, none),
+        (r#""globe""#, 16.0, none),
+        (STEP, 5.0, globe),
+        (STEP, 7.0, none),
+        (BLEND, 5.5, globe),
+        (BLEND, 6.0, none),
+    ];
+    let run_loop = Queue::<()>::new();
+    for (projection, zoom, expected) in cases {
+        let mut map = map(&run_loop);
+        map.load_style_json(&format!(
+            r#"{{"version":8,"projection":{{"type":{projection}}},"sources":{{}},"layers":[]}}"#
+        ));
+        map.jump_to(&CameraOptions { zoom: Some(zoom), ..Default::default() });
+        let update = map.update_reader().latest().expect("an update");
+        assert_eq!(update.parameters.subdivision_granularity, expected, "{projection} at zoom {zoom}");
+    }
 }

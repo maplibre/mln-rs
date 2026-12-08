@@ -891,10 +891,11 @@ impl Map {
             tile_lod_pitch_threshold: mln_style::math::deg2rad(self.tile.lod_pitch_threshold),
             tile_lod_zoom_shift: self.tile.lod_zoom_shift,
             tile_lod_mode: self.tile.lod_mode,
-            subdivision_granularity: if self.mode == MapMode::Tile {
-                SubdivisionGranularitySetting::none()
-            } else {
+            // Crossing to or from plain Mercator re-lays a source's tiles out.
+            subdivision_granularity: if self.transform.state().view().is_globe() {
                 self.style.projection().subdivision_granularity()
+            } else {
+                SubdivisionGranularitySetting::none()
             },
             host_expression_epochs: Arc::clone(&self.host_expression_epochs),
         };
