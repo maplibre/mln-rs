@@ -115,18 +115,36 @@ fn a_roof_counts_its_vertices_once() {
 }
 
 #[test]
-fn a_roof_beside_long_walls_takes_a_segment_of_its_own() {
+fn a_roof_beside_long_walls_keeps_its_granularity() {
     // The zigzag makes a ring of 9,644 vertices, which only the walls draw,
-    // and a roof of 42,372 at the zoom's granularity, few enough for a
-    // segment of their own.
+    // and a roof of 42,372 at the zoom's granularity, which the walls don't
+    // coarsen or split.
     let polygon = fine_zigzag();
     let tile = CanonicalTileID::new(4, 5, 5);
     let bucket = extrude_on_the_globe(&polygon, &tile);
     let roof = subdivide_polygon(&polygon, &tile, 8, false, &mut Tessellator::default());
-    let last = bucket.triangle_segments.last().expect("segment");
-    assert_eq!(roof.vertices.len(), last.vertex_length);
-    assert_eq!(roof.triangles.len() * 3, last.index_length);
+    let [segment] = bucket.triangle_segments.as_slice() else { panic!("one segment") };
+    assert_eq!(roof.triangles.len() * 3, segment.index_length);
     assert_eq!(8, roof_granularity(&bucket, &polygon, &tile));
+}
+
+#[test]
+fn small_roofs_on_the_globe_share_a_segment() {
+    // A dense block of buildings: each roof is a few dozen vertices after
+    // its outline, so all of them fit in one segment, one draw.
+    let mut bucket = FillExtrusionBucket::new(
+        FillExtrusionLayoutProperties::<PossiblyEvaluated>::default(),
+        LayerBinders::default(),
+        SubdivisionGranularitySetting::globe(),
+    );
+    let tile = CanonicalTileID::new(14, 4824, 6156);
+    let mut tessellator = Tessellator::default();
+    for i in 0..400 {
+        let (x, y) = ((i % 20) * 200, (i / 20) * 200);
+        bucket.add_geometry(&square(x, y, x + 150, y + 150), &tile, &mut tessellator);
+    }
+    assert!(bucket.vertices.len() <= MAX_SEGMENT_VERTICES);
+    assert_eq!(1, bucket.triangle_segments.len());
 }
 
 #[test]
