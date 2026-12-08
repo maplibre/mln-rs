@@ -990,7 +990,6 @@ async function showPluginSourceAndLayer() {
         text(exprJson),
         exprOpts,
         outHandle,
-        0, // out_info
         prepare(),
       ),
       `plugin expr create (${exprJson})`,

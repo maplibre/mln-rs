@@ -702,7 +702,6 @@ const _: unsafe extern "C" fn(
     mln_buffer_view,
     *const mln_style_expression_options,
     *mut mln_style_expression,
-    *mut mln_style_expression_info,
     *mut mln_diagnostic,
 ) -> mln_status = crate::style_expression::mln_style_expression_create;
 const _: unsafe extern "C" fn(
@@ -713,6 +712,11 @@ const _: unsafe extern "C" fn(
     *mut usize,
     *mut mln_diagnostic,
 ) -> mln_status = crate::style_expression::mln_style_expression_evaluate;
+const _: unsafe extern "C" fn(
+    mln_style_expression,
+    *mut mln_style_expression_info,
+    *mut mln_diagnostic,
+) -> mln_status = crate::style_expression::mln_style_expression_get_info;
 const _: unsafe extern "C" fn(
     mln_tile_request,
     *const mln_plugin_tile_response,

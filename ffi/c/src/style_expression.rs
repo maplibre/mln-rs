@@ -158,30 +158,16 @@ pub(crate) unsafe extern "C" fn mln_style_expression_create(
     expression: mln_buffer_view,
     options: *const mln_style_expression_options,
     out_expression: *mut mln_style_expression,
-    out_info: *mut mln_style_expression_info,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         let out_expression = unsafe { handles::out_handle(out_expression, "out_expression") }?;
-        if !out_info.is_null() {
-            // SAFETY: non-null, and the caller's contract.
-            unsafe { abi::check_out_size(out_info) }?;
-        }
         // SAFETY: the caller's contract.
         let (expected, functions) = unsafe { read_options(options) }?;
         // SAFETY: the caller's contract.
         let json = unsafe { owned_text(expression, "expression") }?;
         let parsed = parse_thread::run(move || parse(&json, expected, &functions))??;
-        if !out_info.is_null() {
-            let info = mln_style_expression_info {
-                size: 0,
-                is_feature_constant: !parsed.has(Dependency::FEATURE),
-                is_zoom_constant: !parsed.has(Dependency::ZOOM),
-            };
-            // SAFETY: the caller's contract, whose size the check above read.
-            unsafe { abi::write_sized(out_info, &info) }?;
-        }
         *out_expression = EXPRESSIONS.insert(Arc::new(parsed))?;
         Ok(())
     })
@@ -191,6 +177,29 @@ pub(crate) unsafe extern "C" fn mln_style_expression_create(
 pub(crate) fn dispose(expression: mln_style_expression) -> Result<(), Error> {
     // An evaluation that is running finishes with its own reference.
     EXPRESSIONS.retire(expression).map(drop)
+}
+
+/// `mln_style_expression_get_info()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_style_expression_get_info(
+    expression: mln_style_expression,
+    out_info: *mut mln_style_expression_info,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, non_null(out_info), {
+        let expression = EXPRESSIONS.get(expression)?;
+        let info = mln_style_expression_info {
+            size: 0,
+            is_feature_constant: !expression.has(Dependency::FEATURE),
+            is_zoom_constant: !expression.has(Dependency::ZOOM),
+        };
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_info, &info) }
+    })
 }
 
 /// The inputs of one evaluation, copied from the caller's for the parse
@@ -394,13 +403,8 @@ mod tests {
         // SAFETY: locals that outlive the calls, the capacity of `result`,
         // and null diagnostics.
         unsafe {
-            let status = mln_style_expression_create(
-                text,
-                core::ptr::null(),
-                &raw mut expression,
-                core::ptr::null_mut(),
-                core::ptr::null_mut(),
-            );
+            let status =
+                mln_style_expression_create(text, core::ptr::null(), &raw mut expression, core::ptr::null_mut());
             assert_eq!(status, MLN_STATUS_OK);
             let status = mln_style_expression_evaluate(
                 expression,
@@ -464,15 +468,7 @@ mod tests {
         let text = mln_buffer_view { data: json.as_ptr().cast(), size: json.len() };
         let mut expression = handles::NULL;
         assert_eq!(
-            unsafe {
-                mln_style_expression_create(
-                    text,
-                    core::ptr::null(),
-                    &raw mut expression,
-                    core::ptr::null_mut(),
-                    core::ptr::null_mut(),
-                )
-            },
+            unsafe { mln_style_expression_create(text, core::ptr::null(), &raw mut expression, core::ptr::null_mut()) },
             MLN_STATUS_OK
         );
 

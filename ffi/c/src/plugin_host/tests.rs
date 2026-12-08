@@ -490,13 +490,7 @@ fn expression_plugin_evaluates_errors_invalidates_and_releases() {
     // SAFETY: local options, buffers, and handles.
     unsafe {
         assert_eq!(
-            mln_style_expression_create(
-                view(r#"["test.scale", 7]"#),
-                &raw const opts,
-                &raw mut expr,
-                core::ptr::null_mut(),
-                NO_DIAGNOSTIC
-            ),
+            mln_style_expression_create(view(r#"["test.scale", 7]"#), &raw const opts, &raw mut expr, NO_DIAGNOSTIC),
             MLN_STATUS_OK
         );
         assert_eq!(

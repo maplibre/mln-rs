@@ -138,7 +138,7 @@ typedef uint64_t mln_map MLN_BINDING(
 // A create function writes the handle to an output that must hold the null
 // handle on entry.
 mln_style_expression expression = MLN_HANDLE_NULL;
-mln_style_expression_create(json, NULL, &expression, NULL, NULL);
+mln_style_expression_create(json, NULL, &expression, NULL);
 mln_handle_dispose(expression, NULL);
 ```
 
@@ -254,7 +254,7 @@ such as when a callback returns.
 
 ```c
 // Borrowed for the call: the caller can free json once it returns.
-mln_style_expression_create(json, NULL, &expression, NULL, NULL);
+mln_style_expression_create(json, NULL, &expression, NULL);
 
 // Written into the caller's buffer. The first call reports the length.
 size_t length = 0;

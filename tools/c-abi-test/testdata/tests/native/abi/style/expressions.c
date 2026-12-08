@@ -9,8 +9,7 @@ static mln_style_expression create_typed(
 ) {
   mln_style_expression expression = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_style_expression_create(
-    mln_buffer_view_from_cstr(json), options, &expression, NULL,
-    MLN_TEST_DIAGNOSTIC
+    mln_buffer_view_from_cstr(json), options, &expression, MLN_TEST_DIAGNOSTIC
   ));
   return expression;
 }
@@ -24,8 +23,7 @@ static mln_status create_status(
 ) {
   mln_style_expression expression = MLN_HANDLE_NULL;
   const mln_status status = mln_style_expression_create(
-    mln_buffer_view_from_cstr(json), options, &expression, NULL,
-    MLN_TEST_DIAGNOSTIC
+    mln_buffer_view_from_cstr(json), options, &expression, MLN_TEST_DIAGNOSTIC
   );
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, expression);
   return status;
@@ -247,17 +245,17 @@ static void parse_errors_name_their_location(void) {
 static void creation_rejects_invalid_arguments(void) {
   mln_style_expression expression = MLN_HANDLE_NULL;
   MLN_TEST_INVALID(mln_style_expression_create(
-    MLN_BUFFER_LITERAL("1"), NULL, NULL, NULL, MLN_TEST_DIAGNOSTIC
+    MLN_BUFFER_LITERAL("1"), NULL, NULL, MLN_TEST_DIAGNOSTIC
   ));
   MLN_TEST_INVALID(mln_style_expression_create(
-    (mln_buffer_view){.data = NULL, .size = 0}, NULL, &expression, NULL,
+    (mln_buffer_view){.data = NULL, .size = 0}, NULL, &expression,
     MLN_TEST_DIAGNOSTIC
   ));
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, expression);
   expression = create("1");
   mln_style_expression occupied = expression;
   MLN_TEST_INVALID(mln_style_expression_create(
-    MLN_BUFFER_LITERAL("1"), NULL, &occupied, NULL, MLN_TEST_DIAGNOSTIC
+    MLN_BUFFER_LITERAL("1"), NULL, &occupied, MLN_TEST_DIAGNOSTIC
   ));
   TEST_ASSERT_EQUAL_UINT64(expression, occupied);
   mln_handle_dispose(expression, NULL);
@@ -300,12 +298,9 @@ static void info_reports_zoom_and_feature_dependence(void) {
     {"[\"step\", [\"zoom\"], [\"get\", \"x\"], 5, 1]", false, false},
   };
   for (size_t index = 0; index < sizeof(cases) / sizeof(cases[0]); ++index) {
-    mln_style_expression expression = MLN_HANDLE_NULL;
+    const mln_style_expression expression = create(cases[index].json);
     mln_style_expression_info info = {.size = sizeof(info)};
-    MLN_TEST_OK(mln_style_expression_create(
-      mln_buffer_view_from_cstr(cases[index].json), NULL, &expression, &info,
-      MLN_TEST_DIAGNOSTIC
-    ));
+    MLN_TEST_OK(mln_style_expression_get_info(expression, &info, NULL));
     TEST_ASSERT_EQUAL_MESSAGE(
       cases[index].feature_constant, info.is_feature_constant, cases[index].json
     );
@@ -315,13 +310,15 @@ static void info_reports_zoom_and_feature_dependence(void) {
     mln_handle_dispose(expression, NULL);
   }
 
-  mln_style_expression expression = MLN_HANDLE_NULL;
+  const mln_style_expression expression = create("1");
+  MLN_TEST_INVALID(
+    mln_style_expression_get_info(expression, NULL, MLN_TEST_DIAGNOSTIC)
+  );
   mln_style_expression_info undersized = {.size = 4};
-  MLN_TEST_INVALID(mln_style_expression_create(
-    mln_buffer_view_from_cstr("1"), NULL, &expression, &undersized,
-    MLN_TEST_DIAGNOSTIC
-  ));
-  TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, expression);
+  MLN_TEST_INVALID(
+    mln_style_expression_get_info(expression, &undersized, MLN_TEST_DIAGNOSTIC)
+  );
+  mln_handle_dispose(expression, NULL);
 }
 
 static void a_short_buffer_reports_the_length_it_needs(void) {
@@ -461,6 +458,10 @@ static void a_released_expression_is_stale(void) {
   mln_handle_dispose(MLN_HANDLE_NULL, NULL);
 
   MLN_TEST_INVALID_STATE(evaluate_status(expression, NULL));
+  mln_style_expression_info info = {.size = sizeof(info)};
+  MLN_TEST_INVALID_STATE(
+    mln_style_expression_get_info(expression, &info, NULL)
+  );
   MLN_TEST_INVALID(evaluate_status(MLN_HANDLE_NULL, NULL));
 }
 
