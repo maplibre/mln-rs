@@ -4050,9 +4050,6 @@ pub const MLN_LOG_EVENT_TIMING: mln_log_event = 16;
 pub type mln_log_event = u32;
 /** Receives a log message.
 
- `code` is the message's code, such as an SQLite result code, or
- MLN_LOG_NO_CODE when it has none.
-
  Threads:
  Runs on the thread that logged the message, or on a background thread for the
  severities that mln_log_set_async_severity_mask() selects. The callback can't
