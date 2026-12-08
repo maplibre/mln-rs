@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 use crate::conversion::{Convertible, Error, value_to_json};
 use crate::expression::Functions;
 use crate::feature::{Value, ValueObject};
-use crate::source::{ErasedDescription, ErasedSource, ErasedStyleSourceType, Source, SourceTypeInfo};
+use crate::source::{ErasedDescription, ErasedSource, ErasedStyleSourceType, JsonObject, Source, SourceTypeInfo};
 
 /// Validates a dynamic source's style JSON object.
 pub type DynamicSourceParser = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
@@ -175,6 +175,15 @@ impl ErasedSource for DynamicSourceData {
             load: self.load,
             source_type: self.source_type,
         })
+    }
+
+    /// The options JSON the source was made from, which holds its `type`
+    /// when style JSON made it.
+    fn serialize(&self, out: &mut JsonObject) {
+        if let Ok(serde_json::Value::Object(options)) = serde_json::from_str(&self.options_json) {
+            out.extend(options);
+        }
+        out.entry("type").or_insert_with(|| self.source_type.info.name.into());
     }
 }
 

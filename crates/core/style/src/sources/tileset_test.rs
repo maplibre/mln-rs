@@ -2,7 +2,6 @@ use super::*;
 use crate::StyleRegistry;
 use crate::source::convert_source;
 use crate::tests::util::parse_json;
-use crate::tileset::{RasterEncoding, VectorEncoding};
 
 /// The options of the tileset source that the style JSON `json` converts to.
 fn options(json: &str) -> Result<TilesetSourceOptions, String> {

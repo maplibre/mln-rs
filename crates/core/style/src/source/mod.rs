@@ -66,7 +66,16 @@ pub trait StyleSourceType: Sized + Send + Sync + 'static {
         error.message = "invalid source type".to_owned();
         None
     }
+
+    /// Writes the style JSON members of a source of `options` to `out`,
+    /// besides its `type`, so that [`from_json`](Self::from_json) makes a
+    /// source of the same options from them. A type that style JSON can't
+    /// create writes nothing.
+    fn serialize(_options: &Self::Options, _out: &mut JsonObject) {}
 }
+
+/// A JSON object, as [`Source::serialize`] writes one.
+pub type JsonObject = serde_json::Map<String, serde_json::Value>;
 
 fn warn_if_overscale_factor_caps_prefetch_delta(overscale: Option<u8>, prefetch: Option<u8>) {
     let prefetch_delta = std::cmp::max(constants::DEFAULT_PREFETCH_ZOOM_DELTA, prefetch.unwrap_or(0));
@@ -153,6 +162,9 @@ pub trait ErasedSource: Any + Send + Sync {
 
     /// This data with `description` in place of its description.
     fn with_description(&self, description: Option<ErasedDescription>) -> Arc<dyn ErasedSource>;
+
+    /// Writes the source's style JSON members to `out`, `type` included.
+    fn serialize(&self, out: &mut JsonObject);
 }
 
 impl<T: StyleSourceType> ErasedSource for SourceData<T> {
@@ -170,6 +182,11 @@ impl<T: StyleSourceType> ErasedSource for SourceData<T> {
 
     fn with_description(&self, description: Option<ErasedDescription>) -> Arc<dyn ErasedSource> {
         Arc::new(SourceData::<T> { options: self.options.clone(), description, load: self.load })
+    }
+
+    fn serialize(&self, out: &mut JsonObject) {
+        out.insert("type".to_owned(), T::INFO.name.into());
+        T::serialize(&self.options, out);
     }
 }
 
@@ -264,6 +281,21 @@ impl Source {
     #[must_use]
     pub fn data(&self) -> &dyn ErasedSource {
         &*self.data
+    }
+
+    /// The source as a
+    /// [source](https://maplibre.org/maplibre-style-spec/sources/) object of
+    /// style JSON. Adding it back gives a source of the same options, except
+    /// for what the API gave the source rather than its JSON, such as
+    /// GeoJSON data or an image.
+    #[must_use]
+    pub fn serialize(&self) -> serde_json::Value {
+        let mut out = JsonObject::new();
+        self.data.serialize(&mut out);
+        if self.common.volatile {
+            out.insert("volatile".to_owned(), true.into());
+        }
+        serde_json::Value::Object(out)
     }
 
     /// Whether `a` and `b` are the same source: the same id, instance and
