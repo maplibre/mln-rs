@@ -1041,3 +1041,71 @@ fn turning_around_a_point_facing_the_camera_keeps_it_in_place() {
         });
     }
 }
+
+// At city zoom and extreme pitch on the globe, zooming near or above the
+// spherical horizon stays bounded and decays smoothly in open sky, and
+// twisting near the horizon slides smoothly to center instead of slinging
+// thousands of ground pixels.
+#[test]
+fn city_zoom_at_extreme_pitch_on_globe_bounds_horizon_zoom_and_twist() {
+    let setup = |free_bearing: bool| {
+        let mut transform = globe_of(800, 600, ll(48.0, 10.0), 12.0, 0.0, 0.0);
+        limit(&mut transform, |limits| limits.max_pitch = mln_style::math::deg2rad(85.0)).unwrap();
+        transform.jump_to(&CameraOptions { pitch: Some(85.0), ..Default::default() });
+        transform.set_globe_free_bearing(free_bearing);
+        transform
+    };
+    let ground_moved_px = |before: &Transform, after: &Transform| {
+        let view = before.view();
+        VerticalPerspectiveProjection::surface_distance_pixels(
+            Projection::world_size(view.scale()),
+            view.center(WrapMode::Unwrapped).latitude(),
+            &view.center(WrapMode::Unwrapped),
+            &after.view().center(WrapMode::Unwrapped),
+        )
+    };
+
+    for free_bearing in [false, true] {
+        let base = setup(free_bearing);
+        // Find the spherical horizon row in screen coordinates (y down).
+        let mut horizon_y = 0.0;
+        for y in 0..600 {
+            let pt = sc(400.0, 600.0 - f64::from(y));
+            if VerticalPerspectiveProjection::screen_coordinate_hits_globe(base.view(), &pt, 0.0) {
+                horizon_y = f64::from(y);
+                break;
+            }
+        }
+        assert!(horizon_y > 150.0 && horizon_y < 300.0, "horizon_y={horizon_y}");
+
+        // Zooming in +1 at the horizon stays bounded (well below the ~4300 px
+        // unconditioned jump) and decays to 0 in open sky.
+        let mut at_horizon = setup(free_bearing);
+        at_horizon.jump_to(&CameraOptions {
+            zoom: Some(13.0),
+            anchor: Some(sc(400.0, horizon_y + 1.0)),
+            ..Default::default()
+        });
+        let horizon_move = ground_moved_px(&base, &at_horizon);
+        assert!(
+            horizon_move > 200.0 && horizon_move < 750.0,
+            "free_bearing={free_bearing}: horizon +1 zoom moved {horizon_move} px"
+        );
+
+        let mut in_sky = setup(free_bearing);
+        in_sky.jump_to(&CameraOptions { zoom: Some(13.0), anchor: Some(sc(400.0, 10.0)), ..Default::default() });
+        let sky_move = ground_moved_px(&base, &in_sky);
+        assert!(sky_move < 1.0, "free_bearing={free_bearing}: open sky zoom moved {sky_move} px");
+
+        // Twisting 10° near the horizon slides smoothly to center instead of
+        // slinging ~1500 px sideways.
+        let mut twist = setup(free_bearing);
+        twist.jump_to(&CameraOptions {
+            bearing: Some(10.0),
+            anchor: Some(sc(400.0, horizon_y + 2.0)),
+            ..Default::default()
+        });
+        let twist_move = ground_moved_px(&base, &twist);
+        assert!(twist_move < 1.0, "free_bearing={free_bearing}: horizon twist moved {twist_move} px");
+    }
+}

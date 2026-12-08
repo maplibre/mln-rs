@@ -8,6 +8,11 @@ use mln_style::geometry::Point;
 use mln_style::interpolate::interpolate;
 
 use crate::camera::projection::{ProjectedTilePoint, ProjectionData, mercator_tile_coords};
+use crate::camera::transform::anchor::{
+    PIVOT_BEARING_CENTERED_REACH, PIVOT_BEARING_EXACT_REACH, PIVOT_PITCH_CENTERED_SENSITIVITY,
+    PIVOT_PITCH_EXACT_SENSITIVITY, ZOOM_ANCHOR_EXACT_REACH, ZOOM_ANCHOR_MAX_REACH, ZOOM_SKY_FADE_HEIGHT,
+    anchor_reach_unit, saturate_reach, smoothstep,
+};
 use crate::camera::transform_state::TransformState;
 use crate::camera::view::{NorthOrientation, View};
 use crate::geo::ScreenCoordinate;
@@ -173,14 +178,6 @@ const POLE_AREA_FADE_SCALE: f64 = 4.0;
 fn remap_saturate(value: f64, old_min: f64, old_max: f64, new_min: f64, new_max: f64) -> f64 {
     let t = ((value - old_min) / (old_max - old_min)).clamp(0.0, 1.0);
     new_min + (new_max - new_min) * t
-}
-
-/// Eases from 0 at `edge0` to 1 at `edge1` with zero slope at both ends, so a
-/// weight built from it starts and stops changing without a kink. The edges
-/// may come in either order.
-fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
-    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 // Where a bearing or pitch change stops pivoting around its anchor on the
@@ -421,6 +418,7 @@ impl VerticalPerspectiveProjection {
         view: &View,
         anchor_yup: &ScreenCoordinate,
         height: f64,
+        changes_pitch: bool,
     ) -> Option<ScreenCoordinate> {
         if !view.is_globe() || view.size().is_empty() {
             return Some(*anchor_yup);
@@ -428,12 +426,14 @@ impl VerticalPerspectiveProjection {
         let origin = camera_over_sphere(view, height);
         let ray = ray_direction_from_pixel(view, anchor_yup, &view.inverse_globe_view_projection_matrix());
         let surface = (origin + ray * ray_sphere_intersection(origin, ray)?).normalize();
-        let center = Self::surface_vector(&view.center(WrapMode::Unwrapped));
+        let center_lat_lng = view.center(WrapMode::Unwrapped);
+        let center = Self::surface_vector(&center_lat_lng);
         let size = view.size();
         let view_center = view.padding().center_in(size);
         let view_center_yup = ScreenCoordinate::new(view_center.x, f64::from(size.height) - view_center.y);
 
-        let slide = (surface - center).length() / (-ray).dot(surface).max(1e-9);
+        let cos_incidence = (-ray).dot(surface).max(1e-9);
+        let slide = (surface - center).length() / cos_incidence;
         let rim_weight = smoothstep(PIVOT_SLIDE_CENTERED, PIVOT_SLIDE_ANCHORED, slide);
 
         let arc_cos = surface.dot(center).clamp(-1.0, 1.0);
@@ -446,7 +446,22 @@ impl VerticalPerspectiveProjection {
             smoothstep(PIVOT_POLE_CENTERED, PIVOT_POLE_ANCHORED, arc_sin / latitude_cos)
         };
 
-        let weight = rim_weight * pole_weight;
+        // At high zoom and high tilt, the planet-radius `slide` stays tiny even
+        // thousands of ground pixels from center. Apply the same viewport-
+        // relative ground reach / pitch sensitivity limits used on flat maps.
+        let radius_px = Self::globe_radius_pixels(Projection::world_size(view.scale()), center_lat_lng.latitude());
+        let ground_px = arc_cos.acos() * radius_px;
+        let norm_reach = ground_px / anchor_reach_unit(view);
+        let mut px_weight = smoothstep(PIVOT_BEARING_CENTERED_REACH, PIVOT_BEARING_EXACT_REACH, norm_reach);
+        if changes_pitch {
+            px_weight = px_weight.min(smoothstep(
+                PIVOT_PITCH_CENTERED_SENSITIVITY,
+                PIVOT_PITCH_EXACT_SENSITIVITY,
+                norm_reach / cos_incidence,
+            ));
+        }
+
+        let weight = rim_weight * pole_weight * px_weight;
         if weight <= 0.0 {
             return None;
         }
@@ -628,7 +643,7 @@ impl VerticalPerspectiveProjection {
         let size = state.view().size();
         let radius = Self::globe_radius_pixels(Projection::world_size(state.view().scale()), center.latitude())
             / f64::from(size.width.min(size.height));
-        let anchor_weight = if zoom_delta < 0.0 {
+        let mut anchor_weight = if zoom_delta < 0.0 {
             let arc = mln_style::math::rad2deg(
                 Self::surface_vector(&center).dot(Self::surface_vector(zoom_location)).clamp(-1.0, 1.0).acos(),
             );
@@ -637,6 +652,27 @@ impl VerticalPerspectiveProjection {
         } else {
             1.0
         };
+        // Bound ground-pixel reach and sky fade at high zoom and tilt using the
+        // same viewport-relative limits as flat maps, where planet-radius and
+        // degree thresholds are orders of magnitude too wide.
+        let unit = anchor_reach_unit(state.view());
+        let r_exact = ZOOM_ANCHOR_EXACT_REACH * unit;
+        let r_max = ZOOM_ANCHOR_MAX_REACH * unit;
+        let world_size_before = Projection::world_size(crate::camera::zoom_scale(state.view().zoom() - zoom_delta));
+        let ground_px_before =
+            Self::surface_distance_pixels(world_size_before, center.latitude(), &center, zoom_location);
+        if ground_px_before > r_exact {
+            anchor_weight *= saturate_reach(ground_px_before, r_exact, r_max) / ground_px_before;
+        }
+        if ray_sphere_intersection(ray_origin, ray_direction).is_none() {
+            let d_origin = ray_origin.length();
+            if d_origin > 1.0 {
+                let limb_angle = (1.0 / d_origin).asin();
+                let ray_angle = (-ray_direction).dot(ray_origin / d_origin).clamp(-1.0, 1.0).acos();
+                let sky_px = (ray_angle - limb_angle).max(0.0) * state.view().camera_to_center_distance();
+                anchor_weight *= smoothstep(ZOOM_SKY_FADE_HEIGHT * f64::from(size.height), 0.0, sky_px);
+            }
+        }
         if anchor_weight <= 0.0 {
             return;
         }

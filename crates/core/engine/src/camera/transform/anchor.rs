@@ -13,6 +13,7 @@ use mln_style::geo::{LatLng, WrapMode};
 use mln_style::geometry::Point;
 
 use super::{Transform, flip_y};
+use crate::camera::view::max_mercator_horizon_angle;
 use crate::camera::{VerticalPerspectiveProjection, View};
 use crate::geo::ScreenCoordinate;
 
@@ -36,6 +37,100 @@ const MAX_PAN_VERTICAL_GAIN: f64 = 3.0;
 /// pixel across the horizon. Keeps horizontal panning 1:1 at the view center
 /// at every pitch while capping sideways speed near and above the horizon.
 const MAX_PAN_HORIZONTAL_GAIN: f64 = 2.0;
+
+/// Anchor ground reach (in units of [`anchor_reach_unit`]) up to which an
+/// anchored zoom holds the ground under the pointer 1:1. Past this reach
+/// toward the horizon, the effective ground reach saturates smoothly toward
+/// [`ZOOM_ANCHOR_MAX_REACH`].
+pub(crate) const ZOOM_ANCHOR_EXACT_REACH: f64 = 1.0;
+
+/// Maximum effective ground reach (in units of [`anchor_reach_unit`]) of an
+/// anchored zoom at the horizon.
+pub(crate) const ZOOM_ANCHOR_MAX_REACH: f64 = 1.5;
+
+/// Height above the horizon (as a fraction of viewport height) over which a
+/// sky-anchored zoom decays smoothly from [`ZOOM_ANCHOR_MAX_REACH`] to a
+/// center-anchored zoom.
+pub(crate) const ZOOM_SKY_FADE_HEIGHT: f64 = 0.2;
+
+/// Ground reach (in units of [`anchor_reach_unit`]) at which an anchored
+/// bearing pivot begins sliding toward the view center, and where it reaches
+/// the center.
+pub(crate) const PIVOT_BEARING_EXACT_REACH: f64 = 1.2;
+pub(crate) const PIVOT_BEARING_CENTERED_REACH: f64 = 2.4;
+
+/// Dimensionless pitch-pivot sensitivity (`reach / (unit * cos_incidence)`)
+/// at which an anchored pitch pivot begins sliding toward the view center,
+/// and where it reaches the center. Captures the quadratic `1 / q^2` blowup
+/// of tilting around a near-horizon anchor.
+pub(crate) const PIVOT_PITCH_EXACT_SENSITIVITY: f64 = 3.0;
+pub(crate) const PIVOT_PITCH_CENTERED_SENSITIVITY: f64 = 8.0;
+
+/// Reference pixel scale for anchor reach thresholds: the camera-to-center
+/// distance, or the viewport half-diagonal on ultrawide views so every
+/// on-screen pixel at 0° pitch stays inside the exact zone.
+pub(crate) fn anchor_reach_unit(view: &View) -> f64 {
+    let size = view.size();
+    let d = 0.5 * f64::from(size.height) / (view.perspective_fov() / 2.0).tan();
+    let half_diag = 0.5 * f64::from(size.width).hypot(f64::from(size.height));
+    d.max(half_diag)
+}
+
+/// C^1 hyperbolic saturation: identity up to `exact`, smoothly approaching
+/// `max` as `value -> infinity`.
+pub(crate) fn saturate_reach(value: f64, exact: f64, max: f64) -> f64 {
+    if value <= exact {
+        return value;
+    }
+    let room = max - exact;
+    let excess = value - exact;
+    exact + room * excess / (room + excess)
+}
+
+/// Smoothstep from 0 at `edge0` to 1 at `edge1` with zero slope at both ends.
+/// Edges may be given in either order.
+pub(crate) fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Unrolled camera screen frame about the padded view center for flat-map
+/// horizon math (`u` right along the horizon, `v` up toward the horizon).
+struct FlatCameraFrame {
+    center: ScreenCoordinate,
+    d: f64,
+    sin_psi: f64,
+    cos_psi: f64,
+    sin_p: f64,
+    cos_p: f64,
+}
+
+impl FlatCameraFrame {
+    fn from_view(view: &View) -> Self {
+        let size = view.size();
+        let center = view.padding().center_in(size);
+        let d = 0.5 * f64::from(size.height) / (view.perspective_fov() / 2.0).tan();
+        let (sin_psi, cos_psi) = (view.roll() - view.north_orientation_angle()).sin_cos();
+        let (sin_p, cos_p) = view.pitch().sin_cos();
+        Self { center, d, sin_psi, cos_psi, sin_p, cos_p }
+    }
+
+    fn to_unrolled(&self, p: &ScreenCoordinate) -> (f64, f64) {
+        let sx = p.x - self.center.x;
+        let sy = self.center.y - p.y;
+        (sx * self.cos_psi + sy * self.sin_psi, -sx * self.sin_psi + sy * self.cos_psi)
+    }
+
+    fn to_screen(&self, u: f64, v: f64) -> ScreenCoordinate {
+        let sx = u * self.cos_psi - v * self.sin_psi;
+        let sy = u * self.sin_psi + v * self.cos_psi;
+        ScreenCoordinate::new(self.center.x + sx, self.center.y - sy)
+    }
+
+    fn q(&self, v: f64) -> f64 {
+        self.cos_p - (v / self.d) * self.sin_p
+    }
+}
 
 impl Transform {
     /// The height of the plane on which a move around `anchor` (y down)
@@ -130,25 +225,15 @@ impl Transform {
             return self.center_moving_on_plane(from, to, height);
         }
 
-        let pitch = view.pitch();
-        let d = 0.5 * f64::from(size.height) / (view.perspective_fov() / 2.0).tan();
+        let frame = FlatCameraFrame::from_view(view);
+        let d = frame.d;
         let eye_height_px = (view.eye_position().z - height) / view.meters_per_pixel();
         let h0 = eye_height_px / d;
 
-        // Express `from` and `to` in the unrolled camera screen frame about
-        // the padded view center: `u` right along the horizon, `v` up toward
-        // the horizon.
-        let center = view.padding().center_in(size);
-        let (sin_psi, cos_psi) = (view.roll() - view.north_orientation_angle()).sin_cos();
-        let unrolled = |p: &ScreenCoordinate| {
-            let sx = p.x - center.x;
-            let sy = center.y - p.y;
-            (sx * cos_psi + sy * sin_psi, -sx * sin_psi + sy * cos_psi)
-        };
-        let (u1, v1) = unrolled(from);
-        let (u2, v2) = unrolled(to);
+        let (u1, v1) = frame.to_unrolled(from);
+        let (u2, v2) = frame.to_unrolled(to);
 
-        let (sin_p, cos_p) = pitch.sin_cos();
+        let (sin_p, cos_p) = (frame.sin_p, frame.cos_p);
         let (dx_ground, dy_ground) = if !h0.is_finite() || h0 <= 0.0 {
             (u2 - u1, (v2 - v1) * MAX_PAN_VERTICAL_GAIN)
         } else if sin_p.abs() < 1e-9 {
@@ -158,8 +243,7 @@ impl Transform {
             let scale = h0 / cos_p;
             ((u2 - u1) * scale, (v2 - v1) * scale)
         } else {
-            let q = |v: f64| cos_p - (v / d) * sin_p;
-            let (q1, q2) = (q(v1), q(v2));
+            let (q1, q2) = (frame.q(v1), frame.q(v2));
             let q_y_min = (h0 / MAX_PAN_VERTICAL_GAIN).sqrt();
             let q_x_min = h0 / MAX_PAN_HORIZONTAL_GAIN;
             let q_exact_min = q_y_min.max(q_x_min);
@@ -216,6 +300,192 @@ impl Transform {
         let world = view.world();
         let center_coord = world.project(&view.center(WrapMode::Unwrapped), scale);
         world.unproject(&Point::new(center_coord.x + world_dx, center_coord.y + world_dy), scale, WrapMode::Unwrapped)
+    }
+
+    /// Conditions an anchored flat-map zoom at `anchor` (y down) on plane
+    /// `height`, returning the y-up screen point and plane height to hold, or
+    /// `None` to zoom around the padded view center.
+    ///
+    /// Inside [`ZOOM_ANCHOR_EXACT_REACH`], this returns the raw anchor and
+    /// `height` untouched so normal-tilt and foreground zooms stay 1:1 under
+    /// the pointer. Approaching the horizon, the effective ground reach
+    /// saturates smoothly toward [`ZOOM_ANCHOR_MAX_REACH`] while preserving the
+    /// direction toward the pointer; above the horizon it decays smoothly to
+    /// center-zoom over [`ZOOM_SKY_FADE_HEIGHT`] of the viewport height.
+    pub(super) fn conditioned_zoom_anchor(
+        &self,
+        anchor: &ScreenCoordinate,
+        height: f64,
+    ) -> Option<(ScreenCoordinate, f64)> {
+        let view = self.view();
+        let size = view.size();
+        let anchor_yup = flip_y(view, anchor);
+        if !anchor.x.is_finite()
+            || !anchor.y.is_finite()
+            || size.is_empty()
+            || view.params().axonometric
+            || view.is_globe()
+        {
+            return Some((anchor_yup, height));
+        }
+        let frame = FlatCameraFrame::from_view(view);
+        if frame.sin_p.abs() < 1e-9 {
+            return Some((anchor_yup, height));
+        }
+
+        let (u, v) = frame.to_unrolled(anchor);
+        let q = frame.q(v);
+        let unit = anchor_reach_unit(view);
+        let r_exact = ZOOM_ANCHOR_EXACT_REACH * unit;
+        let r_max = ZOOM_ANCHOR_MAX_REACH * unit;
+
+        // Pure zoom displacement scales `(cos_p * u, v) / q` regardless of
+        // plane height `h`. Write `w = (cos_p * u, v)` so the horizon (`q = 0`)
+        // has no singularity.
+        let (wx, wy) = (frame.cos_p * u, v);
+        let w_len = wx.hypot(wy);
+        if q > 0.0 && w_len <= r_exact * q && sees_plane(view, &anchor_yup, height) {
+            return Some((anchor_yup, height));
+        }
+
+        // Past the edge of a registered projection on visible ground, hold
+        // nothing rather than pulling an out-of-domain anchor inward.
+        if q > 0.0
+            && let Some((near, far)) = view.line_of_sight(&anchor_yup)
+            && far.z < near.z
+            && far.z <= height
+            && height < near.z
+            && !view.has_lat_lng_at(&anchor_yup, height)
+        {
+            return None;
+        }
+
+        let (tilde_x, tilde_y) = if q > 0.0 {
+            if w_len <= 1e-12 {
+                return None;
+            }
+            let room = r_max - r_exact;
+            let excess_q = (w_len - r_exact * q).max(0.0);
+            let r_tilde = r_exact + room * excess_q / (room * q + excess_q);
+            (r_tilde * wx / w_len, r_tilde * wy / w_len)
+        } else {
+            let v_horizon = frame.d * frame.cos_p / frame.sin_p;
+            let sky_fade = smoothstep(ZOOM_SKY_FADE_HEIGHT * f64::from(size.height), 0.0, v - v_horizon);
+            if sky_fade <= 0.0 {
+                return None;
+            }
+            let (hx, hy) = (u, frame.d / frame.sin_p);
+            let h_len = hx.hypot(hy);
+            if h_len <= 1e-12 {
+                return None;
+            }
+            let r_tilde = r_max * sky_fade;
+            (r_tilde * hx / h_len, r_tilde * hy / h_len)
+        };
+
+        // Project the bounded ground offset back to a screen point on the
+        // center-altitude plane (`h0 = cos_p`).
+        let denom = tilde_y * frame.sin_p + frame.d;
+        if denom <= 1e-9 || !denom.is_finite() {
+            return None;
+        }
+        let mut tilde_u = tilde_x * frame.d / denom;
+        let mut tilde_v = frame.d * tilde_y * frame.cos_p / denom;
+
+        // Keep strictly inside the far plane even past 88.5° pitch.
+        let max_v = frame.d * (max_mercator_horizon_angle() - view.pitch()).tan() * 0.95;
+        if tilde_v > max_v {
+            if max_v <= 0.0 {
+                return None;
+            }
+            let scale = max_v / tilde_v;
+            tilde_u *= scale;
+            tilde_v = max_v;
+        }
+
+        let out_ydown = frame.to_screen(tilde_u, tilde_v);
+        let out_yup = flip_y(view, &out_ydown);
+        let center_alt = view.center_altitude();
+        sees_plane(view, &out_yup, center_alt).then_some((out_yup, center_alt))
+    }
+
+    /// Conditions an anchored flat-map bearing or pitch pivot at `anchor`
+    /// (y down) on plane `height`, returning the y-up screen point to pivot
+    /// around, or `None` to pivot around the padded view center.
+    ///
+    /// Slides smoothly toward the padded view center as the pivot's ground
+    /// swing per radian grows past [`PIVOT_BEARING_EXACT_REACH`] (or
+    /// [`PIVOT_PITCH_EXACT_SENSITIVITY`] when pitching, which blows up as
+    /// `1 / q^2`), reaching the center well before the horizon.
+    pub(super) fn conditioned_flat_pivot_anchor(
+        &self,
+        anchor: &ScreenCoordinate,
+        height: f64,
+        changes_bearing: bool,
+        changes_pitch: bool,
+    ) -> Option<ScreenCoordinate> {
+        let view = self.view();
+        let size = view.size();
+        let anchor_yup = flip_y(view, anchor);
+        if !anchor.x.is_finite()
+            || !anchor.y.is_finite()
+            || size.is_empty()
+            || view.params().axonometric
+            || view.is_globe()
+        {
+            return Some(anchor_yup);
+        }
+        let frame = FlatCameraFrame::from_view(view);
+        if frame.sin_p.abs() < 1e-9 {
+            return Some(anchor_yup);
+        }
+        if !sees_plane(view, &anchor_yup, height) {
+            return None;
+        }
+
+        let (u, v) = frame.to_unrolled(anchor);
+        let q = frame.q(v);
+        if q <= 1e-9 {
+            return None;
+        }
+        let eye_height_px = (view.eye_position().z - height) / view.meters_per_pixel();
+        let h0 = eye_height_px / frame.d;
+        if !h0.is_finite() || h0 <= 0.0 {
+            return None;
+        }
+
+        let x_ground = h0 * u / q;
+        let y_ground = h0 * (frame.d * frame.sin_p + v * frame.cos_p) / q - frame.d * frame.sin_p;
+        let reach = x_ground.hypot(y_ground);
+        let unit = anchor_reach_unit(view);
+        let norm_reach = reach / unit;
+
+        let mut weight = 1.0_f64;
+        if changes_bearing {
+            weight = weight.min(smoothstep(PIVOT_BEARING_CENTERED_REACH, PIVOT_BEARING_EXACT_REACH, norm_reach));
+        }
+        if changes_pitch {
+            let pitch_sensitivity = norm_reach / q;
+            weight = weight.min(smoothstep(
+                PIVOT_PITCH_CENTERED_SENSITIVITY,
+                PIVOT_PITCH_EXACT_SENSITIVITY,
+                pitch_sensitivity,
+            ));
+            let q_far = max_mercator_horizon_angle().cos();
+            weight = weight.min(smoothstep(q_far, q_far * 2.5, q));
+        }
+
+        if weight <= 0.0 {
+            return None;
+        }
+        if weight >= 1.0 {
+            return Some(anchor_yup);
+        }
+        let center_yup = flip_y(view, &frame.center);
+        Some(ScreenCoordinate::new(
+            center_yup.x + (anchor_yup.x - center_yup.x) * weight,
+            center_yup.y + (anchor_yup.y - center_yup.y) * weight,
+        ))
     }
 }
 

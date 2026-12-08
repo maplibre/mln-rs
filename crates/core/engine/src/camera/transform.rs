@@ -33,7 +33,7 @@ use crate::geo::constants::M2PI;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::log_target;
 
-mod anchor;
+pub(crate) mod anchor;
 mod animation;
 mod gesture;
 mod momentum;

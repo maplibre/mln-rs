@@ -651,3 +651,49 @@ fn a_command_that_takes_the_center_from_a_glide_ends_on_the_ground() {
         );
     }
 }
+
+/// Over 3D terrain at 85° pitch, zooming around an anchor near the horizon
+/// stays bounded and continuous across the horizon into open sky, while a
+/// foreground anchor stays locked 1:1 on the drawn terrain.
+#[test]
+fn anchored_zoom_over_terrain_at_extreme_pitch_is_bounded_near_horizon() {
+    let run_loop = Queue::<()>::new();
+    let ground = slope();
+    let (mut map, _) = map_over(Some(&ground), &run_loop);
+    map.set_bounds(&crate::camera::BoundOptions { max_pitch: Some(85.0), ..Default::default() }).unwrap();
+    map.jump_to(&CameraOptions { center: Some(start()), zoom: Some(12.0), pitch: Some(85.0), ..Default::default() });
+    map.trigger_repaint();
+
+    // Foreground terrain anchor stays locked 1:1.
+    let fg = DVec2::new(260.0, 440.0);
+    let grabbed = grab(map.transform_state().view(), &*ground, fg);
+    map.apply_camera_delta(&CameraDelta {
+        scale: Some(1.5),
+        anchor: Some(ScreenCoordinate::new(fg.x, fg.y)),
+        phase: GesturePhase::Begin,
+        ..Default::default()
+    })
+    .unwrap();
+    let err = drawn(map.transform_state().view(), &grabbed).distance(fg);
+    assert!(err < 0.05, "foreground terrain zoom moved {err} px off");
+    map.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
+
+    // Reset and zoom +1 near the horizon (y just below the geometric horizon
+    // on the 512x512 view, where `d = 768` and `v_horizon = 67.2 px`, so
+    // `y_horizon = 188.8 px`).
+    map.jump_to(&CameraOptions { center: Some(start()), zoom: Some(12.0), pitch: Some(85.0), ..Default::default() });
+    let scale0 = map.transform_state().view().scale();
+    let before = map.transform_state().view().world().project(&start(), scale0);
+    map.apply_camera_delta(&CameraDelta {
+        scale: Some(2.0),
+        anchor: Some(ScreenCoordinate::new(256.0, 195.0)),
+        phase: GesturePhase::Begin,
+        ..Default::default()
+    })
+    .unwrap();
+    let after_center = map.transform_state().view().center(WrapMode::Unwrapped);
+    let after = map.transform_state().view().world().project(&after_center, scale0);
+    let moved = (after.x - before.x).hypot(after.y - before.y);
+    // Bounded by `0.5 * 1.5 * d = 576 px` instead of blowing up to thousands.
+    assert!(moved > 100.0 && moved < 580.0, "terrain horizon zoom moved {moved} px");
+}
