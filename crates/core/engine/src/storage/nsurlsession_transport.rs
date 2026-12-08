@@ -37,6 +37,8 @@ use objc2_foundation::{
 };
 use parking_lot::Mutex;
 
+use crate::exec::panic;
+use crate::log_target;
 use crate::storage::chrono::rfc1123;
 use crate::storage::http_file_source::{
     HttpTransport, Transfer, TransferRequest, accept_header, range_header, range_ignored, range_not_supported_error,
@@ -118,52 +120,84 @@ define_class!(
             request: &NSURLRequest,
             completion_handler: &DynBlock<dyn Fn(*mut NSURLRequest)>,
         ) {
-            let absolute =
-                |url: Option<Retained<NSURL>>| url.and_then(|url| url.absoluteString()).map(|url| url.to_string());
-            let (from, to) = (absolute(response.URL()), absolute(request.URL()));
-            if let (Some(from), Some(to)) = (&from, &to)
-                && same_origin(from, to)
-            {
-                completion_handler.call((std::ptr::from_ref(request).cast_mut(),));
-                return;
+            enum Redirect {
+                Original,
+                Rewritten(Retained<NSMutableURLRequest>),
+                Stop,
             }
-            match request.URL() {
-                Some(url) => {
-                    let redirect = NSMutableURLRequest::requestWithURL(&url);
-                    for name in OWN_HEADERS {
-                        let name = NSString::from_str(name);
-                        if let Some(value) = request.valueForHTTPHeaderField(&name) {
-                            redirect.setValue_forHTTPHeaderField(Some(&value), &name);
+
+            let redirect = match panic::catch(|| {
+                let absolute =
+                    |url: Option<Retained<NSURL>>| url.and_then(|url| url.absoluteString()).map(|url| url.to_string());
+                let (from, to) = (absolute(response.URL()), absolute(request.URL()));
+                if let (Some(from), Some(to)) = (&from, &to)
+                    && same_origin(from, to)
+                {
+                    return Redirect::Original;
+                }
+                match request.URL() {
+                    Some(url) => {
+                        let redirect = NSMutableURLRequest::requestWithURL(&url);
+                        for name in OWN_HEADERS {
+                            let name = NSString::from_str(name);
+                            if let Some(value) = request.valueForHTTPHeaderField(&name) {
+                                redirect.setValue_forHTTPHeaderField(Some(&value), &name);
+                            }
                         }
+                        redirect.setValue_forHTTPHeaderField(
+                            Some(&NSString::from_str(&self.ivars().user_agent)),
+                            &NSString::from_str("User-Agent"),
+                        );
+                        Redirect::Rewritten(redirect)
                     }
-                    redirect.setValue_forHTTPHeaderField(
-                        Some(&NSString::from_str(&self.ivars().user_agent)),
-                        &NSString::from_str("User-Agent"),
+                    // Nil: the task finishes with the redirect itself.
+                    None => Redirect::Stop,
+                }
+            }) {
+                Ok(redirect) => redirect,
+                Err(message) => {
+                    tracing::error!(
+                        target: log_target::HTTP_REQUEST,
+                        error = %message,
+                        "NSURLSession redirect callback panicked"
                     );
+                    Redirect::Stop
+                }
+            };
+            match redirect {
+                Redirect::Original => completion_handler.call((std::ptr::from_ref(request).cast_mut(),)),
+                Redirect::Rewritten(redirect) => {
                     completion_handler.call((Retained::as_ptr(&redirect).cast::<NSURLRequest>().cast_mut(),));
                 }
-                // Nil: the task finishes with the redirect itself.
-                None => completion_handler.call((std::ptr::null_mut(),)),
+                Redirect::Stop => completion_handler.call((std::ptr::null_mut(),)),
             }
         }
 
         #[unsafe(method(URLSession:task:didCompleteWithError:))]
         fn did_complete_with_error(&self, _session: &NSURLSession, task: &NSURLSessionTask, error: Option<&NSError>) {
-            let Some(active) = self.ivars().tasks.lock().remove(&task.taskIdentifier()) else {
-                return;
-            };
-            let result = if let Some(error) = active.rejected {
-                Err(error)
-            } else if let Some(error) = error {
-                Err(Box::new(ResourceError::new(reason(error.code()), error.localizedDescription().to_string())))
-            } else if let Some(status) = active.status {
-                Ok(Transfer { status, headers: active.headers, body: Ok(active.body), stale: false })
-            } else {
-                Err(Box::new(ResourceError::new(Reason::Other, "Response class is not NSHTTPURLResponse")))
-            };
-            // After a caller cancel (NSURLErrorCancelled), `finish` drops
-            // the result.
-            active.request.finish(result);
+            if let Err(message) = panic::catch(|| {
+                let Some(active) = self.ivars().tasks.lock().remove(&task.taskIdentifier()) else {
+                    return;
+                };
+                let result = if let Some(error) = active.rejected {
+                    Err(error)
+                } else if let Some(error) = error {
+                    Err(Box::new(ResourceError::new(reason(error.code()), error.localizedDescription().to_string())))
+                } else if let Some(status) = active.status {
+                    Ok(Transfer { status, headers: active.headers, body: Ok(active.body), stale: false })
+                } else {
+                    Err(Box::new(ResourceError::new(Reason::Other, "Response class is not NSHTTPURLResponse")))
+                };
+                // After a caller cancel (NSURLErrorCancelled), `finish` drops
+                // the result.
+                active.request.finish(result);
+            }) {
+                tracing::error!(
+                    target: log_target::HTTP_REQUEST,
+                    error = %message,
+                    "NSURLSession completion callback panicked"
+                );
+            }
         }
     }
 
@@ -176,7 +210,7 @@ define_class!(
             response: &NSURLResponse,
             completion_handler: &DynBlock<dyn Fn(NSURLSessionResponseDisposition)>,
         ) {
-            let disposition = {
+            let disposition = match panic::catch(|| {
                 let mut tasks = self.ivars().tasks.lock();
                 if let Some(active) = tasks.get_mut(&data_task.taskIdentifier()) {
                     if let Some(http) = response.downcast_ref::<NSHTTPURLResponse>() {
@@ -200,21 +234,46 @@ define_class!(
                 } else {
                     NSURLSessionResponseDisposition::Cancel
                 }
+            }) {
+                Ok(disposition) => disposition,
+                Err(message) => {
+                    tracing::error!(
+                        target: log_target::HTTP_REQUEST,
+                        error = %message,
+                        "NSURLSession response callback panicked"
+                    );
+                    NSURLSessionResponseDisposition::Cancel
+                }
             };
             completion_handler.call((disposition,));
         }
 
         #[unsafe(method(URLSession:dataTask:didReceiveData:))]
         fn did_receive_data(&self, _session: &NSURLSession, data_task: &NSURLSessionDataTask, data: &NSData) {
-            let mut tasks = self.ivars().tasks.lock();
-            if let Some(active) = tasks.get_mut(&data_task.taskIdentifier())
-                && matches!(active.status, Some(200 | 206))
-            {
-                active.body.reserve(data.len());
-                // SAFETY: `body` is pre-reserved so `extend_from_slice`
-                // doesn't allocate while the slice borrows `data`, and
-                // `NSURLSession` doesn't mutate `data` during this callback.
-                active.body.extend_from_slice(unsafe { data.as_bytes_unchecked() });
+            if let Err(message) = panic::catch(|| {
+                let mut tasks = self.ivars().tasks.lock();
+                if let Some(active) = tasks.get_mut(&data_task.taskIdentifier())
+                    && matches!(active.status, Some(200 | 206))
+                {
+                    if active.body.try_reserve(data.len()).is_err() {
+                        active.rejected =
+                            Some(Box::new(ResourceError::new(Reason::Other, "Out of memory reading HTTP response")));
+                        drop(tasks);
+                        data_task.cancel();
+                        return;
+                    }
+                    // SAFETY: `body` is pre-reserved so `extend_from_slice`
+                    // doesn't allocate while the slice borrows `data`, and
+                    // `NSURLSession` doesn't mutate `data` during this callback.
+                    active.body.extend_from_slice(unsafe { data.as_bytes_unchecked() });
+                }
+            }) {
+                tracing::error!(
+                    target: log_target::HTTP_REQUEST,
+                    error = %message,
+                    "NSURLSession data callback panicked"
+                );
+                data_task.cancel();
             }
         }
     }
