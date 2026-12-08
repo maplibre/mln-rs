@@ -23,6 +23,14 @@
 #include <pthread.h>
 #endif
 
+// A JSON document of the text, or at the URL, in the C string `text_`.
+#define PROBE_JSON_DOCUMENT(document_kind, text_)       \
+  (&(const mln_json_document){                          \
+    .size = sizeof(mln_json_document),                  \
+    .kind = (document_kind),                            \
+    .data = {.text = mln_buffer_view_from_cstr(text_)}, \
+  })
+
 // Waits for one completion, which a native thread delivers. The deliverer
 // writes the result before it signals, and the waiter reads it after.
 typedef struct probe_latch {
@@ -252,8 +260,9 @@ static inline mln_map probe_create_map(mln_runtime runtime) {
   );
   probe_require(probe_latch_wait(&latch), "creating a map");
   probe_require(
-    mln_map_set_style_url(
-      map, mln_buffer_view_from_cstr("custom://style.json"),
+    mln_map_set_style(
+      map,
+      PROBE_JSON_DOCUMENT(MLN_JSON_DOCUMENT_KIND_URL, "custom://style.json"),
       &probe_discarding_completion, NULL
     ),
     "setting the style"

@@ -697,8 +697,9 @@ static void rendering_a_style_to_idle_reports_its_lifecycle(void) {
   event_log* log = &scenario_log;
   log_reset(log);
 
-  MLN_TEST_AWAIT_OK(mln_map_set_style_json(
-    map, MLN_BUFFER_LITERAL(render_style_json), &completion.descriptor, NULL
+  MLN_TEST_AWAIT_OK(mln_map_set_style(
+    map, MLN_TEST_JSON_TEXT(MLN_BUFFER_LITERAL(render_style_json)),
+    &completion.descriptor, NULL
   ));
   render_until_logged(&fixture, runtime, log, MLN_RUNTIME_EVENT_MAP_IDLE, map);
 
@@ -819,13 +820,14 @@ static void failed_loads_report_their_text(void) {
 
   MLN_TEST_AWAIT_COMMAND(
     MLN_STATUS_INVALID_ARGUMENT,
-    mln_map_set_style_json(
-      map, MLN_BUFFER_LITERAL("{"), &completion.descriptor, NULL
+    mln_map_set_style(
+      map, MLN_TEST_JSON_TEXT(MLN_BUFFER_LITERAL("{")), &completion.descriptor,
+      NULL
     )
   );
-  MLN_TEST_AWAIT_OK(mln_map_set_style_json(
-    map, MLN_BUFFER_LITERAL(remote_source_style_json), &completion.descriptor,
-    NULL
+  MLN_TEST_AWAIT_OK(mln_map_set_style(
+    map, MLN_TEST_JSON_TEXT(MLN_BUFFER_LITERAL(remote_source_style_json)),
+    &completion.descriptor, NULL
   ));
   char still_diagnostic[MLN_DIAGNOSTIC_MESSAGE_CAPACITY] = "";
   MLN_TEST_STATUS(
@@ -869,8 +871,9 @@ static void expect_style_url_failure(
   log_reset(&scenario_log);
   MLN_TEST_AWAIT_COMMAND(
     MLN_STATUS_NATIVE_ERROR,
-    mln_map_set_style_url(
-      map, mln_buffer_view_from_cstr(url), &completion.descriptor, NULL
+    mln_map_set_style(
+      map, MLN_TEST_JSON_URL(mln_buffer_view_from_cstr(url)),
+      &completion.descriptor, NULL
     )
   );
   log_drain(runtime, &scenario_log);
@@ -1002,8 +1005,9 @@ static void a_callback_handler_reads_the_ids_in_its_payloads(void) {
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
 
-  MLN_TEST_AWAIT_OK(mln_map_set_style_json(
-    map, MLN_BUFFER_LITERAL(id_style_json), &completion.descriptor, NULL
+  MLN_TEST_AWAIT_OK(mln_map_set_style(
+    map, MLN_TEST_JSON_TEXT(MLN_BUFFER_LITERAL(id_style_json)),
+    &completion.descriptor, NULL
   ));
   const mln_test_deadline deadline = mln_test_deadline_default();
   mln_test_watchdog_note("rendering until every payload ID arrives");
@@ -1086,27 +1090,6 @@ static bool source_change_logged(void* context) {
          );
 }
 
-typedef struct attribution_probe {
-  atomic_bool done;
-  mln_status status;
-  char attribution[32];
-} attribution_probe;
-
-static void copy_attribution(
-  void* user_data, const mln_completion_result* result
-) {
-  attribution_probe* probe = user_data;
-  probe->status = result->status;
-  if (result->status == MLN_STATUS_OK && result->value_count == 1) {
-    const mln_style_source_info* info = result->value;
-    snprintf(
-      probe->attribution, sizeof(probe->attribution), "%.*s",
-      (int)info->attribution.size, (const char*)info->attribution.data
-    );
-  }
-  mln_test_flag_set(&probe->done);
-}
-
 static void a_source_reports_the_description_its_tilejson_brings(void) {
   mln_runtime runtime = mln_test_create_runtime();
   static const mln_test_provided_resource resources[] = {
@@ -1124,8 +1107,9 @@ static void a_source_reports_the_description_its_tilejson_brings(void) {
   mln_test_drain_all(runtime);
   log_reset(&scenario_log);
 
-  MLN_TEST_AWAIT_OK(mln_map_set_style_json(
-    map, MLN_BUFFER_LITERAL(tilejson_style_json), &completion.descriptor, NULL
+  MLN_TEST_AWAIT_OK(mln_map_set_style(
+    map, MLN_TEST_JSON_TEXT(MLN_BUFFER_LITERAL(tilejson_style_json)),
+    &completion.descriptor, NULL
   ));
   TEST_ASSERT_TRUE(mln_test_await(
     source_change_logged, &context, mln_test_deadline_default(),
@@ -1133,19 +1117,13 @@ static void a_source_reports_the_description_its_tilejson_brings(void) {
   ));
   check_scenario_rows(SCENARIO_SOURCE_DESCRIPTION, &scenario_log, &context);
 
-  attribution_probe probe = {.status = MLN_STATUS_INVALID_STATE};
-  atomic_init(&probe.done, false);
-  const mln_completion query = {
-    .size = sizeof(mln_completion),
-    .callback = copy_attribution,
-    .user_data = &probe,
-  };
-  MLN_TEST_OK(mln_map_get_style_source(
-    map, mln_buffer_view_from_cstr(tilejson_source_id), &query, NULL
-  ));
-  TEST_ASSERT_TRUE(mln_test_wait_for_flag(&probe.done));
-  MLN_TEST_OK(probe.status);
-  TEST_ASSERT_EQUAL_STRING("Served tiles", probe.attribution);
+  char json[512];
+  TEST_ASSERT_TRUE(
+    mln_test_style_read_source(map, tilejson_source_id, json, sizeof(json))
+  );
+  TEST_ASSERT_NOT_NULL_MESSAGE(
+    strstr(json, "\"attribution\":\"Served tiles\""), json
+  );
 
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
@@ -1174,8 +1152,9 @@ static void sprites_and_glyphs_name_the_resource_they_report(void) {
   event_log* log = &scenario_log;
   log_reset(log);
 
-  MLN_TEST_AWAIT_OK(mln_map_set_style_json(
-    map, MLN_BUFFER_LITERAL(resource_style_json), &completion.descriptor, NULL
+  MLN_TEST_AWAIT_OK(mln_map_set_style(
+    map, MLN_TEST_JSON_TEXT(MLN_BUFFER_LITERAL(resource_style_json)),
+    &completion.descriptor, NULL
   ));
   static const uint32_t awaited[] = {
     MLN_RUNTIME_EVENT_MAP_SPRITE_REQUESTED,
@@ -1217,12 +1196,12 @@ static void a_failed_sprite_names_itself_to_a_failed_still_image(void) {
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
   log_reset(&scenario_log);
 
-  MLN_TEST_AWAIT_OK(mln_map_set_style_json(
+  MLN_TEST_AWAIT_OK(mln_map_set_style(
     map,
-    MLN_BUFFER_LITERAL(
+    MLN_TEST_JSON_TEXT(MLN_BUFFER_LITERAL(
       "{\"version\":8,\"sprite\":\"test://sprites/bad\",\"sources\":{},"
       "\"layers\":[{\"id\":\"bg\",\"type\":\"background\"}]}"
-    ),
+    )),
     &completion.descriptor, NULL
   ));
   char still_diagnostic[MLN_DIAGNOSTIC_MESSAGE_CAPACITY] = "";
@@ -1255,8 +1234,9 @@ static void a_failed_sprite_names_itself_to_a_failed_still_image(void) {
 static void a_map_created_with_an_empty_mask_queues_nothing(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = create_static_map(runtime, MLN_RUNTIME_EVENT_FLAG_NONE);
-  MLN_TEST_AWAIT_OK(mln_map_set_style_json(
-    map, mln_test_background_style_json, &completion.descriptor, NULL
+  MLN_TEST_AWAIT_OK(mln_map_set_style(
+    map, MLN_TEST_JSON_TEXT(mln_test_background_style_json),
+    &completion.descriptor, NULL
   ));
   submit_camera(map, MLN_CAMERA_UPDATE_MODE_JUMP, 2.0, 0, 0.0);
   mln_test_render_fixture fixture = {0};

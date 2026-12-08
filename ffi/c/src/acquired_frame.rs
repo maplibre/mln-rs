@@ -680,8 +680,8 @@ mod windows_tests {
         mln_logical_size, mln_render_capabilities, mln_render_target, mln_render_target_data,
     };
     use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities};
-    use crate::map::mln_map_set_style_json;
-    use crate::map::tests::{create_map, options, release_map, view};
+    use crate::map::mln_map_set_style;
+    use crate::map::tests::{create_map, options, release_map, style_text};
     use crate::render_session::mln_map_get_render_capabilities;
     use crate::render_session::tests::{attach_options, demand, sized, wait_for_result};
     use crate::render_target::mln_map_attach_target;
@@ -717,7 +717,7 @@ mod windows_tests {
         let styled = Waiter::new();
         let style = r#"{"version":8,"sources":{},"layers":[{"id":"bg","type":"background","paint":{"background-color":"red"}}]}"#;
         // SAFETY: local arguments.
-        unsafe { mln_map_set_style_json(map, view(style), &raw const styled.descriptor, NO_DIAGNOSTIC) };
+        unsafe { mln_map_set_style(map, &style_text(style), &raw const styled.descriptor, NO_DIAGNOSTIC) };
         assert_eq!(styled.status(), MLN_STATUS_OK);
         let ring = mln_exported_ring_target {
             logical_size: mln_logical_size { width: 32, height: 16 },

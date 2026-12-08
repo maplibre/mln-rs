@@ -44,8 +44,8 @@ use crate::generated::types::{
     mln_rendered_query_geometry, mln_rendered_query_geometry_data, mln_runtime, mln_runtime_options, mln_screen_point,
     mln_status, mln_style_expression_options,
 };
-use crate::map::tests::{create_map, options as map_options, release_map, view};
-use crate::map::{mln_map_invalidate_expression_functions, mln_map_set_style_json};
+use crate::map::tests::{create_map, options as map_options, release_map, style_text, view};
+use crate::map::{mln_map_invalidate_expression_functions, mln_map_set_style};
 use crate::query::mln_map_query_rendered_features;
 use crate::registry::{
     mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_load_plugin,
@@ -209,7 +209,8 @@ fn build_runtime(builder: mln_registry_builder) -> (mln_registry, mln_runtime) {
 fn set_style(map: mln_map, style_json: &str) {
     let waiter = Waiter::new();
     // SAFETY: live map and local waiter.
-    let status = unsafe { mln_map_set_style_json(map, view(style_json), &raw const waiter.descriptor, NO_DIAGNOSTIC) };
+    let status =
+        unsafe { mln_map_set_style(map, &style_text(style_json), &raw const waiter.descriptor, NO_DIAGNOSTIC) };
     assert_eq!((status, waiter.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 }
 

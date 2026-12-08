@@ -77,8 +77,9 @@ static void a_frame_projection_places_points_where_the_frame_drew_them(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   mln_test_load_style_and_wait(map, MLN_BUFFER_LITERAL(circle_style));
-  MLN_TEST_AWAIT_OK(mln_map_set_geo_json_source_synchronous_tiling(
-    map, MLN_BUFFER_LITERAL("dot"), true, &completion.descriptor, NULL
+  MLN_TEST_AWAIT_OK(mln_map_set_style_source_options(
+    map, MLN_BUFFER_LITERAL("dot"), MLN_TEST_SYNCHRONOUS_TILING(true),
+    &completion.descriptor, NULL
   ));
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));

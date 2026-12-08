@@ -81,8 +81,8 @@ For the prebuilt `c-web` `.wasm` package:
 ### Naming
 
 - Name a function `mln_<owner>_<verb>[_<noun>]`, where the owner is the type of
-  its first parameter: `mln_map_get_style_layer` takes an `mln_map`. A function
-  without a handle parameter starts with its subsystem instead:
+  its first parameter: `mln_map_get_style_layer_json` takes an `mln_map`. A
+  function without a handle parameter starts with its subsystem instead:
   `mln_log_set_callback`.
 - Use `get_` for a function that reads one value, `list_` for one that reads all
   of them, and `is_` for a predicate.

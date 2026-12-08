@@ -96,4 +96,4 @@ pub use render::{
     RenderedQueryGeometry, ServiceOutcome, Surface, SurfaceType, SyncKind, SyncKinds, SyncPlan, Wake,
 };
 pub use runtime::{Runtime, RuntimeOptions};
-pub use style::{GeoJsonSourceOptions, LayerInfo, SourceInfo, SourceTiles};
+pub use style::{ImageSourceContent, LayerInfo, SourceOptions};

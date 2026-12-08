@@ -3,7 +3,7 @@
 use approx::assert_abs_diff_eq;
 use mln_engine::camera::CameraOptions;
 use mln_engine::storage::Kind;
-use mln_runtime::RuntimeEventKind;
+use mln_runtime::{ImageSourceContent, RuntimeEventKind};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
 
@@ -30,7 +30,11 @@ fn an_image_source_draws_at_the_edges_of_what_it_shows() {
         if globe {
             wait(map.map.set_style_root_property("projection", r#"{"type": "vertical-perspective"}"#));
         }
-        wait(map.map.add_image_source("image", corners, PremultipliedImage::new(Size::new(4, 4))));
+        let coordinates: Vec<_> = corners.iter().map(|corner| [corner.longitude(), corner.latitude()]).collect();
+        let source = serde_json::json!({"type": "image", "coordinates": coordinates});
+        wait(map.map.add_style_source_json("image", source.to_string()));
+        let image = ImageSourceContent::Image(PremultipliedImage::new(Size::new(4, 4)));
+        wait(map.map.update_image_source("image", None, Some(image)));
         add_raster_layer(&map, "raster", "image");
         if globe {
             // The camera takes the style's projection at the map's next
@@ -59,16 +63,17 @@ fn an_image_source_without_a_url_draws_once_it_has_an_image() {
       "layers": [{"id": "image", "type": "raster", "source": "image"}]
     }"#,
     );
-    assert!(wait(map.map.style_source("image")).is_some());
+    assert!(wait(map.map.style_source_json("image")).is_some());
 
     assert_eq!(center_pixel(&map.render()), [0, 0, 0, 0]);
     assert_eq!(requests.len(), 0);
 
     let red = PremultipliedImage::from_vec(Size::new(1, 1), vec![255, 0, 0, 255]);
-    wait(map.map.set_image_source_image("image", red));
+    wait(map.map.update_image_source("image", None, Some(ImageSourceContent::Image(red))));
     assert_eq!(center_pixel(&map.render()), [255, 0, 0, 255]);
 
-    wait(map.map.set_image_source_url("image", "fixture://image.png"));
+    let url = ImageSourceContent::Url("fixture://image.png".to_owned());
+    wait(map.map.update_image_source("image", None, Some(url)));
     // A still image waits for the image it draws.
     map.render();
     assert_eq!(requests.len(), 1, "{:?}", requests.all());

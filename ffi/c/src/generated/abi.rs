@@ -74,10 +74,6 @@ const _: () = assert!(core::mem::offset_of!(mln_free_camera_options, size) == 0)
 unsafe impl crate::abi::Versioned for mln_free_camera_options {
     const NAME: &'static str = "mln_free_camera_options";
 }
-const _: () = assert!(core::mem::offset_of!(mln_geo_json_source_options, size) == 0);
-unsafe impl crate::abi::Versioned for mln_geo_json_source_options {
-    const NAME: &'static str = "mln_geo_json_source_options";
-}
 const _: () = assert!(core::mem::offset_of!(mln_gesture_input, size) == 0);
 unsafe impl crate::abi::Versioned for mln_gesture_input {
     const NAME: &'static str = "mln_gesture_input";
@@ -109,6 +105,14 @@ unsafe impl crate::abi::Versioned for mln_gpu_device_options {
 const _: () = assert!(core::mem::offset_of!(mln_gpu_sync, size) == 0);
 unsafe impl crate::abi::Versioned for mln_gpu_sync {
     const NAME: &'static str = "mln_gpu_sync";
+}
+const _: () = assert!(core::mem::offset_of!(mln_image_source_options, size) == 0);
+unsafe impl crate::abi::Versioned for mln_image_source_options {
+    const NAME: &'static str = "mln_image_source_options";
+}
+const _: () = assert!(core::mem::offset_of!(mln_json_document, size) == 0);
+unsafe impl crate::abi::Versioned for mln_json_document {
+    const NAME: &'static str = "mln_json_document";
 }
 const _: () = assert!(core::mem::offset_of!(mln_library_capabilities, size) == 0);
 unsafe impl crate::abi::Versioned for mln_library_capabilities {
@@ -288,6 +292,10 @@ const _: () = assert!(core::mem::offset_of!(mln_style_image_options, size) == 0)
 unsafe impl crate::abi::Versioned for mln_style_image_options {
     const NAME: &'static str = "mln_style_image_options";
 }
+const _: () = assert!(core::mem::offset_of!(mln_style_source_options, size) == 0);
+unsafe impl crate::abi::Versioned for mln_style_source_options {
+    const NAME: &'static str = "mln_style_source_options";
+}
 const _: () = assert!(core::mem::offset_of!(mln_style_transition_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_style_transition_options {
     const NAME: &'static str = "mln_style_transition_options";
@@ -321,12 +329,6 @@ pub const KNOWN_FRAME_PACING_OPTION_FIELDS: mln_frame_pacing_option_fields = MLN
     | MLN_FRAME_PACING_OPTION_VIEW;
 pub const KNOWN_FREE_CAMERA_OPTION_FIELDS: mln_free_camera_option_fields = MLN_FREE_CAMERA_OPTION_POSITION
     | MLN_FREE_CAMERA_OPTION_ORIENTATION;
-pub const KNOWN_GEO_JSON_SOURCE_OPTION_FIELDS: mln_geo_json_source_option_fields = MLN_GEO_JSON_SOURCE_OPTION_MIN_ZOOM
-    | MLN_GEO_JSON_SOURCE_OPTION_MAX_ZOOM | MLN_GEO_JSON_SOURCE_OPTION_TOLERANCE
-    | MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MAX_ZOOM | MLN_GEO_JSON_SOURCE_OPTION_BUFFER
-    | MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_RADIUS
-    | MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MIN_POINTS
-    | MLN_GEO_JSON_SOURCE_OPTION_LINE_METRICS | MLN_GEO_JSON_SOURCE_OPTION_CLUSTER;
 pub const KNOWN_GESTURE_AXIS_OPTION_FIELDS: mln_gesture_axis_option_fields = MLN_GESTURE_AXIS_OPTION_ENABLED
     | MLN_GESTURE_AXIS_OPTION_GLIDES | MLN_GESTURE_AXIS_OPTION_MOMENTUM
     | MLN_GESTURE_AXIS_OPTION_SNAPS | MLN_GESTURE_AXIS_OPTION_SNAP
@@ -370,6 +372,8 @@ pub const KNOWN_GPU_SYNC_KIND_FLAGS: mln_gpu_sync_kind_flags = MLN_GPU_SYNC_KIND
     | MLN_GPU_SYNC_KIND_FLAG_OPEN_GL_FENCE | MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER
     | MLN_GPU_SYNC_KIND_FLAG_VULKAN_TIMELINE_SEMAPHORE | MLN_GPU_SYNC_KIND_FLAG_SYNC_FD
     | MLN_GPU_SYNC_KIND_FLAG_METAL_SHARED_EVENT | MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE;
+pub const KNOWN_IMAGE_SOURCE_OPTION_FIELDS: mln_image_source_option_fields = MLN_IMAGE_SOURCE_OPTION_COORDINATES
+    | MLN_IMAGE_SOURCE_OPTION_URL | MLN_IMAGE_SOURCE_OPTION_IMAGE;
 pub const KNOWN_LOG_SEVERITY_FLAGS: mln_log_severity_flags = MLN_LOG_SEVERITY_FLAG_INFO
     | MLN_LOG_SEVERITY_FLAG_WARNING | MLN_LOG_SEVERITY_FLAG_ERROR
     | MLN_LOG_SEVERITY_FLAG_DEFAULT | MLN_LOG_SEVERITY_FLAG_ALL;
@@ -479,10 +483,8 @@ pub const KNOWN_STYLE_IMAGE_OPTION_FIELDS: mln_style_image_option_fields = MLN_S
     | MLN_STYLE_IMAGE_OPTION_STRETCH_Y | MLN_STYLE_IMAGE_OPTION_CONTENT
     | MLN_STYLE_IMAGE_OPTION_TEXT_FIT_WIDTH | MLN_STYLE_IMAGE_OPTION_TEXT_FIT_HEIGHT
     | MLN_STYLE_IMAGE_OPTION_KEEP_UNUSED;
-pub const KNOWN_STYLE_SOURCE_INFO_FIELDS: mln_style_source_info_fields = MLN_STYLE_SOURCE_INFO_TILE_JSON
-    | MLN_STYLE_SOURCE_INFO_BOUNDS | MLN_STYLE_SOURCE_INFO_TILE_SIZE
-    | MLN_STYLE_SOURCE_INFO_VECTOR_ENCODING | MLN_STYLE_SOURCE_INFO_RASTER_ENCODING
-    | MLN_STYLE_SOURCE_INFO_GEO_JSON;
+pub const KNOWN_STYLE_SOURCE_OPTION_FIELDS: mln_style_source_option_fields = MLN_STYLE_SOURCE_OPTION_VOLATILE
+    | MLN_STYLE_SOURCE_OPTION_SYNCHRONOUS_TILING;
 pub const KNOWN_STYLE_TRANSITION_OPTION_FIELDS: mln_style_transition_option_fields = MLN_STYLE_TRANSITION_OPTION_DURATION
     | MLN_STYLE_TRANSITION_OPTION_DELAY
     | MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS

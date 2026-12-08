@@ -1906,8 +1906,8 @@ mod tests {
             mln_runtime_options,
         };
         use crate::handles;
-        use crate::map::mln_map_set_style_json;
-        use crate::map::tests::{create_map, options as map_options, release_map};
+        use crate::map::mln_map_set_style;
+        use crate::map::tests::{create_map, options as map_options, release_map, style_text};
         use crate::registry::{
             mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
         };
@@ -2135,7 +2135,7 @@ mod tests {
             }"#;
             let styled = Waiter::new();
             // SAFETY: local arguments.
-            let status = unsafe { mln_map_set_style_json(map, bv(style), &raw const styled.descriptor, NO_DIAG) };
+            let status = unsafe { mln_map_set_style(map, &style_text(style), &raw const styled.descriptor, NO_DIAG) };
             assert_eq!((status, styled.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
             attach_offscreen(map, 32, 32);
@@ -2325,7 +2325,7 @@ mod tests {
             }"#;
             let styled = Waiter::new();
             // SAFETY: local arguments.
-            let status = unsafe { mln_map_set_style_json(map, bv(style), &raw const styled.descriptor, NO_DIAG) };
+            let status = unsafe { mln_map_set_style(map, &style_text(style), &raw const styled.descriptor, NO_DIAG) };
             assert_eq!((status, styled.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
             attach_offscreen(map, 16, 16);
@@ -2419,7 +2419,7 @@ mod tests {
             let styled1 = Waiter::new();
             let s1 = style_for("blue");
             // SAFETY: local arguments.
-            let status = unsafe { mln_map_set_style_json(map, bv(&s1), &raw const styled1.descriptor, NO_DIAG) };
+            let status = unsafe { mln_map_set_style(map, &style_text(&s1), &raw const styled1.descriptor, NO_DIAG) };
             assert_eq!((status, styled1.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
             attach_offscreen(map, 16, 16);
@@ -2431,7 +2431,7 @@ mod tests {
             let styled2 = Waiter::new();
             let s2 = style_for("green");
             // SAFETY: local arguments.
-            let status = unsafe { mln_map_set_style_json(map, bv(&s2), &raw const styled2.descriptor, NO_DIAG) };
+            let status = unsafe { mln_map_set_style(map, &style_text(&s2), &raw const styled2.descriptor, NO_DIAG) };
             assert_eq!((status, styled2.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
             token += 1;

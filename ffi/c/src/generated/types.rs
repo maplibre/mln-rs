@@ -1831,32 +1831,32 @@ pub struct mln_camera_query_result {
     pub generation: u64,
     pub camera: mln_camera,
 }
-pub const MLN_STYLE_SOURCE_TYPE_UNKNOWN: mln_style_source_type = 0;
-pub const MLN_STYLE_SOURCE_TYPE_VECTOR: mln_style_source_type = 1;
-pub const MLN_STYLE_SOURCE_TYPE_RASTER: mln_style_source_type = 2;
-pub const MLN_STYLE_SOURCE_TYPE_RASTER_DEM: mln_style_source_type = 3;
-pub const MLN_STYLE_SOURCE_TYPE_GEO_JSON: mln_style_source_type = 4;
-pub const MLN_STYLE_SOURCE_TYPE_IMAGE: mln_style_source_type = 5;
-/// The type of a style source.
-pub type mln_style_source_type = u32;
-pub const MLN_STYLE_SOURCE_INFO_TILE_JSON: mln_style_source_info_field = 1;
-pub const MLN_STYLE_SOURCE_INFO_BOUNDS: mln_style_source_info_field = 2;
-pub const MLN_STYLE_SOURCE_INFO_TILE_SIZE: mln_style_source_info_field = 4;
-pub const MLN_STYLE_SOURCE_INFO_VECTOR_ENCODING: mln_style_source_info_field = 8;
-pub const MLN_STYLE_SOURCE_INFO_RASTER_ENCODING: mln_style_source_info_field = 16;
-pub const MLN_STYLE_SOURCE_INFO_GEO_JSON: mln_style_source_info_field = 32;
-/// The fields that mln_style_source_info sets.
-pub type mln_style_source_info_field = u32;
-/// A set of mln_style_source_info_field bits.
-pub type mln_style_source_info_fields = u32;
+/// A URL that the library loads the document from.
+pub const MLN_JSON_DOCUMENT_KIND_URL: mln_json_document_kind = 1;
+/// The document's JSON text itself.
+pub const MLN_JSON_DOCUMENT_KIND_TEXT: mln_json_document_kind = 2;
+/// Where an mln_json_document comes from.
+pub type mln_json_document_kind = u32;
+/// The location or text of each kind of JSON document.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_json_document_data {
+    pub url: mln_buffer_view,
+    pub text: mln_buffer_view,
+}
+/** A JSON document, such as a style or GeoJSON data: a URL to load it from, or
+ its text.*/
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_json_document {
+    pub size: u32,
+    pub kind: mln_json_document_kind,
+    pub data: mln_json_document_data,
+}
 pub const MLN_STYLE_TILE_SCHEME_XYZ: mln_style_tile_scheme = 0;
 pub const MLN_STYLE_TILE_SCHEME_TMS: mln_style_tile_scheme = 1;
 /// Whether a tileset counts tile rows from the north (XYZ) or the south (TMS).
 pub type mln_style_tile_scheme = u32;
-pub const MLN_STYLE_VECTOR_TILE_ENCODING_MVT: mln_style_vector_tile_encoding = 0;
-pub const MLN_STYLE_VECTOR_TILE_ENCODING_MLT: mln_style_vector_tile_encoding = 1;
-/// The format of vector tiles.
-pub type mln_style_vector_tile_encoding = u32;
 pub const MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX: mln_style_raster_dem_encoding = 0;
 pub const MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM: mln_style_raster_dem_encoding = 1;
 /// How a raster DEM tile encodes elevation in its colors.
@@ -1886,19 +1886,19 @@ pub const MLN_STYLE_LAYER_VISIBILITY_VISIBLE: mln_style_layer_visibility = 0;
 pub const MLN_STYLE_LAYER_VISIBILITY_NONE: mln_style_layer_visibility = 1;
 /// Whether a layer shows.
 pub type mln_style_layer_visibility = u32;
-pub const MLN_GEO_JSON_SOURCE_OPTION_MIN_ZOOM: mln_geo_json_source_option_field = 1;
-pub const MLN_GEO_JSON_SOURCE_OPTION_MAX_ZOOM: mln_geo_json_source_option_field = 2;
-pub const MLN_GEO_JSON_SOURCE_OPTION_TOLERANCE: mln_geo_json_source_option_field = 4;
-pub const MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MAX_ZOOM: mln_geo_json_source_option_field = 8;
-pub const MLN_GEO_JSON_SOURCE_OPTION_BUFFER: mln_geo_json_source_option_field = 16;
-pub const MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_RADIUS: mln_geo_json_source_option_field = 32;
-pub const MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MIN_POINTS: mln_geo_json_source_option_field = 64;
-pub const MLN_GEO_JSON_SOURCE_OPTION_LINE_METRICS: mln_geo_json_source_option_field = 128;
-pub const MLN_GEO_JSON_SOURCE_OPTION_CLUSTER: mln_geo_json_source_option_field = 256;
-/// The fields that mln_geo_json_source_options sets.
-pub type mln_geo_json_source_option_field = u32;
-/// A set of mln_geo_json_source_option_field bits.
-pub type mln_geo_json_source_option_fields = u32;
+pub const MLN_STYLE_SOURCE_OPTION_VOLATILE: mln_style_source_option_field = 1;
+pub const MLN_STYLE_SOURCE_OPTION_SYNCHRONOUS_TILING: mln_style_source_option_field = 2;
+/// The fields that mln_style_source_options sets.
+pub type mln_style_source_option_field = u32;
+/// A set of mln_style_source_option_field bits.
+pub type mln_style_source_option_fields = u32;
+pub const MLN_IMAGE_SOURCE_OPTION_COORDINATES: mln_image_source_option_field = 1;
+pub const MLN_IMAGE_SOURCE_OPTION_URL: mln_image_source_option_field = 2;
+pub const MLN_IMAGE_SOURCE_OPTION_IMAGE: mln_image_source_option_field = 4;
+/// The fields that mln_image_source_options sets.
+pub type mln_image_source_option_field = u32;
+/// A set of mln_image_source_option_field bits.
+pub type mln_image_source_option_fields = u32;
 pub const MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO: mln_style_image_option_field = 1;
 pub const MLN_STYLE_IMAGE_OPTION_SDF: mln_style_image_option_field = 2;
 pub const MLN_STYLE_IMAGE_OPTION_STRETCH_X: mln_style_image_option_field = 4;
@@ -1926,57 +1926,20 @@ pub const MLN_STYLE_TRANSITION_OPTION_EASING: mln_style_transition_option_field 
 pub type mln_style_transition_option_field = u32;
 /// A set of mln_style_transition_option_field bits.
 pub type mln_style_transition_option_fields = u32;
-/// The tiles of a source, as the style lists them.
+/** Settings of a source that change while the style holds it, for
+ mln_map_set_style_source_options().*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_style_source_tile_info {
-    pub tile_urls: *const mln_buffer_view,
-    pub tile_url_count: usize,
-    pub min_zoom: f64,
-    pub max_zoom: f64,
-    pub scheme: mln_style_tile_scheme,
-}
-/** Options for a GeoJSON
- [source](https://maplibre.org/maplibre-style-spec/sources/#geojson).
-
- Zoom levels are whole numbers.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_geo_json_source_options {
+pub struct mln_style_source_options {
     pub size: u32,
-    pub fields: mln_geo_json_source_option_fields,
-    pub min_zoom: f64,
-    pub max_zoom: f64,
-    pub tolerance: f64,
-    /// The last zoom level that has clusters, at most 30.
-    pub cluster_max_zoom: f64,
-    /// The `clusterProperties` object, or empty for none.
-    pub cluster_properties: mln_buffer_view,
-    pub buffer: u32,
-    pub cluster_radius: u32,
-    /// At most 4294967295 on a 32-bit target.
-    pub cluster_min_points: u64,
-    pub line_metrics: bool,
-    pub cluster: bool,
-}
-/// A source in the map's style.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_style_source_info {
-    pub id: mln_buffer_view,
-    pub type_: mln_style_source_type,
-    pub fields: mln_style_source_info_fields,
+    pub fields: mln_style_source_option_fields,
+    /** Keeps the source's tiles out of the persistent cache. The setting replaces
+ the `volatile` member of the source's JSON.*/
     pub is_volatile: bool,
-    pub attribution: mln_buffer_view,
-    pub url: mln_buffer_view,
-    /// The tiles that the style lists in the source itself, instead of at a URL.
-    pub tile_json: mln_style_source_tile_info,
-    pub bounds: mln_lat_lng_bounds,
-    pub tile_size: u32,
-    pub vector_encoding: mln_style_vector_tile_encoding,
-    pub raster_encoding: mln_style_raster_dem_encoding,
-    /// A GeoJSON source's options, with every field set.
-    pub geo_json: mln_geo_json_source_options,
+    /** Makes a GeoJSON source build its tiles while the map renders, instead of
+ in the background, so new data shows in the next frame. The setting
+ replaces the `synchronousUpdate` member of the source's JSON.*/
+    pub synchronous_tiling: bool,
 }
 /// A layer in the map's style.
 #[repr(C)]
@@ -2017,6 +1980,21 @@ pub struct mln_premultiplied_rgba8_image {
     /// The rows of pixels, `stride` bytes apart, from the top row down.
     pub pixels: *const u8,
     pub byte_length: usize,
+}
+/** Changes to an image source, for mln_map_update_image_source(): its corners,
+ and its image, from a URL or from pixels.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_image_source_options {
+    pub size: u32,
+    pub fields: mln_image_source_option_fields,
+    /// The image's four corners, clockwise from the top left.
+    pub coordinates: *const mln_lat_lng,
+    pub coordinate_count: usize,
+    /// A URL that the source loads its image from.
+    pub url: mln_buffer_view,
+    /// The source's image, which the source shows instead of a URL's.
+    pub image: mln_premultiplied_rgba8_image,
 }
 /** Options for a style image, as the
  [sprite](https://maplibre.org/maplibre-style-spec/sprite/) spec describes

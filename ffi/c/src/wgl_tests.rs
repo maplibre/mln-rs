@@ -38,8 +38,8 @@ use crate::generated::types::{
     mln_render_target_data, mln_wgl_context_descriptor, mln_win32_window_target,
 };
 use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_wrap};
-use crate::map::mln_map_set_style_json;
-use crate::map::tests::{create_map, options, release_map, view};
+use crate::map::mln_map_set_style;
+use crate::map::tests::{create_map, options, release_map, style_text};
 use crate::render_session::mln_map_get_render_capabilities;
 use crate::render_session::tests::{
     attach_options, demand, detach_target, offscreen_target, read_pixel, sized, wait_for_result,
@@ -207,7 +207,7 @@ fn red_map(runtime: crate::generated::types::mln_runtime) -> mln_map {
     let style =
         r#"{"version":8,"sources":{},"layers":[{"id":"bg","type":"background","paint":{"background-color":"red"}}]}"#;
     // SAFETY: local arguments.
-    unsafe { mln_map_set_style_json(map, view(style), &raw const styled.descriptor, NO_DIAGNOSTIC) };
+    unsafe { mln_map_set_style(map, &style_text(style), &raw const styled.descriptor, NO_DIAGNOSTIC) };
     assert_eq!(styled.status(), MLN_STATUS_OK);
     map
 }
@@ -678,7 +678,7 @@ fn a_wgl_exported_ring_flushes_frames_for_cross_device_dxgi_reads() {
         );
         let styled = Waiter::new();
         // SAFETY: local arguments.
-        unsafe { mln_map_set_style_json(map, view(&style), &raw const styled.descriptor, NO_DIAGNOSTIC) };
+        unsafe { mln_map_set_style(map, &style_text(&style), &raw const styled.descriptor, NO_DIAGNOSTIC) };
         assert_eq!(styled.status(), MLN_STATUS_OK);
 
         assert_eq!(rendered(map, (index + 1) as u64), MLN_RENDER_RESULT_RENDERED);

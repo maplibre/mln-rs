@@ -515,8 +515,8 @@ mod tests {
 
     use super::*;
     use crate::generated::types::MLN_STATUS_OK;
-    use crate::map::mln_map_set_style_json;
-    use crate::map::tests::{create_map, options, release_map, view};
+    use crate::map::mln_map_set_style;
+    use crate::map::tests::{create_map, options, release_map, style_text};
     use crate::runtime::tests::{Waiter, create, release};
 
     const NULL_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
@@ -546,7 +546,7 @@ mod tests {
                 r#"{{"version":8,"projection":{{"type":"{projection}"}},"center":[10,20],"zoom":2,"sources":{{}},"layers":[]}}"#
             );
             // SAFETY: local arguments.
-            unsafe { mln_map_set_style_json(map, view(&style), &raw const styled.descriptor, NULL_DIAGNOSTIC) };
+            unsafe { mln_map_set_style(map, &style_text(&style), &raw const styled.descriptor, NULL_DIAGNOSTIC) };
             assert_eq!(styled.status(), MLN_STATUS_OK);
         };
         let degree_of_latitude = |projection| pixel(projection, 21.0, 10.0).y - pixel(projection, 20.0, 10.0).y;

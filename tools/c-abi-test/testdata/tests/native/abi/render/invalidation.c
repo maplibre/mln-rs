@@ -119,16 +119,17 @@ static void add_the_late_source(
 ) {
   (void)runtime;
   (void)fixture;
-  MLN_TEST_AWAIT_OK(mln_map_add_geo_json_source(
-    map, MLN_BUFFER_LITERAL("late"), NULL, MLN_BUFFER_LITERAL(""),
-    &completion.descriptor, NULL
+  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
+    map, MLN_BUFFER_LITERAL("late"),
+    MLN_BUFFER_LITERAL(MLN_TEST_EMPTY_GEOJSON_SOURCE), &completion.descriptor,
+    NULL
   ));
   MLN_TEST_AWAIT_OK(mln_map_set_geo_json_source_data(
     map, MLN_BUFFER_LITERAL("late"),
-    MLN_BUFFER_LITERAL(
+    MLN_TEST_JSON_TEXT(MLN_BUFFER_LITERAL(
       "{\"type\":\"Feature\",\"properties\":{},\"geometry\":"
       "{\"type\":\"Point\",\"coordinates\":[0,0]}}"
-    ),
+    )),
     &completion.descriptor, NULL
   ));
 }
@@ -322,9 +323,10 @@ typedef struct update_state {
 
 static void add_empty_geojson(mln_map map, update_state* state) {
   (void)state;
-  MLN_TEST_AWAIT_OK(mln_map_add_geo_json_source(
-    map, MLN_BUFFER_LITERAL("geo"), NULL, MLN_BUFFER_LITERAL(""),
-    &completion.descriptor, NULL
+  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
+    map, MLN_BUFFER_LITERAL("geo"),
+    MLN_BUFFER_LITERAL(MLN_TEST_EMPTY_GEOJSON_SOURCE), &completion.descriptor,
+    NULL
   ));
 }
 static void remove_geojson(mln_map map, update_state* state) {
@@ -347,16 +349,23 @@ static mln_premultiplied_rgba8_image white_image(void) {
 }
 static void add_image_source(mln_map map, update_state* state) {
   (void)state;
-  const mln_lat_lng corners[] = {
-    {.latitude = 1, .longitude = -1},
-    {.latitude = 1, .longitude = 1},
-    {.latitude = -1, .longitude = 1},
-    {.latitude = -1, .longitude = -1},
-  };
-  const mln_premultiplied_rgba8_image image = white_image();
-  MLN_TEST_AWAIT_OK(mln_map_add_image_source_image(
-    map, MLN_BUFFER_LITERAL("image"), corners, 4, &image,
+  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
+    map, MLN_BUFFER_LITERAL("image"),
+    MLN_BUFFER_LITERAL(
+      "{\"type\":\"image\",\"coordinates\":[[-1,1],[1,1],[1,-1],[-1,-1]]}"
+    ),
     &completion.descriptor, NULL
+  ));
+}
+static void set_image_source_image(mln_map map, update_state* state) {
+  (void)state;
+  const mln_image_source_options options = {
+    .size = sizeof(mln_image_source_options),
+    .fields = MLN_IMAGE_SOURCE_OPTION_IMAGE,
+    .image = white_image(),
+  };
+  MLN_TEST_AWAIT_OK(mln_map_update_image_source(
+    map, MLN_BUFFER_LITERAL("image"), &options, &completion.descriptor, NULL
   ));
 }
 static void add_icon(mln_map map, update_state* state) {
@@ -442,6 +451,7 @@ static const update_row update_rows[] = {
   {"a GeoJSON source added", add_empty_geojson, true},
   {"a source removed", remove_geojson, true},
   {"an image source added", add_image_source, true},
+  {"an image source's image set", set_image_source_image, true},
   {"a style image added", add_icon, true},
   {"a style image removed", remove_icon, true},
   {"the prefetch delta raised", raise_prefetch_delta, true},

@@ -34,8 +34,8 @@ static void a_creating_map_runs_accepted_work_once_it_is_ready(void) {
 
   // Ordered work, and an attach, queue behind creation.
   mln_test_completion style = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_set_style_json(
-    map, mln_test_empty_style_json, &style.descriptor, NULL
+  MLN_TEST_OK(mln_map_set_style(
+    map, MLN_TEST_JSON_TEXT(mln_test_empty_style_json), &style.descriptor, NULL
   ));
   mln_render_attach_options options = {
     .size = sizeof(mln_render_attach_options)

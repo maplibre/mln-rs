@@ -34,8 +34,9 @@ static void a_malformed_style_fails_with_the_parser_text(void) {
   mln_test_drain_all(runtime);
 
   mln_test_completion completion = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_set_style_json(
-    map, MLN_BUFFER_LITERAL("{"), &completion.descriptor, NULL
+  MLN_TEST_OK(mln_map_set_style(
+    map, MLN_TEST_JSON_TEXT(MLN_BUFFER_LITERAL("{")), &completion.descriptor,
+    NULL
   ));
   MLN_TEST_STATUS(
     MLN_STATUS_INVALID_ARGUMENT, mln_test_completion_finish(&completion)

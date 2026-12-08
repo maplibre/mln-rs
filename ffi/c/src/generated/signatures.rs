@@ -126,23 +126,6 @@ const _: unsafe extern "C" fn(
 const _: unsafe extern "C" fn(
     mln_map,
     mln_buffer_view,
-    *const mln_geo_json_source_options,
-    mln_buffer_view,
-    *const mln_completion,
-    *mut mln_diagnostic,
-) -> mln_status = crate::style::mln_map_add_geo_json_source;
-const _: unsafe extern "C" fn(
-    mln_map,
-    mln_buffer_view,
-    *const mln_lat_lng,
-    usize,
-    *const mln_premultiplied_rgba8_image,
-    *const mln_completion,
-    *mut mln_diagnostic,
-) -> mln_status = crate::style::mln_map_add_image_source_image;
-const _: unsafe extern "C" fn(
-    mln_map,
-    mln_buffer_view,
     mln_buffer_view,
     *const mln_completion,
     *mut mln_diagnostic,
@@ -301,12 +284,6 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::style::mln_map_get_global_state;
 const _: unsafe extern "C" fn(
     mln_map,
-    mln_buffer_view,
-    *const mln_completion,
-    *mut mln_diagnostic,
-) -> mln_status = crate::style::mln_map_get_image_source_coordinates;
-const _: unsafe extern "C" fn(
-    mln_map,
     *const mln_completion,
     *mut mln_diagnostic,
 ) -> mln_status = crate::map::mln_map_get_loaded_style_json;
@@ -343,12 +320,6 @@ const _: unsafe extern "C" fn(
     mln_buffer_view,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::style::mln_map_get_style_layer;
-const _: unsafe extern "C" fn(
-    mln_map,
-    mln_buffer_view,
-    *const mln_completion,
-    *mut mln_diagnostic,
 ) -> mln_status = crate::style::mln_map_get_style_layer_json;
 const _: unsafe extern "C" fn(
     mln_map,
@@ -368,7 +339,7 @@ const _: unsafe extern "C" fn(
     mln_buffer_view,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::style::mln_map_get_style_source;
+) -> mln_status = crate::style::mln_map_get_style_source_json;
 const _: unsafe extern "C" fn(
     mln_map,
     *const mln_completion,
@@ -609,24 +580,10 @@ const _: unsafe extern "C" fn(
 const _: unsafe extern "C" fn(
     mln_map,
     mln_buffer_view,
-    mln_buffer_view,
+    *const mln_json_document,
     *const mln_completion,
     *mut mln_diagnostic,
 ) -> mln_status = crate::style::mln_map_set_geo_json_source_data;
-const _: unsafe extern "C" fn(
-    mln_map,
-    mln_buffer_view,
-    bool,
-    *const mln_completion,
-    *mut mln_diagnostic,
-) -> mln_status = crate::style::mln_map_set_geo_json_source_synchronous_tiling;
-const _: unsafe extern "C" fn(
-    mln_map,
-    mln_buffer_view,
-    mln_buffer_view,
-    *const mln_completion,
-    *mut mln_diagnostic,
-) -> mln_status = crate::style::mln_map_set_geo_json_source_url;
 const _: unsafe extern "C" fn(
     mln_map,
     mln_buffer_view,
@@ -636,32 +593,16 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::style::mln_map_set_global_state_property;
 const _: unsafe extern "C" fn(
     mln_map,
-    mln_buffer_view,
-    *const mln_lat_lng,
-    usize,
-    *const mln_completion,
-    *mut mln_diagnostic,
-) -> mln_status = crate::style::mln_map_set_image_source_coordinates;
-const _: unsafe extern "C" fn(
-    mln_map,
-    mln_buffer_view,
-    *const mln_premultiplied_rgba8_image,
-    *const mln_completion,
-    *mut mln_diagnostic,
-) -> mln_status = crate::style::mln_map_set_image_source_image;
-const _: unsafe extern "C" fn(
-    mln_map,
-    mln_buffer_view,
-    mln_buffer_view,
-    *const mln_completion,
-    *mut mln_diagnostic,
-) -> mln_status = crate::style::mln_map_set_image_source_url;
-const _: unsafe extern "C" fn(
-    mln_map,
     *const mln_projection_mode_options,
     *const mln_completion,
     *mut mln_diagnostic,
 ) -> mln_status = crate::camera::mln_map_set_projection_mode;
+const _: unsafe extern "C" fn(
+    mln_map,
+    *const mln_json_document,
+    *const mln_completion,
+    *mut mln_diagnostic,
+) -> mln_status = crate::map::mln_map_set_style;
 const _: unsafe extern "C" fn(
     mln_map,
     mln_buffer_view,
@@ -670,12 +611,6 @@ const _: unsafe extern "C" fn(
     *const mln_completion,
     *mut mln_diagnostic,
 ) -> mln_status = crate::style::mln_map_set_style_image;
-const _: unsafe extern "C" fn(
-    mln_map,
-    mln_buffer_view,
-    *const mln_completion,
-    *mut mln_diagnostic,
-) -> mln_status = crate::map::mln_map_set_style_json;
 const _: unsafe extern "C" fn(
     mln_map,
     mln_buffer_view,
@@ -694,22 +629,16 @@ const _: unsafe extern "C" fn(
 const _: unsafe extern "C" fn(
     mln_map,
     mln_buffer_view,
-    bool,
+    *const mln_style_source_options,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::style::mln_map_set_style_source_volatile;
+) -> mln_status = crate::style::mln_map_set_style_source_options;
 const _: unsafe extern "C" fn(
     mln_map,
     *const mln_style_transition_options,
     *const mln_completion,
     *mut mln_diagnostic,
 ) -> mln_status = crate::style::mln_map_set_style_transition_options;
-const _: unsafe extern "C" fn(
-    mln_map,
-    mln_buffer_view,
-    *const mln_completion,
-    *mut mln_diagnostic,
-) -> mln_status = crate::map::mln_map_set_style_url;
 const _: unsafe extern "C" fn(
     mln_map,
     *const mln_render_target,
@@ -734,6 +663,13 @@ const _: unsafe extern "C" fn(
     *const mln_completion,
     *mut mln_diagnostic,
 ) -> mln_status = crate::camera::mln_map_update_camera;
+const _: unsafe extern "C" fn(
+    mln_map,
+    mln_buffer_view,
+    *const mln_image_source_options,
+    *const mln_completion,
+    *mut mln_diagnostic,
+) -> mln_status = crate::style::mln_map_update_image_source;
 const _: unsafe extern "C" fn(
     *mut mln_network_mode,
     *mut mln_diagnostic,

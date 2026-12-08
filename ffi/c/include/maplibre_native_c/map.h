@@ -1424,9 +1424,8 @@ MLN_API mln_status mln_map_end_command_group(
  * a style loads. mln_map_remove_style_source() removes the state of the
  * source's features, and a style that loads removes the state of every source,
  * so a later source with the same ID starts with no state. To set state for a
- * new style's sources, wait until mln_map_set_style_url() or
- * mln_map_set_style_json() completes. The style load removes state set before
- * then.
+ * new style's sources, wait until mln_map_set_style() completes. The style
+ * load removes state set before then.
  */
 MLN_BINDING("execution=command")
 MLN_API mln_status mln_map_set_feature_state(
@@ -1503,8 +1502,33 @@ MLN_API mln_status mln_map_release(
   mln_map map, const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
+/** Where an mln_json_document comes from. */
+typedef enum mln_json_document_kind : uint32_t {
+  /** A URL that the library loads the document from. */
+  MLN_JSON_DOCUMENT_KIND_URL = 1,
+  /** The document's JSON text itself. */
+  MLN_JSON_DOCUMENT_KIND_TEXT = 2,
+} mln_json_document_kind;
+
+/** The location or text of each kind of JSON document. */
+typedef union mln_json_document_data {
+  mln_buffer_view url MLN_BINDING("variant=MLN_JSON_DOCUMENT_KIND_URL");
+  mln_buffer_view text
+    MLN_BINDING("variant=MLN_JSON_DOCUMENT_KIND_TEXT;encoding=json");
+} mln_json_document_data;
+
 /**
- * Loads the map's style from `url`.
+ * A JSON document, such as a style or GeoJSON data: a URL to load it from, or
+ * its text.
+ */
+typedef struct mln_json_document {
+  uint32_t size;
+  mln_json_document_kind kind MLN_BINDING("required=true");
+  mln_json_document_data data MLN_BINDING("tag=kind");
+} mln_json_document;
+
+/**
+ * Loads the map's style from `style`, a style document's URL or its JSON.
  *
  * The command completes once the style document has loaded and parsed. The
  * style's sources, sprites, and glyphs then load in the background.
@@ -1515,34 +1539,22 @@ MLN_API mln_status mln_map_release(
  * style without a style document, first load an empty style, such as
  * `{"version":8,"sources":{},"layers":[]}`.
  *
+ * Returns:
+ * - MLN_STATUS_INVALID_ARGUMENT when `style` has an unknown kind, or an empty
+ *   URL or text.
+ *
  * Completes with:
- * - MLN_STATUS_NATIVE_ERROR when the style document fails to load or isn't a
- *   valid style.
- * - MLN_STATUS_CANCELLED when the map is released, or this function or
- *   mln_map_set_style_json() loads another style, before the style document
- *   parses.
+ * - MLN_STATUS_NATIVE_ERROR when the style document at a URL fails to load or
+ *   isn't a valid style.
+ * - MLN_STATUS_INVALID_ARGUMENT when style JSON text isn't a valid style. The
+ *   map keeps its current style.
+ * - MLN_STATUS_CANCELLED when the map is released, or another call to this
+ *   function loads another style, before the style document parses.
  */
 MLN_BINDING("execution=command")
-MLN_API mln_status mln_map_set_style_url(
-  mln_map map, mln_buffer_view url, const mln_completion* completion,
+MLN_API mln_status mln_map_set_style(
+  mln_map map, const mln_json_document* style, const mln_completion* completion,
   mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Loads the map's style from `json`.
- *
- * The command completes once the style has parsed, and the map's style is then
- * loaded, as mln_map_set_style_url() describes. The style's sources, sprites,
- * and glyphs load in the background.
- *
- * Completes with:
- * - MLN_STATUS_INVALID_ARGUMENT when `json` isn't a valid style. The map keeps
- *   its current style.
- */
-MLN_BINDING("execution=command")
-MLN_API mln_status mln_map_set_style_json(
-  mln_map map, mln_buffer_view json MLN_BINDING("encoding=json"),
-  const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /**
@@ -1558,7 +1570,7 @@ MLN_API mln_status mln_map_get_loaded_style_json(
 /**
  * Reads the URL of the map's style.
  *
- * The URL is empty when the style came from mln_map_set_style_json().
+ * The URL is empty when the style came from JSON text.
  */
 MLN_BINDING("execution=query;result=mln_buffer_view")
 MLN_API mln_status mln_map_get_style_url(

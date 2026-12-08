@@ -57,8 +57,8 @@ use crate::generated::types::{
 use crate::gpu_device::{
     mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_get_native_context, mln_gpu_device_wrap,
 };
-use crate::map::mln_map_set_style_json;
-use crate::map::tests::{create_map, options, release_map, view};
+use crate::map::mln_map_set_style;
+use crate::map::tests::{create_map, options, release_map, style_text, view};
 use crate::registry::{
     mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_load_plugin,
     mln_registry_builder_register_builtins,
@@ -116,7 +116,7 @@ fn red_map(runtime: crate::generated::types::mln_runtime) -> mln_map {
     let map = create_map(runtime, &options(1.0));
     let styled = Waiter::new();
     // SAFETY: local arguments.
-    unsafe { mln_map_set_style_json(map, view(STYLE), &raw const styled.descriptor, NO_DIAGNOSTIC) };
+    unsafe { mln_map_set_style(map, &style_text(STYLE), &raw const styled.descriptor, NO_DIAGNOSTIC) };
     assert_eq!(styled.status(), MLN_STATUS_OK);
     map
 }

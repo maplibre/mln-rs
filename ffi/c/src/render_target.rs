@@ -1327,8 +1327,8 @@ mod tests {
             MLN_STATUS_OK, mln_gpu_device_capabilities, mln_gpu_device_options, mln_render_capabilities,
         };
         use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities};
-        use crate::map::mln_map_set_style_json;
-        use crate::map::tests::{create_map, options, release_map, view};
+        use crate::map::mln_map_set_style;
+        use crate::map::tests::{create_map, options, release_map, style_text};
         use crate::render_session::mln_map_get_render_capabilities;
         use crate::render_session::tests::{attach_options, demand, detach_target, sized, wait_for_result};
         use crate::runtime::tests::{Waiter, create, release};
@@ -1462,7 +1462,7 @@ mod tests {
         let styled = Waiter::new();
         let style = r#"{"version":8,"sources":{},"layers":[{"id":"bg","type":"background","paint":{"background-color":"red"}}]}"#;
         // SAFETY: local arguments.
-        unsafe { mln_map_set_style_json(map, view(style), &raw const styled.descriptor, core::ptr::null_mut()) };
+        unsafe { mln_map_set_style(map, &style_text(style), &raw const styled.descriptor, core::ptr::null_mut()) };
         assert_eq!(styled.status(), MLN_STATUS_OK);
 
         // Memory that is no native object, which an attach turns down.
@@ -1597,8 +1597,8 @@ mod tests {
             MLN_RENDER_RESULT_RENDERED, MLN_STATUS_OK, mln_gpu_device_options, mln_render_capabilities,
         };
         use crate::gpu_device::mln_gpu_device_create;
-        use crate::map::tests::{create_map, options, release_map, view};
-        use crate::map::{mln_map_resize, mln_map_set_style_json};
+        use crate::map::tests::{create_map, options, release_map, style_text};
+        use crate::map::{mln_map_resize, mln_map_set_style};
         use crate::render_session::mln_map_get_render_capabilities;
         use crate::render_session::tests::{attach_options, demand, detach_target, sized, snapshot, wait_for_result};
         use crate::runtime::tests::{Waiter, create, release};
@@ -1618,7 +1618,7 @@ mod tests {
         let styled = Waiter::new();
         let style = r#"{"version":8,"sources":{},"layers":[{"id":"bg","type":"background","paint":{"background-color":"red"}}]}"#;
         // SAFETY: local arguments.
-        unsafe { mln_map_set_style_json(map, view(style), &raw const styled.descriptor, core::ptr::null_mut()) };
+        unsafe { mln_map_set_style(map, &style_text(style), &raw const styled.descriptor, core::ptr::null_mut()) };
         assert_eq!(styled.status(), MLN_STATUS_OK);
         let rendered = |map, token| {
             assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);

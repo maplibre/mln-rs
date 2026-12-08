@@ -16,14 +16,15 @@ use crate::error::Error;
 use crate::generated::abi::{KNOWN_FEATURE_STATE_SELECTOR_FIELDS, KNOWN_MAP_OPTION_FIELDS};
 use crate::generated::types::{
     MLN_FEATURE_ID_TYPE_DOUBLE, MLN_FEATURE_ID_TYPE_INT, MLN_FEATURE_ID_TYPE_STRING, MLN_FEATURE_ID_TYPE_UINT,
-    MLN_FEATURE_STATE_SELECTOR_FEATURE_ID, MLN_MAP_MODE_CONTINUOUS, MLN_MAP_MODE_STATIC, MLN_MAP_MODE_TILE,
-    MLN_MAP_OPTION_EVENT_MASK, MLN_MAP_OPTION_LOCAL_IDEOGRAPHS_ENABLED, MLN_MAP_OPTION_SYSTEM_FONTS_ENABLED,
+    MLN_FEATURE_STATE_SELECTOR_FEATURE_ID, MLN_JSON_DOCUMENT_KIND_TEXT, MLN_JSON_DOCUMENT_KIND_URL,
+    MLN_MAP_MODE_CONTINUOUS, MLN_MAP_MODE_STATIC, MLN_MAP_MODE_TILE, MLN_MAP_OPTION_EVENT_MASK,
+    MLN_MAP_OPTION_LOCAL_IDEOGRAPHS_ENABLED, MLN_MAP_OPTION_SYSTEM_FONTS_ENABLED,
     MLN_MAP_OPTION_TERRAIN_DRAPE_MEMORY_LIMIT, MLN_MAP_OPTION_TERRAIN_SKIRT_LENGTH, MLN_MAP_OPTION_TILE_CACHE_ENABLED,
     MLN_TERRAIN_SKIRT_LENGTH_AUTO, MLN_TERRAIN_SKIRT_LENGTH_NONE, MLN_TILE_LOD_MODE_DEFAULT,
     MLN_TILE_LOD_MODE_DISTANCE, mln_buffer_view, mln_camera_bounds, mln_completion, mln_diagnostic,
-    mln_feature_state_selector, mln_free_camera, mln_lat_lng_bounds, mln_logical_extent, mln_map, mln_map_options,
-    mln_map_snapshot, mln_map_tile_settings, mln_quaternion, mln_runtime, mln_runtime_event_flags, mln_status,
-    mln_vec3,
+    mln_feature_state_selector, mln_free_camera, mln_json_document, mln_lat_lng_bounds, mln_logical_extent, mln_map,
+    mln_map_options, mln_map_snapshot, mln_map_tile_settings, mln_quaternion, mln_runtime, mln_runtime_event_flags,
+    mln_status, mln_vec3,
 };
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::runtime::{self, MapHandles};
@@ -531,43 +532,71 @@ pub(crate) unsafe extern "C" fn mln_map_set_event_mask(
     })
 }
 
-/// `mln_map_set_style_url()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_set_style_url(
-    map: mln_map,
-    url: mln_buffer_view,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let url = unsafe { buffer::text(url, "style URL") }?;
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.set_style_url(url)) }
-    })
+/// A caller's JSON document, as `mln_json_document` gives it.
+pub(crate) enum JsonDocument {
+    /// A URL that holds at least one byte.
+    Url(String),
+    /// The caller's view of JSON text of at least one byte, which the caller
+    /// of [`json_document`] decodes as its function's header says.
+    Text(mln_buffer_view),
 }
 
-/// `mln_map_set_style_json()`.
+/// The document at `document`, which `name` names.
+///
+/// # Safety
+///
+/// `document` is null or points to a readable struct of the size it
+/// declares, whose views are valid for [`buffer::text`].
+pub(crate) unsafe fn json_document(document: *const mln_json_document, name: &str) -> Result<JsonDocument, Error> {
+    if document.is_null() {
+        return Err(Error::invalid_argument(format!("{name} must not be null")));
+    }
+    // SAFETY: the caller's contract.
+    let document = unsafe { abi::read_sized(document) }?;
+    // SAFETY: each arm reads the member that `kind` names.
+    let (view, url) = unsafe {
+        match document.kind {
+            MLN_JSON_DOCUMENT_KIND_URL => (document.data.url, true),
+            MLN_JSON_DOCUMENT_KIND_TEXT => (document.data.text, false),
+            _ => return Err(Error::invalid_argument(format!("{name} kind is invalid"))),
+        }
+    };
+    if view.size == 0 {
+        let what = if url { "URL" } else { "text" };
+        return Err(Error::invalid_argument(format!("{name} {what} must not be empty")));
+    }
+    if !url {
+        return Ok(JsonDocument::Text(view));
+    }
+    // SAFETY: the caller's contract.
+    unsafe { buffer::text(view, name) }.map(|url| JsonDocument::Url(url.to_owned()))
+}
+
+/// `mln_map_set_style()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_set_style_json(
+pub(crate) unsafe extern "C" fn mln_map_set_style(
     map: mln_map,
-    json: mln_buffer_view,
+    style: *const mln_json_document,
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
-        let json = unsafe { buffer::text(json, "style JSON") }?;
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.set_style_json(json)) }
+        match unsafe { json_document(style, "style") }? {
+            // SAFETY: the caller's contract.
+            JsonDocument::Url(url) => unsafe { command(map, completion, |map| map.set_style_url(url)) },
+            JsonDocument::Text(text) => {
+                // SAFETY: the caller's contract, for the view and the completion.
+                unsafe {
+                    let json = buffer::text(text, "style")?;
+                    command(map, completion, |map| map.set_style_json(json))
+                }
+            }
+        }
     })
 }
 
@@ -819,7 +848,7 @@ pub(crate) unsafe extern "C" fn mln_map_invalidate_expression_functions(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::generated::types::{MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK};
+    use crate::generated::types::{MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, mln_json_document_data};
     use crate::runtime::tests::Waiter;
 
     const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
@@ -853,6 +882,15 @@ pub(crate) mod tests {
 
     pub(crate) fn view(text: &str) -> mln_buffer_view {
         mln_buffer_view { data: text.as_ptr().cast(), size: text.len() }
+    }
+
+    /// A style document of `json`, for `mln_map_set_style()`.
+    pub(crate) fn style_text(json: &str) -> mln_json_document {
+        mln_json_document {
+            size: size_of::<mln_json_document>() as u32,
+            kind: MLN_JSON_DOCUMENT_KIND_TEXT,
+            data: mln_json_document_data { text: view(json) },
+        }
     }
 
     /// Each terrain option is read only with its bit, and otherwise takes

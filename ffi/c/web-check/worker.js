@@ -46,6 +46,22 @@ function text(string) {
   view().setUint32(pointer + 4, bytes.length, true);
   return pointer;
 }
+// wasm32 layout of mln_json_document (align 4): size @ 0, kind @ 4, then the
+// text's mln_buffer_view, data @ 8 and size @ 12.
+const MLN_JSON_DOCUMENT_SIZE = 16;
+const MLN_JSON_DOCUMENT_KIND_TEXT = 2;
+/** A mln_json_document of the JSON text `string`, by address. */
+function jsonText(string) {
+  const bytes = new TextEncoder().encode(string);
+  const data = alloc(bytes.length, 1);
+  new Uint8Array(wasm.memory.buffer, data, bytes.length).set(bytes);
+  const pointer = alloc(MLN_JSON_DOCUMENT_SIZE, 4);
+  view().setUint32(pointer, MLN_JSON_DOCUMENT_SIZE, true);
+  view().setUint32(pointer + 4, MLN_JSON_DOCUMENT_KIND_TEXT, true);
+  view().setUint32(pointer + 8, data, true);
+  view().setUint32(pointer + 12, bytes.length, true);
+  return pointer;
+}
 // wasm32 layout of mln_runtime_options (align 8):
 // size @ 0, asset_path @ 4, cache_path @ 12, registry @ 24, user_agent @ 32.
 const MLN_RUNTIME_OPTIONS_SIZE = 40;
@@ -197,13 +213,13 @@ function showsLabel() {
 }
 const styled = completion();
 check(
-  wasm.mln_map_set_style_json(
+  wasm.mln_map_set_style(
     map,
-    text(JSON.stringify(style)),
+    jsonText(JSON.stringify(style)),
     styled.pointer,
     prepare(),
   ),
-  "mln_map_set_style_json",
+  "mln_map_set_style",
 );
 
 const demand = alloc(16);
@@ -1079,13 +1095,13 @@ async function showPluginSourceAndLayer() {
   };
   const pluginStyled = completion();
   check(
-    wasm.mln_map_set_style_json(
+    wasm.mln_map_set_style(
       pluginMap,
-      text(JSON.stringify(pluginStyle)),
+      jsonText(JSON.stringify(pluginStyle)),
       pluginStyled.pointer,
       prepare(),
     ),
-    "plugin: mln_map_set_style_json",
+    "plugin: mln_map_set_style",
   );
 
   const canvas = new OffscreenCanvas(SIZE, SIZE);

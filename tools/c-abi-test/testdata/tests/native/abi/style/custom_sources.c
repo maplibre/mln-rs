@@ -756,17 +756,6 @@ static void a_failed_tile_is_reported_and_invalidation_refetches_it(void) {
   }
 }
 
-static uint32_t source_type(mln_map map, const char* id) {
-  mln_test_completion info =
-    mln_test_completion_default(sizeof(mln_style_source_info));
-  MLN_TEST_OK(mln_map_get_style_source(
-    map, mln_buffer_view_from_cstr(id), &info.descriptor, NULL
-  ));
-  mln_style_source_info result = {0};
-  MLN_TEST_OK(mln_test_completion_finish_value(&info, &result, sizeof(result)));
-  return result.type;
-}
-
 static void invalidation_checks_source_tile_and_bounds(void) {
   custom_probe probe;
   init_probe(&probe);
@@ -784,9 +773,12 @@ static void invalidation_checks_source_tile_and_bounds(void) {
     MLN_BUFFER_LITERAL(MLN_TEST_EMPTY_GEOJSON_SOURCE), &completion.descriptor,
     NULL
   ));
-  TEST_ASSERT_EQUAL_UINT32(
-    MLN_STYLE_SOURCE_TYPE_UNKNOWN, source_type(map, "plugin")
+  // A plugin source reports the JSON it was added with.
+  char json[128];
+  TEST_ASSERT_TRUE(
+    mln_test_style_read_source(map, "plugin", json, sizeof(json))
   );
+  TEST_ASSERT_EQUAL_STRING("{\"type\":\"test.plugin-src\"}", json);
 
   const mln_buffer_view plugin = MLN_BUFFER_LITERAL("plugin");
   const mln_buffer_view builtin = MLN_BUFFER_LITERAL("builtin-geo");

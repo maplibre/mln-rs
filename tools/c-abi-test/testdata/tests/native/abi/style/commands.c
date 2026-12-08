@@ -7,20 +7,6 @@
 #include "support/style.h"
 #include "support/test_support.h"
 
-static bool source_exists(mln_map map, const char* id) {
-  mln_test_completion completion =
-    mln_test_completion_default(sizeof(mln_style_source_info));
-  MLN_TEST_OK(mln_map_get_style_source(
-    map, mln_buffer_view_from_cstr(id), &completion.descriptor, NULL
-  ));
-  mln_style_source_info result;
-  bool found = false;
-  MLN_TEST_OK(mln_test_completion_finish_optional(
-    &completion, &result, sizeof(result), &found
-  ));
-  return found;
-}
-
 static bool image_exists(mln_map map, const char* id) {
   mln_test_completion completion =
     mln_test_completion_default(sizeof(mln_style_image_info));
@@ -52,7 +38,7 @@ static void style_commands_copy_inputs_and_fail_on_duplicate_or_missing_ids(
   memset(id, 'x', strlen(id));
   memset(json, ' ', strlen(json));
   MLN_TEST_OK(mln_test_completion_settle(&add));
-  TEST_ASSERT_TRUE(source_exists(map, "owned-source"));
+  TEST_ASSERT_TRUE(mln_test_style_source_exists(map, "owned-source"));
 
   const mln_buffer_view source = MLN_BUFFER_LITERAL("owned-source");
   const mln_buffer_view empty_source =
@@ -66,7 +52,7 @@ static void style_commands_copy_inputs_and_fail_on_duplicate_or_missing_ids(
   MLN_TEST_AWAIT_OK(
     mln_map_remove_style_source(map, source, &completion.descriptor, NULL)
   );
-  TEST_ASSERT_FALSE(source_exists(map, "owned-source"));
+  TEST_ASSERT_FALSE(mln_test_style_source_exists(map, "owned-source"));
 
   const uint8_t pixel[4] = {0, 0, 0, 0};
   mln_premultiplied_rgba8_image image = {
@@ -144,37 +130,39 @@ static void missing_style_ids_report_not_found(void) {
     MLN_STATUS_NOT_FOUND, missing_source,
     mln_map_remove_style_source(map, source, &completion.descriptor, NULL)
   );
-  MLN_TEST_EXPECT_COMMAND_FAILED(
-    MLN_STATUS_NOT_FOUND, missing_source,
-    mln_map_set_image_source_url(
-      map, source, MLN_BUFFER_LITERAL("fixture://image.png"),
-      &completion.descriptor, NULL
-    )
-  );
   const mln_lat_lng corners[4] = {{1, 0}, {1, 1}, {0, 1}, {0, 0}};
+  const mln_image_source_options image_source = {
+    .size = sizeof(mln_image_source_options),
+    .fields = MLN_IMAGE_SOURCE_OPTION_COORDINATES | MLN_IMAGE_SOURCE_OPTION_URL,
+    .coordinates = corners,
+    .coordinate_count = 4,
+    .url = MLN_BUFFER_LITERAL("fixture://image.png"),
+  };
   MLN_TEST_EXPECT_COMMAND_FAILED(
     MLN_STATUS_NOT_FOUND, missing_source,
-    mln_map_set_image_source_coordinates(
-      map, source, corners, 4, &completion.descriptor, NULL
+    mln_map_update_image_source(
+      map, source, &image_source, &completion.descriptor, NULL
     )
   );
   MLN_TEST_EXPECT_COMMAND_FAILED(
     MLN_STATUS_NOT_FOUND, missing_source,
-    mln_map_set_geo_json_source_url(
-      map, source, MLN_BUFFER_LITERAL("fixture://points.geojson"),
+    mln_map_set_geo_json_source_data(
+      map, source,
+      MLN_TEST_JSON_URL(MLN_BUFFER_LITERAL("fixture://points.geojson")),
       &completion.descriptor, NULL
     )
   );
+  const mln_style_source_options source_options = {
+    .size = sizeof(mln_style_source_options),
+    .fields = MLN_STYLE_SOURCE_OPTION_VOLATILE |
+              MLN_STYLE_SOURCE_OPTION_SYNCHRONOUS_TILING,
+    .is_volatile = true,
+    .synchronous_tiling = true,
+  };
   MLN_TEST_EXPECT_COMMAND_FAILED(
     MLN_STATUS_NOT_FOUND, missing_source,
-    mln_map_set_geo_json_source_synchronous_tiling(
-      map, source, true, &completion.descriptor, NULL
-    )
-  );
-  MLN_TEST_EXPECT_COMMAND_FAILED(
-    MLN_STATUS_NOT_FOUND, missing_source,
-    mln_map_set_style_source_volatile(
-      map, source, true, &completion.descriptor, NULL
+    mln_map_set_style_source_options(
+      map, source, &source_options, &completion.descriptor, NULL
     )
   );
   MLN_TEST_EXPECT_COMMAND_FAILED(

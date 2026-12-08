@@ -317,13 +317,18 @@ mln_status mln_test_map_set_event_mask(mln_map map, uint64_t mask) {
 
 mln_status mln_test_map_set_style_json(mln_map map, mln_buffer_view json) {
   const mln_completion completion = mln_test_discard_completion();
-  return mln_map_set_style_json(map, json, &completion, MLN_TEST_DIAGNOSTIC);
+  return mln_map_set_style(
+    map, MLN_TEST_JSON_TEXT(json), &completion, MLN_TEST_DIAGNOSTIC
+  );
 }
 
 mln_status mln_test_map_set_style_url(mln_map map, const char* url) {
   const mln_completion completion = mln_test_discard_completion();
-  return mln_map_set_style_url(
-    map, (mln_buffer_view){.data = url, .size = url == NULL ? 1 : strlen(url)},
+  return mln_map_set_style(
+    map,
+    MLN_TEST_JSON_URL(
+      (mln_buffer_view){.data = url, .size = url == NULL ? 1 : strlen(url)}
+    ),
     &completion, MLN_TEST_DIAGNOSTIC
   );
 }
@@ -740,9 +745,9 @@ bool mln_test_wait_until(mln_runtime runtime, const atomic_bool* flag) {
 
 void mln_test_load_style_and_wait(mln_map map, mln_buffer_view json) {
   mln_test_completion applied = mln_test_completion_default(0);
-  MLN_TEST_OK(
-    mln_map_set_style_json(map, json, &applied.descriptor, MLN_TEST_DIAGNOSTIC)
-  );
+  MLN_TEST_OK(mln_map_set_style(
+    map, MLN_TEST_JSON_TEXT(json), &applied.descriptor, MLN_TEST_DIAGNOSTIC
+  ));
   // MapLibre parses an inline document and notifies its observer inside the
   // command, so the events the load produces are queued once it commits.
   MLN_TEST_OK(mln_test_completion_settle(&applied));

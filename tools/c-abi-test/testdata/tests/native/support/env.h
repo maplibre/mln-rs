@@ -56,14 +56,31 @@ static inline bool mln_test_all_zero(const void* bytes, size_t size) {
   return true;
 }
 
-// Whether every member of `info` is zero, as an absent TILE_JSON member reads.
-// The struct has trailing padding, so this compares members rather than bytes.
-static inline bool mln_test_tile_info_is_zero(
-  const mln_style_source_tile_info* info
-) {
-  return info->tile_urls == NULL && info->tile_url_count == 0 &&
-         info->min_zoom == 0.0 && info->max_zoom == 0.0 && info->scheme == 0;
-}
+// A JSON document of the JSON text, or at the URL, in the view that the
+// arguments make, for a call that takes an mln_json_document. The document
+// lives until the end of the enclosing block, and the view's bytes must outlive
+// the call.
+#define MLN_TEST_JSON_TEXT(...)          \
+  (&(const mln_json_document){           \
+    .size = sizeof(mln_json_document),   \
+    .kind = MLN_JSON_DOCUMENT_KIND_TEXT, \
+    .data = {.text = (__VA_ARGS__)},     \
+  })
+#define MLN_TEST_JSON_URL(...)          \
+  (&(const mln_json_document){          \
+    .size = sizeof(mln_json_document),  \
+    .kind = MLN_JSON_DOCUMENT_KIND_URL, \
+    .data = {.url = (__VA_ARGS__)},     \
+  })
+
+// Source options for mln_map_set_style_source_options() that set only
+// synchronous tiling, to `enabled`.
+#define MLN_TEST_SYNCHRONOUS_TILING(enabled)              \
+  (&(const mln_style_source_options){                     \
+    .size = sizeof(mln_style_source_options),             \
+    .fields = MLN_STYLE_SOURCE_OPTION_SYNCHRONOUS_TILING, \
+    .synchronous_tiling = (enabled),                      \
+  })
 
 // The calling thread's diagnostic, which these helpers pass to every C API
 // call. Tests pass MLN_TEST_DIAGNOSTIC to direct calls whose message they read.

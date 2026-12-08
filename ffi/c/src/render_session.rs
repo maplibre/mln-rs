@@ -960,8 +960,8 @@ pub(crate) mod tests {
         mln_logical_size, mln_map_snapshot, mln_offscreen_target, mln_render_target, mln_render_target_data,
         mln_runtime, mln_texture_readback_result, mln_wake,
     };
-    use crate::map::tests::{create_map, options, release_map, view};
-    use crate::map::{mln_map_get_snapshot, mln_map_set_style_json};
+    use crate::map::tests::{create_map, options, release_map, style_text};
+    use crate::map::{mln_map_get_snapshot, mln_map_set_style};
     use crate::render_target::mln_map_attach_target;
     use crate::runtime::tests::{Waiter, channel_completion, create, release};
     use crate::texture::mln_map_read_texture;
@@ -1126,7 +1126,7 @@ pub(crate) mod tests {
         let styled = Waiter::new();
         let style = r#"{"version":8,"sources":{},"layers":[{"id":"bg","type":"background","paint":{"background-color":"red"}}]}"#;
         // SAFETY: local arguments.
-        let status = unsafe { mln_map_set_style_json(map, view(style), &raw const styled.descriptor, NO_DIAGNOSTIC) };
+        let status = unsafe { mln_map_set_style(map, &style_text(style), &raw const styled.descriptor, NO_DIAGNOSTIC) };
         assert_eq!((status, styled.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
         // Before attaching, the render snapshot is detached with no target.

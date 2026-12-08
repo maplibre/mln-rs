@@ -122,8 +122,8 @@ static void operation_and_command_completions_reach_the_queue(void) {
 
   completion =
     capturing_completion(queue.handle, &command_tag, &captured, capture_result);
-  MLN_TEST_OK(mln_map_set_style_json(
-    map, mln_test_background_style_json, &completion, NULL
+  MLN_TEST_OK(mln_map_set_style(
+    map, MLN_TEST_JSON_TEXT(mln_test_background_style_json), &completion, NULL
   ));
   await_capture(queue.handle, &captured, &command_tag);
   MLN_TEST_OK(captured.status);
@@ -204,9 +204,9 @@ static void a_later_completion_follows_earlier_queued_completions(void) {
 
   const mln_completion command =
     mln_test_queue_completion(queue.handle, &command_tag);
-  MLN_TEST_OK(
-    mln_map_set_style_json(map, mln_test_background_style_json, &command, NULL)
-  );
+  MLN_TEST_OK(mln_map_set_style(
+    map, MLN_TEST_JSON_TEXT(mln_test_background_style_json), &command, NULL
+  ));
   MLN_TEST_OK(mln_map_cancel_camera_transitions(map, NULL, NULL));
   const mln_completion later =
     mln_test_queue_completion(queue.handle, &later_tag);

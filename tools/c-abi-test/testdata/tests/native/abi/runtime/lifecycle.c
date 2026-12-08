@@ -236,7 +236,12 @@ static void style_functions_reject_null_inputs(void) {
   mln_map map = mln_test_create_map(runtime);
   MLN_TEST_INVALID(mln_test_map_set_style_json(map, (mln_buffer_view){0}));
   TEST_ASSERT_NOT_NULL_MESSAGE(
-    strstr(mln_test_last_error(), "style JSON must not be empty"),
+    strstr(mln_test_last_error(), "style text must not be empty"),
+    mln_test_last_error()
+  );
+  MLN_TEST_INVALID(mln_map_set_style(map, NULL, NULL, MLN_TEST_DIAGNOSTIC));
+  TEST_ASSERT_NOT_NULL_MESSAGE(
+    strstr(mln_test_last_error(), "style must not be null"),
     mln_test_last_error()
   );
 

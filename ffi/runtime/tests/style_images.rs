@@ -9,7 +9,7 @@ use mln_engine::TileOperation;
 use mln_engine::camera::CameraOptions;
 use mln_engine::map::{MapEvent, MapMode};
 use mln_engine::storage::Kind;
-use mln_runtime::{RuntimeEventKind, TileOptions};
+use mln_runtime::{RuntimeEventKind, SourceOptions, TileOptions};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::image::StyleImage;
 use mln_style::size::Size;
@@ -95,7 +95,8 @@ fn add_geojson_symbol(map: &StillMap, index: usize, longitude: f64, case: Symbol
     let source_id = format!("point-{index}");
     let source = format!(r#"{{"type": "geojson", "data": {{"type": "Point", "coordinates": [{longitude}, 0]}}}}"#);
     wait(map.map.add_style_source_json(&source_id, source));
-    wait(map.map.set_geojson_source_synchronous_tiling(&source_id, case.synchronous));
+    let tiling = SourceOptions { synchronous_tiling: Some(case.synchronous), ..SourceOptions::default() };
+    wait(map.map.set_style_source_options(&source_id, tiling));
     let text = if case.with_text { "New place" } else { "" };
     let layer = format!(
         r#"{{

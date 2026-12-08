@@ -9,7 +9,7 @@ use mln_engine::camera::CameraOptions;
 use mln_engine::map::MapEvent;
 use mln_engine::storage::response::Reason;
 use mln_engine::storage::{Kind, ResourceError, Response, StoragePolicy};
-use mln_runtime::{RenderedQueryOptions, ResourceRequest, RuntimeEvent, RuntimeEventKind};
+use mln_runtime::{RenderedQueryOptions, ResourceRequest, RuntimeEvent, RuntimeEventKind, SourceOptions};
 use parking_lot::Mutex;
 
 use crate::display::Display;
@@ -60,7 +60,8 @@ fn a_volatile_source_requests_its_tiles_volatile() {
         // One group, so no frame takes the source before it is volatile.
         let group = map.map.command_group().unwrap();
         wait(map.map.add_style_source_json("vector", r#"{"type": "vector", "tiles": ["a/{z}/{x}/{y}"]}"#));
-        wait(map.map.set_style_source_volatile("vector", true));
+        let volatile = SourceOptions { volatile: Some(true), ..SourceOptions::default() };
+        wait(map.map.set_style_source_options("vector", volatile));
         let layer = r#"{"id": "water", "type": "fill", "source": "vector", "source-layer": "water"}"#;
         wait(map.map.add_style_layer_json(layer, None));
         wait(group.end());

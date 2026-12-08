@@ -115,8 +115,9 @@ static void a_missing_or_invalid_style_file_fails_the_load(void) {
     char url[4096];
     file_url(paths[index], url, sizeof(url));
     mln_test_completion load = mln_test_completion_default(0);
-    MLN_TEST_OK(mln_map_set_style_url(
-      map, mln_buffer_view_from_cstr(url), &load.descriptor, NULL
+    MLN_TEST_OK(mln_map_set_style(
+      map, MLN_TEST_JSON_URL(mln_buffer_view_from_cstr(url)), &load.descriptor,
+      NULL
     ));
     TEST_ASSERT_EQUAL_INT_MESSAGE(
       MLN_STATUS_NATIVE_ERROR, mln_test_completion_finish(&load), url

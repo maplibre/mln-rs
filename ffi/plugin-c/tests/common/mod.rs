@@ -482,6 +482,17 @@ mod c_abi {
         pub info: mln_texture_image_info,
     }
 
+    pub const MLN_JSON_DOCUMENT_KIND_TEXT: u32 = 2;
+
+    /// `mln_json_document`, of only the text kind that the tests load.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct mln_json_document {
+        pub size: u32,
+        pub kind: u32,
+        pub text: BufferView,
+    }
+
     #[repr(C)]
     #[derive(Clone, Copy)]
     pub struct mln_premultiplied_rgba8_image {
@@ -597,9 +608,9 @@ mod c_abi {
             completion: *const mln_completion,
             out_diagnostic: *mut Diagnostic,
         ) -> RawStatus;
-        pub fn mln_map_set_style_json(
+        pub fn mln_map_set_style(
             map: mln_map,
-            json: BufferView,
+            style: *const mln_json_document,
             completion: *const mln_completion,
             out_diagnostic: *mut Diagnostic,
         ) -> RawStatus;
@@ -1399,10 +1410,13 @@ impl CMapHost {
     pub fn set_style_json(&self, style_json: &str) {
         let mut diag = new_diag();
         let (comp, rx) = completion_channel::<(RawStatus, String)>(on_status_done);
-        let st = unsafe {
-            c_abi::mln_map_set_style_json(self.map, view_from_str(style_json), &raw const comp, &raw mut diag)
+        let style = c_abi::mln_json_document {
+            size: size_of::<c_abi::mln_json_document>() as u32,
+            kind: c_abi::MLN_JSON_DOCUMENT_KIND_TEXT,
+            text: view_from_str(style_json),
         };
-        assert_eq!(st, STATUS_OK, "mln_map_set_style_json failed: {}", diag_str(&diag));
+        let st = unsafe { c_abi::mln_map_set_style(self.map, &raw const style, &raw const comp, &raw mut diag) };
+        assert_eq!(st, STATUS_OK, "mln_map_set_style failed: {}", diag_str(&diag));
         let (cst, cmsg) = rx.recv().expect("set_style_json completion");
         assert_eq!(cst, STATUS_OK, "set_style_json completed with error: {cmsg}");
     }

@@ -27,16 +27,15 @@ static void add_background_layer(mln_map map, const char* layer_json) {
 }
 
 static bool layer_exists(mln_map map, const char* id) {
-  mln_test_completion completion =
-    mln_test_completion_default(sizeof(mln_style_layer_info));
-  MLN_TEST_OK(mln_map_get_style_layer(
+  mln_test_completion completion = mln_test_completion_buffer_view();
+  MLN_TEST_OK(mln_map_get_style_layer_json(
     map, mln_buffer_view_from_cstr(id), &completion.descriptor, NULL
   ));
-  mln_style_layer_info result;
+  char json[512];
   bool found = false;
-  MLN_TEST_OK(mln_test_completion_finish_optional(
-    &completion, &result, sizeof(result), &found
-  ));
+  MLN_TEST_OK(
+    mln_test_style_finish_text(&completion, json, sizeof(json), &found)
+  );
   return found;
 }
 

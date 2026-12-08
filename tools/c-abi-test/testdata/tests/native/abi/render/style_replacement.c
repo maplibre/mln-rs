@@ -179,9 +179,9 @@ static void waiting_demands_settle_replaced_styles_with_revalidated_tiles(
     TEST_ASSERT_GREATER_THAN_INT(0, size);
     TEST_ASSERT_LESS_THAN_INT(sizeof(style), size);
     mln_test_completion completion = mln_test_completion_default(0);
-    MLN_TEST_OK(mln_map_set_style_json(
-      map, mln_test_buffer_view(style, (size_t)size), &completion.descriptor,
-      NULL
+    MLN_TEST_OK(mln_map_set_style(
+      map, MLN_TEST_JSON_TEXT(mln_test_buffer_view(style, (size_t)size)),
+      &completion.descriptor, NULL
     ));
     MLN_TEST_OK(mln_test_completion_finish(&completion));
     wait.generation = mln_test_completion_generation(&completion);

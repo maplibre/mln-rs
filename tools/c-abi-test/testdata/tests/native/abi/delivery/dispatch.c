@@ -145,9 +145,9 @@ static void events_and_their_completion_run_in_push_order(void) {
   const mln_completion styled = dispatched_completion(
     queue.handle, record_generation, &log, release_completion
   );
-  MLN_TEST_OK(
-    mln_map_set_style_json(map, mln_test_background_style_json, &styled, NULL)
-  );
+  MLN_TEST_OK(mln_map_set_style(
+    map, MLN_TEST_JSON_TEXT(mln_test_background_style_json), &styled, NULL
+  ));
   dispatch_until(queue.handle, &log, 'c');
   TEST_ASSERT_EQUAL_STRING("ECc", log.kinds);
   TEST_ASSERT_NOT_EQUAL_UINT64(0, log.generations[0]);

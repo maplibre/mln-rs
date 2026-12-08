@@ -216,8 +216,8 @@ static void events_and_their_completion_share_fifo_order(void) {
     .user_data = &order,
     .queue = mln_test_event_queue(runtime),
   };
-  MLN_TEST_OK(mln_map_set_style_json(
-    map, mln_test_background_style_json, &completion, NULL
+  MLN_TEST_OK(mln_map_set_style(
+    map, MLN_TEST_JSON_TEXT(mln_test_background_style_json), &completion, NULL
   ));
   TEST_ASSERT_TRUE(mln_test_await(
     dispatch_until_completion, &order, mln_test_deadline_default(),
