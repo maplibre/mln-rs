@@ -1606,16 +1606,18 @@ MLN_API mln_status mln_map_detach_target(
  * object until the process exits, so you can call it after the graphics
  * objects behind the target are gone, such as during your runtime's shutdown.
  *
- * The map lets go of your graphics objects later when you call this on the
- * thread that runs its graphics work: from a callback that rendering runs
- * there, once the callback returns, and for a target driven by
- * MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, at your next
- * mln_map_service_driver_work() for it.
+ * A call from another thread waits for a render call that a library thread is
+ * running for the map. A target driven by
+ * MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD that you abandon from another
+ * thread keeps its graphics objects, as with `keep_graphics`, because only its
+ * graphics thread may free them.
  *
  * Returns:
- * - MLN_STATUS_BUSY while mln_map_service_driver_work() runs for the map on
- *   another thread, or while a view that mln_acquired_frame_view_begin() began
- *   on one of its frames is open.
+ * - MLN_STATUS_BUSY from a callback that the map's rendering runs on this
+ *   thread, such as a completion delivered inside a render call; call it again
+ *   once the callback returns. Also while mln_map_service_driver_work() runs
+ *   for the map on another thread, or while a view that
+ *   mln_acquired_frame_view_begin() began on one of its frames is open.
  */
 MLN_API mln_status mln_map_abandon_target(
   mln_map map, bool keep_graphics,

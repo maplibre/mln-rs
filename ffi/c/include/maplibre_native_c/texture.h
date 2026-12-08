@@ -410,11 +410,11 @@ MLN_API mln_status mln_acquired_frame_get_web_gl_texture(
  * Gets the IOSurface of an exported ring's acquired frame.
  *
  * Wait for mln_acquired_frame_get_producer_sync() before you read the surface.
- * Once you release or dispose of the frame, the session may render into the
- * surface again. For an API that takes a `CVPixelBuffer`, wrap the surface
- * with `CVPixelBufferCreateWithIOSurface`. A reference that you take with
- * `CFRetain`, or a pixel buffer that wraps the surface, keeps the surface's
- * memory, but not its contents.
+ * Once you release the frame with mln_acquired_frame_release(), the session may
+ * render into the surface again. For an API that takes a `CVPixelBuffer`, wrap
+ * the surface with `CVPixelBufferCreateWithIOSurface`. A reference that you
+ * take with `CFRetain`, or a pixel buffer that wraps the surface, keeps the
+ * surface's memory, but not its contents.
  *
  * Returns:
  * - MLN_STATUS_UNSUPPORTED when the session's ring shares its textures in
@@ -439,9 +439,10 @@ MLN_API mln_status mln_acquired_frame_get_io_surface(
  * Gets the dmabuf of an exported ring's acquired frame.
  *
  * Wait for mln_acquired_frame_get_producer_sync() before you read the buffer.
- * Once you release or dispose of the frame, the session may render into the
- * buffer again. You can map a buffer with DRM_FORMAT_MOD_LINEAR, which has one
- * plane, with `mmap`, and bracket your reads with DMA_BUF_IOCTL_SYNC.
+ * Once you release the frame with mln_acquired_frame_release(), the session may
+ * render into the buffer again. You can map a buffer with
+ * DRM_FORMAT_MOD_LINEAR, which has one plane, with `mmap`, and bracket your
+ * reads with DMA_BUF_IOCTL_SYNC.
  *
  * The session owns the planes' file descriptors, so don't close them. To keep
  * the buffer after you release the frame, duplicate each file descriptor with
@@ -470,9 +471,9 @@ MLN_API mln_status mln_acquired_frame_get_dma_buf(
  * Gets the Android hardware buffer of an exported ring's acquired frame.
  *
  * Wait for mln_acquired_frame_get_producer_sync() before you read the buffer.
- * Once you release or dispose of the frame, the session may render into the
- * buffer again. A reference that you take with `AHardwareBuffer_acquire` keeps
- * the buffer's memory, but not its contents.
+ * Once you release the frame with mln_acquired_frame_release(), the session may
+ * render into the buffer again. A reference that you take with
+ * `AHardwareBuffer_acquire` keeps the buffer's memory, but not its contents.
  *
  * Returns:
  * - MLN_STATUS_UNSUPPORTED when the session's ring shares its textures in
@@ -523,10 +524,10 @@ MLN_API mln_status mln_acquired_frame_get_d3d12_texture(
  * Gets the DXGI shared texture of an exported ring's acquired frame.
  *
  * Wait for mln_acquired_frame_get_producer_sync() before you read the texture.
- * Once you release or dispose of the frame, the session may render into the
- * texture again. Open the handle with `ID3D11Device1::OpenSharedResource1` or
- * `ID3D12Device::OpenSharedHandle`. A texture that you open keeps its memory,
- * but not its contents.
+ * Once you release the frame with mln_acquired_frame_release(), the session may
+ * render into the texture again. Open the handle with
+ * `ID3D11Device1::OpenSharedResource1` or `ID3D12Device::OpenSharedHandle`. A
+ * texture that you open keeps its memory, but not its contents.
  *
  * The session owns the handle, so don't close it. To keep the handle after you
  * release the frame, duplicate it with `DuplicateHandle`.
@@ -555,8 +556,8 @@ MLN_API mln_status mln_acquired_frame_get_dxgi_shared_texture(
  * descriptor.
  *
  * Wait for mln_acquired_frame_get_producer_sync() before you read the image.
- * Once you release or dispose of the frame, the session may render into the
- * image again.
+ * Once you release the frame with mln_acquired_frame_release(), the session may
+ * render into the image again.
  *
  * The session owns the file descriptor, so don't close it. An import takes the
  * descriptor, so import a duplicate from `dup`. Memory that you import keeps

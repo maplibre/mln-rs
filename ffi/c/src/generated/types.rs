@@ -817,8 +817,7 @@ pub type mln_resource_request_fields = u32;
 pub struct mln_resource_request_info {
     pub size: u32,
     pub fields: mln_resource_request_fields,
-    /** The URL to load, as the style names it and before any resource
- transform. Routes match this URL.*/
+    /// The URL to load, before any resource transform. Routes match this URL.
     pub requested_url: mln_buffer_view,
     pub kind: mln_resource_kind,
     pub loading_method: mln_resource_loading_method,

@@ -146,8 +146,9 @@ Every handle is freed by one function,
 `mln_handle_dispose(handle, out_diagnostic)`, which takes a handle of any kind.
 It frees the state right away, or accepts the handle in any state and finishes
 teardown in the background, so it suits destructors and finalizers, which can't
-wait or handle errors. Disposing of the null handle, or of a handle that was
-released or disposed of already, does nothing.
+handle errors. It waits only for work already in flight to finish. Disposing of
+the null handle, or of a handle that was released or disposed of already, does
+nothing.
 
 Some handles also have an orderly teardown, `_release`, for state that can't be
 freed until other work finishes, such as a runtime that has to wait for its maps

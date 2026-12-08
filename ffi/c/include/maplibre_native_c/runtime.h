@@ -798,8 +798,7 @@ typedef struct mln_resource_request_info {
   uint32_t size;
   mln_resource_request_fields fields;
   /**
-   * The URL to load, as the style names it and before any resource
-   * transform. Routes match this URL.
+   * The URL to load, before any resource transform. Routes match this URL.
    */
   mln_buffer_view requested_url;
   mln_resource_kind kind;
