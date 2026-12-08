@@ -65,7 +65,8 @@ void main() {
         deriv = vec2(0.0);
     }
 
-    hillshade(deriv, MLN_ELEM(tilePropsVector).exaggeration, num_lights, MLN_ELEM(tilePropsVector).method);
+    highp vec2 curve = vec2(MLN_ELEM(tilePropsVector).curve_rate, MLN_ELEM(tilePropsVector).curve_scale);
+    hillshade(deriv, MLN_ELEM(tilePropsVector).exaggeration, curve, num_lights, MLN_ELEM(tilePropsVector).method);
 }
 "
     ),
