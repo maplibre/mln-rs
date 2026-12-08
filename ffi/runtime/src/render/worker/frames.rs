@@ -365,7 +365,13 @@ impl Worker {
         if !asks || tried == Some(update.generation) || self.retargeting() {
             return;
         }
-        if !self.attachment.as_mut().is_some_and(|attachment| attachment.local_mut().ready_for_frame()) {
+        let ready = self.attachment.as_mut().is_some_and(|attachment| attachment.local_mut().ready_for_frame());
+        // Beginning the frame can be what finds the device lost, and a lost
+        // device's target never gets ready.
+        if self.fail_if_device_lost(turn) {
+            return;
+        }
+        if !ready {
             // An offscreen target that can't begin a frame won't by waiting:
             // the map fails the image on the error, with the demand's result
             // queued first.
@@ -381,9 +387,6 @@ impl Worker {
                 );
                 self.forward(vec![RendererEvent::ResourceError(error)], turn);
             }
-            return;
-        }
-        if self.fail_if_device_lost(turn) {
             return;
         }
         let slot = match self.pick_slot() {
