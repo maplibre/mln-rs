@@ -1022,7 +1022,8 @@ pub const MLN_NORTH_ORIENTATION_UP: mln_north_orientation = 0;
 pub const MLN_NORTH_ORIENTATION_RIGHT: mln_north_orientation = 1;
 pub const MLN_NORTH_ORIENTATION_DOWN: mln_north_orientation = 2;
 pub const MLN_NORTH_ORIENTATION_LEFT: mln_north_orientation = 3;
-/// The screen direction that north points to when the bearing is 0.
+/** The screen direction that north points to when the bearing is 0. In a
+ registered projection, the direction that its y axis points to.*/
 pub type mln_north_orientation = u32;
 pub const MLN_CONSTRAIN_MODE_NONE: mln_constrain_mode = 0;
 /// Keeps the world filling the view from top to bottom.
@@ -1188,7 +1189,9 @@ pub struct mln_camera_options {
  place. A `center` overrides it.*/
     pub anchor: mln_screen_point,
     pub zoom: f64,
-    /// The rotation from north, in degrees.
+    /** The rotation from north, in degrees clockwise. In a registered
+ projection, the rotation is from the projection's y axis, which needn't
+ point north.*/
     pub bearing: f64,
     /// The tilt toward the horizon, in degrees. 0 looks straight down.
     pub pitch: f64,
@@ -1207,7 +1210,9 @@ pub struct mln_camera {
     /// Insets from the map's edges. The camera centers within the rest.
     pub padding: mln_edge_insets,
     pub zoom: f64,
-    /// The rotation from north, in degrees.
+    /** The rotation from north, in degrees clockwise. In a registered
+ projection, the rotation is from the projection's y axis, which needn't
+ point north.*/
     pub bearing: f64,
     /// The tilt toward the horizon, in degrees. 0 looks straight down.
     pub pitch: f64,
@@ -1371,7 +1376,9 @@ pub struct mln_camera_fit_options {
     /** The camera's padding. Without it, the camera keeps the padding that the
  map's camera animations head for, or else the map's padding.*/
     pub padding: mln_edge_insets,
-    /// The rotation from north, in degrees. Without it, the map's.
+    /** The rotation from north, in degrees clockwise. In a registered
+ projection, the rotation is from the projection's y axis, which needn't
+ point north. Without it, the map's.*/
     pub bearing: f64,
     /// The tilt toward the horizon, in degrees. Without it, the map's.
     pub pitch: f64,
@@ -2605,7 +2612,8 @@ pub struct mln_gesture_metrics {
  - Zoom stops at 0.01 levels per second and glides at most 2.5 levels. Its
    snap, when on, settles on the nearest whole level within half a level.
  - Bearing stops at 1 degree per second and needs a release of at least 60.
-   It snaps to north within 7 degrees, and has a notch of kind 0 at north.
+   It snaps to a bearing of 0 within 7 degrees, and has a notch of kind 0
+   there.
  - Pitch stops at 1 degree per second and needs a release of at least 5. Its
    snap, when on, settles flat within 7 degrees.
 
@@ -4654,7 +4662,8 @@ pub struct mln_style_expression_options {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_style_expression_camera {
     pub zoom: f64,
-    /// Bearing in degrees clockwise from north.
+    /** Bearing in degrees clockwise from north, or from a registered
+ projection's y axis.*/
     pub bearing: f64,
     /// Pitch in degrees from nadir.
     pub pitch: f64,

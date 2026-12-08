@@ -20,7 +20,8 @@ use crate::tile_id::CanonicalTileID;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CameraContext {
     pub zoom: f64,
-    /// Rotation clockwise from north, in degrees.
+    /// Rotation clockwise from north, or from a registered projection's y
+    /// axis, in degrees.
     pub bearing: f64,
     /// Tilt from straight down, in degrees.
     pub pitch: f64,

@@ -1359,9 +1359,9 @@ impl Map {
 
     /// The bounds of the area the map shows from `camera`, with the corners
     /// unwrapped toward the center, so that the bounds can cross the
-    /// antimeridian; in a registered projection, whose world doesn't wrap,
-    /// as [`lat_lng_bounds_for_camera`](Self::lat_lng_bounds_for_camera)
-    /// gives them. Fails as that does.
+    /// antimeridian; in a registered projection, as
+    /// [`lat_lng_bounds_for_camera`](Self::lat_lng_bounds_for_camera) gives
+    /// them. Fails as that does.
     pub fn lat_lng_bounds_for_camera_unwrapped(&self, camera: &CameraOptions) -> Result<LatLngBounds, Error> {
         fit::lat_lng_bounds_for_transform(&self.fitting_transform(camera), true)
     }

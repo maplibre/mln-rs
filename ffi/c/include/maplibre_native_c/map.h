@@ -104,7 +104,10 @@ typedef enum MLN_BINDING(
 /** A set of mln_projection_mode_option_field bits. */
 typedef uint32_t mln_projection_mode_option_fields;
 
-/** The screen direction that north points to when the bearing is 0. */
+/**
+ * The screen direction that north points to when the bearing is 0. In a
+ * registered projection, the direction that its y axis points to.
+ */
 typedef enum mln_north_orientation : uint32_t {
   MLN_NORTH_ORIENTATION_UP = 0,
   MLN_NORTH_ORIENTATION_RIGHT = 1,
@@ -316,7 +319,11 @@ typedef struct mln_camera_options {
   mln_screen_point anchor
     MLN_BINDING("mask=fields;bit=MLN_CAMERA_OPTION_ANCHOR");
   double zoom MLN_BINDING("mask=fields;bit=MLN_CAMERA_OPTION_ZOOM");
-  /** The rotation from north, in degrees. */
+  /**
+   * The rotation from north, in degrees clockwise. In a registered
+   * projection, the rotation is from the projection's y axis, which needn't
+   * point north.
+   */
   double bearing MLN_BINDING("mask=fields;bit=MLN_CAMERA_OPTION_BEARING");
   /** The tilt toward the horizon, in degrees. 0 looks straight down. */
   double pitch MLN_BINDING("mask=fields;bit=MLN_CAMERA_OPTION_PITCH");
@@ -334,7 +341,11 @@ typedef struct mln_camera {
   /** Insets from the map's edges. The camera centers within the rest. */
   mln_edge_insets padding;
   double zoom;
-  /** The rotation from north, in degrees. */
+  /**
+   * The rotation from north, in degrees clockwise. In a registered
+   * projection, the rotation is from the projection's y axis, which needn't
+   * point north.
+   */
   double bearing;
   /** The tilt toward the horizon, in degrees. 0 looks straight down. */
   double pitch;
@@ -568,7 +579,11 @@ typedef struct mln_camera_fit_options {
    */
   mln_edge_insets padding
     MLN_BINDING("mask=fields;bit=MLN_CAMERA_FIT_OPTION_PADDING");
-  /** The rotation from north, in degrees. Without it, the map's. */
+  /**
+   * The rotation from north, in degrees clockwise. In a registered
+   * projection, the rotation is from the projection's y axis, which needn't
+   * point north. Without it, the map's.
+   */
   double bearing MLN_BINDING("mask=fields;bit=MLN_CAMERA_FIT_OPTION_BEARING");
   /** The tilt toward the horizon, in degrees. Without it, the map's. */
   double pitch MLN_BINDING("mask=fields;bit=MLN_CAMERA_FIT_OPTION_PITCH");
