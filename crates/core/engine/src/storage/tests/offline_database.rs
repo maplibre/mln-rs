@@ -16,7 +16,7 @@ use crate::storage::offline::{
     OfflineGeometryRegionDefinition, OfflineRegion, OfflineRegionDefinition, OfflineRegionExpiry,
     OfflineRegionMetadata, OfflineRegionStatus, OfflineTilePyramidRegionDefinition,
 };
-use crate::storage::offline_database::{AMBIENT_CACHE_SIZE_SQL, OfflineDatabase};
+use crate::storage::offline_database::{AMBIENT_CACHE_SIZE_SQL, DatabaseError, OfflineDatabase};
 use crate::storage::resource::{Kind, LoadingMethod, Resource, TileData, TileFormat};
 use crate::storage::response::{Caching, Data, Reason, ResourceError, Response};
 
@@ -345,6 +345,8 @@ fn a_region_keeps_its_definition_and_metadata() {
 
         db.update_metadata(region.id, &vec![4, 5, 6]).unwrap();
         assert_eq!(vec![4, 5, 6], db.region(region.id).unwrap().unwrap().metadata);
+        let missing = db.update_metadata(region.id + 1, &vec![7]);
+        assert!(matches!(missing, Err(DatabaseError::RegionNotFound(id)) if id == region.id + 1), "{missing:?}");
     }
 }
 
