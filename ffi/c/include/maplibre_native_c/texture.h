@@ -288,9 +288,11 @@ typedef struct mln_texture_readback_result {
 /**
  * Reads the pixels of the last frame that the session rendered.
  *
- * Completes with:
+ * Returns:
  * - MLN_STATUS_UNSUPPORTED when the session's capabilities lack
  *   MLN_RENDER_SESSION_CAPABILITY_READBACK.
+ *
+ * Completes with:
  * - MLN_STATUS_INVALID_STATE when the session hasn't rendered a frame since it
  *   attached, resized, or changed its target.
  */
@@ -322,6 +324,7 @@ MLN_API mln_status mln_acquired_frame_get_info(
  * mln_acquired_frame_get_producer_sync() before you use them.
  *
  * Returns:
+ * - MLN_STATUS_UNSUPPORTED when the frame isn't of a Metal device.
  * - MLN_STATUS_TARGET_LOST when the session failed, or you detached, abandoned,
  *   or disposed it.
  *
@@ -352,6 +355,7 @@ MLN_API mln_status mln_acquired_frame_get_metal_texture(
  * mln_acquired_frame_get_producer_sync() before you use them.
  *
  * Returns:
+ * - MLN_STATUS_UNSUPPORTED when the frame isn't of a Vulkan device.
  * - MLN_STATUS_TARGET_LOST when the session failed, or you detached, abandoned,
  *   or disposed it.
  *
@@ -427,6 +431,8 @@ MLN_API mln_status mln_acquired_frame_get_web_gl_texture(
  * Gets the WebGPU texture of an acquired frame.
  *
  * Returns:
+ * - MLN_STATUS_UNSUPPORTED in every build: the library doesn't lend a WebGPU
+ *   session's texture.
  * - MLN_STATUS_TARGET_LOST when the session failed, or you detached, abandoned,
  *   or disposed it.
  *
