@@ -140,9 +140,15 @@ fn a_200_to_a_range_request_fails_before_reading_the_body() {
         }
         let head = String::from_utf8_lossy(&request).to_ascii_lowercase();
         assert!(head.contains("\r\nrange: bytes=3-8\r\n"), "{head}");
-        // Promise a 1 TiB body and send none of it: a transport that reads
-        // the body before checking the status will hang or OOM.
-        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1099511627776\r\n\r\n").unwrap();
+        // Promise a 1 TiB body and send only a 2 KiB opening chunk (enough for
+        // NSURLSession's MIME sniffer to deliver `didReceiveResponse:`): a
+        // transport that waits for the body before checking the status hangs
+        // until timeout or OOMs.
+        let mut head_and_prefix =
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 1099511627776\r\n\r\n"
+                .to_vec();
+        head_and_prefix.resize(head_and_prefix.len() + 2048, 0);
+        stream.write_all(&head_and_prefix).unwrap();
         stream.flush().unwrap();
         // Wait for the client to drop the connection rather than sending the body.
         while stream.read(&mut buffer).is_ok_and(|read| read != 0) {}
@@ -154,7 +160,7 @@ fn a_200_to_a_range_request_fails_before_reading_the_body() {
 
     let res = answer(&fs, &resource);
     let error = res.error.expect("error");
-    assert_eq!(Reason::Other, error.reason);
+    assert_eq!(Reason::Other, error.reason, "{error:?}");
     assert!(error.message.contains("Range"), "{}", error.message);
     assert!(res.data.is_none());
     assert_eq!(None, res.caching.expires);
