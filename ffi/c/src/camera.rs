@@ -1,5 +1,5 @@
-//! `camera.h`: the camera's commands and queries, the map's viewport and tile
-//! settings, its debug logs, and the camera that shows one tile.
+//! `camera.h`: the camera's commands, queries and fits, and the viewport,
+//! tile, limit and projection-mode settings of `mln_map_options`.
 
 use core::ffi::c_void;
 use std::sync::Arc;

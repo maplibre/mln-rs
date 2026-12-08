@@ -890,7 +890,10 @@ pub(crate) unsafe extern "C" fn mln_map_invalidate_expression_functions(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::generated::types::{MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, mln_json_document_data};
+    use crate::generated::types::{
+        MLN_MAP_OPTION_NORTH_ORIENTATION, MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA, MLN_MAP_OPTION_X_SKEW,
+        MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, mln_json_document_data,
+    };
     use crate::runtime::tests::Waiter;
 
     const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
@@ -1022,13 +1025,9 @@ pub(crate) mod tests {
         let cases: [(_, fn(&mut mln_map_options), _); 6] = [
             (MLN_MAP_OPTION_EVENT_MASK, |o| o.event_mask = 1 << 31, "event mask contains unknown bits"),
             (MLN_MAP_OPTION_TRANSITION_EASING, |o| o.transition_easing.x2 = 1.5, "transition_easing"),
-            (crate::generated::types::MLN_MAP_OPTION_X_SKEW, |o| o.x_skew = f64::NAN, "skew values must be finite"),
-            (
-                crate::generated::types::MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA,
-                |o| o.prefetch_zoom_delta = 256,
-                "at most 255",
-            ),
-            (crate::generated::types::MLN_MAP_OPTION_NORTH_ORIENTATION, |o| o.north_orientation = 9, "is invalid"),
+            (MLN_MAP_OPTION_X_SKEW, |o| o.x_skew = f64::NAN, "skew values must be finite"),
+            (MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA, |o| o.prefetch_zoom_delta = 256, "at most 255"),
+            (MLN_MAP_OPTION_NORTH_ORIENTATION, |o| o.north_orientation = 9, "is invalid"),
             (1 << 31, |_| {}, "unknown bits"),
         ];
         for (fields, edit, expected) in cases {

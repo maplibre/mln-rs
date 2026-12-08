@@ -1,6 +1,6 @@
 /**
  * @file maplibre_native_c/camera.h
- * Move the camera, and set how the map shows and limits its view.
+ * Move, fit, and read the map's camera.
  */
 
 #ifndef MAPLIBRE_NATIVE_C_CAMERA_H

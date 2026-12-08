@@ -2,6 +2,7 @@
 
 #include <math.h>
 
+#include "support/style.h"
 #include "support/test_support.h"
 
 static mln_map_snapshot read_snapshot(mln_map map) {
@@ -393,6 +394,55 @@ static void option_descriptors_reject_what_they_cannot_express(void) {
   mln_test_destroy_runtime(runtime);
 }
 
+// A limit that the map rejects when the command applies fails the whole
+// command, so the settings beside it keep their values.
+static void a_rejected_limit_leaves_the_other_settings_as_they_were(void) {
+  mln_runtime runtime = mln_test_create_runtime();
+  mln_map map = mln_test_create_map(runtime);
+  MLN_TEST_AWAIT_OK(mln_map_set_options(
+    map,
+    &(mln_map_options){
+      .size = sizeof(mln_map_options),
+      .fields = MLN_MAP_OPTION_MIN_ZOOM,
+      .min_zoom = 5.0
+    },
+    &completion.descriptor, NULL
+  ));
+  const mln_map_snapshot before = read_snapshot(map);
+
+  // The maximum zoom alone is valid, so only the map sees that it falls below
+  // the minimum zoom.
+  MLN_TEST_EXPECT_COMMAND_FAILED(
+    MLN_STATUS_INVALID_ARGUMENT, "minimum zoom",
+    mln_map_set_options(
+      map,
+      &(mln_map_options){
+        .size = sizeof(mln_map_options),
+        .fields = MLN_MAP_OPTION_MAX_ZOOM | MLN_MAP_OPTION_NORTH_ORIENTATION |
+                  MLN_MAP_OPTION_LOD_MODE |
+                  MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS,
+        .max_zoom = 3.0,
+        .north_orientation = MLN_NORTH_ORIENTATION_RIGHT,
+        .lod_mode = MLN_TILE_LOD_MODE_DISTANCE,
+        .enable_placement_transitions = false
+      },
+      &completion.descriptor, NULL
+    )
+  );
+
+  MLN_TEST_OK(mln_test_map_fence(map));
+  const mln_map_snapshot after = read_snapshot(map);
+  TEST_ASSERT_EQUAL_DOUBLE(before.bounds.max_zoom, after.bounds.max_zoom);
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_NORTH_ORIENTATION_UP, after.view.viewport.north_orientation
+  );
+  TEST_ASSERT_EQUAL_UINT32(MLN_TILE_LOD_MODE_DEFAULT, after.tile.lod_mode);
+  TEST_ASSERT_TRUE(after.transitions.enable_placement_transitions);
+
+  mln_test_destroy_map(map);
+  mln_test_destroy_runtime(runtime);
+}
+
 static void map_extent_snapshot_tracks_resize_and_scale_factor(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map_create_options options = mln_test_map_options();
@@ -657,6 +707,7 @@ static void generations_increase_across_submitting_threads(void) {
 MLN_TEST_GROUP {
   RUN_TEST(every_option_command_round_trips_through_the_snapshot);
   RUN_TEST(option_descriptors_reject_what_they_cannot_express);
+  RUN_TEST(a_rejected_limit_leaves_the_other_settings_as_they_were);
   RUN_TEST(map_extent_snapshot_tracks_resize_and_scale_factor);
   RUN_TEST(reapplying_the_reported_lod_pitch_threshold_changes_nothing);
   RUN_TEST(transition_settings_read_back_and_outlast_a_style_load);
