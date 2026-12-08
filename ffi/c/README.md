@@ -158,10 +158,11 @@ isn't ready, such as a runtime that still has maps, and the completion runs once
 teardown finishes. An acquired frame's `mln_acquired_frame_release()` takes the
 GPU work to wait for instead of a completion.
 
-Each handle type names its functions in its annotation: `dispose=` always, and
-`release=` when it has one. Bindings name these `release` and `dispose` in their
-own case, such as `ReleaseAsync` and `Dispose` in .NET, and have no other name
-for either.
+Each handle type names its functions in its annotation: `dispose=` (or
+`discard=` for handles whose teardown shouldn't run in scoped cleanup, like an
+acquired frame), and `release=` when it has one. Bindings name these `release`
+and `dispose` in their own case, such as `ReleaseAsync` and `Dispose` in .NET,
+and have no other name for either.
 
 ### Types that may grow
 

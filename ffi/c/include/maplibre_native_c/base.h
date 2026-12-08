@@ -181,7 +181,7 @@ typedef uint64_t mln_resource_transform_request
  */
 typedef uint64_t mln_acquired_frame MLN_BINDING(
   "kind=handle;release=mln_acquired_frame_release;parent=mln_map;"
-  "dispose=mln_handle_dispose;"
+  "discard=mln_handle_dispose;"
   "view_begin=mln_acquired_frame_view_begin;"
   "view_end=mln_acquired_frame_view_end"
 );
