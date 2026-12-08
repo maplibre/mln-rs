@@ -46,7 +46,7 @@ use crate::generated::types::{
 /// module's lock.
 const REENTRY: &str = "the C API cannot be called from a log callback, wake, or release";
 
-/// `MLN_LOG_NO_CODE`: the code a host receives for a record without one.
+/// The code a host receives for a record without a code.
 const NO_CODE: i64 = i64::MIN;
 
 type Callback = unsafe extern "C" fn(*mut core::ffi::c_void, mln_log_severity, mln_log_event, i64, mln_buffer_view);
