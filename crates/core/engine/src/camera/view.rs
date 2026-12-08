@@ -6,7 +6,7 @@ use std::f64::consts::PI;
 use glam::dcamera::rh::proj::opengl::perspective;
 use glam::{DMat4, DVec2, DVec3, DVec4};
 use mln_style::constants::TILE_SIZE_D;
-use mln_style::crs::WorldMapping;
+use mln_style::crs::{MERCATOR, WorldMapping};
 use mln_style::error::Error;
 use mln_style::expression::CameraContext;
 use mln_style::geo::{LatLng, WrapMode};
@@ -757,7 +757,9 @@ impl View {
     /// whichever is nearer, meets the plane of the lowest of the center, the
     /// ground and 100 m below the camera. The ground is sea level, or the
     /// terrain's lowest ground while terrain draws. The frustum offset shortens
-    /// it.
+    /// it. In a registered projection the depth below the camera is the same
+    /// share of its world as 100 m is of Mercator's, so that its far plane is
+    /// Mercator's for a view of the same share of the world.
     #[must_use]
     pub(crate) fn far_z(&self) -> f64 {
         let params = &self.params;
@@ -770,7 +772,11 @@ impl View {
         let limited_pitch = params.pitch.min(max_mercator_horizon_angle());
         let camera_to_sea_level_distance = self.camera_to_sea_level_distance();
         let camera_altitude = params.pitch.cos() * camera_to_center_distance + center_altitude;
-        let lowest = center_altitude.min(ground).min(camera_altitude - 100.0 * pixels_per_meter);
+        // A fixed 100 m would reach far below the ground of a small world,
+        // such as the identity's 180 m one, and draw it to the horizon.
+        let world = params.projection.world();
+        let below_camera = 100.0 * (world.world_extent_meters() / MERCATOR.world_extent_meters());
+        let lowest = center_altitude.min(ground).min(camera_altitude - below_camera * pixels_per_meter);
         let lowest_plane = if lowest < 0.0 {
             camera_to_sea_level_distance - lowest / limited_pitch.cos()
         } else {
