@@ -292,8 +292,12 @@ impl Source {
     pub fn serialize(&self) -> serde_json::Value {
         let mut out = JsonObject::new();
         self.data.serialize(&mut out);
+        // The source's own setting, which replaces any `volatile` its data
+        // keeps from the JSON it was made from.
         if self.common.volatile {
             out.insert("volatile".to_owned(), true.into());
+        } else {
+            out.shift_remove("volatile");
         }
         serde_json::Value::Object(out)
     }

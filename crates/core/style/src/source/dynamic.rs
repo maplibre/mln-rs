@@ -279,4 +279,26 @@ mod tests {
                 .unwrap();
         assert!(bad_style.source("s").is_none());
     }
+
+    /// A dynamic source reports its own volatility, rather than the
+    /// `volatile` of the JSON it was made from.
+    #[test]
+    fn a_dynamic_source_serializes_its_current_volatility() {
+        let source_type = DynamicStyleSourceType::leak(
+            SourceTypeInfo { name: "test:volatile-source", layer_kind: SourceKind::Geometry, from_json: true },
+            None,
+        )
+        .unwrap();
+        let types: [&'static dyn ErasedStyleSourceType; 1] = [source_type];
+        let registry = Arc::new(StyleRegistry::new(Functions::with_builtins(), [], types, [], []));
+        let style = Style::from_json(
+            &registry,
+            r#"{"version":8,"sources":{"s":{"type":"test:volatile-source","volatile":true}},"layers":[]}"#,
+        )
+        .unwrap();
+        let source = style.source("s").unwrap();
+        assert_eq!(source.serialize(), serde_json::json!({"type": "test:volatile-source", "volatile": true}));
+        let kept = source.with_common(crate::source::SourceCommon { volatile: false, ..*source.common() });
+        assert_eq!(kept.serialize(), serde_json::json!({"type": "test:volatile-source"}));
+    }
 }

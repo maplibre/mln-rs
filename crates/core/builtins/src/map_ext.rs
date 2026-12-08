@@ -101,12 +101,6 @@ impl GeoJsonSourceOptions {
         Ok(())
     }
 
-    /// Parses any `cluster_properties` JSON against `functions` to validate
-    /// them up front.
-    pub fn check_cluster_properties(&self, functions: &Arc<Functions>) -> Result<(), Error> {
-        self.cluster_properties.as_deref().map_or(Ok(()), |json| parse_cluster_properties(json, functions).map(drop))
-    }
-
     /// Converts these options to `mln_style`'s [`GeoJSONOptions`], validating
     /// bounds and parsing any `cluster_properties` expressions against
     /// `functions`.
