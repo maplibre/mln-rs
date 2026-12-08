@@ -43,7 +43,7 @@ use crate::draw::target::Target;
 use crate::placement::TestedShape;
 use crate::render::layer_composite::Composite;
 use crate::render::light::EvaluatedLight;
-use crate::render::paint_parameters::{Composited, PaintParameters, StencilClear, TransformParameters};
+use crate::render::paint_parameters::{Composited, PaintParameters, TransformParameters};
 use crate::render::pass::{Pass, Passes};
 use crate::render::terrain::FrameGround;
 use crate::tile::{OverscaledTileID, UnwrappedTileID};
@@ -1134,29 +1134,20 @@ impl SingleDraw {
 }
 
 /// What a frame's groups, or a drape's, need of the passes: their number,
-/// which sets the passes' depth range; the masks of the tiles they clip to
-/// and of the tiles that clear the stencil buffer; and the groups drawn as
-/// a whole, each into the layer composite's texture and then onto the
-/// frame.
+/// which sets the passes' depth range; the masks of the tiles they clip to;
+/// and the groups drawn as a whole, each into the layer composite's texture
+/// and then onto the frame.
 #[derive(Default)]
 pub(crate) struct DrawGroups {
     pub(crate) count: usize,
     pub(crate) clip_tiles: Vec<UnwrappedTileID>,
-    /// The tiles whose masks clear the stencil buffer, also in
-    /// `clip_tiles` ([`PaintParameters::stencil_clear_tiles`]).
-    pub(crate) stencil_clear: StencilClear,
     pub(crate) composited: Vec<(SimpleIdentity, Composite)>,
 }
 
 impl DrawGroups {
-    /// The groups that `visit_groups` visits, in drawing order, of passes
-    /// whose stencil the tiles that `stencil_clear_tiles` gives for the
-    /// tiles they clip to clear ([`PaintParameters::stencil_clear_tiles`]).
-    /// Groups of one source clip to the same tiles, which are added once.
-    pub(crate) fn of<'a>(
-        visit_groups: impl FnOnce(&mut dyn FnMut(&'a Group)),
-        stencil_clear_tiles: impl FnOnce(&[UnwrappedTileID]) -> StencilClear,
-    ) -> DrawGroups {
+    /// The groups that `visit_groups` visits, in drawing order. Groups of
+    /// one source clip to the same tiles, which are added once.
+    pub(crate) fn of<'a>(visit_groups: impl FnOnce(&mut dyn FnMut(&'a Group))) -> DrawGroups {
         let mut groups = DrawGroups::default();
         let mut last: Option<&[UnwrappedTileID]> = None;
         visit_groups(&mut |group| {
@@ -1169,8 +1160,6 @@ impl DrawGroups {
             }
             groups.composited.extend(group.composited());
         });
-        groups.stencil_clear = stencil_clear_tiles(&groups.clip_tiles);
-        groups.clip_tiles.extend_from_slice(&groups.stencil_clear);
         if !groups.clip_tiles.is_sorted() {
             groups.clip_tiles.sort_unstable();
         }

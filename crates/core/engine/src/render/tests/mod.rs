@@ -9,6 +9,8 @@ mod dynamic_plugins;
 mod expression_invalidation;
 mod layer_repaint;
 mod orchestrator;
+#[cfg(feature = "webgpu")]
+mod stencil_clear;
 mod terrain;
 
 use std::sync::Arc;

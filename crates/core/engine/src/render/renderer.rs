@@ -650,11 +650,7 @@ impl Encoder {
         parameters.context.destroy_released(gpu);
 
         // - DRAW UPLOAD ---------------------------------------------------
-        let draw_groups = DrawGroups::of(
-            |visit| orchestrator.visit_draw_groups(visit),
-            |tiles| parameters.stencil_clear_tiles(tiles),
-        );
-        parameters.stencil_clear.clone_from(&draw_groups.stencil_clear);
+        let draw_groups = DrawGroups::of(|visit| orchestrator.visit_draw_groups(visit));
         let cutoffs = orchestrator.pass_cutoffs();
         parameters.depth_test_cutoff = cutoffs.depth_test;
         parameters.opaque_pass_cutoff = cutoffs.opaque_pass;

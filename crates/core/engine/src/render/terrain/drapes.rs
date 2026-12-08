@@ -1266,14 +1266,11 @@ impl Drapes {
             let parameters = parameters.drape(transform, clip_masks, composite, size, tile.to_unwrapped());
             for drape in stacks.iter_mut().filter(|drape| drape.updated) {
                 let layers = &drape.layers;
-                drape.groups = DrawGroups::of(
-                    |visit| {
-                        for layer in layers {
-                            layer.draws.visit_groups(visit);
-                        }
-                    },
-                    |tiles| parameters.stencil_clear_tiles(tiles),
-                );
+                drape.groups = DrawGroups::of(|visit| {
+                    for layer in layers {
+                        layer.draws.visit_groups(visit);
+                    }
+                });
                 let context = &mut *parameters.context;
                 for layer in &mut drape.layers {
                     layer.draws.upload(gpu, context, None);
@@ -1354,7 +1351,6 @@ impl Drapes {
                 }
                 let unwrapped = tile.to_unwrapped();
                 let mut drape_parameters = parameters.drape(transform, clip_masks, layer_composite, size, unwrapped);
-                drape_parameters.stencil_clear.clone_from(&groups.stencil_clear);
                 drape_parameters.opaque_pass_cutoff = opaque_pass_cutoff.unwrap_or(0);
                 let drawn_pass = drape_parameters.begin_pass(gpu, pass).and_then(|()| {
                     drape_parameters.depth_range_size = groups.depth_range_size();
