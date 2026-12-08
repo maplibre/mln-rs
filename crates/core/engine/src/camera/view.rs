@@ -1017,6 +1017,20 @@ impl View {
         ScreenCoordinate::new(p.x / p.w, f64::from(self.params.size.height) - p.y / p.w)
     }
 
+    /// Whether a place in the world square, at sea level on the flat map, is
+    /// in front of the camera and inside the view: never for a place that is
+    /// NaN, or while the size is empty.
+    pub(crate) fn world_point_on_screen(&self, world: &Point<f64>) -> bool {
+        if self.params.size.is_empty() {
+            return false;
+        }
+        let world_size = Projection::world_size(self.params.scale);
+        let p = self.matrices.coord
+            * DVec4::new(world.x * world_size / TILE_SIZE_D, world.y * world_size / TILE_SIZE_D, 0.0, 1.0);
+        let (width, height) = (f64::from(self.params.size.width), f64::from(self.params.size.height));
+        p.w > 0.0 && (0.0..=width).contains(&(p.x / p.w)) && (0.0..=height).contains(&(p.y / p.w))
+    }
+
     /// Whether the globe hides a location from the camera; a Mercator view
     /// hides nothing.
     #[must_use]

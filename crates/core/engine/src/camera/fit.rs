@@ -19,7 +19,7 @@ pub(crate) fn lat_lng_bounds_for_transform(transform: &Transform, unwrapped: boo
         return globe_bounds(transform);
     }
     if !transform.view().world().is_mercator() {
-        return corner_bounds(transform);
+        return registered_bounds(transform);
     }
     let (width, height) = (f64::from(size.width), f64::from(size.height));
     let at = |x, y| transform.screen_coordinate_to_lat_lng(&ScreenCoordinate::new(x, y), WrapMode::Wrapped);
@@ -315,17 +315,42 @@ fn camera_for_lat_lngs_on_globe(
     })
 }
 
-/// The bounds of the locations at the corners of `transform`'s view, for a
-/// world that doesn't wrap, where north needn't be up and the view's
-/// north-west corner needn't be the area's. Fails as
-/// `Map::lat_lng_bounds_for_camera` does.
-fn corner_bounds(transform: &Transform) -> Result<LatLngBounds, Error> {
-    let size = transform.state().view().size();
-    let (width, height) = (f64::from(size.width), f64::from(size.height));
+/// The bounds of the locations at the corners of `transform`'s view and the
+/// middles of its edges, in a registered projection, where north needn't be
+/// up, the view's north-west corner needn't be the area's, and a parallel
+/// can curve past an edge's ends. A pole inside the view where the
+/// projection's meridians meet widens them to the pole and every longitude.
+/// Fails as `Map::lat_lng_bounds_for_camera` does.
+fn registered_bounds(transform: &Transform) -> Result<LatLngBounds, Error> {
+    let view = transform.state().view();
+    let (width, height) = (f64::from(view.size().width), f64::from(view.size().height));
     let at = |x: f64, y: f64| transform.screen_coordinate_to_lat_lng(&ScreenCoordinate::new(x, y), WrapMode::Unwrapped);
     let mut bounds = LatLngBounds::hull(at(0.0, 0.0)?, at(width, height)?);
-    bounds.extend(&at(width, 0.0)?);
-    bounds.extend(&at(0.0, height)?);
+    for (x, y) in [
+        (width, 0.0),
+        (0.0, height),
+        (width / 2.0, 0.0),
+        (width, height / 2.0),
+        (width / 2.0, height),
+        (0.0, height / 2.0),
+    ] {
+        bounds.extend(&at(x, y)?);
+    }
+
+    let world = view.world();
+    for latitude in [90.0, -90.0] {
+        // Where the meridians meet, the pole is one place whatever the
+        // longitude; where they don't, as on a cylindrical projection, it is
+        // an edge that the samples already follow. A pole that the
+        // projection has no place for is NaN, and is neither.
+        let pole = world.world_from_lat_lng(&LatLng::new(latitude, 0.0)?);
+        let on_another_meridian = world.world_from_lat_lng(&LatLng::new(latitude, 90.0)?);
+        let meridians_meet = (pole.x - on_another_meridian.x).hypot(pole.y - on_another_meridian.y) < 1e-9;
+        if meridians_meet && world.has_lat_lng(&pole) && view.world_point_on_screen(&pole) {
+            bounds.extend(&LatLng::new(latitude, -180.0)?);
+            bounds.extend(&LatLng::new(latitude, 180.0)?);
+        }
+    }
     Ok(bounds)
 }
 
