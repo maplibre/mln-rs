@@ -4,7 +4,8 @@
 // cancel handler (`TransferRequest::set_cancel_handler`) stops an in-flight
 // transfer if it has one.
 //
-// Request headers: `Range` for data ranges, `If-None-Match` from
+// Request headers: `Range` for data ranges (a server that ignores it sends
+// the whole resource, which is cut down to the range), `If-None-Match` from
 // the prior etag, else `If-Modified-Since` from the prior modification date,
 // default user agent (`USER_AGENT` unless configured otherwise), redirects
 // followed. A tile or image request also sends an `Accept` naming what it
@@ -40,6 +41,7 @@ use crate::storage::chrono::{now, parse_http_date};
 use crate::storage::file_source::FileSource;
 use crate::storage::http_header::{CacheControl, CachingHeaders, parse_retry_headers};
 use crate::storage::http_header_transform::{HttpHeaderTransform, HttpHeaders};
+use crate::storage::local_file_request::read_range;
 use crate::storage::request::Responder;
 use crate::storage::resource::{Kind, Resource, TileFormat};
 use crate::storage::response::{Caching, Reason, ResourceError, Response};
@@ -271,7 +273,13 @@ fn build_response(resource: &Resource, transfer: Result<Transfer, Box<ResourceEr
 
     let response_code = transfer.status;
     if response_code == 200 || response_code == 206 {
-        match transfer.body {
+        let body = match resource.data_range {
+            Some(range) if response_code == 200 => {
+                transfer.body.and_then(|whole| range_of_whole(resource, whole, range))
+            }
+            _ => transfer.body,
+        };
+        match body {
             Ok(data) => response.data = Some(Arc::new(data)),
             // A body that failed to arrive after a success status is the
             // transfer's error, not a status.
@@ -306,6 +314,21 @@ fn build_response(resource: &Resource, transfer: Result<Transfer, Box<ResourceEr
         response.error = Some(Box::new(ResourceError::new(Reason::Other, format!("HTTP status code {response_code}"))));
     }
     response
+}
+
+/// The bytes of `range` in `whole`, which a server that ignored the `Range`
+/// of the request for `resource` sent with a 200, as [`read_range`] reads
+/// them from a file: a range that starts past the end is an error. Warns,
+/// since each such request transfers the whole resource.
+fn range_of_whole(resource: &Resource, whole: Vec<u8>, range: (u64, u64)) -> Result<Vec<u8>, Box<ResourceError>> {
+    tracing::warn!(
+        target: log_target::HTTP_REQUEST,
+        url = %resource.url,
+        size = whole.len(),
+        "The server ignored the request's range and sent the whole resource"
+    );
+    read_range(std::io::Cursor::new(whole), Some(range))
+        .map_err(|error| Box::new(ResourceError::new(Reason::Other, error.to_string())))
 }
 
 /// The `Range` request header for a resource's data range, for transports
@@ -566,6 +589,23 @@ mod tests {
         assert!(stale.caching.expires.is_some_and(|expires| expires <= now()));
         assert!(!stale.caching.must_revalidate);
         assert!(stale.data.is_some() && stale.error.is_none());
+    }
+
+    /// A 200 to a ranged request is the whole resource, "tile" here.
+    #[test]
+    fn a_whole_body_answers_a_range_with_its_bytes_and_warns() {
+        let log = crate::tests::log_capture::LogCapture::new();
+        let mut resource = Resource::new(Kind::Source, "https://example.com/archive.pmtiles");
+        resource.data_range = Some((1, 2));
+        let inside = response(200, &[], &resource);
+        assert_eq!((None, Some(b"il".as_slice())), (inside.error, inside.data.as_ref().map(|data| data.as_slice())));
+        resource.data_range = Some((4, 9));
+        let outside = response(200, &[], &resource);
+        assert_eq!((Some(Reason::Other), None), (outside.error.map(|error| error.reason), outside.data));
+        let warning = "The server ignored the request's range and sent the whole resource \
+                       url=https://example.com/archive.pmtiles size=4";
+        assert_eq!(2, log.count(tracing::Level::WARN, log_target::HTTP_REQUEST, warning));
+        assert_eq!(0, log.unchecked_count());
     }
 
     fn tile() -> Resource {

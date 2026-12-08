@@ -107,18 +107,22 @@ fn a_dropped_request_is_not_answered() {
     assert_eq!(vec![("kept", Some(Arc::new(b"Hello World!".to_vec())))], answers);
 }
 
+/// A server that honours `Range` sends the range's bytes, and one that
+/// ignores it sends the whole resource.
 #[test]
 fn a_range_request_returns_its_bytes() {
-    let server = MockServer::start();
-    server.mock(|when, then| {
-        when.method("GET").path("/test").header("Range", "bytes=3-8");
-        then.status(206).header("Content-Range", "bytes 3-8/12").body("lo Wor");
-    });
-    let mut resource = Resource::new(Kind::Unknown, server.url("/test"));
-    resource.data_range = Some((3, 8));
+    for (status, body) in [(206, "lo Wor"), (200, "Hello World!")] {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method("GET").path("/test").header("Range", "bytes=3-8");
+            then.status(status).body(body);
+        });
+        let mut resource = Resource::new(Kind::Unknown, server.url("/test"));
+        resource.data_range = Some((3, 8));
 
-    let res = answer(&http_file_source(), &resource);
-    assert_eq!((None, b"lo Wor".as_slice()), (res.error.clone(), data(&res)));
+        let res = answer(&http_file_source(), &resource);
+        assert_eq!((None, b"lo Wor".as_slice()), (res.error.clone(), data(&res)), "{status}");
+    }
 }
 
 #[test]
