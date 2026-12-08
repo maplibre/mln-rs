@@ -305,4 +305,63 @@ fn camera_for_box_handles_extreme_tilt_sky_and_globe() {
     assert!(g_fg_center.latitude() < 35.0);
     assert!(g_far_center.latitude() > 35.0);
     assert!(g_fg_zoom > g_far_zoom + 1.5, "g_fg_zoom={g_fg_zoom}, g_far_zoom={g_far_zoom}");
+
+    // Non-right-angle roll (45°) at 60° pitch fits every selected corner inside
+    // the actual rotated viewport rather than its axis-aligned bounding box.
+    map.load_style_json(r#"{"version":8,"sources":{},"layers":[]}"#);
+    map.process_events();
+    map.jump_to(&CameraOptions {
+        center: Some(ll(35.0, 139.0)),
+        zoom: Some(12.0),
+        pitch: Some(60.0),
+        roll: Some(45.0),
+        ..Default::default()
+    });
+    let diag_proj = map.projection();
+    let diag_box = (ScreenCoordinate::new(350.0, 250.0), ScreenCoordinate::new(450.0, 350.0));
+    let diag_corners = [
+        diag_proj.lat_lng_for_pixel(&diag_box.0, WrapMode::Unwrapped).unwrap(),
+        diag_proj.lat_lng_for_pixel(&ScreenCoordinate::new(diag_box.1.x, diag_box.0.y), WrapMode::Unwrapped).unwrap(),
+        diag_proj.lat_lng_for_pixel(&diag_box.1, WrapMode::Unwrapped).unwrap(),
+        diag_proj.lat_lng_for_pixel(&ScreenCoordinate::new(diag_box.0.x, diag_box.1.y), WrapMode::Unwrapped).unwrap(),
+    ];
+    let (diag_center, diag_zoom) = diag_proj.camera_for_box(diag_box.0, diag_box.1).unwrap();
+    map.jump_to(&CameraOptions { center: Some(diag_center), zoom: Some(diag_zoom), ..Default::default() });
+    let after_diag = map.projection();
+    for corner in diag_corners {
+        let px = after_diag.pixel_for_lat_lng(&corner);
+        assert!(px.x >= -1.0 && px.x <= 801.0 && px.y >= -1.0 && px.y <= 601.0, "rolled corner {px:?} outside");
+    }
+
+    // Whole-planet globe disk contained inside a box where all four corners and
+    // edge midpoints miss still detects the planet and fits it.
+    map.load_style_json(r#"{"version":8,"projection":{"type":"globe"},"sources":{},"layers":[]}"#);
+    map.process_events();
+    map.jump_to(&CameraOptions {
+        center: Some(ll(0.0, 0.0)),
+        zoom: Some(0.0),
+        pitch: Some(0.0),
+        roll: Some(0.0),
+        ..Default::default()
+    });
+    let (disk_center, disk_zoom) = map
+        .projection()
+        .camera_for_box(ScreenCoordinate::new(300.0, 200.0), ScreenCoordinate::new(600.0, 500.0))
+        .unwrap();
+    assert!(disk_center.latitude().abs() < 5.0 && disk_center.longitude().abs() < 5.0, "center={disk_center:?}");
+    assert!(disk_zoom > 0.5, "disk_zoom={disk_zoom}");
+
+    // High-zoom globe (zoom 24) preserves small angular separations cleanly.
+    map.jump_to(&CameraOptions {
+        center: Some(ll(0.0, 0.0)),
+        zoom: Some(24.0),
+        pitch: Some(0.0),
+        roll: Some(0.0),
+        ..Default::default()
+    });
+    let (_, z24_zoom) = map
+        .projection()
+        .camera_for_box(ScreenCoordinate::new(390.0, 290.0), ScreenCoordinate::new(410.0, 310.0))
+        .unwrap();
+    assert!(z24_zoom > 24.5, "z24_zoom={z24_zoom}");
 }
