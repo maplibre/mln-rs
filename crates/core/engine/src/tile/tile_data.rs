@@ -61,8 +61,8 @@ impl TileData {
     }
 }
 
-/// The layers of a [`TileData`] for a pass over the tile's layouts, each
-/// decoded once however many layouts read it.
+/// The layers of a [`TileData`] for a pass over the tile's layouts or a query
+/// of its features, each decoded once however often the pass reads it.
 pub struct TileLayers<'a> {
     data: &'a TileData,
     /// The layers of MVT data. Other data keeps what it decodes, or has
