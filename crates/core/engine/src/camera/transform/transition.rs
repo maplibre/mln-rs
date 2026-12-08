@@ -415,7 +415,7 @@ impl Transform {
     ) {
         let (anchor, anchor_lat_lng, height, index) = anchored;
         match globe_zoom_around {
-            Some((location, zoom_before)) if self.state.view().zoom() != zoom_before => {
+            Some((location, zoom_before)) if !same_zoom(self.state.view().zoom(), zoom_before) => {
                 let zoom_delta = self.state.view().zoom() - zoom_before;
                 let free_bearing = self.state.view().globe_free_bearing();
                 VerticalPerspectiveProjection::zoom_around_point(
