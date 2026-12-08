@@ -183,6 +183,8 @@ impl Transform {
         }
         if phase == GesturePhase::Begin {
             self.cancel_transitions();
+            // A new gesture grabs the globe anew, even where the last one let go.
+            self.globe_drag_hold = None;
         }
         if matches!(phase, GesturePhase::Begin | GesturePhase::Update) {
             self.gesture.active = true;
