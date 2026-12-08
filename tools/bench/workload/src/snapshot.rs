@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use mln_style::geo::LatLng;
 
 use crate::manifest::{CACHE_VARIABLE, Manifest, TileSet, cache_root};
-use crate::paths::identity_place;
 
 /// The snapshot's tile sets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -238,30 +237,6 @@ impl Snapshot {
     pub fn street_style_in(&self, projection: &str) -> String {
         let mut style = self.style_value(Tiles::Street);
         style["projection"] = serde_json::json!({ "type": projection });
-        style.to_string()
-    }
-
-    /// The style over the street tiles, in the identity projection, as
-    /// [`Snapshot::identity_style`] draws the world's: the map draws each
-    /// street tile in the place of the identity's tile of the same id. The
-    /// archive's bounds lie outside the identity's square, so the source
-    /// names its tiles inline, bounded by the place of those tiles in the
-    /// identity's grid ([`identity_place`]).
-    #[must_use]
-    pub fn street_identity_style(&self) -> String {
-        let set = self.tile_set(Tiles::Street);
-        let [west, south, east, north] = set.bounds;
-        let corner = |latitude, longitude| identity_place(LatLng::new(latitude, longitude).expect("a corner"));
-        let (south_west, north_east) = (corner(south, west), corner(north, east));
-        let mut style = self.style_value(Tiles::Street);
-        style["sources"]["openmaptiles"] = serde_json::json!({
-            "type": "vector",
-            "tiles": [format!("pmtiles://asset://{}", set.archive)],
-            "bounds": [south_west.longitude(), south_west.latitude(), north_east.longitude(), north_east.latitude()],
-            "minzoom": set.zooms[0],
-            "maxzoom": set.zooms[1],
-        });
-        style["projection"] = serde_json::json!({ "type": "identity" });
         style.to_string()
     }
 

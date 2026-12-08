@@ -77,16 +77,11 @@ pub enum Path {
     /// perspective projection ([`Snapshot::street_style_in`]), which draws
     /// the map on the sphere at every zoom.
     BuildingsVerticalPerspective,
-    /// The path of [`Path::Buildings`] in the identity projection, a
-    /// registered one ([`Snapshot::street_identity_style`]), centered on
-    /// Union Square's place in the identity's tile grid ([`identity_place`]),
-    /// where the map draws the street tiles of the same ids.
-    BuildingsIdentity,
 }
 
 impl Path {
     /// Every path.
-    pub const ALL: [Path; 13] = [
+    pub const ALL: [Path; 12] = [
         Path::Street,
         Path::Overzoom,
         Path::Globe,
@@ -99,7 +94,6 @@ impl Path {
         Path::Buildings,
         Path::BuildingsGlobe,
         Path::BuildingsVerticalPerspective,
-        Path::BuildingsIdentity,
     ];
 
     /// The path named `name`, such as `street`.
@@ -125,7 +119,6 @@ impl Path {
             Path::Buildings => "buildings",
             Path::BuildingsGlobe => "buildings-globe",
             Path::BuildingsVerticalPerspective => "buildings-vertical-perspective",
-            Path::BuildingsIdentity => "buildings-identity",
         }
     }
 
@@ -136,7 +129,6 @@ impl Path {
             Path::Street | Path::Overzoom | Path::Buildings => snapshot.style(Tiles::Street),
             Path::BuildingsGlobe => snapshot.street_style_in("globe"),
             Path::BuildingsVerticalPerspective => snapshot.street_style_in("vertical-perspective"),
-            Path::BuildingsIdentity => snapshot.street_identity_style(),
             Path::Globe => snapshot.globe_style(),
             Path::Identity => snapshot.identity_style(),
             Path::Antimeridian => snapshot.style(Tiles::World),
@@ -159,7 +151,6 @@ impl Path {
                 tile_center(12, x, y)
             }
             Path::Buildings | Path::BuildingsGlobe | Path::BuildingsVerticalPerspective => union_square(),
-            Path::BuildingsIdentity => identity_place(union_square()),
             Path::Globe
             | Path::Identity
             | Path::Antimeridian
@@ -242,10 +233,7 @@ impl Path {
                     pitch: Some(60.0),
                     ..Default::default()
                 },
-                Path::Buildings
-                | Path::BuildingsGlobe
-                | Path::BuildingsVerticalPerspective
-                | Path::BuildingsIdentity => CameraOptions {
+                Path::Buildings | Path::BuildingsGlobe | Path::BuildingsVerticalPerspective => CameraOptions {
                     center: Some(corner),
                     zoom: Some(16.0),
                     bearing: Some(360.0 * t),
@@ -273,17 +261,6 @@ pub const MAX_PITCH: f64 = 77.0;
 /// Union Square, in downtown San Francisco.
 fn union_square() -> LatLng {
     LatLng::new(37.7880, -122.4075).expect("Union Square")
-}
-
-/// The point of the identity projection whose place in the identity's tile
-/// grid is `point`'s in Web Mercator's: the tiles of the identity that hold
-/// it have the ids of Web Mercator's that hold `point`, at every zoom.
-#[must_use]
-pub fn identity_place(point: LatLng) -> LatLng {
-    let x = (point.longitude() + 180.0) / 360.0;
-    let latitude = point.latitude().to_radians();
-    let y = (1.0 - latitude.tan().asinh() / std::f64::consts::PI) / 2.0;
-    LatLng::new(90.0 - 180.0 * y, -90.0 + 180.0 * x).expect("a point of the identity")
 }
 
 /// The center of the 512-pixel tile `z`/`x`/`y` of Web Mercator.

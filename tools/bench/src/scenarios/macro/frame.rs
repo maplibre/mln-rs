@@ -83,12 +83,6 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         question: "What does a frame of a city's extruded buildings cost up close on the sphere, while the camera turns and tilts toward the horizon over loaded tiles?",
         run: buildings_vertical_perspective,
     },
-    Scenario {
-        name: "macro/frame/buildings-identity",
-        kind: Kind::Macro,
-        question: "What does a frame of a city's extruded buildings cost up close in a registered projection, while the camera turns and tilts toward the horizon over loaded tiles?",
-        run: buildings_identity,
-    },
 ];
 
 /// The question: what does a frame of western San Francisco at zoom 13.5
@@ -195,15 +189,6 @@ fn buildings_globe(bench: &mut Bench) {
 /// one frame.
 fn buildings_vertical_perspective(bench: &mut Bench) {
     path(bench, Path::BuildingsVerticalPerspective);
-}
-
-/// The question: what does the frame of `macro/frame/buildings` cost in the
-/// identity projection, a registered one ([`Path::BuildingsIdentity`])? The
-/// map draws the same street tiles, in the places of the identity's tiles
-/// of the same ids, so the frames hold the same buildings. One measured
-/// unit is one frame.
-fn buildings_identity(bench: &mut Bench) {
-    path(bench, Path::BuildingsIdentity);
 }
 
 fn path(bench: &mut Bench, path: Path) {
