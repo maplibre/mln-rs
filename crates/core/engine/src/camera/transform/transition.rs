@@ -426,6 +426,15 @@ impl Transform {
                     zoom_delta,
                     free_bearing,
                 );
+                // A zoom out may give the anchor up for a zoom around the
+                // center, so a later frame that keeps the zoom holds what is
+                // under the anchor now, not what was at the start.
+                if let Some(index) = index
+                    && let Ok(now_under) =
+                        self.state.view().screen_coordinate_to_lat_lng_at(&anchor, height, WrapMode::Unwrapped)
+                {
+                    self.transitions[index].anchor_lat_lng = now_under;
+                }
             }
             _ => self.hold_anchor(&anchor_lat_lng, &anchor, height, before_center, index),
         }

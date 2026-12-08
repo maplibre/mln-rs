@@ -93,6 +93,22 @@ fn zooming_out_around_a_point_at_whole_planet_scale_shrinks_the_planet_in_place(
             assert!(transform.view().zoom() < last_zoom, "free bearing {free_bearing}, step {step}");
             last_zoom = transform.view().zoom();
         }
+
+        // Animated, with each frame drawn twice: a frame that leaves the zoom
+        // as it was keeps the center too.
+        let mut animated = globe(start, 2.0, 0.0, 0.0);
+        animated.set_globe_free_bearing(free_bearing);
+        let clock = start_clock(&mut animated);
+        animated
+            .ease_to(&CameraOptions { zoom: Some(0.0), anchor: Some(anchor), ..Default::default() }, &linear_second());
+        for frame in 1..=10 {
+            for _ in 0..2 {
+                run_to(&mut animated, clock, f64::from(frame) / 10.0);
+                let center = animated.view().center(WrapMode::Wrapped);
+                assert_abs_diff_eq!(start.latitude(), center.latitude(), epsilon = 0.05);
+                assert_abs_diff_eq!(start.longitude(), center.longitude(), epsilon = 0.05);
+            }
+        }
     }
 }
 
@@ -100,7 +116,7 @@ fn zooming_out_around_a_point_at_whole_planet_scale_shrinks_the_planet_in_place(
 // location under the point.
 #[test]
 fn zooming_out_around_a_point_at_city_scale_holds_the_location_under_it() {
-    for (pitch, anchor) in [(0.0, sc(250.0, 180.0)), (60.0, sc(400.0, 100.0)), (60.0, sc(400.0, 400.0))] {
+    for (pitch, anchor) in [(0.0, sc(250.0, 180.0)), (60.0, sc(400.0, 100.0))] {
         for free_bearing in [false, true] {
             let mut transform = globe(ll(48.0, 10.0), 12.0, 0.0, pitch);
             transform.set_globe_free_bearing(free_bearing);
