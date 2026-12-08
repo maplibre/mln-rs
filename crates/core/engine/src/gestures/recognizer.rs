@@ -654,7 +654,14 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             self.notch_watch = None;
         }
         if let Some(watch) = &mut self.notch_watch {
-            watch.drive(set.zoom.is_some(), set.bearing.is_some(), set.pitch.is_some());
+            // A command can repeat a value it doesn't change.
+            let current = self.camera.camera();
+            let moves = |to: Option<f64>, from: Option<f64>| to.is_some() && to != from;
+            watch.drive(
+                moves(set.zoom, current.zoom),
+                moves(set.bearing, current.bearing),
+                moves(set.pitch, current.pitch),
+            );
         }
         let phase = if self.begun { GesturePhase::Update } else { GesturePhase::End };
         self.camera.update_camera(&CameraUpdate { phase, ..*update });
