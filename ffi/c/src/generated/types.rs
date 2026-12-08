@@ -1917,14 +1917,6 @@ pub struct mln_json_document {
     pub kind: mln_json_document_kind,
     pub data: mln_json_document_data,
 }
-pub const MLN_STYLE_TILE_SCHEME_XYZ: mln_style_tile_scheme = 0;
-pub const MLN_STYLE_TILE_SCHEME_TMS: mln_style_tile_scheme = 1;
-/// Whether a tileset counts tile rows from the north (XYZ) or the south (TMS).
-pub type mln_style_tile_scheme = u32;
-pub const MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX: mln_style_raster_dem_encoding = 0;
-pub const MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM: mln_style_raster_dem_encoding = 1;
-/// How a raster DEM tile encodes elevation in its colors.
-pub type mln_style_raster_dem_encoding = u32;
 /// A range of image pixels, from `from` to `to`, that stretches to fit text.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -4339,6 +4331,10 @@ pub struct mln_plugin_geometry_source_options {
  (default false).*/
     pub wrap: bool,
 }
+pub const MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX: mln_style_raster_dem_encoding = 0;
+pub const MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM: mln_style_raster_dem_encoding = 1;
+/// How a raster DEM tile encodes elevation in its colors.
+pub type mln_style_raster_dem_encoding = u32;
 pub const MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING: mln_plugin_raster_dem_source_option_field = 1;
 /// The fields that mln_plugin_raster_dem_source_options sets.
 pub type mln_plugin_raster_dem_source_option_field = u32;
@@ -4361,6 +4357,10 @@ pub union mln_plugin_source_kind_options {
     pub geometry: mln_plugin_geometry_source_options,
     pub raster_dem: mln_plugin_raster_dem_source_options,
 }
+pub const MLN_STYLE_TILE_SCHEME_XYZ: mln_style_tile_scheme = 0;
+pub const MLN_STYLE_TILE_SCHEME_TMS: mln_style_tile_scheme = 1;
+/// Whether a tileset counts tile rows from the north (XYZ) or the south (TMS).
+pub type mln_style_tile_scheme = u32;
 pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM: mln_plugin_source_type_option_field = 1;
 pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM: mln_plugin_source_type_option_field = 2;
 pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE: mln_plugin_source_type_option_field = 4;
