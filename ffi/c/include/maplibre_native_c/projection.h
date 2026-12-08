@@ -42,7 +42,7 @@ typedef struct mln_crs_bounds {
  * `view` is the view to convert for, such as a frame result's, or null for the
  * map's current view. A view records only a built-in projection, so while the
  * map draws in a registered projection, the projection converts in that one
- * whatever `view->projection` says. Over terrain, coordinates convert on the
+ * instead of in `view->projection`. Over terrain, coordinates convert on the
  * ground that the map drew. The projection doesn't follow the map, so create a
  * new one after the map's view or terrain changes.
  *
