@@ -11,12 +11,12 @@ use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
 use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::types::IconOverlapType;
 
-use super::collision_feature::{CollisionBox, CollisionFeature};
+use super::collision_feature::{CollisionBox, CollisionFeature, LineCollision};
 use super::context::PlacementContext;
 use crate::layers::symbol::bucket::{PlacedSymbol, PlacedSymbolPools};
 use crate::layers::symbol::projection::{
-    LabelPlaneProjector, LineLabel, LinePlacer, LinePlacerScratch, PlacedGlyph, SymbolHeights, TileDistance,
-    drawn_font_size, tile_skew_vectors,
+    LabelPlaneProjector, LineLabel, LinePlacement, LinePlacer, LinePlacerScratch, LineUnplaced, PlacedGlyph,
+    SymbolHeights, TileDistance, drawn_font_size, tile_skew_vectors,
 };
 
 /// A box's edges: [x1, y1, x2, y2].
@@ -108,6 +108,7 @@ pub(crate) struct PartCollision<'a> {
     pub(crate) overlap_mode: Overlap,
     pub(crate) pitch_with_map: bool,
     pub(crate) rotate_with_map: bool,
+    pub(crate) keep_upright: bool,
     /// The tile borders the symbols stay inside, in tile mode.
     pub(crate) avoid_edges: Option<&'a CollisionBoundaries>,
     /// The group whose shapes alone these collide with.
@@ -122,6 +123,9 @@ pub(crate) struct PartCollision<'a> {
 #[derive(Clone, Copy)]
 pub(crate) struct LabelRun<'a> {
     pub(crate) symbol: &'a PlacedSymbol,
+    /// The paired vertical run for a `WritingMode::Both` line label, drawn
+    /// when the line is steeper on screen than level.
+    pub(crate) vertical_symbol: Option<&'a PlacedSymbol>,
     pub(crate) pools: &'a PlacedSymbolPools,
     pub(crate) font_size: f32,
 }
@@ -242,8 +246,8 @@ pub(crate) fn place_feature(
     line_placer: &mut LinePlacerScratch,
 ) -> PlacedFeatureResult {
     debug_assert_eq!(projected_boxes.as_slice(), []);
-    if feature.along_line {
-        return place_line_feature(index, part, boxes, run, projected_boxes, line_placer);
+    if feature.along_line() {
+        return place_line_feature(index, part, feature.line_collision, boxes, run, projected_boxes, line_placer);
     }
     let Some(box_) = boxes.first() else {
         return PlacedFeatureResult::default();
@@ -291,6 +295,7 @@ pub(crate) fn place_feature(
 fn place_line_feature(
     index: &CollisionIndex,
     part: &PartCollision<'_>,
+    line_collision: LineCollision,
     boxes: &[CollisionBox],
     run: &LabelRun<'_>,
     projected_boxes: &mut Vec<Option<Shape>>,
@@ -321,11 +326,9 @@ fn place_line_feature(
         return PlacedFeatureResult::default();
     }
     let stands_at = Some((Point::new(f64::from(drawn.x), f64::from(drawn.y)), f64::from(elevation)));
-    if symbol.line_offset[1] != 0.0
-        && let Some(circle) = boxes.first()
-    {
-        let label = OffsetLabel { run, anchor: &anchor, circle, stands_at };
-        return place_offset_line_label(index, part, &label, projected_boxes, line_placer);
+    if let LineCollision::AlongPath { radius } = line_collision {
+        let label = PathLineLabel { run, anchor: &anchor, radius, stands_at };
+        return place_path_line_label(index, part, &label, projected_boxes, line_placer);
     }
 
     let font_size = if part.pitch_with_map {
@@ -347,7 +350,7 @@ fn place_line_feature(
     let pixels_to_tile_units = 1.0 / (part.pixel_ratio * part.scale);
     // How far the label reaches along its line from its anchor, back and
     // forth, in tile units.
-    let Some((first, last)) = first_and_last_glyph.map(|(first, last)| {
+    let Some((behind, ahead)) = first_and_last_glyph.map(|(first, last)| {
         let reach = |glyph: &PlacedGlyph| {
             approximate_tile_distance(
                 part.pitch_factor,
@@ -365,7 +368,7 @@ fn place_line_feature(
         return PlacedFeatureResult { placed: false, offscreen: true, occluded: false, stands_at };
     };
     let used = |circle: &CollisionBox| {
-        -first <= circle.signed_distance_from_anchor && circle.signed_distance_from_anchor <= last
+        -behind <= circle.signed_distance_from_anchor && circle.signed_distance_from_anchor <= ahead
     };
 
     let mut in_grid = false;
@@ -397,7 +400,7 @@ fn place_line_feature(
         if let Some(previous) = previous_center
             && radius * radius * 2.0 > previous.distance_squared(center)
             && boxes.get(i + 1).is_some_and(|next| {
-                -first < next.signed_distance_from_anchor && next.signed_distance_from_anchor < last
+                -behind < next.signed_distance_from_anchor && next.signed_distance_from_anchor < ahead
             })
         {
             previous_center = None;
@@ -429,27 +432,28 @@ fn place_line_feature(
     PlacedFeatureResult { placed: in_grid, offscreen: entirely_offscreen, occluded: false, stands_at }
 }
 
-/// A line label that a y offset moves off its line.
-struct OffsetLabel<'a> {
+/// A line label whose collision circles are built along its projected glyph
+/// path at placement time (off-centre along the line or offset from it).
+struct PathLineLabel<'a> {
     run: &'a LabelRun<'a>,
     anchor: &'a ProjectedAnchor,
-    /// One of the circles laid out along its line, which sizes its circles.
-    circle: &'a CollisionBox,
+    /// Circle radius in tile units.
+    radius: f32,
     stands_at: Option<(Point<f64>, f64)>,
 }
 
-/// Places a line label that a y offset moves off its line, whose circles,
-/// laid out along the line, don't follow it: circles of the same size along
-/// the path its glyphs draw on, from its first glyph to its last, a radius
-/// apart and thinned where they lie close on screen.
-fn place_offset_line_label(
+/// Places a line label whose span depends on the view's flip or line offset:
+/// circles of `label.radius` along the path its glyphs draw on, from its
+/// first glyph to its last, a radius apart and thinned where they lie close
+/// on screen.
+fn place_path_line_label(
     index: &CollisionIndex,
     part: &PartCollision<'_>,
-    label: &OffsetLabel<'_>,
+    label: &PathLineLabel<'_>,
     projected_boxes: &mut Vec<Option<Shape>>,
     line_placer: &mut LinePlacerScratch,
 ) -> PlacedFeatureResult {
-    let OffsetLabel { run, anchor, circle, stands_at } = *label;
+    let PathLineLabel { run, anchor, radius: tile_radius, stands_at } = *label;
     let symbol = run.symbol;
     let camera_to_center = index.view().camera_to_center_distance() as f32;
     let font_size =
@@ -462,32 +466,46 @@ fn place_offset_line_label(
     };
     let mut placer = LinePlacer::new(part.label_plane, line_placer);
     let mut path = placer.begin(LineLabel::new(symbol, run.pools), font_size);
-    let offsets = run.pools.glyph_offsets(symbol);
+    let (active_symbol, flip) = match path.orient(part.keep_upright) {
+        Ok(LinePlacement::Empty) => return PlacedFeatureResult::default(),
+        Ok(LinePlacement::Single { flip, .. } | LinePlacement::Span { flip, .. }) => (symbol, flip),
+        Err(LineUnplaced::NotEnoughRoom) => {
+            return PlacedFeatureResult { placed: false, offscreen: true, occluded: false, stands_at };
+        }
+        Err(LineUnplaced::UseVertical) => {
+            let Some(vertical) = run.vertical_symbol else {
+                return PlacedFeatureResult { placed: false, offscreen: true, occluded: false, stands_at };
+            };
+            path = placer.begin(LineLabel::new(vertical, run.pools), font_size);
+            match path.orient(part.keep_upright) {
+                Ok(LinePlacement::Empty) => return PlacedFeatureResult::default(),
+                Ok(LinePlacement::Single { flip, .. } | LinePlacement::Span { flip, .. }) => (vertical, flip),
+                Err(_) => {
+                    return PlacedFeatureResult { placed: false, offscreen: true, occluded: false, stands_at };
+                }
+            }
+        }
+    };
+    let offsets = run.pools.glyph_offsets(active_symbol);
     let (Some(&first), Some(&last)) = (offsets.first(), offsets.last()) else {
         return PlacedFeatureResult::default();
     };
-    // A label that flips to read upright lays its glyphs out the other way
-    // over the same span of its path, about its anchor, so its circles are
-    // those of the unflipped label.
-    if path.first_and_last_glyph(false).is_none() {
-        // The label doesn't fit on its line.
-        return PlacedFeatureResult { placed: false, offscreen: true, occluded: false, stands_at };
-    }
+    let (min_offset, max_offset) = if first <= last { (first, last) } else { (last, first) };
 
     // The perspective ratio scales the glyphs and the circles alike, so a
     // radius in glyph units is the same without it.
-    let radius_pixels = (circle.x2 - circle.x1) / 2.0 * part.pixel_ratio;
+    let radius_pixels = tile_radius * part.pixel_ratio;
     let radius = radius_pixels * anchor.perspective_ratio;
-    let spacing = radius_pixels * ONE_EM / run.font_size;
-    let steps = if spacing > 0.0 { ((last - first) / spacing).ceil().max(0.0) as usize } else { 0 };
+    let spacing = if run.font_size > 0.0 { radius_pixels * ONE_EM / run.font_size } else { 0.0 };
+    let steps = if spacing > 0.0 { ((max_offset - min_offset) / spacing).ceil().max(0.0) as usize } else { 0 };
 
     let mut in_grid = false;
     let mut entirely_offscreen = true;
     let mut collided = false;
     let mut previous_center: Option<Vec2> = None;
     for step in 0..=steps {
-        let glyph_offset = if step == steps { last } else { first + step as f32 * spacing };
-        let Some(glyph) = path.glyph_at(glyph_offset, false) else {
+        let glyph_offset = if step == steps { max_offset } else { min_offset + step as f32 * spacing };
+        let Some(glyph) = path.glyph_at(glyph_offset, flip) else {
             previous_center = None;
             continue;
         };
@@ -542,7 +560,7 @@ pub(crate) fn insert_feature(
     ctx: &PlacementContext<'_>,
     stands_at: Option<(Point<f64>, f64)>,
 ) {
-    debug_assert!(feature.along_line || projected_boxes.len() <= 1);
+    debug_assert!(feature.along_line() || projected_boxes.len() <= 1);
     let record = ctx.bucket.bucket_instance_id;
     let item = Item { feature: &feature.indexed_feature, record, overlap, ignore_placement, stands_at };
     index.insert(projected_boxes, &item, ctx.collision_group);
@@ -766,6 +784,7 @@ mod tests {
             overlap_mode: Overlap::Always,
             pitch_with_map: false,
             rotate_with_map: false,
+            keep_upright: false,
             avoid_edges: None,
             collision_group: CollisionGroup::ALL,
             every_circle: false,
@@ -806,7 +825,7 @@ mod tests {
                 height_offset: 0.0,
                 hidden: false,
             };
-            let run = LabelRun { symbol: &symbol, pools: &pools, font_size: 16.0 };
+            let run = LabelRun { symbol: &symbol, vertical_symbol: None, pools: &pools, font_size: 16.0 };
             let boxes =
                 [CollisionBox { anchor, x1: -20.0, y1: -10.0, x2: 20.0, y2: 10.0, signed_distance_from_anchor: 0.0 }];
             let feature = CollisionFeature {
@@ -821,7 +840,7 @@ mod tests {
                     overlap_mode: Overlap::Always,
                     stands_at: None,
                 },
-                along_line: false,
+                line_collision: LineCollision::None,
             };
             let mut projected_boxes = Vec::new();
             let mut scratch = LinePlacerScratch::default();
@@ -830,12 +849,250 @@ mod tests {
             assert!(result.occluded, "{label}: viewport symbol must be occluded even for Overlap::Always");
             assert!(projected_boxes.is_empty(), "{label}: no collision box should be reserved");
 
-            let line_feature = CollisionFeature { along_line: true, ..feature };
+            let line_feature = CollisionFeature { line_collision: LineCollision::Prebuilt, ..feature };
             let mut line_boxes = Vec::new();
             let line_result =
                 place_feature(&index, &part, &line_feature, &boxes, &run, None, &mut line_boxes, &mut scratch);
             assert!(!line_result.placed, "{label}: line symbol must not place");
             assert!(line_result.occluded, "{label}: line anchor must be occluded");
+        }
+    }
+
+    fn flat_tile_view() -> (OverscaledTileID, mln_engine::camera::View) {
+        let tile = OverscaledTileID::new(0, 0, CanonicalTileID::new(0, 0, 0));
+        let mut state = TransformState::default();
+        state.set_size(Size::new(512, 512));
+        state.set_lat_lng_zoom(&LatLng::new(0.0, 0.0).unwrap(), 0.0);
+        (tile, state.view().clone())
+    }
+
+    fn make_line_symbol(
+        pools: &mut PlacedSymbolPools,
+        anchor: Vec2,
+        line: &[Point<i16>],
+        glyph_offsets: &[f32],
+        line_offset: [f32; 2],
+        writing_modes: WritingMode,
+    ) -> PlacedSymbol {
+        let distances = line.iter().map(|&p| Vec2::new(f32::from(p.x), f32::from(p.y)).distance(anchor));
+        PlacedSymbol {
+            anchor_point: anchor,
+            segment: 0,
+            lower_size: 24.0,
+            upper_size: 24.0,
+            line_offset,
+            writing_modes,
+            line: PoolRange::extend(&mut pools.lines, line.iter().copied()),
+            tile_distances: PoolRange::extend(&mut pools.tile_distances, distances),
+            glyph_offsets: PoolRange::extend(&mut pools.glyph_offsets, glyph_offsets.iter().copied()),
+            start_index: 0,
+            angle: 0.0,
+            height_offset: 0.0,
+            hidden: false,
+        }
+    }
+
+    #[test]
+    fn along_path_circles_follow_off_centre_flip_offset_and_writing_mode() {
+        enum Expect {
+            PlacedEast,
+            PlacedWest,
+            Unplaced,
+        }
+        struct Case<'a> {
+            name: &'a str,
+            line: &'a [Point<i16>],
+            offsets: &'a [f32],
+            line_offset: [f32; 2],
+            keep_upright: bool,
+            expect: Expect,
+        }
+
+        let (tile, view) = flat_tile_view();
+        let index = CollisionIndex::new(&view, MapMode::Continuous);
+        let tile_projector = TileProjector::new(&view, &tile.to_unwrapped());
+        let pixels_to_tile_units = tile.to_unwrapped().pixels_to_tile_units(1.0, view.zoom() as f32);
+        let pixel_ratio = 1.0 / pixels_to_tile_units;
+        let label_plane = LabelPlaneProjector::new(
+            &tile_projector,
+            SymbolHeights::default(),
+            false,
+            true,
+            pixels_to_tile_units,
+            Vec2::ZERO,
+        );
+        let base_part = PartCollision {
+            tile_projector: &tile_projector,
+            label_plane: &label_plane,
+            heights: SymbolHeights::default(),
+            translation: Vec2::ZERO,
+            pixel_ratio,
+            scale: 1.0,
+            pitch_factor: (view.pitch().cos() * view.camera_to_center_distance()) as f32,
+            overlap_mode: Overlap::Always,
+            pitch_with_map: false,
+            rotate_with_map: true,
+            keep_upright: true,
+            avoid_edges: None,
+            collision_group: CollisionGroup::ALL,
+            every_circle: true,
+        };
+        let feature = CollisionFeature {
+            boxes: PoolRange::default(),
+            indexed_feature: IndexedSubfeature {
+                index: 0,
+                source_layer_name: Arc::from(""),
+                bucket_leader_id: Arc::from(""),
+                sort_index: 0,
+                bucket_instance_id: 0,
+                collision_group_id: 0,
+                overlap_mode: Overlap::Always,
+                stands_at: None,
+            },
+            line_collision: LineCollision::AlongPath { radius: 12.0 * pixels_to_tile_units },
+        };
+        let anchor = Vec2::new(4096.0, 4096.0);
+        let anchor_grid = project_and_get_perspective_ratio(&index, &tile_projector, anchor, 0.0).point;
+
+        // Horizontal cases: expected sign of circle centers relative to anchor.x.
+        let west_to_east = [Point::new(1000, 4096), Point::new(7000, 4096)];
+        let east_to_west = [Point::new(7000, 4096), Point::new(1000, 4096)];
+        // Anchor near the start of an east-to-west line: unflipped fits west,
+        // flipped runs off the east start and must not place.
+        let short_east_start = [Point::new(4200, 4096), Point::new(1000, 4096)];
+
+        let cases = [
+            Case {
+                name: "west-to-east left-anchored",
+                line: &west_to_east,
+                offsets: &[12.0, 36.0, 60.0, 84.0],
+                line_offset: [0.0, 0.0],
+                keep_upright: true,
+                expect: Expect::PlacedEast,
+            },
+            Case {
+                name: "east-to-west left-anchored flips east",
+                line: &east_to_west,
+                offsets: &[12.0, 36.0, 60.0, 84.0],
+                line_offset: [0.0, 0.0],
+                keep_upright: true,
+                expect: Expect::PlacedEast,
+            },
+            Case {
+                name: "east-to-west keep-upright false stays west",
+                line: &east_to_west,
+                offsets: &[12.0, 36.0, 60.0, 84.0],
+                line_offset: [0.0, 0.0],
+                keep_upright: false,
+                expect: Expect::PlacedWest,
+            },
+            // line_offset.x is not negated on flip: glyph +20 flips to -20 along east-to-west (+20 east),
+            // while line_offset.x = +80 moves 80 px west (along line direction), net 60 px west.
+            Case {
+                name: "east-to-west flip preserves line_offset.x direction",
+                line: &east_to_west,
+                offsets: &[10.0, 20.0],
+                line_offset: [80.0, 0.0],
+                keep_upright: true,
+                expect: Expect::PlacedWest,
+            },
+            Case {
+                name: "single-glyph east-to-west flips via segment upright",
+                line: &east_to_west,
+                offsets: &[48.0],
+                line_offset: [0.0, 0.0],
+                keep_upright: true,
+                expect: Expect::PlacedEast,
+            },
+            Case {
+                name: "flipped label off line start does not reserve ghost circles",
+                line: &short_east_start,
+                offsets: &[12.0, 36.0, 60.0, 84.0],
+                line_offset: [0.0, 0.0],
+                keep_upright: true,
+                expect: Expect::Unplaced,
+            },
+        ];
+
+        let mut scratch = LinePlacerScratch::default();
+        for case in &cases {
+            let name = case.name;
+            let mut pools = PlacedSymbolPools::default();
+            let symbol = make_line_symbol(
+                &mut pools,
+                anchor,
+                case.line,
+                case.offsets,
+                case.line_offset,
+                WritingMode::Horizontal,
+            );
+            let run = LabelRun { symbol: &symbol, vertical_symbol: None, pools: &pools, font_size: 24.0 };
+            let part = PartCollision { keep_upright: case.keep_upright, ..base_part };
+            let mut shapes = Vec::new();
+            let result = place_feature(&index, &part, &feature, &[], &run, None, &mut shapes, &mut scratch);
+            let centers: Vec<Vec2> = shapes
+                .iter()
+                .filter_map(|s| match s {
+                    Some(Shape::Circle { center, .. }) => Some(*center),
+                    _ => None,
+                })
+                .collect();
+            match case.expect {
+                Expect::Unplaced => {
+                    assert!(!result.placed, "{name}: should not place");
+                    assert!(centers.is_empty(), "{name}: should reserve no circles: {centers:?}");
+                }
+                Expect::PlacedEast => {
+                    assert!(result.placed, "{name}: should place");
+                    assert!(!centers.is_empty(), "{name}: should emit circles");
+                    assert!(
+                        centers.iter().all(|c| c.x > anchor_grid.x),
+                        "{name}: expected all circles east of anchor ({}), got {centers:?}",
+                        anchor_grid.x
+                    );
+                }
+                Expect::PlacedWest => {
+                    assert!(result.placed, "{name}: should place");
+                    assert!(!centers.is_empty(), "{name}: should emit circles");
+                    assert!(
+                        centers.iter().all(|c| c.x < anchor_grid.x),
+                        "{name}: expected all circles west of anchor ({}), got {centers:?}",
+                        anchor_grid.x
+                    );
+                }
+            }
+        }
+
+        // Steep CJK (WritingMode::Both) lines switch to the vertical run:
+        // north-to-south stays unflipped (circles south of anchor); south-to-north
+        // flips to read top-to-bottom (circles also south of anchor).
+        let north_to_south = [Point::new(4096, 1000), Point::new(4096, 7000)];
+        let south_to_north = [Point::new(4096, 7000), Point::new(4096, 1000)];
+        for (name, line) in [("steep north-to-south", &north_to_south), ("steep south-to-north flips", &south_to_north)]
+        {
+            let mut pools = PlacedSymbolPools::default();
+            let offsets = [12.0, 36.0, 60.0];
+            let horiz = make_line_symbol(&mut pools, anchor, line, &offsets, [0.0, 0.0], WritingMode::Both);
+            let vert = make_line_symbol(&mut pools, anchor, line, &offsets, [0.0, 0.0], WritingMode::Vertical);
+            let run = LabelRun { symbol: &horiz, vertical_symbol: Some(&vert), pools: &pools, font_size: 24.0 };
+            let mut shapes = Vec::new();
+            let result = place_feature(&index, &base_part, &feature, &[], &run, None, &mut shapes, &mut scratch);
+            let centers: Vec<Vec2> = shapes
+                .iter()
+                .filter_map(|s| match s {
+                    Some(Shape::Circle { center, .. }) => Some(*center),
+                    _ => None,
+                })
+                .collect();
+            assert!(result.placed, "{name}: should place");
+            assert!(!centers.is_empty(), "{name}: should emit circles");
+            // In grid coordinates (+y is south/down on screen), both vertical
+            // left-anchored labels draw south of the anchor.
+            assert!(
+                centers.iter().all(|c| c.y > anchor_grid.y),
+                "{name}: expected all circles south of anchor ({}), got {centers:?}",
+                anchor_grid.y
+            );
         }
     }
 }

@@ -369,7 +369,28 @@ impl<'a> LineLabel<'a> {
     }
 }
 
-/// Why a label's glyphs weren't placed.
+/// How a line label lays out along its line, before placing its middle glyphs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum LinePlacement {
+    /// No glyphs (`glyph_offsets` is empty).
+    Empty,
+    /// A single glyph, placed with `flip`.
+    Single { glyph: PlacedGlyph, flip: bool },
+    /// Two or more glyphs, with `first` and `last` placed with `flip`.
+    Span { first: PlacedGlyph, last: PlacedGlyph, flip: bool },
+}
+
+/// Why a line label did not lay out in its current writing mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LineUnplaced {
+    /// The line ends before a glyph, or is behind the globe's horizon.
+    NotEnoughRoom,
+    /// The line is steep enough on screen for the label's vertical glyphs
+    /// instead.
+    UseVertical,
+}
+
+/// Why a label's glyphs weren't placed in one attempt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Unplaced {
     /// The line ends before a glyph.
@@ -665,33 +686,22 @@ impl LabelPlacer<'_, '_> {
         (!self.occluded).then_some((first, last))
     }
 
-    /// Appends the vertices of the label's glyphs, turned to follow the line
-    /// where `rotate_to_line`. With `keep_upright`, an unflipped label that
-    /// would read upside down, or that its vertical glyphs should replace, is
-    /// left unplaced.
-    fn place_glyphs(
-        &mut self,
-        flip: bool,
-        keep_upright: bool,
-        rotate_to_line: bool,
-        vertices: &mut Vec<SymbolDynamicLayoutVertex>,
-    ) -> Result<(), Unplaced> {
+    /// Places the label's end glyphs in one direction; with `keep_upright` and
+    /// `!flip`, rejects a label that reads upside down or should switch to its
+    /// vertical glyphs.
+    fn place_ends(&mut self, flip: bool, keep_upright: bool) -> Result<LinePlacement, Unplaced> {
         let check_upright = keep_upright && !flip;
-        let mut push = |glyph: PlacedGlyph| {
-            let angle = if rotate_to_line { glyph.angle } else { 0.0 };
-            add_dynamic_attributes(glyph.point, angle, glyph.height, vertices);
-        };
         match self.label.glyph_offsets {
             // A label of glyphs that are all 0x0 has no vertices.
-            [] => {}
+            [] => Ok(LinePlacement::Empty),
             &[offset] => {
                 if check_upright {
                     self.check_segment_upright()?;
                 }
                 let glyph = self.glyph_at(offset, flip).filter(|_| !self.occluded).ok_or(Unplaced::NotEnoughRoom)?;
-                push(glyph);
+                Ok(LinePlacement::Single { glyph, flip })
             }
-            [_, middle @ .., _] => {
+            [_, .., _] => {
                 let (first, last) = self.first_and_last_glyph(flip).ok_or(Unplaced::NotEnoughRoom)?;
                 if check_upright {
                     let label_plane = self.label_plane;
@@ -701,17 +711,57 @@ impl LabelPlacer<'_, '_> {
                     );
                     self.check_upright(first_clip, last_clip)?;
                 }
+                Ok(LinePlacement::Span { first, last, flip })
+            }
+        }
+    }
+
+    /// Decides whether the label lays out unflipped or flipped to stay
+    /// upright, and places its end glyphs. Returns
+    /// [`LineUnplaced::UseVertical`] when `keep_upright` and a label with
+    /// both writing modes sits on a steep line.
+    pub(crate) fn orient(&mut self, keep_upright: bool) -> Result<LinePlacement, LineUnplaced> {
+        match self.place_ends(false, keep_upright) {
+            Ok(placed) => Ok(placed),
+            Err(Unplaced::NeedsFlipping) => match self.place_ends(true, false) {
+                Ok(placed) => Ok(placed),
+                Err(_) => Err(LineUnplaced::NotEnoughRoom),
+            },
+            Err(Unplaced::UseVertical) => Err(LineUnplaced::UseVertical),
+            Err(Unplaced::NotEnoughRoom) => Err(LineUnplaced::NotEnoughRoom),
+        }
+    }
+
+    /// Appends the vertices of the label's glyphs, turned to follow the line
+    /// where `rotate_to_line`, flipping if `keep_upright` finds the unflipped
+    /// label upside down.
+    fn place_glyphs(
+        &mut self,
+        keep_upright: bool,
+        rotate_to_line: bool,
+        vertices: &mut Vec<SymbolDynamicLayoutVertex>,
+    ) -> Result<(), LineUnplaced> {
+        let mut push = |glyph: PlacedGlyph| {
+            let angle = if rotate_to_line { glyph.angle } else { 0.0 };
+            add_dynamic_attributes(glyph.point, angle, glyph.height, vertices);
+        };
+        match self.orient(keep_upright)? {
+            LinePlacement::Empty => {}
+            LinePlacement::Single { glyph, .. } => push(glyph),
+            LinePlacement::Span { first, last, flip } => {
                 push(first);
-                for &offset in middle {
-                    // Between two glyphs that fit, every glyph fits; one that
-                    // rounding puts off the line is hidden.
-                    let glyph = self.glyph_at(offset, flip).unwrap_or(PlacedGlyph {
-                        point: Vec2::NEG_INFINITY,
-                        height: 0.0,
-                        angle: 0.0,
-                        tile_distance: TileDistance::default(),
-                    });
-                    push(glyph);
+                if let [_, middle @ .., _] = self.label.glyph_offsets {
+                    for &offset in middle {
+                        // Between two glyphs that fit, every glyph fits; one that
+                        // rounding puts off the line is hidden.
+                        let glyph = self.glyph_at(offset, flip).unwrap_or(PlacedGlyph {
+                            point: Vec2::NEG_INFINITY,
+                            height: 0.0,
+                            angle: 0.0,
+                            tile_distance: TileDistance::default(),
+                        });
+                        push(glyph);
+                    }
                 }
                 push(last);
             }
@@ -910,13 +960,8 @@ pub(crate) fn reproject_line_labels(
         };
 
         let mut label = placer.begin(LineLabel::new(symbol, pools), font_size);
-        let mut place = |flip| label.place_glyphs(flip, alignment.keep_upright, alignment.rotate_with_map, vertices);
-        let placed = match place(false) {
-            Err(Unplaced::NeedsFlipping) => place(true),
-            placed => placed,
-        };
-        if let Err(unplaced) = placed {
-            show_vertical = unplaced == Unplaced::UseVertical;
+        if let Err(unplaced) = label.place_glyphs(alignment.keep_upright, alignment.rotate_with_map, vertices) {
+            show_vertical = unplaced == LineUnplaced::UseVertical;
             hide_glyphs(glyph_count, vertices);
         }
     }

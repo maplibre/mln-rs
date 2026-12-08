@@ -1,0 +1,142 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "description": "A flipped, left-anchored line label with a y text-offset collides over its flipped offset span and leaves the empty west side clear"
+    }
+  },
+  "center": [
+    50,
+    25
+  ],
+  "zoom": 2,
+  "pitch": 0,
+  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
+  "sources": {
+    "e2w": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "properties": {},
+        "geometry": {
+          "type": "LineString",
+          "coordinates": [
+            [
+              65,
+              25
+            ],
+            [
+              25,
+              25
+            ]
+          ]
+        }
+      }
+    },
+    "probes": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "label": "OK",
+              "kind": "clear"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                35,
+                21.65
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "label": "HIT",
+              "kind": "blocked"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                58,
+                21.65
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "line-e2w",
+      "type": "line",
+      "source": "e2w",
+      "paint": {
+        "line-color": "#88f"
+      }
+    },
+    {
+      "id": "probe-labels",
+      "type": "symbol",
+      "source": "probes",
+      "layout": {
+        "text-field": [
+          "get",
+          "label"
+        ],
+        "text-font": [
+          "Open Sans Semibold",
+          "Arial Unicode MS Bold"
+        ],
+        "text-size": 14
+      },
+      "paint": {
+        "text-color": [
+          "match",
+          [
+            "get",
+            "kind"
+          ],
+          "clear",
+          "green",
+          "black"
+        ]
+      }
+    },
+    {
+      "id": "text-e2w",
+      "type": "symbol",
+      "source": "e2w",
+      "layout": {
+        "symbol-placement": "line-center",
+        "text-field": "LONG LINE LABEL",
+        "text-font": [
+          "Open Sans Semibold",
+          "Arial Unicode MS Bold"
+        ],
+        "text-size": 14,
+        "text-anchor": "left",
+        "text-offset": [
+          0,
+          -1.5
+        ]
+      },
+      "paint": {
+        "text-color": "blue"
+      }
+    }
+  ]
+}

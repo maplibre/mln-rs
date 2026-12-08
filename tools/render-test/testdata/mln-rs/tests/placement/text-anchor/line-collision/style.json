@@ -1,0 +1,212 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "description": "Left-anchored line-center labels on west-to-east and flipped east-to-west lines collide over their drawn east span and leave the empty west span clear"
+    }
+  },
+  "center": [
+    50,
+    25
+  ],
+  "zoom": 2,
+  "pitch": 0,
+  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
+  "sources": {
+    "w2e": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "properties": {},
+        "geometry": {
+          "type": "LineString",
+          "coordinates": [
+            [
+              25,
+              32
+            ],
+            [
+              65,
+              32
+            ]
+          ]
+        }
+      }
+    },
+    "e2w": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "properties": {},
+        "geometry": {
+          "type": "LineString",
+          "coordinates": [
+            [
+              65,
+              18
+            ],
+            [
+              25,
+              18
+            ]
+          ]
+        }
+      }
+    },
+    "probes": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "label": "OK",
+              "kind": "clear"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                35,
+                32
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "label": "HIT",
+              "kind": "blocked"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                58,
+                32
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "label": "OK",
+              "kind": "clear"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                35,
+                18
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "label": "HIT",
+              "kind": "blocked"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                58,
+                18
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "line-w2e",
+      "type": "line",
+      "source": "w2e",
+      "paint": {
+        "line-color": "#f88"
+      }
+    },
+    {
+      "id": "line-e2w",
+      "type": "line",
+      "source": "e2w",
+      "paint": {
+        "line-color": "#88f"
+      }
+    },
+    {
+      "id": "probe-labels",
+      "type": "symbol",
+      "source": "probes",
+      "layout": {
+        "text-field": [
+          "get",
+          "label"
+        ],
+        "text-font": [
+          "Open Sans Semibold",
+          "Arial Unicode MS Bold"
+        ],
+        "text-size": 14
+      },
+      "paint": {
+        "text-color": [
+          "match",
+          [
+            "get",
+            "kind"
+          ],
+          "clear",
+          "green",
+          "black"
+        ]
+      }
+    },
+    {
+      "id": "text-w2e",
+      "type": "symbol",
+      "source": "w2e",
+      "layout": {
+        "symbol-placement": "line-center",
+        "text-field": "LONG LINE LABEL",
+        "text-font": [
+          "Open Sans Semibold",
+          "Arial Unicode MS Bold"
+        ],
+        "text-size": 14,
+        "text-anchor": "left"
+      },
+      "paint": {
+        "text-color": "red"
+      }
+    },
+    {
+      "id": "text-e2w",
+      "type": "symbol",
+      "source": "e2w",
+      "layout": {
+        "symbol-placement": "line-center",
+        "text-field": "LONG LINE LABEL",
+        "text-font": [
+          "Open Sans Semibold",
+          "Arial Unicode MS Bold"
+        ],
+        "text-size": 14,
+        "text-anchor": "left"
+      },
+      "paint": {
+        "text-color": "blue"
+      }
+    }
+  ]
+}

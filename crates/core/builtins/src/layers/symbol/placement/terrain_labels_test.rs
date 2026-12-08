@@ -21,7 +21,7 @@ use mln_style::tileset::RasterEncoding;
 use crate::layers::symbol::bucket::{PlacedSymbol, PlacedSymbolPools, SymbolSizeBinder};
 use crate::layers::symbol::instance::WritingMode;
 use crate::layers::symbol::placement::collision::{self, LabelRun, PartCollision};
-use crate::layers::symbol::placement::collision_feature::{CollisionBox, CollisionFeature};
+use crate::layers::symbol::placement::collision_feature::{CollisionBox, CollisionFeature, LineCollision};
 use crate::layers::symbol::pool::PoolRange;
 use crate::layers::symbol::projection::{
     LabelPlaneProjector, LineLabelAlignment, LineLabelProjection, LinePlacerScratch, SymbolHeights,
@@ -186,6 +186,7 @@ fn assert_glyphs_draw_in_circles(dem: fn() -> PremultipliedImage, pitch_with_map
         overlap_mode: Overlap::Always,
         pitch_with_map,
         rotate_with_map: true,
+        keep_upright: false,
         avoid_edges: None,
         collision_group: CollisionGroup::ALL,
         every_circle: false,
@@ -202,9 +203,9 @@ fn assert_glyphs_draw_in_circles(dem: fn() -> PremultipliedImage, pitch_with_map
             overlap_mode: Overlap::Always,
             stands_at: None,
         },
-        along_line: true,
+        line_collision: LineCollision::Prebuilt,
     };
-    let run = LabelRun { symbol: &symbol, pools: &pools, font_size: 24.0 };
+    let run = LabelRun { symbol: &symbol, vertical_symbol: None, pools: &pools, font_size: 24.0 };
     let mut shapes = Vec::new();
     collision::place_feature(&index, &part, &feature, &circles, &run, None, &mut shapes, &mut scratch);
     let placed: Vec<(Vec2, f32)> = shapes
