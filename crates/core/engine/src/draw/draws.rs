@@ -804,10 +804,13 @@ impl Group {
     /// Draws the draws of `parameters`' pass into the open pass of `gpu`,
     /// the context's: into the layer composite's texture in the translucent
     /// pass where they composite, and onto the frame otherwise. Where none
-    /// of the pass's draws is 3D, this first draws the masks of the tiles
-    /// that those that clip clip to; 3D draws that clip share one stencil
-    /// value of their own. Returns whether no draw failed.
+    /// of the pass's draws is 3D, this draws the masks of the tiles that
+    /// those that clip clip to: all of them first, or, for more tiles than
+    /// the stencil has values, 255 at a time, each run before a draw of one
+    /// of its tiles; 3D draws that clip share one stencil value of their own.
+    /// Returns whether no draw failed.
     pub(crate) fn render(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>) -> bool {
+        const RUN: usize = PaintParameters::MAX_STENCIL_VALUE as usize;
         if self.draws.is_empty() || parameters.pass_target().is_none() {
             return true;
         }
@@ -829,14 +832,26 @@ impl Group {
                 Depth::Volume { .. } => (true, clips || draw.clip),
                 _ => (volume, clips),
             });
+        let in_runs = !volume && self.stencil_tiles.len() > RUN;
         let mut volume_stencil = None;
         if volume {
             volume_stencil = volume_clips.then(|| parameters.stencil_mode_for_3d(gpu));
-        } else if drawing && !self.stencil_tiles.is_empty() {
+        } else if drawing && !self.stencil_tiles.is_empty() && !in_runs {
             parameters.render_tile_clipping_masks(gpu, &self.stencil_tiles);
         }
+        let mut masked_run = None;
         let mut drawn = true;
         for (index, draw) in draws.iter().enumerate().filter(|(_, draw)| in_pass(draw)) {
+            let run = (draw.tile.filter(|_| in_runs && draw.clip))
+                .and_then(|tile| self.stencil_tiles.iter().position(|clip| *clip == tile.to_unwrapped()))
+                .map(|at| at / RUN);
+            if let Some(run) = run
+                && masked_run != Some(run)
+                && let Some(tiles) = self.stencil_tiles.chunks(RUN).nth(run)
+            {
+                parameters.render_tile_clipping_masks(gpu, tiles);
+                masked_run = Some(run);
+            }
             let tile_stencil = || match draw.tile.filter(|_| draw.clip) {
                 Some(tile) => parameters.stencil_mode_for_clipping(&tile.to_unwrapped()),
                 None => StencilMode::disabled(),
