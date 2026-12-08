@@ -23,6 +23,7 @@ use crate::layers::circle::bucket::{CircleBinders, CircleBucket, CircleLayoutVer
 use crate::layers::circle::layout::CircleLayout;
 use crate::layers::circle::programs;
 use crate::layers::circle::ubo::{CircleDrawableUBO, CircleEvaluatedPropsUBO};
+use crate::layers::compare_sort_keys;
 use crate::layers::point_grid::{
     GRID_VERTICES, MAX_QUAD_SAG_PX, PointDraw, PointGridTemplate, compact_quad_bytes, needs_compact_quad_paint,
     needs_globe_grid, per_quad,
@@ -313,27 +314,29 @@ impl Layer for RenderCircleLayer {
                     instances.push(per_quad(height_binding(heights, "ground_height")));
                 }
                 let shader = res.shader_key(&programs::CIRCLE_GRID, paint.uniforms, projection_variant);
-                Some(res.mesh(MeshDesc {
-                    shader,
-                    color_mode: ColorMode::alpha_blended(),
-                    cull_face_mode: CullFaceMode::disabled(),
-                    mode: DrawMode::Triangles(),
-                    vertices: vec![template.vertex_binding()],
-                    vertex_count: GRID_VERTICES,
-                    instances: Some(instances),
-                    indexes: template.indexes(),
-                    // A range of each segment, of its quads' instances, as
-                    // the quads' mesh has, so that the frame draws them apart.
-                    ranges: bucket
-                        .segments
-                        .iter()
-                        .map(|segment| DrawRange {
-                            first_instance: (segment.vertex_offset / 4) as u32,
-                            ..PointGridTemplate::range(segment.vertex_length / 4)
-                        })
-                        .collect(),
-                    textures: Textures::default(),
-                }))
+                Some(
+                    res.mesh(MeshDesc {
+                        shader,
+                        color_mode: ColorMode::alpha_blended(),
+                        cull_face_mode: CullFaceMode::disabled(),
+                        mode: DrawMode::Triangles(),
+                        vertices: vec![template.vertex_binding()],
+                        vertex_count: GRID_VERTICES,
+                        instances: Some(instances),
+                        indexes: template.indexes(),
+                        // A range of each segment, of its quads' instances, as
+                        // the quads' mesh has, so that the frame draws them apart.
+                        ranges: bucket
+                            .segments
+                            .iter()
+                            .map(|segment| DrawRange {
+                                first_instance: (segment.vertex_offset / 4) as u32,
+                                ..PointGridTemplate::range(segment.vertex_length / 4)
+                            })
+                            .collect(),
+                        textures: Textures::default(),
+                    }),
+                )
             });
             mesh.set_texture(res, GROUND_DEPTH_SLOT, ground.and_then(FrameGround::depth));
             let index = tiles.len();
@@ -345,8 +348,8 @@ impl Layer for RenderCircleLayer {
             tiles.push(TileDraw { mesh: mesh.clone(), tile_id, projection, block: draw_ubo });
         }
         // A stable sort keeps segments of one key in the tiles' order, and
-        // each tile's in its own.
-        segments.sort_by(|a, b| a.sort_key.total_cmp(&b.sort_key));
+        // each tile's in its own, by the order its layout sorted them by.
+        segments.sort_by(|a, b| compare_sort_keys(a.sort_key, b.sort_key));
         let mut rest = &segments[..];
         while let Some(first) = rest.first() {
             let run = rest

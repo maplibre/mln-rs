@@ -25,6 +25,8 @@ mod subdivision;
 pub mod symbol;
 mod tessellator;
 
+use std::cmp::Ordering;
+
 use mln_engine::RegistryBuilder;
 use mln_engine::draw::{Depth, Draw};
 use mln_engine::tile::UnwrappedTileID;
@@ -55,10 +57,13 @@ pub fn register_layer_types(builder: &mut RegistryBuilder) -> Result<(), Registe
 fn sort_by_sort_key<T>(features: &mut [T], sort_key: impl Fn(&T) -> f32) {
     features.reverse();
     // Stable, so the reversal orders the features with equal keys.
-    sort::sort_by(features, |a, b| {
-        let (a, b) = (sort_key(a), sort_key(b));
-        a.partial_cmp(&b).unwrap_or_else(|| b.is_nan().cmp(&a.is_nan()))
-    });
+    sort::sort_by(features, |a, b| compare_sort_keys(sort_key(a), sort_key(b)));
+}
+
+/// The order of two sort keys that [`sort_by_sort_key`] sorts by: NaN
+/// first, and zeros of either sign equal.
+fn compare_sort_keys(a: f32, b: f32) -> Ordering {
+    a.partial_cmp(&b).unwrap_or_else(|| b.is_nan().cmp(&a.is_nan()))
 }
 
 /// Whether every texel of `image` is opaque, so that a draw of it at full

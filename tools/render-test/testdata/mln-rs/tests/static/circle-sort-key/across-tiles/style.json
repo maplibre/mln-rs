@@ -2,7 +2,7 @@
   "version": 8,
   "metadata": {
     "test": {
-      "description": "Four circles, each in one of the four tiles that meet at [0, 0], overlap there, stacked in the order of their sort keys across the tiles: the black one over the green, the blue and the red, in that order.",
+      "description": "Five circles in the four tiles that meet at [0, 0] overlap there, stacked in the order of their sort keys across the tiles: the yellow one over the black, the green, the blue and the red, in that order, though the yellow and the red share a tile.",
       "width": 64,
       "height": 64
     }
@@ -71,6 +71,20 @@
               "coordinates": [
                 3,
                 -3
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "key": 4,
+              "color": "yellow"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                1,
+                5
               ]
             }
           }
