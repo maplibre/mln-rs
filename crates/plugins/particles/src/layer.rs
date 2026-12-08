@@ -1,5 +1,7 @@
 //! The `org.maplibre.particle-overlay` layer plugin implementation.
 
+use std::sync::{Arc, OnceLock};
+
 use mln_plugin::{
     Alignment, AttributeFormat, ColorMode, Composite, CullFaceMode, DrawMode, DrawOptions, DrawRange, Draws, Error,
     EvaluateCx, EvaluatedLayer, Evaluation, Host, LayerBlend, LayerDesc, LayerInput, LayerInstance, LayerPlugin, Mesh,
@@ -26,7 +28,20 @@ pub const LAYER_TYPE: &str = "org.maplibre.particle-overlay";
 /// `mln_plugin_c::RegistryBuilder::register_layer(ParticleOverlayPlugin::new())`.
 #[derive(Debug, Default)]
 pub struct ParticleOverlayPlugin {
-    program: Option<(Program, TextureSlots)>,
+    /// Set by [`LayerPlugin::init`].
+    shared: Option<Shared>,
+}
+
+/// What every layer of one registration shares.
+#[derive(Clone, Debug)]
+struct Shared {
+    program: Program,
+    slots: TextureSlots,
+    /// The frame clock reading every live layer measures its simulation time
+    /// from, set on the first live frame of any of them. Sharing it keeps
+    /// layers with the same seed and motion in step whenever each was added,
+    /// and it keeps the `f32` time the shaders read small.
+    clock_origin_ns: Arc<OnceLock<i64>>,
 }
 
 /// The slots of the overlay program's textures.
@@ -41,7 +56,7 @@ impl ParticleOverlayPlugin {
     /// register.
     #[must_use]
     pub const fn new() -> Self {
-        Self { program: None }
+        Self { shared: None }
     }
 }
 
@@ -53,9 +68,7 @@ pub struct ParticleOverlayInstance {
     slots_buffer: Option<(u32, VertexBuffer)>,
     mesh: Option<(ProjectionVariant, u32, Mesh)>,
     sprites: SpriteCache,
-    /// Host frame clock timestamp recorded on first live render so per-layer
-    /// `f32` simulation time starts near `0.0` even in long-running processes.
-    clock_origin_ns: Option<i64>,
+    clock_origin_ns: Arc<OnceLock<i64>>,
 }
 
 impl ParticleOverlayInstance {
@@ -135,13 +148,13 @@ impl LayerPlugin for ParticleOverlayPlugin {
             sprite: program.texture_slot("sprite_tex")?,
             ground_depth: program.texture_slot("ground_depth")?,
         };
-        self.program = Some((program, slots));
+        self.shared = Some(Shared { program, slots, clock_origin_ns: Arc::default() });
         Ok(())
     }
 
     fn create_instance(&self, _evaluated: EvaluatedLayer<'_>) -> Result<Self::Instance> {
-        let (program, slots) = self
-            .program
+        let Shared { program, slots, clock_origin_ns } = self
+            .shared
             .clone()
             .ok_or_else(|| Error::invalid_state("ParticleOverlayPlugin::init must run before create_instance"))?;
         Ok(ParticleOverlayInstance {
@@ -151,7 +164,7 @@ impl LayerPlugin for ParticleOverlayPlugin {
             slots_buffer: None,
             mesh: None,
             sprites: SpriteCache::default(),
-            clock_origin_ns: None,
+            clock_origin_ns,
         })
     }
 }
@@ -190,7 +203,7 @@ impl LayerInstance for ParticleOverlayInstance {
         let finfo = frame.info();
         let vinfo = frame.view().info();
         let elapsed_ns = finfo.time_point_ns.map(|ns| {
-            let origin = *self.clock_origin_ns.get_or_insert(ns);
+            let origin = *self.clock_origin_ns.get_or_init(|| ns);
             ns.saturating_sub(origin)
         });
         let props = OverlayProps::read(evaluated, elapsed_ns);
