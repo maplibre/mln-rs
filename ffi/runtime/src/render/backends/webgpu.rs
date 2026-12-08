@@ -140,7 +140,7 @@ fn surface(backend: &mln_webgpu::RendererBackend, kind: SurfaceKind) -> Result<w
     let made = match kind {
         #[cfg(has_native_webgpu)]
         SurfaceKind::Wgpu(surface) => return Ok(surface),
-        SurfaceKind::Window(window) => instance()?.create_surface(window),
+        SurfaceKind::Window(window) => instance()?.create_surface(mln_gfx::window::with_win32_hinstance(window)),
         #[cfg(target_family = "wasm")]
         SurfaceKind::WebCanvas { canvas, .. } => {
             use wasm_bindgen::JsCast as _;
