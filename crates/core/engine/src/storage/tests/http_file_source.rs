@@ -12,7 +12,7 @@ use super::{answer, watch};
 use crate::storage::chrono::{Timestamp, now, rfc1123};
 use crate::storage::file_source::FileSourceExt as _;
 use crate::storage::http_file_source::{HTTPFileSource, HttpTransport, Transfer, TransferRequest, same_origin};
-use crate::storage::http_header_transform::HttpHeaderTransform;
+use crate::storage::request::Request;
 use crate::storage::resource::{Kind, LoadingMethod, Resource, TileFormat};
 use crate::storage::response::{Reason, Response};
 
@@ -191,13 +191,18 @@ fn a_response_takes_its_validators_and_expiry_from_its_headers() {
 const TOKEN_HEADER: &str = "X-Test-Token";
 const TOKEN_VALUE: &str = "secret-token";
 
-/// Adds the token header to every request, recording the kind and URL of
-/// each.
-fn token_transform(seen: Arc<Mutex<Vec<(Kind, String)>>>) -> HttpHeaderTransform {
-    HttpHeaderTransform::new(Some(Arc::new(move |kind: Kind, url: &str| {
-        seen.lock().push((kind, url.to_owned()));
-        vec![(TOKEN_HEADER.to_owned(), TOKEN_VALUE.to_owned())]
-    })))
+const TOKEN: &[(&str, &str)] = &[(TOKEN_HEADER, TOKEN_VALUE)];
+
+/// Loads `resource` with `fs` and the host's `headers`, and returns the
+/// response.
+fn answer_with(fs: &HTTPFileSource, resource: &Resource, headers: &[(&str, &str)]) -> Response {
+    let (answered, answer) = std::sync::mpsc::channel();
+    let (_request, responder) = Request::new(move |response| {
+        let _ = answered.send(response);
+    });
+    let headers = headers.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
+    fs.start(resource, headers, responder);
+    answer.recv().expect("an answer")
 }
 
 /// Loads `url` with `fs`, and returns the response.
@@ -205,33 +210,34 @@ fn load_once(fs: &HTTPFileSource, kind: Kind, url: String) -> Response {
     answer(fs, &Resource::new(kind, url))
 }
 
+/// Loads the style at `url` with `fs` and the host's `headers`, and returns
+/// the response.
+fn load_with(fs: &HTTPFileSource, url: String, headers: &[(&str, &str)]) -> Response {
+    answer_with(fs, &Resource::new(Kind::Style, url), headers)
+}
+
 #[test]
-fn a_header_transform_adds_headers_until_cleared() {
+fn a_request_sends_the_hosts_headers() {
     let server = MockServer::start();
     let with_token = server.mock(|when, then| {
         when.method("GET").path("/with-token.json").header(TOKEN_HEADER, TOKEN_VALUE);
         then.status(200).body("with token");
     });
-    let after_clear = server.mock(|when, then| {
-        when.method("GET").path("/after-clear.json").header_missing(TOKEN_HEADER);
-        then.status(200).body("after clear");
+    let without = server.mock(|when, then| {
+        when.method("GET").path("/without.json").header_missing(TOKEN_HEADER);
+        then.status(200).body("without");
     });
-    let mut fs = http_file_source();
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    fs.set_http_header_transform(token_transform(Arc::clone(&seen)));
+    let fs = http_file_source();
 
-    let res = load_once(&fs, Kind::Style, server.url("/with-token.json"));
+    let res = load_with(&fs, server.url("/with-token.json"), TOKEN);
     assert_eq!(None, res.error);
     assert_eq!(b"with token", data(&res));
-    assert_eq!(vec![(Kind::Style, server.url("/with-token.json"))], *seen.lock());
 
-    fs.set_http_header_transform(HttpHeaderTransform::default());
-    let res = load_once(&fs, Kind::Style, server.url("/after-clear.json"));
+    let res = load_once(&fs, Kind::Style, server.url("/without.json"));
     assert_eq!(None, res.error);
-    assert_eq!(b"after clear", data(&res));
-    assert_eq!(1, seen.lock().len());
+    assert_eq!(b"without", data(&res));
     with_token.assert_calls(1);
-    after_clear.assert_calls(1);
+    without.assert_calls(1);
 }
 
 #[test]
@@ -254,15 +260,14 @@ fn a_redirect_keeps_headers_only_within_the_origin() {
         when.method("GET").path("/cross-origin.json").header(TOKEN_HEADER, TOKEN_VALUE);
         then.status(302).header("Location", other.url("/elsewhere.json"));
     });
-    let mut fs = http_file_source();
-    fs.set_http_header_transform(token_transform(Arc::default()));
+    let fs = http_file_source();
 
-    let res = load_once(&fs, Kind::Style, server.url("/same-origin.json"));
+    let res = load_with(&fs, server.url("/same-origin.json"), TOKEN);
     assert_eq!(None, res.error);
     assert_eq!(b"redirected", data(&res));
     redirected.assert_calls(1);
 
-    let res = load_once(&fs, Kind::Style, server.url("/cross-origin.json"));
+    let res = load_with(&fs, server.url("/cross-origin.json"), TOKEN);
     assert_eq!(None, res.error);
     assert_eq!(b"elsewhere", data(&res));
     elsewhere.assert_calls(1);
@@ -286,10 +291,7 @@ fn a_tile_accepts_its_format_past_a_redirect_that_drops_the_hosts_headers() {
         when.method("GET").path("/tile.mlt").header("Accept", MLT_ACCEPT).header(TOKEN_HEADER, TOKEN_VALUE);
         then.status(302).header("Location", other.url("/elsewhere.mlt"));
     });
-    let mut fs = http_file_source();
-    fs.set_http_header_transform(token_transform(Arc::default()));
-
-    let res = answer(&fs, &mlt_tile(&server.url("/tile.mlt")));
+    let res = answer_with(&http_file_source(), &mlt_tile(&server.url("/tile.mlt")), TOKEN);
     assert_eq!(None, res.error);
     assert_eq!(b"elsewhere", data(&res));
     elsewhere.assert_calls(1);
@@ -302,12 +304,8 @@ fn a_hosts_accept_replaces_a_tiles() {
         when.method("GET").path("/tile.mlt").header("Accept", "application/x-custom");
         then.status(200).body("custom");
     });
-    let mut fs = http_file_source();
-    fs.set_http_header_transform(HttpHeaderTransform::new(Some(Arc::new(|_: Kind, _: &str| {
-        vec![("Accept".to_owned(), "application/x-custom".to_owned())]
-    }))));
-
-    let res = answer(&fs, &mlt_tile(&server.url("/tile.mlt")));
+    let accept = [("Accept", "application/x-custom")];
+    let res = answer_with(&http_file_source(), &mlt_tile(&server.url("/tile.mlt")), &accept);
     assert_eq!(None, res.error);
     assert_eq!(b"custom", data(&res));
     custom.assert_calls(1);
@@ -340,7 +338,7 @@ fn a_tile_served_as_the_other_vector_format_warns_over_the_default_transport() {
 }
 
 #[test]
-fn user_agent_defaults_follow_redirects_and_transforms_stay_same_origin() {
+fn user_agent_defaults_follow_redirects_and_the_hosts_stay_same_origin() {
     let other = MockServer::start();
     let elsewhere = other.mock(|when, then| {
         when.method("GET").path("/elsewhere.json").header("User-Agent", "RuntimeApp/1.0");
@@ -364,21 +362,19 @@ fn user_agent_defaults_follow_redirects_and_transforms_stay_same_origin() {
         then.status(302).header("Location", other.url("/elsewhere.json"));
     });
 
-    let mut fs = HTTPFileSource::with_user_agent(Arc::from("RuntimeApp/1.0"));
+    let fs = HTTPFileSource::with_user_agent(Arc::from("RuntimeApp/1.0"));
     let res = load_once(&fs, Kind::Style, server.url("/default.json"));
     assert_eq!(None, res.error);
     assert_eq!(b"default", data(&res));
     direct.assert_calls(1);
 
-    fs.set_http_header_transform(HttpHeaderTransform::new(Some(Arc::new(|_: Kind, _: &str| {
-        vec![("User-Agent".to_owned(), "OverrideApp/2.0".to_owned())]
-    }))));
-    let res = load_once(&fs, Kind::Style, server.url("/same-origin.json"));
+    let user_agent = [("User-Agent", "OverrideApp/2.0")];
+    let res = load_with(&fs, server.url("/same-origin.json"), &user_agent);
     assert_eq!(None, res.error);
     assert_eq!(b"redirected", data(&res));
     redirected.assert_calls(1);
 
-    let res = load_once(&fs, Kind::Style, server.url("/cross-origin.json"));
+    let res = load_with(&fs, server.url("/cross-origin.json"), &user_agent);
     assert_eq!(None, res.error);
     assert_eq!(b"elsewhere", data(&res));
     elsewhere.assert_calls(1);

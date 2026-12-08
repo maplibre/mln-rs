@@ -1,5 +1,5 @@
 //! How a runtime loads resources: a host's resource provider in front of the
-//! network, and the transforms of request URLs and headers.
+//! network, and the headers that its resource transform may add.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use mln_style::error::Error;
 use parking_lot::{Mutex, RwLock};
 
-use crate::storage::http_header_transform::HttpHeaders;
 use crate::storage::resource::Kind;
+use crate::storage::resource_transform::HttpHeaders;
 use crate::storage::response::Reason;
 use crate::storage::{FileSource, OnlineFileSource, Resource, ResourceError, Responder, Response};
 
@@ -400,7 +400,7 @@ impl std::fmt::Debug for ResourceRequest {
     }
 }
 
-/// The headers that the library or the platform manages, which a header
+/// The headers that the library or the platform manages, which a resource
 /// transform can't set.
 const MANAGED_HEADERS: [&str; 14] = [
     "accept-encoding",
@@ -420,7 +420,7 @@ const MANAGED_HEADERS: [&str; 14] = [
 ];
 
 /// Whether the library or the platform manages the HTTP header `name`, in
-/// any letter case, so that a header transform can't set it.
+/// any letter case, so that a resource transform can't set it.
 #[must_use]
 pub fn is_managed_http_header(name: &str) -> bool {
     MANAGED_HEADERS.iter().any(|managed| managed.eq_ignore_ascii_case(name))
@@ -437,7 +437,7 @@ pub fn sanitize_headers(headers: HttpHeaders) -> HttpHeaders {
             tracing::warn!(
                 target: crate::log_target::HTTP_REQUEST,
                 name = %name,
-                "A header transform can't set a managed header"
+                "A resource transform can't set a managed header"
             );
             continue;
         }

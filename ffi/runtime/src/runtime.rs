@@ -14,7 +14,6 @@ use mln_engine::exec::thread::Joined;
 #[cfg(has_cache_database)]
 use mln_engine::offline::RegionDatabase;
 use mln_engine::resources::{CacheDatabaseOperation, ResourceProvider};
-use mln_engine::storage::http_header_transform::HttpHeaders;
 use mln_engine::storage::resource::Kind;
 use mln_engine::storage::resource_transform::FinishedCallback;
 use mln_engine::target::RendererFactory;
@@ -741,10 +740,21 @@ impl Runtime {
         })
     }
 
-    /// Rewrites the URLs of the runtime's network requests before they go
-    /// out: `transform` gets the resource's kind and URL, and answers through
-    /// the callback, now or later and on any thread, with the URL to load or
-    /// the error to fail the request with. It replaces the transform before.
+    /// Changes the runtime's network requests before they go out:
+    /// `transform` gets the resource's kind and URL, and answers through the
+    /// callback, now or later and on any thread, with the URL to load instead
+    /// and the HTTP headers to add, or the error to fail the request with.
+    /// It runs before every attempt of a request, a retry or a revalidation
+    /// too, with the URL as requested. It replaces the transform before.
+    ///
+    /// Header names that the library manages, such as `Range` or `Host`, are
+    /// dropped, and a later value of a name replaces an earlier one. `Accept`
+    /// and `User-Agent` replace the defaults the library sends. A redirect
+    /// to another origin drops the headers.
+    ///
+    /// In the browser, cross-origin requests with added headers require the
+    /// server's CORS preflight, and requests with added headers do not follow
+    /// redirects so headers cannot leak across origins.
     pub fn set_resource_transform(
         &self,
         transform: impl Fn(Kind, &str, FinishedCallback) + Send + Sync + 'static,
@@ -755,39 +765,10 @@ impl Runtime {
         })
     }
 
-    /// Stops rewriting request URLs.
+    /// Stops changing network requests.
     pub fn clear_resource_transform(&self) -> Result<Completion<()>, Error> {
         self.apply(|core| {
             core.context.clear_resource_transform();
-            Ok(())
-        })
-    }
-
-    /// Adds the headers that `transform` returns to the runtime's HTTP
-    /// requests: it gets the resource's kind and the URL after any resource
-    /// transform, and runs for each attempt of a request, which waits for
-    /// it. Names that the library manages, such as `Range` or `Host`, are
-    /// dropped, and a later value of a name replaces an earlier one. `Accept`
-    /// and `User-Agent` replace the defaults the library sends. It replaces
-    /// the transform before.
-    ///
-    /// In the browser, cross-origin requests with added headers require the
-    /// server's CORS preflight, and requests with added headers do not follow
-    /// redirects so headers cannot leak across origins.
-    pub fn set_http_header_transform(
-        &self,
-        transform: impl Fn(Kind, &str) -> HttpHeaders + Send + Sync + 'static,
-    ) -> Result<Completion<()>, Error> {
-        self.apply(move |core| {
-            core.context.set_http_header_transform(transform);
-            Ok(())
-        })
-    }
-
-    /// Stops adding headers to HTTP requests.
-    pub fn clear_http_header_transform(&self) -> Result<Completion<()>, Error> {
-        self.apply(|core| {
-            core.context.clear_http_header_transform();
             Ok(())
         })
     }

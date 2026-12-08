@@ -21,12 +21,11 @@ use crate::exec::pool::Pool;
 #[cfg(has_cache_database)]
 use crate::offline::RegionDatabase;
 use crate::resources::{CacheDatabaseOperation, ProviderFileSource, ResourceHooks, ResourceProvider, sanitize_headers};
-use crate::storage::http_header_transform::{HttpHeaderTransform, HttpHeaders};
 use crate::storage::network_status::{
     NetworkController, NetworkGuard, NetworkMode, NetworkStatus, Status as NetworkReachability,
 };
 use crate::storage::resource::Kind;
-use crate::storage::resource_transform::{FinishedCallback, ResourceTransform};
+use crate::storage::resource_transform::{FinishedCallback, ResourceTransform, TransformResult};
 use crate::storage::{FileSource, Loader, OnlineFileSource, ResourceOptions};
 use crate::text::GlyphCache;
 use crate::text::font_face_engine::FontFaceEngine;
@@ -68,7 +67,7 @@ pub struct ContextOptions {
     /// follows OS network reachability by default while the context is alive).
     pub network_status: Option<Arc<NetworkStatus>>,
     /// The `User-Agent` header of the context's HTTP requests outside the
-    /// browser, when a header transform doesn't set its own. `None` uses the
+    /// browser, when the resource transform doesn't set its own. `None` uses the
     /// library's default.
     pub user_agent: Option<String>,
     /// In the browser, where the browser's fetch looks for a response that
@@ -450,33 +449,28 @@ impl Context {
         drop(previous);
     }
 
-    /// Rewrites network request URLs before they go out, replacing any previous
-    /// transform.
+    /// Changes network requests before each attempt to send them: `transform`
+    /// answers with the URL to load instead and the HTTP headers to add,
+    /// without the names the library manages, or fails the request. Replaces
+    /// any previous transform.
     pub fn set_resource_transform(&self, transform: impl Fn(Kind, &str, FinishedCallback) + Send + Sync + 'static) {
-        let transform: ResourceTransform = Arc::new(transform);
+        let transform: ResourceTransform = Arc::new(move |kind: Kind, url: &str, finished: FinishedCallback| {
+            let sanitized = move |result: TransformResult| {
+                finished(result.map(|mut transformed| {
+                    transformed.headers = sanitize_headers(transformed.headers);
+                    transformed
+                }));
+            };
+            transform(kind, url, Box::new(sanitized));
+        });
         self.online().set_resource_transform(Some(transform));
         self.inner.hooks.set_transform_set(true);
     }
 
-    /// Stops rewriting request URLs.
+    /// Stops changing network requests.
     pub fn clear_resource_transform(&self) {
         self.online().set_resource_transform(None);
         self.inner.hooks.set_transform_set(false);
-    }
-
-    /// Adds headers returned by `transform` to outgoing HTTP requests,
-    /// sanitizing library-managed header names. Replaces any previous
-    /// transform.
-    pub fn set_http_header_transform(&self, transform: impl Fn(Kind, &str) -> HttpHeaders + Send + Sync + 'static) {
-        let transform = HttpHeaderTransform::new(Some(Arc::new(move |kind: Kind, url: &str| {
-            sanitize_headers(transform(kind, url))
-        })));
-        self.online().set_http_header_transform(transform);
-    }
-
-    /// Stops adding custom headers to HTTP requests.
-    pub fn clear_http_header_transform(&self) {
-        self.online().set_http_header_transform(HttpHeaderTransform::default());
     }
 
     /// Runs a maintenance action on the ambient cache or cache database.

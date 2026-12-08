@@ -11,11 +11,10 @@ use parking_lot::Mutex;
 use super::network::{Answers, Network, Reply};
 use crate::storage::chrono::{Timestamp, now, rfc1123};
 use crate::storage::file_source::FileSource;
-use crate::storage::http_header_transform::HttpHeaderTransform;
 use crate::storage::network_status::Status;
 use crate::storage::request::Request;
 use crate::storage::resource::{Kind, Priority, Resource};
-use crate::storage::resource_transform::FinishedCallback;
+use crate::storage::resource_transform::{FinishedCallback, Transformed};
 use crate::storage::response::{Reason, ResourceError, Response};
 
 /// The URL of `path` on the simulated server.
@@ -461,7 +460,7 @@ fn a_retry_asks_a_failed_resource_transform_again() {
             if counter.fetch_add(1, Ordering::SeqCst) == 0 {
                 finished(Err(ResourceError::new(Reason::Connection, "Offline")));
             } else {
-                finished(Ok(url("/test")));
+                finished(Ok(Transformed { url: Some(url("/test")), ..Transformed::default() }));
             }
         },
     )));
@@ -485,24 +484,24 @@ fn a_retry_asks_a_failed_resource_transform_again() {
     assert_eq!(vec![url("/test")], network.server.requested());
 }
 
-/// The header transform sees the URL that the resource transform wrote, and
-/// runs again for a retry.
+/// The resource transform gets the request as it came before every attempt,
+/// a retry too, and its answer's URL and headers go to that attempt's
+/// transfer.
 #[test]
-fn a_header_transform_runs_for_every_attempt() {
+fn the_resource_transform_runs_for_every_attempt() {
     let mut network = temporary_error();
-    let target = url("/temporary-error");
-    let rewritten = target.clone();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&calls);
     network.source.set_resource_transform(Some(Arc::new(
-        move |_kind: Kind, _url: &str, finished: FinishedCallback| {
-            finished(Ok(rewritten.clone()));
+        move |kind: Kind, requested: &str, finished: FinishedCallback| {
+            let mut seen = seen.lock();
+            seen.push((kind, requested.to_owned()));
+            finished(Ok(Transformed {
+                url: Some(url("/temporary-error")),
+                headers: vec![("X-Attempt".to_owned(), seen.len().to_string())],
+            }));
         },
     )));
-    let urls = Arc::new(Mutex::new(Vec::new()));
-    let seen = Arc::clone(&urls);
-    network.source.set_http_header_transform(HttpHeaderTransform::new(Some(Arc::new(move |kind: Kind, url: &str| {
-        seen.lock().push((kind, url.to_owned()));
-        vec![("X-Test-Token".to_owned(), "secret-token".to_owned())]
-    }))));
 
     let (_request, answers) = network.request(&Resource::new(Kind::Source, "localhost://temporary-error"));
     network.run();
@@ -511,7 +510,11 @@ fn a_header_transform_runs_for_every_attempt() {
     assert_eq!(2, answers.len());
     assert_eq!(None, answers[1].error);
     assert_eq!(b"Hello World!", data(&answers[1]));
-    assert_eq!(vec![(Kind::Source, target.clone()), (Kind::Source, target)], *urls.lock());
+    let call = (Kind::Source, "localhost://temporary-error".to_owned());
+    assert_eq!(vec![call.clone(), call], *calls.lock());
+    assert_eq!(vec![url("/temporary-error"); 2], network.server.requested());
+    let attempt = |number: &str| vec![("X-Attempt".to_owned(), number.to_owned())];
+    assert_eq!(vec![attempt("1"), attempt("2")], network.server.requested_headers());
 }
 
 /// Offline, a request for a resource the requester has a copy of waits for

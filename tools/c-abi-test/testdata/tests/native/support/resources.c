@@ -84,26 +84,14 @@ mln_status mln_test_clear_resource_transform(mln_runtime runtime) {
   );
 }
 
-mln_status mln_test_set_http_header_transform(
-  mln_runtime runtime, const mln_http_header_transform* transform
+mln_status mln_test_transform_request_rewrite(
+  mln_resource_transform_request request, const char* url
 ) {
-  mln_test_completion completion = mln_test_completion_default(0);
-  return commit(
-    mln_runtime_set_http_header_transform(
-      runtime, transform, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-    ),
-    &completion
-  );
-}
-
-mln_status mln_test_clear_http_header_transform(mln_runtime runtime) {
-  mln_test_completion completion = mln_test_completion_default(0);
-  return commit(
-    mln_runtime_clear_http_header_transform(
-      runtime, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-    ),
-    &completion
-  );
+  const mln_resource_transform_response response = {
+    .size = sizeof(mln_resource_transform_response),
+    .url = mln_buffer_view_from_cstr(url),
+  };
+  return mln_resource_transform_request_complete(request, &response, NULL);
 }
 
 bool mln_test_await_loading_failure(

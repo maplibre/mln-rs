@@ -76,7 +76,7 @@ pub type mln_gpu_device = u64;
 pub type mln_map_projection = u64;
 /// A resource load that a resource provider answers.
 pub type mln_resource_request = u64;
-/// A URL rewrite that a resource transform answers with the URL to load.
+/// A network request that a resource transform answers with its changes.
 pub type mln_resource_transform_request = u64;
 /// A rendered frame that the caller holds to read or show.
 pub type mln_acquired_frame = u64;
@@ -475,7 +475,7 @@ pub struct mln_runtime_options {
  registry (the MapLibre Style Spec built-ins).*/
     pub registry: mln_registry,
     /** The `User-Agent` header of the runtime's HTTP requests outside the
- browser, when a header transform doesn't set its own. Empty uses the
+ browser, when the resource transform doesn't set its own. Empty uses the
  library's default.*/
     pub user_agent: mln_buffer_view,
 }
@@ -671,15 +671,6 @@ pub const MLN_RESOURCE_KIND_FLAG_ALL: mln_resource_kind_flag = 511;
 pub type mln_resource_kind_flag = u32;
 /// A set of mln_resource_kind_flag bits.
 pub type mln_resource_kind_flags = u32;
-#[doc = " The URL matches the pattern as a glob. `*` matches any characters except\n `/`, `**` matches any characters, and `?` matches one character except\n `/`. `\\` makes the next character match only itself. For example,\n `https://*.example.com/tiles/**` matches every URL under `/tiles/` on\n each subdomain of `example.com`."]
-pub const MLN_URL_MATCH_GLOB: mln_url_match_flag = 1;
-/** How a URL pattern matches a request's URL.
-
- A pattern matches the whole URL, query included. Without flags, it matches
- only the URL that equals it exactly.*/
-pub type mln_url_match_flag = u32;
-/// A set of mln_url_match_flag bits.
-pub type mln_url_match_flags = u32;
 /// The requests that a resource provider serves.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -687,38 +678,27 @@ pub struct mln_resource_route {
     pub size: u32,
     /// The kinds of resource that the route covers. Zero covers every kind.
     pub kinds: mln_resource_kind_flags,
-    pub flags: mln_url_match_flags,
-    pub url: mln_buffer_view,
+    /** The start of the URLs that the route covers, such as `app://`. The route
+ covers a URL that begins with these exact bytes. Empty covers every URL.*/
+    pub url_prefix: mln_buffer_view,
 }
-/** An HTTP header.
-
- `name` follows the rules of
- mln_http_header_transform_response_set_header().*/
+/// An HTTP header.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_http_header {
     pub name: mln_buffer_view,
     pub value: mln_buffer_view,
 }
-/// Headers to add to the HTTP requests whose URL matches a pattern.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_http_header_rule {
-    pub size: u32,
-    /// The kinds of resource that the rule covers. Zero covers every kind.
-    pub kinds: mln_resource_kind_flags,
-    pub flags: mln_url_match_flags,
-    pub url: mln_buffer_view,
-    pub headers: *const mln_http_header,
-    pub header_count: usize,
-}
-/** Rewrites the URL of a network request before the library sends it.
+/** Changes a network request before the library sends it.
 
  The request waits until you answer with
  mln_resource_transform_request_complete() or
- mln_resource_transform_request_fail(). To keep `url`, complete with it.
- Releasing `request` without an answer fails the request. You can answer now
- or later, from any thread.
+ mln_resource_transform_request_fail(). Releasing `request` without an answer
+ fails the request. You can answer now or later, from any thread.
+
+ The library calls the transform before every attempt to send a request: the
+ first, each retry, and each check of a cached copy with its server. `url` is
+ the request's URL before any transform, every time.
 
  Lifetimes:
  `url` stays valid until the callback returns. The callback owns `request`.*/
@@ -730,6 +710,30 @@ pub type mln_resource_transform_callback = ::core::option::Option<
         request: mln_resource_transform_request,
     ),
 >;
+/** The changes that a resource transform makes to a request, for
+ mln_resource_transform_request_complete().*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_resource_transform_response {
+    pub size: u32,
+    /// The URL to load instead. Empty keeps the request's URL.
+    pub url: mln_buffer_view,
+    /** Headers to add to the request when it goes out over HTTP.
+
+ Header names ignore letter case, and a header named again replaces the
+ one before. `Accept` and `User-Agent` replace the defaults the library
+ sends for the request. A name can't be a header that the library or the
+ platform manages: `Accept-Encoding`, `Connection`, `Content-Length`,
+ `Host`, `If-Modified-Since`, `If-None-Match`, `Keep-Alive`,
+ `Proxy-Authorization`, `Proxy-Connection`, `Range`, `TE`, `Trailer`,
+ `Transfer-Encoding`, or `Upgrade`.
+
+ A redirect to another origin drops these headers. In a browser, a request
+ with added headers fails if the server redirects it, and a cross-origin
+ one needs the server's CORS preflight to allow the headers.*/
+    pub headers: *const mln_http_header,
+    pub header_count: usize,
+}
 pub const MLN_RESOURCE_TRANSFORM_ERROR_RETRY_AFTER: mln_resource_transform_error_field = 1;
 /// The fields that mln_resource_transform_error sets.
 pub type mln_resource_transform_error_field = u32;
@@ -746,36 +750,7 @@ pub struct mln_resource_transform_error {
     /// When to retry, for MLN_RESOURCE_ERROR_REASON_RATE_LIMIT.
     pub retry_after_unix_ms: i64,
 }
-/** A query parameter that a resource transform rule adds to a URL.
-
- Pass `name` and `value` unencoded. The library percent-encodes every byte
- of them except the letters, digits, `-`, `.`, `_`, and `~`, and adds them as
- `name=value`.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_url_query_parameter {
-    pub name: mln_buffer_view,
-    pub value: mln_buffer_view,
-}
-/** Query parameters to add to the URLs of requests that match a pattern.
-
- The library adds the parameters, in order, at the end of the URL's query and
- before any fragment. It keeps the parameters that the URL already has, even
- one with the same name.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_resource_transform_rule {
-    pub size: u32,
-    /// The kinds of resource that the rule covers. Zero covers every kind.
-    pub kinds: mln_resource_kind_flags,
-    pub flags: mln_url_match_flags,
-    pub url: mln_buffer_view,
-    pub parameters: *const mln_url_query_parameter,
-    pub parameter_count: usize,
-}
-/** How to rewrite request URLs, for mln_runtime_set_resource_transform().
-
- Set either `callback` or `rules`, not both.*/
+/// A resource transform, for mln_runtime_set_resource_transform().
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_resource_transform {
@@ -784,49 +759,6 @@ pub struct mln_resource_transform {
     pub user_data: *mut ::core::ffi::c_void,
     pub release_user_data: mln_user_data_release,
     pub queue: mln_delivery_queue,
-    /** The first rule that matches a request adds its parameters, and no other.
- A request that no rule matches keeps its URL.*/
-    pub rules: *const mln_resource_transform_rule,
-    pub rule_count: usize,
-}
-/// The headers that an HTTP header transform callback sets.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_http_header_transform_response {
-    pub size: u32,
-    pub context: *mut ::core::ffi::c_void,
-}
-/** Sets the headers of an HTTP request before the library sends it.
-
- `url` is the request's URL after any resource transform. The request waits
- for the callback, so return quickly.
-
- Threads:
- Runs on a library thread.
-
- Lifetimes:
- `url` and `out_response` stay valid until the callback returns.*/
-pub type mln_http_header_transform_callback = ::core::option::Option<
-    unsafe extern "C" fn(
-        user_data: *mut ::core::ffi::c_void,
-        kind: mln_resource_kind,
-        url: mln_buffer_view,
-        out_response: *mut mln_http_header_transform_response,
-    ) -> mln_status,
->;
-/** Headers to add to HTTP requests, for mln_runtime_set_http_header_transform().
-
- Set either `callback` or `rules`, not both.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_http_header_transform {
-    pub size: u32,
-    pub callback: mln_http_header_transform_callback,
-    pub user_data: *mut ::core::ffi::c_void,
-    pub release_user_data: mln_user_data_release,
-    /// The first rule that matches a request adds its headers, and no other.
-    pub rules: *const mln_http_header_rule,
-    pub rule_count: usize,
 }
 /// The bytes from `start` to `end` of a resource, both included.
 #[repr(C)]

@@ -319,63 +319,25 @@ static void invalid_routes_are_rejected(void) {
   const mln_resource_route routes[] = {
     {.size = sizeof(mln_resource_route),
      .kinds = MLN_RESOURCE_KIND_FLAG_ALL,
-     .url = MLN_BUFFER_LITERAL("custom://first")},
+     .url_prefix = MLN_BUFFER_LITERAL("custom://first")},
     {.size = sizeof(mln_resource_route),
-     .kinds = MLN_RESOURCE_KIND_FLAG_ALL,
-     .flags = 1U << 31U,
-     .url = MLN_BUFFER_LITERAL("**")},
+     .kinds = 1U << 31U,
+     .url_prefix = MLN_BUFFER_LITERAL("custom://second")},
   };
   MLN_TEST_INVALID(submit_routes(runtime, routes, 2, &diagnostic));
   TEST_ASSERT_NOT_NULL(strstr(diagnostic.message, "route 1"));
-  const mln_resource_route unknown_kind = {
-    .size = sizeof(mln_resource_route),
-    .kinds = 1U << 31U,
-    .url = MLN_BUFFER_LITERAL("**")
-  };
-  MLN_TEST_INVALID(submit_routes(runtime, &unknown_kind, 1, NULL));
-  // Zero kinds select every kind rather than none.
-  mln_resource_route zero_kinds = {.size = sizeof(mln_resource_route)};
-  zero_kinds.url = (mln_buffer_view)MLN_BUFFER_LITERAL("**");
-  MLN_TEST_OK(submit_routes(runtime, &zero_kinds, 1, NULL));
-  const mln_resource_route null_url = {
+  // Zero kinds select every kind rather than none, and an empty prefix every
+  // URL.
+  const mln_resource_route everything = {.size = sizeof(mln_resource_route)};
+  MLN_TEST_OK(submit_routes(runtime, &everything, 1, NULL));
+  const mln_resource_route null_prefix = {
     .size = sizeof(mln_resource_route),
     .kinds = MLN_RESOURCE_KIND_FLAG_ALL,
-    .url = (mln_buffer_view){.data = NULL, .size = 1}
+    .url_prefix = (mln_buffer_view){.data = NULL, .size = 1}
   };
-  MLN_TEST_INVALID(submit_routes(runtime, &null_url, 1, NULL));
+  MLN_TEST_INVALID(submit_routes(runtime, &null_prefix, 1, NULL));
   MLN_TEST_INVALID(submit_routes(runtime, NULL, 1, NULL));
   MLN_TEST_OK(submit_routes(runtime, routes, 1, NULL));
-
-  // A glob may hold 4096 tokens, and each ? is one. An exact URL has no limit.
-  static char long_url[4097];
-  memset(long_url, '?', sizeof(long_url));
-  mln_resource_route long_route = {
-    .size = sizeof(mln_resource_route),
-    .kinds = MLN_RESOURCE_KIND_FLAG_ALL,
-    .flags = MLN_URL_MATCH_GLOB,
-    .url = {.data = long_url, .size = 4096},
-  };
-  MLN_TEST_OK(submit_routes(runtime, &long_route, 1, NULL));
-  long_route.url.size = 4097;
-  MLN_TEST_INVALID(submit_routes(runtime, &long_route, 1, NULL));
-  long_route.flags = 0;
-  MLN_TEST_OK(submit_routes(runtime, &long_route, 1, NULL));
-
-  // An escaped byte and a run of * each count as one token, so 4095 escapes
-  // and one long run make exactly 4096.
-  static char escapes_and_run[4095 * 2 + 8192];
-  for (size_t index = 0; index < 4095; index += 1) {
-    escapes_and_run[index * 2] = '\\';
-    escapes_and_run[index * 2 + 1] = '?';
-  }
-  memset(escapes_and_run + 4095 * 2, '*', 8192);
-  const mln_resource_route boundary_route = {
-    .size = sizeof(mln_resource_route),
-    .kinds = MLN_RESOURCE_KIND_FLAG_ALL,
-    .flags = MLN_URL_MATCH_GLOB,
-    .url = {.data = escapes_and_run, .size = sizeof(escapes_and_run)},
-  };
-  MLN_TEST_OK(submit_routes(runtime, &boundary_route, 1, NULL));
   mln_test_destroy_runtime(runtime);
 }
 
@@ -393,23 +355,21 @@ static void routes_step_by_their_declared_size(void) {
     {.route =
        {.size = sizeof(later_route),
         .kinds = MLN_RESOURCE_KIND_FLAG_ALL,
-        .url = MLN_BUFFER_LITERAL("custom://first")},
+        .url_prefix = MLN_BUFFER_LITERAL("custom://first")},
      .later_member = UINT64_MAX},
     {.route = {
        .size = sizeof(later_route),
-       .kinds = MLN_RESOURCE_KIND_FLAG_ALL,
-       .flags = 1U << 31U,
-       .url = MLN_BUFFER_LITERAL("**")
+       .kinds = 1U << 31U,
+       .url_prefix = MLN_BUFFER_LITERAL("custom://second")
      }},
   };
   MLN_TEST_INVALID(submit_routes(runtime, &routes[0].route, 2, &diagnostic));
   TEST_ASSERT_NOT_NULL(strstr(diagnostic.message, "route 1"));
-  routes[1].route.flags = MLN_URL_MATCH_GLOB;
+  routes[1].route.kinds = MLN_RESOURCE_KIND_FLAG_ALL;
   MLN_TEST_OK(submit_routes(runtime, &routes[0].route, 2, NULL));
 
   mln_resource_route undersized = {.size = sizeof(mln_resource_route)};
   undersized.size = sizeof(undersized) - sizeof(uint64_t);
-  undersized.url = (mln_buffer_view)MLN_BUFFER_LITERAL("**");
   MLN_TEST_INVALID(submit_routes(runtime, &undersized, 1, &diagnostic));
   TEST_ASSERT_NOT_NULL(
     strstr(diagnostic.message, "route 0 has an invalid size")
@@ -443,8 +403,12 @@ static void routes_filter_a_callback_provider(void) {
      .body_size = sizeof(inline_style_json) - 1},
   };
   mln_test_http_server* server = mln_test_http_server_start(served, 1);
+  char routed_prefix[256];
   char routed_url[256];
   char native_url[256];
+  mln_test_http_server_url(
+    server, "/routed/", routed_prefix, sizeof(routed_prefix)
+  );
   mln_test_http_server_url(
     server, "/routed/style.json", routed_url, sizeof(routed_url)
   );
@@ -455,14 +419,10 @@ static void routes_filter_a_callback_provider(void) {
   atomic_store(&calls, 0);
   const mln_resource_route routes[] = {
     // Another kind: claims nothing here.
-    {.size = sizeof(mln_resource_route),
-     .kinds = MLN_RESOURCE_KIND_FLAG_TILE,
-     .flags = MLN_URL_MATCH_GLOB,
-     .url = MLN_BUFFER_LITERAL("**")},
+    {.size = sizeof(mln_resource_route), .kinds = MLN_RESOURCE_KIND_FLAG_TILE},
     {.size = sizeof(mln_resource_route),
      .kinds = MLN_RESOURCE_KIND_FLAG_STYLE,
-     .flags = MLN_URL_MATCH_GLOB,
-     .url = MLN_BUFFER_LITERAL("http://127.0.0.1:*/routed/**")},
+     .url_prefix = mln_buffer_view_from_cstr(routed_prefix)},
   };
   const mln_resource_provider provider = {
     .size = sizeof(mln_resource_provider),
@@ -506,8 +466,7 @@ static void routes_filter_a_queue_provider(void) {
   const mln_resource_route route = {
     .size = sizeof(mln_resource_route),
     .kinds = MLN_RESOURCE_KIND_FLAG_ALL,
-    .flags = MLN_URL_MATCH_GLOB,
-    .url = MLN_BUFFER_LITERAL("custom://routed/**"),
+    .url_prefix = MLN_BUFFER_LITERAL("custom://routed/"),
   };
   mln_resource_provider provider = queue_provider(queue.handle, NULL);
   provider.routes = &route;
@@ -540,10 +499,7 @@ static void transform_to(
 ) {
   (void)kind;
   (void)url;
-  const char* target = user_data;
-  MLN_TEST_OK(mln_resource_transform_request_complete(
-    request, mln_buffer_view_from_cstr(target), NULL
-  ));
+  MLN_TEST_OK(mln_test_transform_request_rewrite(request, user_data));
 }
 
 static void a_dispatched_request_can_pass_through_once(void) {

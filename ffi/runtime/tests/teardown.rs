@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::sync::mpsc::{Sender, channel};
 
 use httpmock::MockServer;
+use mln_engine::storage::resource_transform::Transformed;
 use mln_runtime::{AttachOptions, Map, RenderTarget, ResourceRequest, Runtime, RuntimeOptions};
 use mln_style::size::Size;
 use parking_lot::Mutex;
@@ -85,13 +86,13 @@ fn dropping_a_runtime_waits_for_its_threads() {
         then.status(200).body(EMPTY_STYLE);
     });
     let runtime = Runtime::new(&crate::support::online_options()).unwrap();
-    // The header transform runs on the thread of the runtime's network file
-    // source.
+    // The resource transform runs on the thread of the runtime's network
+    // file source.
     let (network, network_thread) = channel();
     let network = Mutex::new(network);
-    wait(runtime.set_http_header_transform(move |_, _| {
+    wait(runtime.set_resource_transform(move |_, _, done| {
         let _ = network.lock().send(Ended::here());
-        Vec::new()
+        done(Ok(Transformed::default()));
     }));
     let map = map(&runtime);
     wait(map.set_style_url(format!("{}/style.json", server.base_url())));
@@ -112,9 +113,10 @@ fn dropping_a_runtime_waits_for_its_network_thread_that_a_request_holds() {
     });
     let runtime = Runtime::new(&crate::support::online_options()).unwrap();
     let (network, network_thread) = channel();
-    wait(runtime.set_http_header_transform(move |_, _| {
-        let _ = network.send(Ended::here());
-        Vec::new()
+    let network = Mutex::new(network);
+    wait(runtime.set_resource_transform(move |_, _, done| {
+        let _ = network.lock().send(Ended::here());
+        done(Ok(Transformed::default()));
     }));
     // The provider passes the first style through, to the network, and
     // hands the request for the second to this thread, which holds it, and

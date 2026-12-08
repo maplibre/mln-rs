@@ -11,7 +11,7 @@
 // followed. A tile or image request also sends an `Accept` naming what it
 // decodes as (`accept_header`), so that a server that serves a tileset as
 // either MVT or MLT, such as Martin, sends the format the source's `encoding`
-// names. Then the host's headers from the `HttpHeaderTransform`, which a
+// names. Then the host's headers from the resource transform, which a
 // redirect to another origin drops; a host's `Accept` or `User-Agent`
 // replaces the file source's default. Response headers are
 // read with case-insensitive names: `Last-Modified`, `ETag`, `Retry-After`,
@@ -40,9 +40,9 @@ use crate::storage::chrono::{now, parse_http_date};
 #[cfg(not(target_family = "wasm"))]
 use crate::storage::file_source::FileSource;
 use crate::storage::http_header::{CacheControl, CachingHeaders, parse_retry_headers};
-use crate::storage::http_header_transform::{HttpHeaderTransform, HttpHeaders};
 use crate::storage::request::Responder;
 use crate::storage::resource::{Kind, Resource, TileFormat};
+use crate::storage::resource_transform::HttpHeaders;
 use crate::storage::response::{Caching, Reason, ResourceError, Response};
 
 /// The default `User-Agent` of network requests outside the browser.
@@ -105,7 +105,7 @@ impl TransferRequest {
         &self.resource
     }
 
-    /// The host's headers (`HttpHeaderTransform`), which the transport sends
+    /// The host's headers (`Transformed::headers`), which the transport sends
     /// besides its own, and drops when a redirect leaves the origin of the
     /// URL that sent them. A transport that can't drop them fails a
     /// redirect instead of following it.
@@ -482,7 +482,6 @@ pub(crate) struct HTTPFileSource {
     /// The browser's fetch, which is the transport.
     #[cfg(target_family = "wasm")]
     fetch: crate::storage::fetch_transport::FetchTransport,
-    header_transform: HttpHeaderTransform,
 }
 
 impl HTTPFileSource {
@@ -499,32 +498,21 @@ impl HTTPFileSource {
     #[cfg(not(target_family = "wasm"))]
     #[must_use]
     pub(crate) fn with_user_agent(user_agent: Arc<str>) -> Self {
-        HTTPFileSource {
-            transport: std::sync::OnceLock::new(),
-            user_agent,
-            header_transform: HttpHeaderTransform::default(),
-        }
+        HTTPFileSource { transport: std::sync::OnceLock::new(), user_agent }
     }
 
     /// An HTTP file source over `transport` (`crate::storage::simulated_network`).
     #[cfg(all(any(test, feature = "bench"), not(target_family = "wasm")))]
     #[must_use]
     pub(crate) fn with_transport(transport: Arc<dyn HttpTransport>) -> Self {
-        HTTPFileSource {
-            transport: std::sync::OnceLock::from(transport),
-            user_agent: Arc::from(USER_AGENT),
-            header_transform: HttpHeaderTransform::default(),
-        }
+        HTTPFileSource { transport: std::sync::OnceLock::from(transport), user_agent: Arc::from(USER_AGENT) }
     }
 
     /// An HTTP file source over the browser's fetch.
     #[cfg(target_family = "wasm")]
     #[must_use]
     pub(crate) fn new() -> Self {
-        HTTPFileSource {
-            fetch: crate::storage::fetch_transport::FetchTransport::default(),
-            header_transform: HttpHeaderTransform::default(),
-        }
+        HTTPFileSource { fetch: crate::storage::fetch_transport::FetchTransport::default() }
     }
 
     /// Sets the responses that the host fetched ahead (`FetchTransport`).
@@ -533,15 +521,9 @@ impl HTTPFileSource {
         self.fetch.set_preloads(take);
     }
 
-    /// Sets the headers to add to requests.
-    pub(crate) fn set_http_header_transform(&mut self, transform: HttpHeaderTransform) {
-        self.header_transform = transform;
-    }
-
-    /// Starts the transfer of `resource`, whose response goes to
-    /// `responder`, without blocking.
-    pub(crate) fn start(&self, resource: &Resource, responder: Responder) {
-        let headers = self.header_transform.headers(resource.kind, &resource.url);
+    /// Starts the transfer of `resource` with the host's `headers`, whose
+    /// response goes to `responder`, without blocking.
+    pub(crate) fn start(&self, resource: &Resource, headers: HttpHeaders, responder: Responder) {
         let request = TransferRequest { resource: resource.clone(), headers, responder };
         #[cfg(not(target_family = "wasm"))]
         self.transport.get_or_init(|| default_transport(&self.user_agent)).start(request);
@@ -553,7 +535,7 @@ impl HTTPFileSource {
 #[cfg(not(target_family = "wasm"))]
 impl FileSource for HTTPFileSource {
     fn load(&self, resource: &Resource, responder: Responder) {
-        self.start(resource, responder);
+        self.start(resource, HttpHeaders::new(), responder);
     }
 
     fn can_request(&self, _resource: &Resource) -> bool {

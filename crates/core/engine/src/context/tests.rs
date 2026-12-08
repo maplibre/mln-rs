@@ -7,6 +7,7 @@ use super::{Context, ContextOptions, network_mode, network_status, set_network_m
 use crate::resources::{CacheDatabaseOperation, ResourceProvider, ResourceRequest};
 use crate::storage::network_status::{NetworkMode, NetworkStatus};
 use crate::storage::resource::Kind;
+use crate::storage::resource_transform::Transformed;
 use crate::storage::{FileSourceExt, Resource, Response};
 
 fn registry() -> Arc<crate::Registry> {
@@ -113,11 +114,8 @@ fn context_resource_provider_serves_and_drops_replaced() {
 fn context_transforms_and_cache_operations() {
     let ctx = test_context();
 
-    ctx.set_resource_transform(|_kind, url, done| done(Ok(url.to_owned())));
+    ctx.set_resource_transform(|_kind, _url, done| done(Ok(Transformed::default())));
     ctx.clear_resource_transform();
-
-    ctx.set_http_header_transform(|_kind, _url| vec![("X-Test".to_owned(), "1".to_owned())]);
-    ctx.clear_http_header_transform();
 
     let op_res = ctx.run_cache_database_operation(CacheDatabaseOperation::Clear);
     let size_res = ctx.set_maximum_ambient_cache_size(1024 * 1024);

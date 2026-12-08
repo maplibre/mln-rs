@@ -32,6 +32,12 @@ impl Transfer {
         self.0.resource()
     }
 
+    /// The headers that the host's resource transform added to the request.
+    #[must_use]
+    pub fn headers(&self) -> &[(String, String)] {
+        self.0.headers()
+    }
+
     /// Whether the online file source no longer waits for the transfer.
     #[must_use]
     pub fn is_cancelled(&self) -> bool {

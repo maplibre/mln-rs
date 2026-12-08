@@ -169,12 +169,6 @@ const _: unsafe extern "C" fn(
     *mut mln_diagnostic,
 ) -> mln_status = crate::gpu_device::mln_gpu_device_wrap;
 const _: unsafe extern "C" fn(
-    *mut mln_http_header_transform_response,
-    mln_buffer_view,
-    mln_buffer_view,
-    *mut mln_diagnostic,
-) -> mln_status = crate::transforms::mln_http_header_transform_response_set_header;
-const _: unsafe extern "C" fn(
     mln_projected_meters,
     *mut mln_lat_lng,
     *mut mln_diagnostic,
@@ -886,7 +880,7 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::resources::mln_resource_request_set_cancel_callback;
 const _: unsafe extern "C" fn(
     mln_resource_transform_request,
-    mln_buffer_view,
+    *const mln_resource_transform_response,
     *mut mln_diagnostic,
 ) -> mln_status = crate::transforms::mln_resource_transform_request_complete;
 const _: unsafe extern "C" fn(
@@ -900,11 +894,6 @@ const _: unsafe extern "C" fn(
     *const mln_completion,
     *mut mln_diagnostic,
 ) -> mln_status = crate::runtime::mln_runtime_clear_event_handler;
-const _: unsafe extern "C" fn(
-    mln_runtime,
-    *const mln_completion,
-    *mut mln_diagnostic,
-) -> mln_status = crate::transforms::mln_runtime_clear_http_header_transform;
 const _: unsafe extern "C" fn(
     mln_runtime,
     *const mln_completion,
@@ -994,12 +983,6 @@ const _: unsafe extern "C" fn(
     *const mln_completion,
     *mut mln_diagnostic,
 ) -> mln_status = crate::runtime::mln_runtime_set_event_handler;
-const _: unsafe extern "C" fn(
-    mln_runtime,
-    *const mln_http_header_transform,
-    *const mln_completion,
-    *mut mln_diagnostic,
-) -> mln_status = crate::transforms::mln_runtime_set_http_header_transform;
 const _: unsafe extern "C" fn(
     mln_runtime,
     u64,

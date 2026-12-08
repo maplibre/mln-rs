@@ -152,7 +152,7 @@ typedef uint64_t mln_resource_request MLN_BINDING(
   "kind=handle;release=mln_resource_request_release;"
   "dispose=mln_resource_request_release"
 );
-/** A URL rewrite that a resource transform answers with the URL to load. */
+/** A network request that a resource transform answers with its changes. */
 typedef uint64_t mln_resource_transform_request MLN_BINDING(
   "kind=handle;release=mln_resource_transform_request_release;"
   "dispose=mln_resource_transform_request_release"

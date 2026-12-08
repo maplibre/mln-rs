@@ -22,7 +22,6 @@ mod fetch_transport;
 pub(crate) mod file_source;
 mod http_file_source;
 pub(crate) mod http_header;
-pub mod http_header_transform;
 mod http_timeout;
 #[cfg(target_os = "android")]
 mod http_url_connection_transport;

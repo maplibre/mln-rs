@@ -132,20 +132,6 @@ const _: () = assert!(core::mem::offset_of!(mln_gpu_sync, size) == 0);
 unsafe impl crate::abi::Versioned for mln_gpu_sync {
     const NAME: &'static str = "mln_gpu_sync";
 }
-const _: () = assert!(core::mem::offset_of!(mln_http_header_rule, size) == 0);
-unsafe impl crate::abi::Versioned for mln_http_header_rule {
-    const NAME: &'static str = "mln_http_header_rule";
-}
-const _: () = assert!(core::mem::offset_of!(mln_http_header_transform, size) == 0);
-unsafe impl crate::abi::Versioned for mln_http_header_transform {
-    const NAME: &'static str = "mln_http_header_transform";
-}
-const _: () = assert!(
-    core::mem::offset_of!(mln_http_header_transform_response, size) == 0
-);
-unsafe impl crate::abi::Versioned for mln_http_header_transform_response {
-    const NAME: &'static str = "mln_http_header_transform_response";
-}
 const _: () = assert!(core::mem::offset_of!(mln_io_surface_frame, size) == 0);
 unsafe impl crate::abi::Versioned for mln_io_surface_frame {
     const NAME: &'static str = "mln_io_surface_frame";
@@ -302,9 +288,9 @@ const _: () = assert!(core::mem::offset_of!(mln_resource_transform_error, size) 
 unsafe impl crate::abi::Versioned for mln_resource_transform_error {
     const NAME: &'static str = "mln_resource_transform_error";
 }
-const _: () = assert!(core::mem::offset_of!(mln_resource_transform_rule, size) == 0);
-unsafe impl crate::abi::Versioned for mln_resource_transform_rule {
-    const NAME: &'static str = "mln_resource_transform_rule";
+const _: () = assert!(core::mem::offset_of!(mln_resource_transform_response, size) == 0);
+unsafe impl crate::abi::Versioned for mln_resource_transform_response {
+    const NAME: &'static str = "mln_resource_transform_response";
 }
 const _: () = assert!(core::mem::offset_of!(mln_runtime_event_handler, size) == 0);
 unsafe impl crate::abi::Versioned for mln_runtime_event_handler {
@@ -548,4 +534,3 @@ pub const KNOWN_STYLE_TRANSITION_OPTION_FIELDS: mln_style_transition_option_fiel
     | MLN_STYLE_TRANSITION_OPTION_DELAY
     | MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS
     | MLN_STYLE_TRANSITION_OPTION_EASING;
-pub const KNOWN_URL_MATCH_FLAGS: mln_url_match_flags = MLN_URL_MATCH_GLOB;
