@@ -15,7 +15,7 @@ use mln_engine::source::dynamic::{
     DynamicLoadContext, DynamicOrigin, DynamicOriginUpdate, DynamicSourceHandler, DynamicSourceType, DynamicTileItem,
     DynamicWorldCopy,
 };
-use mln_engine::source::{Cover, Replier, SourceSummary, TileNecessity, TileTimes};
+use mln_engine::source::{Cover, Replier, TileNecessity, TileTimes};
 use mln_engine::storage::Data;
 use mln_engine::storage::chrono::Timestamp;
 use mln_engine::tile::tile_range::TileRange;
@@ -1338,12 +1338,6 @@ impl DynamicSourceHandler for PluginSourceHandler {
         let json = DynamicSourceData::recover(source).map_or("{}", DynamicSourceData::options_json);
         let cfg = resolve_instance_config(&self.defaults, json).ok()?;
         cfg.attribution
-    }
-
-    fn summary(&self, source: &Source) -> SourceSummary {
-        let json = DynamicSourceData::recover(source).map_or("{}", DynamicSourceData::options_json);
-        let tile_size = resolve_instance_config(&self.defaults, json).ok().map(|cfg| cfg.tile_size);
-        SourceSummary { tile_size, ..SourceSummary::default() }
     }
 }
 

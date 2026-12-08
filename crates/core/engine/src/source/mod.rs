@@ -152,7 +152,7 @@ pub(crate) mod source_state;
 #[cfg(test)]
 mod tests;
 
-pub use loading::{Described, Fetch, Load, OfflineResources, Respond, SourceSummary};
+pub use loading::{Described, Fetch, Load, OfflineResources, Respond};
 
 /// The options of a source of the type `T`.
 pub type OptionsOf<T> = <<T as SourceType>::Style as StyleSourceType>::Options;
@@ -221,11 +221,6 @@ pub trait SourceType: Send + Sync + 'static {
     /// The source's attribution, as its style or its description gives it.
     fn attribution(_source: &SourceData<Self::Style>) -> Option<String> {
         None
-    }
-
-    /// What the source reports about itself.
-    fn summary(_source: &SourceData<Self::Style>) -> SourceSummary {
-        SourceSummary::default()
     }
 
     /// What an offline download fetches for the source.

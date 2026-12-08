@@ -14,8 +14,7 @@ use std::time::Duration;
 use mln_engine::MapMode;
 use mln_engine::source::{
     Cover, DataOrigin, DemTiles, Described, GeometryTiles, Load, LoadContext, OfflineResources, OriginUpdate,
-    RasterTiles, Respond, SourceSummary, SourceType, Supply, TileKind, TileNecessity, TileOperation, TileTimes,
-    WorldCopy,
+    RasterTiles, Respond, SourceType, Supply, TileKind, TileNecessity, TileOperation, TileTimes, WorldCopy,
 };
 use mln_engine::storage::chrono::Timestamp;
 use mln_engine::storage::resource::{Priority, TileAddressing, TileFormat};
@@ -26,7 +25,6 @@ use mln_engine::tile::{OverscaledTileID, TileData};
 use mln_style::crs::{TileMatrixSet, WorldMapping};
 use mln_style::error::Error;
 use mln_style::hash::{HashMap, hash_bytes};
-use mln_style::layer::SourceKind;
 use mln_style::source::{SourceCommon, SourceData};
 use mln_style::sources::tileset::{PromoteId, TilesetSourceOptions, TilesetSourceType};
 pub use mln_style::sources::tileset::{RasterDemKind, RasterKind, TilesetKind, VectorKind};
@@ -111,10 +109,6 @@ macro_rules! tileset_source_type {
                 source.description::<Tileset>().map(|tileset| tileset.attribution.clone())
             }
 
-            fn summary(source: &SourceData<Self::Style>) -> SourceSummary {
-                summary(source)
-            }
-
             fn offline(source: &SourceData<Self::Style>) -> OfflineResources {
                 offline::<$kind>(source)
             }
@@ -149,21 +143,6 @@ fn describe<K: TilesetKind>(options: &TilesetSourceOptions, data: Option<Data>, 
         Some(data) => options.tileset_with_tilejson(&data, K::INFO.layer_kind),
     };
     respond(tileset.map(Some).map_err(Error::failed));
-}
-
-fn summary<K: TilesetKind>(source: &SourceData<TilesetSourceType<K>>) -> SourceSummary {
-    let options = &source.options;
-    let vector_encoding = (K::INFO.layer_kind == SourceKind::Geometry).then(|| {
-        let loaded = source.description::<Tileset>().and_then(|tileset| tileset.vector_encoding);
-        loaded.or(options.tileset.vector_encoding).unwrap_or(VectorEncoding::Mapbox)
-    });
-    SourceSummary {
-        url: options.url.clone(),
-        tile_size: Some(options.tile_size),
-        inline_tileset: options.inline_tileset(),
-        vector_encoding,
-        geojson: None,
-    }
 }
 
 fn offline<K: TilesetTilesKind>(source: &SourceData<TilesetSourceType<K>>) -> OfflineResources {

@@ -32,11 +32,11 @@ use crate::map::MapMode;
 use crate::query::feature_index::QueryRegion;
 use crate::render::events::RendererEvent;
 use crate::render::update_parameters::UpdateParameters;
+use crate::source::Cover;
 use crate::source::dynamic::{
     DynamicLoadContext, DynamicOrigin, DynamicOriginUpdate, DynamicSourceHandler, DynamicSourceType,
     DynamicSourceTypeError, DynamicTileItem, DynamicWorldCopy,
 };
-use crate::source::{Cover, SourceSummary};
 use crate::tile::{GeoJsonFeature, TileData};
 
 // -- Dynamic SourceKind::None layer (e.g., animated overlay / puck) --
@@ -153,10 +153,6 @@ impl DynamicSourceHandler for StubSourceHandler {
             .and_then(|v| v.get("radius").and_then(serde_json::Value::as_f64))
             .unwrap_or(10.0);
         Box::new(StubDynamicOrigin { radius, probe: Arc::clone(&self.probe) })
-    }
-
-    fn summary(&self, _source: &Source) -> SourceSummary {
-        SourceSummary::default()
     }
 }
 

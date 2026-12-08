@@ -3,9 +3,7 @@
 
 use std::sync::Arc;
 
-use mln_engine::source::{
-    Described, Fetch, Load, OfflineResources, RasterTiles, SourceImage, SourceSummary, SourceType, Supply,
-};
+use mln_engine::source::{Described, Fetch, Load, OfflineResources, RasterTiles, SourceImage, SourceType, Supply};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::source::SourceData;
 use mln_style::sources::ImageSourceType;
@@ -31,10 +29,6 @@ impl SourceType for ImageSource {
 
     fn describe_image(_options: &ImageSourceOptions, image: PremultipliedImage) -> Described<PremultipliedImage> {
         Ok(Some(image))
-    }
-
-    fn summary(source: &SourceData<ImageSourceType>) -> SourceSummary {
-        SourceSummary { url: source.options.url.clone(), ..SourceSummary::default() }
     }
 
     fn offline(source: &SourceData<ImageSourceType>) -> OfflineResources {

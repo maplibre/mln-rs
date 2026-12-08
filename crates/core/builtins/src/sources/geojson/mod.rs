@@ -24,7 +24,7 @@ use mln_engine::exec::pool::TaskGroup;
 use mln_engine::query::FeatureExtensionValue;
 use mln_engine::source::{
     Cover, DataOrigin, Described, Fetch, GeometryTiles, Load, LoadContext, OfflineResources, OriginUpdate, Replier,
-    Respond, SourceSummary, SourceType, Supply, WorldCopy,
+    Respond, SourceType, Supply, WorldCopy,
 };
 use mln_engine::storage::Data;
 use mln_engine::tile::TileData;
@@ -87,14 +87,6 @@ impl SourceType for GeoJsonSource {
 
     fn attribution(source: &SourceData<GeoJsonSourceType>) -> Option<String> {
         source.options.options.attribution.clone()
-    }
-
-    fn summary(source: &SourceData<GeoJsonSourceType>) -> SourceSummary {
-        SourceSummary {
-            url: source.options.url.clone(),
-            geojson: Some(Arc::clone(&source.options.options)),
-            ..SourceSummary::default()
-        }
     }
 
     fn offline(source: &SourceData<GeoJsonSourceType>) -> OfflineResources {
