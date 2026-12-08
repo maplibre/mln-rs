@@ -13,13 +13,14 @@ use mln_engine::exec::queue::TimedTask;
 use mln_engine::map::{FeatureState, FeatureStateSelector, MapEvent, MapMode, MapSnapshot};
 use mln_engine::target::RendererFactory;
 use mln_engine::{Registry, RendererEvent, UpdateReader};
-use mln_style::StyleLoadError;
 use mln_style::error::{Error, ErrorKind};
+use mln_style::expression::CubicBezierInterpolator;
 use mln_style::geo::LatLngBounds;
 use mln_style::hash::HashMap;
 use mln_style::size::Size;
 use mln_style::time::Instant;
 use mln_style::types::ProjectionDefinition;
+use mln_style::{HostTransitionSettings, StyleLoadError};
 use parking_lot::Mutex;
 
 use crate::completion::{Completion, Resolver};
@@ -139,6 +140,8 @@ pub(crate) struct Published {
 /// The map's state as of a flush.
 struct PublishedState {
     snapshot: MapSnapshot,
+    /// The events that the map reported as of the flush.
+    event_mask: EventMask,
     /// The ground the map draws (`mln_engine::map::Map::ground`).
     ground: Option<Arc<dyn Elevation>>,
 }
@@ -728,14 +731,22 @@ impl Map {
     /// Fails with [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) until the
     /// map is built, and after it is released.
     pub fn snapshot(&self) -> Result<MapSnapshot, Error> {
-        let mut snapshot = self.published(|state| state.snapshot.clone())?;
+        self.snapshot_and_event_mask().map(|(snapshot, _)| snapshot)
+    }
+
+    /// The [`snapshot`](Self::snapshot) and the events that the map reported
+    /// at the same point, so both show the same commands.
+    ///
+    /// Fails as [`snapshot`](Self::snapshot) does.
+    pub fn snapshot_and_event_mask(&self) -> Result<(MapSnapshot, EventMask), Error> {
+        let (mut snapshot, event_mask) = self.published(|state| (state.snapshot.clone(), state.event_mask))?;
         // The map publishes an update, which the renderer may draw at once,
         // before it copies the snapshot: count the updates as they are now, so
         // a frame never shows a later update than the snapshot.
         if let Some(updates) = self.shared().published.updates.get() {
             snapshot.update_generation = updates.generation();
         }
-        Ok(snapshot)
+        Ok((snapshot, event_mask))
     }
 
     /// A projection of `view`, or of the map's view as of
@@ -1050,7 +1061,8 @@ impl Map {
 
     /// Attaches a render target as [`attach_target`](Self::attach_target) does,
     /// calling `then` with the attachment ID and attach completion before the
-    /// target's thread may deliver the attach's result.
+    /// target's thread may deliver the attach's result or a caller-driven
+    /// target's driver-work wake may run.
     pub fn attach_target_then<R>(
         &self,
         target: RenderTarget,
@@ -1620,13 +1632,74 @@ impl Map {
         })
     }
 
-    /// Logs the style's sources and their state.
-    pub fn dump_debug_logs(&self) -> Result<Completion<Applied>, Error> {
-        self.command(|map| {
-            map.dump_debug_logs();
-            Ok(())
-        })
+    /// Changes the settings that `settings` sets, in one command. When it
+    /// sets bounds, the north orientation or the constrain mode, fails as
+    /// [`set_bounds`](Self::set_bounds) does under the viewport that
+    /// `settings` leaves, changing nothing.
+    pub fn set_settings(&self, settings: &MapSettings) -> Result<Completion<Applied>, Error> {
+        let settings = *settings;
+        self.send(
+            move |entry, _| {
+                let map = &mut entry.map;
+                // A command that changes the limits or the settings that
+                // decide the lowest zoom checks the limits against the
+                // viewport it sets before anything changes, so a failure
+                // changes nothing. Other viewport settings never fail, even
+                // when a resize has left the limits short of the lowest zoom.
+                let sets_viewport = settings.viewport != ViewportOptions::default();
+                let sets_bounds = settings.bounds != BoundOptions::default();
+                let sets_lowest_zoom =
+                    settings.viewport.north_orientation.is_some() || settings.viewport.constrain_mode.is_some();
+                if sets_bounds || sets_lowest_zoom {
+                    map.check_bounds_with_viewport(&settings.viewport, &settings.bounds)?;
+                }
+                if sets_viewport {
+                    map.set_viewport_options(&settings.viewport);
+                }
+                if sets_bounds {
+                    map.set_bounds(&settings.bounds)?;
+                }
+                if settings.tiles != TileOptions::default() {
+                    map.set_tile_options(&settings.tiles);
+                }
+                if settings.projection_mode != ProjectionMode::default() {
+                    map.set_projection_mode(&settings.projection_mode);
+                }
+                if settings.transition_easing.is_some() || settings.placement_transitions.is_some() {
+                    let current = map.style().host_transition_settings();
+                    map.set_host_transition_settings(HostTransitionSettings {
+                        easing: settings.transition_easing.or(current.easing),
+                        placement_transitions: settings.placement_transitions.unwrap_or(current.placement_transitions),
+                    });
+                }
+                if let Some(mask) = settings.event_mask
+                    && entry.mask != mask
+                {
+                    entry.mask = mask;
+                    entry.published.event_mask.store(mask.bits(), Ordering::SeqCst);
+                    entry.map.record_change();
+                }
+                Ok(())
+            },
+            |(), entry| entry.applied(),
+        )
     }
+}
+
+/// The settings that [`Map::set_settings`] changes. Each `None`, and each
+/// member of the options that is `None`, keeps the map's current setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MapSettings {
+    pub viewport: ViewportOptions,
+    pub tiles: TileOptions,
+    pub bounds: BoundOptions,
+    pub projection_mode: ProjectionMode,
+    /// The events that the map reports.
+    pub event_mask: Option<EventMask>,
+    /// The curve that eases the style's property transitions.
+    pub transition_easing: Option<CubicBezierInterpolator>,
+    /// Whether symbols fade in and out as their placements change.
+    pub placement_transitions: Option<bool>,
 }
 
 /// A command group of a map that ends when it drops.
@@ -2117,7 +2190,7 @@ fn flush_inner(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox, notify_co
     };
     // The renderer's ground changes the map's conversions, though not
     // always its state.
-    *published = Some(PublishedState { snapshot, ground: entry.map.ground() });
+    *published = Some(PublishedState { snapshot, event_mask: entry.mask, ground: entry.map.ground() });
     drop(published);
 
     let mut style_outcome = None;

@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 use crate::conversion::{Convertible, Error, value_to_json};
 use crate::expression::Functions;
 use crate::feature::{Value, ValueObject};
-use crate::source::{ErasedDescription, ErasedSource, ErasedStyleSourceType, Source, SourceTypeInfo};
+use crate::source::{ErasedDescription, ErasedSource, ErasedStyleSourceType, JsonObject, Source, SourceTypeInfo};
 
 /// Validates a dynamic source's style JSON object.
 pub type DynamicSourceParser = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
@@ -176,6 +176,15 @@ impl ErasedSource for DynamicSourceData {
             source_type: self.source_type,
         })
     }
+
+    /// The options JSON the source was made from, which holds its `type`
+    /// when style JSON made it.
+    fn serialize(&self, out: &mut JsonObject) {
+        if let Ok(serde_json::Value::Object(options)) = serde_json::from_str(&self.options_json) {
+            out.extend(options);
+        }
+        out.entry("type").or_insert_with(|| self.source_type.info.name.into());
+    }
 }
 
 impl ErasedStyleSourceType for DynamicStyleSourceType {
@@ -269,5 +278,27 @@ mod tests {
             Style::from_json(&registry, r#"{"version":8,"sources":{"s":{"type":"test:dyn-source"}},"layers":[]}"#)
                 .unwrap();
         assert!(bad_style.source("s").is_none());
+    }
+
+    /// A dynamic source reports its own volatility, rather than the
+    /// `volatile` of the JSON it was made from.
+    #[test]
+    fn a_dynamic_source_serializes_its_current_volatility() {
+        let source_type = DynamicStyleSourceType::leak(
+            SourceTypeInfo { name: "test:volatile-source", layer_kind: SourceKind::Geometry, from_json: true },
+            None,
+        )
+        .unwrap();
+        let types: [&'static dyn ErasedStyleSourceType; 1] = [source_type];
+        let registry = Arc::new(StyleRegistry::new(Functions::with_builtins(), [], types, [], []));
+        let style = Style::from_json(
+            &registry,
+            r#"{"version":8,"sources":{"s":{"type":"test:volatile-source","volatile":true}},"layers":[]}"#,
+        )
+        .unwrap();
+        let source = style.source("s").unwrap();
+        assert_eq!(source.serialize(), serde_json::json!({"type": "test:volatile-source", "volatile": true}));
+        let kept = source.with_common(crate::source::SourceCommon { volatile: false, ..*source.common() });
+        assert_eq!(kept.serialize(), serde_json::json!({"type": "test:volatile-source"}));
     }
 }

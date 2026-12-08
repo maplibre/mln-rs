@@ -1,5 +1,5 @@
-//! `projection.h`: conversions between coordinates, screen points and
-//! projected meters, for one view of a map or for none.
+//! `projection.h`: conversions between coordinates and screen points, for one
+//! view of a map or for none.
 
 use std::sync::Arc;
 
@@ -8,7 +8,6 @@ use mln_engine::camera::{
     AxonometricMode, Camera, ConstrainMode, LogicalExtent, MapView, ProjectionMode, ViewProjection, Viewport,
 };
 use mln_engine::geo::NorthOrientation;
-use mln_engine::geo::projection::{ProjectedMeters, Projection};
 use mln_style::geo::WrapMode;
 use mln_style::size::Size;
 use mln_style::types::{ProjectionDefinition, ProjectionType};
@@ -21,8 +20,8 @@ use crate::generated::types::{
     MLN_NORTH_ORIENTATION_RIGHT, MLN_NORTH_ORIENTATION_UP, MLN_PROJECTION_TYPE_GLOBE, MLN_PROJECTION_TYPE_MERCATOR,
     MLN_PROJECTION_TYPE_VERTICAL_PERSPECTIVE, mln_camera, mln_camera_options, mln_diagnostic, mln_lat_lng,
     mln_logical_extent, mln_map, mln_map_projection, mln_map_projection_camera_result,
-    mln_map_projection_terrain_elevation_result, mln_map_view, mln_map_viewport, mln_projected_meters,
-    mln_projection_definition, mln_projection_mode, mln_screen_point, mln_status,
+    mln_map_projection_terrain_elevation_result, mln_map_view, mln_map_viewport, mln_projection_definition,
+    mln_projection_mode, mln_screen_point, mln_status,
 };
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::{abi, camera, geo};
@@ -208,16 +207,10 @@ pub(crate) unsafe extern "C" fn mln_map_projection_create(
     })
 }
 
-/// `mln_map_projection_release()`.
-#[unsafe(no_mangle)]
-pub(crate) extern "C" fn mln_map_projection_release(projection: mln_map_projection) {
-    crate::export::catch_and_log(|| drop(release(projection)));
-}
-
-/// Releases `projection`, as `mln_map_projection_release()` does.
-pub(crate) fn release(projection: mln_map_projection) -> Result<(), Error> {
+/// Disposes of `projection`, as `mln_handle_dispose()` does.
+pub(crate) fn dispose(projection: mln_map_projection) -> Result<(), Error> {
     // A call that is running finishes with its own reference.
-    PROJECTIONS.remove(projection).map(drop)
+    PROJECTIONS.retire(projection).map(drop)
 }
 
 /// `mln_map_projection_get_camera()`.
@@ -254,27 +247,6 @@ pub(crate) unsafe extern "C" fn mln_map_projection_set_camera(
         // SAFETY: the caller's contract.
         let camera = unsafe { camera::read_camera_options(camera) }?;
         with_projection(projection, |projection| projection.set_camera(&camera))
-    })
-}
-
-/// `mln_map_projection_pixel_for_lat_lng()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_projection_pixel_for_lat_lng(
-    projection: mln_map_projection,
-    coordinate: mln_lat_lng,
-    out_point: *mut mln_screen_point,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, non_null(out_point), {
-        let coordinate = geo::lat_lng(coordinate)?;
-        let point = with_projection(projection, |projection| projection.pixel_for_lat_lng(&coordinate))?;
-        // SAFETY: non-null, and the caller's contract.
-        unsafe { out_point.write(geo::from_screen_point(point)) };
-        Ok(())
     })
 }
 
@@ -321,63 +293,6 @@ pub(crate) unsafe extern "C" fn mln_map_projection_get_terrain_elevation(
         };
         // SAFETY: the caller's contract.
         unsafe { abi::write_sized(out_result, &result) }
-    })
-}
-
-/// The coordinate at `point`, for the single conversions.
-///
-/// # Safety
-///
-/// `out_coordinate` is null or points to a writable coordinate.
-unsafe fn lat_lng_for_pixel(
-    projection: mln_map_projection,
-    point: mln_screen_point,
-    out_coordinate: *mut mln_lat_lng,
-    wrap_mode: WrapMode,
-) -> Result<(), Error> {
-    if out_coordinate.is_null() {
-        return Err(Error::invalid_argument("out_coordinate must not be null"));
-    }
-    let point = geo::screen_point(point)?;
-    let coordinate = with_projection(projection, |projection| projection.lat_lng_for_pixel(&point, wrap_mode))??;
-    // SAFETY: non-null, and the caller's contract.
-    unsafe { out_coordinate.write(geo::from_lat_lng(coordinate)) };
-    Ok(())
-}
-
-/// `mln_map_projection_lat_lng_for_pixel()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_projection_lat_lng_for_pixel(
-    projection: mln_map_projection,
-    point: mln_screen_point,
-    out_coordinate: *mut mln_lat_lng,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe { lat_lng_for_pixel(projection, point, out_coordinate, WrapMode::Wrapped) }
-    })
-}
-
-/// `mln_map_projection_lat_lng_for_pixel_unwrapped()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_projection_lat_lng_for_pixel_unwrapped(
-    projection: mln_map_projection,
-    point: mln_screen_point,
-    out_coordinate: *mut mln_lat_lng,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe { lat_lng_for_pixel(projection, point, out_coordinate, WrapMode::Unwrapped) }
     })
 }
 
@@ -428,35 +343,6 @@ pub(crate) unsafe extern "C" fn mln_map_projection_pixels_for_lat_lngs(
     })
 }
 
-/// The coordinates at `points`, for the batch conversions.
-///
-/// # Safety
-///
-/// `points` is null or points to `point_count` readable points, and
-/// `out_coordinates` is null or has room for as many coordinates.
-unsafe fn lat_lngs_for_pixels(
-    projection: mln_map_projection,
-    points: *const mln_screen_point,
-    point_count: usize,
-    out_coordinates: *mut mln_lat_lng,
-    wrap_mode: WrapMode,
-) -> Result<(), Error> {
-    if point_count != 0 && out_coordinates.is_null() {
-        return Err(Error::invalid_argument("out_coordinates must not be null when point_count is nonzero"));
-    }
-    // SAFETY: the caller's contract.
-    let points = unsafe { geo::screen_points(points, point_count) }?;
-    let coordinates = with_projection(projection, |projection| {
-        points
-            .iter()
-            .map(|point| projection.lat_lng_for_pixel(point, wrap_mode).map(geo::from_lat_lng))
-            .collect::<Result<Vec<_>, _>>()
-    })??;
-    // SAFETY: the caller's contract.
-    unsafe { write_all(&coordinates, out_coordinates) };
-    Ok(())
-}
-
 /// `mln_map_projection_lat_lngs_for_pixels()`.
 ///
 /// # Safety
@@ -467,31 +353,27 @@ pub(crate) unsafe extern "C" fn mln_map_projection_lat_lngs_for_pixels(
     projection: mln_map_projection,
     points: *const mln_screen_point,
     point_count: usize,
+    wrapped: bool,
     out_coordinates: *mut mln_lat_lng,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
+        if point_count != 0 && out_coordinates.is_null() {
+            return Err(Error::invalid_argument("out_coordinates must not be null when point_count is nonzero"));
+        }
+        let wrap_mode = if wrapped { WrapMode::Wrapped } else { WrapMode::Unwrapped };
         // SAFETY: the caller's contract.
-        unsafe { lat_lngs_for_pixels(projection, points, point_count, out_coordinates, WrapMode::Wrapped) }
-    })
-}
-
-/// `mln_map_projection_lat_lngs_for_pixels_unwrapped()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_projection_lat_lngs_for_pixels_unwrapped(
-    projection: mln_map_projection,
-    points: *const mln_screen_point,
-    point_count: usize,
-    out_coordinates: *mut mln_lat_lng,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe { lat_lngs_for_pixels(projection, points, point_count, out_coordinates, WrapMode::Unwrapped) }
+        let points = unsafe { geo::screen_points(points, point_count) }?;
+        let coordinates = with_projection(projection, |projection| {
+            points
+                .iter()
+                .map(|point| projection.lat_lng_for_pixel(point, wrap_mode).map(geo::from_lat_lng))
+                .collect::<Result<Vec<_>, _>>()
+        })??;
+        // SAFETY: the caller's contract: `out_coordinates` has room for as
+        // many coordinates as there are points.
+        unsafe { write_all(&coordinates, out_coordinates) };
+        Ok(())
     })
 }
 
@@ -516,57 +398,14 @@ pub(crate) unsafe extern "C" fn mln_map_projection_get_meters_per_pixel(
     })
 }
 
-/// `mln_projected_meters_for_lat_lng()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_projected_meters_for_lat_lng(
-    coordinate: mln_lat_lng,
-    out_meters: *mut mln_projected_meters,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, non_null(out_meters), {
-        let meters = Projection::projected_meters_for_lat_lng(&geo::lat_lng(coordinate)?);
-        let meters = mln_projected_meters { northing: meters.northing(), easting: meters.easting() };
-        // SAFETY: non-null, and the caller's contract.
-        unsafe { out_meters.write(meters) };
-        Ok(())
-    })
-}
-
-/// `mln_lat_lng_for_projected_meters()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_lat_lng_for_projected_meters(
-    meters: mln_projected_meters,
-    out_coordinate: *mut mln_lat_lng,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, non_null(out_coordinate), {
-        if !meters.northing.is_finite() || !meters.easting.is_finite() {
-            return Err(Error::invalid_argument("projected meter values must be finite"));
-        }
-        let meters = ProjectedMeters::new(meters.northing, meters.easting)?;
-        let coordinate = Projection::lat_lng_for_projected_meters(&meters);
-        // SAFETY: non-null, and the caller's contract.
-        unsafe { out_coordinate.write(geo::from_lat_lng(coordinate)) };
-        Ok(())
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use approx::assert_relative_eq;
 
     use super::*;
     use crate::generated::types::MLN_STATUS_OK;
-    use crate::map::mln_map_set_style_json;
-    use crate::map::tests::{create_map, options, release_map, view};
+    use crate::map::mln_map_set_style;
+    use crate::map::tests::{create_map, options, release_map, style_text};
     use crate::runtime::tests::{Waiter, create, release};
 
     const NULL_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
@@ -575,8 +414,15 @@ mod tests {
         let mut point = mln_screen_point { x: -1.0, y: -1.0 };
         let coordinate = mln_lat_lng { latitude, longitude };
         // SAFETY: a local output and a null diagnostic.
-        let status =
-            unsafe { mln_map_projection_pixel_for_lat_lng(projection, coordinate, &raw mut point, NULL_DIAGNOSTIC) };
+        let status = unsafe {
+            mln_map_projection_pixels_for_lat_lngs(
+                projection,
+                &raw const coordinate,
+                1,
+                &raw mut point,
+                NULL_DIAGNOSTIC,
+            )
+        };
         assert_eq!(status, MLN_STATUS_OK);
         point
     }
@@ -596,7 +442,7 @@ mod tests {
                 r#"{{"version":8,"projection":{{"type":"{projection}"}},"center":[10,20],"zoom":2,"sources":{{}},"layers":[]}}"#
             );
             // SAFETY: local arguments.
-            unsafe { mln_map_set_style_json(map, view(&style), &raw const styled.descriptor, NULL_DIAGNOSTIC) };
+            unsafe { mln_map_set_style(map, &style_text(&style), &raw const styled.descriptor, NULL_DIAGNOSTIC) };
             assert_eq!(styled.status(), MLN_STATUS_OK);
         };
         let degree_of_latitude = |projection| pixel(projection, 21.0, 10.0).y - pixel(projection, 20.0, 10.0).y;
@@ -623,8 +469,8 @@ mod tests {
         assert_eq!(status, MLN_STATUS_OK);
         assert_relative_eq!(degree_of_latitude(flat).abs(), 2048.0 / 180.0, max_relative = 1e-6);
 
-        mln_map_projection_release(on_the_globe);
-        mln_map_projection_release(flat);
+        crate::base::tests::dispose(on_the_globe);
+        crate::base::tests::dispose(flat);
         release_map(map);
         release(runtime);
     }

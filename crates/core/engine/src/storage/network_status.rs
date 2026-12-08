@@ -222,6 +222,15 @@ impl NetworkController {
         self.state.lock().mode
     }
 
+    /// The [`mode`](Self::mode) and the
+    /// [`effective_status`](Self::effective_status) together, as one
+    /// [`set_mode`](Self::set_mode) left them.
+    #[must_use]
+    pub fn mode_and_status(&self) -> (NetworkMode, Status) {
+        let state = self.state.lock();
+        (state.mode, self.status.get())
+    }
+
     /// Sets the [`NetworkMode`].
     ///
     /// Switching to [`NetworkMode::Automatic`] starts the OS monitor if at

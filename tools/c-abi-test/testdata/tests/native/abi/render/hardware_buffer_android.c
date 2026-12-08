@@ -76,7 +76,7 @@ static mln_status start_attach(
   const mln_status status = mln_map_attach_target(
     map, &target, device, &options, &completion->descriptor, MLN_TEST_DIAGNOSTIC
   );
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   if (status != MLN_STATUS_OK) {
     fixture->map = MLN_HANDLE_NULL;
     mln_test_completion_reject(completion);
@@ -103,12 +103,11 @@ static void attach(mln_map map, mln_test_render_fixture* fixture) {
 static mln_android_hardware_buffer_frame frame_buffer(
   mln_acquired_frame frame
 ) {
-  mln_android_hardware_buffer_frame buffer = {
-    .size = sizeof(mln_android_hardware_buffer_frame)
-  };
-  MLN_TEST_OK(mln_acquired_frame_get_android_hardware_buffer(
-    frame, &buffer, MLN_TEST_DIAGNOSTIC
-  ));
+  const mln_android_hardware_buffer_frame buffer =
+    mln_test_frame_texture(
+      frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_ANDROID_HARDWARE_BUFFER
+    )
+      .android_hardware_buffer;
   TEST_ASSERT_NOT_NULL(buffer.buffer);
   return buffer;
 }
@@ -217,18 +216,9 @@ static void expect_buffer_size(
 ) {
   const mln_android_hardware_buffer_frame buffer = frame_buffer(frame);
   const mln_acquired_frame_info info = mln_test_frame_info(frame);
-  uint32_t width = 0;
-  uint32_t height = 0;
-  MLN_TEST_OK(mln_logical_extent_physical_size(
-    (mln_logical_extent){
-      .width = logical_width,
-      .height = logical_height,
-      .scale_factor = info.scale_factor,
-    },
-    &width, &height, MLN_TEST_DIAGNOSTIC
-  ));
-  TEST_ASSERT_EQUAL_UINT32(width, info.width);
-  TEST_ASSERT_EQUAL_UINT32(height, info.height);
+  mln_test_expect_physical_size(&info, logical_width, logical_height);
+  const uint32_t width = info.width;
+  const uint32_t height = info.height;
   AHardwareBuffer_Desc description = {0};
   functions->describe(buffer.buffer, &description);
   TEST_ASSERT_EQUAL_UINT32(width, description.width);

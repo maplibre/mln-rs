@@ -60,9 +60,8 @@ static void resource_transform_registration_validates_its_descriptor(void) {
     sizeof(resource_transform_cases) / sizeof(resource_transform_cases[0]),
     &transform, sizeof(transform), submit_resource_transform, &runtime
   );
-  MLN_TEST_INVALID(mln_test_set_resource_transform(runtime, NULL));
-  MLN_TEST_INVALID(mln_test_clear_resource_transform(MLN_HANDLE_NULL));
-  MLN_TEST_OK(mln_test_clear_resource_transform(runtime));
+  MLN_TEST_INVALID(mln_test_set_resource_transform(MLN_HANDLE_NULL, NULL));
+  MLN_TEST_OK(mln_test_set_resource_transform(runtime, NULL));
   mln_test_destroy_runtime(runtime);
 }
 
@@ -228,7 +227,7 @@ static void a_resource_transform_changes_requests_until_cleared(void) {
   const int calls = atomic_load(&probe.calls);
   TEST_ASSERT_GREATER_OR_EQUAL_INT(1, calls);
 
-  MLN_TEST_OK(mln_test_clear_resource_transform(runtime));
+  MLN_TEST_OK(mln_test_set_resource_transform(runtime, NULL));
   load_from_server(runtime, server, "/a/second.json");
   TEST_ASSERT_EQUAL_INT(
     1, mln_test_http_server_requests(server, "/a/second.json")

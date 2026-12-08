@@ -34,16 +34,6 @@ mln_status mln_test_set_resource_provider(
   );
 }
 
-mln_status mln_test_clear_resource_provider(mln_runtime runtime) {
-  mln_test_completion completion = mln_test_completion_default(0);
-  return commit(
-    mln_runtime_clear_resource_provider(
-      runtime, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-    ),
-    &completion
-  );
-}
-
 int64_t mln_test_now_unix_ms(void) {
   struct timespec now = {0};
   (void)timespec_get(&now, TIME_UTC);
@@ -69,16 +59,6 @@ mln_status mln_test_set_resource_transform(
   return commit(
     mln_runtime_set_resource_transform(
       runtime, transform, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-    ),
-    &completion
-  );
-}
-
-mln_status mln_test_clear_resource_transform(mln_runtime runtime) {
-  mln_test_completion completion = mln_test_completion_default(0);
-  return commit(
-    mln_runtime_clear_resource_transform(
-      runtime, &completion.descriptor, MLN_TEST_DIAGNOSTIC
     ),
     &completion
   );
@@ -169,7 +149,14 @@ void mln_test_request_answer(
 }
 
 void mln_test_request_pass_through(mln_resource_request handle) {
-  (void)mln_resource_request_pass_through(handle, NULL);
+  (void)mln_resource_request_complete(
+    handle,
+    &(mln_resource_response){
+      .size = sizeof(mln_resource_response),
+      .status = MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH
+    },
+    NULL
+  );
 }
 
 static void copy_text(mln_buffer_view text, char* out, size_t capacity) {
@@ -203,9 +190,6 @@ static void scripted_provider(
       request->requested_url, record->requested_url,
       sizeof(record->requested_url)
     );
-    copy_text(
-      request->resolved_url, record->resolved_url, sizeof(record->resolved_url)
-    );
     record->kind = request->kind;
     record->usage = request->usage;
     record->fields = request->fields;
@@ -215,7 +199,6 @@ static void scripted_provider(
     record->has_prior_etag = request->prior_etag.size != 0;
     record->text_terminated =
       mln_test_lent_text_is_terminated(request->requested_url) &&
-      mln_test_lent_text_is_terminated(request->resolved_url) &&
       mln_test_lent_text_is_terminated(request->prior_etag);
     copy_text(
       request->prior_etag, record->prior_etag, sizeof(record->prior_etag)

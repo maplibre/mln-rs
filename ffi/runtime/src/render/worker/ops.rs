@@ -308,11 +308,6 @@ impl Worker {
         Ok(())
     }
 
-    pub(crate) fn dump_debug_logs(&mut self) -> Result<(), Error> {
-        self.attachment.as_ref().ok_or_else(target_lost)?.dump_debug_logs();
-        Ok(())
-    }
-
     pub(crate) fn read_texture(&mut self) -> Result<PremultipliedImage, Error> {
         self.attachment.as_mut().ok_or_else(target_lost)?.read_pixels()
     }

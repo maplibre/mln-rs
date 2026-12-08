@@ -218,8 +218,7 @@ fn lend_plugin_layer_receives_before_passes_and_pass_and_runs_after_gpu() {
     let record = LendRecord::new();
     let (event_tx, event_rx) = mpsc::channel();
 
-    let mut builder = RegistryBuilder::new().expect("RegistryBuilder::new");
-    builder.register_builtins().expect("register_builtins");
+    let mut builder = RegistryBuilder::with_builtins().expect("RegistryBuilder::new");
     builder.register_layer(LendTestPlugin { record: Arc::clone(&record), event_tx }).expect("register_layer");
     let registry = builder.build().expect("build registry");
 

@@ -13,7 +13,8 @@ use crate::render::target::{AttachOptions, Driver, RenderTarget, SentSurface, Sy
 use crate::render::worker::{Init, SessionQueue, SessionSink};
 
 /// Attaches a render target to `map`, and runs `then` with the attachment ID
-/// and the attach's completion before the target's thread may deliver that.
+/// and the attach's completion before the target's thread may deliver that or
+/// a caller-driven target's driver-work wake may run.
 pub(crate) fn attach<R>(
     map: &Map,
     target: RenderTarget,
@@ -40,20 +41,9 @@ fn attach_unlocked<R>(
     let ring = plan.ring().copied();
     let (plan, lease) = plan.map_surface(SentSurface::new).lease_devices();
     let driver_armed = Arc::new(AtomicBool::new(true));
-    let (sink, driver_work_wake) = match options.driver {
-        Driver::CoreWorker => (SessionSink::Core { queue: map.core_queue(), id }, options.driver_work_wake),
-        Driver::CallerThread => {
-            let queue = SessionQueue::default();
-            if let Some(wake) = options.driver_work_wake {
-                let armed = Arc::clone(&driver_armed);
-                queue.set_waker(Some(Arc::new(move || {
-                    if armed.swap(false, Ordering::SeqCst) {
-                        wake_unlocked(&wake);
-                    }
-                })));
-            }
-            (SessionSink::Caller(queue), None)
-        }
+    let (sink, driver_work_wake, caller_driver_work_wake) = match options.driver {
+        Driver::CoreWorker => (SessionSink::Core { queue: map.core_queue(), id }, options.driver_work_wake, None),
+        Driver::CallerThread => (SessionSink::Caller(SessionQueue::default()), None, options.driver_work_wake),
     };
     let scale_factor = map.scale_factor();
     let thread = Arc::new(std::sync::OnceLock::new());
@@ -149,16 +139,39 @@ fn attach_unlocked<R>(
         let _ = shared.dispose(None);
         return Err(error);
     }
-    if options.driver == Driver::CallerThread {
-        #[cfg(target_family = "wasm")]
-        prepare_caller_driven(&shared);
-        // The first service builds the renderer, which is work that is ready
-        // now: this wakes the host, unless the map's first update, posted
-        // from the runtime's thread, woke it already.
-        shared.sink.wake();
-    }
     let attached = then(id.0, completion);
     drop(held);
+    if options.driver == Driver::CallerThread {
+        // Install the caller queue's waker only after `then` has published the
+        // attachment (such as the C layer's target wakes), so neither the
+        // runtime's initial bind reply nor the initial wake below can run the
+        // host's driver-work wake before the host can service the target.
+        let active = {
+            let state = shared.state.lock();
+            let active = !matches!(state.lifecycle, RenderSessionState::Detached | RenderSessionState::Abandoned);
+            if active
+                && let Some(wake) = caller_driver_work_wake
+                && let Some(queue) = shared.caller_queue()
+            {
+                let armed = Arc::clone(&shared.driver_armed);
+                queue.set_waker(Some(Arc::new(move || {
+                    if armed.swap(false, Ordering::SeqCst) {
+                        wake_unlocked(&wake);
+                    }
+                })));
+            }
+            active
+        };
+        if active {
+            #[cfg(target_family = "wasm")]
+            prepare_caller_driven(&shared);
+            // The first service builds the renderer, which is work that is
+            // ready now: this wakes the host, unless a task posted from the
+            // runtime's thread woke it already once the waker was installed
+            // above.
+            shared.sink.wake();
+        }
+    }
     Ok(attached)
 }
 

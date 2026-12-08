@@ -43,6 +43,7 @@ mod offline;
 #[cfg(not(has_cache_database))]
 #[path = "offline_none.rs"]
 mod offline;
+mod offline_update;
 mod render;
 mod runtime;
 mod style;
@@ -73,7 +74,7 @@ mod log_target {
 
 pub use completion::Completion;
 pub use event::{EventHandler, EventMask, EventSource, EventType, RuntimeEvent, RuntimeEventKind};
-pub use map::{Applied, CameraQuery, CommandGroup, Map, MapId, MapOptions};
+pub use map::{Applied, CameraQuery, CommandGroup, Map, MapId, MapOptions, MapSettings};
 pub use mln_engine::camera::{
     CameraFitArea, CameraFitOptions, CameraFitUpdate, ClipDepthRange, FrameProjection, LogicalExtent, TileOptions,
     ViewportOptions,
@@ -87,6 +88,7 @@ pub use mln_engine::storage::network_status::{
 pub use mln_engine::{frame_pacer, network_mode, network_status, set_network_mode};
 pub use mln_style::error::{Error, ErrorKind};
 pub use offline::Offline;
+pub use offline_update::OfflineRegionUpdate;
 pub use render::{
     AcquiredFrame, Adapter, AttachOptions, BackendRef, BackendType, BorrowedRing, CanvasFormat, ConsumerSync,
     DemandMode, DemandOrigin, DepthStencilFormat, DepthStencilFormats, Device, DeviceOptions, DmaBufFormat,
@@ -96,4 +98,4 @@ pub use render::{
     RenderedQueryGeometry, ServiceOutcome, Surface, SurfaceType, SyncKind, SyncKinds, SyncPlan, Wake,
 };
 pub use runtime::{Runtime, RuntimeOptions};
-pub use style::{GeoJsonSourceOptions, LayerInfo, SourceInfo, SourceTiles};
+pub use style::{ImageSourceContent, LayerInfo, SourceOptions};

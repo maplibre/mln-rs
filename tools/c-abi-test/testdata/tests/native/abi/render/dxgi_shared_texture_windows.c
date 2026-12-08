@@ -78,19 +78,9 @@ static void an_opengl_build_renders_into_no_dxgi_shared_textures(void) {
 }
 #endif
 
-static void getting_a_dxgi_shared_texture_needs_a_live_frame(void) {
-  mln_dxgi_shared_texture_frame texture = {
-    .size = sizeof(mln_dxgi_shared_texture_frame)
-  };
-  MLN_TEST_INVALID(
-    mln_acquired_frame_get_dxgi_shared_texture(MLN_HANDLE_NULL, &texture, NULL)
-  );
-}
-
 MLN_TEST_GROUP {
   RUN_TEST(a_dxgi_shared_texture_ring_rejects_the_callers_graphics_thread);
 #if defined(MLN_FFI_TEST_BACKEND_OPENGL)
   RUN_TEST(an_opengl_build_renders_into_no_dxgi_shared_textures);
 #endif
-  RUN_TEST(getting_a_dxgi_shared_texture_needs_a_live_frame);
 }

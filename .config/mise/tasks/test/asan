@@ -8,7 +8,9 @@
 # binary of mln-rs-runtime, mln-rs-vulkan and mln-rs-c runs as `cargo test`
 # runs it, its tests in parallel, then the next, and rounds of them start until
 # `minutes` have passed: a race between threads can fail one run in a hundred.
-# The first failure stops it. The tests render with the backend
+# Each runs in its package's directory with the CARGO_MANIFEST_DIR that Cargo
+# would set, which the tests find their fixtures through. The first failure
+# stops it. The tests render with the backend
 # MLN_RENDER_BACKEND names; CI's sanitizers workflow runs them on the Vulkan
 # backend on lavapipe, under Vulkan's validation layer. Leaks aren't checked,
 # since an abandoned render session keeps its graphics objects until the
@@ -32,7 +34,7 @@ end=$((SECONDS + usage_minutes * 60))
 round=1
 while true; do
     for i in "${!executables[@]}"; do
-        if ! output="$(cd "${dirs[$i]}" && dev_shell "${executables[$i]}" -q 2>&1)"; then
+        if ! output="$(cd "${dirs[$i]}" && CARGO_MANIFEST_DIR="${dirs[$i]}" dev_shell "${executables[$i]}" -q 2>&1)"; then
             printf '%s\n' "$output"
             echo "${executables[$i]##*/} failed in round $round" >&2
             exit 1

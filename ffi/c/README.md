@@ -81,8 +81,8 @@ For the prebuilt `c-web` `.wasm` package:
 ### Naming
 
 - Name a function `mln_<owner>_<verb>[_<noun>]`, where the owner is the type of
-  its first parameter: `mln_map_get_style_layer` takes an `mln_map`. A function
-  without a handle parameter starts with its subsystem instead:
+  its first parameter: `mln_map_get_style_layer_json` takes an `mln_map`. A
+  function without a handle parameter starts with its subsystem instead:
   `mln_log_set_callback`.
 - Use `get_` for a function that reads one value, `list_` for one that reads all
   of them, and `is_` for a predicate.
@@ -129,34 +129,40 @@ handle.
 
 ```c
 typedef uint64_t mln_style_expression MLN_BINDING(
-  "kind=handle;release=mln_style_expression_release"
+  "kind=handle;dispose=mln_handle_dispose"
 );
 typedef uint64_t mln_map MLN_BINDING(
-  "kind=handle;release=mln_map_release;dispose=mln_map_dispose"
+  "kind=handle;release=mln_map_release;dispose=mln_handle_dispose"
 );
 
 // A create function writes the handle to an output that must hold the null
 // handle on entry.
 mln_style_expression expression = MLN_HANDLE_NULL;
 mln_style_expression_create(json, NULL, &expression, NULL);
-mln_style_expression_release(expression);
+mln_handle_dispose(expression, NULL);
 ```
 
-Most handles are freed right away, so they have one teardown function,
-`void _release(handle)`. Some handles can't be freed until other work finishes,
-such as a runtime that has to wait for its maps to retire, or a map that owns an
-attached render target (`mln_map_attach_target` / `mln_map_detach_target`).
-These have two:
+Every handle is freed by one function,
+`mln_handle_dispose(handle, out_diagnostic)`, which takes a handle of any kind.
+It frees the state right away, or accepts the handle in any state and finishes
+teardown in the background, so it suits destructors and finalizers, which can't
+handle errors. It waits only for work already in flight to finish. Disposing of
+the null handle, or of a handle that was released or disposed of already, does
+nothing.
 
-- `_release(handle, completion)` is for an orderly shutdown. It rejects a handle
-  that isn't ready, such as a runtime that still has maps, and the completion
-  runs once teardown finishes.
-- `_dispose(handle)` is for destructors and finalizers, which can't wait or
-  handle errors. It accepts the handle in any state and finishes teardown in the
-  background.
+Some handles also have an orderly teardown, `_release`, for state that can't be
+freed until other work finishes, such as a runtime that has to wait for its maps
+to retire, or a map that owns an attached render target (`mln_map_attach_target`
+/ `mln_map_detach_target`). `_release(handle, completion)` rejects a handle that
+isn't ready, such as a runtime that still has maps, and the completion runs once
+teardown finishes. An acquired frame's `mln_acquired_frame_release()` takes the
+GPU work to wait for instead of a completion.
 
-Bindings name these `release` and `dispose` in their own case, such as
-`ReleaseAsync` and `Dispose` in .NET, and have no other name for either.
+Each handle type names its functions in its annotation: `dispose=` (or
+`discard=` for handles whose teardown shouldn't run in scoped cleanup, like an
+acquired frame), and `release=` when it has one. Bindings name these `release`
+and `dispose` in their own case, such as `ReleaseAsync` and `Dispose` in .NET,
+and have no other name for either.
 
 ### Types that may grow
 
@@ -229,15 +235,15 @@ options.expected_type.kind = MLN_STYLE_EXPRESSION_TYPE_NUMBER;
 - A member with no sensible default, such as a width or a Vulkan device, is
   required instead. It has no bit and carries `MLN_BINDING("required=true")`.
 - A struct that updates state a handle keeps, such as the one
-  `mln_map_set_viewport_options` takes, changes only the settings whose bits are
-  set. The others keep their current values instead of returning to defaults,
-  and the function's comment says so.
-- A function that reads back the settings of such a struct reports a record that
-  holds every setting, without `size` or `fields`. The record is named for what
-  it holds, without `_options`: `mln_camera` for `mln_camera_options`. A
-  function that writes the record through a pointer wraps it in a struct that
-  begins with `size`, as `mln_map_projection_camera_result` wraps an
-  `mln_camera`.
+  `mln_map_set_options` takes, changes only the settings whose bits are set. The
+  others keep their current values instead of returning to defaults, and the
+  function's comment says so.
+- A function that reads back the settings of such a struct reports records that
+  hold every setting, without `size` or `fields`, as `mln_map_get_snapshot` does
+  for `mln_map_options`. A record is named for what it holds, without
+  `_options`: `mln_camera` for `mln_camera_options`. A function that writes the
+  record through a pointer wraps it in a struct that begins with `size`, as
+  `mln_map_projection_camera_result` wraps an `mln_camera`.
 
 ### Data in and out
 
@@ -379,8 +385,8 @@ MLN_API mln_status mln_map_remove_style_source(
 /**
  * Reports that the library no longer needs a resource request.
  *
- * The request no longer accepts an answer, so stop working on it and release
- * it.
+ * The request no longer accepts an answer, so stop working on it and dispose
+ * of it.
  *
  * Lifetimes:
  * The callback borrows `handle` from its owner.

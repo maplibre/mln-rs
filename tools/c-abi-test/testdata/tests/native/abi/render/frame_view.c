@@ -24,8 +24,9 @@ static const mln_lat_lng dot = {.latitude = 10.0, .longitude = 20.0};
 
 static void prepare(mln_map map) {
   mln_test_load_style_and_wait(map, MLN_BUFFER_LITERAL(circle_style));
-  MLN_TEST_AWAIT_OK(mln_map_set_geo_json_source_synchronous_tiling(
-    map, MLN_BUFFER_LITERAL("dot"), true, &completion.descriptor, NULL
+  MLN_TEST_AWAIT_OK(mln_map_set_style_source_options(
+    map, MLN_BUFFER_LITERAL("dot"), MLN_TEST_SYNCHRONOUS_TILING(true),
+    &completion.descriptor, NULL
   ));
 }
 
@@ -36,7 +37,7 @@ static mln_render_frame_result render_frame(
   const mln_render_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   TEST_ASSERT_EQUAL_UINT32(sizeof(mln_map_view), result.view.size);
   return result;
@@ -54,7 +55,7 @@ static mln_render_frame_result render_update(
   const mln_render_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   return result;
 }
@@ -68,10 +69,10 @@ static mln_screen_point pixel_for(
     mln_test_last_error()
   );
   mln_screen_point point = {0};
-  MLN_TEST_OK(
-    mln_map_projection_pixel_for_lat_lng(projection, coordinate, &point, NULL)
-  );
-  mln_map_projection_release(projection);
+  MLN_TEST_OK(mln_map_projection_pixels_for_lat_lngs(
+    projection, &coordinate, 1, &point, NULL
+  ));
+  mln_handle_dispose(projection, NULL);
   return point;
 }
 
@@ -124,10 +125,10 @@ typedef struct view_row {
 
 // Raises the zoom and pitch limits past the map's defaults of 22 and 60.
 static void apply(mln_map map, const view_row* row) {
-  mln_bound_options bounds = {.size = sizeof(mln_bound_options)};
+  mln_map_options bounds = {.size = sizeof(mln_map_options)};
   bounds.fields =
-    MLN_BOUND_OPTION_MAX_ZOOM | MLN_BOUND_OPTION_MAX_PITCH |
-    (row->world_copy ? MLN_BOUND_OPTION_BOUNDS : MLN_BOUND_OPTION_UNBOUNDED);
+    MLN_MAP_OPTION_MAX_ZOOM | MLN_MAP_OPTION_MAX_PITCH |
+    (row->world_copy ? MLN_MAP_OPTION_BOUNDS : MLN_MAP_OPTION_UNBOUNDED);
   bounds.max_zoom = 25.0;
   bounds.max_pitch = 85.0;
   bounds.bounds = (mln_lat_lng_bounds){
@@ -135,27 +136,22 @@ static void apply(mln_map map, const view_row* row) {
     .northeast = {.latitude = 80.0, .longitude = 900.0},
   };
   MLN_TEST_AWAIT_OK(
-    mln_map_set_bounds(map, &bounds, &completion.descriptor, NULL)
+    mln_map_set_options(map, &bounds, &completion.descriptor, NULL)
   );
-  mln_map_viewport_options viewport = {
-    .size = sizeof(mln_map_viewport_options)
-  };
-  viewport.fields = MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION;
+  mln_map_options viewport = {.size = sizeof(mln_map_options)};
+  viewport.fields = MLN_MAP_OPTION_NORTH_ORIENTATION;
   viewport.north_orientation = row->north_orientation;
   MLN_TEST_AWAIT_OK(
-    mln_map_set_viewport_options(map, &viewport, &completion.descriptor, NULL)
+    mln_map_set_options(map, &viewport, &completion.descriptor, NULL)
   );
-  mln_projection_mode_options mode = {
-    .size = sizeof(mln_projection_mode_options)
-  };
-  mode.fields = MLN_PROJECTION_MODE_OPTION_AXONOMETRIC |
-                MLN_PROJECTION_MODE_OPTION_X_SKEW |
-                MLN_PROJECTION_MODE_OPTION_Y_SKEW;
+  mln_map_options mode = {.size = sizeof(mln_map_options)};
+  mode.fields =
+    MLN_MAP_OPTION_AXONOMETRIC | MLN_MAP_OPTION_X_SKEW | MLN_MAP_OPTION_Y_SKEW;
   mode.axonometric = row->axonometric;
   mode.x_skew = row->x_skew;
   mode.y_skew = row->y_skew;
   MLN_TEST_AWAIT_OK(
-    mln_map_set_projection_mode(map, &mode, &completion.descriptor, NULL)
+    mln_map_set_options(map, &mode, &completion.descriptor, NULL)
   );
   mln_camera_update update = {
     .size = sizeof(mln_camera_update),
@@ -206,10 +202,10 @@ static void expect_matches(
   mln_map_projection projection = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_map_projection_create(map, view, &projection, NULL));
   mln_lat_lng unwrapped = {0};
-  MLN_TEST_OK(mln_map_projection_lat_lng_for_pixel_unwrapped(
-    projection, drawn, &unwrapped, NULL
+  MLN_TEST_OK(mln_map_projection_lat_lngs_for_pixels(
+    projection, &drawn, 1, false, &unwrapped, NULL
   ));
-  mln_map_projection_release(projection);
+  mln_handle_dispose(projection, NULL);
   const double pixel = degrees(1.0, row->zoom);
   TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(
     pixel, visible_dot.longitude, unwrapped.longitude, row->label
@@ -306,7 +302,7 @@ static void a_frame_view_places_coordinates_where_the_frame_drew_them(void) {
     mln_test_render_wait_for_results(&fixture);
   const mln_render_frame_result unchanged =
     mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_NO_UPDATE, unchanged.disposition);
   TEST_ASSERT_EQUAL_UINT32(0, unchanged.view.size);
 
@@ -318,15 +314,15 @@ static void a_frame_view_places_coordinates_where_the_frame_drew_them(void) {
       &completion.descriptor, NULL
     )
   );
-  mln_bound_options bounds = {.size = sizeof(mln_bound_options)};
-  bounds.fields = MLN_BOUND_OPTION_BOUNDS | MLN_BOUND_OPTION_MAX_ZOOM;
+  mln_map_options bounds = {.size = sizeof(mln_map_options)};
+  bounds.fields = MLN_MAP_OPTION_BOUNDS | MLN_MAP_OPTION_MAX_ZOOM;
   bounds.bounds = (mln_lat_lng_bounds){
     .southwest = {.latitude = -60.0, .longitude = -100.0},
     .northeast = {.latitude = -50.0, .longitude = -90.0},
   };
   bounds.max_zoom = 12.0;
   MLN_TEST_AWAIT_OK(
-    mln_map_set_bounds(map, &bounds, &completion.descriptor, NULL)
+    mln_map_set_options(map, &bounds, &completion.descriptor, NULL)
   );
   const mln_render_frame_result later = render_frame(&fixture, 100);
   TEST_ASSERT_EQUAL_UINT32(48, later.view.extent.width);

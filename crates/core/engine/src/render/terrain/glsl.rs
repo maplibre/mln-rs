@@ -183,15 +183,17 @@ float get_aspect(vec2 deriv) {
 }
 
 // MapLibre's legacy hillshade algorithm (Method 0: STANDARD)
-void standard_hillshade(vec2 deriv, float intensity) {
+void standard_hillshade(vec2 deriv, highp float intensity) {
     float azimuth = props.azimuths.x + PI;
     float slope = atan(0.625 * length(deriv));
     float aspect = get_aspect(deriv);
 
-    // Scale the slope exponentially based on intensity
-    float base = 1.875 - intensity * 1.75;
-    float maxValue = 0.5 * PI;
-    float scaledSlope = abs(intensity - 0.5) > 1e-6 ? ((pow(base, slope) - 1.0) / (pow(base, maxValue) - 1.0)) * maxValue : slope;
+    // Scale the slope exponentially based on intensity. At `mediump`, a
+    // 16-bit float on most phone GPUs, `base` rounds to 1 for an intensity
+    // near 0.5 that the guard lets through, and the ratio cancels to NaN.
+    highp float base = 1.875 - intensity * 1.75;
+    highp float maxValue = 0.5 * PI;
+    highp float scaledSlope = abs(intensity - 0.5) > 1e-6 ? ((pow(base, slope) - 1.0) / (pow(base, maxValue) - 1.0)) * maxValue : slope;
 
     float accent = cos(scaledSlope);
     vec4 accent_color = (1.0 - accent) * props.accent * clamp(intensity * 2.0, 0.0, 1.0);
@@ -303,7 +305,7 @@ void igor_hillshade(vec2 deriv, float exaggeration) {
 
 // Writes to `fragColor` the color of the slope `deriv`, shaded as
 // `method`/`exaggeration`/`num_lights` say by the lights of `props`.
-void hillshade(vec2 deriv, float exaggeration, int num_lights, int method) {
+void hillshade(vec2 deriv, highp float exaggeration, int num_lights, int method) {
     if (method == BASIC) {
         basic_hillshade(deriv, exaggeration);
     } else if (method == COMBINED) {

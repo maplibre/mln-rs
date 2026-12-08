@@ -79,11 +79,11 @@ static void render_red_frame(
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
   TEST_ASSERT_EQUAL_UINT64(token, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
 }
 
 static mln_map create_static_red_map(mln_runtime runtime) {
-  mln_map_options map_options = mln_test_map_options();
+  mln_map_create_options map_options = mln_test_map_options();
   map_options.initial_extent.width =
     offscreen_target().data.offscreen.logical_size.width;
   map_options.initial_extent.height =
@@ -234,9 +234,7 @@ static void work_behind_a_readback_runs_after_it(void) {
   MLN_TEST_OK(
     mln_map_read_texture(fixture.map, &second_completion, NULL)
   );
-  MLN_TEST_OK(
-    mln_map_dump_render_debug_logs(fixture.map, &fence_completion, NULL)
-  );
+  MLN_TEST_OK(mln_test_render_fence(fixture.map, &fence_completion));
   TEST_ASSERT_TRUE(mln_test_wait_for_flag(&fence.delivered));
 
   TEST_ASSERT_TRUE(atomic_load(&first.delivered));
@@ -307,7 +305,7 @@ static void a_resize_changes_the_scale_factor_and_keeps_the_tiles(void) {
   mln_test_render_demand_forced(&fixture, 2);
   mln_render_frame_batch batch = mln_test_render_wait_for_results(&fixture);
   mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   TEST_ASSERT_EQUAL_DOUBLE(2.0, result.view.extent.scale_factor);
   expect_red_pixels_at(&fixture, 128, 128);
@@ -366,7 +364,7 @@ static void a_session_reads_back_after_its_device_is_released(void) {
   mln_map map = mln_test_create_map(runtime);
   mln_gpu_device device = create_device();
   mln_test_render_fixture fixture = attach_offscreen_session(map, device);
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
 
   mln_render_capabilities capabilities = {
     .size = sizeof(mln_render_capabilities)
@@ -406,7 +404,7 @@ static void sessions_on_two_maps_take_turns_on_one_device(void) {
   render_red_frame(second_map, &second, 22);
   expect_red_pixels(&second);
   detach_offscreen_session(&second);
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   mln_test_destroy_map(second_map);
   mln_test_destroy_map(first_map);
   mln_test_destroy_runtime(runtime);
@@ -429,7 +427,7 @@ static void sessions_on_two_maps_share_one_device(void) {
 
   detach_offscreen_session(&first);
   detach_offscreen_session(&second);
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   mln_test_destroy_map(second_map);
   mln_test_destroy_map(first_map);
   mln_test_destroy_runtime(runtime);
@@ -468,7 +466,7 @@ static void attach_rejects_what_an_offscreen_session_cannot_take(void) {
     MLN_STATUS_UNSUPPORTED, map, device, &descriptor, &caller_thread
   );
 
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   expect_attach_status(
     MLN_STATUS_INVALID_STATE, map, device, &descriptor, &options
   );
@@ -490,7 +488,7 @@ static void the_first_named_adapter_renders(void) {
   expect_red_pixels(&fixture);
 
   detach_offscreen_session(&fixture);
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }

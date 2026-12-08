@@ -121,7 +121,7 @@ static uint32_t render_frame(const mln_test_render_fixture* fixture) {
       disposition = result->disposition;
     }
   }
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   return disposition;
 }
 
@@ -335,7 +335,7 @@ static void a_borrowed_retarget_returns_quarantined_slots_to_service(void) {
     TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, render_frame(fixture));
     mln_acquired_frame frame = MLN_HANDLE_NULL;
     MLN_TEST_OK(acquire(fixture, &frame));
-    MLN_TEST_OK(mln_acquired_frame_discard(frame, NULL));
+    MLN_TEST_OK(mln_handle_dispose(frame, NULL));
   }
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
   demand.flags = MLN_FRAME_DEMAND_FORCE;
@@ -402,7 +402,7 @@ static void frames_published_before_a_retarget_cannot_be_acquired(void) {
   const mln_render_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   TEST_ASSERT_EQUAL_UINT64(demand.token, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   finish(fixture, &completion, MLN_STATUS_OK, "the ring replacement");
@@ -441,11 +441,9 @@ static void a_borrowed_retarget_renders_a_waiting_demand(void) {
   demand.token = 3000;
   MLN_TEST_OK(mln_map_demand_frame(fixture->map, &demand, NULL));
   // The fence runs after the driver evaluated the demand, which then waits.
-  // Dumping debug logs publishes no map update, which would end the wait.
+  // It publishes no map update, which would end the wait.
   mln_test_completion fence = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_dump_render_debug_logs(
-    fixture->map, &fence.descriptor, NULL
-  ));
+  MLN_TEST_OK(mln_test_render_fence(fixture->map, &fence.descriptor));
   finish(fixture, &fence, MLN_STATUS_OK, "the fence");
   mln_render_frame_batch batch = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_test_drain_frame_results(fixture->map, &batch, NULL));
@@ -461,7 +459,7 @@ static void a_borrowed_retarget_renders_a_waiting_demand(void) {
   finish(fixture, &completion, MLN_STATUS_OK, "the texture replacement");
   batch = mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   TEST_ASSERT_EQUAL_UINT64(3000, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   expect_texture_color(fixture, replacement, red, "the replacement");
@@ -504,12 +502,10 @@ static void a_retarget_to_the_current_target_renders_nothing(void) {
   );
   finish(fixture, &completion, MLN_STATUS_OK, "the same texture again");
   TEST_ASSERT_TRUE(has_target(fixture));
-  // The fence runs after the replacement. Dumping debug logs publishes no map
-  // update, which would end the wait.
+  // The fence runs after the replacement. It publishes no map update, which
+  // would end the wait.
   mln_test_completion fence = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_dump_render_debug_logs(
-    fixture->map, &fence.descriptor, NULL
-  ));
+  MLN_TEST_OK(mln_test_render_fence(fixture->map, &fence.descriptor));
   finish(fixture, &fence, MLN_STATUS_OK, "the fence");
   mln_render_frame_batch batch = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_test_drain_frame_results(fixture->map, &batch, NULL));
@@ -519,7 +515,7 @@ static void a_retarget_to_the_current_target_renders_nothing(void) {
   release_target(fixture, MLN_STATUS_OK);
   batch = mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   TEST_ASSERT_EQUAL_UINT64(demand.token, result.token);
   TEST_ASSERT_EQUAL_UINT32(
     MLN_RENDER_RESULT_TARGET_NOT_READY, result.disposition
@@ -718,7 +714,7 @@ static mln_status submit_metal_texture(
   const mln_test_completion* completion
 ) {
 #if defined(MLN_FFI_TEST_BACKEND_METAL)
-  const mln_metal_borrowed_texture entry = {.texture = texture};
+  void* const entry = texture;
   const mln_render_target replacement = {
     .size = sizeof(mln_render_target),
     .kind = MLN_RENDER_TARGET_KIND_METAL_BORROWED_TEXTURES,
@@ -960,16 +956,14 @@ static void a_release_finishes_a_waiting_demand(void) {
   MLN_TEST_OK(mln_map_demand_frame(fixture->map, &demand, NULL));
   // The fence runs after the driver evaluated the demand, which then waits.
   mln_test_completion fence = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_dump_render_debug_logs(
-    fixture->map, &fence.descriptor, NULL
-  ));
+  MLN_TEST_OK(mln_test_render_fence(fixture->map, &fence.descriptor));
   finish(fixture, &fence, MLN_STATUS_OK, "the fence");
 
   release_target(fixture, MLN_STATUS_OK);
   const mln_render_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   TEST_ASSERT_EQUAL_UINT64(demand.token, result.token);
   TEST_ASSERT_EQUAL_UINT32(
     MLN_RENDER_RESULT_TARGET_NOT_READY, result.disposition

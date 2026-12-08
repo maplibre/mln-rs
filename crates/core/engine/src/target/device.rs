@@ -784,14 +784,19 @@ impl Device {
         }
     }
 
-    /// Why the device was lost, once the library's WebGPU device is: the
-    /// failure of the sessions that render on it.
+    /// Why the device was lost, once it is: the failure of the sessions that
+    /// render on it. Metal and OpenGL devices, and a browser's WebGPU device,
+    /// never report one.
     #[doc(hidden)]
     #[must_use]
     pub fn lost(&self) -> Option<Error> {
         match *self {
             #[cfg(feature = "webgpu")]
             Device::WebGpu(ref device) => device.lost().map(|message| Error::target_lost(message.to_owned())),
+            #[cfg(has_vulkan)]
+            Device::Vulkan(ref device) => device.lost().map(|message| Error::target_lost(message.to_owned())),
+            #[cfg(has_d3d12)]
+            Device::D3d12(ref device) => device.removed_reason().map(Error::target_lost),
             _ => None,
         }
     }

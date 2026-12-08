@@ -8,12 +8,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use mln_engine::camera::ViewProjection;
 use mln_engine::storage::response::Reason;
 use mln_engine::storage::{ResourceError, Response};
-use mln_runtime::{ErrorKind, GeoJsonSourceOptions, Map, ResourceRequest, ViewportOptions};
+use mln_runtime::{ErrorKind, ImageSourceContent, Map, ResourceRequest, SourceOptions, ViewportOptions};
 use mln_style::bitmap::PremultipliedImage;
-use mln_style::expression::Functions;
 use mln_style::geo::LatLng;
 use mln_style::size::Size;
 use mln_style::types::{ProjectionDefinition, ProjectionType};
+use serde_json::{Value, json};
 
 use crate::support::{EMPTY_STYLE, TestRuntime, map, runtime, wait, wait_err};
 
@@ -38,101 +38,98 @@ fn styled_map() -> (TestRuntime, Map) {
     (runtime, map)
 }
 
+/// A source of the style as the style JSON that the runtime reports.
+fn source_json(map: &Map, id: &str) -> Option<Value> {
+    wait(map.style_source_json(id)).map(|json| serde_json::from_str(&json).unwrap())
+}
+
 #[test]
-fn a_source_reports_its_url_attribution_and_tiles() {
+fn a_source_reports_its_style_json() {
     let (_runtime, map) = styled_map();
-    wait(map.add_style_source_json("remote", r#"{"type":"raster","url":"fixture://tiles.json"}"#));
-    let inline = r#"{"type":"vector","attribution":"Fixture tiles","tiles":["fixture://a/{z}/{x}/{y}.mvt","fixture://b/{z}/{x}/{y}.mvt"]}"#;
+    wait(map.add_style_source_json("remote", r#"{"type":"raster","url":"fixture://tiles.json","volatile":true}"#));
+    let inline = r#"{"type":"raster-dem","attribution":"Fixture tiles","tiles":["fixture://a/{z}/{x}/{y}.png"],"encoding":"custom","redFactor":2,"greenFactor":3,"blueFactor":4,"baseShift":5}"#;
     wait(map.add_style_source_json("inline", inline));
     wait(map.add_style_source_json("geojson", r#"{"type":"geojson","data":"fixture://first.geojson"}"#));
     wait(map.set_geojson_source_url("geojson", "fixture://second.geojson"));
 
-    let remote = wait(map.style_source("remote")).unwrap();
-    assert_eq!((remote.source_type, remote.url.as_deref()), ("raster", Some("fixture://tiles.json")));
-    assert!(remote.tiles.is_none() && remote.attribution.is_none());
-    assert_eq!(remote.tile_size, Some(512));
-
-    let inline = wait(map.style_source("inline")).unwrap();
-    assert_eq!((inline.url.as_deref(), inline.attribution.as_deref()), (None, Some("Fixture tiles")));
-    assert_eq!(inline.tiles.unwrap().urls, ["fixture://a/{z}/{x}/{y}.mvt", "fixture://b/{z}/{x}/{y}.mvt"]);
-    assert!(inline.vector_encoding.is_some());
-
-    assert_eq!(wait(map.style_source("geojson")).unwrap().url.as_deref(), Some("fixture://second.geojson"));
-    assert!(wait(map.style_source("missing")).is_none());
-}
-
-#[test]
-fn a_geojson_source_reports_the_options_its_data_needs() {
-    let (_runtime, map) = styled_map();
-    let clustered = r#"{"type":"geojson","data":{"type":"FeatureCollection","features":[]},"minzoom":3,"maxzoom":12,"buffer":64,"tolerance":0.5,"cluster":true,"clusterRadius":40,"clusterMaxZoom":10,"clusterMinPoints":3,"clusterProperties":{"total":["+",["get","weight"]]}}"#;
-    wait(map.add_style_source_json("clustered", clustered));
-    let options = wait(map.style_source("clustered")).unwrap().geojson.unwrap();
-    assert_eq!((options.min_zoom, options.max_zoom, options.buffer, options.cluster_radius), (3, 12, 64, 40));
-    assert_eq!((options.cluster_max_zoom, options.cluster_min_points, options.cluster), (10, 3, true));
-    let properties = options.cluster_properties.clone().unwrap();
-    assert!(properties.contains("\"total\""), "{properties}");
-
-    // The reported properties parse back into the same expressions.
-    let wrapper = format!(r#"{{"type":"geojson","data":"fixture://copy.geojson","clusterProperties":{properties}}}"#);
-    wait(map.add_style_source_json("copy", wrapper));
-    let copy = wait(map.style_source("copy")).unwrap().geojson.unwrap();
-    assert_eq!(copy.cluster_properties, options.cluster_properties);
-
-    // The same options add a source of their own.
-    wait(map.add_geojson_source("added", options.clone()));
-    assert_eq!(wait(map.style_source("added")).unwrap().geojson, Some(options));
-    assert!(wait(map.style_source("clustered")).unwrap().vector_encoding.is_none());
-}
-
-#[test]
-fn a_geojson_source_keeps_its_attribution_through_new_data() {
-    let (_runtime, map) = styled_map();
-    let options =
-        GeoJsonSourceOptions { attribution: Some("Fixture data".to_owned()), ..GeoJsonSourceOptions::default() };
-    wait(map.add_geojson_source("attributed", options));
-    wait(map.set_geojson_source_data("attributed", r#"{"type":"Point","coordinates":[0,0]}"#));
-    assert_eq!(wait(map.style_source("attributed")).unwrap().attribution.as_deref(), Some("Fixture data"));
-    let error = wait_err(map.add_geojson_source("attributed", GeoJsonSourceOptions::default()));
     assert_eq!(
-        (error.kind, error.message.as_str()),
-        (ErrorKind::AlreadyExists, "source \"attributed\" already exists")
+        source_json(&map, "remote").unwrap(),
+        json!({"type": "raster", "url": "fixture://tiles.json", "tileSize": 512, "volatile": true})
+    );
+    assert_eq!(
+        source_json(&map, "inline").unwrap(),
+        json!({
+            "type": "raster-dem", "tiles": ["fixture://a/{z}/{x}/{y}.png"], "attribution": "Fixture tiles",
+            "encoding": "custom", "redFactor": 2.0, "greenFactor": 3.0, "blueFactor": 4.0, "baseShift": 5.0,
+            "tileSize": 512
+        })
+    );
+    assert_eq!(source_json(&map, "geojson").unwrap()["data"], "fixture://second.geojson");
+    assert_eq!(source_json(&map, "missing"), None);
+
+    // Every source reports the same JSON in the list, in style order.
+    let listed: Value = serde_json::from_str(&wait(map.style_sources_json())).unwrap();
+    let ids: Vec<_> = listed.as_object().unwrap().keys().cloned().collect();
+    assert_eq!(ids, ["remote", "inline", "geojson"]);
+    for id in ids {
+        assert_eq!(Some(&listed[&id]), source_json(&map, &id).as_ref(), "{id}");
+    }
+}
+
+#[test]
+fn a_geojson_source_reports_json_that_adds_the_same_source() {
+    let (_runtime, map) = styled_map();
+    let clustered = r#"{"type":"geojson","data":{"type":"FeatureCollection","features":[]},"minzoom":3,"maxzoom":12,"buffer":64,"tolerance":0.5,"cluster":true,"clusterRadius":40,"clusterMaxZoom":10,"clusterMinPoints":3,"clusterProperties":{"total":["+",["get","weight"]]},"attribution":"Fixture data"}"#;
+    wait(map.add_style_source_json("clustered", clustered));
+    let reported = source_json(&map, "clustered").unwrap();
+    assert_eq!(
+        (&reported["minzoom"], &reported["maxzoom"], &reported["clusterMinPoints"]),
+        (&json!(3), &json!(12), &json!(3))
+    );
+    assert!(reported["clusterProperties"]["total"].is_array(), "{reported}");
+
+    wait(map.add_style_source_json("copy", reported.to_string()));
+    assert_eq!(source_json(&map, "copy").unwrap(), reported);
+
+    // Data the API sets replaces the style's, which the JSON then reports as
+    // an empty collection, and keeps the attribution.
+    wait(map.set_geojson_source_data("clustered", point_collection("set")));
+    let replaced = source_json(&map, "clustered").unwrap();
+    assert_eq!(
+        (&replaced["data"], &replaced["attribution"]),
+        (&json!({"type": "FeatureCollection", "features": []}), &json!("Fixture data"))
     );
 }
 
 #[test]
-fn a_geojson_source_checks_its_options() {
+fn source_options_change_together_or_not_at_all() {
     let (_runtime, map) = styled_map();
-    let refused = |options: GeoJsonSourceOptions| {
-        let error = map.add_geojson_source("refused", options).unwrap_err();
-        assert_eq!(error.kind, ErrorKind::InvalidArgument, "{}", error.message);
-        error.message
-    };
-    let defaults = GeoJsonSourceOptions::default;
-    assert!(refused(GeoJsonSourceOptions { max_zoom: 25, ..defaults() }).contains("[0, 24]"));
-    assert!(refused(GeoJsonSourceOptions { cluster_max_zoom: 31, ..defaults() }).contains("[0, 30]"));
-    assert!(refused(GeoJsonSourceOptions { min_zoom: 10, max_zoom: 4, ..defaults() }).contains("min_zoom"));
-    assert!(refused(GeoJsonSourceOptions { tolerance: f64::NAN, ..defaults() }).contains("tolerance"));
-    assert!(refused(GeoJsonSourceOptions { buffer: 513, ..defaults() }).contains("512"));
-    assert!(refused(GeoJsonSourceOptions { cluster_radius: 4096, ..defaults() }).contains("4095"));
-    let limits =
-        GeoJsonSourceOptions { max_zoom: 24, cluster_max_zoom: 30, buffer: 512, cluster_radius: 4095, ..defaults() };
-    wait(map.add_geojson_source("limits", limits));
+    wait(map.add_style_source_json("points", EMPTY_GEOJSON_SOURCE));
+    wait(map.add_style_source_json("raster", r#"{"type":"raster","tiles":["fixture://{z}/{x}/{y}.png"]}"#));
+    let both = SourceOptions { volatile: Some(true), synchronous_tiling: Some(true) };
 
-    // Cluster properties parse on the runtime's thread.
-    let plain = GeoJsonSourceOptions { cluster_properties: Some(r#"{"total":5}"#.to_owned()), ..defaults() };
-    assert!(plain.check_cluster_properties(&Functions::with_builtins()).is_err());
-    let error = wait_err(map.add_geojson_source("plain", plain));
-    assert_eq!(error.kind, ErrorKind::InvalidArgument, "{}", error.message);
-    assert!(wait(map.style_source("plain")).is_none());
+    wait(map.set_style_source_options("points", both));
+    let points = source_json(&map, "points").unwrap();
+    assert_eq!((&points["volatile"], &points["synchronousUpdate"]), (&json!(true), &json!(true)));
+
+    let refused = wait_err(map.set_style_source_options("raster", both));
+    assert_eq!(
+        (refused.kind, refused.message.as_str()),
+        (ErrorKind::InvalidArgument, "source \"raster\" is not a GeoJSON source")
+    );
+    assert_eq!(source_json(&map, "raster").unwrap().get("volatile"), None);
+    wait(map.set_style_source_options("raster", SourceOptions { volatile: Some(true), ..SourceOptions::default() }));
+    assert_eq!(source_json(&map, "raster").unwrap()["volatile"], true);
+    let missing = wait_err(map.set_style_source_options("missing", both));
+    assert_eq!(missing.kind, ErrorKind::NotFound);
 }
 
 #[test]
 fn geojson_data_checks_its_source_and_its_options() {
     let (_runtime, map) = styled_map();
-    wait(map.add_geojson_source("plain", GeoJsonSourceOptions::default()));
-    wait(
-        map.add_geojson_source("clustered", GeoJsonSourceOptions { cluster: true, ..GeoJsonSourceOptions::default() }),
-    );
+    wait(map.add_style_source_json("plain", EMPTY_GEOJSON_SOURCE));
+    let clustered = r#"{"type":"geojson","data":{"type":"FeatureCollection","features":[]},"cluster":true}"#;
+    wait(map.add_style_source_json("clustered", clustered));
     wait(map.set_geojson_source_data("clustered", point_collection("kept")));
 
     let refused = |source: &str, data: &str| {
@@ -159,14 +156,12 @@ fn geojson_data_checks_its_source_and_its_options() {
     wait(map.add_style_source_json("raster", r#"{"type":"raster","tiles":["fixture://{z}/{x}/{y}.png"]}"#));
     let raster = wait_err(map.set_geojson_source_data("raster", point_collection("lost")));
     assert_eq!(raster.message, "source \"raster\" is not a GeoJSON source");
-    let tiling = wait_err(map.set_geojson_source_synchronous_tiling("raster", true));
-    assert_eq!(tiling.kind, ErrorKind::InvalidArgument);
 }
 
 #[test]
 fn only_the_newest_waiting_geojson_data_follows_the_data_being_built() {
     let (_runtime, map) = styled_map();
-    wait(map.add_geojson_source("points", GeoJsonSourceOptions::default()));
+    wait(map.add_style_source_json("points", EMPTY_GEOJSON_SOURCE));
     let first = map.set_geojson_source_data("points", point_collection("first")).unwrap();
     let middle = map.set_geojson_source_data("points", point_collection("middle")).unwrap();
     let last = map.set_geojson_source_data("points", point_collection("last")).unwrap();
@@ -190,8 +185,11 @@ fn only_the_newest_waiting_geojson_data_follows_the_data_being_built() {
 #[test]
 fn synchronous_tiling_installs_data_before_the_next_command() {
     let (_runtime, map) = styled_map();
-    wait(map.add_geojson_source("points", GeoJsonSourceOptions::default()));
-    wait(map.set_geojson_source_synchronous_tiling("points", true));
+    wait(map.add_style_source_json("points", EMPTY_GEOJSON_SOURCE));
+    wait(map.set_style_source_options(
+        "points",
+        SourceOptions { synchronous_tiling: Some(true), ..SourceOptions::default() },
+    ));
     let installed = Arc::new(AtomicUsize::new(0));
     let seen = Arc::clone(&installed);
     map.set_geojson_source_data("points", point_collection("now")).unwrap().on_complete(move |result| {
@@ -199,7 +197,7 @@ fn synchronous_tiling_installs_data_before_the_next_command() {
         seen.fetch_add(1, Ordering::SeqCst);
     });
     // A query after the data sees it completed, since nothing waited.
-    wait(map.style_sources());
+    wait(map.style_sources_json());
     assert_eq!(installed.load(Ordering::SeqCst), 1);
 }
 
@@ -215,22 +213,27 @@ fn corners(offset: f64) -> [LatLng; 4] {
 #[test]
 fn image_sources_take_corners_images_and_urls() {
     let (_runtime, map) = styled_map();
-    wait(map.add_image_source("inline-image", corners(0.0), image(2, 2)));
-    assert_eq!(wait(map.style_source("inline-image")).unwrap().source_type, "image");
-    assert_eq!(wait(map.image_source_coordinates("inline-image")), corners(0.0));
-    wait(map.set_image_source_coordinates("inline-image", corners(4.0)));
-    assert_eq!(wait(map.image_source_coordinates("inline-image")), corners(4.0));
-    wait(map.set_image_source_image("inline-image", image(1, 1)));
-    wait(map.set_image_source_url("inline-image", "fixture://image.png"));
-    assert_eq!(wait(map.style_source("inline-image")).unwrap().url.as_deref(), Some("fixture://image.png"));
+    let coordinates =
+        |offset: f64| json!([[2.0 + offset, 1.0], [3.0 + offset, 1.0], [3.0 + offset, 0.0], [2.0 + offset, 0.0]]);
+    let source = json!({"type": "image", "coordinates": coordinates(0.0)});
+    wait(map.add_style_source_json("image", source.to_string()));
+    assert_eq!(source_json(&map, "image").unwrap(), source);
+
+    let url = || Some(ImageSourceContent::Url("fixture://image.png".to_owned()));
+    wait(map.update_image_source("image", Some(corners(4.0)), url()));
+    let moved = json!({"type": "image", "url": "fixture://image.png", "coordinates": coordinates(4.0)});
+    assert_eq!(source_json(&map, "image").unwrap(), moved);
+    // An image replaces the URL, and the corners stay.
+    wait(map.update_image_source("image", None, Some(ImageSourceContent::Image(image(1, 1)))));
+    assert_eq!(source_json(&map, "image").unwrap(), json!({"type": "image", "coordinates": coordinates(4.0)}));
 
     wait(map.add_style_source_json("geojson", EMPTY_GEOJSON_SOURCE));
-    let wrong = wait_err(map.set_image_source_coordinates("geojson", corners(0.0)));
+    let wrong = wait_err(map.update_image_source("geojson", Some(corners(0.0)), url()));
     assert_eq!(
         (wrong.kind, wrong.message.as_str()),
         (ErrorKind::InvalidArgument, "source \"geojson\" is not an image source")
     );
-    assert_eq!(wait_err(map.image_source_coordinates("missing")).kind, ErrorKind::NotFound);
+    assert_eq!(wait_err(map.update_image_source("missing", None, None)).kind, ErrorKind::NotFound);
 }
 
 #[test]
@@ -243,10 +246,9 @@ fn layers_move_below_their_before_layer() {
     wait(map.move_style_layer("paper", Some("paper".to_owned())));
     let ids: Vec<_> = wait(map.style_layers()).into_iter().map(|layer| layer.id).collect();
     assert_eq!(ids, ["dots", "paper"]);
-    let dots = wait(map.style_layer("dots")).unwrap();
+    let [dots, paper] = <[_; 2]>::try_from(wait(map.style_layers())).unwrap();
     assert_eq!((dots.layer_type, dots.source_id.as_deref(), dots.visible), ("circle", Some("points"), true));
     assert_eq!((dots.source_layer, dots.min_zoom, dots.max_zoom), (None, None, None));
-    let paper = wait(map.style_layer("paper")).unwrap();
     assert_eq!(paper.source_id, None);
     let missing = wait_err(map.move_style_layer("dots", Some("absent".to_owned())));
     assert_eq!(missing.message, "before_layer_id \"absent\" does not exist");

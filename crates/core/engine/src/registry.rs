@@ -27,7 +27,7 @@ use crate::placement::{DynamicPlacement, ErasedPlacement, Placement, participant
 use crate::render::shared_targets::Router;
 use crate::source::dynamic::DynamicSourceType;
 use crate::source::erased::{self, ErasedSourceType};
-use crate::source::{SourceSummary, SourceType, kind};
+use crate::source::{SourceType, kind};
 
 /// Makes a renderer's participant of a placing layer type.
 #[derive(Clone, Copy)]
@@ -388,13 +388,6 @@ impl Registry {
     #[must_use]
     pub fn source_attribution(&self, source: &Source) -> Option<String> {
         self.source_type(source.info().name)?.attribution(source)
-    }
-
-    /// What `source` reports about itself, as its type says: nothing for a
-    /// type the registry lacks.
-    #[must_use]
-    pub fn source_summary(&self, source: &Source) -> SourceSummary {
-        self.source_type(source.info().name).map(|source_type| source_type.summary(source)).unwrap_or_default()
     }
 }
 

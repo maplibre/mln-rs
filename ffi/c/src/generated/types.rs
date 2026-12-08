@@ -50,6 +50,23 @@ pub const MLN_RENDER_BACKEND_FLAG_D3D12: mln_render_backend_flag = 16;
 pub type mln_render_backend_flag = u32;
 /// A set of mln_render_backend_flag bits.
 pub type mln_render_backend_flags = u32;
+pub const MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL: mln_open_gl_context_provider_flag = 1;
+pub const MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL: mln_open_gl_context_provider_flag = 2;
+pub const MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WEB_GL: mln_open_gl_context_provider_flag = 4;
+/// An OpenGL context platform, as a bit in a set.
+pub type mln_open_gl_context_provider_flag = u32;
+/// A set of mln_open_gl_context_provider_flag bits.
+pub type mln_open_gl_context_provider_flags = u32;
+/// What this build of the library renders with.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_library_capabilities {
+    pub size: u32,
+    /// The render backends that this build draws with.
+    pub render_backends: mln_render_backend_flags,
+    /// The OpenGL context platforms that this build's OpenGL devices use.
+    pub open_gl_context_providers: mln_open_gl_context_provider_flags,
+}
 pub const MLN_RENDER_BACKEND_METAL: mln_render_backend = 1;
 pub const MLN_RENDER_BACKEND_VULKAN: mln_render_backend = 2;
 pub const MLN_RENDER_BACKEND_OPEN_GL: mln_render_backend = 3;
@@ -66,30 +83,68 @@ pub type mln_render_backend = u32;
 pub type mln_runtime = u64;
 /// A map, with its style and camera.
 pub type mln_map = u64;
-/// A gesture recognizer that moves a map's camera.
+/** A gesture recognizer that moves a map's camera.
+
+ A glide that it started keeps going after you dispose of it.*/
 pub type mln_gesture_recognizer = u64;
 /// A parsed style expression.
 pub type mln_style_expression = u64;
-/// A GPU, and the queue that maps attached to it share.
+/** A GPU, and the queue that maps attached to it share.
+
+ Render sessions on the device keep using it after you dispose of it, until
+ they detach or their release finishes.
+
+ When the GPU loses a Vulkan device or removes a D3D12 device, the sessions
+ on it fail with MLN_STATUS_TARGET_LOST, and it renders nothing again: dispose
+ of it, and attach the maps on a new one.
+
+ Lifetimes:
+ The library destroys a device of its own once you dispose of it and no
+ session uses it. Destroy the Vulkan objects that you created with its
+ context, such as images, before then. A device that wraps yours releases its
+ queue lock then.*/
 pub type mln_gpu_device = u64;
 /// A camera view for converting between screen points and coordinates.
 pub type mln_map_projection = u64;
-/// A resource load that a resource provider answers.
+/** A resource load that a resource provider answers.
+
+ Disposing of a request without an answer fails it with
+ MLN_RESOURCE_ERROR_REASON_OTHER.*/
 pub type mln_resource_request = u64;
-/// A network request that a resource transform answers with its changes.
+/** A network request that a resource transform answers with its changes.
+
+ Disposing of a request without an answer fails it with
+ MLN_RESOURCE_ERROR_REASON_OTHER.*/
 pub type mln_resource_transform_request = u64;
-/// A rendered frame that the caller holds to read or show.
+/** A rendered frame that the caller holds to read or show.
+
+ Give it back with mln_acquired_frame_release() once your GPU's reads are
+ done. Disposing of it instead gives it up without saying when your GPU stops
+ reading it, so the map never renders into its texture again, even when
+ mln_map_set_target() gives it the texture again, until
+ mln_map_release_target() releases the ring. A view that is open on the frame
+ keeps the frame's sync objects in place until it ends.*/
 pub type mln_acquired_frame = u64;
 /// The frame results that mln_map_drain_frame_results() took.
 pub type mln_render_frame_batch = u64;
-/// A queue that holds callback calls until the caller dispatches them.
+/** A queue that holds callback calls until the caller dispatches them.
+
+ Once you dispose of it, the calls in it, and any that registrations would
+ add later, never run.*/
 pub type mln_delivery_queue = u64;
-/// A builder that collects style and rendering registrations for a registry.
+/** A builder that collects style and rendering registrations for a registry.
+
+ Dispose of it even after mln_registry_builder_build() succeeds.*/
 pub type mln_registry_builder = u64;
 /** An immutable registry of layer types, source types, expression functions,
- and projections.*/
+ and projections.
+
+ Runtimes created with the registry keep their own reference to it, and keep
+ running after you dispose of it.*/
 pub type mln_registry = u64;
-/// A tile fetch request that a plugin source answers.
+/** A tile fetch request that a plugin source answers.
+
+ Disposing of a request without an answer fails the tile load.*/
 pub type mln_tile_request = u64;
 /** A range of bytes, such as UTF-8 text.
 
@@ -302,7 +357,7 @@ pub const MLN_RUNTIME_EVENT_MAP_SPRITE_ERROR: mln_runtime_event_type = 24;
  Only maps in MLN_MAP_MODE_CONTINUOUS raise
  MLN_RUNTIME_EVENT_MAP_LOADING_FINISHED, MLN_RUNTIME_EVENT_MAP_IDLE, and the
  render frame and render map events. Offline region events come only for the
- regions and types that mln_runtime_set_offline_region_observed() selects.*/
+ regions and types that an mln_offline_region_update selects.*/
 pub type mln_runtime_event_type = u32;
 pub const MLN_RUNTIME_EVENT_FLAG_NONE: mln_runtime_event_flag = 0;
 pub const MLN_RUNTIME_EVENT_FLAG_MAP_CAMERA_WILL_CHANGE: mln_runtime_event_flag = 2;
@@ -444,6 +499,9 @@ pub const MLN_RESOURCE_RESPONSE_STATUS_ERROR: mln_resource_response_status = 1;
 pub const MLN_RESOURCE_RESPONSE_STATUS_NO_CONTENT: mln_resource_response_status = 2;
 /// The earlier copy that the request's `prior_` fields describe is current.
 pub const MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED: mln_resource_response_status = 3;
+/** Hands the request back to the library to load as usual. The response's
+ other members don't matter.*/
+pub const MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH: mln_resource_response_status = 4;
 /// The outcome of a resource request.
 pub type mln_resource_response_status = u32;
 /// A reason that no other value names.
@@ -458,6 +516,18 @@ pub const MLN_RESOURCE_ERROR_REASON_CONNECTION: mln_resource_error_reason = 3;
 pub const MLN_RESOURCE_ERROR_REASON_RATE_LIMIT: mln_resource_error_reason = 4;
 /// Why a resource request failed.
 pub type mln_resource_error_reason = u32;
+/// Whether the library may use the network, and how it decides.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_network_state {
+    pub size: u32,
+    pub mode: mln_network_mode,
+    /** Whether the library may use the network now. In
+ MLN_NETWORK_MODE_AUTOMATIC this follows the latest operating-system
+ reachability observation while a runtime is alive, and is
+ MLN_NETWORK_STATUS_ONLINE otherwise.*/
+    pub status: mln_network_status,
+}
 /// Options for mln_runtime_create().
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -693,8 +763,8 @@ pub struct mln_http_header {
 
  The request waits until you answer with
  mln_resource_transform_request_complete() or
- mln_resource_transform_request_fail(). Releasing `request` without an answer
- fails the request. You can answer now or later, from any thread.
+ mln_resource_transform_request_fail(). Disposing of `request` without an
+ answer fails the request. You can answer now or later, from any thread.
 
  The library calls the transform before every attempt to send a request: the
  first, each retry, and each check of a cached copy with its server. `url` is
@@ -783,11 +853,8 @@ pub type mln_resource_request_fields = u32;
 pub struct mln_resource_request_info {
     pub size: u32,
     pub fields: mln_resource_request_fields,
-    /// The URL as the style names it.
+    /// The URL to load, before any resource transform. Routes match this URL.
     pub requested_url: mln_buffer_view,
-    /** The URL to load, after the library expands any shorthand in
- `requested_url` and before any resource transform. Routes match this URL.*/
-    pub resolved_url: mln_buffer_view,
     pub kind: mln_resource_kind,
     pub loading_method: mln_resource_loading_method,
     pub priority: mln_resource_priority,
@@ -840,9 +907,9 @@ pub struct mln_resource_response {
 }
 /** Serves a network request in place of the library.
 
- Answer with mln_resource_request_complete(), or hand the request back to the
- library with mln_resource_request_pass_through(). Either can come now or
- later, from any thread. A request released without an answer fails.
+ Answer with mln_resource_request_complete(), now or later, from any thread.
+ MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH hands the request back to the
+ library. A request disposed of without an answer fails.
 
  Lifetimes:
  `request` and the data it points to stay valid until the callback returns.
@@ -856,8 +923,8 @@ pub type mln_resource_provider_callback = ::core::option::Option<
 >;
 /** Reports that the library no longer needs a resource request.
 
- The request no longer accepts an answer, so stop working on it and release
- it.
+ The request no longer accepts an answer, so stop working on it and dispose
+ of it.
 
  Lifetimes:
  The callback borrows `handle` from its owner.*/
@@ -923,31 +990,12 @@ pub const MLN_CAMERA_FIT_OPTION_MAX_ZOOM: mln_camera_fit_option_field = 16;
 pub type mln_camera_fit_option_field = u32;
 /// A set of mln_camera_fit_option_field bits.
 pub type mln_camera_fit_option_fields = u32;
-pub const MLN_BOUND_OPTION_BOUNDS: mln_bound_option_field = 1;
-pub const MLN_BOUND_OPTION_MIN_ZOOM: mln_bound_option_field = 2;
-pub const MLN_BOUND_OPTION_MAX_ZOOM: mln_bound_option_field = 4;
-pub const MLN_BOUND_OPTION_MIN_PITCH: mln_bound_option_field = 8;
-pub const MLN_BOUND_OPTION_MAX_PITCH: mln_bound_option_field = 16;
-/** Removes the area that limits the camera's center. It can't be combined
- with MLN_BOUND_OPTION_BOUNDS.*/
-pub const MLN_BOUND_OPTION_UNBOUNDED: mln_bound_option_field = 32;
-/// The fields that mln_bound_options sets.
-pub type mln_bound_option_field = u32;
-/// A set of mln_bound_option_field bits.
-pub type mln_bound_option_fields = u32;
 pub const MLN_FREE_CAMERA_OPTION_POSITION: mln_free_camera_option_field = 1;
 pub const MLN_FREE_CAMERA_OPTION_ORIENTATION: mln_free_camera_option_field = 2;
 /// The fields that mln_free_camera_options sets.
 pub type mln_free_camera_option_field = u32;
 /// A set of mln_free_camera_option_field bits.
 pub type mln_free_camera_option_fields = u32;
-pub const MLN_PROJECTION_MODE_OPTION_AXONOMETRIC: mln_projection_mode_option_field = 1;
-pub const MLN_PROJECTION_MODE_OPTION_X_SKEW: mln_projection_mode_option_field = 2;
-pub const MLN_PROJECTION_MODE_OPTION_Y_SKEW: mln_projection_mode_option_field = 4;
-/// The fields that mln_projection_mode_options sets.
-pub type mln_projection_mode_option_field = u32;
-/// A set of mln_projection_mode_option_field bits.
-pub type mln_projection_mode_option_fields = u32;
 pub const MLN_NORTH_ORIENTATION_UP: mln_north_orientation = 0;
 pub const MLN_NORTH_ORIENTATION_RIGHT: mln_north_orientation = 1;
 pub const MLN_NORTH_ORIENTATION_DOWN: mln_north_orientation = 2;
@@ -960,35 +1008,16 @@ pub const MLN_CONSTRAIN_MODE_NONE: mln_constrain_mode = 0;
 pub const MLN_CONSTRAIN_MODE_HEIGHT_ONLY: mln_constrain_mode = 1;
 /// Keeps the world filling the view in both directions.
 pub const MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT: mln_constrain_mode = 2;
-/// Keeps the whole view inside the bounds from mln_map_set_bounds().
+/// Keeps the whole view inside the bounds from mln_map_set_options().
 pub const MLN_CONSTRAIN_MODE_SCREEN: mln_constrain_mode = 3;
 /// How the map keeps the camera within the world or within its bounds.
 pub type mln_constrain_mode = u32;
-pub const MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION: mln_map_viewport_option_field = 1;
-pub const MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE: mln_map_viewport_option_field = 2;
-pub const MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET: mln_map_viewport_option_field = 4;
-pub const MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND: mln_map_viewport_option_field = 8;
-pub const MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING: mln_map_viewport_option_field = 16;
-/// The fields that mln_map_viewport_options sets.
-pub type mln_map_viewport_option_field = u32;
-/// A set of mln_map_viewport_option_field bits.
-pub type mln_map_viewport_option_fields = u32;
 /// Uses the most detail at the center of the screen.
 pub const MLN_TILE_LOD_MODE_DEFAULT: mln_tile_lod_mode = 0;
 /// Uses the most detail closest to the camera.
 pub const MLN_TILE_LOD_MODE_DISTANCE: mln_tile_lod_mode = 1;
 /// How the map picks the level of detail of its tiles.
 pub type mln_tile_lod_mode = u32;
-pub const MLN_MAP_TILE_OPTION_PREFETCH_ZOOM_DELTA: mln_map_tile_option_field = 1;
-pub const MLN_MAP_TILE_OPTION_LOD_MIN_RADIUS: mln_map_tile_option_field = 2;
-pub const MLN_MAP_TILE_OPTION_LOD_SCALE: mln_map_tile_option_field = 4;
-pub const MLN_MAP_TILE_OPTION_LOD_PITCH_THRESHOLD: mln_map_tile_option_field = 8;
-pub const MLN_MAP_TILE_OPTION_LOD_ZOOM_SHIFT: mln_map_tile_option_field = 16;
-pub const MLN_MAP_TILE_OPTION_LOD_MODE: mln_map_tile_option_field = 32;
-/// The fields that mln_map_tile_options sets.
-pub type mln_map_tile_option_field = u32;
-/// A set of mln_map_tile_option_field bits.
-pub type mln_map_tile_option_fields = u32;
 /// Renders whenever the map changes.
 pub const MLN_MAP_MODE_CONTINUOUS: mln_map_mode = 0;
 /// Renders only when mln_map_request_still_image() asks for an image.
@@ -1019,22 +1048,22 @@ pub struct mln_logical_size {
     pub width: u32,
     pub height: u32,
 }
-pub const MLN_MAP_OPTION_EVENT_MASK: mln_map_option_field = 1;
-pub const MLN_MAP_OPTION_TILE_CACHE_ENABLED: mln_map_option_field = 2;
-pub const MLN_MAP_OPTION_SYSTEM_FONTS_ENABLED: mln_map_option_field = 4;
-pub const MLN_MAP_OPTION_LOCAL_IDEOGRAPHS_ENABLED: mln_map_option_field = 8;
-pub const MLN_MAP_OPTION_TERRAIN_SKIRT_LENGTH: mln_map_option_field = 16;
-pub const MLN_MAP_OPTION_TERRAIN_DRAPE_MEMORY_LIMIT: mln_map_option_field = 32;
-/// The fields that mln_map_options sets.
-pub type mln_map_option_field = u32;
-/// A set of mln_map_option_field bits.
-pub type mln_map_option_fields = u32;
+pub const MLN_MAP_CREATE_OPTION_EVENT_MASK: mln_map_create_option_field = 1;
+pub const MLN_MAP_CREATE_OPTION_TILE_CACHE_ENABLED: mln_map_create_option_field = 2;
+pub const MLN_MAP_CREATE_OPTION_SYSTEM_FONTS_ENABLED: mln_map_create_option_field = 4;
+pub const MLN_MAP_CREATE_OPTION_LOCAL_IDEOGRAPHS_ENABLED: mln_map_create_option_field = 8;
+pub const MLN_MAP_CREATE_OPTION_TERRAIN_SKIRT_LENGTH: mln_map_create_option_field = 16;
+pub const MLN_MAP_CREATE_OPTION_TERRAIN_DRAPE_MEMORY_LIMIT: mln_map_create_option_field = 32;
+/// The fields that mln_map_create_options sets.
+pub type mln_map_create_option_field = u32;
+/// A set of mln_map_create_option_field bits.
+pub type mln_map_create_option_fields = u32;
 /// Options for mln_runtime_create_map().
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_map_options {
+pub struct mln_map_create_options {
     pub size: u32,
-    pub fields: mln_map_option_fields,
+    pub fields: mln_map_create_option_fields,
     /** The map's first size, and its scale factor. The map renders at its scale
  factor, and mln_map_resize() changes both.*/
     pub initial_extent: mln_logical_extent,
@@ -1164,11 +1193,10 @@ pub struct mln_unit_bezier {
 }
 /// The camera finished the change.
 pub const MLN_CAMERA_TRANSITION_OUTCOME_COMPLETED: mln_camera_transition_outcome = 0;
-/** mln_map_cancel_camera_transitions(),
- mln_map_cancel_camera_transitions_with_id(), a gesture that a gesture
- recognizer begins or cancels, mln_map_set_free_camera_options(), or a
- resize that moved the camera back inside its bounds stopped the change. A
- command that fails before it moves the camera also reports this.*/
+/** mln_map_cancel_camera_transitions(), a gesture that a gesture recognizer
+ begins or cancels, mln_map_set_free_camera_options(), or a resize that
+ moved the camera back inside its bounds stopped the change. A command that
+ fails before it moves the camera also reports this.*/
 pub const MLN_CAMERA_TRANSITION_OUTCOME_CANCELLED: mln_camera_transition_outcome = 1;
 /// The map closed before the change ended.
 pub const MLN_CAMERA_TRANSITION_OUTCOME_CLOSED: mln_camera_transition_outcome = 2;
@@ -1235,8 +1263,8 @@ pub struct mln_animation_options {
  Other animations ignore it.*/
     pub max_duration_ms: f64,
     pub easing: mln_unit_bezier,
-    /** An ID that mln_map_cancel_camera_transitions_with_id() cancels the change
- by. Several changes can share one.*/
+    /** An ID that mln_map_cancel_camera_transitions() cancels the change by.
+ Several changes can share one.*/
     pub transition_id: u64,
     pub end_handler: mln_camera_transition_handler,
 }
@@ -1315,8 +1343,7 @@ pub struct mln_camera_fit_options {
  fill the view. Without it, the map's maximum zoom.*/
     pub max_zoom: f64,
 }
-/** A camera change that fits an area, for mln_map_fit_camera_to_lat_lng_bounds()
- and the other fit commands.
+/** A camera change that fits an area, for mln_map_fit_camera().
 
  Animations of the padding, bearing, and pitch that `fit` doesn't set keep
  running, unless the change's center stops them, as
@@ -1432,24 +1459,40 @@ pub struct mln_lat_lng_bounds {
     pub southwest: mln_lat_lng,
     pub northeast: mln_lat_lng,
 }
-/// Limits on the camera, for mln_map_set_bounds().
+pub const MLN_CAMERA_FIT_AREA_KIND_BOUNDS: mln_camera_fit_area_kind = 1;
+pub const MLN_CAMERA_FIT_AREA_KIND_COORDINATES: mln_camera_fit_area_kind = 2;
+pub const MLN_CAMERA_FIT_AREA_KIND_GEOMETRY_JSON: mln_camera_fit_area_kind = 3;
+/// The kind of an mln_camera_fit_area.
+pub type mln_camera_fit_area_kind = u32;
+/// Coordinates that a camera fits around.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_bound_options {
-    pub size: u32,
-    pub fields: mln_bound_option_fields,
-    /// The area that the camera's center stays within.
+pub struct mln_camera_fit_coordinates {
+    /// At least one coordinate.
+    pub coordinates: *const mln_lat_lng,
+    pub coordinate_count: usize,
+}
+/// The bounds, coordinates, or geometry of each kind of area to fit.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_camera_fit_area_data {
     pub bounds: mln_lat_lng_bounds,
-    pub min_zoom: f64,
-    pub max_zoom: f64,
-    /// The lowest pitch, in degrees.
-    pub min_pitch: f64,
-    /// The highest pitch, in degrees.
-    pub max_pitch: f64,
+    pub coordinates: mln_camera_fit_coordinates,
+    /// A GeoJSON geometry object with at least one coordinate, not a feature.
+    pub geometry_json: mln_buffer_view,
+}
+/** An area for a camera to fit, for mln_map_camera_for_area() and
+ mln_map_fit_camera().*/
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_camera_fit_area {
+    pub size: u32,
+    pub kind: mln_camera_fit_area_kind,
+    pub data: mln_camera_fit_area_data,
 }
 /** All the limits on a map's camera.
 
- Its members mean the same as those of mln_bound_options.*/
+ Its members mean the same as those of mln_map_options.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_camera_bounds {
@@ -1465,14 +1508,22 @@ pub struct mln_camera_bounds {
     /// The highest pitch, in degrees.
     pub max_pitch: f64,
 }
-/// An offline region that covers a rectangle of the map.
+/// The area that an offline region covers.
 #[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_offline_tile_pyramid_region_definition {
+#[derive(Copy, Clone)]
+pub union mln_offline_region_shape {
+    pub bounds: mln_lat_lng_bounds,
+    /// A GeoJSON geometry object with at least one coordinate.
+    pub geometry: mln_buffer_view,
+}
+/// The area, zoom range, and style that an offline region covers.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_offline_region_definition {
+    pub size: u32,
     /** The style whose resources the region holds. Maps use the region when they
  load the same style URL.*/
     pub style_url: mln_buffer_view,
-    pub bounds: mln_lat_lng_bounds,
     pub min_zoom: f64,
     /// INFINITY covers every zoom level that the style's sources have.
     pub max_zoom: f64,
@@ -1480,35 +1531,8 @@ pub struct mln_offline_tile_pyramid_region_definition {
     pub pixel_ratio: f32,
     /// Whether the region holds the glyphs of CJK ideographs.
     pub include_ideographs: bool,
-}
-/** An offline region that covers a GeoJSON geometry.
-
- The members other than `geometry` mean the same as those of
- mln_offline_tile_pyramid_region_definition.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_offline_geometry_region_definition {
-    pub style_url: mln_buffer_view,
-    pub geometry: mln_buffer_view,
-    pub min_zoom: f64,
-    pub max_zoom: f64,
-    pub pixel_ratio: f32,
-    pub include_ideographs: bool,
-}
-/// The rectangle or geometry of an offline region definition.
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub union mln_offline_region_definition_data {
-    pub tile_pyramid: mln_offline_tile_pyramid_region_definition,
-    pub geometry: mln_offline_geometry_region_definition,
-}
-/// The area, zoom range, and style that an offline region covers.
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct mln_offline_region_definition {
-    pub size: u32,
     pub type_: mln_offline_region_definition_type,
-    pub data: mln_offline_region_definition_data,
+    pub shape: mln_offline_region_shape,
 }
 /// An offline region in the runtime's cache file.
 #[repr(C)]
@@ -1545,27 +1569,37 @@ pub struct mln_offline_region_expiry {
     /// The stale resources that maps can't use now without the server.
     pub unusable_resource_count: u64,
 }
-/// A point in the Web Mercator projection, in meters.
+pub const MLN_OFFLINE_REGION_UPDATE_METADATA: mln_offline_region_update_field = 1;
+pub const MLN_OFFLINE_REGION_UPDATE_DOWNLOAD_STATE: mln_offline_region_update_field = 2;
+pub const MLN_OFFLINE_REGION_UPDATE_OBSERVED_EVENTS: mln_offline_region_update_field = 4;
+/// The fields that mln_offline_region_update sets.
+pub type mln_offline_region_update_field = u32;
+/// A set of mln_offline_region_update_field bits.
+pub type mln_offline_region_update_fields = u32;
+/// Changes to an offline region, for mln_runtime_update_offline_region().
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_projected_meters {
-    pub northing: f64,
-    pub easting: f64,
-}
-/// Settings that skew the map or draw it without perspective.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_projection_mode_options {
+pub struct mln_offline_region_update {
     pub size: u32,
-    pub fields: mln_projection_mode_option_fields,
-    /// Whether the map draws without perspective.
-    pub axonometric: bool,
-    pub x_skew: f64,
-    pub y_skew: f64,
+    pub fields: mln_offline_region_update_fields,
+    /// Bytes that replace the region's metadata.
+    pub metadata: *const u8,
+    pub metadata_size: usize,
+    /** Starts or pauses the region's download. A download fetches the resources
+ that the region lacks, and checks those that are stale with the server,
+ keeping each stored copy until its refresh arrives. Setting the state that
+ the download already has does nothing. A download stops when the runtime
+ closes.*/
+    pub download_state: mln_offline_region_download_state,
+    /** The events that the runtime reports about the region's download, bits of
+ MLN_RUNTIME_EVENT_FLAG_ALL_RUNTIME_EVENTS. They replace the region's
+ previous selection, and MLN_RUNTIME_EVENT_FLAG_NONE stops the region's
+ events.*/
+    pub observed_events: mln_runtime_event_flags,
 }
 /** A map's whole projection mode.
 
- Its members mean the same as those of mln_projection_mode_options.*/
+ Its members mean the same as those of mln_map_options.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_projection_mode {
@@ -1573,26 +1607,9 @@ pub struct mln_projection_mode {
     pub x_skew: f64,
     pub y_skew: f64,
 }
-/// How the map orients and constrains its view.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_map_viewport_options {
-    pub size: u32,
-    pub fields: mln_map_viewport_option_fields,
-    pub north_orientation: mln_north_orientation,
-    pub constrain_mode: mln_constrain_mode,
-    pub frustum_offset: mln_edge_insets,
-    /** Whether the camera's center stands on the terrain, in place of the center
- altitude it's given, the style's included. On by default.*/
-    pub center_clamped_to_ground: bool,
-    /** Whether drags and zooms on a globe turn the bearing to keep the planet's
- orientation, which lets a drag carry the camera over a pole. Off by
- default.*/
-    pub globe_free_bearing: bool,
-}
 /** A map's whole viewport.
 
- Its members mean the same as those of mln_map_viewport_options.*/
+ Its members mean the same as those of mln_map_options.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_map_viewport {
@@ -1723,15 +1740,90 @@ pub struct mln_frame_projection {
  Mercator.*/
     pub globe: bool,
 }
-/** How the map picks the tiles to load.
+/** All the settings for how a map picks the tiles to load.
+
+ Its members mean the same as those of mln_map_options.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_map_tile_settings {
+    pub prefetch_zoom_delta: u32,
+    pub lod_min_radius: f64,
+    pub lod_scale: f64,
+    /// The pitch, in degrees, above which the map lowers the detail.
+    pub lod_pitch_threshold: f64,
+    pub lod_zoom_shift: f64,
+    pub lod_mode: mln_tile_lod_mode,
+}
+pub const MLN_MAP_OPTION_NORTH_ORIENTATION: mln_map_option_field = 1;
+pub const MLN_MAP_OPTION_CONSTRAIN_MODE: mln_map_option_field = 2;
+pub const MLN_MAP_OPTION_FRUSTUM_OFFSET: mln_map_option_field = 4;
+pub const MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND: mln_map_option_field = 8;
+pub const MLN_MAP_OPTION_GLOBE_FREE_BEARING: mln_map_option_field = 16;
+pub const MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA: mln_map_option_field = 32;
+pub const MLN_MAP_OPTION_LOD_MIN_RADIUS: mln_map_option_field = 64;
+pub const MLN_MAP_OPTION_LOD_SCALE: mln_map_option_field = 128;
+pub const MLN_MAP_OPTION_LOD_PITCH_THRESHOLD: mln_map_option_field = 256;
+pub const MLN_MAP_OPTION_LOD_ZOOM_SHIFT: mln_map_option_field = 512;
+pub const MLN_MAP_OPTION_LOD_MODE: mln_map_option_field = 1024;
+pub const MLN_MAP_OPTION_BOUNDS: mln_map_option_field = 2048;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_UNBOUNDED: mln_map_option_field = 4096;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_MIN_ZOOM: mln_map_option_field = 8192;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_MAX_ZOOM: mln_map_option_field = 16384;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_MIN_PITCH: mln_map_option_field = 32768;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_MAX_PITCH: mln_map_option_field = 65536;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_AXONOMETRIC: mln_map_option_field = 131072;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_X_SKEW: mln_map_option_field = 262144;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_Y_SKEW: mln_map_option_field = 524288;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_EVENT_MASK: mln_map_option_field = 1048576;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_TRANSITION_EASING: mln_map_option_field = 2097152;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS: mln_map_option_field = 4194304;
+/// The fields that mln_map_options sets.
+pub type mln_map_option_field = u32;
+/// A set of mln_map_option_field bits.
+pub type mln_map_option_fields = u32;
+/** Settings of a map, for mln_map_set_options(): how it orients, limits, and
+ projects its view, which tiles it loads, which events it reports, and how
+ its style's transitions run.
 
  The `lod_` members lower the level of detail away from the camera, so the
  map loads fewer tiles when the pitch is high.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_map_tile_options {
+pub struct mln_map_options {
     pub size: u32,
-    pub fields: mln_map_tile_option_fields,
+    pub fields: mln_map_option_fields,
+    pub north_orientation: mln_north_orientation,
+    pub constrain_mode: mln_constrain_mode,
+    pub frustum_offset: mln_edge_insets,
+    /** Whether the camera's center stands on the terrain, in place of the center
+ altitude it's given, the style's included. On by default.*/
+    pub center_clamped_to_ground: bool,
+    /** Whether drags and zooms on a globe turn the bearing to keep the planet's
+ orientation, which lets a drag carry the camera over a pole. Off by
+ default.*/
+    pub globe_free_bearing: bool,
     /** How many zoom levels lower the map also loads tiles for, so it can show a
  coarse map while the current tiles load. 0 loads only the current tiles.*/
     pub prefetch_zoom_delta: u32,
@@ -1745,20 +1837,36 @@ pub struct mln_map_tile_options {
     pub lod_zoom_shift: f64,
     /// MLN_TILE_LOD_MODE_DISTANCE ignores `lod_min_radius`.
     pub lod_mode: mln_tile_lod_mode,
+    /// The area that the camera's center stays within.
+    pub bounds: mln_lat_lng_bounds,
+    pub min_zoom: f64,
+    pub max_zoom: f64,
+    /// The lowest pitch, in degrees.
+    pub min_pitch: f64,
+    /// The highest pitch, in degrees.
+    pub max_pitch: f64,
+    /// Whether the map draws without perspective.
+    pub axonometric: bool,
+    pub x_skew: f64,
+    pub y_skew: f64,
+    /// The events that the map reports.
+    pub event_mask: mln_runtime_event_flags,
+    /** The share of a style transition's change that shows over the share of its
+ duration. It starts as (0.65, 0, 0.35, 1), which eases in and out. A
+ style's [transition](https://maplibre.org/maplibre-style-spec/transition/)
+ sets the duration and delay.*/
+    pub transition_easing: mln_unit_bezier,
+    /// Whether symbols fade in and out as the map places them. On by default.
+    pub enable_placement_transitions: bool,
 }
-/** All the settings for how a map picks the tiles to load.
+/** How a map runs its style's transitions.
 
- Its members mean the same as those of mln_map_tile_options.*/
+ Its members mean the same as those of mln_map_options.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_map_tile_settings {
-    pub prefetch_zoom_delta: u32,
-    pub lod_min_radius: f64,
-    pub lod_scale: f64,
-    /// The pitch, in degrees, above which the map lowers the detail.
-    pub lod_pitch_threshold: f64,
-    pub lod_zoom_shift: f64,
-    pub lod_mode: mln_tile_lod_mode,
+pub struct mln_map_transition_settings {
+    pub easing: mln_unit_bezier,
+    pub enable_placement_transitions: bool,
 }
 /// A map's state, as mln_map_get_snapshot() reads it.
 #[repr(C)]
@@ -1782,6 +1890,7 @@ pub struct mln_map_snapshot {
     pub view: mln_map_view,
     /// Whether the map draws as a globe, alone or blending into Mercator.
     pub globe_rendering: bool,
+    pub transitions: mln_map_transition_settings,
 }
 /// A map's camera, with the snapshot generation that it matches.
 #[repr(C)]
@@ -1790,37 +1899,28 @@ pub struct mln_camera_query_result {
     pub generation: u64,
     pub camera: mln_camera,
 }
-pub const MLN_STYLE_SOURCE_TYPE_UNKNOWN: mln_style_source_type = 0;
-pub const MLN_STYLE_SOURCE_TYPE_VECTOR: mln_style_source_type = 1;
-pub const MLN_STYLE_SOURCE_TYPE_RASTER: mln_style_source_type = 2;
-pub const MLN_STYLE_SOURCE_TYPE_RASTER_DEM: mln_style_source_type = 3;
-pub const MLN_STYLE_SOURCE_TYPE_GEO_JSON: mln_style_source_type = 4;
-pub const MLN_STYLE_SOURCE_TYPE_IMAGE: mln_style_source_type = 5;
-pub const MLN_STYLE_SOURCE_TYPE_VIDEO: mln_style_source_type = 6;
-/// The type of a style source.
-pub type mln_style_source_type = u32;
-pub const MLN_STYLE_SOURCE_INFO_TILE_JSON: mln_style_source_info_field = 1;
-pub const MLN_STYLE_SOURCE_INFO_BOUNDS: mln_style_source_info_field = 2;
-pub const MLN_STYLE_SOURCE_INFO_TILE_SIZE: mln_style_source_info_field = 4;
-pub const MLN_STYLE_SOURCE_INFO_VECTOR_ENCODING: mln_style_source_info_field = 8;
-pub const MLN_STYLE_SOURCE_INFO_RASTER_ENCODING: mln_style_source_info_field = 16;
-pub const MLN_STYLE_SOURCE_INFO_GEO_JSON: mln_style_source_info_field = 32;
-/// The fields that mln_style_source_info sets.
-pub type mln_style_source_info_field = u32;
-/// A set of mln_style_source_info_field bits.
-pub type mln_style_source_info_fields = u32;
-pub const MLN_STYLE_TILE_SCHEME_XYZ: mln_style_tile_scheme = 0;
-pub const MLN_STYLE_TILE_SCHEME_TMS: mln_style_tile_scheme = 1;
-/// Whether a tileset counts tile rows from the north (XYZ) or the south (TMS).
-pub type mln_style_tile_scheme = u32;
-pub const MLN_STYLE_VECTOR_TILE_ENCODING_MVT: mln_style_vector_tile_encoding = 0;
-pub const MLN_STYLE_VECTOR_TILE_ENCODING_MLT: mln_style_vector_tile_encoding = 1;
-/// The format of vector tiles.
-pub type mln_style_vector_tile_encoding = u32;
-pub const MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX: mln_style_raster_dem_encoding = 0;
-pub const MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM: mln_style_raster_dem_encoding = 1;
-/// How a raster DEM tile encodes elevation in its colors.
-pub type mln_style_raster_dem_encoding = u32;
+/// A URL that the library loads the document from.
+pub const MLN_JSON_DOCUMENT_KIND_URL: mln_json_document_kind = 1;
+/// The document's JSON text itself.
+pub const MLN_JSON_DOCUMENT_KIND_TEXT: mln_json_document_kind = 2;
+/// Where an mln_json_document comes from.
+pub type mln_json_document_kind = u32;
+/// The location or text of each kind of JSON document.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_json_document_data {
+    pub url: mln_buffer_view,
+    pub text: mln_buffer_view,
+}
+/** A JSON document, such as a style or GeoJSON data: a URL to load it from, or
+ its text.*/
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_json_document {
+    pub size: u32,
+    pub kind: mln_json_document_kind,
+    pub data: mln_json_document_data,
+}
 /// A range of image pixels, from `from` to `to`, that stretches to fit text.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -1846,19 +1946,19 @@ pub const MLN_STYLE_LAYER_VISIBILITY_VISIBLE: mln_style_layer_visibility = 0;
 pub const MLN_STYLE_LAYER_VISIBILITY_NONE: mln_style_layer_visibility = 1;
 /// Whether a layer shows.
 pub type mln_style_layer_visibility = u32;
-pub const MLN_GEO_JSON_SOURCE_OPTION_MIN_ZOOM: mln_geo_json_source_option_field = 1;
-pub const MLN_GEO_JSON_SOURCE_OPTION_MAX_ZOOM: mln_geo_json_source_option_field = 2;
-pub const MLN_GEO_JSON_SOURCE_OPTION_TOLERANCE: mln_geo_json_source_option_field = 4;
-pub const MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MAX_ZOOM: mln_geo_json_source_option_field = 8;
-pub const MLN_GEO_JSON_SOURCE_OPTION_BUFFER: mln_geo_json_source_option_field = 16;
-pub const MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_RADIUS: mln_geo_json_source_option_field = 32;
-pub const MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MIN_POINTS: mln_geo_json_source_option_field = 64;
-pub const MLN_GEO_JSON_SOURCE_OPTION_LINE_METRICS: mln_geo_json_source_option_field = 128;
-pub const MLN_GEO_JSON_SOURCE_OPTION_CLUSTER: mln_geo_json_source_option_field = 256;
-/// The fields that mln_geo_json_source_options sets.
-pub type mln_geo_json_source_option_field = u32;
-/// A set of mln_geo_json_source_option_field bits.
-pub type mln_geo_json_source_option_fields = u32;
+pub const MLN_STYLE_SOURCE_OPTION_VOLATILE: mln_style_source_option_field = 1;
+pub const MLN_STYLE_SOURCE_OPTION_SYNCHRONOUS_TILING: mln_style_source_option_field = 2;
+/// The fields that mln_style_source_options sets.
+pub type mln_style_source_option_field = u32;
+/// A set of mln_style_source_option_field bits.
+pub type mln_style_source_option_fields = u32;
+pub const MLN_IMAGE_SOURCE_OPTION_COORDINATES: mln_image_source_option_field = 1;
+pub const MLN_IMAGE_SOURCE_OPTION_URL: mln_image_source_option_field = 2;
+pub const MLN_IMAGE_SOURCE_OPTION_IMAGE: mln_image_source_option_field = 4;
+/// The fields that mln_image_source_options sets.
+pub type mln_image_source_option_field = u32;
+/// A set of mln_image_source_option_field bits.
+pub type mln_image_source_option_fields = u32;
 pub const MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO: mln_style_image_option_field = 1;
 pub const MLN_STYLE_IMAGE_OPTION_SDF: mln_style_image_option_field = 2;
 pub const MLN_STYLE_IMAGE_OPTION_STRETCH_X: mln_style_image_option_field = 4;
@@ -1878,65 +1978,20 @@ pub const MLN_STYLE_IMAGE_INFO_TEXT_FIT_HEIGHT: mln_style_image_info_field = 4;
 pub type mln_style_image_info_field = u32;
 /// A set of mln_style_image_info_field bits.
 pub type mln_style_image_info_fields = u32;
-pub const MLN_STYLE_TRANSITION_OPTION_DURATION: mln_style_transition_option_field = 1;
-pub const MLN_STYLE_TRANSITION_OPTION_DELAY: mln_style_transition_option_field = 2;
-pub const MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS: mln_style_transition_option_field = 4;
-pub const MLN_STYLE_TRANSITION_OPTION_EASING: mln_style_transition_option_field = 8;
-/// The fields that mln_style_transition_options sets.
-pub type mln_style_transition_option_field = u32;
-/// A set of mln_style_transition_option_field bits.
-pub type mln_style_transition_option_fields = u32;
-/// The tiles of a source, as the style lists them.
+/** Settings of a source that change while the style holds it, for
+ mln_map_set_style_source_options().*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_style_source_tile_info {
-    pub tile_urls: *const mln_buffer_view,
-    pub tile_url_count: usize,
-    pub min_zoom: f64,
-    pub max_zoom: f64,
-    pub scheme: mln_style_tile_scheme,
-}
-/** Options for a GeoJSON
- [source](https://maplibre.org/maplibre-style-spec/sources/#geojson).
-
- Zoom levels are whole numbers.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_geo_json_source_options {
+pub struct mln_style_source_options {
     pub size: u32,
-    pub fields: mln_geo_json_source_option_fields,
-    pub min_zoom: f64,
-    pub max_zoom: f64,
-    pub tolerance: f64,
-    /// The last zoom level that has clusters, at most 30.
-    pub cluster_max_zoom: f64,
-    /// The `clusterProperties` object, or empty for none.
-    pub cluster_properties: mln_buffer_view,
-    pub buffer: u32,
-    pub cluster_radius: u32,
-    /// At most 4294967295 on a 32-bit target.
-    pub cluster_min_points: u64,
-    pub line_metrics: bool,
-    pub cluster: bool,
-}
-/// A source in the map's style.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_style_source_info {
-    pub id: mln_buffer_view,
-    pub type_: mln_style_source_type,
-    pub fields: mln_style_source_info_fields,
+    pub fields: mln_style_source_option_fields,
+    /** Keeps the source's tiles out of the persistent cache. The setting replaces
+ the `volatile` member of the source's JSON.*/
     pub is_volatile: bool,
-    pub attribution: mln_buffer_view,
-    pub url: mln_buffer_view,
-    /// The tiles that the style lists in the source itself, instead of at a URL.
-    pub tile_json: mln_style_source_tile_info,
-    pub bounds: mln_lat_lng_bounds,
-    pub tile_size: u32,
-    pub vector_encoding: mln_style_vector_tile_encoding,
-    pub raster_encoding: mln_style_raster_dem_encoding,
-    /// A GeoJSON source's options, with every field set.
-    pub geo_json: mln_geo_json_source_options,
+    /** Makes a GeoJSON source build its tiles while the map renders, instead of
+ in the background, so new data shows in the next frame. The setting
+ replaces the `synchronousUpdate` member of the source's JSON.*/
+    pub synchronous_tiling: bool,
 }
 /// A layer in the map's style.
 #[repr(C)]
@@ -1977,6 +2032,21 @@ pub struct mln_premultiplied_rgba8_image {
     /// The rows of pixels, `stride` bytes apart, from the top row down.
     pub pixels: *const u8,
     pub byte_length: usize,
+}
+/** Changes to an image source, for mln_map_update_image_source(): its corners,
+ and its image, from a URL or from pixels.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_image_source_options {
+    pub size: u32,
+    pub fields: mln_image_source_option_fields,
+    /// The image's four corners, clockwise from the top left.
+    pub coordinates: *const mln_lat_lng,
+    pub coordinate_count: usize,
+    /// A URL that the source loads its image from.
+    pub url: mln_buffer_view,
+    /// The source's image, which the source shows instead of a URL's.
+    pub image: mln_premultiplied_rgba8_image,
 }
 /** Options for a style image, as the
  [sprite](https://maplibre.org/maplibre-style-spec/sprite/) spec describes
@@ -2023,23 +2093,6 @@ pub struct mln_style_image_info {
     pub sdf: bool,
     pub keep_unused: bool,
 }
-/** The default
- [transition](https://maplibre.org/maplibre-style-spec/transition/) for
- changes to a style's paint properties.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_style_transition_options {
-    pub size: u32,
-    pub fields: mln_style_transition_option_fields,
-    pub duration_ms: f64,
-    pub delay_ms: f64,
-    /// Whether symbols fade in and out as the map places them.
-    pub enable_placement_transitions: bool,
-    /** The share of the change that a transition shows over the share of its
- duration. Without it, transitions ease in and out with
- (0.65, 0, 0.35, 1). A style can't set it, so loading a style clears it.*/
-    pub easing: mln_unit_bezier,
-}
 /** Tells the caller that work is ready for it.
 
  One call can stand for several pieces of ready work, so take all of it each
@@ -2069,8 +2122,8 @@ pub struct mln_delivery_queue_options {
     /** Tells the caller when the empty queue gains calls. Dispatch the queue after
  each wake.*/
     pub wake: mln_wake,
-    /** Runs in place of a registration's release function when the queue is
- released before that function can run. Null leaves that user data
+    /** Runs in place of a registration's release function when you dispose of
+ the queue before that function can run. Null leaves that user data
  unreleased.*/
     pub release_abandoned_user_data: mln_user_data_release,
 }
@@ -2168,6 +2221,35 @@ pub struct mln_source_feature {
     pub feature: mln_buffer_view,
     /// The feature's source layer, or empty when its source has none.
     pub source_layer_id: mln_buffer_view,
+}
+/** The clusters and points that the cluster splits into at the next zoom
+ level.*/
+pub const MLN_CLUSTER_FEATURE_KIND_CHILDREN: mln_cluster_feature_kind = 1;
+/// The original point features in the cluster, a page at a time.
+pub const MLN_CLUSTER_FEATURE_KIND_LEAVES: mln_cluster_feature_kind = 2;
+/// Which features of a cluster mln_map_get_cluster_features() reads.
+pub type mln_cluster_feature_kind = u32;
+/** A page of a cluster's points: it skips the first `offset` points and then
+ holds up to `limit` of them, so a `limit` of 0 gives an empty page.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_cluster_leaf_page {
+    pub limit: u32,
+    pub offset: u32,
+}
+/// The page of each kind of cluster features that has pages.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_cluster_feature_selection_data {
+    pub leaves: mln_cluster_leaf_page,
+}
+/// The features of a cluster to read, for mln_map_get_cluster_features().
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_cluster_feature_selection {
+    pub size: u32,
+    pub kind: mln_cluster_feature_kind,
+    pub data: mln_cluster_feature_selection_data,
 }
 /** The speed halves every `half_life_ms`, until it drops to `stop_speed`.
  UIScrollView's normal deceleration is a half-life of 346 ms, and its fast
@@ -2640,6 +2722,12 @@ pub const MLN_GESTURE_INPUT_DRAG_DECISION: mln_gesture_input_type = 9;
  later press from pairing with it. Ignored when that tap is no longer
  pending.*/
 pub const MLN_GESTURE_INPUT_CONFIRM_TAP: mln_gesture_input_type = 10;
+/** Time passing, with no other input: times long presses and single-tap
+ confirmations, steps the eases of discrete deltas, ends deltas once they
+ idle, and samples the camera for notches. Send it when the last result's
+ `next_tick` says: on the next display frame, or at its time with a frame or
+ a timer. A tick at any other time does no harm.*/
+pub const MLN_GESTURE_INPUT_TICK: mln_gesture_input_type = 11;
 /// The kind of an mln_gesture_input.
 pub type mln_gesture_input_type = u32;
 /** A pointer went down. The host sends no pointer whose buttons mean nothing,
@@ -2787,8 +2875,8 @@ pub const MLN_GESTURE_EVENT_TWO_FINGER_TAP: mln_gesture_event_type = 3;
  none.*/
 pub const MLN_GESTURE_EVENT_NOTCH: mln_gesture_event_type = 4;
 /** A pointer stayed pressed and still for the long-press timeout. Its lift
- makes no tap. The recognizer reports it from mln_gesture_recognizer_tick()
- while the pointer is down, or on its lift without a tick in time.*/
+ makes no tap. The recognizer reports it on an MLN_GESTURE_INPUT_TICK while
+ the pointer is down, or on its lift without a tick in time.*/
 pub const MLN_GESTURE_EVENT_LONG_PRESS: mln_gesture_event_type = 5;
 /** A tap confirmed not to be the first tap of a double tap or double-tap
  drag, once metrics.double_tap_interval_ms elapses (or immediately on lift
@@ -2862,9 +2950,9 @@ pub const MLN_GESTURE_NEXT_TICK_FRAME: mln_gesture_next_tick = 1;
 /** At `next_tick_ms`, on the inputs' clock: when a press becomes a long
  press, a pending tap confirms as a single tap, or idle deltas end.*/
 pub const MLN_GESTURE_NEXT_TICK_AT: mln_gesture_next_tick = 2;
-/// When a gesture recognizer next needs mln_gesture_recognizer_tick().
+/// When a gesture recognizer next needs an MLN_GESTURE_INPUT_TICK.
 pub type mln_gesture_next_tick = u32;
-/// What an input or a tick did.
+/// What an input did.
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct mln_gesture_result {
@@ -2879,7 +2967,7 @@ pub struct mln_gesture_result {
  logical pixels corner to corner.*/
     pub box_zoom_active: bool,
     pub box_zoom: mln_screen_box,
-    /// The events that this input or tick reported, in order.
+    /// The events that this input reported, in order.
     pub event_count: usize,
     pub events: [mln_gesture_event; 4usize],
     /** Whether a pointer gesture has crossed its thresholds and is actively
@@ -2934,7 +3022,7 @@ pub type mln_queue_lock_callback = ::core::option::Option<
  don't submit to the queue yourself.
 
  Don't hold the lock while you call the library. A call such as
- mln_map_abandon_target(), mln_map_release(), mln_map_dispose(), or
+ mln_map_abandon_target(), mln_map_release(), mln_handle_dispose(), or
  mln_map_service_driver_work() can wait for graphics work, which takes the
  lock.*/
 #[repr(C)]
@@ -3024,8 +3112,6 @@ pub struct mln_render_attach_options {
     pub size: u32,
     /** The thread that runs the map's graphics work, which depends on the target:
 
- - MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD for a borrowed ring of WebGPU
-   textures.
  - MLN_RENDER_DRIVER_CORE_WORKER for an offscreen target, a window, a
    DirectComposition visual, or an exported ring.
  - MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD for a XAML `SwapChainPanel`,
@@ -3064,9 +3150,9 @@ pub struct mln_render_attach_options {
     pub driver_work_wake: mln_wake,
     /** Whether an exported ring keeps the depth and stencil of each frame for
  you, so that you can draw into the frame depth-tested against the map, as
- mln_frame_projection says. The getter of the device's API, such as
- mln_acquired_frame_get_vulkan_texture(), gets a frame's depth texture on
- the device, and mln_acquired_frame_get_opaque_fd() shares it across APIs
+ mln_frame_projection says. The texture of the device's API, such as
+ MLN_ACQUIRED_FRAME_TEXTURE_KIND_VULKAN, has a frame's depth texture on the
+ device, and MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPAQUE_FD shares it across APIs
  when mln_gpu_device_capabilities.depth_export_kinds has the ring's kind.
  Keeping depth costs memory bandwidth, most on tile-based GPUs. A borrowed
  ring keeps depth in the textures that you give it instead, a DXGI exported
@@ -3089,8 +3175,9 @@ pub struct mln_render_capabilities {
     /** The kinds of mln_gpu_sync that mln_acquired_frame_release() accepts.
  They depend on the target and on what the device supports.*/
     pub consumer_sync_kinds: mln_gpu_sync_kind_flags,
-    /** How an exported ring shares its textures, which says which getter gets an
- acquired frame's texture, or MLN_GPU_EXPORT_KIND_NONE for another target.*/
+    /** How an exported ring shares its textures, which says which
+ mln_acquired_frame_texture_kind an acquired frame's shared texture has, or
+ MLN_GPU_EXPORT_KIND_NONE for another target.*/
     pub export_kind: mln_gpu_export_kind,
 }
 /// A point in GPU work that the other side waits for before using a texture.
@@ -3103,13 +3190,6 @@ pub struct mln_gpu_sync {
     pub handle: u64,
     pub value: u64,
 }
-pub const MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL: mln_open_gl_context_provider_flag = 1;
-pub const MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL: mln_open_gl_context_provider_flag = 2;
-pub const MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WEB_GL: mln_open_gl_context_provider_flag = 4;
-/// An OpenGL context platform, as a bit in a set.
-pub type mln_open_gl_context_provider_flag = u32;
-/// A set of mln_open_gl_context_provider_flag bits.
-pub type mln_open_gl_context_provider_flags = u32;
 pub const MLN_OPEN_GL_CLIENT_API_UNSPECIFIED: mln_open_gl_client_api = 0;
 pub const MLN_OPEN_GL_CLIENT_API_GL: mln_open_gl_client_api = 1;
 pub const MLN_OPEN_GL_CLIENT_API_GLES: mln_open_gl_client_api = 2;
@@ -3139,8 +3219,6 @@ pub const MLN_RENDER_TARGET_KIND_METAL_BORROWED_TEXTURES: mln_render_target_kind
 pub const MLN_RENDER_TARGET_KIND_VULKAN_BORROWED_TEXTURES: mln_render_target_kind = 13;
 /// A ring of your OpenGL textures.
 pub const MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES: mln_render_target_kind = 14;
-/// A ring of your WebGPU textures.
-pub const MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES: mln_render_target_kind = 15;
 /// A ring of textures that the session allocates and shares with you.
 pub const MLN_RENDER_TARGET_KIND_EXPORTED_RING: mln_render_target_kind = 16;
 /// A canvas to present to, with the device's backend.
@@ -3166,7 +3244,6 @@ pub const MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_SURFACE: mln_render_target_kind_fl
 pub const MLN_RENDER_TARGET_KIND_FLAG_METAL_BORROWED_TEXTURES: mln_render_target_kind_flag = 2048;
 pub const MLN_RENDER_TARGET_KIND_FLAG_VULKAN_BORROWED_TEXTURES: mln_render_target_kind_flag = 4096;
 pub const MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_BORROWED_TEXTURES: mln_render_target_kind_flag = 8192;
-pub const MLN_RENDER_TARGET_KIND_FLAG_WEB_GPU_BORROWED_TEXTURES: mln_render_target_kind_flag = 16384;
 pub const MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING: mln_render_target_kind_flag = 32768;
 pub const MLN_RENDER_TARGET_KIND_FLAG_WEB_CANVAS: mln_render_target_kind_flag = 65536;
 pub const MLN_RENDER_TARGET_KIND_FLAG_D3D12_BORROWED_TEXTURES: mln_render_target_kind_flag = 131072;
@@ -3314,13 +3391,6 @@ pub struct mln_open_gl_surface_target {
  with the context's pixel format.*/
     pub surface: *mut ::core::ffi::c_void,
 }
-/// A Metal texture of a borrowed ring.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_metal_borrowed_texture {
-    /// Your `MTLTexture`.
-    pub texture: *mut ::core::ffi::c_void,
-}
 /** A ring of your Metal textures to render into, on the Metal device that you
  attach on.
 
@@ -3344,9 +3414,11 @@ pub struct mln_metal_borrowed_textures_target {
     pub logical_size: mln_logical_size,
     pub physical_width: u32,
     pub physical_height: u32,
-    pub textures: *const mln_metal_borrowed_texture,
+    /// Your `MTLTexture`s.
+    pub textures: *const *mut ::core::ffi::c_void,
     pub texture_count: usize,
-    pub depth_textures: *const mln_metal_borrowed_texture,
+    /// Your `MTLTexture`s of depth and stencil.
+    pub depth_textures: *const *mut ::core::ffi::c_void,
     pub depth_texture_count: usize,
 }
 /// A Vulkan image of a borrowed ring.
@@ -3408,13 +3480,6 @@ pub struct mln_vulkan_borrowed_textures_target {
     /// The `VkImageLayout` that each frame leaves its depth image in.
     pub depth_final_layout: u32,
 }
-/// An OpenGL texture of a borrowed ring.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_open_gl_borrowed_texture {
-    /// Your texture name.
-    pub texture: u32,
-}
 /** A ring of your OpenGL textures to render into, on an OpenGL device that
  mln_gpu_device_wrap() made from your context.
 
@@ -3435,19 +3500,14 @@ pub struct mln_open_gl_borrowed_textures_target {
     pub logical_size: mln_logical_size,
     pub physical_width: u32,
     pub physical_height: u32,
-    pub textures: *const mln_open_gl_borrowed_texture,
+    /// Your texture names.
+    pub textures: *const u32,
     pub texture_count: usize,
     /// The textures' target. It must be `GL_TEXTURE_2D`.
     pub target: u32,
-    pub depth_textures: *const mln_open_gl_borrowed_texture,
+    /// Your texture names of depth and stencil.
+    pub depth_textures: *const u32,
     pub depth_texture_count: usize,
-}
-/// A WebGL2 texture of a borrowed ring.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_web_gl_borrowed_texture {
-    /// Your `WebGLTexture`.
-    pub texture: mln_web_object,
 }
 /** A ring of your WebGL2 textures to render into, on an OpenGL device that
  mln_gpu_device_wrap() made from your `WebGL2RenderingContext`.
@@ -3470,59 +3530,12 @@ pub struct mln_web_gl_borrowed_textures_target {
     pub logical_size: mln_logical_size,
     pub physical_width: u32,
     pub physical_height: u32,
-    pub textures: *const mln_web_gl_borrowed_texture,
+    /// Your `WebGLTexture`s.
+    pub textures: *const mln_web_object,
     pub texture_count: usize,
-    pub depth_textures: *const mln_web_gl_borrowed_texture,
+    /// Your `WebGLTexture`s of depth and stencil.
+    pub depth_textures: *const mln_web_object,
     pub depth_texture_count: usize,
-}
-/// A WebGPU texture of a borrowed ring.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_web_gpu_borrowed_texture {
-    /// Your `GPUTexture`.
-    pub texture: mln_web_object,
-}
-/** A ring of your WebGPU textures to render into, on a WebGPU device that wraps
- yours.
-
- `physical_width` and `physical_height` give the textures' size in pixels,
- which is usually `logical_size` times the map's scale factor. Each texture
- must be 2D with that size, `format`, one layer, one mip level, one sample,
- and `GPUTextureUsage.RENDER_ATTACHMENT`. The ring holds up to
- MLN_TEXTURE_RING_MAX_DEPTH distinct textures.
-
- Give the ring `depth_textures` to draw into each frame depth-tested against
- the map, as mln_frame_projection says: one for each of `textures`, at the
- same index, or none. Each frame clears the one at its slot, renders the
- map's depth and stencil into it, and stores them. They must be 2D with the
- size of `textures`, `depth_format`, one layer, one mip level, one sample, and
- `GPUTextureUsage.RENDER_ATTACHMENT`.
-
- The ring renders on a device from mln_gpu_device_wrap() with
- MLN_GPU_DEVICE_KIND_WEB_GPU, which no build has yet: an attach with it fails
- with MLN_STATUS_UNSUPPORTED.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_web_gpu_borrowed_textures_target {
-    pub logical_size: mln_logical_size,
-    pub physical_width: u32,
-    pub physical_height: u32,
-    pub textures: *const mln_web_gpu_borrowed_texture,
-    pub texture_count: usize,
-    /// The textures' `GPUTextureFormat`, such as `rgba8unorm`.
-    pub format: mln_buffer_view,
-    pub depth_textures: *const mln_web_gpu_borrowed_texture,
-    pub depth_texture_count: usize,
-    /** The depth textures' `GPUTextureFormat`, of
- mln_gpu_device_capabilities.depth_stencil_formats.*/
-    pub depth_format: mln_buffer_view,
-}
-/// A D3D12 texture of a borrowed ring.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_d3d12_borrowed_texture {
-    /// Your `ID3D12Resource`.
-    pub resource: *mut ::core::ffi::c_void,
 }
 /** A ring of your D3D12 textures to render into, on the D3D12 device that you
  attach on.
@@ -3552,11 +3565,13 @@ pub struct mln_d3d12_borrowed_textures_target {
     pub logical_size: mln_logical_size,
     pub physical_width: u32,
     pub physical_height: u32,
-    pub textures: *const mln_d3d12_borrowed_texture,
+    /// Your `ID3D12Resource`s.
+    pub textures: *const *mut ::core::ffi::c_void,
     pub texture_count: usize,
     /// The textures' `D3D12_RESOURCE_STATES`.
     pub state: u32,
-    pub depth_textures: *const mln_d3d12_borrowed_texture,
+    /// Your `ID3D12Resource`s of depth and stencil.
+    pub depth_textures: *const *mut ::core::ffi::c_void,
     pub depth_texture_count: usize,
     /// The depth textures' `D3D12_RESOURCE_STATES`.
     pub depth_state: u32,
@@ -3605,7 +3620,7 @@ pub struct mln_dma_buf_format {
  Each texture has the size in pixels of `logical_size` at the map's scale
  factor. mln_map_resize() gives the ring textures of the new size,
  and a frame that you hold keeps its texture of the old size until you
- release or discard it.
+ release or dispose of it.
 
  The ring shares its textures in the first kind of `export_kinds` that the
  device exports, in this order, and
@@ -3613,13 +3628,13 @@ pub struct mln_dma_buf_format {
 
  - MLN_GPU_EXPORT_KIND_IO_SURFACE: IOSurfaces of the pixel format
    kCVPixelFormatType_32BGRA, which Metal names MTLPixelFormatBGRA8Unorm.
-   Get each frame's surface with mln_acquired_frame_get_io_surface().
+   Get each frame's surface as MLN_ACQUIRED_FRAME_TEXTURE_KIND_IO_SURFACE.
  - MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER: hardware buffers of the
    format AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM, with the usage
    AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT,
    AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE, and the bits of
-   `android_hardware_buffer_usage`. Get each frame's buffer with
-   mln_acquired_frame_get_android_hardware_buffer().
+   `android_hardware_buffer_usage`. Get each frame's buffer as
+   MLN_ACQUIRED_FRAME_TEXTURE_KIND_ANDROID_HARDWARE_BUFFER.
  - MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE: textures of the format
    DXGI_FORMAT_B8G8R8A8_UNORM on the device's GPU, which bind as shader
    resources and render targets: D3D11 textures on a Vulkan or OpenGL device,
@@ -3627,17 +3642,17 @@ pub struct mln_dma_buf_format {
    each frame leaves in D3D12_RESOURCE_STATE_COMMON. Open them on a D3D11 or
    D3D12 device of the same adapter, which you pick with
    mln_gpu_device_options.adapter_luid on Vulkan and D3D12. Get each frame's
-   texture with mln_acquired_frame_get_dxgi_shared_texture(), and on a D3D12
-   device its resource with mln_acquired_frame_get_d3d12_texture().
+   texture as MLN_ACQUIRED_FRAME_TEXTURE_KIND_DXGI_SHARED_TEXTURE, and on a
+   D3D12 device its resource as MLN_ACQUIRED_FRAME_TEXTURE_KIND_D3D12.
  - MLN_GPU_EXPORT_KIND_DMA_BUF: dmabufs of a format and modifier from
-   `dma_buf_formats`. Get each frame's buffer with
-   mln_acquired_frame_get_dma_buf().
+   `dma_buf_formats`. Get each frame's buffer as
+   MLN_ACQUIRED_FRAME_TEXTURE_KIND_DMA_BUF.
  - MLN_GPU_EXPORT_KIND_OPAQUE_FD: the memory of Vulkan images, which only a
    Vulkan device or an OpenGL context with GL_EXT_memory_object_fd on the
    same GPU and driver imports. To pick the GPU, create the device with
    mln_gpu_device_options.adapter_uuid set to your context's
-   GL_DEVICE_UUID_EXT. Get each frame's memory with
-   mln_acquired_frame_get_opaque_fd().
+   GL_DEVICE_UUID_EXT. Get each frame's memory as
+   MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPAQUE_FD.
 
  mln_gpu_device_capabilities.export_kinds reports the kinds that a device
  exports. Attach with MLN_RENDER_DRIVER_CORE_WORKER. Without a device, the
@@ -3694,7 +3709,6 @@ pub union mln_render_target_data {
     pub metal_borrowed_textures: mln_metal_borrowed_textures_target,
     pub vulkan_borrowed_textures: mln_vulkan_borrowed_textures_target,
     pub open_gl_borrowed_textures: mln_open_gl_borrowed_textures_target,
-    pub web_gpu_borrowed_textures: mln_web_gpu_borrowed_textures_target,
     pub exported_ring: mln_exported_ring_target,
     pub web_canvas: mln_web_canvas_target,
     pub d3d12_borrowed_textures: mln_d3d12_borrowed_textures_target,
@@ -3905,7 +3919,7 @@ pub struct mln_gpu_device_options {
  instead of having one each.*/
     pub open_gl_single_context: bool,
     /** Your lock on a Vulkan device's queue, when you submit to the queue that
- mln_gpu_device_get_vulkan_context() reports. Only a Vulkan device takes
+ mln_gpu_device_get_native_context() reports. Only a Vulkan device takes
  one.*/
     pub queue_lock: mln_queue_lock,
 }
@@ -3935,7 +3949,7 @@ pub struct mln_gpu_device_capabilities {
 /** The Vulkan device and queue that a render session uses.
 
  Keep these objects alive until every session on the device detaches or is
- released, or is abandoned, and you release the device.*/
+ released, or is abandoned, and you dispose of the device.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_vulkan_context_descriptor {
@@ -3992,13 +4006,14 @@ pub struct mln_metal_device_descriptor {
  MLN_GPU_SYNC_QUEUE_ORDER.*/
     pub command_queue: *mut ::core::ffi::c_void,
 }
-/// Your D3D12 device and direct command queue, for mln_gpu_device_wrap().
+/** A D3D12 device and direct command queue: yours, for mln_gpu_device_wrap(),
+ or a device's, from mln_gpu_device_get_native_context().*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_d3d12_device_descriptor {
-    /// Your `ID3D12Device`.
+    /// The `ID3D12Device`.
     pub device: *mut ::core::ffi::c_void,
-    /** Your `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT` on `device`,
+    /** The `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT` on `device`,
  which sessions on the device submit to. Submit your reads of a borrowed or
  exported ring's textures to it for MLN_GPU_SYNC_QUEUE_ORDER.*/
     pub command_queue: *mut ::core::ffi::c_void,
@@ -4037,28 +4052,20 @@ pub struct mln_web_gl_context_descriptor {
     /// Your `WebGL2RenderingContext`.
     pub context: mln_web_object,
 }
-/// The WebGPU device that a render session uses.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_web_gpu_context_descriptor {
-    /// Your `GPUDevice`. Sessions submit to its `queue`.
-    pub device: mln_web_object,
-}
-/// Your Vulkan device and graphics queue.
+/// A Vulkan device and graphics queue.
 pub const MLN_GPU_DEVICE_KIND_VULKAN: mln_gpu_device_kind = 1;
-/// Your Metal device and optional command queue.
+/// A Metal device and optional command queue.
 pub const MLN_GPU_DEVICE_KIND_METAL: mln_gpu_device_kind = 2;
-/// Your D3D12 device and direct command queue.
+/// A D3D12 device and direct command queue.
 pub const MLN_GPU_DEVICE_KIND_D3D12: mln_gpu_device_kind = 3;
-/// Your WGL context, which each session's context shares objects with.
+/// A WGL context, which each session's context shares objects with.
 pub const MLN_GPU_DEVICE_KIND_WGL: mln_gpu_device_kind = 4;
-/// Your EGL context, which each session's context shares objects with.
+/// An EGL context, which each session's context shares objects with.
 pub const MLN_GPU_DEVICE_KIND_EGL: mln_gpu_device_kind = 5;
-/// Your WebGL2 context.
+/// A WebGL2 context.
 pub const MLN_GPU_DEVICE_KIND_WEB_GL: mln_gpu_device_kind = 6;
-/// Your WebGPU device.
-pub const MLN_GPU_DEVICE_KIND_WEB_GPU: mln_gpu_device_kind = 7;
-/// The kind of a wrapped GPU device, which says what its descriptor holds.
+/** The kind of a GPU device's native objects, which says what a wrapped
+ device's descriptor and a device's native context hold.*/
 pub type mln_gpu_device_kind = u32;
 /// The descriptor of each kind of wrapped GPU device.
 #[repr(C)]
@@ -4070,7 +4077,6 @@ pub union mln_gpu_device_descriptor_data {
     pub wgl: mln_wgl_context_descriptor,
     pub egl: mln_egl_context_descriptor,
     pub web_gl: mln_web_gl_context_descriptor,
-    pub web_gpu: mln_web_gpu_context_descriptor,
 }
 /** Your GPU device or graphics context, for mln_gpu_device_wrap(): one kind of
  device, and its descriptor.*/
@@ -4081,24 +4087,26 @@ pub struct mln_gpu_device_descriptor {
     pub kind: mln_gpu_device_kind,
     pub data: mln_gpu_device_descriptor_data,
 }
-/** The D3D12 objects of a device, as mln_gpu_device_get_d3d12_context()
- reports them.*/
+/// The native objects of each kind of GPU device.
 #[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gpu_device_d3d12_context_result {
-    pub size: u32,
-    /// The `ID3D12Device`.
-    pub device: *mut ::core::ffi::c_void,
-    /// The direct `ID3D12CommandQueue` that sessions on the device submit to.
-    pub command_queue: *mut ::core::ffi::c_void,
+#[derive(Copy, Clone)]
+pub union mln_gpu_device_native_context_data {
+    /** The Vulkan instance, device, and graphics queue. The sessions on the
+ device share the queue. To submit to it yourself, create the device with
+ mln_gpu_device_options.queue_lock.*/
+    pub vulkan: mln_vulkan_context_descriptor,
+    /** The D3D12 device and the direct command queue that sessions on the device
+ submit to, which orders your reads after the frames submitted before them.*/
+    pub d3d12: mln_d3d12_device_descriptor,
 }
-/** The Vulkan objects of a device, as mln_gpu_device_get_vulkan_context()
- reports them.*/
+/** The native objects of a GPU device, as mln_gpu_device_get_native_context()
+ reports them: one kind of device, and its objects.*/
 #[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gpu_device_vulkan_context_result {
+#[derive(Copy, Clone)]
+pub struct mln_gpu_device_native_context {
     pub size: u32,
-    pub context: mln_vulkan_context_descriptor,
+    pub kind: mln_gpu_device_kind,
+    pub data: mln_gpu_device_native_context_data,
 }
 pub const MLN_LOG_SEVERITY_INFO: mln_log_severity = 1;
 pub const MLN_LOG_SEVERITY_WARNING: mln_log_severity = 2;
@@ -4283,11 +4291,6 @@ pub const MLN_PLUGIN_SOURCE_KIND_RASTER: mln_plugin_source_kind = 2;
 pub const MLN_PLUGIN_SOURCE_KIND_RASTER_DEM: mln_plugin_source_kind = 3;
 /// What kind of tiles a plugin source supplies.
 pub type mln_plugin_source_kind = u32;
-pub const MLN_PLUGIN_TILE_SCHEME_XYZ: mln_plugin_tile_scheme = 0;
-pub const MLN_PLUGIN_TILE_SCHEME_TMS: mln_plugin_tile_scheme = 1;
-/** Whether a plugin source counts tile rows from the north (XYZ) or the south
- (TMS).*/
-pub type mln_plugin_tile_scheme = u32;
 pub const MLN_PLUGIN_TILE_NECESSITY_REQUIRED: mln_plugin_tile_necessity = 0;
 pub const MLN_PLUGIN_TILE_NECESSITY_OPTIONAL: mln_plugin_tile_necessity = 1;
 /// How urgently the map needs a tile.
@@ -4332,6 +4335,10 @@ pub struct mln_plugin_geometry_source_options {
  (default false).*/
     pub wrap: bool,
 }
+pub const MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX: mln_style_raster_dem_encoding = 0;
+pub const MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM: mln_style_raster_dem_encoding = 1;
+/// How a raster DEM tile encodes elevation in its colors.
+pub type mln_style_raster_dem_encoding = u32;
 pub const MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING: mln_plugin_raster_dem_source_option_field = 1;
 /// The fields that mln_plugin_raster_dem_source_options sets.
 pub type mln_plugin_raster_dem_source_option_field = u32;
@@ -4354,6 +4361,10 @@ pub union mln_plugin_source_kind_options {
     pub geometry: mln_plugin_geometry_source_options,
     pub raster_dem: mln_plugin_raster_dem_source_options,
 }
+pub const MLN_STYLE_TILE_SCHEME_XYZ: mln_style_tile_scheme = 0;
+pub const MLN_STYLE_TILE_SCHEME_TMS: mln_style_tile_scheme = 1;
+/// Whether a tileset counts tile rows from the north (XYZ) or the south (TMS).
+pub type mln_style_tile_scheme = u32;
 pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM: mln_plugin_source_type_option_field = 1;
 pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM: mln_plugin_source_type_option_field = 2;
 pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE: mln_plugin_source_type_option_field = 4;
@@ -4391,8 +4402,8 @@ pub struct mln_plugin_source_type_options {
     /** Default width of a tile in pixels, a power of two in [1, 8192]
  (default 512).*/
     pub tile_size: u32,
-    /// Default tile row scheme (default MLN_PLUGIN_TILE_SCHEME_XYZ).
-    pub scheme: mln_plugin_tile_scheme,
+    /// Default tile row scheme (default MLN_STYLE_TILE_SCHEME_XYZ).
+    pub scheme: mln_style_tile_scheme,
     /// Default geographic bounds covering this source's tiles.
     pub bounds: mln_lat_lng_bounds,
     /// Default attribution text.
@@ -4434,8 +4445,8 @@ pub struct mln_plugin_tile_cancel_info {
 /** Asks a plugin source to load a tile.
 
  Answer `request` now or later from any thread with
- mln_tile_request_deliver(). Releasing `request` without an answer fails the
- tile load.
+ mln_tile_request_deliver(). Disposing of `request` without an answer fails
+ the tile load.
 
  Lifetimes:
  `info` and the views it holds stay valid until the callback returns. The
@@ -4532,6 +4543,29 @@ pub struct mln_plugin_tile_response {
     pub size: u32,
     pub kind: mln_plugin_tile_response_kind,
     pub data: mln_plugin_tile_response_data,
+}
+/// Every live and cached tile of the source.
+pub const MLN_SOURCE_TILE_SELECTION_KIND_ALL: mln_source_tile_selection_kind = 1;
+/// One tile, in the source's configured `scheme`.
+pub const MLN_SOURCE_TILE_SELECTION_KIND_TILE: mln_source_tile_selection_kind = 2;
+/// The tiles that intersect a rectangle of coordinates.
+pub const MLN_SOURCE_TILE_SELECTION_KIND_REGION: mln_source_tile_selection_kind = 3;
+/// The kind of an mln_source_tile_selection.
+pub type mln_source_tile_selection_kind = u32;
+/// The tile or region of each kind of tile selection that names one.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_source_tile_selection_data {
+    pub tile: mln_canonical_tile_id,
+    pub region: mln_lat_lng_bounds,
+}
+/// The tiles of a plugin source, for mln_map_invalidate_source_tiles().
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_source_tile_selection {
+    pub size: u32,
+    pub kind: mln_source_tile_selection_kind,
+    pub data: mln_source_tile_selection_data,
 }
 /// Any type.
 pub const MLN_STYLE_EXPRESSION_TYPE_VALUE: mln_style_expression_type_kind = 0;
@@ -4670,7 +4704,8 @@ pub struct mln_acquired_frame_info {
  `textures`, or among an exported ring's textures.*/
     pub slot: u32,
 }
-/** The Metal texture of an acquired frame.
+/** The Metal texture of an acquired frame: a borrowed ring's, or an exported
+ ring's on a Metal device, which is the texture of the frame's IOSurface.
 
  The depth members are set when the frame has a depth texture: one of a
  borrowed ring's `depth_textures`, or an exported ring's with
@@ -4678,7 +4713,6 @@ pub struct mln_acquired_frame_info {
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_metal_texture_frame {
-    pub size: u32,
     /// The MTLTexture.
     pub texture: *mut ::core::ffi::c_void,
     /// The texture's MTLDevice.
@@ -4690,14 +4724,20 @@ pub struct mln_metal_texture_frame {
     /// The depth texture's MTLPixelFormat.
     pub depth_pixel_format: u64,
 }
-/** The Vulkan image of an acquired frame.
+/** The Vulkan image of an acquired frame: a borrowed ring's, or an exported
+ ring's on a Vulkan device, which is the image whose memory the ring shares.
+
+ A borrowed ring's frame leaves its images with the queue family that its
+ mln_vulkan_image_owner names. An exported ring's frame releases them to
+ VK_QUEUE_FAMILY_FOREIGN_EXT for Android hardware buffers, and for dmabufs on
+ a device with VK_EXT_queue_family_foreign, and to VK_QUEUE_FAMILY_EXTERNAL
+ otherwise. Acquire them from that queue family.
 
  The depth members are set when the frame has a depth image, as for
  mln_metal_texture_frame. Otherwise they are zero.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_vulkan_texture_frame {
-    pub size: u32,
     /// The VkImage.
     pub image: mln_vulkan_non_dispatchable_handle,
     /// The VkImageView.
@@ -4717,33 +4757,20 @@ pub struct mln_vulkan_texture_frame {
     /// The VkImageLayout that the frame left the depth image in.
     pub depth_layout: u32,
 }
-/** The WebGPU texture of an acquired frame.
+/** The OpenGL texture of an acquired frame, in the device's share group: a
+ borrowed ring's, or an exported ring's on an OpenGL device whose shared
+ memory stays bound as an OpenGL texture while acquired (a dmabuf or Android
+ hardware buffer).
 
- The depth members are set when the frame has a depth texture, as for
- mln_metal_texture_frame. Otherwise they are zero.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_web_gpu_texture_frame {
-    pub size: u32,
-    /// The `GPUTexture`.
-    pub texture: mln_web_object,
-    /// The texture's `GPUDevice`.
-    pub device: mln_web_object,
-    /// The texture's `GPUTextureFormat`.
-    pub format: mln_buffer_view,
-    /// The `GPUTexture` that holds the frame's depth and stencil.
-    pub depth_texture: mln_web_object,
-    /// The depth texture's `GPUTextureFormat`.
-    pub depth_format: mln_buffer_view,
-}
-/** The OpenGL texture of an acquired frame.
+ An exported ring's textures hold the frame upside down from OpenGL's rows,
+ top row first, as the exported buffer's readers take it, so negate clip y to
+ draw into them.
 
  The depth members are set when the frame has a depth texture, as for
  mln_metal_texture_frame. Otherwise they are zero.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_open_gl_texture_frame {
-    pub size: u32,
     pub texture: u32,
     pub target: u32,
     /// The `GL_TEXTURE_2D` texture that holds the frame's depth and stencil.
@@ -4755,11 +4782,13 @@ pub struct mln_open_gl_texture_frame {
 /** The WebGL2 texture of an acquired frame.
 
  The depth member is set when the frame has a depth texture: one of a
- borrowed ring's `depth_textures`. Otherwise it is 0.*/
+ borrowed ring's `depth_textures`. Otherwise it is 0.
+
+ Lifetimes:
+ Don't release the handles.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_web_gl_texture_frame {
-    pub size: u32,
     /// The `WebGLTexture`.
     pub texture: mln_web_object,
     /// The texture's target (`GL_TEXTURE_2D`).
@@ -4767,11 +4796,15 @@ pub struct mln_web_gl_texture_frame {
     /// The `WebGLTexture` that holds the frame's depth and stencil.
     pub depth_texture: mln_web_object,
 }
-/// The IOSurface of an exported ring's acquired frame.
+/** The IOSurface of an exported ring's acquired frame.
+
+ For an API that takes a `CVPixelBuffer`, wrap the surface with
+ `CVPixelBufferCreateWithIOSurface`. A reference that you take with
+ `CFRetain`, or a pixel buffer that wraps the surface, keeps the surface's
+ memory, but not its contents.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_io_surface_frame {
-    pub size: u32,
     /// The `IOSurfaceRef`.
     pub surface: *mut ::core::ffi::c_void,
 }
@@ -4787,11 +4820,17 @@ pub struct mln_dma_buf_plane {
     /// The bytes from the start of one row to the start of the next.
     pub stride: u32,
 }
-/// The dmabuf of an exported ring's acquired frame.
+/** The dmabuf of an exported ring's acquired frame.
+
+ You can map a buffer with DRM_FORMAT_MOD_LINEAR, which has one plane, with
+ `mmap`, and bracket your reads with DMA_BUF_IOCTL_SYNC.
+
+ The session owns the planes' file descriptors, so don't close them. To keep
+ the buffer after you release the frame, duplicate each file descriptor with
+ `dup`. A duplicate keeps the buffer's memory, but not its contents.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_dma_buf_frame {
-    pub size: u32,
     pub fourcc: u32,
     pub modifier: u64,
     /** The buffer's planes, in the order that its fourcc and modifier define.
@@ -4800,22 +4839,25 @@ pub struct mln_dma_buf_frame {
     pub planes: *const mln_dma_buf_plane,
     pub plane_count: usize,
 }
-/// The Android hardware buffer of an exported ring's acquired frame.
+/** The Android hardware buffer of an exported ring's acquired frame.
+
+ A reference that you take with `AHardwareBuffer_acquire` keeps the buffer's
+ memory, but not its contents.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_android_hardware_buffer_frame {
-    pub size: u32,
     /// The `AHardwareBuffer*`.
     pub buffer: *mut ::core::ffi::c_void,
 }
-/** The D3D12 texture of an acquired frame.
+/** The D3D12 texture of an acquired frame: a borrowed ring's, or an exported
+ ring's on a D3D12 device, which is the resource whose memory the ring
+ shares.
 
  The depth members are set when the frame has a depth texture, as for
  mln_metal_texture_frame. Otherwise they are zero.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_d3d12_texture_frame {
-    pub size: u32,
     /// The `ID3D12Resource`.
     pub resource: *mut ::core::ffi::c_void,
     /// The resource's `ID3D12Device`.
@@ -4831,11 +4873,17 @@ pub struct mln_d3d12_texture_frame {
     /// The `D3D12_RESOURCE_STATES` that the frame left the depth resource in.
     pub depth_state: u32,
 }
-/// The DXGI shared texture of an exported ring's acquired frame.
+/** The DXGI shared texture of an exported ring's acquired frame.
+
+ Open the handle with `ID3D11Device1::OpenSharedResource1` or
+ `ID3D12Device::OpenSharedHandle`. A texture that you open keeps its memory,
+ but not its contents.
+
+ The session owns the handle, so don't close it. To keep the handle after you
+ release the frame, duplicate it with `DuplicateHandle`.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_dxgi_shared_texture_frame {
-    pub size: u32,
     /// The texture's `DXGI_FORMAT`.
     pub format: u32,
     /// The texture's shared NT `HANDLE`.
@@ -4863,11 +4911,14 @@ pub struct mln_dxgi_shared_texture_frame {
  VK_IMAGE_USAGE_TRANSFER_SRC_BIT. Each frame leaves it in
  VK_IMAGE_LAYOUT_GENERAL, released to VK_QUEUE_FAMILY_EXTERNAL. In OpenGL,
  make its texture with the internal format that mln_depth_stencil_format_flag
- names for `depth_format`.*/
+ names for `depth_format`.
+
+ The session owns the file descriptors, so don't close them. An import takes
+ a descriptor, so import a duplicate from `dup`. Memory that you import keeps
+ the image's memory, but not its contents.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_opaque_fd_frame {
-    pub size: u32,
     /// The file descriptor of the image's memory.
     pub fd: i32,
     /// The size of the memory in bytes.
@@ -4885,6 +4936,56 @@ pub struct mln_opaque_fd_frame {
     pub depth_dedicated: bool,
     /// The depth image's `VkFormat`.
     pub depth_format: u32,
+}
+pub const MLN_ACQUIRED_FRAME_TEXTURE_KIND_METAL: mln_acquired_frame_texture_kind = 1;
+pub const MLN_ACQUIRED_FRAME_TEXTURE_KIND_VULKAN: mln_acquired_frame_texture_kind = 2;
+pub const MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPEN_GL: mln_acquired_frame_texture_kind = 3;
+pub const MLN_ACQUIRED_FRAME_TEXTURE_KIND_WEB_GL: mln_acquired_frame_texture_kind = 4;
+pub const MLN_ACQUIRED_FRAME_TEXTURE_KIND_D3D12: mln_acquired_frame_texture_kind = 5;
+/// An exported ring's IOSurface: MLN_GPU_EXPORT_KIND_IO_SURFACE.
+pub const MLN_ACQUIRED_FRAME_TEXTURE_KIND_IO_SURFACE: mln_acquired_frame_texture_kind = 6;
+/// An exported ring's dmabuf: MLN_GPU_EXPORT_KIND_DMA_BUF.
+pub const MLN_ACQUIRED_FRAME_TEXTURE_KIND_DMA_BUF: mln_acquired_frame_texture_kind = 7;
+/** An exported ring's Android hardware buffer:
+ MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER.*/
+pub const MLN_ACQUIRED_FRAME_TEXTURE_KIND_ANDROID_HARDWARE_BUFFER: mln_acquired_frame_texture_kind = 8;
+/** An exported ring's DXGI shared texture:
+ MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE.*/
+pub const MLN_ACQUIRED_FRAME_TEXTURE_KIND_DXGI_SHARED_TEXTURE: mln_acquired_frame_texture_kind = 9;
+/** An exported ring's memory, as an opaque file descriptor:
+ MLN_GPU_EXPORT_KIND_OPAQUE_FD.*/
+pub const MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPAQUE_FD: mln_acquired_frame_texture_kind = 10;
+/** A kind of texture that an acquired frame can have, which says what
+ mln_acquired_frame_get_texture() gets.
+
+ A borrowed ring's frame has the texture of its device's backend. An exported
+ ring's frame has the shared texture that mln_render_capabilities.export_kind
+ names, and on some devices also the texture of the device's backend, as each
+ kind's struct says.*/
+pub type mln_acquired_frame_texture_kind = u32;
+/// The texture of each kind that an acquired frame can have.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_acquired_frame_texture_data {
+    pub metal: mln_metal_texture_frame,
+    pub vulkan: mln_vulkan_texture_frame,
+    pub open_gl: mln_open_gl_texture_frame,
+    pub web_gl: mln_web_gl_texture_frame,
+    pub d3d12: mln_d3d12_texture_frame,
+    pub io_surface: mln_io_surface_frame,
+    pub dma_buf: mln_dma_buf_frame,
+    pub android_hardware_buffer: mln_android_hardware_buffer_frame,
+    pub dxgi_shared_texture: mln_dxgi_shared_texture_frame,
+    pub opaque_fd: mln_opaque_fd_frame,
+}
+/** A texture of an acquired frame, as mln_acquired_frame_get_texture() gets
+ it: one kind of texture, and its description.*/
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_acquired_frame_texture {
+    pub size: u32,
+    pub kind: mln_acquired_frame_texture_kind,
+    pub data: mln_acquired_frame_texture_data,
 }
 /// The layout of the pixels that mln_map_read_texture() reads.
 #[repr(C)]

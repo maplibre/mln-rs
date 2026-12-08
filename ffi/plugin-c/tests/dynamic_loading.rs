@@ -95,8 +95,7 @@ fn library_path_loads_dynamic_test_plugin_with_config_and_default() {
     let lib_path_str = lib_path.to_str().expect("UTF-8 library path");
 
     // 1. Load with custom JSON config (blue layer + custom tag).
-    let mut builder = RegistryBuilder::new().expect("builder");
-    builder.register_builtins().expect("builtins");
+    let mut builder = RegistryBuilder::with_builtins().expect("builder");
     builder
         .load_library_path(lib_path_str, None, br#"{"color":[0.0,0.0,1.0,1.0],"tag":"dyn-ok"}"#)
         .expect("load dynamic_test_plugin with custom config");
@@ -142,8 +141,7 @@ fn library_path_loads_dynamic_test_plugin_with_config_and_default() {
     drop(registry);
 
     // 2. Load with empty config: defaults to green layer and "default" tag.
-    let mut builder = RegistryBuilder::new().expect("builder");
-    builder.register_builtins().expect("builtins");
+    let mut builder = RegistryBuilder::with_builtins().expect("builder");
     builder
         .load_library_path(lib_path_str, Some("mln_plugin_entry"), &[])
         .expect("load dynamic_test_plugin with default config");

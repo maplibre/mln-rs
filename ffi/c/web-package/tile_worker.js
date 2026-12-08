@@ -38,7 +38,7 @@ function buildCustomRegistry(wasm, steps) {
   let diagnostic = 0;
   let builder = 0n;
   const cleanup = () => {
-    if (builder !== 0n) wasm.mln_registry_builder_release(builder);
+    if (builder !== 0n) wasm.mln_handle_dispose(builder, 0);
     if (diagnostic !== 0) wasm.mln_web_free(diagnostic, DIAGNOSTIC_SIZE, 4);
     if (outHandle !== 0) wasm.mln_web_free(outHandle, 8, 8);
   };
@@ -70,8 +70,15 @@ function buildCustomRegistry(wasm, steps) {
     return { setupError: `${what} failed with status ${status}: ${message}` };
   };
 
+  // A builder gets the built-ins when it's created, so they come first.
+  const includeBuiltins = steps.some((step) => step.kind === "builtins");
   new DataView(wasm.memory.buffer).setBigUint64(outHandle, 0n, true);
-  let status = wasm.mln_registry_builder_create(outHandle, prepare()) | 0;
+  let status =
+    wasm.mln_registry_builder_create(
+      includeBuiltins ? 1 : 0,
+      outHandle,
+      prepare(),
+    ) | 0;
   if (status !== 0) {
     return failStatus(status, "tile worker mln_registry_builder_create");
   }
@@ -79,14 +86,7 @@ function buildCustomRegistry(wasm, steps) {
 
   for (const step of steps) {
     if (step.kind === "builtins") {
-      status =
-        wasm.mln_registry_builder_register_builtins(builder, prepare()) | 0;
-      if (status !== 0) {
-        return failStatus(
-          status,
-          "tile worker mln_registry_builder_register_builtins",
-        );
-      }
+      continue;
     } else if (step.kind === "plugin") {
       status =
         loadWebPlugin(
@@ -163,7 +163,7 @@ onmessage = ({ data }) => {
         return;
       }
       mlnWebServeTileWorker(data.port, built.registry, data.dataCacheBytes);
-      wasm.mln_registry_release(built.registry);
+      wasm.mln_handle_dispose(built.registry, 0);
     })
     .catch(fatal);
 };

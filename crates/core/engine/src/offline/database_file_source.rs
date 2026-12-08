@@ -113,6 +113,23 @@ pub trait DatabaseFileSourceExt {
         callback: impl FnOnce(Result<(), DatabaseError>) + Send + 'static,
     );
 
+    /// Makes the changes that each `Some` holds, as
+    /// [`update_offline_metadata`](Self::update_offline_metadata),
+    /// [`set_offline_region_observer`](Self::set_offline_region_observer) and
+    /// [`set_offline_region_download_state`](Self::set_offline_region_download_state)
+    /// would, in one task, and gives the updated region. `observer` replaces
+    /// the region's observer. A failure changes nothing: the metadata is
+    /// saved before the observer and the download state, which can't fail,
+    /// change. Fails when the database has no region `region_id`.
+    fn update_offline_region(
+        &self,
+        region_id: i64,
+        metadata: Option<OfflineRegionMetadata>,
+        observer: Option<Box<dyn OfflineRegionObserver + Send>>,
+        download_state: Option<OfflineRegionDownloadState>,
+        callback: impl FnOnce(Result<OfflineRegion, DatabaseError>) + Send + 'static,
+    );
+
     /// Gives the region's download progress. Fails when the database has no
     /// region `region_id`.
     fn get_offline_region_status(
@@ -216,6 +233,39 @@ impl DatabaseFileSourceExt for RegionDatabase {
         self.invoke(move |t| {
             let download = t.extension.download(&mut t.db, region_id);
             callback(download.map(|download| download.set_state(download_state)));
+        });
+    }
+
+    fn update_offline_region(
+        &self,
+        region_id: i64,
+        metadata: Option<OfflineRegionMetadata>,
+        observer: Option<Box<dyn OfflineRegionObserver + Send>>,
+        download_state: Option<OfflineRegionDownloadState>,
+        callback: impl FnOnce(Result<OfflineRegion, DatabaseError>) + Send + 'static,
+    ) {
+        self.invoke(move |t| {
+            let result = (|| {
+                let mut region = require_region(&mut t.db, region_id)?;
+                let download = if observer.is_some() || download_state.is_some() {
+                    Some(t.extension.download(&mut t.db, region_id)?)
+                } else {
+                    None
+                };
+                if let Some(metadata) = metadata {
+                    region.metadata = t.db.update_metadata(region_id, &metadata)?;
+                }
+                if let Some(download) = download {
+                    if let Some(observer) = observer {
+                        download.set_observer(Some(observer));
+                    }
+                    if let Some(download_state) = download_state {
+                        download.set_state(download_state);
+                    }
+                }
+                Ok(region)
+            })();
+            callback(result);
         });
     }
 

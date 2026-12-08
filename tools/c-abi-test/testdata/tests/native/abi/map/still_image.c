@@ -6,7 +6,7 @@
 #include "support/test_support.h"
 
 static mln_map create_map_in_mode(mln_runtime runtime, uint32_t map_mode) {
-  mln_map_options options = mln_test_map_options();
+  mln_map_create_options options = mln_test_map_options();
   options.initial_extent =
     (mln_logical_extent){.width = 64, .height = 64, .scale_factor = 1.0};
   options.map_mode = map_mode;
@@ -185,7 +185,7 @@ static mln_render_frame_result drain_one_result(mln_map map) {
   const mln_render_frame_batch_view view = mln_test_render_batch_view(batch);
   TEST_ASSERT_EQUAL_size_t(1, view.result_count);
   const mln_render_frame_result result = *mln_test_render_view_result(&view, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   return result;
 }
 

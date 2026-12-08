@@ -59,7 +59,7 @@ static bool frame_arrived(void* context) {
       wait->disposition = result->disposition;
     }
   }
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   return wait->found;
 }
 
@@ -440,4 +440,21 @@ mln_status mln_test_style_finish_text(
     *out_found = found;
   }
   return status;
+}
+
+bool mln_test_style_read_source(
+  mln_map map, const char* id, char* out, size_t capacity
+) {
+  mln_test_completion completion = mln_test_completion_buffer_view();
+  MLN_TEST_OK(mln_map_get_style_source_json(
+    map, mln_buffer_view_from_cstr(id), &completion.descriptor, NULL
+  ));
+  bool found = false;
+  MLN_TEST_OK(mln_test_style_finish_text(&completion, out, capacity, &found));
+  return found;
+}
+
+bool mln_test_style_source_exists(mln_map map, const char* id) {
+  char json[4096];
+  return mln_test_style_read_source(map, id, json, sizeof(json));
 }

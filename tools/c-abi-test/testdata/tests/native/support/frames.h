@@ -9,7 +9,7 @@
 // maintenance command such as mln_map_reduce_memory_use().
 // That command runs after every work item that the driver already holds.
 // Reducing memory use makes the map publish an update, so a case whose demand
-// waits for one fences with mln_map_dump_render_debug_logs() instead.
+// waits for one fences with mln_test_render_fence() instead.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -90,6 +90,27 @@ mln_acquired_frame mln_test_render_and_acquire(
 // The size, scale factor, and slot of `frame`'s texture, which the frame
 // must answer.
 mln_acquired_frame_info mln_test_frame_info(mln_acquired_frame frame);
+
+// The texture of `kind` that `frame` has, which the frame must answer.
+mln_acquired_frame_texture_data mln_test_frame_texture(
+  mln_acquired_frame frame, mln_acquired_frame_texture_kind kind
+);
+
+// The status that getting `frame`'s texture of `kind` returns.
+mln_status mln_test_frame_texture_status(
+  mln_acquired_frame frame, mln_acquired_frame_texture_kind kind
+);
+
+// Sends a rendered feature query to `map`'s driver as a fence: it runs after
+// every work item that the driver already holds, and publishes no map update.
+mln_status mln_test_render_fence(mln_map map, const mln_completion* completion);
+
+// Expects the size in pixels that `info` reports to be the logical size times
+// its scale factor, to the nearest pixel.
+void mln_test_expect_physical_size(
+  const mln_acquired_frame_info* info, uint32_t logical_width,
+  uint32_t logical_height
+);
 
 // Releases `*frame` with no consumer synchronization, and expects the release
 // to consume the handle.

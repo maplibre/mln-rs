@@ -13,11 +13,19 @@ use mln_style::error::ErrorKind;
 use parking_lot::Mutex;
 
 use crate::error::Error;
+#[cfg(all(target_family = "wasm", feature = "gl"))]
+use crate::generated::types::mln_web_gl_texture_frame;
 use crate::generated::types::{
-    mln_acquired_frame, mln_acquired_frame_info, mln_android_hardware_buffer_frame, mln_d3d12_texture_frame,
-    mln_diagnostic, mln_dma_buf_frame, mln_dma_buf_plane, mln_dxgi_shared_texture_frame, mln_gpu_sync,
-    mln_io_surface_frame, mln_map, mln_metal_texture_frame, mln_opaque_fd_frame, mln_open_gl_texture_frame,
-    mln_render_frame_result, mln_status, mln_vulkan_texture_frame, mln_web_gl_texture_frame, mln_web_gpu_texture_frame,
+    MLN_ACQUIRED_FRAME_TEXTURE_KIND_ANDROID_HARDWARE_BUFFER, MLN_ACQUIRED_FRAME_TEXTURE_KIND_D3D12,
+    MLN_ACQUIRED_FRAME_TEXTURE_KIND_DMA_BUF, MLN_ACQUIRED_FRAME_TEXTURE_KIND_DXGI_SHARED_TEXTURE,
+    MLN_ACQUIRED_FRAME_TEXTURE_KIND_IO_SURFACE, MLN_ACQUIRED_FRAME_TEXTURE_KIND_METAL,
+    MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPAQUE_FD, MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPEN_GL,
+    MLN_ACQUIRED_FRAME_TEXTURE_KIND_VULKAN, MLN_ACQUIRED_FRAME_TEXTURE_KIND_WEB_GL, mln_acquired_frame,
+    mln_acquired_frame_info, mln_acquired_frame_texture, mln_acquired_frame_texture_data,
+    mln_acquired_frame_texture_kind, mln_android_hardware_buffer_frame, mln_d3d12_texture_frame, mln_diagnostic,
+    mln_dma_buf_frame, mln_dma_buf_plane, mln_dxgi_shared_texture_frame, mln_gpu_sync, mln_io_surface_frame, mln_map,
+    mln_metal_texture_frame, mln_opaque_fd_frame, mln_open_gl_texture_frame, mln_render_frame_result, mln_status,
+    mln_vulkan_texture_frame,
 };
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::{abi, map, render_session};
@@ -223,6 +231,24 @@ pub(crate) fn frame_info(frame: mln_acquired_frame) -> mln_acquired_frame_info {
     info
 }
 
+/// The texture of `kind` that `frame` has, through
+/// `mln_acquired_frame_get_texture()`, or the status that it fails with.
+#[cfg(test)]
+#[cfg(any(windows, target_os = "android"))]
+pub(crate) fn texture_of(
+    frame: mln_acquired_frame,
+    kind: mln_acquired_frame_texture_kind,
+) -> Result<mln_acquired_frame_texture_data, mln_status> {
+    let mut texture = render_session::tests::sized::<mln_acquired_frame_texture>();
+    // SAFETY: a local output.
+    let status = unsafe { mln_acquired_frame_get_texture(frame, kind, &raw mut texture, core::ptr::null_mut()) };
+    if status != crate::generated::types::MLN_STATUS_OK {
+        return Err(status);
+    }
+    assert_eq!(texture.kind, kind);
+    Ok(texture.data)
+}
+
 /// `mln_acquired_frame_get_producer_sync()`.
 ///
 /// # Safety
@@ -343,12 +369,13 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_release(
     })
 }
 
-/// Gives up `frame` without a consumer sync, as
-/// `mln_acquired_frame_discard()` does.
-pub(crate) fn discard(frame: mln_acquired_frame) -> Result<(), Error> {
-    let object = FRAMES.get(frame)?;
+/// Gives up `frame` without a consumer sync, as `mln_handle_dispose()` does.
+/// A frame that was released or disposed of already leaves nothing to do.
+pub(crate) fn dispose(frame: mln_acquired_frame) -> Result<(), Error> {
+    let Some(object) = FRAMES.find(frame)? else { return Ok(()) };
     let mut held = object.frame.lock();
-    let acquired = held.take().ok_or_else(|| Error::invalid_state("acquired frame was already released"))?;
+    // A release that runs at the same time took the frame first.
+    let Some(acquired) = held.take() else { return Ok(()) };
     let _ = FRAMES.remove(frame);
     // A view keeps the frame's sync objects in place until it ends.
     if object.views.load(Ordering::Acquire) != 0 {
@@ -358,19 +385,6 @@ pub(crate) fn discard(frame: mln_acquired_frame) -> Result<(), Error> {
     drop(held);
     acquired.discard();
     Ok(())
-}
-
-/// `mln_acquired_frame_discard()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_acquired_frame_discard(
-    frame: mln_acquired_frame,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, { discard(frame) })
 }
 
 /// A view's scope: the frame it holds in place, and the session's count of
@@ -433,13 +447,6 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_view_end(scope: *mut c_void) 
     });
 }
 
-/// Constructs a texture or exported-image frame struct with its `size` set.
-macro_rules! frame_record {
-    ($ty:ident { $($field:ident $(: $value:expr)?),* $(,)? }) => {
-        $ty { size: size_of::<$ty>() as u32, $($field $(: $value)?),* }
-    };
-}
-
 fn different_backend() -> Error {
     unsupported("the frame's texture is of a different render backend")
 }
@@ -448,137 +455,46 @@ fn other_export() -> Error {
     unsupported("the frame's ring shares its textures in another way")
 }
 
-/// Checks `out_frame`, resolves the live frame's texture, constructs the
-/// backend-specific struct via `build`, and writes it.
+/// `mln_acquired_frame_get_texture()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
-unsafe fn get_frame_texture<T: abi::Versioned>(
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_acquired_frame_get_texture(
     frame: mln_acquired_frame,
-    out_frame: *mut T,
+    kind: mln_acquired_frame_texture_kind,
+    out_texture: *mut mln_acquired_frame_texture,
     out_diagnostic: *mut mln_diagnostic,
-    build: impl FnOnce(&FrameObject, &FrameTexture) -> Result<T, Error>,
 ) -> mln_status {
-    export!(out_diagnostic, non_null(out_frame), {
+    export!(out_diagnostic, non_null(out_texture), {
         // SAFETY: the caller's contract.
-        unsafe { abi::check_out_size(out_frame) }?;
-        let record = with_live_frame(frame, |object, acquired| build(object, frame_texture(acquired)?))?;
+        unsafe { abi::check_out_size(out_texture) }?;
+        if !(MLN_ACQUIRED_FRAME_TEXTURE_KIND_METAL..=MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPAQUE_FD).contains(&kind) {
+            return Err(Error::invalid_argument("kind is invalid"));
+        }
+        let data = with_live_frame(frame, |object, acquired| texture_data(object, frame_texture(acquired)?, kind))?;
+        let texture = mln_acquired_frame_texture { size: size_of::<mln_acquired_frame_texture>() as u32, kind, data };
         // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_frame, &record) }
+        unsafe { abi::write_sized(out_texture, &texture) }
     })
 }
 
-/// As [`get_frame_texture`], for an exported-ring image getter.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-unsafe fn get_exported_frame<T: abi::Versioned>(
-    frame: mln_acquired_frame,
-    out_frame: *mut T,
-    out_diagnostic: *mut mln_diagnostic,
-    build: impl FnOnce(&FrameObject, &ExportedImage, Option<&FrameDepth>) -> Result<T, Error>,
-) -> mln_status {
-    // SAFETY: the caller's contract.
-    unsafe {
-        get_frame_texture(frame, out_frame, out_diagnostic, |object, texture| {
-            let FrameTextureKind::Exported(image) = &texture.kind else {
-                return Err(unsupported("the frame's texture isn't of an exported ring"));
-            };
-            build(object, image, texture.depth.as_ref())
-        })
-    }
-}
-
-/// `mln_acquired_frame_get_vulkan_texture()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_acquired_frame_get_vulkan_texture(
-    frame: mln_acquired_frame,
-    out_frame: *mut mln_vulkan_texture_frame,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    // SAFETY: the caller's contract.
-    unsafe {
-        get_frame_texture(frame, out_frame, out_diagnostic, |_, texture| {
-            let Some(&FrameTextureKind::Vulkan { image, view, device, format, layout }) = texture.native_kind() else {
-                return Err(different_backend());
-            };
-            let (depth_image, depth_image_view, depth_format, depth_layout) = match &texture.depth {
-                Some(FrameDepth { texture: NativeTexture::Vulkan { image, view, format, layout }, .. }) => {
-                    (*image, *view, *format as u32, *layout as u32)
-                }
-                _ => (0, 0, 0, 0),
-            };
-            Ok(frame_record!(mln_vulkan_texture_frame {
-                image,
-                image_view: view,
-                device: device as *mut c_void,
-                format: format as u32,
-                layout: layout as u32,
-                depth_image,
-                depth_image_view,
-                depth_format,
-                depth_layout,
-            }))
-        })
-    }
-}
-
-/// `mln_acquired_frame_get_d3d12_texture()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_acquired_frame_get_d3d12_texture(
-    frame: mln_acquired_frame,
-    out_frame: *mut mln_d3d12_texture_frame,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    // SAFETY: the caller's contract.
-    unsafe {
-        get_frame_texture(frame, out_frame, out_diagnostic, |_, texture| {
-            let Some(&FrameTextureKind::D3d12 { resource, device, format, state }) = texture.native_kind() else {
-                return Err(different_backend());
-            };
-            let (depth_resource, depth_format, depth_state) = match &texture.depth {
-                Some(FrameDepth { texture: NativeTexture::D3d12 { resource, format, state }, .. }) => {
-                    (*resource as usize as *mut c_void, *format, *state)
-                }
-                _ => (core::ptr::null_mut(), 0, 0),
-            };
-            Ok(frame_record!(mln_d3d12_texture_frame {
-                resource: resource as usize as *mut c_void,
-                device: device as usize as *mut c_void,
-                format,
-                state,
-                depth_resource,
-                depth_format,
-                depth_state,
-            }))
-        })
-    }
-}
-
-/// `mln_acquired_frame_get_metal_texture()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_acquired_frame_get_metal_texture(
-    frame: mln_acquired_frame,
-    out_frame: *mut mln_metal_texture_frame,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    // SAFETY: the caller's contract.
-    unsafe {
-        get_frame_texture(frame, out_frame, out_diagnostic, |_, texture| {
+/// The texture of `kind` that `texture`, of the frame `object`, has.
+fn texture_data(
+    object: &FrameObject,
+    texture: &FrameTexture,
+    kind: mln_acquired_frame_texture_kind,
+) -> Result<mln_acquired_frame_texture_data, Error> {
+    let exported = || match &texture.kind {
+        FrameTextureKind::Exported(image) => Ok(image),
+        _ => Err(unsupported("the frame's texture isn't of an exported ring")),
+    };
+    // Zeros past the variant, so that no stale bytes reach the caller.
+    // SAFETY: zeros are a valid value of each variant.
+    let mut data: mln_acquired_frame_texture_data = unsafe { core::mem::zeroed() };
+    match kind {
+        MLN_ACQUIRED_FRAME_TEXTURE_KIND_METAL => {
             let Some(&FrameTextureKind::Metal { texture: object, device, pixel_format }) = texture.native_kind() else {
                 return Err(different_backend());
             };
@@ -588,31 +504,37 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_metal_texture(
                 }
                 _ => (core::ptr::null_mut(), 0),
             };
-            Ok(frame_record!(mln_metal_texture_frame {
+            data.metal = mln_metal_texture_frame {
                 texture: object as usize as *mut c_void,
                 device: device as usize as *mut c_void,
                 pixel_format,
                 depth_texture,
                 depth_pixel_format,
-            }))
-        })
-    }
-}
-
-/// `mln_acquired_frame_get_open_gl_texture()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_acquired_frame_get_open_gl_texture(
-    frame: mln_acquired_frame,
-    out_frame: *mut mln_open_gl_texture_frame,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    // SAFETY: the caller's contract.
-    unsafe {
-        get_frame_texture(frame, out_frame, out_diagnostic, |_, texture| {
+            };
+        }
+        MLN_ACQUIRED_FRAME_TEXTURE_KIND_VULKAN => {
+            let Some(&FrameTextureKind::Vulkan { image, view, device, format, layout }) = texture.native_kind() else {
+                return Err(different_backend());
+            };
+            let (depth_image, depth_image_view, depth_format, depth_layout) = match &texture.depth {
+                Some(FrameDepth { texture: NativeTexture::Vulkan { image, view, format, layout }, .. }) => {
+                    (*image, *view, *format as u32, *layout as u32)
+                }
+                _ => (0, 0, 0, 0),
+            };
+            data.vulkan = mln_vulkan_texture_frame {
+                image,
+                image_view: view,
+                device: device as *mut c_void,
+                format: format as u32,
+                layout: layout as u32,
+                depth_image,
+                depth_image_view,
+                depth_format,
+                depth_layout,
+            };
+        }
+        MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPEN_GL => {
             let Some(&FrameTextureKind::OpenGl { texture: name, target }) = texture.native_kind() else {
                 return Err(different_backend());
             };
@@ -622,134 +544,84 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_open_gl_texture(
                 }
                 _ => (0, 0),
             };
-            Ok(frame_record!(mln_open_gl_texture_frame { texture: name, target, depth_texture, depth_internal_format }))
-        })
-    }
-}
-
-/// `mln_acquired_frame_get_web_gl_texture()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_acquired_frame_get_web_gl_texture(
-    frame: mln_acquired_frame,
-    out_frame: *mut mln_web_gl_texture_frame,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    // SAFETY: the caller's contract.
-    unsafe {
-        get_frame_texture(frame, out_frame, out_diagnostic, |object, texture| {
+            data.open_gl = mln_open_gl_texture_frame { texture: name, target, depth_texture, depth_internal_format };
+        }
+        MLN_ACQUIRED_FRAME_TEXTURE_KIND_WEB_GL => {
             #[cfg(all(target_family = "wasm", feature = "gl"))]
             {
                 let Some(&FrameTextureKind::WebGl { target, .. }) = texture.native_kind() else {
                     return Err(different_backend());
                 };
-                Ok(frame_record!(mln_web_gl_texture_frame {
+                data.web_gl = mln_web_gl_texture_frame {
                     texture: object.web_gl_textures.0,
                     target,
                     depth_texture: object.web_gl_textures.1,
-                }))
+                };
             }
             #[cfg(not(all(target_family = "wasm", feature = "gl")))]
-            {
-                let _ = (object, texture);
-                Err(different_backend())
-            }
-        })
-    }
-}
-
-/// `mln_acquired_frame_get_web_gpu_texture()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_acquired_frame_get_web_gpu_texture(
-    frame: mln_acquired_frame,
-    out_frame: *mut mln_web_gpu_texture_frame,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    // SAFETY: the caller's contract.
-    unsafe { get_frame_texture(frame, out_frame, out_diagnostic, |_, _| Err(different_backend())) }
-}
-
-/// `mln_acquired_frame_get_io_surface()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_acquired_frame_get_io_surface(
-    frame: mln_acquired_frame,
-    out_frame: *mut mln_io_surface_frame,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    // SAFETY: the caller's contract.
-    unsafe {
-        get_exported_frame(frame, out_frame, out_diagnostic, |_, image, _| {
-            let &ExportedImage::IoSurface { surface } = image else {
+            return Err(different_backend());
+        }
+        MLN_ACQUIRED_FRAME_TEXTURE_KIND_D3D12 => {
+            let Some(&FrameTextureKind::D3d12 { resource, device, format, state }) = texture.native_kind() else {
+                return Err(different_backend());
+            };
+            let (depth_resource, depth_format, depth_state) = match &texture.depth {
+                Some(FrameDepth { texture: NativeTexture::D3d12 { resource, format, state }, .. }) => {
+                    (*resource as usize as *mut c_void, *format, *state)
+                }
+                _ => (core::ptr::null_mut(), 0, 0),
+            };
+            data.d3d12 = mln_d3d12_texture_frame {
+                resource: resource as usize as *mut c_void,
+                device: device as usize as *mut c_void,
+                format,
+                state,
+                depth_resource,
+                depth_format,
+                depth_state,
+            };
+        }
+        MLN_ACQUIRED_FRAME_TEXTURE_KIND_IO_SURFACE => {
+            let &ExportedImage::IoSurface { surface } = exported()? else {
                 return Err(other_export());
             };
-            Ok(frame_record!(mln_io_surface_frame { surface: surface as usize as *mut c_void }))
-        })
-    }
-}
-
-/// `mln_acquired_frame_get_dma_buf()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_acquired_frame_get_dma_buf(
-    frame: mln_acquired_frame,
-    out_frame: *mut mln_dma_buf_frame,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    // SAFETY: the caller's contract.
-    unsafe {
-        get_exported_frame(frame, out_frame, out_diagnostic, |object, image, _| {
-            let ExportedImage::DmaBuf { fourcc, modifier, planes: listed } = image else {
+            data.io_surface = mln_io_surface_frame { surface: surface as usize as *mut c_void };
+        }
+        MLN_ACQUIRED_FRAME_TEXTURE_KIND_DMA_BUF => {
+            let ExportedImage::DmaBuf { fourcc, modifier, planes: listed } = exported()? else {
                 return Err(other_export());
             };
-            Ok(frame_record!(mln_dma_buf_frame {
+            data.dma_buf = mln_dma_buf_frame {
                 fourcc: *fourcc,
                 modifier: *modifier,
                 planes: object.dma_buf_planes.as_ptr(),
                 plane_count: listed.len(),
-            }))
-        })
-    }
-}
-
-/// `mln_acquired_frame_get_opaque_fd()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_acquired_frame_get_opaque_fd(
-    frame: mln_acquired_frame,
-    out_frame: *mut mln_opaque_fd_frame,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    // SAFETY: the caller's contract.
-    unsafe {
-        get_exported_frame(frame, out_frame, out_diagnostic, |_, image, depth| {
-            let &ExportedImage::OpaqueFd { fd, allocation_size, dedicated, format } = image else {
+            };
+        }
+        MLN_ACQUIRED_FRAME_TEXTURE_KIND_ANDROID_HARDWARE_BUFFER => {
+            let &ExportedImage::AndroidHardwareBuffer { buffer } = exported()? else {
                 return Err(other_export());
             };
-            let (depth_fd, depth_allocation_size, depth_dedicated, depth_format) = match depth {
+            data.android_hardware_buffer = mln_android_hardware_buffer_frame { buffer: buffer as usize as *mut c_void };
+        }
+        MLN_ACQUIRED_FRAME_TEXTURE_KIND_DXGI_SHARED_TEXTURE => {
+            let &ExportedImage::DxgiSharedTexture { handle, format } = exported()? else {
+                return Err(other_export());
+            };
+            data.dxgi_shared_texture = mln_dxgi_shared_texture_frame { format, handle: handle as usize as *mut c_void };
+        }
+        MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPAQUE_FD => {
+            let &ExportedImage::OpaqueFd { fd, allocation_size, dedicated, format } = exported()? else {
+                return Err(other_export());
+            };
+            let (depth_fd, depth_allocation_size, depth_dedicated, depth_format) = match &texture.depth {
                 Some(FrameDepth {
                     export: Some(ExportedImage::OpaqueFd { fd, allocation_size, dedicated, format }),
                     ..
                 }) => (*fd, *allocation_size, *dedicated, *format),
                 _ => (-1, 0, false, 0),
             };
-            Ok(frame_record!(mln_opaque_fd_frame {
+            data.opaque_fd = mln_opaque_fd_frame {
                 fd,
                 allocation_size,
                 dedicated,
@@ -758,53 +630,11 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_opaque_fd(
                 depth_allocation_size,
                 depth_dedicated,
                 depth_format,
-            }))
-        })
-    }
-}
-
-/// `mln_acquired_frame_get_android_hardware_buffer()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_acquired_frame_get_android_hardware_buffer(
-    frame: mln_acquired_frame,
-    out_frame: *mut mln_android_hardware_buffer_frame,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    // SAFETY: the caller's contract.
-    unsafe {
-        get_exported_frame(frame, out_frame, out_diagnostic, |_, image, _| {
-            let &ExportedImage::AndroidHardwareBuffer { buffer } = image else {
-                return Err(other_export());
             };
-            Ok(frame_record!(mln_android_hardware_buffer_frame { buffer: buffer as usize as *mut c_void }))
-        })
+        }
+        _ => return Err(Error::invalid_argument("kind is invalid")),
     }
-}
-
-/// `mln_acquired_frame_get_dxgi_shared_texture()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_acquired_frame_get_dxgi_shared_texture(
-    frame: mln_acquired_frame,
-    out_frame: *mut mln_dxgi_shared_texture_frame,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    // SAFETY: the caller's contract.
-    unsafe {
-        get_exported_frame(frame, out_frame, out_diagnostic, |_, image, _| {
-            let &ExportedImage::DxgiSharedTexture { handle, format } = image else {
-                return Err(other_export());
-            };
-            Ok(frame_record!(mln_dxgi_shared_texture_frame { format, handle: handle as usize as *mut c_void }))
-        })
-    }
+    Ok(data)
 }
 
 #[cfg(test)]
@@ -849,9 +679,9 @@ mod windows_tests {
         MLN_STATUS_UNSUPPORTED, mln_exported_ring_target, mln_gpu_device_capabilities, mln_gpu_device_options,
         mln_logical_size, mln_render_capabilities, mln_render_target, mln_render_target_data,
     };
-    use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release};
-    use crate::map::mln_map_set_style_json;
-    use crate::map::tests::{create_map, options, release_map, view};
+    use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities};
+    use crate::map::mln_map_set_style;
+    use crate::map::tests::{create_map, options, release_map, style_text};
     use crate::render_session::mln_map_get_render_capabilities;
     use crate::render_session::tests::{attach_options, demand, sized, wait_for_result};
     use crate::render_target::mln_map_attach_target;
@@ -877,7 +707,7 @@ mod windows_tests {
         // SAFETY: local arguments.
         unsafe { mln_gpu_device_get_capabilities(device, &raw mut capabilities, NO_DIAGNOSTIC) };
         if capabilities.export_kinds & MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE == 0 {
-            mln_gpu_device_release(device);
+            crate::base::tests::dispose(device);
             eprintln!("skipped: the Vulkan device shares no D3D11 textures");
             return;
         }
@@ -887,7 +717,7 @@ mod windows_tests {
         let styled = Waiter::new();
         let style = r#"{"version":8,"sources":{},"layers":[{"id":"bg","type":"background","paint":{"background-color":"red"}}]}"#;
         // SAFETY: local arguments.
-        unsafe { mln_map_set_style_json(map, view(style), &raw const styled.descriptor, NO_DIAGNOSTIC) };
+        unsafe { mln_map_set_style(map, &style_text(style), &raw const styled.descriptor, NO_DIAGNOSTIC) };
         assert_eq!(styled.status(), MLN_STATUS_OK);
         let ring = mln_exported_ring_target {
             logical_size: mln_logical_size { width: 32, height: 16 },
@@ -914,7 +744,7 @@ mod windows_tests {
                 NO_DIAGNOSTIC,
             )
         };
-        mln_gpu_device_release(device);
+        crate::base::tests::dispose(device);
         assert_eq!((status, attached.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
         let mut render_capabilities = sized::<mln_render_capabilities>();
         // SAFETY: local arguments.
@@ -927,20 +757,19 @@ mod windows_tests {
             let mut frame = 0;
             // SAFETY: local outputs.
             assert_eq!(unsafe { mln_map_acquire_frame(map, &raw mut frame, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
-            let mut texture = sized::<mln_dxgi_shared_texture_frame>();
-            // SAFETY: local outputs.
-            let status = unsafe { mln_acquired_frame_get_dxgi_shared_texture(frame, &raw mut texture, NO_DIAGNOSTIC) };
-            assert_eq!(status, MLN_STATUS_OK);
+            let shared = texture_of(frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_DXGI_SHARED_TEXTURE).unwrap();
+            // SAFETY: the variant that the kind names.
+            let shared = unsafe { shared.dxgi_shared_texture };
             // DXGI_FORMAT_B8G8R8A8_UNORM.
-            assert_eq!(texture.format, 87);
-            assert!(!texture.handle.is_null());
+            assert_eq!(shared.format, 87);
+            assert!(!shared.handle.is_null());
             let info = frame_info(frame);
             assert_eq!((info.width, info.height), (32, 16));
             assert!(info.slot < 3);
-            let mut opaque = sized::<mln_opaque_fd_frame>();
-            // SAFETY: local outputs.
-            let status = unsafe { mln_acquired_frame_get_opaque_fd(frame, &raw mut opaque, NO_DIAGNOSTIC) };
-            assert_eq!(status, MLN_STATUS_UNSUPPORTED);
+            assert_eq!(
+                texture_of(frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPAQUE_FD).err(),
+                Some(MLN_STATUS_UNSUPPORTED)
+            );
             let done = mln_gpu_sync { kind: MLN_GPU_SYNC_CPU_COMPLETE, ..sized() };
             // SAFETY: the live frame, and a local sync.
             assert_eq!(unsafe { mln_acquired_frame_release(frame, &raw const done, NO_DIAGNOSTIC) }, MLN_STATUS_OK);

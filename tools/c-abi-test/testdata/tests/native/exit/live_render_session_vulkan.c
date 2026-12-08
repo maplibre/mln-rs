@@ -111,7 +111,7 @@ static mln_status attach(
     map, &target, device, options, completion, NULL
   );
   // The session holds the device, and with it the lock.
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   return status;
 }
 

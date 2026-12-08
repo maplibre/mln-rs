@@ -146,7 +146,7 @@ static void the_host_answers_a_dispatched_transform_later(void) {
   MLN_TEST_INVALID_STATE(
     mln_test_transform_request_rewrite(request, rewritten)
   );
-  mln_resource_transform_request_release(request);
+  mln_handle_dispose(request, NULL);
   TEST_ASSERT_TRUE(mln_test_await_style_loaded(runtime, map));
   TEST_ASSERT_EQUAL_INT(
     1, mln_test_http_server_requests(server, "/rewritten.json")
@@ -160,7 +160,7 @@ static void the_host_answers_a_dispatched_transform_later(void) {
   ));
   TEST_ASSERT_EQUAL_STRING("token", value);
 
-  MLN_TEST_OK(mln_test_clear_resource_transform(runtime));
+  MLN_TEST_OK(mln_test_set_resource_transform(runtime, NULL));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
   mln_test_delivery_queue_release(&queue);
@@ -224,7 +224,7 @@ static void the_host_fails_a_dispatched_transform(void) {
     0, mln_test_http_server_requests(server, "/original.json")
   );
 
-  MLN_TEST_OK(mln_test_clear_resource_transform(runtime));
+  MLN_TEST_OK(mln_test_set_resource_transform(runtime, NULL));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
   mln_test_delivery_queue_release(&queue);
@@ -262,7 +262,7 @@ static void a_zeroed_transform_error_fails_its_request(void) {
     0, mln_test_http_server_requests(server, "/original.json")
   );
 
-  MLN_TEST_OK(mln_test_clear_resource_transform(runtime));
+  MLN_TEST_OK(mln_test_set_resource_transform(runtime, NULL));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
   mln_test_delivery_queue_release(&queue);
@@ -381,7 +381,7 @@ static void a_refused_transform_answer_fails_its_request(void) {
     0, mln_test_http_server_requests(server, "/original.json")
   );
 
-  MLN_TEST_OK(mln_test_clear_resource_transform(runtime));
+  MLN_TEST_OK(mln_test_set_resource_transform(runtime, NULL));
   mln_test_destroy_runtime(runtime);
   mln_test_delivery_queue_release(&queue);
   mln_test_http_server_stop(server);
@@ -406,7 +406,7 @@ static void an_unanswered_transform_fails_its_request(void) {
 
   mln_map map = mln_test_create_map(runtime);
   MLN_TEST_OK(mln_test_map_set_style_url(map, released));
-  mln_resource_transform_request_release(await_transform(queue.handle, NULL));
+  mln_handle_dispose(await_transform(queue.handle, NULL), NULL);
   TEST_ASSERT_TRUE(
     mln_test_await_loading_failure(runtime, map, message, sizeof(message))
   );
@@ -428,7 +428,7 @@ static void an_unanswered_transform_fails_its_request(void) {
     0, mln_test_http_server_requests(server, "/abandoned.json")
   );
 
-  MLN_TEST_OK(mln_test_clear_resource_transform(runtime));
+  MLN_TEST_OK(mln_test_set_resource_transform(runtime, NULL));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
   mln_test_http_server_stop(server);
@@ -455,7 +455,7 @@ static void the_release_follows_the_last_transform(void) {
   const mln_resource_transform_request request =
     await_transform(queue.handle, &tag);
 
-  MLN_TEST_OK(mln_test_clear_resource_transform(runtime));
+  MLN_TEST_OK(mln_test_set_resource_transform(runtime, NULL));
   mln_test_dispatch_until_calls(queue.handle, 2);
   TEST_ASSERT_EQUAL_CHAR('r', mln_test_call_at(1)->kind);
   TEST_ASSERT_EQUAL_PTR(&tag, mln_test_call_at(1)->user_data);

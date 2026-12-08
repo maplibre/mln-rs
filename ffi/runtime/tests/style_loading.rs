@@ -195,18 +195,18 @@ fn a_revalidated_style_replaces_an_expired_one_that_nothing_edited() {
         revalidation.respond(revalidated_style()).unwrap();
         if edit == "nothing" {
             log.wait_for(|event| matches!(event.kind, RuntimeEventKind::Map(MapEvent::StyleLoaded)));
-            assert!(wait(map.style_layer("revalidated")).is_some(), "the revalidated style loads");
+            assert!(wait(map.style_layer_json("revalidated")).is_some(), "the revalidated style loads");
             continue;
         }
         // The edit stays, and the revalidated style never loads.
         if edit == "a layer" {
-            assert!(wait(map.style_layer("bg")).is_some(), "the added layer stays");
+            assert!(wait(map.style_layer_json("bg")).is_some(), "the added layer stays");
         } else {
             let projection = wait(map.style_root_property("projection")).expect("a projection");
             let projection: Value = serde_json::from_str(&projection).unwrap();
             assert_eq!(projection["type"], "globe", "{projection}");
         }
-        assert!(wait(map.style_layer("revalidated")).is_none(), "{edit}");
+        assert!(wait(map.style_layer_json("revalidated")).is_none(), "{edit}");
     }
 }
 

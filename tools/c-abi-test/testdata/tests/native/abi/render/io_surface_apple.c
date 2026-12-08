@@ -71,10 +71,9 @@ static void attach(
 }
 
 static mln_io_surface_frame frame_surface(mln_acquired_frame frame) {
-  mln_io_surface_frame surface = {.size = sizeof(mln_io_surface_frame)};
-  MLN_TEST_OK(
-    mln_acquired_frame_get_io_surface(frame, &surface, MLN_TEST_DIAGNOSTIC)
-  );
+  const mln_io_surface_frame surface =
+    mln_test_frame_texture(frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_IO_SURFACE)
+      .io_surface;
   TEST_ASSERT_NOT_NULL(surface.surface);
   return surface;
 }
@@ -128,18 +127,9 @@ static void expect_surface_size(
 ) {
   const mln_io_surface_frame surface = frame_surface(frame);
   const mln_acquired_frame_info info = mln_test_frame_info(frame);
-  uint32_t width = 0;
-  uint32_t height = 0;
-  MLN_TEST_OK(mln_logical_extent_physical_size(
-    (mln_logical_extent){
-      .width = logical_width,
-      .height = logical_height,
-      .scale_factor = info.scale_factor,
-    },
-    &width, &height, MLN_TEST_DIAGNOSTIC
-  ));
-  TEST_ASSERT_EQUAL_UINT32(width, info.width);
-  TEST_ASSERT_EQUAL_UINT32(height, info.height);
+  mln_test_expect_physical_size(&info, logical_width, logical_height);
+  const uint32_t width = info.width;
+  const uint32_t height = info.height;
   TEST_ASSERT_EQUAL_size_t(width, IOSurfaceGetWidth(surface.surface));
   TEST_ASSERT_EQUAL_size_t(height, IOSurfaceGetHeight(surface.surface));
   // kCVPixelFormatType_32BGRA.
@@ -355,13 +345,6 @@ static void an_io_surface_ring_needs_the_metal_backend(void) {
 
 #endif
 
-static void getting_an_io_surface_needs_a_live_frame(void) {
-  mln_io_surface_frame surface = {.size = sizeof(mln_io_surface_frame)};
-  MLN_TEST_INVALID(
-    mln_acquired_frame_get_io_surface(MLN_HANDLE_NULL, &surface, NULL)
-  );
-}
-
 MLN_TEST_GROUP {
 #if defined(MLN_FFI_TEST_BACKEND_METAL)
   RUN_TEST(a_frame_renders_into_a_surface_that_the_host_reads);
@@ -372,5 +355,4 @@ MLN_TEST_GROUP {
 #else
   RUN_TEST(an_io_surface_ring_needs_the_metal_backend);
 #endif
-  RUN_TEST(getting_an_io_surface_needs_a_live_frame);
 }

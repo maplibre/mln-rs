@@ -44,21 +44,16 @@ use crate::generated::types::{
     mln_rendered_query_geometry, mln_rendered_query_geometry_data, mln_runtime, mln_runtime_options, mln_screen_point,
     mln_status, mln_style_expression_options,
 };
-use crate::map::tests::{create_map, options as map_options, release_map, view};
-use crate::map::{mln_map_invalidate_expression_functions, mln_map_set_style_json};
+use crate::map::tests::{create_map, options as map_options, release_map, style_text, view};
+use crate::map::{mln_map_invalidate_expression_functions, mln_map_set_style};
 use crate::query::mln_map_query_rendered_features;
-use crate::registry::{
-    mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_load_plugin,
-    mln_registry_builder_register_builtins, mln_registry_builder_release, mln_registry_release,
-};
+use crate::registry::{mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_load_plugin};
 use crate::render_session::mln_map_abandon_target;
 use crate::render_session::tests::{attach_options, demand, offscreen_target, read_pixel, sized, wait_for_result};
 use crate::render_target::mln_map_attach_target;
 use crate::runtime::mln_runtime_create;
 use crate::runtime::tests::{Waiter, channel_completion, release};
-use crate::style_expression::{
-    mln_style_expression_create, mln_style_expression_evaluate, mln_style_expression_release,
-};
+use crate::style_expression::{mln_style_expression_create, mln_style_expression_evaluate};
 
 const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
 
@@ -190,8 +185,7 @@ fn new_builder() -> mln_registry_builder {
     let mut builder = 0;
     // SAFETY: local out pointer.
     unsafe {
-        assert_eq!(mln_registry_builder_create(&raw mut builder, NO_DIAGNOSTIC), MLN_STATUS_OK);
-        assert_eq!(mln_registry_builder_register_builtins(builder, NO_DIAGNOSTIC), MLN_STATUS_OK);
+        assert_eq!(mln_registry_builder_create(true, &raw mut builder, NO_DIAGNOSTIC), MLN_STATUS_OK);
     }
     builder
 }
@@ -201,7 +195,7 @@ fn build_runtime(builder: mln_registry_builder) -> (mln_registry, mln_runtime) {
     // SAFETY: live builder handle and local out pointers.
     unsafe {
         assert_eq!(mln_registry_builder_build(builder, &raw mut registry, NO_DIAGNOSTIC), MLN_STATUS_OK);
-        mln_registry_builder_release(builder);
+        crate::base::tests::dispose(builder);
         let opts = mln_runtime_options { registry, ..sized() };
         assert_eq!(mln_runtime_create(&raw const opts, &raw mut runtime, NO_DIAGNOSTIC), MLN_STATUS_OK);
     }
@@ -211,7 +205,8 @@ fn build_runtime(builder: mln_registry_builder) -> (mln_registry, mln_runtime) {
 fn set_style(map: mln_map, style_json: &str) {
     let waiter = Waiter::new();
     // SAFETY: live map and local waiter.
-    let status = unsafe { mln_map_set_style_json(map, view(style_json), &raw const waiter.descriptor, NO_DIAGNOSTIC) };
+    let status =
+        unsafe { mln_map_set_style(map, &style_text(style_json), &raw const waiter.descriptor, NO_DIAGNOSTIC) };
     assert_eq!((status, waiter.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 }
 
@@ -361,8 +356,8 @@ fn load_plugin_validates_inputs_and_error_paths() {
             mln_registry_builder_load_plugin(builder, &raw const fail_mod, NO_DIAGNOSTIC),
             MLN_STATUS_INVALID_STATE
         );
-        mln_registry_builder_release(builder);
-        mln_registry_release(registry);
+        crate::base::tests::dispose(builder);
+        crate::base::tests::dispose(registry);
     }
 }
 
@@ -510,7 +505,7 @@ fn expression_plugin_evaluates_errors_invalidates_and_releases() {
             MLN_STATUS_OK
         );
     }
-    mln_style_expression_release(expr);
+    crate::base::tests::dispose(expr);
     let result_str: String =
         String::from_utf8(out_buf[..out_len].iter().map(|b| b.to_ne_bytes()[0]).collect()).unwrap();
     assert_eq!(result_str, "21.0");
@@ -534,8 +529,7 @@ fn expression_plugin_evaluates_errors_invalidates_and_releases() {
 
     release_map(map);
     release(runtime);
-    // SAFETY: live registry.
-    unsafe { mln_registry_release(registry) };
+    crate::base::tests::dispose(registry);
     assert!(released.load(Ordering::SeqCst), "expression plugin user_data must release when registry drops");
 }
 
@@ -661,8 +655,7 @@ fn projection_plugin_registers_projects_and_releases() {
 
     release_map(map);
     release(runtime);
-    // SAFETY: live registry.
-    unsafe { mln_registry_release(registry) };
+    crate::base::tests::dispose(registry);
     assert!(released.load(Ordering::SeqCst), "projection user_data must release when registry drops");
 }
 
@@ -1349,8 +1342,7 @@ fn frame_layer_renders_with_program_member_router_and_hit_frame() {
 
     release_map(map);
     release(runtime);
-    // SAFETY: live registry.
-    unsafe { mln_registry_release(registry) };
+    crate::base::tests::dispose(registry);
 }
 
 // ---------------------------------------------------------------------------
@@ -1510,14 +1502,13 @@ fn lend_and_after_gpu_report_completed_and_context_lost() {
         if abandon {
             let mut result = sized::<mln_render_abandon_result>();
             // SAFETY: live map.
-            let status = unsafe { mln_map_abandon_target(map, &raw mut result, NO_DIAGNOSTIC) };
+            let status = unsafe { mln_map_abandon_target(map, false, &raw mut result, NO_DIAGNOSTIC) };
             assert_eq!(status, MLN_STATUS_OK);
         }
 
         release_map(map);
         release(runtime);
-        // SAFETY: live registry.
-        unsafe { mln_registry_release(registry) };
+        crate::base::tests::dispose(registry);
 
         let ends = gpu_ends.lock().clone();
         assert!(!ends.is_empty(), "after_gpu callback should have fired (abandon={abandon})");
@@ -1602,8 +1593,7 @@ fn failed_create_instance_falls_back_cleanly() {
 
     release_map(map);
     release(runtime);
-    // SAFETY: live registry.
-    unsafe { mln_registry_release(registry) };
+    crate::base::tests::dispose(registry);
 }
 
 // ---------------------------------------------------------------------------
@@ -1789,11 +1779,8 @@ fn failed_plugin_entry_rolls_back_staged_registrations_and_allows_retry() {
     let mut registry = 0u64;
     // SAFETY: live builder and out handle.
     assert_eq!(unsafe { mln_registry_builder_build(builder, &raw mut registry, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
-    // SAFETY: live builder and registry.
-    unsafe {
-        mln_registry_builder_release(builder);
-        mln_registry_release(registry);
-    }
+    crate::base::tests::dispose(builder);
+    crate::base::tests::dispose(registry);
     assert_eq!(
         retry_releases.load(Ordering::SeqCst),
         4,
@@ -1898,11 +1885,8 @@ fn failed_reply_writer_leaves_registration_ownership_with_plugin() {
     let mut registry = 0u64;
     // SAFETY: live builder and out handle.
     assert_eq!(unsafe { mln_registry_builder_build(builder, &raw mut registry, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
-    // SAFETY: live builder and registry.
-    unsafe {
-        mln_registry_builder_release(builder);
-        mln_registry_release(registry);
-    }
+    crate::base::tests::dispose(builder);
+    crate::base::tests::dispose(registry);
     assert_eq!(failed_release_calls.load(Ordering::SeqCst), 0);
     assert_eq!(retry_release_calls.load(Ordering::SeqCst), 1);
 }
@@ -2069,8 +2053,7 @@ fn cloned_after_gpu_pushes_and_releases_from_another_thread() {
 
     release_map(map);
     release(runtime);
-    // SAFETY: live registry.
-    unsafe { mln_registry_release(registry) };
+    crate::base::tests::dispose(registry);
 
     assert_eq!(*gpu_ends.lock(), vec![GpuEndPod::Completed]);
 }
@@ -2165,7 +2148,7 @@ fn persistent_handles_are_isolated_per_plugin_instance() {
     unsafe {
         assert_eq!(mln_registry_builder_load_plugin(builder, &raw const mod_a, NO_DIAGNOSTIC), MLN_STATUS_OK);
         assert_eq!(mln_registry_builder_load_plugin(builder, &raw const mod_b, NO_DIAGNOSTIC), MLN_STATUS_OK);
-        mln_registry_builder_release(builder);
+        crate::base::tests::dispose(builder);
     }
 
     let prog = shared_program.load(Ordering::SeqCst);
@@ -2375,8 +2358,7 @@ fn compiled_expr_release_does_not_deadlock_when_drop_calls_host() {
     // GuestTarget.
     release_map(map);
     release(runtime);
-    // SAFETY: live registry.
-    unsafe { mln_registry_release(registry) };
+    crate::base::tests::dispose(registry);
     assert!(!dropped.load(Ordering::SeqCst), "compiled expression must still keep function target alive");
 
     // Releasing the compiled expression drops the GuestTarget and runs
@@ -2462,7 +2444,7 @@ fn drain_owner_handles_reclaims_only_target_owner_handles() {
     unsafe {
         assert_eq!(mln_registry_builder_load_plugin(builder, &raw const mod_a, NO_DIAGNOSTIC), MLN_STATUS_OK);
         assert_eq!(mln_registry_builder_load_plugin(builder, &raw const mod_b, NO_DIAGNOSTIC), MLN_STATUS_OK);
-        mln_registry_builder_release(builder);
+        crate::base::tests::dispose(builder);
     }
 
     let ha = prog_a.load(Ordering::SeqCst);
@@ -2599,6 +2581,5 @@ fn frame_ground_height_and_view_projection_accept_zoom_32_tile_id() {
 
     release_map(map);
     release(runtime);
-    // SAFETY: live registry.
-    unsafe { mln_registry_release(registry) };
+    crate::base::tests::dispose(registry);
 }

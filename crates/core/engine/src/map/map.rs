@@ -20,7 +20,7 @@ use mln_style::source::convert_source;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::time::Instant;
 use mln_style::types::{ProjectionDefinition, ProjectionType};
-use mln_style::{Edit, Layer, Source, Style, StyleLoadError};
+use mln_style::{Edit, HostTransitionSettings, Layer, Source, Style, StyleLoadError};
 use parking_lot::Mutex;
 
 use crate::camera::transform::{CameraCommandId, CommandEnd, FrameClock, TerrainGround, Transform, TransformEvent};
@@ -580,7 +580,13 @@ impl Map {
                     self.renderer_fully_loaded = false;
                     self.emit(MapEvent::LoadingStarted);
                 }
-                LoadEvent::Parsed(style, font_faces) => {
+                LoadEvent::Parsed(mut style, font_faces) => {
+                    // The host's transition settings are the map's, so a
+                    // style that loads keeps them.
+                    let host_transition = self.style.host_transition_settings();
+                    if style.host_transition_settings() != host_transition {
+                        let _ = Arc::make_mut(&mut style).apply(Edit::SetHostTransitionSettings(host_transition));
+                    }
                     self.style = style;
                     self.font_faces = font_faces;
                     self.watch_sources();
@@ -1698,14 +1704,7 @@ impl Map {
     // MARK: - Bounds
 
     pub fn set_bounds(&mut self, options: &BoundOptions) -> Result<(), Error> {
-        let current = *self.transform.state().limits();
-        let limits = CameraLimits {
-            bounds: options.bounds.or(current.bounds),
-            min_zoom: options.min_zoom.unwrap_or(current.min_zoom),
-            max_zoom: options.max_zoom.unwrap_or(current.max_zoom),
-            min_pitch: options.min_pitch.map_or(current.min_pitch, mln_style::math::deg2rad),
-            max_pitch: options.max_pitch.map_or(current.max_pitch, mln_style::math::deg2rad),
-        };
+        let limits = merged_limits(self.transform.state().limits(), options);
         self.transform.set_limits(limits)?;
         if *options != BoundOptions::default() {
             self.changed();
@@ -1745,6 +1744,22 @@ impl Map {
             self.jump_to(&camera_options);
         }
         Ok(())
+    }
+
+    /// Fails, changing nothing, where [`set_bounds`](Self::set_bounds) with
+    /// `bounds` would fail after
+    /// [`set_viewport_options`](Self::set_viewport_options) with `viewport`:
+    /// the viewport decides the least zoom the view allows.
+    pub fn check_bounds_with_viewport(&self, viewport: &ViewportOptions, bounds: &BoundOptions) -> Result<(), Error> {
+        let mut state = self.transform.state().clone();
+        if let Some(orientation) = viewport.north_orientation {
+            state.set_north_orientation(orientation);
+        }
+        if let Some(mode) = viewport.constrain_mode {
+            state.set_constrain_mode(mode);
+        }
+        let limits = merged_limits(state.limits(), bounds);
+        state.set_limits(limits)
     }
 
     // MARK: - Map options
@@ -1818,6 +1833,14 @@ impl Map {
     pub fn set_projection_mode(&mut self, options: &ProjectionMode) {
         self.transform.set_projection_mode(options);
         self.on_update();
+    }
+
+    // MARK: - Transitions
+
+    /// Sets how the style's transitions run. The settings are the map's: a
+    /// style that loads keeps them, and its edits don't change them.
+    pub fn set_host_transition_settings(&mut self, settings: HostTransitionSettings) {
+        self.apply_loaded_changes(Edit::SetHostTransitionSettings(settings));
     }
 
     // MARK: - Transform
@@ -2028,6 +2051,7 @@ impl Map {
             },
             view: state.view().map_view(f64::from(self.pixel_ratio)),
             globe_rendering: state.view().is_globe(),
+            host_transition: self.style.host_transition_settings(),
         }
     }
 
@@ -2072,4 +2096,15 @@ fn changed_sources(before: &Style, after: &Style) -> Vec<String> {
         })
         .map(|source| source.id().to_owned())
         .collect()
+}
+
+/// `current` with the limits that `options` sets.
+fn merged_limits(current: &CameraLimits, options: &BoundOptions) -> CameraLimits {
+    CameraLimits {
+        bounds: options.bounds.or(current.bounds),
+        min_zoom: options.min_zoom.unwrap_or(current.min_zoom),
+        max_zoom: options.max_zoom.unwrap_or(current.max_zoom),
+        min_pitch: options.min_pitch.map_or(current.min_pitch, mln_style::math::deg2rad),
+        max_pitch: options.max_pitch.map_or(current.max_pitch, mln_style::math::deg2rad),
+    }
 }

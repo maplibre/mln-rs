@@ -23,8 +23,8 @@ use crate::exec::pool::Pool;
 use crate::query::FeatureExtensionValue;
 use crate::source::erased::{DescribeImageJob, DescribeJob, ErasedOrigin, ErasedSourceType, UpdateParts};
 use crate::source::{
-    Cover, Described, Load, MapSettings, OfflineResources, Replier, Respond, SourceSummary, Supplied, TileNecessity,
-    TileOperation, TileTimes,
+    Cover, Described, Load, MapSettings, OfflineResources, Replier, Respond, Supplied, TileNecessity, TileOperation,
+    TileTimes,
 };
 use crate::storage::Data;
 use crate::storage::resource::RequestOrder;
@@ -301,10 +301,6 @@ pub trait DynamicSourceHandler: Send + Sync + 'static {
         None
     }
 
-    fn summary(&self, _source: &Source) -> SourceSummary {
-        SourceSummary::default()
-    }
-
     fn load(&self, _source: &Source) -> Load<ErasedDescription> {
         Load::Done
     }
@@ -416,10 +412,6 @@ impl ErasedSourceType for DynamicSourceType {
 
     fn attribution(&self, source: &Source) -> Option<String> {
         self.handler.attribution(source)
-    }
-
-    fn summary(&self, source: &Source) -> SourceSummary {
-        self.handler.summary(source)
     }
 
     fn offline(&self, _source: &Source) -> OfflineResources {

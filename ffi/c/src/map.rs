@@ -1,10 +1,11 @@
-//! `map.h`: maps' lifecycle, snapshots, size, styles by URL or JSON, event
-//! masks and feature state.
+//! `map.h`: maps' lifecycle, snapshots, settings, size, styles by URL or
+//! JSON, and feature state.
 
 use std::sync::Arc;
 
 use ::mln_engine::map::{MapMode, MapSnapshot, TerrainOptions, TerrainSkirtLength};
-use ::mln_runtime::{Applied, EventMask, FeatureState, FeatureStateSelector, MapOptions};
+use ::mln_runtime::{Applied, EventMask, FeatureState, FeatureStateSelector, MapOptions, MapSettings};
+use mln_style::constants::DEFAULT_STYLE_TRANSITION_EASE;
 use mln_style::feature::{Identifier, Value};
 use mln_style::geo::LatLngBounds;
 use mln_style::size::Size;
@@ -13,21 +14,26 @@ use parking_lot::Mutex;
 use crate::buffer::LentText;
 use crate::completion::{self, CompletionValue, Generations, PendingCompletion};
 use crate::error::Error;
-use crate::generated::abi::{KNOWN_FEATURE_STATE_SELECTOR_FIELDS, KNOWN_MAP_OPTION_FIELDS};
+use crate::generated::abi::{
+    KNOWN_FEATURE_STATE_SELECTOR_FIELDS, KNOWN_MAP_CREATE_OPTION_FIELDS, KNOWN_MAP_OPTION_FIELDS,
+};
 use crate::generated::types::{
     MLN_FEATURE_ID_TYPE_DOUBLE, MLN_FEATURE_ID_TYPE_INT, MLN_FEATURE_ID_TYPE_STRING, MLN_FEATURE_ID_TYPE_UINT,
-    MLN_FEATURE_STATE_SELECTOR_FEATURE_ID, MLN_MAP_MODE_CONTINUOUS, MLN_MAP_MODE_STATIC, MLN_MAP_MODE_TILE,
-    MLN_MAP_OPTION_EVENT_MASK, MLN_MAP_OPTION_LOCAL_IDEOGRAPHS_ENABLED, MLN_MAP_OPTION_SYSTEM_FONTS_ENABLED,
-    MLN_MAP_OPTION_TERRAIN_DRAPE_MEMORY_LIMIT, MLN_MAP_OPTION_TERRAIN_SKIRT_LENGTH, MLN_MAP_OPTION_TILE_CACHE_ENABLED,
-    MLN_TERRAIN_SKIRT_LENGTH_AUTO, MLN_TERRAIN_SKIRT_LENGTH_NONE, MLN_TILE_LOD_MODE_DEFAULT,
-    MLN_TILE_LOD_MODE_DISTANCE, mln_buffer_view, mln_camera_bounds, mln_completion, mln_diagnostic,
-    mln_feature_state_selector, mln_free_camera, mln_lat_lng_bounds, mln_logical_extent, mln_map, mln_map_options,
-    mln_map_snapshot, mln_map_tile_settings, mln_quaternion, mln_runtime, mln_runtime_event_flags, mln_status,
+    MLN_FEATURE_STATE_SELECTOR_FEATURE_ID, MLN_JSON_DOCUMENT_KIND_TEXT, MLN_JSON_DOCUMENT_KIND_URL,
+    MLN_MAP_CREATE_OPTION_EVENT_MASK, MLN_MAP_CREATE_OPTION_LOCAL_IDEOGRAPHS_ENABLED,
+    MLN_MAP_CREATE_OPTION_SYSTEM_FONTS_ENABLED, MLN_MAP_CREATE_OPTION_TERRAIN_DRAPE_MEMORY_LIMIT,
+    MLN_MAP_CREATE_OPTION_TERRAIN_SKIRT_LENGTH, MLN_MAP_CREATE_OPTION_TILE_CACHE_ENABLED, MLN_MAP_MODE_CONTINUOUS,
+    MLN_MAP_MODE_STATIC, MLN_MAP_MODE_TILE, MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS, MLN_MAP_OPTION_EVENT_MASK,
+    MLN_MAP_OPTION_TRANSITION_EASING, MLN_TERRAIN_SKIRT_LENGTH_AUTO, MLN_TERRAIN_SKIRT_LENGTH_NONE,
+    MLN_TILE_LOD_MODE_DEFAULT, MLN_TILE_LOD_MODE_DISTANCE, mln_buffer_view, mln_camera_bounds, mln_completion,
+    mln_diagnostic, mln_feature_state_selector, mln_free_camera, mln_json_document, mln_lat_lng_bounds,
+    mln_logical_extent, mln_map, mln_map_create_options, mln_map_options, mln_map_snapshot, mln_map_tile_settings,
+    mln_map_transition_settings, mln_quaternion, mln_runtime, mln_runtime_event_flags, mln_status, mln_unit_bezier,
     mln_vec3,
 };
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::runtime::{self, MapHandles};
-use crate::{abi, buffer, geo, parse_thread, projection};
+use crate::{abi, buffer, camera, geo, parse_thread, projection};
 
 pub(crate) struct MapObject {
     pub(crate) map: ::mln_runtime::Map,
@@ -139,21 +145,21 @@ pub(crate) unsafe fn query<T: Send + 'static, V: CompletionValue>(
     Ok(())
 }
 
-/// The runtime layer's options for a caller's `mln_map_options`, and the
+/// The runtime layer's options for a caller's `mln_map_create_options`, and the
 /// scale factor they give.
 ///
 /// # Safety
 ///
-/// `options` is null or points to a readable `mln_map_options` of the size it
+/// `options` is null or points to a readable `mln_map_create_options` of the size it
 /// declares, whose views are valid.
-unsafe fn map_options(options: *const mln_map_options) -> Result<(MapOptions, f64), Error> {
+unsafe fn map_options(options: *const mln_map_create_options) -> Result<(MapOptions, f64), Error> {
     // SAFETY: the caller's contract.
     let options = unsafe { abi::read_sized(options) }?;
-    let fields = abi::Fields::new(options.fields, KNOWN_MAP_OPTION_FIELDS, "mln_map_options.fields")?;
-    let event_mask = match fields.get(MLN_MAP_OPTION_EVENT_MASK, options.event_mask) {
+    let fields = abi::Fields::new(options.fields, KNOWN_MAP_CREATE_OPTION_FIELDS, "mln_map_create_options.fields")?;
+    let event_mask = match fields.get(MLN_MAP_CREATE_OPTION_EVENT_MASK, options.event_mask) {
         None => EventMask::ALL,
         Some(bits) => EventMask::from_bits(bits)
-            .ok_or_else(|| Error::invalid_argument("mln_map_options.event_mask contains unknown bits"))?,
+            .ok_or_else(|| Error::invalid_argument("mln_map_create_options.event_mask contains unknown bits"))?,
     };
     let extent = options.initial_extent;
     if extent.width == 0 || extent.height == 0 || !extent.scale_factor.is_finite() || extent.scale_factor <= 0.0 {
@@ -165,7 +171,7 @@ unsafe fn map_options(options: *const mln_map_options) -> Result<(MapOptions, f6
         _ => MapMode::Continuous,
     };
     let mut terrain = TerrainOptions::default();
-    if let Some(length) = fields.get(MLN_MAP_OPTION_TERRAIN_SKIRT_LENGTH, options.terrain_skirt_length) {
+    if let Some(length) = fields.get(MLN_MAP_CREATE_OPTION_TERRAIN_SKIRT_LENGTH, options.terrain_skirt_length) {
         let range = MLN_TERRAIN_SKIRT_LENGTH_AUTO..=MLN_TERRAIN_SKIRT_LENGTH_NONE;
         terrain.skirt_length = match abi::enum_value(length, range, "terrain_skirt_length")? {
             MLN_TERRAIN_SKIRT_LENGTH_NONE => TerrainSkirtLength::None,
@@ -173,9 +179,9 @@ unsafe fn map_options(options: *const mln_map_options) -> Result<(MapOptions, f6
         };
     }
     terrain.drape_memory_limit =
-        fields.get(MLN_MAP_OPTION_TERRAIN_DRAPE_MEMORY_LIMIT, options.terrain_drape_memory_limit);
+        fields.get(MLN_MAP_CREATE_OPTION_TERRAIN_DRAPE_MEMORY_LIMIT, options.terrain_drape_memory_limit);
     // SAFETY: the caller's contract.
-    let faces = unsafe { buffer::text(options.fallback_font_faces, "mln_map_options.fallback_font_faces") }?;
+    let faces = unsafe { buffer::text(options.fallback_font_faces, "mln_map_create_options.fallback_font_faces") }?;
     let fallback_font_faces = if faces.is_empty() {
         None
     } else {
@@ -184,15 +190,15 @@ unsafe fn map_options(options: *const mln_map_options) -> Result<(MapOptions, f6
         let json = faces.to_owned();
         let parsed = parse_thread::run(move || mln_style::parse_fallback_font_faces(&json).map(drop))?;
         parsed.map_err(|error| {
-            Error::invalid_argument(format!("mln_map_options.fallback_font_faces is invalid: {}", error.message))
+            Error::invalid_argument(format!("mln_map_create_options.fallback_font_faces is invalid: {}", error.message))
         })?;
         Some(faces.to_owned())
     };
     // SAFETY: the caller's contract.
-    let language = unsafe { buffer::text(options.text_language, "mln_map_options.text_language") }?;
+    let language = unsafe { buffer::text(options.text_language, "mln_map_create_options.text_language") }?;
     if !language.is_empty() && !is_language_tag(language) {
         return Err(Error::invalid_argument(format!(
-            "mln_map_options.text_language {language:?} isn't a BCP 47 language tag"
+            "mln_map_create_options.text_language {language:?} isn't a BCP 47 language tag"
         )));
     }
     let options = MapOptions {
@@ -205,12 +211,16 @@ unsafe fn map_options(options: *const mln_map_options) -> Result<(MapOptions, f6
         },
         event_mask,
         fallback_font_faces,
-        system_fonts: fields.get(MLN_MAP_OPTION_SYSTEM_FONTS_ENABLED, options.system_fonts_enabled).unwrap_or(true),
+        system_fonts: fields
+            .get(MLN_MAP_CREATE_OPTION_SYSTEM_FONTS_ENABLED, options.system_fonts_enabled)
+            .unwrap_or(true),
         local_ideographs: fields
-            .get(MLN_MAP_OPTION_LOCAL_IDEOGRAPHS_ENABLED, options.local_ideographs_enabled)
+            .get(MLN_MAP_CREATE_OPTION_LOCAL_IDEOGRAPHS_ENABLED, options.local_ideographs_enabled)
             .unwrap_or(true),
         text_language: (!language.is_empty()).then(|| language.to_owned()),
-        tile_cache_enabled: fields.get(MLN_MAP_OPTION_TILE_CACHE_ENABLED, options.tile_cache_enabled).unwrap_or(true),
+        tile_cache_enabled: fields
+            .get(MLN_MAP_CREATE_OPTION_TILE_CACHE_ENABLED, options.tile_cache_enabled)
+            .unwrap_or(true),
     };
     Ok((options, extent.scale_factor))
 }
@@ -230,7 +240,7 @@ fn is_language_tag(tag: &str) -> bool {
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn mln_runtime_create_map(
     runtime: mln_runtime,
-    options: *const mln_map_options,
+    options: *const mln_map_create_options,
     out_map: *mut mln_map,
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
@@ -319,30 +329,11 @@ pub(crate) unsafe extern "C" fn mln_map_release(
     })
 }
 
-/// `mln_map_dispose()`.
-///
-/// # Safety
-///
-/// `out_diagnostic` is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_dispose(map: mln_map, out_diagnostic: *mut mln_diagnostic) -> mln_status {
-    export!(out_diagnostic, { dispose(map) })
-}
-
 /// Releases `map` whatever its state, without waiting, as
-/// `mln_map_dispose()` does. A map that was released or disposed already
-/// leaves nothing to do.
-pub(crate) fn dispose(map: mln_map) -> Result<(), Error> {
-    dispose_inner(map, false)
-}
-
-/// Releases `map` whatever its state, without waiting and keeping any attached
-/// target's graphics objects until process exit, for host GC finalizers.
-pub(crate) fn dispose_keeping_graphics(map: mln_map) -> Result<(), Error> {
-    dispose_inner(map, true)
-}
-
-fn dispose_inner(map: mln_map, keep_graphics: bool) -> Result<(), Error> {
+/// `mln_handle_dispose()` does. A map that was released or disposed already
+/// leaves nothing to do. With `keep_graphics`, any attached target keeps its
+/// graphics objects until process exit, for host GC finalizers.
+pub(crate) fn dispose(map: mln_map, keep_graphics: bool) -> Result<(), Error> {
     let Some(object) = MAPS.retire(map)? else { return Ok(()) };
     let id = object.map.id();
     let handles = Arc::clone(&object.handles);
@@ -415,6 +406,14 @@ fn from_snapshot(snapshot: &MapSnapshot, event_mask: mln_runtime_event_flags) ->
         },
         view: projection::from_map_view(&snapshot.view),
         globe_rendering: snapshot.globe_rendering,
+        transitions: mln_map_transition_settings {
+            easing: {
+                let [x1, y1, x2, y2] =
+                    snapshot.host_transition.easing.map_or(DEFAULT_STYLE_TRANSITION_EASE, Into::into);
+                mln_unit_bezier { x1, y1, x2, y2 }
+            },
+            enable_placement_transitions: snapshot.host_transition.placement_transitions,
+        },
     }
 }
 
@@ -431,8 +430,8 @@ pub(crate) unsafe extern "C" fn mln_map_get_snapshot(
 ) -> mln_status {
     export!(out_diagnostic, non_null(out_snapshot), {
         let object = resolve(map)?;
-        let snapshot = object.map.snapshot()?;
-        let mut snapshot = from_snapshot(&snapshot, object.map.event_mask().bits());
+        let (snapshot, event_mask) = object.map.snapshot_and_event_mask()?;
+        let mut snapshot = from_snapshot(&snapshot, event_mask.bits());
         snapshot.view.extent.scale_factor = exact_scale_factor(object.scale_factor, object.map.scale_factor());
         // SAFETY: the caller's contract.
         unsafe { abi::write_sized(out_snapshot, &snapshot) }
@@ -530,63 +529,129 @@ pub(crate) unsafe extern "C" fn mln_map_end_command_group(
     })
 }
 
-/// `mln_map_set_event_mask()`.
+/// The settings that a caller's map options change.
+///
+/// # Safety
+///
+/// `options` is null or points to a readable struct of the size it declares,
+/// whose members that `fields` marks are initialized.
+unsafe fn map_settings(options: *const mln_map_options) -> Result<MapSettings, Error> {
+    // SAFETY: the caller's contract.
+    let raw = unsafe { abi::read_sized_uninit(options) }?;
+    let options = raw.as_ptr();
+    // SAFETY: `size` and `fields` are initialized in every caller's struct,
+    // and each member below is read only when its bit marks it initialized.
+    unsafe {
+        let fields =
+            abi::Fields::new((&raw const (*options).fields).read(), KNOWN_MAP_OPTION_FIELDS, "mln_map_options.fields")?;
+        let event_mask = fields
+            .read(MLN_MAP_OPTION_EVENT_MASK, &raw const (*options).event_mask)
+            .map(|mask| {
+                EventMask::from_bits(mask).ok_or_else(|| Error::invalid_argument("event mask contains unknown bits"))
+            })
+            .transpose()?;
+        let transition_easing = fields
+            .read(MLN_MAP_OPTION_TRANSITION_EASING, &raw const (*options).transition_easing)
+            .map(|easing| abi::unit_bezier(easing, "transition_easing"))
+            .transpose()?;
+        Ok(MapSettings {
+            viewport: camera::viewport_options(fields, options)?,
+            tiles: camera::tile_options(fields, options)?,
+            bounds: camera::bound_options(fields, options)?,
+            projection_mode: camera::projection_mode(fields, options)?,
+            event_mask,
+            transition_easing,
+            placement_transitions: fields
+                .read(MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS, &raw const (*options).enable_placement_transitions),
+        })
+    }
+}
+
+/// `mln_map_set_options()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_set_event_mask(
+pub(crate) unsafe extern "C" fn mln_map_set_options(
     map: mln_map,
-    mask: mln_runtime_event_flags,
+    options: *const mln_map_options,
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        let mask =
-            EventMask::from_bits(mask).ok_or_else(|| Error::invalid_argument("event mask contains unknown bits"))?;
         // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.set_event_mask(mask)) }
+        let settings = unsafe { map_settings(options) }?;
+        // SAFETY: the caller's contract.
+        unsafe { command(map, completion, |map| map.set_settings(&settings)) }
     })
 }
 
-/// `mln_map_set_style_url()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_set_style_url(
-    map: mln_map,
-    url: mln_buffer_view,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let url = unsafe { buffer::text(url, "style URL") }?;
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.set_style_url(url)) }
-    })
+/// A caller's JSON document, as `mln_json_document` gives it.
+pub(crate) enum JsonDocument {
+    /// A URL that holds at least one byte.
+    Url(String),
+    /// The caller's view of JSON text of at least one byte, which the caller
+    /// of [`json_document`] decodes as its function's header says.
+    Text(mln_buffer_view),
 }
 
-/// `mln_map_set_style_json()`.
+/// The document at `document`, which `name` names.
+///
+/// # Safety
+///
+/// `document` is null or points to a readable struct of the size it
+/// declares, whose views are valid for [`buffer::text`].
+pub(crate) unsafe fn json_document(document: *const mln_json_document, name: &str) -> Result<JsonDocument, Error> {
+    if document.is_null() {
+        return Err(Error::invalid_argument(format!("{name} must not be null")));
+    }
+    // SAFETY: the caller's contract.
+    let document = unsafe { abi::read_sized(document) }?;
+    // SAFETY: each arm reads the member that `kind` names.
+    let (view, url) = unsafe {
+        match document.kind {
+            MLN_JSON_DOCUMENT_KIND_URL => (document.data.url, true),
+            MLN_JSON_DOCUMENT_KIND_TEXT => (document.data.text, false),
+            _ => return Err(Error::invalid_argument(format!("{name} kind is invalid"))),
+        }
+    };
+    if view.size == 0 {
+        let what = if url { "URL" } else { "text" };
+        return Err(Error::invalid_argument(format!("{name} {what} must not be empty")));
+    }
+    if !url {
+        return Ok(JsonDocument::Text(view));
+    }
+    // SAFETY: the caller's contract.
+    unsafe { buffer::text(view, name) }.map(|url| JsonDocument::Url(url.to_owned()))
+}
+
+/// `mln_map_set_style()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_set_style_json(
+pub(crate) unsafe extern "C" fn mln_map_set_style(
     map: mln_map,
-    json: mln_buffer_view,
+    style: *const mln_json_document,
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
-        let json = unsafe { buffer::text(json, "style JSON") }?;
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.set_style_json(json)) }
+        match unsafe { json_document(style, "style") }? {
+            // SAFETY: the caller's contract.
+            JsonDocument::Url(url) => unsafe { command(map, completion, |map| map.set_style_url(url)) },
+            JsonDocument::Text(text) => {
+                // SAFETY: the caller's contract, for the view and the completion.
+                unsafe {
+                    let json = buffer::text(text, "style")?;
+                    command(map, completion, |map| map.set_style_json(json))
+                }
+            }
+        }
     })
 }
 
@@ -838,20 +903,23 @@ pub(crate) unsafe extern "C" fn mln_map_invalidate_expression_functions(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::generated::types::{MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK};
+    use crate::generated::types::{
+        MLN_MAP_OPTION_NORTH_ORIENTATION, MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA, MLN_MAP_OPTION_X_SKEW,
+        MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, mln_json_document_data,
+    };
     use crate::runtime::tests::Waiter;
 
     const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
 
-    pub(crate) fn options(scale_factor: f64) -> mln_map_options {
+    pub(crate) fn options(scale_factor: f64) -> mln_map_create_options {
         // SAFETY: zeros are valid options, which the fields below complete.
-        let mut options: mln_map_options = unsafe { core::mem::zeroed() };
-        options.size = size_of::<mln_map_options>() as u32;
+        let mut options: mln_map_create_options = unsafe { core::mem::zeroed() };
+        options.size = size_of::<mln_map_create_options>() as u32;
         options.initial_extent = mln_logical_extent { width: 64, height: 32, scale_factor };
         options
     }
 
-    pub(crate) fn create_map(runtime: mln_runtime, options: &mln_map_options) -> mln_map {
+    pub(crate) fn create_map(runtime: mln_runtime, options: &mln_map_create_options) -> mln_map {
         let waiter = Waiter::new();
         let mut map = 0;
         // SAFETY: local arguments.
@@ -874,19 +942,28 @@ pub(crate) mod tests {
         mln_buffer_view { data: text.as_ptr().cast(), size: text.len() }
     }
 
+    /// A style document of `json`, for `mln_map_set_style()`.
+    pub(crate) fn style_text(json: &str) -> mln_json_document {
+        mln_json_document {
+            size: size_of::<mln_json_document>() as u32,
+            kind: MLN_JSON_DOCUMENT_KIND_TEXT,
+            data: mln_json_document_data { text: view(json) },
+        }
+    }
+
     /// Each terrain option is read only with its bit, and otherwise takes
     /// the map's default.
     #[test]
     fn terrain_options_take_the_defaults_without_their_bits() {
-        let read = |options: mln_map_options| {
+        let read = |options: mln_map_create_options| {
             // SAFETY: local options without views.
             let (options, _) = unsafe { map_options(&raw const options) }.unwrap();
             options.map.terrain
         };
-        let garbage = mln_map_options { terrain_skirt_length: 9, terrain_drape_memory_limit: 1, ..options(1.0) };
+        let garbage = mln_map_create_options { terrain_skirt_length: 9, terrain_drape_memory_limit: 1, ..options(1.0) };
         assert_eq!(read(garbage), TerrainOptions::default());
-        let set = mln_map_options {
-            fields: MLN_MAP_OPTION_TERRAIN_SKIRT_LENGTH | MLN_MAP_OPTION_TERRAIN_DRAPE_MEMORY_LIMIT,
+        let set = mln_map_create_options {
+            fields: MLN_MAP_CREATE_OPTION_TERRAIN_SKIRT_LENGTH | MLN_MAP_CREATE_OPTION_TERRAIN_DRAPE_MEMORY_LIMIT,
             terrain_skirt_length: MLN_TERRAIN_SKIRT_LENGTH_NONE,
             terrain_drape_memory_limit: 1 << 20,
             ..options(1.0)
@@ -899,7 +976,7 @@ pub(crate) mod tests {
     #[test]
     fn the_text_language_is_a_language_tag() {
         let read = |language: &str| {
-            let options = mln_map_options { text_language: view(language), ..options(1.0) };
+            let options = mln_map_create_options { text_language: view(language), ..options(1.0) };
             // SAFETY: `language` outlives the call.
             unsafe { map_options(&raw const options) }.map(|(options, _)| options.text_language)
         };
@@ -918,30 +995,69 @@ pub(crate) mod tests {
     /// with the setting off.
     #[test]
     fn font_settings_are_on_unless_the_options_turn_them_off() {
-        type Setting = (u32, fn(&mut mln_map_options), fn(&MapOptions) -> bool);
+        type Setting = (u32, fn(&mut mln_map_create_options), fn(&MapOptions) -> bool);
         let settings: [Setting; 2] = [
             (
-                MLN_MAP_OPTION_SYSTEM_FONTS_ENABLED,
+                MLN_MAP_CREATE_OPTION_SYSTEM_FONTS_ENABLED,
                 |options| options.system_fonts_enabled = true,
                 |options| options.system_fonts,
             ),
             (
-                MLN_MAP_OPTION_LOCAL_IDEOGRAPHS_ENABLED,
+                MLN_MAP_CREATE_OPTION_LOCAL_IDEOGRAPHS_ENABLED,
                 |options| options.local_ideographs_enabled = true,
                 |options| options.local_ideographs,
             ),
         ];
-        let read = |options: mln_map_options, setting: fn(&MapOptions) -> bool| {
+        let read = |options: mln_map_create_options, setting: fn(&MapOptions) -> bool| {
             // SAFETY: local options without views.
             let (options, _) = unsafe { map_options(&raw const options) }.unwrap();
             setting(&options)
         };
         for (bit, enable, setting) in settings {
             assert!(read(options(1.0), setting), "{bit:#x}");
-            let mut off = mln_map_options { fields: bit, ..options(1.0) };
+            let mut off = mln_map_create_options { fields: bit, ..options(1.0) };
             assert!(!read(off, setting), "{bit:#x}");
             enable(&mut off);
             assert!(read(off, setting), "{bit:#x}");
         }
+    }
+
+    fn settings_options(fields: u32) -> mln_map_options {
+        // SAFETY: zeros are valid map options.
+        mln_map_options { size: size_of::<mln_map_options>() as u32, fields, ..unsafe { core::mem::zeroed() } }
+    }
+
+    #[test]
+    fn map_options_check_only_the_settings_they_set() {
+        let mut unread = settings_options(0);
+        unread.event_mask = u64::MAX;
+        unread.transition_easing.x1 = 2.0;
+        unread.x_skew = f64::NAN;
+        // SAFETY: a local struct whose members are all initialized.
+        assert_eq!(unsafe { map_settings(&raw const unread) }.unwrap(), MapSettings::default());
+
+        let cases: [(_, fn(&mut mln_map_options), _); 6] = [
+            (MLN_MAP_OPTION_EVENT_MASK, |o| o.event_mask = 1 << 31, "event mask contains unknown bits"),
+            (MLN_MAP_OPTION_TRANSITION_EASING, |o| o.transition_easing.x2 = 1.5, "transition_easing"),
+            (MLN_MAP_OPTION_X_SKEW, |o| o.x_skew = f64::NAN, "skew values must be finite"),
+            (MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA, |o| o.prefetch_zoom_delta = 256, "at most 255"),
+            (MLN_MAP_OPTION_NORTH_ORIENTATION, |o| o.north_orientation = 9, "is invalid"),
+            (1 << 31, |_| {}, "unknown bits"),
+        ];
+        for (fields, edit, expected) in cases {
+            let mut options = settings_options(fields);
+            edit(&mut options);
+            // SAFETY: a local struct whose members are all initialized.
+            let message = unsafe { map_settings(&raw const options) }.unwrap_err().message().to_owned();
+            assert!(message.contains(expected), "{message}");
+        }
+
+        let mut transitions =
+            settings_options(MLN_MAP_OPTION_TRANSITION_EASING | MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS);
+        transitions.transition_easing = mln_unit_bezier { x1: 0.0, y1: 0.0, x2: 0.25, y2: 1.0 };
+        // SAFETY: a local struct whose members are all initialized.
+        let settings = unsafe { map_settings(&raw const transitions) }.unwrap();
+        assert_eq!(settings.transition_easing.map(<[f64; 4]>::from), Some([0.0, 0.0, 0.25, 1.0]));
+        assert_eq!(settings.placement_transitions, Some(false));
     }
 }

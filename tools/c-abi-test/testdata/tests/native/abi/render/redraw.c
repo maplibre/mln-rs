@@ -49,7 +49,7 @@ static mln_render_result redraw(const mln_test_render_fixture* fixture) {
   MLN_TEST_OK(mln_map_demand_frame(fixture->map, &demand, NULL));
   mln_render_frame_batch batch = mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   return result.disposition;
 }
 

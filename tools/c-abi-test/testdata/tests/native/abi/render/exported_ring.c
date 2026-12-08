@@ -189,7 +189,7 @@ static void a_ring_takes_the_first_kind_that_its_device_exports(void) {
     }
   }
   release_session(&fixture);
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   destroy_map_and_runtime(map, runtime);
 }
 
@@ -205,7 +205,7 @@ static void a_ring_with_no_kind_that_its_device_exports_is_unsupported(void) {
     const mln_render_target target = ring_target(others);
     expect_attach_status(MLN_STATUS_UNSUPPORTED, map, device, &target);
   }
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   destroy_map_and_runtime(map, runtime);
 }
 
@@ -297,7 +297,7 @@ static void an_exported_ring_releases_and_takes_its_images_again(void) {
     }
   }
   release_session(&fixture);
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   destroy_map_and_runtime(map, runtime);
 }
 

@@ -24,10 +24,9 @@ use crate::generated::types::{
     MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_OPEN_GL_SURFACE,
     MLN_RENDER_TARGET_KIND_VULKAN_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_VULKAN_SURFACE,
     MLN_RENDER_TARGET_KIND_WAYLAND_SURFACE, MLN_RENDER_TARGET_KIND_WEB_CANVAS,
-    MLN_RENDER_TARGET_KIND_WEB_GL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES,
-    MLN_RENDER_TARGET_KIND_WIN32_WINDOW, MLN_RENDER_TARGET_KIND_XLIB_WINDOW, mln_completion, mln_diagnostic,
-    mln_gpu_device, mln_gpu_sync, mln_logical_extent, mln_logical_size, mln_map, mln_open_gl_context_provider_flags,
-    mln_render_attach_options, mln_render_target, mln_status,
+    MLN_RENDER_TARGET_KIND_WEB_GL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_WIN32_WINDOW,
+    MLN_RENDER_TARGET_KIND_XLIB_WINDOW, mln_completion, mln_diagnostic, mln_gpu_device, mln_gpu_sync,
+    mln_logical_extent, mln_logical_size, mln_map, mln_render_attach_options, mln_render_target, mln_status,
 };
 use crate::{abi, acquired_frame, gpu_device, map, render_session};
 
@@ -603,9 +602,6 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
             MLN_RENDER_TARGET_KIND_WEB_GL_BORROWED_TEXTURES => {
                 (target.data.web_gl_borrowed_textures.logical_size, "mln_web_gl_borrowed_textures_target")
             }
-            MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES => {
-                (target.data.web_gpu_borrowed_textures.logical_size, "mln_web_gpu_borrowed_textures_target")
-            }
             MLN_RENDER_TARGET_KIND_EXPORTED_RING => {
                 (target.data.exported_ring.logical_size, "mln_exported_ring_target")
             }
@@ -742,17 +738,17 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                     ring.physical_width,
                     ring.physical_height,
                     name,
-                    |t| t.texture,
+                    |&texture| texture,
                 )?;
                 let depth = depth_textures(ring.depth_textures, ring.depth_texture_count, textures, name)?;
-                if textures.iter().chain(depth).any(|texture| texture.texture.is_null()) {
+                if textures.iter().chain(depth).any(|texture| texture.is_null()) {
                     return Err(Error::invalid_argument(format!("{name} textures must not be null")));
                 }
                 #[cfg(backend_metal)]
                 {
                     // The loop above turned down null textures.
-                    let pointers = |textures: &[crate::generated::types::mln_metal_borrowed_texture]| {
-                        textures.iter().filter_map(|texture| NonNull::new(texture.texture)).collect()
+                    let pointers = |textures: &[*mut c_void]| {
+                        textures.iter().filter_map(|&texture| NonNull::new(texture)).collect()
                     };
                     let ring = PendingRing::Metal {
                         textures: pointers(textures),
@@ -775,10 +771,10 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                     ring.physical_width,
                     ring.physical_height,
                     name,
-                    |t| t.texture,
+                    |&texture| texture,
                 )?;
                 let depth = depth_textures(ring.depth_textures, ring.depth_texture_count, textures, name)?;
-                if textures.iter().chain(depth).any(|texture| texture.texture == 0) {
+                if textures.iter().chain(depth).any(|&texture| texture == 0) {
                     return Err(Error::invalid_argument(format!("{name} textures must not be zero")));
                 }
                 // GL_TEXTURE_2D.
@@ -788,9 +784,9 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                 #[cfg(backend_gl)]
                 {
                     let textures = mln_gl::BorrowedTextures {
-                        textures: textures.iter().map(|texture| texture.texture).collect(),
+                        textures: textures.to_vec(),
                         size: mln_gfx::Size::new(ring.physical_width, ring.physical_height),
-                        depth_textures: depth.iter().map(|texture| texture.texture).collect(),
+                        depth_textures: depth.to_vec(),
                     };
                     Target::Borrowed { size, ring: PendingRing::Ready(BorrowedRing::gl(textures)) }
                 }
@@ -805,25 +801,25 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                     ring.physical_width,
                     ring.physical_height,
                     name,
-                    |t| t.texture,
+                    |&texture| texture,
                 )?;
                 let depth = depth_textures(ring.depth_textures, ring.depth_texture_count, textures, name)?;
-                if textures.iter().chain(depth).any(|texture| texture.texture == 0) {
+                if textures.iter().chain(depth).any(|&texture| texture == 0) {
                     return Err(Error::invalid_argument(format!("{name} textures must not be 0")));
                 }
                 for (index, texture) in depth.iter().enumerate() {
-                    if depth[..index].iter().any(|earlier| earlier.texture == texture.texture) {
+                    if depth[..index].contains(texture) {
                         return Err(Error::invalid_argument(format!("{name} must name distinct depth textures")));
                     }
                 }
                 #[cfg(all(target_family = "wasm", feature = "gl"))]
                 {
                     use wasm_bindgen::JsCast as _;
-                    let resolve = |entries: &[crate::generated::types::mln_web_gl_borrowed_texture], field: &str| {
+                    let resolve = |entries: &[crate::generated::types::mln_web_object], field: &str| {
                         entries
                             .iter()
-                            .map(|entry| {
-                                let value = crate::web::required(entry.texture, field)?;
+                            .map(|&entry| {
+                                let value = crate::web::required(entry, field)?;
                                 let texture = value.dyn_into::<web_sys::WebGlTexture>().map_err(|_| {
                                     Error::invalid_argument(format!("{field} must name a WebGLTexture"))
                                 })?;
@@ -853,27 +849,6 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                 #[cfg(not(all(target_family = "wasm", feature = "gl")))]
                 Target::Unsupported("WebGL2 textures of the host's are not supported by this build")
             }
-            MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES => {
-                let ring = target.data.web_gpu_borrowed_textures;
-                let textures = ring_textures(
-                    ring.textures,
-                    ring.texture_count,
-                    ring.physical_width,
-                    ring.physical_height,
-                    name,
-                    |t| t.texture,
-                )?;
-                if textures.iter().any(|texture| texture.texture == 0) {
-                    return Err(Error::invalid_argument(format!("{name} textures must not be 0")));
-                }
-                if crate::buffer::text(ring.format, &field("format"))?.is_empty() {
-                    return Err(Error::invalid_argument(format!("{} must not be empty", field("format"))));
-                }
-                Target::Unsupported(
-                    "WebGPU rings render on a wrapped GPUDevice, which this library's WebGPU can't wrap yet \
-                     (https://github.com/maplibre/mln-rs/issues/263)",
-                )
-            }
             MLN_RENDER_TARGET_KIND_EXPORTED_RING => exported_ring(size, &target.data.exported_ring, name)?,
             MLN_RENDER_TARGET_KIND_D3D12_BORROWED_TEXTURES => {
                 let ring = target.data.d3d12_borrowed_textures;
@@ -883,17 +858,17 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                     ring.physical_width,
                     ring.physical_height,
                     name,
-                    |t| t.resource,
+                    |&texture| texture,
                 )?;
                 let depth = depth_textures(ring.depth_textures, ring.depth_texture_count, textures, name)?;
-                if textures.iter().chain(depth).any(|texture| texture.resource.is_null()) {
+                if textures.iter().chain(depth).any(|texture| texture.is_null()) {
                     return Err(Error::invalid_argument(format!("{name} textures must not be null")));
                 }
                 #[cfg(backend_d3d12)]
                 {
                     // The loop above turned down null textures.
-                    let pointers = |textures: &[crate::generated::types::mln_d3d12_borrowed_texture]| {
-                        textures.iter().filter_map(|texture| NonNull::new(texture.resource)).collect()
+                    let pointers = |textures: &[*mut c_void]| {
+                        textures.iter().filter_map(|&texture| NonNull::new(texture)).collect()
                     };
                     let ring = PendingRing::D3d12 {
                         textures: pointers(textures),
@@ -1228,45 +1203,6 @@ pub(crate) unsafe extern "C" fn mln_map_set_target(
     })
 }
 
-/// `mln_logical_extent_physical_size()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_logical_extent_physical_size(
-    extent: mln_logical_extent,
-    out_width: *mut u32,
-    out_height: *mut u32,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, non_null(out_width, out_height), {
-        let (width, height) = physical_size(extent)?;
-        // SAFETY: both are non-null, and the caller's contract.
-        unsafe {
-            out_width.write(width);
-            out_height.write(height);
-        }
-        Ok(())
-    })
-}
-
-/// `mln_open_gl_supported_context_provider_mask()`: EGL on Linux, FreeBSD,
-/// macOS (ANGLE), Android and `OpenHarmony`, WGL on Windows, and WebGL in a
-/// browser build that draws with OpenGL.
-#[unsafe(no_mangle)]
-pub(crate) extern "C" fn mln_open_gl_supported_context_provider_mask() -> mln_open_gl_context_provider_flags {
-    if cfg!(all(target_family = "wasm", feature = "gl", not(feature = "webgpu"))) {
-        crate::generated::types::MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WEB_GL
-    } else if cfg!(all(backend_gl, windows)) {
-        crate::generated::types::MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL
-    } else if cfg!(all(backend_gl, unix)) {
-        crate::generated::types::MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL
-    } else {
-        0
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1291,8 +1227,8 @@ mod tests {
     #[test]
     fn targets_check_their_kind_size_and_objects() {
         use crate::generated::types::{
-            mln_android_window_target, mln_metal_borrowed_texture, mln_metal_borrowed_textures_target,
-            mln_metal_layer_target, mln_offscreen_target, mln_render_target_data,
+            mln_android_window_target, mln_metal_borrowed_textures_target, mln_metal_layer_target,
+            mln_offscreen_target, mln_render_target_data,
         };
         let fake = NonNull::<c_void>::dangling().as_ptr();
         let Ok(Target::Surface { size, kind, .. }) = read(&wayland(fake, fake), Some(2.0)) else {
@@ -1341,7 +1277,7 @@ mod tests {
         assert_eq!(read(&metal(core::ptr::null_mut()), None).err(), Some(MLN_STATUS_INVALID_ARGUMENT));
 
         // Nor does reading a ring of Metal textures retain them.
-        let textures = [mln_metal_borrowed_texture { texture: fake }];
+        let textures = [fake];
         let ring = mln_metal_borrowed_textures_target {
             logical_size,
             physical_width: 8,
@@ -1391,8 +1327,8 @@ mod tests {
             MLN_STATUS_OK, mln_gpu_device_capabilities, mln_gpu_device_options, mln_render_capabilities,
         };
         use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities};
-        use crate::map::mln_map_set_style_json;
-        use crate::map::tests::{create_map, options, release_map, view};
+        use crate::map::mln_map_set_style;
+        use crate::map::tests::{create_map, options, release_map, style_text};
         use crate::render_session::mln_map_get_render_capabilities;
         use crate::render_session::tests::{attach_options, demand, detach_target, sized, wait_for_result};
         use crate::runtime::tests::{Waiter, create, release};
@@ -1526,7 +1462,7 @@ mod tests {
         let styled = Waiter::new();
         let style = r#"{"version":8,"sources":{},"layers":[{"id":"bg","type":"background","paint":{"background-color":"red"}}]}"#;
         // SAFETY: local arguments.
-        unsafe { mln_map_set_style_json(map, view(style), &raw const styled.descriptor, core::ptr::null_mut()) };
+        unsafe { mln_map_set_style(map, &style_text(style), &raw const styled.descriptor, core::ptr::null_mut()) };
         assert_eq!(styled.status(), MLN_STATUS_OK);
 
         // Memory that is no native object, which an attach turns down.
@@ -1562,7 +1498,7 @@ mod tests {
             // SAFETY: local arguments.
             unsafe { mln_gpu_device_get_capabilities(device, &raw mut capabilities, core::ptr::null_mut()) };
             if capabilities.target_kinds & MLN_RENDER_TARGET_KIND_FLAG_OHOS_WINDOW == 0 {
-                gpu_device::mln_gpu_device_release(device);
+                crate::base::tests::dispose(device);
                 continue;
             }
             // SAFETY: OpenHarmony's calls, whose image the test destroys.
@@ -1591,7 +1527,7 @@ mod tests {
                     core::ptr::null_mut(),
                 )
             };
-            gpu_device::mln_gpu_device_release(device);
+            crate::base::tests::dispose(device);
             assert_eq!((status, attached.status()), (MLN_STATUS_OK, MLN_STATUS_OK), "{backend:?}");
             let mut render_capabilities = sized::<mln_render_capabilities>();
             // SAFETY: local capabilities.
@@ -1661,8 +1597,8 @@ mod tests {
             MLN_RENDER_RESULT_RENDERED, MLN_STATUS_OK, mln_gpu_device_options, mln_render_capabilities,
         };
         use crate::gpu_device::mln_gpu_device_create;
-        use crate::map::tests::{create_map, options, release_map, view};
-        use crate::map::{mln_map_resize, mln_map_set_style_json};
+        use crate::map::tests::{create_map, options, release_map, style_text};
+        use crate::map::{mln_map_resize, mln_map_set_style};
         use crate::render_session::mln_map_get_render_capabilities;
         use crate::render_session::tests::{attach_options, demand, detach_target, sized, snapshot, wait_for_result};
         use crate::runtime::tests::{Waiter, create, release};
@@ -1682,7 +1618,7 @@ mod tests {
         let styled = Waiter::new();
         let style = r#"{"version":8,"sources":{},"layers":[{"id":"bg","type":"background","paint":{"background-color":"red"}}]}"#;
         // SAFETY: local arguments.
-        unsafe { mln_map_set_style_json(map, view(style), &raw const styled.descriptor, core::ptr::null_mut()) };
+        unsafe { mln_map_set_style(map, &style_text(style), &raw const styled.descriptor, core::ptr::null_mut()) };
         assert_eq!(styled.status(), MLN_STATUS_OK);
         let rendered = |map, token| {
             assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
@@ -1723,7 +1659,7 @@ mod tests {
                     core::ptr::null_mut(),
                 )
             };
-            gpu_device::mln_gpu_device_release(device);
+            crate::base::tests::dispose(device);
             assert_eq!((status, attached.status()), (MLN_STATUS_OK, MLN_STATUS_OK), "device {index}");
             let mut capabilities = sized::<mln_render_capabilities>();
             // SAFETY: local capabilities.
@@ -1751,19 +1687,5 @@ mod tests {
 
         release_map(map);
         release(runtime);
-    }
-
-    #[test]
-    fn each_platform_has_one_open_gl_provider() {
-        let egl = crate::generated::types::MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL;
-        let wgl = crate::generated::types::MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL;
-        let expected = if cfg!(all(backend_gl, windows)) {
-            wgl
-        } else if cfg!(all(backend_gl, unix)) {
-            egl
-        } else {
-            0
-        };
-        assert_eq!(mln_open_gl_supported_context_provider_mask(), expected);
     }
 }

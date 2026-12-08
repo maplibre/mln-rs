@@ -79,7 +79,7 @@ static void drain_requested_frame(replacement_wait* wait) {
     TEST_ASSERT_EQUAL_size_t(1, view.result_count);
     const mln_render_frame_result result =
       *mln_test_render_view_result(&view, 0);
-    mln_render_frame_batch_release(batch);
+    mln_handle_dispose(batch, NULL);
     TEST_ASSERT_EQUAL_UINT64(wait->token, result.token);
     TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
     // Runtime render events can arrive after a newer style has been applied.
@@ -151,7 +151,7 @@ static void waiting_demands_settle_replaced_styles_with_revalidated_tiles(
   mln_test_provider* provider = mln_test_provider_create(resources, 1);
   mln_runtime runtime = mln_test_create_runtime();
   mln_test_provider_install(runtime, provider);
-  mln_map_options options = mln_test_map_options();
+  mln_map_create_options options = mln_test_map_options();
   options.map_mode = MLN_MAP_MODE_CONTINUOUS;
   mln_map map = mln_test_create_map_with_options(runtime, &options);
   mln_test_render_prepare_map(map);
@@ -179,9 +179,9 @@ static void waiting_demands_settle_replaced_styles_with_revalidated_tiles(
     TEST_ASSERT_GREATER_THAN_INT(0, size);
     TEST_ASSERT_LESS_THAN_INT(sizeof(style), size);
     mln_test_completion completion = mln_test_completion_default(0);
-    MLN_TEST_OK(mln_map_set_style_json(
-      map, mln_test_buffer_view(style, (size_t)size), &completion.descriptor,
-      NULL
+    MLN_TEST_OK(mln_map_set_style(
+      map, MLN_TEST_JSON_TEXT(mln_test_buffer_view(style, (size_t)size)),
+      &completion.descriptor, NULL
     ));
     MLN_TEST_OK(mln_test_completion_finish(&completion));
     wait.generation = mln_test_completion_generation(&completion);
@@ -281,7 +281,7 @@ static void expect_green_center(
 // style.
 static void a_reloaded_style_renders_a_layer_added_again(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map_options options = mln_test_map_options();
+  mln_map_create_options options = mln_test_map_options();
   options.initial_extent =
     (mln_logical_extent){.width = 64, .height = 64, .scale_factor = 1.0};
   options.map_mode = MLN_MAP_MODE_STATIC;

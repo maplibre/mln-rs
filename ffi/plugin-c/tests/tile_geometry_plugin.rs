@@ -67,8 +67,7 @@ fn a_tile_without_geometry_renders_and_a_failed_build_fails_it() {
         ),
     ];
     for (built, expected, reason) in cases {
-        let mut builder = RegistryBuilder::new().expect("RegistryBuilder::new");
-        builder.register_builtins().expect("register_builtins");
+        let mut builder = RegistryBuilder::with_builtins().expect("RegistryBuilder::new");
         builder.register_layer(GeometryPlugin { built }).expect("register_layer");
         let registry = builder.build().expect("build registry");
         let host = CMapHost::new(&registry, 64, 64);

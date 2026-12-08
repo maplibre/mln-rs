@@ -277,15 +277,11 @@ pub(crate) unsafe extern "C" fn mln_delivery_queue_create(
     })
 }
 
-/// `mln_delivery_queue_release()`.
-#[unsafe(no_mangle)]
-pub(crate) extern "C" fn mln_delivery_queue_release(queue: mln_delivery_queue) {
-    crate::export::catch_and_log(|| drop(release(queue)));
-}
-
-/// Releases `queue`, as `mln_delivery_queue_release()` does.
-pub(crate) fn release(queue: mln_delivery_queue) -> Result<(), Error> {
-    QUEUES.remove(queue)?.close();
+/// Disposes of `queue`, as `mln_handle_dispose()` does.
+pub(crate) fn dispose(queue: mln_delivery_queue) -> Result<(), Error> {
+    if let Some(queue) = QUEUES.retire(queue)? {
+        queue.close();
+    }
     Ok(())
 }
 
@@ -418,7 +414,7 @@ pub(crate) mod tests {
             push(queue, move || Log::record(tag, 'n'));
             push(other, move || Log::record(tag, 'o'));
             assert_eq!(dispatch(other), MLN_STATUS_OK);
-            mln_delivery_queue_release(other);
+            crate::base::tests::dispose(other);
             let _ = tests::queue();
             Log::record(tag, 'c');
         });
@@ -427,6 +423,6 @@ pub(crate) mod tests {
         // A call queued during a dispatch waits for the next one.
         assert_eq!(dispatch(queue), MLN_STATUS_OK);
         assert_eq!(log.take(), "cn");
-        mln_delivery_queue_release(queue);
+        crate::base::tests::dispose(queue);
     }
 }

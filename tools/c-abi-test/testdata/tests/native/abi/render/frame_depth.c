@@ -77,8 +77,9 @@ static void a_frame_projection_places_points_where_the_frame_drew_them(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   mln_test_load_style_and_wait(map, MLN_BUFFER_LITERAL(circle_style));
-  MLN_TEST_AWAIT_OK(mln_map_set_geo_json_source_synchronous_tiling(
-    map, MLN_BUFFER_LITERAL("dot"), true, &completion.descriptor, NULL
+  MLN_TEST_AWAIT_OK(mln_map_set_style_source_options(
+    map, MLN_BUFFER_LITERAL("dot"), MLN_TEST_SYNCHRONOUS_TILING(true),
+    &completion.descriptor, NULL
   ));
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
@@ -105,7 +106,7 @@ static void a_frame_projection_places_points_where_the_frame_drew_them(void) {
   mln_test_render_demand_forced(&fixture, 1);
   mln_render_frame_batch batch = mln_test_render_wait_for_results(&fixture);
   const mln_render_frame_result frame = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, frame.disposition);
   const mln_frame_projection* projection = &frame.frame_projection;
   // A session without a device renders with the platform's own backend,
@@ -138,7 +139,7 @@ static void a_frame_projection_places_points_where_the_frame_drew_them(void) {
     );
     batch = mln_test_render_wait_for_results(&fixture);
     unchanged = mln_test_render_batch_result(batch, 0);
-    mln_render_frame_batch_release(batch);
+    mln_handle_dispose(batch, NULL);
   } while (unchanged.disposition == MLN_RENDER_RESULT_RENDERED);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_NO_UPDATE, unchanged.disposition);
   TEST_ASSERT_EQUAL_UINT32(0, unchanged.frame_projection.clip_depth_range);
@@ -158,8 +159,7 @@ static void a_device_reports_the_depth_that_its_rings_keep(void) {
     MLN_RENDER_TARGET_KIND_FLAG_METAL_BORROWED_TEXTURES |
     MLN_RENDER_TARGET_KIND_FLAG_VULKAN_BORROWED_TEXTURES |
     MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_BORROWED_TEXTURES |
-    MLN_RENDER_TARGET_KIND_FLAG_WEB_GL_BORROWED_TEXTURES |
-    MLN_RENDER_TARGET_KIND_FLAG_WEB_GPU_BORROWED_TEXTURES;
+    MLN_RENDER_TARGET_KIND_FLAG_WEB_GL_BORROWED_TEXTURES;
   const mln_depth_stencil_format_flags formats =
     MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH24_STENCIL8 |
     MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH32_FLOAT_STENCIL8;
@@ -175,7 +175,7 @@ static void a_device_reports_the_depth_that_its_rings_keep(void) {
   TEST_ASSERT_EQUAL_UINT32(
     0, capabilities.depth_export_kinds & ~capabilities.export_kinds
   );
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
 }
 
 static void only_an_exported_ring_keeps_depth(void) {

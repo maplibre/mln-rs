@@ -17,8 +17,8 @@ use mln_style::tileset::Tileset;
 
 use crate::query::FeatureExtensionValue;
 use crate::source::{
-    Cover, DataOrigin, Described, Load, LoadContext, MapSettings, OfflineResources, OriginUpdate, Respond,
-    SourceSummary, SourceType, Supplied, WorldCopy, kind,
+    Cover, DataOrigin, Described, Load, LoadContext, MapSettings, OfflineResources, OriginUpdate, Respond, SourceType,
+    Supplied, WorldCopy, kind,
 };
 use crate::storage::Data;
 use crate::tile_store::source_tiles::SourceTiles;
@@ -54,7 +54,6 @@ pub(crate) trait ErasedSourceType: Send + Sync + 'static {
     /// `source`'s.
     fn metadata_changed(&self, previous: &Source, source: &Source) -> bool;
     fn attribution(&self, source: &Source) -> Option<String>;
-    fn summary(&self, source: &Source) -> SourceSummary;
     #[cfg_attr(not(feature = "sqlite-cache"), expect(dead_code, reason = "only offline downloads ask"))]
     fn offline(&self, source: &Source) -> OfflineResources;
     #[cfg_attr(not(feature = "sqlite-cache"), expect(dead_code, reason = "only offline downloads ask"))]
@@ -143,10 +142,6 @@ impl<T: SourceType> ErasedSourceType for Entry<T> {
 
     fn attribution(&self, source: &Source) -> Option<String> {
         T::attribution(data::<T>(source)?)
-    }
-
-    fn summary(&self, source: &Source) -> SourceSummary {
-        data::<T>(source).map(T::summary).unwrap_or_default()
     }
 
     fn offline(&self, source: &Source) -> OfflineResources {

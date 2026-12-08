@@ -14,19 +14,17 @@ use crate::generated::abi::KNOWN_GPU_DEVICE_OPTION_FIELDS;
 use crate::generated::types;
 use crate::generated::types::{
     MLN_GPU_DEVICE_KIND_D3D12, MLN_GPU_DEVICE_KIND_EGL, MLN_GPU_DEVICE_KIND_METAL, MLN_GPU_DEVICE_KIND_VULKAN,
-    MLN_GPU_DEVICE_KIND_WEB_GL, MLN_GPU_DEVICE_KIND_WEB_GPU, MLN_GPU_DEVICE_KIND_WGL,
-    MLN_GPU_DEVICE_OPTION_ADAPTER_INDEX, MLN_GPU_DEVICE_OPTION_ADAPTER_LUID, MLN_GPU_DEVICE_OPTION_ADAPTER_UUID,
-    MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API,
-    MLN_GPU_DEVICE_OPTION_OPEN_GL_SINGLE_CONTEXT, MLN_OPEN_GL_CLIENT_API_GL, MLN_OPEN_GL_CLIENT_API_GLES,
-    MLN_RENDER_BACKEND_OPEN_GL, MLN_RENDER_BACKEND_VULKAN, MLN_RENDER_BACKEND_WEB_GPU,
+    MLN_GPU_DEVICE_KIND_WEB_GL, MLN_GPU_DEVICE_KIND_WGL, MLN_GPU_DEVICE_OPTION_ADAPTER_INDEX,
+    MLN_GPU_DEVICE_OPTION_ADAPTER_LUID, MLN_GPU_DEVICE_OPTION_ADAPTER_UUID, MLN_GPU_DEVICE_OPTION_BACKEND,
+    MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API, MLN_GPU_DEVICE_OPTION_OPEN_GL_SINGLE_CONTEXT, MLN_OPEN_GL_CLIENT_API_GL,
+    MLN_OPEN_GL_CLIENT_API_GLES, MLN_RENDER_BACKEND_OPEN_GL, MLN_RENDER_BACKEND_VULKAN, MLN_RENDER_BACKEND_WEB_GPU,
     MLN_RENDER_TARGET_KIND_FLAG_METAL_LAYER, MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN,
     MLN_RENDER_TARGET_KIND_FLAG_WAYLAND_SURFACE, MLN_RENDER_TARGET_KIND_FLAG_WIN32_WINDOW,
     MLN_RENDER_TARGET_KIND_FLAG_XLIB_WINDOW, mln_d3d12_device_descriptor, mln_diagnostic, mln_egl_context_descriptor,
-    mln_gpu_device, mln_gpu_device_capabilities, mln_gpu_device_d3d12_context_result, mln_gpu_device_descriptor,
-    mln_gpu_device_options, mln_gpu_device_vulkan_context_result, mln_gpu_sync_kind_flags, mln_metal_device_descriptor,
-    mln_queue_lock, mln_render_backend, mln_render_backend_flags, mln_render_target_kind_flags, mln_status,
-    mln_user_data_release, mln_vulkan_device_descriptor, mln_web_gl_context_descriptor, mln_web_gpu_context_descriptor,
-    mln_wgl_context_descriptor,
+    mln_gpu_device, mln_gpu_device_capabilities, mln_gpu_device_descriptor, mln_gpu_device_native_context,
+    mln_gpu_device_options, mln_gpu_sync_kind_flags, mln_metal_device_descriptor, mln_queue_lock, mln_render_backend,
+    mln_render_backend_flags, mln_render_target_kind_flags, mln_status, mln_user_data_release,
+    mln_vulkan_device_descriptor, mln_web_gl_context_descriptor, mln_wgl_context_descriptor,
 };
 use crate::handles::{self, HandleKind, HandleTable};
 
@@ -64,7 +62,7 @@ pub(crate) const SURFACE_KINDS: &[(SurfaceType, mln_render_target_kind_flags)] =
     (SurfaceType::OhosNdk, types::MLN_RENDER_TARGET_KIND_FLAG_OHOS_WINDOW),
 ];
 
-/// `mln_supported_render_backend_mask()`'s value.
+/// `mln_library_capabilities.render_backends`.
 pub(crate) fn supported_backend_mask() -> mln_render_backend_flags {
     BACKENDS.iter().fold(0, |mask, (_, _, flag)| mask | flag)
 }
@@ -487,29 +485,10 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_wrap(
                 MLN_GPU_DEVICE_KIND_WGL => wrap_wgl(descriptor.data.wgl, out_device),
                 MLN_GPU_DEVICE_KIND_EGL => wrap_egl(descriptor.data.egl, out_device),
                 MLN_GPU_DEVICE_KIND_WEB_GL => wrap_web_gl(descriptor.data.web_gl, out_device),
-                MLN_GPU_DEVICE_KIND_WEB_GPU => wrap_web_gpu(descriptor.data.web_gpu, out_device),
                 _ => Err(Error::invalid_argument("mln_gpu_device_descriptor.kind is invalid")),
             }
         }
     })
-}
-
-/// Wraps a WebGPU device: this library's WebGPU is wgpu's, which can't wrap a
-/// `GPUDevice` yet (maplibre/mln-rs#263).
-///
-/// # Safety
-///
-/// `out_device` is null or valid for the header's use of it.
-unsafe fn wrap_web_gpu(context: mln_web_gpu_context_descriptor, out_device: *mut mln_gpu_device) -> Result<(), Error> {
-    if context.device == 0 {
-        return Err(Error::invalid_argument("mln_web_gpu_context_descriptor.device must not be 0"));
-    }
-    // SAFETY: the caller's contract.
-    unsafe { handles::out_handle(out_device, "out_device") }?;
-    Err(Error::new(
-        ErrorKind::Unsupported,
-        "this library's WebGPU can't wrap a GPUDevice yet (https://github.com/maplibre/mln-rs/issues/263)",
-    ))
 }
 
 /// Wraps a host Vulkan device and graphics queue.
@@ -768,86 +747,70 @@ unsafe fn wrap_web_gl(web_gl: mln_web_gl_context_descriptor, out_device: *mut ml
     }
 }
 
-/// `mln_gpu_device_get_vulkan_context()`.
+/// `mln_gpu_device_get_native_context()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_gpu_device_get_vulkan_context(
+pub(crate) unsafe extern "C" fn mln_gpu_device_get_native_context(
     device: mln_gpu_device,
-    out_result: *mut mln_gpu_device_vulkan_context_result,
+    out_context: *mut mln_gpu_device_native_context,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, non_null(out_result), {
-        let device = DEVICES.get(device)?;
-        match &*device {
-            #[cfg(backend_vulkan)]
-            Device::Vulkan(vulkan) => {
-                use mln_vulkan::ash::vk::Handle as _;
-                let raw = vulkan.raw();
-                let result = mln_gpu_device_vulkan_context_result {
-                    size: size_of::<mln_gpu_device_vulkan_context_result>() as u32,
-                    context: types::mln_vulkan_context_descriptor {
-                        instance: raw.instance.as_raw() as *mut c_void,
-                        physical_device: raw.physical_device.as_raw() as *mut c_void,
-                        device: raw.device.as_raw() as *mut c_void,
-                        graphics_queue: raw.queue.as_raw() as *mut c_void,
-                        graphics_queue_family_index: raw.queue_family_index,
-                        get_instance_proc_addr: raw.get_instance_proc_addr as *mut c_void,
-                        get_device_proc_addr: raw.get_device_proc_addr as *mut c_void,
-                    },
-                };
-                // SAFETY: the caller's contract.
-                unsafe { abi::write_sized(out_result, &result) }
-            }
-            _ => Err(Error::new(ErrorKind::Unsupported, "the device doesn't render with Vulkan")),
-        }
+    export!(out_diagnostic, non_null(out_context), {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_context) }?;
+        let (kind, data) = native_context(&*DEVICES.get(device)?)?;
+        let context =
+            mln_gpu_device_native_context { size: size_of::<mln_gpu_device_native_context>() as u32, kind, data };
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_context, &context) }
     })
 }
 
-/// `mln_gpu_device_get_d3d12_context()`.
+/// The kind and native objects of `device`, a Vulkan or D3D12 device's.
 ///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_gpu_device_get_d3d12_context(
-    device: mln_gpu_device,
-    out_result: *mut mln_gpu_device_d3d12_context_result,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, non_null(out_result), {
-        let device = DEVICES.get(device)?;
-        match &*device {
-            #[cfg(backend_d3d12)]
-            Device::D3d12(d3d12) => {
-                use mln_d3d12::windows::core::Interface as _;
-                let result = mln_gpu_device_d3d12_context_result {
-                    size: size_of::<mln_gpu_device_d3d12_context_result>() as u32,
-                    device: d3d12.device().as_raw(),
-                    command_queue: d3d12.queue().as_raw(),
-                };
-                // SAFETY: the caller's contract.
-                unsafe { abi::write_sized(out_result, &result) }
-            }
-            _ => Err(Error::new(ErrorKind::Unsupported, "the device doesn't render with D3D12")),
+/// Each variant starts from zeros, so that no stale bytes past it reach the
+/// caller.
+fn native_context(
+    device: &Device,
+) -> Result<(types::mln_gpu_device_kind, types::mln_gpu_device_native_context_data), Error> {
+    match device {
+        #[cfg(backend_vulkan)]
+        Device::Vulkan(vulkan) => {
+            use mln_vulkan::ash::vk::Handle as _;
+            let raw = vulkan.raw();
+            // SAFETY: zeros are a valid value of each variant.
+            let mut data: types::mln_gpu_device_native_context_data = unsafe { core::mem::zeroed() };
+            data.vulkan = types::mln_vulkan_context_descriptor {
+                instance: raw.instance.as_raw() as *mut c_void,
+                physical_device: raw.physical_device.as_raw() as *mut c_void,
+                device: raw.device.as_raw() as *mut c_void,
+                graphics_queue: raw.queue.as_raw() as *mut c_void,
+                graphics_queue_family_index: raw.queue_family_index,
+                get_instance_proc_addr: raw.get_instance_proc_addr as *mut c_void,
+                get_device_proc_addr: raw.get_device_proc_addr as *mut c_void,
+            };
+            Ok((MLN_GPU_DEVICE_KIND_VULKAN, data))
         }
-    })
-}
-
-/// `mln_gpu_device_release()`. Sessions on the device hold it until they
-/// end.
-#[unsafe(no_mangle)]
-pub(crate) extern "C" fn mln_gpu_device_release(device: mln_gpu_device) {
-    if device != handles::NULL {
-        crate::export::catch_and_log(|| drop(release(device)));
+        #[cfg(backend_d3d12)]
+        Device::D3d12(d3d12) => {
+            use mln_d3d12::windows::core::Interface as _;
+            // SAFETY: zeros are a valid value of each variant.
+            let mut data: types::mln_gpu_device_native_context_data = unsafe { core::mem::zeroed() };
+            data.d3d12 =
+                mln_d3d12_device_descriptor { device: d3d12.device().as_raw(), command_queue: d3d12.queue().as_raw() };
+            Ok((MLN_GPU_DEVICE_KIND_D3D12, data))
+        }
+        _ => Err(Error::new(ErrorKind::Unsupported, "the device renders with neither Vulkan nor D3D12")),
     }
 }
 
-/// Releases `device`, as `mln_gpu_device_release()` does.
-pub(crate) fn release(device: mln_gpu_device) -> Result<(), Error> {
-    DEVICES.remove(device).map(drop)
+/// Disposes of `device`, as `mln_handle_dispose()` does. Sessions on the
+/// device hold it until they end.
+pub(crate) fn dispose(device: mln_gpu_device) -> Result<(), Error> {
+    DEVICES.retire(device).map(drop)
 }
 
 #[cfg(test)]
@@ -951,9 +914,9 @@ mod tests {
                 "undersized",
                 mln_gpu_device_descriptor {
                     size: (size_of::<mln_gpu_device_descriptor>() - 1) as u32,
-                    kind: MLN_GPU_DEVICE_KIND_WEB_GPU,
+                    kind: MLN_GPU_DEVICE_KIND_WEB_GL,
                     data: types::mln_gpu_device_descriptor_data {
-                        web_gpu: mln_web_gpu_context_descriptor { device: 1 },
+                        web_gl: mln_web_gl_context_descriptor { context: 1 },
                     },
                 },
                 MLN_STATUS_INVALID_ARGUMENT,
@@ -976,15 +939,6 @@ mod tests {
             ("wgl null handles", descriptor(MLN_GPU_DEVICE_KIND_WGL, zero), MLN_STATUS_INVALID_ARGUMENT),
             ("egl null handles", descriptor(MLN_GPU_DEVICE_KIND_EGL, zero), MLN_STATUS_INVALID_ARGUMENT),
             ("web_gl zero handle", descriptor(MLN_GPU_DEVICE_KIND_WEB_GL, zero), MLN_STATUS_INVALID_ARGUMENT),
-            ("web_gpu zero handle", descriptor(MLN_GPU_DEVICE_KIND_WEB_GPU, zero), MLN_STATUS_INVALID_ARGUMENT),
-            (
-                "web_gpu unsupported",
-                descriptor(
-                    MLN_GPU_DEVICE_KIND_WEB_GPU,
-                    types::mln_gpu_device_descriptor_data { web_gpu: mln_web_gpu_context_descriptor { device: 1 } },
-                ),
-                MLN_STATUS_UNSUPPORTED,
-            ),
         ];
         assert_eq!(wrap(core::ptr::null()), MLN_STATUS_INVALID_ARGUMENT);
         for (name, desc, expected) in cases {

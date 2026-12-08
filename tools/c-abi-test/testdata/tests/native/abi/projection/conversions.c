@@ -4,9 +4,9 @@ static mln_screen_point pixel_for(
   mln_map_projection projection, mln_lat_lng coordinate
 ) {
   mln_screen_point point = {0};
-  MLN_TEST_OK(
-    mln_map_projection_pixel_for_lat_lng(projection, coordinate, &point, NULL)
-  );
+  MLN_TEST_OK(mln_map_projection_pixels_for_lat_lngs(
+    projection, &coordinate, 1, &point, NULL
+  ));
   return point;
 }
 
@@ -14,15 +14,15 @@ static mln_lat_lng coordinate_for(
   mln_map_projection projection, mln_screen_point point
 ) {
   mln_lat_lng coordinate = {0};
-  MLN_TEST_OK(
-    mln_map_projection_lat_lng_for_pixel(projection, point, &coordinate, NULL)
-  );
+  MLN_TEST_OK(mln_map_projection_lat_lngs_for_pixels(
+    projection, &point, 1, true, &coordinate, NULL
+  ));
   return coordinate;
 }
 
 static void conversions_agree_singly_and_in_batches_and_invert(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map_options options = mln_test_map_options();
+  mln_map_create_options options = mln_test_map_options();
   options.initial_extent.width = 200;
   options.initial_extent.height = 100;
   mln_map map = mln_test_create_map_with_options(runtime, &options);
@@ -68,7 +68,7 @@ static void conversions_agree_singly_and_in_batches_and_invert(void) {
 
   mln_lat_lng round_trip[2] = {0};
   MLN_TEST_OK(mln_map_projection_lat_lngs_for_pixels(
-    projection, points, 2, round_trip, NULL
+    projection, points, 2, true, round_trip, NULL
   ));
   for (size_t index = 0; index < 2; index += 1) {
     TEST_ASSERT_DOUBLE_WITHIN(
@@ -79,7 +79,7 @@ static void conversions_agree_singly_and_in_batches_and_invert(void) {
     );
   }
 
-  mln_map_projection_release(projection);
+  mln_handle_dispose(projection, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -92,14 +92,14 @@ static void empty_batches_convert_to_empty_results(void) {
   MLN_TEST_OK(
     mln_map_projection_pixels_for_lat_lngs(projection, NULL, 0, NULL, NULL)
   );
-  MLN_TEST_OK(
-    mln_map_projection_lat_lngs_for_pixels(projection, NULL, 0, NULL, NULL)
-  );
-  MLN_TEST_OK(mln_map_projection_lat_lngs_for_pixels_unwrapped(
-    projection, NULL, 0, NULL, NULL
+  MLN_TEST_OK(mln_map_projection_lat_lngs_for_pixels(
+    projection, NULL, 0, true, NULL, NULL
+  ));
+  MLN_TEST_OK(mln_map_projection_lat_lngs_for_pixels(
+    projection, NULL, 0, false, NULL, NULL
   ));
 
-  mln_map_projection_release(projection);
+  mln_handle_dispose(projection, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }

@@ -15,7 +15,7 @@ use mln_engine::source::dynamic::{
     DynamicLoadContext, DynamicOrigin, DynamicOriginUpdate, DynamicSourceHandler, DynamicSourceType, DynamicTileItem,
     DynamicWorldCopy,
 };
-use mln_engine::source::{Cover, Replier, SourceSummary, TileNecessity, TileTimes};
+use mln_engine::source::{Cover, Replier, TileNecessity, TileTimes};
 use mln_engine::storage::Data;
 use mln_engine::storage::chrono::Timestamp;
 use mln_engine::tile::tile_range::TileRange;
@@ -53,12 +53,13 @@ use crate::generated::types::{
     MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE, MLN_PLUGIN_TILE_NECESSITY_OPTIONAL, MLN_PLUGIN_TILE_NECESSITY_REQUIRED,
     MLN_PLUGIN_TILE_RESPONSE_EMPTY, MLN_PLUGIN_TILE_RESPONSE_ENCODED_IMAGE, MLN_PLUGIN_TILE_RESPONSE_ERROR,
     MLN_PLUGIN_TILE_RESPONSE_GEOJSON, MLN_PLUGIN_TILE_RESPONSE_MISSING, MLN_PLUGIN_TILE_RESPONSE_MLT,
-    MLN_PLUGIN_TILE_RESPONSE_MVT, MLN_PLUGIN_TILE_SCHEME_TMS, MLN_PLUGIN_TILE_SCHEME_XYZ,
-    MLN_PLUGIN_TILE_TIMES_EXPIRES, MLN_PLUGIN_TILE_TIMES_MODIFIED, MLN_STATUS_OK, MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX,
-    MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM, mln_buffer_view, mln_canonical_tile_id, mln_completion, mln_diagnostic,
-    mln_lat_lng_bounds, mln_map, mln_plugin_source_handler, mln_plugin_source_kind, mln_plugin_source_type_options,
+    MLN_PLUGIN_TILE_RESPONSE_MVT, MLN_PLUGIN_TILE_TIMES_EXPIRES, MLN_PLUGIN_TILE_TIMES_MODIFIED,
+    MLN_SOURCE_TILE_SELECTION_KIND_ALL, MLN_SOURCE_TILE_SELECTION_KIND_REGION, MLN_SOURCE_TILE_SELECTION_KIND_TILE,
+    MLN_STATUS_OK, MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX, MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM,
+    MLN_STYLE_TILE_SCHEME_TMS, MLN_STYLE_TILE_SCHEME_XYZ, mln_buffer_view, mln_canonical_tile_id, mln_completion,
+    mln_diagnostic, mln_map, mln_plugin_source_handler, mln_plugin_source_kind, mln_plugin_source_type_options,
     mln_plugin_tile_cancel_info, mln_plugin_tile_fetch_info, mln_plugin_tile_necessity, mln_plugin_tile_response,
-    mln_plugin_tile_times, mln_registry_builder, mln_status, mln_tile_request,
+    mln_plugin_tile_times, mln_registry_builder, mln_source_tile_selection, mln_status, mln_tile_request,
 };
 use crate::handles::{HandleKind, HandleTable};
 use crate::{log_target, map, registry, style};
@@ -399,11 +400,12 @@ struct TileRequestObject {
 
 static TILE_REQUESTS: HandleTable<TileRequestObject> = HandleTable::new(HandleKind::TileRequest);
 
-/// Releases `request`, failing its tile load if it was not answered yet.
-pub(crate) fn release_request(request: mln_tile_request) -> Result<(), Error> {
-    let object = TILE_REQUESTS.remove(request)?;
-    let pending = object.pending.lock().take();
-    drop(pending);
+/// Disposes of `request`, failing its tile load if it was not answered yet.
+pub(crate) fn dispose_request(request: mln_tile_request) -> Result<(), Error> {
+    if let Some(object) = TILE_REQUESTS.retire(request)? {
+        let pending = object.pending.lock().take();
+        drop(pending);
+    }
     Ok(())
 }
 
@@ -422,7 +424,7 @@ impl PendingTileHandle {
 
 impl Drop for PendingTileHandle {
     fn drop(&mut self) {
-        let _ = release_request(self.0);
+        let _ = dispose_request(self.0);
     }
 }
 
@@ -1338,12 +1340,6 @@ impl DynamicSourceHandler for PluginSourceHandler {
         let cfg = resolve_instance_config(&self.defaults, json).ok()?;
         cfg.attribution
     }
-
-    fn summary(&self, source: &Source) -> SourceSummary {
-        let json = DynamicSourceData::recover(source).map_or("{}", DynamicSourceData::options_json);
-        let tile_size = resolve_instance_config(&self.defaults, json).ok().map(|cfg| cfg.tile_size);
-        SourceSummary { tile_size, ..SourceSummary::default() }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1386,9 +1382,9 @@ unsafe fn validate_options(
     };
 
     let scheme = match fields.get(MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME, options.scheme) {
-        None | Some(MLN_PLUGIN_TILE_SCHEME_XYZ) => Scheme::Xyz,
-        Some(MLN_PLUGIN_TILE_SCHEME_TMS) => Scheme::Tms,
-        Some(other) => return Err(Error::invalid_argument(format!("unknown mln_plugin_tile_scheme {other}"))),
+        None | Some(MLN_STYLE_TILE_SCHEME_XYZ) => Scheme::Xyz,
+        Some(MLN_STYLE_TILE_SCHEME_TMS) => Scheme::Tms,
+        Some(other) => return Err(Error::invalid_argument(format!("unknown mln_style_tile_scheme {other}"))),
     };
 
     let bounds = match fields.get(MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS, options.bounds) {
@@ -1677,17 +1673,9 @@ pub(crate) unsafe extern "C" fn mln_tile_request_deliver(
         }
     });
     if status != MLN_STATUS_OK {
-        let _ = release_request(request);
+        let _ = dispose_request(request);
     }
     status
-}
-
-/// `mln_tile_request_release()`.
-#[unsafe(no_mangle)]
-pub(crate) extern "C" fn mln_tile_request_release(request: mln_tile_request) {
-    crate::export::catch_and_log(|| {
-        let _ = release_request(request);
-    });
 }
 
 // ---------------------------------------------------------------------------
@@ -1742,41 +1730,24 @@ unsafe fn source_command<T: Send + 'static>(
     Ok(())
 }
 
-/// `mln_map_invalidate_source_tile()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_invalidate_source_tile(
-    map: mln_map,
-    source_id: mln_buffer_view,
-    tile_id: mln_canonical_tile_id,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: caller's contract.
-        let id = unsafe { style::required_text(source_id, "source_id") }?;
-        // SAFETY: caller's contract.
-        unsafe {
-            source_command(map, id, style::tile_id(tile_id), completion, |instance, tile| {
-                for_each_controller(instance, |c| c.invalidate_tile(tile));
-            })
-        }
-    })
+/// The tiles of a plugin source that `mln_map_invalidate_source_tiles()`
+/// loads anew.
+enum TileSelection {
+    All,
+    Tile(CanonicalTileID),
+    Region(LatLngBounds),
 }
 
-/// `mln_map_invalidate_source_region()`.
+/// `mln_map_invalidate_source_tiles()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_invalidate_source_region(
+pub(crate) unsafe extern "C" fn mln_map_invalidate_source_tiles(
     map: mln_map,
     source_id: mln_buffer_view,
-    bounds: mln_lat_lng_bounds,
+    tiles: *const mln_source_tile_selection,
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
@@ -1784,33 +1755,23 @@ pub(crate) unsafe extern "C" fn mln_map_invalidate_source_region(
         // SAFETY: caller's contract.
         let id = unsafe { style::required_text(source_id, "source_id") }?;
         // SAFETY: caller's contract.
-        unsafe {
-            source_command(map, id, style::bounds(bounds), completion, |instance, bounds| {
-                for_each_controller(instance, |c| c.invalidate_region(bounds));
-            })
-        }
-    })
-}
-
-/// `mln_map_clear_source_tiles()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_clear_source_tiles(
-    map: mln_map,
-    source_id: mln_buffer_view,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: caller's contract.
-        let id = unsafe { style::required_text(source_id, "source_id") }?;
+        let tiles = unsafe { read_sized(tiles) }?;
+        // SAFETY: each arm reads the member that the kind names, which the
+        // caller's contract initializes.
+        let selection = match tiles.kind {
+            MLN_SOURCE_TILE_SELECTION_KIND_ALL => Ok(TileSelection::All),
+            MLN_SOURCE_TILE_SELECTION_KIND_TILE => style::tile_id(unsafe { tiles.data.tile }).map(TileSelection::Tile),
+            MLN_SOURCE_TILE_SELECTION_KIND_REGION => {
+                style::bounds(unsafe { tiles.data.region }).map(TileSelection::Region)
+            }
+            kind => return Err(Error::invalid_argument(format!("source tile selection kind {kind} is invalid"))),
+        };
         // SAFETY: caller's contract.
         unsafe {
-            source_command(map, id, Ok(()), completion, |instance, ()| {
-                for_each_controller(instance, SourceController::clear_tiles);
+            source_command(map, id, selection, completion, |instance, selection| match selection {
+                TileSelection::All => for_each_controller(instance, SourceController::clear_tiles),
+                TileSelection::Tile(tile) => for_each_controller(instance, |c| c.invalidate_tile(tile)),
+                TileSelection::Region(bounds) => for_each_controller(instance, |c| c.invalidate_region(bounds)),
             })
         }
     })
@@ -1905,20 +1866,17 @@ mod tests {
         use parking_lot::Condvar;
 
         use super::super::*;
-        use crate::delivery::{mln_delivery_queue_create, mln_delivery_queue_dispatch, mln_delivery_queue_release};
+        use crate::delivery::{mln_delivery_queue_create, mln_delivery_queue_dispatch};
         use crate::generated::types::{
             MLN_FRAME_DEMAND_FORCE, MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, MLN_RENDER_RESULT_RENDERED,
-            MLN_STATUS_INVALID_STATE, mln_delivery_queue_options, mln_lat_lng, mln_plugin_tile_bytes,
-            mln_plugin_tile_error, mln_plugin_tile_json, mln_plugin_tile_response_data, mln_registry, mln_runtime,
-            mln_runtime_options,
+            MLN_STATUS_INVALID_STATE, mln_delivery_queue_options, mln_lat_lng, mln_lat_lng_bounds,
+            mln_plugin_tile_bytes, mln_plugin_tile_error, mln_plugin_tile_json, mln_plugin_tile_response_data,
+            mln_registry, mln_runtime, mln_runtime_options, mln_source_tile_selection_data,
         };
         use crate::handles;
-        use crate::map::mln_map_set_style_json;
-        use crate::map::tests::{create_map, options as map_options, release_map};
-        use crate::registry::{
-            mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
-            mln_registry_builder_release, mln_registry_release,
-        };
+        use crate::map::mln_map_set_style;
+        use crate::map::tests::{create_map, options as map_options, release_map, style_text};
+        use crate::registry::{mln_registry_builder_build, mln_registry_builder_create};
         use crate::render_session::tests::{attach_options, demand, offscreen_target, read_pixel, wait_for_result};
         use crate::render_target::mln_map_attach_target;
         use crate::runtime::mln_runtime_create;
@@ -1942,6 +1900,17 @@ mod tests {
         unsafe fn deliver_response(request: mln_tile_request, response: mln_plugin_tile_response) -> mln_status {
             // SAFETY: caller upholds handle validity.
             unsafe { mln_tile_request_deliver(request, &raw const response, NO_DIAG) }
+        }
+
+        /// Invalidates `tiles` of the source "qs": the call's status and the
+        /// command's.
+        fn invalidate(map: mln_map, tiles: &mln_source_tile_selection) -> (mln_status, mln_status) {
+            let invalidated = Waiter::new();
+            // SAFETY: local arguments.
+            let status = unsafe {
+                mln_map_invalidate_source_tiles(map, bv("qs"), tiles, &raw const invalidated.descriptor, NO_DIAG)
+            };
+            (status, invalidated.status())
         }
 
         fn tile_response_geojson(json: &str, times: mln_plugin_tile_times) -> mln_plugin_tile_response {
@@ -2107,8 +2076,7 @@ mod tests {
             // SAFETY: local handles and descriptors.
             unsafe {
                 assert_eq!(mln_delivery_queue_create(&raw const queue_opts, &raw mut queue, NO_DIAG), MLN_STATUS_OK);
-                assert_eq!(mln_registry_builder_create(&raw mut builder, NO_DIAG), MLN_STATUS_OK);
-                assert_eq!(mln_registry_builder_register_builtins(builder, NO_DIAG), MLN_STATUS_OK);
+                assert_eq!(mln_registry_builder_create(true, &raw mut builder, NO_DIAG), MLN_STATUS_OK);
                 let opts = mln_plugin_source_type_options {
                     size: size_of::<mln_plugin_source_type_options>() as u32,
                     name: bv("test.queued-source"),
@@ -2128,7 +2096,7 @@ mod tests {
                     MLN_STATUS_OK
                 );
                 assert_eq!(mln_registry_builder_build(builder, &raw mut reg, NO_DIAG), MLN_STATUS_OK);
-                mln_registry_builder_release(builder);
+                crate::base::tests::dispose(builder);
             }
 
             let runtime = create_runtime_with_registry(reg);
@@ -2143,7 +2111,7 @@ mod tests {
             }"#;
             let styled = Waiter::new();
             // SAFETY: local arguments.
-            let status = unsafe { mln_map_set_style_json(map, bv(style), &raw const styled.descriptor, NO_DIAG) };
+            let status = unsafe { mln_map_set_style(map, &style_text(style), &raw const styled.descriptor, NO_DIAG) };
             assert_eq!((status, styled.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
             attach_offscreen(map, 32, 32);
@@ -2166,11 +2134,12 @@ mod tests {
             // SAFETY: consumed handle.
             assert_eq!(unsafe { deliver_response(req1, tile_response_missing()) }, MLN_STATUS_INVALID_STATE);
 
-            let inv = Waiter::new();
-            // SAFETY: local arguments.
-            let status =
-                unsafe { mln_map_invalidate_source_tile(map, bv("qs"), tile_id, &raw const inv.descriptor, NO_DIAG) };
-            assert_eq!((status, inv.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
+            let tile = mln_source_tile_selection {
+                size: size_of::<mln_source_tile_selection>() as u32,
+                kind: MLN_SOURCE_TILE_SELECTION_KIND_TILE,
+                data: mln_source_tile_selection_data { tile: tile_id },
+            };
+            assert_eq!(invalidate(map, &tile), (MLN_STATUS_OK, MLN_STATUS_OK));
 
             token += 1;
             assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
@@ -2191,12 +2160,12 @@ mod tests {
                 southwest: mln_lat_lng { latitude: -10.0, longitude: -10.0 },
                 northeast: mln_lat_lng { latitude: 10.0, longitude: 10.0 },
             };
-            let inv_region = Waiter::new();
-            // SAFETY: local arguments.
-            let status = unsafe {
-                mln_map_invalidate_source_region(map, bv("qs"), region, &raw const inv_region.descriptor, NO_DIAG)
+            let region = mln_source_tile_selection {
+                kind: MLN_SOURCE_TILE_SELECTION_KIND_REGION,
+                data: mln_source_tile_selection_data { region },
+                ..tile
             };
-            assert_eq!((status, inv_region.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
+            assert_eq!(invalidate(map, &region), (MLN_STATUS_OK, MLN_STATUS_OK));
 
             token += 1;
             assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
@@ -2220,10 +2189,8 @@ mod tests {
 
             render_until_pixel(map, &mut token, 32, [0, 255, 0, 255]);
 
-            let cleared = Waiter::new();
-            // SAFETY: local arguments.
-            let status = unsafe { mln_map_clear_source_tiles(map, bv("qs"), &raw const cleared.descriptor, NO_DIAG) };
-            assert_eq!((status, cleared.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
+            let all = mln_source_tile_selection { kind: MLN_SOURCE_TILE_SELECTION_KIND_ALL, ..tile };
+            assert_eq!(invalidate(map, &all), (MLN_STATUS_OK, MLN_STATUS_OK));
 
             token += 1;
             assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
@@ -2240,12 +2207,11 @@ mod tests {
             assert_eq!(unsafe { deliver_response(req4, tile_response_mlt(b"", zeroed())) }, MLN_STATUS_OK);
 
             for (_, leftover) in state.pending.lock().drain(..) {
-                mln_tile_request_release(leftover);
+                crate::base::tests::dispose(leftover);
             }
             release_map(map);
             release_runtime(runtime);
-            // SAFETY: live handle.
-            unsafe { mln_registry_release(reg) };
+            crate::base::tests::dispose(reg);
             while state.releases.load(Ordering::SeqCst) == 0 {
                 // SAFETY: live queue handle.
                 assert_eq!(unsafe { mln_delivery_queue_dispatch(queue, NO_DIAG) }, MLN_STATUS_OK);
@@ -2255,7 +2221,7 @@ mod tests {
             }
             assert_eq!(state.releases.load(Ordering::SeqCst), 1);
             assert!(state.cancels.load(Ordering::SeqCst) >= 1);
-            mln_delivery_queue_release(queue);
+            crate::base::tests::dispose(queue);
         }
 
         const GREEN_PNG_1X1: &[u8] = &[
@@ -2296,8 +2262,7 @@ mod tests {
             let (mut builder, mut reg) = (handles::NULL, handles::NULL);
             // SAFETY: local handles and descriptors.
             unsafe {
-                assert_eq!(mln_registry_builder_create(&raw mut builder, NO_DIAG), MLN_STATUS_OK);
-                assert_eq!(mln_registry_builder_register_builtins(builder, NO_DIAG), MLN_STATUS_OK);
+                assert_eq!(mln_registry_builder_create(true, &raw mut builder, NO_DIAG), MLN_STATUS_OK);
                 let opts = mln_plugin_source_type_options {
                     size: size_of::<mln_plugin_source_type_options>() as u32,
                     fields: MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE,
@@ -2319,7 +2284,7 @@ mod tests {
                     MLN_STATUS_OK
                 );
                 assert_eq!(mln_registry_builder_build(builder, &raw mut reg, NO_DIAG), MLN_STATUS_OK);
-                mln_registry_builder_release(builder);
+                crate::base::tests::dispose(builder);
             }
 
             let runtime = create_runtime_with_registry(reg);
@@ -2334,7 +2299,7 @@ mod tests {
             }"#;
             let styled = Waiter::new();
             // SAFETY: local arguments.
-            let status = unsafe { mln_map_set_style_json(map, bv(style), &raw const styled.descriptor, NO_DIAG) };
+            let status = unsafe { mln_map_set_style(map, &style_text(style), &raw const styled.descriptor, NO_DIAG) };
             assert_eq!((status, styled.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
             attach_offscreen(map, 16, 16);
@@ -2347,8 +2312,7 @@ mod tests {
 
             release_map(map);
             release_runtime(runtime);
-            // SAFETY: live handle.
-            unsafe { mln_registry_release(reg) };
+            crate::base::tests::dispose(reg);
             assert_eq!(state.releases.wait(), 1);
         }
 
@@ -2382,8 +2346,7 @@ mod tests {
             let (mut builder, mut reg) = (handles::NULL, handles::NULL);
             // SAFETY: local handles and descriptors.
             unsafe {
-                assert_eq!(mln_registry_builder_create(&raw mut builder, NO_DIAG), MLN_STATUS_OK);
-                assert_eq!(mln_registry_builder_register_builtins(builder, NO_DIAG), MLN_STATUS_OK);
+                assert_eq!(mln_registry_builder_create(true, &raw mut builder, NO_DIAG), MLN_STATUS_OK);
                 let opts = mln_plugin_source_type_options {
                     size: size_of::<mln_plugin_source_type_options>() as u32,
                     name: bv("test.custom-json-source"),
@@ -2400,7 +2363,7 @@ mod tests {
                     MLN_STATUS_OK
                 );
                 assert_eq!(mln_registry_builder_build(builder, &raw mut reg, NO_DIAG), MLN_STATUS_OK);
-                mln_registry_builder_release(builder);
+                crate::base::tests::dispose(builder);
             }
 
             let runtime = create_runtime_with_registry(reg);
@@ -2429,7 +2392,7 @@ mod tests {
             let styled1 = Waiter::new();
             let s1 = style_for("blue");
             // SAFETY: local arguments.
-            let status = unsafe { mln_map_set_style_json(map, bv(&s1), &raw const styled1.descriptor, NO_DIAG) };
+            let status = unsafe { mln_map_set_style(map, &style_text(&s1), &raw const styled1.descriptor, NO_DIAG) };
             assert_eq!((status, styled1.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
             attach_offscreen(map, 16, 16);
@@ -2441,7 +2404,7 @@ mod tests {
             let styled2 = Waiter::new();
             let s2 = style_for("green");
             // SAFETY: local arguments.
-            let status = unsafe { mln_map_set_style_json(map, bv(&s2), &raw const styled2.descriptor, NO_DIAG) };
+            let status = unsafe { mln_map_set_style(map, &style_text(&s2), &raw const styled2.descriptor, NO_DIAG) };
             assert_eq!((status, styled2.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
             token += 1;
@@ -2451,8 +2414,7 @@ mod tests {
 
             release_map(map);
             release_runtime(runtime);
-            // SAFETY: live handle.
-            unsafe { mln_registry_release(reg) };
+            crate::base::tests::dispose(reg);
         }
 
         unsafe extern "C" fn dummy_source_fetch(
@@ -2460,7 +2422,7 @@ mod tests {
             _info: *const mln_plugin_tile_fetch_info,
             request: mln_tile_request,
         ) {
-            mln_tile_request_release(request);
+            crate::base::tests::dispose(request);
         }
 
         unsafe extern "C" fn count_release_user_data(ud: *mut c_void) {
@@ -2469,12 +2431,12 @@ mod tests {
         }
 
         #[test]
-        fn extract_registry_retains_source_callbacks_after_handle_release() {
+        fn extract_registry_retains_source_callbacks_after_handle_disposal() {
             let releases = AtomicUsize::new(0);
             let (mut builder, mut reg) = (handles::NULL, handles::NULL);
             // SAFETY: local handles and descriptors.
             unsafe {
-                assert_eq!(mln_registry_builder_create(&raw mut builder, NO_DIAG), MLN_STATUS_OK);
+                assert_eq!(mln_registry_builder_create(false, &raw mut builder, NO_DIAG), MLN_STATUS_OK);
                 let opts = mln_plugin_source_type_options {
                     size: size_of::<mln_plugin_source_type_options>() as u32,
                     name: bv("test.extracted-source"),
@@ -2494,12 +2456,11 @@ mod tests {
                     MLN_STATUS_OK
                 );
                 assert_eq!(mln_registry_builder_build(builder, &raw mut reg, NO_DIAG), MLN_STATUS_OK);
-                mln_registry_builder_release(builder);
+                crate::base::tests::dispose(builder);
             }
 
             let extracted = crate::extract_registry(reg).expect("extract live registry");
-            // SAFETY: live handle.
-            unsafe { mln_registry_release(reg) };
+            crate::base::tests::dispose(reg);
             assert_eq!(
                 releases.load(Ordering::SeqCst),
                 0,

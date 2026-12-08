@@ -11,8 +11,7 @@ use common::RegistryBuilder;
 use mln_gltf::GltfPlugin;
 
 fn run_gltf_render_suite(tile_worker_codec: usize) {
-    let mut builder = RegistryBuilder::new().expect("registry builder");
-    builder.register_builtins().expect("register builtins");
+    let mut builder = RegistryBuilder::with_builtins().expect("registry builder");
     builder.register_layer(GltfPlugin::new()).expect("register gltf plugin");
     let registry = builder.build().expect("build registry");
     let extracted = maplibre_native_c::extract_registry(registry.raw()).expect("resolve registry handle");

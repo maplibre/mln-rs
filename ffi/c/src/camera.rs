@@ -1,5 +1,5 @@
-//! `camera.h`: the camera's commands and queries, the map's viewport and tile
-//! settings, its debug logs, and the camera that shows one tile.
+//! `camera.h`: the camera's commands, queries and fits, and the viewport,
+//! tile, limit and projection-mode settings of `mln_map_options`.
 
 use core::ffi::c_void;
 use std::sync::Arc;
@@ -11,12 +11,9 @@ use ::mln_engine::camera::{
     TransitionOutcome,
 };
 use ::mln_engine::tile_store::TileLodMode;
-use mln_engine::camera::constants::{MAX_ZOOM, MIN_ZOOM};
-use mln_engine::geo::projection::Projection;
 use mln_engine::geo::{EdgeInsets, ScreenCoordinate};
 use mln_runtime::{Applied, CameraFitArea, CameraFitOptions, CameraFitUpdate, TileOptions, ViewportOptions};
-use mln_style::constants::{TILE_SIZE_D, TILE_SIZE_I};
-use mln_style::geo::{LatLngBounds, WrapMode};
+use mln_style::geo::LatLngBounds;
 use mln_style::geometry::for_each_point;
 use mln_style::unitbezier::UnitBezier;
 use parking_lot::Mutex;
@@ -26,36 +23,34 @@ use crate::callback::Registration;
 use crate::completion::Plain;
 use crate::error::Error;
 use crate::generated::abi::{
-    KNOWN_ANIMATION_OPTION_FIELDS, KNOWN_BOUND_OPTION_FIELDS, KNOWN_CAMERA_DELTA_FIELDS,
-    KNOWN_CAMERA_FIT_OPTION_FIELDS, KNOWN_CAMERA_OPTION_FIELDS, KNOWN_FREE_CAMERA_OPTION_FIELDS,
-    KNOWN_MAP_TILE_OPTION_FIELDS, KNOWN_MAP_VIEWPORT_OPTION_FIELDS, KNOWN_PROJECTION_MODE_OPTION_FIELDS,
+    KNOWN_ANIMATION_OPTION_FIELDS, KNOWN_CAMERA_DELTA_FIELDS, KNOWN_CAMERA_FIT_OPTION_FIELDS,
+    KNOWN_CAMERA_OPTION_FIELDS, KNOWN_FREE_CAMERA_OPTION_FIELDS,
 };
 use crate::generated::types::{
     MLN_ANIMATION_OPTION_DURATION, MLN_ANIMATION_OPTION_EASING, MLN_ANIMATION_OPTION_MAX_DURATION,
     MLN_ANIMATION_OPTION_MIN_ZOOM, MLN_ANIMATION_OPTION_TRANSITION_ID, MLN_ANIMATION_OPTION_VELOCITY,
-    MLN_BOUND_OPTION_BOUNDS, MLN_BOUND_OPTION_MAX_PITCH, MLN_BOUND_OPTION_MAX_ZOOM, MLN_BOUND_OPTION_MIN_PITCH,
-    MLN_BOUND_OPTION_MIN_ZOOM, MLN_BOUND_OPTION_UNBOUNDED, MLN_CAMERA_DELTA_ANCHOR, MLN_CAMERA_DELTA_BEARING,
-    MLN_CAMERA_DELTA_OFFSET, MLN_CAMERA_DELTA_PITCH, MLN_CAMERA_DELTA_SCALE, MLN_CAMERA_FIT_OPTION_BEARING,
-    MLN_CAMERA_FIT_OPTION_MARGIN, MLN_CAMERA_FIT_OPTION_MAX_ZOOM, MLN_CAMERA_FIT_OPTION_PADDING,
-    MLN_CAMERA_FIT_OPTION_PITCH, MLN_CAMERA_OPTION_ANCHOR, MLN_CAMERA_OPTION_BEARING, MLN_CAMERA_OPTION_CENTER,
-    MLN_CAMERA_OPTION_CENTER_ALTITUDE, MLN_CAMERA_OPTION_FOV, MLN_CAMERA_OPTION_PADDING, MLN_CAMERA_OPTION_PITCH,
-    MLN_CAMERA_OPTION_ROLL, MLN_CAMERA_OPTION_ZOOM, MLN_CAMERA_TRANSITION_OUTCOME_CANCELLED,
-    MLN_CAMERA_TRANSITION_OUTCOME_CLOSED, MLN_CAMERA_TRANSITION_OUTCOME_COMPLETED,
-    MLN_CAMERA_TRANSITION_OUTCOME_REPLACED, MLN_CAMERA_UPDATE_MODE_EASE, MLN_CAMERA_UPDATE_MODE_FLY,
-    MLN_CAMERA_UPDATE_MODE_JUMP, MLN_CONSTRAIN_MODE_HEIGHT_ONLY, MLN_CONSTRAIN_MODE_NONE, MLN_CONSTRAIN_MODE_SCREEN,
-    MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT, MLN_FREE_CAMERA_OPTION_ORIENTATION, MLN_FREE_CAMERA_OPTION_POSITION,
-    MLN_MAP_TILE_OPTION_LOD_MIN_RADIUS, MLN_MAP_TILE_OPTION_LOD_MODE, MLN_MAP_TILE_OPTION_LOD_PITCH_THRESHOLD,
-    MLN_MAP_TILE_OPTION_LOD_SCALE, MLN_MAP_TILE_OPTION_LOD_ZOOM_SHIFT, MLN_MAP_TILE_OPTION_PREFETCH_ZOOM_DELTA,
-    MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND, MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE,
-    MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET, MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING,
-    MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION, MLN_NORTH_ORIENTATION_DOWN, MLN_NORTH_ORIENTATION_LEFT,
-    MLN_NORTH_ORIENTATION_RIGHT, MLN_NORTH_ORIENTATION_UP, MLN_PROJECTION_MODE_OPTION_AXONOMETRIC,
-    MLN_PROJECTION_MODE_OPTION_X_SKEW, MLN_PROJECTION_MODE_OPTION_Y_SKEW, MLN_TILE_LOD_MODE_DEFAULT,
-    MLN_TILE_LOD_MODE_DISTANCE, mln_animation_options, mln_bound_options, mln_buffer_view, mln_camera,
-    mln_camera_delta, mln_camera_fit_options, mln_camera_fit_update, mln_camera_options, mln_camera_query_result,
-    mln_camera_transition_end, mln_camera_transition_handler, mln_camera_update, mln_canonical_tile_id, mln_completion,
-    mln_diagnostic, mln_edge_insets, mln_free_camera_options, mln_lat_lng, mln_lat_lng_bounds, mln_logical_size,
-    mln_map, mln_map_tile_options, mln_map_viewport_options, mln_projection_mode_options, mln_screen_point, mln_status,
+    MLN_CAMERA_DELTA_ANCHOR, MLN_CAMERA_DELTA_BEARING, MLN_CAMERA_DELTA_OFFSET, MLN_CAMERA_DELTA_PITCH,
+    MLN_CAMERA_DELTA_SCALE, MLN_CAMERA_FIT_AREA_KIND_BOUNDS, MLN_CAMERA_FIT_AREA_KIND_COORDINATES,
+    MLN_CAMERA_FIT_AREA_KIND_GEOMETRY_JSON, MLN_CAMERA_FIT_OPTION_BEARING, MLN_CAMERA_FIT_OPTION_MARGIN,
+    MLN_CAMERA_FIT_OPTION_MAX_ZOOM, MLN_CAMERA_FIT_OPTION_PADDING, MLN_CAMERA_FIT_OPTION_PITCH,
+    MLN_CAMERA_OPTION_ANCHOR, MLN_CAMERA_OPTION_BEARING, MLN_CAMERA_OPTION_CENTER, MLN_CAMERA_OPTION_CENTER_ALTITUDE,
+    MLN_CAMERA_OPTION_FOV, MLN_CAMERA_OPTION_PADDING, MLN_CAMERA_OPTION_PITCH, MLN_CAMERA_OPTION_ROLL,
+    MLN_CAMERA_OPTION_ZOOM, MLN_CAMERA_TRANSITION_OUTCOME_CANCELLED, MLN_CAMERA_TRANSITION_OUTCOME_CLOSED,
+    MLN_CAMERA_TRANSITION_OUTCOME_COMPLETED, MLN_CAMERA_TRANSITION_OUTCOME_REPLACED, MLN_CAMERA_UPDATE_MODE_EASE,
+    MLN_CAMERA_UPDATE_MODE_FLY, MLN_CAMERA_UPDATE_MODE_JUMP, MLN_CONSTRAIN_MODE_HEIGHT_ONLY, MLN_CONSTRAIN_MODE_NONE,
+    MLN_CONSTRAIN_MODE_SCREEN, MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT, MLN_FREE_CAMERA_OPTION_ORIENTATION,
+    MLN_FREE_CAMERA_OPTION_POSITION, MLN_MAP_OPTION_AXONOMETRIC, MLN_MAP_OPTION_BOUNDS,
+    MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND, MLN_MAP_OPTION_CONSTRAIN_MODE, MLN_MAP_OPTION_FRUSTUM_OFFSET,
+    MLN_MAP_OPTION_GLOBE_FREE_BEARING, MLN_MAP_OPTION_LOD_MIN_RADIUS, MLN_MAP_OPTION_LOD_MODE,
+    MLN_MAP_OPTION_LOD_PITCH_THRESHOLD, MLN_MAP_OPTION_LOD_SCALE, MLN_MAP_OPTION_LOD_ZOOM_SHIFT,
+    MLN_MAP_OPTION_MAX_PITCH, MLN_MAP_OPTION_MAX_ZOOM, MLN_MAP_OPTION_MIN_PITCH, MLN_MAP_OPTION_MIN_ZOOM,
+    MLN_MAP_OPTION_NORTH_ORIENTATION, MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA, MLN_MAP_OPTION_UNBOUNDED,
+    MLN_MAP_OPTION_X_SKEW, MLN_MAP_OPTION_Y_SKEW, MLN_NORTH_ORIENTATION_DOWN, MLN_NORTH_ORIENTATION_LEFT,
+    MLN_NORTH_ORIENTATION_RIGHT, MLN_NORTH_ORIENTATION_UP, MLN_TILE_LOD_MODE_DEFAULT, MLN_TILE_LOD_MODE_DISTANCE,
+    mln_animation_options, mln_camera, mln_camera_delta, mln_camera_fit_area, mln_camera_fit_options,
+    mln_camera_fit_update, mln_camera_options, mln_camera_query_result, mln_camera_transition_end,
+    mln_camera_transition_handler, mln_camera_update, mln_completion, mln_diagnostic, mln_edge_insets,
+    mln_free_camera_options, mln_lat_lng, mln_map, mln_map_options, mln_status,
 };
 use crate::map::{command, query};
 use crate::{buffer, geo, handles};
@@ -321,23 +316,6 @@ fn update_mode(mode: u32) -> Option<CameraUpdateMode> {
 
 // MARK: - Settings
 
-/// `mln_map_dump_debug_logs()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_dump_debug_logs(
-    map: mln_map,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, ::mln_runtime::Map::dump_debug_logs) }
-    })
-}
-
 /// A frustum offset with members that are finite and at least 0.
 fn frustum_offset(offset: mln_edge_insets) -> Result<EdgeInsets, Error> {
     let mln_edge_insets { top, left, bottom, right } = offset;
@@ -351,10 +329,29 @@ fn frustum_offset(offset: mln_edge_insets) -> Result<EdgeInsets, Error> {
     Ok(EdgeInsets { top, left, bottom, right })
 }
 
-fn viewport_options(options: &mln_map_viewport_options) -> Result<ViewportOptions, Error> {
-    let fields = Fields::new(options.fields, KNOWN_MAP_VIEWPORT_OPTION_FIELDS, "mln_map_viewport_options.fields")?;
+/// The viewport settings of a caller's map options.
+///
+/// # Safety
+///
+/// `options` points to a readable `mln_map_options` whose members that
+/// `fields` marks are initialized.
+pub(crate) unsafe fn viewport_options(
+    fields: Fields,
+    options: *const mln_map_options,
+) -> Result<ViewportOptions, Error> {
+    // SAFETY: the caller's contract; each member is read only when its bit is
+    // set.
+    let (north_orientation, constrain_mode, frustum_offset, center_clamped_to_ground, globe_free_bearing) = unsafe {
+        (
+            fields.read(MLN_MAP_OPTION_NORTH_ORIENTATION, &raw const (*options).north_orientation),
+            fields.read(MLN_MAP_OPTION_CONSTRAIN_MODE, &raw const (*options).constrain_mode),
+            fields.read(MLN_MAP_OPTION_FRUSTUM_OFFSET, &raw const (*options).frustum_offset),
+            fields.read(MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND, &raw const (*options).center_clamped_to_ground),
+            fields.read(MLN_MAP_OPTION_GLOBE_FREE_BEARING, &raw const (*options).globe_free_bearing),
+        )
+    };
     let invalid = |name: &str| Error::invalid_argument(format!("{name} is invalid"));
-    let north_orientation = match fields.get(MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION, options.north_orientation) {
+    let north_orientation = match north_orientation {
         None => None,
         Some(MLN_NORTH_ORIENTATION_UP) => Some(NorthOrientation::Upwards),
         Some(MLN_NORTH_ORIENTATION_RIGHT) => Some(NorthOrientation::Rightwards),
@@ -362,7 +359,7 @@ fn viewport_options(options: &mln_map_viewport_options) -> Result<ViewportOption
         Some(MLN_NORTH_ORIENTATION_LEFT) => Some(NorthOrientation::Leftwards),
         Some(_) => return Err(invalid("north_orientation")),
     };
-    let constrain_mode = match fields.get(MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE, options.constrain_mode) {
+    let constrain_mode = match constrain_mode {
         None => None,
         Some(MLN_CONSTRAIN_MODE_NONE) => Some(ConstrainMode::None),
         Some(MLN_CONSTRAIN_MODE_HEIGHT_ONLY) => Some(ConstrainMode::HeightOnly),
@@ -370,11 +367,7 @@ fn viewport_options(options: &mln_map_viewport_options) -> Result<ViewportOption
         Some(MLN_CONSTRAIN_MODE_SCREEN) => Some(ConstrainMode::Screen),
         Some(_) => return Err(invalid("constrain_mode")),
     };
-    let frustum_offset =
-        fields.get(MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET, options.frustum_offset).map(frustum_offset).transpose()?;
-    let center_clamped_to_ground =
-        fields.get(MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND, options.center_clamped_to_ground);
-    let globe_free_bearing = fields.get(MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING, options.globe_free_bearing);
+    let frustum_offset = frustum_offset.map(self::frustum_offset).transpose()?;
     Ok(ViewportOptions {
         north_orientation,
         constrain_mode,
@@ -384,43 +377,38 @@ fn viewport_options(options: &mln_map_viewport_options) -> Result<ViewportOption
     })
 }
 
-/// `mln_map_set_viewport_options()`.
+/// The tile settings of a caller's map options.
 ///
 /// # Safety
 ///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_set_viewport_options(
-    map: mln_map,
-    options: *const mln_map_viewport_options,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let options = viewport_options(&unsafe { abi::read_sized(options) }?)?;
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.set_viewport_options(options)) }
-    })
-}
-
-fn tile_options(options: &mln_map_tile_options) -> Result<TileOptions, Error> {
-    let fields = Fields::new(options.fields, KNOWN_MAP_TILE_OPTION_FIELDS, "mln_map_tile_options.fields")?;
-    let prefetch_zoom_delta = fields
-        .get(MLN_MAP_TILE_OPTION_PREFETCH_ZOOM_DELTA, options.prefetch_zoom_delta)
+/// As [`viewport_options`].
+pub(crate) unsafe fn tile_options(fields: Fields, options: *const mln_map_options) -> Result<TileOptions, Error> {
+    // SAFETY: the caller's contract; each member is read only when its bit is
+    // set.
+    let (prefetch_zoom_delta, lod_min_radius, lod_scale, lod_pitch_threshold, lod_zoom_shift, lod_mode) = unsafe {
+        (
+            fields.read(MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA, &raw const (*options).prefetch_zoom_delta),
+            fields.read(MLN_MAP_OPTION_LOD_MIN_RADIUS, &raw const (*options).lod_min_radius),
+            fields.read(MLN_MAP_OPTION_LOD_SCALE, &raw const (*options).lod_scale),
+            fields.read(MLN_MAP_OPTION_LOD_PITCH_THRESHOLD, &raw const (*options).lod_pitch_threshold),
+            fields.read(MLN_MAP_OPTION_LOD_ZOOM_SHIFT, &raw const (*options).lod_zoom_shift),
+            fields.read(MLN_MAP_OPTION_LOD_MODE, &raw const (*options).lod_mode),
+        )
+    };
+    let prefetch_zoom_delta = prefetch_zoom_delta
         .map(|delta| {
             u8::try_from(delta).map_err(|_| Error::invalid_argument("prefetch_zoom_delta must be at most 255"))
         })
         .transpose()?;
-    let number = |bit, value: f64| match fields.get(bit, value) {
+    let number = |value: Option<f64>| match value {
         Some(value) if !value.is_finite() => Err(Error::invalid_argument("tile LOD values must be finite")),
         value => Ok(value),
     };
-    let lod_min_radius = number(MLN_MAP_TILE_OPTION_LOD_MIN_RADIUS, options.lod_min_radius)?;
-    let lod_scale = number(MLN_MAP_TILE_OPTION_LOD_SCALE, options.lod_scale)?;
-    let lod_pitch_threshold = number(MLN_MAP_TILE_OPTION_LOD_PITCH_THRESHOLD, options.lod_pitch_threshold)?;
-    let lod_zoom_shift = number(MLN_MAP_TILE_OPTION_LOD_ZOOM_SHIFT, options.lod_zoom_shift)?;
-    let lod_mode = match fields.get(MLN_MAP_TILE_OPTION_LOD_MODE, options.lod_mode) {
+    let lod_min_radius = number(lod_min_radius)?;
+    let lod_scale = number(lod_scale)?;
+    let lod_pitch_threshold = number(lod_pitch_threshold)?;
+    let lod_zoom_shift = number(lod_zoom_shift)?;
+    let lod_mode = match lod_mode {
         None => None,
         Some(MLN_TILE_LOD_MODE_DEFAULT) => Some(TileLodMode::Default),
         Some(MLN_TILE_LOD_MODE_DISTANCE) => Some(TileLodMode::Distance),
@@ -429,24 +417,65 @@ fn tile_options(options: &mln_map_tile_options) -> Result<TileOptions, Error> {
     Ok(TileOptions { prefetch_zoom_delta, lod_min_radius, lod_scale, lod_pitch_threshold, lod_zoom_shift, lod_mode })
 }
 
-/// `mln_map_set_tile_options()`.
+/// The limits on the camera of a caller's map options.
 ///
 /// # Safety
 ///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_set_tile_options(
-    map: mln_map,
-    options: *const mln_map_tile_options,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let options = tile_options(&unsafe { abi::read_sized(options) }?)?;
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.set_tile_options(options)) }
-    })
+/// As [`viewport_options`].
+pub(crate) unsafe fn bound_options(fields: Fields, options: *const mln_map_options) -> Result<BoundOptions, Error> {
+    // SAFETY: the caller's contract; each member is read only when its bit is
+    // set.
+    let (bounds, min_zoom, max_zoom, min_pitch, max_pitch) = unsafe {
+        (
+            fields.read(MLN_MAP_OPTION_BOUNDS, &raw const (*options).bounds),
+            fields.read(MLN_MAP_OPTION_MIN_ZOOM, &raw const (*options).min_zoom),
+            fields.read(MLN_MAP_OPTION_MAX_ZOOM, &raw const (*options).max_zoom),
+            fields.read(MLN_MAP_OPTION_MIN_PITCH, &raw const (*options).min_pitch),
+            fields.read(MLN_MAP_OPTION_MAX_PITCH, &raw const (*options).max_pitch),
+        )
+    };
+    let unbounded = fields.get(MLN_MAP_OPTION_UNBOUNDED, LatLngBounds::infinite());
+    if bounds.is_some() && unbounded.is_some() {
+        return Err(Error::invalid_argument(
+            "MLN_MAP_OPTION_BOUNDS and MLN_MAP_OPTION_UNBOUNDED are mutually exclusive",
+        ));
+    }
+    let bounds = bounds.map(geo::lat_lng_bounds).transpose()?.or(unbounded);
+    if ![min_zoom, max_zoom, min_pitch, max_pitch].iter().all(|value| value.is_none_or(f64::is_finite)) {
+        return Err(Error::invalid_argument("bound numeric fields must be finite"));
+    }
+    if let (Some(min), Some(max)) = (min_zoom, max_zoom)
+        && min > max
+    {
+        return Err(Error::invalid_argument("min_zoom must be less than or equal to max_zoom"));
+    }
+    if let (Some(min), Some(max)) = (min_pitch, max_pitch)
+        && min > max
+    {
+        return Err(Error::invalid_argument("min_pitch must be less than or equal to max_pitch"));
+    }
+    Ok(BoundOptions { bounds, max_zoom, min_zoom, max_pitch, min_pitch })
+}
+
+/// The projection mode of a caller's map options.
+///
+/// # Safety
+///
+/// As [`viewport_options`].
+pub(crate) unsafe fn projection_mode(fields: Fields, options: *const mln_map_options) -> Result<ProjectionMode, Error> {
+    // SAFETY: the caller's contract; each member is read only when its bit is
+    // set.
+    let (axonometric, x_skew, y_skew) = unsafe {
+        (
+            fields.read(MLN_MAP_OPTION_AXONOMETRIC, &raw const (*options).axonometric),
+            fields.read(MLN_MAP_OPTION_X_SKEW, &raw const (*options).x_skew),
+            fields.read(MLN_MAP_OPTION_Y_SKEW, &raw const (*options).y_skew),
+        )
+    };
+    if !x_skew.is_none_or(f64::is_finite) || !y_skew.is_none_or(f64::is_finite) {
+        return Err(Error::invalid_argument("projection skew values must be finite"));
+    }
+    Ok(ProjectionMode { axonometric: axonometric.map(AxonometricMode::from), x_skew, y_skew })
 }
 
 // MARK: - Camera commands
@@ -525,30 +554,20 @@ pub(crate) unsafe extern "C" fn mln_map_apply_camera_delta(
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn mln_map_cancel_camera_transitions(
     map: mln_map,
+    transition_id: *const u64,
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
+        // SAFETY: the caller's contract: null, or a readable ID.
+        let transition_id = unsafe { transition_id.as_ref() }.copied();
         // SAFETY: the caller's contract.
-        unsafe { command(map, completion, ::mln_runtime::Map::cancel_camera_transitions) }
-    })
-}
-
-/// `mln_map_cancel_camera_transitions_with_id()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_cancel_camera_transitions_with_id(
-    map: mln_map,
-    transition_id: u64,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.cancel_camera_transitions_with_id(transition_id)) }
+        unsafe {
+            command(map, completion, move |map| match transition_id {
+                Some(id) => map.cancel_camera_transitions_with_id(id),
+                None => map.cancel_camera_transitions(),
+            })
+        }
     })
 }
 
@@ -637,253 +656,103 @@ unsafe fn fit_options(options: *const mln_camera_fit_options) -> Result<CameraFi
     fit_fields(&unsafe { abi::read_sized(options) }?)
 }
 
-fn bounds_area(bounds: mln_lat_lng_bounds) -> Result<CameraFitArea, Error> {
-    geo::lat_lng_bounds(bounds).map(CameraFitArea::Bounds)
-}
-
+/// The area of a caller's `mln_camera_fit_area`.
+///
 /// # Safety
 ///
-/// As for [`geo::lat_lngs`].
-unsafe fn coordinates_area(coordinates: *const mln_lat_lng, count: usize) -> Result<CameraFitArea, Error> {
-    if count == 0 {
-        return Err(Error::invalid_argument("coordinate_count must be greater than 0"));
+/// `area` is null or points to a readable area of the size it declares, whose
+/// member for its kind is initialized and whose pointers are valid.
+unsafe fn fit_area(area: *const mln_camera_fit_area) -> Result<CameraFitArea, Error> {
+    // SAFETY: the caller's contract.
+    let area = unsafe { read_struct(area, "camera fit area must have a valid size") }?;
+    match area.kind {
+        MLN_CAMERA_FIT_AREA_KIND_BOUNDS => {
+            // SAFETY: the kind names this member, which the caller's contract
+            // initializes.
+            geo::lat_lng_bounds(unsafe { area.data.bounds }).map(CameraFitArea::Bounds)
+        }
+        MLN_CAMERA_FIT_AREA_KIND_COORDINATES => {
+            // SAFETY: as above.
+            let coordinates = unsafe { area.data.coordinates };
+            if coordinates.coordinate_count == 0 {
+                return Err(Error::invalid_argument("coordinate_count must be greater than 0"));
+            }
+            // SAFETY: the caller's contract.
+            unsafe { geo::lat_lngs(coordinates.coordinates, coordinates.coordinate_count) }
+                .map(CameraFitArea::Coordinates)
+        }
+        MLN_CAMERA_FIT_AREA_KIND_GEOMETRY_JSON => {
+            // SAFETY: as above, and the caller's contract makes the view valid.
+            let json = unsafe { buffer::text(area.data.geometry_json, "geometry") }?;
+            let geometry = geo::geometry(json, "geometry")?;
+            let mut empty = true;
+            for_each_point(&geometry, &mut |_| empty = false);
+            if empty {
+                return Err(Error::invalid_argument("geometry must contain at least one coordinate"));
+            }
+            Ok(CameraFitArea::Geometry(geometry))
+        }
+        kind => Err(Error::invalid_argument(format!("camera fit area kind {kind} is invalid"))),
     }
-    // SAFETY: the caller's contract.
-    unsafe { geo::lat_lngs(coordinates, count) }.map(CameraFitArea::Coordinates)
 }
 
-/// # Safety
-///
-/// As for [`buffer::text`].
-unsafe fn geometry_area(geometry: mln_buffer_view) -> Result<CameraFitArea, Error> {
-    // SAFETY: the caller's contract.
-    let geometry = geo::geometry(unsafe { buffer::text(geometry, "geometry") }?, "geometry")?;
-    let mut empty = true;
-    for_each_point(&geometry, &mut |_| empty = false);
-    if empty {
-        return Err(Error::invalid_argument("geometry must contain at least one coordinate"));
-    }
-    Ok(CameraFitArea::Geometry(geometry))
-}
-
-/// Sends the query for the camera that fits `area`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-unsafe fn camera_for(
-    map: mln_map,
-    area: CameraFitArea,
-    options: *const mln_camera_fit_options,
-    completion: *const mln_completion,
-) -> Result<(), Error> {
-    // SAFETY: the caller's contract.
-    let options = unsafe { fit_options(options) }?;
-    // SAFETY: the caller's contract.
-    unsafe { query(map, completion, |map| map.camera_for(area, options), |camera| Plain(from_camera_options(&camera))) }
-}
-
-/// `mln_map_camera_for_lat_lng_bounds()`.
+/// `mln_map_camera_for_area()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_camera_for_lat_lng_bounds(
+pub(crate) unsafe extern "C" fn mln_map_camera_for_area(
     map: mln_map,
-    bounds: mln_lat_lng_bounds,
-    fit_options: *const mln_camera_fit_options,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        let area = bounds_area(bounds)?;
-        // SAFETY: the caller's contract.
-        unsafe { camera_for(map, area, fit_options, completion) }
-    })
-}
-
-/// `mln_map_camera_for_lat_lngs()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_camera_for_lat_lngs(
-    map: mln_map,
-    coordinates: *const mln_lat_lng,
-    coordinate_count: usize,
+    area: *const mln_camera_fit_area,
     fit_options: *const mln_camera_fit_options,
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
-        let area = unsafe { coordinates_area(coordinates, coordinate_count) }?;
+        let area = unsafe { fit_area(area) }?;
         // SAFETY: the caller's contract.
-        unsafe { camera_for(map, area, fit_options, completion) }
+        let options = unsafe { self::fit_options(fit_options) }?;
+        // SAFETY: the caller's contract.
+        unsafe {
+            query(map, completion, |map| map.camera_for(area, options), |camera| Plain(from_camera_options(&camera)))
+        }
     })
 }
 
-/// `mln_map_camera_for_geometry()`.
+/// `mln_map_fit_camera()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_camera_for_geometry(
+pub(crate) unsafe extern "C" fn mln_map_fit_camera(
     map: mln_map,
-    geometry: mln_buffer_view,
-    fit_options: *const mln_camera_fit_options,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let area = unsafe { geometry_area(geometry) }?;
-        // SAFETY: the caller's contract.
-        unsafe { camera_for(map, area, fit_options, completion) }
-    })
-}
-
-/// Sends the command that moves the camera to fit `area`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-unsafe fn fit_camera(
-    map: mln_map,
-    area: CameraFitArea,
-    update: *const mln_camera_fit_update,
-    completion: *const mln_completion,
-) -> Result<(), Error> {
-    // SAFETY: the caller's contract.
-    let update = unsafe { read_struct(update, "camera fit update must have a valid size") }?;
-    let mode = update_mode(update.mode).ok_or_else(|| Error::invalid_argument("camera fit update mode is invalid"))?;
-    // The update versions the fit options that it holds.
-    let fit = fit_fields(&update.fit)?;
-    let Animation { options: animation, handler } = Animation::new(&update.animation)?;
-    let update = CameraFitUpdate { mode, fit, animation };
-    // SAFETY: the caller's contract.
-    unsafe {
-        command(map, completion, move |map| send_with(handler, |on_end| map.fit_camera_then(area, &update, on_end)))
-    }
-}
-
-/// `mln_map_fit_camera_to_lat_lng_bounds()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_fit_camera_to_lat_lng_bounds(
-    map: mln_map,
-    bounds: mln_lat_lng_bounds,
-    update: *const mln_camera_fit_update,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        let area = bounds_area(bounds)?;
-        // SAFETY: the caller's contract.
-        unsafe { fit_camera(map, area, update, completion) }
-    })
-}
-
-/// `mln_map_fit_camera_to_lat_lngs()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_fit_camera_to_lat_lngs(
-    map: mln_map,
-    coordinates: *const mln_lat_lng,
-    coordinate_count: usize,
+    area: *const mln_camera_fit_area,
     update: *const mln_camera_fit_update,
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
-        let area = unsafe { coordinates_area(coordinates, coordinate_count) }?;
+        let area = unsafe { fit_area(area) }?;
         // SAFETY: the caller's contract.
-        unsafe { fit_camera(map, area, update, completion) }
-    })
-}
-
-/// `mln_map_fit_camera_to_geometry()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_fit_camera_to_geometry(
-    map: mln_map,
-    geometry: mln_buffer_view,
-    update: *const mln_camera_fit_update,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
+        let update = unsafe { read_struct(update, "camera fit update must have a valid size") }?;
+        let mode =
+            update_mode(update.mode).ok_or_else(|| Error::invalid_argument("camera fit update mode is invalid"))?;
+        // The update versions the fit options that it holds.
+        let fit = fit_fields(&update.fit)?;
+        let Animation { options: animation, handler } = Animation::new(&update.animation)?;
+        let update = CameraFitUpdate { mode, fit, animation };
         // SAFETY: the caller's contract.
-        let area = unsafe { geometry_area(geometry) }?;
-        // SAFETY: the caller's contract.
-        unsafe { fit_camera(map, area, update, completion) }
+        unsafe {
+            command(map, completion, move |map| send_with(handler, |on_end| map.fit_camera_then(area, &update, on_end)))
+        }
     })
 }
 
 // MARK: - Limits and placement
-
-fn bound_options(options: &mln_bound_options) -> Result<BoundOptions, Error> {
-    let fields = Fields::new(options.fields, KNOWN_BOUND_OPTION_FIELDS, "mln_bound_options.fields")?;
-    let unbounded = fields.get(MLN_BOUND_OPTION_UNBOUNDED, LatLngBounds::infinite());
-    let bounds = fields.get(MLN_BOUND_OPTION_BOUNDS, options.bounds);
-    if bounds.is_some() && unbounded.is_some() {
-        return Err(Error::invalid_argument(
-            "MLN_BOUND_OPTION_BOUNDS and MLN_BOUND_OPTION_UNBOUNDED are mutually exclusive",
-        ));
-    }
-    let bounds = bounds.map(geo::lat_lng_bounds).transpose()?.or(unbounded);
-    let min_zoom = fields.get(MLN_BOUND_OPTION_MIN_ZOOM, options.min_zoom);
-    let max_zoom = fields.get(MLN_BOUND_OPTION_MAX_ZOOM, options.max_zoom);
-    let min_pitch = fields.get(MLN_BOUND_OPTION_MIN_PITCH, options.min_pitch);
-    let max_pitch = fields.get(MLN_BOUND_OPTION_MAX_PITCH, options.max_pitch);
-    if ![min_zoom, max_zoom, min_pitch, max_pitch].iter().all(|value| value.is_none_or(f64::is_finite)) {
-        return Err(Error::invalid_argument("bound numeric fields must be finite"));
-    }
-    if let (Some(min), Some(max)) = (min_zoom, max_zoom)
-        && min > max
-    {
-        return Err(Error::invalid_argument("min_zoom must be less than or equal to max_zoom"));
-    }
-    if let (Some(min), Some(max)) = (min_pitch, max_pitch)
-        && min > max
-    {
-        return Err(Error::invalid_argument("min_pitch must be less than or equal to max_pitch"));
-    }
-    Ok(BoundOptions { bounds, max_zoom, min_zoom, max_pitch, min_pitch })
-}
-
-/// `mln_map_set_bounds()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_set_bounds(
-    map: mln_map,
-    options: *const mln_bound_options,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let options = bound_options(&unsafe { abi::read_sized(options) }?)?;
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.set_bounds(options)) }
-    })
-}
 
 fn free_camera_options(options: &mln_free_camera_options) -> Result<FreeCameraOptions, Error> {
     let fields = Fields::new(options.fields, KNOWN_FREE_CAMERA_OPTION_FIELDS, "mln_free_camera_options.fields")?;
@@ -927,119 +796,10 @@ pub(crate) unsafe extern "C" fn mln_map_set_free_camera_options(
     })
 }
 
-fn projection_mode(options: &mln_projection_mode_options) -> Result<ProjectionMode, Error> {
-    let fields =
-        Fields::new(options.fields, KNOWN_PROJECTION_MODE_OPTION_FIELDS, "mln_projection_mode_options.fields")?;
-    let x_skew = fields.get(MLN_PROJECTION_MODE_OPTION_X_SKEW, options.x_skew);
-    let y_skew = fields.get(MLN_PROJECTION_MODE_OPTION_Y_SKEW, options.y_skew);
-    if !x_skew.is_none_or(f64::is_finite) || !y_skew.is_none_or(f64::is_finite) {
-        return Err(Error::invalid_argument("projection skew values must be finite"));
-    }
-    Ok(ProjectionMode {
-        axonometric: fields.get(MLN_PROJECTION_MODE_OPTION_AXONOMETRIC, options.axonometric).map(AxonometricMode::from),
-        x_skew,
-        y_skew,
-    })
-}
-
-/// `mln_map_set_projection_mode()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_set_projection_mode(
-    map: mln_map,
-    options: *const mln_projection_mode_options,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let options = unsafe { read_struct(options, "options must not be null and must have a valid size") }?;
-        let mode = projection_mode(&options)?;
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.set_projection_mode(mode)) }
-    })
-}
-
-// MARK: - Tiles
-
-/// A tile map shows a tile that touches the view's edge within rounding as
-/// well, so the camera zooms in by a sliver, which moves the tile's edges by
-/// under 0.02 logical pixels, to keep the neighbors out.
-const TILE_EDGE_MARGIN_ZOOM: f64 = 1e-4;
-
-/// The camera that fills a `logical_size` map with `tile`: centered on it,
-/// straight down with north up, and with no padding.
-fn camera_for_tile(tile: mln_canonical_tile_id, logical_size: mln_logical_size) -> Result<mln_camera_options, Error> {
-    // A vector source's tiles are TILE_SIZE logical pixels wide at their own
-    // zoom, so a wider map would show more than one.
-    let side = logical_size.width;
-    if side == 0 || side != logical_size.height || side > u32::from(TILE_SIZE_I) {
-        return Err(Error::invalid_argument(format!("logical_size must be square, from 1 to {TILE_SIZE_I} wide")));
-    }
-    // A narrower map shows the tile at a zoom offset by the ratio of the
-    // widths.
-    let fit_zoom = f64::from(tile.z) + (f64::from(side) / TILE_SIZE_D).log2();
-    let zoom = fit_zoom + TILE_EDGE_MARGIN_ZOOM;
-    if fit_zoom < MIN_ZOOM || zoom > MAX_ZOOM {
-        return Err(Error::invalid_argument(format!(
-            "a map of logical_size can't show a tile at zoom tile.z from zoom {MIN_ZOOM} to {MAX_ZOOM}"
-        )));
-    }
-    // The zoom check bounds tile.z well below 32.
-    let tiles = 1u64 << tile.z;
-    if u64::from(tile.x) >= tiles || u64::from(tile.y) >= tiles {
-        return Err(Error::invalid_argument("tile.x and tile.y must be less than 2^tile.z"));
-    }
-    // The tile's center, in world pixels at a scale of 2^z.
-    let center =
-        ScreenCoordinate::new((f64::from(tile.x) + 0.5) * TILE_SIZE_D, (f64::from(tile.y) + 0.5) * TILE_SIZE_D);
-    let center = Projection::unproject(&center, tiles as f64, WrapMode::Unwrapped)?;
-    Ok(mln_camera_options {
-        size: size_of::<mln_camera_options>() as u32,
-        fields: MLN_CAMERA_OPTION_CENTER
-            | MLN_CAMERA_OPTION_ZOOM
-            | MLN_CAMERA_OPTION_BEARING
-            | MLN_CAMERA_OPTION_PITCH
-            | MLN_CAMERA_OPTION_ROLL
-            | MLN_CAMERA_OPTION_PADDING
-            | MLN_CAMERA_OPTION_CENTER_ALTITUDE,
-        center: geo::from_lat_lng(center),
-        center_altitude: 0.0,
-        padding: mln_edge_insets { top: 0.0, left: 0.0, bottom: 0.0, right: 0.0 },
-        anchor: mln_screen_point { x: 0.0, y: 0.0 },
-        zoom,
-        bearing: 0.0,
-        pitch: 0.0,
-        roll: 0.0,
-        field_of_view: 0.0,
-    })
-}
-
-/// `mln_camera_for_tile()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_camera_for_tile(
-    tile: mln_canonical_tile_id,
-    logical_size: mln_logical_size,
-    out_camera: *mut mln_camera_options,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        let camera = camera_for_tile(tile, logical_size)?;
-        // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_camera, &camera) }
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::generated::types::{mln_buffer_view, mln_screen_point};
 
     fn options(fields: u32) -> mln_camera_options {
         mln_camera_options {
@@ -1150,15 +910,42 @@ mod tests {
     }
 
     #[test]
+    fn a_fit_area_needs_a_known_kind_and_a_coordinate() {
+        // SAFETY: zeros are a valid area of no kind.
+        let area = |kind| mln_camera_fit_area {
+            size: size_of::<mln_camera_fit_area>() as u32,
+            kind,
+            ..unsafe { core::mem::zeroed() }
+        };
+        let empty_geometry = br#"{"type":"MultiPoint","coordinates":[]}"#;
+        let mut geometry = area(MLN_CAMERA_FIT_AREA_KIND_GEOMETRY_JSON);
+        geometry.data.geometry_json =
+            mln_buffer_view { data: empty_geometry.as_ptr().cast(), size: empty_geometry.len() };
+        for (area, expected) in [
+            (area(0), "kind 0 is invalid"),
+            (area(MLN_CAMERA_FIT_AREA_KIND_COORDINATES), "coordinate_count must be greater than 0"),
+            (geometry, "at least one coordinate"),
+        ] {
+            // SAFETY: a local area whose views name static bytes.
+            let message = unsafe { fit_area(&raw const area) }.unwrap_err().message().to_owned();
+            assert!(message.contains(expected), "{message}");
+        }
+    }
+
+    #[test]
     fn bounds_options_keep_unbounded_apart_from_bounds() {
-        // SAFETY: zeros are valid bound options.
-        let mut options: mln_bound_options = unsafe { core::mem::zeroed() };
-        options.fields = MLN_BOUND_OPTION_UNBOUNDED;
-        assert_eq!(bound_options(&options).unwrap().bounds, Some(LatLngBounds::infinite()));
-        options.fields |= MLN_BOUND_OPTION_BOUNDS;
-        assert!(bound_options(&options).unwrap_err().message().contains("mutually exclusive"));
-        options.fields = MLN_BOUND_OPTION_MIN_PITCH | MLN_BOUND_OPTION_MAX_PITCH;
+        // SAFETY: zeros are valid map options.
+        let mut options: mln_map_options = unsafe { core::mem::zeroed() };
+        let bounds = |options: &mln_map_options| {
+            // SAFETY: a local struct whose members are all initialized.
+            unsafe { bound_options(Fields::new(options.fields, u32::MAX, "fields").unwrap(), options) }
+        };
+        options.fields = MLN_MAP_OPTION_UNBOUNDED;
+        assert_eq!(bounds(&options).unwrap().bounds, Some(LatLngBounds::infinite()));
+        options.fields |= MLN_MAP_OPTION_BOUNDS;
+        assert!(bounds(&options).unwrap_err().message().contains("mutually exclusive"));
+        options.fields = MLN_MAP_OPTION_MIN_PITCH | MLN_MAP_OPTION_MAX_PITCH;
         options.min_pitch = 30.0;
-        assert!(bound_options(&options).unwrap_err().message().starts_with("min_pitch"));
+        assert!(bounds(&options).unwrap_err().message().starts_with("min_pitch"));
     }
 }

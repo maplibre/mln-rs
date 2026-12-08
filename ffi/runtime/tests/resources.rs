@@ -12,8 +12,8 @@ use mln_engine::storage::resource_transform::Transformed;
 use mln_engine::storage::response::Caching;
 use mln_engine::storage::{ResourceError, Response};
 use mln_runtime::{
-    CacheDatabaseOperation, ErrorKind, EventMask, EventSource, ResourceProvider, ResourceRequest, Runtime,
-    RuntimeEventKind, RuntimeOptions,
+    CacheDatabaseOperation, ErrorKind, EventMask, EventSource, OfflineRegionUpdate, ResourceProvider, ResourceRequest,
+    Runtime, RuntimeEventKind, RuntimeOptions,
 };
 use mln_style::geo::{LatLng, LatLngBounds};
 
@@ -516,11 +516,20 @@ fn an_offline_region_downloads_and_reports_its_progress() {
     assert_eq!(vec![region.clone()], wait(offline.regions()));
     assert_eq!(Some(region), wait(offline.region(id)));
     assert_eq!(None, wait(offline.region(id + 1)));
-    assert_eq!(b"two", wait(offline.update_region_metadata(id, b"two".to_vec())).metadata.as_slice());
+    let renamed = OfflineRegionUpdate { metadata: Some(b"two".to_vec()), ..OfflineRegionUpdate::default() };
+    assert_eq!(b"two", wait(offline.update_region(id, renamed)).metadata.as_slice());
+    assert_eq!(b"two", wait(offline.update_region(id, OfflineRegionUpdate::default())).metadata.as_slice());
 
-    assert_eq!(ErrorKind::InvalidArgument, offline.set_region_observed(id, EventMask::ALL).unwrap_err().kind);
-    wait(offline.set_region_observed(id, EventMask::ALL_RUNTIME_EVENTS));
-    wait(offline.set_region_download_state(id, OfflineRegionDownloadState::Active));
+    let observe_all = OfflineRegionUpdate { observed_events: Some(EventMask::ALL), ..OfflineRegionUpdate::default() };
+    assert_eq!(ErrorKind::InvalidArgument, offline.update_region(id, observe_all).unwrap_err().kind);
+    wait(offline.update_region(
+        id,
+        OfflineRegionUpdate {
+            observed_events: Some(EventMask::ALL_RUNTIME_EVENTS),
+            download_state: Some(OfflineRegionDownloadState::Active),
+            ..OfflineRegionUpdate::default()
+        },
+    ));
     let done = log.wait_for(|event| {
         matches!(&event.kind, RuntimeEventKind::OfflineRegionStatusChanged { region_id, status }
             if *region_id == id && status.complete() && status.download_state == OfflineRegionDownloadState::Inactive)
@@ -541,6 +550,12 @@ fn an_offline_region_downloads_and_reports_its_progress() {
     assert_eq!(ErrorKind::NotFound, wait_err(offline.region_status(id)).kind);
     assert_eq!(ErrorKind::NotFound, wait_err(offline.region_expiry(id)).kind);
     assert_eq!(ErrorKind::NotFound, wait_err(offline.delete_region(id)).kind);
-    assert_eq!(ErrorKind::NotFound, wait_err(offline.set_region_observed(id, EventMask::NONE)).kind);
+    for update in [
+        OfflineRegionUpdate::default(),
+        OfflineRegionUpdate { observed_events: Some(EventMask::NONE), ..OfflineRegionUpdate::default() },
+        OfflineRegionUpdate { metadata: Some(Vec::new()), ..OfflineRegionUpdate::default() },
+    ] {
+        assert_eq!(ErrorKind::NotFound, wait_err(offline.update_region(id, update)).kind);
+    }
     wait(runtime.release());
 }

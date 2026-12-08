@@ -46,6 +46,22 @@ function text(string) {
   view().setUint32(pointer + 4, bytes.length, true);
   return pointer;
 }
+// wasm32 layout of mln_json_document (align 4): size @ 0, kind @ 4, then the
+// text's mln_buffer_view, data @ 8 and size @ 12.
+const MLN_JSON_DOCUMENT_SIZE = 16;
+const MLN_JSON_DOCUMENT_KIND_TEXT = 2;
+/** A mln_json_document of the JSON text `string`, by address. */
+function jsonText(string) {
+  const bytes = new TextEncoder().encode(string);
+  const data = alloc(bytes.length, 1);
+  new Uint8Array(wasm.memory.buffer, data, bytes.length).set(bytes);
+  const pointer = alloc(MLN_JSON_DOCUMENT_SIZE, 4);
+  view().setUint32(pointer, MLN_JSON_DOCUMENT_SIZE, true);
+  view().setUint32(pointer + 4, MLN_JSON_DOCUMENT_KIND_TEXT, true);
+  view().setUint32(pointer + 8, data, true);
+  view().setUint32(pointer + 12, bytes.length, true);
+  return pointer;
+}
 // wasm32 layout of mln_runtime_options (align 8):
 // size @ 0, asset_path @ 4, cache_path @ 12, registry @ 24, user_agent @ 32.
 const MLN_RUNTIME_OPTIONS_SIZE = 40;
@@ -197,13 +213,13 @@ function showsLabel() {
 }
 const styled = completion();
 check(
-  wasm.mln_map_set_style_json(
+  wasm.mln_map_set_style(
     map,
-    text(JSON.stringify(style)),
+    jsonText(JSON.stringify(style)),
     styled.pointer,
     prepare(),
   ),
-  "mln_map_set_style_json",
+  "mln_map_set_style",
 );
 
 const demand = alloc(16);
@@ -299,7 +315,7 @@ async function show(label, end) {
         rendered ||= disposition === 0; // MLN_RENDER_RESULT_RENDERED
         failed ||= disposition === 4; // MLN_RENDER_RESULT_FAILED
       }
-      wasm.mln_render_frame_batch_release(view().getBigUint64(batch, true));
+      wasm.mln_handle_dispose(view().getBigUint64(batch, true), 0);
       if (failed)
         settled.reject(new Error(`${label} failed: ${failureOf(map)}`));
       if (!rendered) return;
@@ -367,7 +383,7 @@ async function show(label, end) {
   } else {
     view().setUint32(abandoned, 16, true);
     check(
-      wasm.mln_map_abandon_target(map, abandoned, prepare()),
+      wasm.mln_map_abandon_target(map, false, abandoned, prepare()),
       `${label}: mln_map_abandon_target`,
     );
   }
@@ -526,7 +542,7 @@ async function showBorrowedWebGl() {
 
   const syncBuf = alloc(24);
   const frameInfo = alloc(32);
-  const textureBuf = alloc(16);
+  const textureBuf = alloc(64);
   const acquiredOut = alloc(8);
   const pixels = new Uint8Array(SIZE * SIZE * 4);
   const hostPixel = new Uint8Array(4);
@@ -556,7 +572,7 @@ async function showBorrowedWebGl() {
         rendered ||= disposition === 0;
         failed ||= disposition === 4;
       }
-      wasm.mln_render_frame_batch_release(view().getBigUint64(batch, true));
+      wasm.mln_handle_dispose(view().getBigUint64(batch, true), 0);
       if (failed)
         settled.reject(new Error(`borrowed WebGL failed: ${failureOf(map)}`));
       if (!rendered) return;
@@ -586,18 +602,19 @@ async function showBorrowedWebGl() {
         "borrowed WebGL: get info",
       );
       const slot = view().getUint32(frameInfo + 24, true);
-      view().setUint32(textureBuf, 16, true);
+      view().setUint32(textureBuf, 64, true); // sizeof(mln_acquired_frame_texture) on wasm32
       check(
-        wasm.mln_acquired_frame_get_web_gl_texture(
+        wasm.mln_acquired_frame_get_texture(
           frame,
+          4, // MLN_ACQUIRED_FRAME_TEXTURE_KIND_WEB_GL
           textureBuf,
           prepare(),
         ),
         "borrowed WebGL: get texture",
       );
-      const texHandle = view().getUint32(textureBuf + 4, true);
-      const glTarget = view().getUint32(textureBuf + 8, true);
-      const depthHandle = view().getUint32(textureBuf + 12, true);
+      const texHandle = view().getUint32(textureBuf + 8, true);
+      const glTarget = view().getUint32(textureBuf + 12, true);
+      const depthHandle = view().getUint32(textureBuf + 16, true);
       const colorTexture = glue.mlnWebObjectGet(texHandle);
       const depthTexture = depthHandle
         ? glue.mlnWebObjectGet(depthHandle)
@@ -748,7 +765,7 @@ async function showBorrowedWebGl() {
   );
   check(await detached.done, "borrowed WebGL: the detach");
   released = true;
-  wasm.mln_gpu_device_release(device);
+  wasm.mln_handle_dispose(device, 0);
 }
 
 /**
@@ -795,7 +812,7 @@ async function showPluginSourceAndLayer() {
   {
     view().setBigUint64(outHandle, 0n, true);
     check(
-      wasm.mln_registry_builder_create(outHandle, prepare()),
+      wasm.mln_registry_builder_create(0, outHandle, prepare()),
       "plugin error check: mln_registry_builder_create",
     );
     const errBuilder = view().getBigUint64(outHandle, true);
@@ -845,7 +862,7 @@ async function showPluginSourceAndLayer() {
       if (nullModStatus === 0)
         throw new Error("plugin: null web_module handle unexpectedly loaded");
     } finally {
-      wasm.mln_registry_builder_release(errBuilder);
+      wasm.mln_handle_dispose(errBuilder, 0);
     }
   }
 
@@ -926,14 +943,10 @@ async function showPluginSourceAndLayer() {
 
   view().setBigUint64(outHandle, 0n, true);
   check(
-    wasm.mln_registry_builder_create(outHandle, prepare()),
+    wasm.mln_registry_builder_create(1, outHandle, prepare()),
     "plugin: mln_registry_builder_create",
   );
   const builder = view().getBigUint64(outHandle, true);
-  check(
-    wasm.mln_registry_builder_register_builtins(builder, prepare()),
-    "plugin: mln_registry_builder_register_builtins",
-  );
   check(
     wasm.mln_registry_builder_register_source_type(
       builder,
@@ -961,7 +974,7 @@ async function showPluginSourceAndLayer() {
     "plugin: mln_registry_builder_build",
   );
   const registry = view().getBigUint64(outHandle, true);
-  wasm.mln_registry_builder_release(builder);
+  wasm.mln_handle_dispose(builder, 0);
 
   // Verify expression plugins and config propagation via standalone expression evaluation.
   const evalExpr = (exprJson) => {
@@ -1003,7 +1016,7 @@ async function showPluginSourceAndLayer() {
         ),
       );
     } finally {
-      wasm.mln_style_expression_release(expr);
+      wasm.mln_handle_dispose(expr, 0);
     }
   };
 
@@ -1032,7 +1045,7 @@ async function showPluginSourceAndLayer() {
     "plugin: mln_runtime_create",
   );
   const pluginRuntime = view().getBigUint64(outHandle, true);
-  wasm.mln_registry_release(registry);
+  wasm.mln_handle_dispose(registry, 0);
 
   const mapCreated = completion();
   view().setBigUint64(outHandle, 0n, true);
@@ -1078,13 +1091,13 @@ async function showPluginSourceAndLayer() {
   };
   const pluginStyled = completion();
   check(
-    wasm.mln_map_set_style_json(
+    wasm.mln_map_set_style(
       pluginMap,
-      text(JSON.stringify(pluginStyle)),
+      jsonText(JSON.stringify(pluginStyle)),
       pluginStyled.pointer,
       prepare(),
     ),
-    "plugin: mln_map_set_style_json",
+    "plugin: mln_map_set_style",
   );
 
   const canvas = new OffscreenCanvas(SIZE, SIZE);
@@ -1140,7 +1153,7 @@ async function showPluginSourceAndLayer() {
         rendered ||= disposition === 0;
         failed ||= disposition === 4;
       }
-      wasm.mln_render_frame_batch_release(view().getBigUint64(batch, true));
+      wasm.mln_handle_dispose(view().getBigUint64(batch, true), 0);
       if (failed)
         settled.reject(new Error(`plugin failed: ${failureOf(pluginMap)}`));
       if (!rendered) return;

@@ -56,7 +56,7 @@ static mln_render_frame_result take_one_result(
 ) {
   mln_render_frame_batch batch = mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   return result;
 }
 
@@ -124,9 +124,9 @@ static void frame_results_wake_the_host_and_drain_into_an_owned_batch(void) {
   const mln_render_frame_result* result = mln_test_render_view_result(&view, 0);
   TEST_ASSERT_EQUAL_UINT32(sizeof(mln_render_frame_result), result->size);
   TEST_ASSERT_EQUAL_UINT64(201, result->token);
-  mln_render_frame_batch_release(batch);
-  mln_render_frame_batch_release(batch);
-  mln_render_frame_batch_release(MLN_HANDLE_NULL);
+  mln_handle_dispose(batch, NULL);
+  mln_handle_dispose(batch, NULL);
+  mln_handle_dispose(MLN_HANDLE_NULL, NULL);
   detach(runtime, map, &fixture);
 }
 
@@ -185,7 +185,7 @@ static void a_barrier_ends_a_demand_while_the_ring_stays_acquired(void) {
   for (size_t index = 0; index < view.result_count; index += 1) {
     reported |= mln_test_render_view_result(&view, index)->token == 503;
   }
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   TEST_ASSERT_TRUE(reported);
   snapshot = read_snapshot(fixture.map);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_STATE_DETACHED, snapshot.state);
@@ -299,7 +299,7 @@ static void resizes_apply_in_order_and_publish_generations(void) {
 
 static void a_session_renders_at_its_maps_scale_factor(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map_options options = mln_test_map_options();
+  mln_map_create_options options = mln_test_map_options();
   options.initial_extent.scale_factor = 3.0;
   mln_map map = mln_test_create_map_with_options(runtime, &options);
   mln_test_render_prepare_map(map);
@@ -339,7 +339,7 @@ static void expect_map_size(mln_map map, uint32_t width, uint32_t height) {
 
 static void attaching_sizes_the_map_to_the_target(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map_options options = mln_test_map_options();
+  mln_map_create_options options = mln_test_map_options();
   options.initial_extent =
     (mln_logical_extent){.width = 96, .height = 48, .scale_factor = 1.0};
   mln_map map = mln_test_create_map_with_options(runtime, &options);
@@ -406,7 +406,7 @@ static bool still_completed_under_keepalive(void* context) {
     if (drained == MLN_STATUS_OK && batch == MLN_HANDLE_NULL) {
       return false;
     }
-    mln_render_frame_batch_release(batch);
+    mln_handle_dispose(batch, NULL);
     wait->failed = drained != MLN_STATUS_OK;
     wait->demand_pending = false;
     const mln_gpu_sync done = {
@@ -439,7 +439,7 @@ static bool still_completed_under_keepalive(void* context) {
 // that scheduler rather than strand them.
 static void still_image_completes_under_if_needed_keepalive_demands(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map_options options = mln_test_map_options();
+  mln_map_create_options options = mln_test_map_options();
   options.map_mode = MLN_MAP_MODE_STATIC;
   options.initial_extent.width = 64;
   options.initial_extent.height = 64;
@@ -472,14 +472,12 @@ static void demand_waiting(
 }
 
 // The fence runs after the driver evaluated every earlier demand, so a
-// demand that is still pending then waits for a map update. Dumping debug
-// logs publishes no map update, which would end the wait.
+// demand that is still pending then waits for a map update. The fence
+// publishes no map update, which would end the wait.
 static void expect_waiting(const mln_test_render_fixture* fixture) {
   MLN_TEST_RENDER_AWAIT(
     MLN_STATUS_OK, fixture,
-    mln_map_dump_render_debug_logs(
-      fixture->map, &completion.descriptor, NULL
-    )
+    mln_test_render_fence(fixture->map, &completion.descriptor)
   );
   mln_render_frame_batch batch = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_test_drain_frame_results(fixture->map, &batch, NULL));
@@ -669,8 +667,11 @@ static void a_demand_behind_a_command_without_an_update_finishes(void) {
     mln_test_park_map_worker_in_query(map, &gate),
     "the runtime worker never parked"
   );
-  mln_test_completion logged = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_dump_debug_logs(map, &logged.descriptor, NULL));
+  // No transition has this ID, so cancelling it publishes no update.
+  mln_test_completion cancelled = mln_test_completion_default(0);
+  MLN_TEST_OK(mln_map_cancel_camera_transitions(
+    map, &(const uint64_t){1}, &cancelled.descriptor, NULL
+  ));
   const mln_frame_demand demand = {
     .size = sizeof(mln_frame_demand), .token = 641
   };
@@ -678,8 +679,8 @@ static void a_demand_behind_a_command_without_an_update_finishes(void) {
   expect_demand_waits(&fixture);
 
   mln_test_gate_release(&gate);
-  MLN_TEST_OK(mln_test_completion_finish(&logged));
-  mln_test_completion_destroy(&logged);
+  MLN_TEST_OK(mln_test_completion_finish(&cancelled));
+  mln_test_completion_destroy(&cancelled);
   const mln_render_frame_result result = take_one_result(&fixture);
   TEST_ASSERT_EQUAL_UINT64(641, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_NO_UPDATE, result.disposition);

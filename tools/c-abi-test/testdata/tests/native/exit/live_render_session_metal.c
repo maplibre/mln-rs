@@ -18,7 +18,7 @@ static mln_status attach(
   mln_gpu_device device = MLN_HANDLE_NULL;
   const mln_status wrapped = mln_gpu_device_wrap(&host, &device, NULL);
   if (wrapped != MLN_STATUS_OK) return wrapped;
-  const mln_metal_borrowed_texture entry = {.texture = texture->metal_texture};
+  void* const entry = texture->metal_texture;
   const mln_render_target target = {
     .size = sizeof(mln_render_target),
     .kind = MLN_RENDER_TARGET_KIND_METAL_BORROWED_TEXTURES,
@@ -33,7 +33,7 @@ static mln_status attach(
   const mln_status status = mln_map_attach_target(
     map, &target, device, options, completion, NULL
   );
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   return status;
 }
 

@@ -32,6 +32,13 @@ use crate::surface_target::{Overlay, OverlayTarget};
 
 const MAXIMUM_SURFACE_UPDATE_RETRIES: u8 = 3;
 
+/// How long an acquire waits for a swapchain image, in nanoseconds. Android's
+/// loader waits for a free buffer of the window's queue only with a finite
+/// timeout: with none, a consumer that holds on to its buffers, as a
+/// `SurfaceTexture`'s can, fails the acquire with `VK_ERROR_SURFACE_LOST_KHR`.
+/// A frame whose acquire times out isn't ready, and a later one tries again.
+const ACQUIRE_TIMEOUT: u64 = if cfg!(target_os = "android") { 16_000_000 } else { u64::MAX };
+
 /// The format of the depth and stencil attachment.
 const DEPTH_STENCIL: TextureFormat = TextureFormat::Depth24PlusStencil8;
 
@@ -524,7 +531,11 @@ impl SurfaceResource {
             }
         }
         let acquired = match self.acquire(gpu) {
-            Ok(acquired) => acquired,
+            Ok(Some(acquired)) => acquired,
+            Ok(None) => {
+                tracing::debug!(target: log_target::RENDER, "No swapchain image was free in time");
+                return None;
+            }
             Err(error) => {
                 tracing::error!(target: log_target::RENDER, error = %error, "Acquiring a swapchain image failed");
                 return None;
@@ -556,8 +567,9 @@ impl SurfaceResource {
     }
 
     /// Acquires an image with the next frame in flight's semaphore, making
-    /// the swapchain again where it is out of date.
-    fn acquire(&mut self, gpu: &mut VulkanGpu) -> Result<Acquired, String> {
+    /// the swapchain again where it is out of date. `None` when no image
+    /// was free within [`ACQUIRE_TIMEOUT`].
+    fn acquire(&mut self, gpu: &mut VulkanGpu) -> Result<Option<Acquired>, String> {
         let device = self.device.clone();
         let loader = device.shared.swapchain().ok_or("the device has no swapchains")?;
         for _ in 0..MAXIMUM_SURFACE_UPDATE_RETRIES {
@@ -578,14 +590,17 @@ impl SurfaceResource {
             gpu.wait_for(serial).map_err(|error| format!("waiting for a frame: {error}"))?;
             // SAFETY: the swapchain and the semaphore are the surface's, and
             // the semaphore has no signal pending.
-            let result = unsafe { loader.acquire_next_image(swapchain, u64::MAX, semaphore, vk::Fence::null()) };
-            match result {
+            let result = unsafe { loader.acquire_next_image(swapchain, ACQUIRE_TIMEOUT, semaphore, vk::Fence::null()) };
+            match device.note_loss("acquiring a swapchain image", result) {
                 Ok((image, suboptimal)) => {
                     if suboptimal {
                         self.request_surface_update(true);
                     }
-                    return Ok(Acquired { image, slot });
+                    return Ok(Some(Acquired { image, slot }));
                 }
+                // The acquire left the semaphore unsignaled, so the slot can
+                // take it again.
+                Err(vk::Result::TIMEOUT | vk::Result::NOT_READY) => return Ok(None),
                 Err(vk::Result::ERROR_OUT_OF_DATE_KHR | vk::Result::ERROR_MEMORY_MAP_FAILED) => {
                     // Mesa's software Win32 WSI (llvmpipe) marks a swapchain
                     // with VK_ERROR_MEMORY_MAP_FAILED once its blit to the

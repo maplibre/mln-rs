@@ -14,8 +14,8 @@ use super::*;
 use crate::generated::types::{
     MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_UNSUPPORTED, mln_completion_result, mln_runtime,
 };
-use crate::map::mln_map_set_style_json;
-use crate::map::tests::{create_map, options, release_map, view};
+use crate::map::mln_map_set_style;
+use crate::map::tests::{create_map, options, release_map, style_text};
 use crate::render_target::mln_map_attach_target;
 use crate::runtime::tests::{Waiter, channel_completion, create as create_runtime, release as release_runtime};
 
@@ -48,9 +48,9 @@ fn drain(map: mln_map) -> Vec<mln_render_frame_result> {
     if batch == handles::NULL {
         return Vec::new();
     }
-    // SAFETY: the batch's results, live until its release.
+    // SAFETY: the batch's results, live until its disposal.
     let results = unsafe { core::slice::from_raw_parts(view.results, view.result_count) }.to_vec();
-    mln_render_frame_batch_release(batch);
+    crate::base::tests::dispose(batch);
     results
 }
 
@@ -168,7 +168,7 @@ fn paint(map: mln_map, color: &str) -> u64 {
     let (completion, receiver) = channel_completion::<(mln_status, u64)>(send_update_generation);
     // SAFETY: local arguments, and a completion whose sender the library
     // releases after its call.
-    let status = unsafe { mln_map_set_style_json(map, view(&style), &raw const completion, NO_DIAGNOSTIC) };
+    let status = unsafe { mln_map_set_style(map, &style_text(&style), &raw const completion, NO_DIAGNOSTIC) };
     assert_eq!(status, MLN_STATUS_OK);
     let (status, generation) = receiver.recv().unwrap();
     assert_eq!(status, MLN_STATUS_OK);

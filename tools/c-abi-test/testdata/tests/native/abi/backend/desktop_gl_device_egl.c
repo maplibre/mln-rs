@@ -98,7 +98,7 @@ static void renders_a_still_image(bool single_context) {
   static const uint8_t background[4] = {0xff, 0xff, 0xff, 0xff};
   mln_gpu_device device = create_desktop_gl_device(single_context);
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map_options map_options = mln_test_map_options();
+  mln_map_create_options map_options = mln_test_map_options();
   map_options.initial_extent = (mln_logical_extent){
     .width = extent, .height = extent, .scale_factor = 1.0
   };
@@ -116,7 +116,7 @@ static void renders_a_still_image(bool single_context) {
   expect_pixel(pixels, 0, 0, background);
 
   detach_offscreen_session(&fixture);
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }

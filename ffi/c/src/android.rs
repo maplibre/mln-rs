@@ -137,10 +137,10 @@ mod tests {
     use parking_lot::{Condvar, Mutex};
 
     use crate::acquired_frame::{
-        mln_acquired_frame_get_android_hardware_buffer, mln_acquired_frame_get_dma_buf,
-        mln_acquired_frame_get_producer_sync, mln_acquired_frame_release, mln_map_acquire_frame,
+        mln_acquired_frame_get_producer_sync, mln_acquired_frame_release, mln_map_acquire_frame, texture_of,
     };
     use crate::generated::types::{
+        MLN_ACQUIRED_FRAME_TEXTURE_KIND_ANDROID_HARDWARE_BUFFER, MLN_ACQUIRED_FRAME_TEXTURE_KIND_DMA_BUF,
         MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER,
         MLN_GPU_EXPORT_KIND_FLAG_ANDROID_HARDWARE_BUFFER, MLN_GPU_SYNC_CPU_COMPLETE,
         MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE, MLN_GPU_SYNC_KIND_FLAG_SYNC_FD, MLN_GPU_SYNC_SYNC_FD,
@@ -148,13 +148,13 @@ mod tests {
         MLN_RENDER_CAPABILITY_PRESENTATION, MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_TARGET_NOT_READY,
         MLN_RENDER_TARGET_KIND_ANDROID_WINDOW, MLN_RENDER_TARGET_KIND_EXPORTED_RING,
         MLN_RENDER_TARGET_KIND_FLAG_ANDROID_WINDOW, MLN_STATUS_INVALID_STATE, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED,
-        mln_android_hardware_buffer_frame, mln_android_window_target, mln_dma_buf_frame, mln_exported_ring_target,
-        mln_gpu_device, mln_gpu_device_capabilities, mln_gpu_device_options, mln_gpu_sync, mln_logical_size, mln_map,
-        mln_render_capabilities, mln_render_target, mln_render_target_data,
+        mln_android_window_target, mln_exported_ring_target, mln_gpu_device, mln_gpu_device_capabilities,
+        mln_gpu_device_options, mln_gpu_sync, mln_logical_size, mln_map, mln_render_capabilities, mln_render_target,
+        mln_render_target_data,
     };
-    use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release};
-    use crate::map::mln_map_set_style_json;
-    use crate::map::tests::{create_map, options, release_map, view};
+    use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities};
+    use crate::map::mln_map_set_style;
+    use crate::map::tests::{create_map, options, release_map, style_text};
     use crate::render_session::mln_map_get_render_capabilities;
     use crate::render_session::tests::{attach_options, demand, detach_target, sized, wait_for_result};
     use crate::render_target::{mln_map_attach_target, mln_map_set_target};
@@ -323,7 +323,7 @@ mod tests {
         let styled = Waiter::new();
         let style = r#"{"version":8,"sources":{},"layers":[{"id":"bg","type":"background","paint":{"background-color":"red"}}]}"#;
         // SAFETY: local arguments.
-        unsafe { mln_map_set_style_json(map, view(style), &raw const styled.descriptor, NO_DIAGNOSTIC) };
+        unsafe { mln_map_set_style(map, &style_text(style), &raw const styled.descriptor, NO_DIAGNOSTIC) };
         assert_eq!(styled.status(), MLN_STATUS_OK);
         map
     }
@@ -422,7 +422,7 @@ mod tests {
             detach_target(map);
         }
         for device in devices {
-            mln_gpu_device_release(device);
+            crate::base::tests::dispose(device);
         }
         release_map(map);
         release(runtime);
@@ -465,16 +465,12 @@ mod tests {
         let mut frame = 0;
         // SAFETY: a local output.
         assert_eq!(unsafe { mln_map_acquire_frame(map, &raw mut frame, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
-        let mut buffer = sized::<mln_android_hardware_buffer_frame>();
-        // SAFETY: a local output.
-        let status = unsafe { mln_acquired_frame_get_android_hardware_buffer(frame, &raw mut buffer, NO_DIAGNOSTIC) };
-        assert_eq!(status, MLN_STATUS_OK);
+        let buffer = texture_of(frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_ANDROID_HARDWARE_BUFFER).unwrap();
+        // SAFETY: the variant that the kind names.
+        let buffer = unsafe { buffer.android_hardware_buffer };
         let info = crate::acquired_frame::frame_info(frame);
         assert_eq!((info.width, info.height, info.scale_factor), (64, 48, 1.0));
-        let mut dma_buf = sized::<mln_dma_buf_frame>();
-        // SAFETY: a local output.
-        let status = unsafe { mln_acquired_frame_get_dma_buf(frame, &raw mut dma_buf, NO_DIAGNOSTIC) };
-        assert_eq!(status, MLN_STATUS_UNSUPPORTED);
+        assert_eq!(texture_of(frame, MLN_ACQUIRED_FRAME_TEXTURE_KIND_DMA_BUF).err(), Some(MLN_STATUS_UNSUPPORTED));
         let mut sync = sized::<mln_gpu_sync>();
         // SAFETY: a local output.
         assert_eq!(unsafe { mln_acquired_frame_get_producer_sync(frame, &raw mut sync, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
@@ -516,7 +512,7 @@ mod tests {
         for device in devices {
             exported_ring_hands_out_hardware_buffers(device);
         }
-        mln_gpu_device_release(gl);
+        crate::base::tests::dispose(gl);
     }
 
     fn exported_ring_hands_out_hardware_buffers(device: mln_gpu_device) {

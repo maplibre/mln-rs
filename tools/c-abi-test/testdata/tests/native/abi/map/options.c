@@ -2,6 +2,7 @@
 
 #include <math.h>
 
+#include "support/style.h"
 #include "support/test_support.h"
 
 static mln_map_snapshot read_snapshot(mln_map map) {
@@ -52,53 +53,45 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
     uint32_t field;
     uint32_t value;
   } viewport_rows[] = {
-    {"north right", MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION,
+    {"north right", MLN_MAP_OPTION_NORTH_ORIENTATION,
      MLN_NORTH_ORIENTATION_RIGHT},
-    {"north down", MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION,
+    {"north down", MLN_MAP_OPTION_NORTH_ORIENTATION,
      MLN_NORTH_ORIENTATION_DOWN},
-    {"north left", MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION,
+    {"north left", MLN_MAP_OPTION_NORTH_ORIENTATION,
      MLN_NORTH_ORIENTATION_LEFT},
-    {"north up", MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION,
-     MLN_NORTH_ORIENTATION_UP},
-    {"constrain none", MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE,
-     MLN_CONSTRAIN_MODE_NONE},
-    {"constrain width and height", MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE,
+    {"north up", MLN_MAP_OPTION_NORTH_ORIENTATION, MLN_NORTH_ORIENTATION_UP},
+    {"constrain none", MLN_MAP_OPTION_CONSTRAIN_MODE, MLN_CONSTRAIN_MODE_NONE},
+    {"constrain width and height", MLN_MAP_OPTION_CONSTRAIN_MODE,
      MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT},
-    {"constrain screen", MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE,
+    {"constrain screen", MLN_MAP_OPTION_CONSTRAIN_MODE,
      MLN_CONSTRAIN_MODE_SCREEN},
-    {"constrain height only", MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE,
+    {"constrain height only", MLN_MAP_OPTION_CONSTRAIN_MODE,
      MLN_CONSTRAIN_MODE_HEIGHT_ONLY},
   };
   for (size_t index = 0;
        index < sizeof(viewport_rows) / sizeof(viewport_rows[0]); index += 1) {
-    mln_map_viewport_options viewport = {
-      .size = sizeof(mln_map_viewport_options)
-    };
+    mln_map_options viewport = {.size = sizeof(mln_map_options)};
     viewport.fields = viewport_rows[index].field;
     viewport.north_orientation = viewport_rows[index].value;
     viewport.constrain_mode = viewport_rows[index].value;
     const char* label = viewport_rows[index].label;
     COMMIT(
-      label,
-      mln_map_set_viewport_options(map, &viewport, &completion.descriptor, NULL)
+      label, mln_map_set_options(map, &viewport, &completion.descriptor, NULL)
     );
     const uint32_t field = viewport_rows[index].field;
-    const uint32_t committed =
-      field == MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION
-        ? snapshot.view.viewport.north_orientation
-        : snapshot.view.viewport.constrain_mode;
+    const uint32_t committed = field == MLN_MAP_OPTION_NORTH_ORIENTATION
+                                 ? snapshot.view.viewport.north_orientation
+                                 : snapshot.view.viewport.constrain_mode;
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(
       viewport_rows[index].value, committed, label
     );
   }
-  mln_map_viewport_options viewport = {
-    .size = sizeof(mln_map_viewport_options)
-  };
-  viewport.fields = MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET;
+  mln_map_options viewport = {.size = sizeof(mln_map_options)};
+  viewport.fields = MLN_MAP_OPTION_FRUSTUM_OFFSET;
   viewport.frustum_offset = (mln_edge_insets){1.0, 2.0, 3.0, 4.0};
   COMMIT(
     "frustum offset",
-    mln_map_set_viewport_options(map, &viewport, &completion.descriptor, NULL)
+    mln_map_set_options(map, &viewport, &completion.descriptor, NULL)
   );
   TEST_ASSERT_EQUAL_MEMORY(
     &viewport.frustum_offset, &snapshot.view.viewport.frustum_offset,
@@ -110,25 +103,25 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
   TEST_ASSERT_FALSE(snapshot.view.viewport.globe_free_bearing);
   for (size_t pass = 0; pass < 2; pass += 1) {
     const bool clamped = pass != 0;
-    mln_map_viewport_options flags = {
-      .size = sizeof(mln_map_viewport_options),
-      .fields = MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND,
+    mln_map_options flags = {
+      .size = sizeof(mln_map_options),
+      .fields = MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND,
       .center_clamped_to_ground = clamped,
       .globe_free_bearing = true,
     };
     COMMIT(
       "center clamped to ground",
-      mln_map_set_viewport_options(map, &flags, &completion.descriptor, NULL)
+      mln_map_set_options(map, &flags, &completion.descriptor, NULL)
     );
     TEST_ASSERT_EQUAL(clamped, snapshot.view.viewport.center_clamped_to_ground);
     TEST_ASSERT_EQUAL(pass != 0, snapshot.view.viewport.globe_free_bearing);
     // The map draws Mercator, so the setting changes only the snapshot.
-    flags.fields = MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING;
+    flags.fields = MLN_MAP_OPTION_GLOBE_FREE_BEARING;
     flags.center_clamped_to_ground = !clamped;
     flags.globe_free_bearing = pass == 0;
     COMMIT(
       "globe free bearing",
-      mln_map_set_viewport_options(map, &flags, &completion.descriptor, NULL)
+      mln_map_set_options(map, &flags, &completion.descriptor, NULL)
     );
     TEST_ASSERT_EQUAL(pass == 0, snapshot.view.viewport.globe_free_bearing);
     TEST_ASSERT_EQUAL(clamped, snapshot.view.viewport.center_clamped_to_ground);
@@ -141,12 +134,11 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
 
   // The engine's default is 60 degrees, which it keeps in radians.
   TEST_ASSERT_DOUBLE_WITHIN(1e-9, 60.0, snapshot.tile.lod_pitch_threshold);
-  mln_map_tile_options tile = {.size = sizeof(mln_map_tile_options)};
-  tile.fields =
-    MLN_MAP_TILE_OPTION_PREFETCH_ZOOM_DELTA |
-    MLN_MAP_TILE_OPTION_LOD_MIN_RADIUS | MLN_MAP_TILE_OPTION_LOD_SCALE |
-    MLN_MAP_TILE_OPTION_LOD_PITCH_THRESHOLD |
-    MLN_MAP_TILE_OPTION_LOD_ZOOM_SHIFT | MLN_MAP_TILE_OPTION_LOD_MODE;
+  mln_map_options tile = {.size = sizeof(mln_map_options)};
+  tile.fields = MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA |
+                MLN_MAP_OPTION_LOD_MIN_RADIUS | MLN_MAP_OPTION_LOD_SCALE |
+                MLN_MAP_OPTION_LOD_PITCH_THRESHOLD |
+                MLN_MAP_OPTION_LOD_ZOOM_SHIFT | MLN_MAP_OPTION_LOD_MODE;
   tile.prefetch_zoom_delta = 3;
   tile.lod_min_radius = 2.5;
   tile.lod_scale = 1.5;
@@ -156,7 +148,7 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
   for (size_t pass = 0; pass < 2; pass += 1) {
     COMMIT(
       "tile options",
-      mln_map_set_tile_options(map, &tile, &completion.descriptor, NULL)
+      mln_map_set_options(map, &tile, &completion.descriptor, NULL)
     );
     TEST_ASSERT_EQUAL_UINT32(
       tile.prefetch_zoom_delta, snapshot.tile.prefetch_zoom_delta
@@ -166,23 +158,20 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
     TEST_ASSERT_DOUBLE_WITHIN(1e-9, 45.0, snapshot.tile.lod_pitch_threshold);
     TEST_ASSERT_EQUAL_DOUBLE(tile.lod_zoom_shift, snapshot.tile.lod_zoom_shift);
     TEST_ASSERT_EQUAL_UINT32(tile.lod_mode, snapshot.tile.lod_mode);
-    tile.fields = MLN_MAP_TILE_OPTION_LOD_MODE;
+    tile.fields = MLN_MAP_OPTION_LOD_MODE;
     tile.lod_mode = MLN_TILE_LOD_MODE_DEFAULT;
   }
 
-  mln_projection_mode_options mode = {
-    .size = sizeof(mln_projection_mode_options)
-  };
-  mode.fields = MLN_PROJECTION_MODE_OPTION_AXONOMETRIC |
-                MLN_PROJECTION_MODE_OPTION_X_SKEW |
-                MLN_PROJECTION_MODE_OPTION_Y_SKEW;
+  mln_map_options mode = {.size = sizeof(mln_map_options)};
+  mode.fields =
+    MLN_MAP_OPTION_AXONOMETRIC | MLN_MAP_OPTION_X_SKEW | MLN_MAP_OPTION_Y_SKEW;
   mode.axonometric = true;
   mode.x_skew = 0.25;
   mode.y_skew = -0.125;
   for (size_t pass = 0; pass < 2; pass += 1) {
     COMMIT(
       "projection mode",
-      mln_map_set_projection_mode(map, &mode, &completion.descriptor, NULL)
+      mln_map_set_options(map, &mode, &completion.descriptor, NULL)
     );
     TEST_ASSERT_EQUAL(
       mode.axonometric, snapshot.view.projection_mode.axonometric
@@ -191,7 +180,7 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
       TEST_ASSERT_EQUAL_DOUBLE(0.25, snapshot.view.projection_mode.x_skew);
       TEST_ASSERT_EQUAL_DOUBLE(-0.125, snapshot.view.projection_mode.y_skew);
     }
-    mode.fields = MLN_PROJECTION_MODE_OPTION_AXONOMETRIC;
+    mode.fields = MLN_MAP_OPTION_AXONOMETRIC;
     mode.axonometric = false;
   }
 
@@ -228,26 +217,26 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
     1e-9, free_camera.orientation.w, snapshot.free_camera.orientation.w
   );
 
-  mln_bound_options bounds = {.size = sizeof(mln_bound_options)};
-  bounds.fields = MLN_BOUND_OPTION_MIN_ZOOM | MLN_BOUND_OPTION_MAX_ZOOM |
-                  MLN_BOUND_OPTION_MIN_PITCH | MLN_BOUND_OPTION_MAX_PITCH;
+  mln_map_options bounds = {.size = sizeof(mln_map_options)};
+  bounds.fields = MLN_MAP_OPTION_MIN_ZOOM | MLN_MAP_OPTION_MAX_ZOOM |
+                  MLN_MAP_OPTION_MIN_PITCH | MLN_MAP_OPTION_MAX_PITCH;
   bounds.min_zoom = 2.0;
   bounds.max_zoom = 15.0;
   bounds.min_pitch = 10.0;
   bounds.max_pitch = 45.0;
   COMMIT(
     "zoom and pitch limits",
-    mln_map_set_bounds(map, &bounds, &completion.descriptor, NULL)
+    mln_map_set_options(map, &bounds, &completion.descriptor, NULL)
   );
   TEST_ASSERT_EQUAL_DOUBLE(2.0, snapshot.bounds.min_zoom);
   TEST_ASSERT_EQUAL_DOUBLE(15.0, snapshot.bounds.max_zoom);
   TEST_ASSERT_DOUBLE_WITHIN(1e-9, 10.0, snapshot.bounds.min_pitch);
   TEST_ASSERT_DOUBLE_WITHIN(1e-9, 45.0, snapshot.bounds.max_pitch);
-  bounds.fields = MLN_BOUND_OPTION_BOUNDS;
+  bounds.fields = MLN_MAP_OPTION_BOUNDS;
   bounds.bounds = (mln_lat_lng_bounds){{-45.0, -120.0}, {45.0, 120.0}};
   COMMIT(
     "geographic bounds",
-    mln_map_set_bounds(map, &bounds, &completion.descriptor, NULL)
+    mln_map_set_options(map, &bounds, &completion.descriptor, NULL)
   );
   TEST_ASSERT_FALSE(snapshot.bounds.unbounded);
   TEST_ASSERT_DOUBLE_WITHIN(
@@ -262,17 +251,24 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
   TEST_ASSERT_DOUBLE_WITHIN(
     1e-9, 120.0, snapshot.bounds.bounds.northeast.longitude
   );
-  bounds.fields = MLN_BOUND_OPTION_UNBOUNDED;
+  bounds.fields = MLN_MAP_OPTION_UNBOUNDED;
   COMMIT(
-    "unbounded", mln_map_set_bounds(map, &bounds, &completion.descriptor, NULL)
+    "unbounded", mln_map_set_options(map, &bounds, &completion.descriptor, NULL)
   );
   TEST_ASSERT_TRUE(snapshot.bounds.unbounded);
 
   const uint64_t camera_events = MLN_RUNTIME_EVENT_FLAG_MAP_CAMERA_DID_CHANGE |
                                  MLN_RUNTIME_EVENT_FLAG_MAP_STYLE_LOADED;
   COMMIT(
-    "event mask",
-    mln_map_set_event_mask(map, camera_events, &completion.descriptor, NULL)
+    "event mask", mln_map_set_options(
+                    map,
+                    &(mln_map_options){
+                      .size = sizeof(mln_map_options),
+                      .fields = MLN_MAP_OPTION_EVENT_MASK,
+                      .event_mask = camera_events
+                    },
+                    &completion.descriptor, NULL
+                  )
   );
   TEST_ASSERT_EQUAL_UINT64(camera_events, snapshot.event_mask);
 
@@ -280,153 +276,111 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
   mln_test_destroy_runtime(runtime);
 }
 
-static mln_status submit_viewport_row(
+static mln_status submit_options_row(
   void* context, const void* descriptor, mln_diagnostic* diagnostic
 ) {
   const mln_completion discard = mln_test_discard_completion();
-  return mln_map_set_viewport_options(
+  return mln_map_set_options(
     *(const mln_map*)context, descriptor, &discard, diagnostic
   );
 }
 
-static void viewport_undersized(void* descriptor) {
-  ((mln_map_viewport_options*)descriptor)->size -= 1;
+static void options_undersized(void* descriptor) {
+  ((mln_map_options*)descriptor)->size -= 1;
 }
-static void viewport_unknown_field(void* descriptor) {
-  ((mln_map_viewport_options*)descriptor)->fields = UINT32_C(1) << 31;
+static void options_unknown_field(void* descriptor) {
+  ((mln_map_options*)descriptor)->fields = UINT32_C(1) << 31;
 }
-static void viewport_bad_north(void* descriptor) {
-  mln_map_viewport_options* options = descriptor;
-  options->fields = MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION;
+static void options_bad_north(void* descriptor) {
+  mln_map_options* options = descriptor;
+  options->fields = MLN_MAP_OPTION_NORTH_ORIENTATION;
   options->north_orientation = MLN_NORTH_ORIENTATION_LEFT + 1;
 }
-static void viewport_infinite_offset(void* descriptor) {
-  mln_map_viewport_options* options = descriptor;
-  options->fields = MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET;
+static void options_infinite_offset(void* descriptor) {
+  mln_map_options* options = descriptor;
+  options->fields = MLN_MAP_OPTION_FRUSTUM_OFFSET;
   options->frustum_offset.bottom = INFINITY;
 }
-static void viewport_negative_offset(void* descriptor) {
-  mln_map_viewport_options* options = descriptor;
-  options->fields = MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET;
+static void options_negative_offset(void* descriptor) {
+  mln_map_options* options = descriptor;
+  options->fields = MLN_MAP_OPTION_FRUSTUM_OFFSET;
   options->frustum_offset.left = -1.0;
 }
-
-static const mln_test_validation_case viewport_cases[] = {
-  {"undersized", viewport_undersized, MLN_STATUS_INVALID_ARGUMENT,
-   "size is too small"},
-  {"unknown field", viewport_unknown_field, MLN_STATUS_INVALID_ARGUMENT,
-   "unknown bits"},
-  {"north orientation out of range", viewport_bad_north,
-   MLN_STATUS_INVALID_ARGUMENT, "north_orientation is invalid"},
-  {"infinite frustum offset", viewport_infinite_offset,
-   MLN_STATUS_INVALID_ARGUMENT, "must be finite"},
-  {"negative frustum offset", viewport_negative_offset,
-   MLN_STATUS_INVALID_ARGUMENT, "greater than or equal to 0"},
-};
-
-static mln_status submit_tile_row(
-  void* context, const void* descriptor, mln_diagnostic* diagnostic
-) {
-  const mln_completion discard = mln_test_discard_completion();
-  return mln_map_set_tile_options(
-    *(const mln_map*)context, descriptor, &discard, diagnostic
-  );
-}
-
-static void tile_undersized(void* descriptor) {
-  ((mln_map_tile_options*)descriptor)->size -= 1;
-}
-static void tile_unknown_field(void* descriptor) {
-  ((mln_map_tile_options*)descriptor)->fields = UINT32_C(1) << 31;
-}
-static void tile_prefetch_past_a_byte(void* descriptor) {
-  mln_map_tile_options* options = descriptor;
-  options->fields = MLN_MAP_TILE_OPTION_PREFETCH_ZOOM_DELTA;
+static void options_prefetch_past_a_byte(void* descriptor) {
+  mln_map_options* options = descriptor;
+  options->fields = MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA;
   options->prefetch_zoom_delta = 256;
 }
-static void tile_nan_lod_radius(void* descriptor) {
-  mln_map_tile_options* options = descriptor;
-  options->fields = MLN_MAP_TILE_OPTION_LOD_MIN_RADIUS;
+static void options_nan_lod_radius(void* descriptor) {
+  mln_map_options* options = descriptor;
+  options->fields = MLN_MAP_OPTION_LOD_MIN_RADIUS;
   options->lod_min_radius = NAN;
 }
-static void tile_bad_lod_mode(void* descriptor) {
-  mln_map_tile_options* options = descriptor;
-  options->fields = MLN_MAP_TILE_OPTION_LOD_MODE;
+static void options_bad_lod_mode(void* descriptor) {
+  mln_map_options* options = descriptor;
+  options->fields = MLN_MAP_OPTION_LOD_MODE;
   options->lod_mode = MLN_TILE_LOD_MODE_DISTANCE + 1;
 }
+static void options_bounds_and_unbounded(void* descriptor) {
+  mln_map_options* options = descriptor;
+  options->fields = MLN_MAP_OPTION_BOUNDS | MLN_MAP_OPTION_UNBOUNDED;
+  options->bounds = (mln_lat_lng_bounds){{-1.0, -1.0}, {1.0, 1.0}};
+}
+static void options_nan_x_skew(void* descriptor) {
+  mln_map_options* options = descriptor;
+  options->fields = MLN_MAP_OPTION_X_SKEW;
+  options->x_skew = NAN;
+}
+static void options_unknown_event(void* descriptor) {
+  mln_map_options* options = descriptor;
+  options->fields = MLN_MAP_OPTION_EVENT_MASK;
+  options->event_mask = UINT64_C(1) << 63;
+}
+static void options_easing_past_the_unit_square(void* descriptor) {
+  mln_map_options* options = descriptor;
+  options->fields = MLN_MAP_OPTION_TRANSITION_EASING;
+  options->transition_easing = (mln_unit_bezier){1.5, 0.0, 0.5, 1.0};
+}
 
-static const mln_test_validation_case tile_cases[] = {
-  {"undersized", tile_undersized, MLN_STATUS_INVALID_ARGUMENT,
+static const mln_test_validation_case options_cases[] = {
+  {"undersized", options_undersized, MLN_STATUS_INVALID_ARGUMENT,
    "size is too small"},
-  {"unknown field", tile_unknown_field, MLN_STATUS_INVALID_ARGUMENT,
+  {"unknown field", options_unknown_field, MLN_STATUS_INVALID_ARGUMENT,
    "unknown bits"},
-  {"prefetch delta past a byte", tile_prefetch_past_a_byte,
+  {"north orientation out of range", options_bad_north,
+   MLN_STATUS_INVALID_ARGUMENT, "north_orientation is invalid"},
+  {"infinite frustum offset", options_infinite_offset,
+   MLN_STATUS_INVALID_ARGUMENT, "must be finite"},
+  {"negative frustum offset", options_negative_offset,
+   MLN_STATUS_INVALID_ARGUMENT, "greater than or equal to 0"},
+  {"prefetch delta past a byte", options_prefetch_past_a_byte,
    MLN_STATUS_INVALID_ARGUMENT, "at most 255"},
-  {"NaN lod min radius", tile_nan_lod_radius, MLN_STATUS_INVALID_ARGUMENT,
+  {"NaN lod min radius", options_nan_lod_radius, MLN_STATUS_INVALID_ARGUMENT,
    "must be finite"},
-  {"lod mode out of range", tile_bad_lod_mode, MLN_STATUS_INVALID_ARGUMENT,
+  {"lod mode out of range", options_bad_lod_mode, MLN_STATUS_INVALID_ARGUMENT,
    "lod_mode is invalid"},
-};
-
-static mln_status submit_projection_mode_row(
-  void* context, const void* descriptor, mln_diagnostic* diagnostic
-) {
-  const mln_completion discard = mln_test_discard_completion();
-  return mln_map_set_projection_mode(
-    *(const mln_map*)context, descriptor, &discard, diagnostic
-  );
-}
-
-static void mode_undersized(void* descriptor) {
-  ((mln_projection_mode_options*)descriptor)->size -= 1;
-}
-static void mode_unknown_field(void* descriptor) {
-  ((mln_projection_mode_options*)descriptor)->fields = UINT32_C(1) << 31;
-}
-static void mode_nan_x_skew(void* descriptor) {
-  mln_projection_mode_options* mode = descriptor;
-  mode->fields = MLN_PROJECTION_MODE_OPTION_X_SKEW;
-  mode->x_skew = NAN;
-}
-
-static const mln_test_validation_case projection_mode_cases[] = {
-  {"undersized", mode_undersized, MLN_STATUS_INVALID_ARGUMENT, "valid size"},
-  {"unknown field", mode_unknown_field, MLN_STATUS_INVALID_ARGUMENT,
-   "unknown bits"},
-  {"NaN x skew", mode_nan_x_skew, MLN_STATUS_INVALID_ARGUMENT,
+  {"bounds and unbounded", options_bounds_and_unbounded,
+   MLN_STATUS_INVALID_ARGUMENT, "mutually exclusive"},
+  {"NaN x skew", options_nan_x_skew, MLN_STATUS_INVALID_ARGUMENT,
    "must be finite"},
+  {"unknown event", options_unknown_event, MLN_STATUS_INVALID_ARGUMENT,
+   "unknown bits"},
+  {"easing past the unit square", options_easing_past_the_unit_square,
+   MLN_STATUS_INVALID_ARGUMENT, "transition_easing"},
 };
 
 static void option_descriptors_reject_what_they_cannot_express(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
 
-  const mln_map_viewport_options viewport = {
-    .size = sizeof(mln_map_viewport_options)
-  };
+  const mln_map_options options = {.size = sizeof(mln_map_options)};
   mln_test_run_validation_table(
-    viewport_cases, sizeof(viewport_cases) / sizeof(*viewport_cases), &viewport,
-    sizeof(viewport), submit_viewport_row, &map
-  );
-  const mln_map_tile_options tile = {.size = sizeof(mln_map_tile_options)};
-  mln_test_run_validation_table(
-    tile_cases, sizeof(tile_cases) / sizeof(*tile_cases), &tile, sizeof(tile),
-    submit_tile_row, &map
-  );
-  const mln_projection_mode_options mode = {
-    .size = sizeof(mln_projection_mode_options)
-  };
-  mln_test_run_validation_table(
-    projection_mode_cases,
-    sizeof(projection_mode_cases) / sizeof(*projection_mode_cases), &mode,
-    sizeof(mode), submit_projection_mode_row, &map
+    options_cases, sizeof(options_cases) / sizeof(*options_cases), &options,
+    sizeof(options), submit_options_row, &map
   );
 
   mln_completion discard = mln_test_discard_completion();
-  MLN_TEST_INVALID(mln_map_set_viewport_options(map, NULL, &discard, NULL));
-  MLN_TEST_INVALID(mln_map_set_tile_options(map, NULL, &discard, NULL));
-  MLN_TEST_INVALID(mln_map_set_projection_mode(map, NULL, &discard, NULL));
-  MLN_TEST_INVALID(mln_map_dump_debug_logs(MLN_HANDLE_NULL, &discard, NULL));
+  MLN_TEST_INVALID(mln_map_set_options(map, NULL, &discard, NULL));
 
   // A rejected command publishes nothing, so the snapshot keeps the defaults.
   MLN_TEST_OK(mln_test_map_fence(map));
@@ -440,9 +394,140 @@ static void option_descriptors_reject_what_they_cannot_express(void) {
   mln_test_destroy_runtime(runtime);
 }
 
+// A limit that the map rejects when the command applies fails the whole
+// command, so the settings beside it keep their values.
+static void a_rejected_limit_leaves_the_other_settings_as_they_were(void) {
+  mln_runtime runtime = mln_test_create_runtime();
+  mln_map map = mln_test_create_map(runtime);
+  MLN_TEST_AWAIT_OK(mln_map_set_options(
+    map,
+    &(mln_map_options){
+      .size = sizeof(mln_map_options),
+      .fields = MLN_MAP_OPTION_MIN_ZOOM,
+      .min_zoom = 5.0
+    },
+    &completion.descriptor, NULL
+  ));
+  const mln_map_snapshot before = read_snapshot(map);
+
+  // The maximum zoom alone is valid, so only the map sees that it falls below
+  // the minimum zoom.
+  MLN_TEST_EXPECT_COMMAND_FAILED(
+    MLN_STATUS_INVALID_ARGUMENT, "minimum zoom",
+    mln_map_set_options(
+      map,
+      &(mln_map_options){
+        .size = sizeof(mln_map_options),
+        .fields = MLN_MAP_OPTION_MAX_ZOOM | MLN_MAP_OPTION_NORTH_ORIENTATION |
+                  MLN_MAP_OPTION_LOD_MODE |
+                  MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS,
+        .max_zoom = 3.0,
+        .north_orientation = MLN_NORTH_ORIENTATION_RIGHT,
+        .lod_mode = MLN_TILE_LOD_MODE_DISTANCE,
+        .enable_placement_transitions = false
+      },
+      &completion.descriptor, NULL
+    )
+  );
+
+  MLN_TEST_OK(mln_test_map_fence(map));
+  const mln_map_snapshot after = read_snapshot(map);
+  TEST_ASSERT_EQUAL_DOUBLE(before.bounds.max_zoom, after.bounds.max_zoom);
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_NORTH_ORIENTATION_UP, after.view.viewport.north_orientation
+  );
+  TEST_ASSERT_EQUAL_UINT32(MLN_TILE_LOD_MODE_DEFAULT, after.tile.lod_mode);
+  TEST_ASSERT_TRUE(after.transitions.enable_placement_transitions);
+
+  mln_test_destroy_map(map);
+  mln_test_destroy_runtime(runtime);
+}
+
+// A command that sets the limits or what decides the lowest zoom checks the
+// limits against the viewport it sets, not the one the map had; other viewport
+// settings check nothing. Each map takes a maximum zoom of 1 at 256 pixels
+// tall, then grows to 1536 pixels, where the world's height shows at zoom
+// log2(1536 / 512), so the height constraint rules that maximum out.
+static void limits_are_checked_against_the_viewport_their_command_sets(void) {
+  static const struct {
+    const char* label;
+    mln_constrain_mode initial_mode;
+    uint32_t fields;
+    mln_constrain_mode requested_mode;
+    mln_status expected;
+    mln_constrain_mode expected_mode;
+  } rows[] = {
+    {"lifting the constraint", MLN_CONSTRAIN_MODE_HEIGHT_ONLY,
+     MLN_MAP_OPTION_CONSTRAIN_MODE | MLN_MAP_OPTION_MAX_ZOOM,
+     MLN_CONSTRAIN_MODE_NONE, MLN_STATUS_OK, MLN_CONSTRAIN_MODE_NONE},
+    {"imposing the constraint", MLN_CONSTRAIN_MODE_NONE,
+     MLN_MAP_OPTION_CONSTRAIN_MODE | MLN_MAP_OPTION_MAX_ZOOM,
+     MLN_CONSTRAIN_MODE_HEIGHT_ONLY, MLN_STATUS_INVALID_ARGUMENT,
+     MLN_CONSTRAIN_MODE_NONE},
+    {"a frustum offset under limits the resize outgrew",
+     MLN_CONSTRAIN_MODE_HEIGHT_ONLY, MLN_MAP_OPTION_FRUSTUM_OFFSET,
+     MLN_CONSTRAIN_MODE_NONE, MLN_STATUS_OK, MLN_CONSTRAIN_MODE_HEIGHT_ONLY},
+  };
+  mln_runtime runtime = mln_test_create_runtime();
+  for (size_t index = 0; index < sizeof(rows) / sizeof(rows[0]); index += 1) {
+    const char* label = rows[index].label;
+    mln_map_create_options create = mln_test_map_options();
+    create.initial_extent.height = 256;
+    mln_map map = mln_test_create_map_with_options(runtime, &create);
+    MLN_TEST_AWAIT_OK(mln_map_set_options(
+      map,
+      &(mln_map_options){
+        .size = sizeof(mln_map_options),
+        .fields = MLN_MAP_OPTION_CONSTRAIN_MODE | MLN_MAP_OPTION_MAX_ZOOM,
+        .constrain_mode = rows[index].initial_mode,
+        .max_zoom = 1.0
+      },
+      &completion.descriptor, NULL
+    ));
+    MLN_TEST_AWAIT_OK(mln_map_resize(
+      map,
+      (mln_logical_extent){
+        .width = create.initial_extent.width,
+        .height = 1536,
+        .scale_factor = 1.0
+      },
+      &completion.descriptor, NULL
+    ));
+
+    MLN_TEST_AWAIT_COMMAND(
+      rows[index].expected,
+      mln_map_set_options(
+        map,
+        &(mln_map_options){
+          .size = sizeof(mln_map_options),
+          .fields = rows[index].fields,
+          .constrain_mode = rows[index].requested_mode,
+          .frustum_offset = {.top = 8.0},
+          .max_zoom = 1.0
+        },
+        &completion.descriptor, NULL
+      )
+    );
+
+    MLN_TEST_OK_MESSAGE(mln_test_map_fence(map), label);
+    const mln_map_snapshot after = read_snapshot(map);
+    TEST_ASSERT_EQUAL_DOUBLE_MESSAGE(1.0, after.bounds.max_zoom, label);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(
+      rows[index].expected_mode, after.view.viewport.constrain_mode, label
+    );
+    const bool offset_applied =
+      (rows[index].fields & MLN_MAP_OPTION_FRUSTUM_OFFSET) != 0;
+    TEST_ASSERT_EQUAL_DOUBLE_MESSAGE(
+      offset_applied ? 8.0 : 0.0, after.view.viewport.frustum_offset.top, label
+    );
+    mln_test_destroy_map(map);
+  }
+  mln_test_destroy_runtime(runtime);
+}
+
 static void map_extent_snapshot_tracks_resize_and_scale_factor(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map_options options = mln_test_map_options();
+  mln_map_create_options options = mln_test_map_options();
   options.initial_extent.width = 512;
   options.initial_extent.scale_factor = 1.1;
   mln_map map = mln_test_create_map_with_options(runtime, &options);
@@ -506,16 +591,16 @@ static void map_extent_snapshot_tracks_resize_and_scale_factor(void) {
 static void reapplying_the_reported_lod_pitch_threshold_changes_nothing(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
-  mln_map_tile_options tile = {
-    .size = sizeof(mln_map_tile_options),
-    .fields = MLN_MAP_TILE_OPTION_LOD_PITCH_THRESHOLD,
+  mln_map_options tile = {
+    .size = sizeof(mln_map_options),
+    .fields = MLN_MAP_OPTION_LOD_PITCH_THRESHOLD,
     .lod_pitch_threshold = 75.0,
   };
 
   mln_map_snapshot snapshot = read_snapshot(map);
   uint64_t render_update = snapshot.latest_render_update_generation;
   MLN_TEST_AWAIT_OK(
-    mln_map_set_tile_options(map, &tile, &completion.descriptor, NULL)
+    mln_map_set_options(map, &tile, &completion.descriptor, NULL)
   );
   MLN_TEST_OK(mln_test_map_fence(map));
   snapshot = read_snapshot(map);
@@ -526,7 +611,7 @@ static void reapplying_the_reported_lod_pitch_threshold_changes_nothing(void) {
   render_update = snapshot.latest_render_update_generation;
   tile.lod_pitch_threshold = snapshot.tile.lod_pitch_threshold;
   MLN_TEST_AWAIT_OK(
-    mln_map_set_tile_options(map, &tile, &completion.descriptor, NULL)
+    mln_map_set_options(map, &tile, &completion.descriptor, NULL)
   );
   MLN_TEST_OK(mln_test_map_fence(map));
   snapshot = read_snapshot(map);
@@ -536,6 +621,49 @@ static void reapplying_the_reported_lod_pitch_threshold_changes_nothing(void) {
   TEST_ASSERT_EQUAL_DOUBLE(
     tile.lod_pitch_threshold, snapshot.tile.lod_pitch_threshold
   );
+
+  mln_test_destroy_map(map);
+  mln_test_destroy_runtime(runtime);
+}
+
+// The transition settings are the map's, so a style that loads keeps them.
+static void transition_settings_read_back_and_outlast_a_style_load(void) {
+  mln_runtime runtime = mln_test_create_runtime();
+  mln_map map = mln_test_create_map(runtime);
+  mln_map_snapshot snapshot = read_snapshot(map);
+  TEST_ASSERT_TRUE(snapshot.transitions.enable_placement_transitions);
+  TEST_ASSERT_EQUAL_DOUBLE(0.65, snapshot.transitions.easing.x1);
+  TEST_ASSERT_EQUAL_DOUBLE(0.35, snapshot.transitions.easing.x2);
+
+  const mln_map_options transitions = {
+    .size = sizeof(mln_map_options),
+    .fields = MLN_MAP_OPTION_TRANSITION_EASING |
+              MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS,
+    .transition_easing = {.x1 = 0.0, .y1 = 0.0, .x2 = 0.25, .y2 = 1.0},
+    .enable_placement_transitions = false,
+  };
+  MLN_TEST_AWAIT_OK(
+    mln_map_set_options(map, &transitions, &completion.descriptor, NULL)
+  );
+  mln_test_load_style_and_wait(map, mln_test_empty_style_json);
+  snapshot = read_snapshot(map);
+  TEST_ASSERT_FALSE(snapshot.transitions.enable_placement_transitions);
+  TEST_ASSERT_EQUAL_DOUBLE(0.0, snapshot.transitions.easing.x1);
+  TEST_ASSERT_EQUAL_DOUBLE(0.25, snapshot.transitions.easing.x2);
+  TEST_ASSERT_EQUAL_DOUBLE(1.0, snapshot.transitions.easing.y2);
+
+  // Settings that the options don't set keep their values.
+  const mln_map_options placement = {
+    .size = sizeof(mln_map_options),
+    .fields = MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS,
+    .enable_placement_transitions = true,
+  };
+  MLN_TEST_AWAIT_OK(
+    mln_map_set_options(map, &placement, &completion.descriptor, NULL)
+  );
+  snapshot = read_snapshot(map);
+  TEST_ASSERT_TRUE(snapshot.transitions.enable_placement_transitions);
+  TEST_ASSERT_EQUAL_DOUBLE(0.25, snapshot.transitions.easing.x2);
 
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
@@ -590,7 +718,7 @@ static void submit_commands(void* argument) {
   for (size_t index = 0; index < commands_per_thread; index += 1) {
     mln_test_completion completion = mln_test_completion_default(0);
     mln_status status = mln_map_cancel_camera_transitions(
-      state->map, &completion.descriptor, NULL
+      state->map, NULL, &completion.descriptor, NULL
     );
     if (status == MLN_STATUS_OK) {
       status = mln_test_completion_finish(&completion);
@@ -661,8 +789,11 @@ static void generations_increase_across_submitting_threads(void) {
 MLN_TEST_GROUP {
   RUN_TEST(every_option_command_round_trips_through_the_snapshot);
   RUN_TEST(option_descriptors_reject_what_they_cannot_express);
+  RUN_TEST(a_rejected_limit_leaves_the_other_settings_as_they_were);
+  RUN_TEST(limits_are_checked_against_the_viewport_their_command_sets);
   RUN_TEST(map_extent_snapshot_tracks_resize_and_scale_factor);
   RUN_TEST(reapplying_the_reported_lod_pitch_threshold_changes_nothing);
+  RUN_TEST(transition_settings_read_back_and_outlast_a_style_load);
   RUN_TEST(resizes_apply_in_order_and_the_last_sets_the_extent);
   RUN_TEST(generations_increase_across_submitting_threads);
 }

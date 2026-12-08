@@ -5,57 +5,39 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use geojson::GeoJson;
-pub use mln_builtins::GeoJsonSourceOptions;
 use mln_builtins::sources::geojson::{GeoJSONData, create_geojson_data_in, set_data};
 use mln_builtins::sources::image::set_image;
 use mln_builtins::{check_clusterable, parse_geojson};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
-use mln_style::geo::{LatLng, LatLngBounds};
+use mln_style::geo::LatLng;
 use mln_style::hash::HashMap;
 use mln_style::image::StyleImage;
-use mln_style::range::Range;
 use mln_style::source::SourceData;
-use mln_style::sources::image::ImageSourceOptions;
-use mln_style::sources::{GeoJSONOptions, GeoJsonSourceType, ImageSourceType, geojson_source};
-use mln_style::tileset::{RasterEncoding, Scheme, VectorEncoding};
-use mln_style::{Edit, HostTransitionSettings, PropertyTransition, Source, SourceInstance};
+use mln_style::sources::{GeoJSONOptions, GeoJsonSourceType, ImageSourceType};
+use mln_style::{Edit, Source, SourceInstance};
 
 use crate::completion::{Completion, Resolver};
 use crate::map::{Applied, Map, MapEntry, MapId, apply_command, flush, missing_map, style_not_loaded};
 use crate::runtime::{Background, Outbox, RuntimeCore, post};
 
-/// The tiles that a source lists in the style itself, rather than at a URL.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SourceTiles {
-    pub urls: Vec<String>,
-    pub zoom_range: Range<u8>,
-    pub scheme: Scheme,
-    pub bounds: Option<LatLngBounds>,
-    pub vector_encoding: Option<VectorEncoding>,
-    pub raster_encoding: Option<RasterEncoding>,
+/// The settings of a source that its style JSON doesn't fix, which
+/// [`Map::set_style_source_options`] changes. `None` keeps a setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SourceOptions {
+    /// Whether the source keeps its tiles out of the persistent cache.
+    pub volatile: Option<bool>,
+    /// Whether a GeoJSON source builds its tiles while the map renders, in
+    /// place of the `synchronousUpdate` of its JSON.
+    pub synchronous_tiling: Option<bool>,
 }
 
-/// A source of the map's style.
+/// The image of an image source: the URL it loads it from, or its pixels.
 #[derive(Clone, Debug)]
-pub struct SourceInfo {
-    pub id: String,
-    /// The source's type, such as `geojson`: a type of the style
-    /// specification's, or one that the runtime's registry adds.
-    pub source_type: &'static str,
-    pub is_volatile: bool,
-    /// The source's attribution. A tile source with a URL has none until its
-    /// TileJSON loads.
-    pub attribution: Option<String>,
-    pub url: Option<String>,
-    /// The tiles a tile source lists in the style itself.
-    pub tiles: Option<SourceTiles>,
-    /// A tile source's tile size.
-    pub tile_size: Option<u16>,
-    /// A vector source's tile format.
-    pub vector_encoding: Option<VectorEncoding>,
-    pub geojson: Option<GeoJsonSourceOptions>,
+pub enum ImageSourceContent {
+    Url(String),
+    Image(PremultipliedImage),
 }
 
 /// A layer of the map's style.
@@ -155,35 +137,16 @@ fn image_data<'a>(map: &'a mln_engine::map::Map, id: &str) -> Result<&'a SourceD
     SourceData::recover(find_source(map, id)?).ok_or_else(|| not_a(id, "an image source"))
 }
 
-fn require_new_source(map: &mln_engine::map::Map, id: &str) -> Result<(), Error> {
-    require_loaded(map)?;
-    if map.source(id).is_some() {
-        return Err(Error::already_exists(format!("source {} already exists", quote(id))));
+/// `source` as style JSON, with the attribution its type reports, such as
+/// a tile source's TileJSON's once it loads.
+fn source_json(registry: &mln_engine::Registry, source: &Source) -> serde_json::Value {
+    let mut json = source.serialize();
+    if let (Some(attribution), serde_json::Value::Object(members)) =
+        (registry.source_attribution(source).filter(|attribution| !attribution.is_empty()), &mut json)
+    {
+        members.insert("attribution".to_owned(), attribution.into());
     }
-    Ok(())
-}
-
-/// What the API reports about `source`.
-fn source_info(registry: &mln_engine::Registry, source: &Source) -> SourceInfo {
-    let summary = registry.source_summary(source);
-    SourceInfo {
-        id: source.id().to_owned(),
-        source_type: source.info().name,
-        is_volatile: source.common().volatile,
-        attribution: registry.source_attribution(source).filter(|attribution| !attribution.is_empty()),
-        url: summary.url,
-        tiles: summary.inline_tileset.map(|tileset| SourceTiles {
-            urls: tileset.tiles,
-            zoom_range: tileset.zoom_range,
-            scheme: tileset.scheme,
-            bounds: tileset.bounds,
-            vector_encoding: tileset.vector_encoding,
-            raster_encoding: tileset.raster_encoding,
-        }),
-        tile_size: summary.tile_size,
-        vector_encoding: summary.vector_encoding,
-        geojson: summary.geojson.map(|options| GeoJsonSourceOptions::from_core(&options)),
-    }
+    json
 }
 
 fn layer_info(layer: &mln_style::Layer) -> LayerInfo {
@@ -234,54 +197,52 @@ impl Map {
 
     // MARK: - Sources
 
-    /// A source of the style, or `None` when the style has no such source.
-    pub fn style_source(&self, source_id: impl Into<String>) -> Result<Completion<Option<SourceInfo>>, Error> {
+    /// A source of the style as a style JSON source object, or `None` when
+    /// the style has no such source. See `Source::serialize`.
+    pub fn style_source_json(&self, source_id: impl Into<String>) -> Result<Completion<Option<String>>, Error> {
         let source_id = source_id.into();
-        self.query(move |map| Ok(map.source(&source_id).map(|source| source_info(map.registry(), source))))
+        self.query(move |map| Ok(map.source(&source_id).map(|source| source_json(map.registry(), source).to_string())))
     }
 
-    /// The style's sources, in style order.
-    pub fn style_sources(&self) -> Result<Completion<Vec<SourceInfo>>, Error> {
-        self.query(|map| Ok(map.sources().map(|source| source_info(map.registry(), source)).collect()))
+    /// The style's sources as a JSON object of each source's style JSON by
+    /// its ID, in style order.
+    pub fn style_sources_json(&self) -> Result<Completion<String>, Error> {
+        self.query(|map| {
+            let sources = map.sources().map(|source| (source.id().to_owned(), source_json(map.registry(), source)));
+            Ok(serde_json::Value::Object(sources.collect()).to_string())
+        })
     }
 
-    /// Sets whether a source keeps its tiles out of the persistent cache.
-    pub fn set_style_source_volatile(
+    /// Changes the settings of a source that `options` sets. Completes with
+    /// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind), and changes
+    /// nothing, when it sets synchronous tiling on a source that isn't a
+    /// GeoJSON source.
+    pub fn set_style_source_options(
         &self,
         source_id: impl Into<String>,
-        is_volatile: bool,
+        options: SourceOptions,
     ) -> Result<Completion<Applied>, Error> {
         let source_id = source_id.into();
         self.command(move |map| {
             require_loaded(map)?;
             let mut common = *find_source(map, &source_id)?.common();
-            common.volatile = is_volatile;
-            map.edit_style(|style| style.apply(Edit::SetSourceCommon { id: source_id, common }))
+            if options.synchronous_tiling.is_some() {
+                geojson_data(map, &source_id)?;
+            }
+            map.edit_style(|style| {
+                if let Some(volatile) = options.volatile {
+                    common.volatile = volatile;
+                    style.apply(Edit::SetSourceCommon { id: source_id.clone(), common })?;
+                }
+                match options.synchronous_tiling {
+                    Some(enabled) => style.apply(GeoJsonSourceType::set_synchronous(source_id, enabled)),
+                    None => Ok(()),
+                }
+            })
         })
     }
 
     // MARK: - GeoJSON sources
-
-    /// Adds a GeoJSON source with no data and `options`, which stay fixed
-    /// for as long as the style holds it.
-    ///
-    /// Fails with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for an
-    /// option out of range, and completes with it for cluster properties
-    /// that don't parse.
-    pub fn add_geojson_source(
-        &self,
-        source_id: impl Into<String>,
-        options: GeoJsonSourceOptions,
-    ) -> Result<Completion<Applied>, Error> {
-        options.check()?;
-        let source_id = source_id.into();
-        self.command(move |map| {
-            let functions = Arc::clone(map.style().registry().functions());
-            let options = options.to_core(&functions)?;
-            require_new_source(map, &source_id)?;
-            map.add_source(geojson_source(&source_id, Arc::new(options)))
-        })
-    }
 
     /// Makes a GeoJSON source load its data from `url`. Data that a
     /// [`set_geojson_source_data`](Self::set_geojson_source_data) sent before
@@ -357,20 +318,6 @@ impl Map {
         })
     }
 
-    /// Sets whether a GeoJSON source builds its tiles while the map renders,
-    /// in place of the `synchronousUpdate` of the source's JSON.
-    pub fn set_geojson_source_synchronous_tiling(
-        &self,
-        source_id: impl Into<String>,
-        enabled: bool,
-    ) -> Result<Completion<Applied>, Error> {
-        let source_id = source_id.into();
-        self.command(move |map| {
-            require_loaded(map)?;
-            map.edit_style(|style| style.apply(GeoJsonSourceType::set_synchronous(source_id, enabled)))
-        })
-    }
-
     // MARK: - Images
 
     /// Adds `image` to the style, or replaces the image with its ID.
@@ -394,76 +341,34 @@ impl Map {
 
     // MARK: - Image sources
 
-    /// Adds an image source that shows `image` at `coordinates`, its four
-    /// corners clockwise from the top left.
-    pub fn add_image_source(
+    /// Changes what `coordinates` and `content` give of an image source: its
+    /// corners, clockwise from the top left, and its image. Completes with
+    /// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind), and
+    /// changes nothing, when the source isn't an image source.
+    pub fn update_image_source(
         &self,
         source_id: impl Into<String>,
-        coordinates: [LatLng; 4],
-        image: PremultipliedImage,
-    ) -> Result<Completion<Applied>, Error> {
-        let source_id = source_id.into();
-        self.command(move |map| {
-            require_new_source(map, &source_id)?;
-            let options = ImageSourceOptions { url: None, coordinates };
-            let data = SourceData::<ImageSourceType>::with_description(options, Arc::new(image));
-            map.add_source(Source::new(&source_id, data))
-        })
-    }
-
-    /// Makes an image source load its image from `url`.
-    pub fn set_image_source_url(
-        &self,
-        source_id: impl Into<String>,
-        url: impl Into<String>,
-    ) -> Result<Completion<Applied>, Error> {
-        let (source_id, url) = (source_id.into(), url.into());
-        self.command(move |map| {
-            require_loaded(map)?;
-            map.edit_style(|style| style.apply(ImageSourceType::set_url(source_id, url)))
-        })
-    }
-
-    /// Replaces the image of an image source.
-    pub fn set_image_source_image(
-        &self,
-        source_id: impl Into<String>,
-        image: PremultipliedImage,
+        coordinates: Option<[LatLng; 4]>,
+        content: Option<ImageSourceContent>,
     ) -> Result<Completion<Applied>, Error> {
         let source_id = source_id.into();
         self.command(move |map| {
             require_loaded(map)?;
-            map.edit_style(|style| style.apply(set_image(source_id, image)))
+            image_data(map, &source_id)?;
+            map.edit_style(|style| {
+                if let Some(coordinates) = coordinates {
+                    style.apply(ImageSourceType::set_coordinates(source_id.clone(), coordinates))?;
+                }
+                match content {
+                    Some(ImageSourceContent::Url(url)) => style.apply(ImageSourceType::set_url(source_id, url)),
+                    Some(ImageSourceContent::Image(image)) => style.apply(set_image(source_id, image)),
+                    None => Ok(()),
+                }
+            })
         })
-    }
-
-    /// Moves the image of an image source to `coordinates`, its four corners
-    /// clockwise from the top left.
-    pub fn set_image_source_coordinates(
-        &self,
-        source_id: impl Into<String>,
-        coordinates: [LatLng; 4],
-    ) -> Result<Completion<Applied>, Error> {
-        let source_id = source_id.into();
-        self.command(move |map| {
-            require_loaded(map)?;
-            map.edit_style(|style| style.apply(ImageSourceType::set_coordinates(source_id, coordinates)))
-        })
-    }
-
-    /// The corners of an image source's image, clockwise from the top left.
-    pub fn image_source_coordinates(&self, source_id: impl Into<String>) -> Result<Completion<[LatLng; 4]>, Error> {
-        let source_id = source_id.into();
-        self.query(move |map| Ok(image_data(map, &source_id)?.options.coordinates))
     }
 
     // MARK: - Layers
-
-    /// A layer of the style, or `None` when the style has no such layer.
-    pub fn style_layer(&self, layer_id: impl Into<String>) -> Result<Completion<Option<LayerInfo>>, Error> {
-        let layer_id = layer_id.into();
-        self.query(move |map| Ok(map.style().layer(&layer_id).map(layer_info)))
-    }
 
     /// The style's layers, from bottom to top.
     pub fn style_layers(&self) -> Result<Completion<Vec<LayerInfo>>, Error> {
@@ -479,29 +384,6 @@ impl Map {
     ) -> Result<Completion<Applied>, Error> {
         let layer_id = layer_id.into();
         self.command(move |map| map.edit_loaded_style(|style| style.move_layer(&layer_id, before_layer_id.as_deref())))
-    }
-
-    // MARK: - Transitions
-
-    /// Sets the default transition of the style's paint properties, and the
-    /// host's settings for how the style's transitions run.
-    pub fn set_style_transition_options(
-        &self,
-        transition: PropertyTransition,
-        host: HostTransitionSettings,
-    ) -> Result<Completion<Applied>, Error> {
-        self.command(move |map| {
-            map.edit_loaded_style(|style| {
-                style.apply(Edit::SetTransition(transition))?;
-                style.apply(Edit::SetHostTransitionSettings(host))
-            })
-        })
-    }
-
-    /// The default transition of the style's paint properties, and the
-    /// host's settings for how the style's transitions run.
-    pub fn style_transition_options(&self) -> Result<Completion<(PropertyTransition, HostTransitionSettings)>, Error> {
-        self.query(|map| Ok((map.style().transition(), map.style().host_transition_settings())))
     }
 }
 

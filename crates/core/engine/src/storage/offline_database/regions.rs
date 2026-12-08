@@ -177,11 +177,16 @@ impl OfflineDatabase {
         let result = (|| -> DbResult<OfflineRegionMetadata> {
             self.check_flags()?;
 
-            self.execute(
+            let changed = self.execute(
                 "UPDATE regions SET description = ?1 \
                  WHERE id = ?2",
                 params![metadata_blob(metadata), region_id],
             )?;
+            // Another connection can delete the region after its caller
+            // looked it up.
+            if changed == 0 {
+                return Err(DatabaseError::RegionNotFound(region_id));
+            }
 
             Ok(metadata.clone())
         })();

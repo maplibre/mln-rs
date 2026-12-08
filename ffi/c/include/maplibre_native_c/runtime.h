@@ -114,7 +114,7 @@ typedef struct mln_offline_region_status {
  * Only maps in MLN_MAP_MODE_CONTINUOUS raise
  * MLN_RUNTIME_EVENT_MAP_LOADING_FINISHED, MLN_RUNTIME_EVENT_MAP_IDLE, and the
  * render frame and render map events. Offline region events come only for the
- * regions and types that mln_runtime_set_offline_region_observed() selects.
+ * regions and types that an mln_offline_region_update selects.
  */
 typedef enum mln_runtime_event_type : uint32_t {
   MLN_RUNTIME_EVENT_MAP_CAMERA_WILL_CHANGE = 1,
@@ -387,6 +387,11 @@ typedef enum mln_resource_response_status : uint32_t {
    * The earlier copy that the request's `prior_` fields describe is current.
    */
   MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED = 3,
+  /**
+   * Hands the request back to the library to load as usual. The response's
+   * other members don't matter.
+   */
+  MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH = 4,
 } mln_resource_response_status;
 
 /** Why a resource request failed. */
@@ -401,21 +406,22 @@ typedef enum mln_resource_error_reason : uint32_t {
   MLN_RESOURCE_ERROR_REASON_RATE_LIMIT = 4,
 } mln_resource_error_reason;
 
-/**
- * Reads whether the library may currently use the network.
- *
- * In MLN_NETWORK_MODE_AUTOMATIC this reflects the latest operating-system
- * reachability observation while a runtime is alive, or
- * MLN_NETWORK_STATUS_ONLINE otherwise.
- */
-MLN_API mln_status mln_network_get_status(
-  mln_network_status* out_status MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
+/** Whether the library may use the network, and how it decides. */
+typedef struct mln_network_state {
+  uint32_t size;
+  mln_network_mode mode;
+  /**
+   * Whether the library may use the network now. In
+   * MLN_NETWORK_MODE_AUTOMATIC this follows the latest operating-system
+   * reachability observation while a runtime is alive, and is
+   * MLN_NETWORK_STATUS_ONLINE otherwise.
+   */
+  mln_network_status status;
+} mln_network_state;
 
-/** Reads how the library decides whether it may use the network. */
-MLN_API mln_status mln_network_get_mode(
-  mln_network_mode* out_mode MLN_BINDING("direction=out"),
+/** Reads whether the library may use the network, and how it decides. */
+MLN_API mln_status mln_network_get_state(
+  mln_network_state* out_state MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
@@ -698,8 +704,8 @@ typedef struct mln_http_header {
  *
  * The request waits until you answer with
  * mln_resource_transform_request_complete() or
- * mln_resource_transform_request_fail(). Releasing `request` without an answer
- * fails the request. You can answer now or later, from any thread.
+ * mln_resource_transform_request_fail(). Disposing of `request` without an
+ * answer fails the request. You can answer now or later, from any thread.
  *
  * The library calls the transform before every attempt to send a request: the
  * first, each retry, and each check of a cached copy with its server. `url` is
@@ -797,13 +803,10 @@ typedef uint32_t mln_resource_request_fields;
 typedef struct mln_resource_request_info {
   uint32_t size;
   mln_resource_request_fields fields;
-  /** The URL as the style names it. */
-  mln_buffer_view requested_url;
   /**
-   * The URL to load, after the library expands any shorthand in
-   * `requested_url` and before any resource transform. Routes match this URL.
+   * The URL to load, before any resource transform. Routes match this URL.
    */
-  mln_buffer_view resolved_url;
+  mln_buffer_view requested_url;
   mln_resource_kind kind;
   mln_resource_loading_method loading_method;
   mln_resource_priority priority;
@@ -873,9 +876,9 @@ typedef struct mln_resource_response {
 /**
  * Serves a network request in place of the library.
  *
- * Answer with mln_resource_request_complete(), or hand the request back to the
- * library with mln_resource_request_pass_through(). Either can come now or
- * later, from any thread. A request released without an answer fails.
+ * Answer with mln_resource_request_complete(), now or later, from any thread.
+ * MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH hands the request back to the
+ * library. A request disposed of without an answer fails.
  *
  * Lifetimes:
  * `request` and the data it points to stay valid until the callback returns.
@@ -888,8 +891,8 @@ typedef void (*mln_resource_provider_callback)(
 /**
  * Reports that the library no longer needs a resource request.
  *
- * The request no longer accepts an answer, so stop working on it and release
- * it.
+ * The request no longer accepts an answer, so stop working on it and dispose
+ * of it.
  *
  * Lifetimes:
  * The callback borrows `handle` from its owner.
@@ -959,29 +962,21 @@ MLN_API mln_status mln_runtime_create(
  *
  * The provider receives the network requests that its routes match, and the
  * library loads the rest as usual. A provider can serve URL schemes that the
- * library can't load itself. The provider replaces the one set before.
+ * library can't load itself. The provider replaces the one set before. A null
+ * `provider` removes the provider, so the library loads every request itself.
  */
 MLN_BINDING("execution=command")
 MLN_API mln_status mln_runtime_set_resource_provider(
-  mln_runtime runtime, const mln_resource_provider* provider,
+  mln_runtime runtime,
+  const mln_resource_provider* provider MLN_BINDING("nullable=true"),
   const mln_completion* completion, mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Removes the runtime's resource provider, so the library loads every request
- * itself.
- */
-MLN_BINDING("execution=command")
-MLN_API mln_status mln_runtime_clear_resource_provider(
-  mln_runtime runtime, const mln_completion* completion,
-  mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /**
  * Answers a resource request.
  *
  * A failed answer fails the request with MLN_RESOURCE_ERROR_REASON_OTHER, as
- * mln_resource_request_release() does.
+ * mln_handle_dispose() does.
  *
  * Returns:
  * - MLN_STATUS_INVALID_STATE when the library cancelled the request.
@@ -993,23 +988,6 @@ MLN_BINDING("consumes=always")
 MLN_API mln_status mln_resource_request_complete(
   mln_resource_request handle, const mln_resource_response* response,
   mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Hands a resource request back to the library to load as usual.
- *
- * A failed call fails the request with MLN_RESOURCE_ERROR_REASON_OTHER, as
- * mln_resource_request_release() does.
- *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the library cancelled the request.
- *
- * Lifetimes:
- * The call ends `handle` whatever it returns.
- */
-MLN_BINDING("consumes=always")
-MLN_API mln_status mln_resource_request_pass_through(
-  mln_resource_request handle, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /** Reads whether the library cancelled a resource request. */
@@ -1038,46 +1016,25 @@ MLN_API mln_status mln_resource_request_set_cancel_callback(
 ) MLN_NOEXCEPT;
 
 /**
- * Releases a resource request.
- *
- * Releasing a request without an answer fails it with
- * MLN_RESOURCE_ERROR_REASON_OTHER.
- */
-MLN_API void mln_resource_request_release(
-  mln_resource_request handle
-) MLN_NOEXCEPT;
-
-/**
  * Changes the runtime's network requests before the library sends them.
  *
  * The transform can rewrite a request's URL, add HTTP headers to it, or fail
  * it. It replaces the one set before, whose unanswered requests still wait
- * for their answers.
+ * for their answers. A null `transform` stops changing the runtime's network
+ * requests.
  */
 MLN_BINDING("execution=command")
 MLN_API mln_status mln_runtime_set_resource_transform(
-  mln_runtime runtime, const mln_resource_transform* transform,
+  mln_runtime runtime,
+  const mln_resource_transform* transform MLN_BINDING("nullable=true"),
   const mln_completion* completion, mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Stops changing the runtime's network requests.
- *
- * The requests that the transform has yet to answer still wait for their
- * answers.
- */
-MLN_BINDING("execution=command")
-MLN_API mln_status mln_runtime_clear_resource_transform(
-  mln_runtime runtime, const mln_completion* completion,
-  mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /**
  * Answers a resource transform request with the changes to make to it.
  *
  * A null `response` sends the request as it is. A failed answer fails the
- * request with MLN_RESOURCE_ERROR_REASON_OTHER, as
- * mln_resource_transform_request_release() does.
+ * request with MLN_RESOURCE_ERROR_REASON_OTHER, as mln_handle_dispose() does.
  *
  * Lifetimes:
  * The call ends `request` whatever it returns.
@@ -1095,8 +1052,7 @@ MLN_API mln_status mln_resource_transform_request_complete(
  * The library retries a request that failed for a reason it retries, such as
  * MLN_RESOURCE_ERROR_REASON_CONNECTION, and the retry calls the transform
  * again. When this call fails, the request fails with
- * MLN_RESOURCE_ERROR_REASON_OTHER, as mln_resource_transform_request_release()
- * does.
+ * MLN_RESOURCE_ERROR_REASON_OTHER, as mln_handle_dispose() does.
  *
  * Lifetimes:
  * The call ends `request` whatever it returns.
@@ -1105,16 +1061,6 @@ MLN_BINDING("consumes=always")
 MLN_API mln_status mln_resource_transform_request_fail(
   mln_resource_transform_request request,
   const mln_resource_transform_error* error, mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Releases a resource transform request.
- *
- * Releasing a request without an answer fails it with
- * MLN_RESOURCE_ERROR_REASON_OTHER.
- */
-MLN_API void mln_resource_transform_request_release(
-  mln_resource_transform_request request
 ) MLN_NOEXCEPT;
 
 /**
@@ -1158,31 +1104,16 @@ MLN_API mln_status mln_runtime_release(
 ) MLN_NOEXCEPT;
 
 /**
- * Releases a runtime in any state, without waiting.
- *
- * The runtime finishes its teardown after its maps are released. A runtime
- * that was released or disposed already is left as it is.
- */
-MLN_API mln_status mln_runtime_dispose(
-  mln_runtime runtime, mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
  * Sends the events of the runtime and its maps to a callback.
  *
- * The callback replaces the one set before.
+ * The callback replaces the one set before. A null `handler` stops sending
+ * events to a callback.
  */
 MLN_BINDING("execution=command")
 MLN_API mln_status mln_runtime_set_event_handler(
-  mln_runtime runtime, const mln_runtime_event_handler* handler,
+  mln_runtime runtime,
+  const mln_runtime_event_handler* handler MLN_BINDING("nullable=true"),
   const mln_completion* completion, mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/** Stops sending the events of the runtime and its maps to a callback. */
-MLN_BINDING("execution=command")
-MLN_API mln_status mln_runtime_clear_event_handler(
-  mln_runtime runtime, const mln_completion* completion,
-  mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 #ifdef __cplusplus

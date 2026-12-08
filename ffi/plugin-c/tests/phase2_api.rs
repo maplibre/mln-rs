@@ -125,8 +125,7 @@ fn phase2_c_plugin_abi_surface() {
     assert_eq!(mln_plugin_c::abi::TILE_EXTENT, TILE_EXTENT);
 
     let probe = Arc::new(Mutex::new(Probe::default()));
-    let mut builder = RegistryBuilder::new().expect("registry builder");
-    builder.register_builtins().expect("register builtins");
+    let mut builder = RegistryBuilder::with_builtins().expect("registry builder");
     builder
         .load_plugin(|reg| {
             let t0 = reg.clock_now_ns()?;

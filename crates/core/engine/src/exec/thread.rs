@@ -16,6 +16,49 @@ use parking_lot::Mutex;
 /// default would give it.
 pub(crate) const STACK_SIZE: usize = 2 * 1024 * 1024;
 
+// Workaround for OpenJDK HotSpot bug JDK-8394484 ("C2 stack bang on Windows
+// can lead to non-recoverable crash"):
+// - Upstream bug: https://bugs.openjdk.org/browse/JDK-8394484
+// - Upstream fix: https://github.com/openjdk/jdk/pull/33729
+//
+// On Windows, `std::thread::Builder::stack_size` reserves `STACK_SIZE` bytes
+// but only commits a small initial region (~12 KiB) followed by a single
+// `PAGE_GUARD` page. When a library thread (such as `Runtime`) executes a
+// C2-compiled JVM Foreign Function & Memory (FFM) upcall, HotSpot's C2 stack
+// bang writes past the guard page directly into `MEM_RESERVE` (up to
+// `StackShadowPages`, ~68-80 KiB). HotSpot's top-level exception filter
+// commits through the faulting address with `VirtualAlloc(MEM_COMMIT)`,
+// overwriting the `PAGE_GUARD` page without updating `TEB->StackLimit` or
+// placing a new guard page below it. Subsequent native calls on the same
+// thread (such as Vulkan/DXCore loader initialization) then cross into
+// uncommitted `MEM_RESERVE` without a guard page and crash the process with
+// `STATUS_ACCESS_VIOLATION` (`0xC0000005`).
+//
+// Precommitting 256 KiB sequentially in steps smaller than a 4 KiB page
+// triggers Windows' normal guard-page stack expansion before any FFM upcall
+// runs, keeping `StackShadowPages` inside committed stack memory and leaving
+// the guard page intact below it.
+//
+// Removal condition: remove this workaround once every supported Windows JDK
+// release (Java 25 LTS updates and later) ships the fix for JDK-8394484.
+#[cfg(windows)]
+const WINDOWS_INITIAL_STACK_COMMIT: usize = 256 * 1024;
+
+#[cfg(windows)]
+const WINDOWS_STACK_PROBE_STEP: usize = 2048;
+
+#[cfg(windows)]
+#[inline(never)]
+fn precommit_windows_stack(steps: usize) {
+    if steps == 0 {
+        return;
+    }
+    let mut chunk = [0u8; WINDOWS_STACK_PROBE_STEP];
+    std::hint::black_box(&mut chunk);
+    precommit_windows_stack(steps - 1);
+    std::hint::black_box(&chunk);
+}
+
 /// A builder for a thread named `name` with a `STACK_SIZE` stack. It isn't a
 /// library thread: a [`Joined`] that drops on it waits, so a thread that a
 /// runtime's or a session's work may wait for starts with [`spawn`].
@@ -34,6 +77,8 @@ pub fn spawn<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> std::io::Result<JoinHandle<T>> {
     builder(name).spawn(move || {
+        #[cfg(windows)]
+        precommit_windows_stack(WINDOWS_INITIAL_STACK_COMMIT / WINDOWS_STACK_PROBE_STEP);
         LIBRARY.with(|library| library.set(true));
         work()
     })
