@@ -23,6 +23,7 @@ use mln_style::time::Instant;
 use mln_style::types::ProjectionDefinition;
 use parking_lot::Mutex;
 
+use crate::camera::vertical_perspective_projection::TrackballHold;
 use crate::camera::{
     AnimationOptions, CameraLimits, CameraOptions, CenterAndBearing, ConstrainMode, FreeCameraOptions,
     NorthOrientation, ProjectionMode, TransformState, TransitionEnd, VerticalPerspectiveProjection, View,
@@ -253,18 +254,27 @@ pub struct Transform {
     raised_at_rest: Option<terrain::RaisedAtRest>,
 }
 
-/// The location a drag on the globe holds under the cursor, from the step
-/// that grabbed it. The next step carries the drag on if it starts where
-/// that one ended, at `cursor` with the camera and the view as that step
-/// left them; any other step grabs the location under where it starts.
-#[derive(Clone, Copy, Debug)]
+/// What a drag on the globe holds under the cursor, from the step that
+/// grabbed it. The next step carries the drag on if it starts where that
+/// one ended, at `cursor` with the camera and the view as that step left
+/// them; any other step grabs anew under where it starts.
+#[derive(Clone, Debug)]
 struct GlobeDragHold {
-    location: LatLng,
-    /// The height in meters of the sphere `location` is on.
+    grip: GlobeGrip,
+    /// The height in meters of the sphere the drag holds.
     height: f64,
     cursor: ScreenCoordinate,
     camera: CameraOptions,
     size: Size,
+}
+
+#[derive(Clone, Debug)]
+enum GlobeGrip {
+    /// With the bearing held, the location the drag holds under the cursor.
+    Location(LatLng),
+    /// With the bearing free, where the drag grabbed the planet, which each
+    /// step turns it from.
+    Trackball(TrackballHold),
 }
 
 impl Transform {
@@ -408,7 +418,10 @@ impl Transform {
     /// `anchor` of the one before with the camera as it left it, hold the
     /// location the first of them grabbed, wherever
     /// [`VerticalPerspectiveProjection::drag_center_holding`] has a center
-    /// that does. Fails as [`move_by`](Self::move_by) does.
+    /// that does; with the bearing free, such steps turn the planet from
+    /// where the first of them grabbed it, while the cursor stays on the
+    /// planet ([`VerticalPerspectiveProjection::trackball_drag`]). Fails as
+    /// [`move_by`](Self::move_by) does.
     pub(crate) fn move_by_with_anchor(
         &mut self,
         offset: &ScreenCoordinate,
@@ -517,20 +530,32 @@ impl Transform {
             // step after it grabs anew, so the drag goes from one way to the
             // other without a jump.
             //
+            // With a free bearing, each step's rotation turns the view a
+            // little about its own axis, which adds up over a drag that comes
+            // back to where it started. While the cursor is on the planet the
+            // drag turns it from where its first step grabbed it instead, in
+            // one rotation, and goes on step by step where it can't.
+            //
             // The location is on the sphere at the height of the ground the
             // drag grabbed, or else at the center's altitude, as the planes
             // of a drag on Mercator are.
+            let free_bearing = self.state.view().globe_free_bearing();
             let from = anchor.map(|anchor| ScreenCoordinate::new(anchor.x - offset.x, anchor.y - offset.y));
             let held = self.globe_drag_hold.take().filter(|held| {
                 from.is_some_and(|from| (held.cursor.x - from.x).hypot(held.cursor.y - from.y) < 1e-3)
-                    && !self.state.view().globe_free_bearing()
+                    && matches!(held.grip, GlobeGrip::Trackball(_)) == free_bearing
                     && held.size == size
                     && held.camera == self.camera_options(None)
             });
-            let height = match (held, anchor.zip(from)) {
+            let height = match (&held, anchor.zip(from)) {
                 (Some(held), _) => held.height,
                 (None, Some((anchor, from))) => self.anchor_height(&from, &anchor),
                 (None, None) => self.view().center_altitude(),
+            };
+            let (held_location, held_trackball) = match held.map(|held| held.grip) {
+                Some(GlobeGrip::Location(location)) => (Some(location), None),
+                Some(GlobeGrip::Trackball(trackball)) => (None, Some(trackball)),
+                None => (None, None),
             };
             let on_globe = |state: &TransformState, point: &ScreenCoordinate| {
                 VerticalPerspectiveProjection::screen_coordinate_hits_globe(
@@ -546,9 +571,9 @@ impl Transform {
             let pan_delta = ScreenCoordinate::new(offset.x, -offset.y);
             let mut camera = CameraOptions::default();
             let hold = match anchor.zip(from) {
-                Some((anchor, from)) if !self.state.view().globe_free_bearing() && on_globe(&self.state, &anchor) => {
-                    let location = match held {
-                        Some(held) => Some(held.location),
+                Some((anchor, from)) if !free_bearing && on_globe(&self.state, &anchor) => {
+                    let location = match held_location {
+                        Some(location) => Some(location),
                         None if on_globe(&self.state, &from) => self
                             .state
                             .view()
@@ -563,20 +588,43 @@ impl Transform {
                             &flipped(&self.state, &anchor),
                             height,
                         )
-                        .map(|center| (location, anchor, center))
+                        .map(|center| (GlobeGrip::Location(location), anchor, center))
                     })
                 }
                 _ => None,
             };
+            let mut trackball = None;
             let mut center = if let Some((_, _, center)) = hold {
                 center
-            } else if self.state.view().globe_free_bearing() {
-                let drag = VerticalPerspectiveProjection::drag_camera(
-                    self.state.view(),
-                    &flipped(&self.state, &grab),
-                    &pan_delta,
-                    height,
-                );
+            } else if free_bearing {
+                let turned = match anchor.zip(from) {
+                    Some((anchor, from)) if on_globe(&self.state, &anchor) => {
+                        let grip = held_trackball.unwrap_or_else(|| {
+                            VerticalPerspectiveProjection::trackball_grab(
+                                self.state.view(),
+                                &flipped(&self.state, &from),
+                                height,
+                            )
+                        });
+                        let drag = VerticalPerspectiveProjection::trackball_drag(
+                            &grip,
+                            &flipped(&self.state, &anchor),
+                            height,
+                            &self.view().center(WrapMode::Unwrapped),
+                        );
+                        trackball = drag.is_some().then_some((GlobeGrip::Trackball(grip), anchor));
+                        drag
+                    }
+                    _ => None,
+                };
+                let drag = turned.unwrap_or_else(|| {
+                    VerticalPerspectiveProjection::drag_camera(
+                        self.state.view(),
+                        &flipped(&self.state, &grab),
+                        &pan_delta,
+                        height,
+                    )
+                });
                 camera = CameraOptions { bearing: Some(drag.bearing), ..camera };
                 drag.center
             } else {
@@ -594,13 +642,10 @@ impl Transform {
                     center.latitude(),
                 );
             self.ease_to(&CameraOptions { center: Some(center), zoom: Some(zoom), ..camera }, animation);
-            self.globe_drag_hold = hold.map(|(location, cursor, _)| GlobeDragHold {
-                location,
-                height,
-                cursor,
-                camera: self.camera_options(None),
-                size,
-            });
+            self.globe_drag_hold = hold
+                .map(|(grip, cursor, _)| (grip, cursor))
+                .or(trackball)
+                .map(|(grip, cursor)| GlobeDragHold { grip, height, cursor, camera: self.camera_options(None), size });
             return Ok(());
         }
 

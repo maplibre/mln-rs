@@ -223,6 +223,10 @@ pub struct AnchoredMomentum {
 pub struct CameraMomentum {
     /// Without one, the pan stops where the gesture leaves it.
     pub(crate) pan: Option<MomentumGlide<ScreenCoordinate>>,
+    /// The screen point the pan held as it was released. On the globe with
+    /// the bearing free, the pan glides on turning the planet as a drag
+    /// there turned it; without one, as a drag around the view's center.
+    pub(crate) pan_anchor: Option<ScreenCoordinate>,
     pub(crate) zoom: AnchoredMomentum,
     pub(crate) bearing: AnchoredMomentum,
     pub(crate) pitch: AnchoredMomentum,

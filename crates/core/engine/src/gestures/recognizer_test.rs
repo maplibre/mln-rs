@@ -25,6 +25,8 @@ struct TestCamera {
     /// Where the end of each release's command goes, until it ends.
     ends: HashMap<CameraCommandId, PendingEnd>,
     changes: Vec<CameraChange>,
+    /// The momentum of the last release.
+    released: Option<CameraMomentum>,
 }
 
 impl TestCamera {
@@ -83,6 +85,7 @@ impl GestureCamera for TestCamera {
     }
 
     fn release(&mut self, delta: &CameraDelta) -> PendingEnd {
+        self.released = delta.momentum;
         let command = self.transform.apply_camera_delta(delta).expect("a valid delta");
         let end = PendingEnd::default();
         self.ends.insert(command, end.clone());
@@ -159,7 +162,7 @@ impl Rig {
         let mut camera = transform();
         let time = crate::tests::hold_clock(&camera.frame_clock());
         camera.drain_events().for_each(drop);
-        let camera = TestCamera { transform: camera, ends: HashMap::default(), changes: Vec::new() };
+        let camera = TestCamera { transform: camera, ends: HashMap::default(), changes: Vec::new(), released: None };
         Rig { input: GestureRecognizer::with_options(camera, options.clone()).unwrap(), now: 1000.0, time }
     }
 
@@ -1428,6 +1431,79 @@ fn a_drag_on_the_globe_turns_it_around_the_cursor() {
     );
 }
 
+// A release glides on from where its pan was held: a mouse's last position,
+// two fingers' midpoint, the platform's deltas' anchor, or its fling's.
+#[test]
+fn a_release_carries_where_its_pan_was_held() {
+    type Gesture = fn(&mut Rig);
+    let gestures: [(&str, Gesture, ScreenCoordinate); 4] = [
+        (
+            "mouse",
+            |rig| {
+                rig.down(1, PointerKind::Mouse, 400.0, 300.0);
+                for i in 1..=8 {
+                    rig.now += 16.0;
+                    rig.to(1, 400.0 + 10.0 * f64::from(i), 300.0);
+                }
+                rig.up(1, 480.0, 300.0);
+            },
+            p(480.0, 300.0),
+        ),
+        (
+            "two fingers",
+            |rig| {
+                rig.down(1, PointerKind::Touch, 300.0, 300.0);
+                rig.down(2, PointerKind::Touch, 500.0, 300.0);
+                for i in 1..=8 {
+                    rig.now += 16.0;
+                    rig.to(1, 300.0 + 10.0 * f64::from(i), 300.0 + 5.0 * f64::from(i));
+                    rig.to(2, 500.0 + 10.0 * f64::from(i), 300.0 + 5.0 * f64::from(i));
+                }
+                rig.up(1, 380.0, 340.0);
+                rig.up(2, 580.0, 340.0);
+            },
+            p(480.0, 340.0),
+        ),
+        (
+            "deltas",
+            |rig| {
+                for _ in 0..8 {
+                    rig.now += 16.0;
+                    let pan = p(10.0, 0.0);
+                    rig.send(Input::Delta {
+                        anchor: Some(p(200.0, 150.0)),
+                        discrete: false,
+                        pan,
+                        zoom: 0.0,
+                        bearing: 0.0,
+                        pitch: 0.0,
+                    });
+                }
+                assert!(rig.delta_end(None));
+            },
+            p(200.0, 150.0),
+        ),
+        (
+            "fling",
+            |rig| {
+                assert!(rig.delta_end(Some(Fling {
+                    pan: p(1000.0, 0.0),
+                    anchor: Some(p(250.0, 350.0)),
+                    ..Fling::default()
+                })));
+            },
+            p(250.0, 350.0),
+        ),
+    ];
+    for (name, gesture, held) in gestures {
+        let mut rig = Rig::new();
+        gesture(&mut rig);
+        let momentum = rig.input.camera.released.unwrap_or_else(|| panic!("{name}: no release"));
+        assert!(momentum.pan.is_some(), "{name}: no glide");
+        assert_eq!(momentum.pan_anchor, Some(held), "{name}");
+    }
+}
+
 /// A rig on the globe, centered at `latitude`.
 fn globe_rig(latitude: f64, zoom: f64, pitch: f64) -> Rig {
     let mut rig = Rig::new();
@@ -1783,7 +1859,7 @@ fn options_out_of_range_are_rejected() {
     let mut options = GestureOptions::default();
     options.axes.bearing.notches = vec![Notch { spacing: 0.0, offset: 0.0, kind: 0 }];
     assert_eq!(rig.input.set_options(options.clone()), Err(InvalidGestureOptions::Notch("bearing")));
-    let camera = TestCamera { transform: transform(), ends: HashMap::default(), changes: Vec::new() };
+    let camera = TestCamera { transform: transform(), ends: HashMap::default(), changes: Vec::new(), released: None };
     assert!(GestureRecognizer::with_options(camera, options).is_err());
 
     let mut options = GestureOptions::default();

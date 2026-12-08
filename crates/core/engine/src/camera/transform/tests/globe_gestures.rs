@@ -662,3 +662,170 @@ fn free_bearing_fling_carries_on_over_the_pole() {
         }
     }
 }
+
+/// `turns` times around a circle of `radius` px that starts and ends at
+/// `start`, its points at most `step` px apart.
+fn circles(start: ScreenCoordinate, radius: f64, turns: f64, step: f64) -> Vec<ScreenCoordinate> {
+    let steps = (turns * std::f64::consts::TAU * radius / step).ceil();
+    (0..=steps as u32)
+        .map(|i| {
+            let angle = turns * std::f64::consts::TAU * f64::from(i) / steps;
+            sc(start.x - radius + radius * angle.cos(), start.y + radius * angle.sin())
+        })
+        .collect()
+}
+
+/// The points along the lines from one corner to the next, at most `step` px
+/// apart.
+fn polyline(corners: &[ScreenCoordinate], step: f64) -> Vec<ScreenCoordinate> {
+    let mut points = vec![corners[0]];
+    for pair in corners.windows(2) {
+        let steps = ((pair[1].x - pair[0].x).hypot(pair[1].y - pair[0].y) / step).ceil();
+        points.extend((1..=steps as u32).map(|i| {
+            let t = f64::from(i) / steps;
+            sc(pair[0].x + (pair[1].x - pair[0].x) * t, pair[0].y + (pair[1].y - pair[0].y) * t)
+        }));
+    }
+    points
+}
+
+// With a free bearing, a drag that comes back to where it started brings the
+// camera back to where it was, bearing and all, around the middle of the
+// planet, over a pole and pitched; the location it grabbed stays under the
+// cursor all the way.
+#[test]
+fn free_bearing_drag_that_returns_to_its_start_returns_the_camera() {
+    struct Loop {
+        name: &'static str,
+        center: LatLng,
+        zoom: f64,
+        pitch: f64,
+        path: Vec<ScreenCoordinate>,
+    }
+    for drag in [
+        Loop {
+            name: "mid-globe",
+            center: ll(30.0, 20.0),
+            zoom: 1.5,
+            pitch: 0.0,
+            path: circles(sc(480.0, 300.0), 80.0, 2.0, 6.0),
+        },
+        Loop {
+            name: "over the pole",
+            center: ll(80.0, -100.0),
+            zoom: 1.0,
+            pitch: 0.0,
+            path: polyline(
+                &[sc(400.0, 250.0), sc(400.0, 450.0), sc(550.0, 450.0), sc(550.0, 250.0), sc(400.0, 250.0)],
+                6.0,
+            ),
+        },
+        Loop {
+            name: "pitched",
+            center: ll(40.0, 30.0),
+            zoom: 2.5,
+            pitch: 40.0,
+            path: circles(sc(460.0, 380.0), 60.0, 3.0, 6.0),
+        },
+    ] {
+        let mut transform = globe(drag.center, drag.zoom, 0.0, drag.pitch);
+        transform.set_globe_free_bearing(true);
+        let grabbed = transform.screen_coordinate_to_lat_lng(&drag.path[0], WrapMode::Wrapped).unwrap();
+        let mut latitudes = (90.0f64, -90.0f64);
+        for pair in drag.path.windows(2) {
+            let offset = sc(pair[1].x - pair[0].x, pair[1].y - pair[0].y);
+            transform.move_by_with_anchor(&offset, Some(pair[1]), &AnimationOptions::default()).unwrap();
+            let point = transform.lat_lng_to_screen_coordinate(&grabbed);
+            let slip = (point.x - pair[1].x).hypot(point.y - pair[1].y);
+            assert!(slip < 1e-6, "{}: {slip} px", drag.name);
+            let latitude = transform.view().center(WrapMode::Wrapped).latitude();
+            latitudes = (latitudes.0.min(latitude), latitudes.1.max(latitude));
+        }
+        let name = drag.name;
+        if name == "over the pole" {
+            assert!(latitudes.1 > 89.0, "{name}: {latitudes:?}");
+        }
+        let center = transform.view().center(WrapMode::Wrapped);
+        assert_abs_diff_eq!(drag.center.latitude(), center.latitude(), epsilon = 1e-6);
+        assert_abs_diff_eq!(
+            0.0,
+            VerticalPerspectiveProjection::difference_of_angles_degrees(drag.center.longitude(), center.longitude()),
+            epsilon = 1e-6
+        );
+        assert_abs_diff_eq!(0.0, mln_style::math::rad2deg(transform.view().angle()), epsilon = 1e-6);
+        assert_abs_diff_eq!(drag.zoom, transform.view().zoom(), epsilon = 1e-6);
+    }
+}
+
+// With a free bearing, a glide turns the planet about the axis that a drag at
+// the point the pan held turns it about, not one for a drag at the view's
+// center: the location on that axis stays where it is while the rest of the
+// planet turns.
+#[test]
+fn free_bearing_glide_turns_about_the_axis_of_the_drag_it_carries_on() {
+    for (anchor, velocity) in [(sc(530.0, 300.0), sc(0.0, 600.0)), (sc(450.0, 250.0), sc(400.0, 300.0))] {
+        let mut transform = globe(ll(20.0, 0.0), 1.0, 0.0, 0.0);
+        transform.set_globe_free_bearing(true);
+        // The axis of a drag at the anchor, across a pixel in the glide's
+        // direction, and the end of it the camera sees.
+        let speed = velocity.x.hypot(velocity.y);
+        let surface = |dt: f64| {
+            let point = sc(anchor.x + velocity.x / speed * dt, 600.0 - (anchor.y + velocity.y / speed * dt));
+            VerticalPerspectiveProjection::screen_coordinate_to_surface(transform.state().view(), &point, 0.0)
+        };
+        let axis = surface(-0.5).cross(surface(0.5)).normalize();
+        let pole = [axis, -axis]
+            .into_iter()
+            .map(|end| VerticalPerspectiveProjection::surface_vector_to_lat_lng(end).unwrap())
+            .find(|pole| !transform.is_location_occluded(pole))
+            .unwrap();
+        let pole_before = transform.lat_lng_to_screen_coordinate(&pole);
+        let grabbed = transform.screen_coordinate_to_lat_lng(&anchor, WrapMode::Wrapped).unwrap();
+
+        let momentum = CameraMomentum {
+            pan: Some(glide(velocity, MomentumDecay::DEFAULT)),
+            pan_anchor: Some(anchor),
+            ..CameraMomentum::default()
+        };
+        let begin = start_clock(&mut transform);
+        transform.start_momentum(&momentum, &AnimationOptions::default());
+        transform.update_transitions(Some(begin + Duration::from_secs(3)));
+        assert!(!transform.in_transition());
+
+        let pole_after = transform.lat_lng_to_screen_coordinate(&pole);
+        let moved = transform.lat_lng_to_screen_coordinate(&grabbed);
+        assert!((moved.x - anchor.x).hypot(moved.y - anchor.y) > 20.0, "{anchor:?}: {moved:?}");
+        assert_abs_diff_eq!(pole_before.x, pole_after.x, epsilon = 1e-6);
+        assert_abs_diff_eq!(pole_before.y, pole_after.y, epsilon = 1e-6);
+    }
+}
+
+// With a free bearing, a glide north over the pole turns the planet on over
+// it and down the far side, the bearing turning round, rather than stopping
+// on the pole or spinning around it.
+#[test]
+fn free_bearing_glide_carries_on_over_the_pole() {
+    let mut transform = globe(ll(80.0, -100.0), 1.0, 0.0, 0.0);
+    transform.set_globe_free_bearing(true);
+    let start = VerticalPerspectiveProjection::surface_vector(&transform.view().center(WrapMode::Wrapped));
+    let momentum = CameraMomentum {
+        pan: Some(glide(sc(0.0, 3000.0), MomentumDecay::DEFAULT)),
+        pan_anchor: Some(sc(400.0, 300.0)),
+        ..CameraMomentum::default()
+    };
+    let begin = start_clock(&mut transform);
+    transform.start_momentum(&momentum, &AnimationOptions::default());
+    let mut previous = 0.0;
+    for frame in 1..=200 {
+        transform.update_transitions(Some(begin + Duration::from_millis(16 * frame)));
+        let center = VerticalPerspectiveProjection::surface_vector(&transform.view().center(WrapMode::Wrapped));
+        let distance = start.dot(center).clamp(-1.0, 1.0).acos();
+        assert!(distance >= previous - 1e-9, "frame {frame}");
+        previous = distance;
+    }
+    assert!(!transform.in_transition());
+    let center = transform.view().center(WrapMode::Wrapped);
+    assert!(center.latitude() < 80.0, "{center:?}");
+    assert_abs_diff_eq!(80.0, center.longitude(), epsilon = 1e-6);
+    assert_abs_diff_eq!(180.0, mln_style::math::rad2deg(transform.view().angle()).abs(), epsilon = 1e-6);
+}

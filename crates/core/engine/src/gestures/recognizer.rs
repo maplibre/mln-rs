@@ -137,6 +137,8 @@ struct Step {
     zoom: f64,
     bearing: f64,
     pitch: f64,
+    /// The screen point the pan holds.
+    pan_around: Option<DVec2>,
     zoom_around: Option<DVec2>,
     bearing_around: Option<DVec2>,
     pitch_around: Option<DVec2>,
@@ -149,6 +151,7 @@ struct Release {
     zoom: Option<f64>,
     bearing: Option<f64>,
     pitch: Option<f64>,
+    pan_anchor: Option<DVec2>,
     zoom_anchor: Option<DVec2>,
     bearing_anchor: Option<DVec2>,
     pitch_anchor: Option<DVec2>,
@@ -164,6 +167,7 @@ struct Tracking {
     pitch: f64,
     /// Pan x and y, zoom, bearing, pitch.
     trackers: [VelocityTracker; 5],
+    pan_anchor: Option<DVec2>,
     zoom_anchor: Option<DVec2>,
     bearing_anchor: Option<DVec2>,
     pitch_anchor: Option<DVec2>,
@@ -187,6 +191,9 @@ impl Tracking {
         self.zoom += step.zoom;
         self.bearing += step.bearing;
         self.pitch += step.pitch;
+        if step.pan != DVec2::ZERO {
+            self.pan_anchor = step.pan_around;
+        }
         if step.zoom != 0.0 {
             self.zoom_anchor = step.zoom_around;
         }
@@ -225,6 +232,7 @@ impl Tracking {
             zoom: some(zoom),
             bearing: some(bearing),
             pitch: some(pitch),
+            pan_anchor: self.pan_anchor,
             zoom_anchor: self.zoom_anchor,
             bearing_anchor: self.bearing_anchor,
             pitch_anchor: self.pitch_anchor,
@@ -237,6 +245,7 @@ impl Tracking {
         {
             if release.pan.is_none() {
                 release.pan = staged.pan;
+                release.pan_anchor = staged.pan_anchor;
             }
             if release.zoom.is_none() {
                 release.zoom = staged.zoom;
@@ -295,6 +304,7 @@ impl Release {
         };
         CameraMomentum {
             pan,
+            pan_anchor: self.pan_anchor.map(to_screen),
             zoom: scalar(&options.axes.zoom, self.zoom, self.zoom_anchor, caught.zoom),
             bearing: scalar(&options.axes.bearing, self.bearing, self.bearing_anchor, caught.bearing),
             pitch: scalar(&options.axes.pitch, self.pitch, self.pitch_anchor, caught.pitch),
@@ -1234,7 +1244,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                     anchor: Some(to_screen(to)),
                     ..CameraDelta::default()
                 };
-                let step = Step { pan: delta, ..Step::default() };
+                let step = Step { pan: delta, pan_around: Some(to), ..Step::default() };
                 Some((camera, step))
             }
             _ => None,
@@ -1379,8 +1389,18 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             });
         }
         pinch.tap = false;
-        self.tracking
-            .record(now, Step { pan, zoom, bearing, zoom_around, bearing_around: rotate_around, ..Step::default() });
+        self.tracking.record(
+            now,
+            Step {
+                pan,
+                zoom,
+                bearing,
+                pan_around: Some(mid),
+                zoom_around,
+                bearing_around: rotate_around,
+                ..Step::default()
+            },
+        );
     }
 
     fn up(&mut self, id: u32, position: Option<DVec2>, now: f64) -> bool {
@@ -1673,6 +1693,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                     zoom,
                     bearing,
                     pitch,
+                    pan_around: anchor,
                     zoom_around: anchor,
                     bearing_around: anchor,
                     pitch_around: anchor,
@@ -1723,6 +1744,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             zoom: part(axes.zoom.enabled, fling.zoom),
             bearing: part(axes.bearing.enabled, fling.bearing),
             pitch: part(axes.pitch.enabled, fling.pitch),
+            pan_anchor: anchor,
             zoom_anchor: anchor,
             bearing_anchor: anchor,
             pitch_anchor: anchor,

@@ -122,6 +122,24 @@ pub struct CenterAndBearing {
     pub(crate) bearing: f64,
 }
 
+/// Where a drag with the bearing free grabbed the planet: the view as the
+/// drag started and the direction of the point it grabbed, on the sphere the
+/// drag holds ([`VerticalPerspectiveProjection::trackball_drag`]).
+#[derive(Clone, Debug)]
+pub(crate) struct TrackballHold {
+    start: Box<View>,
+    grabbed: DVec3,
+}
+
+/// A turn of the planet about one axis, as a drag with the bearing free
+/// makes it: `axis` is a unit vector in the planet's frame, and the planet
+/// turns `radians_per_pixel` for each pixel of screen travel.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GlobeTurn {
+    axis: DVec3,
+    pub(crate) radians_per_pixel: f64,
+}
+
 // How a zoom around a point near the horizon eases from the exact solution
 // to the damped one.
 const RAY_SURFACE_DISTANCE_FOR_SLOWING_START: f64 = 0.3;
@@ -631,6 +649,78 @@ impl VerticalPerspectiveProjection {
         )
     }
 
+    /// Grabs the planet under `point` (y up), on the sphere `height` meters
+    /// above sea level, for [`Self::trackball_drag`].
+    #[must_use]
+    pub(crate) fn trackball_grab(view: &View, point: &ScreenCoordinate, height: f64) -> TrackballHold {
+        TrackballHold { start: Box::new(view.clone()), grabbed: pan_surface_vector(view, point, height) }
+    }
+
+    /// The camera that brings the point `hold` grabbed under `point` (y up),
+    /// on the sphere `height` meters above sea level, in one turn from the
+    /// view the drag started with, the bearing carried along. The camera
+    /// depends only on where the cursor is, not on the path it took there,
+    /// so a drag that returns to where it started returns the camera too,
+    /// which steps of [`Self::drag_camera`] don't: each turns the view a
+    /// little about its own axis. `None` where the hold ends and the drag
+    /// goes on step by step: with `point` off the planet, or so far round
+    /// from the grabbed point that the axis of the turn between them is
+    /// ill-conditioned. The longitude stays unwrapped around `near`, the
+    /// latitude is not yet constrained.
+    #[must_use]
+    pub(crate) fn trackball_drag(
+        hold: &TrackballHold,
+        point: &ScreenCoordinate,
+        height: f64,
+        near: &LatLng,
+    ) -> Option<CenterAndBearing> {
+        if !Self::screen_coordinate_hits_globe(&hold.start, point, height) {
+            return None;
+        }
+        let to = pan_surface_vector(&hold.start, point, height);
+        if hold.grabbed.dot(to) < TRACKBALL_MIN_COS {
+            return None;
+        }
+        Some(center_and_bearing(turned(camera_orientation(&hold.start), hold.grabbed, to), near))
+    }
+
+    /// The turn a drag with the bearing free makes at `point` (y up) as it
+    /// moves in the unit direction `direction` (y up), on the sphere
+    /// `height` meters above sea level, where [`Self::drag_camera`] would
+    /// grab it: at `point` while it is on the planet, and at the padded
+    /// view's center otherwise or without one. Near the planet's edge, where
+    /// a pixel turns it several times as far as at the center, the rate is
+    /// capped at `FLING_MAX_GAIN` times the center's. `None` where a drag
+    /// doesn't turn the planet.
+    #[must_use]
+    pub(crate) fn drag_turn(
+        view: &View,
+        point: Option<&ScreenCoordinate>,
+        direction: &ScreenCoordinate,
+        height: f64,
+    ) -> Option<GlobeTurn> {
+        let size = view.size();
+        let view_center = view.padding().center_in(size);
+        let at_center =
+            turn_at(view, &Point::new(view_center.x, f64::from(size.height) - view_center.y), direction, height)?;
+        let Some(point) = point.filter(|point| Self::screen_coordinate_hits_globe(view, point, height)) else {
+            return Some(at_center);
+        };
+        let at_point = turn_at(view, point, direction, height)?;
+        Some(GlobeTurn {
+            axis: at_point.axis,
+            radians_per_pixel: at_point.radians_per_pixel.min(FLING_MAX_GAIN * at_center.radians_per_pixel),
+        })
+    }
+
+    /// The camera after `turn` turns the planet by `angle` radians, the
+    /// bearing carried along. The longitude stays unwrapped around the
+    /// current center, the latitude is not yet constrained.
+    #[must_use]
+    pub(crate) fn turn_camera(view: &View, turn: &GlobeTurn, angle: f64) -> CenterAndBearing {
+        center_and_bearing(camera_orientation(view) * rotation(turn.axis, angle), &view.center(WrapMode::Unwrapped))
+    }
+
     /// Where a fling of `offset` pixels (y up) ends with the bearing free:
     /// the planet turns about the axis a drag in that direction at `center`
     /// (y up) turns it about, by a pan's degrees per pixel at the center's
@@ -828,6 +918,32 @@ const PAN_MAX_ANGLE: f64 = PI * 0.98;
 /// The most a held location may turn the center per pixel, relative to a
 /// location at the center, before the drag stops holding it exactly.
 const DRAG_HOLD_MAX_GAIN: f64 = 2.5;
+
+/// The cosine of the widest angle, about 154°, between the point a drag
+/// with the bearing free grabbed and the point under the cursor at which
+/// the drag still turns the planet from its start. Nearer half a turn, the
+/// two points are nearly opposite and the axis of the turn between them
+/// swings with every pixel.
+const TRACKBALL_MIN_COS: f64 = -0.9;
+
+/// The most a fling with the bearing free turns the planet per pixel,
+/// relative to a drag at the view's center. Near the planet's edge a pixel
+/// turns it ever farther, and a flick there would send it spinning.
+const FLING_MAX_GAIN: f64 = 2.5;
+
+/// The turn of a drag at `point` (y up) that moves in the unit direction
+/// `direction` (y up), on the sphere `height` meters above sea level,
+/// measured across one pixel centered on `point`.
+fn turn_at(view: &View, point: &ScreenCoordinate, direction: &ScreenCoordinate, height: f64) -> Option<GlobeTurn> {
+    let half = Point::new(direction.x / 2.0, direction.y / 2.0);
+    let from = pan_surface_vector(view, &Point::new(point.x - half.x, point.y - half.y), height);
+    let to = pan_surface_vector(view, &Point::new(point.x + half.x, point.y + half.y), height);
+    let axis = from.cross(to);
+    let length = axis.length();
+    let radians_per_pixel = from.dot(to).clamp(-1.0, 1.0).acos();
+    (length > 0.0 && length.is_finite() && radians_per_pixel > 0.0)
+        .then(|| GlobeTurn { axis: axis / length, radians_per_pixel })
+}
 
 /// The rotation by `-longitude` about x, then `-latitude` about y, then
 /// `bearing_degrees` (the view's angle with the sign flipped) about z.

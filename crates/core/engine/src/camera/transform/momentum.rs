@@ -10,13 +10,15 @@ use mln_style::unitbezier::UnitBezier;
 
 use super::anchor::sees_plane;
 use super::transition::Transition;
-use super::{BEARING, CENTER, PITCH, Transform, TransformEvent, ZOOM, nanos_from_secs};
+use super::{BEARING, CENTER, PITCH, Transform, TransformEvent, ZOOM, flip_y, nanos_from_secs};
+use crate::camera::vertical_perspective_projection::GlobeTurn;
 use crate::camera::{
     AnchoredMomentum, AnimationOptions, CameraMomentum, CameraOptions, CameraVelocity, MomentumDecay,
     MomentumDecayModel, MomentumEasing, MomentumGlide, MomentumSnap, TransformState, TransitionOutcome,
     VerticalPerspectiveProjection,
 };
 use crate::geo::ScreenCoordinate;
+use crate::geo::projection::Projection;
 use crate::log_target;
 use crate::map::events::{CameraChange, CameraChangeMode, CameraChangeSource, CameraParts};
 
@@ -175,12 +177,22 @@ fn scalar_momentum(momentum: &CameraMomentum, part: usize) -> &AnchoredMomentum 
     }
 }
 
+/// A pan glide on the globe with the bearing free: the turn of the drag it
+/// carries on, and the planet's radius on screen in pixels at release.
+#[derive(Clone, Copy)]
+struct GlideTurn {
+    turn: GlobeTurn,
+    radius: f64,
+}
+
 /// A momentum under way.
 pub(super) struct MomentumState {
     options: CameraMomentum,
     /// The pan's distance, with its direction.
     pan_total: ScreenCoordinate,
     pan: MomentumPart,
+    /// The turn the pan glides with on the globe with the bearing free.
+    pan_turn: Option<GlideTurn>,
     /// The zoom, bearing and pitch parts, and each one's signed distance.
     scalars: [MomentumPart; 3],
     scalar_totals: [f64; 3],
@@ -298,6 +310,7 @@ impl Transform {
             options: *options,
             pan_total: ScreenCoordinate::new(0.0, 0.0),
             pan: MomentumPart::default(),
+            pan_turn: None,
             scalars: [MomentumPart::default(); 3],
             scalar_totals: [0.0; 3],
             replaced: false,
@@ -310,8 +323,11 @@ impl Transform {
         let mut settling_parts = CameraParts::default();
         let mut motion = Duration::ZERO;
         if let Some((glide, total)) = options.pan.as_ref().and_then(GlidePlan::pan) {
-            momentum.pan = MomentumPart { fields: CENTER, glide, moving: true, ..Default::default() };
-            moving |= CENTER;
+            // A turn carries the bearing along.
+            momentum.pan_turn = self.glide_turn(options.pan_anchor, &total);
+            let fields = if momentum.pan_turn.is_some() { CENTER | BEARING } else { CENTER };
+            momentum.pan = MomentumPart { fields, glide, moving: true, ..Default::default() };
+            moving |= fields;
             moving_parts.pan = true;
             motion = glide.duration;
             momentum.pan_total = total;
@@ -458,7 +474,13 @@ impl Transform {
         let fraction = advance(&mut momentum.pan);
         if fraction != 0.0 {
             let total = momentum.pan_total;
-            if !self.step_pan(ScreenCoordinate::new(total.x * fraction, total.y * fraction)) {
+            let moved = match momentum.pan_turn {
+                Some(turn) if self.globe_on_screen() => {
+                    self.step_glide_turn(&turn, momentum.pan.glide.distance * fraction)
+                }
+                _ => self.step_pan(ScreenCoordinate::new(total.x * fraction, total.y * fraction)),
+            };
+            if !moved {
                 momentum.pan.moving = false;
             }
         }
@@ -593,11 +615,53 @@ impl Transform {
         self.view().center(WrapMode::Unwrapped) != before
     }
 
+    /// The turn a pan glide of `total` pixels takes on the globe with the
+    /// bearing free: the turn of a drag at `anchor` in the glide's direction
+    /// ([`VerticalPerspectiveProjection::drag_turn`]), on the sphere at the
+    /// height of the ground under it. `None` elsewhere, where the glide pans
+    /// step by step.
+    fn glide_turn(&self, anchor: Option<ScreenCoordinate>, total: &ScreenCoordinate) -> Option<GlideTurn> {
+        let view = self.view();
+        let length = total.x.hypot(total.y);
+        if !self.globe_on_screen() || !view.globe_free_bearing() || length.is_nan() || length <= 0.0 {
+            return None;
+        }
+        let height = anchor.map_or(view.center_altitude(), |anchor| self.anchor_height(&anchor, &anchor));
+        let turn = VerticalPerspectiveProjection::drag_turn(
+            view,
+            anchor.map(|anchor| flip_y(view, &anchor)).as_ref(),
+            &ScreenCoordinate::new(total.x / length, -total.y / length),
+            height,
+        )?;
+        Some(GlideTurn { turn, radius: self.globe_radius_pixels() })
+    }
+
+    /// The planet's radius on screen, in pixels.
+    fn globe_radius_pixels(&self) -> f64 {
+        VerticalPerspectiveProjection::globe_radius_pixels(
+            Projection::world_size(self.view().scale()),
+            self.view().center(WrapMode::Unwrapped).latitude(),
+        )
+    }
+
+    /// Turns the planet by `turn` for `pixels` of a pan glide. A zoom
+    /// alongside changes the planet's size on screen, and the turn's rate
+    /// with it, so the surface keeps its speed on screen.
+    fn step_glide_turn(&mut self, turn: &GlideTurn, pixels: f64) -> bool {
+        let angle = pixels * turn.turn.radians_per_pixel * turn.radius / self.globe_radius_pixels();
+        if !angle.is_finite() {
+            return false;
+        }
+        let before = (self.view().center(WrapMode::Unwrapped), self.view().angle());
+        let camera = VerticalPerspectiveProjection::turn_camera(self.state.view(), &turn.turn, angle);
+        self.set_globe_center_and_bearing(&camera.center, Some(camera.bearing));
+        (self.view().center(WrapMode::Unwrapped), self.view().angle()) != before
+    }
+
     /// One pan step on the globe, as a drag around the view center
     /// ([`Self::move_by_with_anchor`] without an anchor) makes it: the
     /// planet turns, on the sphere at the center's altitude, the bearing too
-    /// when it is free, and the zoom keeps the planet's size as the latitude
-    /// changes.
+    /// when it is free.
     fn step_globe_pan(&mut self, step: &ScreenCoordinate) {
         let view = self.state.view();
         let size = view.size();
@@ -611,7 +675,14 @@ impl Transform {
         } else {
             (VerticalPerspectiveProjection::drag_center(view, &grab, &pan_delta, height), None)
         };
-        let center = self.state.constrained_center(&center, self.view().zoom());
+        self.set_globe_center_and_bearing(&center, bearing);
+    }
+
+    /// Moves the globe's center to `center`, as far as the limits let it, and
+    /// turns the bearing to `bearing` if one is given; the zoom keeps the
+    /// planet's size as the latitude changes.
+    fn set_globe_center_and_bearing(&mut self, center: &LatLng, bearing: Option<f64>) {
+        let center = self.state.constrained_center(center, self.view().zoom());
         let zoom = self.view().zoom()
             + VerticalPerspectiveProjection::zoom_adjustment(
                 self.view().center(WrapMode::Wrapped).latitude(),
