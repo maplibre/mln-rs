@@ -180,8 +180,11 @@ impl Transform {
     fn gesture_phase_before(&mut self, phase: GesturePhase) {
         if phase != GesturePhase::None && (phase == GesturePhase::Begin || !self.gesture.active) {
             self.gesture = GestureState { serial: self.gesture.serial.wrapping_add(1), ..GestureState::default() };
-            // A new gesture grabs the globe anew, even where the last one let go.
-            self.globe_drag_hold = None;
+            // A new gesture with the bearing free turns the globe from its own
+            // start, even where the last one let go.
+            if self.globe_drag_hold.as_ref().is_some_and(|hold| matches!(hold.grip, super::GlobeGrip::Trackball(_))) {
+                self.globe_drag_hold = None;
+            }
         }
         if phase == GesturePhase::Begin {
             self.cancel_transitions();
