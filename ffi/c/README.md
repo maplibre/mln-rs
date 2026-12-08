@@ -129,34 +129,38 @@ handle.
 
 ```c
 typedef uint64_t mln_style_expression MLN_BINDING(
-  "kind=handle;release=mln_style_expression_release"
+  "kind=handle;dispose=mln_handle_dispose"
 );
 typedef uint64_t mln_map MLN_BINDING(
-  "kind=handle;release=mln_map_release;dispose=mln_map_dispose"
+  "kind=handle;release=mln_map_release;dispose=mln_handle_dispose"
 );
 
 // A create function writes the handle to an output that must hold the null
 // handle on entry.
 mln_style_expression expression = MLN_HANDLE_NULL;
 mln_style_expression_create(json, NULL, &expression, NULL);
-mln_style_expression_release(expression);
+mln_handle_dispose(expression, NULL);
 ```
 
-Most handles are freed right away, so they have one teardown function,
-`void _release(handle)`. Some handles can't be freed until other work finishes,
-such as a runtime that has to wait for its maps to retire, or a map that owns an
-attached render target (`mln_map_attach_target` / `mln_map_detach_target`).
-These have two:
+Every handle is freed by one function,
+`mln_handle_dispose(handle, out_diagnostic)`, which takes a handle of any kind.
+It frees the state right away, or accepts the handle in any state and finishes
+teardown in the background, so it suits destructors and finalizers, which can't
+wait or handle errors. Disposing of the null handle, or of a handle that was
+released or disposed of already, does nothing.
 
-- `_release(handle, completion)` is for an orderly shutdown. It rejects a handle
-  that isn't ready, such as a runtime that still has maps, and the completion
-  runs once teardown finishes.
-- `_dispose(handle)` is for destructors and finalizers, which can't wait or
-  handle errors. It accepts the handle in any state and finishes teardown in the
-  background.
+Some handles also have an orderly teardown, `_release`, for state that can't be
+freed until other work finishes, such as a runtime that has to wait for its maps
+to retire, or a map that owns an attached render target (`mln_map_attach_target`
+/ `mln_map_detach_target`). `_release(handle, completion)` rejects a handle that
+isn't ready, such as a runtime that still has maps, and the completion runs once
+teardown finishes. An acquired frame's `mln_acquired_frame_release()` takes the
+GPU work to wait for instead of a completion.
 
-Bindings name these `release` and `dispose` in their own case, such as
-`ReleaseAsync` and `Dispose` in .NET, and have no other name for either.
+Each handle type names its functions in its annotation: `dispose=` always, and
+`release=` when it has one. Bindings name these `release` and `dispose` in their
+own case, such as `ReleaseAsync` and `Dispose` in .NET, and have no other name
+for either.
 
 ### Types that may grow
 
@@ -379,8 +383,8 @@ MLN_API mln_status mln_map_remove_style_source(
 /**
  * Reports that the library no longer needs a resource request.
  *
- * The request no longer accepts an answer, so stop working on it and release
- * it.
+ * The request no longer accepts an answer, so stop working on it and dispose
+ * of it.
  *
  * Lifetimes:
  * The callback borrows `handle` from its owner.

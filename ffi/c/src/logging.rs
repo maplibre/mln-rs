@@ -391,7 +391,8 @@ pub(crate) unsafe extern "C" fn mln_log_set_callback(
 ) -> mln_status {
     export!(out_diagnostic, {
         if handler.is_null() {
-            return Err(Error::invalid_argument("log handler must not be null"));
+            replace(None);
+            return Ok(());
         }
         // SAFETY: the caller's contract.
         let handler = unsafe { abi::read_sized(handler) }?;
@@ -405,19 +406,6 @@ pub(crate) unsafe extern "C" fn mln_log_set_callback(
         // Before the log thread can call the host.
         crate::process_exit::watch();
         replace(Some(Handler { callback, registration, platform_severities: handler.platform_severities }));
-        Ok(())
-    })
-}
-
-/// `mln_log_clear_callback()`.
-///
-/// # Safety
-///
-/// `out_diagnostic` is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_log_clear_callback(out_diagnostic: *mut mln_diagnostic) -> mln_status {
-    export!(out_diagnostic, {
-        replace(None);
         Ok(())
     })
 }
@@ -449,7 +437,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::generated::types::{MLN_LOG_SEVERITY_FLAG_ERROR, MLN_LOG_SEVERITY_FLAG_INFO, MLN_STATUS_OK};
-    use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_release};
+    use crate::gpu_device::mln_gpu_device_create;
 
     const NULL_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
 
@@ -468,7 +456,7 @@ pub(crate) mod tests {
         fn drop(&mut self) {
             // SAFETY: null diagnostics.
             unsafe {
-                mln_log_clear_callback(NULL_DIAGNOSTIC);
+                mln_log_set_callback(core::ptr::null(), NULL_DIAGNOSTIC);
                 mln_log_set_async_severity_mask(MLN_LOG_SEVERITY_FLAG_DEFAULT, NULL_DIAGNOSTIC);
             }
         }
@@ -547,7 +535,7 @@ pub(crate) mod tests {
 
     fn clear() -> mln_status {
         // SAFETY: a null diagnostic.
-        unsafe { mln_log_clear_callback(NULL_DIAGNOSTIC) }
+        unsafe { mln_log_set_callback(core::ptr::null(), NULL_DIAGNOSTIC) }
     }
 
     #[test]
@@ -759,7 +747,7 @@ pub(crate) mod tests {
             eprintln!("skipped: no GPU device");
             return;
         }
-        mln_gpu_device_release(device);
+        crate::base::tests::dispose(device);
         // Other tests' devices log on their own threads.
         let here = std::thread::current().id();
         let records: Vec<_> = probe.records().into_iter().filter(|seen| seen.thread == here).collect();

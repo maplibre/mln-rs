@@ -36,7 +36,7 @@ static mln_render_frame_result render_frame(
   const mln_render_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   TEST_ASSERT_EQUAL_UINT32(sizeof(mln_map_view), result.view.size);
   return result;
@@ -54,7 +54,7 @@ static mln_render_frame_result render_update(
   const mln_render_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   return result;
 }
@@ -71,7 +71,7 @@ static mln_screen_point pixel_for(
   MLN_TEST_OK(
     mln_map_projection_pixel_for_lat_lng(projection, coordinate, &point, NULL)
   );
-  mln_map_projection_release(projection);
+  mln_handle_dispose(projection, NULL);
   return point;
 }
 
@@ -209,7 +209,7 @@ static void expect_matches(
   MLN_TEST_OK(mln_map_projection_lat_lng_for_pixel_unwrapped(
     projection, drawn, &unwrapped, NULL
   ));
-  mln_map_projection_release(projection);
+  mln_handle_dispose(projection, NULL);
   const double pixel = degrees(1.0, row->zoom);
   TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(
     pixel, visible_dot.longitude, unwrapped.longitude, row->label
@@ -306,7 +306,7 @@ static void a_frame_view_places_coordinates_where_the_frame_drew_them(void) {
     mln_test_render_wait_for_results(&fixture);
   const mln_render_frame_result unchanged =
     mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_NO_UPDATE, unchanged.disposition);
   TEST_ASSERT_EQUAL_UINT32(0, unchanged.view.size);
 

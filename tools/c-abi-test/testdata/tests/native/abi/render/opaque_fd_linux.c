@@ -94,18 +94,7 @@ static mln_opaque_fd_frame frame_memory(
     mln_acquired_frame_get_opaque_fd(frame, &memory, MLN_TEST_DIAGNOSTIC)
   );
   const mln_acquired_frame_info info = mln_test_frame_info(frame);
-  uint32_t width = 0;
-  uint32_t height = 0;
-  MLN_TEST_OK(mln_logical_extent_physical_size(
-    (mln_logical_extent){
-      .width = logical_width,
-      .height = logical_height,
-      .scale_factor = info.scale_factor,
-    },
-    &width, &height, MLN_TEST_DIAGNOSTIC
-  ));
-  TEST_ASSERT_EQUAL_UINT32(width, info.width);
-  TEST_ASSERT_EQUAL_UINT32(height, info.height);
+  mln_test_expect_physical_size(&info, logical_width, logical_height);
   TEST_ASSERT_EQUAL_UINT32(vulkan_rgba8, memory.format);
   TEST_ASSERT_TRUE(
     memory.allocation_size >= (uint64_t)info.width * info.height * 4
@@ -191,7 +180,7 @@ static void a_frame_renders_into_memory_that_the_host_imports(void) {
   }
   release_frame(&frame);
   release_session(&fixture);
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   destroy_map_and_runtime(map, runtime);
 }
 
@@ -236,7 +225,7 @@ static void a_resize_keeps_the_memory_of_a_held_frame(void) {
   release_frame(&next);
   release_frame(&held);
   release_session(&fixture);
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   destroy_map_and_runtime(map, runtime);
 }
 
@@ -287,7 +276,7 @@ static void a_ring_that_keeps_depth_shares_its_frames_depth(void) {
   attach_keep_depth = false;
   release_frame(&frame);
   release_session(&fixture);
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   destroy_map_and_runtime(map, runtime);
 }
 

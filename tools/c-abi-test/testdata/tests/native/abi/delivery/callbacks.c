@@ -33,7 +33,7 @@ static void record_fetch(
   if (held_tile_request_count < mln_test_max_calls) {
     held_tile_requests[held_tile_request_count++] = request;
   } else {
-    mln_tile_request_release(request);
+    mln_handle_dispose(request, NULL);
   }
   record_tile_call('f', user_data, info->source_id, info->tile_id);
 }
@@ -158,13 +158,13 @@ static void a_plugin_source_runs_its_fetches_and_cancels_then_its_release(
     builder, &source_options, &handler, NULL
   ));
   MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
-  mln_registry_builder_release(builder);
+  mln_handle_dispose(builder, NULL);
 
   mln_runtime runtime = mln_test_create_runtime_with_options((mln_runtime_options){
     .size = sizeof(mln_runtime_options),
     .registry = registry,
   });
-  mln_registry_release(registry);
+  mln_handle_dispose(registry, NULL);
   mln_map map = mln_test_create_map(runtime);
   mln_test_load_style_and_wait(map, mln_test_background_style_json);
 
@@ -214,7 +214,7 @@ static void a_plugin_source_runs_its_fetches_and_cancels_then_its_release(
     map, MLN_BUFFER_LITERAL("queued"), &completion.descriptor, NULL
   ));
   for (size_t index = 0; index < held_tile_request_count; index += 1) {
-    mln_tile_request_release(held_tile_requests[index]);
+    mln_handle_dispose(held_tile_requests[index], NULL);
   }
   held_tile_request_count = 0;
   mln_test_destroy_map(map);
@@ -297,9 +297,9 @@ static void a_request_cancel_handler_runs_its_cancel_then_its_release(void) {
   TEST_ASSERT_EQUAL_UINT64(handle, seen_requests[1]);
   TEST_ASSERT_EQUAL_CHAR('r', mln_test_call_at(2)->kind);
   TEST_ASSERT_EQUAL_PTR(&token, mln_test_call_at(2)->user_data);
-  mln_resource_request_release(handle);
+  mln_handle_dispose(handle, NULL);
 
-  MLN_TEST_OK(mln_test_clear_resource_provider(runtime));
+  MLN_TEST_OK(mln_test_set_resource_provider(runtime, NULL));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
   mln_test_delivery_queue_release(&queue);

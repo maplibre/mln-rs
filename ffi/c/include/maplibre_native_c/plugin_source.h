@@ -35,15 +35,6 @@ typedef enum mln_plugin_source_kind : uint32_t {
   MLN_PLUGIN_SOURCE_KIND_RASTER_DEM = 3,
 } mln_plugin_source_kind;
 
-/**
- * Whether a plugin source counts tile rows from the north (XYZ) or the south
- * (TMS).
- */
-typedef enum mln_plugin_tile_scheme : uint32_t {
-  MLN_PLUGIN_TILE_SCHEME_XYZ = 0,
-  MLN_PLUGIN_TILE_SCHEME_TMS = 1,
-} mln_plugin_tile_scheme;
-
 /** How urgently the map needs a tile. */
 typedef enum mln_plugin_tile_necessity : uint32_t {
   MLN_PLUGIN_TILE_NECESSITY_REQUIRED = 0,
@@ -194,8 +185,8 @@ typedef struct mln_plugin_source_type_options {
    */
   uint32_t tile_size
     MLN_BINDING("mask=fields;bit=MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE");
-  /** Default tile row scheme (default MLN_PLUGIN_TILE_SCHEME_XYZ). */
-  mln_plugin_tile_scheme scheme
+  /** Default tile row scheme (default MLN_STYLE_TILE_SCHEME_XYZ). */
+  mln_style_tile_scheme scheme
     MLN_BINDING("mask=fields;bit=MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME");
   /** Default geographic bounds covering this source's tiles. */
   mln_lat_lng_bounds bounds
@@ -393,11 +384,6 @@ MLN_API mln_status mln_tile_request_deliver(
   mln_tile_request request, const mln_plugin_tile_response* response,
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
-
-/**
- * Releases a tile request without answering it, failing the tile load.
- */
-MLN_API void mln_tile_request_release(mln_tile_request request) MLN_NOEXCEPT;
 
 /**
  * Makes a plugin source ask for a tile again when the map needs it.

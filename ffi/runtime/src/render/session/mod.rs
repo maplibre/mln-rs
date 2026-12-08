@@ -465,11 +465,6 @@ impl Map {
         self.target_operation(Worker::clear_data)
     }
 
-    /// Logs the attached renderer's sources and tiles.
-    pub fn dump_render_debug_logs(&self) -> Result<Completion<()>, Error> {
-        self.target_operation(|worker, _| worker.dump_debug_logs())
-    }
-
     /// Reads back the pixels of the last frame rendered on an offscreen target.
     pub fn read_texture(&self) -> Result<Completion<PremultipliedImage>, Error> {
         let shared = self.require_target()?;

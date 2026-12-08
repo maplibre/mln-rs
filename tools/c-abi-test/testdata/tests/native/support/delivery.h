@@ -71,7 +71,7 @@ static inline void mln_test_delivery_queue_create(
 static inline void mln_test_delivery_queue_release(
   mln_test_delivery_queue* queue
 ) {
-  mln_delivery_queue_release(queue->handle);
+  mln_handle_dispose(queue->handle, NULL);
   TEST_ASSERT_TRUE(mln_test_wait_for_count(&queue->wake_releases, 1));
 }
 

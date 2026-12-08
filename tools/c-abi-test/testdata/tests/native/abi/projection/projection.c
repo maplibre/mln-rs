@@ -22,9 +22,9 @@ static void projection_outlives_its_source_map_and_runtime(void) {
   const mln_camera source_camera = read_camera(projection);
   TEST_ASSERT_DOUBLE_WITHIN(1e-7, 0.0, source_camera.center.latitude);
 
-  mln_map_projection_release(projection);
+  mln_handle_dispose(projection, NULL);
 
-  mln_map_projection_release(projection);
+  mln_handle_dispose(projection, NULL);
   mln_map_projection_camera_result camera = {
     .size = sizeof(mln_map_projection_camera_result)
   };
@@ -136,8 +136,8 @@ static void a_projection_without_a_view_converts_for_the_maps_view(void) {
     mln_map_projection_get_terrain_elevation(projection, origin, NULL, NULL)
   );
 
-  mln_map_projection_release(projection);
-  mln_map_projection_release(from_view);
+  mln_handle_dispose(projection, NULL);
+  mln_handle_dispose(from_view, NULL);
   MLN_TEST_INVALID_STATE(mln_map_projection_get_terrain_elevation(
     projection, origin, &elevation, NULL
   ));
@@ -223,8 +223,8 @@ static void projection_follows_committed_extent_viewport_and_mode(void) {
   TEST_ASSERT_DOUBLE_WITHIN(1e-6, initial.view.extent.width / 2.0, earlier.x);
   TEST_ASSERT_DOUBLE_WITHIN(1e-6, initial.view.extent.height / 2.0, earlier.y);
 
-  mln_map_projection_release(projection);
-  mln_map_projection_release(before);
+  mln_handle_dispose(projection, NULL);
+  mln_handle_dispose(before, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -318,7 +318,7 @@ static mln_status submit_projection(
     call->null_output ? NULL : &projection, diagnostic
   );
   if (status == MLN_STATUS_OK) {
-    mln_map_projection_release(projection);
+    mln_handle_dispose(projection, NULL);
   } else {
     TEST_ASSERT_EQUAL_UINT64(call->preset, projection);
   }
@@ -405,7 +405,7 @@ static void a_globe_view_hides_the_far_side(void) {
       projection, (mln_lat_lng){0.0, 180.0}, &occluded, NULL
     ));
     TEST_ASSERT_TRUE_MESSAGE(occluded, views[index].label);
-    mln_map_projection_release(projection);
+    mln_handle_dispose(projection, NULL);
   }
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
@@ -452,7 +452,7 @@ static void a_mercator_view_hides_no_location(void) {
   ));
   TEST_ASSERT_TRUE(unchanged);
 
-  mln_map_projection_release(projection);
+  mln_handle_dispose(projection, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -478,7 +478,7 @@ static void a_view_projection_ignores_the_maps_constraints(void) {
   TEST_ASSERT_DOUBLE_WITHIN(1e-9, 24.0, applied.zoom);
   TEST_ASSERT_DOUBLE_WITHIN(1e-9, 70.0, applied.pitch);
 
-  mln_map_projection_release(projection);
+  mln_handle_dispose(projection, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -511,7 +511,7 @@ static void setters_apply_before_return(void) {
   TEST_ASSERT_DOUBLE_WITHIN(1e-7, 40.0, committed.center.longitude);
   TEST_ASSERT_DOUBLE_WITHIN(1e-7, 6.0, committed.zoom);
 
-  mln_map_projection_release(projection);
+  mln_handle_dispose(projection, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -616,7 +616,7 @@ static void unwrapped_conversion_preserves_world_copies(void) {
   // At zoom 2 the viewport spans less than a world but still crosses the
   // antimeridian, so its edges unwrap onto either side of 180.
   jump_to(map, 179.0, 2.0);
-  mln_map_projection_release(projection);
+  mln_handle_dispose(projection, NULL);
   projection = mln_test_map_create_projection(map);
   const mln_screen_point edges[] = {points[0], points[2]};
   mln_lat_lng edges_wrapped[2] = {0};
@@ -632,7 +632,7 @@ static void unwrapped_conversion_preserves_world_copies(void) {
   TEST_ASSERT_TRUE(edges_wrapped[0].longitude > 0.0);
   TEST_ASSERT_TRUE(edges_wrapped[1].longitude < 0.0);
 
-  mln_map_projection_release(projection);
+  mln_handle_dispose(projection, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -651,7 +651,7 @@ static double projection_meters_per_pixel(
 static double snapshot_meters_per_pixel(mln_map map, double latitude) {
   mln_map_projection projection = mln_test_map_create_projection(map);
   double meters = projection_meters_per_pixel(projection, latitude);
-  mln_map_projection_release(projection);
+  mln_handle_dispose(projection, NULL);
   return meters;
 }
 
@@ -713,51 +713,9 @@ static void meters_per_pixel_follows_the_projection_camera(void) {
     projection, (mln_lat_lng){0}, NULL, NULL
   ));
 
-  mln_map_projection_release(projection);
+  mln_handle_dispose(projection, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
-}
-
-// The scale is MapLibre's own earth radius, so no case pins it.
-static void projected_meters_round_trip(void) {
-  mln_projected_meters meters = {0};
-  MLN_TEST_OK(
-    mln_projected_meters_for_lat_lng((mln_lat_lng){0}, &meters, NULL)
-  );
-  TEST_ASSERT_DOUBLE_WITHIN(1e-9, 0.0, meters.northing);
-  TEST_ASSERT_DOUBLE_WITHIN(1e-9, 0.0, meters.easting);
-
-  // Signs that differ, so swapped northing and easting would show.
-  const mln_lat_lng coordinate = {.latitude = 37.7749, .longitude = -122.4194};
-  MLN_TEST_OK(mln_projected_meters_for_lat_lng(coordinate, &meters, NULL));
-  TEST_ASSERT_GREATER_THAN_DOUBLE(0.0, meters.northing);
-  TEST_ASSERT_LESS_THAN_DOUBLE(0.0, meters.easting);
-  mln_lat_lng round_trip = {0};
-  MLN_TEST_OK(mln_lat_lng_for_projected_meters(meters, &round_trip, NULL));
-  TEST_ASSERT_DOUBLE_WITHIN(1e-9, coordinate.latitude, round_trip.latitude);
-  TEST_ASSERT_DOUBLE_WITHIN(1e-9, coordinate.longitude, round_trip.longitude);
-}
-
-static void projected_meters_reject_invalid_arguments(void) {
-  const mln_lat_lng center = {.latitude = 37.7749, .longitude = -122.4194};
-  mln_projected_meters meters = {.northing = -1.0, .easting = -1.0};
-  MLN_TEST_INVALID(mln_projected_meters_for_lat_lng(center, NULL, NULL));
-  MLN_TEST_INVALID(mln_projected_meters_for_lat_lng(
-    (mln_lat_lng){.latitude = 90.5}, &meters, NULL
-  ));
-  MLN_TEST_INVALID(mln_projected_meters_for_lat_lng(
-    (mln_lat_lng){.longitude = INFINITY}, &meters, NULL
-  ));
-  TEST_ASSERT_EQUAL_DOUBLE(-1.0, meters.northing);
-  MLN_TEST_INVALID(
-    mln_lat_lng_for_projected_meters((mln_projected_meters){0}, NULL, NULL)
-  );
-  mln_lat_lng coordinate = {.latitude = -1.0};
-  MLN_TEST_INVALID(mln_lat_lng_for_projected_meters(
-    (mln_projected_meters){.northing = NAN}, &coordinate, MLN_TEST_DIAGNOSTIC
-  ));
-  TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "must be finite"));
-  TEST_ASSERT_EQUAL_DOUBLE(-1.0, coordinate.latitude);
 }
 
 typedef struct projection_thread_probe {
@@ -798,7 +756,7 @@ static void projection_foreign_thread(void* argument) {
   );
   probe->round_trip_latitude = coordinate.latitude;
 
-  mln_map_projection_release(probe->projection);
+  mln_handle_dispose(probe->projection, NULL);
 }
 
 static void projection_handles_are_callable_from_foreign_threads(void) {
@@ -850,7 +808,7 @@ static void projection_setters_reject_invalid_values(void) {
   TEST_ASSERT_EQUAL_DOUBLE(before.center.latitude, after.center.latitude);
   TEST_ASSERT_EQUAL_DOUBLE(before.center.longitude, after.center.longitude);
   TEST_ASSERT_EQUAL_DOUBLE(before.zoom, after.zoom);
-  mln_map_projection_release(projection);
+  mln_handle_dispose(projection, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -939,7 +897,7 @@ static void conversions_reject_invalid_inputs_without_writing_outputs(void) {
   }
   TEST_ASSERT_EQUAL_MEMORY(outputs_before, outputs, sizeof(outputs));
 
-  mln_map_projection_release(projection);
+  mln_handle_dispose(projection, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -958,6 +916,4 @@ MLN_TEST_GROUP {
   RUN_TEST(unwrapped_conversion_preserves_world_copies);
   RUN_TEST(meters_per_pixel_follows_the_projection_camera);
   RUN_TEST(projection_handles_are_callable_from_foreign_threads);
-  RUN_TEST(projected_meters_round_trip);
-  RUN_TEST(projected_meters_reject_invalid_arguments);
 }

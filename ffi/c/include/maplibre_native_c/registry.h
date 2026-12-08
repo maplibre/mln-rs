@@ -127,15 +127,6 @@ MLN_API mln_status mln_registry_builder_create(
 ) MLN_NOEXCEPT;
 
 /**
- * Releases a registry builder.
- *
- * Call this even after mln_registry_builder_build() succeeds.
- */
-MLN_API void mln_registry_builder_release(
-  mln_registry_builder builder
-) MLN_NOEXCEPT;
-
-/**
  * Registers the MapLibre Style Spec built-in layer types, source types,
  * expression functions, and projections.
  *
@@ -177,7 +168,7 @@ MLN_API mln_status mln_registry_builder_load_plugin(
  * Builds an immutable registry from `builder`.
  *
  * On MLN_STATUS_OK, the builder's registrations move into the new registry. The
- * `builder` handle remains valid until mln_registry_builder_release(), and
+ * `builder` handle remains valid until mln_handle_dispose(), and
  * further mutations or build calls on it fail with MLN_STATUS_INVALID_STATE.
  *
  * Returns:
@@ -189,14 +180,6 @@ MLN_API mln_status mln_registry_builder_build(
   mln_registry* out_registry MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
-
-/**
- * Releases a registry handle.
- *
- * Runtimes created with the registry keep their own reference to it and keep
- * running after this call.
- */
-MLN_API void mln_registry_release(mln_registry registry) MLN_NOEXCEPT;
 
 // NOLINTEND(modernize-use-using,modernize-use-trailing-return-type)
 

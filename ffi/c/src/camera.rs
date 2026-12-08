@@ -11,12 +11,9 @@ use ::mln_engine::camera::{
     TransitionOutcome,
 };
 use ::mln_engine::tile_store::TileLodMode;
-use mln_engine::camera::constants::{MAX_ZOOM, MIN_ZOOM};
-use mln_engine::geo::projection::Projection;
 use mln_engine::geo::{EdgeInsets, ScreenCoordinate};
 use mln_runtime::{Applied, CameraFitArea, CameraFitOptions, CameraFitUpdate, TileOptions, ViewportOptions};
-use mln_style::constants::{TILE_SIZE_D, TILE_SIZE_I};
-use mln_style::geo::{LatLngBounds, WrapMode};
+use mln_style::geo::LatLngBounds;
 use mln_style::geometry::for_each_point;
 use mln_style::unitbezier::UnitBezier;
 use parking_lot::Mutex;
@@ -53,9 +50,9 @@ use crate::generated::types::{
     MLN_PROJECTION_MODE_OPTION_X_SKEW, MLN_PROJECTION_MODE_OPTION_Y_SKEW, MLN_TILE_LOD_MODE_DEFAULT,
     MLN_TILE_LOD_MODE_DISTANCE, mln_animation_options, mln_bound_options, mln_buffer_view, mln_camera,
     mln_camera_delta, mln_camera_fit_options, mln_camera_fit_update, mln_camera_options, mln_camera_query_result,
-    mln_camera_transition_end, mln_camera_transition_handler, mln_camera_update, mln_canonical_tile_id, mln_completion,
-    mln_diagnostic, mln_edge_insets, mln_free_camera_options, mln_lat_lng, mln_lat_lng_bounds, mln_logical_size,
-    mln_map, mln_map_tile_options, mln_map_viewport_options, mln_projection_mode_options, mln_screen_point, mln_status,
+    mln_camera_transition_end, mln_camera_transition_handler, mln_camera_update, mln_completion, mln_diagnostic,
+    mln_edge_insets, mln_free_camera_options, mln_lat_lng, mln_lat_lng_bounds, mln_map, mln_map_tile_options,
+    mln_map_viewport_options, mln_projection_mode_options, mln_status,
 };
 use crate::map::{command, query};
 use crate::{buffer, geo, handles};
@@ -320,23 +317,6 @@ fn update_mode(mode: u32) -> Option<CameraUpdateMode> {
 }
 
 // MARK: - Settings
-
-/// `mln_map_dump_debug_logs()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_dump_debug_logs(
-    map: mln_map,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, ::mln_runtime::Map::dump_debug_logs) }
-    })
-}
 
 /// A frustum offset with members that are finite and at least 0.
 fn frustum_offset(offset: mln_edge_insets) -> Result<EdgeInsets, Error> {
@@ -963,83 +943,10 @@ pub(crate) unsafe extern "C" fn mln_map_set_projection_mode(
     })
 }
 
-// MARK: - Tiles
-
-/// A tile map shows a tile that touches the view's edge within rounding as
-/// well, so the camera zooms in by a sliver, which moves the tile's edges by
-/// under 0.02 logical pixels, to keep the neighbors out.
-const TILE_EDGE_MARGIN_ZOOM: f64 = 1e-4;
-
-/// The camera that fills a `logical_size` map with `tile`: centered on it,
-/// straight down with north up, and with no padding.
-fn camera_for_tile(tile: mln_canonical_tile_id, logical_size: mln_logical_size) -> Result<mln_camera_options, Error> {
-    // A vector source's tiles are TILE_SIZE logical pixels wide at their own
-    // zoom, so a wider map would show more than one.
-    let side = logical_size.width;
-    if side == 0 || side != logical_size.height || side > u32::from(TILE_SIZE_I) {
-        return Err(Error::invalid_argument(format!("logical_size must be square, from 1 to {TILE_SIZE_I} wide")));
-    }
-    // A narrower map shows the tile at a zoom offset by the ratio of the
-    // widths.
-    let fit_zoom = f64::from(tile.z) + (f64::from(side) / TILE_SIZE_D).log2();
-    let zoom = fit_zoom + TILE_EDGE_MARGIN_ZOOM;
-    if fit_zoom < MIN_ZOOM || zoom > MAX_ZOOM {
-        return Err(Error::invalid_argument(format!(
-            "a map of logical_size can't show a tile at zoom tile.z from zoom {MIN_ZOOM} to {MAX_ZOOM}"
-        )));
-    }
-    // The zoom check bounds tile.z well below 32.
-    let tiles = 1u64 << tile.z;
-    if u64::from(tile.x) >= tiles || u64::from(tile.y) >= tiles {
-        return Err(Error::invalid_argument("tile.x and tile.y must be less than 2^tile.z"));
-    }
-    // The tile's center, in world pixels at a scale of 2^z.
-    let center =
-        ScreenCoordinate::new((f64::from(tile.x) + 0.5) * TILE_SIZE_D, (f64::from(tile.y) + 0.5) * TILE_SIZE_D);
-    let center = Projection::unproject(&center, tiles as f64, WrapMode::Unwrapped)?;
-    Ok(mln_camera_options {
-        size: size_of::<mln_camera_options>() as u32,
-        fields: MLN_CAMERA_OPTION_CENTER
-            | MLN_CAMERA_OPTION_ZOOM
-            | MLN_CAMERA_OPTION_BEARING
-            | MLN_CAMERA_OPTION_PITCH
-            | MLN_CAMERA_OPTION_ROLL
-            | MLN_CAMERA_OPTION_PADDING
-            | MLN_CAMERA_OPTION_CENTER_ALTITUDE,
-        center: geo::from_lat_lng(center),
-        center_altitude: 0.0,
-        padding: mln_edge_insets { top: 0.0, left: 0.0, bottom: 0.0, right: 0.0 },
-        anchor: mln_screen_point { x: 0.0, y: 0.0 },
-        zoom,
-        bearing: 0.0,
-        pitch: 0.0,
-        roll: 0.0,
-        field_of_view: 0.0,
-    })
-}
-
-/// `mln_camera_for_tile()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_camera_for_tile(
-    tile: mln_canonical_tile_id,
-    logical_size: mln_logical_size,
-    out_camera: *mut mln_camera_options,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        let camera = camera_for_tile(tile, logical_size)?;
-        // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_camera, &camera) }
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::generated::types::mln_screen_point;
 
     fn options(fields: u32) -> mln_camera_options {
         mln_camera_options {

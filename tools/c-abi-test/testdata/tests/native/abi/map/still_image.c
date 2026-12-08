@@ -185,7 +185,7 @@ static mln_render_frame_result drain_one_result(mln_map map) {
   const mln_render_frame_batch_view view = mln_test_render_batch_view(batch);
   TEST_ASSERT_EQUAL_size_t(1, view.result_count);
   const mln_render_frame_result result = *mln_test_render_view_result(&view, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   return result;
 }
 

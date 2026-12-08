@@ -445,10 +445,11 @@ fn a_demand_behind_a_command_without_an_update_finishes() {
     render_until_idle(&map, &session);
 
     let open = hold_runtime(&map);
-    let logged = map.dump_debug_logs().unwrap();
+    // No transition has this ID, so cancelling it changes nothing.
+    let cancelled = map.cancel_camera_transitions_with_id(1).unwrap();
     demand(&session, DemandMode::IfChanged, 641);
     drop(open);
-    result_of(logged).unwrap();
+    result_of(cancelled).unwrap();
     let result = session.take_one();
     assert_eq!(DemandOrigin::Host(641), result.origin);
     assert_eq!(FrameDisposition::NoUpdate, result.disposition);
@@ -465,7 +466,7 @@ fn a_waiting_demand_renders_the_next_map_update() {
     demand(&session, DemandMode::WaitForUpdate, 601);
     // Work that the session runs after the demand, and that publishes no
     // update.
-    wait(session.dump_render_debug_logs());
+    wait(session.read_texture());
     assert_eq!(session.drain_frame_results().unwrap(), Vec::<FrameResult>::new());
     result_of(zoom(&map, 2.0)).unwrap();
     let result = session.take_one();
@@ -602,7 +603,7 @@ fn the_redraw_wake_runs_once_per_demand() {
     result_of(zoom(&map, 2.0)).unwrap();
     redraws.wait_for(before + 1);
     result_of(zoom(&map, 3.0)).unwrap();
-    wait(session.dump_render_debug_logs());
+    wait(session.read_texture());
     assert_eq!(before + 1, redraws.get());
     demand(&session, DemandMode::IfChanged, 1);
     assert_eq!(FrameDisposition::Rendered, session.take_one().disposition);
@@ -904,7 +905,6 @@ fn a_detached_session_frees_its_map_and_refuses_work() {
     refused(session.render_barrier().unwrap_err());
     refused(session.reduce_memory_use().unwrap_err());
     refused(session.clear_data().unwrap_err());
-    refused(session.dump_render_debug_logs().unwrap_err());
     refused(session.read_texture().unwrap_err());
     refused(session.detach_target().unwrap_err());
     refused(session.abandon_target().unwrap_err());
@@ -923,7 +923,7 @@ fn abandon_ends_pending_work_and_frees_the_map_at_once() {
     let session = attach(&map);
     render_until_idle(&map, &session);
     demand(&session, DemandMode::WaitForUpdate, 9);
-    wait(session.dump_render_debug_logs());
+    wait(session.read_texture());
 
     session.abandon_target().unwrap();
     assert_eq!(RenderSessionState::Abandoned, session.render_snapshot().unwrap().unwrap().state);
@@ -1035,7 +1035,7 @@ fn maintenance_work_runs_in_order_with_frames() {
     assert_eq!(1, session.drain_frame_results().unwrap().len());
     wait(session.clear_data());
     demand(&session, DemandMode::IfChanged, 2);
-    wait(session.dump_render_debug_logs());
+    wait(session.read_texture());
     let result = session.drain_frame_results().unwrap();
     assert_eq!(1, result.len());
     assert_eq!((DemandOrigin::Host(2), FrameDisposition::Rendered), (result[0].origin, result[0].disposition));

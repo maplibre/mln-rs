@@ -3,7 +3,6 @@
 #include <stdatomic.h>
 #include <string.h>
 
-#include "maplibre_native_c/binding_support.h"
 #include "support/frames.h"
 #include "support/resources.h"
 #include "support/test_support.h"
@@ -109,7 +108,7 @@ static void an_attached_session_holds_its_map(void) {
     MLN_RENDER_RESULT_RENDERED,
     mln_test_render_batch_result(batch, 0).disposition
   );
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
 
   mln_test_render_fixture_destroy(&fixture);
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_borrowed(map, &second));
@@ -156,10 +155,6 @@ static void a_detached_session_frees_its_map_and_refuses_work(void) {
     MLN_STATUS_INVALID_STATE, mln_map_clear_data(map, &discard, NULL)
   );
   MLN_TEST_STATUS(
-    MLN_STATUS_INVALID_STATE,
-    mln_map_dump_render_debug_logs(map, &discard, NULL)
-  );
-  MLN_TEST_STATUS(
     MLN_STATUS_INVALID_STATE, mln_map_acquire_frame(map, &frame, NULL)
   );
   MLN_TEST_STATUS(
@@ -169,7 +164,7 @@ static void a_detached_session_frees_its_map_and_refuses_work(void) {
     MLN_STATUS_INVALID_STATE, mln_map_detach_target(map, &discard, NULL)
   );
   MLN_TEST_STATUS(
-    MLN_STATUS_INVALID_STATE, mln_map_abandon_target(map, &abandoned, NULL)
+    MLN_STATUS_INVALID_STATE, mln_map_abandon_target(map, false, &abandoned, NULL)
   );
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_STATE_DETACHED, read_snapshot(map).state);
 
@@ -184,9 +179,6 @@ static void a_detached_session_frees_its_map_and_refuses_work(void) {
     mln_map_reduce_memory_use(MLN_HANDLE_NULL, &discard, NULL)
   );
   MLN_TEST_INVALID(mln_map_clear_data(MLN_HANDLE_NULL, &discard, NULL));
-  MLN_TEST_INVALID(
-    mln_map_dump_render_debug_logs(MLN_HANDLE_NULL, &discard, NULL)
-  );
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -227,7 +219,7 @@ static void drain_tokens(maintenance_probe* probe) {
     probe->tokens[probe->token_count] = result->token;
     probe->token_count += 1;
   }
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
 }
 
 static void maintenance_completed(
@@ -321,8 +313,11 @@ static void maintenance_waits_behind_a_demand_for_map_commands(void) {
     mln_test_park_map_worker_in_query(map, &gate),
     "the runtime worker never parked"
   );
-  mln_test_completion logged = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_dump_debug_logs(map, &logged.descriptor, NULL));
+  // No transition has this ID, so cancelling it publishes no update.
+  mln_test_completion cancelled = mln_test_completion_default(0);
+  MLN_TEST_OK(mln_map_cancel_camera_transitions_with_id(
+    map, 1, &cancelled.descriptor, NULL
+  ));
   maintenance_probe probe = {.map = fixture.map};
   atomic_init(&probe.completed, false);
   const mln_completion completion = {
@@ -341,8 +336,8 @@ static void maintenance_waits_behind_a_demand_for_map_commands(void) {
   TEST_ASSERT_FALSE(atomic_load(&probe.completed));
 
   mln_test_gate_release(&gate);
-  MLN_TEST_OK(mln_test_completion_finish(&logged));
-  mln_test_completion_destroy(&logged);
+  MLN_TEST_OK(mln_test_completion_finish(&cancelled));
+  mln_test_completion_destroy(&cancelled);
   probe_wait wait = {.fixture = &fixture, .probe = &probe};
   MLN_TEST_OK(mln_test_render_step_until(
     &fixture, maintenance_settled_after_one, &wait, mln_test_deadline_default(),
@@ -377,7 +372,7 @@ static void abandon_completes_pending_work_and_invalidates_accessors(void) {
   mln_render_abandon_result abandoned = {
     .size = sizeof(mln_render_abandon_result)
   };
-  MLN_TEST_OK(mln_map_abandon_target(fixture.map, &abandoned, NULL));
+  MLN_TEST_OK(mln_map_abandon_target(fixture.map, false, &abandoned, NULL));
 #if defined(MLN_FFI_TEST_BACKEND_VULKAN) || defined(MLN_FFI_TEST_BACKEND_METAL)
   TEST_ASSERT_EQUAL_UINT32(
     MLN_RENDER_ABANDON_DISPOSITION_CLEAN, abandoned.disposition
@@ -414,22 +409,20 @@ static void abandon_completes_pending_work_and_invalidates_accessors(void) {
 // A host runtime's shutdown hook abandons a session without graphics calls,
 // because the host's own shutdown may already have destroyed the device: it
 // keeps the renderer and the backend of a session that rendered, even on a
-// backend whose objects mln_map_abandon_target() would destroy.
-static void abandon_at_exit_keeps_every_graphics_object(void) {
+// backend whose objects an abandon without keep_graphics would destroy.
+static void abandon_keeping_graphics_keeps_every_graphics_object(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   mln_test_render_prepare_map(map);
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_borrowed(map, &fixture));
   mln_test_render_demand_forced(&fixture, 1);
-  mln_render_frame_batch_release(mln_test_render_wait_for_results(&fixture));
+  mln_handle_dispose(mln_test_render_wait_for_results(&fixture), NULL);
 
   mln_render_abandon_result abandoned = {
     .size = sizeof(mln_render_abandon_result)
   };
-  MLN_TEST_OK(mln_binding_map_abandon_target_at_exit(
-    fixture.map, &abandoned, NULL
-  ));
+  MLN_TEST_OK(mln_map_abandon_target(fixture.map, true, &abandoned, NULL));
   TEST_ASSERT_EQUAL_UINT32(
     MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED, abandoned.disposition
   );
@@ -463,7 +456,7 @@ static void abandon_from_completion(
   mln_render_abandon_result abandoned = {
     .size = sizeof(mln_render_abandon_result)
   };
-  probe->abandon_status = mln_map_abandon_target(probe->map, &abandoned, NULL);
+  probe->abandon_status = mln_map_abandon_target(probe->map, false, &abandoned, NULL);
   mln_test_flag_set(&probe->completed);
 }
 
@@ -497,7 +490,7 @@ static void abandon_from_a_driver_completion_is_busy(void) {
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_borrowed(map, &fixture));
   // A rendered frame gives the maintenance command a renderer to act on.
   mln_test_render_demand_forced(&fixture, 1);
-  mln_render_frame_batch_release(mln_test_render_wait_for_results(&fixture));
+  mln_handle_dispose(mln_test_render_wait_for_results(&fixture), NULL);
 
   for (size_t row = 0;
        row < sizeof(driver_run_commands) / sizeof(driver_run_commands[0]);
@@ -561,7 +554,7 @@ static void abandon_once_attach_returns(
       .size = sizeof(mln_render_abandon_result)
     };
     probe->abandon_status =
-      mln_map_abandon_target(probe->map, &abandoned, NULL);
+      mln_map_abandon_target(probe->map, false, &abandoned, NULL);
   }
   mln_test_flag_set(&probe->completed);
 }
@@ -685,7 +678,7 @@ static void a_demand_made_while_attaching_renders_after_the_attach(void) {
   const mln_render_frame_batch batch =
     mln_test_render_wait_for_results(&fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   TEST_ASSERT_EQUAL_UINT64(1, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
 
@@ -721,7 +714,7 @@ static void a_session_disposed_while_attaching_frees_the_map(void) {
   mln_render_abandon_result abandoned = {
     .size = sizeof(mln_render_abandon_result)
   };
-  MLN_TEST_OK(mln_map_abandon_target(fixture.map, &abandoned, NULL));
+  MLN_TEST_OK(mln_map_abandon_target(fixture.map, false, &abandoned, NULL));
 
   TEST_ASSERT_TRUE(mln_test_completion_wait(&attach, -1));
   const mln_status attach_status = mln_test_completion_status(&attach);
@@ -770,7 +763,7 @@ static void a_disposed_attached_session_releases_its_wakes_before_the_device(
   MLN_TEST_OK(mln_test_render_fixture_finish_operation(&fixture, &attach));
   mln_test_completion_destroy(&attach);
   mln_test_render_demand_forced(&fixture, 1);
-  mln_render_frame_batch_release(mln_test_render_wait_for_results(&fixture));
+  mln_handle_dispose(mln_test_render_wait_for_results(&fixture), NULL);
 
   mln_test_completion queued = mln_test_completion_default(0);
   MLN_TEST_OK(
@@ -810,7 +803,7 @@ static void release_completes_once_the_session_has_retired(
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_borrowed(map, &fixture));
   mln_test_render_demand_forced(&fixture, 1);
-  mln_render_frame_batch_release(mln_test_render_wait_for_results(&fixture));
+  mln_handle_dispose(mln_test_render_wait_for_results(&fixture), NULL);
   if (state == DISPOSED_DETACHED) {
     MLN_TEST_RENDER_AWAIT(
       MLN_STATUS_OK, &fixture,
@@ -820,7 +813,7 @@ static void release_completes_once_the_session_has_retired(
     mln_render_abandon_result abandoned = {
       .size = sizeof(mln_render_abandon_result)
     };
-    MLN_TEST_OK(mln_map_abandon_target(fixture.map, &abandoned, NULL));
+    MLN_TEST_OK(mln_map_abandon_target(fixture.map, false, &abandoned, NULL));
   }
 
   mln_test_completion disposed = {0};
@@ -937,9 +930,9 @@ static void parent_first_disposal_retires_a_native_render_attachment(void) {
   MLN_TEST_OK(mln_test_map_create_status(runtime, &map_options, &map));
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_borrowed(map, &fixture));
-  MLN_TEST_OK(mln_runtime_dispose(runtime, NULL));
+  MLN_TEST_OK(mln_handle_dispose(runtime, NULL));
   TEST_ASSERT_FALSE(atomic_load(&retired));
-  MLN_TEST_OK(mln_map_dispose(map, NULL));
+  MLN_TEST_OK(mln_handle_dispose(map, NULL));
   mln_render_snapshot snapshot = {.size = sizeof(snapshot)};
   MLN_TEST_INVALID_STATE(
     mln_map_get_render_snapshot(fixture.map, &snapshot, NULL)
@@ -1086,7 +1079,7 @@ static void drain_inside_frame_wake(void* context) {
         )
           atomic_store(&host->rendered, true);
       }
-      mln_render_frame_batch_release(batch);
+      mln_handle_dispose(batch, NULL);
       batch = MLN_HANDLE_NULL;
     }
     if (status != MLN_STATUS_OK) atomic_fetch_add(&host->failures, 1U);
@@ -1232,7 +1225,7 @@ static void attach_caller_driven_with_warnings(
     map, fixture, 2, MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD
   ));
   mln_test_render_demand_forced(fixture, 1);
-  mln_render_frame_batch_release(mln_test_render_wait_for_results(fixture));
+  mln_handle_dispose(mln_test_render_wait_for_results(fixture), NULL);
 }
 
 // A release hands an attached caller-driven map's detach to its driver and
@@ -1275,7 +1268,7 @@ static void a_released_caller_driven_session_detaches_at_its_next_service(
     mln_test_render_fixture_destroy(&fixture);
     mln_test_destroy_runtime(runtime);
   }
-  (void)mln_log_clear_callback(NULL);
+  (void)mln_log_set_callback(NULL, NULL);
 }
 
 // Disposing a caller-driven map without servicing abandons its target so the
@@ -1290,7 +1283,7 @@ static void a_released_caller_driven_session_is_abandoned_when_its_map_releases(
     MLN_TEST_OK(mln_test_map_create_status(runtime, &map_options, &map));
     mln_test_render_fixture fixture = {0};
     attach_caller_driven_with_warnings(map, &fixture);
-    MLN_TEST_OK(mln_map_dispose(map, NULL));
+    MLN_TEST_OK(mln_handle_dispose(map, NULL));
     MLN_TEST_INVALID_STATE(
       mln_map_service_driver_work(fixture.map, NULL)
     );
@@ -1304,7 +1297,7 @@ static void a_released_caller_driven_session_is_abandoned_when_its_map_releases(
     mln_test_render_fixture_destroy(&fixture);
     mln_test_destroy_runtime(runtime);
   }
-  (void)mln_log_clear_callback(NULL);
+  (void)mln_log_set_callback(NULL, NULL);
 }
 
 MLN_TEST_GROUP {
@@ -1313,7 +1306,7 @@ MLN_TEST_GROUP {
   RUN_TEST(maintenance_commands_run_in_order_with_frames);
   RUN_TEST(maintenance_waits_behind_a_demand_for_map_commands);
   RUN_TEST(abandon_completes_pending_work_and_invalidates_accessors);
-  RUN_TEST(abandon_at_exit_keeps_every_graphics_object);
+  RUN_TEST(abandon_keeping_graphics_keeps_every_graphics_object);
   RUN_TEST(abandon_from_a_driver_completion_is_busy);
   RUN_TEST(abandon_from_an_attach_completion_is_busy);
   RUN_TEST(a_demand_made_while_attaching_renders_after_the_attach);

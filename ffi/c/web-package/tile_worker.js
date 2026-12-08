@@ -38,7 +38,7 @@ function buildCustomRegistry(wasm, steps) {
   let diagnostic = 0;
   let builder = 0n;
   const cleanup = () => {
-    if (builder !== 0n) wasm.mln_registry_builder_release(builder);
+    if (builder !== 0n) wasm.mln_handle_dispose(builder, 0);
     if (diagnostic !== 0) wasm.mln_web_free(diagnostic, DIAGNOSTIC_SIZE, 4);
     if (outHandle !== 0) wasm.mln_web_free(outHandle, 8, 8);
   };
@@ -163,7 +163,7 @@ onmessage = ({ data }) => {
         return;
       }
       mlnWebServeTileWorker(data.port, built.registry, data.dataCacheBytes);
-      wasm.mln_registry_release(built.registry);
+      wasm.mln_handle_dispose(built.registry, 0);
     })
     .catch(fatal);
 };

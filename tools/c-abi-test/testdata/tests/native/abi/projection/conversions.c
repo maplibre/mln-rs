@@ -79,7 +79,7 @@ static void conversions_agree_singly_and_in_batches_and_invert(void) {
     );
   }
 
-  mln_map_projection_release(projection);
+  mln_handle_dispose(projection, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -99,7 +99,7 @@ static void empty_batches_convert_to_empty_results(void) {
     projection, NULL, 0, NULL, NULL
   ));
 
-  mln_map_projection_release(projection);
+  mln_handle_dispose(projection, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }

@@ -125,7 +125,7 @@ static void release_event_queue(mln_runtime runtime) {
     }
   }
   atomic_flag_clear_explicit(&event_queues_lock, memory_order_release);
-  mln_delivery_queue_release(queue);
+  mln_handle_dispose(queue, NULL);
 }
 static MLN_TEST_THREAD_LOCAL mln_map* tracked_maps;
 static MLN_TEST_THREAD_LOCAL size_t tracked_map_count;
@@ -224,7 +224,7 @@ mln_status mln_test_map_create_status(
              : MLN_STATUS_NATIVE_ERROR;
   mln_test_completion_destroy(&completion);
   if (status != MLN_STATUS_OK) {
-    (void)mln_map_dispose(map, MLN_TEST_DIAGNOSTIC);
+    (void)mln_handle_dispose(map, MLN_TEST_DIAGNOSTIC);
     return status;
   }
   *out_map = map;

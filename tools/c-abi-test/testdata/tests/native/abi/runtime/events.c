@@ -284,7 +284,7 @@ static void callback_event_state_retires_after_its_last_event(void) {
   ));
   mln_test_load_style_and_wait(map, mln_test_background_style_json);
   MLN_TEST_AWAIT_OK(
-    mln_runtime_clear_event_handler(runtime, &completion.descriptor, NULL)
+    mln_runtime_set_event_handler(runtime, NULL, &completion.descriptor, NULL)
   );
   TEST_ASSERT_EQUAL_size_t(1, received.calls);
   TEST_ASSERT_EQUAL_size_t(1, received.releases);

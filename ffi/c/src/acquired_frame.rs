@@ -17,7 +17,7 @@ use crate::generated::types::{
     mln_acquired_frame, mln_acquired_frame_info, mln_android_hardware_buffer_frame, mln_d3d12_texture_frame,
     mln_diagnostic, mln_dma_buf_frame, mln_dma_buf_plane, mln_dxgi_shared_texture_frame, mln_gpu_sync,
     mln_io_surface_frame, mln_map, mln_metal_texture_frame, mln_opaque_fd_frame, mln_open_gl_texture_frame,
-    mln_render_frame_result, mln_status, mln_vulkan_texture_frame, mln_web_gl_texture_frame, mln_web_gpu_texture_frame,
+    mln_render_frame_result, mln_status, mln_vulkan_texture_frame, mln_web_gl_texture_frame,
 };
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::{abi, map, render_session};
@@ -343,12 +343,13 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_release(
     })
 }
 
-/// Gives up `frame` without a consumer sync, as
-/// `mln_acquired_frame_discard()` does.
-pub(crate) fn discard(frame: mln_acquired_frame) -> Result<(), Error> {
-    let object = FRAMES.get(frame)?;
+/// Gives up `frame` without a consumer sync, as `mln_handle_dispose()` does.
+/// A frame that was released or disposed of already leaves nothing to do.
+pub(crate) fn dispose(frame: mln_acquired_frame) -> Result<(), Error> {
+    let Some(object) = FRAMES.find(frame)? else { return Ok(()) };
     let mut held = object.frame.lock();
-    let acquired = held.take().ok_or_else(|| Error::invalid_state("acquired frame was already released"))?;
+    // A release that runs at the same time took the frame first.
+    let Some(acquired) = held.take() else { return Ok(()) };
     let _ = FRAMES.remove(frame);
     // A view keeps the frame's sync objects in place until it ends.
     if object.views.load(Ordering::Acquire) != 0 {
@@ -358,19 +359,6 @@ pub(crate) fn discard(frame: mln_acquired_frame) -> Result<(), Error> {
     drop(held);
     acquired.discard();
     Ok(())
-}
-
-/// `mln_acquired_frame_discard()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_acquired_frame_discard(
-    frame: mln_acquired_frame,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, { discard(frame) })
 }
 
 /// A view's scope: the frame it holds in place, and the session's count of
@@ -661,21 +649,6 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_web_gl_texture(
     }
 }
 
-/// `mln_acquired_frame_get_web_gpu_texture()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_acquired_frame_get_web_gpu_texture(
-    frame: mln_acquired_frame,
-    out_frame: *mut mln_web_gpu_texture_frame,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    // SAFETY: the caller's contract.
-    unsafe { get_frame_texture(frame, out_frame, out_diagnostic, |_, _| Err(different_backend())) }
-}
-
 /// `mln_acquired_frame_get_io_surface()`.
 ///
 /// # Safety
@@ -849,7 +822,7 @@ mod windows_tests {
         MLN_STATUS_UNSUPPORTED, mln_exported_ring_target, mln_gpu_device_capabilities, mln_gpu_device_options,
         mln_logical_size, mln_render_capabilities, mln_render_target, mln_render_target_data,
     };
-    use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release};
+    use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities};
     use crate::map::mln_map_set_style_json;
     use crate::map::tests::{create_map, options, release_map, view};
     use crate::render_session::mln_map_get_render_capabilities;
@@ -877,7 +850,7 @@ mod windows_tests {
         // SAFETY: local arguments.
         unsafe { mln_gpu_device_get_capabilities(device, &raw mut capabilities, NO_DIAGNOSTIC) };
         if capabilities.export_kinds & MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE == 0 {
-            mln_gpu_device_release(device);
+            crate::base::tests::dispose(device);
             eprintln!("skipped: the Vulkan device shares no D3D11 textures");
             return;
         }
@@ -914,7 +887,7 @@ mod windows_tests {
                 NO_DIAGNOSTIC,
             )
         };
-        mln_gpu_device_release(device);
+        crate::base::tests::dispose(device);
         assert_eq!((status, attached.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
         let mut render_capabilities = sized::<mln_render_capabilities>();
         // SAFETY: local arguments.

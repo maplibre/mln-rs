@@ -283,8 +283,8 @@ pub(crate) mod tests {
     use parking_lot::Mutex;
 
     use super::*;
+    use crate::delivery::mln_delivery_queue_dispatch;
     use crate::delivery::tests::{Log, queue, queue_with_abandon};
-    use crate::delivery::{mln_delivery_queue_dispatch, mln_delivery_queue_release};
     use crate::generated::types::{
         MLN_LOG_EVENT_GENERAL, MLN_LOG_SEVERITY_WARNING, MLN_STATUS_INVALID_STATE, MLN_STATUS_NOT_FOUND, mln_status,
     };
@@ -443,7 +443,7 @@ pub(crate) mod tests {
         let (queue, _) = queue_with_abandon(Some(Log::abandon));
         drop(pending(&descriptor(log.pointer('1'), 0)));
         drop(pending(&descriptor(log.pointer('2'), queue)));
-        mln_delivery_queue_release(queue);
+        crate::base::tests::dispose(queue);
         assert_eq!(log.take(), "");
     }
 
@@ -458,7 +458,7 @@ pub(crate) mod tests {
         assert_eq!(check(&mln_completion { size: 4, ..valid }), "mln_completion.size is too small");
         assert_eq!(check(&mln_completion { callback: None, ..valid }), "completion requires a callback");
         let released = queue();
-        mln_delivery_queue_release(released);
+        crate::base::tests::dispose(released);
         assert!(check(&mln_completion { queue: released, ..valid }).contains("stale"));
         // SAFETY: null.
         unsafe {
@@ -482,7 +482,7 @@ pub(crate) mod tests {
         assert_eq!(unsafe { mln_delivery_queue_dispatch(queue, core::ptr::null_mut()) }, MLN_STATUS_OK);
         assert_eq!(log.take(), "1c1r");
         assert_eq!(seen(user_data)[0].values, [5]);
-        mln_delivery_queue_release(queue);
+        crate::base::tests::dispose(queue);
     }
 
     #[test]
@@ -494,7 +494,7 @@ pub(crate) mod tests {
         pending(&queued).accept().complete(Ok(()), Generations::default());
         let in_flight =
             pending(&mln_completion { release_user_data: None, ..descriptor(log.pointer('2'), queue) }).accept();
-        mln_delivery_queue_release(queue);
+        crate::base::tests::dispose(queue);
         let mut reports: Vec<char> = log.take().chars().collect();
         reports.sort_unstable();
         assert_eq!(reports.into_iter().collect::<String>(), "12aa");

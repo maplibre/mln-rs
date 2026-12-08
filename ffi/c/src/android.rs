@@ -152,7 +152,7 @@ mod tests {
         mln_gpu_device, mln_gpu_device_capabilities, mln_gpu_device_options, mln_gpu_sync, mln_logical_size, mln_map,
         mln_render_capabilities, mln_render_target, mln_render_target_data,
     };
-    use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release};
+    use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities};
     use crate::map::mln_map_set_style_json;
     use crate::map::tests::{create_map, options, release_map, view};
     use crate::render_session::mln_map_get_render_capabilities;
@@ -422,7 +422,7 @@ mod tests {
             detach_target(map);
         }
         for device in devices {
-            mln_gpu_device_release(device);
+            crate::base::tests::dispose(device);
         }
         release_map(map);
         release(runtime);
@@ -516,7 +516,7 @@ mod tests {
         for device in devices {
             exported_ring_hands_out_hardware_buffers(device);
         }
-        mln_gpu_device_release(gl);
+        crate::base::tests::dispose(gl);
     }
 
     fn exported_ring_hands_out_hardware_buffers(device: mln_gpu_device) {

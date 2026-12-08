@@ -59,13 +59,13 @@ use crate::generated::types::{
 };
 use crate::gpu_device::{
     mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_get_d3d12_context,
-    mln_gpu_device_get_vulkan_context, mln_gpu_device_release, mln_gpu_device_wrap,
+    mln_gpu_device_get_vulkan_context, mln_gpu_device_wrap,
 };
 use crate::map::mln_map_set_style_json;
 use crate::map::tests::{create_map, options, release_map, view};
 use crate::registry::{
     mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_load_plugin,
-    mln_registry_builder_register_builtins, mln_registry_builder_release, mln_registry_release,
+    mln_registry_builder_register_builtins,
 };
 use crate::render_session::tests::{
     attach_options, demand, detach_target, offscreen_target, read_pixel, sized, wait_for_result,
@@ -293,7 +293,7 @@ fn a_d3d12_device_reports_its_targets_and_objects() {
     // SAFETY: local arguments.
     let status = unsafe { mln_gpu_device_get_vulkan_context(device, &raw mut vulkan, NO_DIAGNOSTIC) };
     assert_eq!(MLN_STATUS_UNSUPPORTED, status);
-    mln_gpu_device_release(device);
+    crate::base::tests::dispose(device);
 }
 
 // A device that wraps the host's D3D12 device and direct queue renders on
@@ -302,7 +302,7 @@ fn a_d3d12_device_reports_its_targets_and_objects() {
 fn a_wrapped_d3d12_device_renders_on_the_hosts_queue() {
     let Some(library) = d3d12_device() else { return };
     let (d3d, queue) = context(library);
-    mln_gpu_device_release(library);
+    crate::base::tests::dispose(library);
     let wrap = |device: *mut c_void, command_queue: *mut c_void| {
         let descriptor = mln_gpu_device_descriptor {
             kind: MLN_GPU_DEVICE_KIND_D3D12,
@@ -329,7 +329,7 @@ fn a_wrapped_d3d12_device_renders_on_the_hosts_queue() {
     let runtime = create();
     let map = red_map(runtime);
     let status = attach(map, &offscreen_target(WIDTH, HEIGHT), device, 0);
-    mln_gpu_device_release(device);
+    crate::base::tests::dispose(device);
     assert_eq!(MLN_STATUS_OK, status);
     assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
     assert_eq!(wait_for_result(map).disposition, MLN_RENDER_RESULT_RENDERED);
@@ -415,7 +415,7 @@ fn a_d3d12_ring_hands_frames_to_the_host() {
         }
         detach_target(map);
     }
-    mln_gpu_device_release(device);
+    crate::base::tests::dispose(device);
     release_map(map);
     release(runtime);
 }
@@ -441,7 +441,7 @@ fn a_d3d12_exported_ring_frame_has_its_shared_texture_and_resource() {
     let runtime = create();
     let map = red_map(runtime);
     let status = attach(map, &target, device, MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE);
-    mln_gpu_device_release(device);
+    crate::base::tests::dispose(device);
     assert_eq!(MLN_STATUS_OK, status);
     for token in 1..=4 {
         let frame = render_and_acquire(map, token);
@@ -495,7 +495,7 @@ fn a_d3d12_exported_ring_hands_frames_over_in_queue_order() {
     let runtime = create();
     let map = red_map(runtime);
     let status = attach(map, &target, device, MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER);
-    mln_gpu_device_release(device);
+    crate::base::tests::dispose(device);
     assert_eq!(MLN_STATUS_OK, status);
     for token in 1..=4 {
         let frame = render_and_acquire(map, token);
@@ -663,7 +663,7 @@ fn a_composition_target_presents_to_a_direct_composition_visual() {
         }
         detach_target(map);
     }
-    mln_gpu_device_release(device);
+    crate::base::tests::dispose(device);
     release_map(map);
     release(runtime);
     drop(window);
@@ -823,7 +823,7 @@ fn a_plugin_layer_gets_the_d3d12_pass() {
         assert_eq!(mln_registry_builder_register_builtins(builder, NO_DIAGNOSTIC), MLN_STATUS_OK);
         assert_eq!(mln_registry_builder_load_plugin(builder, &raw const module, NO_DIAGNOSTIC), MLN_STATUS_OK);
         assert_eq!(mln_registry_builder_build(builder, &raw mut registry, NO_DIAGNOSTIC), MLN_STATUS_OK);
-        mln_registry_builder_release(builder);
+        crate::base::tests::dispose(builder);
         let runtime_options = mln_runtime_options { registry, ..sized() };
         assert_eq!(mln_runtime_create(&raw const runtime_options, &raw mut runtime, NO_DIAGNOSTIC), MLN_STATUS_OK);
     }
@@ -841,14 +841,13 @@ fn a_plugin_layer_gets_the_d3d12_pass() {
     };
     assert_eq!((status, added.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
     let status = attach(map, &offscreen_target(WIDTH, HEIGHT), device, 0);
-    mln_gpu_device_release(device);
+    crate::base::tests::dispose(device);
     assert_eq!(MLN_STATUS_OK, status);
     assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
     assert_eq!(wait_for_result(map).disposition, MLN_RENDER_RESULT_RENDERED);
     release_map(map);
     release(runtime);
-    // SAFETY: live handle.
-    unsafe { mln_registry_release(registry) };
+    crate::base::tests::dispose(registry);
     let passes = PASSES.lock();
     assert!(!passes.is_empty(), "the layer rendered");
     assert!(passes.iter().all(|&(backend, named)| backend == MLN_RENDER_BACKEND_D3D12 && named), "{passes:?}");

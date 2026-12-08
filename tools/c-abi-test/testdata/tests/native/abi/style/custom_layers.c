@@ -313,13 +313,13 @@ static mln_runtime create_runtime_with_hosts(
     mln_test_last_error()
   );
   MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
-  mln_registry_builder_release(builder);
+  mln_handle_dispose(builder, NULL);
   mln_runtime runtime =
     mln_test_create_runtime_with_options((mln_runtime_options){
       .size = sizeof(mln_runtime_options),
       .registry = registry,
     });
-  mln_registry_release(registry);
+  mln_handle_dispose(registry, NULL);
   return runtime;
 }
 
@@ -588,7 +588,7 @@ static void a_rejected_registration_validates_descriptor(void) {
   ));
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&unused_host.releases));
 
-  mln_registry_builder_release(builder);
+  mln_handle_dispose(builder, NULL);
 }
 
 static void attach(mln_map map, mln_test_render_fixture* fixture) {
@@ -715,7 +715,7 @@ static void an_abandoned_session_loses_its_layers_context(void) {
   mln_render_abandon_result abandoned = {
     .size = sizeof(mln_render_abandon_result)
   };
-  MLN_TEST_OK(mln_map_abandon_target(fixture.map, &abandoned, NULL));
+  MLN_TEST_OK(mln_map_abandon_target(fixture.map, false, &abandoned, NULL));
   TEST_ASSERT_EQUAL_INT(1, atomic_load(&host.context_losses));
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&host.deinitializations));
   mln_test_render_fixture_destroy(&fixture);

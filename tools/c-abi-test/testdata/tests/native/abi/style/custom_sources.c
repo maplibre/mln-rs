@@ -36,7 +36,7 @@ static void probe_store_request(
 ) {
   const mln_tile_request previous = atomic_exchange(slot, request);
   if (previous != MLN_HANDLE_NULL) {
-    mln_tile_request_release(previous);
+    mln_handle_dispose(previous, NULL);
   }
 }
 
@@ -44,13 +44,13 @@ static void probe_release_pending(custom_probe* probe) {
   const mln_tile_request root =
     atomic_exchange(&probe->root_request, MLN_HANDLE_NULL);
   if (root != MLN_HANDLE_NULL) {
-    mln_tile_request_release(root);
+    mln_handle_dispose(root, NULL);
   }
   for (size_t index = 0; index < 4; index += 1) {
     const mln_tile_request req =
       atomic_exchange(&probe->zoom_one_requests[index], MLN_HANDLE_NULL);
     if (req != MLN_HANDLE_NULL) {
-      mln_tile_request_release(req);
+      mln_handle_dispose(req, NULL);
     }
   }
 }
@@ -70,7 +70,7 @@ static void probe_fetch_tile(
     probe_store_request(&probe->zoom_one_requests[idx], request);
     atomic_fetch_add(&probe->zoom_one_fetches[idx], 1);
   } else {
-    mln_tile_request_release(request);
+    mln_handle_dispose(request, NULL);
   }
   mln_test_pulse();
 }
@@ -209,12 +209,12 @@ static mln_runtime create_runtime_with_source_type(
     builder, &options, &handler, NULL
   ));
   MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
-  mln_registry_builder_release(builder);
+  mln_handle_dispose(builder, NULL);
   mln_runtime runtime = mln_test_create_runtime_with_options((mln_runtime_options){
     .size = sizeof(mln_runtime_options),
     .registry = registry,
   });
-  mln_registry_release(registry);
+  mln_handle_dispose(registry, NULL);
   return runtime;
 }
 
@@ -294,13 +294,13 @@ static void source_type_registration_releases_user_data_once(void) {
 
   mln_registry registry = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
-  mln_registry_builder_release(builder);
+  mln_handle_dispose(builder, NULL);
 
   mln_runtime runtime = mln_test_create_runtime_with_options((mln_runtime_options){
     .size = sizeof(mln_runtime_options),
     .registry = registry,
   });
-  mln_registry_release(registry);
+  mln_handle_dispose(registry, NULL);
   mln_map map = mln_test_create_map(runtime);
   mln_test_load_style_and_wait(map, mln_test_background_style_json);
   MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
@@ -323,7 +323,7 @@ static void source_type_registration_releases_user_data_once(void) {
   MLN_TEST_OK(
     mln_registry_builder_register_source_type(unbuilt, &options, &handler, NULL)
   );
-  mln_registry_builder_release(unbuilt);
+  mln_handle_dispose(unbuilt, NULL);
   TEST_ASSERT_EQUAL_size_t(1, atomic_load(&unbuilt_probe.release_count));
 }
 
@@ -613,13 +613,13 @@ static void sources_that_share_a_callback_answer_their_own_tiles(void) {
     mln_registry_builder_register_source_type(builder, &options, &handler, NULL)
   );
   MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
-  mln_registry_builder_release(builder);
+  mln_handle_dispose(builder, NULL);
 
   mln_runtime runtime = mln_test_create_runtime_with_options((mln_runtime_options){
     .size = sizeof(mln_runtime_options),
     .registry = registry,
   });
-  mln_registry_release(registry);
+  mln_handle_dispose(registry, NULL);
   mln_map map = mln_test_create_map(runtime);
   mln_test_load_style_and_wait(map, mln_test_background_style_json);
   shared_target target = {.source_ids = {"first", "second"}};
@@ -752,7 +752,7 @@ static void a_failed_tile_is_reported_and_invalidation_refetches_it(void) {
     if (TEST_PROTECT()) {
       fail_and_recover_tile(kind);
     }
-    (void)mln_log_clear_callback(NULL);
+    (void)mln_log_set_callback(NULL, NULL);
   }
 }
 
@@ -869,7 +869,7 @@ static mln_plugin_source_type_options every_source_option(const char* name) {
     .min_zoom = 1.0,
     .max_zoom = 12.0,
     .tile_size = 256,
-    .scheme = MLN_PLUGIN_TILE_SCHEME_XYZ,
+    .scheme = MLN_STYLE_TILE_SCHEME_XYZ,
   };
   return options;
 }
@@ -995,7 +995,7 @@ static void plugin_sources_take_and_validate_every_option(void) {
     );
   }
 
-  mln_registry_builder_release(builder);
+  mln_handle_dispose(builder, NULL);
   TEST_ASSERT_EQUAL_size_t(1 + limit_count, atomic_load(&probe.release_count));
 }
 
@@ -1116,13 +1116,13 @@ static void a_geometry_tile_is_cut_in_the_maps_registered_projection(void) {
     mln_registry_builder_register_source_type(builder, &options, &handler, NULL)
   );
   MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
-  mln_registry_builder_release(builder);
+  mln_handle_dispose(builder, NULL);
 
   mln_runtime runtime = mln_test_create_runtime_with_options((mln_runtime_options){
     .size = sizeof(mln_runtime_options),
     .registry = registry,
   });
-  mln_registry_release(registry);
+  mln_handle_dispose(registry, NULL);
   mln_map map = mln_test_create_map(runtime);
   mln_test_load_style_and_wait(
     map, MLN_BUFFER_LITERAL(
@@ -1156,7 +1156,7 @@ static void a_geometry_tile_is_cut_in_the_maps_registered_projection(void) {
     projection, (mln_lat_lng){.latitude = 30.0, .longitude = 10.0},
     &target.point, NULL
   ));
-  mln_map_projection_release(projection);
+  mln_handle_dispose(projection, NULL);
   TEST_ASSERT_TRUE(mln_test_style_render_until(
     &fixture, one_feature_at_point, &target, "the box at 10 E, 30 N"
   ));

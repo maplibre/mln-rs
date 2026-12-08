@@ -829,7 +829,7 @@ static void a_download_completes_from_provider_served_resources(void) {
   // An answer would refresh the cached copy, and could land after the
   // invalidation, so the revalidation ends unanswered with its map.
   mln_test_destroy_map(before);
-  mln_resource_request_release(revalidation->handle);
+  mln_handle_dispose(revalidation->handle, NULL);
 
   MLN_TEST_AWAIT_OK(mln_runtime_invalidate_offline_region(
     runtime, id, &completion.descriptor, NULL
@@ -1156,7 +1156,7 @@ static void occupy_until_offline_accepted(
   const mln_completion discard = mln_test_discard_completion();
   atomic_store(
     &probe->reentrant_status,
-    mln_runtime_clear_resource_transform(probe->runtime, &discard, NULL)
+    mln_runtime_set_resource_transform(probe->runtime, NULL, &discard, NULL)
   );
   mln_test_flag_set(&probe->finished);
 }
@@ -1181,7 +1181,7 @@ static void offline_submission_never_waits_for_the_runtime_worker(void) {
     .release_user_data = NULL,
   };
   const mln_status accepted =
-    mln_runtime_clear_resource_provider(runtime, &occupied, NULL);
+    mln_runtime_set_resource_provider(runtime, NULL, &occupied, NULL);
   if (accepted != MLN_STATUS_OK) {
     // The completion will never run, so release the waiting thread by hand.
     mln_test_flag_set(&probe.entered);
@@ -1200,8 +1200,8 @@ static void offline_submission_never_waits_for_the_runtime_worker(void) {
 static mln_status clear_resource_provider(
   void* context, const mln_completion* completion
 ) {
-  return mln_runtime_clear_resource_provider(
-    *(const mln_runtime*)context, completion, NULL
+  return mln_runtime_set_resource_provider(
+    *(const mln_runtime*)context, NULL, completion, NULL
   );
 }
 

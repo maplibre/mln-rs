@@ -609,7 +609,7 @@ bool mln_test_backend_attach_borrowed(
     map, &target, device, &attach, completion, MLN_TEST_DIAGNOSTIC
   );
   // The map holds the device.
-  if (device != shared_device) mln_gpu_device_release(device);
+  if (device != shared_device) mln_handle_dispose(device, NULL);
   return true;
 }
 
@@ -648,7 +648,7 @@ static bool attach_surface(
   *out_status = mln_map_attach_target(
     map, &target, device, options, completion, MLN_TEST_DIAGNOSTIC
   );
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   return true;
 }
 

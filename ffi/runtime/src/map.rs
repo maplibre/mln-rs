@@ -1619,14 +1619,6 @@ impl Map {
             Ok(())
         })
     }
-
-    /// Logs the style's sources and their state.
-    pub fn dump_debug_logs(&self) -> Result<Completion<Applied>, Error> {
-        self.command(|map| {
-            map.dump_debug_logs();
-            Ok(())
-        })
-    }
 }
 
 /// A command group of a map that ends when it drops.

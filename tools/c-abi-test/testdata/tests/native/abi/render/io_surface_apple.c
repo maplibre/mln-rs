@@ -128,18 +128,9 @@ static void expect_surface_size(
 ) {
   const mln_io_surface_frame surface = frame_surface(frame);
   const mln_acquired_frame_info info = mln_test_frame_info(frame);
-  uint32_t width = 0;
-  uint32_t height = 0;
-  MLN_TEST_OK(mln_logical_extent_physical_size(
-    (mln_logical_extent){
-      .width = logical_width,
-      .height = logical_height,
-      .scale_factor = info.scale_factor,
-    },
-    &width, &height, MLN_TEST_DIAGNOSTIC
-  ));
-  TEST_ASSERT_EQUAL_UINT32(width, info.width);
-  TEST_ASSERT_EQUAL_UINT32(height, info.height);
+  mln_test_expect_physical_size(&info, logical_width, logical_height);
+  const uint32_t width = info.width;
+  const uint32_t height = info.height;
   TEST_ASSERT_EQUAL_size_t(width, IOSurfaceGetWidth(surface.surface));
   TEST_ASSERT_EQUAL_size_t(height, IOSurfaceGetHeight(surface.surface));
   // kCVPixelFormatType_32BGRA.

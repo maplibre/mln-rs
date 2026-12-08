@@ -299,7 +299,7 @@ async function show(label, end) {
         rendered ||= disposition === 0; // MLN_RENDER_RESULT_RENDERED
         failed ||= disposition === 4; // MLN_RENDER_RESULT_FAILED
       }
-      wasm.mln_render_frame_batch_release(view().getBigUint64(batch, true));
+      wasm.mln_handle_dispose(view().getBigUint64(batch, true), 0);
       if (failed)
         settled.reject(new Error(`${label} failed: ${failureOf(map)}`));
       if (!rendered) return;
@@ -367,7 +367,7 @@ async function show(label, end) {
   } else {
     view().setUint32(abandoned, 16, true);
     check(
-      wasm.mln_map_abandon_target(map, abandoned, prepare()),
+      wasm.mln_map_abandon_target(map, false, abandoned, prepare()),
       `${label}: mln_map_abandon_target`,
     );
   }
@@ -556,7 +556,7 @@ async function showBorrowedWebGl() {
         rendered ||= disposition === 0;
         failed ||= disposition === 4;
       }
-      wasm.mln_render_frame_batch_release(view().getBigUint64(batch, true));
+      wasm.mln_handle_dispose(view().getBigUint64(batch, true), 0);
       if (failed)
         settled.reject(new Error(`borrowed WebGL failed: ${failureOf(map)}`));
       if (!rendered) return;
@@ -748,7 +748,7 @@ async function showBorrowedWebGl() {
   );
   check(await detached.done, "borrowed WebGL: the detach");
   released = true;
-  wasm.mln_gpu_device_release(device);
+  wasm.mln_handle_dispose(device, 0);
 }
 
 /**
@@ -845,7 +845,7 @@ async function showPluginSourceAndLayer() {
       if (nullModStatus === 0)
         throw new Error("plugin: null web_module handle unexpectedly loaded");
     } finally {
-      wasm.mln_registry_builder_release(errBuilder);
+      wasm.mln_handle_dispose(errBuilder, 0);
     }
   }
 
@@ -961,7 +961,7 @@ async function showPluginSourceAndLayer() {
     "plugin: mln_registry_builder_build",
   );
   const registry = view().getBigUint64(outHandle, true);
-  wasm.mln_registry_builder_release(builder);
+  wasm.mln_handle_dispose(builder, 0);
 
   // Verify expression plugins and config propagation via standalone expression evaluation.
   const evalExpr = (exprJson) => {
@@ -1003,7 +1003,7 @@ async function showPluginSourceAndLayer() {
         ),
       );
     } finally {
-      wasm.mln_style_expression_release(expr);
+      wasm.mln_handle_dispose(expr, 0);
     }
   };
 
@@ -1032,7 +1032,7 @@ async function showPluginSourceAndLayer() {
     "plugin: mln_runtime_create",
   );
   const pluginRuntime = view().getBigUint64(outHandle, true);
-  wasm.mln_registry_release(registry);
+  wasm.mln_handle_dispose(registry, 0);
 
   const mapCreated = completion();
   view().setBigUint64(outHandle, 0n, true);
@@ -1140,7 +1140,7 @@ async function showPluginSourceAndLayer() {
         rendered ||= disposition === 0;
         failed ||= disposition === 4;
       }
-      wasm.mln_render_frame_batch_release(view().getBigUint64(batch, true));
+      wasm.mln_handle_dispose(view().getBigUint64(batch, true), 0);
       if (failed)
         settled.reject(new Error(`plugin failed: ${failureOf(pluginMap)}`));
       if (!rendered) return;

@@ -89,26 +89,6 @@ typedef struct mln_vulkan_texture_frame {
 } mln_vulkan_texture_frame;
 
 /**
- * The WebGPU texture of an acquired frame.
- *
- * The depth members are set when the frame has a depth texture, as for
- * mln_metal_texture_frame. Otherwise they are zero.
- */
-typedef struct mln_web_gpu_texture_frame {
-  uint32_t size;
-  /** The `GPUTexture`. */
-  mln_web_object texture MLN_BINDING("lifetime=owner");
-  /** The texture's `GPUDevice`. */
-  mln_web_object device MLN_BINDING("lifetime=owner");
-  /** The texture's `GPUTextureFormat`. */
-  mln_buffer_view format MLN_BINDING("lifetime=owner");
-  /** The `GPUTexture` that holds the frame's depth and stencil. */
-  mln_web_object depth_texture MLN_BINDING("lifetime=owner");
-  /** The depth texture's `GPUTextureFormat`. */
-  mln_buffer_view depth_format MLN_BINDING("lifetime=owner");
-} mln_web_gpu_texture_frame;
-
-/**
  * The OpenGL texture of an acquired frame.
  *
  * The depth members are set when the frame has a depth texture, as for
@@ -304,7 +284,7 @@ MLN_API mln_status mln_map_read_texture(
 /**
  * Reads the size, scale factor, and ring slot of an acquired frame's texture.
  *
- * It succeeds until you release or discard the frame, whatever the session's
+ * It succeeds until you release or dispose of the frame, whatever the session's
  * state.
  */
 MLN_API mln_status mln_acquired_frame_get_info(
@@ -329,7 +309,7 @@ MLN_API mln_status mln_acquired_frame_get_info(
  *
  * Lifetimes:
  * The texture and device in `out_frame` stay valid until you release or
- * discard the frame, or the session is abandoned or disposed. A view from
+ * dispose of the frame, or the session is abandoned or disposed. A view from
  * mln_acquired_frame_view_begin() keeps them valid until
  * mln_acquired_frame_view_end().
  */
@@ -360,7 +340,7 @@ MLN_API mln_status mln_acquired_frame_get_metal_texture(
  *
  * Lifetimes:
  * The image, view, and device in `out_frame` stay valid until you release or
- * discard the frame, or the session is abandoned or disposed. A view from
+ * dispose of the frame, or the session is abandoned or disposed. A view from
  * mln_acquired_frame_view_begin() keeps them valid until
  * mln_acquired_frame_view_end().
  */
@@ -393,7 +373,7 @@ MLN_API mln_status mln_acquired_frame_get_vulkan_texture(
  *   or disposed it.
  *
  * Lifetimes:
- * The texture in `out_frame` stays valid until you release or discard the
+ * The texture in `out_frame` stays valid until you release or dispose of the
  * frame, or the session is abandoned or disposed. A view from
  * mln_acquired_frame_view_begin() keeps it valid until
  * mln_acquired_frame_view_end().
@@ -414,7 +394,7 @@ MLN_API mln_status mln_acquired_frame_get_open_gl_texture(
  *   abandoned, or disposed it.
  *
  * Lifetimes:
- * The handles in `out_frame` stay valid until you release or discard the
+ * The handles in `out_frame` stay valid until you release or dispose of the
  * frame, or the session is abandoned or disposed. Don't release the handles.
  * A view from mln_acquired_frame_view_begin() keeps them valid until
  * mln_acquired_frame_view_end().
@@ -427,33 +407,10 @@ MLN_API mln_status mln_acquired_frame_get_web_gl_texture(
 ) MLN_NOEXCEPT;
 
 /**
- * Gets the WebGPU texture of an acquired frame.
- *
- * Returns:
- * - MLN_STATUS_UNSUPPORTED in every build: the library doesn't lend a WebGPU
- *   session's texture.
- * - MLN_STATUS_TARGET_LOST when the session failed, or you detached, abandoned,
- *   or disposed it.
- *
- * Lifetimes:
- * The handles and formats in `out_frame` stay valid until you release or
- * discard the frame, or the session is abandoned or disposed. Don't release
- * the handles. A view from
- * mln_acquired_frame_view_begin() keeps them valid until
- * mln_acquired_frame_view_end().
- */
-MLN_BINDING("view_owner=frame;platforms=web")
-MLN_API mln_status mln_acquired_frame_get_web_gpu_texture(
-  mln_acquired_frame frame,
-  mln_web_gpu_texture_frame* out_frame MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
  * Gets the IOSurface of an exported ring's acquired frame.
  *
  * Wait for mln_acquired_frame_get_producer_sync() before you read the surface.
- * Once you release or discard the frame, the session may render into the
+ * Once you release or dispose of the frame, the session may render into the
  * surface again. For an API that takes a `CVPixelBuffer`, wrap the surface
  * with `CVPixelBufferCreateWithIOSurface`. A reference that you take with
  * `CFRetain`, or a pixel buffer that wraps the surface, keeps the surface's
@@ -466,7 +423,7 @@ MLN_API mln_status mln_acquired_frame_get_web_gpu_texture(
  *   or disposed it.
  *
  * Lifetimes:
- * The surface in `out_frame` stays valid until you release or discard the
+ * The surface in `out_frame` stays valid until you release or dispose of the
  * frame, or the session is abandoned or disposed. A view from
  * mln_acquired_frame_view_begin() keeps it valid until
  * mln_acquired_frame_view_end().
@@ -482,7 +439,7 @@ MLN_API mln_status mln_acquired_frame_get_io_surface(
  * Gets the dmabuf of an exported ring's acquired frame.
  *
  * Wait for mln_acquired_frame_get_producer_sync() before you read the buffer.
- * Once you release or discard the frame, the session may render into the
+ * Once you release or dispose of the frame, the session may render into the
  * buffer again. You can map a buffer with DRM_FORMAT_MOD_LINEAR, which has one
  * plane, with `mmap`, and bracket your reads with DMA_BUF_IOCTL_SYNC.
  *
@@ -498,7 +455,7 @@ MLN_API mln_status mln_acquired_frame_get_io_surface(
  *
  * Lifetimes:
  * The planes in `out_frame`, and their file descriptors, stay valid until you
- * release or discard the frame, or the session is abandoned or disposed. A
+ * release or dispose of the frame, or the session is abandoned or disposed. A
  * view from mln_acquired_frame_view_begin() keeps them valid until
  * mln_acquired_frame_view_end().
  */
@@ -513,7 +470,7 @@ MLN_API mln_status mln_acquired_frame_get_dma_buf(
  * Gets the Android hardware buffer of an exported ring's acquired frame.
  *
  * Wait for mln_acquired_frame_get_producer_sync() before you read the buffer.
- * Once you release or discard the frame, the session may render into the
+ * Once you release or dispose of the frame, the session may render into the
  * buffer again. A reference that you take with `AHardwareBuffer_acquire` keeps
  * the buffer's memory, but not its contents.
  *
@@ -524,7 +481,7 @@ MLN_API mln_status mln_acquired_frame_get_dma_buf(
  *   or disposed it.
  *
  * Lifetimes:
- * The buffer in `out_frame` stays valid until you release or discard the
+ * The buffer in `out_frame` stays valid until you release or dispose of the
  * frame, or the session is abandoned or disposed. A view from
  * mln_acquired_frame_view_begin() keeps it valid until
  * mln_acquired_frame_view_end().
@@ -551,7 +508,7 @@ MLN_API mln_status mln_acquired_frame_get_android_hardware_buffer(
  *
  * Lifetimes:
  * The resources and device in `out_frame` stay valid until you release or
- * discard the frame, or the session is abandoned or disposed. A view from
+ * dispose of the frame, or the session is abandoned or disposed. A view from
  * mln_acquired_frame_view_begin() keeps them valid until
  * mln_acquired_frame_view_end().
  */
@@ -566,7 +523,7 @@ MLN_API mln_status mln_acquired_frame_get_d3d12_texture(
  * Gets the DXGI shared texture of an exported ring's acquired frame.
  *
  * Wait for mln_acquired_frame_get_producer_sync() before you read the texture.
- * Once you release or discard the frame, the session may render into the
+ * Once you release or dispose of the frame, the session may render into the
  * texture again. Open the handle with `ID3D11Device1::OpenSharedResource1` or
  * `ID3D12Device::OpenSharedHandle`. A texture that you open keeps its memory,
  * but not its contents.
@@ -581,7 +538,7 @@ MLN_API mln_status mln_acquired_frame_get_d3d12_texture(
  *   or disposed it.
  *
  * Lifetimes:
- * The handle in `out_frame` stays valid until you release or discard the
+ * The handle in `out_frame` stays valid until you release or dispose of the
  * frame, or the session is abandoned or disposed. A view from
  * mln_acquired_frame_view_begin() keeps it valid until
  * mln_acquired_frame_view_end().
@@ -598,7 +555,7 @@ MLN_API mln_status mln_acquired_frame_get_dxgi_shared_texture(
  * descriptor.
  *
  * Wait for mln_acquired_frame_get_producer_sync() before you read the image.
- * Once you release or discard the frame, the session may render into the
+ * Once you release or dispose of the frame, the session may render into the
  * image again.
  *
  * The session owns the file descriptor, so don't close it. An import takes the
@@ -612,8 +569,8 @@ MLN_API mln_status mln_acquired_frame_get_dxgi_shared_texture(
  *   or disposed it.
  *
  * Lifetimes:
- * The file descriptor in `out_frame` stays valid until you release or discard
- * the frame, or the session is abandoned or disposed. A view from
+ * The file descriptor in `out_frame` stays valid until you release or dispose
+ * of the frame, or the session is abandoned or disposed. A view from
  * mln_acquired_frame_view_begin() keeps it valid until
  * mln_acquired_frame_view_end().
  */

@@ -35,7 +35,7 @@ static void collect_frames(still_image_wait* wait) {
       wait->frame_arrived = true;
     }
   }
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   const mln_gpu_sync done = {
     .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_CPU_COMPLETE
   };

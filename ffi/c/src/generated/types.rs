@@ -66,30 +66,64 @@ pub type mln_render_backend = u32;
 pub type mln_runtime = u64;
 /// A map, with its style and camera.
 pub type mln_map = u64;
-/// A gesture recognizer that moves a map's camera.
+/** A gesture recognizer that moves a map's camera.
+
+ A glide that it started keeps going after you dispose of it.*/
 pub type mln_gesture_recognizer = u64;
 /// A parsed style expression.
 pub type mln_style_expression = u64;
-/// A GPU, and the queue that maps attached to it share.
+/** A GPU, and the queue that maps attached to it share.
+
+ Render sessions on the device keep using it after you dispose of it, until
+ they detach or their release finishes.
+
+ Lifetimes:
+ The library destroys a device of its own once you dispose of it and no
+ session uses it. Destroy the Vulkan objects that you created with its
+ context, such as images, before then. A device that wraps yours releases its
+ queue lock then.*/
 pub type mln_gpu_device = u64;
 /// A camera view for converting between screen points and coordinates.
 pub type mln_map_projection = u64;
-/// A resource load that a resource provider answers.
+/** A resource load that a resource provider answers.
+
+ Disposing of a request without an answer fails it with
+ MLN_RESOURCE_ERROR_REASON_OTHER.*/
 pub type mln_resource_request = u64;
-/// A network request that a resource transform answers with its changes.
+/** A network request that a resource transform answers with its changes.
+
+ Disposing of a request without an answer fails it with
+ MLN_RESOURCE_ERROR_REASON_OTHER.*/
 pub type mln_resource_transform_request = u64;
-/// A rendered frame that the caller holds to read or show.
+/** A rendered frame that the caller holds to read or show.
+
+ Give it back with mln_acquired_frame_release() once your GPU's reads are
+ done. Disposing of it instead gives it up without saying when your GPU stops
+ reading it, so the map never renders into its texture again, even when
+ mln_map_set_target() gives it the texture again, until
+ mln_map_release_target() releases the ring. A view that is open on the frame
+ keeps the frame's sync objects in place until it ends.*/
 pub type mln_acquired_frame = u64;
 /// The frame results that mln_map_drain_frame_results() took.
 pub type mln_render_frame_batch = u64;
-/// A queue that holds callback calls until the caller dispatches them.
+/** A queue that holds callback calls until the caller dispatches them.
+
+ Once you dispose of it, the calls in it, and any that registrations would
+ add later, never run.*/
 pub type mln_delivery_queue = u64;
-/// A builder that collects style and rendering registrations for a registry.
+/** A builder that collects style and rendering registrations for a registry.
+
+ Dispose of it even after mln_registry_builder_build() succeeds.*/
 pub type mln_registry_builder = u64;
 /** An immutable registry of layer types, source types, expression functions,
- and projections.*/
+ and projections.
+
+ Runtimes created with the registry keep their own reference to it, and keep
+ running after you dispose of it.*/
 pub type mln_registry = u64;
-/// A tile fetch request that a plugin source answers.
+/** A tile fetch request that a plugin source answers.
+
+ Disposing of a request without an answer fails the tile load.*/
 pub type mln_tile_request = u64;
 /** A range of bytes, such as UTF-8 text.
 
@@ -783,11 +817,9 @@ pub type mln_resource_request_fields = u32;
 pub struct mln_resource_request_info {
     pub size: u32,
     pub fields: mln_resource_request_fields,
-    /// The URL as the style names it.
+    /** The URL to load, as the style names it and before any resource
+ transform. Routes match this URL.*/
     pub requested_url: mln_buffer_view,
-    /** The URL to load, after the library expands any shorthand in
- `requested_url` and before any resource transform. Routes match this URL.*/
-    pub resolved_url: mln_buffer_view,
     pub kind: mln_resource_kind,
     pub loading_method: mln_resource_loading_method,
     pub priority: mln_resource_priority,
@@ -856,8 +888,8 @@ pub type mln_resource_provider_callback = ::core::option::Option<
 >;
 /** Reports that the library no longer needs a resource request.
 
- The request no longer accepts an answer, so stop working on it and release
- it.
+ The request no longer accepts an answer, so stop working on it and dispose
+ of it.
 
  Lifetimes:
  The callback borrows `handle` from its owner.*/
@@ -1545,13 +1577,6 @@ pub struct mln_offline_region_expiry {
     /// The stale resources that maps can't use now without the server.
     pub unusable_resource_count: u64,
 }
-/// A point in the Web Mercator projection, in meters.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_projected_meters {
-    pub northing: f64,
-    pub easting: f64,
-}
 /// Settings that skew the map or draw it without perspective.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -1796,7 +1821,6 @@ pub const MLN_STYLE_SOURCE_TYPE_RASTER: mln_style_source_type = 2;
 pub const MLN_STYLE_SOURCE_TYPE_RASTER_DEM: mln_style_source_type = 3;
 pub const MLN_STYLE_SOURCE_TYPE_GEO_JSON: mln_style_source_type = 4;
 pub const MLN_STYLE_SOURCE_TYPE_IMAGE: mln_style_source_type = 5;
-pub const MLN_STYLE_SOURCE_TYPE_VIDEO: mln_style_source_type = 6;
 /// The type of a style source.
 pub type mln_style_source_type = u32;
 pub const MLN_STYLE_SOURCE_INFO_TILE_JSON: mln_style_source_info_field = 1;
@@ -2934,7 +2958,7 @@ pub type mln_queue_lock_callback = ::core::option::Option<
  don't submit to the queue yourself.
 
  Don't hold the lock while you call the library. A call such as
- mln_map_abandon_target(), mln_map_release(), mln_map_dispose(), or
+ mln_map_abandon_target(), mln_map_release(), mln_handle_dispose(), or
  mln_map_service_driver_work() can wait for graphics work, which takes the
  lock.*/
 #[repr(C)]
@@ -3024,8 +3048,6 @@ pub struct mln_render_attach_options {
     pub size: u32,
     /** The thread that runs the map's graphics work, which depends on the target:
 
- - MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD for a borrowed ring of WebGPU
-   textures.
  - MLN_RENDER_DRIVER_CORE_WORKER for an offscreen target, a window, a
    DirectComposition visual, or an exported ring.
  - MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD for a XAML `SwapChainPanel`,
@@ -3139,8 +3161,6 @@ pub const MLN_RENDER_TARGET_KIND_METAL_BORROWED_TEXTURES: mln_render_target_kind
 pub const MLN_RENDER_TARGET_KIND_VULKAN_BORROWED_TEXTURES: mln_render_target_kind = 13;
 /// A ring of your OpenGL textures.
 pub const MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES: mln_render_target_kind = 14;
-/// A ring of your WebGPU textures.
-pub const MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES: mln_render_target_kind = 15;
 /// A ring of textures that the session allocates and shares with you.
 pub const MLN_RENDER_TARGET_KIND_EXPORTED_RING: mln_render_target_kind = 16;
 /// A canvas to present to, with the device's backend.
@@ -3166,7 +3186,6 @@ pub const MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_SURFACE: mln_render_target_kind_fl
 pub const MLN_RENDER_TARGET_KIND_FLAG_METAL_BORROWED_TEXTURES: mln_render_target_kind_flag = 2048;
 pub const MLN_RENDER_TARGET_KIND_FLAG_VULKAN_BORROWED_TEXTURES: mln_render_target_kind_flag = 4096;
 pub const MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_BORROWED_TEXTURES: mln_render_target_kind_flag = 8192;
-pub const MLN_RENDER_TARGET_KIND_FLAG_WEB_GPU_BORROWED_TEXTURES: mln_render_target_kind_flag = 16384;
 pub const MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING: mln_render_target_kind_flag = 32768;
 pub const MLN_RENDER_TARGET_KIND_FLAG_WEB_CANVAS: mln_render_target_kind_flag = 65536;
 pub const MLN_RENDER_TARGET_KIND_FLAG_D3D12_BORROWED_TEXTURES: mln_render_target_kind_flag = 131072;
@@ -3475,48 +3494,6 @@ pub struct mln_web_gl_borrowed_textures_target {
     pub depth_textures: *const mln_web_gl_borrowed_texture,
     pub depth_texture_count: usize,
 }
-/// A WebGPU texture of a borrowed ring.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_web_gpu_borrowed_texture {
-    /// Your `GPUTexture`.
-    pub texture: mln_web_object,
-}
-/** A ring of your WebGPU textures to render into, on a WebGPU device that wraps
- yours.
-
- `physical_width` and `physical_height` give the textures' size in pixels,
- which is usually `logical_size` times the map's scale factor. Each texture
- must be 2D with that size, `format`, one layer, one mip level, one sample,
- and `GPUTextureUsage.RENDER_ATTACHMENT`. The ring holds up to
- MLN_TEXTURE_RING_MAX_DEPTH distinct textures.
-
- Give the ring `depth_textures` to draw into each frame depth-tested against
- the map, as mln_frame_projection says: one for each of `textures`, at the
- same index, or none. Each frame clears the one at its slot, renders the
- map's depth and stencil into it, and stores them. They must be 2D with the
- size of `textures`, `depth_format`, one layer, one mip level, one sample, and
- `GPUTextureUsage.RENDER_ATTACHMENT`.
-
- The ring renders on a device from mln_gpu_device_wrap() with
- MLN_GPU_DEVICE_KIND_WEB_GPU, which no build has yet: an attach with it fails
- with MLN_STATUS_UNSUPPORTED.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_web_gpu_borrowed_textures_target {
-    pub logical_size: mln_logical_size,
-    pub physical_width: u32,
-    pub physical_height: u32,
-    pub textures: *const mln_web_gpu_borrowed_texture,
-    pub texture_count: usize,
-    /// The textures' `GPUTextureFormat`, such as `rgba8unorm`.
-    pub format: mln_buffer_view,
-    pub depth_textures: *const mln_web_gpu_borrowed_texture,
-    pub depth_texture_count: usize,
-    /** The depth textures' `GPUTextureFormat`, of
- mln_gpu_device_capabilities.depth_stencil_formats.*/
-    pub depth_format: mln_buffer_view,
-}
 /// A D3D12 texture of a borrowed ring.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -3605,7 +3582,7 @@ pub struct mln_dma_buf_format {
  Each texture has the size in pixels of `logical_size` at the map's scale
  factor. mln_map_resize() gives the ring textures of the new size,
  and a frame that you hold keeps its texture of the old size until you
- release or discard it.
+ release or dispose of it.
 
  The ring shares its textures in the first kind of `export_kinds` that the
  device exports, in this order, and
@@ -3694,7 +3671,6 @@ pub union mln_render_target_data {
     pub metal_borrowed_textures: mln_metal_borrowed_textures_target,
     pub vulkan_borrowed_textures: mln_vulkan_borrowed_textures_target,
     pub open_gl_borrowed_textures: mln_open_gl_borrowed_textures_target,
-    pub web_gpu_borrowed_textures: mln_web_gpu_borrowed_textures_target,
     pub exported_ring: mln_exported_ring_target,
     pub web_canvas: mln_web_canvas_target,
     pub d3d12_borrowed_textures: mln_d3d12_borrowed_textures_target,
@@ -4037,13 +4013,6 @@ pub struct mln_web_gl_context_descriptor {
     /// Your `WebGL2RenderingContext`.
     pub context: mln_web_object,
 }
-/// The WebGPU device that a render session uses.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_web_gpu_context_descriptor {
-    /// Your `GPUDevice`. Sessions submit to its `queue`.
-    pub device: mln_web_object,
-}
 /// Your Vulkan device and graphics queue.
 pub const MLN_GPU_DEVICE_KIND_VULKAN: mln_gpu_device_kind = 1;
 /// Your Metal device and optional command queue.
@@ -4056,8 +4025,6 @@ pub const MLN_GPU_DEVICE_KIND_WGL: mln_gpu_device_kind = 4;
 pub const MLN_GPU_DEVICE_KIND_EGL: mln_gpu_device_kind = 5;
 /// Your WebGL2 context.
 pub const MLN_GPU_DEVICE_KIND_WEB_GL: mln_gpu_device_kind = 6;
-/// Your WebGPU device.
-pub const MLN_GPU_DEVICE_KIND_WEB_GPU: mln_gpu_device_kind = 7;
 /// The kind of a wrapped GPU device, which says what its descriptor holds.
 pub type mln_gpu_device_kind = u32;
 /// The descriptor of each kind of wrapped GPU device.
@@ -4070,7 +4037,6 @@ pub union mln_gpu_device_descriptor_data {
     pub wgl: mln_wgl_context_descriptor,
     pub egl: mln_egl_context_descriptor,
     pub web_gl: mln_web_gl_context_descriptor,
-    pub web_gpu: mln_web_gpu_context_descriptor,
 }
 /** Your GPU device or graphics context, for mln_gpu_device_wrap(): one kind of
  device, and its descriptor.*/
@@ -4283,11 +4249,6 @@ pub const MLN_PLUGIN_SOURCE_KIND_RASTER: mln_plugin_source_kind = 2;
 pub const MLN_PLUGIN_SOURCE_KIND_RASTER_DEM: mln_plugin_source_kind = 3;
 /// What kind of tiles a plugin source supplies.
 pub type mln_plugin_source_kind = u32;
-pub const MLN_PLUGIN_TILE_SCHEME_XYZ: mln_plugin_tile_scheme = 0;
-pub const MLN_PLUGIN_TILE_SCHEME_TMS: mln_plugin_tile_scheme = 1;
-/** Whether a plugin source counts tile rows from the north (XYZ) or the south
- (TMS).*/
-pub type mln_plugin_tile_scheme = u32;
 pub const MLN_PLUGIN_TILE_NECESSITY_REQUIRED: mln_plugin_tile_necessity = 0;
 pub const MLN_PLUGIN_TILE_NECESSITY_OPTIONAL: mln_plugin_tile_necessity = 1;
 /// How urgently the map needs a tile.
@@ -4391,8 +4352,8 @@ pub struct mln_plugin_source_type_options {
     /** Default width of a tile in pixels, a power of two in [1, 8192]
  (default 512).*/
     pub tile_size: u32,
-    /// Default tile row scheme (default MLN_PLUGIN_TILE_SCHEME_XYZ).
-    pub scheme: mln_plugin_tile_scheme,
+    /// Default tile row scheme (default MLN_STYLE_TILE_SCHEME_XYZ).
+    pub scheme: mln_style_tile_scheme,
     /// Default geographic bounds covering this source's tiles.
     pub bounds: mln_lat_lng_bounds,
     /// Default attribution text.
@@ -4716,25 +4677,6 @@ pub struct mln_vulkan_texture_frame {
     pub depth_format: u32,
     /// The VkImageLayout that the frame left the depth image in.
     pub depth_layout: u32,
-}
-/** The WebGPU texture of an acquired frame.
-
- The depth members are set when the frame has a depth texture, as for
- mln_metal_texture_frame. Otherwise they are zero.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_web_gpu_texture_frame {
-    pub size: u32,
-    /// The `GPUTexture`.
-    pub texture: mln_web_object,
-    /// The texture's `GPUDevice`.
-    pub device: mln_web_object,
-    /// The texture's `GPUTextureFormat`.
-    pub format: mln_buffer_view,
-    /// The `GPUTexture` that holds the frame's depth and stencil.
-    pub depth_texture: mln_web_object,
-    /// The depth texture's `GPUTextureFormat`.
-    pub depth_format: mln_buffer_view,
 }
 /** The OpenGL texture of an acquired frame.
 

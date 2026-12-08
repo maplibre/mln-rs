@@ -262,8 +262,8 @@ impl Drop for Wake {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::delivery::mln_delivery_queue_dispatch;
     use crate::delivery::tests::{Log, queue, queue_with_abandon};
-    use crate::delivery::{mln_delivery_queue_dispatch, mln_delivery_queue_release};
     use crate::generated::types::MLN_STATUS_OK;
 
     fn dispatch(queue: mln_delivery_queue) {
@@ -289,7 +289,7 @@ mod tests {
         let (queue, _) = queue_with_abandon(Some(Log::abandon));
         let registration = Registration::new("handler", true, log.pointer('h'), Some(Log::release), queue).unwrap();
         drop(registration);
-        mln_delivery_queue_release(queue);
+        crate::base::tests::dispose(queue);
         assert_eq!(log.take(), "");
     }
 
@@ -298,7 +298,7 @@ mod tests {
         let missing = Registration::new("provider", false, core::ptr::null_mut(), None, handles::NULL);
         assert_eq!(missing.err().unwrap().message(), "provider requires a callback");
         let stale = queue();
-        mln_delivery_queue_release(stale);
+        crate::base::tests::dispose(stale);
         assert!(Registration::new("provider", true, core::ptr::null_mut(), None, stale).is_err());
     }
 
@@ -313,7 +313,7 @@ mod tests {
         assert_eq!(log.take(), "");
         dispatch(queue);
         assert_eq!(log.take(), "hchr");
-        mln_delivery_queue_release(queue);
+        crate::base::tests::dispose(queue);
     }
 
     #[test]
@@ -322,7 +322,7 @@ mod tests {
         let (queue, _) = queue_with_abandon(Some(Log::abandon));
         let registration = Registration::new("handler", true, log.pointer('h'), Some(Log::release), queue).unwrap();
         registration.accept();
-        mln_delivery_queue_release(queue);
+        crate::base::tests::dispose(queue);
         assert_eq!(log.take(), "ha");
         assert!(!registration.deliver(|user_data| Log::record(user_data, 'c')));
         drop(registration);
@@ -392,7 +392,7 @@ mod tests {
         assert_eq!(log.take(), "");
         dispatch(queue);
         assert_eq!(log.take(), "wwwr");
-        mln_delivery_queue_release(queue);
+        crate::base::tests::dispose(queue);
     }
 
     #[test]
@@ -420,6 +420,6 @@ mod tests {
         drop(wake);
         dispatch(queue);
         assert_eq!(log.take(), "wr");
-        mln_delivery_queue_release(queue);
+        crate::base::tests::dispose(queue);
     }
 }

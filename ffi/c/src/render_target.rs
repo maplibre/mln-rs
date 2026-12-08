@@ -24,10 +24,10 @@ use crate::generated::types::{
     MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_OPEN_GL_SURFACE,
     MLN_RENDER_TARGET_KIND_VULKAN_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_VULKAN_SURFACE,
     MLN_RENDER_TARGET_KIND_WAYLAND_SURFACE, MLN_RENDER_TARGET_KIND_WEB_CANVAS,
-    MLN_RENDER_TARGET_KIND_WEB_GL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES,
-    MLN_RENDER_TARGET_KIND_WIN32_WINDOW, MLN_RENDER_TARGET_KIND_XLIB_WINDOW, mln_completion, mln_diagnostic,
-    mln_gpu_device, mln_gpu_sync, mln_logical_extent, mln_logical_size, mln_map, mln_open_gl_context_provider_flags,
-    mln_render_attach_options, mln_render_target, mln_status,
+    MLN_RENDER_TARGET_KIND_WEB_GL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_WIN32_WINDOW,
+    MLN_RENDER_TARGET_KIND_XLIB_WINDOW, mln_completion, mln_diagnostic, mln_gpu_device, mln_gpu_sync,
+    mln_logical_extent, mln_logical_size, mln_map, mln_open_gl_context_provider_flags, mln_render_attach_options,
+    mln_render_target, mln_status,
 };
 use crate::{abi, acquired_frame, gpu_device, map, render_session};
 
@@ -603,9 +603,6 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
             MLN_RENDER_TARGET_KIND_WEB_GL_BORROWED_TEXTURES => {
                 (target.data.web_gl_borrowed_textures.logical_size, "mln_web_gl_borrowed_textures_target")
             }
-            MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES => {
-                (target.data.web_gpu_borrowed_textures.logical_size, "mln_web_gpu_borrowed_textures_target")
-            }
             MLN_RENDER_TARGET_KIND_EXPORTED_RING => {
                 (target.data.exported_ring.logical_size, "mln_exported_ring_target")
             }
@@ -852,27 +849,6 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                 }
                 #[cfg(not(all(target_family = "wasm", feature = "gl")))]
                 Target::Unsupported("WebGL2 textures of the host's are not supported by this build")
-            }
-            MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES => {
-                let ring = target.data.web_gpu_borrowed_textures;
-                let textures = ring_textures(
-                    ring.textures,
-                    ring.texture_count,
-                    ring.physical_width,
-                    ring.physical_height,
-                    name,
-                    |t| t.texture,
-                )?;
-                if textures.iter().any(|texture| texture.texture == 0) {
-                    return Err(Error::invalid_argument(format!("{name} textures must not be 0")));
-                }
-                if crate::buffer::text(ring.format, &field("format"))?.is_empty() {
-                    return Err(Error::invalid_argument(format!("{} must not be empty", field("format"))));
-                }
-                Target::Unsupported(
-                    "WebGPU rings render on a wrapped GPUDevice, which this library's WebGPU can't wrap yet \
-                     (https://github.com/maplibre/mln-rs/issues/263)",
-                )
             }
             MLN_RENDER_TARGET_KIND_EXPORTED_RING => exported_ring(size, &target.data.exported_ring, name)?,
             MLN_RENDER_TARGET_KIND_D3D12_BORROWED_TEXTURES => {
@@ -1228,29 +1204,6 @@ pub(crate) unsafe extern "C" fn mln_map_set_target(
     })
 }
 
-/// `mln_logical_extent_physical_size()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_logical_extent_physical_size(
-    extent: mln_logical_extent,
-    out_width: *mut u32,
-    out_height: *mut u32,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, non_null(out_width, out_height), {
-        let (width, height) = physical_size(extent)?;
-        // SAFETY: both are non-null, and the caller's contract.
-        unsafe {
-            out_width.write(width);
-            out_height.write(height);
-        }
-        Ok(())
-    })
-}
-
 /// `mln_open_gl_supported_context_provider_mask()`: EGL on Linux, FreeBSD,
 /// macOS (ANGLE), Android and `OpenHarmony`, WGL on Windows, and WebGL in a
 /// browser build that draws with OpenGL.
@@ -1562,7 +1515,7 @@ mod tests {
             // SAFETY: local arguments.
             unsafe { mln_gpu_device_get_capabilities(device, &raw mut capabilities, core::ptr::null_mut()) };
             if capabilities.target_kinds & MLN_RENDER_TARGET_KIND_FLAG_OHOS_WINDOW == 0 {
-                gpu_device::mln_gpu_device_release(device);
+                crate::base::tests::dispose(device);
                 continue;
             }
             // SAFETY: OpenHarmony's calls, whose image the test destroys.
@@ -1591,7 +1544,7 @@ mod tests {
                     core::ptr::null_mut(),
                 )
             };
-            gpu_device::mln_gpu_device_release(device);
+            crate::base::tests::dispose(device);
             assert_eq!((status, attached.status()), (MLN_STATUS_OK, MLN_STATUS_OK), "{backend:?}");
             let mut render_capabilities = sized::<mln_render_capabilities>();
             // SAFETY: local capabilities.
@@ -1723,7 +1676,7 @@ mod tests {
                     core::ptr::null_mut(),
                 )
             };
-            gpu_device::mln_gpu_device_release(device);
+            crate::base::tests::dispose(device);
             assert_eq!((status, attached.status()), (MLN_STATUS_OK, MLN_STATUS_OK), "device {index}");
             let mut capabilities = sized::<mln_render_capabilities>();
             // SAFETY: local capabilities.

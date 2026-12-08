@@ -64,8 +64,8 @@ mod c_abi {
     pub const MLN_PLUGIN_SOURCE_KIND_RASTER: u32 = 2;
     pub const MLN_PLUGIN_SOURCE_KIND_RASTER_DEM: u32 = 3;
 
-    pub const MLN_PLUGIN_TILE_SCHEME_XYZ: u32 = 0;
-    pub const MLN_PLUGIN_TILE_SCHEME_TMS: u32 = 1;
+    pub const MLN_STYLE_TILE_SCHEME_XYZ: u32 = 0;
+    pub const MLN_STYLE_TILE_SCHEME_TMS: u32 = 1;
 
     pub const MLN_PLUGIN_TILE_NECESSITY_REQUIRED: u32 = 0;
 
@@ -524,7 +524,7 @@ mod c_abi {
             out_builder: *mut mln_registry_builder,
             out_diagnostic: *mut Diagnostic,
         ) -> RawStatus;
-        pub fn mln_registry_builder_release(builder: mln_registry_builder);
+        pub fn mln_handle_dispose(handle: u64, out_diagnostic: *mut Diagnostic) -> RawStatus;
         pub fn mln_registry_builder_register_builtins(
             builder: mln_registry_builder,
             out_diagnostic: *mut Diagnostic,
@@ -545,14 +545,12 @@ mod c_abi {
             out_registry: *mut mln_registry,
             out_diagnostic: *mut Diagnostic,
         ) -> RawStatus;
-        pub fn mln_registry_release(registry: mln_registry);
 
         pub fn mln_tile_request_deliver(
             request: mln_tile_request,
             response: *const mln_plugin_tile_response,
             out_diagnostic: *mut Diagnostic,
         ) -> RawStatus;
-        pub fn mln_tile_request_release(request: mln_tile_request);
 
         pub fn mln_map_invalidate_source_tile(
             map: mln_map,
@@ -641,7 +639,6 @@ mod c_abi {
             out_diagnostic: *mut Diagnostic,
         ) -> RawStatus;
         pub fn mln_delivery_queue_dispatch(queue: mln_delivery_queue, out_diagnostic: *mut Diagnostic) -> RawStatus;
-        pub fn mln_delivery_queue_release(queue: mln_delivery_queue);
         pub fn mln_map_remove_style_layer(
             map: mln_map,
             layer_id: BufferView,
@@ -732,7 +729,7 @@ impl Registry {
 impl Drop for Registry {
     fn drop(&mut self) {
         if self.raw != c_abi::MLN_HANDLE_NULL {
-            unsafe { c_abi::mln_registry_release(self.raw) };
+            unsafe { c_abi::mln_handle_dispose(self.raw, core::ptr::null_mut()) };
         }
     }
 }
@@ -952,8 +949,8 @@ impl RegistryBuilder {
             max_zoom: opts.max_zoom.unwrap_or(22.0),
             tile_size: opts.tile_size.unwrap_or(512),
             scheme: match opts.scheme.unwrap_or(TileScheme::Xyz) {
-                TileScheme::Xyz => c_abi::MLN_PLUGIN_TILE_SCHEME_XYZ,
-                TileScheme::Tms => c_abi::MLN_PLUGIN_TILE_SCHEME_TMS,
+                TileScheme::Xyz => c_abi::MLN_STYLE_TILE_SCHEME_XYZ,
+                TileScheme::Tms => c_abi::MLN_STYLE_TILE_SCHEME_TMS,
             },
             bounds,
             attribution: opts.attribution.map_or_else(view_empty, view_from_str),
@@ -997,7 +994,7 @@ impl RegistryBuilder {
 impl Drop for RegistryBuilder {
     fn drop(&mut self) {
         if self.raw != c_abi::MLN_HANDLE_NULL {
-            unsafe { c_abi::mln_registry_builder_release(self.raw) };
+            unsafe { c_abi::mln_handle_dispose(self.raw, core::ptr::null_mut()) };
         }
     }
 }
@@ -1093,7 +1090,7 @@ impl TileRequestBackend for CTileRequestBackend {
 impl Drop for CTileRequestBackend {
     fn drop(&mut self) {
         if self.raw != c_abi::MLN_HANDLE_NULL {
-            unsafe { c_abi::mln_tile_request_release(self.raw) };
+            unsafe { c_abi::mln_handle_dispose(self.raw, core::ptr::null_mut()) };
         }
     }
 }
@@ -1313,7 +1310,7 @@ impl CDeliveryQueue {
 impl Drop for CDeliveryQueue {
     fn drop(&mut self) {
         if self.raw != c_abi::MLN_HANDLE_NULL {
-            unsafe { c_abi::mln_delivery_queue_release(self.raw) };
+            unsafe { c_abi::mln_handle_dispose(self.raw, core::ptr::null_mut()) };
         }
     }
 }

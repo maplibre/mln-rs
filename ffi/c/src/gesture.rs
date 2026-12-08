@@ -774,15 +774,9 @@ pub(crate) unsafe extern "C" fn mln_gesture_recognizer_create(
     })
 }
 
-/// `mln_gesture_recognizer_release()`.
-#[unsafe(no_mangle)]
-pub(crate) extern "C" fn mln_gesture_recognizer_release(recognizer: mln_gesture_recognizer) {
-    crate::export::catch_and_log(|| drop(release(recognizer)));
-}
-
-/// Releases `recognizer`, as `mln_gesture_recognizer_release()` does.
-pub(crate) fn release(recognizer: mln_gesture_recognizer) -> Result<(), Error> {
-    RECOGNIZERS.remove(recognizer).map(drop)
+/// Disposes of `recognizer`, as `mln_handle_dispose()` does.
+pub(crate) fn dispose(recognizer: mln_gesture_recognizer) -> Result<(), Error> {
+    RECOGNIZERS.retire(recognizer).map(drop)
 }
 
 /// `mln_gesture_recognizer_set_options()`.

@@ -113,7 +113,7 @@ static void operation_and_command_completions_reach_the_queue(void) {
   mln_completion completion = capturing_completion(
     queue.handle, &operation_tag, &captured, capture_result
   );
-  MLN_TEST_OK(mln_runtime_clear_resource_transform(runtime, &completion, NULL));
+  MLN_TEST_OK(mln_runtime_set_resource_transform(runtime, NULL, &completion, NULL));
   await_capture(queue.handle, &captured, &operation_tag);
   MLN_TEST_OK(captured.status);
   TEST_ASSERT_EQUAL_UINT64(0, captured.generation);
@@ -152,22 +152,22 @@ static void a_rejected_submission_queues_nothing(void) {
   mln_completion completion = mln_test_queue_completion(queue.handle, NULL);
 
   MLN_TEST_INVALID(
-    mln_runtime_clear_resource_transform(MLN_HANDLE_NULL, &completion, NULL)
+    mln_runtime_set_resource_transform(MLN_HANDLE_NULL, NULL, &completion, NULL)
   );
 
   // A queue does not stand in for the callback.
   completion.callback = NULL;
   MLN_TEST_INVALID(
-    mln_runtime_clear_resource_transform(runtime, &completion, NULL)
+    mln_runtime_set_resource_transform(runtime, NULL, &completion, NULL)
   );
   completion = (mln_completion){.size = sizeof(mln_completion)};
   MLN_TEST_INVALID(
-    mln_runtime_clear_resource_transform(runtime, &completion, NULL)
+    mln_runtime_set_resource_transform(runtime, NULL, &completion, NULL)
   );
 
   completion = mln_test_queue_completion(runtime, NULL);
   MLN_TEST_INVALID(
-    mln_runtime_clear_resource_transform(runtime, &completion, NULL)
+    mln_runtime_set_resource_transform(runtime, NULL, &completion, NULL)
   );
 
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&queue.wakes));
@@ -177,7 +177,7 @@ static void a_rejected_submission_queues_nothing(void) {
   completion = mln_test_queue_completion(queue.handle, NULL);
   MLN_TEST_STATUS(
     MLN_STATUS_INVALID_STATE,
-    mln_runtime_clear_resource_transform(runtime, &completion, NULL)
+    mln_runtime_set_resource_transform(runtime, NULL, &completion, NULL)
   );
   mln_test_destroy_runtime(runtime);
 }

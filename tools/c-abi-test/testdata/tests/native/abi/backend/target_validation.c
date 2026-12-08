@@ -360,7 +360,7 @@ static void attach_refuses_the_kinds_that_the_device_lacks(void) {
       &refused, 1, &call, sizeof(call), mln_test_submit_target_attach, NULL
     );
   }
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }

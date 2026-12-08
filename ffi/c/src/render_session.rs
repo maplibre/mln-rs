@@ -553,17 +553,9 @@ pub(crate) unsafe extern "C" fn mln_map_drain_frame_results(
     })
 }
 
-/// `mln_render_frame_batch_release()`.
-#[unsafe(no_mangle)]
-pub(crate) extern "C" fn mln_render_frame_batch_release(batch: mln_render_frame_batch) {
-    if batch != handles::NULL {
-        crate::export::catch_and_log(|| drop(release_batch(batch)));
-    }
-}
-
-/// Releases `batch`, as `mln_render_frame_batch_release()` does.
-pub(crate) fn release_batch(batch: mln_render_frame_batch) -> Result<(), Error> {
-    BATCHES.remove(batch).map(drop)
+/// Disposes of `batch`, as `mln_handle_dispose()` does.
+pub(crate) fn dispose_batch(batch: mln_render_frame_batch) -> Result<(), Error> {
+    BATCHES.retire(batch).map(drop)
 }
 
 // MARK: - Work
@@ -683,23 +675,6 @@ pub(crate) unsafe extern "C" fn mln_map_clear_data(
     })
 }
 
-/// `mln_map_dump_render_debug_logs()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_dump_render_debug_logs(
-    map: mln_map,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe { operation(map, completion, Map::dump_render_debug_logs, |()| ()) }
-    })
-}
-
 // MARK: - Driver work
 
 thread_local! {
@@ -738,7 +713,7 @@ struct Driving {
 static SERVICING: Mutex<BTreeMap<u64, ThreadId>> = Mutex::new(BTreeMap::new());
 
 /// Caller-driven attachments whose teardown is still being serviced after
-/// `mln_map_release()`, `mln_map_dispose()`, or an abandon followed by
+/// `mln_map_release()`, `mln_handle_dispose()`, or an abandon followed by
 /// reattaching a replacement target.
 static RETIRING_MAPS: Mutex<BTreeMap<mln_map, Vec<u64>>> = Mutex::new(BTreeMap::new());
 
@@ -927,8 +902,9 @@ pub(crate) unsafe extern "C" fn mln_map_detach_target(
     })
 }
 
-/// `mln_map_abandon_target()`: a target keeps its graphics objects only when
-/// it is driven by the caller's thread and abandoned on another.
+/// `mln_map_abandon_target()`: without `keep_graphics`, a target keeps its
+/// graphics objects only when it is driven by the caller's thread and
+/// abandoned on another.
 ///
 /// # Safety
 ///
@@ -936,6 +912,7 @@ pub(crate) unsafe extern "C" fn mln_map_detach_target(
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn mln_map_abandon_target(
     map: mln_map,
+    keep_graphics: bool,
     out_result: *mut mln_render_abandon_result,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
@@ -943,7 +920,8 @@ pub(crate) unsafe extern "C" fn mln_map_abandon_target(
         // Checked before the abandon, which can't be undone.
         // SAFETY: the caller's contract.
         unsafe { abi::write_sized(out_result, &abandon_result(0)) }?;
-        let kept = map::resolve(map)?.map.abandon_target()?;
+        let map = &map::resolve(map)?.map;
+        let kept = if keep_graphics { map.abandon_target_keeping_graphics() } else { map.abandon_target() }?;
         // SAFETY: the caller's contract, checked above.
         unsafe { abi::write_sized(out_result, &abandon_result(kept)) }
     })
@@ -962,12 +940,6 @@ pub(crate) fn abandon_result(kept: u32) -> mln_render_abandon_result {
         quarantined_resource_count: kept,
         reserved: 0,
     }
-}
-
-/// Abandons `map`'s attached target without graphics calls, keeping its
-/// graphics objects until the process exits, and returns how many it keeps.
-pub(crate) fn abandon_keeping_graphics(map: mln_map) -> Result<u32, Error> {
-    Ok(map::resolve(map)?.map.abandon_target_keeping_graphics()?)
 }
 
 #[cfg(test)]
@@ -989,7 +961,7 @@ pub(crate) mod tests {
         mln_runtime, mln_texture_readback_result, mln_wake,
     };
     use crate::map::tests::{create_map, options, release_map, view};
-    use crate::map::{mln_map_dispose, mln_map_get_snapshot, mln_map_set_style_json};
+    use crate::map::{mln_map_get_snapshot, mln_map_set_style_json};
     use crate::render_target::mln_map_attach_target;
     use crate::runtime::tests::{Waiter, channel_completion, create, release};
     use crate::texture::mln_map_read_texture;
@@ -1061,9 +1033,9 @@ pub(crate) mod tests {
             assert_eq!(status, MLN_STATUS_OK);
             if batch != handles::NULL {
                 assert_eq!((view.result_count, view.result_size as usize), (1, size_of::<mln_render_frame_result>()));
-                // SAFETY: the batch's one result, live until its release.
+                // SAFETY: the batch's one result, live until its disposal.
                 let result = unsafe { *view.results };
-                mln_render_frame_batch_release(batch);
+                crate::base::tests::dispose(batch);
                 return result;
             }
             assert!(view.results.is_null());
@@ -1281,11 +1253,9 @@ pub(crate) mod tests {
             unsafe { mln_map_get_snapshot(map, &raw mut snapshot, NO_DIAGNOSTIC) }
         };
         assert_eq!(map_snapshot(map), MLN_STATUS_OK);
-        // SAFETY: a null diagnostic.
-        assert_eq!(unsafe { mln_map_dispose(map, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+        crate::base::tests::dispose(map);
         assert_eq!(map_snapshot(map), MLN_STATUS_INVALID_STATE);
-        // SAFETY: a null diagnostic.
-        assert_eq!(unsafe { crate::runtime::mln_runtime_dispose(runtime, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+        crate::base::tests::dispose(runtime);
         // Wait for the disposed runtime to finish tearing down its attached
         // target before the test process exits.
         done_rx.recv().unwrap();
@@ -1350,6 +1320,28 @@ pub(crate) mod tests {
             assert_eq!(frame_result(&result, 1.0).token, token, "{origin:?}");
         }
     }
+
+    #[test]
+    fn an_abandon_that_keeps_graphics_keeps_a_rendered_maps_graphics() {
+        let (runtime, map) = rendered_map();
+        let mut result = abandon_result(0);
+        // SAFETY: each pointer is null or to a local.
+        unsafe {
+            let status = mln_map_abandon_target(map, true, core::ptr::null_mut(), NO_DIAGNOSTIC);
+            assert_eq!(status, MLN_STATUS_INVALID_ARGUMENT);
+            let status = mln_map_abandon_target(map, true, &raw mut result, NO_DIAGNOSTIC);
+            assert_eq!(status, MLN_STATUS_OK);
+        }
+        assert_eq!(
+            (result.disposition, result.quarantined_resource_count),
+            (MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED, 2)
+        );
+        // SAFETY: as above.
+        let again = unsafe { mln_map_abandon_target(map, true, &raw mut result, NO_DIAGNOSTIC) };
+        assert_eq!(again, MLN_STATUS_INVALID_STATE);
+        release_map(map);
+        release(runtime);
+    }
 }
 
 #[cfg(test)]
@@ -1365,8 +1357,8 @@ mod driver_tests {
     use crate::generated::types::{
         MLN_STATUS_INVALID_STATE, MLN_STATUS_UNSUPPORTED, MLN_STATUS_WRONG_THREAD, mln_wake,
     };
+    use crate::map::mln_map_release;
     use crate::map::tests::{create_map, options, release_map};
-    use crate::map::{mln_map_dispose, mln_map_release};
     use crate::render_target::mln_map_attach_target;
     use crate::runtime::tests::{Waiter, create, release};
 
@@ -1523,8 +1515,7 @@ mod driver_tests {
         assert_eq!(detached.status(), MLN_STATUS_OK);
         assert_eq!(service(map), MLN_STATUS_OK);
         assert_eq!(service(map), MLN_STATUS_OK);
-        // SAFETY: a null diagnostic.
-        assert_eq!(unsafe { mln_map_dispose(map, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+        crate::base::tests::dispose(map);
         assert_eq!(service(map), MLN_STATUS_INVALID_STATE);
         release(runtime);
     }
@@ -1544,7 +1535,7 @@ mod driver_tests {
         let abandoned = std::thread::spawn(move || {
             let mut result = sized::<mln_render_abandon_result>();
             // SAFETY: a local result.
-            let status = unsafe { mln_map_abandon_target(map, &raw mut result, NO_DIAGNOSTIC) };
+            let status = unsafe { mln_map_abandon_target(map, false, &raw mut result, NO_DIAGNOSTIC) };
             (status, result.disposition, result.quarantined_resource_count)
         })
         .join()
@@ -1554,8 +1545,7 @@ mod driver_tests {
         // target until the map is released or re-attached.
         assert_eq!(service(map), MLN_STATUS_TARGET_LOST);
         assert_eq!(service(map), MLN_STATUS_TARGET_LOST);
-        // SAFETY: a null diagnostic.
-        assert_eq!(unsafe { mln_map_dispose(map, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+        crate::base::tests::dispose(map);
         release(runtime);
     }
 

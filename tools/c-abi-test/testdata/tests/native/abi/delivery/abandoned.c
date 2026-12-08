@@ -94,7 +94,7 @@ static void release_reports_each_abandoned_user_data_once(void) {
 
   const mln_resource_transform first = queued_transform(queue.handle, &retired);
   MLN_TEST_OK(mln_test_set_resource_transform(runtime, &first));
-  MLN_TEST_OK(mln_test_clear_resource_transform(runtime));
+  MLN_TEST_OK(mln_test_set_resource_transform(runtime, NULL));
   dispatch_until_released(queue.handle, &retired);
 
   // The queue is empty, so the request's push wakes it.
@@ -113,7 +113,7 @@ static void release_reports_each_abandoned_user_data_once(void) {
   const mln_resource_transform second =
     queued_transform(queue.handle, &queued_release);
   MLN_TEST_OK(mln_test_set_resource_transform(runtime, &second));
-  MLN_TEST_OK(mln_test_clear_resource_transform(runtime));
+  MLN_TEST_OK(mln_test_set_resource_transform(runtime, NULL));
 
   const mln_completion completion =
     mln_test_queue_completion(queue.handle, &delivered);
@@ -149,8 +149,8 @@ static void release_reports_each_abandoned_user_data_once(void) {
 
   mln_test_gate_release(&gate);
   MLN_TEST_OK(mln_test_map_fence(parking));
-  MLN_TEST_OK(mln_test_clear_resource_provider(runtime));
-  MLN_TEST_OK(mln_runtime_clear_event_handler(runtime, NULL, NULL));
+  MLN_TEST_OK(mln_test_set_resource_provider(runtime, NULL));
+  MLN_TEST_OK(mln_runtime_set_event_handler(runtime, NULL, NULL, NULL));
   mln_test_destroy_map(parking);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
@@ -171,7 +171,7 @@ static void release_the_queue(
 ) {
   mln_test_record_completion(user_data, result);
   releasing_call* call = user_data;
-  mln_delivery_queue_release(call->queue);
+  mln_handle_dispose(call->queue, NULL);
 }
 
 static void a_release_inside_dispatch_reports_the_calls_after_it(void) {

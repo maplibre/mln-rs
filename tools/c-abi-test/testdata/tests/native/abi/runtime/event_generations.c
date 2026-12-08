@@ -305,7 +305,7 @@ static void assert_command_events_precede_completion(bool callbacks) {
   // No callback runs once the clear completes, so the reads below are stable.
   if (callbacks) {
     MLN_TEST_AWAIT_OK(
-      mln_runtime_clear_event_handler(runtime, &completion.descriptor, NULL)
+      mln_runtime_set_event_handler(runtime, NULL, &completion.descriptor, NULL)
     );
   }
   assert_recorder_complete();

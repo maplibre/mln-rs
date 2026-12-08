@@ -227,7 +227,7 @@ static void an_attach_rejects_depth_that_the_ring_cannot_take(void) {
     mln_map_attach_target(map, &target, device, &keeping, &discard, NULL)
   );
 
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   mln_test_graphics_texture_destroy(depth);
   mln_test_graphics_texture_destroy(other_color);
   mln_test_graphics_texture_destroy(color);

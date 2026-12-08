@@ -136,12 +136,12 @@ static void render_recorded_tile(
       builder, &source_options, &handler, NULL
     ));
     MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
-    mln_registry_builder_release(builder);
+    mln_handle_dispose(builder, NULL);
     out->runtime = mln_test_create_runtime_with_options((mln_runtime_options){
       .size = sizeof(mln_runtime_options),
       .registry = registry,
     });
-    mln_registry_release(registry);
+    mln_handle_dispose(registry, NULL);
   } else {
     out->runtime = mln_test_create_runtime();
   }

@@ -142,7 +142,7 @@ static inline bool probe_drain_rendered(mln_map map) {
                                        (index * view.result_size));
     rendered = rendered || result->disposition == MLN_RENDER_RESULT_RENDERED;
   }
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   return rendered;
 }
 
@@ -269,7 +269,7 @@ static inline void probe_attach_rendering(
 static inline void probe_abandon(mln_map map) {
   mln_render_abandon_result result = {.size = sizeof(result)};
   probe_require(
-    mln_map_abandon_target(map, &result, NULL), "abandoning a target"
+    mln_map_abandon_target(map, false, &result, NULL), "abandoning a target"
   );
 }
 

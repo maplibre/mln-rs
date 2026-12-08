@@ -107,7 +107,7 @@ static void a_queued_frame_wake_runs_only_while_its_results_wait(void) {
   mln_render_frame_batch batch = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_test_drain_frame_results(fixture.map, &batch, NULL));
   TEST_ASSERT_NOT_EQUAL_UINT64(MLN_HANDLE_NULL, batch);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   MLN_TEST_OK(mln_delivery_queue_dispatch(queue.handle, NULL));
   TEST_ASSERT_EQUAL_INT(0, wake.calls);
 
@@ -116,7 +116,7 @@ static void a_queued_frame_wake_runs_only_while_its_results_wait(void) {
   wait_for_queue_wakes(&fixture, &queue, 2);
   MLN_TEST_OK(mln_delivery_queue_dispatch(queue.handle, NULL));
   TEST_ASSERT_EQUAL_INT(1, wake.calls);
-  mln_render_frame_batch_release(mln_test_render_wait_for_results(&fixture));
+  mln_handle_dispose(mln_test_render_wait_for_results(&fixture), NULL);
 
   MLN_TEST_OK(mln_test_map_detach_target(fixture.map));
   release_wait wait = {

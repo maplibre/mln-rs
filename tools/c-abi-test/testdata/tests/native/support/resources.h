@@ -21,11 +21,9 @@ extern "C" {
 mln_status mln_test_set_resource_provider(
   mln_runtime runtime, const mln_resource_provider* provider
 );
-mln_status mln_test_clear_resource_provider(mln_runtime runtime);
 mln_status mln_test_set_resource_transform(
   mln_runtime runtime, const mln_resource_transform* transform
 );
-mln_status mln_test_clear_resource_transform(mln_runtime runtime);
 
 // Answers a resource transform request with `url` in place of its own, and no
 // headers.
@@ -67,7 +65,6 @@ typedef struct mln_test_provided_resource {
 typedef struct mln_test_provider_request {
   atomic_bool recorded;
   char requested_url[256];
-  char resolved_url[256];
   uint32_t kind;
   uint32_t usage;
   uint32_t fields;

@@ -49,7 +49,6 @@ typedef enum mln_style_source_type : uint32_t {
   MLN_STYLE_SOURCE_TYPE_RASTER_DEM = 3,
   MLN_STYLE_SOURCE_TYPE_GEO_JSON = 4,
   MLN_STYLE_SOURCE_TYPE_IMAGE = 5,
-  MLN_STYLE_SOURCE_TYPE_VIDEO = 6,
 } mln_style_source_type;
 
 /** The fields that mln_style_source_info sets. */

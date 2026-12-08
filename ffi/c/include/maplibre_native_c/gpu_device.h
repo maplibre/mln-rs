@@ -242,12 +242,6 @@ typedef struct mln_web_gl_context_descriptor {
   mln_web_object context MLN_BINDING("required=true");
 } mln_web_gl_context_descriptor;
 
-/** The WebGPU device that a render session uses. */
-typedef struct mln_web_gpu_context_descriptor {
-  /** Your `GPUDevice`. Sessions submit to its `queue`. */
-  mln_web_object device MLN_BINDING("required=true");
-} mln_web_gpu_context_descriptor;
-
 /** The kind of a wrapped GPU device, which says what its descriptor holds. */
 typedef enum mln_gpu_device_kind : uint32_t {
   /** Your Vulkan device and graphics queue. */
@@ -262,8 +256,6 @@ typedef enum mln_gpu_device_kind : uint32_t {
   MLN_GPU_DEVICE_KIND_EGL = 5u,
   /** Your WebGL2 context. */
   MLN_GPU_DEVICE_KIND_WEB_GL = 6u,
-  /** Your WebGPU device. */
-  MLN_GPU_DEVICE_KIND_WEB_GPU = 7u,
 } mln_gpu_device_kind;
 
 /** The descriptor of each kind of wrapped GPU device. */
@@ -286,8 +278,6 @@ typedef union mln_gpu_device_descriptor_data {
   );
   mln_web_gl_context_descriptor web_gl
     MLN_BINDING("variant=MLN_GPU_DEVICE_KIND_WEB_GL;platforms=web");
-  mln_web_gpu_context_descriptor web_gpu
-    MLN_BINDING("variant=MLN_GPU_DEVICE_KIND_WEB_GPU;platforms=web");
 } mln_gpu_device_descriptor_data;
 
 /**
@@ -370,11 +360,9 @@ MLN_API mln_status mln_gpu_device_create(
  * Returns:
  * - MLN_STATUS_UNSUPPORTED when this build or platform lacks the descriptor's
  *   backend or OpenGL context provider, when a D3D12 device runs no shader
- *   model 6.0, when its `command_queue` isn't a direct queue of `device`, when
- *   the library can't load DXC (`dxcompiler.dll`) to compile D3D12 shaders, or
- *   for MLN_GPU_DEVICE_KIND_WEB_GPU in every build (the library's WebGPU
- *   can't wrap a `GPUDevice` yet:
- *   https://github.com/maplibre/mln-rs/issues/263).
+ *   model 6.0, when its `command_queue` isn't a direct queue of `device`, or
+ *   when the library can't load DXC (`dxcompiler.dll`) to compile D3D12
+ *   shaders.
  * - MLN_STATUS_INVALID_ARGUMENT when a D3D12 `device` or `command_queue` isn't
  *   of its interface.
  * - MLN_STATUS_NATIVE_ERROR when the library can't load a Vulkan device's
@@ -382,10 +370,10 @@ MLN_API mln_status mln_gpu_device_create(
  *
  * Lifetimes:
  * A Metal or D3D12 device retains or references the objects that `descriptor`
- * names until every session on it ends and you release it. For Vulkan, WGL,
+ * names until every session on it ends and you dispose of it. For Vulkan, WGL,
  * EGL, and WebGL, keep the objects that `descriptor` names alive until every
  * session on the device detaches or is released, or is abandoned, and you
- * release the device.
+ * dispose of the device.
  */
 MLN_API mln_status mln_gpu_device_wrap(
   const mln_gpu_device_descriptor* descriptor,
@@ -447,20 +435,6 @@ MLN_API mln_status mln_gpu_device_get_d3d12_context(
   mln_gpu_device_d3d12_context_result* out_result MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
-
-/**
- * Releases a GPU device.
- *
- * Render sessions on the device keep using it until they detach, or their
- * release finishes.
- *
- * Lifetimes:
- * The library destroys a device of its own once you release it and no
- * session uses it. Destroy the Vulkan objects that you created with its
- * context, such as images, before then. A device that wraps yours releases
- * its queue lock then.
- */
-MLN_API void mln_gpu_device_release(mln_gpu_device device) MLN_NOEXCEPT;
 
 #ifdef __cplusplus
 }

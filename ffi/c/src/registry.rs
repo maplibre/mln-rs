@@ -301,15 +301,9 @@ pub(crate) unsafe extern "C" fn mln_registry_builder_create(
     })
 }
 
-/// `mln_registry_builder_release()`.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_registry_builder_release(builder: mln_registry_builder) {
-    crate::export::catch_and_log(|| drop(release_builder(builder)));
-}
-
-pub(crate) fn release_builder(builder: mln_registry_builder) -> Result<(), Error> {
-    BUILDERS.remove(builder)?;
-    Ok(())
+/// Disposes of `builder`, as `mln_handle_dispose()` does.
+pub(crate) fn dispose_builder(builder: mln_registry_builder) -> Result<(), Error> {
+    BUILDERS.retire(builder).map(drop)
 }
 
 /// `mln_registry_builder_register_builtins()`.
@@ -424,15 +418,10 @@ pub(crate) unsafe extern "C" fn mln_registry_builder_build(
     })
 }
 
-/// `mln_registry_release()`.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_registry_release(registry: mln_registry) {
-    crate::export::catch_and_log(|| drop(release(registry)));
-}
-
-pub(crate) fn release(registry: mln_registry) -> Result<(), Error> {
-    REGISTRIES.remove(registry)?;
-    Ok(())
+/// Disposes of `registry`, as `mln_handle_dispose()` does. Runtimes made
+/// with it keep their own reference.
+pub(crate) fn dispose(registry: mln_registry) -> Result<(), Error> {
+    REGISTRIES.retire(registry).map(drop)
 }
 
 #[cfg(test)]
@@ -501,14 +490,11 @@ mod tests {
         assert_eq!(reg2, handles::NULL);
         assert!(with_builder_and_keep_alive(builder, |_, _| Ok(())).is_err());
 
-        // Release both handles; repeated release is harmless.
-        // SAFETY: live handles.
-        unsafe {
-            mln_registry_builder_release(builder);
-            mln_registry_builder_release(builder);
-            mln_registry_release(reg);
-            mln_registry_release(reg);
-        }
+        // Dispose of both handles; disposing again does nothing.
+        crate::base::tests::dispose(builder);
+        crate::base::tests::dispose(builder);
+        crate::base::tests::dispose(reg);
+        crate::base::tests::dispose(reg);
     }
 
     #[test]
@@ -518,7 +504,7 @@ mod tests {
             _: *const crate::generated::types::mln_plugin_tile_fetch_info,
             req: crate::generated::types::mln_tile_request,
         ) {
-            crate::plugin_source::mln_tile_request_release(req);
+            crate::base::tests::dispose(req);
         }
 
         let mut builder = handles::NULL;
@@ -559,8 +545,7 @@ mod tests {
         })
         .unwrap();
 
-        // SAFETY: live builder handle.
-        unsafe { mln_registry_builder_release(builder) };
+        crate::base::tests::dispose(builder);
     }
 
     #[test]
@@ -571,7 +556,7 @@ mod tests {
     }
 
     #[test]
-    fn runtime_create_accepts_custom_registry_and_survives_registry_release() {
+    fn runtime_create_accepts_custom_registry_and_survives_registry_disposal() {
         let mut builder = handles::NULL;
         let mut reg = handles::NULL;
         // SAFETY: valid out-handles initialized to MLN_HANDLE_NULL.
@@ -579,7 +564,7 @@ mod tests {
             assert_eq!(mln_registry_builder_create(&raw mut builder, NO_DIAG), MLN_STATUS_OK);
             assert_eq!(mln_registry_builder_register_builtins(builder, NO_DIAG), MLN_STATUS_OK);
             assert_eq!(mln_registry_builder_build(builder, &raw mut reg, NO_DIAG), MLN_STATUS_OK);
-            mln_registry_builder_release(builder);
+            crate::base::tests::dispose(builder);
         }
 
         let options = mln_runtime_options {
@@ -594,9 +579,8 @@ mod tests {
         assert_eq!(unsafe { mln_runtime_create(&raw const options, &raw mut runtime, NO_DIAG) }, MLN_STATUS_OK);
         assert_ne!(runtime, handles::NULL);
 
-        // Releasing the registry handle does not tear down the running runtime.
-        // SAFETY: live registry handle.
-        unsafe { mln_registry_release(reg) };
+        // Disposing of the registry handle does not tear down the running runtime.
+        crate::base::tests::dispose(reg);
 
         // Creating another runtime with the released registry handle fails.
         let mut runtime2: mln_runtime = handles::NULL;

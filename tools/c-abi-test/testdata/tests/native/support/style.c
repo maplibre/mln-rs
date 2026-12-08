@@ -59,7 +59,7 @@ static bool frame_arrived(void* context) {
       wait->disposition = result->disposition;
     }
   }
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   return wait->found;
 }
 

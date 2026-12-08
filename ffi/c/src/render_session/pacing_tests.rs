@@ -48,9 +48,9 @@ fn drain(map: mln_map) -> Vec<mln_render_frame_result> {
     if batch == handles::NULL {
         return Vec::new();
     }
-    // SAFETY: the batch's results, live until its release.
+    // SAFETY: the batch's results, live until its disposal.
     let results = unsafe { core::slice::from_raw_parts(view.results, view.result_count) }.to_vec();
-    mln_render_frame_batch_release(batch);
+    crate::base::tests::dispose(batch);
     results
 }
 

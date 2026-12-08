@@ -133,11 +133,13 @@ struct RequestObject {
 
 static REQUESTS: HandleTable<RequestObject> = HandleTable::new(HandleKind::ResourceRequest);
 
-/// Ends `handle`, which fails its request if no answer came first.
-pub(crate) fn release(handle: mln_resource_request) -> Result<(), Error> {
-    let object = REQUESTS.remove(handle)?;
-    let request = object.request.lock().take();
-    drop(request);
+/// Ends `handle`, which fails its request if no answer came first, as
+/// `mln_handle_dispose()` does.
+pub(crate) fn dispose(handle: mln_resource_request) -> Result<(), Error> {
+    if let Some(object) = REQUESTS.retire(handle)? {
+        let request = object.request.lock().take();
+        drop(request);
+    }
     Ok(())
 }
 
@@ -156,7 +158,7 @@ impl PendingHandle {
 
 impl Drop for PendingHandle {
     fn drop(&mut self) {
-        let _ = release(self.0);
+        let _ = dispose(self.0);
     }
 }
 
@@ -175,7 +177,6 @@ fn timestamp(unix_ms: i64) -> Timestamp {
 struct RequestInfo {
     fields: u32,
     requested_url: LentText,
-    resolved_url: LentText,
     kind: u32,
     loading_method: u32,
     priority: u32,
@@ -203,9 +204,6 @@ impl RequestInfo {
         Self {
             fields,
             requested_url: LentText::new(&resource.url),
-            // The library rewrites no URL, so the URL to load is the
-            // requested one.
-            resolved_url: LentText::new(&resource.url),
             kind: abi_kind(resource.kind),
             loading_method: match resource.loading_method {
                 LoadingMethod::CacheOnly => MLN_RESOURCE_LOADING_METHOD_CACHE_ONLY,
@@ -239,7 +237,6 @@ impl RequestInfo {
             size: size_of::<mln_resource_request_info>() as u32,
             fields: self.fields,
             requested_url: self.requested_url.view(),
-            resolved_url: self.resolved_url.view(),
             kind: self.kind,
             loading_method: self.loading_method,
             priority: self.priority,
@@ -303,6 +300,11 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_resource_provider(
 ) -> mln_status {
     export!(out_diagnostic, {
         let object = runtime::resolve(runtime)?;
+        if provider.is_null() {
+            // SAFETY: the caller's contract.
+            let pending = unsafe { PendingCompletion::optional(completion) }?;
+            return runtime::complete_command(object.runtime.clear_resource_provider(), pending);
+        }
         // SAFETY: the caller's contract.
         let provider = unsafe { abi::read_sized(provider) }?;
         let Some(callback) = provider.callback else {
@@ -332,25 +334,6 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_resource_provider(
             registration.revoke();
         }
         runtime::complete_command(command, pending)
-    })
-}
-
-/// `mln_runtime_clear_resource_provider()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_runtime_clear_resource_provider(
-    runtime: mln_runtime,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        let object = runtime::resolve(runtime)?;
-        // SAFETY: the caller's contract.
-        let pending = unsafe { PendingCompletion::optional(completion) }?;
-        runtime::complete_command(object.runtime.clear_resource_provider(), pending)
     })
 }
 
@@ -496,7 +479,7 @@ pub(crate) unsafe extern "C" fn mln_resource_request_complete(
         answer(handle, |request| request.respond(response))
     });
     if status != MLN_STATUS_OK {
-        let _ = release(handle);
+        let _ = dispose(handle);
     }
     status
 }
@@ -513,7 +496,7 @@ pub(crate) unsafe extern "C" fn mln_resource_request_pass_through(
 ) -> mln_status {
     let status = export!(out_diagnostic, { answer(handle, ResourceRequest::pass_through) });
     if status != MLN_STATUS_OK {
-        let _ = release(handle);
+        let _ = dispose(handle);
     }
     status
 }
@@ -603,12 +586,6 @@ pub(crate) unsafe extern "C" fn mln_resource_request_set_cancel_callback(
     })
 }
 
-/// `mln_resource_request_release()`.
-#[unsafe(no_mangle)]
-pub(crate) extern "C" fn mln_resource_request_release(handle: mln_resource_request) {
-    crate::export::catch_and_log(|| drop(release(handle)));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -619,7 +596,6 @@ mod tests {
         let mut cancelled = false;
         // SAFETY: local arguments and null diagnostics.
         unsafe {
-            mln_resource_request_release(0);
             assert_eq!(mln_resource_request_pass_through(0, core::ptr::null_mut()), MLN_STATUS_INVALID_ARGUMENT);
             assert_eq!(
                 mln_resource_request_is_cancelled(0, &raw mut cancelled, core::ptr::null_mut()),

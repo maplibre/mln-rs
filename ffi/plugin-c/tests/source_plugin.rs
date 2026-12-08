@@ -450,7 +450,7 @@ fn missing_failed_and_unanswered_tile_requests_complete_cleanly() {
     let count_1 = fetches.load(Ordering::Acquire);
     assert!(count_1 > count_0);
 
-    // Mode 2: drop TileRequest unanswered (mln_tile_request_release) fails the tile load cleanly.
+    // Mode 2: drop TileRequest unanswered (mln_handle_dispose) fails the tile load cleanly.
     mode.store(2, Ordering::Release);
     host.clear_source_tiles("dyn-src");
     let (status_2, _msg_2) = host.try_render_still();

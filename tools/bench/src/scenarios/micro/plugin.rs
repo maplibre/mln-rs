@@ -157,7 +157,7 @@ fn build_c_abi_registry() -> PluginRegistry {
 
     unsafe extern "C" {
         fn mln_registry_builder_create(out_builder: *mut u64, out_diagnostic: *mut Diagnostic) -> Status;
-        fn mln_registry_builder_release(builder: u64);
+        fn mln_handle_dispose(handle: u64, out_diagnostic: *mut Diagnostic) -> Status;
         fn mln_registry_builder_register_builtins(builder: u64, out_diagnostic: *mut Diagnostic) -> Status;
         fn mln_registry_builder_load_plugin(
             builder: u64,
@@ -165,7 +165,6 @@ fn build_c_abi_registry() -> PluginRegistry {
             out_diagnostic: *mut Diagnostic,
         ) -> Status;
         fn mln_registry_builder_build(builder: u64, out_registry: *mut u64, out_diagnostic: *mut Diagnostic) -> Status;
-        fn mln_registry_release(registry: u64);
     }
 
     fn register_all(reg: &mut PluginRegistrar<'_>) -> mln_plugin::Result<()> {
@@ -213,8 +212,8 @@ fn build_c_abi_registry() -> PluginRegistry {
     let extracted = maplibre_native_c::extract_registry(reg_handle).expect("extract C registry");
     // SAFETY: `builder` and `reg_handle` are live; `extracted` retains the `Arc<RegistryEntry>`.
     unsafe {
-        mln_registry_builder_release(builder);
-        mln_registry_release(reg_handle);
+        assert_eq!(mln_handle_dispose(builder, &raw mut diag), STATUS_OK);
+        assert_eq!(mln_handle_dispose(reg_handle, &raw mut diag), STATUS_OK);
     }
     PluginRegistry::CAbi(extracted)
 }

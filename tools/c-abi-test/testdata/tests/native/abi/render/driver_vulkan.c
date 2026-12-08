@@ -67,7 +67,7 @@ static void a_wrap_checks_the_queue_family_against_the_physical_device(void) {
   MLN_TEST_OK(mln_gpu_device_get_vulkan_context(device, &result, NULL));
   TEST_ASSERT_EQUAL_PTR(context.vulkan_device, result.context.device);
   TEST_ASSERT_EQUAL_PTR(context.vulkan_queue, result.context.graphics_queue);
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   mln_test_graphics_destroy(graphics);
 }
 
@@ -117,7 +117,7 @@ static void a_wrap_offers_what_the_hosts_extensions_allow(void) {
   }
   // The fixture enables no external memory extension.
   TEST_ASSERT_EQUAL_HEX32(0, capabilities.export_kinds);
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   mln_test_graphics_destroy(graphics);
 }
 
@@ -283,7 +283,7 @@ static void render_one_frame(
   const mln_render_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   TEST_ASSERT_EQUAL_UINT64(token, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
 }
@@ -856,7 +856,7 @@ static void abandon_destroying_everything(mln_map session) {
   mln_render_abandon_result abandoned = {
     .size = sizeof(mln_render_abandon_result)
   };
-  MLN_TEST_OK(mln_map_abandon_target(session, &abandoned, NULL));
+  MLN_TEST_OK(mln_map_abandon_target(session, false, &abandoned, NULL));
   TEST_ASSERT_EQUAL_UINT32(
     MLN_RENDER_ABANDON_DISPOSITION_CLEAN, abandoned.disposition
   );
@@ -945,7 +945,7 @@ static void detach_destroys_a_borrowed_ring_with_a_disposed_frame(void) {
   );
   mln_acquired_frame frame = mln_test_render_and_acquire(&fixture, 1);
   TEST_ASSERT_GREATER_THAN_INT(0, live_object_total());
-  MLN_TEST_OK(mln_acquired_frame_discard(frame, NULL));
+  MLN_TEST_OK(mln_handle_dispose(frame, NULL));
 
   detach(&fixture);
   assert_no_live_objects();

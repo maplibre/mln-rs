@@ -351,11 +351,11 @@ static void hold_root_fetch(
     const mln_tile_request previous =
       atomic_exchange(&state->root_request, request);
     if (previous != MLN_HANDLE_NULL) {
-      mln_tile_request_release(previous);
+      mln_handle_dispose(previous, NULL);
     }
     atomic_fetch_add(&state->fetches, 1);
   } else {
-    mln_tile_request_release(request);
+    mln_handle_dispose(request, NULL);
   }
   mln_test_pulse();
 }
@@ -421,13 +421,13 @@ static void source_queries_read_the_named_source_layers(void) {
     builder, &source_options, &handler, NULL
   ));
   MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
-  mln_registry_builder_release(builder);
+  mln_handle_dispose(builder, NULL);
 
   mln_runtime runtime = mln_test_create_runtime_with_options((mln_runtime_options){
     .size = sizeof(mln_runtime_options),
     .registry = registry,
   });
-  mln_registry_release(registry);
+  mln_handle_dispose(registry, NULL);
   mln_map map = mln_test_create_map(runtime);
   mln_test_load_style_and_wait(map, mln_test_background_style_json);
   MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(

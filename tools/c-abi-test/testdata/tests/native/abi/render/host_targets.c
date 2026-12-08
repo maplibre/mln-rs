@@ -33,7 +33,7 @@ static uint32_t render_frame(
   const mln_render_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   TEST_ASSERT_EQUAL_UINT64(token, result.token);
   return result.disposition;
 }
@@ -199,7 +199,7 @@ static void a_borrowed_ring_hands_each_frame_to_the_host(void) {
   mln_test_render_release_frame(&first);
   batch = mln_test_render_wait_for_results(&fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   TEST_ASSERT_EQUAL_UINT64(3, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   mln_acquired_frame third = MLN_HANDLE_NULL;

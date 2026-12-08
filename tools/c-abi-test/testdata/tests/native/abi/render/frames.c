@@ -64,7 +64,7 @@ static void texture_readback_copies_the_latest_rendered_frame(void) {
 
   mln_test_load_style_and_wait(map, mln_test_red_background_style_json);
   mln_test_render_demand_forced(&fixture, 260);
-  mln_render_frame_batch_release(mln_test_render_wait_for_results(&fixture));
+  mln_handle_dispose(mln_test_render_wait_for_results(&fixture), NULL);
   mln_texture_image_info info = {0};
   uint8_t pixel[4] = {0};
   MLN_TEST_OK(mln_test_render_read_back(&fixture, &info, pixel, 4));
@@ -75,7 +75,8 @@ static void texture_readback_copies_the_latest_rendered_frame(void) {
   detach(runtime, map, &fixture);
 }
 
-enum frame_backend { METAL, VULKAN, OPENGL, WEBGPU };
+// A preset without a texture getter, such as WebGPU, answers none of them.
+enum frame_backend { METAL, VULKAN, OPENGL, NO_TEXTURE_GETTER };
 
 #if defined(MLN_FFI_TEST_BACKEND_METAL)
 #define PRESET_FRAME_BACKEND METAL
@@ -84,7 +85,7 @@ enum frame_backend { METAL, VULKAN, OPENGL, WEBGPU };
 #elif defined(MLN_FFI_TEST_BACKEND_OPENGL)
 #define PRESET_FRAME_BACKEND OPENGL
 #else
-#define PRESET_FRAME_BACKEND WEBGPU
+#define PRESET_FRAME_BACKEND NO_TEXTURE_GETTER
 #endif
 
 // Every backend's frame record, so one call site can take any getter.
@@ -93,7 +94,6 @@ typedef union frame_record {
   mln_metal_texture_frame metal;
   mln_vulkan_texture_frame vulkan;
   mln_open_gl_texture_frame opengl;
-  mln_web_gpu_texture_frame webgpu;
   mln_acquired_frame_info info;
   mln_render_frame_result result;
   mln_gpu_sync sync;
@@ -118,13 +118,6 @@ static mln_status get_opengl(
 ) {
   return mln_acquired_frame_get_open_gl_texture(
     frame, out == NULL ? NULL : &out->opengl, diagnostic
-  );
-}
-static mln_status get_webgpu(
-  mln_acquired_frame frame, frame_record* out, mln_diagnostic* diagnostic
-) {
-  return mln_acquired_frame_get_web_gpu_texture(
-    frame, out == NULL ? NULL : &out->webgpu, diagnostic
   );
 }
 static mln_status get_info(
@@ -167,9 +160,6 @@ static const accessor_entry accessors[] = {
   [OPENGL] =
     {"opengl texture", get_opengl, sizeof(mln_open_gl_texture_frame),
      PRESET_FRAME_BACKEND == OPENGL},
-  [WEBGPU] =
-    {"webgpu texture", get_webgpu, sizeof(mln_web_gpu_texture_frame),
-     PRESET_FRAME_BACKEND == WEBGPU},
   {"info", get_info, sizeof(mln_acquired_frame_info), true},
   {"result", get_result, sizeof(mln_render_frame_result), true},
   {"producer sync", get_producer_sync, sizeof(mln_gpu_sync), true},
@@ -204,10 +194,8 @@ static void expect_preset_texture(const frame_record* record) {
   // GL_TEXTURE_2D.
   TEST_ASSERT_EQUAL_HEX32(0x0DE1, frame->target);
 #else
-  const mln_web_gpu_texture_frame* frame = &record->webgpu;
-  TEST_ASSERT_NOT_EQUAL_UINT32(0, frame->texture);
-  TEST_ASSERT_NOT_EQUAL_UINT32(0, frame->device);
-  TEST_ASSERT_NOT_EQUAL_size_t(0, frame->format.size);
+  (void)record;
+  TEST_FAIL_MESSAGE("no texture getter answers this preset");
 #endif
 }
 
@@ -423,7 +411,7 @@ static void an_acquired_frame_still_releases_after_abandon(void) {
   mln_render_abandon_result abandoned = {
     .size = sizeof(mln_render_abandon_result)
   };
-  MLN_TEST_OK(mln_map_abandon_target(fixture.map, &abandoned, NULL));
+  MLN_TEST_OK(mln_map_abandon_target(fixture.map, false, &abandoned, NULL));
 #if defined(MLN_FFI_TEST_BACKEND_VULKAN) || defined(MLN_FFI_TEST_BACKEND_METAL)
   TEST_ASSERT_EQUAL_UINT32(
     MLN_RENDER_ABANDON_DISPOSITION_CLEAN, abandoned.disposition
@@ -530,7 +518,7 @@ static void an_open_view_holds_an_abandon_back(void) {
   };
   MLN_TEST_STATUS(
     MLN_STATUS_BUSY,
-    mln_map_abandon_target(fixture.map, &abandoned, NULL)
+    mln_map_abandon_target(fixture.map, false, &abandoned, NULL)
   );
   mln_render_snapshot snapshot = {
     .size = sizeof(mln_render_snapshot)
@@ -543,7 +531,7 @@ static void an_open_view_holds_an_abandon_back(void) {
   MLN_TEST_OK(mln_acquired_frame_get_producer_sync(frame, &sync, NULL));
 
   mln_acquired_frame_view_end(scope);
-  MLN_TEST_OK(mln_map_abandon_target(fixture.map, &abandoned, NULL));
+  MLN_TEST_OK(mln_map_abandon_target(fixture.map, false, &abandoned, NULL));
   mln_test_render_release_frame(&frame);
   detach(runtime, map, &fixture);
 }
@@ -627,7 +615,7 @@ static void a_view_opened_during_an_abandon_finds_the_session_gone(void) {
   mln_render_abandon_result abandoned = {
     .size = sizeof(mln_render_abandon_result)
   };
-  MLN_TEST_OK(mln_map_abandon_target(fixture.map, &abandoned, NULL));
+  MLN_TEST_OK(mln_map_abandon_target(fixture.map, false, &abandoned, NULL));
   TEST_ASSERT_TRUE(mln_test_wait_for_flag(&probe.done));
   MLN_TEST_STATUS(MLN_STATUS_TARGET_LOST, probe.view_status);
 
@@ -660,8 +648,8 @@ static void disposing_a_frame_quarantines_only_its_slot(void) {
   void* open = NULL;
   MLN_TEST_OK(mln_acquired_frame_view_begin(disposed, &open, NULL));
 
-  MLN_TEST_OK(mln_acquired_frame_discard(disposed, MLN_TEST_DIAGNOSTIC));
-  MLN_TEST_INVALID_STATE(mln_acquired_frame_discard(disposed, NULL));
+  MLN_TEST_OK(mln_handle_dispose(disposed, MLN_TEST_DIAGNOSTIC));
+  MLN_TEST_OK(mln_handle_dispose(disposed, NULL));
   void* stale = NULL;
   MLN_TEST_INVALID_STATE(mln_acquired_frame_view_begin(disposed, &stale, NULL));
   TEST_ASSERT_NULL(stale);
@@ -692,7 +680,7 @@ static void disposing_a_frame_quarantines_only_its_slot(void) {
   const mln_render_frame_batch batch =
     mln_test_render_wait_for_results(&fixture);
   result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   TEST_ASSERT_EQUAL_UINT64(4, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   detach_keeping_the_ring(runtime, map, &fixture);
@@ -710,8 +698,8 @@ static void a_fully_quarantined_ring_takes_no_more_demands(void) {
   mln_test_render_demand_forced(&fixture, 4);
   expect_parked_demand(&fixture);
 
-  MLN_TEST_OK(mln_acquired_frame_discard(first, NULL));
-  MLN_TEST_OK(mln_acquired_frame_discard(second, NULL));
+  MLN_TEST_OK(mln_handle_dispose(first, NULL));
+  MLN_TEST_OK(mln_handle_dispose(second, NULL));
   mln_render_frame_result results[2];
   mln_test_render_wait_for_result_list(&fixture, 2, results);
   for (size_t index = 0; index < 2; index += 1) {
@@ -741,7 +729,7 @@ static void render_forced(
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
   TEST_ASSERT_EQUAL_UINT64(token, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
 }
 
 // Only an offscreen session resizes its texture; a borrowed ring takes new
@@ -770,51 +758,6 @@ static void a_resize_renders_and_reads_back_at_the_new_size(void) {
   detach(runtime, map, &fixture);
 }
 
-typedef struct physical_row {
-  const char* label;
-  mln_logical_extent extent;
-  mln_status expected;
-  uint32_t width;
-  uint32_t height;
-} physical_row;
-
-#define EXTENT(w, h, scale) \
-  ((mln_logical_extent){.width = (w), .height = (h), .scale_factor = (scale)})
-
-static void physical_sizes_round_and_reject_overflow(void) {
-  const physical_row rows[] = {
-    {"a half pixel rounds up", EXTENT(3, 5, 1.5), MLN_STATUS_OK, 5, 8},
-    {"a fractional product rounds to the nearest pixel",
-     EXTENT(410, 731, 2.625), MLN_STATUS_OK, 1076, 1919},
-    {"under half a pixel has none", EXTENT(1, 3, 0.25), MLN_STATUS_OK, 0, 1},
-    {"the largest dimension fits", EXTENT(UINT32_MAX, 1, 1.0), MLN_STATUS_OK,
-     UINT32_MAX, 1},
-    {"a product past the limit overflows", EXTENT(UINT32_C(0x80000000), 1, 2.0),
-     MLN_STATUS_INVALID_ARGUMENT, 0, 0},
-    {"a scale that is not a number", EXTENT(1, 1, (double)NAN),
-     MLN_STATUS_INVALID_ARGUMENT, 0, 0},
-    {"a zero width", EXTENT(0, 1, 1.0), MLN_STATUS_INVALID_ARGUMENT, 0, 0},
-  };
-  for (size_t index = 0; index < sizeof(rows) / sizeof(rows[0]); index += 1) {
-    const physical_row* row = &rows[index];
-    uint32_t width = 7;
-    uint32_t height = 7;
-    TEST_ASSERT_EQUAL_INT_MESSAGE(
-      row->expected,
-      mln_logical_extent_physical_size(row->extent, &width, &height, NULL),
-      row->label
-    );
-    // A failed call leaves the outputs alone.
-    const bool ok = row->expected == MLN_STATUS_OK;
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(ok ? row->width : 7, width, row->label);
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(ok ? row->height : 7, height, row->label);
-  }
-  uint32_t height = 0;
-  MLN_TEST_INVALID(
-    mln_logical_extent_physical_size(EXTENT(1, 1, 1.0), NULL, &height, NULL)
-  );
-}
-
 // Renders one forced frame and returns its result, releasing any frame the
 // ring holds so it never fills.
 static mln_render_frame_result render_one(
@@ -824,7 +767,7 @@ static mln_render_frame_result render_one(
   const mln_render_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   mln_acquired_frame frame = MLN_HANDLE_NULL;
   while (mln_map_acquire_frame(fixture->map, &frame, NULL) ==
            MLN_STATUS_OK &&
@@ -924,6 +867,5 @@ MLN_TEST_GROUP {
   RUN_TEST(disposing_a_frame_quarantines_only_its_slot);
   RUN_TEST(a_fully_quarantined_ring_takes_no_more_demands);
   RUN_TEST(a_resize_renders_and_reads_back_at_the_new_size);
-  RUN_TEST(physical_sizes_round_and_reject_overflow);
   RUN_TEST(a_camera_transition_publishes_an_update_after_every_frame);
 }

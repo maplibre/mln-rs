@@ -155,7 +155,7 @@ static mln_render_frame_result demand_frame(
   const mln_render_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   return result;
 }
 
@@ -362,7 +362,7 @@ static void a_session_presents_with_the_hosts_device(void) {
       map, reader.window, device, MLN_RENDER_DRIVER_CORE_WORKER, &completion,
       &fixture
     );
-    mln_gpu_device_release(device);
+    mln_handle_dispose(device, NULL);
     MLN_TEST_OK(attached);
     finish_attach(&fixture, &completion);
 

@@ -98,7 +98,7 @@ fn a_drag_moves_the_recognizers_map() {
     let camera = map::resolve(map).unwrap().map.camera().and_then(Completion::wait).unwrap().camera;
     assert!(camera.center.longitude() < 0.0, "{:?}", camera.center);
 
-    mln_gesture_recognizer_release(recognizer);
+    crate::base::tests::dispose(recognizer);
     release_map(map);
     release(runtime);
 }
@@ -161,7 +161,7 @@ fn a_result_says_when_the_recognizer_next_needs_a_tick() {
     let single_tap = unsafe { confirm.events[0].data.single_tap };
     assert_eq!((single_tap.id, single_tap.position.x, single_tap.position.y), (3, 24.0, 20.0));
 
-    mln_gesture_recognizer_release(recognizer);
+    crate::base::tests::dispose(recognizer);
     release_map(map);
     release(runtime);
 }
@@ -216,7 +216,7 @@ fn deltas_end_with_the_platforms_fling_or_cancel() {
     };
     assert!(handle(recognizer, &input(MLN_GESTURE_INPUT_DELTA, mln_gesture_input_data { delta }), 100.0).1.handled);
     assert!(handle(recognizer, &cancel, 116.0).1.handled);
-    mln_gesture_recognizer_release(recognizer);
+    crate::base::tests::dispose(recognizer);
     release_map(map);
     release(runtime);
 }
@@ -227,7 +227,7 @@ fn options_change_only_what_their_bits_set() {
     let map = create_map(runtime, &map_options(1.0));
     let defaults = create_recognizer(map, None).unwrap();
     assert_eq!(held(defaults), GestureOptions::default());
-    mln_gesture_recognizer_release(defaults);
+    crate::base::tests::dispose(defaults);
 
     // The options a recognizer is created with are read the same way.
     let mut created = options();
@@ -372,7 +372,7 @@ fn options_change_only_what_their_bits_set() {
     );
     assert_eq!(self::held(recognizer), held);
 
-    mln_gesture_recognizer_release(recognizer);
+    crate::base::tests::dispose(recognizer);
     release_map(map);
     release(runtime);
 }
@@ -424,7 +424,7 @@ fn deferred_drag_waits_for_host_decision() {
     let after = map::resolve(map).unwrap().map.camera().and_then(Completion::wait).unwrap().camera.center;
     assert_abs_diff_eq!(after.longitude(), before.longitude(), epsilon = 1e-9);
 
-    mln_gesture_recognizer_release(recognizer);
+    crate::base::tests::dispose(recognizer);
     release_map(map);
     release(runtime);
 }
@@ -469,7 +469,7 @@ fn pinch_waits_for_touch_slop_and_reports_pointer_gesture_active() {
     let (_, ended) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_CANCEL, 2, 240.0, 150.0), 48.0);
     assert!(!ended.pointer_gesture_active);
 
-    mln_gesture_recognizer_release(recognizer);
+    crate::base::tests::dispose(recognizer);
     release_map(map);
     release(runtime);
 }
@@ -511,7 +511,7 @@ fn confirm_tap_reports_single_tap_immediately_and_blocks_double_tap() {
     let (status, ignored) = handle(recognizer, &confirm_tap(1), 160.0);
     assert_eq!((status, ignored.handled, ignored.event_count), (MLN_STATUS_OK, false, 0));
 
-    mln_gesture_recognizer_release(recognizer);
+    crate::base::tests::dispose(recognizer);
     release_map(map);
     release(runtime);
 }
@@ -538,7 +538,7 @@ fn invalid_inputs_fail() {
     ] {
         assert_eq!(handle(recognizer, &invalid, 0.0).0, MLN_STATUS_INVALID_ARGUMENT, "input {}", invalid.type_);
     }
-    mln_gesture_recognizer_release(recognizer);
+    crate::base::tests::dispose(recognizer);
     release_map(map);
     release(runtime);
 }
@@ -592,7 +592,7 @@ fn unmasked_option_bytes_are_never_read() {
     assert!(!held(recognizer).axes.pan.enabled);
     assert!(!held(recognizer).gestures.pinch.rotate_during_zoom);
 
-    mln_gesture_recognizer_release(recognizer);
+    crate::base::tests::dispose(recognizer);
     release_map(map);
     release(runtime);
 }

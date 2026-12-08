@@ -334,10 +334,6 @@ const _: () = assert!(core::mem::offset_of!(mln_web_gl_texture_frame, size) == 0
 unsafe impl crate::abi::Versioned for mln_web_gl_texture_frame {
     const NAME: &'static str = "mln_web_gl_texture_frame";
 }
-const _: () = assert!(core::mem::offset_of!(mln_web_gpu_texture_frame, size) == 0);
-unsafe impl crate::abi::Versioned for mln_web_gpu_texture_frame {
-    const NAME: &'static str = "mln_web_gpu_texture_frame";
-}
 pub const KNOWN_ANIMATION_OPTION_FIELDS: mln_animation_option_fields = MLN_ANIMATION_OPTION_DURATION
     | MLN_ANIMATION_OPTION_VELOCITY | MLN_ANIMATION_OPTION_MIN_ZOOM
     | MLN_ANIMATION_OPTION_EASING | MLN_ANIMATION_OPTION_TRANSITION_ID
@@ -473,7 +469,6 @@ pub const KNOWN_RENDER_TARGET_KIND_FLAGS: mln_render_target_kind_flags = MLN_REN
     | MLN_RENDER_TARGET_KIND_FLAG_METAL_BORROWED_TEXTURES
     | MLN_RENDER_TARGET_KIND_FLAG_VULKAN_BORROWED_TEXTURES
     | MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_BORROWED_TEXTURES
-    | MLN_RENDER_TARGET_KIND_FLAG_WEB_GPU_BORROWED_TEXTURES
     | MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING | MLN_RENDER_TARGET_KIND_FLAG_WEB_CANVAS
     | MLN_RENDER_TARGET_KIND_FLAG_D3D12_BORROWED_TEXTURES
     | MLN_RENDER_TARGET_KIND_FLAG_D3D12_COMPOSITION

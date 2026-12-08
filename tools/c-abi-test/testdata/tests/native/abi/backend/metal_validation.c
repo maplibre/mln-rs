@@ -151,7 +151,7 @@ static void metal_attach_rejects_malformed_calls(void) {
   );
 
 #if defined(MLN_FFI_TEST_BACKEND_METAL)
-  mln_gpu_device_release(call.device);
+  mln_handle_dispose(call.device, NULL);
   release_object(other_format_texture);
   other_format_texture = NULL;
   mln_test_graphics_texture_destroy(texture);

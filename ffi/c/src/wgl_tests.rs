@@ -40,9 +40,7 @@ use crate::generated::types::{
     mln_open_gl_surface_target, mln_open_gl_texture_frame, mln_render_capabilities, mln_render_target,
     mln_render_target_data, mln_wgl_context_descriptor, mln_win32_window_target,
 };
-use crate::gpu_device::{
-    mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release, mln_gpu_device_wrap,
-};
+use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_wrap};
 use crate::map::mln_map_set_style_json;
 use crate::map::tests::{create_map, options, release_map, view};
 use crate::render_session::mln_map_get_render_capabilities;
@@ -302,7 +300,7 @@ fn a_wgl_device_renders_desktop_open_gl_offscreen() {
     assert_eq!(mln_open_gl_supported_context_provider_mask(), MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL);
     assert_eq!(gl_device(Some(MLN_OPEN_GL_CLIENT_API_GLES)), Err(MLN_STATUS_UNSUPPORTED));
     let explicit = gl_device(Some(MLN_OPEN_GL_CLIENT_API_GL)).expect("a desktop OpenGL device");
-    mln_gpu_device_release(explicit);
+    crate::base::tests::dispose(explicit);
     let device = gl_device(None).expect("a WGL device");
     let capabilities = device_capabilities(device);
     assert_eq!(capabilities.backend, MLN_RENDER_BACKEND_OPEN_GL);
@@ -315,7 +313,7 @@ fn a_wgl_device_renders_desktop_open_gl_offscreen() {
     assert_eq!(rendered(map, 1), MLN_RENDER_RESULT_RENDERED);
     assert_eq!(read_pixel(map), (MLN_STATUS_OK, Some((WIDTH, HEIGHT, RED))));
     release_map(map);
-    mln_gpu_device_release(device);
+    crate::base::tests::dispose(device);
     release(runtime);
 }
 
@@ -349,7 +347,7 @@ fn a_win32_window_target_presents_on_a_wgl_device() {
     release_map(map);
     drop(host);
     drop(window);
-    mln_gpu_device_release(device);
+    crate::base::tests::dispose(device);
     release(runtime);
 }
 
@@ -473,7 +471,7 @@ fn a_wrapped_wgl_context_renders_into_host_textures_and_surfaces() {
         // SAFETY: the context is current, and the textures are its.
         unsafe { glDeleteTextures(2, textures.as_ptr()) };
     });
-    mln_gpu_device_release(device);
+    crate::base::tests::dispose(device);
     release(runtime);
     drop(host);
     drop(window);
@@ -487,7 +485,7 @@ fn a_wgl_exported_ring_shares_dxgi_textures() {
     let caps = device_capabilities(device);
     if caps.export_kinds & MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE == 0 {
         assert_eq!(caps.target_kinds & MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING, 0);
-        mln_gpu_device_release(device);
+        crate::base::tests::dispose(device);
         return;
     }
     assert_ne!(caps.target_kinds & MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING, 0);
@@ -555,7 +553,7 @@ fn a_wgl_exported_ring_shares_dxgi_textures() {
         assert_eq!(unsafe { mln_acquired_frame_release(frame, &raw const done, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
     }
     release_map(map);
-    mln_gpu_device_release(device);
+    crate::base::tests::dispose(device);
     release(runtime);
 }
 
@@ -663,7 +661,7 @@ fn a_wgl_exported_ring_flushes_frames_for_cross_device_dxgi_reads() {
     let device = gl_device(None).expect("a WGL device");
     let caps = device_capabilities(device);
     if caps.export_kinds & MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE == 0 {
-        mln_gpu_device_release(device);
+        crate::base::tests::dispose(device);
         return;
     }
     let ring = mln_exported_ring_target {
@@ -715,6 +713,6 @@ fn a_wgl_exported_ring_flushes_frames_for_cross_device_dxgi_reads() {
     }
 
     release_map(map);
-    mln_gpu_device_release(device);
+    crate::base::tests::dispose(device);
     release(runtime);
 }

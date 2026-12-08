@@ -163,7 +163,7 @@ static bool transition_ended(void* context) {
       return true;
     }
     if (batch == MLN_HANDLE_NULL) return false;
-    mln_render_frame_batch_release(batch);
+    mln_handle_dispose(batch, NULL);
     wait->demand_pending = false;
   }
   if (atomic_load(&wait->probe->releases) > 0) {
@@ -204,7 +204,7 @@ static bool settled_result(void* context) {
   ) {
     return false;
   }
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   return true;
 }
 
@@ -278,7 +278,7 @@ static void an_unobserved_animation_publishes_its_final_snapshot(void) {
     );
     mln_render_frame_batch batch = mln_test_render_wait_for_results(&fixture);
     result = mln_test_render_batch_result(batch, 0);
-    mln_render_frame_batch_release(batch);
+    mln_handle_dispose(batch, NULL);
     TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   } while (result.needs_repaint);
 
@@ -863,7 +863,7 @@ static void a_map_release_or_dispose_ends_running_transitions(void) {
   mln_test_transition_end_init(&dispose);
   const mln_camera_update dispose_ease = ease_to_zoom(6.0, 60000.0, &dispose);
   update_camera(disposed, &dispose_ease);
-  MLN_TEST_OK(mln_map_dispose(disposed, NULL));
+  MLN_TEST_OK(mln_handle_dispose(disposed, NULL));
   assert_ended(&dispose, MLN_CAMERA_TRANSITION_OUTCOME_CLOSED, "dispose");
   TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&dispose.generation));
 

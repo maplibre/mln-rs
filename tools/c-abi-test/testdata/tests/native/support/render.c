@@ -319,7 +319,7 @@ static bool create_fixture(
         .size = sizeof(mln_render_abandon_result)
       };
       (void)mln_map_abandon_target(
-        fixture->map, &abandoned, MLN_TEST_DIAGNOSTIC
+        fixture->map, false, &abandoned, MLN_TEST_DIAGNOSTIC
       );
     }
     mln_test_backend_destroy(fixture->backend_state);
@@ -476,7 +476,7 @@ bool mln_test_render_reclaim_thread_sessions(void) {
       mln_render_abandon_result abandoned = {
         .size = sizeof(mln_render_abandon_result)
       };
-      (void)mln_map_abandon_target(entry.map, &abandoned, MLN_TEST_DIAGNOSTIC);
+      (void)mln_map_abandon_target(entry.map, false, &abandoned, MLN_TEST_DIAGNOSTIC);
     }
     mln_test_backend_destroy(entry.backend_state);
     reclaimed = true;

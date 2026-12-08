@@ -154,7 +154,7 @@ static void events_and_their_completion_run_in_push_order(void) {
   TEST_ASSERT_EQUAL_UINT64(log.generations[0], log.generations[1]);
 
   MLN_TEST_AWAIT_OK(
-    mln_runtime_clear_event_handler(runtime, &completion.descriptor, NULL)
+    mln_runtime_set_event_handler(runtime, NULL, &completion.descriptor, NULL)
   );
   dispatch_until(queue.handle, &log, 'r');
   TEST_ASSERT_EQUAL_STRING("ECcr", log.kinds);
@@ -200,7 +200,7 @@ static void releasing_the_queue_abandons_pending_calls_and_releases(void) {
     mln_test_await_loading_failure(runtime, map, message, sizeof(message))
   );
   TEST_ASSERT_NOT_NULL(strstr(message, "released without a response"));
-  MLN_TEST_OK(mln_test_clear_resource_provider(runtime));
+  MLN_TEST_OK(mln_test_set_resource_provider(runtime, NULL));
   TEST_ASSERT_EQUAL_size_t(0, log.count);
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&log.off_thread));
 
@@ -275,7 +275,7 @@ static void release_the_queue(
 ) {
   reentry* state = user_data;
   record(&state->log, result->status == MLN_STATUS_OK ? 'A' : 'F', 0);
-  mln_delivery_queue_release(state->queue);
+  mln_handle_dispose(state->queue, NULL);
 }
 
 static void release_first(void* user_data) {
@@ -335,8 +335,8 @@ static void dispose_owners(
 ) {
   disposing_owner* owner = user_data;
   record(&owner->log, result->status == MLN_STATUS_OK ? 'C' : 'F', 0);
-  owner->map_disposed = mln_map_dispose(owner->map, NULL);
-  owner->runtime_disposed = mln_runtime_dispose(owner->runtime, NULL);
+  owner->map_disposed = mln_handle_dispose(owner->map, NULL);
+  owner->runtime_disposed = mln_handle_dispose(owner->runtime, NULL);
 }
 
 static void a_call_may_dispose_its_owners(void) {

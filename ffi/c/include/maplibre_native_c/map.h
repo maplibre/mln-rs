@@ -1050,12 +1050,6 @@ MLN_API mln_status mln_runtime_delete_offline_region(
   const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
-/** A point in the Web Mercator projection, in meters. */
-typedef struct mln_projected_meters {
-  double northing;
-  double easting;
-} mln_projected_meters;
-
 /** Settings that skew the map or draw it without perspective. */
 typedef struct mln_projection_mode_options {
   uint32_t size;
@@ -1378,7 +1372,7 @@ MLN_API mln_status mln_map_get_snapshot(
  * and scale factor. When a target is attached, you can call this once
  * mln_map_attach_target() returns; while the attach runs, the resize waits for
  * it to complete. An exported ring gets textures of the new size, while
- * already-acquired frames keep their textures until you release or discard
+ * already-acquired frames keep their textures until you release or dispose of
  * them.
  *
  * Returns:
@@ -1502,22 +1496,12 @@ MLN_API mln_status mln_map_request_still_image(
  *
  * Returns:
  * - MLN_STATUS_INVALID_STATE while you hold one of the map's acquired frames.
- *   Release or discard them first.
+ *   Release or dispose of them first.
  */
 MLN_BINDING("execution=lifecycle")
 MLN_API mln_status mln_map_release(
   mln_map map, const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
-
-/**
- * Releases the map in any state, and finishes in the background.
- *
- * Use it from destructors and finalizers. Otherwise, use mln_map_release().
- * Any attached target is detached or abandoned, ending any held acquired
- * frames. A map that was released or disposed already is left as it is.
- */
-MLN_API mln_status
-mln_map_dispose(mln_map map, mln_diagnostic* out_diagnostic) MLN_NOEXCEPT;
 
 /**
  * Loads the map's style from `url`.

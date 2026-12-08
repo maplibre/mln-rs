@@ -666,7 +666,7 @@ static void render_one_frame(
   MLN_TEST_OK(mln_map_demand_frame(fixture->map, &demand, NULL));
   const mln_render_frame_batch frames =
     mln_test_render_wait_for_results(fixture);
-  mln_render_frame_batch_release(frames);
+  mln_handle_dispose(frames, NULL);
   if (log != NULL) {
     log_drain(runtime, log);
   }
@@ -1015,7 +1015,7 @@ static void a_callback_handler_reads_the_ids_in_its_payloads(void) {
   }
   mln_test_watchdog_note(NULL);
   MLN_TEST_AWAIT_OK(
-    mln_runtime_clear_event_handler(runtime, &completion.descriptor, NULL)
+    mln_runtime_set_event_handler(runtime, NULL, &completion.descriptor, NULL)
   );
 
   mln_test_render_fixture_destroy(&fixture);

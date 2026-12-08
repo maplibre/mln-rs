@@ -42,9 +42,10 @@ impl Drop for TransformRequest {
 
 static TRANSFORM_REQUESTS: HandleTable<TransformRequest> = HandleTable::new(HandleKind::ResourceTransformRequest);
 
-/// Ends `request`, which fails it if no answer came first.
-pub(crate) fn release(request: mln_resource_transform_request) -> Result<(), Error> {
-    TRANSFORM_REQUESTS.remove(request).map(drop)
+/// Ends `request`, which fails it if no answer came first, as
+/// `mln_handle_dispose()` does.
+pub(crate) fn dispose(request: mln_resource_transform_request) -> Result<(), Error> {
+    TRANSFORM_REQUESTS.retire(request).map(drop)
 }
 
 /// A handle that a queued call carries: dropping the call before it runs
@@ -62,7 +63,7 @@ impl PendingRequest {
 
 impl Drop for PendingRequest {
     fn drop(&mut self) {
-        let _ = release(self.0);
+        let _ = dispose(self.0);
     }
 }
 
@@ -103,6 +104,11 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_resource_transform(
 ) -> mln_status {
     export!(out_diagnostic, {
         let object = runtime::resolve(runtime)?;
+        if transform.is_null() {
+            // SAFETY: the caller's contract.
+            let pending = unsafe { PendingCompletion::optional(completion) }?;
+            return runtime::complete_command(object.runtime.clear_resource_transform(), pending);
+        }
         // SAFETY: the caller's contract.
         let transform = unsafe { abi::read_sized(transform) }?;
         let Some(callback) = transform.callback else {
@@ -125,25 +131,6 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_resource_transform(
             registration.revoke();
         }
         runtime::complete_command(command, pending)
-    })
-}
-
-/// `mln_runtime_clear_resource_transform()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_runtime_clear_resource_transform(
-    runtime: mln_runtime,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        let object = runtime::resolve(runtime)?;
-        // SAFETY: the caller's contract.
-        let pending = unsafe { PendingCompletion::optional(completion) }?;
-        runtime::complete_command(object.runtime.clear_resource_transform(), pending)
     })
 }
 
@@ -239,7 +226,7 @@ pub(crate) unsafe extern "C" fn mln_resource_transform_request_complete(
         answer(request, Ok(transformed))
     });
     if status != MLN_STATUS_OK {
-        let _ = release(request);
+        let _ = dispose(request);
     }
     status
 }
@@ -278,15 +265,9 @@ pub(crate) unsafe extern "C" fn mln_resource_transform_request_fail(
         answer(request, Err(resources::resource_error(error.reason, message.to_owned(), retry_after)))
     });
     if status != MLN_STATUS_OK {
-        let _ = release(request);
+        let _ = dispose(request);
     }
     status
-}
-
-/// `mln_resource_transform_request_release()`.
-#[unsafe(no_mangle)]
-pub(crate) extern "C" fn mln_resource_transform_request_release(request: mln_resource_transform_request) {
-    crate::export::catch_and_log(|| drop(release(request)));
 }
 
 #[cfg(test)]
@@ -343,7 +324,7 @@ mod tests {
         let (sender, receiver) = std::sync::mpsc::channel();
         let finished: FinishedCallback = Box::new(move |result| sender.send(result).unwrap());
         let request = TRANSFORM_REQUESTS.insert(Arc::new(TransformRequest(Mutex::new(Some(finished))))).unwrap();
-        mln_resource_transform_request_release(request);
+        crate::base::tests::dispose(request);
         let error = receiver.try_recv().unwrap().unwrap_err();
         assert!(error.message.contains("without an answer"), "{error}");
         // SAFETY: a local view and a null diagnostic.

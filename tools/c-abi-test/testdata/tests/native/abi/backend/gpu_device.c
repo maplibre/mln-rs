@@ -65,7 +65,6 @@ static void create_rejects_malformed_options(void) {
   MLN_TEST_INVALID(mln_gpu_device_get_vulkan_context(
     MLN_HANDLE_NULL, &result, MLN_TEST_DIAGNOSTIC
   ));
-  mln_gpu_device_release(MLN_HANDLE_NULL);
 }
 
 static void wrap_rejects_malformed_descriptors(void) {
@@ -73,8 +72,8 @@ static void wrap_rejects_malformed_descriptors(void) {
   MLN_TEST_INVALID(mln_gpu_device_wrap(NULL, &device, MLN_TEST_DIAGNOSTIC));
   mln_gpu_device_descriptor descriptor = {
     .size = sizeof(mln_gpu_device_descriptor) - 1,
-    .kind = MLN_GPU_DEVICE_KIND_WEB_GPU,
-    .data.web_gpu = {.device = 1},
+    .kind = MLN_GPU_DEVICE_KIND_WEB_GL,
+    .data.web_gl = {.context = 1},
   };
   MLN_TEST_INVALID(
     mln_gpu_device_wrap(&descriptor, &device, MLN_TEST_DIAGNOSTIC)
@@ -88,15 +87,15 @@ static void wrap_rejects_malformed_descriptors(void) {
   MLN_TEST_INVALID(
     mln_gpu_device_wrap(&descriptor, &device, MLN_TEST_DIAGNOSTIC)
   );
-  descriptor.kind = MLN_GPU_DEVICE_KIND_WEB_GPU;
-  descriptor.data.web_gpu.device = 0;
+  descriptor.kind = MLN_GPU_DEVICE_KIND_WEB_GL;
+  descriptor.data.web_gl.context = 0;
   MLN_TEST_INVALID(
     mln_gpu_device_wrap(&descriptor, &device, MLN_TEST_DIAGNOSTIC)
   );
   // Validation reads the handle, which names no object outside a browser.
-  descriptor.data.web_gpu.device = 1;
+  descriptor.data.web_gl.context = 1;
   MLN_TEST_INVALID(mln_gpu_device_wrap(&descriptor, NULL, MLN_TEST_DIAGNOSTIC));
-  // No build wraps a GPUDevice yet.
+  // Only a browser build wraps a WebGL2 context.
   MLN_TEST_STATUS(
     MLN_STATUS_UNSUPPORTED,
     mln_gpu_device_wrap(&descriptor, &device, MLN_TEST_DIAGNOSTIC)
@@ -153,7 +152,7 @@ static mln_gpu_device_capabilities capabilities_of(mln_gpu_device device) {
 static void a_device_reports_its_backend_and_renders_offscreen(void) {
   const mln_gpu_device native = create_device(NULL);
   const mln_gpu_device_capabilities capabilities = capabilities_of(native);
-  mln_gpu_device_release(native);
+  mln_handle_dispose(native, NULL);
   TEST_ASSERT_NOT_EQUAL_UINT32(
     0, mln_supported_render_backend_mask() & backend_flag(capabilities.backend)
   );
@@ -184,7 +183,7 @@ static void a_device_reports_its_backend_and_renders_offscreen(void) {
     TEST_ASSERT_NOT_EQUAL_UINT32(
       0, named.target_kinds & MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN
     );
-    mln_gpu_device_release(device);
+    mln_handle_dispose(device, NULL);
   }
 }
 
@@ -308,7 +307,7 @@ static void render_one_frame(
   const mln_render_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   TEST_ASSERT_EQUAL_UINT64(token, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
 }
@@ -356,7 +355,7 @@ static void a_session_renders_with_the_device_context(void) {
 
   mln_test_render_fixture_destroy(&fixture);
   mln_test_graphics_destroy(graphics);
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -407,7 +406,7 @@ static void create_picks_the_gpu_that_adapter_uuid_names(void) {
   const mln_gpu_device first = create_vulkan_device(NULL);
   const mln_vulkan_context_descriptor context = device_context(first);
   const gpu_list list = list_gpus(&context);
-  mln_gpu_device_release(first);
+  mln_handle_dispose(first, NULL);
   for (uint32_t index = 0; index < list.count; index += 1) {
     if (!list.graphics[index]) continue;
     const mln_gpu_device named = create_vulkan_device(list.uuids[index]);
@@ -415,7 +414,7 @@ static void create_picks_the_gpu_that_adapter_uuid_names(void) {
     uint8_t picked[VK_UUID_SIZE];
     physical_device_uuid(&named_context, named_context.physical_device, picked);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(list.uuids[index], picked, VK_UUID_SIZE);
-    mln_gpu_device_release(named);
+    mln_handle_dispose(named, NULL);
   }
 
   // Byte `index` differs from that byte of GPU `index`'s UUID, so it matches
@@ -454,7 +453,7 @@ static void a_released_device_lasts_until_its_session_detaches(void) {
   );
   render_one_frame(&fixture, 1);
 
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   render_one_frame(&fixture, 2);
   // The host's own objects on the device go before the session does.
   MLN_TEST_RENDER_AWAIT(

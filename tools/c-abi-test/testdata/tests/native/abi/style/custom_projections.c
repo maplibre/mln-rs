@@ -154,14 +154,14 @@ static void a_registered_projection_converts_and_releases_user_data(void) {
     mln_test_last_error()
   );
   MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
-  mln_registry_builder_release(builder);
+  mln_handle_dispose(builder, NULL);
 
   mln_runtime runtime =
     mln_test_create_runtime_with_options((mln_runtime_options){
       .size = sizeof(mln_runtime_options),
       .registry = registry,
     });
-  mln_registry_release(registry);
+  mln_handle_dispose(registry, NULL);
 
   mln_map map = mln_test_create_map(runtime);
   mln_test_load_style_and_wait(
@@ -195,7 +195,7 @@ static void a_registered_projection_converts_and_releases_user_data(void) {
   );
   TEST_ASSERT_DOUBLE_WITHIN(1e-3, 90.0 / 512.0, mpp);
 
-  mln_map_projection_release(projection);
+  mln_handle_dispose(projection, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
   TEST_ASSERT_TRUE(atomic_load(&state.forward_calls) > 0);
@@ -285,7 +285,7 @@ static void a_rejected_projection_registration_keeps_user_data(void) {
   );
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&dup_state.releases));
 
-  mln_registry_builder_release(builder);
+  mln_handle_dispose(builder, NULL);
   TEST_ASSERT_EQUAL_INT(1, atomic_load(&state.releases));
 }
 
@@ -317,7 +317,7 @@ static void record_tile_fetch(
     .kind = MLN_PLUGIN_TILE_RESPONSE_EMPTY,
   };
   mln_tile_request_deliver(request, &response, NULL);
-  mln_tile_request_release(request);
+  mln_handle_dispose(request, NULL);
 }
 
 static bool fetch_was_captured(void* context) {
@@ -363,14 +363,14 @@ static void a_plugin_source_receives_projection_name_and_tile_bounds(void) {
     builder, &src_opts, &src_handler, NULL
   ));
   MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
-  mln_registry_builder_release(builder);
+  mln_handle_dispose(builder, NULL);
 
   mln_runtime runtime =
     mln_test_create_runtime_with_options((mln_runtime_options){
       .size = sizeof(mln_runtime_options),
       .registry = registry,
     });
-  mln_registry_release(registry);
+  mln_handle_dispose(registry, NULL);
 
   mln_map map = mln_test_create_map(runtime);
   mln_test_load_style_and_wait(

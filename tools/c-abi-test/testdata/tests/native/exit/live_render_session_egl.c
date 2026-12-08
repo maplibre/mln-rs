@@ -53,7 +53,7 @@ static mln_status attach(
   const mln_status status = mln_map_attach_target(
     map, &target, device, options, completion, NULL
   );
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   return status;
 }
 

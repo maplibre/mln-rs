@@ -116,7 +116,7 @@ static void renders_a_still_image(bool single_context) {
   expect_pixel(pixels, 0, 0, background);
 
   detach_offscreen_session(&fixture);
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }

@@ -147,9 +147,9 @@ static void a_maps_projection_meets_and_reads_the_drawn_ground(void) {
     0.1, 1000.0, elevation_at(of_view, 10.0, 20.0).elevation_meters
   );
 
-  mln_map_projection_release(of_view);
-  mln_map_projection_release(flat);
-  mln_map_projection_release(projection);
+  mln_handle_dispose(of_view, NULL);
+  mln_handle_dispose(flat, NULL);
+  mln_handle_dispose(projection, NULL);
   mln_test_render_fixture_destroy(&fixture);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);

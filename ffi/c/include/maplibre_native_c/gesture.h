@@ -957,11 +957,6 @@ MLN_API mln_status mln_gesture_recognizer_create(
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
-/** Releases a gesture recognizer. A glide it started keeps going. */
-MLN_API void mln_gesture_recognizer_release(
-  mln_gesture_recognizer recognizer
-) MLN_NOEXCEPT;
-
 /**
  * Changes the settings whose bits are set, from the next input on.
  *

@@ -251,7 +251,7 @@ static void a_frame_shows_a_command_group_whole_or_not_at_all(void) {
   set_property(map, "background-color", "\"#0000ff\"");
   mln_test_render_demand_forced(&fixture, 1);
   mln_render_frame_batch batch = mln_test_render_wait_for_results(&fixture);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   expect_center_pixel(&fixture, red, "inside the group");
 
   set_property(map, "background-color", "\"#00ff00\"");
@@ -294,7 +294,7 @@ static void feature_state_stays_with_the_update_held_by_a_command_group(void) {
   const mln_render_frame_batch batch =
     mln_test_render_wait_for_results(&fixture);
   const mln_render_frame_result held = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   uint8_t inside[4];
   read_center_pixel(&fixture, inside);
   MLN_TEST_AWAIT_OK(
@@ -525,7 +525,7 @@ static bool frame_matches(void* context) {
                (result->disposition != MLN_RENDER_RESULT_RENDERED ||
                 result->needs_repaint == seek->needs_repaint);
   }
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   return matched;
 }
 
@@ -607,7 +607,7 @@ static mln_render_frame_result render_forced(
   const mln_render_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   return result;
 }
@@ -636,7 +636,7 @@ static void frame_results_report_whether_the_map_was_fully_loaded(void) {
     MLN_TEST_OK(
       mln_map_demand_frame(fixture.map, &demand, NULL)
     );
-    mln_render_frame_batch_release(mln_test_render_wait_for_results(&fixture));
+    mln_handle_dispose(mln_test_render_wait_for_results(&fixture), NULL);
     TEST_ASSERT_FALSE_MESSAGE(
       mln_test_deadline_passed(deadline), "the map never asked for its tile"
     );
@@ -752,7 +752,7 @@ static void a_drawn_frame_reports_its_statistics(void) {
   // The settled map draws its circle in this frame, whatever the frames before
   // it reported.
   mln_test_render_demand_forced(&fixture, 1);
-  mln_render_frame_batch_release(mln_test_render_wait_for_results(&fixture));
+  mln_handle_dispose(mln_test_render_wait_for_results(&fixture), NULL);
 
   drawn_frame_wait wait = {.map = map};
   TEST_ASSERT_TRUE(mln_test_await_event_matching(

@@ -75,7 +75,7 @@ typedef void (*mln_queue_lock_callback)(void* user_data);
  * don't submit to the queue yourself.
  *
  * Don't hold the lock while you call the library. A call such as
- * mln_map_abandon_target(), mln_map_release(), mln_map_dispose(), or
+ * mln_map_abandon_target(), mln_map_release(), mln_handle_dispose(), or
  * mln_map_service_driver_work() can wait for graphics work, which takes the
  * lock.
  */
@@ -193,8 +193,6 @@ typedef struct mln_render_attach_options {
   /**
    * The thread that runs the map's graphics work, which depends on the target:
    *
-   * - MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD for a borrowed ring of WebGPU
-   *   textures.
    * - MLN_RENDER_DRIVER_CORE_WORKER for an offscreen target, a window, a
    *   DirectComposition visual, or an exported ring.
    * - MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD for a XAML `SwapChainPanel`,
@@ -333,8 +331,6 @@ typedef enum mln_render_target_kind : uint32_t {
   MLN_RENDER_TARGET_KIND_VULKAN_BORROWED_TEXTURES = 13u,
   /** A ring of your OpenGL textures. */
   MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES = 14u,
-  /** A ring of your WebGPU textures. */
-  MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES = 15u,
   /** A ring of textures that the session allocates and shares with you. */
   MLN_RENDER_TARGET_KIND_EXPORTED_RING = 16u,
   /** A canvas to present to, with the device's backend. */
@@ -366,7 +362,6 @@ typedef enum MLN_BINDING(
   MLN_RENDER_TARGET_KIND_FLAG_METAL_BORROWED_TEXTURES = 1u << 11u,
   MLN_RENDER_TARGET_KIND_FLAG_VULKAN_BORROWED_TEXTURES = 1u << 12u,
   MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_BORROWED_TEXTURES = 1u << 13u,
-  MLN_RENDER_TARGET_KIND_FLAG_WEB_GPU_BORROWED_TEXTURES = 1u << 14u,
   MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING = 1u << 15u,
   MLN_RENDER_TARGET_KIND_FLAG_WEB_CANVAS = 1u << 16u,
   MLN_RENDER_TARGET_KIND_FLAG_D3D12_BORROWED_TEXTURES = 1u << 17u,
@@ -706,52 +701,6 @@ typedef struct mln_web_gl_borrowed_textures_target {
   size_t depth_texture_count;
 } mln_web_gl_borrowed_textures_target;
 
-/** A WebGPU texture of a borrowed ring. */
-typedef struct mln_web_gpu_borrowed_texture {
-  /** Your `GPUTexture`. */
-  mln_web_object texture MLN_BINDING("required=true");
-} mln_web_gpu_borrowed_texture;
-
-/**
- * A ring of your WebGPU textures to render into, on a WebGPU device that wraps
- * yours.
- *
- * `physical_width` and `physical_height` give the textures' size in pixels,
- * which is usually `logical_size` times the map's scale factor. Each texture
- * must be 2D with that size, `format`, one layer, one mip level, one sample,
- * and `GPUTextureUsage.RENDER_ATTACHMENT`. The ring holds up to
- * MLN_TEXTURE_RING_MAX_DEPTH distinct textures.
- *
- * Give the ring `depth_textures` to draw into each frame depth-tested against
- * the map, as mln_frame_projection says: one for each of `textures`, at the
- * same index, or none. Each frame clears the one at its slot, renders the
- * map's depth and stencil into it, and stores them. They must be 2D with the
- * size of `textures`, `depth_format`, one layer, one mip level, one sample, and
- * `GPUTextureUsage.RENDER_ATTACHMENT`.
- *
- * The ring renders on a device from mln_gpu_device_wrap() with
- * MLN_GPU_DEVICE_KIND_WEB_GPU, which no build has yet: an attach with it fails
- * with MLN_STATUS_UNSUPPORTED.
- */
-typedef struct mln_web_gpu_borrowed_textures_target {
-  mln_logical_size logical_size MLN_BINDING("required=true");
-  uint32_t physical_width MLN_BINDING("required=true");
-  uint32_t physical_height MLN_BINDING("required=true");
-  const mln_web_gpu_borrowed_texture* textures
-    MLN_BINDING("length=texture_count;required=true");
-  size_t texture_count;
-  /** The textures' `GPUTextureFormat`, such as `rgba8unorm`. */
-  mln_buffer_view format MLN_BINDING("required=true");
-  const mln_web_gpu_borrowed_texture* depth_textures
-    MLN_BINDING("length=depth_texture_count");
-  size_t depth_texture_count;
-  /**
-   * The depth textures' `GPUTextureFormat`, of
-   * mln_gpu_device_capabilities.depth_stencil_formats.
-   */
-  mln_buffer_view depth_format;
-} mln_web_gpu_borrowed_textures_target;
-
 /** A D3D12 texture of a borrowed ring. */
 typedef struct mln_d3d12_borrowed_texture {
   /** Your `ID3D12Resource`. */
@@ -849,7 +798,7 @@ typedef struct mln_dma_buf_format {
  * Each texture has the size in pixels of `logical_size` at the map's scale
  * factor. mln_map_resize() gives the ring textures of the new size,
  * and a frame that you hold keeps its texture of the old size until you
- * release or discard it.
+ * release or dispose of it.
  *
  * The ring shares its textures in the first kind of `export_kinds` that the
  * device exports, in this order, and
@@ -965,9 +914,6 @@ typedef union mln_render_target_data {
   );
   mln_open_gl_borrowed_textures_target open_gl_borrowed_textures
     MLN_BINDING("variant=MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES");
-  mln_web_gpu_borrowed_textures_target web_gpu_borrowed_textures MLN_BINDING(
-    "variant=MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES;platforms=web"
-  );
   mln_exported_ring_target exported_ring
     MLN_BINDING("variant=MLN_RENDER_TARGET_KIND_EXPORTED_RING");
   mln_web_canvas_target web_canvas
@@ -1003,22 +949,6 @@ typedef struct mln_render_target {
   mln_render_target_kind kind;
   mln_render_target_data data MLN_BINDING("tag=kind");
 } mln_render_target;
-
-/**
- * Computes the size in pixels of a target with a logical size and scale factor.
- *
- * This is the size at which the library draws a surface or exported target of
- * `extent`. A dimension is zero for a target too small to cover a pixel, which
- * the library draws no frames into.
- *
- * Returns:
- * - MLN_STATUS_INVALID_ARGUMENT when the scaled size doesn't fit in `uint32_t`.
- */
-MLN_API mln_status mln_logical_extent_physical_size(
-  mln_logical_extent extent, uint32_t* out_width MLN_BINDING("direction=out"),
-  uint32_t* out_height MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
 
 /** Reports the OpenGL context platforms that this build of the library has. */
 MLN_API mln_open_gl_context_provider_flags
@@ -1336,7 +1266,7 @@ MLN_API mln_status mln_map_get_render_failure(
  * - MLN_STATUS_TARGET_LOST or MLN_STATUS_NATIVE_ERROR, as
  *   mln_render_snapshot.failure_status reports, when rendering has failed.
  * - MLN_STATUS_INVALID_STATE when the map has no attached target, or you
- *   detached or abandoned it, or discarded a frame from every texture of its
+ *   detached or abandoned it, or disposed of a frame from every texture of its
  *   ring.
  */
 MLN_API mln_status mln_map_demand_frame(
@@ -1430,8 +1360,7 @@ MLN_API mln_status mln_map_set_frame_pacing(
  * empty view.
  *
  * Lifetimes:
- * `out_view` stays valid until you pass `out_batch` to
- * mln_render_frame_batch_release().
+ * `out_view` stays valid until you pass `out_batch` to mln_handle_dispose().
  */
 MLN_BINDING("execution=event_batch")
 MLN_API mln_status mln_map_drain_frame_results(
@@ -1439,11 +1368,6 @@ MLN_API mln_status mln_map_drain_frame_results(
   mln_render_frame_batch* out_batch MLN_BINDING("direction=out;nullable=true"),
   mln_render_frame_batch_view* out_view MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/** Frees a batch of frame results. */
-MLN_API void mln_render_frame_batch_release(
-  mln_render_frame_batch batch
 ) MLN_NOEXCEPT;
 
 /**
@@ -1472,7 +1396,7 @@ MLN_API mln_status mln_map_acquire_frame(
 /**
  * Reads the frame result of an acquired frame.
  *
- * It succeeds until you release or discard the frame, whatever the map's
+ * It succeeds until you release or dispose of the frame, whatever the map's
  * render state.
  */
 MLN_API mln_status mln_acquired_frame_get_result(
@@ -1490,9 +1414,9 @@ MLN_API mln_status mln_acquired_frame_get_result(
  *
  * Lifetimes:
  * The object that `out_sync` names belongs to the map's target. It stays valid
- * until you release or discard the frame, or the target or map is abandoned or
- * disposed. A view from mln_acquired_frame_view_begin() keeps it valid until
- * mln_acquired_frame_view_end().
+ * until you release or dispose of the frame, or the target or map is abandoned
+ * or disposed. A view from mln_acquired_frame_view_begin() keeps it valid
+ * until mln_acquired_frame_view_end().
  */
 MLN_BINDING("view_owner=frame")
 MLN_API mln_status mln_acquired_frame_get_producer_sync(
@@ -1568,7 +1492,7 @@ MLN_API void mln_acquired_frame_view_end(
  * the textures, and its waits for the consumer syncs that you released its
  * frames with, end there, so keep those syncs until then too. The map keeps
  * nothing of the released textures: a texture that a later target gives it
- * again is a new one, even one that you discarded a frame of. For another
+ * again is a new one, even one that you disposed of a frame of. For another
  * target, the completion has no value.
  *
  * Returns:
@@ -1631,17 +1555,6 @@ MLN_API mln_status mln_map_clear_data(
 ) MLN_NOEXCEPT;
 
 /**
- * Logs debugging information about the map's renderer.
- *
- * Completes with:
- * - MLN_STATUS_TARGET_LOST when the map loses its target before the work runs.
- */
-MLN_BINDING("execution=operation")
-MLN_API mln_status mln_map_dump_render_debug_logs(
-  mln_map map, const mln_completion* completion, mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
  * Runs the map's ready graphics work on your graphics thread.
  *
  * Use it with MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, and call it from the
@@ -1688,7 +1601,10 @@ MLN_API mln_status mln_map_detach_target(
  * can attach another target to the map.
  *
  * Abandon keeps OpenGL and WebGPU objects until the process exits, and reports
- * how many it kept. Detach the target instead to free them.
+ * how many it kept. Detach the target instead to free them. With
+ * `keep_graphics`, abandon makes no graphics call and keeps every graphics
+ * object until the process exits, so you can call it after the graphics
+ * objects behind the target are gone, such as during your runtime's shutdown.
  *
  * The map lets go of your graphics objects later when you call this on the
  * thread that runs its graphics work: from a callback that rendering runs
@@ -1702,21 +1618,9 @@ MLN_API mln_status mln_map_detach_target(
  *   on one of its frames is open.
  */
 MLN_API mln_status mln_map_abandon_target(
-  mln_map map,
+  mln_map map, bool keep_graphics,
   mln_render_abandon_result* out_result MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Gives up an acquired frame without saying when your GPU stops reading it.
- *
- * Because your GPU may still read the frame's texture, the map never renders
- * into that texture again, even when mln_map_set_target() gives it the texture
- * again, until mln_map_release_target() releases the ring. A view that is open
- * on the frame keeps the frame's sync objects in place until it ends.
- */
-MLN_API mln_status mln_acquired_frame_discard(
-  mln_acquired_frame frame, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 #ifdef __cplusplus

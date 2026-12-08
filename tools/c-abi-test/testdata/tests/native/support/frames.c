@@ -74,7 +74,7 @@ static bool result_list_ready(void* context) {
     }
     wait->received += 1;
   }
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   return wait->received >= wait->count;
 }
 
@@ -126,7 +126,7 @@ static bool update_rendered(void* context) {
     rendered = rendered || (result->disposition == MLN_RENDER_RESULT_RENDERED &&
                             result->map_update_generation >= wait->generation);
   }
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   return rendered;
 }
 
@@ -231,7 +231,7 @@ void mln_test_render_until_idle(
       mln_test_render_wait_for_results(fixture);
     const mln_render_frame_result frame =
       mln_test_render_batch_result(batch, 0);
-    mln_render_frame_batch_release(batch);
+    mln_handle_dispose(batch, NULL);
     (void)mln_test_drain_all(runtime);
     if (frame.disposition == MLN_RENDER_RESULT_RENDERED) {
       if (frame_shows_settled_map(map, &frame)) {
@@ -254,7 +254,7 @@ mln_acquired_frame mln_test_render_and_acquire(
   const mln_render_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   TEST_ASSERT_EQUAL_UINT64(token, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   mln_acquired_frame frame = MLN_HANDLE_NULL;
@@ -267,6 +267,30 @@ mln_acquired_frame_info mln_test_frame_info(mln_acquired_frame frame) {
   mln_acquired_frame_info info = {.size = sizeof(info)};
   MLN_TEST_OK(mln_acquired_frame_get_info(frame, &info, MLN_TEST_DIAGNOSTIC));
   return info;
+}
+
+mln_status mln_test_render_fence(
+  mln_map map, const mln_completion* completion
+) {
+  const mln_rendered_query_geometry point = {
+    .size = sizeof(mln_rendered_query_geometry),
+    .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
+  };
+  return mln_map_query_rendered_features(
+    map, &point, NULL, completion, MLN_TEST_DIAGNOSTIC
+  );
+}
+
+void mln_test_expect_physical_size(
+  const mln_acquired_frame_info* info, uint32_t logical_width,
+  uint32_t logical_height
+) {
+  TEST_ASSERT_DOUBLE_WITHIN(
+    0.5, (double)logical_width * info->scale_factor, (double)info->width
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(
+    0.5, (double)logical_height * info->scale_factor, (double)info->height
+  );
 }
 
 void mln_test_render_release_frame(mln_acquired_frame* frame) {

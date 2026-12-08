@@ -186,18 +186,7 @@ static void expect_buffer_size(
   mln_acquired_frame frame, uint32_t logical_width, uint32_t logical_height
 ) {
   const mln_acquired_frame_info info = mln_test_frame_info(frame);
-  uint32_t width = 0;
-  uint32_t height = 0;
-  MLN_TEST_OK(mln_logical_extent_physical_size(
-    (mln_logical_extent){
-      .width = logical_width,
-      .height = logical_height,
-      .scale_factor = info.scale_factor,
-    },
-    &width, &height, MLN_TEST_DIAGNOSTIC
-  ));
-  TEST_ASSERT_EQUAL_UINT32(width, info.width);
-  TEST_ASSERT_EQUAL_UINT32(height, info.height);
+  mln_test_expect_physical_size(&info, logical_width, logical_height);
 }
 
 static void release_frame(mln_acquired_frame* frame) {
@@ -263,7 +252,7 @@ static void a_frame_renders_into_a_dma_buf_that_the_host_reads(void) {
   }
   release_frame(&frame);
   release_session(&fixture);
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   destroy_map_and_runtime(map, runtime);
 }
 
@@ -306,7 +295,7 @@ static void a_held_frame_keeps_its_buffer(void) {
   release_frame(&next);
   release_frame(&held);
   release_session(&fixture);
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   destroy_map_and_runtime(map, runtime);
 }
 
@@ -354,7 +343,7 @@ static void a_resize_keeps_the_buffer_of_a_held_frame(void) {
   release_frame(&next);
   release_frame(&held);
   release_session(&fixture);
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   destroy_map_and_runtime(map, runtime);
 }
 
@@ -395,7 +384,7 @@ static void a_release_takes_the_hosts_sync_file(void) {
   }
   release_frame(&frame);
   release_session(&fixture);
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   destroy_map_and_runtime(map, runtime);
 }
 

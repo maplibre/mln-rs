@@ -82,7 +82,7 @@ static void taps_and_box_zooms_come_back_in_results(void) {
   result = handle(recognizer, cancel, 1032);
   TEST_ASSERT_FALSE(result.box_zoom_active);
 
-  mln_gesture_recognizer_release(recognizer);
+  mln_handle_dispose(recognizer, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -116,7 +116,7 @@ static void a_drag_reports_that_it_pans(void) {
     MLN_CAMERA_CHANGE_PART_PAN, change.payload.camera_change.parts
   );
 
-  mln_gesture_recognizer_release(recognizer);
+  mln_handle_dispose(recognizer, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -150,7 +150,7 @@ static void deltas_end_with_a_fling_or_a_cancel(void) {
     mln_gesture_recognizer_handle(recognizer, &end, 48, &result, NULL)
   );
 
-  mln_gesture_recognizer_release(recognizer);
+  mln_handle_dispose(recognizer, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -202,7 +202,7 @@ static void options_out_of_range_are_rejected(void) {
   options.metrics.touch_slop = 10.0;
   MLN_TEST_OK(mln_gesture_recognizer_set_options(recognizer, &options, NULL));
 
-  mln_gesture_recognizer_release(recognizer);
+  mln_handle_dispose(recognizer, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -267,7 +267,7 @@ static void deferred_drag_waits_for_a_decision(void) {
       .pointer_gesture_active
   );
 
-  mln_gesture_recognizer_release(recognizer);
+  mln_handle_dispose(recognizer, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -311,7 +311,7 @@ static void confirm_tap_reports_single_tap_immediately(void) {
   TEST_ASSERT_EQUAL_size_t(1, second.event_count);
   TEST_ASSERT_EQUAL_UINT32(MLN_GESTURE_EVENT_TAP, second.events[0].type);
 
-  mln_gesture_recognizer_release(recognizer);
+  mln_handle_dispose(recognizer, NULL);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }

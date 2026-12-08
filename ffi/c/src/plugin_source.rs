@@ -53,9 +53,9 @@ use crate::generated::types::{
     MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE, MLN_PLUGIN_TILE_NECESSITY_OPTIONAL, MLN_PLUGIN_TILE_NECESSITY_REQUIRED,
     MLN_PLUGIN_TILE_RESPONSE_EMPTY, MLN_PLUGIN_TILE_RESPONSE_ENCODED_IMAGE, MLN_PLUGIN_TILE_RESPONSE_ERROR,
     MLN_PLUGIN_TILE_RESPONSE_GEOJSON, MLN_PLUGIN_TILE_RESPONSE_MISSING, MLN_PLUGIN_TILE_RESPONSE_MLT,
-    MLN_PLUGIN_TILE_RESPONSE_MVT, MLN_PLUGIN_TILE_SCHEME_TMS, MLN_PLUGIN_TILE_SCHEME_XYZ,
-    MLN_PLUGIN_TILE_TIMES_EXPIRES, MLN_PLUGIN_TILE_TIMES_MODIFIED, MLN_STATUS_OK, MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX,
-    MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM, mln_buffer_view, mln_canonical_tile_id, mln_completion, mln_diagnostic,
+    MLN_PLUGIN_TILE_RESPONSE_MVT, MLN_PLUGIN_TILE_TIMES_EXPIRES, MLN_PLUGIN_TILE_TIMES_MODIFIED, MLN_STATUS_OK,
+    MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX, MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM, MLN_STYLE_TILE_SCHEME_TMS,
+    MLN_STYLE_TILE_SCHEME_XYZ, mln_buffer_view, mln_canonical_tile_id, mln_completion, mln_diagnostic,
     mln_lat_lng_bounds, mln_map, mln_plugin_source_handler, mln_plugin_source_kind, mln_plugin_source_type_options,
     mln_plugin_tile_cancel_info, mln_plugin_tile_fetch_info, mln_plugin_tile_necessity, mln_plugin_tile_response,
     mln_plugin_tile_times, mln_registry_builder, mln_status, mln_tile_request,
@@ -399,11 +399,12 @@ struct TileRequestObject {
 
 static TILE_REQUESTS: HandleTable<TileRequestObject> = HandleTable::new(HandleKind::TileRequest);
 
-/// Releases `request`, failing its tile load if it was not answered yet.
-pub(crate) fn release_request(request: mln_tile_request) -> Result<(), Error> {
-    let object = TILE_REQUESTS.remove(request)?;
-    let pending = object.pending.lock().take();
-    drop(pending);
+/// Disposes of `request`, failing its tile load if it was not answered yet.
+pub(crate) fn dispose_request(request: mln_tile_request) -> Result<(), Error> {
+    if let Some(object) = TILE_REQUESTS.retire(request)? {
+        let pending = object.pending.lock().take();
+        drop(pending);
+    }
     Ok(())
 }
 
@@ -422,7 +423,7 @@ impl PendingTileHandle {
 
 impl Drop for PendingTileHandle {
     fn drop(&mut self) {
-        let _ = release_request(self.0);
+        let _ = dispose_request(self.0);
     }
 }
 
@@ -1386,9 +1387,9 @@ unsafe fn validate_options(
     };
 
     let scheme = match fields.get(MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME, options.scheme) {
-        None | Some(MLN_PLUGIN_TILE_SCHEME_XYZ) => Scheme::Xyz,
-        Some(MLN_PLUGIN_TILE_SCHEME_TMS) => Scheme::Tms,
-        Some(other) => return Err(Error::invalid_argument(format!("unknown mln_plugin_tile_scheme {other}"))),
+        None | Some(MLN_STYLE_TILE_SCHEME_XYZ) => Scheme::Xyz,
+        Some(MLN_STYLE_TILE_SCHEME_TMS) => Scheme::Tms,
+        Some(other) => return Err(Error::invalid_argument(format!("unknown mln_style_tile_scheme {other}"))),
     };
 
     let bounds = match fields.get(MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS, options.bounds) {
@@ -1677,17 +1678,9 @@ pub(crate) unsafe extern "C" fn mln_tile_request_deliver(
         }
     });
     if status != MLN_STATUS_OK {
-        let _ = release_request(request);
+        let _ = dispose_request(request);
     }
     status
-}
-
-/// `mln_tile_request_release()`.
-#[unsafe(no_mangle)]
-pub(crate) extern "C" fn mln_tile_request_release(request: mln_tile_request) {
-    crate::export::catch_and_log(|| {
-        let _ = release_request(request);
-    });
 }
 
 // ---------------------------------------------------------------------------
@@ -1905,7 +1898,7 @@ mod tests {
         use parking_lot::Condvar;
 
         use super::super::*;
-        use crate::delivery::{mln_delivery_queue_create, mln_delivery_queue_dispatch, mln_delivery_queue_release};
+        use crate::delivery::{mln_delivery_queue_create, mln_delivery_queue_dispatch};
         use crate::generated::types::{
             MLN_FRAME_DEMAND_FORCE, MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, MLN_RENDER_RESULT_RENDERED,
             MLN_STATUS_INVALID_STATE, mln_delivery_queue_options, mln_lat_lng, mln_plugin_tile_bytes,
@@ -1917,7 +1910,6 @@ mod tests {
         use crate::map::tests::{create_map, options as map_options, release_map};
         use crate::registry::{
             mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
-            mln_registry_builder_release, mln_registry_release,
         };
         use crate::render_session::tests::{attach_options, demand, offscreen_target, read_pixel, wait_for_result};
         use crate::render_target::mln_map_attach_target;
@@ -2128,7 +2120,7 @@ mod tests {
                     MLN_STATUS_OK
                 );
                 assert_eq!(mln_registry_builder_build(builder, &raw mut reg, NO_DIAG), MLN_STATUS_OK);
-                mln_registry_builder_release(builder);
+                crate::base::tests::dispose(builder);
             }
 
             let runtime = create_runtime_with_registry(reg);
@@ -2240,12 +2232,11 @@ mod tests {
             assert_eq!(unsafe { deliver_response(req4, tile_response_mlt(b"", zeroed())) }, MLN_STATUS_OK);
 
             for (_, leftover) in state.pending.lock().drain(..) {
-                mln_tile_request_release(leftover);
+                crate::base::tests::dispose(leftover);
             }
             release_map(map);
             release_runtime(runtime);
-            // SAFETY: live handle.
-            unsafe { mln_registry_release(reg) };
+            crate::base::tests::dispose(reg);
             while state.releases.load(Ordering::SeqCst) == 0 {
                 // SAFETY: live queue handle.
                 assert_eq!(unsafe { mln_delivery_queue_dispatch(queue, NO_DIAG) }, MLN_STATUS_OK);
@@ -2255,7 +2246,7 @@ mod tests {
             }
             assert_eq!(state.releases.load(Ordering::SeqCst), 1);
             assert!(state.cancels.load(Ordering::SeqCst) >= 1);
-            mln_delivery_queue_release(queue);
+            crate::base::tests::dispose(queue);
         }
 
         const GREEN_PNG_1X1: &[u8] = &[
@@ -2319,7 +2310,7 @@ mod tests {
                     MLN_STATUS_OK
                 );
                 assert_eq!(mln_registry_builder_build(builder, &raw mut reg, NO_DIAG), MLN_STATUS_OK);
-                mln_registry_builder_release(builder);
+                crate::base::tests::dispose(builder);
             }
 
             let runtime = create_runtime_with_registry(reg);
@@ -2347,8 +2338,7 @@ mod tests {
 
             release_map(map);
             release_runtime(runtime);
-            // SAFETY: live handle.
-            unsafe { mln_registry_release(reg) };
+            crate::base::tests::dispose(reg);
             assert_eq!(state.releases.wait(), 1);
         }
 
@@ -2400,7 +2390,7 @@ mod tests {
                     MLN_STATUS_OK
                 );
                 assert_eq!(mln_registry_builder_build(builder, &raw mut reg, NO_DIAG), MLN_STATUS_OK);
-                mln_registry_builder_release(builder);
+                crate::base::tests::dispose(builder);
             }
 
             let runtime = create_runtime_with_registry(reg);
@@ -2451,8 +2441,7 @@ mod tests {
 
             release_map(map);
             release_runtime(runtime);
-            // SAFETY: live handle.
-            unsafe { mln_registry_release(reg) };
+            crate::base::tests::dispose(reg);
         }
 
         unsafe extern "C" fn dummy_source_fetch(
@@ -2460,7 +2449,7 @@ mod tests {
             _info: *const mln_plugin_tile_fetch_info,
             request: mln_tile_request,
         ) {
-            mln_tile_request_release(request);
+            crate::base::tests::dispose(request);
         }
 
         unsafe extern "C" fn count_release_user_data(ud: *mut c_void) {
@@ -2469,7 +2458,7 @@ mod tests {
         }
 
         #[test]
-        fn extract_registry_retains_source_callbacks_after_handle_release() {
+        fn extract_registry_retains_source_callbacks_after_handle_disposal() {
             let releases = AtomicUsize::new(0);
             let (mut builder, mut reg) = (handles::NULL, handles::NULL);
             // SAFETY: local handles and descriptors.
@@ -2494,12 +2483,11 @@ mod tests {
                     MLN_STATUS_OK
                 );
                 assert_eq!(mln_registry_builder_build(builder, &raw mut reg, NO_DIAG), MLN_STATUS_OK);
-                mln_registry_builder_release(builder);
+                crate::base::tests::dispose(builder);
             }
 
             let extracted = crate::extract_registry(reg).expect("extract live registry");
-            // SAFETY: live handle.
-            unsafe { mln_registry_release(reg) };
+            crate::base::tests::dispose(reg);
             assert_eq!(
                 releases.load(Ordering::SeqCst),
                 0,

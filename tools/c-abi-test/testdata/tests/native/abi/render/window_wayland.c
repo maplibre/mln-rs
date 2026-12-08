@@ -79,7 +79,7 @@ static void attach(
     map, wayland, surface, device, MLN_RENDER_DRIVER_CORE_WORKER, &completion,
     fixture
   );
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   MLN_TEST_OK(attached);
   MLN_TEST_OK(mln_test_render_fixture_finish_operation(fixture, &completion));
   mln_test_completion_destroy(&completion);
@@ -90,7 +90,7 @@ static void render_frame(const mln_test_render_fixture* fixture) {
   const mln_render_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
 }
 
@@ -279,7 +279,7 @@ static void the_presenting_device_reports_wayland_surfaces(void) {
   MLN_TEST_OK(
     mln_gpu_device_get_capabilities(device, &capabilities, MLN_TEST_DIAGNOSTIC)
   );
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   TEST_ASSERT_NOT_EQUAL_UINT32(
     0, capabilities.target_kinds & MLN_RENDER_TARGET_KIND_FLAG_WAYLAND_SURFACE
   );

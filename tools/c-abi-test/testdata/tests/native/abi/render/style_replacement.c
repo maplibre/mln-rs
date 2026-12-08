@@ -79,7 +79,7 @@ static void drain_requested_frame(replacement_wait* wait) {
     TEST_ASSERT_EQUAL_size_t(1, view.result_count);
     const mln_render_frame_result result =
       *mln_test_render_view_result(&view, 0);
-    mln_render_frame_batch_release(batch);
+    mln_handle_dispose(batch, NULL);
     TEST_ASSERT_EQUAL_UINT64(wait->token, result.token);
     TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
     // Runtime render events can arrive after a newer style has been applied.

@@ -45,14 +45,6 @@ MLN_API mln_status mln_delivery_queue_create(
 ) MLN_NOEXCEPT;
 
 /**
- * Releases a queue.
- *
- * The calls in the queue, and any that registrations would add later, never
- * run.
- */
-MLN_API void mln_delivery_queue_release(mln_delivery_queue queue) MLN_NOEXCEPT;
-
-/**
  * Runs the calls in the queue on the calling thread.
  *
  * When the queue is empty, it succeeds and runs nothing.

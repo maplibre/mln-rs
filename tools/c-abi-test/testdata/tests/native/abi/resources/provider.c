@@ -86,8 +86,7 @@ static void resource_provider_registration_validates_its_descriptor(void) {
     provider_cases, sizeof(provider_cases) / sizeof(provider_cases[0]),
     &provider, sizeof(provider), submit_provider, &runtime
   );
-  MLN_TEST_INVALID(mln_test_set_resource_provider(runtime, NULL));
-  MLN_TEST_INVALID(mln_test_clear_resource_provider(MLN_HANDLE_NULL));
+  MLN_TEST_INVALID(mln_test_set_resource_provider(MLN_HANDLE_NULL, NULL));
   mln_test_destroy_runtime(runtime);
 }
 
@@ -112,7 +111,7 @@ static void resource_provider_registration_releases_owned_state(void) {
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&release_count));
   MLN_TEST_OK(mln_test_set_resource_provider(runtime, &provider));
   TEST_ASSERT_EQUAL_INT(1, atomic_load(&release_count));
-  MLN_TEST_OK(mln_test_clear_resource_provider(runtime));
+  MLN_TEST_OK(mln_test_set_resource_provider(runtime, NULL));
   TEST_ASSERT_EQUAL_INT(2, atomic_load(&release_count));
   MLN_TEST_OK(mln_test_set_resource_provider(runtime, &provider));
   mln_test_destroy_runtime(runtime);
@@ -120,7 +119,7 @@ static void resource_provider_registration_releases_owned_state(void) {
 }
 
 static void custom_provider_request_handles_reject_raw_null_handles(void) {
-  mln_resource_request_release(MLN_HANDLE_NULL);
+  mln_handle_dispose(MLN_HANDLE_NULL, NULL);
   MLN_TEST_INVALID(mln_resource_request_pass_through(MLN_HANDLE_NULL, NULL));
   const mln_resource_response response =
     mln_test_text_response(inline_style_json);
@@ -165,7 +164,7 @@ static void recording_resource_provider(
   provider_request_probe* probe = user_data;
   mln_test_flag_set(&probe->entered);
   // Releasing the request unanswered fails it, which keeps it off the network.
-  mln_resource_request_release(handle);
+  mln_handle_dispose(handle, NULL);
 }
 
 static void resource_provider_command_copies_cross_thread_descriptor(void) {
@@ -249,7 +248,7 @@ static void releasing_a_claimed_request_without_a_response_fails_it(void) {
   dropped_request_probe probe = {0};
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = start_claimed_request(runtime, &probe);
-  mln_resource_request_release(atomic_load(&probe.handle));
+  mln_handle_dispose(atomic_load(&probe.handle), NULL);
   char message[512];
   TEST_ASSERT_TRUE(
     mln_test_await_loading_failure(runtime, map, message, sizeof(message))
@@ -384,7 +383,7 @@ static void a_released_request_does_not_hold_its_runtime_open(void) {
   );
 
   // The failure goes to the parked worker's queue.
-  mln_resource_request_release(atomic_load(&probe.handle));
+  mln_handle_dispose(atomic_load(&probe.handle), NULL);
   mln_test_completion map_release = mln_test_completion_default(0);
   const mln_status map_status =
     mln_map_release(map, &map_release.descriptor, MLN_TEST_DIAGNOSTIC);
@@ -410,7 +409,7 @@ static void a_held_request_does_not_hold_its_runtime_open(void) {
   mln_test_destroy_runtime(runtime);
 
   const mln_resource_request handle = atomic_load(&probe.handle);
-  mln_resource_request_release(handle);
+  mln_handle_dispose(handle, NULL);
 }
 
 static void unsupported_style_url_scheme_names_scheme_and_url(void) {
@@ -489,7 +488,7 @@ static void count_cancel(void* user_data, mln_resource_request handle) {
     atomic_fetch_add(&probe->cancel_count, 1);
   }
   if (atomic_load(&probe->release_inside_callback)) {
-    mln_resource_request_release(handle);
+    mln_handle_dispose(handle, NULL);
   }
   mln_test_pulse();
 }
@@ -657,7 +656,7 @@ static void late_cancel_callback_registration_reports_cancelled(void) {
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&probe.cancel_count));
 
   // A registration the C API did not keep leaves user_data with the caller.
-  mln_resource_request_release(handle);
+  mln_handle_dispose(handle, NULL);
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&probe.cancel_count));
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&probe.release_count));
   mln_test_destroy_runtime(runtime);

@@ -426,7 +426,6 @@ static void option_descriptors_reject_what_they_cannot_express(void) {
   MLN_TEST_INVALID(mln_map_set_viewport_options(map, NULL, &discard, NULL));
   MLN_TEST_INVALID(mln_map_set_tile_options(map, NULL, &discard, NULL));
   MLN_TEST_INVALID(mln_map_set_projection_mode(map, NULL, &discard, NULL));
-  MLN_TEST_INVALID(mln_map_dump_debug_logs(MLN_HANDLE_NULL, &discard, NULL));
 
   // A rejected command publishes nothing, so the snapshot keeps the defaults.
   MLN_TEST_OK(mln_test_map_fence(map));

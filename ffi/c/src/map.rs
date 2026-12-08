@@ -319,30 +319,11 @@ pub(crate) unsafe extern "C" fn mln_map_release(
     })
 }
 
-/// `mln_map_dispose()`.
-///
-/// # Safety
-///
-/// `out_diagnostic` is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_dispose(map: mln_map, out_diagnostic: *mut mln_diagnostic) -> mln_status {
-    export!(out_diagnostic, { dispose(map) })
-}
-
 /// Releases `map` whatever its state, without waiting, as
-/// `mln_map_dispose()` does. A map that was released or disposed already
-/// leaves nothing to do.
-pub(crate) fn dispose(map: mln_map) -> Result<(), Error> {
-    dispose_inner(map, false)
-}
-
-/// Releases `map` whatever its state, without waiting and keeping any attached
-/// target's graphics objects until process exit, for host GC finalizers.
-pub(crate) fn dispose_keeping_graphics(map: mln_map) -> Result<(), Error> {
-    dispose_inner(map, true)
-}
-
-fn dispose_inner(map: mln_map, keep_graphics: bool) -> Result<(), Error> {
+/// `mln_handle_dispose()` does. A map that was released or disposed already
+/// leaves nothing to do. With `keep_graphics`, any attached target keeps its
+/// graphics objects until process exit, for host GC finalizers.
+pub(crate) fn dispose(map: mln_map, keep_graphics: bool) -> Result<(), Error> {
     let Some(object) = MAPS.retire(map)? else { return Ok(()) };
     let id = object.map.id();
     let handles = Arc::clone(&object.handles);

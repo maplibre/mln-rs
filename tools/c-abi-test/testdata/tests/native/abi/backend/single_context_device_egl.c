@@ -93,7 +93,7 @@ static void render_again(
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
   TEST_ASSERT_EQUAL_UINT64(token, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
-  mln_render_frame_batch_release(batch);
+  mln_handle_dispose(batch, NULL);
   read_pixels(fixture, pixels);
 }
 
@@ -106,7 +106,7 @@ static void render_alone(
   render_style(runtime, map, &fixture, style, pixels);
   detach_offscreen_session(&fixture);
   mln_test_destroy_map(map);
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
 }
 
 static void sessions_that_take_turns_render_as_alone(void) {
@@ -146,7 +146,7 @@ static void sessions_that_take_turns_render_as_alone(void) {
     detach_offscreen_session(&fixtures[index]);
     mln_test_destroy_map(maps[index]);
   }
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   mln_test_destroy_runtime(runtime);
 }
 
@@ -174,7 +174,7 @@ static void sessions_detach_while_others_render(void) {
 
   mln_map third_map = mln_test_create_map(runtime);
   mln_test_render_fixture third = attach_offscreen_session(third_map, device);
-  mln_gpu_device_release(device);
+  mln_handle_dispose(device, NULL);
   render_style(
     runtime, third_map, &third, MLN_BUFFER_LITERAL(circle_style_json), actual
   );

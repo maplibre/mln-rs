@@ -39,7 +39,6 @@ static void keep_request(
   kept.kind = request->kind;
   kept.urls_terminated =
     mln_test_lent_text_is_terminated(request->requested_url) &&
-    mln_test_lent_text_is_terminated(request->resolved_url) &&
     mln_test_lent_text_is_terminated(request->prior_etag);
   kept.prior_etag_size = request->prior_etag.size;
   const size_t size = request->requested_url.size < sizeof(kept.requested_url)
@@ -102,10 +101,10 @@ static void the_host_completes_a_dispatched_request_later(void) {
   // Completion consumed the handle, so no later call reaches the request and
   // releasing it does nothing.
   MLN_TEST_INVALID_STATE(mln_resource_request_pass_through(handle, NULL));
-  mln_resource_request_release(handle);
+  mln_handle_dispose(handle, NULL);
   TEST_ASSERT_TRUE(mln_test_await_style_loaded(runtime, map));
 
-  MLN_TEST_OK(mln_test_clear_resource_provider(runtime));
+  MLN_TEST_OK(mln_test_set_resource_provider(runtime, NULL));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
   mln_test_delivery_queue_release(&queue);
@@ -160,10 +159,10 @@ static void a_request_completed_before_handle_returns_loads(void) {
   TEST_ASSERT_TRUE(mln_test_await_style_loaded(runtime, map));
   TEST_ASSERT_EQUAL_INT(1, atomic_load(&wake.completed));
 
-  MLN_TEST_OK(mln_test_clear_resource_provider(runtime));
+  MLN_TEST_OK(mln_test_set_resource_provider(runtime, NULL));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
-  mln_delivery_queue_release(wake.queue);
+  mln_handle_dispose(wake.queue, NULL);
 }
 
 static bool request_cancelled(void* context) {
@@ -213,7 +212,7 @@ static void a_request_cancelled_before_dispatch_reports_it(void) {
     mln_resource_request_is_cancelled(handle, &cancelled, NULL)
   );
 
-  MLN_TEST_OK(mln_test_clear_resource_provider(runtime));
+  MLN_TEST_OK(mln_test_set_resource_provider(runtime, NULL));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
   mln_test_delivery_queue_release(&queue);
@@ -234,7 +233,7 @@ static void the_release_follows_the_last_request(void) {
 
   provider.user_data = &second;
   MLN_TEST_OK(mln_test_set_resource_provider(runtime, &provider));
-  MLN_TEST_OK(mln_test_clear_resource_provider(runtime));
+  MLN_TEST_OK(mln_test_set_resource_provider(runtime, NULL));
 
   MLN_TEST_OK(mln_delivery_queue_dispatch(queue.handle, NULL));
   TEST_ASSERT_EQUAL_size_t(3, mln_test_calls.count);
@@ -244,7 +243,7 @@ static void the_release_follows_the_last_request(void) {
   TEST_ASSERT_EQUAL_PTR(&first, mln_test_call_at(1)->user_data);
   TEST_ASSERT_EQUAL_CHAR('r', mln_test_call_at(2)->kind);
   TEST_ASSERT_EQUAL_PTR(&second, mln_test_call_at(2)->user_data);
-  mln_resource_request_release(kept.handle);
+  mln_handle_dispose(kept.handle, NULL);
 
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
@@ -268,7 +267,7 @@ static void a_released_queue_fails_requests(void) {
   TEST_ASSERT_NOT_NULL(strstr(message, "released without a response"));
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&queue.wakes));
 
-  MLN_TEST_OK(mln_test_clear_resource_provider(runtime));
+  MLN_TEST_OK(mln_test_set_resource_provider(runtime, NULL));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -304,7 +303,7 @@ static mln_status submit_routes(
   );
   if (status == MLN_STATUS_OK) {
     status = mln_test_completion_settle(&completion);
-    MLN_TEST_OK(mln_test_clear_resource_provider(runtime));
+    MLN_TEST_OK(mln_test_set_resource_provider(runtime, NULL));
   } else {
     mln_test_completion_reject(&completion);
     mln_test_completion_destroy(&completion);
@@ -445,7 +444,7 @@ static void routes_filter_a_callback_provider(void) {
     1, mln_test_http_server_requests(server, "/native/style.json")
   );
 
-  MLN_TEST_OK(mln_test_clear_resource_provider(runtime));
+  MLN_TEST_OK(mln_test_set_resource_provider(runtime, NULL));
   mln_test_destroy_runtime(runtime);
   mln_test_http_server_stop(server);
 }
@@ -485,7 +484,7 @@ static void routes_filter_a_queue_provider(void) {
   MLN_TEST_OK(mln_resource_request_complete(handle, &response, NULL));
   TEST_ASSERT_TRUE(mln_test_await_style_loaded(runtime, map));
 
-  MLN_TEST_OK(mln_test_clear_resource_provider(runtime));
+  MLN_TEST_OK(mln_test_set_resource_provider(runtime, NULL));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
   mln_test_delivery_queue_release(&queue);
@@ -540,7 +539,7 @@ static void a_dispatched_request_can_pass_through_once(void) {
   MLN_TEST_INVALID_STATE(
     mln_resource_request_complete(handle, &response, NULL)
   );
-  mln_resource_request_release(handle);
+  mln_handle_dispose(handle, NULL);
   MLN_TEST_INVALID_STATE(mln_resource_request_pass_through(handle, NULL));
   TEST_ASSERT_TRUE(mln_test_await_style_loaded(runtime, map));
   TEST_ASSERT_EQUAL_INT(
@@ -549,7 +548,7 @@ static void a_dispatched_request_can_pass_through_once(void) {
   TEST_ASSERT_EQUAL_INT(
     0, mln_test_http_server_requests(server, "/original.json")
   );
-  MLN_TEST_OK(mln_test_clear_resource_provider(runtime));
+  MLN_TEST_OK(mln_test_set_resource_provider(runtime, NULL));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
   mln_test_delivery_queue_release(&queue);
