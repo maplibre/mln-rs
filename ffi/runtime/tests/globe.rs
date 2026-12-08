@@ -45,10 +45,11 @@ fn globe_rendering(map: &StillMap) -> bool {
     map.map.snapshot().expect("a snapshot").globe_rendering
 }
 
-/// Crossing the globe's hand-off to Mercator parses none of the tiles
-/// already on screen again.
+/// Crossing the globe's hand-off to Mercator lays the tiles on screen out
+/// again, without the globe's subdivision, once: the frames after it parse
+/// none of them again.
 #[test]
-fn the_globes_hand_off_keeps_its_tiles() {
+fn the_globes_hand_off_lays_its_tiles_out_again_once() {
     let map = StillMap::new(StillOptions {
         size: Size::new(512, 512),
         runtime_options: RuntimeOptions {
@@ -71,13 +72,11 @@ fn the_globes_hand_off_keeps_its_tiles() {
     map.jump(CameraOptions { center: Some(center), zoom: Some(12.5), ..Default::default() });
     let parsed = render_parsing(&map, Some("mapbox"));
     assert!(!globe_rendering(&map));
-    let reparsed: Vec<&OverscaledTileID> = parsed.iter().filter(|id| first_visit.contains(id)).collect();
-    assert!(
-        reparsed.is_empty(),
-        "{} of {} tiles were parsed again after the hand-off",
-        reparsed.len(),
-        first_visit.len()
-    );
+    let on_screen = OverscaledTileID::with_zxy(10, 0, 10, 163, 395);
+    assert!(first_visit.contains(&on_screen) && parsed.contains(&on_screen), "{parsed:?}");
+
+    let again = render_parsing(&map, Some("mapbox"));
+    assert_eq!(again, Vec::<OverscaledTileID>::new());
 }
 
 /// The globe's zoom 0 tile takes the wrap of the world copy that the center
