@@ -1,6 +1,8 @@
 // The HTTP client against a local HTTP server (httpmock), and over a
 // transport of the test's that holds its transfers.
 
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::sync::Arc;
 
 use httpmock::MockServer;
@@ -107,22 +109,58 @@ fn a_dropped_request_is_not_answered() {
     assert_eq!(vec![("kept", Some(Arc::new(b"Hello World!".to_vec())))], answers);
 }
 
-/// A server that honours `Range` sends the range's bytes, and one that
-/// ignores it sends the whole resource.
 #[test]
 fn a_range_request_returns_its_bytes() {
-    for (status, body) in [(206, "lo Wor"), (200, "Hello World!")] {
-        let server = MockServer::start();
-        server.mock(|when, then| {
-            when.method("GET").path("/test").header("Range", "bytes=3-8");
-            then.status(status).body(body);
-        });
-        let mut resource = Resource::new(Kind::Unknown, server.url("/test"));
-        resource.data_range = Some((3, 8));
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method("GET").path("/test").header("Range", "bytes=3-8");
+        then.status(206).header("Content-Range", "bytes 3-8/12").body("lo Wor");
+    });
+    let mut resource = Resource::new(Kind::Unknown, server.url("/test"));
+    resource.data_range = Some((3, 8));
 
-        let res = answer(&http_file_source(), &resource);
-        assert_eq!((None, b"lo Wor".as_slice()), (res.error.clone(), data(&res)), "{status}");
-    }
+    let res = answer(&http_file_source(), &resource);
+    assert_eq!((None, b"lo Wor".as_slice()), (res.error.clone(), data(&res)));
+}
+
+/// A server that ignores `Range` and answers 200 fails as soon as its
+/// headers arrive, without waiting for (or reading) the body.
+#[test]
+fn a_200_to_a_range_request_fails_before_reading_the_body() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = Vec::new();
+        let mut buffer = [0; 1024];
+        while !request.ends_with(b"\r\n\r\n") {
+            let read = stream.read(&mut buffer).unwrap();
+            assert_ne!(read, 0, "the request ended early");
+            request.extend_from_slice(&buffer[..read]);
+        }
+        let head = String::from_utf8_lossy(&request).to_ascii_lowercase();
+        assert!(head.contains("\r\nrange: bytes=3-8\r\n"), "{head}");
+        // Promise a 1 TiB body and send none of it: a transport that reads
+        // the body before checking the status will hang or OOM.
+        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1099511627776\r\n\r\n").unwrap();
+        stream.flush().unwrap();
+        // Wait for the client to drop the connection rather than sending the body.
+        while stream.read(&mut buffer).is_ok_and(|read| read != 0) {}
+    });
+
+    let fs = http_file_source();
+    let mut resource = Resource::new(Kind::Unknown, format!("http://{addr}/archive.pmtiles"));
+    resource.data_range = Some((3, 8));
+
+    let res = answer(&fs, &resource);
+    let error = res.error.expect("error");
+    assert_eq!(Reason::Other, error.reason);
+    assert!(error.message.contains("Range"), "{}", error.message);
+    assert!(res.data.is_none());
+    assert_eq!(None, res.caching.expires);
+    // The connection closed without dropping the transport.
+    server.join().unwrap();
+    drop(fs);
 }
 
 #[test]

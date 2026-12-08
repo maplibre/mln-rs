@@ -34,9 +34,11 @@ use parking_lot::Mutex;
 
 use crate::storage::chrono::rfc1123;
 use crate::storage::http_file_source::{
-    HttpTransport, Transfer, TransferRequest, accept_header, range_header, same_origin, user_agent_header,
+    HttpTransport, Transfer, TransferRequest, accept_header, range_header, range_ignored, range_not_supported_error,
+    same_origin, user_agent_header,
 };
 use crate::storage::redirect::{has_http_scheme, redirect_url};
+use crate::storage::resource::Resource;
 use crate::storage::response::{Reason, ResourceError};
 
 /// How long connecting, and each read, may wait before the transfer fails:
@@ -177,7 +179,7 @@ fn exchange(
     if request.is_cancelled() {
         return Err(Box::new(ResourceError::new(Reason::Other, "Cancelled")));
     }
-    respond(env, &connection, url).map_err(|error| Box::new(failure(env, &error)))
+    respond(env, &connection, request.resource(), url)
 }
 
 /// A connection for `url`, with the request headers, that hasn't connected.
@@ -235,10 +237,27 @@ fn open<'local>(
     Ok(connection)
 }
 
-/// Connects, and reads the response of `url`'s `connection`.
-fn respond(env: &mut Env<'_>, connection: &JObject<'_>, url: &str) -> Result<Exchange, JniError> {
-    let status = env.call_method(connection, jni_str!("getResponseCode"), jni_sig!("()I"), &[])?.i()?;
-    let headers = response_headers(env, connection)?;
+/// Connects, and reads the response of `url`'s `connection`. Leaves no Java
+/// exception pending.
+fn respond(
+    env: &mut Env<'_>,
+    connection: &JObject<'_>,
+    resource: &Resource,
+    url: &str,
+) -> Result<Exchange, Box<ResourceError>> {
+    let status = env
+        .call_method(connection, jni_str!("getResponseCode"), jni_sig!("()I"), &[])
+        .and_then(JValueOwned::i)
+        .map_err(|error| Box::new(failure(env, &error)))?;
+    if range_ignored(resource, i64::from(status)) {
+        // Disconnect instead of closing the stream so the stack doesn't drain
+        // a large unread body to reuse the connection.
+        if env.call_method(connection, jni_str!("disconnect"), jni_sig!("()V"), &[]).is_err() {
+            env.exception_clear();
+        }
+        return Err(Box::new(range_not_supported_error()));
+    }
+    let headers = response_headers(env, connection).map_err(|error| Box::new(failure(env, &error)))?;
     if matches!(status, 301 | 302 | 303 | 307 | 308)
         && let Some(next) = headers
             .iter()
