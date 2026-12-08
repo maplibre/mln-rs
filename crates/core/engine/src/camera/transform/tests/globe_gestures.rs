@@ -69,6 +69,49 @@ fn zooming_out_around_an_anchor_near_the_horizon_stays_continuous() {
     }
 }
 
+// Zooming out around a point off the center with the whole planet in view,
+// as a scroll wheel does at the cursor, shrinks the planet in place: the
+// center stays where it is rather than turning towards the point.
+#[test]
+fn zooming_out_around_a_point_at_whole_planet_scale_shrinks_the_planet_in_place() {
+    for free_bearing in [false, true] {
+        let start = ll(20.0, 10.0);
+        let mut transform = globe(start, 2.0, 0.0, 0.0);
+        transform.set_globe_free_bearing(free_bearing);
+        let anchor = sc(400.0, 150.0);
+        let mut last_zoom = transform.view().zoom();
+        for step in 1..=8 {
+            transform.jump_to(&CameraOptions {
+                zoom: Some(2.0 - f64::from(step) * 0.25),
+                anchor: Some(anchor),
+                ..Default::default()
+            });
+            let center = transform.view().center(WrapMode::Wrapped);
+            assert_abs_diff_eq!(start.latitude(), center.latitude(), epsilon = 0.05);
+            assert_abs_diff_eq!(start.longitude(), center.longitude(), epsilon = 0.05);
+            assert!(transform.view().zoom() < last_zoom, "free bearing {free_bearing}, step {step}");
+            last_zoom = transform.view().zoom();
+        }
+    }
+}
+
+// Zooming out around a point across a city, pitched or not, holds the
+// location under the point.
+#[test]
+fn zooming_out_around_a_point_at_city_scale_holds_the_location_under_it() {
+    for (pitch, anchor) in [(0.0, sc(250.0, 180.0)), (60.0, sc(400.0, 100.0)), (60.0, sc(400.0, 400.0))] {
+        for free_bearing in [false, true] {
+            let mut transform = globe(ll(48.0, 10.0), 12.0, 0.0, pitch);
+            transform.set_globe_free_bearing(free_bearing);
+            let location = transform.screen_coordinate_to_lat_lng(&anchor, WrapMode::Wrapped).unwrap();
+            transform.jump_to(&CameraOptions { zoom: Some(11.0), anchor: Some(anchor), ..Default::default() });
+            let after = transform.lat_lng_to_screen_coordinate(&location);
+            assert_abs_diff_eq!(anchor.x, after.x, epsilon = 0.5);
+            assert_abs_diff_eq!(anchor.y, after.y, epsilon = 0.5);
+        }
+    }
+}
+
 // Near the limb the zoom around a point leans on a damped heuristic, which
 // adds up step by step: an animated zoom moves the center about as far
 // as the same zoom in one jump.

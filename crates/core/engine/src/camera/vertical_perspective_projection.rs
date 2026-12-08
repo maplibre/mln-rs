@@ -134,6 +134,20 @@ const INTERPOLATE_TO_HEURISTIC_END_HORIZON: f64 = 0.999;
 const SLOWING_RADIUS_START: f64 = 0.9;
 const SLOWING_RADIUS_STOP: f64 = 0.5;
 const SLOWING_RADIUS_SLOW_FACTOR: f64 = 0.25;
+// How a zoom out around a point eases into a zoom around the center, so the
+// planet shrinks in place rather than turning the anchor's way. In the
+// planet's radius over the viewport's shorter side: the anchor holds fully
+// while the planet is wider than two and a half viewports, and gives way
+// entirely once it all but fits, a tenth wider than the viewport.
+const ZOOM_OUT_ANCHOR_RADIUS_START: f64 = 1.25;
+const ZOOM_OUT_ANCHOR_RADIUS_STOP: f64 = 0.55;
+// The same by the arc between the center and the anchored location, in
+// degrees, which holding the anchor turns the center a share of. A view
+// whose anchor can be this far round the planet shows its limb: towards it
+// the anchor gives way, while across a city or a region, pitched or not, the
+// arc stays small and the anchor holds.
+const ZOOM_OUT_ANCHOR_ARC_START_DEGREES: f64 = 35.0;
+const ZOOM_OUT_ANCHOR_ARC_STOP_DEGREES: f64 = 65.0;
 // How many times the view the area past the Mercator range has grown to when
 // the center is back on its edge.
 const POLE_AREA_FADE_SCALE: f64 = 4.0;
@@ -141,6 +155,14 @@ const POLE_AREA_FADE_SCALE: f64 = 4.0;
 fn remap_saturate(value: f64, old_min: f64, old_max: f64, new_min: f64, new_max: f64) -> f64 {
     let t = ((value - old_min) / (old_max - old_min)).clamp(0.0, 1.0);
     new_min + (new_max - new_min) * t
+}
+
+/// Eases from 0 at `edge0` to 1 at `edge1` with zero slope at both ends, so a
+/// weight built from it starts and stops changing without a kink. The edges
+/// may come in either order.
+fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 impl VerticalPerspectiveProjection {
@@ -462,6 +484,12 @@ impl VerticalPerspectiveProjection {
     /// `zoom_location` back under `anchor`, the heuristic part moves the center
     /// along the great circle towards it. `zoom_location` stands on the sphere
     /// `height` meters above sea level, which the exact part solves on.
+    ///
+    /// A zoom out holds the anchor less as the whole planet comes into view
+    /// or as the anchor lies far round the planet from the center, towards
+    /// the limb, down to a zoom around the center, so
+    /// the planet shrinks in place instead of the center running towards a
+    /// pole. A zoom in always holds it.
     pub(crate) fn zoom_around_point(
         state: &mut TransformState,
         anchor: &ScreenCoordinate,
@@ -510,13 +538,33 @@ impl VerticalPerspectiveProjection {
         let size = state.view().size();
         let radius = Self::globe_radius_pixels(Projection::world_size(state.view().scale()), center.latitude())
             / f64::from(size.width.min(size.height));
+        let anchor_weight = if zoom_delta < 0.0 {
+            let arc = mln_style::math::rad2deg(
+                Self::surface_vector(&center).dot(Self::surface_vector(zoom_location)).clamp(-1.0, 1.0).acos(),
+            );
+            smoothstep(ZOOM_OUT_ANCHOR_RADIUS_STOP, ZOOM_OUT_ANCHOR_RADIUS_START, radius)
+                * smoothstep(ZOOM_OUT_ANCHOR_ARC_STOP_DEGREES, ZOOM_OUT_ANCHOR_ARC_START_DEGREES, arc)
+        } else {
+            1.0
+        };
+        if anchor_weight <= 0.0 {
+            return;
+        }
         let radius_factor =
             remap_saturate(radius, SLOWING_RADIUS_START, SLOWING_RADIUS_STOP, 1.0, SLOWING_RADIUS_SLOW_FACTOR);
         let slowing_factor = f64::min(distance_factor, 1.0 + (radius_factor - 1.0) * interpolation_factor_horizon);
 
         let factor = (1.0 - 2.0f64.powf(-zoom_delta)) * slowing_factor;
         if free_bearing {
-            zoom_turning_the_planet(state, anchor, zoom_location, height, factor, interpolation_factor_horizon);
+            zoom_turning_the_planet(
+                state,
+                anchor,
+                zoom_location,
+                height,
+                factor,
+                interpolation_factor_horizon,
+                anchor_weight,
+            );
             return;
         }
         let heuristic_center = LatLng::saturating(
@@ -540,19 +588,24 @@ impl VerticalPerspectiveProjection {
         );
         let heuristic_factor = f64::max(interpolation_factor_longitude, interpolation_factor_horizon)
             .powf(INTERPOLATE_TO_HEURISTIC_EXPONENT);
-        let target = LatLng::saturating(
-            (exact_center.latitude()
-                + Self::difference_of_angles_degrees(exact_center.latitude(), heuristic_center.latitude())
-                    * heuristic_factor)
-                .clamp(-90.0, 90.0),
-            exact_center.longitude()
-                + Self::difference_of_angles_degrees(exact_center.longitude(), heuristic_center.longitude())
-                    * heuristic_factor,
-            WrapMode::Unwrapped,
-        );
+        let anchored = Self::blend_lat_lng(&exact_center, &heuristic_center, heuristic_factor);
+        let target =
+            if anchor_weight < 1.0 { Self::blend_lat_lng(&center, &anchored, anchor_weight) } else { anchored };
         let constrained = state.constrained_center(&target, state.view().zoom());
         let zoom = state.view().zoom() + Self::zoom_adjustment(center.latitude(), constrained.latitude());
         state.set_lat_lng_zoom(&constrained, zoom);
+    }
+
+    /// The location a `t` of the way from `from` to `to` in latitude and in
+    /// longitude, each the short way round. The longitude is unwrapped and
+    /// the latitude clamped to the poles.
+    fn blend_lat_lng(from: &LatLng, to: &LatLng, t: f64) -> LatLng {
+        LatLng::saturating(
+            (from.latitude() + Self::difference_of_angles_degrees(from.latitude(), to.latitude()) * t)
+                .clamp(-90.0, 90.0),
+            from.longitude() + Self::difference_of_angles_degrees(from.longitude(), to.longitude()) * t,
+            WrapMode::Unwrapped,
+        )
     }
 
     /// Zoom change that keeps the globe the same apparent size when the
@@ -989,7 +1042,8 @@ fn center_and_bearing(orientation: DQuat, center: &LatLng) -> CenterAndBearing {
 /// the orientation carried along. They blend by the horizon factor alone:
 /// the bearing-held solution also blends by how far the location's
 /// longitude is from the center's, which it needs near a pole and a
-/// rotation does not.
+/// rotation does not. The planet turns `anchor_weight` of the way to that
+/// blend, as `zoom_around_point` weighs how much a zoom out holds the anchor.
 fn zoom_turning_the_planet(
     state: &mut TransformState,
     anchor: &ScreenCoordinate,
@@ -997,6 +1051,7 @@ fn zoom_turning_the_planet(
     height: f64,
     factor: f64,
     interpolation_factor_horizon: f64,
+    anchor_weight: f64,
 ) {
     let center = state.view().center(WrapMode::Unwrapped);
     let orientation = camera_orientation(state.view());
@@ -1004,10 +1059,9 @@ fn zoom_turning_the_planet(
     let center_vector = VerticalPerspectiveProjection::surface_vector(&center);
     let exact = turned(orientation, location, pan_surface_vector(state.view(), anchor, height));
     let heuristic = turned(orientation, slerp_vec3(center_vector, location, factor), center_vector);
-    let camera = center_and_bearing(
-        exact.slerp(heuristic, interpolation_factor_horizon.powf(INTERPOLATE_TO_HEURISTIC_EXPONENT)),
-        &center,
-    );
+    let anchored = exact.slerp(heuristic, interpolation_factor_horizon.powf(INTERPOLATE_TO_HEURISTIC_EXPONENT));
+    let weighed = if anchor_weight < 1.0 { orientation.slerp(anchored, anchor_weight) } else { anchored };
+    let camera = center_and_bearing(weighed, &center);
     let constrained = state.constrained_center(&camera.center, state.view().zoom());
     let zoom =
         state.view().zoom() + VerticalPerspectiveProjection::zoom_adjustment(center.latitude(), constrained.latitude());
