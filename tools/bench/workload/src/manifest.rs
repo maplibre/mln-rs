@@ -45,6 +45,10 @@ pub struct TileSet {
     /// West, south, east, north: a camera centered here sees only tiles the
     /// archive holds, when its view is at most two tiles across.
     pub area: [f64; 4],
+    /// West, south, east, north: the bounds of the archive's tiles.
+    pub bounds: [f64; 4],
+    /// The archive's first and last zoom.
+    pub zooms: [u8; 2],
 }
 
 /// A file of the snapshot.

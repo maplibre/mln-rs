@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 pub(crate) use mln_bench_workload::paths::{tile_at, tile_center};
 use mln_engine::RenderMode;
-use mln_engine::camera::{CameraOptions, CameraUpdate, CameraUpdateMode};
+use mln_engine::camera::{BoundOptions, CameraOptions, CameraUpdate, CameraUpdateMode};
 use mln_engine::exec::pool::Pool;
 use mln_engine::map::{MapEvent, MapMode};
 use mln_engine::storage::FileSource;
@@ -256,6 +256,13 @@ impl HeadlessMap {
             }
         }
         had_reports || had_events
+    }
+
+    /// Lets the camera tilt up to `degrees`.
+    pub(crate) fn set_max_pitch(&mut self, degrees: f64) {
+        self.map
+            .set_bounds(&BoundOptions { max_pitch: Some(degrees), ..BoundOptions::default() })
+            .expect("a pitch limit");
     }
 
     pub(crate) fn jump(&mut self, camera: &CameraOptions) {
