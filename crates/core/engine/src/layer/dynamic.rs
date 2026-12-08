@@ -331,8 +331,8 @@ pub struct DynamicCollisionItem {
     pub base_box_px: [f32; 4],
     /// Per-item sort key (ascending placement priority; NaN sorts last).
     pub sort_key: f32,
-    /// Items with the same key in one layer and world copy place at most
-    /// once across tiles; `None` places the item on its own.
+    /// Items with the same key in one layer and world copy place at most once across tiles
+    /// `None` places the item on its own.
     pub cross_tile_key: Option<NonZeroU64>,
     /// Index of the source tile feature this item represents (for
     /// `query_rendered_features`).
