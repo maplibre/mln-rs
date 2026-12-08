@@ -962,15 +962,16 @@ fn invalid_camera_deltas_are_refused() {
     assert_eq!(outcome(&transform, &ended), Some(TransitionOutcome::Completed));
 }
 
-/// Anchored zoom at extreme pitch (75° and 85°) stays 1:1 in the foreground,
-/// saturates smoothly toward the horizon without blowing up or cliff-dropping
-/// at the far plane, decays smoothly to center-zoom in open sky, is
-/// frame-rate independent, and round-trips cleanly on zoom-in then zoom-out.
+/// Anchored zoom at extreme pitch (75°, 85°, and 88.5°) stays 1:1 in the
+/// foreground, saturates smoothly toward the horizon without blowing up or
+/// cliff-dropping at the far plane or `r_exact`, decays smoothly to
+/// center-zoom in open sky, is frame-rate independent, and round-trips cleanly
+/// on zoom-in then zoom-out.
 #[test]
 fn anchored_zoom_at_extreme_pitch_is_bounded_continuous_and_reversible() {
     let setup = |pitch: f64| {
         let mut transform = new_transform();
-        limit(&mut transform, |limits| limits.max_pitch = deg2rad(85.0)).unwrap();
+        limit(&mut transform, |limits| limits.max_pitch = deg2rad(89.0)).unwrap();
         transform.resize(Size::new(800, 600)).unwrap();
         transform.jump_to(&CameraOptions {
             center: Some(ll(30.0, 20.0)),
@@ -984,7 +985,7 @@ fn anchored_zoom_at_extreme_pitch_is_bounded_continuous_and_reversible() {
         transform.view().world().project(&transform.view().center(WrapMode::Unwrapped), scale)
     };
 
-    for pitch in [75.0, 85.0] {
+    for pitch in [75.0, 85.0, 88.5] {
         // Foreground zoom stays locked 1:1 under the pointer.
         let mut fg = setup(pitch);
         let fg_anchor = sc(520.0, 500.0);
@@ -1001,14 +1002,15 @@ fn anchored_zoom_at_extreme_pitch_is_bounded_continuous_and_reversible() {
 
         // Sweeping anchor from foreground through the horizon into open sky:
         // displacement for +1 zoom stays bounded (`<= 0.75 * d = 675 px`),
-        // has no cliff across `far_z` or the horizon, and fades to 0 in open sky.
+        // varies monotonically on each side of the horizon with no cliff across
+        // `r_exact`, `far_z`, or the horizon, and fades to 0 in open sky.
         let base = setup(pitch);
         let scale0 = base.view().scale();
         let before = world_px(&base, scale0);
         let horizon = horizon_row(&base);
-        let mut prev_dy: Option<f64> = None;
-        for y in (20..=560).step_by(4) {
-            let y = f64::from(y);
+        let true_horizon = base.view().padding().center_in(base.view().size()).y
+            - base.view().camera_to_center_distance() / base.view().pitch().tan();
+        let zoom_shift = |y: f64| {
             let mut t = setup(pitch);
             t.apply_camera_delta(&CameraDelta {
                 scale: Some(2.0),
@@ -1021,8 +1023,44 @@ fn anchored_zoom_at_extreme_pitch_is_bounded_continuous_and_reversible() {
             let (dx, dy) = (after.x - before.x, before.y - after.y);
             assert_abs_diff_eq!(dx, 0.0, epsilon = 1e-4);
             assert!(dy.abs() <= 680.0, "pitch={pitch}, y={y}: zoom shift {dy} px exceeded bound");
+            dy
+        };
+
+        // Fine sweep across the horizon band catches any discontinuity at
+        // `r_exact`, `far_z`, or the geometric horizon itself (including 88.5°
+        // pitch where the far plane sits inside `ZOOM_ANCHOR_EXACT_REACH`).
+        let mut prev: Option<(f64, f64)> = None;
+        for step in -80..=160 {
+            let y = (true_horizon + f64::from(step) * 0.25).clamp(20.0, 560.0);
+            let dy = zoom_shift(y);
+            if let Some((prev_y, prev_dy)) = prev {
+                assert!((dy - prev_dy).abs() < 25.0, "pitch={pitch}, y={prev_y}->{y}: cliff from {prev_dy} to {dy}");
+                if prev_y >= true_horizon {
+                    assert!(
+                        dy <= prev_dy + 1e-4,
+                        "pitch={pitch}, y={prev_y}->{y}: non-monotonic below horizon ({prev_dy} -> {dy})"
+                    );
+                } else if y <= true_horizon {
+                    assert!(
+                        dy >= prev_dy - 1e-4,
+                        "pitch={pitch}, y={prev_y}->{y}: non-monotonic in sky ({prev_dy} -> {dy})"
+                    );
+                }
+            }
+            prev = Some((y, dy));
+        }
+
+        // Coarse sweep across the full viewport height.
+        let mut prev_dy: Option<f64> = None;
+        for y in (20..=560).step_by(4) {
+            let y = f64::from(y);
+            let dy = zoom_shift(y);
             if let Some(prev) = prev_dy {
-                assert!((dy - prev).abs() < 120.0, "pitch={pitch}, y={y}: cliff from {prev} to {dy}");
+                if y > true_horizon + 4.0 {
+                    assert!(dy <= prev + 1e-4, "pitch={pitch}, y={y}: non-monotonic ground zoom");
+                } else if y < true_horizon - 4.0 {
+                    assert!(dy >= prev - 1e-4, "pitch={pitch}, y={y}: non-monotonic sky fade");
+                }
             }
             prev_dy = Some(dy);
         }

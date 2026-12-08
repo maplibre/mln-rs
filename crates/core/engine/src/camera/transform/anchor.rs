@@ -336,14 +336,32 @@ impl Transform {
         let (u, v) = frame.to_unrolled(anchor);
         let q = frame.q(v);
         let unit = anchor_reach_unit(view);
-        let r_exact = ZOOM_ANCHOR_EXACT_REACH * unit;
-        let r_max = ZOOM_ANCHOR_MAX_REACH * unit;
-
         // Pure zoom displacement scales `(cos_p * u, v) / q` regardless of
         // plane height `h`. Write `w = (cos_p * u, v)` so the horizon (`q = 0`)
         // has no singularity.
         let (wx, wy) = (frame.cos_p * u, v);
         let w_len = wx.hypot(wy);
+        // Fold the far-plane margin into `r_max` and `r_exact` along this ray's
+        // forward component (`tilde_y <= r_far`) before the exact/saturated
+        // split so crossing `r_exact` stays continuous even past 88.2° pitch,
+        // without restricting foreground (`v <= 0`) anchors.
+        let max_v = frame.d * (max_mercator_horizon_angle() - view.pitch()).tan() * 0.95;
+        let (r_exact, r_max) = if v > 0.0 {
+            if max_v <= 0.0 {
+                return None;
+            }
+            let q_far = frame.q(max_v);
+            let r_far = if q_far > 1e-9 { max_v / q_far } else { f64::INFINITY };
+            let (dir_y, dir_len) =
+                if q > 0.0 { (wy, w_len) } else { (frame.d / frame.sin_p, u.hypot(frame.d / frame.sin_p)) };
+            let r_far_ray = if dir_y > 1e-12 { r_far * (dir_len / dir_y) } else { f64::INFINITY };
+            let r_max = (ZOOM_ANCHOR_MAX_REACH * unit).min(r_far_ray);
+            let r_exact = (ZOOM_ANCHOR_EXACT_REACH * unit).min(0.8 * r_max);
+            (r_exact, r_max)
+        } else {
+            (ZOOM_ANCHOR_EXACT_REACH * unit, ZOOM_ANCHOR_MAX_REACH * unit)
+        };
+
         if q > 0.0 && w_len <= r_exact * q && sees_plane(view, &anchor_yup, height) {
             return Some((anchor_yup, height));
         }
@@ -361,13 +379,16 @@ impl Transform {
         }
 
         let (tilde_x, tilde_y) = if q > 0.0 {
-            if w_len <= 1e-12 {
+            if w_len <= r_exact * q {
+                (wx / q, wy / q)
+            } else if w_len <= 1e-12 {
                 return None;
+            } else {
+                let room = r_max - r_exact;
+                let excess_q = w_len - r_exact * q;
+                let r_tilde = if room > 0.0 { r_exact + room * excess_q / (room * q + excess_q) } else { r_max };
+                (r_tilde * wx / w_len, r_tilde * wy / w_len)
             }
-            let room = r_max - r_exact;
-            let excess_q = (w_len - r_exact * q).max(0.0);
-            let r_tilde = r_exact + room * excess_q / (room * q + excess_q);
-            (r_tilde * wx / w_len, r_tilde * wy / w_len)
         } else {
             let v_horizon = frame.d * frame.cos_p / frame.sin_p;
             let sky_fade = smoothstep(ZOOM_SKY_FADE_HEIGHT * f64::from(size.height), 0.0, v - v_horizon);
@@ -384,24 +405,14 @@ impl Transform {
         };
 
         // Project the bounded ground offset back to a screen point on the
-        // center-altitude plane (`h0 = cos_p`).
+        // center-altitude plane (`h0 = cos_p`). Because `r_tilde <= r_far`,
+        // `tilde_v <= max_v` holds automatically.
         let denom = tilde_y * frame.sin_p + frame.d;
         if denom <= 1e-9 || !denom.is_finite() {
             return None;
         }
-        let mut tilde_u = tilde_x * frame.d / denom;
-        let mut tilde_v = frame.d * tilde_y * frame.cos_p / denom;
-
-        // Keep strictly inside the far plane even past 88.5° pitch.
-        let max_v = frame.d * (max_mercator_horizon_angle() - view.pitch()).tan() * 0.95;
-        if tilde_v > max_v {
-            if max_v <= 0.0 {
-                return None;
-            }
-            let scale = max_v / tilde_v;
-            tilde_u *= scale;
-            tilde_v = max_v;
-        }
+        let tilde_u = tilde_x * frame.d / denom;
+        let tilde_v = frame.d * tilde_y * frame.cos_p / denom;
 
         let out_ydown = frame.to_screen(tilde_u, tilde_v);
         let out_yup = flip_y(view, &out_ydown);
