@@ -430,6 +430,7 @@ impl Transform {
                 // center, so a later frame that keeps the zoom holds what is
                 // under the anchor now, not what was at the start.
                 if let Some(index) = index
+                    && zoom_delta < 0.0
                     && let Ok(now_under) =
                         self.state.view().screen_coordinate_to_lat_lng_at(&anchor, height, WrapMode::Unwrapped)
                 {
