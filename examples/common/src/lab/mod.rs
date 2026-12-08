@@ -4,6 +4,7 @@
 //! Each showcase declares its controls through [`ControlKind`]. Hosts render
 //! [`LabSnapshot`] generically and forward user actions back into [`Lab`].
 
+mod camera;
 mod overlays;
 mod probes;
 mod schema;
@@ -296,7 +297,13 @@ impl Lab {
                 owns_style: meta.owns_style,
             }
         });
-        LabSnapshot { showcases, active, tools: self.tools, popup: self.popup.clone() }
+        LabSnapshot {
+            showcases,
+            active,
+            camera: camera::controls(&self.host),
+            tools: self.tools,
+            popup: self.popup.clone(),
+        }
     }
 
     /// Activates the showcase with `id`, or stops the active showcase for `None`.
@@ -410,6 +417,12 @@ impl Lab {
             self.revision += 1;
         }
         effects
+    }
+
+    /// What the host does for a change to one of the snapshot's camera controls.
+    #[must_use]
+    pub fn camera_control_effects(id: &str, value: ControlValue) -> Vec<LabEffect> {
+        camera::on_control(id, value).into_iter().collect()
     }
 
     /// Toggles one of the developer tools (`tile-grid`, `label-boxes`, `inspect`).

@@ -808,6 +808,10 @@ async function run({
           map.lab_set_control(data.id, JSON.stringify(data.value));
           syncLab();
           break;
+        case "labCameraControl":
+          map.lab_set_camera_control(data.id, JSON.stringify(data.value));
+          syncLab();
+          break;
         case "labTool":
           map.lab_set_tool(data.id, data.on);
           syncLab();

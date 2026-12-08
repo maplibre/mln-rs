@@ -129,6 +129,8 @@ export interface MapPopup {
 export interface LabSnapshot {
   showcases: ShowcaseListItem[];
   active: ActiveShowcase | null;
+  /** The Camera popover's controls, independent of the active showcase. */
+  camera: LabControl[];
   tools: ToolState;
   popup?: MapPopup;
 }
@@ -301,6 +303,7 @@ export type ToMap =
   | { type: "labSelectProbe"; id: string | null }
   | { type: "labDismissStyleProbe"; nextCamera?: Camera }
   | { type: "labControl"; id: string; value: LabControlValue }
+  | { type: "labCameraControl"; id: string; value: LabControlValue }
   | { type: "labTool"; id: string; on: boolean }
   | { type: "labClearPopup" };
 

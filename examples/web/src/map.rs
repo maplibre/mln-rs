@@ -750,6 +750,13 @@ impl WebMap {
         }
     }
 
+    /// Applies one change (JSON-encoded `ControlValue`) to a control of the Camera popover.
+    pub fn lab_set_camera_control(&mut self, id: &str, value_json: &str) {
+        if let Ok(value) = serde_json::from_str::<ControlValue>(value_json) {
+            self.run_lab_effects(Lab::camera_control_effects(id, value));
+        }
+    }
+
     /// Toggles one of the developer tools (`tile-grid`, `label-boxes`, `inspect`).
     pub fn lab_set_tool(&mut self, id: &str, on: bool) {
         let effects = self.lab.set_tool(id, on, self.gestures.camera_mut());

@@ -1,5 +1,6 @@
 import {
   Activity,
+  Camera as CameraIcon,
   ChevronDown,
   ChevronLeft,
   ChevronUp,
@@ -60,12 +61,14 @@ export function App({ bridge }: { bridge: MapBridge }) {
   // users can collapse it after load.
   const [attrOpen, setAttrOpen] = useState(true);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
 
   // Dismiss transient popovers only on a confirmed primary single-tap on the
   // map (never on panning, wheel zoom, or right-click rotate/tilt drags).
   useEffect(() => {
     if (state.mapTapCount > 0) {
       setToolsOpen(false);
+      setCameraOpen(false);
     }
   }, [state.mapTapCount]);
 
@@ -89,8 +92,9 @@ export function App({ bridge }: { bridge: MapBridge }) {
       } else if (e.key === "Escape") {
         if (bridge.getSnapshot().lab?.popup) {
           bridge.actions.clearPopup();
-        } else if (toolsOpen) {
+        } else if (toolsOpen || cameraOpen) {
           setToolsOpen(false);
+          setCameraOpen(false);
         } else {
           setSheetOpen(false);
         }
@@ -98,7 +102,7 @@ export function App({ bridge }: { bridge: MapBridge }) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [bridge, toolsOpen]);
+  }, [bridge, toolsOpen, cameraOpen]);
 
   if (state.fixedViewport) {
     // Fixed-size headless render checks (?width=...&height=...) render bare canvas.
@@ -337,7 +341,7 @@ export function App({ bridge }: { bridge: MapBridge }) {
           </div>
         </aside>
 
-        {/* Top-right Instrument Column: Projection icons + Tools popover + Zoom + Compass */}
+        {/* Top-right Instrument Column: Projection icons + Tools and Camera popovers + Zoom + Compass */}
         <div className="pointer-events-none fixed top-2 right-2 z-30 flex flex-col items-end gap-2 sm:top-3 sm:right-3">
           {/* 1-click Projection icons */}
           <ToggleGroup.Root
@@ -383,137 +387,158 @@ export function App({ bridge }: { bridge: MapBridge }) {
             })}
           </ToggleGroup.Root>
 
-          {/* Tools Popover (dismisses on primary map click, Escape, or trigger; stays open on map drags) */}
-          <Popover.Root open={toolsOpen} onOpenChange={setToolsOpen}>
-            <div className="survey-surface pointer-events-auto rounded-[12px] p-1">
-              <Tooltip.Root>
-                <Tooltip.Trigger asChild>
-                  <Popover.Trigger asChild>
-                    <button
-                      type="button"
-                      aria-label="Map tools"
-                      className="relative flex size-8 items-center justify-center rounded-[8px] text-ink transition-colors hover:bg-hover"
-                    >
-                      <SlidersHorizontal
-                        className="size-4"
-                        strokeWidth={1.75}
-                      />
-                      {anyToolActive && (
-                        <span
-                          className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-accent"
-                          aria-hidden="true"
-                        />
-                      )}
-                    </button>
-                  </Popover.Trigger>
-                </Tooltip.Trigger>
-                <Tooltip.Portal>
-                  <Tooltip.Content
-                    side="left"
-                    sideOffset={8}
-                    className="survey-surface z-50 rounded-[6px] px-2 py-1 text-[11px] text-ink"
-                  >
-                    Tools
-                  </Tooltip.Content>
-                </Tooltip.Portal>
-              </Tooltip.Root>
-            </div>
+          {/* Tools and Camera popovers (each dismisses on primary map click, Escape, or its trigger; stays open on map drags) */}
+          <div className="survey-surface pointer-events-auto flex flex-col gap-0.5 rounded-[12px] p-1">
+            <Popover.Root
+              open={toolsOpen}
+              onOpenChange={(open) => {
+                setToolsOpen(open);
+                if (open) setCameraOpen(false);
+              }}
+            >
+              <PopoverButton
+                label="Tools"
+                icon={
+                  <SlidersHorizontal className="size-4" strokeWidth={1.75} />
+                }
+                badge={anyToolActive}
+              />
 
-            <Popover.Portal>
-              <Popover.Content
-                side="left"
-                align="start"
-                sideOffset={10}
-                onOpenAutoFocus={(e) => e.preventDefault()}
-                onPointerDownOutside={(e) => e.preventDefault()}
-                onFocusOutside={(e) => e.preventDefault()}
-                onInteractOutside={(e) => e.preventDefault()}
-                className="survey-surface pointer-events-auto z-50 w-[264px] space-y-3 rounded-[12px] p-3 text-ink"
-              >
-                <div className="grid grid-cols-2 gap-1.5">
-                  <ToolTile
-                    icon={<Grid2x2 className="size-3.5" />}
-                    label="Tile grid"
-                    active={tools.tile_grid}
-                    onClick={() =>
-                      bridge.actions.setTool("tile-grid", !tools.tile_grid)
-                    }
-                  />
-                  <ToolTile
-                    icon={<SquareDashed className="size-3.5" />}
-                    label="Label boxes"
-                    active={tools.label_boxes}
-                    onClick={() =>
-                      bridge.actions.setTool("label-boxes", !tools.label_boxes)
-                    }
-                  />
-                  <ToolTile
-                    icon={<Crosshair className="size-3.5" />}
-                    label="Inspect"
-                    active={tools.inspect}
-                    onClick={() =>
-                      bridge.actions.setTool("inspect", !tools.inspect)
-                    }
-                  />
-                  <ToolTile
-                    icon={<Activity className="size-3.5" />}
-                    label="Performance"
-                    active={state.telemetry.enabled}
-                    onClick={() =>
-                      bridge.actions.setTelemetry(!state.telemetry.enabled)
-                    }
-                  />
-                </div>
-
-                <ToolTile
-                  icon={<Columns2 className="size-3.5" />}
-                  label="Compare with GL JS"
-                  active={state.compare}
-                  fullWidth
-                  onClick={() => bridge.actions.setCompare(!state.compare)}
-                />
-
-                <ToolTile
-                  icon={<Gauge className="size-3.5" />}
-                  label="Cap drape memory"
-                  active={state.capDrapeMemory}
-                  fullWidth
-                  onClick={() =>
-                    bridge.actions.setCapDrapeMemory(!state.capDrapeMemory)
-                  }
-                />
-
-                {state.canSwitchBackend && (
-                  <div className="space-y-1.5 border-t border-rule pt-2.5">
-                    <div className="text-[12px] font-medium text-ink-muted">
-                      Renderer
-                    </div>
-                    <div className="grid grid-cols-2 gap-1 rounded-[8px] bg-well p-1">
-                      {(["webgpu", "webgl2"] as const).map((b) => {
-                        const selected = state.backend === b;
-                        return (
-                          <button
-                            key={b}
-                            type="button"
-                            onClick={() => {
-                              if (!selected) bridge.actions.switchBackend();
-                            }}
-                            className={`h-7 rounded-[6px] text-[12px] font-medium transition-colors ${
-                              selected
-                                ? "bg-surface text-ink ring-1 ring-rule"
-                                : "text-ink-muted hover:text-ink"
-                            }`}
-                          >
-                            {b === "webgpu" ? "WebGPU" : "WebGL 2"}
-                          </button>
-                        );
-                      })}
-                    </div>
+              <Popover.Portal>
+                <Popover.Content
+                  side="left"
+                  align="start"
+                  sideOffset={10}
+                  onOpenAutoFocus={(e) => e.preventDefault()}
+                  onPointerDownOutside={(e) => e.preventDefault()}
+                  onFocusOutside={(e) => e.preventDefault()}
+                  onInteractOutside={(e) => e.preventDefault()}
+                  className="survey-surface pointer-events-auto z-50 w-[264px] space-y-3 rounded-[12px] p-3 text-ink"
+                >
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <ToolTile
+                      icon={<Grid2x2 className="size-3.5" />}
+                      label="Tile grid"
+                      active={tools.tile_grid}
+                      onClick={() =>
+                        bridge.actions.setTool("tile-grid", !tools.tile_grid)
+                      }
+                    />
+                    <ToolTile
+                      icon={<SquareDashed className="size-3.5" />}
+                      label="Label boxes"
+                      active={tools.label_boxes}
+                      onClick={() =>
+                        bridge.actions.setTool(
+                          "label-boxes",
+                          !tools.label_boxes,
+                        )
+                      }
+                    />
+                    <ToolTile
+                      icon={<Crosshair className="size-3.5" />}
+                      label="Inspect"
+                      active={tools.inspect}
+                      onClick={() =>
+                        bridge.actions.setTool("inspect", !tools.inspect)
+                      }
+                    />
+                    <ToolTile
+                      icon={<Activity className="size-3.5" />}
+                      label="Performance"
+                      active={state.telemetry.enabled}
+                      onClick={() =>
+                        bridge.actions.setTelemetry(!state.telemetry.enabled)
+                      }
+                    />
                   </div>
-                )}
-              </Popover.Content>
-            </Popover.Portal>
-          </Popover.Root>
+
+                  <ToolTile
+                    icon={<Columns2 className="size-3.5" />}
+                    label="Compare with GL JS"
+                    active={state.compare}
+                    fullWidth
+                    onClick={() => bridge.actions.setCompare(!state.compare)}
+                  />
+
+                  <ToolTile
+                    icon={<Gauge className="size-3.5" />}
+                    label="Cap drape memory"
+                    active={state.capDrapeMemory}
+                    fullWidth
+                    onClick={() =>
+                      bridge.actions.setCapDrapeMemory(!state.capDrapeMemory)
+                    }
+                  />
+
+                  {state.canSwitchBackend && (
+                    <div className="space-y-1.5 border-t border-rule pt-2.5">
+                      <div className="text-[12px] font-medium text-ink-muted">
+                        Renderer
+                      </div>
+                      <div className="grid grid-cols-2 gap-1 rounded-[8px] bg-well p-1">
+                        {(["webgpu", "webgl2"] as const).map((b) => {
+                          const selected = state.backend === b;
+                          return (
+                            <button
+                              key={b}
+                              type="button"
+                              onClick={() => {
+                                if (!selected) bridge.actions.switchBackend();
+                              }}
+                              className={`h-7 rounded-[6px] text-[12px] font-medium transition-colors ${
+                                selected
+                                  ? "bg-surface text-ink ring-1 ring-rule"
+                                  : "text-ink-muted hover:text-ink"
+                              }`}
+                            >
+                              {b === "webgpu" ? "WebGPU" : "WebGL 2"}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
+
+            <Popover.Root
+              open={cameraOpen}
+              onOpenChange={(open) => {
+                setCameraOpen(open);
+                if (open) setToolsOpen(false);
+              }}
+            >
+              <PopoverButton
+                label="Camera"
+                icon={<CameraIcon className="size-4" strokeWidth={1.75} />}
+              />
+              <Popover.Portal>
+                <Popover.Content
+                  side="left"
+                  align="start"
+                  sideOffset={10}
+                  onOpenAutoFocus={(e) => e.preventDefault()}
+                  onPointerDownOutside={(e) => e.preventDefault()}
+                  onFocusOutside={(e) => e.preventDefault()}
+                  onInteractOutside={(e) => e.preventDefault()}
+                  className="survey-surface pointer-events-auto z-50 w-[264px] space-y-4 rounded-[12px] p-3 text-ink"
+                >
+                  {(lab?.camera ?? []).map((control) => (
+                    <ShowcaseControl
+                      key={control.id}
+                      control={control}
+                      cameraFull={state.cameraFull}
+                      onChange={(id, value) =>
+                        bridge.actions.setCameraControl(id, value)
+                      }
+                    />
+                  ))}
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
+          </div>
 
           {/* Zoom + / − and Compass */}
           <div className="survey-surface pointer-events-auto flex flex-col overflow-hidden rounded-[12px]">
@@ -653,6 +678,47 @@ export function App({ bridge }: { bridge: MapBridge }) {
           })()}
       </div>
     </Tooltip.Provider>
+  );
+}
+
+function PopoverButton({
+  label,
+  icon,
+  badge = false,
+}: {
+  label: string;
+  icon: React.ReactNode;
+  badge?: boolean;
+}) {
+  return (
+    <Tooltip.Root>
+      <Tooltip.Trigger asChild>
+        <Popover.Trigger asChild>
+          <button
+            type="button"
+            aria-label={label}
+            className="relative flex size-8 items-center justify-center rounded-[8px] text-ink transition-colors hover:bg-hover data-[state=open]:bg-accent/15 data-[state=open]:text-accent"
+          >
+            {icon}
+            {badge && (
+              <span
+                className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-accent"
+                aria-hidden="true"
+              />
+            )}
+          </button>
+        </Popover.Trigger>
+      </Tooltip.Trigger>
+      <Tooltip.Portal>
+        <Tooltip.Content
+          side="left"
+          sideOffset={8}
+          className="survey-surface z-50 rounded-[6px] px-2 py-1 text-[11px] text-ink"
+        >
+          {label}
+        </Tooltip.Content>
+      </Tooltip.Portal>
+    </Tooltip.Root>
   );
 }
 

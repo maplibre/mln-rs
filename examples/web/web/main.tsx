@@ -445,6 +445,9 @@ const bridge = new MapBridge(
     setControl(id, value) {
       toMap({ type: "labControl", id, value });
     },
+    setCameraControl(id, value) {
+      toMap({ type: "labCameraControl", id, value });
+    },
     setTool(id, on) {
       toMap({ type: "labTool", id, on });
     },

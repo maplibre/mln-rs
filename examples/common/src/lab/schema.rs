@@ -335,6 +335,8 @@ pub struct ActiveProbeSnapshot {
 pub struct LabSnapshot {
     pub showcases: Vec<ProbeListItem>,
     pub active: Option<ActiveProbeSnapshot>,
+    /// The Camera popover's controls, independent of the active showcase.
+    pub camera: Vec<Control>,
     pub tools: ToolState,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub popup: Option<MapPopup>,
