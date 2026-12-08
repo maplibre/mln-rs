@@ -591,7 +591,7 @@ impl SurfaceResource {
             // SAFETY: the swapchain and the semaphore are the surface's, and
             // the semaphore has no signal pending.
             let result = unsafe { loader.acquire_next_image(swapchain, ACQUIRE_TIMEOUT, semaphore, vk::Fence::null()) };
-            match result {
+            match device.note_loss("acquiring a swapchain image", result) {
                 Ok((image, suboptimal)) => {
                     if suboptimal {
                         self.request_surface_update(true);

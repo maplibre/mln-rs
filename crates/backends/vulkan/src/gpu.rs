@@ -1732,7 +1732,8 @@ impl VulkanGpu {
             .ok_or_else(|| GpuError::Invalid(format!("submit {serial} was never made")))?
             .fence;
         // SAFETY: the fence is this backend's, and its submission was made.
-        unsafe { self.vk().wait_for_fences(&[fence], true, u64::MAX) }.map_err(vk_error("waiting for a submit"))?;
+        let waited = unsafe { self.vk().wait_for_fences(&[fence], true, u64::MAX) };
+        self.device.note_loss("waiting for a submit", waited).map_err(vk_error("waiting for a submit"))?;
         self.collect_garbage();
         Ok(())
     }
