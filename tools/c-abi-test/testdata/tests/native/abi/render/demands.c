@@ -299,7 +299,7 @@ static void resizes_apply_in_order_and_publish_generations(void) {
 
 static void a_session_renders_at_its_maps_scale_factor(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map_options options = mln_test_map_options();
+  mln_map_create_options options = mln_test_map_options();
   options.initial_extent.scale_factor = 3.0;
   mln_map map = mln_test_create_map_with_options(runtime, &options);
   mln_test_render_prepare_map(map);
@@ -339,7 +339,7 @@ static void expect_map_size(mln_map map, uint32_t width, uint32_t height) {
 
 static void attaching_sizes_the_map_to_the_target(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map_options options = mln_test_map_options();
+  mln_map_create_options options = mln_test_map_options();
   options.initial_extent =
     (mln_logical_extent){.width = 96, .height = 48, .scale_factor = 1.0};
   mln_map map = mln_test_create_map_with_options(runtime, &options);
@@ -439,7 +439,7 @@ static bool still_completed_under_keepalive(void* context) {
 // that scheduler rather than strand them.
 static void still_image_completes_under_if_needed_keepalive_demands(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map_options options = mln_test_map_options();
+  mln_map_create_options options = mln_test_map_options();
   options.map_mode = MLN_MAP_MODE_STATIC;
   options.initial_extent.width = 64;
   options.initial_extent.height = 64;
@@ -669,8 +669,8 @@ static void a_demand_behind_a_command_without_an_update_finishes(void) {
   );
   // No transition has this ID, so cancelling it publishes no update.
   mln_test_completion cancelled = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_cancel_camera_transitions_with_id(
-    map, 1, &cancelled.descriptor, NULL
+  MLN_TEST_OK(mln_map_cancel_camera_transitions(
+    map, &(const uint64_t){1}, &cancelled.descriptor, NULL
   ));
   const mln_frame_demand demand = {
     .size = sizeof(mln_frame_demand), .token = 641

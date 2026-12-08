@@ -38,19 +38,16 @@ static void projection_outlives_its_source_map_and_runtime(void) {
     mln_map_projection_set_camera(projection, &zoom, NULL)
   );
   mln_screen_point point = {0};
-  MLN_TEST_INVALID_STATE(mln_map_projection_pixel_for_lat_lng(
-    projection, (mln_lat_lng){.latitude = 0.0, .longitude = 0.0}, &point, NULL
-  ));
   const mln_lat_lng coordinate = {.latitude = 0.0, .longitude = 0.0};
   MLN_TEST_INVALID_STATE(mln_map_projection_pixels_for_lat_lngs(
     projection, &coordinate, 1, &point, NULL
   ));
   mln_lat_lng converted = {0};
   MLN_TEST_INVALID_STATE(mln_map_projection_lat_lngs_for_pixels(
-    projection, &point, 1, &converted, NULL
+    projection, &point, 1, true, &converted, NULL
   ));
-  MLN_TEST_INVALID_STATE(mln_map_projection_lat_lngs_for_pixels_unwrapped(
-    projection, &point, 1, &converted, NULL
+  MLN_TEST_INVALID_STATE(mln_map_projection_lat_lngs_for_pixels(
+    projection, &point, 1, false, &converted, NULL
   ));
 }
 
@@ -58,9 +55,9 @@ static mln_screen_point projected_pixel(
   mln_map_projection projection, mln_lat_lng coordinate
 ) {
   mln_screen_point point = {0};
-  MLN_TEST_OK(
-    mln_map_projection_pixel_for_lat_lng(projection, coordinate, &point, NULL)
-  );
+  MLN_TEST_OK(mln_map_projection_pixels_for_lat_lngs(
+    projection, &coordinate, 1, &point, NULL
+  ));
   return point;
 }
 
@@ -164,21 +161,17 @@ static void projection_follows_committed_extent_viewport_and_mode(void) {
   MLN_TEST_AWAIT_OK(
     mln_map_update_camera(map, &padded, &completion.descriptor, NULL)
   );
-  mln_projection_mode_options mode = {
-    .size = sizeof(mln_projection_mode_options)
-  };
-  mode.fields = MLN_PROJECTION_MODE_OPTION_AXONOMETRIC;
+  mln_map_options mode = {.size = sizeof(mln_map_options)};
+  mode.fields = MLN_MAP_OPTION_AXONOMETRIC;
   mode.axonometric = true;
   MLN_TEST_AWAIT_OK(
-    mln_map_set_projection_mode(map, &mode, &completion.descriptor, NULL)
+    mln_map_set_options(map, &mode, &completion.descriptor, NULL)
   );
-  mln_map_viewport_options viewport = {
-    .size = sizeof(mln_map_viewport_options)
-  };
-  viewport.fields = MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION;
+  mln_map_options viewport = {.size = sizeof(mln_map_options)};
+  viewport.fields = MLN_MAP_OPTION_NORTH_ORIENTATION;
   viewport.north_orientation = MLN_NORTH_ORIENTATION_RIGHT;
   MLN_TEST_AWAIT_OK(
-    mln_map_set_viewport_options(map, &viewport, &completion.descriptor, NULL)
+    mln_map_set_options(map, &viewport, &completion.descriptor, NULL)
   );
 
   mln_map_snapshot snapshot = {.size = sizeof(mln_map_snapshot)};
@@ -460,12 +453,12 @@ static void a_mercator_view_hides_no_location(void) {
 static void a_view_projection_ignores_the_maps_constraints(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
-  mln_bound_options bounds = {.size = sizeof(mln_bound_options)};
-  bounds.fields = MLN_BOUND_OPTION_MAX_ZOOM | MLN_BOUND_OPTION_MAX_PITCH;
+  mln_map_options bounds = {.size = sizeof(mln_map_options)};
+  bounds.fields = MLN_MAP_OPTION_MAX_ZOOM | MLN_MAP_OPTION_MAX_PITCH;
   bounds.max_zoom = 4.0;
   bounds.max_pitch = 10.0;
   MLN_TEST_AWAIT_OK(
-    mln_map_set_bounds(map, &bounds, &completion.descriptor, NULL)
+    mln_map_set_options(map, &bounds, &completion.descriptor, NULL)
   );
   mln_map_projection projection = mln_test_map_create_projection(map);
 
@@ -520,14 +513,9 @@ static mln_lat_lng coordinate_for_pixel(
   mln_map_projection projection, mln_screen_point point, bool unwrapped
 ) {
   mln_lat_lng coordinate = {0};
-  MLN_TEST_OK(
-    unwrapped ? mln_map_projection_lat_lng_for_pixel_unwrapped(
-                  projection, point, &coordinate, NULL
-                )
-              : mln_map_projection_lat_lng_for_pixel(
-                  projection, point, &coordinate, NULL
-                )
-  );
+  MLN_TEST_OK(mln_map_projection_lat_lngs_for_pixels(
+    projection, &point, 1, !unwrapped, &coordinate, NULL
+  ));
   return coordinate;
 }
 
@@ -536,14 +524,9 @@ static void coordinates_for_pixels(
   mln_map_projection projection, const mln_screen_point* points, size_t count,
   bool unwrapped, mln_lat_lng* out_coordinates
 ) {
-  MLN_TEST_OK(
-    unwrapped ? mln_map_projection_lat_lngs_for_pixels_unwrapped(
-                  projection, points, count, out_coordinates, NULL
-                )
-              : mln_map_projection_lat_lngs_for_pixels(
-                  projection, points, count, out_coordinates, NULL
-                )
-  );
+  MLN_TEST_OK(mln_map_projection_lat_lngs_for_pixels(
+    projection, points, count, !unwrapped, out_coordinates, NULL
+  ));
   for (size_t index = 0; index < count; ++index) {
     const mln_lat_lng single =
       coordinate_for_pixel(projection, points[index], unwrapped);
@@ -570,7 +553,7 @@ static void jump_to(mln_map map, double longitude, double zoom) {
 
 static void unwrapped_conversion_preserves_world_copies(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map_options options = mln_test_map_options();
+  mln_map_create_options options = mln_test_map_options();
   options.initial_extent.width = 1024;
   options.initial_extent.height = 512;
   mln_map map = mln_test_create_map_with_options(runtime, &options);
@@ -746,13 +729,13 @@ static void projection_foreign_thread(void* argument) {
   probe->observed_zoom = observed.camera.zoom;
 
   mln_screen_point pixel = {0};
-  probe->pixel_status = mln_map_projection_pixel_for_lat_lng(
-    probe->projection, (mln_lat_lng){.latitude = 15.0, .longitude = 25.0},
+  probe->pixel_status = mln_map_projection_pixels_for_lat_lngs(
+    probe->projection, &(mln_lat_lng){.latitude = 15.0, .longitude = 25.0}, 1,
     &pixel, NULL
   );
   mln_lat_lng coordinate = {0};
-  probe->coordinate_status = mln_map_projection_lat_lng_for_pixel(
-    probe->projection, pixel, &coordinate, NULL
+  probe->coordinate_status = mln_map_projection_lat_lngs_for_pixels(
+    probe->projection, &pixel, 1, true, &coordinate, NULL
   );
   probe->round_trip_latitude = coordinate.latitude;
 
@@ -817,32 +800,6 @@ static void conversions_reject_invalid_inputs_without_writing_outputs(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   mln_map_projection projection = mln_test_map_create_projection(map);
-  const mln_screen_point before = {.x = -1.0, .y = -2.0};
-  mln_screen_point output = before;
-  MLN_TEST_INVALID(mln_map_projection_pixel_for_lat_lng(
-    projection, (mln_lat_lng){91.0, 0.0}, &output, NULL
-  ));
-  MLN_TEST_INVALID(mln_map_projection_pixel_for_lat_lng(
-    projection, (mln_lat_lng){0.0, 0.0}, NULL, NULL
-  ));
-  TEST_ASSERT_EQUAL_MEMORY(&before, &output, sizeof(output));
-
-  const mln_lat_lng original = {-1.0, -2.0};
-  mln_lat_lng converted = original;
-  MLN_TEST_INVALID(mln_map_projection_lat_lng_for_pixel(
-    projection, (mln_screen_point){0.0, NAN}, &converted, NULL
-  ));
-  MLN_TEST_INVALID(mln_map_projection_lat_lng_for_pixel_unwrapped(
-    projection, (mln_screen_point){0.0, NAN}, &converted, NULL
-  ));
-  MLN_TEST_INVALID(mln_map_projection_lat_lng_for_pixel(
-    projection, (mln_screen_point){0.0, 0.0}, NULL, NULL
-  ));
-  MLN_TEST_INVALID(mln_map_projection_lat_lng_for_pixel_unwrapped(
-    projection, (mln_screen_point){0.0, 0.0}, NULL, NULL
-  ));
-  TEST_ASSERT_EQUAL_MEMORY(&original, &converted, sizeof(converted));
-
   const mln_lat_lng coordinates[] = {{0.0, 0.0}, {10.0, 20.0}, {91.0, 0.0}};
   mln_screen_point points[] = {{-1.0, -2.0}, {-3.0, -4.0}, {-5.0, -6.0}};
   const mln_screen_point points_before[3] = {
@@ -865,35 +822,28 @@ static void conversions_reject_invalid_inputs_without_writing_outputs(void) {
   ));
   TEST_ASSERT_EQUAL_MEMORY(points_before, points, sizeof(points));
 
-  typedef mln_status (*convert_points)(
-    mln_map_projection, const mln_screen_point*, size_t, mln_lat_lng*,
-    mln_diagnostic*
-  );
-  const convert_points conversions[] = {
-    mln_map_projection_lat_lngs_for_pixels,
-    mln_map_projection_lat_lngs_for_pixels_unwrapped,
-  };
   const mln_screen_point invalid[] = {{0.0, 0.0}, {20.0, 10.0}, {0.0, NAN}};
   mln_lat_lng outputs[] = {{-1.0, -2.0}, {-3.0, -4.0}, {-5.0, -6.0}};
   const mln_lat_lng outputs_before[3] = {
     {-1.0, -2.0}, {-3.0, -4.0}, {-5.0, -6.0}
   };
   for (size_t index = 0; index < 2; ++index) {
-    MLN_TEST_INVALID(
-      conversions[index](projection, invalid, 3, outputs, MLN_TEST_DIAGNOSTIC)
-    );
+    const bool wrapped = index == 0;
+    MLN_TEST_INVALID(mln_map_projection_lat_lngs_for_pixels(
+      projection, invalid, 3, wrapped, outputs, MLN_TEST_DIAGNOSTIC
+    ));
     TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "finite"));
-    MLN_TEST_INVALID(
-      conversions[index](projection, NULL, 1, outputs, MLN_TEST_DIAGNOSTIC)
-    );
+    MLN_TEST_INVALID(mln_map_projection_lat_lngs_for_pixels(
+      projection, NULL, 1, wrapped, outputs, MLN_TEST_DIAGNOSTIC
+    ));
     TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "points"));
-    MLN_TEST_INVALID(
-      conversions[index](projection, invalid, 1, NULL, MLN_TEST_DIAGNOSTIC)
-    );
+    MLN_TEST_INVALID(mln_map_projection_lat_lngs_for_pixels(
+      projection, invalid, 1, wrapped, NULL, MLN_TEST_DIAGNOSTIC
+    ));
     TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "out_coordinates"));
-    MLN_TEST_INVALID(
-      conversions[index](MLN_HANDLE_NULL, invalid, 1, outputs, NULL)
-    );
+    MLN_TEST_INVALID(mln_map_projection_lat_lngs_for_pixels(
+      MLN_HANDLE_NULL, invalid, 1, wrapped, outputs, NULL
+    ));
   }
   TEST_ASSERT_EQUAL_MEMORY(outputs_before, outputs, sizeof(outputs));
 

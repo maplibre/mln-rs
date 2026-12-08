@@ -297,8 +297,7 @@ static mln_runtime create_runtime_with_hosts(
 ) {
   mln_registry_builder builder = MLN_HANDLE_NULL;
   mln_registry registry = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
-  MLN_TEST_OK(mln_registry_builder_register_builtins(builder, NULL));
+  MLN_TEST_OK(mln_registry_builder_create(true, &builder, NULL));
   recording_plugin_args args = {.host_a = host_a, .host_b = host_b};
   const mln_plugin_module module = {
     .size = sizeof(mln_plugin_module),
@@ -501,7 +500,7 @@ static mln_status invalid_registration_entry(
 
 static void a_rejected_registration_validates_descriptor(void) {
   mln_registry_builder builder = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
+  MLN_TEST_OK(mln_registry_builder_create(false, &builder, NULL));
 
   // Null plugin module pointer -> INVALID_ARGUMENT.
   TEST_ASSERT_EQUAL_INT(

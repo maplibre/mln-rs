@@ -13,8 +13,7 @@ use common::{Registry, RegistryBuilder};
 use mln_location_puck::LocationPuckPlugin;
 
 fn build_puck_registry() -> Registry {
-    let mut builder = RegistryBuilder::new().expect("registry builder");
-    builder.register_builtins().expect("register style-spec builtins");
+    let mut builder = RegistryBuilder::with_builtins().expect("registry builder");
     builder.register_layer(LocationPuckPlugin::new()).expect("register location-puck plugin");
     builder.build().expect("build registry")
 }

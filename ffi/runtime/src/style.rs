@@ -16,7 +16,7 @@ use mln_style::hash::HashMap;
 use mln_style::image::StyleImage;
 use mln_style::source::SourceData;
 use mln_style::sources::{GeoJSONOptions, GeoJsonSourceType, ImageSourceType};
-use mln_style::{Edit, HostTransitionSettings, PropertyTransition, Source, SourceInstance};
+use mln_style::{Edit, Source, SourceInstance};
 
 use crate::completion::{Completion, Resolver};
 use crate::map::{Applied, Map, MapEntry, MapId, apply_command, flush, missing_map, style_not_loaded};
@@ -384,29 +384,6 @@ impl Map {
     ) -> Result<Completion<Applied>, Error> {
         let layer_id = layer_id.into();
         self.command(move |map| map.edit_loaded_style(|style| style.move_layer(&layer_id, before_layer_id.as_deref())))
-    }
-
-    // MARK: - Transitions
-
-    /// Sets the default transition of the style's paint properties, and the
-    /// host's settings for how the style's transitions run.
-    pub fn set_style_transition_options(
-        &self,
-        transition: PropertyTransition,
-        host: HostTransitionSettings,
-    ) -> Result<Completion<Applied>, Error> {
-        self.command(move |map| {
-            map.edit_loaded_style(|style| {
-                style.apply(Edit::SetTransition(transition))?;
-                style.apply(Edit::SetHostTransitionSettings(host))
-            })
-        })
-    }
-
-    /// The default transition of the style's paint properties, and the
-    /// host's settings for how the style's transitions run.
-    pub fn style_transition_options(&self) -> Result<Completion<(PropertyTransition, HostTransitionSettings)>, Error> {
-        self.query(|map| Ok((map.style().transition(), map.style().host_transition_settings())))
     }
 }
 

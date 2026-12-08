@@ -6,7 +6,7 @@
 #include "support/test_support.h"
 
 static mln_map create_map_in_mode(mln_runtime runtime, uint32_t map_mode) {
-  mln_map_options options = mln_test_map_options();
+  mln_map_create_options options = mln_test_map_options();
   options.initial_extent =
     (mln_logical_extent){.width = 64, .height = 64, .scale_factor = 1.0};
   options.map_mode = map_mode;

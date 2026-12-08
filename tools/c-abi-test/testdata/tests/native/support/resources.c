@@ -149,7 +149,14 @@ void mln_test_request_answer(
 }
 
 void mln_test_request_pass_through(mln_resource_request handle) {
-  (void)mln_resource_request_pass_through(handle, NULL);
+  (void)mln_resource_request_complete(
+    handle,
+    &(mln_resource_response){
+      .size = sizeof(mln_resource_response),
+      .status = MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH
+    },
+    NULL
+  );
 }
 
 static void copy_text(mln_buffer_view text, char* out, size_t capacity) {

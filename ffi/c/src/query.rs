@@ -14,11 +14,12 @@ use crate::completion::CompletionValue;
 use crate::error::Error;
 use crate::generated::abi::{KNOWN_RENDERED_FEATURE_QUERY_OPTION_FIELDS, KNOWN_SOURCE_FEATURE_QUERY_OPTION_FIELDS};
 use crate::generated::types::{
-    MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS, MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
-    MLN_RENDERED_QUERY_GEOMETRY_TYPE_LINE_STRING, MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
-    MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS, mln_buffer_view, mln_completion, mln_diagnostic, mln_map,
-    mln_rendered_feature, mln_rendered_feature_query_options, mln_rendered_query_geometry, mln_screen_point,
-    mln_source_feature, mln_source_feature_query_options, mln_status,
+    MLN_CLUSTER_FEATURE_KIND_CHILDREN, MLN_CLUSTER_FEATURE_KIND_LEAVES, MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS,
+    MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX, MLN_RENDERED_QUERY_GEOMETRY_TYPE_LINE_STRING,
+    MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT, MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS, mln_buffer_view,
+    mln_cluster_feature_selection, mln_completion, mln_diagnostic, mln_map, mln_rendered_feature,
+    mln_rendered_feature_query_options, mln_rendered_query_geometry, mln_screen_point, mln_source_feature,
+    mln_source_feature_query_options, mln_status,
 };
 use crate::{buffer, map, parse_thread, render_session};
 
@@ -330,16 +331,17 @@ pub(crate) unsafe extern "C" fn mln_map_query_source_features(
     })
 }
 
-/// `mln_map_get_cluster_children()`.
+/// `mln_map_get_cluster_features()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_get_cluster_children(
+pub(crate) unsafe extern "C" fn mln_map_get_cluster_features(
     map: mln_map,
     source_id: mln_buffer_view,
     cluster_id: u32,
+    selection: *const mln_cluster_feature_selection,
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
@@ -347,41 +349,23 @@ pub(crate) unsafe extern "C" fn mln_map_get_cluster_children(
         // SAFETY: the caller's contract.
         let source_id = unsafe { self::source_id(source_id) }?;
         // SAFETY: the caller's contract.
-        unsafe {
-            render_session::operation(
-                map,
-                completion,
-                |session| session.cluster_children(source_id, cluster_id),
-                |features| feature_collection(&features),
-            )
-        }
-    })
-}
-
-/// `mln_map_get_cluster_leaves()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_get_cluster_leaves(
-    map: mln_map,
-    source_id: mln_buffer_view,
-    cluster_id: u32,
-    limit: u32,
-    offset: u32,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let source_id = unsafe { self::source_id(source_id) }?;
+        let selection = unsafe { abi::read_sized(selection) }?;
+        let leaves = match selection.kind {
+            MLN_CLUSTER_FEATURE_KIND_CHILDREN => None,
+            // SAFETY: the kind names this member, which the caller's contract
+            // initializes.
+            MLN_CLUSTER_FEATURE_KIND_LEAVES => Some(unsafe { selection.data.leaves }),
+            kind => return Err(Error::invalid_argument(format!("cluster feature kind {kind} is invalid"))),
+        };
         // SAFETY: the caller's contract.
         unsafe {
             render_session::operation(
                 map,
                 completion,
-                |session| session.cluster_leaves(source_id, cluster_id, limit, offset),
+                move |session| match leaves {
+                    None => session.cluster_children(source_id, cluster_id),
+                    Some(page) => session.cluster_leaves(source_id, cluster_id, page.limit, page.offset),
+                },
                 |features| feature_collection(&features),
             )
         }

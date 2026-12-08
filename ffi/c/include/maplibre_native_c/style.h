@@ -132,19 +132,6 @@ typedef enum MLN_BINDING("kind=bitmask") mln_style_image_info_field : uint32_t {
 /** A set of mln_style_image_info_field bits. */
 typedef uint32_t mln_style_image_info_fields;
 
-/** The fields that mln_style_transition_options sets. */
-typedef enum MLN_BINDING(
-  "kind=bitmask"
-) mln_style_transition_option_field : uint32_t {
-  MLN_STYLE_TRANSITION_OPTION_DURATION = 1U << 0U,
-  MLN_STYLE_TRANSITION_OPTION_DELAY = 1U << 1U,
-  MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS = 1U << 2U,
-  MLN_STYLE_TRANSITION_OPTION_EASING = 1U << 3U,
-} mln_style_transition_option_field;
-
-/** A set of mln_style_transition_option_field bits. */
-typedef uint32_t mln_style_transition_option_fields;
-
 /**
  * Settings of a source that change while the style holds it, for
  * mln_map_set_style_source_options().
@@ -300,31 +287,6 @@ typedef struct mln_style_image_info {
   bool sdf;
   bool keep_unused;
 } mln_style_image_info;
-
-/**
- * The default
- * [transition](https://maplibre.org/maplibre-style-spec/transition/) for
- * changes to a style's paint properties.
- */
-typedef struct mln_style_transition_options {
-  uint32_t size;
-  mln_style_transition_option_fields fields;
-  double duration_ms
-    MLN_BINDING("mask=fields;bit=MLN_STYLE_TRANSITION_OPTION_DURATION");
-  double delay_ms
-    MLN_BINDING("mask=fields;bit=MLN_STYLE_TRANSITION_OPTION_DELAY");
-  /** Whether symbols fade in and out as the map places them. */
-  bool enable_placement_transitions MLN_BINDING(
-    "mask=fields;bit=MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS"
-  );
-  /**
-   * The share of the change that a transition shows over the share of its
-   * duration. Without it, transitions ease in and out with
-   * (0.65, 0, 0.35, 1). A style can't set it, so loading a style clears it.
-   */
-  mln_unit_bezier easing
-    MLN_BINDING("mask=fields;bit=MLN_STYLE_TRANSITION_OPTION_EASING");
-} mln_style_transition_options;
 
 /**
  * Adds a source to the map's style.
@@ -636,25 +598,6 @@ MLN_BINDING(
 MLN_API mln_status mln_map_get_style_root_property(
   mln_map map, mln_buffer_view property_name, const mln_completion* completion,
   mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Sets the default transition of the map's style.
- *
- * Completes with:
- * - MLN_STATUS_INVALID_STATE while the style isn't loaded, as
- *   mln_map_set_style() describes.
- */
-MLN_BINDING("execution=command")
-MLN_API mln_status mln_map_set_style_transition_options(
-  mln_map map, const mln_style_transition_options* options,
-  const mln_completion* completion, mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/** Reads the default transition of the map's style. */
-MLN_BINDING("execution=query;result=mln_style_transition_options")
-MLN_API mln_status mln_map_get_style_transition_options(
-  mln_map map, const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /**

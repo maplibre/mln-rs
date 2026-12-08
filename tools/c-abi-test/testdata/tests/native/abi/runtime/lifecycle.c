@@ -111,7 +111,7 @@ static void expect_runtime_calls_reject(
   mln_runtime handle, mln_status expected
 ) {
   const mln_completion discard = mln_test_discard_completion();
-  const mln_map_options map_options = mln_test_map_options();
+  const mln_map_create_options map_options = mln_test_map_options();
   mln_map map = MLN_HANDLE_NULL;
   MLN_TEST_STATUS(expected, mln_runtime_release(handle, &discard, NULL));
   MLN_TEST_STATUS(
@@ -142,38 +142,39 @@ static void runtime_calls_reject_a_value_that_names_no_runtime(void) {
 }
 
 static void map_options_with_small_size(void* descriptor) {
-  ((mln_map_options*)descriptor)->size = sizeof(mln_map_options) - 1;
+  ((mln_map_create_options*)descriptor)->size =
+    sizeof(mln_map_create_options) - 1;
 }
 
 static void map_options_with_unknown_mode(void* descriptor) {
-  ((mln_map_options*)descriptor)->map_mode = 999;
+  ((mln_map_create_options*)descriptor)->map_mode = 999;
 }
 
 static void map_options_with_unknown_field(void* descriptor) {
-  ((mln_map_options*)descriptor)->fields = 1U << 31U;
+  ((mln_map_create_options*)descriptor)->fields = 1U << 31U;
 }
 
 // The initial extent is required, so the zeroed default options are rejected.
 static void map_options_without_extent(void* descriptor) {
-  *(mln_map_options*)descriptor =
-    (mln_map_options){.size = sizeof(mln_map_options)};
+  *(mln_map_create_options*)descriptor =
+    (mln_map_create_options){.size = sizeof(mln_map_create_options)};
 }
 
 static void map_options_with_zero_width(void* descriptor) {
-  ((mln_map_options*)descriptor)->initial_extent.width = 0;
+  ((mln_map_create_options*)descriptor)->initial_extent.width = 0;
 }
 
 static void map_options_with_infinite_scale(void* descriptor) {
-  ((mln_map_options*)descriptor)->initial_extent.scale_factor = INFINITY;
+  ((mln_map_create_options*)descriptor)->initial_extent.scale_factor = INFINITY;
 }
 
 static const mln_test_validation_case map_creation_cases[] = {
   {"undersized", map_options_with_small_size, MLN_STATUS_INVALID_ARGUMENT,
-   "mln_map_options.size"},
+   "mln_map_create_options.size"},
   {"unknown map mode", map_options_with_unknown_mode,
    MLN_STATUS_INVALID_ARGUMENT, "map_mode"},
   {"unknown field", map_options_with_unknown_field, MLN_STATUS_INVALID_ARGUMENT,
-   "mln_map_options.fields"},
+   "mln_map_create_options.fields"},
   {"zero initial extent", map_options_without_extent,
    MLN_STATUS_INVALID_ARGUMENT, "initial extent"},
   {"zero width", map_options_with_zero_width, MLN_STATUS_INVALID_ARGUMENT,
@@ -201,7 +202,7 @@ static mln_status create_map_from(
 
 static void map_creation_validates_its_options(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  const mln_map_options defaults = mln_test_map_options();
+  const mln_map_create_options defaults = mln_test_map_options();
   mln_test_run_validation_table(
     map_creation_cases,
     sizeof(map_creation_cases) / sizeof(*map_creation_cases), &defaults,
@@ -213,7 +214,7 @@ static void map_creation_validates_its_options(void) {
 // Null options carry no initial extent, so creation rejects them.
 static void map_creation_checks_its_output(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  const mln_map_options options = mln_test_map_options();
+  const mln_map_create_options options = mln_test_map_options();
   const mln_completion discard = mln_test_discard_completion();
   mln_map rejected = MLN_HANDLE_NULL;
   MLN_TEST_INVALID(
@@ -289,7 +290,7 @@ static void create_on_temporary_thread(void* argument) {
   if (probe->status != MLN_STATUS_OK) return;
 
   mln_test_completion create_map = mln_test_completion_default(0);
-  const mln_map_options map_options = mln_test_map_options();
+  const mln_map_create_options map_options = mln_test_map_options();
   probe->status = mln_runtime_create_map(
     probe->runtime, &map_options, &probe->map, &create_map.descriptor, NULL
   );
@@ -403,7 +404,7 @@ static void disposal_waits_for_children_and_retires_callback_state(void) {
   };
   MLN_TEST_OK(mln_test_set_resource_provider(runtime, &provider));
   mln_map map = MLN_HANDLE_NULL;
-  const mln_map_options map_options = mln_test_map_options();
+  const mln_map_create_options map_options = mln_test_map_options();
   MLN_TEST_OK(mln_test_map_create_status(runtime, &map_options, &map));
   MLN_TEST_OK(mln_handle_dispose(runtime, NULL));
   const mln_completion discard = mln_test_discard_completion();
@@ -419,7 +420,7 @@ static void disposal_waits_for_children_and_retires_callback_state(void) {
 // handle retired.
 static void dispose_after_a_teardown_succeeds(void) {
   const mln_completion discard = mln_test_discard_completion();
-  const mln_map_options map_options = mln_test_map_options();
+  const mln_map_create_options map_options = mln_test_map_options();
   mln_runtime runtime = create_untracked_runtime();
   mln_map released_map = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_test_map_create_status(runtime, &map_options, &released_map));
@@ -543,7 +544,7 @@ static void release_runtime_from_map_completion(
 static void a_map_release_completion_can_release_its_runtime(void) {
   const mln_runtime runtime = create_untracked_runtime();
   mln_map map = MLN_HANDLE_NULL;
-  const mln_map_options map_options = mln_test_map_options();
+  const mln_map_create_options map_options = mln_test_map_options();
   MLN_TEST_OK(mln_test_map_create_status(runtime, &map_options, &map));
   mln_test_completion runtime_release = mln_test_completion_default(0);
   release_parent parent = {

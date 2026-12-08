@@ -114,7 +114,7 @@ typedef struct mln_offline_region_status {
  * Only maps in MLN_MAP_MODE_CONTINUOUS raise
  * MLN_RUNTIME_EVENT_MAP_LOADING_FINISHED, MLN_RUNTIME_EVENT_MAP_IDLE, and the
  * render frame and render map events. Offline region events come only for the
- * regions and types that mln_runtime_set_offline_region_observed() selects.
+ * regions and types that an mln_offline_region_update selects.
  */
 typedef enum mln_runtime_event_type : uint32_t {
   MLN_RUNTIME_EVENT_MAP_CAMERA_WILL_CHANGE = 1,
@@ -387,6 +387,11 @@ typedef enum mln_resource_response_status : uint32_t {
    * The earlier copy that the request's `prior_` fields describe is current.
    */
   MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED = 3,
+  /**
+   * Hands the request back to the library to load as usual. The response's
+   * other members don't matter.
+   */
+  MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH = 4,
 } mln_resource_response_status;
 
 /** Why a resource request failed. */
@@ -401,21 +406,22 @@ typedef enum mln_resource_error_reason : uint32_t {
   MLN_RESOURCE_ERROR_REASON_RATE_LIMIT = 4,
 } mln_resource_error_reason;
 
-/**
- * Reads whether the library may currently use the network.
- *
- * In MLN_NETWORK_MODE_AUTOMATIC this reflects the latest operating-system
- * reachability observation while a runtime is alive, or
- * MLN_NETWORK_STATUS_ONLINE otherwise.
- */
-MLN_API mln_status mln_network_get_status(
-  mln_network_status* out_status MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
+/** Whether the library may use the network, and how it decides. */
+typedef struct mln_network_state {
+  uint32_t size;
+  mln_network_mode mode;
+  /**
+   * Whether the library may use the network now. In
+   * MLN_NETWORK_MODE_AUTOMATIC this follows the latest operating-system
+   * reachability observation while a runtime is alive, and is
+   * MLN_NETWORK_STATUS_ONLINE otherwise.
+   */
+  mln_network_status status;
+} mln_network_state;
 
-/** Reads how the library decides whether it may use the network. */
-MLN_API mln_status mln_network_get_mode(
-  mln_network_mode* out_mode MLN_BINDING("direction=out"),
+/** Reads whether the library may use the network, and how it decides. */
+MLN_API mln_status mln_network_get_state(
+  mln_network_state* out_state MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
@@ -870,9 +876,9 @@ typedef struct mln_resource_response {
 /**
  * Serves a network request in place of the library.
  *
- * Answer with mln_resource_request_complete(), or hand the request back to the
- * library with mln_resource_request_pass_through(). Either can come now or
- * later, from any thread. A request disposed of without an answer fails.
+ * Answer with mln_resource_request_complete(), now or later, from any thread.
+ * MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH hands the request back to the
+ * library. A request disposed of without an answer fails.
  *
  * Lifetimes:
  * `request` and the data it points to stay valid until the callback returns.
@@ -982,23 +988,6 @@ MLN_BINDING("consumes=always")
 MLN_API mln_status mln_resource_request_complete(
   mln_resource_request handle, const mln_resource_response* response,
   mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Hands a resource request back to the library to load as usual.
- *
- * A failed call fails the request with MLN_RESOURCE_ERROR_REASON_OTHER, as
- * mln_handle_dispose() does.
- *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the library cancelled the request.
- *
- * Lifetimes:
- * The call ends `handle` whatever it returns.
- */
-MLN_BINDING("consumes=always")
-MLN_API mln_status mln_resource_request_pass_through(
-  mln_resource_request handle, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /** Reads whether the library cancelled a resource request. */

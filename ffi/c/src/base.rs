@@ -157,6 +157,7 @@ pub(crate) mod tests {
                 core::ptr::null(),
                 &raw mut expression,
                 core::ptr::null_mut(),
+                core::ptr::null_mut(),
             )
         };
         assert_eq!(status, MLN_STATUS_OK);

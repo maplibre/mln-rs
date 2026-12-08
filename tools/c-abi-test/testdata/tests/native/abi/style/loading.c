@@ -78,17 +78,6 @@ static void expect_style_edits_rejected(mln_map map) {
       &completion.descriptor, NULL
     )
   );
-  const mln_style_transition_options transition = {
-    .size = sizeof(mln_style_transition_options),
-    .fields = MLN_STYLE_TRANSITION_OPTION_DELAY,
-    .delay_ms = 10.0,
-  };
-  MLN_TEST_EXPECT_COMMAND_FAILED(
-    MLN_STATUS_INVALID_STATE, not_loaded,
-    mln_map_set_style_transition_options(
-      map, &transition, &completion.descriptor, NULL
-    )
-  );
   MLN_TEST_EXPECT_COMMAND_FAILED(
     MLN_STATUS_INVALID_STATE, not_loaded,
     mln_map_set_global_state_property(

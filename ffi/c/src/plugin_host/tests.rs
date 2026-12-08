@@ -47,10 +47,7 @@ use crate::generated::types::{
 use crate::map::tests::{create_map, options as map_options, release_map, style_text, view};
 use crate::map::{mln_map_invalidate_expression_functions, mln_map_set_style};
 use crate::query::mln_map_query_rendered_features;
-use crate::registry::{
-    mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_load_plugin,
-    mln_registry_builder_register_builtins,
-};
+use crate::registry::{mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_load_plugin};
 use crate::render_session::mln_map_abandon_target;
 use crate::render_session::tests::{attach_options, demand, offscreen_target, read_pixel, sized, wait_for_result};
 use crate::render_target::mln_map_attach_target;
@@ -188,8 +185,7 @@ fn new_builder() -> mln_registry_builder {
     let mut builder = 0;
     // SAFETY: local out pointer.
     unsafe {
-        assert_eq!(mln_registry_builder_create(&raw mut builder, NO_DIAGNOSTIC), MLN_STATUS_OK);
-        assert_eq!(mln_registry_builder_register_builtins(builder, NO_DIAGNOSTIC), MLN_STATUS_OK);
+        assert_eq!(mln_registry_builder_create(true, &raw mut builder, NO_DIAGNOSTIC), MLN_STATUS_OK);
     }
     builder
 }
@@ -494,7 +490,13 @@ fn expression_plugin_evaluates_errors_invalidates_and_releases() {
     // SAFETY: local options, buffers, and handles.
     unsafe {
         assert_eq!(
-            mln_style_expression_create(view(r#"["test.scale", 7]"#), &raw const opts, &raw mut expr, NO_DIAGNOSTIC),
+            mln_style_expression_create(
+                view(r#"["test.scale", 7]"#),
+                &raw const opts,
+                &raw mut expr,
+                core::ptr::null_mut(),
+                NO_DIAGNOSTIC
+            ),
             MLN_STATUS_OK
         );
         assert_eq!(

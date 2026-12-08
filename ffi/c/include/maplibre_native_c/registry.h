@@ -115,29 +115,17 @@ typedef struct mln_plugin_module {
 } mln_plugin_module;
 
 /**
- * Creates an empty registry builder.
+ * Creates a registry builder.
  *
- * Call mln_registry_builder_register_builtins() to add the MapLibre Style Spec
- * built-ins, load any plugins or register custom source types, and then call
- * mln_registry_builder_build().
+ * With `include_builtins`, the builder starts with the MapLibre Style Spec's
+ * built-in layer types, source types, expression functions, and projections;
+ * otherwise it starts empty. Load any plugins or register custom source types,
+ * and then call mln_registry_builder_build().
  */
 MLN_API mln_status mln_registry_builder_create(
+  bool include_builtins,
   mln_registry_builder* out_builder MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Registers the MapLibre Style Spec built-in layer types, source types,
- * expression functions, and projections.
- *
- * Returns:
- * - MLN_STATUS_INVALID_STATE if the builder has already been built, or a
- *   plugin's entry function is still running on it.
- * - MLN_STATUS_ALREADY_EXISTS if built-ins were already registered or collide
- *   with a type already added to the builder.
- */
-MLN_API mln_status mln_registry_builder_register_builtins(
-  mln_registry_builder builder, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /**

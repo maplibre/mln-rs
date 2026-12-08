@@ -191,8 +191,7 @@ static mln_runtime create_runtime_with_source_type(
 ) {
   mln_registry_builder builder = MLN_HANDLE_NULL;
   mln_registry registry = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
-  MLN_TEST_OK(mln_registry_builder_register_builtins(builder, NULL));
+  MLN_TEST_OK(mln_registry_builder_create(true, &builder, NULL));
   const mln_plugin_source_type_options options = {
     .size = sizeof(mln_plugin_source_type_options),
     .name = mln_buffer_view_from_cstr(type_name),
@@ -242,8 +241,7 @@ static void source_type_registration_releases_user_data_once(void) {
   init_probe(&probe);
 
   mln_registry_builder builder = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
-  MLN_TEST_OK(mln_registry_builder_register_builtins(builder, NULL));
+  MLN_TEST_OK(mln_registry_builder_create(true, &builder, NULL));
 
   // Rejected registrations must never call release_user_data.
   mln_plugin_source_type_options options = {
@@ -318,7 +316,7 @@ static void source_type_registration_releases_user_data_once(void) {
   custom_probe unbuilt_probe;
   init_probe(&unbuilt_probe);
   mln_registry_builder unbuilt = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_registry_builder_create(&unbuilt, NULL));
+  MLN_TEST_OK(mln_registry_builder_create(false, &unbuilt, NULL));
   handler.user_data = &unbuilt_probe;
   MLN_TEST_OK(
     mln_registry_builder_register_source_type(unbuilt, &options, &handler, NULL)
@@ -404,8 +402,13 @@ static void a_delivered_tile_becomes_features_and_invalidation_refetches_it(
 
     const size_t fetches = atomic_load(&probe.root_fetches);
     const size_t cancels = atomic_load(&probe.root_cancels);
-    MLN_TEST_AWAIT_OK(mln_map_invalidate_source_tile(
-      map, mln_buffer_view_from_cstr(kind->source_id), root_tile,
+    MLN_TEST_AWAIT_OK(mln_map_invalidate_source_tiles(
+      map, mln_buffer_view_from_cstr(kind->source_id),
+      &(mln_source_tile_selection){
+        .size = sizeof(mln_source_tile_selection),
+        .kind = MLN_SOURCE_TILE_SELECTION_KIND_TILE,
+        .data.tile = root_tile
+      },
       &completion.descriptor, NULL
     ));
     probe_target refetched = {
@@ -425,9 +428,13 @@ static void a_delivered_tile_becomes_features_and_invalidation_refetches_it(
 
     // Clearing source tiles also triggers a fresh fetch.
     const size_t fetches_before_clear = atomic_load(&probe.root_fetches);
-    MLN_TEST_AWAIT_OK(mln_map_clear_source_tiles(
-      map, mln_buffer_view_from_cstr(kind->source_id), &completion.descriptor,
-      NULL
+    MLN_TEST_AWAIT_OK(mln_map_invalidate_source_tiles(
+      map, mln_buffer_view_from_cstr(kind->source_id),
+      &(mln_source_tile_selection){
+        .size = sizeof(mln_source_tile_selection),
+        .kind = MLN_SOURCE_TILE_SELECTION_KIND_ALL
+      },
+      &completion.descriptor, NULL
     ));
     probe_target cleared = {
       .probe = &probe,
@@ -516,8 +523,13 @@ static void a_region_invalidation_refetches_the_tiles_it_intersects(void) {
       target.fetches[index] = atomic_load(&probe.zoom_one_fetches[index]);
       cancels[index] = atomic_load(&probe.zoom_one_cancels[index]);
     }
-    MLN_TEST_AWAIT_OK(mln_map_invalidate_source_region(
-      map, mln_buffer_view_from_cstr(kind->source_id), northeast_region,
+    MLN_TEST_AWAIT_OK(mln_map_invalidate_source_tiles(
+      map, mln_buffer_view_from_cstr(kind->source_id),
+      &(mln_source_tile_selection){
+        .size = sizeof(mln_source_tile_selection),
+        .kind = MLN_SOURCE_TILE_SELECTION_KIND_REGION,
+        .data.region = northeast_region
+      },
       &completion.descriptor, NULL
     ));
     target.fetches[northeast_tile] += 1;
@@ -596,8 +608,7 @@ static bool both_sources_answered(void* context) {
 static void sources_that_share_a_callback_answer_their_own_tiles(void) {
   mln_registry_builder builder = MLN_HANDLE_NULL;
   mln_registry registry = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
-  MLN_TEST_OK(mln_registry_builder_register_builtins(builder, NULL));
+  MLN_TEST_OK(mln_registry_builder_create(true, &builder, NULL));
   int shared = 0;
   const mln_plugin_source_type_options options = {
     .size = sizeof(mln_plugin_source_type_options),
@@ -707,8 +718,13 @@ static void fail_and_recover_tile(const delivery_kind* kind) {
   );
 
   const size_t fetches = atomic_load(&probe.root_fetches);
-  MLN_TEST_AWAIT_OK(mln_map_invalidate_source_tile(
-    map, mln_buffer_view_from_cstr(kind->source_id), root_tile,
+  MLN_TEST_AWAIT_OK(mln_map_invalidate_source_tiles(
+    map, mln_buffer_view_from_cstr(kind->source_id),
+    &(mln_source_tile_selection){
+      .size = sizeof(mln_source_tile_selection),
+      .kind = MLN_SOURCE_TILE_SELECTION_KIND_TILE,
+      .data.tile = root_tile
+    },
     &completion.descriptor, NULL
   ));
   probe_target refetched = {.probe = &probe, .root_fetches = fetches + 1};
@@ -784,52 +800,102 @@ static void invalidation_checks_source_tile_and_bounds(void) {
   const mln_buffer_view builtin = MLN_BUFFER_LITERAL("builtin-geo");
   const mln_buffer_view missing = MLN_BUFFER_LITERAL("missing");
 
-  MLN_TEST_AWAIT_OK(mln_map_invalidate_source_tile(
-    map, plugin, root_tile, &completion.descriptor, NULL
+  MLN_TEST_AWAIT_OK(mln_map_invalidate_source_tiles(
+    map, plugin,
+    &(mln_source_tile_selection){
+      .size = sizeof(mln_source_tile_selection),
+      .kind = MLN_SOURCE_TILE_SELECTION_KIND_TILE,
+      .data.tile = root_tile
+    },
+    &completion.descriptor, NULL
   ));
-  MLN_TEST_AWAIT_OK(mln_map_invalidate_source_region(
-    map, plugin, northeast_region, &completion.descriptor, NULL
+  MLN_TEST_AWAIT_OK(mln_map_invalidate_source_tiles(
+    map, plugin,
+    &(mln_source_tile_selection){
+      .size = sizeof(mln_source_tile_selection),
+      .kind = MLN_SOURCE_TILE_SELECTION_KIND_REGION,
+      .data.region = northeast_region
+    },
+    &completion.descriptor, NULL
   ));
-  MLN_TEST_AWAIT_OK(
-    mln_map_clear_source_tiles(map, plugin, &completion.descriptor, NULL)
-  );
+  MLN_TEST_AWAIT_OK(mln_map_invalidate_source_tiles(
+    map, plugin,
+    &(mln_source_tile_selection){
+      .size = sizeof(mln_source_tile_selection),
+      .kind = MLN_SOURCE_TILE_SELECTION_KIND_ALL
+    },
+    &completion.descriptor, NULL
+  ));
 
   MLN_TEST_EXPECT_COMMAND_FAILED(
     MLN_STATUS_INVALID_ARGUMENT, "southwest must be less than or equal",
-    mln_map_invalidate_source_region(
-      map, plugin, (mln_lat_lng_bounds){{1, 1}, {-1, -1}},
+    mln_map_invalidate_source_tiles(
+      map, plugin,
+      &(mln_source_tile_selection){
+        .size = sizeof(mln_source_tile_selection),
+        .kind = MLN_SOURCE_TILE_SELECTION_KIND_REGION,
+        .data.region = (mln_lat_lng_bounds){{1, 1}, {-1, -1}}
+      },
       &completion.descriptor, NULL
     )
   );
   MLN_TEST_EXPECT_COMMAND_FAILED(
     MLN_STATUS_INVALID_ARGUMENT, "within zoom bounds",
-    mln_map_invalidate_source_tile(
-      map, plugin, (mln_canonical_tile_id){.z = 1, .x = 2, .y = 0},
+    mln_map_invalidate_source_tiles(
+      map, plugin,
+      &(mln_source_tile_selection){
+        .size = sizeof(mln_source_tile_selection),
+        .kind = MLN_SOURCE_TILE_SELECTION_KIND_TILE,
+        .data.tile = (mln_canonical_tile_id){.z = 1, .x = 2, .y = 0}
+      },
       &completion.descriptor, NULL
     )
   );
   MLN_TEST_EXPECT_COMMAND_FAILED(
     MLN_STATUS_NOT_FOUND, "does not exist",
-    mln_map_invalidate_source_tile(
-      map, missing, root_tile, &completion.descriptor, NULL
-    )
-  );
-  MLN_TEST_AWAIT_COMMAND(
-    MLN_STATUS_INVALID_ARGUMENT,
-    mln_map_invalidate_source_tile(
-      map, builtin, root_tile, &completion.descriptor, NULL
-    )
-  );
-  MLN_TEST_AWAIT_COMMAND(
-    MLN_STATUS_INVALID_ARGUMENT,
-    mln_map_invalidate_source_region(
-      map, builtin, (mln_lat_lng_bounds){{-1, -1}, {1, 1}},
+    mln_map_invalidate_source_tiles(
+      map, missing,
+      &(mln_source_tile_selection){
+        .size = sizeof(mln_source_tile_selection),
+        .kind = MLN_SOURCE_TILE_SELECTION_KIND_TILE,
+        .data.tile = root_tile
+      },
       &completion.descriptor, NULL
     )
   );
   MLN_TEST_AWAIT_COMMAND(
     MLN_STATUS_INVALID_ARGUMENT,
-    mln_map_clear_source_tiles(map, builtin, &completion.descriptor, NULL)
+    mln_map_invalidate_source_tiles(
+      map, builtin,
+      &(mln_source_tile_selection){
+        .size = sizeof(mln_source_tile_selection),
+        .kind = MLN_SOURCE_TILE_SELECTION_KIND_TILE,
+        .data.tile = root_tile
+      },
+      &completion.descriptor, NULL
+    )
+  );
+  MLN_TEST_AWAIT_COMMAND(
+    MLN_STATUS_INVALID_ARGUMENT,
+    mln_map_invalidate_source_tiles(
+      map, builtin,
+      &(mln_source_tile_selection){
+        .size = sizeof(mln_source_tile_selection),
+        .kind = MLN_SOURCE_TILE_SELECTION_KIND_REGION,
+        .data.region = (mln_lat_lng_bounds){{-1, -1}, {1, 1}}
+      },
+      &completion.descriptor, NULL
+    )
+  );
+  MLN_TEST_AWAIT_COMMAND(
+    MLN_STATUS_INVALID_ARGUMENT, mln_map_invalidate_source_tiles(
+                                   map, builtin,
+                                   &(mln_source_tile_selection){
+                                     .size = sizeof(mln_source_tile_selection),
+                                     .kind = MLN_SOURCE_TILE_SELECTION_KIND_ALL
+                                   },
+                                   &completion.descriptor, NULL
+                                 )
   );
 
   mln_test_destroy_map(map);
@@ -925,7 +991,7 @@ static void plugin_sources_take_and_validate_every_option(void) {
     .release_user_data = probe_release,
   };
   mln_registry_builder builder = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
+  MLN_TEST_OK(mln_registry_builder_create(false, &builder, NULL));
 
   mln_plugin_source_type_options options =
     every_source_option("test.every-option");
@@ -1088,8 +1154,7 @@ static bool one_feature_at_point(void* context) {
 static void a_geometry_tile_is_cut_in_the_maps_registered_projection(void) {
   mln_registry_builder builder = MLN_HANDLE_NULL;
   mln_registry registry = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
-  MLN_TEST_OK(mln_registry_builder_register_builtins(builder, NULL));
+  MLN_TEST_OK(mln_registry_builder_create(true, &builder, NULL));
   const mln_plugin_source_type_options options = {
     .size = sizeof(mln_plugin_source_type_options),
     .name = MLN_BUFFER_LITERAL("test.clipped-box"),
@@ -1144,8 +1209,8 @@ static void a_geometry_tile_is_cut_in_the_maps_registered_projection(void) {
     mln_map_projection_create(map, NULL, &projection, MLN_TEST_DIAGNOSTIC),
     mln_test_last_error()
   );
-  MLN_TEST_OK(mln_map_projection_pixel_for_lat_lng(
-    projection, (mln_lat_lng){.latitude = 30.0, .longitude = 10.0},
+  MLN_TEST_OK(mln_map_projection_pixels_for_lat_lngs(
+    projection, &(mln_lat_lng){.latitude = 30.0, .longitude = 10.0}, 1,
     &target.point, NULL
   ));
   mln_handle_dispose(projection, NULL);

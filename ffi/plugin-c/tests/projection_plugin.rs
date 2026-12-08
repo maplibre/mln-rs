@@ -83,8 +83,7 @@ impl ProjectionPlugin for InvalidNameProjection {
 fn projection_plugins_round_trip_panic_safely_and_drop_cleanly_over_c_plugin_abi() {
     let dropped = Arc::new(AtomicBool::new(false));
 
-    let mut builder = RegistryBuilder::new().expect("builder");
-    builder.register_builtins().expect("builtins");
+    let mut builder = RegistryBuilder::with_builtins().expect("builder");
     builder.register_projection(Epsg3413Plugin::new()).expect("EPSG:3413");
     builder.register_projection(Epsg4326Plugin::new()).expect("EPSG:4326");
     builder.register_projection(PlanarPlugin::new(200.0, 100.0).meters_per_unit(0.3048)).expect("planar");
@@ -169,8 +168,7 @@ fn source_plugin_receives_registered_projection_name_and_tile_bounds() {
     let fetches = Arc::new(Mutex::new(Vec::new()));
     let dropped = Arc::new(AtomicBool::new(false));
 
-    let mut builder = RegistryBuilder::new().expect("builder");
-    builder.register_builtins().expect("builtins");
+    let mut builder = RegistryBuilder::with_builtins().expect("builder");
     builder.register_projection(TrackedIdentity { dropped }).expect("tracked");
     builder.register_source(RecordingSource { fetches: Arc::clone(&fetches) }).expect("source");
     let registry = builder.build().expect("build");

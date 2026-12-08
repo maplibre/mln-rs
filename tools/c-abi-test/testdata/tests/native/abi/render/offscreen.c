@@ -83,7 +83,7 @@ static void render_red_frame(
 }
 
 static mln_map create_static_red_map(mln_runtime runtime) {
-  mln_map_options map_options = mln_test_map_options();
+  mln_map_create_options map_options = mln_test_map_options();
   map_options.initial_extent.width =
     offscreen_target().data.offscreen.logical_size.width;
   map_options.initial_extent.height =

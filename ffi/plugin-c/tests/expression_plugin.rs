@@ -134,8 +134,7 @@ fn expression_plugins_round_trip_and_drop_cleanly_over_c_plugin_abi() {
     let calls = Arc::new(AtomicUsize::new(0));
     let dropped = Arc::new(AtomicBool::new(false));
 
-    let mut builder = RegistryBuilder::new().expect("builder");
-    builder.register_builtins().expect("builtins");
+    let mut builder = RegistryBuilder::with_builtins().expect("builder");
     builder
         .register_expression(ScalePlugin { calls: Arc::clone(&calls), dropped: Arc::clone(&dropped) })
         .expect("scale");

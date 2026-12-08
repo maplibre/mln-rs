@@ -110,16 +110,16 @@ bool mln_test_park_map_worker_in_query(mln_map map, mln_test_gate* gate);
 mln_status mln_test_runtime_release(mln_runtime runtime);
 // Map options with a 256 by 256 initial extent at one device pixel per UI
 // pixel, the extent the cases assume unless they set their own.
-mln_map_options mln_test_map_options(void);
+mln_map_create_options mln_test_map_options(void);
 mln_map mln_test_create_map(mln_runtime runtime);
 // mln_test_create_map() with mln_test_empty_style_json loaded, for a case
 // that edits the style, which a map accepts only once a style has loaded.
 mln_map mln_test_create_styled_map(mln_runtime runtime);
 mln_map mln_test_create_map_with_options(
-  mln_runtime runtime, const mln_map_options* options
+  mln_runtime runtime, const mln_map_create_options* options
 );
 mln_status mln_test_map_create_status(
-  mln_runtime runtime, const mln_map_options* options, mln_map* out_map
+  mln_runtime runtime, const mln_map_create_options* options, mln_map* out_map
 );
 // Releases the map and waits for its release completion, after which the map's
 // callbacks have released their user data.

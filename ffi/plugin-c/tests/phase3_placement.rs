@@ -108,8 +108,7 @@ impl LayerInstance for PlacingInstance {
 #[test]
 fn phase3_c_plugin_placement_and_query() {
     let probe = Arc::new(Mutex::new(Probe::default()));
-    let mut builder = RegistryBuilder::new().expect("registry builder");
-    builder.register_builtins().expect("register builtins");
+    let mut builder = RegistryBuilder::with_builtins().expect("registry builder");
     builder.register_layer(PlacingPlugin { probe: Arc::clone(&probe) }).expect("register placing plugin");
     let registry = builder.build().expect("build registry");
 
@@ -177,8 +176,7 @@ fn phase3_c_plugin_placement_and_query() {
 #[test]
 fn phase3_c_plugin_interleaves_with_builtin_symbol_layer() {
     let probe = Arc::new(Mutex::new(Probe::default()));
-    let mut builder = RegistryBuilder::new().expect("registry builder");
-    builder.register_builtins().expect("register builtins");
+    let mut builder = RegistryBuilder::with_builtins().expect("registry builder");
     builder.register_layer(PlacingPlugin { probe: Arc::clone(&probe) }).expect("register placing plugin");
     let registry = builder.build().expect("build registry");
 

@@ -168,17 +168,14 @@ typedef struct mln_style_expression_info {
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `expression` isn't a valid expression, or
  *   its result can't have the expected type.
+ *
+ * Lifetimes:
+ * `out_info` may be null when you don't need what the result depends on.
  */
 MLN_API mln_status mln_style_expression_create(
   mln_buffer_view expression MLN_BINDING("encoding=json"),
   const mln_style_expression_options* options MLN_BINDING("nullable=true"),
   mln_style_expression* out_expression MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/** Reads what a style expression's result depends on. */
-MLN_API mln_status mln_style_expression_get_info(
-  mln_style_expression expression,
   mln_style_expression_info* out_info MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;

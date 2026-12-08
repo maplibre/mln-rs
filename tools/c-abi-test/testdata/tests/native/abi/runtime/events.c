@@ -22,8 +22,8 @@ static void options_reject_unknown_event_mask_bits(void) {
   const uint64_t unknown = UINT64_C(1) << 40U;
 
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map_options map_options = mln_test_map_options();
-  map_options.fields |= MLN_MAP_OPTION_EVENT_MASK;
+  mln_map_create_options map_options = mln_test_map_options();
+  map_options.fields |= MLN_MAP_CREATE_OPTION_EVENT_MASK;
   map_options.event_mask = MLN_RUNTIME_EVENT_FLAG_ALL | unknown;
   mln_map bad_map = MLN_HANDLE_NULL;
   MLN_TEST_INVALID(mln_test_map_create_status(runtime, &map_options, &bad_map));
@@ -41,14 +41,14 @@ static void options_reject_unknown_event_mask_bits(void) {
 // unread. A present mask of zero selects none.
 static void options_without_an_event_mask_select_every_event(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map_options map_options = mln_test_map_options();
+  mln_map_create_options map_options = mln_test_map_options();
   map_options.event_mask = UINT64_C(1) << 40U;
   mln_map every = mln_test_create_map_with_options(runtime, &map_options);
   uint64_t mask = 0;
   MLN_TEST_OK(mln_test_map_get_event_mask(every, &mask));
   TEST_ASSERT_EQUAL_UINT64(MLN_RUNTIME_EVENT_FLAG_ALL, mask);
 
-  map_options.fields = MLN_MAP_OPTION_EVENT_MASK;
+  map_options.fields = MLN_MAP_CREATE_OPTION_EVENT_MASK;
   map_options.event_mask = MLN_RUNTIME_EVENT_FLAG_NONE;
   mln_map none = mln_test_create_map_with_options(runtime, &map_options);
   MLN_TEST_OK(mln_test_map_get_event_mask(none, &mask));

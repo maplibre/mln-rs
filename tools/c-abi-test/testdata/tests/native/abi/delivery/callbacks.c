@@ -124,8 +124,7 @@ static void a_plugin_source_runs_its_fetches_and_cancels_then_its_release(
 
   mln_registry_builder builder = MLN_HANDLE_NULL;
   mln_registry registry = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
-  MLN_TEST_OK(mln_registry_builder_register_builtins(builder, NULL));
+  MLN_TEST_OK(mln_registry_builder_create(true, &builder, NULL));
 
   // A queue does not stand in for fetch_tile.
   const mln_plugin_source_type_options refused_options = {
@@ -191,8 +190,14 @@ static void a_plugin_source_runs_its_fetches_and_cancels_then_its_release(
   TEST_ASSERT_EQUAL_PTR(&token, mln_test_call_at(0)->user_data);
   TEST_ASSERT_EQUAL_UINT32(root_tile.z, seen_tiles[0].z);
 
-  MLN_TEST_AWAIT_OK(mln_map_invalidate_source_tile(
-    map, MLN_BUFFER_LITERAL("queued"), root_tile, &completion.descriptor, NULL
+  MLN_TEST_AWAIT_OK(mln_map_invalidate_source_tiles(
+    map, MLN_BUFFER_LITERAL("queued"),
+    &(mln_source_tile_selection){
+      .size = sizeof(mln_source_tile_selection),
+      .kind = MLN_SOURCE_TILE_SELECTION_KIND_TILE,
+      .data.tile = root_tile
+    },
+    &completion.descriptor, NULL
   ));
   queued_source refetched = {.queue = queue.handle, .fetches = 2, .cancels = 1};
   TEST_ASSERT_TRUE(mln_test_style_render_until(
@@ -202,8 +207,14 @@ static void a_plugin_source_runs_its_fetches_and_cancels_then_its_release(
   // The cancel that this invalidation queues runs before the final release.
   MLN_TEST_OK(mln_delivery_queue_dispatch(queue.handle, NULL));
   const int wakes = atomic_load(&queue.wakes);
-  MLN_TEST_AWAIT_OK(mln_map_invalidate_source_tile(
-    map, MLN_BUFFER_LITERAL("queued"), root_tile, &completion.descriptor, NULL
+  MLN_TEST_AWAIT_OK(mln_map_invalidate_source_tiles(
+    map, MLN_BUFFER_LITERAL("queued"),
+    &(mln_source_tile_selection){
+      .size = sizeof(mln_source_tile_selection),
+      .kind = MLN_SOURCE_TILE_SELECTION_KIND_TILE,
+      .data.tile = root_tile
+    },
+    &completion.descriptor, NULL
   ));
   TEST_ASSERT_TRUE(mln_test_wait_for_count(&queue.wakes, wakes + 1));
   mln_test_render_fixture_destroy(&fixture);

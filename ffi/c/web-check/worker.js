@@ -812,7 +812,7 @@ async function showPluginSourceAndLayer() {
   {
     view().setBigUint64(outHandle, 0n, true);
     check(
-      wasm.mln_registry_builder_create(outHandle, prepare()),
+      wasm.mln_registry_builder_create(0, outHandle, prepare()),
       "plugin error check: mln_registry_builder_create",
     );
     const errBuilder = view().getBigUint64(outHandle, true);
@@ -943,14 +943,10 @@ async function showPluginSourceAndLayer() {
 
   view().setBigUint64(outHandle, 0n, true);
   check(
-    wasm.mln_registry_builder_create(outHandle, prepare()),
+    wasm.mln_registry_builder_create(1, outHandle, prepare()),
     "plugin: mln_registry_builder_create",
   );
   const builder = view().getBigUint64(outHandle, true);
-  check(
-    wasm.mln_registry_builder_register_builtins(builder, prepare()),
-    "plugin: mln_registry_builder_register_builtins",
-  );
   check(
     wasm.mln_registry_builder_register_source_type(
       builder,

@@ -315,8 +315,8 @@ static void maintenance_waits_behind_a_demand_for_map_commands(void) {
   );
   // No transition has this ID, so cancelling it publishes no update.
   mln_test_completion cancelled = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_cancel_camera_transitions_with_id(
-    map, 1, &cancelled.descriptor, NULL
+  MLN_TEST_OK(mln_map_cancel_camera_transitions(
+    map, &(const uint64_t){1}, &cancelled.descriptor, NULL
   ));
   maintenance_probe probe = {.map = fixture.map};
   atomic_init(&probe.completed, false);
@@ -926,7 +926,7 @@ static void parent_first_disposal_retires_a_native_render_attachment(void) {
   };
   MLN_TEST_OK(mln_test_set_resource_provider(runtime, &provider));
   mln_map map = MLN_HANDLE_NULL;
-  const mln_map_options map_options = mln_test_map_options();
+  const mln_map_create_options map_options = mln_test_map_options();
   MLN_TEST_OK(mln_test_map_create_status(runtime, &map_options, &map));
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_borrowed(map, &fixture));
@@ -1280,7 +1280,7 @@ static void a_released_caller_driven_session_is_abandoned_when_its_map_releases(
   if (TEST_PROTECT()) {
     mln_runtime runtime = mln_test_create_runtime();
     mln_map map = MLN_HANDLE_NULL;
-    const mln_map_options map_options = mln_test_map_options();
+    const mln_map_create_options map_options = mln_test_map_options();
     MLN_TEST_OK(mln_test_map_create_status(runtime, &map_options, &map));
     mln_test_render_fixture fixture = {0};
     attach_caller_driven_with_warnings(map, &fixture);

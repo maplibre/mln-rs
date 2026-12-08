@@ -100,7 +100,14 @@ static void the_host_completes_a_dispatched_request_later(void) {
   MLN_TEST_OK(mln_resource_request_complete(handle, &response, NULL));
   // Completion consumed the handle, so no later call reaches the request and
   // releasing it does nothing.
-  MLN_TEST_INVALID_STATE(mln_resource_request_pass_through(handle, NULL));
+  MLN_TEST_INVALID_STATE(mln_resource_request_complete(
+    handle,
+    &(mln_resource_response){
+      .size = sizeof(mln_resource_response),
+      .status = MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH
+    },
+    NULL
+  ));
   mln_handle_dispose(handle, NULL);
   TEST_ASSERT_TRUE(mln_test_await_style_loaded(runtime, map));
 
@@ -207,7 +214,14 @@ static void a_request_cancelled_before_dispatch_reports_it(void) {
   );
   TEST_ASSERT_TRUE(cancelled);
   // Passing a cancelled request through fails and still ends the handle.
-  MLN_TEST_INVALID_STATE(mln_resource_request_pass_through(handle, NULL));
+  MLN_TEST_INVALID_STATE(mln_resource_request_complete(
+    handle,
+    &(mln_resource_response){
+      .size = sizeof(mln_resource_response),
+      .status = MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH
+    },
+    NULL
+  ));
   MLN_TEST_INVALID_STATE(
     mln_resource_request_is_cancelled(handle, &cancelled, NULL)
   );
@@ -533,14 +547,35 @@ static void a_dispatched_request_can_pass_through_once(void) {
   TEST_ASSERT_EQUAL_INT(
     0, mln_test_http_server_requests(server, "/rewritten.json")
   );
-  MLN_TEST_OK(mln_resource_request_pass_through(handle, NULL));
-  MLN_TEST_INVALID_STATE(mln_resource_request_pass_through(handle, NULL));
+  MLN_TEST_OK(mln_resource_request_complete(
+    handle,
+    &(mln_resource_response){
+      .size = sizeof(mln_resource_response),
+      .status = MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH
+    },
+    NULL
+  ));
+  MLN_TEST_INVALID_STATE(mln_resource_request_complete(
+    handle,
+    &(mln_resource_response){
+      .size = sizeof(mln_resource_response),
+      .status = MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH
+    },
+    NULL
+  ));
   const mln_resource_response response = style_response();
   MLN_TEST_INVALID_STATE(
     mln_resource_request_complete(handle, &response, NULL)
   );
   mln_handle_dispose(handle, NULL);
-  MLN_TEST_INVALID_STATE(mln_resource_request_pass_through(handle, NULL));
+  MLN_TEST_INVALID_STATE(mln_resource_request_complete(
+    handle,
+    &(mln_resource_response){
+      .size = sizeof(mln_resource_response),
+      .status = MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH
+    },
+    NULL
+  ));
   TEST_ASSERT_TRUE(mln_test_await_style_loaded(runtime, map));
   TEST_ASSERT_EQUAL_INT(
     1, mln_test_http_server_requests(server, "/rewritten.json")

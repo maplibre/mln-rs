@@ -82,19 +82,6 @@ MLN_API mln_status mln_map_projection_set_camera(
 ) MLN_NOEXCEPT;
 
 /**
- * Finds the screen point of a coordinate.
- *
- * The point is in the copy of the world nearest the camera's center. On a
- * globe, a coordinate on the far side also gets a point;
- * mln_map_projection_is_location_occluded() says whether the globe hides it.
- */
-MLN_API mln_status mln_map_projection_pixel_for_lat_lng(
-  mln_map_projection projection, mln_lat_lng coordinate,
-  mln_screen_point* out_point MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
  * Reports whether the globe hides a coordinate from the camera.
  *
  * Mercator hides nothing, so this reports false unless the view's style
@@ -107,31 +94,11 @@ MLN_API mln_status mln_map_projection_is_location_occluded(
 ) MLN_NOEXCEPT;
 
 /**
- * Finds the coordinate at a screen point.
+ * Finds the screen points of coordinates.
  *
- * The longitude stays between -180 and 180.
- */
-MLN_API mln_status mln_map_projection_lat_lng_for_pixel(
-  mln_map_projection projection, mln_screen_point point,
-  mln_lat_lng* out_coordinate MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Finds the coordinate at a screen point, without wrapping its longitude.
- *
- * The longitude can fall outside -180 to 180, to show which copy of the world
- * the point is in.
- */
-MLN_API mln_status mln_map_projection_lat_lng_for_pixel_unwrapped(
-  mln_map_projection projection, mln_screen_point point,
-  mln_lat_lng* out_coordinate MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Finds the screen points of several coordinates, as
- * mln_map_projection_pixel_for_lat_lng() does.
+ * Each point is in the copy of the world nearest the camera's center. On a
+ * globe, a coordinate on the far side also gets a point;
+ * mln_map_projection_is_location_occluded() says whether the globe hides it.
  *
  * Lifetimes:
  * `out_points` must have room for `coordinate_count` points.
@@ -146,8 +113,11 @@ MLN_API mln_status mln_map_projection_pixels_for_lat_lngs(
 ) MLN_NOEXCEPT;
 
 /**
- * Finds the coordinates at several screen points, as
- * mln_map_projection_lat_lng_for_pixel() does.
+ * Finds the coordinates at screen points.
+ *
+ * When `wrapped` is true, each longitude stays between -180 and 180. When it's
+ * false, a longitude can fall outside that range, to show which copy of the
+ * world the point is in.
  *
  * Lifetimes:
  * `out_coordinates` must have room for `point_count` coordinates.
@@ -155,22 +125,7 @@ MLN_API mln_status mln_map_projection_pixels_for_lat_lngs(
 MLN_API mln_status mln_map_projection_lat_lngs_for_pixels(
   mln_map_projection projection,
   const mln_screen_point* points MLN_BINDING("length=point_count"),
-  size_t point_count,
-  mln_lat_lng* out_coordinates MLN_BINDING("direction=out;length=point_count"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Finds the coordinates at several screen points, as
- * mln_map_projection_lat_lng_for_pixel_unwrapped() does.
- *
- * Lifetimes:
- * `out_coordinates` must have room for `point_count` coordinates.
- */
-MLN_API mln_status mln_map_projection_lat_lngs_for_pixels_unwrapped(
-  mln_map_projection projection,
-  const mln_screen_point* points MLN_BINDING("length=point_count"),
-  size_t point_count,
+  size_t point_count, bool wrapped,
   mln_lat_lng* out_coordinates MLN_BINDING("direction=out;length=point_count"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;

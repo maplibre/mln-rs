@@ -156,9 +156,12 @@ fn build_c_abi_registry() -> PluginRegistry {
     const MODULE_KIND_ENTRY_POINT: u32 = 2;
 
     unsafe extern "C" {
-        fn mln_registry_builder_create(out_builder: *mut u64, out_diagnostic: *mut Diagnostic) -> Status;
+        fn mln_registry_builder_create(
+            include_builtins: bool,
+            out_builder: *mut u64,
+            out_diagnostic: *mut Diagnostic,
+        ) -> Status;
         fn mln_handle_dispose(handle: u64, out_diagnostic: *mut Diagnostic) -> Status;
-        fn mln_registry_builder_register_builtins(builder: u64, out_diagnostic: *mut Diagnostic) -> Status;
         fn mln_registry_builder_load_plugin(
             builder: u64,
             plugin: *const PluginModule,
@@ -188,9 +191,7 @@ fn build_c_abi_registry() -> PluginRegistry {
     let mut diag = Diagnostic::new();
     let mut builder = 0u64;
     // SAFETY: `builder` starts at 0 and `diag` is valid for writes.
-    assert_eq!(unsafe { mln_registry_builder_create(&raw mut builder, &raw mut diag) }, STATUS_OK);
-    // SAFETY: `builder` is live.
-    assert_eq!(unsafe { mln_registry_builder_register_builtins(builder, &raw mut diag) }, STATUS_OK);
+    assert_eq!(unsafe { mln_registry_builder_create(true, &raw mut builder, &raw mut diag) }, STATUS_OK);
 
     let module = PluginModule {
         size: size_of::<PluginModule>() as u32,

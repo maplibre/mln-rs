@@ -209,8 +209,7 @@ impl LayerInstance for Phase1Instance {
 fn phase1_c_plugin_abi_surface() {
     let probe = Arc::new(Mutex::new(Probe::default()));
 
-    let mut builder = RegistryBuilder::new().expect("registry builder");
-    builder.register_builtins().expect("register builtins");
+    let mut builder = RegistryBuilder::with_builtins().expect("registry builder");
     builder.register_layer(Phase1Plugin { probe: Arc::clone(&probe) }).expect("register phase1 plugin");
     let registry = builder.build().expect("build registry");
 

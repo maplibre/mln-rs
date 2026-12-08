@@ -67,22 +67,22 @@ static mln_map_snapshot read_snapshot(mln_map map) {
 // A static map over the level terrain, with its center clamped to the ground
 // or not, and the terrain options its creation takes.
 static mln_map create_terrain_map(mln_runtime runtime, bool clamped) {
-  mln_map_options options = mln_test_map_options();
+  mln_map_create_options options = mln_test_map_options();
   options.initial_extent =
     (mln_logical_extent){.width = 64, .height = 64, .scale_factor = 1.0};
   options.map_mode = MLN_MAP_MODE_STATIC;
-  options.fields |= MLN_MAP_OPTION_TERRAIN_SKIRT_LENGTH |
-                    MLN_MAP_OPTION_TERRAIN_DRAPE_MEMORY_LIMIT;
+  options.fields |= MLN_MAP_CREATE_OPTION_TERRAIN_SKIRT_LENGTH |
+                    MLN_MAP_CREATE_OPTION_TERRAIN_DRAPE_MEMORY_LIMIT;
   options.terrain_skirt_length = MLN_TERRAIN_SKIRT_LENGTH_NONE;
   options.terrain_drape_memory_limit = UINT64_C(16) << 20;
   mln_map map = mln_test_create_map_with_options(runtime, &options);
-  const mln_map_viewport_options viewport = {
-    .size = sizeof(mln_map_viewport_options),
-    .fields = MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND,
+  const mln_map_options viewport = {
+    .size = sizeof(mln_map_options),
+    .fields = MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND,
     .center_clamped_to_ground = clamped,
   };
   MLN_TEST_AWAIT_OK(
-    mln_map_set_viewport_options(map, &viewport, &completion.descriptor, NULL)
+    mln_map_set_options(map, &viewport, &completion.descriptor, NULL)
   );
   TEST_ASSERT_EQUAL(
     clamped, read_snapshot(map).view.viewport.center_clamped_to_ground
@@ -122,25 +122,25 @@ static void a_maps_projection_meets_and_reads_the_drawn_ground(void) {
   const mln_screen_point below = {.x = 32.0, .y = 56.0};
   mln_lat_lng on_ground = {0};
   mln_lat_lng at_sea_level = {0};
-  MLN_TEST_OK(
-    mln_map_projection_lat_lng_for_pixel(projection, below, &on_ground, NULL)
-  );
-  MLN_TEST_OK(
-    mln_map_projection_lat_lng_for_pixel(flat, below, &at_sea_level, NULL)
-  );
+  MLN_TEST_OK(mln_map_projection_lat_lngs_for_pixels(
+    projection, &below, 1, true, &on_ground, NULL
+  ));
+  MLN_TEST_OK(mln_map_projection_lat_lngs_for_pixels(
+    flat, &below, 1, true, &at_sea_level, NULL
+  ));
   TEST_ASSERT_TRUE(at_sea_level.latitude - on_ground.latitude > 1e-3);
   mln_screen_point back = {0};
-  MLN_TEST_OK(
-    mln_map_projection_pixel_for_lat_lng(projection, on_ground, &back, NULL)
-  );
+  MLN_TEST_OK(mln_map_projection_pixels_for_lat_lngs(
+    projection, &on_ground, 1, &back, NULL
+  ));
   TEST_ASSERT_DOUBLE_WITHIN(0.01, below.x, back.x);
   TEST_ASSERT_DOUBLE_WITHIN(0.01, below.y, back.y);
 
   const mln_map_projection of_view = create_projection(map, &snapshot.view);
   mln_lat_lng from_view = {0};
-  MLN_TEST_OK(
-    mln_map_projection_lat_lng_for_pixel(of_view, below, &from_view, NULL)
-  );
+  MLN_TEST_OK(mln_map_projection_lat_lngs_for_pixels(
+    of_view, &below, 1, true, &from_view, NULL
+  ));
   TEST_ASSERT_DOUBLE_WITHIN(1e-9, on_ground.latitude, from_view.latitude);
   TEST_ASSERT_DOUBLE_WITHIN(1e-9, on_ground.longitude, from_view.longitude);
   TEST_ASSERT_DOUBLE_WITHIN(
@@ -178,8 +178,8 @@ static void a_clamped_center_stands_on_the_drawn_ground(void) {
 
 static void a_map_rejects_an_unknown_terrain_skirt_length(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map_options options = mln_test_map_options();
-  options.fields |= MLN_MAP_OPTION_TERRAIN_SKIRT_LENGTH;
+  mln_map_create_options options = mln_test_map_options();
+  options.fields |= MLN_MAP_CREATE_OPTION_TERRAIN_SKIRT_LENGTH;
   options.terrain_skirt_length = 9;
   mln_map map = MLN_HANDLE_NULL;
   TEST_ASSERT_EQUAL_INT(

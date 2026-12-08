@@ -385,48 +385,48 @@ MLN_API mln_status mln_tile_request_deliver(
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
-/**
- * Makes a plugin source ask for a tile again when the map needs it.
- *
- * `tile_id` uses the source's configured `scheme`.
- *
- * Completes with:
- * - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
- * - MLN_STATUS_INVALID_ARGUMENT when `tile_id` is out of range or the source
- *   named `source_id` is not a plugin source.
- */
-MLN_BINDING("execution=command")
-MLN_API mln_status mln_map_invalidate_source_tile(
-  mln_map map, mln_buffer_view source_id, mln_canonical_tile_id tile_id,
-  const mln_completion* completion, mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
+/** The kind of an mln_source_tile_selection. */
+typedef enum mln_source_tile_selection_kind : uint32_t {
+  /** Every live and cached tile of the source. */
+  MLN_SOURCE_TILE_SELECTION_KIND_ALL = 1,
+  /** One tile, in the source's configured `scheme`. */
+  MLN_SOURCE_TILE_SELECTION_KIND_TILE = 2,
+  /** The tiles that intersect a rectangle of coordinates. */
+  MLN_SOURCE_TILE_SELECTION_KIND_REGION = 3,
+} mln_source_tile_selection_kind;
+
+/** The tile or region of each kind of tile selection that names one. */
+typedef union mln_source_tile_selection_data {
+  mln_canonical_tile_id tile
+    MLN_BINDING("variant=MLN_SOURCE_TILE_SELECTION_KIND_TILE");
+  mln_lat_lng_bounds region
+    MLN_BINDING("variant=MLN_SOURCE_TILE_SELECTION_KIND_REGION");
+} mln_source_tile_selection_data;
+
+/** The tiles of a plugin source, for mln_map_invalidate_source_tiles(). */
+typedef struct mln_source_tile_selection {
+  uint32_t size;
+  mln_source_tile_selection_kind kind MLN_BINDING("required=true");
+  mln_source_tile_selection_data data
+    MLN_BINDING("tag=kind;empty_variant=MLN_SOURCE_TILE_SELECTION_KIND_ALL");
+} mln_source_tile_selection;
 
 /**
- * Makes a plugin source ask again for the tiles intersecting `bounds` that the
- * map still needs.
+ * Makes a plugin source load tiles anew.
+ *
+ * MLN_SOURCE_TILE_SELECTION_KIND_ALL clears every live and cached tile of the
+ * source, so they load anew. A tile or region makes the source ask again for
+ * the tiles it selects that the map still needs.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
- * - MLN_STATUS_INVALID_ARGUMENT when `bounds` is invalid or the source named
- *   `source_id` is not a plugin source.
+ * - MLN_STATUS_INVALID_ARGUMENT when the tile is out of range, the region is
+ *   invalid, or the source named `source_id` is not a plugin source.
  */
 MLN_BINDING("execution=command")
-MLN_API mln_status mln_map_invalidate_source_region(
-  mln_map map, mln_buffer_view source_id, mln_lat_lng_bounds bounds,
-  const mln_completion* completion, mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Clears all live and cached tiles of a plugin source so they load anew.
- *
- * Completes with:
- * - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
- * - MLN_STATUS_INVALID_ARGUMENT when the source named `source_id` is not a
- *   plugin source.
- */
-MLN_BINDING("execution=command")
-MLN_API mln_status mln_map_clear_source_tiles(
-  mln_map map, mln_buffer_view source_id, const mln_completion* completion,
+MLN_API mln_status mln_map_invalidate_source_tiles(
+  mln_map map, mln_buffer_view source_id,
+  const mln_source_tile_selection* tiles, const mln_completion* completion,
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 

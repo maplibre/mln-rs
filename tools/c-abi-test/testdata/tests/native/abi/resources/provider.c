@@ -120,7 +120,14 @@ static void resource_provider_registration_releases_owned_state(void) {
 
 static void custom_provider_request_handles_reject_raw_null_handles(void) {
   mln_handle_dispose(MLN_HANDLE_NULL, NULL);
-  MLN_TEST_INVALID(mln_resource_request_pass_through(MLN_HANDLE_NULL, NULL));
+  MLN_TEST_INVALID(mln_resource_request_complete(
+    MLN_HANDLE_NULL,
+    &(mln_resource_response){
+      .size = sizeof(mln_resource_response),
+      .status = MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH
+    },
+    NULL
+  ));
   const mln_resource_response response =
     mln_test_text_response(inline_style_json);
   bool cancelled = false;
@@ -332,7 +339,15 @@ static void complete_inline(
     return;
   }
   atomic_store(
-    &completed_handle_reuse, mln_resource_request_pass_through(handle, NULL)
+    &completed_handle_reuse,
+    mln_resource_request_complete(
+      handle,
+      &(mln_resource_response){
+        .size = sizeof(mln_resource_response),
+        .status = MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH
+      },
+      NULL
+    )
   );
 }
 
@@ -366,7 +381,7 @@ static void a_released_request_does_not_hold_its_runtime_open(void) {
   };
   MLN_TEST_OK(mln_test_set_resource_provider(runtime, &provider));
   mln_map map = MLN_HANDLE_NULL;
-  const mln_map_options map_options = mln_test_map_options();
+  const mln_map_create_options map_options = mln_test_map_options();
   MLN_TEST_OK(mln_test_map_create_status(runtime, &map_options, &map));
   MLN_TEST_OK(
     mln_test_map_set_style_url(map, "custom://dropped-request-style.json")
@@ -767,7 +782,7 @@ static void a_tile_answer_decides_whether_the_map_renders(void) {
     mln_test_provider* provider = mln_test_provider_create(resources, 1);
     mln_runtime runtime = mln_test_create_runtime();
     mln_test_provider_install(runtime, provider);
-    mln_map_options options = mln_test_map_options();
+    mln_map_create_options options = mln_test_map_options();
     options.initial_extent =
       (mln_logical_extent){.width = 64, .height = 64, .scale_factor = 1.0};
     options.map_mode = MLN_MAP_MODE_STATIC;
@@ -966,7 +981,16 @@ static void hand_back_inline(
 ) {
   (void)request;
   atomic_int* status = user_data;
-  atomic_store(status, mln_resource_request_pass_through(handle, NULL));
+  atomic_store(
+    status, mln_resource_request_complete(
+              handle,
+              &(mln_resource_response){
+                .size = sizeof(mln_resource_response),
+                .status = MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH
+              },
+              NULL
+            )
+  );
 }
 
 static void a_callback_request_can_pass_through_inline_or_later(void) {
@@ -1005,7 +1029,14 @@ static void a_callback_request_can_pass_through_inline_or_later(void) {
         "the provider to claim the request"
       ));
       const mln_resource_request handle = atomic_load(&probe.handle);
-      MLN_TEST_OK(mln_resource_request_pass_through(handle, NULL));
+      MLN_TEST_OK(mln_resource_request_complete(
+        handle,
+        &(mln_resource_response){
+          .size = sizeof(mln_resource_response),
+          .status = MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH
+        },
+        NULL
+      ));
     }
     TEST_ASSERT_TRUE(mln_test_await_style_loaded(runtime, map));
     if (mode == 0) MLN_TEST_STATUS(MLN_STATUS_OK, atomic_load(&status));

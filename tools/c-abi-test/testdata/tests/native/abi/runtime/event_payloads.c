@@ -642,7 +642,7 @@ static void camera_events_carry_their_change_mode(void) {
   );
   // Stopping the animation ends it with an animated change.
   MLN_TEST_AWAIT_OK(
-    mln_map_cancel_camera_transitions(map, &completion.descriptor, NULL)
+    mln_map_cancel_camera_transitions(map, NULL, &completion.descriptor, NULL)
   );
   log_drain(runtime, log);
   const size_t ease_did =
@@ -739,11 +739,11 @@ static void rendering_a_style_to_idle_reports_its_lifecycle(void) {
 }
 
 static mln_map create_static_map(mln_runtime runtime, uint64_t event_mask) {
-  mln_map_options options = mln_test_map_options();
+  mln_map_create_options options = mln_test_map_options();
   options.map_mode = MLN_MAP_MODE_STATIC;
   options.initial_extent.width = 64;
   options.initial_extent.height = 64;
-  options.fields |= MLN_MAP_OPTION_EVENT_MASK;
+  options.fields |= MLN_MAP_CREATE_OPTION_EVENT_MASK;
   options.event_mask = event_mask;
   return mln_test_create_map_with_options(runtime, &options);
 }
@@ -1034,17 +1034,14 @@ static void an_observed_offline_download_reports_status_and_errors(void) {
 
   const mln_offline_region_definition definition = {
     .size = sizeof(mln_offline_region_definition),
+    .style_url = mln_buffer_view_from_cstr(offline_style_url),
+    .min_zoom = 0.0,
+    .max_zoom = 1.0,
+    .pixel_ratio = 1.0F,
     .type = MLN_OFFLINE_REGION_DEFINITION_TILE_PYRAMID,
-    .data.tile_pyramid = {
-      .style_url = mln_buffer_view_from_cstr(offline_style_url),
-      .bounds =
-        {
-          .southwest = {.latitude = 1.0, .longitude = 2.0},
-          .northeast = {.latitude = 3.0, .longitude = 4.0},
-        },
-      .min_zoom = 0.0,
-      .max_zoom = 1.0,
-      .pixel_ratio = 1.0F,
+    .shape.bounds = {
+      .southwest = {.latitude = 1.0, .longitude = 2.0},
+      .northeast = {.latitude = 3.0, .longitude = 4.0},
     },
   };
   mln_test_completion create =
@@ -1058,12 +1055,22 @@ static void an_observed_offline_download_reports_status_and_errors(void) {
   mln_test_drain_all(runtime);
   log_reset(&scenario_log);
 
-  MLN_TEST_AWAIT_OK(mln_runtime_set_offline_region_observed(
-    runtime, info.id, MLN_RUNTIME_EVENT_FLAG_ALL_RUNTIME_EVENTS,
+  MLN_TEST_AWAIT_OK(mln_runtime_update_offline_region(
+    runtime, info.id,
+    &(mln_offline_region_update){
+      .size = sizeof(mln_offline_region_update),
+      .fields = MLN_OFFLINE_REGION_UPDATE_OBSERVED_EVENTS,
+      .observed_events = MLN_RUNTIME_EVENT_FLAG_ALL_RUNTIME_EVENTS
+    },
     &completion.descriptor, NULL
   ));
-  MLN_TEST_AWAIT_OK(mln_runtime_set_offline_region_download_state(
-    runtime, info.id, MLN_OFFLINE_REGION_DOWNLOAD_ACTIVE,
+  MLN_TEST_AWAIT_OK(mln_runtime_update_offline_region(
+    runtime, info.id,
+    &(mln_offline_region_update){
+      .size = sizeof(mln_offline_region_update),
+      .fields = MLN_OFFLINE_REGION_UPDATE_DOWNLOAD_STATE,
+      .download_state = MLN_OFFLINE_REGION_DOWNLOAD_ACTIVE
+    },
     &completion.descriptor, NULL
   ));
   TEST_ASSERT_TRUE(mln_test_await(
@@ -1071,8 +1078,13 @@ static void an_observed_offline_download_reports_status_and_errors(void) {
     "offline status and response error events"
   ));
   log_drain(runtime, &scenario_log);
-  MLN_TEST_AWAIT_OK(mln_runtime_set_offline_region_download_state(
-    runtime, info.id, MLN_OFFLINE_REGION_DOWNLOAD_INACTIVE,
+  MLN_TEST_AWAIT_OK(mln_runtime_update_offline_region(
+    runtime, info.id,
+    &(mln_offline_region_update){
+      .size = sizeof(mln_offline_region_update),
+      .fields = MLN_OFFLINE_REGION_UPDATE_DOWNLOAD_STATE,
+      .download_state = MLN_OFFLINE_REGION_DOWNLOAD_INACTIVE
+    },
     &completion.descriptor, NULL
   ));
   log_drain(runtime, &scenario_log);
@@ -1139,10 +1151,10 @@ static void sprites_and_glyphs_name_the_resource_they_report(void) {
   mln_test_provider_install(runtime, provider);
   // Neither range has "A", which the system's fonts would then draw: their
   // glyph events would come at a time of their own, from a font face.
-  mln_map_options options = mln_test_map_options();
+  mln_map_create_options options = mln_test_map_options();
   options.initial_extent.width = 64;
   options.initial_extent.height = 64;
-  options.fields |= MLN_MAP_OPTION_SYSTEM_FONTS_ENABLED;
+  options.fields |= MLN_MAP_CREATE_OPTION_SYSTEM_FONTS_ENABLED;
   options.system_fonts_enabled = false;
   mln_map map = mln_test_create_map_with_options(runtime, &options);
   const scenario_context context = {.runtime = runtime, .map = map};

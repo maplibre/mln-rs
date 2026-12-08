@@ -353,7 +353,7 @@ pub const MLN_RUNTIME_EVENT_MAP_SPRITE_ERROR: mln_runtime_event_type = 24;
  Only maps in MLN_MAP_MODE_CONTINUOUS raise
  MLN_RUNTIME_EVENT_MAP_LOADING_FINISHED, MLN_RUNTIME_EVENT_MAP_IDLE, and the
  render frame and render map events. Offline region events come only for the
- regions and types that mln_runtime_set_offline_region_observed() selects.*/
+ regions and types that an mln_offline_region_update selects.*/
 pub type mln_runtime_event_type = u32;
 pub const MLN_RUNTIME_EVENT_FLAG_NONE: mln_runtime_event_flag = 0;
 pub const MLN_RUNTIME_EVENT_FLAG_MAP_CAMERA_WILL_CHANGE: mln_runtime_event_flag = 2;
@@ -495,6 +495,9 @@ pub const MLN_RESOURCE_RESPONSE_STATUS_ERROR: mln_resource_response_status = 1;
 pub const MLN_RESOURCE_RESPONSE_STATUS_NO_CONTENT: mln_resource_response_status = 2;
 /// The earlier copy that the request's `prior_` fields describe is current.
 pub const MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED: mln_resource_response_status = 3;
+/** Hands the request back to the library to load as usual. The response's
+ other members don't matter.*/
+pub const MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH: mln_resource_response_status = 4;
 /// The outcome of a resource request.
 pub type mln_resource_response_status = u32;
 /// A reason that no other value names.
@@ -509,6 +512,18 @@ pub const MLN_RESOURCE_ERROR_REASON_CONNECTION: mln_resource_error_reason = 3;
 pub const MLN_RESOURCE_ERROR_REASON_RATE_LIMIT: mln_resource_error_reason = 4;
 /// Why a resource request failed.
 pub type mln_resource_error_reason = u32;
+/// Whether the library may use the network, and how it decides.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_network_state {
+    pub size: u32,
+    pub mode: mln_network_mode,
+    /** Whether the library may use the network now. In
+ MLN_NETWORK_MODE_AUTOMATIC this follows the latest operating-system
+ reachability observation while a runtime is alive, and is
+ MLN_NETWORK_STATUS_ONLINE otherwise.*/
+    pub status: mln_network_status,
+}
 /// Options for mln_runtime_create().
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -888,9 +903,9 @@ pub struct mln_resource_response {
 }
 /** Serves a network request in place of the library.
 
- Answer with mln_resource_request_complete(), or hand the request back to the
- library with mln_resource_request_pass_through(). Either can come now or
- later, from any thread. A request disposed of without an answer fails.
+ Answer with mln_resource_request_complete(), now or later, from any thread.
+ MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH hands the request back to the
+ library. A request disposed of without an answer fails.
 
  Lifetimes:
  `request` and the data it points to stay valid until the callback returns.
@@ -971,31 +986,12 @@ pub const MLN_CAMERA_FIT_OPTION_MAX_ZOOM: mln_camera_fit_option_field = 16;
 pub type mln_camera_fit_option_field = u32;
 /// A set of mln_camera_fit_option_field bits.
 pub type mln_camera_fit_option_fields = u32;
-pub const MLN_BOUND_OPTION_BOUNDS: mln_bound_option_field = 1;
-pub const MLN_BOUND_OPTION_MIN_ZOOM: mln_bound_option_field = 2;
-pub const MLN_BOUND_OPTION_MAX_ZOOM: mln_bound_option_field = 4;
-pub const MLN_BOUND_OPTION_MIN_PITCH: mln_bound_option_field = 8;
-pub const MLN_BOUND_OPTION_MAX_PITCH: mln_bound_option_field = 16;
-/** Removes the area that limits the camera's center. It can't be combined
- with MLN_BOUND_OPTION_BOUNDS.*/
-pub const MLN_BOUND_OPTION_UNBOUNDED: mln_bound_option_field = 32;
-/// The fields that mln_bound_options sets.
-pub type mln_bound_option_field = u32;
-/// A set of mln_bound_option_field bits.
-pub type mln_bound_option_fields = u32;
 pub const MLN_FREE_CAMERA_OPTION_POSITION: mln_free_camera_option_field = 1;
 pub const MLN_FREE_CAMERA_OPTION_ORIENTATION: mln_free_camera_option_field = 2;
 /// The fields that mln_free_camera_options sets.
 pub type mln_free_camera_option_field = u32;
 /// A set of mln_free_camera_option_field bits.
 pub type mln_free_camera_option_fields = u32;
-pub const MLN_PROJECTION_MODE_OPTION_AXONOMETRIC: mln_projection_mode_option_field = 1;
-pub const MLN_PROJECTION_MODE_OPTION_X_SKEW: mln_projection_mode_option_field = 2;
-pub const MLN_PROJECTION_MODE_OPTION_Y_SKEW: mln_projection_mode_option_field = 4;
-/// The fields that mln_projection_mode_options sets.
-pub type mln_projection_mode_option_field = u32;
-/// A set of mln_projection_mode_option_field bits.
-pub type mln_projection_mode_option_fields = u32;
 pub const MLN_NORTH_ORIENTATION_UP: mln_north_orientation = 0;
 pub const MLN_NORTH_ORIENTATION_RIGHT: mln_north_orientation = 1;
 pub const MLN_NORTH_ORIENTATION_DOWN: mln_north_orientation = 2;
@@ -1008,35 +1004,16 @@ pub const MLN_CONSTRAIN_MODE_NONE: mln_constrain_mode = 0;
 pub const MLN_CONSTRAIN_MODE_HEIGHT_ONLY: mln_constrain_mode = 1;
 /// Keeps the world filling the view in both directions.
 pub const MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT: mln_constrain_mode = 2;
-/// Keeps the whole view inside the bounds from mln_map_set_bounds().
+/// Keeps the whole view inside the bounds from mln_map_set_options().
 pub const MLN_CONSTRAIN_MODE_SCREEN: mln_constrain_mode = 3;
 /// How the map keeps the camera within the world or within its bounds.
 pub type mln_constrain_mode = u32;
-pub const MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION: mln_map_viewport_option_field = 1;
-pub const MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE: mln_map_viewport_option_field = 2;
-pub const MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET: mln_map_viewport_option_field = 4;
-pub const MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND: mln_map_viewport_option_field = 8;
-pub const MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING: mln_map_viewport_option_field = 16;
-/// The fields that mln_map_viewport_options sets.
-pub type mln_map_viewport_option_field = u32;
-/// A set of mln_map_viewport_option_field bits.
-pub type mln_map_viewport_option_fields = u32;
 /// Uses the most detail at the center of the screen.
 pub const MLN_TILE_LOD_MODE_DEFAULT: mln_tile_lod_mode = 0;
 /// Uses the most detail closest to the camera.
 pub const MLN_TILE_LOD_MODE_DISTANCE: mln_tile_lod_mode = 1;
 /// How the map picks the level of detail of its tiles.
 pub type mln_tile_lod_mode = u32;
-pub const MLN_MAP_TILE_OPTION_PREFETCH_ZOOM_DELTA: mln_map_tile_option_field = 1;
-pub const MLN_MAP_TILE_OPTION_LOD_MIN_RADIUS: mln_map_tile_option_field = 2;
-pub const MLN_MAP_TILE_OPTION_LOD_SCALE: mln_map_tile_option_field = 4;
-pub const MLN_MAP_TILE_OPTION_LOD_PITCH_THRESHOLD: mln_map_tile_option_field = 8;
-pub const MLN_MAP_TILE_OPTION_LOD_ZOOM_SHIFT: mln_map_tile_option_field = 16;
-pub const MLN_MAP_TILE_OPTION_LOD_MODE: mln_map_tile_option_field = 32;
-/// The fields that mln_map_tile_options sets.
-pub type mln_map_tile_option_field = u32;
-/// A set of mln_map_tile_option_field bits.
-pub type mln_map_tile_option_fields = u32;
 /// Renders whenever the map changes.
 pub const MLN_MAP_MODE_CONTINUOUS: mln_map_mode = 0;
 /// Renders only when mln_map_request_still_image() asks for an image.
@@ -1067,22 +1044,22 @@ pub struct mln_logical_size {
     pub width: u32,
     pub height: u32,
 }
-pub const MLN_MAP_OPTION_EVENT_MASK: mln_map_option_field = 1;
-pub const MLN_MAP_OPTION_TILE_CACHE_ENABLED: mln_map_option_field = 2;
-pub const MLN_MAP_OPTION_SYSTEM_FONTS_ENABLED: mln_map_option_field = 4;
-pub const MLN_MAP_OPTION_LOCAL_IDEOGRAPHS_ENABLED: mln_map_option_field = 8;
-pub const MLN_MAP_OPTION_TERRAIN_SKIRT_LENGTH: mln_map_option_field = 16;
-pub const MLN_MAP_OPTION_TERRAIN_DRAPE_MEMORY_LIMIT: mln_map_option_field = 32;
-/// The fields that mln_map_options sets.
-pub type mln_map_option_field = u32;
-/// A set of mln_map_option_field bits.
-pub type mln_map_option_fields = u32;
+pub const MLN_MAP_CREATE_OPTION_EVENT_MASK: mln_map_create_option_field = 1;
+pub const MLN_MAP_CREATE_OPTION_TILE_CACHE_ENABLED: mln_map_create_option_field = 2;
+pub const MLN_MAP_CREATE_OPTION_SYSTEM_FONTS_ENABLED: mln_map_create_option_field = 4;
+pub const MLN_MAP_CREATE_OPTION_LOCAL_IDEOGRAPHS_ENABLED: mln_map_create_option_field = 8;
+pub const MLN_MAP_CREATE_OPTION_TERRAIN_SKIRT_LENGTH: mln_map_create_option_field = 16;
+pub const MLN_MAP_CREATE_OPTION_TERRAIN_DRAPE_MEMORY_LIMIT: mln_map_create_option_field = 32;
+/// The fields that mln_map_create_options sets.
+pub type mln_map_create_option_field = u32;
+/// A set of mln_map_create_option_field bits.
+pub type mln_map_create_option_fields = u32;
 /// Options for mln_runtime_create_map().
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_map_options {
+pub struct mln_map_create_options {
     pub size: u32,
-    pub fields: mln_map_option_fields,
+    pub fields: mln_map_create_option_fields,
     /** The map's first size, and its scale factor. The map renders at its scale
  factor, and mln_map_resize() changes both.*/
     pub initial_extent: mln_logical_extent,
@@ -1212,11 +1189,10 @@ pub struct mln_unit_bezier {
 }
 /// The camera finished the change.
 pub const MLN_CAMERA_TRANSITION_OUTCOME_COMPLETED: mln_camera_transition_outcome = 0;
-/** mln_map_cancel_camera_transitions(),
- mln_map_cancel_camera_transitions_with_id(), a gesture that a gesture
- recognizer begins or cancels, mln_map_set_free_camera_options(), or a
- resize that moved the camera back inside its bounds stopped the change. A
- command that fails before it moves the camera also reports this.*/
+/** mln_map_cancel_camera_transitions(), a gesture that a gesture recognizer
+ begins or cancels, mln_map_set_free_camera_options(), or a resize that
+ moved the camera back inside its bounds stopped the change. A command that
+ fails before it moves the camera also reports this.*/
 pub const MLN_CAMERA_TRANSITION_OUTCOME_CANCELLED: mln_camera_transition_outcome = 1;
 /// The map closed before the change ended.
 pub const MLN_CAMERA_TRANSITION_OUTCOME_CLOSED: mln_camera_transition_outcome = 2;
@@ -1283,8 +1259,8 @@ pub struct mln_animation_options {
  Other animations ignore it.*/
     pub max_duration_ms: f64,
     pub easing: mln_unit_bezier,
-    /** An ID that mln_map_cancel_camera_transitions_with_id() cancels the change
- by. Several changes can share one.*/
+    /** An ID that mln_map_cancel_camera_transitions() cancels the change by.
+ Several changes can share one.*/
     pub transition_id: u64,
     pub end_handler: mln_camera_transition_handler,
 }
@@ -1363,8 +1339,7 @@ pub struct mln_camera_fit_options {
  fill the view. Without it, the map's maximum zoom.*/
     pub max_zoom: f64,
 }
-/** A camera change that fits an area, for mln_map_fit_camera_to_lat_lng_bounds()
- and the other fit commands.
+/** A camera change that fits an area, for mln_map_fit_camera().
 
  Animations of the padding, bearing, and pitch that `fit` doesn't set keep
  running, unless the change's center stops them, as
@@ -1480,24 +1455,40 @@ pub struct mln_lat_lng_bounds {
     pub southwest: mln_lat_lng,
     pub northeast: mln_lat_lng,
 }
-/// Limits on the camera, for mln_map_set_bounds().
+pub const MLN_CAMERA_FIT_AREA_KIND_BOUNDS: mln_camera_fit_area_kind = 1;
+pub const MLN_CAMERA_FIT_AREA_KIND_COORDINATES: mln_camera_fit_area_kind = 2;
+pub const MLN_CAMERA_FIT_AREA_KIND_GEOMETRY_JSON: mln_camera_fit_area_kind = 3;
+/// The kind of an mln_camera_fit_area.
+pub type mln_camera_fit_area_kind = u32;
+/// Coordinates that a camera fits around.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_bound_options {
-    pub size: u32,
-    pub fields: mln_bound_option_fields,
-    /// The area that the camera's center stays within.
+pub struct mln_camera_fit_coordinates {
+    /// At least one coordinate.
+    pub coordinates: *const mln_lat_lng,
+    pub coordinate_count: usize,
+}
+/// The bounds, coordinates, or geometry of each kind of area to fit.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_camera_fit_area_data {
     pub bounds: mln_lat_lng_bounds,
-    pub min_zoom: f64,
-    pub max_zoom: f64,
-    /// The lowest pitch, in degrees.
-    pub min_pitch: f64,
-    /// The highest pitch, in degrees.
-    pub max_pitch: f64,
+    pub coordinates: mln_camera_fit_coordinates,
+    /// A GeoJSON geometry object with at least one coordinate, not a feature.
+    pub geometry_json: mln_buffer_view,
+}
+/** An area for a camera to fit, for mln_map_camera_for_area() and
+ mln_map_fit_camera().*/
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_camera_fit_area {
+    pub size: u32,
+    pub kind: mln_camera_fit_area_kind,
+    pub data: mln_camera_fit_area_data,
 }
 /** All the limits on a map's camera.
 
- Its members mean the same as those of mln_bound_options.*/
+ Its members mean the same as those of mln_map_options.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_camera_bounds {
@@ -1513,14 +1504,22 @@ pub struct mln_camera_bounds {
     /// The highest pitch, in degrees.
     pub max_pitch: f64,
 }
-/// An offline region that covers a rectangle of the map.
+/// The area that an offline region covers.
 #[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_offline_tile_pyramid_region_definition {
+#[derive(Copy, Clone)]
+pub union mln_offline_region_shape {
+    pub bounds: mln_lat_lng_bounds,
+    /// A GeoJSON geometry object with at least one coordinate.
+    pub geometry: mln_buffer_view,
+}
+/// The area, zoom range, and style that an offline region covers.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_offline_region_definition {
+    pub size: u32,
     /** The style whose resources the region holds. Maps use the region when they
  load the same style URL.*/
     pub style_url: mln_buffer_view,
-    pub bounds: mln_lat_lng_bounds,
     pub min_zoom: f64,
     /// INFINITY covers every zoom level that the style's sources have.
     pub max_zoom: f64,
@@ -1528,35 +1527,8 @@ pub struct mln_offline_tile_pyramid_region_definition {
     pub pixel_ratio: f32,
     /// Whether the region holds the glyphs of CJK ideographs.
     pub include_ideographs: bool,
-}
-/** An offline region that covers a GeoJSON geometry.
-
- The members other than `geometry` mean the same as those of
- mln_offline_tile_pyramid_region_definition.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_offline_geometry_region_definition {
-    pub style_url: mln_buffer_view,
-    pub geometry: mln_buffer_view,
-    pub min_zoom: f64,
-    pub max_zoom: f64,
-    pub pixel_ratio: f32,
-    pub include_ideographs: bool,
-}
-/// The rectangle or geometry of an offline region definition.
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub union mln_offline_region_definition_data {
-    pub tile_pyramid: mln_offline_tile_pyramid_region_definition,
-    pub geometry: mln_offline_geometry_region_definition,
-}
-/// The area, zoom range, and style that an offline region covers.
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct mln_offline_region_definition {
-    pub size: u32,
     pub type_: mln_offline_region_definition_type,
-    pub data: mln_offline_region_definition_data,
+    pub shape: mln_offline_region_shape,
 }
 /// An offline region in the runtime's cache file.
 #[repr(C)]
@@ -1593,20 +1565,37 @@ pub struct mln_offline_region_expiry {
     /// The stale resources that maps can't use now without the server.
     pub unusable_resource_count: u64,
 }
-/// Settings that skew the map or draw it without perspective.
+pub const MLN_OFFLINE_REGION_UPDATE_METADATA: mln_offline_region_update_field = 1;
+pub const MLN_OFFLINE_REGION_UPDATE_DOWNLOAD_STATE: mln_offline_region_update_field = 2;
+pub const MLN_OFFLINE_REGION_UPDATE_OBSERVED_EVENTS: mln_offline_region_update_field = 4;
+/// The fields that mln_offline_region_update sets.
+pub type mln_offline_region_update_field = u32;
+/// A set of mln_offline_region_update_field bits.
+pub type mln_offline_region_update_fields = u32;
+/// Changes to an offline region, for mln_runtime_update_offline_region().
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_projection_mode_options {
+pub struct mln_offline_region_update {
     pub size: u32,
-    pub fields: mln_projection_mode_option_fields,
-    /// Whether the map draws without perspective.
-    pub axonometric: bool,
-    pub x_skew: f64,
-    pub y_skew: f64,
+    pub fields: mln_offline_region_update_fields,
+    /// Bytes that replace the region's metadata.
+    pub metadata: *const u8,
+    pub metadata_size: usize,
+    /** Starts or pauses the region's download. A download fetches the resources
+ that the region lacks, and checks those that are stale with the server,
+ keeping each stored copy until its refresh arrives. Setting the state that
+ the download already has does nothing. A download stops when the runtime
+ closes.*/
+    pub download_state: mln_offline_region_download_state,
+    /** The events that the runtime reports about the region's download, bits of
+ MLN_RUNTIME_EVENT_FLAG_ALL_RUNTIME_EVENTS. They replace the region's
+ previous selection, and MLN_RUNTIME_EVENT_FLAG_NONE stops the region's
+ events.*/
+    pub observed_events: mln_runtime_event_flags,
 }
 /** A map's whole projection mode.
 
- Its members mean the same as those of mln_projection_mode_options.*/
+ Its members mean the same as those of mln_map_options.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_projection_mode {
@@ -1614,26 +1603,9 @@ pub struct mln_projection_mode {
     pub x_skew: f64,
     pub y_skew: f64,
 }
-/// How the map orients and constrains its view.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_map_viewport_options {
-    pub size: u32,
-    pub fields: mln_map_viewport_option_fields,
-    pub north_orientation: mln_north_orientation,
-    pub constrain_mode: mln_constrain_mode,
-    pub frustum_offset: mln_edge_insets,
-    /** Whether the camera's center stands on the terrain, in place of the center
- altitude it's given, the style's included. On by default.*/
-    pub center_clamped_to_ground: bool,
-    /** Whether drags and zooms on a globe turn the bearing to keep the planet's
- orientation, which lets a drag carry the camera over a pole. Off by
- default.*/
-    pub globe_free_bearing: bool,
-}
 /** A map's whole viewport.
 
- Its members mean the same as those of mln_map_viewport_options.*/
+ Its members mean the same as those of mln_map_options.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_map_viewport {
@@ -1764,15 +1736,90 @@ pub struct mln_frame_projection {
  Mercator.*/
     pub globe: bool,
 }
-/** How the map picks the tiles to load.
+/** All the settings for how a map picks the tiles to load.
+
+ Its members mean the same as those of mln_map_options.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_map_tile_settings {
+    pub prefetch_zoom_delta: u32,
+    pub lod_min_radius: f64,
+    pub lod_scale: f64,
+    /// The pitch, in degrees, above which the map lowers the detail.
+    pub lod_pitch_threshold: f64,
+    pub lod_zoom_shift: f64,
+    pub lod_mode: mln_tile_lod_mode,
+}
+pub const MLN_MAP_OPTION_NORTH_ORIENTATION: mln_map_option_field = 1;
+pub const MLN_MAP_OPTION_CONSTRAIN_MODE: mln_map_option_field = 2;
+pub const MLN_MAP_OPTION_FRUSTUM_OFFSET: mln_map_option_field = 4;
+pub const MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND: mln_map_option_field = 8;
+pub const MLN_MAP_OPTION_GLOBE_FREE_BEARING: mln_map_option_field = 16;
+pub const MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA: mln_map_option_field = 32;
+pub const MLN_MAP_OPTION_LOD_MIN_RADIUS: mln_map_option_field = 64;
+pub const MLN_MAP_OPTION_LOD_SCALE: mln_map_option_field = 128;
+pub const MLN_MAP_OPTION_LOD_PITCH_THRESHOLD: mln_map_option_field = 256;
+pub const MLN_MAP_OPTION_LOD_ZOOM_SHIFT: mln_map_option_field = 512;
+pub const MLN_MAP_OPTION_LOD_MODE: mln_map_option_field = 1024;
+pub const MLN_MAP_OPTION_BOUNDS: mln_map_option_field = 2048;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_UNBOUNDED: mln_map_option_field = 4096;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_MIN_ZOOM: mln_map_option_field = 8192;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_MAX_ZOOM: mln_map_option_field = 16384;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_MIN_PITCH: mln_map_option_field = 32768;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_MAX_PITCH: mln_map_option_field = 65536;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_AXONOMETRIC: mln_map_option_field = 131072;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_X_SKEW: mln_map_option_field = 262144;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_Y_SKEW: mln_map_option_field = 524288;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_EVENT_MASK: mln_map_option_field = 1048576;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_TRANSITION_EASING: mln_map_option_field = 2097152;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS: mln_map_option_field = 4194304;
+/// The fields that mln_map_options sets.
+pub type mln_map_option_field = u32;
+/// A set of mln_map_option_field bits.
+pub type mln_map_option_fields = u32;
+/** Settings of a map, for mln_map_set_options(): how it orients, limits, and
+ projects its view, which tiles it loads, which events it reports, and how
+ its style's transitions run.
 
  The `lod_` members lower the level of detail away from the camera, so the
  map loads fewer tiles when the pitch is high.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_map_tile_options {
+pub struct mln_map_options {
     pub size: u32,
-    pub fields: mln_map_tile_option_fields,
+    pub fields: mln_map_option_fields,
+    pub north_orientation: mln_north_orientation,
+    pub constrain_mode: mln_constrain_mode,
+    pub frustum_offset: mln_edge_insets,
+    /** Whether the camera's center stands on the terrain, in place of the center
+ altitude it's given, the style's included. On by default.*/
+    pub center_clamped_to_ground: bool,
+    /** Whether drags and zooms on a globe turn the bearing to keep the planet's
+ orientation, which lets a drag carry the camera over a pole. Off by
+ default.*/
+    pub globe_free_bearing: bool,
     /** How many zoom levels lower the map also loads tiles for, so it can show a
  coarse map while the current tiles load. 0 loads only the current tiles.*/
     pub prefetch_zoom_delta: u32,
@@ -1786,20 +1833,36 @@ pub struct mln_map_tile_options {
     pub lod_zoom_shift: f64,
     /// MLN_TILE_LOD_MODE_DISTANCE ignores `lod_min_radius`.
     pub lod_mode: mln_tile_lod_mode,
+    /// The area that the camera's center stays within.
+    pub bounds: mln_lat_lng_bounds,
+    pub min_zoom: f64,
+    pub max_zoom: f64,
+    /// The lowest pitch, in degrees.
+    pub min_pitch: f64,
+    /// The highest pitch, in degrees.
+    pub max_pitch: f64,
+    /// Whether the map draws without perspective.
+    pub axonometric: bool,
+    pub x_skew: f64,
+    pub y_skew: f64,
+    /// The events that the map reports.
+    pub event_mask: mln_runtime_event_flags,
+    /** The share of a style transition's change that shows over the share of its
+ duration. It starts as (0.65, 0, 0.35, 1), which eases in and out. A
+ style's [transition](https://maplibre.org/maplibre-style-spec/transition/)
+ sets the duration and delay.*/
+    pub transition_easing: mln_unit_bezier,
+    /// Whether symbols fade in and out as the map places them. On by default.
+    pub enable_placement_transitions: bool,
 }
-/** All the settings for how a map picks the tiles to load.
+/** How a map runs its style's transitions.
 
- Its members mean the same as those of mln_map_tile_options.*/
+ Its members mean the same as those of mln_map_options.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_map_tile_settings {
-    pub prefetch_zoom_delta: u32,
-    pub lod_min_radius: f64,
-    pub lod_scale: f64,
-    /// The pitch, in degrees, above which the map lowers the detail.
-    pub lod_pitch_threshold: f64,
-    pub lod_zoom_shift: f64,
-    pub lod_mode: mln_tile_lod_mode,
+pub struct mln_map_transition_settings {
+    pub easing: mln_unit_bezier,
+    pub enable_placement_transitions: bool,
 }
 /// A map's state, as mln_map_get_snapshot() reads it.
 #[repr(C)]
@@ -1823,6 +1886,7 @@ pub struct mln_map_snapshot {
     pub view: mln_map_view,
     /// Whether the map draws as a globe, alone or blending into Mercator.
     pub globe_rendering: bool,
+    pub transitions: mln_map_transition_settings,
 }
 /// A map's camera, with the snapshot generation that it matches.
 #[repr(C)]
@@ -1918,14 +1982,6 @@ pub const MLN_STYLE_IMAGE_INFO_TEXT_FIT_HEIGHT: mln_style_image_info_field = 4;
 pub type mln_style_image_info_field = u32;
 /// A set of mln_style_image_info_field bits.
 pub type mln_style_image_info_fields = u32;
-pub const MLN_STYLE_TRANSITION_OPTION_DURATION: mln_style_transition_option_field = 1;
-pub const MLN_STYLE_TRANSITION_OPTION_DELAY: mln_style_transition_option_field = 2;
-pub const MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS: mln_style_transition_option_field = 4;
-pub const MLN_STYLE_TRANSITION_OPTION_EASING: mln_style_transition_option_field = 8;
-/// The fields that mln_style_transition_options sets.
-pub type mln_style_transition_option_field = u32;
-/// A set of mln_style_transition_option_field bits.
-pub type mln_style_transition_option_fields = u32;
 /** Settings of a source that change while the style holds it, for
  mln_map_set_style_source_options().*/
 #[repr(C)]
@@ -2040,23 +2096,6 @@ pub struct mln_style_image_info {
     pub pixel_ratio: f32,
     pub sdf: bool,
     pub keep_unused: bool,
-}
-/** The default
- [transition](https://maplibre.org/maplibre-style-spec/transition/) for
- changes to a style's paint properties.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_style_transition_options {
-    pub size: u32,
-    pub fields: mln_style_transition_option_fields,
-    pub duration_ms: f64,
-    pub delay_ms: f64,
-    /// Whether symbols fade in and out as the map places them.
-    pub enable_placement_transitions: bool,
-    /** The share of the change that a transition shows over the share of its
- duration. Without it, transitions ease in and out with
- (0.65, 0, 0.35, 1). A style can't set it, so loading a style clears it.*/
-    pub easing: mln_unit_bezier,
 }
 /** Tells the caller that work is ready for it.
 
@@ -2186,6 +2225,35 @@ pub struct mln_source_feature {
     pub feature: mln_buffer_view,
     /// The feature's source layer, or empty when its source has none.
     pub source_layer_id: mln_buffer_view,
+}
+/** The clusters and points that the cluster splits into at the next zoom
+ level.*/
+pub const MLN_CLUSTER_FEATURE_KIND_CHILDREN: mln_cluster_feature_kind = 1;
+/// The original point features in the cluster, a page at a time.
+pub const MLN_CLUSTER_FEATURE_KIND_LEAVES: mln_cluster_feature_kind = 2;
+/// Which features of a cluster mln_map_get_cluster_features() reads.
+pub type mln_cluster_feature_kind = u32;
+/** A page of a cluster's points: it skips the first `offset` points and then
+ holds up to `limit` of them, so a `limit` of 0 gives an empty page.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_cluster_leaf_page {
+    pub limit: u32,
+    pub offset: u32,
+}
+/// The page of each kind of cluster features that has pages.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_cluster_feature_selection_data {
+    pub leaves: mln_cluster_leaf_page,
+}
+/// The features of a cluster to read, for mln_map_get_cluster_features().
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_cluster_feature_selection {
+    pub size: u32,
+    pub kind: mln_cluster_feature_kind,
+    pub data: mln_cluster_feature_selection_data,
 }
 /** The speed halves every `half_life_ms`, until it drops to `stop_speed`.
  UIScrollView's normal deceleration is a half-life of 346 ms, and its fast
@@ -2658,6 +2726,12 @@ pub const MLN_GESTURE_INPUT_DRAG_DECISION: mln_gesture_input_type = 9;
  later press from pairing with it. Ignored when that tap is no longer
  pending.*/
 pub const MLN_GESTURE_INPUT_CONFIRM_TAP: mln_gesture_input_type = 10;
+/** Time passing, with no other input: times long presses and single-tap
+ confirmations, steps the eases of discrete deltas, ends deltas once they
+ idle, and samples the camera for notches. Send it when the last result's
+ `next_tick` says: on the next display frame, or at its time with a frame or
+ a timer. A tick at any other time does no harm.*/
+pub const MLN_GESTURE_INPUT_TICK: mln_gesture_input_type = 11;
 /// The kind of an mln_gesture_input.
 pub type mln_gesture_input_type = u32;
 /** A pointer went down. The host sends no pointer whose buttons mean nothing,
@@ -2805,8 +2879,8 @@ pub const MLN_GESTURE_EVENT_TWO_FINGER_TAP: mln_gesture_event_type = 3;
  none.*/
 pub const MLN_GESTURE_EVENT_NOTCH: mln_gesture_event_type = 4;
 /** A pointer stayed pressed and still for the long-press timeout. Its lift
- makes no tap. The recognizer reports it from mln_gesture_recognizer_tick()
- while the pointer is down, or on its lift without a tick in time.*/
+ makes no tap. The recognizer reports it on an MLN_GESTURE_INPUT_TICK while
+ the pointer is down, or on its lift without a tick in time.*/
 pub const MLN_GESTURE_EVENT_LONG_PRESS: mln_gesture_event_type = 5;
 /** A tap confirmed not to be the first tap of a double tap or double-tap
  drag, once metrics.double_tap_interval_ms elapses (or immediately on lift
@@ -2880,9 +2954,9 @@ pub const MLN_GESTURE_NEXT_TICK_FRAME: mln_gesture_next_tick = 1;
 /** At `next_tick_ms`, on the inputs' clock: when a press becomes a long
  press, a pending tap confirms as a single tap, or idle deltas end.*/
 pub const MLN_GESTURE_NEXT_TICK_AT: mln_gesture_next_tick = 2;
-/// When a gesture recognizer next needs mln_gesture_recognizer_tick().
+/// When a gesture recognizer next needs an MLN_GESTURE_INPUT_TICK.
 pub type mln_gesture_next_tick = u32;
-/// What an input or a tick did.
+/// What an input did.
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct mln_gesture_result {
@@ -2897,7 +2971,7 @@ pub struct mln_gesture_result {
  logical pixels corner to corner.*/
     pub box_zoom_active: bool,
     pub box_zoom: mln_screen_box,
-    /// The events that this input or tick reported, in order.
+    /// The events that this input reported, in order.
     pub event_count: usize,
     pub events: [mln_gesture_event; 4usize],
     /** Whether a pointer gesture has crossed its thresholds and is actively
@@ -4465,6 +4539,29 @@ pub struct mln_plugin_tile_response {
     pub size: u32,
     pub kind: mln_plugin_tile_response_kind,
     pub data: mln_plugin_tile_response_data,
+}
+/// Every live and cached tile of the source.
+pub const MLN_SOURCE_TILE_SELECTION_KIND_ALL: mln_source_tile_selection_kind = 1;
+/// One tile, in the source's configured `scheme`.
+pub const MLN_SOURCE_TILE_SELECTION_KIND_TILE: mln_source_tile_selection_kind = 2;
+/// The tiles that intersect a rectangle of coordinates.
+pub const MLN_SOURCE_TILE_SELECTION_KIND_REGION: mln_source_tile_selection_kind = 3;
+/// The kind of an mln_source_tile_selection.
+pub type mln_source_tile_selection_kind = u32;
+/// The tile or region of each kind of tile selection that names one.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_source_tile_selection_data {
+    pub tile: mln_canonical_tile_id,
+    pub region: mln_lat_lng_bounds,
+}
+/// The tiles of a plugin source, for mln_map_invalidate_source_tiles().
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_source_tile_selection {
+    pub size: u32,
+    pub kind: mln_source_tile_selection_kind,
+    pub data: mln_source_tile_selection_data,
 }
 /// Any type.
 pub const MLN_STYLE_EXPRESSION_TYPE_VALUE: mln_style_expression_type_kind = 0;

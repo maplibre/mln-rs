@@ -11,8 +11,8 @@ static void a_failed_call_writes_its_diagnostic_and_a_successful_call_clears_it(
   MLN_TEST_INVALID(mln_map_get_snapshot(MLN_HANDLE_NULL, &view, &diagnostic));
   TEST_ASSERT_GREATER_THAN_size_t(0, strlen(diagnostic.message));
 
-  uint32_t network_status = 0;
-  MLN_TEST_OK(mln_network_get_status(&network_status, &diagnostic));
+  mln_network_state network = {.size = sizeof(network)};
+  MLN_TEST_OK(mln_network_get_state(&network, &diagnostic));
   TEST_ASSERT_EQUAL_size_t(0, strlen(diagnostic.message));
 }
 

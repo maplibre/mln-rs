@@ -232,7 +232,7 @@ static inline mln_logical_size mln_test_target_size(void) {
 // A map for the attach tables, at a scale factor of 2, so that a logical width
 // of UINT32_MAX overflows once scaled.
 static inline mln_map mln_test_create_target_map(mln_runtime runtime) {
-  mln_map_options options = mln_test_map_options();
+  mln_map_create_options options = mln_test_map_options();
   options.initial_extent.width = 64;
   options.initial_extent.height = 64;
   options.initial_extent.scale_factor = 2.0;

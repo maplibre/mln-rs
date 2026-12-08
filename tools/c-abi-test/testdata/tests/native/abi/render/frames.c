@@ -830,8 +830,14 @@ static mln_render_frame_result render_and_settle(
   TEST_ASSERT_TRUE(mln_test_await_event(
     runtime, MLN_RUNTIME_EVENT_MAP_RENDER_FRAME_FINISHED, map, &event, NULL, 0
   ));
-  MLN_TEST_AWAIT_OK(mln_map_set_event_mask(
-    map, MLN_RUNTIME_EVENT_FLAG_ALL, &completion.descriptor, NULL
+  MLN_TEST_AWAIT_OK(mln_map_set_options(
+    map,
+    &(mln_map_options){
+      .size = sizeof(mln_map_options),
+      .fields = MLN_MAP_OPTION_EVENT_MASK,
+      .event_mask = MLN_RUNTIME_EVENT_FLAG_ALL
+    },
+    &completion.descriptor, NULL
   ));
   return result;
 }

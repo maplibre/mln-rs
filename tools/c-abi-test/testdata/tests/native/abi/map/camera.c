@@ -5,7 +5,7 @@
 #include "support/test_support.h"
 
 static mln_map create_square_map(mln_runtime runtime, uint32_t side) {
-  mln_map_options options = mln_test_map_options();
+  mln_map_create_options options = mln_test_map_options();
   options.initial_extent =
     (mln_logical_extent){.width = side, .height = side, .scale_factor = 1.0};
   return mln_test_create_map_with_options(runtime, &options);
@@ -51,9 +51,9 @@ static mln_camera_query_result query_camera(mln_map map) {
 static mln_lat_lng coordinate_at(mln_map map, mln_screen_point point) {
   mln_map_projection projection = mln_test_map_create_projection(map);
   mln_lat_lng coordinate = {0};
-  MLN_TEST_OK(
-    mln_map_projection_lat_lng_for_pixel(projection, point, &coordinate, NULL)
-  );
+  MLN_TEST_OK(mln_map_projection_lat_lngs_for_pixels(
+    projection, &point, 1, true, &coordinate, NULL
+  ));
   mln_handle_dispose(projection, NULL);
   return coordinate;
 }
@@ -164,8 +164,14 @@ static mln_status submit_fit_update_row(
     .southwest = {.latitude = -10.0, .longitude = -10.0},
     .northeast = {.latitude = 10.0, .longitude = 10.0},
   };
-  return mln_map_fit_camera_to_lat_lng_bounds(
-    *(const mln_map*)context, bounds, descriptor, &discard, diagnostic
+  return mln_map_fit_camera(
+    *(const mln_map*)context,
+    &(mln_camera_fit_area){
+      .size = sizeof(mln_camera_fit_area),
+      .kind = MLN_CAMERA_FIT_AREA_KIND_BOUNDS,
+      .data.bounds = bounds
+    },
+    descriptor, &discard, diagnostic
   );
 }
 
@@ -504,9 +510,9 @@ static mln_screen_point projected_pixel(
   mln_map_projection projection, mln_lat_lng coordinate
 ) {
   mln_screen_point point = {0};
-  MLN_TEST_OK(
-    mln_map_projection_pixel_for_lat_lng(projection, coordinate, &point, NULL)
-  );
+  MLN_TEST_OK(mln_map_projection_pixels_for_lat_lngs(
+    projection, &coordinate, 1, &point, NULL
+  ));
   return point;
 }
 
@@ -679,9 +685,15 @@ static mln_camera_options camera_for_bounds(
 ) {
   mln_test_completion query =
     mln_test_completion_default(sizeof(mln_camera_options));
-  MLN_TEST_OK(
-    mln_map_camera_for_lat_lng_bounds(map, bounds, fit, &query.descriptor, NULL)
-  );
+  MLN_TEST_OK(mln_map_camera_for_area(
+    map,
+    &(mln_camera_fit_area){
+      .size = sizeof(mln_camera_fit_area),
+      .kind = MLN_CAMERA_FIT_AREA_KIND_BOUNDS,
+      .data.bounds = bounds
+    },
+    fit, &query.descriptor, NULL
+  ));
   return finish_camera_query(&query);
 }
 
@@ -730,8 +742,14 @@ static void camera_fits_round_trip_through_the_visible_bounds(void) {
   const mln_lat_lng corners[] = {region.southwest, region.northeast};
   mln_test_completion from_coordinates =
     mln_test_completion_default(sizeof(mln_camera_options));
-  MLN_TEST_OK(mln_map_camera_for_lat_lngs(
-    map, corners, 2, NULL, &from_coordinates.descriptor, NULL
+  MLN_TEST_OK(mln_map_camera_for_area(
+    map,
+    &(mln_camera_fit_area){
+      .size = sizeof(mln_camera_fit_area),
+      .kind = MLN_CAMERA_FIT_AREA_KIND_COORDINATES,
+      .data.coordinates = {.coordinates = corners, .coordinate_count = 2}
+    },
+    NULL, &from_coordinates.descriptor, NULL
   ));
   const mln_camera_options coordinate_fit =
     finish_camera_query(&from_coordinates);
@@ -745,11 +763,15 @@ static void camera_fits_round_trip_through_the_visible_bounds(void) {
 
   mln_test_completion from_geometry =
     mln_test_completion_default(sizeof(mln_camera_options));
-  MLN_TEST_OK(mln_map_camera_for_geometry(
+  MLN_TEST_OK(mln_map_camera_for_area(
     map,
-    MLN_BUFFER_LITERAL(
-      "{\"type\":\"LineString\",\"coordinates\":[[-125,35],[-120,39]]}"
-    ),
+    &(mln_camera_fit_area){
+      .size = sizeof(mln_camera_fit_area),
+      .kind = MLN_CAMERA_FIT_AREA_KIND_GEOMETRY_JSON,
+      .data.geometry_json = MLN_BUFFER_LITERAL(
+        "{\"type\":\"LineString\",\"coordinates\":[[-125,35],[-120,39]]}"
+      )
+    },
     NULL, &from_geometry.descriptor, NULL
   ));
   const mln_camera_options geometry_fit = finish_camera_query(&from_geometry);
@@ -804,19 +826,35 @@ static mln_status submit_fit_query(
   const mln_lat_lng corners[] = {fit_region.southwest, fit_region.northeast};
   switch (area) {
     case FIT_BOUNDS:
-      return mln_map_camera_for_lat_lng_bounds(
-        map, fit_region, fit, completion, NULL
+      return mln_map_camera_for_area(
+        map,
+        &(mln_camera_fit_area){
+          .size = sizeof(mln_camera_fit_area),
+          .kind = MLN_CAMERA_FIT_AREA_KIND_BOUNDS,
+          .data.bounds = fit_region
+        },
+        fit, completion, NULL
       );
     case FIT_COORDINATES:
-      return mln_map_camera_for_lat_lngs(
-        map, corners, 2, fit, completion, NULL
+      return mln_map_camera_for_area(
+        map,
+        &(mln_camera_fit_area){
+          .size = sizeof(mln_camera_fit_area),
+          .kind = MLN_CAMERA_FIT_AREA_KIND_COORDINATES,
+          .data.coordinates = {.coordinates = corners, .coordinate_count = 2}
+        },
+        fit, completion, NULL
       );
     case FIT_GEOMETRY:
-      return mln_map_camera_for_geometry(
+      return mln_map_camera_for_area(
         map,
-        MLN_BUFFER_LITERAL(
-          "{\"type\":\"LineString\",\"coordinates\":[[-125,35],[-115,39]]}"
-        ),
+        &(mln_camera_fit_area){
+          .size = sizeof(mln_camera_fit_area),
+          .kind = MLN_CAMERA_FIT_AREA_KIND_GEOMETRY_JSON,
+          .data.geometry_json = MLN_BUFFER_LITERAL(
+            "{\"type\":\"LineString\",\"coordinates\":[[-125,35],[-115,39]]}"
+          )
+        },
         fit, completion, NULL
       );
   }
@@ -830,19 +868,35 @@ static mln_status submit_fit_command(
   const mln_lat_lng corners[] = {fit_region.southwest, fit_region.northeast};
   switch (area) {
     case FIT_BOUNDS:
-      return mln_map_fit_camera_to_lat_lng_bounds(
-        map, fit_region, update, completion, NULL
+      return mln_map_fit_camera(
+        map,
+        &(mln_camera_fit_area){
+          .size = sizeof(mln_camera_fit_area),
+          .kind = MLN_CAMERA_FIT_AREA_KIND_BOUNDS,
+          .data.bounds = fit_region
+        },
+        update, completion, NULL
       );
     case FIT_COORDINATES:
-      return mln_map_fit_camera_to_lat_lngs(
-        map, corners, 2, update, completion, NULL
+      return mln_map_fit_camera(
+        map,
+        &(mln_camera_fit_area){
+          .size = sizeof(mln_camera_fit_area),
+          .kind = MLN_CAMERA_FIT_AREA_KIND_COORDINATES,
+          .data.coordinates = {.coordinates = corners, .coordinate_count = 2}
+        },
+        update, completion, NULL
       );
     case FIT_GEOMETRY:
-      return mln_map_fit_camera_to_geometry(
+      return mln_map_fit_camera(
         map,
-        MLN_BUFFER_LITERAL(
-          "{\"type\":\"LineString\",\"coordinates\":[[-125,35],[-115,39]]}"
-        ),
+        &(mln_camera_fit_area){
+          .size = sizeof(mln_camera_fit_area),
+          .kind = MLN_CAMERA_FIT_AREA_KIND_GEOMETRY_JSON,
+          .data.geometry_json = MLN_BUFFER_LITERAL(
+            "{\"type\":\"LineString\",\"coordinates\":[[-125,35],[-115,39]]}"
+          )
+        },
         update, completion, NULL
       );
   }
@@ -925,8 +979,8 @@ static void assert_region_framed(
   bool touching = false;
   for (size_t index = 0; index < 4; index += 1) {
     mln_screen_point point = {0};
-    MLN_TEST_OK(mln_map_projection_pixel_for_lat_lng(
-      projection, corners[index], &point, NULL
+    MLN_TEST_OK(mln_map_projection_pixels_for_lat_lngs(
+      projection, &corners[index], 1, &point, NULL
     ));
     TEST_ASSERT_TRUE_MESSAGE(point.x >= left - 1e-6, label);
     TEST_ASSERT_TRUE_MESSAGE(point.x <= right + 1e-6, label);
@@ -1000,9 +1054,15 @@ static void a_fit_of_one_coordinate_stops_at_the_maximum_zoom(void) {
   fit.max_zoom = 15.0;
   mln_test_completion query =
     mln_test_completion_default(sizeof(mln_camera_options));
-  MLN_TEST_OK(
-    mln_map_camera_for_lat_lngs(map, &point, 1, &fit, &query.descriptor, NULL)
-  );
+  MLN_TEST_OK(mln_map_camera_for_area(
+    map,
+    &(mln_camera_fit_area){
+      .size = sizeof(mln_camera_fit_area),
+      .kind = MLN_CAMERA_FIT_AREA_KIND_COORDINATES,
+      .data.coordinates = {.coordinates = &point, .coordinate_count = 1}
+    },
+    &fit, &query.descriptor, NULL
+  ));
   const mln_camera_options camera = finish_camera_query(&query);
   TEST_ASSERT_EQUAL_DOUBLE(15.0, camera.zoom);
   TEST_ASSERT_DOUBLE_WITHIN(1e-9, 37.0, camera.center.latitude);
@@ -1227,34 +1287,76 @@ static void camera_calls_reject_what_they_cannot_express(void) {
       .southwest = {.latitude = -10.0, .longitude = -10.0},
       .northeast = {.latitude = 10.0, .longitude = 10.0},
     };
-    MLN_TEST_INVALID(
-      mln_map_camera_for_lat_lng_bounds(map, bounds, &fit, &operation, NULL)
-    );
+    MLN_TEST_INVALID(mln_map_camera_for_area(
+      map,
+      &(mln_camera_fit_area){
+        .size = sizeof(mln_camera_fit_area),
+        .kind = MLN_CAMERA_FIT_AREA_KIND_BOUNDS,
+        .data.bounds = bounds
+      },
+      &fit, &operation, NULL
+    ));
     const mln_lat_lng_bounds inverted = {
       .southwest = bounds.northeast, .northeast = bounds.southwest
     };
-    MLN_TEST_INVALID(mln_map_camera_for_lat_lng_bounds(
-      map, inverted, NULL, &operation, MLN_TEST_DIAGNOSTIC
+    MLN_TEST_INVALID(mln_map_camera_for_area(
+      map,
+      &(mln_camera_fit_area){
+        .size = sizeof(mln_camera_fit_area),
+        .kind = MLN_CAMERA_FIT_AREA_KIND_BOUNDS,
+        .data.bounds = inverted
+      },
+      NULL, &operation, MLN_TEST_DIAGNOSTIC
     ));
     TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "southwest"));
     fit = (mln_camera_fit_options){.size = sizeof(mln_camera_fit_options)};
     fit.fields = MLN_CAMERA_FIT_OPTION_BEARING;
     fit.bearing = NAN;
-    MLN_TEST_INVALID(
-      mln_map_camera_for_lat_lng_bounds(map, bounds, &fit, &operation, NULL)
-    );
+    MLN_TEST_INVALID(mln_map_camera_for_area(
+      map,
+      &(mln_camera_fit_area){
+        .size = sizeof(mln_camera_fit_area),
+        .kind = MLN_CAMERA_FIT_AREA_KIND_BOUNDS,
+        .data.bounds = bounds
+      },
+      &fit, &operation, NULL
+    ));
     const mln_lat_lng coordinate = {.latitude = 0.0, .longitude = 0.0};
-    MLN_TEST_INVALID(
-      mln_map_camera_for_lat_lngs(map, NULL, 1, NULL, &operation, NULL)
-    );
-    MLN_TEST_INVALID(
-      mln_map_camera_for_lat_lngs(map, &coordinate, 0, NULL, &operation, NULL)
-    );
-    MLN_TEST_INVALID(
-      mln_map_camera_for_lat_lngs(map, &coordinate, 1, NULL, NULL, NULL)
-    );
-    MLN_TEST_INVALID(mln_map_camera_for_geometry(
-      map, (mln_buffer_view){0}, NULL, &operation, NULL
+    MLN_TEST_INVALID(mln_map_camera_for_area(
+      map,
+      &(mln_camera_fit_area){
+        .size = sizeof(mln_camera_fit_area),
+        .kind = MLN_CAMERA_FIT_AREA_KIND_COORDINATES,
+        .data.coordinates = {.coordinates = NULL, .coordinate_count = 1}
+      },
+      NULL, &operation, NULL
+    ));
+    MLN_TEST_INVALID(mln_map_camera_for_area(
+      map,
+      &(mln_camera_fit_area){
+        .size = sizeof(mln_camera_fit_area),
+        .kind = MLN_CAMERA_FIT_AREA_KIND_COORDINATES,
+        .data.coordinates = {.coordinates = &coordinate, .coordinate_count = 0}
+      },
+      NULL, &operation, NULL
+    ));
+    MLN_TEST_INVALID(mln_map_camera_for_area(
+      map,
+      &(mln_camera_fit_area){
+        .size = sizeof(mln_camera_fit_area),
+        .kind = MLN_CAMERA_FIT_AREA_KIND_COORDINATES,
+        .data.coordinates = {.coordinates = &coordinate, .coordinate_count = 1}
+      },
+      NULL, NULL, NULL
+    ));
+    MLN_TEST_INVALID(mln_map_camera_for_area(
+      map,
+      &(mln_camera_fit_area){
+        .size = sizeof(mln_camera_fit_area),
+        .kind = MLN_CAMERA_FIT_AREA_KIND_GEOMETRY_JSON,
+        .data.geometry_json = (mln_buffer_view){0}
+      },
+      NULL, &operation, NULL
     ));
     MLN_TEST_INVALID(
       mln_map_lat_lng_bounds_for_camera(map, NULL, &operation, NULL)
@@ -1278,54 +1380,102 @@ static void camera_calls_reject_what_they_cannot_express(void) {
       .southwest = {.latitude = 10.0, .longitude = -10.0},
       .northeast = {.latitude = -10.0, .longitude = 10.0},
     };
-    MLN_TEST_INVALID(mln_map_fit_camera_to_lat_lng_bounds(
-      map, bounds, &defaults, &command, MLN_TEST_DIAGNOSTIC
+    MLN_TEST_INVALID(mln_map_fit_camera(
+      map,
+      &(mln_camera_fit_area){
+        .size = sizeof(mln_camera_fit_area),
+        .kind = MLN_CAMERA_FIT_AREA_KIND_BOUNDS,
+        .data.bounds = bounds
+      },
+      &defaults, &command, MLN_TEST_DIAGNOSTIC
     ));
     TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "southwest"));
-    MLN_TEST_INVALID(
-      mln_map_fit_camera_to_lat_lng_bounds(map, bounds, NULL, &command, NULL)
-    );
+    MLN_TEST_INVALID(mln_map_fit_camera(
+      map,
+      &(mln_camera_fit_area){
+        .size = sizeof(mln_camera_fit_area),
+        .kind = MLN_CAMERA_FIT_AREA_KIND_BOUNDS,
+        .data.bounds = bounds
+      },
+      NULL, &command, NULL
+    ));
     const mln_lat_lng coordinate = {.latitude = 0.0, .longitude = 0.0};
-    MLN_TEST_INVALID(
-      mln_map_fit_camera_to_lat_lngs(map, NULL, 1, &defaults, &command, NULL)
-    );
-    MLN_TEST_INVALID(mln_map_fit_camera_to_lat_lngs(
-      map, &coordinate, 0, &defaults, &command, NULL
+    MLN_TEST_INVALID(mln_map_fit_camera(
+      map,
+      &(mln_camera_fit_area){
+        .size = sizeof(mln_camera_fit_area),
+        .kind = MLN_CAMERA_FIT_AREA_KIND_COORDINATES,
+        .data.coordinates = {.coordinates = NULL, .coordinate_count = 1}
+      },
+      &defaults, &command, NULL
     ));
-    MLN_TEST_INVALID(
-      mln_map_fit_camera_to_lat_lngs(map, &coordinate, 1, NULL, &command, NULL)
-    );
-    MLN_TEST_INVALID(mln_map_fit_camera_to_geometry(
-      map, MLN_BUFFER_LITERAL("{\"type\":\"Point\""), &defaults, &command, NULL
+    MLN_TEST_INVALID(mln_map_fit_camera(
+      map,
+      &(mln_camera_fit_area){
+        .size = sizeof(mln_camera_fit_area),
+        .kind = MLN_CAMERA_FIT_AREA_KIND_COORDINATES,
+        .data.coordinates = {.coordinates = &coordinate, .coordinate_count = 0}
+      },
+      &defaults, &command, NULL
     ));
-    MLN_TEST_INVALID(mln_map_fit_camera_to_geometry(
-      map, MLN_BUFFER_LITERAL("{\"type\":\"MultiPoint\",\"coordinates\":[]}"),
+    MLN_TEST_INVALID(mln_map_fit_camera(
+      map,
+      &(mln_camera_fit_area){
+        .size = sizeof(mln_camera_fit_area),
+        .kind = MLN_CAMERA_FIT_AREA_KIND_COORDINATES,
+        .data.coordinates = {.coordinates = &coordinate, .coordinate_count = 1}
+      },
+      NULL, &command, NULL
+    ));
+    MLN_TEST_INVALID(mln_map_fit_camera(
+      map,
+      &(mln_camera_fit_area){
+        .size = sizeof(mln_camera_fit_area),
+        .kind = MLN_CAMERA_FIT_AREA_KIND_GEOMETRY_JSON,
+        .data.geometry_json = MLN_BUFFER_LITERAL("{\"type\":\"Point\"")
+      },
+      &defaults, &command, NULL
+    ));
+    MLN_TEST_INVALID(mln_map_fit_camera(
+      map,
+      &(mln_camera_fit_area){
+        .size = sizeof(mln_camera_fit_area),
+        .kind = MLN_CAMERA_FIT_AREA_KIND_GEOMETRY_JSON,
+        .data.geometry_json =
+          MLN_BUFFER_LITERAL("{\"type\":\"MultiPoint\",\"coordinates\":[]}")
+      },
       &defaults, &command, MLN_TEST_DIAGNOSTIC
     ));
     TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "at least one"));
-    MLN_TEST_INVALID(mln_map_fit_camera_to_geometry(
-      map, MLN_BUFFER_LITERAL("{\"type\":\"Point\",\"coordinates\":[0,0]}"),
+    MLN_TEST_INVALID(mln_map_fit_camera(
+      map,
+      &(mln_camera_fit_area){
+        .size = sizeof(mln_camera_fit_area),
+        .kind = MLN_CAMERA_FIT_AREA_KIND_GEOMETRY_JSON,
+        .data.geometry_json =
+          MLN_BUFFER_LITERAL("{\"type\":\"Point\",\"coordinates\":[0,0]}")
+      },
       NULL, &command, NULL
     ));
   }
   {
-    mln_bound_options options = {.size = sizeof(mln_bound_options)};
-    options.size = sizeof(mln_bound_options) - 1;
+    mln_map_options options = {.size = sizeof(mln_map_options)};
+    options.size = sizeof(mln_map_options) - 1;
     mln_completion command = mln_test_discard_completion();
-    MLN_TEST_INVALID(mln_map_set_bounds(map, NULL, &command, NULL));
-    MLN_TEST_INVALID(mln_map_set_bounds(map, &options, &command, NULL));
-    options = (mln_bound_options){.size = sizeof(mln_bound_options)};
+    MLN_TEST_INVALID(mln_map_set_options(map, NULL, &command, NULL));
+    MLN_TEST_INVALID(mln_map_set_options(map, &options, &command, NULL));
+    options = (mln_map_options){.size = sizeof(mln_map_options)};
     options.fields = UINT32_C(1) << 31;
-    MLN_TEST_INVALID(mln_map_set_bounds(map, &options, &command, NULL));
-    options = (mln_bound_options){.size = sizeof(mln_bound_options)};
-    options.fields = MLN_BOUND_OPTION_BOUNDS | MLN_BOUND_OPTION_UNBOUNDED;
-    MLN_TEST_INVALID(mln_map_set_bounds(map, &options, &command, NULL));
-    options = (mln_bound_options){.size = sizeof(mln_bound_options)};
-    options.fields = MLN_BOUND_OPTION_MIN_ZOOM | MLN_BOUND_OPTION_MAX_ZOOM;
+    MLN_TEST_INVALID(mln_map_set_options(map, &options, &command, NULL));
+    options = (mln_map_options){.size = sizeof(mln_map_options)};
+    options.fields = MLN_MAP_OPTION_BOUNDS | MLN_MAP_OPTION_UNBOUNDED;
+    MLN_TEST_INVALID(mln_map_set_options(map, &options, &command, NULL));
+    options = (mln_map_options){.size = sizeof(mln_map_options)};
+    options.fields = MLN_MAP_OPTION_MIN_ZOOM | MLN_MAP_OPTION_MAX_ZOOM;
     options.min_zoom = 10.0;
     options.max_zoom = 5.0;
     MLN_TEST_INVALID(
-      mln_map_set_bounds(map, &options, &command, MLN_TEST_DIAGNOSTIC)
+      mln_map_set_options(map, &options, &command, MLN_TEST_DIAGNOSTIC)
     );
     TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "min_zoom"));
   }
@@ -1379,7 +1529,7 @@ static double zoom_after(mln_map map, mln_camera_update update) {
   );
   const double zoom = query_camera(map).camera.zoom;
   MLN_TEST_AWAIT_OK(
-    mln_map_cancel_camera_transitions(map, &completion.descriptor, NULL)
+    mln_map_cancel_camera_transitions(map, NULL, &completion.descriptor, NULL)
   );
   return zoom;
 }
@@ -1434,14 +1584,14 @@ static void unbounded_and_world_bounds_stay_distinct(void) {
   TEST_ASSERT_EQUAL_DOUBLE(180.0, snapshot.bounds.northeast.longitude);
   TEST_ASSERT_DOUBLE_WITHIN(1e-6, -160.0, jumped_longitude(map, 200.0));
 
-  mln_bound_options world = {.size = sizeof(mln_bound_options)};
-  world.fields = MLN_BOUND_OPTION_BOUNDS;
+  mln_map_options world = {.size = sizeof(mln_map_options)};
+  world.fields = MLN_MAP_OPTION_BOUNDS;
   world.bounds.southwest.latitude = -90.0;
   world.bounds.southwest.longitude = -180.0;
   world.bounds.northeast.latitude = 90.0;
   world.bounds.northeast.longitude = 180.0;
   MLN_TEST_AWAIT_OK(
-    mln_map_set_bounds(map, &world, &completion.descriptor, NULL)
+    mln_map_set_options(map, &world, &completion.descriptor, NULL)
   );
 
   snapshot = read_bounds(runtime, map);
@@ -1449,10 +1599,10 @@ static void unbounded_and_world_bounds_stay_distinct(void) {
   TEST_ASSERT_DOUBLE_WITHIN(1e-6, 180.0, snapshot.bounds.northeast.longitude);
   TEST_ASSERT_DOUBLE_WITHIN(1e-6, 180.0, jumped_longitude(map, 200.0));
 
-  mln_bound_options unbounded = {.size = sizeof(mln_bound_options)};
-  unbounded.fields = MLN_BOUND_OPTION_UNBOUNDED;
+  mln_map_options unbounded = {.size = sizeof(mln_map_options)};
+  unbounded.fields = MLN_MAP_OPTION_UNBOUNDED;
   MLN_TEST_AWAIT_OK(
-    mln_map_set_bounds(map, &unbounded, &completion.descriptor, NULL)
+    mln_map_set_options(map, &unbounded, &completion.descriptor, NULL)
   );
 
   snapshot = read_bounds(runtime, map);

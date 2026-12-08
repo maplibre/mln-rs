@@ -381,23 +381,23 @@ static void remove_icon(mln_map map, update_state* state) {
     map, MLN_BUFFER_LITERAL("icon"), &completion.descriptor, NULL
   ));
 }
-static void set_tile_options(mln_map map, const mln_map_tile_options* options) {
+static void set_map_options(mln_map map, const mln_map_options* options) {
   MLN_TEST_AWAIT_OK(
-    mln_map_set_tile_options(map, options, &completion.descriptor, NULL)
+    mln_map_set_options(map, options, &completion.descriptor, NULL)
   );
 }
 static void raise_prefetch_delta(mln_map map, update_state* state) {
-  mln_map_tile_options options = {.size = sizeof(mln_map_tile_options)};
-  options.fields = MLN_MAP_TILE_OPTION_PREFETCH_ZOOM_DELTA;
+  mln_map_options options = {.size = sizeof(mln_map_options)};
+  options.fields = MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA;
   options.prefetch_zoom_delta = state->initial_tile.prefetch_zoom_delta + 1;
-  set_tile_options(map, &options);
+  set_map_options(map, &options);
 }
 static void use_distance_lod(mln_map map, update_state* state) {
   (void)state;
-  mln_map_tile_options options = {.size = sizeof(mln_map_tile_options)};
-  options.fields = MLN_MAP_TILE_OPTION_LOD_MODE;
+  mln_map_options options = {.size = sizeof(mln_map_options)};
+  options.fields = MLN_MAP_OPTION_LOD_MODE;
   options.lod_mode = MLN_TILE_LOD_MODE_DISTANCE;
-  set_tile_options(map, &options);
+  set_map_options(map, &options);
 }
 static void set_layer_transition(mln_map map, update_state* state) {
   (void)state;
@@ -405,13 +405,9 @@ static void set_layer_transition(mln_map map, update_state* state) {
 }
 static void set_style_transition(mln_map map, update_state* state) {
   (void)state;
-  mln_style_transition_options options = {
-    .size = sizeof(mln_style_transition_options)
-  };
-  options.fields = MLN_STYLE_TRANSITION_OPTION_DURATION;
-  options.duration_ms = 123.0;
-  MLN_TEST_AWAIT_OK(mln_map_set_style_transition_options(
-    map, &options, &completion.descriptor, NULL
+  MLN_TEST_AWAIT_OK(mln_map_set_style_root_property(
+    map, MLN_BUFFER_LITERAL("transition"),
+    MLN_BUFFER_LITERAL("{\"duration\":123}"), &completion.descriptor, NULL
   ));
 }
 static void select_point(mln_map map, update_state* state) {

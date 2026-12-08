@@ -203,8 +203,7 @@ static void render_between_layers(
 ) {
   mln_registry_builder builder = MLN_HANDLE_NULL;
   mln_registry registry = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
-  MLN_TEST_OK(mln_registry_builder_register_builtins(builder, NULL));
+  MLN_TEST_OK(mln_registry_builder_create(true, &builder, NULL));
   const mln_plugin_module module = {
     .size = sizeof(mln_plugin_module),
     .kind = MLN_PLUGIN_MODULE_KIND_ENTRY_POINT,

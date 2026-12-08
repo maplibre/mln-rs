@@ -30,7 +30,8 @@ use crate::generated::types::{
     MLN_RESOURCE_PRIORITY_REGULAR, MLN_RESOURCE_REQUEST_PRIOR_EXPIRES, MLN_RESOURCE_REQUEST_PRIOR_MODIFIED,
     MLN_RESOURCE_REQUEST_RANGE, MLN_RESOURCE_RESPONSE_EXPIRES, MLN_RESOURCE_RESPONSE_MODIFIED,
     MLN_RESOURCE_RESPONSE_RETRY_AFTER, MLN_RESOURCE_RESPONSE_STATUS_ERROR, MLN_RESOURCE_RESPONSE_STATUS_NO_CONTENT,
-    MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED, MLN_RESOURCE_RESPONSE_STATUS_OK, MLN_RESOURCE_STORAGE_POLICY_PERMANENT,
+    MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED, MLN_RESOURCE_RESPONSE_STATUS_OK,
+    MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH, MLN_RESOURCE_STORAGE_POLICY_PERMANENT,
     MLN_RESOURCE_STORAGE_POLICY_VOLATILE, MLN_RESOURCE_USAGE_OFFLINE, MLN_RESOURCE_USAGE_ONLINE, MLN_STATUS_OK,
     mln_completion, mln_diagnostic, mln_resource_error_reason, mln_resource_kind, mln_resource_provider,
     mln_resource_range, mln_resource_request, mln_resource_request_cancel_handler, mln_resource_request_info,
@@ -366,7 +367,15 @@ fn failed(message: &str) -> Response {
     Response { error: Some(Box::new(ResourceError::new(Reason::Other, message))), ..Response::default() }
 }
 
-/// The response that a host's answer describes.
+/// What a host's answer to a resource request does.
+#[derive(Debug)]
+enum HostAnswer {
+    Respond(Response),
+    PassThrough,
+}
+
+/// What a host's answer does: hands the request back to the library, or
+/// responds with the response that it describes.
 ///
 /// A malformed view in it, or too small a `size`, refuses the answer. A
 /// response whose contents the library can't take, such as unknown `fields`
@@ -376,7 +385,7 @@ fn failed(message: &str) -> Response {
 ///
 /// `response` is null or points to a readable `mln_resource_response` of the
 /// `size` it declares, whose views are valid.
-unsafe fn host_response(response: *const mln_resource_response) -> Result<Response, Error> {
+unsafe fn host_answer(response: *const mln_resource_response) -> Result<HostAnswer, Error> {
     if response.is_null() {
         return Err(Error::invalid_argument("response must not be null"));
     }
@@ -384,6 +393,10 @@ unsafe fn host_response(response: *const mln_resource_response) -> Result<Respon
     let size = unsafe { (&raw const (*response).size).read() } as usize;
     if size < size_of::<mln_resource_response>() {
         return Err(Error::invalid_argument("mln_resource_response.size is too small"));
+    }
+    // SAFETY: the size covers every member.
+    if unsafe { (&raw const (*response).status).read() } == MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH {
+        return Ok(HostAnswer::PassThrough);
     }
     // The size covers every member, so each is readable. `must_revalidate`
     // is read as a byte, since a host may store any value in a C `bool`.
@@ -415,13 +428,13 @@ unsafe fn host_response(response: *const mln_resource_response) -> Result<Respon
     let error_message = unsafe { buffer::text(error_message, "error_message") }?;
 
     if fields & !KNOWN_RESOURCE_RESPONSE_FIELDS != 0 {
-        return Ok(failed("mln_resource_response.fields contains unknown bits"));
+        return Ok(HostAnswer::Respond(failed("mln_resource_response.fields contains unknown bits")));
     }
     if !(MLN_RESOURCE_RESPONSE_STATUS_OK..=MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED).contains(&status) {
-        return Ok(failed("resource provider returned an unknown response status"));
+        return Ok(HostAnswer::Respond(failed("resource provider returned an unknown response status")));
     }
     if byte_count != 0 && bytes.is_null() {
-        return Ok(failed("resource provider returned a null byte buffer"));
+        return Ok(HostAnswer::Respond(failed("resource provider returned a null byte buffer")));
     }
     let set = |bit: u32, unix_ms: i64| (fields & bit != 0).then(|| timestamp(unix_ms));
     let mut native = Response {
@@ -447,7 +460,7 @@ unsafe fn host_response(response: *const mln_resource_response) -> Result<Respon
         };
         native.data = Some(Arc::new(bytes));
     }
-    Ok(native)
+    Ok(HostAnswer::Respond(native))
 }
 
 /// Ends `handle` with `answer`, which the request refuses once the library
@@ -475,26 +488,12 @@ pub(crate) unsafe extern "C" fn mln_resource_request_complete(
 ) -> mln_status {
     let status = export!(out_diagnostic, {
         // SAFETY: the caller's contract.
-        let response = unsafe { host_response(response) }?;
-        answer(handle, |request| request.respond(response))
+        let answer_to_send = unsafe { host_answer(response) }?;
+        answer(handle, |request| match answer_to_send {
+            HostAnswer::Respond(response) => request.respond(response),
+            HostAnswer::PassThrough => request.pass_through(),
+        })
     });
-    if status != MLN_STATUS_OK {
-        let _ = dispose(handle);
-    }
-    status
-}
-
-/// `mln_resource_request_pass_through()`.
-///
-/// # Safety
-///
-/// `out_diagnostic` is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_resource_request_pass_through(
-    handle: mln_resource_request,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    let status = export!(out_diagnostic, { answer(handle, ResourceRequest::pass_through) });
     if status != MLN_STATUS_OK {
         let _ = dispose(handle);
     }
@@ -594,9 +593,13 @@ mod tests {
     #[test]
     fn request_handles_reject_the_null_handle() {
         let mut cancelled = false;
+        let answer = response();
         // SAFETY: local arguments and null diagnostics.
         unsafe {
-            assert_eq!(mln_resource_request_pass_through(0, core::ptr::null_mut()), MLN_STATUS_INVALID_ARGUMENT);
+            assert_eq!(
+                mln_resource_request_complete(0, &raw const answer, core::ptr::null_mut()),
+                MLN_STATUS_INVALID_ARGUMENT
+            );
             assert_eq!(
                 mln_resource_request_is_cancelled(0, &raw mut cancelled, core::ptr::null_mut()),
                 MLN_STATUS_INVALID_ARGUMENT
@@ -610,6 +613,32 @@ mod tests {
             // SAFETY: zeros are a valid response.
             ..unsafe { core::mem::zeroed() }
         }
+    }
+
+    /// The response that `answer` responds with.
+    ///
+    /// # Safety
+    ///
+    /// As for [`host_answer`].
+    unsafe fn host_response(answer: *const mln_resource_response) -> Result<Response, Error> {
+        // SAFETY: the caller's contract.
+        match unsafe { host_answer(answer) }? {
+            HostAnswer::Respond(response) => Ok(response),
+            HostAnswer::PassThrough => panic!("the answer passes the request through"),
+        }
+    }
+
+    #[test]
+    fn a_pass_through_ignores_the_rest_of_the_response() {
+        let etag = b"a\0b";
+        let answer = mln_resource_response {
+            status: MLN_RESOURCE_RESPONSE_STATUS_PASS_THROUGH,
+            fields: u32::MAX,
+            etag: crate::generated::types::mln_buffer_view { data: etag.as_ptr().cast(), size: etag.len() },
+            ..response()
+        };
+        // SAFETY: a local response.
+        assert!(matches!(unsafe { host_answer(&raw const answer) }, Ok(HostAnswer::PassThrough)));
     }
 
     #[test]

@@ -132,8 +132,7 @@ static void a_registered_projection_converts_and_releases_user_data(void) {
   projection_state state = {0};
   mln_registry_builder builder = MLN_HANDLE_NULL;
   mln_registry registry = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
-  MLN_TEST_OK(mln_registry_builder_register_builtins(builder, NULL));
+  MLN_TEST_OK(mln_registry_builder_create(true, &builder, NULL));
 
   static const char desc_json[] =
     "{"
@@ -179,12 +178,12 @@ static void a_registered_projection_converts_and_releases_user_data(void) {
   mln_screen_point pixel = {0};
   const mln_lat_lng target = {.latitude = 20.0, .longitude = 10.0};
   MLN_TEST_OK(
-    mln_map_projection_pixel_for_lat_lng(projection, target, &pixel, NULL)
+    mln_map_projection_pixels_for_lat_lngs(projection, &target, 1, &pixel, NULL)
   );
   mln_lat_lng back = {0};
-  MLN_TEST_OK(
-    mln_map_projection_lat_lng_for_pixel(projection, pixel, &back, NULL)
-  );
+  MLN_TEST_OK(mln_map_projection_lat_lngs_for_pixels(
+    projection, &pixel, 1, true, &back, NULL
+  ));
   TEST_ASSERT_DOUBLE_WITHIN(1e-4, target.latitude, back.latitude);
   TEST_ASSERT_DOUBLE_WITHIN(1e-4, target.longitude, back.longitude);
 
@@ -206,7 +205,7 @@ static void a_registered_projection_converts_and_releases_user_data(void) {
 static void a_rejected_projection_registration_keeps_user_data(void) {
   projection_state state = {0};
   mln_registry_builder builder = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
+  MLN_TEST_OK(mln_registry_builder_create(false, &builder, NULL));
 
   // Bare reserved names are rejected without releasing user_data.
   static const char reserved_json[] =
@@ -328,8 +327,7 @@ static bool fetch_was_captured(void* context) {
 static void a_plugin_source_receives_projection_name_and_tile_bounds(void) {
   mln_registry_builder builder = MLN_HANDLE_NULL;
   mln_registry registry = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
-  MLN_TEST_OK(mln_registry_builder_register_builtins(builder, NULL));
+  MLN_TEST_OK(mln_registry_builder_create(true, &builder, NULL));
 
   static const char fetch_grid_json[] =
     "{"

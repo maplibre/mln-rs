@@ -118,8 +118,7 @@ static void render_recorded_tile(
   if (delivery == DELIVER_FROM_PLUGIN_SOURCE) {
     mln_registry_builder builder = MLN_HANDLE_NULL;
     mln_registry registry = MLN_HANDLE_NULL;
-    MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
-    MLN_TEST_OK(mln_registry_builder_register_builtins(builder, NULL));
+    MLN_TEST_OK(mln_registry_builder_create(true, &builder, NULL));
     const mln_plugin_source_type_options source_options = {
       .size = sizeof(mln_plugin_source_type_options),
       .fields = MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM,
@@ -154,7 +153,7 @@ static void render_recorded_tile(
     out->runtime, &provider, &completion.descriptor, NULL
   ));
 
-  mln_map_options options = mln_test_map_options();
+  mln_map_create_options options = mln_test_map_options();
   options.initial_extent =
     (mln_logical_extent){.width = 64, .height = 64, .scale_factor = 1.0};
   options.map_mode = MLN_MAP_MODE_STATIC;

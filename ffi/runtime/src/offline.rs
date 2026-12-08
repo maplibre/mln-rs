@@ -6,14 +6,15 @@ use std::path::Path;
 use mln_engine::offline::DatabaseFileSourceExt;
 use mln_engine::storage::ResourceError;
 use mln_engine::storage::offline::{
-    OfflineRegion, OfflineRegionDefinition, OfflineRegionDownloadState, OfflineRegionExpiry, OfflineRegionMetadata,
-    OfflineRegionObserver, OfflineRegionStatus,
+    OfflineRegion, OfflineRegionDefinition, OfflineRegionExpiry, OfflineRegionMetadata, OfflineRegionObserver,
+    OfflineRegionStatus,
 };
 use mln_style::error::Error;
 
-use crate::completion::Completion;
+use crate::completion::{Completion, Resolver};
 use crate::event::{EventMask, EventSource, RuntimeEvent, RuntimeEventKind};
-use crate::runtime::{CoreQueue, Runtime, post, reply_on};
+use crate::offline_update::OfflineRegionUpdate;
+use crate::runtime::{CoreQueue, Runtime, RuntimeCore, post, reply_on};
 
 /// The offline regions in a runtime's cache database, from
 /// [`Runtime::offline`]. Each call is a command of the runtime, and the
@@ -28,8 +29,7 @@ impl<'a> Offline<'a> {
     }
 
     /// Creates a region. It doesn't download until
-    /// [`set_region_download_state`](Self::set_region_download_state) starts
-    /// it.
+    /// [`update_region`](Self::update_region) starts it.
     pub fn create_region(
         &self,
         definition: OfflineRegionDefinition,
@@ -72,15 +72,21 @@ impl<'a> Offline<'a> {
         })
     }
 
-    /// Replaces a region's metadata, and gives the updated region.
-    pub fn update_region_metadata(
+    /// Changes the settings of a region that `update` sets, and gives the
+    /// region. Fails with [`ErrorKind::NotFound`](mln_style::error::ErrorKind),
+    /// changing nothing, when the database has no region `region_id`, and with
+    /// `InvalidArgument` for observed events with map events.
+    pub fn update_region(
         &self,
         region_id: i64,
-        metadata: OfflineRegionMetadata,
+        update: OfflineRegionUpdate,
     ) -> Result<Completion<OfflineRegion>, Error> {
-        self.runtime.offline_command(move |database, core, resolver| {
-            database.update_offline_metadata(region_id, &metadata, reply_on(core.queue.clone(), resolver));
-        })
+        if let Some(events) = update.observed_events
+            && events.bits() & !EventMask::ALL_RUNTIME_EVENTS.bits() != 0
+        {
+            return Err(Error::invalid_argument("an offline region reports only runtime events"));
+        }
+        self.runtime.offline_command(move |_, core, resolver| update_region(core, region_id, update, resolver))
     }
 
     /// A region's download progress.
@@ -99,36 +105,6 @@ impl<'a> Offline<'a> {
         })
     }
 
-    /// Selects the events that the runtime reports about a region's
-    /// download, from [`EventMask::ALL_RUNTIME_EVENTS`]. It replaces the
-    /// region's earlier selection, and [`EventMask::NONE`] stops them.
-    ///
-    /// Fails with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for a
-    /// mask with map events.
-    pub fn set_region_observed(&self, region_id: i64, events: EventMask) -> Result<Completion<()>, Error> {
-        if events.bits() & !EventMask::ALL_RUNTIME_EVENTS.bits() != 0 {
-            return Err(Error::invalid_argument("an offline region reports only runtime events"));
-        }
-        self.runtime.offline_command(move |database, core, resolver| {
-            let observer = (events != EventMask::NONE).then(|| -> Box<dyn OfflineRegionObserver + Send> {
-                Box::new(RegionObserver { region_id, events, queue: core.queue.clone() })
-            });
-            database.set_offline_region_observer(region_id, observer, reply_on(core.queue.clone(), resolver));
-        })
-    }
-
-    /// Starts or pauses a region's download. A download fetches the
-    /// resources the region lacks, and revalidates those that are stale.
-    pub fn set_region_download_state(
-        &self,
-        region_id: i64,
-        state: OfflineRegionDownloadState,
-    ) -> Result<Completion<()>, Error> {
-        self.runtime.offline_command(move |database, core, resolver| {
-            database.set_offline_region_download_state(region_id, state, reply_on(core.queue.clone(), resolver));
-        })
-    }
-
     /// Makes each resource of a region stale, so maps check it with its
     /// server when they next use it, and the region's next download
     /// refreshes them all. The region keeps its resources, which stay usable
@@ -144,6 +120,54 @@ impl<'a> Offline<'a> {
         self.runtime.offline_command(move |database, core, resolver| {
             database.delete_offline_region(region_id, reply_on(core.queue.clone(), resolver));
         })
+    }
+}
+
+/// Makes the changes that `update` holds one database call at a time, each
+/// once the one before succeeded, and resolves with the region. The first
+/// call fails for a missing region, so a missing region changes nothing.
+fn update_region(
+    core: &RuntimeCore,
+    region_id: i64,
+    mut update: OfflineRegionUpdate,
+    resolver: Resolver<OfflineRegion>,
+) {
+    let database = core.context.cache_database();
+    let queue = core.queue.clone();
+    if let Some(events) = update.observed_events.take() {
+        let observer = (events != EventMask::NONE).then(|| -> Box<dyn OfflineRegionObserver + Send> {
+            Box::new(RegionObserver { region_id, events, queue: queue.clone() })
+        });
+        database.set_offline_region_observer(region_id, observer, continue_update(queue, region_id, update, resolver));
+    } else if let Some(state) = update.download_state.take() {
+        database.set_offline_region_download_state(
+            region_id,
+            state,
+            continue_update(queue, region_id, update, resolver),
+        );
+    } else if let Some(metadata) = update.metadata.take() {
+        database.update_offline_metadata(region_id, &metadata, reply_on(queue, resolver));
+    } else {
+        database.get_offline_region(region_id, move |region| {
+            let region = region.map_err(Error::from).and_then(|region| {
+                region.ok_or_else(|| Error::not_found(format!("offline region {region_id} not found")))
+            });
+            reply_on(queue, resolver)(region);
+        });
+    }
+}
+
+/// What a step of [`update_region`] calls with its result: the next step on
+/// the runtime's thread, or the update's failure.
+fn continue_update<E: Into<Error>>(
+    queue: CoreQueue,
+    region_id: i64,
+    update: OfflineRegionUpdate,
+    resolver: Resolver<OfflineRegion>,
+) -> impl FnOnce(Result<(), E>) + Send + 'static {
+    move |result| match result {
+        Ok(()) => post(&queue, move |core, _| update_region(core, region_id, update, resolver)),
+        Err(error) => reply_on(queue, resolver)(Err::<OfflineRegion, _>(error.into())),
     }
 }
 

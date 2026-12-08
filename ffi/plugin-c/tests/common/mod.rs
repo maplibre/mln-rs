@@ -157,6 +157,25 @@ mod c_abi {
         pub y: u32,
     }
 
+    pub const MLN_SOURCE_TILE_SELECTION_KIND_ALL: u32 = 1;
+    pub const MLN_SOURCE_TILE_SELECTION_KIND_TILE: u32 = 2;
+    pub const MLN_SOURCE_TILE_SELECTION_KIND_REGION: u32 = 3;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub union mln_source_tile_selection_data {
+        pub tile: mln_canonical_tile_id,
+        pub region: mln_lat_lng_bounds,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct mln_source_tile_selection {
+        pub size: u32,
+        pub kind: u32,
+        pub data: mln_source_tile_selection_data,
+    }
+
     #[repr(C)]
     #[derive(Clone, Copy)]
     pub struct mln_completion_result {
@@ -384,7 +403,7 @@ mod c_abi {
 
     #[repr(C)]
     #[derive(Clone, Copy)]
-    pub struct mln_map_options {
+    pub struct mln_map_create_options {
         pub size: u32,
         pub fields: u32,
         pub initial_extent: mln_logical_extent,
@@ -532,14 +551,11 @@ mod c_abi {
 
     unsafe extern "C" {
         pub fn mln_registry_builder_create(
+            include_builtins: bool,
             out_builder: *mut mln_registry_builder,
             out_diagnostic: *mut Diagnostic,
         ) -> RawStatus;
         pub fn mln_handle_dispose(handle: u64, out_diagnostic: *mut Diagnostic) -> RawStatus;
-        pub fn mln_registry_builder_register_builtins(
-            builder: mln_registry_builder,
-            out_diagnostic: *mut Diagnostic,
-        ) -> RawStatus;
         pub fn mln_registry_builder_load_plugin(
             builder: mln_registry_builder,
             plugin: *const mln_plugin_module,
@@ -563,23 +579,10 @@ mod c_abi {
             out_diagnostic: *mut Diagnostic,
         ) -> RawStatus;
 
-        pub fn mln_map_invalidate_source_tile(
+        pub fn mln_map_invalidate_source_tiles(
             map: mln_map,
             source_id: BufferView,
-            tile_id: mln_canonical_tile_id,
-            completion: *const mln_completion,
-            out_diagnostic: *mut Diagnostic,
-        ) -> RawStatus;
-        pub fn mln_map_invalidate_source_region(
-            map: mln_map,
-            source_id: BufferView,
-            bounds: mln_lat_lng_bounds,
-            completion: *const mln_completion,
-            out_diagnostic: *mut Diagnostic,
-        ) -> RawStatus;
-        pub fn mln_map_clear_source_tiles(
-            map: mln_map,
-            source_id: BufferView,
+            tiles: *const mln_source_tile_selection,
             completion: *const mln_completion,
             out_diagnostic: *mut Diagnostic,
         ) -> RawStatus;
@@ -603,7 +606,7 @@ mod c_abi {
         ) -> RawStatus;
         pub fn mln_runtime_create_map(
             runtime: mln_runtime,
-            options: *const mln_map_options,
+            options: *const mln_map_create_options,
             out_map: *mut mln_map,
             completion: *const mln_completion,
             out_diagnostic: *mut Diagnostic,
@@ -746,23 +749,26 @@ impl Drop for Registry {
 }
 
 impl RegistryBuilder {
+    /// A builder that starts with the style spec's built-ins.
+    pub fn with_builtins() -> Result<Self> {
+        Self::create(true)
+    }
+
+    /// A builder that starts empty.
     pub fn new() -> Result<Self> {
+        Self::create(false)
+    }
+
+    fn create(include_builtins: bool) -> Result<Self> {
         let mut raw = c_abi::MLN_HANDLE_NULL;
         let mut diag = new_diag();
-        let st = unsafe { c_abi::mln_registry_builder_create(&raw mut raw, &raw mut diag) };
+        let st = unsafe { c_abi::mln_registry_builder_create(include_builtins, &raw mut raw, &raw mut diag) };
         check_status(st, &diag)?;
         Ok(Self { raw })
     }
 
     pub const fn raw(&self) -> c_abi::mln_registry_builder {
         self.raw
-    }
-
-    pub fn register_builtins(&mut self) -> Result<&mut Self> {
-        let mut diag = new_diag();
-        let st = unsafe { c_abi::mln_registry_builder_register_builtins(self.raw, &raw mut diag) };
-        check_status(st, &diag)?;
-        Ok(self)
     }
 
     /// Loads an in-process Rust registration closure via
@@ -1351,8 +1357,8 @@ impl CMapHost {
         let st = unsafe { c_abi::mln_runtime_create(&raw const rt_opts, &raw mut runtime, &raw mut diag) };
         assert_eq!(st, STATUS_OK, "mln_runtime_create failed: {}", diag_str(&diag));
 
-        let map_opts = c_abi::mln_map_options {
-            size: size_of::<c_abi::mln_map_options>() as u32,
+        let map_opts = c_abi::mln_map_create_options {
+            size: size_of::<c_abi::mln_map_create_options>() as u32,
             fields: 0,
             initial_extent: c_abi::mln_logical_extent { width, height, scale_factor: 1.0 },
             map_mode: c_abi::MLN_MAP_MODE_STATIC,
@@ -1507,27 +1513,16 @@ impl CMapHost {
     }
 
     pub fn invalidate_source_tile(&self, source_id: &str, tile_id: CanonicalTileId) {
-        let mut diag = new_diag();
-        let (comp, rx) = completion_channel::<(RawStatus, String)>(on_status_done);
-        let raw_id = c_abi::mln_canonical_tile_id { z: tile_id.z, x: tile_id.x, y: tile_id.y };
-        let st = unsafe {
-            c_abi::mln_map_invalidate_source_tile(
-                self.map,
-                view_from_str(source_id),
-                raw_id,
-                &raw const comp,
-                &raw mut diag,
-            )
-        };
-        assert_eq!(st, STATUS_OK, "mln_map_invalidate_source_tile failed: {}", diag_str(&diag));
-        let (cst, cmsg) = rx.recv().expect("invalidate_source_tile completion");
-        assert_eq!(cst, STATUS_OK, "invalidate_source_tile completed with error: {cmsg}");
+        let tile = c_abi::mln_canonical_tile_id { z: tile_id.z, x: tile_id.x, y: tile_id.y };
+        self.invalidate_source_tiles(
+            source_id,
+            c_abi::MLN_SOURCE_TILE_SELECTION_KIND_TILE,
+            c_abi::mln_source_tile_selection_data { tile },
+        );
     }
 
     pub fn invalidate_source_region(&self, source_id: &str, bounds: LatLngBounds) {
-        let mut diag = new_diag();
-        let (comp, rx) = completion_channel::<(RawStatus, String)>(on_status_done);
-        let raw_bounds = c_abi::mln_lat_lng_bounds {
+        let region = c_abi::mln_lat_lng_bounds {
             southwest: c_abi::mln_lat_lng {
                 latitude: bounds.southwest.latitude,
                 longitude: bounds.southwest.longitude,
@@ -1537,29 +1532,39 @@ impl CMapHost {
                 longitude: bounds.northeast.longitude,
             },
         };
+        self.invalidate_source_tiles(
+            source_id,
+            c_abi::MLN_SOURCE_TILE_SELECTION_KIND_REGION,
+            c_abi::mln_source_tile_selection_data { region },
+        );
+    }
+
+    pub fn clear_source_tiles(&self, source_id: &str) {
+        let tile = c_abi::mln_canonical_tile_id { z: 0, x: 0, y: 0 };
+        self.invalidate_source_tiles(
+            source_id,
+            c_abi::MLN_SOURCE_TILE_SELECTION_KIND_ALL,
+            c_abi::mln_source_tile_selection_data { tile },
+        );
+    }
+
+    fn invalidate_source_tiles(&self, source_id: &str, kind: u32, data: c_abi::mln_source_tile_selection_data) {
+        let mut diag = new_diag();
+        let (comp, rx) = completion_channel::<(RawStatus, String)>(on_status_done);
+        let tiles =
+            c_abi::mln_source_tile_selection { size: size_of::<c_abi::mln_source_tile_selection>() as u32, kind, data };
         let st = unsafe {
-            c_abi::mln_map_invalidate_source_region(
+            c_abi::mln_map_invalidate_source_tiles(
                 self.map,
                 view_from_str(source_id),
-                raw_bounds,
+                &raw const tiles,
                 &raw const comp,
                 &raw mut diag,
             )
         };
-        assert_eq!(st, STATUS_OK, "mln_map_invalidate_source_region failed: {}", diag_str(&diag));
-        let (cst, cmsg) = rx.recv().expect("invalidate_source_region completion");
-        assert_eq!(cst, STATUS_OK, "invalidate_source_region completed with error: {cmsg}");
-    }
-
-    pub fn clear_source_tiles(&self, source_id: &str) {
-        let mut diag = new_diag();
-        let (comp, rx) = completion_channel::<(RawStatus, String)>(on_status_done);
-        let st = unsafe {
-            c_abi::mln_map_clear_source_tiles(self.map, view_from_str(source_id), &raw const comp, &raw mut diag)
-        };
-        assert_eq!(st, STATUS_OK, "mln_map_clear_source_tiles failed: {}", diag_str(&diag));
-        let (cst, cmsg) = rx.recv().expect("clear_source_tiles completion");
-        assert_eq!(cst, STATUS_OK, "clear_source_tiles completed with error: {cmsg}");
+        assert_eq!(st, STATUS_OK, "mln_map_invalidate_source_tiles failed: {}", diag_str(&diag));
+        let (cst, cmsg) = rx.recv().expect("invalidate_source_tiles completion");
+        assert_eq!(cst, STATUS_OK, "invalidate_source_tiles completed with error: {cmsg}");
     }
 
     pub fn invalidate_expression_functions(&self, names: &[&str]) {

@@ -4,13 +4,12 @@
 //! [`ErrorKind::Unsupported`](mln_style::error::ErrorKind).
 
 use mln_engine::storage::offline::{
-    OfflineRegion, OfflineRegionDefinition, OfflineRegionDownloadState, OfflineRegionExpiry, OfflineRegionMetadata,
-    OfflineRegionStatus,
+    OfflineRegion, OfflineRegionDefinition, OfflineRegionExpiry, OfflineRegionMetadata, OfflineRegionStatus,
 };
 use mln_style::error::Error;
 
 use crate::completion::Completion;
-use crate::event::EventMask;
+use crate::offline_update::OfflineRegionUpdate;
 use crate::runtime::Runtime;
 
 /// The offline regions in a runtime's cache database, from
@@ -55,12 +54,12 @@ impl<'a> Offline<'a> {
         no_database(self.runtime)
     }
 
-    pub fn update_region_metadata(
+    pub fn update_region(
         &self,
         region_id: i64,
-        metadata: OfflineRegionMetadata,
+        update: OfflineRegionUpdate,
     ) -> Result<Completion<OfflineRegion>, Error> {
-        let _ = (region_id, metadata);
+        let _ = (region_id, update);
         no_database(self.runtime)
     }
 
@@ -71,20 +70,6 @@ impl<'a> Offline<'a> {
 
     pub fn region_expiry(&self, region_id: i64) -> Result<Completion<OfflineRegionExpiry>, Error> {
         let _ = region_id;
-        no_database(self.runtime)
-    }
-
-    pub fn set_region_observed(&self, region_id: i64, events: EventMask) -> Result<Completion<()>, Error> {
-        let _ = (region_id, events);
-        no_database(self.runtime)
-    }
-
-    pub fn set_region_download_state(
-        &self,
-        region_id: i64,
-        state: OfflineRegionDownloadState,
-    ) -> Result<Completion<()>, Error> {
-        let _ = (region_id, state);
         no_database(self.runtime)
     }
 

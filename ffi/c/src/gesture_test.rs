@@ -104,9 +104,7 @@ fn a_drag_moves_the_recognizers_map() {
 }
 
 fn tick(recognizer: mln_gesture_recognizer, time: f64) -> mln_gesture_result {
-    let mut result = empty_result();
-    // SAFETY: local arguments.
-    let status = unsafe { mln_gesture_recognizer_tick(recognizer, time, &raw mut result, NO_DIAGNOSTIC) };
+    let (status, result) = handle(recognizer, &input(MLN_GESTURE_INPUT_TICK, zeroed()), time);
     assert_eq!(status, MLN_STATUS_OK);
     result
 }
@@ -525,7 +523,7 @@ fn invalid_inputs_fail() {
     let nan_anchor_delta = mln_gesture_delta { has_anchor: true, anchor: point(f64::NAN, 0.0), ..zeroed() };
     let nan_fling = mln_gesture_delta_end { has_fling: true, fling: mln_gesture_fling { zoom: f64::NAN, ..zeroed() } };
     for invalid in [
-        input(11, zeroed()),
+        input(99, zeroed()),
         input(MLN_GESTURE_INPUT_MODES, mln_gesture_input_data { modes: 8 }),
         input(MLN_GESTURE_INPUT_DELTA, mln_gesture_input_data { delta: nan_delta }),
         input(MLN_GESTURE_INPUT_DELTA, mln_gesture_input_data { delta: nan_anchor_delta }),

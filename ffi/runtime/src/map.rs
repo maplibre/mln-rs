@@ -13,13 +13,14 @@ use mln_engine::exec::queue::TimedTask;
 use mln_engine::map::{FeatureState, FeatureStateSelector, MapEvent, MapMode, MapSnapshot};
 use mln_engine::target::RendererFactory;
 use mln_engine::{Registry, RendererEvent, UpdateReader};
-use mln_style::StyleLoadError;
 use mln_style::error::{Error, ErrorKind};
+use mln_style::expression::CubicBezierInterpolator;
 use mln_style::geo::LatLngBounds;
 use mln_style::hash::HashMap;
 use mln_style::size::Size;
 use mln_style::time::Instant;
 use mln_style::types::ProjectionDefinition;
+use mln_style::{HostTransitionSettings, StyleLoadError};
 use parking_lot::Mutex;
 
 use crate::completion::{Completion, Resolver};
@@ -1619,6 +1620,63 @@ impl Map {
             Ok(())
         })
     }
+
+    /// Changes the settings that `settings` sets, in one command. Fails as
+    /// [`set_bounds`](Self::set_bounds) does, changing nothing.
+    pub fn set_settings(&self, settings: &MapSettings) -> Result<Completion<Applied>, Error> {
+        let settings = *settings;
+        self.send(
+            move |entry, _| {
+                let map = &mut entry.map;
+                // The only setting that can fail goes first, so a failure
+                // changes nothing.
+                if settings.bounds != BoundOptions::default() {
+                    map.set_bounds(&settings.bounds)?;
+                }
+                if settings.viewport != ViewportOptions::default() {
+                    map.set_viewport_options(&settings.viewport);
+                }
+                if settings.tiles != TileOptions::default() {
+                    map.set_tile_options(&settings.tiles);
+                }
+                if settings.projection_mode != ProjectionMode::default() {
+                    map.set_projection_mode(&settings.projection_mode);
+                }
+                if settings.transition_easing.is_some() || settings.placement_transitions.is_some() {
+                    let current = map.style().host_transition_settings();
+                    map.set_host_transition_settings(HostTransitionSettings {
+                        easing: settings.transition_easing.or(current.easing),
+                        placement_transitions: settings.placement_transitions.unwrap_or(current.placement_transitions),
+                    });
+                }
+                if let Some(mask) = settings.event_mask
+                    && entry.mask != mask
+                {
+                    entry.mask = mask;
+                    entry.published.event_mask.store(mask.bits(), Ordering::SeqCst);
+                    entry.map.record_change();
+                }
+                Ok(())
+            },
+            |(), entry| entry.applied(),
+        )
+    }
+}
+
+/// The settings that [`Map::set_settings`] changes. Each `None`, and each
+/// member of the options that is `None`, keeps the map's current setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MapSettings {
+    pub viewport: ViewportOptions,
+    pub tiles: TileOptions,
+    pub bounds: BoundOptions,
+    pub projection_mode: ProjectionMode,
+    /// The events that the map reports.
+    pub event_mask: Option<EventMask>,
+    /// The curve that eases the style's property transitions.
+    pub transition_easing: Option<CubicBezierInterpolator>,
+    /// Whether symbols fade in and out as their placements change.
+    pub placement_transitions: Option<bool>,
 }
 
 /// A command group of a map that ends when it drops.

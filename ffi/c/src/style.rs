@@ -1,8 +1,7 @@
-//! `style.h`: the sources, layers, images, light, global state and
-//! transitions of a map's style.
+//! `style.h`: the sources, layers, images, light and global state of a map's
+//! style.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use ::mln_runtime::{Applied, ImageSourceContent, LayerInfo, SourceOptions};
 use mln_style::bitmap::PremultipliedImage;
@@ -10,14 +9,12 @@ use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::image::{ImageContent, StyleImage, TextFit};
 use mln_style::size::Size;
 use mln_style::tile_id::CanonicalTileID;
-use mln_style::{HostTransitionSettings, PropertyTransition};
 
 use crate::buffer::LentText;
-use crate::completion::{self, CompletionValue, PendingCompletion, Plain};
+use crate::completion::{self, CompletionValue, PendingCompletion};
 use crate::error::Error;
 use crate::generated::abi::{
     KNOWN_IMAGE_SOURCE_OPTION_FIELDS, KNOWN_STYLE_IMAGE_OPTION_FIELDS, KNOWN_STYLE_SOURCE_OPTION_FIELDS,
-    KNOWN_STYLE_TRANSITION_OPTION_FIELDS,
 };
 use crate::generated::types::{
     MLN_IMAGE_SOURCE_OPTION_COORDINATES, MLN_IMAGE_SOURCE_OPTION_IMAGE, MLN_IMAGE_SOURCE_OPTION_URL,
@@ -27,13 +24,11 @@ use crate::generated::types::{
     MLN_STYLE_IMAGE_OPTION_TEXT_FIT_HEIGHT, MLN_STYLE_IMAGE_OPTION_TEXT_FIT_WIDTH,
     MLN_STYLE_IMAGE_TEXT_FIT_PROPORTIONAL, MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_ONLY,
     MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_OR_SHRINK, MLN_STYLE_LAYER_VISIBILITY_NONE, MLN_STYLE_LAYER_VISIBILITY_VISIBLE,
-    MLN_STYLE_SOURCE_OPTION_SYNCHRONOUS_TILING, MLN_STYLE_SOURCE_OPTION_VOLATILE, MLN_STYLE_TRANSITION_OPTION_DELAY,
-    MLN_STYLE_TRANSITION_OPTION_DURATION, MLN_STYLE_TRANSITION_OPTION_EASING,
-    MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS, mln_buffer_view, mln_canonical_tile_id, mln_completion,
-    mln_diagnostic, mln_image_content, mln_image_source_options, mln_image_stretch, mln_json_document, mln_lat_lng,
-    mln_lat_lng_bounds, mln_map, mln_premultiplied_rgba8_image, mln_status, mln_style_image_info,
-    mln_style_image_options, mln_style_image_text_fit, mln_style_layer_info, mln_style_source_options,
-    mln_style_transition_options, mln_unit_bezier,
+    MLN_STYLE_SOURCE_OPTION_SYNCHRONOUS_TILING, MLN_STYLE_SOURCE_OPTION_VOLATILE, mln_buffer_view,
+    mln_canonical_tile_id, mln_completion, mln_diagnostic, mln_image_content, mln_image_source_options,
+    mln_image_stretch, mln_json_document, mln_lat_lng, mln_lat_lng_bounds, mln_map, mln_premultiplied_rgba8_image,
+    mln_status, mln_style_image_info, mln_style_image_options, mln_style_image_text_fit, mln_style_layer_info,
+    mln_style_source_options,
 };
 use crate::map::{self, JsonDocument, command, query};
 use crate::{abi, buffer, geo};
@@ -1004,102 +999,6 @@ pub(crate) unsafe extern "C" fn mln_map_get_style_root_property(
     })
 }
 
-// MARK: - Transitions
-
-fn transition_options(
-    options: &mln_style_transition_options,
-) -> Result<(PropertyTransition, HostTransitionSettings), Error> {
-    let fields =
-        abi::Fields::new(options.fields, KNOWN_STYLE_TRANSITION_OPTION_FIELDS, "mln_style_transition_options.fields")?;
-    let duration = fields
-        .get(MLN_STYLE_TRANSITION_OPTION_DURATION, options.duration_ms)
-        .map(|duration| abi::duration_ms(duration, "transition duration_ms"))
-        .transpose()?;
-    let delay = fields
-        .get(MLN_STYLE_TRANSITION_OPTION_DELAY, options.delay_ms)
-        .map(|delay| abi::duration_ms(delay, "transition delay_ms"))
-        .transpose()?;
-    let placement_transitions = fields
-        .get(MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS, options.enable_placement_transitions)
-        .unwrap_or(true);
-    let easing = fields
-        .get(MLN_STYLE_TRANSITION_OPTION_EASING, options.easing)
-        .map(|easing| abi::unit_bezier(easing, "transition easing"))
-        .transpose()?;
-    Ok((PropertyTransition { duration, delay }, HostTransitionSettings { easing, placement_transitions }))
-}
-
-fn from_transition_options(
-    (transition, host): (PropertyTransition, HostTransitionSettings),
-) -> mln_style_transition_options {
-    let milliseconds = |duration: Duration| duration.as_nanos() as f64 / 1e6;
-    mln_style_transition_options {
-        size: size_of::<mln_style_transition_options>() as u32,
-        // The style always holds whether placements fade.
-        fields: MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS
-            | transition.duration.map_or(0, |_| MLN_STYLE_TRANSITION_OPTION_DURATION)
-            | transition.delay.map_or(0, |_| MLN_STYLE_TRANSITION_OPTION_DELAY)
-            | host.easing.map_or(0, |_| MLN_STYLE_TRANSITION_OPTION_EASING),
-        duration_ms: transition.duration.map_or(0.0, milliseconds),
-        delay_ms: transition.delay.map_or(0.0, milliseconds),
-        enable_placement_transitions: host.placement_transitions,
-        easing: host.easing.map_or(mln_unit_bezier { x1: 0.0, y1: 0.0, x2: 0.0, y2: 0.0 }, |easing| {
-            let [x1, y1, x2, y2] = easing.into();
-            mln_unit_bezier { x1, y1, x2, y2 }
-        }),
-    }
-}
-
-/// `mln_map_set_style_transition_options()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_set_style_transition_options(
-    map: mln_map,
-    options: *const mln_style_transition_options,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        if options.is_null() {
-            return Err(Error::invalid_argument("options must not be null"));
-        }
-        // SAFETY: the caller's contract.
-        let options = unsafe { abi::read_sized(options) }?;
-        // The header has the command, not the call, refuse what the fields
-        // hold.
-        // SAFETY: the caller's contract.
-        unsafe {
-            command_with(map, completion, transition_options(&options), |map, (transition, host)| {
-                map.set_style_transition_options(transition, host)
-            })
-        }
-    })
-}
-
-/// `mln_map_get_style_transition_options()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_get_style_transition_options(
-    map: mln_map,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe {
-            query(map, completion, ::mln_runtime::Map::style_transition_options, |options| {
-                Plain(from_transition_options(options))
-            })
-        }
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1158,41 +1057,5 @@ mod tests {
         assert!(bounds(mln_lat_lng_bounds { southwest: point(-1.0, -1.0), northeast: point(1.0, 1.0) }).is_ok());
         let inverted = bounds(mln_lat_lng_bounds { southwest: point(1.0, 1.0), northeast: point(-1.0, -1.0) });
         assert!(inverted.unwrap_err().message().contains("southwest must be less than or equal"));
-    }
-
-    #[test]
-    fn transitions_round_trip_in_milliseconds_and_with_their_easing() {
-        let options = mln_style_transition_options {
-            size: size_of::<mln_style_transition_options>() as u32,
-            fields: MLN_STYLE_TRANSITION_OPTION_DURATION
-                | MLN_STYLE_TRANSITION_OPTION_DELAY
-                | MLN_STYLE_TRANSITION_OPTION_EASING,
-            duration_ms: 250.0,
-            delay_ms: 0.5,
-            enable_placement_transitions: false,
-            easing: mln_unit_bezier { x1: 0.1, y1: -0.5, x2: 0.25, y2: 1.5 },
-        };
-        let read = from_transition_options(transition_options(&options).unwrap());
-        assert_eq!((read.duration_ms, read.delay_ms, read.enable_placement_transitions), (250.0, 0.5, true));
-        let easing = read.easing;
-        assert_eq!([easing.x1, easing.y1, easing.x2, easing.y2], [0.1, -0.5, 0.25, 1.5]);
-        assert_eq!(read.fields, options.fields | MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS);
-        for easing in [
-            mln_unit_bezier { x1: -0.1, ..options.easing },
-            mln_unit_bezier { x2: 1.1, ..options.easing },
-            mln_unit_bezier { y1: f64::NAN, ..options.easing },
-        ] {
-            let error = transition_options(&mln_style_transition_options { easing, ..options }).unwrap_err();
-            assert!(error.message().contains("easing"), "{error}");
-        }
-        for (duration_ms, delay_ms, name) in
-            [(-1.0, 0.0, "duration_ms"), (0.0, f64::INFINITY, "delay_ms"), (1e20, 0.0, "duration_ms")]
-        {
-            let error =
-                transition_options(&mln_style_transition_options { duration_ms, delay_ms, ..options }).unwrap_err();
-            assert!(error.message().contains(name), "{error}");
-        }
-        let unknown = mln_style_transition_options { fields: 1 << 31, ..options };
-        assert!(transition_options(&unknown).unwrap_err().message().contains("unknown bits"));
     }
 }

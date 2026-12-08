@@ -1,7 +1,6 @@
 //! The tiles and symbols of maps drawn as a globe.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use approx::assert_abs_diff_eq;
 use mln_engine::TileOperation;
@@ -12,7 +11,6 @@ use mln_engine::tile::OverscaledTileID;
 use mln_runtime::{RuntimeEventKind, RuntimeOptions};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
-use mln_style::{HostTransitionSettings, PropertyTransition};
 
 use crate::support::still::{StillMap, StillOptions, fixtures_root, ll, read_bytes, read_file, serve};
 use crate::support::wait;
@@ -151,10 +149,7 @@ fn the_globe_hides_a_screen_aligned_icon_once_its_anchor_is_behind_the_planet() 
     // Turn the planet so that the icon's anchor is 130 degrees from the
     // center. A long fade keeps placement showing it at full opacity on the
     // next frame, so only the horizon test in the shader can hide it there.
-    wait(map.map.set_style_transition_options(
-        PropertyTransition { duration: Some(Duration::from_secs(30)), delay: None },
-        HostTransitionSettings::default(),
-    ));
+    wait(map.map.set_style_root_property("transition", r#"{"duration":30000}"#));
     let camera = CameraOptions { center: Some(ll(0.0, -100.0)), ..Default::default() };
     let turned =
         wait(map.map.update_camera(CameraUpdate { mode: CameraUpdateMode::Jump, camera, ..CameraUpdate::default() }));

@@ -59,10 +59,7 @@ use crate::gpu_device::{
 };
 use crate::map::mln_map_set_style;
 use crate::map::tests::{create_map, options, release_map, style_text, view};
-use crate::registry::{
-    mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_load_plugin,
-    mln_registry_builder_register_builtins,
-};
+use crate::registry::{mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_load_plugin};
 use crate::render_session::tests::{
     attach_options, demand, detach_target, offscreen_target, read_pixel, sized, wait_for_result,
 };
@@ -798,8 +795,7 @@ fn a_plugin_layer_gets_the_d3d12_pass() {
     let (mut builder, mut registry, mut runtime) = (0, 0, 0);
     // SAFETY: local descriptors and handles.
     unsafe {
-        assert_eq!(mln_registry_builder_create(&raw mut builder, NO_DIAGNOSTIC), MLN_STATUS_OK);
-        assert_eq!(mln_registry_builder_register_builtins(builder, NO_DIAGNOSTIC), MLN_STATUS_OK);
+        assert_eq!(mln_registry_builder_create(true, &raw mut builder, NO_DIAGNOSTIC), MLN_STATUS_OK);
         assert_eq!(mln_registry_builder_load_plugin(builder, &raw const module, NO_DIAGNOSTIC), MLN_STATUS_OK);
         assert_eq!(mln_registry_builder_build(builder, &raw mut registry, NO_DIAGNOSTIC), MLN_STATUS_OK);
         crate::base::tests::dispose(builder);
