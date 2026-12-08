@@ -1214,13 +1214,18 @@ fn slerp_vec3(a: DVec3, b: DVec3, t: f64) -> DVec3 {
 /// bearing together, and the longitude stays `center`'s.
 fn center_and_bearing(orientation: DQuat, center: &LatLng) -> CenterAndBearing {
     let o = orientation_to_lat_lng_bearing(orientation);
-    let longitude = if mln_style::math::deg2rad(o.latitude).cos() < 1e-9 {
+    // The latitude from the camera's axis by `atan2`, which unlike the
+    // `asin` of its height stays exact next to a pole.
+    let axis = orientation * DVec3::X;
+    let across = axis.x.hypot(axis.y);
+    let latitude = mln_style::math::rad2deg(axis.z.atan2(across));
+    let longitude = if across < 1e-9 {
         center.longitude()
     } else {
         center.longitude()
             + VerticalPerspectiveProjection::difference_of_angles_degrees(center.longitude(), o.longitude)
     };
-    let center = LatLng::saturating(o.latitude, longitude, WrapMode::Unwrapped);
+    let center = LatLng::saturating(latitude, longitude, WrapMode::Unwrapped);
     // The bearing is what the orientation turns beyond that center, so the
     // pair makes the orientation even where the longitude alone is unsure.
     let rest = orientation * orientation_from_lat_lng_bearing(&center, 0.0).inverse();
