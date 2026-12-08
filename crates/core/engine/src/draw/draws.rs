@@ -670,16 +670,17 @@ impl Group {
         Ok(self)
     }
 
-    /// Makes the draws composite onto the frame as `composite` says, or
-    /// draw straight onto it for `None`.
+    /// Makes the frame's draws composite onto the frame as `composite` says,
+    /// or draw straight onto it for `None`, which each frame starts with.
     pub fn composite(&mut self, composite: Option<Composite>) -> &mut Self {
         self.composite = composite;
         self
     }
 
-    /// Drops the draws, those pushed too, and the bindings of the meshes
-    /// that dropped.
+    /// Drops the draws, those pushed too, their composite, and the bindings
+    /// of the meshes that dropped.
     pub(crate) fn clear(&mut self) {
+        self.composite = None;
         self.draws.clear();
         self.projections.clear();
         self.clear_pushed();

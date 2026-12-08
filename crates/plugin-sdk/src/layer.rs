@@ -1871,6 +1871,9 @@ impl<'a> DrawGroup<'a> {
         self.backend.set_block(program, buffer_name, bytes)
     }
 
+    /// Makes this frame's draws of the group composite onto the frame as
+    /// `composite` says. A frame where the layer doesn't call it draws the
+    /// group straight onto the frame.
     pub fn set_composite(&mut self, composite: Composite) -> Result<()> {
         self.backend.set_composite(composite)
     }

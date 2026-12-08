@@ -78,6 +78,10 @@ impl OffscreenHarness {
         self.map.set_style_image(image).unwrap().wait().unwrap();
     }
 
+    fn set_layer_property(&self, layer_id: &str, name: &str, json: &str) {
+        self.map.set_style_layer_property(layer_id, name, json).unwrap().wait().unwrap();
+    }
+
     fn render_at(&mut self, offset: Duration) -> PremultipliedImage {
         let token = self.next_token;
         self.next_token += 1;
@@ -314,6 +318,23 @@ fn layer_blend_plus_lighter_brightens_over_background() {
         "plus-lighter over #404040 with #808080 particles must brighten past normal's #80 ceiling (got {})",
         max_rgb_channel(&plus_lighter)
     );
+}
+
+#[test]
+fn layer_blend_set_back_to_normal_draws_like_a_normal_layer() {
+    let size = Size::new(128, 128);
+    let t0 = Instant::now();
+
+    let mut normal_harness = OffscreenHarness::new(size, &blend_style("normal"), t0);
+    let normal = normal_harness.render_at(Duration::ZERO);
+
+    let mut switched_harness = OffscreenHarness::new(size, &blend_style("plus-lighter"), t0);
+    let plus_lighter = switched_harness.render_at(Duration::ZERO);
+    switched_harness.set_layer_property("particles", "particle-layer-blend", r#""normal""#);
+    let switched = switched_harness.render_at(Duration::ZERO);
+
+    assert_ne!(plus_lighter.data, normal.data, "plus-lighter must differ from normal");
+    assert_eq!(switched.data, normal.data, "a layer set back to normal must stop compositing with plus-lighter");
 }
 
 #[test]
