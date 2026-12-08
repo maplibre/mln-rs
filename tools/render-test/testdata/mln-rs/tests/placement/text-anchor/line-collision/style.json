@@ -4,7 +4,7 @@
     "test": {
       "width": 256,
       "height": 256,
-      "description": "Left-anchored line-center labels on west-to-east and flipped east-to-west lines collide over their drawn east span and leave the empty west span clear"
+      "description": "Left-anchored line-center labels (west-to-east text, flipped east-to-west text, and a flipped wide inline image) collide across their drawn east span and leave the empty west span clear"
     }
   },
   "center": [
@@ -13,6 +13,7 @@
   ],
   "zoom": 2,
   "pitch": 0,
+  "sprite": "local://sprites/emerald",
   "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
   "sources": {
     "w2e": {
@@ -25,11 +26,11 @@
           "coordinates": [
             [
               25,
-              32
+              35
             ],
             [
               65,
-              32
+              35
             ]
           ]
         }
@@ -45,11 +46,31 @@
           "coordinates": [
             [
               65,
-              18
+              25
             ],
             [
               25,
-              18
+              25
+            ]
+          ]
+        }
+      }
+    },
+    "e2w-img": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "properties": {},
+        "geometry": {
+          "type": "LineString",
+          "coordinates": [
+            [
+              65,
+              15
+            ],
+            [
+              25,
+              15
             ]
           ]
         }
@@ -70,7 +91,7 @@
               "type": "Point",
               "coordinates": [
                 35,
-                32
+                35
               ]
             }
           },
@@ -84,7 +105,7 @@
               "type": "Point",
               "coordinates": [
                 58,
-                32
+                35
               ]
             }
           },
@@ -98,7 +119,7 @@
               "type": "Point",
               "coordinates": [
                 35,
-                18
+                25
               ]
             }
           },
@@ -112,7 +133,35 @@
               "type": "Point",
               "coordinates": [
                 58,
-                18
+                25
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "label": "OK",
+              "kind": "clear"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                35,
+                15
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "label": "HIT",
+              "kind": "blocked"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                56.5,
+                13.5
               ]
             }
           }
@@ -140,6 +189,14 @@
       "id": "line-e2w",
       "type": "line",
       "source": "e2w",
+      "paint": {
+        "line-color": "#88f"
+      }
+    },
+    {
+      "id": "line-e2w-img",
+      "type": "line",
+      "source": "e2w-img",
       "paint": {
         "line-color": "#88f"
       }
@@ -206,6 +263,28 @@
       },
       "paint": {
         "text-color": "blue"
+      }
+    },
+    {
+      "id": "img-e2w",
+      "type": "symbol",
+      "source": "e2w-img",
+      "layout": {
+        "symbol-placement": "line-center",
+        "text-field": [
+          "format",
+          [
+            "image",
+            "dlr.london-overground.london-underground.national-rail"
+          ],
+          {}
+        ],
+        "text-font": [
+          "Open Sans Semibold",
+          "Arial Unicode MS Bold"
+        ],
+        "text-size": 14,
+        "text-anchor": "left"
       }
     }
   ]

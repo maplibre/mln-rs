@@ -1013,6 +1013,10 @@ mod tests {
             line: PoolRange::extend(&mut pools.lines, line.iter().copied()),
             tile_distances: PoolRange::extend(&mut pools.tile_distances, vertices.iter().map(|v| v.distance(anchor))),
             glyph_offsets: PoolRange::extend(&mut pools.glyph_offsets, glyph_offsets.iter().copied()),
+            glyph_span: [
+                glyph_offsets.first().copied().unwrap_or_default(),
+                glyph_offsets.last().copied().unwrap_or_default(),
+            ],
             start_index: 0,
             angle: 0.0,
             height_offset: 0.0,

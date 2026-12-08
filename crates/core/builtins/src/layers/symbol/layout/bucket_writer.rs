@@ -217,12 +217,17 @@ fn add_run(
 ) -> u32 {
     let mut glyph_offsets = PoolRange::at_end(&buffer.pools.glyph_offsets);
     let mut start_index = None;
+    let (mut min_x, mut max_x) = (f32::INFINITY, f32::NEG_INFINITY);
     for quad in quads {
         before_quad(quad, buffer.attribute_data.len());
         let index = add_quad(buffer, run, quad);
         start_index.get_or_insert(index);
-        glyph_offsets.push(&mut buffer.pools.glyph_offsets, quad.glyph_offset.x);
+        let x = quad.glyph_offset.x;
+        min_x = min_x.min(x + quad.tl.x.min(quad.tr.x).min(quad.bl.x).min(quad.br.x));
+        max_x = max_x.max(x + quad.tl.x.max(quad.tr.x).max(quad.bl.x).max(quad.br.x));
+        glyph_offsets.push(&mut buffer.pools.glyph_offsets, x);
     }
+    let glyph_span = if min_x <= max_x { [min_x, max_x] } else { [0.0, 0.0] };
     buffer.placed_symbols.push(PlacedSymbol {
         anchor_point: run.anchor.point,
         segment: run.anchor.segment.unwrap_or(0),
@@ -233,6 +238,7 @@ fn add_run(
         line: run.line,
         tile_distances: run.tile_distances,
         glyph_offsets,
+        glyph_span,
         start_index: start_index.unwrap_or(0),
         angle: run.angle,
         height_offset: run.height_offset,

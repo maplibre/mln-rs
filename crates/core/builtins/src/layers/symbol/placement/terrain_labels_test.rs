@@ -115,6 +115,10 @@ fn assert_glyphs_draw_in_circles(dem: fn() -> PremultipliedImage, pitch_with_map
             line.iter().map(|p| Vec2::new(f32::from(p.x), f32::from(p.y)).distance(anchor)),
         ),
         glyph_offsets: PoolRange::extend(&mut pools.glyph_offsets, glyph_offsets.iter().copied()),
+        glyph_span: [
+            glyph_offsets.first().copied().unwrap_or_default(),
+            glyph_offsets.last().copied().unwrap_or_default(),
+        ],
         start_index: 0,
         angle: 0.0,
         height_offset: 0.0,

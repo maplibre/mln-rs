@@ -497,14 +497,20 @@ fn place_path_line_label(
     let radius_pixels = tile_radius * part.pixel_ratio;
     let radius = radius_pixels * anchor.perspective_ratio;
     let spacing = if run.font_size > 0.0 { radius_pixels * ONE_EM / run.font_size } else { 0.0 };
-    let steps = if spacing > 0.0 { ((max_offset - min_offset) / spacing).ceil().max(0.0) as usize } else { 0 };
+    // Wide glyphs such as inline images extend past their centers; expand the
+    // sampling span to the run's quad extents, inset by a circle radius so the
+    // end circles cover the outer edges without spilling past them.
+    let [span_left, span_right] = active_symbol.glyph_span;
+    let start = min_offset.min(span_left + spacing);
+    let end = max_offset.max(span_right - spacing);
+    let steps = if spacing > 0.0 { ((end - start) / spacing).ceil().max(0.0) as usize } else { 0 };
 
     let mut in_grid = false;
     let mut entirely_offscreen = true;
     let mut collided = false;
     let mut previous_center: Option<Vec2> = None;
     for step in 0..=steps {
-        let glyph_offset = if step == steps { max_offset } else { min_offset + step as f32 * spacing };
+        let glyph_offset = if step == steps { end } else { start + step as f32 * spacing };
         let Some(glyph) = path.glyph_at(glyph_offset, flip) else {
             previous_center = None;
             continue;
@@ -820,6 +826,7 @@ mod tests {
                 line: PoolRange::default(),
                 tile_distances: PoolRange::default(),
                 glyph_offsets: PoolRange::default(),
+                glyph_span: [0.0, 0.0],
                 start_index: 0,
                 angle: 0.0,
                 height_offset: 0.0,
@@ -885,6 +892,10 @@ mod tests {
             line: PoolRange::extend(&mut pools.lines, line.iter().copied()),
             tile_distances: PoolRange::extend(&mut pools.tile_distances, distances),
             glyph_offsets: PoolRange::extend(&mut pools.glyph_offsets, glyph_offsets.iter().copied()),
+            glyph_span: [
+                glyph_offsets.first().copied().unwrap_or_default(),
+                glyph_offsets.last().copied().unwrap_or_default(),
+            ],
             start_index: 0,
             angle: 0.0,
             height_offset: 0.0,
@@ -955,29 +966,12 @@ mod tests {
         let anchor_grid = project_and_get_perspective_ratio(&index, &tile_projector, anchor, 0.0).point;
 
         // Horizontal cases: expected sign of circle centers relative to anchor.x.
-        let west_to_east = [Point::new(1000, 4096), Point::new(7000, 4096)];
         let east_to_west = [Point::new(7000, 4096), Point::new(1000, 4096)];
         // Anchor near the start of an east-to-west line: unflipped fits west,
         // flipped runs off the east start and must not place.
         let short_east_start = [Point::new(4200, 4096), Point::new(1000, 4096)];
 
         let cases = [
-            Case {
-                name: "west-to-east left-anchored",
-                line: &west_to_east,
-                offsets: &[12.0, 36.0, 60.0, 84.0],
-                line_offset: [0.0, 0.0],
-                keep_upright: true,
-                expect: Expect::PlacedEast,
-            },
-            Case {
-                name: "east-to-west left-anchored flips east",
-                line: &east_to_west,
-                offsets: &[12.0, 36.0, 60.0, 84.0],
-                line_offset: [0.0, 0.0],
-                keep_upright: true,
-                expect: Expect::PlacedEast,
-            },
             Case {
                 name: "east-to-west keep-upright false stays west",
                 line: &east_to_west,
@@ -1065,15 +1059,22 @@ mod tests {
 
         // Steep CJK (WritingMode::Both) lines switch to the vertical run:
         // north-to-south stays unflipped (circles south of anchor); south-to-north
-        // flips to read top-to-bottom (circles also south of anchor).
+        // flips to read top-to-bottom (circles also south of anchor). Give the
+        // vertical run a longer reach than horizontal to verify it is sampled.
         let north_to_south = [Point::new(4096, 1000), Point::new(4096, 7000)];
         let south_to_north = [Point::new(4096, 7000), Point::new(4096, 1000)];
         for (name, line) in [("steep north-to-south", &north_to_south), ("steep south-to-north flips", &south_to_north)]
         {
             let mut pools = PlacedSymbolPools::default();
-            let offsets = [12.0, 36.0, 60.0];
-            let horiz = make_line_symbol(&mut pools, anchor, line, &offsets, [0.0, 0.0], WritingMode::Both);
-            let vert = make_line_symbol(&mut pools, anchor, line, &offsets, [0.0, 0.0], WritingMode::Vertical);
+            let horiz = make_line_symbol(&mut pools, anchor, line, &[12.0, 36.0], [0.0, 0.0], WritingMode::Both);
+            let vert = make_line_symbol(
+                &mut pools,
+                anchor,
+                line,
+                &[12.0, 36.0, 84.0, 120.0],
+                [0.0, 0.0],
+                WritingMode::Vertical,
+            );
             let run = LabelRun { symbol: &horiz, vertical_symbol: Some(&vert), pools: &pools, font_size: 24.0 };
             let mut shapes = Vec::new();
             let result = place_feature(&index, &base_part, &feature, &[], &run, None, &mut shapes, &mut scratch);
@@ -1087,11 +1088,18 @@ mod tests {
             assert!(result.placed, "{name}: should place");
             assert!(!centers.is_empty(), "{name}: should emit circles");
             // In grid coordinates (+y is south/down on screen), both vertical
-            // left-anchored labels draw south of the anchor.
+            // left-anchored labels draw south of the anchor, reaching the
+            // vertical run's 120 px far end (well past horizontal's 36 px).
             assert!(
                 centers.iter().all(|c| c.y > anchor_grid.y),
                 "{name}: expected all circles south of anchor ({}), got {centers:?}",
                 anchor_grid.y
+            );
+            let max_y = centers.iter().map(|c| c.y).fold(f32::NEG_INFINITY, f32::max);
+            assert!(
+                max_y > anchor_grid.y + 100.0,
+                "{name}: expected circles to reach vertical run's far end (> {}), got max_y = {max_y}",
+                anchor_grid.y + 100.0
             );
         }
     }
