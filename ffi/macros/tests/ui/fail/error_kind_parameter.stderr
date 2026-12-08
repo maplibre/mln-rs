@@ -1,0 +1,5 @@
+error: an `ErrorKind` is a value only as a record's `Option<ErrorKind>` field, whose none is no error
+  --> tests/ui/fail/error_kind_parameter.rs:13:21
+   |
+13 | pub fn report(kind: ErrorKind) {}
+   |                     ^^^^^^^^^

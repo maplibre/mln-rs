@@ -1,5 +1,6 @@
-// A transition callback already running when exit starts returns after the
-// library's exit gate closes. Its release is a separate host callback.
+// A camera transition's completion callback already running when exit starts
+// returns after the library's exit gate closes. Its release is a separate host
+// callback.
 
 #include "probe.h"
 
@@ -23,10 +24,10 @@ static void record_thread_exit(void* context) {
 }
 
 static void transition_ended(
-  void* context, const mln_camera_transition_end* end
+  void* context, const mln_completion_result* result
 ) {
   (void)context;
-  (void)end;
+  (void)result;
   pthread_setspecific(thread_exit_key, &callback_thread_ended);
   signal_latch(&callback_entered);
   probe_require(probe_latch_wait(&exit_started), "exit gate");
@@ -67,21 +68,21 @@ int main(void) {
     "create map"
   );
   probe_require(probe_latch_wait(&creation), "map completion");
-  mln_camera_update camera = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  camera.mode = MLN_CAMERA_UPDATE_MODE_EASE;
-  camera.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  camera.camera.zoom = 3;
-  camera.animation.fields = MLN_ANIMATION_OPTION_DURATION;
-  camera.animation.duration_ms = 0;
-  camera.animation.end_handler = (mln_camera_transition_handler){
+  mln_camera_options camera = {.size = sizeof(mln_camera_options)};
+  camera.fields = MLN_CAMERA_OPTION_ZOOM;
+  camera.zoom = 3;
+  mln_animation_options animation = {.size = sizeof(mln_animation_options)};
+  animation.fields = MLN_ANIMATION_OPTION_DURATION_MS;
+  animation.duration_ms = 0;
+  const mln_completion ended = {
+    .size = sizeof(mln_completion),
     .callback = transition_ended,
     .release_user_data = release_transition,
   };
   probe_require(
-    mln_map_update_camera(map, &camera, &probe_discarding_completion, NULL),
+    mln_map_update_camera(
+      map, MLN_CAMERA_UPDATE_MODE_EASE, &camera, &animation, &ended, NULL
+    ),
     "camera command"
   );
   probe_require(probe_latch_wait(&callback_entered), "transition callback");

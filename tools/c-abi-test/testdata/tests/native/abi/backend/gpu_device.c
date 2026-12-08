@@ -29,26 +29,28 @@ static void create_rejects_malformed_options(void) {
   MLN_TEST_INVALID(
     mln_gpu_device_create(&options, &device, MLN_TEST_DIAGNOSTIC)
   );
-  options.fields = MLN_GPU_DEVICE_OPTION_ADAPTER_UUID;
-  options.adapter_uuid =
-    (mln_buffer_view){.data = short_id, .size = sizeof(short_id)};
+  options.fields = 0;
+  options.adapter_uuid = short_id;
+  options.adapter_uuid_size = sizeof(short_id);
   MLN_TEST_INVALID(
     mln_gpu_device_create(&options, &device, MLN_TEST_DIAGNOSTIC)
   );
-  options.fields = MLN_GPU_DEVICE_OPTION_ADAPTER_LUID;
-  options.adapter_luid =
-    (mln_buffer_view){.data = short_id, .size = sizeof(short_id)};
+  options.adapter_uuid_size = 0;
+  options.adapter_luid = short_id;
+  options.adapter_luid_size = sizeof(short_id);
   MLN_TEST_INVALID(
     mln_gpu_device_create(&options, &device, MLN_TEST_DIAGNOSTIC)
   );
+  options.adapter_luid_size = 0;
   // At most one of the adapter options names the GPU.
-  options.fields =
-    MLN_GPU_DEVICE_OPTION_ADAPTER_INDEX | MLN_GPU_DEVICE_OPTION_ADAPTER_UUID;
-  options.adapter_uuid =
-    (mln_buffer_view){.data = short_id, .size = sizeof(short_id)};
+  static const uint8_t uuid[16] = {0};
+  options.fields = MLN_GPU_DEVICE_OPTION_ADAPTER_INDEX;
+  options.adapter_uuid = uuid;
+  options.adapter_uuid_size = sizeof(uuid);
   MLN_TEST_INVALID(
     mln_gpu_device_create(&options, &device, MLN_TEST_DIAGNOSTIC)
   );
+  options.adapter_uuid_size = 0;
   options.fields = MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API;
   options.open_gl_client_api = MLN_OPEN_GL_CLIENT_API_UNSPECIFIED;
   MLN_TEST_INVALID(
@@ -61,45 +63,49 @@ static void create_rejects_malformed_options(void) {
   MLN_TEST_INVALID(mln_gpu_device_get_capabilities(
     MLN_HANDLE_NULL, &capabilities, MLN_TEST_DIAGNOSTIC
   ));
-  mln_gpu_device_vulkan_context_result result = {.size = sizeof(result)};
+  mln_vulkan_device_context context = {.size = sizeof(context)};
   MLN_TEST_INVALID(mln_gpu_device_get_vulkan_context(
-    MLN_HANDLE_NULL, &result, MLN_TEST_DIAGNOSTIC
+    MLN_HANDLE_NULL, &context, MLN_TEST_DIAGNOSTIC
   ));
   mln_gpu_device_release(MLN_HANDLE_NULL);
 }
 
 static void wrap_rejects_malformed_descriptors(void) {
   mln_gpu_device device = MLN_HANDLE_NULL;
-  MLN_TEST_INVALID(mln_gpu_device_wrap(NULL, &device, MLN_TEST_DIAGNOSTIC));
+  MLN_TEST_INVALID(
+    mln_gpu_device_wrap(NULL, NULL, &device, MLN_TEST_DIAGNOSTIC)
+  );
   mln_gpu_device_descriptor descriptor = {
     .size = sizeof(mln_gpu_device_descriptor) - 1,
     .kind = MLN_GPU_DEVICE_KIND_WEB_GPU,
     .data.web_gpu = {.device = 1},
   };
   MLN_TEST_INVALID(
-    mln_gpu_device_wrap(&descriptor, &device, MLN_TEST_DIAGNOSTIC)
+    mln_gpu_device_wrap(&descriptor, NULL, &device, MLN_TEST_DIAGNOSTIC)
   );
   descriptor.size = sizeof(mln_gpu_device_descriptor);
   descriptor.kind = (mln_gpu_device_kind)0;
   MLN_TEST_INVALID(
-    mln_gpu_device_wrap(&descriptor, &device, MLN_TEST_DIAGNOSTIC)
+    mln_gpu_device_wrap(&descriptor, NULL, &device, MLN_TEST_DIAGNOSTIC)
   );
   descriptor.kind = (mln_gpu_device_kind)UINT32_MAX;
   MLN_TEST_INVALID(
-    mln_gpu_device_wrap(&descriptor, &device, MLN_TEST_DIAGNOSTIC)
+    mln_gpu_device_wrap(&descriptor, NULL, &device, MLN_TEST_DIAGNOSTIC)
   );
   descriptor.kind = MLN_GPU_DEVICE_KIND_WEB_GPU;
   descriptor.data.web_gpu.device = 0;
   MLN_TEST_INVALID(
-    mln_gpu_device_wrap(&descriptor, &device, MLN_TEST_DIAGNOSTIC)
+    mln_gpu_device_wrap(&descriptor, NULL, &device, MLN_TEST_DIAGNOSTIC)
   );
   // Validation reads the handle, which names no object outside a browser.
   descriptor.data.web_gpu.device = 1;
-  MLN_TEST_INVALID(mln_gpu_device_wrap(&descriptor, NULL, MLN_TEST_DIAGNOSTIC));
+  MLN_TEST_INVALID(
+    mln_gpu_device_wrap(&descriptor, NULL, NULL, MLN_TEST_DIAGNOSTIC)
+  );
   // No build wraps a GPUDevice yet.
   MLN_TEST_STATUS(
     MLN_STATUS_UNSUPPORTED,
-    mln_gpu_device_wrap(&descriptor, &device, MLN_TEST_DIAGNOSTIC)
+    mln_gpu_device_wrap(&descriptor, NULL, &device, MLN_TEST_DIAGNOSTIC)
   );
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, device);
 }
@@ -117,7 +123,7 @@ static mln_render_backend_flags backend_flag(mln_render_backend backend) {
 
 static void create_reports_each_backend_that_the_build_lacks(void) {
   const mln_render_backend_flags supported =
-    mln_supported_render_backend_mask();
+    mln_supported_render_backends();
   for (size_t index = 0; index < sizeof(all_backends) / sizeof(all_backends[0]);
        index += 1) {
     if ((supported & backend_flag(all_backends[index])) != 0) continue;
@@ -155,14 +161,14 @@ static void a_device_reports_its_backend_and_renders_offscreen(void) {
   const mln_gpu_device_capabilities capabilities = capabilities_of(native);
   mln_gpu_device_release(native);
   TEST_ASSERT_NOT_EQUAL_UINT32(
-    0, mln_supported_render_backend_mask() & backend_flag(capabilities.backend)
+    0, mln_supported_render_backends() & backend_flag(capabilities.backend)
   );
   TEST_ASSERT_NOT_EQUAL_UINT32(
     0, capabilities.target_kinds & MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN
   );
 
   const mln_render_backend_flags supported =
-    mln_supported_render_backend_mask();
+    mln_supported_render_backends();
   for (size_t index = 0; index < sizeof(all_backends) / sizeof(all_backends[0]);
        index += 1) {
     if ((supported & backend_flag(all_backends[index])) == 0) continue;
@@ -238,15 +244,14 @@ static mln_gpu_device create_vulkan_device(const uint8_t* uuid) {
   options.fields = MLN_GPU_DEVICE_OPTION_BACKEND;
   options.backend = MLN_RENDER_BACKEND_VULKAN;
   if (uuid != NULL) {
-    options.fields |= MLN_GPU_DEVICE_OPTION_ADAPTER_UUID;
-    options.adapter_uuid =
-      (mln_buffer_view){.data = uuid, .size = VK_UUID_SIZE};
+    options.adapter_uuid = uuid;
+    options.adapter_uuid_size = VK_UUID_SIZE;
   }
   return create_device(&options);
 }
 
 static mln_vulkan_context_descriptor device_context(mln_gpu_device device) {
-  mln_gpu_device_vulkan_context_result result = {.size = sizeof(result)};
+  mln_vulkan_device_context result = {.size = sizeof(result)};
   MLN_TEST_OK(
     mln_gpu_device_get_vulkan_context(device, &result, MLN_TEST_DIAGNOSTIC)
   );
@@ -305,10 +310,10 @@ static void render_one_frame(
   const mln_test_render_fixture* fixture, uint64_t token
 ) {
   mln_test_render_demand_forced(fixture, token);
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT64(token, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
 }
@@ -425,11 +430,10 @@ static void create_picks_the_gpu_that_adapter_uuid_names(void) {
     unknown[index] = (uint8_t)~list.uuids[index % list.count][index];
   }
   mln_gpu_device_options options = {.size = sizeof(mln_gpu_device_options)};
-  options.fields =
-    MLN_GPU_DEVICE_OPTION_BACKEND | MLN_GPU_DEVICE_OPTION_ADAPTER_UUID;
+  options.fields = MLN_GPU_DEVICE_OPTION_BACKEND;
   options.backend = MLN_RENDER_BACKEND_VULKAN;
-  options.adapter_uuid =
-    (mln_buffer_view){.data = unknown, .size = VK_UUID_SIZE};
+  options.adapter_uuid = unknown;
+  options.adapter_uuid_size = VK_UUID_SIZE;
   mln_gpu_device device = MLN_HANDLE_NULL;
   MLN_TEST_STATUS(
     MLN_STATUS_NOT_FOUND,

@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+#MISE description="Build the ArkUI example (examples/arkui), a signed HAP for OpenHarmony (mise -E target-ohos)"
+#USAGE flag "--abi <abi>" default="x86_64" help="The ABI to build for: x86_64, as the emulator runs, or arm64-v8a"
+#USAGE flag "--profile <profile>" default="dev-opt" help="The Cargo profile of the TypeScript binding's native module"
+#USAGE flag "--har <file>" help="The TypeScript binding's HAR to build against, which typescript:ohpm packed already"
+# Packs the TypeScript binding's HAR (typescript:ohpm), unless --har names
+# one, then builds the app against it with the OpenHarmony SDK's own tools
+# (examples/arkui/build-hap.sh) into examples/arkui/build/<abi>/entry.hap.
+set -euo pipefail
+if [[ -z ${MLN_OHOS_NATIVE:-} ]]; then
+    echo "error: run it in the target-ohos environment: mise -E target-ohos run arkui:build" >&2
+    exit 2
+fi
+har=${usage_har:-}
+if [[ -z $har ]]; then
+    mise run typescript:ohpm --profile "$usage_profile"
+    har=bindings/typescript/build/ohpm/maplibre-native-0.0.0.har
+fi
+examples/arkui/build-hap.sh "$usage_abi" "$har"

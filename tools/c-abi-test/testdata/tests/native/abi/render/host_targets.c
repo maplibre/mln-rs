@@ -27,13 +27,13 @@ static uint32_t render_frame(
   const mln_test_render_fixture* fixture, uint64_t token
 ) {
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_FORCE;
+  demand.flags = MLN_FRAME_DEMAND_FLAG_FORCE;
   demand.token = token;
   MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT64(token, result.token);
   return result.disposition;
 }
@@ -118,7 +118,7 @@ static uint32_t acquire_ring_frame(
   MLN_TEST_OK(
     mln_acquired_frame_get_producer_sync(*out_frame, &producer, NULL)
   );
-  TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_CPU_COMPLETE, producer.kind);
+  TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_KIND_CPU_COMPLETE, producer.kind);
   uint32_t slot = UINT32_MAX;
   const uint64_t texture = mln_test_frame_texture_handle(*out_frame, &slot);
   TEST_ASSERT_LESS_THAN_UINT32(2, slot);
@@ -148,10 +148,10 @@ static void a_borrowed_ring_hands_each_frame_to_the_host(void) {
   );
   TEST_ASSERT_EQUAL_UINT32(2, capabilities.texture_ring_depth);
   TEST_ASSERT_EQUAL_HEX32(
-    MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION, capabilities.flags
+    MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION, capabilities.flags
   );
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_GPU_SYNC_CPU_COMPLETE, capabilities.producer_sync_kind
+    MLN_GPU_SYNC_KIND_CPU_COMPLETE, capabilities.producer_sync_kind
   );
   TEST_ASSERT_BITS_HIGH(
     MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE, capabilities.consumer_sync_kinds
@@ -193,13 +193,13 @@ static void a_borrowed_ring_hands_each_frame_to_the_host(void) {
       fixture.session, &completion.descriptor, NULL
     )
   );
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_frame_batch batch = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_test_drain_frame_results(fixture.session, &batch, NULL));
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, batch);
   mln_test_render_release_frame(&first);
   batch = mln_test_render_wait_for_results(&fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT64(3, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   mln_acquired_frame third = MLN_HANDLE_NULL;
@@ -253,7 +253,7 @@ static void queue_ordered_frames_share_the_hosts_queue(void) {
     mln_render_session_get_capabilities(fixture.session, &capabilities, NULL)
   );
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_GPU_SYNC_QUEUE_ORDER, capabilities.producer_sync_kind
+    MLN_GPU_SYNC_KIND_QUEUE_ORDER, capabilities.producer_sync_kind
   );
   TEST_ASSERT_BITS_HIGH(
     MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER, capabilities.consumer_sync_kinds
@@ -271,7 +271,7 @@ static void queue_ordered_frames_share_the_hosts_queue(void) {
     );
     mln_gpu_sync producer = {.size = sizeof(mln_gpu_sync)};
     MLN_TEST_OK(mln_acquired_frame_get_producer_sync(frame, &producer, NULL));
-    TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_QUEUE_ORDER, producer.kind);
+    TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_KIND_QUEUE_ORDER, producer.kind);
     TEST_ASSERT_EQUAL_UINT64(0, producer.handle);
     uint32_t slot = UINT32_MAX;
     TEST_ASSERT_NOT_EQUAL_UINT64(
@@ -283,7 +283,7 @@ static void queue_ordered_frames_share_the_hosts_queue(void) {
       "the queue-ordered frame's texture"
     );
     const mln_gpu_sync consumer = {
-      .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_QUEUE_ORDER
+      .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_KIND_QUEUE_ORDER
     };
     MLN_TEST_OK(mln_acquired_frame_release(frame, &consumer, NULL));
   }
@@ -295,7 +295,7 @@ static void queue_ordered_frames_share_the_hosts_queue(void) {
   mln_acquired_frame last = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_render_session_acquire_frame(fixture.session, &last, NULL));
   const mln_gpu_sync queued = {
-    .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_QUEUE_ORDER
+    .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_KIND_QUEUE_ORDER
   };
   MLN_TEST_OK(mln_acquired_frame_release(last, &queued, NULL));
   mln_test_render_fixture_destroy(&fixture);
@@ -320,7 +320,7 @@ static void a_queue_ordered_ring_takes_new_textures_after_the_hosts_reads(
     mln_test_graphics_last_error()
   );
   const mln_gpu_sync consumer = {
-    .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_QUEUE_ORDER
+    .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_KIND_QUEUE_ORDER
   };
   mln_test_graphics_texture* smaller = NULL;
   for (uint64_t index = 0; index < 2; index += 1) {
@@ -389,13 +389,13 @@ static void vulkan_timelines_order_frame_reads_and_slot_reuse(void) {
     mln_render_session_get_capabilities(fixture.session, &capabilities, NULL)
   );
   if (
-    capabilities.producer_sync_kind != MLN_GPU_SYNC_VULKAN_TIMELINE_SEMAPHORE
+    capabilities.producer_sync_kind != MLN_GPU_SYNC_KIND_VULKAN_TIMELINE_SEMAPHORE
   ) {
     TEST_ASSERT_FALSE_MESSAGE(
       TIMELINES_REQUIRED, "this target's driver has no timeline semaphores"
     );
     TEST_ASSERT_EQUAL_UINT32(
-      MLN_GPU_SYNC_CPU_COMPLETE, capabilities.producer_sync_kind
+      MLN_GPU_SYNC_KIND_CPU_COMPLETE, capabilities.producer_sync_kind
     );
     TEST_ASSERT_BITS_LOW(
       MLN_GPU_SYNC_KIND_FLAG_VULKAN_TIMELINE_SEMAPHORE,
@@ -424,7 +424,7 @@ static void vulkan_timelines_order_frame_reads_and_slot_reuse(void) {
   mln_gpu_sync producer = {.size = sizeof(mln_gpu_sync)};
   MLN_TEST_OK(mln_acquired_frame_get_producer_sync(first, &producer, NULL));
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_GPU_SYNC_VULKAN_TIMELINE_SEMAPHORE, producer.kind
+    MLN_GPU_SYNC_KIND_VULKAN_TIMELINE_SEMAPHORE, producer.kind
   );
   TEST_ASSERT_NOT_EQUAL_UINT64(0, producer.handle);
   TEST_ASSERT_NOT_EQUAL_UINT64(0, producer.value);
@@ -449,7 +449,7 @@ static void vulkan_timelines_order_frame_reads_and_slot_reuse(void) {
   );
   const mln_gpu_sync consumer = {
     .size = sizeof(mln_gpu_sync),
-    .kind = MLN_GPU_SYNC_VULKAN_TIMELINE_SEMAPHORE,
+    .kind = MLN_GPU_SYNC_KIND_VULKAN_TIMELINE_SEMAPHORE,
     .handle = consumed,
     .value = 1,
   };
@@ -519,7 +519,7 @@ static void vulkan_images_go_to_their_owner_between_frames(void) {
     mln_gpu_sync producer = {.size = sizeof(mln_gpu_sync)};
     MLN_TEST_OK(mln_acquired_frame_get_producer_sync(frame, &producer, NULL));
     // A frame without a timeline completed with its release.
-    if (producer.kind == MLN_GPU_SYNC_VULKAN_TIMELINE_SEMAPHORE) {
+    if (producer.kind == MLN_GPU_SYNC_KIND_VULKAN_TIMELINE_SEMAPHORE) {
       TEST_ASSERT_EQUAL_INT(
         1, mln_test_graphics_vulkan_timeline_wait(
              graphics, producer.handle, producer.value, UINT64_MAX
@@ -562,12 +562,12 @@ static void sync_files_order_frame_reads_and_slot_reuse(void) {
   MLN_TEST_OK(
     mln_render_session_get_capabilities(fixture.session, &capabilities, NULL)
   );
-  if (capabilities.producer_sync_kind != MLN_GPU_SYNC_SYNC_FD) {
+  if (capabilities.producer_sync_kind != MLN_GPU_SYNC_KIND_SYNC_FD) {
     TEST_ASSERT_FALSE_MESSAGE(
       SYNC_FILES_REQUIRED, "this target's driver hands out no sync files"
     );
     TEST_ASSERT_EQUAL_UINT32(
-      MLN_GPU_SYNC_CPU_COMPLETE, capabilities.producer_sync_kind
+      MLN_GPU_SYNC_KIND_CPU_COMPLETE, capabilities.producer_sync_kind
     );
     mln_test_render_fixture_destroy(&fixture);
     mln_test_render_fixture fallback = {0};
@@ -594,7 +594,7 @@ static void sync_files_order_frame_reads_and_slot_reuse(void) {
     );
     mln_gpu_sync producer = {.size = sizeof(mln_gpu_sync)};
     MLN_TEST_OK(mln_acquired_frame_get_producer_sync(frame, &producer, NULL));
-    TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_SYNC_FD, producer.kind);
+    TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_KIND_SYNC_FD, producer.kind);
     // -1 is a fence that has already signaled.
     const int produced = (int)(int64_t)producer.handle;
     TEST_ASSERT_GREATER_OR_EQUAL_INT(-1, produced);
@@ -607,11 +607,11 @@ static void sync_files_order_frame_reads_and_slot_reuse(void) {
       "the sync file frame's texture"
     );
     mln_gpu_sync consumer = {
-      .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_SYNC_FD
+      .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_KIND_SYNC_FD
     };
     if (index == 0 && produced >= 0) {
       consumer.handle = (uint64_t)(int64_t)dup(produced);
-      void* scope = NULL;
+      mln_acquired_frame_view scope = MLN_HANDLE_NULL;
       MLN_TEST_OK(mln_acquired_frame_view_begin(frame, &scope, NULL));
       MLN_TEST_STATUS(
         MLN_STATUS_BUSY, mln_acquired_frame_release(frame, &consumer, NULL)
@@ -656,12 +656,12 @@ static void d3d12_fences_order_frame_reads_and_slot_reuse(void) {
   MLN_TEST_OK(
     mln_render_session_get_capabilities(fixture.session, &capabilities, NULL)
   );
-  if (capabilities.producer_sync_kind != MLN_GPU_SYNC_D3D12_FENCE) {
+  if (capabilities.producer_sync_kind != MLN_GPU_SYNC_KIND_D3D12_FENCE) {
     TEST_ASSERT_FALSE_MESSAGE(
       D3D12_FENCES_REQUIRED, "this target's driver shares no D3D12 fences"
     );
     TEST_ASSERT_EQUAL_UINT32(
-      MLN_GPU_SYNC_CPU_COMPLETE, capabilities.producer_sync_kind
+      MLN_GPU_SYNC_KIND_CPU_COMPLETE, capabilities.producer_sync_kind
     );
     TEST_ASSERT_BITS_LOW(
       MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE, capabilities.consumer_sync_kinds
@@ -687,7 +687,7 @@ static void d3d12_fences_order_frame_reads_and_slot_reuse(void) {
   MLN_TEST_OK(mln_render_session_acquire_frame(fixture.session, &first, NULL));
   mln_gpu_sync producer = {.size = sizeof(mln_gpu_sync)};
   MLN_TEST_OK(mln_acquired_frame_get_producer_sync(first, &producer, NULL));
-  TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_D3D12_FENCE, producer.kind);
+  TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_KIND_D3D12_FENCE, producer.kind);
   TEST_ASSERT_NOT_EQUAL_UINT64(0, producer.handle);
   TEST_ASSERT_NOT_EQUAL_UINT64(0, producer.value);
   const uint64_t produced_handle = producer.handle;
@@ -718,7 +718,7 @@ static void d3d12_fences_order_frame_reads_and_slot_reuse(void) {
   );
   const mln_gpu_sync consumer = {
     .size = sizeof(mln_gpu_sync),
-    .kind = MLN_GPU_SYNC_D3D12_FENCE,
+    .kind = MLN_GPU_SYNC_KIND_D3D12_FENCE,
     .handle = consumed_handle,
     .value = 1,
   };
@@ -799,7 +799,7 @@ static void metal_shared_events_order_frame_reads_and_slot_reuse(void) {
     mln_render_session_get_capabilities(fixture.session, &capabilities, NULL)
   );
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_GPU_SYNC_METAL_SHARED_EVENT, capabilities.producer_sync_kind
+    MLN_GPU_SYNC_KIND_METAL_SHARED_EVENT, capabilities.producer_sync_kind
   );
   TEST_ASSERT_BITS_HIGH(
     MLN_GPU_SYNC_KIND_FLAG_METAL_SHARED_EVENT, capabilities.consumer_sync_kinds
@@ -812,7 +812,7 @@ static void metal_shared_events_order_frame_reads_and_slot_reuse(void) {
   MLN_TEST_OK(mln_render_session_acquire_frame(fixture.session, &first, NULL));
   mln_gpu_sync producer = {.size = sizeof(mln_gpu_sync)};
   MLN_TEST_OK(mln_acquired_frame_get_producer_sync(first, &producer, NULL));
-  TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_METAL_SHARED_EVENT, producer.kind);
+  TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_KIND_METAL_SHARED_EVENT, producer.kind);
   TEST_ASSERT_NOT_EQUAL_UINT64(0, producer.handle);
   TEST_ASSERT_NOT_EQUAL_UINT64(0, producer.value);
   event_target produced = {
@@ -833,7 +833,7 @@ static void metal_shared_events_order_frame_reads_and_slot_reuse(void) {
     mln_test_graphics_metal_shared_event_value(consumed) + 1;
   const mln_gpu_sync consumer = {
     .size = sizeof(mln_gpu_sync),
-    .kind = MLN_GPU_SYNC_METAL_SHARED_EVENT,
+    .kind = MLN_GPU_SYNC_KIND_METAL_SHARED_EVENT,
     .handle = (uint64_t)(uintptr_t)consumed,
     .value = release_value,
   };
@@ -907,7 +907,7 @@ static void borrowed_opengl_frames_support_gpu_fences(void) {
   MLN_TEST_OK(mln_render_session_acquire_frame(fixture.session, &first, NULL));
   mln_gpu_sync producer = {.size = sizeof(mln_gpu_sync)};
   MLN_TEST_OK(mln_acquired_frame_get_producer_sync(first, &producer, NULL));
-  TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_OPEN_GL_FENCE, producer.kind);
+  TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_KIND_OPEN_GL_FENCE, producer.kind);
   TEST_ASSERT_TRUE(is_sync((void*)(uintptr_t)producer.handle));
   wait_sync((void*)(uintptr_t)producer.handle, 0, UINT64_MAX);
   uint32_t first_slot = UINT32_MAX;
@@ -921,7 +921,7 @@ static void borrowed_opengl_frames_support_gpu_fences(void) {
 
   // An invalid fence keeps the frame handle available for a valid release.
   mln_gpu_sync consumer = {
-    .size = sizeof(consumer), .kind = MLN_GPU_SYNC_OPEN_GL_FENCE
+    .size = sizeof(consumer), .kind = MLN_GPU_SYNC_KIND_OPEN_GL_FENCE
   };
   MLN_TEST_STATUS(
     MLN_STATUS_INVALID_ARGUMENT,
@@ -945,7 +945,7 @@ static void borrowed_opengl_frames_support_gpu_fences(void) {
   mln_acquired_frame second = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_render_session_acquire_frame(fixture.session, &second, NULL));
   MLN_TEST_OK(mln_acquired_frame_get_producer_sync(second, &producer, NULL));
-  TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_OPEN_GL_FENCE, producer.kind);
+  TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_KIND_OPEN_GL_FENCE, producer.kind);
   TEST_ASSERT_TRUE(is_sync((void*)(uintptr_t)producer.handle));
   wait_sync((void*)(uintptr_t)producer.handle, 0, UINT64_MAX);
   uint32_t second_slot = UINT32_MAX;

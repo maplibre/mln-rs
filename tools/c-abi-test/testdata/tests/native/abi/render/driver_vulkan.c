@@ -47,12 +47,12 @@ static void a_wrap_checks_the_queue_family_against_the_physical_device(void) {
   mln_gpu_device device = MLN_HANDLE_NULL;
   MLN_TEST_STATUS(
     MLN_STATUS_INVALID_ARGUMENT,
-    mln_gpu_device_wrap(&descriptor, &device, MLN_TEST_DIAGNOSTIC)
+    mln_gpu_device_wrap(&descriptor, NULL, &device, MLN_TEST_DIAGNOSTIC)
   );
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, device);
   descriptor.data.vulkan.context.graphics_queue_family_index =
     context.vulkan_queue_family_index;
-  MLN_TEST_OK(mln_gpu_device_wrap(&descriptor, &device, NULL));
+  MLN_TEST_OK(mln_gpu_device_wrap(&descriptor, NULL, &device, NULL));
   mln_gpu_device_capabilities capabilities = {.size = sizeof(capabilities)};
   MLN_TEST_OK(mln_gpu_device_get_capabilities(device, &capabilities, NULL));
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_BACKEND_VULKAN, capabilities.backend);
@@ -63,10 +63,10 @@ static void a_wrap_checks_the_queue_family_against_the_physical_device(void) {
   // Without the host's extensions, the device offers nothing that needs one.
   TEST_ASSERT_EQUAL_HEX32(0, capabilities.export_kinds);
   TEST_ASSERT_BITS_LOW(MLN_GPU_SYNC_KIND_FLAG_SYNC_FD, capabilities.sync_kinds);
-  mln_gpu_device_vulkan_context_result result = {.size = sizeof(result)};
-  MLN_TEST_OK(mln_gpu_device_get_vulkan_context(device, &result, NULL));
-  TEST_ASSERT_EQUAL_PTR(context.vulkan_device, result.context.device);
-  TEST_ASSERT_EQUAL_PTR(context.vulkan_queue, result.context.graphics_queue);
+  mln_vulkan_device_context reported = {.size = sizeof(reported)};
+  MLN_TEST_OK(mln_gpu_device_get_vulkan_context(device, &reported, NULL));
+  TEST_ASSERT_EQUAL_PTR(context.vulkan_device, reported.context.device);
+  TEST_ASSERT_EQUAL_PTR(context.vulkan_queue, reported.context.graphics_queue);
   mln_gpu_device_release(device);
   mln_test_graphics_destroy(graphics);
 }
@@ -80,7 +80,7 @@ static void a_wrap_offers_what_the_hosts_extensions_allow(void) {
   mln_test_graphics_context context = {0};
   TEST_ASSERT_TRUE(mln_test_graphics_get_context(graphics, &context));
   mln_buffer_view extensions[8];
-  mln_gpu_device_descriptor descriptor = {
+  const mln_gpu_device_descriptor descriptor = {
     .size = sizeof(mln_gpu_device_descriptor),
     .kind = MLN_GPU_DEVICE_KIND_VULKAN,
     .data.vulkan = {
@@ -107,7 +107,7 @@ static void a_wrap_offers_what_the_hosts_extensions_allow(void) {
       ) == 0;
   }
   mln_gpu_device device = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_gpu_device_wrap(&descriptor, &device, NULL));
+  MLN_TEST_OK(mln_gpu_device_wrap(&descriptor, NULL, &device, NULL));
   mln_gpu_device_capabilities capabilities = {.size = sizeof(capabilities)};
   MLN_TEST_OK(mln_gpu_device_get_capabilities(device, &capabilities, NULL));
   if (!listed) {
@@ -280,10 +280,10 @@ static void render_one_frame(
   const mln_test_render_fixture* fixture, uint64_t token
 ) {
   mln_test_render_demand_forced(fixture, token);
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT64(token, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
 }
@@ -373,21 +373,20 @@ static void host_queue_lock_give(host_queue_lock* lock) {
   atomic_fetch_add(&lock->serving, 1);
 }
 
-static void session_takes_queue_lock(void* user_data) {
+static void session_sets_queue_lock(void* user_data, bool locked) {
   host_queue_lock* lock = user_data;
+  if (!locked) {
+    atomic_fetch_add(&lock->unlocks, 1);
+    host_queue_lock_give(lock);
+    return;
+  }
   host_queue_lock_take(lock);
   if (atomic_fetch_add(&lock->locks, 1) == 0) {
-    uint32_t network_status = 0;
     atomic_store(
-      &lock->reentry_status, mln_network_get_status(&network_status, NULL)
+      &lock->reentry_status,
+      mln_network_set_mode(mln_network_get_mode(), NULL)
     );
   }
-}
-
-static void session_gives_queue_lock(void* user_data) {
-  host_queue_lock* lock = user_data;
-  atomic_fetch_add(&lock->unlocks, 1);
-  host_queue_lock_give(lock);
 }
 
 static void queue_lock_released(void* user_data) {
@@ -436,8 +435,8 @@ static mln_queue_lock reset_shared_lock(void) {
   atomic_store(&shared_lock.releases, 0);
   atomic_store(&shared_lock.reentry_status, MLN_STATUS_OK);
   return (mln_queue_lock){
-    .lock = session_takes_queue_lock,
-    .unlock = session_gives_queue_lock,
+    .size = sizeof(mln_queue_lock),
+    .callback = session_sets_queue_lock,
     .user_data = &shared_lock,
     .release_user_data = queue_lock_released,
   };
@@ -456,7 +455,7 @@ static void a_session_takes_the_host_queue_lock_around_its_queue_calls(void) {
     ),
     mln_test_graphics_last_error()
   );
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_DRIVER_CORE_WORKER, fixture.driver);
+  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_DRIVER_KIND_CORE_WORKER, fixture.driver);
 
   mln_test_graphics_context context = {0};
   TEST_ASSERT_TRUE(mln_test_graphics_get_context(

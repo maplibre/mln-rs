@@ -194,6 +194,7 @@
       "key": "blue-marble",
       "name": "Blue Marble",
       "provider": "NASA GIBS",
+      "plugins": ["projections"],
       "json": {
         "version": 8,
         "name": "Blue Marble (EPSG:4326)",
@@ -239,6 +240,7 @@
       "key": "arctic",
       "name": "Arctic",
       "provider": "NASA GIBS",
+      "plugins": ["projections"],
       "json": {
         "version": 8,
         "name": "Arctic",

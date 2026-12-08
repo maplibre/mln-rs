@@ -8,7 +8,7 @@
 
 static void restore_log_defaults(void) {
   (void)mln_log_clear_callback(NULL);
-  (void)mln_log_set_async_severity_mask(MLN_LOG_SEVERITY_FLAG_DEFAULT, NULL);
+  (void)mln_log_set_async_severities(MLN_LOG_SEVERITY_FLAG_DEFAULT, NULL);
 }
 
 static void restoring_log_state(void (*body)(void)) {
@@ -55,14 +55,14 @@ typedef struct seen_calls {
   void* user_data[max_seen];
   mln_log_severity severities[max_seen];
   mln_log_event events[max_seen];
-  int64_t codes[max_seen];
+  bool has_codes[max_seen];
   char messages[max_seen][96];
 } seen_calls;
 
 static seen_calls seen;
 
 static void record_log(
-  void* user_data, mln_log_severity severity, mln_log_event event, int64_t code,
+  void* user_data, mln_log_severity severity, mln_log_event event, const int64_t* code,
   mln_buffer_view message
 ) {
   if (!mln_test_lent_text_is_terminated(message)) seen.unterminated = true;
@@ -72,7 +72,7 @@ static void record_log(
   seen.user_data[slot] = user_data;
   seen.severities[slot] = severity;
   seen.events[slot] = event;
-  seen.codes[slot] = code;
+  seen.has_codes[slot] = code != NULL;
   strncpy(seen.messages[slot], message.data, sizeof(seen.messages[slot]) - 1);
 }
 
@@ -101,7 +101,7 @@ static void dispatch_all(mln_delivery_queue queue) {
 
 LOG_STATE_CASE(a_queue_handler_copies_each_record) {
   MLN_TEST_OK(
-    mln_log_set_async_severity_mask(MLN_LOG_SEVERITY_FLAG_ERROR, NULL)
+    mln_log_set_async_severities(MLN_LOG_SEVERITY_FLAG_ERROR, NULL)
   );
   static mln_test_delivery_queue queue;
   mln_test_delivery_queue_create(&queue);
@@ -126,7 +126,7 @@ LOG_STATE_CASE(a_queue_handler_copies_each_record) {
     TEST_ASSERT_EQUAL_PTR(&tag, seen.user_data[index]);
     TEST_ASSERT_EQUAL_UINT32(MLN_LOG_SEVERITY_INFO, seen.severities[index]);
     TEST_ASSERT_EQUAL_UINT32(MLN_LOG_EVENT_GENERAL, seen.events[index]);
-    TEST_ASSERT_EQUAL_INT64(INT64_MIN, seen.codes[index]);
+    TEST_ASSERT_FALSE(seen.has_codes[index]);
     TEST_ASSERT_EQUAL_STRING(expected[index], seen.messages[index]);
   }
   TEST_ASSERT_EQUAL_CHAR('r', seen.kinds[3]);
@@ -173,7 +173,7 @@ LOG_STATE_CASE(a_queue_handler_rejects_an_invalid_shape) {
 }
 
 LOG_STATE_CASE(a_handler_on_a_released_queue_refuses_its_records) {
-  MLN_TEST_OK(mln_log_set_async_severity_mask(0, NULL));
+  MLN_TEST_OK(mln_log_set_async_severities(0, NULL));
   static mln_test_delivery_queue queue;
   mln_test_delivery_queue_create(&queue);
   int tag = 0;
@@ -201,7 +201,7 @@ static MLN_TEST_THREAD_LOCAL bool dispatching_logs;
 // Calls a status-returning function, which a log callback on a native thread
 // may not.
 static void record_dispatched_log(
-  void* user_data, mln_log_severity severity, mln_log_event event, int64_t code,
+  void* user_data, mln_log_severity severity, mln_log_event event, const int64_t* code,
   mln_buffer_view message
 ) {
   (void)severity;
@@ -215,7 +215,7 @@ static void record_dispatched_log(
   if (!is_dump_record(message.data)) return;
   log->records += 1;
   if (
-    mln_log_set_async_severity_mask(MLN_LOG_SEVERITY_FLAG_ERROR, NULL) !=
+    mln_log_set_async_severities(MLN_LOG_SEVERITY_FLAG_ERROR, NULL) !=
     MLN_STATUS_OK
   ) {
     log->refused_calls += 1;
@@ -234,7 +234,7 @@ static void release_dispatched_log(void* user_data) {
 
 LOG_STATE_CASE(a_dispatched_handler_may_call_the_c_api) {
   MLN_TEST_OK(
-    mln_log_set_async_severity_mask(MLN_LOG_SEVERITY_FLAG_ERROR, NULL)
+    mln_log_set_async_severities(MLN_LOG_SEVERITY_FLAG_ERROR, NULL)
   );
   dispatching_logs = true;
   static mln_test_delivery_queue queue;

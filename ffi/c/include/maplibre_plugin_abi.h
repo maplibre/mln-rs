@@ -5,7 +5,7 @@
  *
  * This header is NOT included by `maplibre_native_c.h` so managed host binding
  * generators skip it. Hosts load compiled plugins through
- * `mln_registry_builder_load_plugin()` in `maplibre_native_c/registry.h`.
+ * `mln_registry_builder_load_plugin()` in `maplibre_native_c.h`.
  *
  * ## Memory-isolation model
  *
@@ -92,9 +92,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "maplibre_native_c/base.h"        // IWYU pragma: export
-#include "maplibre_native_c/projection.h"  // IWYU pragma: export
-#include "maplibre_native_c/web.h"         // IWYU pragma: export
+#include "maplibre_native_c/base.h"           // IWYU pragma: export
+#include "maplibre_native_c/render_target.h"  // IWYU pragma: export
+#include "maplibre_native_c/web.h"            // IWYU pragma: export
 
 #ifdef __cplusplus
 extern "C" {
@@ -147,8 +147,6 @@ typedef mln_status (*mln_plugin_host_call_fn)(
   mln_diagnostic* out_diagnostic
 );
 
-#ifndef MLN_PLUGIN_ENTRY_TYPES_DEFINED
-#define MLN_PLUGIN_ENTRY_TYPES_DEFINED
 typedef struct mln_plugin_host mln_plugin_host;
 
 /**
@@ -158,7 +156,6 @@ typedef mln_status (*mln_plugin_entry_fn)(
   const mln_plugin_host* host, void* user_data, mln_buffer_view config,
   mln_diagnostic* out_diagnostic
 );
-#endif
 
 /**
  * Host dispatch table passed to `mln_plugin_entry_fn`.

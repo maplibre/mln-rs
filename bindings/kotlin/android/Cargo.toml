@@ -1,0 +1,49 @@
+# The Kotlin binding's JNI library, `libmln_kotlin`: an adapter over the FFI
+# runtime's binding surface that the binding's Android target calls through
+# JNI, and its desktop JVM target `:jni-host` in tests. Gradle packages it
+# (bindings/kotlin); it isn't a Rust library, so it isn't published.
+[package]
+name = "mln-rs-kotlin-android"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+include.workspace = true
+publish = false
+
+[lib]
+name = "mln_kotlin"
+crate-type = ["cdylib"]
+doctest = false
+# The library's code runs in a Java VM, which the Kotlin binding's tests
+# start; a Rust test binary has none to load it into.
+test = false
+
+# The runtime's backends, by default the native ones, as ffi/c has them.
+[features]
+default = ["metal", "vulkan", "d3d12", "gl"]
+metal = ["mln_ffi_runtime/metal"]
+vulkan = ["mln_ffi_runtime/vulkan"]
+d3d12 = ["mln_ffi_runtime/d3d12"]
+gl = ["mln_ffi_runtime/gl"]
+
+[dependencies]
+# The Java VM's calls into the library and the library's calls back into it.
+jni.workspace = true
+# Panic catching at the library's JNI entry points.
+mln_engine.workspace = true
+# The binding surface that the generated code (src/generated) presents.
+mln_ffi_runtime.workspace = true
+mln_runtime.workspace = true
+mln_style.workspace = true
+parking_lot.workspace = true
+tracing.workspace = true
+
+# The ambient cache and offline regions in SQLite, as the C library has them.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+mln_runtime = { workspace = true, features = ["sqlite-cache"] }
+
+[lints]
+workspace = true

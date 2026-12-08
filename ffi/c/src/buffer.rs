@@ -69,6 +69,43 @@ impl LentText {
     }
 }
 
+/// The items of a caller's array, which may be null when it is empty.
+/// `names` are the array's and its count's.
+///
+/// # Safety
+///
+/// `items` is null or points to `count` readable items that stay unchanged
+/// for `'a`.
+pub(crate) unsafe fn items<'a, T>(items: *const T, count: usize, names: (&str, &str)) -> Result<&'a [T], Error> {
+    if count == 0 {
+        return Ok(&[]);
+    }
+    if items.is_null() {
+        let (name, count_name) = names;
+        return Err(Error::invalid_argument(format!("{name} must not be null when {count_name} is nonzero")));
+    }
+    // SAFETY: non-null, and the caller's contract.
+    Ok(unsafe { core::slice::from_raw_parts(items, count) })
+}
+
+/// Checks a caller's buffer for text, as [`write_text`] writes it, before a
+/// call does anything else. `names` are the buffer's and its length's.
+pub(crate) fn check_text_output(
+    out: *mut c_char,
+    capacity: usize,
+    out_length: *mut usize,
+    names: (&str, &str),
+) -> Result<(), Error> {
+    let (out_name, length_name) = names;
+    if out_length.is_null() {
+        return Err(Error::invalid_argument(format!("{length_name} must not be null")));
+    }
+    if out.is_null() && capacity != 0 {
+        return Err(Error::invalid_argument(format!("{out_name} is null with a nonzero capacity")));
+    }
+    Ok(())
+}
+
 /// Writes `text` and a NUL to a caller's buffer of `capacity` bytes when it
 /// has room for both, and its length without the NUL to `out_length` always,
 /// so a caller with too small a buffer learns the size to retry with.
@@ -84,13 +121,7 @@ pub(crate) unsafe fn write_text(
     out_length: *mut usize,
     names: (&str, &str),
 ) -> Result<(), Error> {
-    let (out_name, length_name) = names;
-    if out_length.is_null() {
-        return Err(Error::invalid_argument(format!("{length_name} must not be null")));
-    }
-    if out.is_null() && capacity != 0 {
-        return Err(Error::invalid_argument(format!("{out_name} is null with a nonzero capacity")));
-    }
+    check_text_output(out, capacity, out_length, names)?;
     // SAFETY: non-null, and the caller's contract.
     unsafe { out_length.write(text.len()) };
     if capacity > text.len() {

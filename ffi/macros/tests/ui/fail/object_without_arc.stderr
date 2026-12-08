@@ -1,0 +1,8 @@
+error: an object is a newtype of an `Arc`, whose identity is the object's: `pub struct X(Arc<Inner>);`
+  --> tests/ui/fail/object_without_arc.rs:13:20
+   |
+13 |   pub struct Session {
+   |  ____________________^
+14 | |     id: u32,
+15 | | }
+   | |_^

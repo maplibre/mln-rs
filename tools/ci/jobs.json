@@ -228,6 +228,41 @@
     "runner": "blacksmith-6vcpu-macos-26",
     "mise_env": "target-apple"
   },
+  {
+    "job": "native-package",
+    "variant": "linux-x64",
+    "unit": "native-package",
+    "platform": "linux-x64",
+    "runner": "blacksmith-4vcpu-ubuntu-2604"
+  },
+  {
+    "job": "native-package",
+    "variant": "macos-arm64",
+    "unit": "native-package",
+    "platform": "macos-arm64",
+    "runner": "blacksmith-6vcpu-macos-26"
+  },
+  { "job": "zig", "unit": "zig" },
+  { "job": "cpp", "unit": "cpp" },
+  { "job": "swift", "unit": "swift" },
+  { "job": "swiftui", "unit": "swiftui" },
+  { "job": "python", "unit": "python" },
+  { "job": "go", "unit": "go" },
+  { "job": "dotnet", "unit": "dotnet" },
+  { "job": "wpf", "unit": "wpf" },
+  { "job": "dart", "unit": "dart" },
+  { "job": "typescript", "unit": "typescript" },
+  { "job": "typescript-ohos", "unit": "typescript-ohos" },
+  { "job": "typescript-web", "unit": "typescript-web" },
+  { "job": "kotlin", "unit": "kotlin" },
+  { "job": "kotlin-android", "unit": "kotlin-android" },
+  { "job": "kotlin-web", "unit": "kotlin-web" },
+  { "job": "react-native", "unit": "react-native" },
+  { "job": "react-native-ios", "unit": "react-native-ios" },
+  { "job": "compose", "unit": "compose" },
+  { "job": "flutter", "unit": "flutter" },
+  { "job": "flutter-macos", "unit": "flutter-macos" },
+  { "job": "gobject", "unit": "gobject" },
   { "job": "web", "unit": "web" },
   { "job": "bench", "unit": "bench" }
 ]

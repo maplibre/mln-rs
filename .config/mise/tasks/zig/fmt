@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+#MISE description="Format Zig files, or with --check report the ones that aren't formatted, with the Zig that the Zig tasks pin"
+#MISE tools={"core:zig"="0.17.1"}
+#USAGE flag "--check" help="Report unformatted files and fail instead of formatting them"
+#USAGE arg "<files>..." var=#true help="The Zig files"
+# hk's zig-fmt step (.config/hk.pkl) runs this: a task's tools resolve from the
+# lockfile in locked mode, as CI runs, where `mise exec <tool>@<version>` finds
+# no lockfile entry.
+set -euo pipefail
+eval "set -- ${usage_files:-}"
+flags=()
+[[ ${usage_check:-false} == true ]] && flags=(--check)
+exec zig fmt ${flags[@]+"${flags[@]}"} "$@"

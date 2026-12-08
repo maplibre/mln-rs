@@ -112,7 +112,7 @@ fn build_in_process_registry() -> PluginRegistry {
 fn build_c_abi_registry() -> PluginRegistry {
     use core::ffi::c_void;
 
-    use mln_plugin_abi::raw::{BufferView, Diagnostic, PluginEntryFn, STATUS_OK, Status};
+    use mln_plugin_abi::raw::{BufferView, Diagnostic, STATUS_OK, Status};
     use mln_plugin_c::PluginRegistrar;
 
     #[repr(C)]
@@ -120,22 +120,25 @@ fn build_c_abi_registry() -> PluginRegistry {
     struct LibraryPathModule {
         path: BufferView,
         symbol: BufferView,
-        config: BufferView,
+        config: *const u8,
+        config_size: usize,
     }
 
     #[repr(C)]
     #[derive(Clone, Copy)]
     struct EntryPointModule {
-        entry: PluginEntryFn,
+        entry: *mut c_void,
         user_data: *mut c_void,
-        config: BufferView,
+        config: *const u8,
+        config_size: usize,
     }
 
     #[repr(C)]
     #[derive(Clone, Copy)]
     struct WebModule {
         module: u32,
-        config: BufferView,
+        config: *const u8,
+        config_size: usize,
     }
 
     #[repr(C)]
@@ -198,9 +201,10 @@ fn build_c_abi_registry() -> PluginRegistry {
         kind: MODULE_KIND_ENTRY_POINT,
         data: ModuleData {
             entry_point: EntryPointModule {
-                entry: Some(entry),
+                entry: entry as *mut c_void,
                 user_data: core::ptr::null_mut(),
-                config: BufferView::from_slice(&[]),
+                config: core::ptr::null(),
+                config_size: 0,
             },
         },
     };

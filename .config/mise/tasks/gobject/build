@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+#MISE description="Build the GObject binding's library, header and typelib into target/gobject"
+# Builds libmaplibre-gobject-0 (bindings/gobject) and installs it under the
+# name that its soname, or on macOS its install name, gives it, emits
+# maplibre-gobject.h from the binding surface, and introspects the two:
+# g-ir-scanner reads the header and the library with every warning as an
+# error, and g-ir-compiler compiles MapLibre-0.typelib. Needs GLib 2.80 and
+# GObject Introspection 1.80 or later, with pkg-config (bindings/gobject).
+set -euo pipefail
+target="${CARGO_TARGET_DIR:-target}"
+[[ $target == /* ]] || target="$PWD/$target"
+out="$target/gobject"
+# The C compiler of GLib's own builds; sccache doesn't wrap g-ir-scanner's.
+export CC="${GOBJECT_CC:-$(command -v clang || command -v cc)}"
+
+cargo build -q --locked -p mln-rs-gobject --features system-glib
+rm -rf "$out"
+mkdir -p "$out"
+case "$(uname -s)" in
+  Darwin)
+    library=libmaplibre-gobject-0.dylib
+    library_path=DYLD_LIBRARY_PATH
+    cp "$target/debug/libmaplibre_gobject.dylib" "$out/$library"
+    ;;
+  *)
+    library=libmaplibre-gobject-0.so
+    library_path=LD_LIBRARY_PATH
+    cp "$target/debug/libmaplibre_gobject.so" "$out/$library"
+    ;;
+esac
+cargo run -q --locked -p mln-rs-binding-gen -- emit gobject --out "$out"
+
+glib_libdir="$(pkg-config --variable=libdir glib-2.0)"
+export "$library_path=$out:$glib_libdir${!library_path:+:${!library_path}}"
+cd "$out"
+g-ir-scanner --quiet --warn-all --warn-error \
+  --namespace=MapLibre --nsversion=0 \
+  --identifier-prefix=MapLibre --symbol-prefix=maplibre \
+  --include=GObject-2.0 --include=Gio-2.0 --pkg=gio-2.0 \
+  --library=maplibre-gobject-0 -L"$out" \
+  --cflags-begin -I"$out" --cflags-end \
+  --output=MapLibre-0.gir maplibre-gobject.h
+g-ir-compiler MapLibre-0.gir -o MapLibre-0.typelib

@@ -19,29 +19,33 @@ name = "maplibre_native_c"
 crate-type = ["cdylib", "staticlib", "rlib"]
 doctest = false
 
-# The runtime's backends (ffi/runtime/Cargo.toml), by default the
-# native ones. A browser build turns on one of `webgpu` and `gl`
-# (`mise run c-web:build`).
+# The runtime's backends (crates/core/runtime/Cargo.toml), by default the
+# native ones. A browser build turns on one of `webgpu` and `gl`.
 [features]
 default = ["metal", "vulkan", "d3d12", "gl"]
-webgpu = ["mln_runtime/webgpu"]
-metal = ["mln_runtime/metal", "dep:mln_mtl", "dep:objc2"]
-vulkan = ["mln_runtime/vulkan", "dep:mln_vulkan"]
-d3d12 = ["mln_runtime/d3d12", "dep:mln_d3d12"]
-gl = ["mln_runtime/gl", "dep:mln_gl"]
+webgpu = ["mln_runtime/webgpu", "mln_ffi_runtime/webgpu"]
+metal = [
+  "mln_runtime/metal",
+  "mln_ffi_runtime/metal",
+  "dep:mln_mtl",
+  "dep:objc2",
+]
+vulkan = ["mln_runtime/vulkan", "mln_ffi_runtime/vulkan", "dep:mln_vulkan"]
+d3d12 = ["mln_runtime/d3d12", "mln_ffi_runtime/d3d12", "dep:mln_d3d12"]
+gl = ["mln_runtime/gl", "mln_ffi_runtime/gl", "dep:mln_gl"]
 
 [dependencies]
 geo-types.workspace = true
 geojson.workspace = true
 glam.workspace = true
 tracing.workspace = true
-tracing-log.workspace = true
 mln_gfx.workspace = true
-# The MapLibre Style Spec built-ins.
+# The GeoJSON tiling of plugin sources' features.
 mln_builtins.workspace = true
-# The memory-isolated Plugin ABI protocol shared with plugin crates.
-mln_plugin_abi.workspace = true
-mln_wire.workspace = true
+# The rules that every language binding shares: URL rules, the log bridge,
+# gesture recognizers, standalone expressions, GeoJSON geometries, offline
+# regions' checks, and the process-wide services.
+mln_ffi_runtime.workspace = true
 # The plugin layer and source types, and the engine types that the C API names.
 # MLT always: the C API has no feature that leaves it out.
 mln_engine = { workspace = true, features = ["mlt"] }
@@ -49,8 +53,6 @@ mln_engine = { workspace = true, features = ["mlt"] }
 mln_runtime.workspace = true
 mln_style.workspace = true
 parking_lot.workspace = true
-# The windows that window targets name, as the runtime takes them.
-raw-window-handle.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
@@ -64,13 +66,6 @@ objc2 = { workspace = true, optional = true }
 [target.'cfg(any(windows, all(unix, not(all(target_vendor = "apple", not(target_os = "macos")))), target_family = "wasm"))'.dependencies]
 mln_gl = { workspace = true, optional = true }
 
-# The browser build: JavaScript objects, and the ports of the instance's tile
-# workers.
-[target.'cfg(target_family = "wasm")'.dependencies]
-js-sys.workspace = true
-wasm-bindgen.workspace = true
-web-sys = { workspace = true, features = ["MessagePort", "WebGlTexture"] }
-
 # The host's Vulkan devices, images and surfaces.
 [target.'cfg(not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm")))'.dependencies]
 mln_vulkan = { workspace = true, optional = true }
@@ -81,24 +76,17 @@ mln_vulkan = { workspace = true, optional = true }
 mln_d3d12 = { workspace = true, optional = true }
 
 # A style's font faces, shaped in-process. The browser build leaves the
-# shaper to a module of its own (crates/core/engine/Cargo.toml). The C
-# runtime: its atexit, which marks the start of process exit. `libloading`
-# loads native shared-library plugins.
+# shaper to a module of its own (crates/core/engine/Cargo.toml).
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-libc.workspace = true
-libloading.workspace = true
 mln_engine = { workspace = true, features = ["font-face-shaper"] }
 mln_runtime = { workspace = true, features = ["sqlite-cache"] }
 
-# The X11 windows of the window target test.
+# The X11 windows of the window target test, and their handles.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+raw-window-handle.workspace = true
 winit.workspace = true
 
 # The sync files of the exported ring test, whose hardware buffers it locks.
-# The app's languages, which mln_android_init() reads for the system fonts.
-[target.'cfg(target_os = "android")'.dependencies]
-mln_engine = { workspace = true, features = ["system-fonts"] }
-
 [target.'cfg(target_os = "android")'.dev-dependencies]
 libc.workspace = true
 
@@ -110,8 +98,13 @@ windows-sys.workspace = true
 
 [dev-dependencies]
 approx.workspace = true
+# The plugin ABI's types and messages, which the plugin tests' entry
+# functions use as a plugin does.
+mln_plugin_abi.workspace = true
 # The display refreshes that the pacing tests give in place of the display.
 mln_runtime = { workspace = true, features = ["testing"] }
+# The `log` records that the log tests send through the bridge.
+tracing-log.workspace = true
 
 [lints]
 workspace = true

@@ -1,0 +1,1332 @@
+// The public API of the .NET binding, from `binding-gen emit dotnet`: the
+// public declarations of its handwritten runtime, src/MapLibre.Native, and of
+// its generated source, without their bodies, in namespace MapLibre.Native.
+
+// Callbacks.cs
+
+public static class Callbacks
+    public static event EventHandler<CallbackExceptionEventArgs>? ExceptionThrown;
+public sealed class CallbackExceptionEventArgs : EventArgs
+    public CallbackExceptionEventArgs(Exception exception);
+    public Exception Exception { get; }
+
+// EventStream.cs
+
+public sealed class EventStream<T> : IAsyncEnumerable<T>, IAsyncDisposable, IDisposable
+    public long Dropped { get; }
+    public ChannelReader<T> Reader { get; }
+    public IAsyncEnumerator<T> GetAsyncEnumerator(CancellationToken cancellationToken = default);
+    public void Dispose();
+    public ValueTask DisposeAsync();
+public sealed class StreamOverflowException : FailedException
+    public StreamOverflowException(int capacity);
+    public override ErrorKind Kind { get; }
+
+// Signal.cs
+
+public sealed class Signal : IDisposable
+    public Signal();
+    public ValueTask<bool> WaitAsync(CancellationToken cancellationToken = default);
+    public bool TryTake();
+    public void Dispose();
+
+// Started.cs
+
+public sealed class Started<T> where T : class, IDisposable
+    public T Object { get; }
+    public Task Ready { get; }
+    public TaskAwaiter<T> GetAwaiter();
+
+// Errors.cs
+
+public enum ErrorKind
+    InvalidArgument,
+    InvalidState,
+    WrongThread,
+    Unsupported,
+    Failed,
+    Cancelled,
+    Busy,
+    TargetLost,
+    NotFound,
+    AlreadyExists,
+    StreamOverflow,
+public interface IMapLibreException
+public sealed class InvalidArgumentException : ArgumentException, IMapLibreException
+    public InvalidArgumentException(string message);
+    public ErrorKind Kind { get; }
+public sealed class InvalidStateException : InvalidOperationException, IMapLibreException
+    public InvalidStateException(string message);
+    public ErrorKind Kind { get; }
+public sealed class WrongThreadException : InvalidOperationException, IMapLibreException
+    public WrongThreadException(string message);
+    public ErrorKind Kind { get; }
+public sealed class UnsupportedException : NotSupportedException, IMapLibreException
+    public UnsupportedException(string message);
+    public ErrorKind Kind { get; }
+public class FailedException : Exception, IMapLibreException
+    public FailedException(string message);
+    public virtual ErrorKind Kind { get; }
+public sealed class CancelledException : OperationCanceledException, IMapLibreException
+    public CancelledException(string message);
+    public ErrorKind Kind { get; }
+public sealed class BusyException : InvalidOperationException, IMapLibreException
+    public BusyException(string message);
+    public ErrorKind Kind { get; }
+public sealed class TargetLostException : Exception, IMapLibreException
+    public TargetLostException(string message);
+    public ErrorKind Kind { get; }
+public sealed class NotFoundException : KeyNotFoundException, IMapLibreException
+    public NotFoundException(string message);
+    public ErrorKind Kind { get; }
+public sealed class AlreadyExistsException : ArgumentException, IMapLibreException
+    public AlreadyExistsException(string message);
+    public ErrorKind Kind { get; }
+
+// Camera.cs
+
+public sealed record AnimationOptions
+    public double? DurationMs { get; init; }
+    public double? Velocity { get; init; }
+    public double? MinZoom { get; init; }
+    public double? MaxDurationMs { get; init; }
+    public UnitBezier? Easing { get; init; }
+    public ulong? TransitionId { get; init; }
+public enum CameraUpdateMode : uint
+    Jump = 0,
+    Ease = 1,
+    Fly = 2,
+public enum CameraTransitionOutcome : uint
+    Completed = 0,
+    Cancelled = 1,
+    Closed = 2,
+    Replaced = 3,
+public readonly record struct CameraTransitionEnd(CameraTransitionOutcome Outcome, ulong Generation);
+public sealed record CameraDelta
+    public ScreenPoint? Offset { get; init; }
+    public double? Scale { get; init; }
+    public double? Bearing { get; init; }
+    public double? Pitch { get; init; }
+    public ScreenPoint? Anchor { get; init; }
+public sealed record CameraFitOptions
+    public EdgeInsets? Margin { get; init; }
+    public EdgeInsets? Padding { get; init; }
+    public double? Bearing { get; init; }
+    public double? Pitch { get; init; }
+    public double? MaxZoom { get; init; }
+public sealed record BoundOptions
+    public LatLngBounds? Bounds { get; init; }
+    public double? MinZoom { get; init; }
+    public double? MaxZoom { get; init; }
+    public double? MinPitch { get; init; }
+    public double? MaxPitch { get; init; }
+    public bool? Unbounded { get; init; }
+public sealed record FreeCameraOptions
+    public Vec3? Position { get; init; }
+    public Quaternion? Orientation { get; init; }
+public sealed record ProjectionModeOptions
+    public bool? Axonometric { get; init; }
+    public double? XSkew { get; init; }
+    public double? YSkew { get; init; }
+public sealed record MapViewportOptions
+    public NorthOrientation? NorthOrientation { get; init; }
+    public ConstrainMode? ConstrainMode { get; init; }
+    public EdgeInsets? FrustumOffset { get; init; }
+    public bool? CenterClampedToGround { get; init; }
+    public bool? GlobeFreeBearing { get; init; }
+public sealed record MapTileOptions
+    public uint? PrefetchZoomDelta { get; init; }
+    public double? LodMinRadius { get; init; }
+    public double? LodScale { get; init; }
+    public double? LodPitchThreshold { get; init; }
+    public double? LodZoomShift { get; init; }
+    public TileLodMode? LodMode { get; init; }
+public readonly record struct CameraQueryResult(ulong Generation, Camera Camera);
+public sealed partial class Map
+    public Task<MapUpdate> DumpDebugLogsAsync(CancellationToken cancellationToken = default);
+    public Task<MapUpdate> SetViewportOptionsAsync(MapViewportOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> SetTileOptionsAsync(MapTileOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<CameraTransitionEnd> UpdateCameraAsync(CameraUpdateMode mode, CameraOptions? options = null, AnimationOptions? animation = null, CancellationToken cancellationToken = default);
+    public Task<CameraTransitionEnd> ApplyCameraDeltaAsync(CameraDelta? delta = null, AnimationOptions? animation = null, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> CancelCameraTransitionsAsync(CancellationToken cancellationToken = default);
+    public Task<MapUpdate> CancelCameraTransitionsWithIdAsync(ulong transitionId, CancellationToken cancellationToken = default);
+    public Task<CameraQueryResult> GetCameraAsync(CancellationToken cancellationToken = default);
+    public Task<CameraOptions> CameraForLatLngBoundsAsync(LatLngBounds bounds, CameraFitOptions? fitOptions = null, CancellationToken cancellationToken = default);
+    public Task<CameraOptions> CameraForLatLngsAsync(IReadOnlyList<LatLng> coordinates, CameraFitOptions? fitOptions = null, CancellationToken cancellationToken = default);
+    public Task<CameraOptions> CameraForGeometryAsync(JsonNode? geometry, CameraFitOptions? fitOptions = null, CancellationToken cancellationToken = default);
+    public Task<CameraTransitionEnd> FitCameraToLatLngBoundsAsync(LatLngBounds bounds, CameraUpdateMode mode, CameraFitOptions? fitOptions = null, AnimationOptions? animation = null, CancellationToken cancellationToken = default);
+    public Task<CameraTransitionEnd> FitCameraToLatLngsAsync(IReadOnlyList<LatLng> coordinates, CameraUpdateMode mode, CameraFitOptions? fitOptions = null, AnimationOptions? animation = null, CancellationToken cancellationToken = default);
+    public Task<CameraTransitionEnd> FitCameraToGeometryAsync(JsonNode? geometry, CameraUpdateMode mode, CameraFitOptions? fitOptions = null, AnimationOptions? animation = null, CancellationToken cancellationToken = default);
+    public Task<LatLngBounds> LatLngBoundsForCameraAsync(CameraOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> SetBoundsAsync(BoundOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> SetFreeCameraOptionsAsync(FreeCameraOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> SetProjectionModeAsync(ProjectionModeOptions? options = null, CancellationToken cancellationToken = default);
+public readonly partial record struct Camera
+    public static CameraOptions ForTile(CanonicalTileId tile, LogicalSize logicalSize);
+
+// Gesture.cs
+
+public enum MomentumDecayModel : uint
+    Friction = 0,
+    Curve = 1,
+public sealed record MomentumDecay
+    public MomentumDecayModel? Model { get; init; }
+    public double? HalfLifeMs { get; init; }
+    public double? StopSpeed { get; init; }
+    public double? ReferenceSpeed { get; init; }
+    public double? DurationMs { get; init; }
+    public double? DurationExponent { get; init; }
+    public UnitBezier? Easing { get; init; }
+    public double? MinSpeed { get; init; }
+    public double? MaxSpeed { get; init; }
+    public double? MaxDistance { get; init; }
+public sealed record MomentumSnap
+    public double? Spacing { get; init; }
+    public double? Offset { get; init; }
+    public double? Tolerance { get; init; }
+    public double? DurationMs { get; init; }
+public readonly record struct GestureNotch(double Spacing, double Offset, uint Kind);
+public enum GestureAnchor : uint
+    FocalPoint = 0,
+    CameraCenter = 1,
+public sealed record GesturePanOptions
+    public bool? Enabled { get; init; }
+    public bool? Glides { get; init; }
+    public MomentumDecay? Momentum { get; init; }
+public sealed record GestureAxisOptions
+    public bool? Enabled { get; init; }
+    public bool? Glides { get; init; }
+    public MomentumDecay? Momentum { get; init; }
+    public bool? Snaps { get; init; }
+    public MomentumSnap? Snap { get; init; }
+    public IReadOnlyList<GestureNotch>? Notches { get; init; }
+public sealed record GestureAxes
+    public GesturePanOptions Pan { get; init; } = new();
+    public GestureAxisOptions Zoom { get; init; } = new();
+    public GestureAxisOptions Bearing { get; init; } = new();
+    public GestureAxisOptions Pitch { get; init; } = new();
+public sealed record GestureDragOptions
+    public bool? Pan { get; init; }
+    public double? RotateBearingPerPx { get; init; }
+    public double? RotatePitchPerPx { get; init; }
+    public GestureAnchor? RotateAnchor { get; init; }
+public sealed record GesturePinchOptions
+    public bool? Pan { get; init; }
+    public bool? Zoom { get; init; }
+    public bool? Rotate { get; init; }
+    public bool? Pitch { get; init; }
+    public bool? RotateDuringZoom { get; init; }
+    public GestureAnchor? ZoomAnchor { get; init; }
+    public GestureAnchor? RotateAnchor { get; init; }
+    public double? PitchPerPx { get; init; }
+public sealed record GestureTapDragOptions
+    public bool? Enabled { get; init; }
+    public double? ZoomPerPx { get; init; }
+    public GestureAnchor? Anchor { get; init; }
+public sealed record GestureTapZoomOptions
+    public bool? Enabled { get; init; }
+    public double? ZoomLevels { get; init; }
+    public GestureAnchor? Anchor { get; init; }
+public sealed record GestureBoxZoomOptions
+    public bool? Enabled { get; init; }
+    public double? DurationMs { get; init; }
+public sealed record GestureDeltaOptions
+    public double? StepDurationMs { get; init; }
+    public double? MaxStepZoom { get; init; }
+    public double? IdleMs { get; init; }
+public sealed record GestureBehaviorOptions
+    public GestureDragOptions Drag { get; init; } = new();
+    public GesturePinchOptions Pinch { get; init; } = new();
+    public GestureTapDragOptions TapDrag { get; init; } = new();
+    public GestureTapZoomOptions DoubleTap { get; init; } = new();
+    public GestureTapZoomOptions TwoFingerTap { get; init; } = new();
+    public GestureBoxZoomOptions BoxZoom { get; init; } = new();
+    public GestureDeltaOptions Deltas { get; init; } = new();
+public sealed record GestureMetrics
+    public double? TouchSlop { get; init; }
+    public double? PointerSlop { get; init; }
+    public double? DoubleTapSlop { get; init; }
+    public double? DoubleTapIntervalMs { get; init; }
+    public double? LongPressMs { get; init; }
+    public double? PinchZoomThreshold { get; init; }
+    public double? PinchRotateThreshold { get; init; }
+    public double? PinchPitchSlop { get; init; }
+public sealed record GestureOptions
+    public GestureAxes Axes { get; init; } = new();
+    public GestureBehaviorOptions Gestures { get; init; } = new();
+    public GestureMetrics Metrics { get; init; } = new();
+public enum PointerKind : uint
+    Mouse = 0,
+    Touch = 1,
+    Pen = 2,
+public enum GestureDragAction : uint
+    Pan = 0,
+    None = 1,
+    Rotate = 2,
+    BoxZoom = 3,
+    Defer = 4,
+public enum GesturePointerFlags : uint
+    None = 0,
+    AllowPinch = 1U << 0,
+    AllowTapDrag = 1U << 1,
+    ZoomOut = 1U << 2,
+public enum GestureModes : uint
+    None = 0,
+    Rotate = 1U << 0,
+    BoxZoom = 1U << 1,
+    ZoomOut = 1U << 2,
+public readonly record struct GesturePointerDown(uint Id, PointerKind Kind, ScreenPoint Position, GestureDragAction DragAction, GesturePointerFlags Flags);
+public readonly record struct GesturePointer(uint Id, ScreenPoint Position);
+public sealed record GestureDelta
+    public ScreenPoint? Anchor { get; init; }
+    public required bool Discrete { get; init; }
+    public required ScreenPoint Pan { get; init; }
+    public required double Zoom { get; init; }
+    public required double Bearing { get; init; }
+    public required double Pitch { get; init; }
+public sealed record GestureFling
+    public ScreenPoint? Anchor { get; init; }
+    public required ScreenPoint Pan { get; init; }
+    public required double Zoom { get; init; }
+    public required double Bearing { get; init; }
+    public required double Pitch { get; init; }
+public sealed record GestureDeltaEnd
+    public GestureFling? Fling { get; init; }
+public readonly record struct GestureDragDecision(uint Id, GestureDragAction DragAction);
+public readonly record struct GestureConfirmTap(uint Id);
+public abstract record GestureInput
+    public sealed record PointerDown(GesturePointerDown Value) : GestureInput;
+    public sealed record PointerMove(GesturePointer Value) : GestureInput;
+    public sealed record PointerUp(GesturePointer Value) : GestureInput;
+    public sealed record PointerCancel(GesturePointer Value) : GestureInput;
+    public sealed record Modes(GestureModes Value) : GestureInput;
+    public sealed record Delta(GestureDelta Value) : GestureInput;
+    public sealed record DeltaEnd(GestureDeltaEnd Value) : GestureInput;
+    public sealed record DeltaCancel : GestureInput;
+    public sealed record DragDecision(GestureDragDecision Value) : GestureInput;
+    public sealed record ConfirmTap(GestureConfirmTap Value) : GestureInput;
+public readonly record struct GestureTap(uint Id, ScreenPoint Position);
+public enum GestureAxis : uint
+    Zoom = 0,
+    Bearing = 1,
+    Pitch = 2,
+public readonly record struct GestureNotchEvent(GestureAxis Axis, uint Kind, double Value);
+public sealed record GestureDragPending(uint Id, ScreenPoint Origin, ScreenPoint Position);
+public abstract record GestureEvent
+    public sealed record Tap(GestureTap Value) : GestureEvent;
+    public sealed record DoubleTap(GestureTap Value) : GestureEvent;
+    public sealed record TwoFingerTap(GestureTap Value) : GestureEvent;
+    public sealed record Notch(GestureNotchEvent Value) : GestureEvent;
+    public sealed record LongPress(GestureTap Value) : GestureEvent;
+    public sealed record SingleTap(GestureTap Value) : GestureEvent;
+    public sealed record DragPending(GestureDragPending Value) : GestureEvent;
+public enum GestureNextTick : uint
+    None = 0,
+    Frame = 1,
+    At = 2,
+public sealed record GestureResult
+    public required bool Handled { get; init; }
+    public required GestureNextTick NextTick { get; init; }
+    public required double NextTickMs { get; init; }
+    public ScreenBox? BoxZoom { get; init; }
+    public required IReadOnlyList<GestureEvent> Events { get; init; }
+    public required bool PointerGestureActive { get; init; }
+public sealed partial class GestureRecognizer : IDisposable
+    public void SetOptions(GestureOptions? options = null);
+    public GestureResult HandleInput(GestureInput gestureInput, double timeMs);
+    public GestureResult Tick(double timeMs);
+    public void Dispose();
+public sealed partial class Map
+    public GestureRecognizer CreateGestureRecognizer(GestureOptions? options = null);
+public static partial class Gesture
+    public const uint GestureResultEventCapacity = 4;
+
+// GpuDevice.cs
+
+public sealed partial class GpuDevice : IDisposable
+    public static GpuDevice Create(GpuDeviceOptions? options = null);
+    public static GpuDevice Wrap(GpuDeviceDescriptor descriptor, GpuDeviceWrapOptions? options = null);
+    public GpuDeviceCapabilities GetCapabilities();
+    public VulkanDeviceContext GetVulkanContext();
+    public D3d12DeviceContext GetD3d12Context();
+    public void Dispose();
+public sealed record GpuDeviceOptions
+    public RenderBackend? Backend { get; init; }
+    public uint? AdapterIndex { get; init; }
+    public ReadOnlyMemory<byte> AdapterUuid { get; init; }
+    public ReadOnlyMemory<byte> AdapterLuid { get; init; }
+    public OpenGlClientApi? OpenGlClientApi { get; init; }
+    public bool? OpenGlSingleContext { get; init; }
+    public QueueLock? QueueLock { get; init; }
+public readonly record struct VulkanContextDescriptor(nint Instance, nint PhysicalDevice, nint Device, nint GraphicsQueue, uint GraphicsQueueFamilyIndex, nint? GetInstanceProcAddr, nint? GetDeviceProcAddr);
+public sealed record VulkanDeviceDescriptor(VulkanContextDescriptor Context, IReadOnlyList<string> EnabledExtensions);
+public readonly record struct MetalDeviceDescriptor(nint Device, nint? CommandQueue);
+public readonly record struct D3d12DeviceDescriptor(nint Device, nint CommandQueue);
+public readonly record struct WebGpuContextDescriptor(uint Device);
+public abstract record GpuDeviceDescriptor
+    public sealed record Vulkan(VulkanDeviceDescriptor Value) : GpuDeviceDescriptor;
+    public sealed record Metal(MetalDeviceDescriptor Value) : GpuDeviceDescriptor;
+    public sealed record D3d12(D3d12DeviceDescriptor Value) : GpuDeviceDescriptor;
+    public sealed record Wgl(WglContextDescriptor Value) : GpuDeviceDescriptor;
+    public sealed record Egl(EglContextDescriptor Value) : GpuDeviceDescriptor;
+    public sealed record WebGl(WebGlContextDescriptor Value) : GpuDeviceDescriptor;
+    public sealed record WebGpu(WebGpuContextDescriptor Value) : GpuDeviceDescriptor;
+public sealed record GpuDeviceWrapOptions
+    public QueueLock? QueueLock { get; init; }
+public readonly record struct VulkanDeviceContext(VulkanContextDescriptor Context);
+public readonly record struct D3d12DeviceContext(nint Device, nint CommandQueue);
+public readonly record struct GpuDeviceCapabilities(RenderBackend Backend, RenderTargetKinds TargetKinds, GpuExportKinds ExportKinds, GpuSyncKinds SyncKinds, DepthStencilFormats DepthStencilFormats, GpuExportKinds DepthExportKinds);
+
+// Logging.cs
+
+public enum LogSeverity : uint
+    Info = 1,
+    Warning = 2,
+    Error = 3,
+public enum LogSeverities : uint
+    None = 0,
+    Info = 1U << 1,
+    Warning = 1U << 2,
+    Error = 1U << 3,
+    Default = Info | Warning,
+    All = Info | Warning | Error,
+public enum LogEvent : uint
+    General = 0,
+    Setup = 1,
+    ParseStyle = 3,
+    ParseTile = 4,
+    Render = 5,
+    Style = 6,
+    Database = 7,
+    HttpRequest = 8,
+    Sprite = 9,
+    Image = 10,
+    GraphicsBackend = 11,
+    Crash = 14,
+    Glyph = 15,
+    Timing = 16,
+public sealed record LogMessage
+    public required LogSeverity Severity { get; init; }
+    public required LogEvent Event { get; init; }
+    public long? Code { get; init; }
+    public required string Message { get; init; }
+public static partial class Logging
+    public static EventStream<LogMessage> Messages(LogSeverities platformSeverities);
+    public static void ClearCallback();
+    public static void SetAsyncSeverityMask(LogSeverities mask);
+
+// Map.cs
+
+public sealed record OfflineTilePyramidRegionDefinition(string StyleUrl, LatLngBounds Bounds, double MinZoom, double MaxZoom, float PixelRatio, bool IncludeIdeographs);
+public sealed record OfflineGeometryRegionDefinition(string StyleUrl, JsonNode? Geometry, double MinZoom, double MaxZoom, float PixelRatio, bool IncludeIdeographs);
+public abstract record OfflineRegionDefinition
+    public sealed record TilePyramid(OfflineTilePyramidRegionDefinition Value) : OfflineRegionDefinition;
+    public sealed record Geometry(OfflineGeometryRegionDefinition Value) : OfflineRegionDefinition;
+public sealed record OfflineRegionInfo(OfflineRegionId Id, OfflineRegionDefinition Definition, ReadOnlyMemory<byte> Metadata);
+public readonly record struct OfflineRegionExpiry
+    public long? StaleAfterUnixMs { get; init; }
+    public long? UsableOfflineUntilUnixMs { get; init; }
+    public required ulong StaleResourceCount { get; init; }
+    public required ulong UnusableResourceCount { get; init; }
+public readonly record struct LogicalSize(uint Width, uint Height);
+public readonly record struct LatLng(double Latitude, double Longitude);
+public readonly record struct LogicalExtent(uint Width, uint Height, double ScaleFactor);
+public readonly record struct ScreenPoint(double X, double Y);
+public sealed record ScreenBox(ScreenPoint Min, ScreenPoint Max);
+public readonly record struct EdgeInsets(double Top, double Left, double Bottom, double Right);
+public sealed record LatLngBounds(LatLng Southwest, LatLng Northeast);
+public readonly record struct Vec3(double X, double Y, double Z);
+public readonly record struct Vec4(double X, double Y, double Z, double W);
+public sealed record Mat4(Vec4 X, Vec4 Y, Vec4 Z, Vec4 W);
+public readonly record struct Quaternion(double X, double Y, double Z, double W);
+public readonly record struct UnitBezier(double X1, double Y1, double X2, double Y2);
+public readonly partial record struct Camera(LatLng Center, double CenterAltitude, EdgeInsets Padding, double Zoom, double Bearing, double Pitch, double Roll, double FieldOfView);
+public sealed record CameraOptions
+    public LatLng? Center { get; init; }
+    public double? CenterAltitude { get; init; }
+    public EdgeInsets? Padding { get; init; }
+    public ScreenPoint? Anchor { get; init; }
+    public double? Zoom { get; init; }
+    public double? Bearing { get; init; }
+    public double? Pitch { get; init; }
+    public double? Roll { get; init; }
+    public double? FieldOfView { get; init; }
+public enum NorthOrientation : uint
+    Up = 0,
+    Right = 1,
+    Down = 2,
+    Left = 3,
+public enum ConstrainMode : uint
+    None = 0,
+    HeightOnly = 1,
+    WidthAndHeight = 2,
+    Screen = 3,
+public readonly record struct MapViewport(NorthOrientation NorthOrientation, ConstrainMode ConstrainMode, EdgeInsets FrustumOffset, bool CenterClampedToGround, bool GlobeFreeBearing);
+public readonly record struct ProjectionMode(bool Axonometric, double XSkew, double YSkew);
+public enum ProjectionType : uint
+    Mercator = 0,
+    VerticalPerspective = 1,
+    Globe = 2,
+public readonly record struct ProjectionDefinition(ProjectionType From, ProjectionType To, double Transition);
+public sealed record MapView(Camera Camera, LogicalExtent Extent, ProjectionMode ProjectionMode, MapViewport Viewport, ProjectionDefinition Projection);
+public enum ClipDepthRange : uint
+    ZeroToOne = 1,
+    NegativeOneToOne = 2,
+public sealed record FrameProjection(Mat4 Matrix, ClipDepthRange ClipDepthRange, double NearDistance, double FarDistance, double FarDepth, bool Globe);
+public enum MapMode : uint
+    Continuous = 0,
+    Static = 1,
+    Tile = 2,
+public enum TerrainSkirtLength : uint
+    Auto = 0,
+    None = 1,
+public sealed record MapOptions
+    public required LogicalExtent InitialExtent { get; init; }
+    public required MapMode MapMode { get; init; }
+    public RuntimeEvents? EventMask { get; init; }
+    public bool? TileCacheEnabled { get; init; }
+    public JsonNode? FallbackFontFaces { get; init; }
+    public bool? SystemFontsEnabled { get; init; }
+    public bool? LocalIdeographsEnabled { get; init; }
+    public TerrainSkirtLength? TerrainSkirtLength { get; init; }
+    public ulong? TerrainDrapeMemoryLimit { get; init; }
+    public string? TextLanguage { get; init; }
+public readonly record struct MapUpdate(ulong Generation, ulong RenderUpdateGeneration);
+public sealed partial class Map : IDisposable, IAsyncDisposable
+    public Task ReleaseAsync(CancellationToken cancellationToken = default);
+    public MapSnapshot GetSnapshot();
+    public Task<MapUpdate> ResizeAsync(LogicalExtent extent, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> RequestRepaintAsync(CancellationToken cancellationToken = default);
+    public Task<MapUpdate> BeginCommandGroupAsync(CancellationToken cancellationToken = default);
+    public Task<MapUpdate> EndCommandGroupAsync(CancellationToken cancellationToken = default);
+    public Task<MapUpdate> SetFeatureStateAsync(FeatureStateSelector selector, JsonNode? state, CancellationToken cancellationToken = default);
+    public Task<JsonNode?> GetFeatureStateAsync(FeatureStateSelector selector, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> RemoveFeatureStateAsync(FeatureStateSelector selector, CancellationToken cancellationToken = default);
+    public Task RequestStillImageAsync(CancellationToken cancellationToken = default);
+    public Task<MapUpdate> SetStyleUrlAsync(string url, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> SetStyleJsonAsync(JsonNode? json, CancellationToken cancellationToken = default);
+    public Task<JsonNode?> GetLoadedStyleJsonAsync(CancellationToken cancellationToken = default);
+    public Task<string> GetStyleUrlAsync(CancellationToken cancellationToken = default);
+    public Task<MapUpdate> SetEventsAsync(RuntimeEvents events, CancellationToken cancellationToken = default);
+    public void Dispose();
+    public ValueTask DisposeAsync();
+public enum TileLodMode : uint
+    Default = 0,
+    Distance = 1,
+public readonly record struct MapTileSettings(uint PrefetchZoomDelta, double LodMinRadius, double LodScale, double LodPitchThreshold, double LodZoomShift, TileLodMode LodMode);
+public sealed record CameraBounds(LatLngBounds Bounds, bool Unbounded, double MinZoom, double MaxZoom, double MinPitch, double MaxPitch);
+public readonly record struct FreeCamera(Vec3 Position, Quaternion Orientation);
+public sealed record MapSnapshot(ulong Generation, bool FullyLoaded, bool GestureInProgress, bool TransitionInProgress, RuntimeEvents EventMask, ulong LatestRenderUpdateGeneration, MapTileSettings Tile, CameraBounds Bounds, FreeCamera FreeCamera, MapView View, bool GlobeRendering);
+public abstract record FeatureId
+    public sealed record String(string Value) : FeatureId;
+    public sealed record UnsignedInteger(ulong Value) : FeatureId;
+    public sealed record SignedInteger(long Value) : FeatureId;
+    public sealed record Number(double Value) : FeatureId;
+public sealed record FeatureStateSelector
+    public required string SourceId { get; init; }
+    public string? SourceLayerId { get; init; }
+    public FeatureId? FeatureId { get; init; }
+    public string? StateKey { get; init; }
+public sealed partial class Runtime
+    public Task<OfflineRegionInfo> CreateOfflineRegionAsync(OfflineRegionDefinition definition, ReadOnlyMemory<byte> metadata, CancellationToken cancellationToken = default);
+    public Task<OfflineRegionInfo?> GetOfflineRegionAsync(OfflineRegionId regionId, CancellationToken cancellationToken = default);
+    public Task<IReadOnlyList<OfflineRegionInfo>> ListOfflineRegionsAsync(CancellationToken cancellationToken = default);
+    public Task<IReadOnlyList<OfflineRegionInfo>> MergeOfflineRegionsAsync(string sideDatabasePath, CancellationToken cancellationToken = default);
+    public Task<OfflineRegionInfo> UpdateOfflineRegionMetadataAsync(OfflineRegionId regionId, ReadOnlyMemory<byte> metadata, CancellationToken cancellationToken = default);
+    public Task<OfflineRegionStatus> GetOfflineRegionStatusAsync(OfflineRegionId regionId, CancellationToken cancellationToken = default);
+    public Task<OfflineRegionExpiry> GetOfflineRegionExpiryAsync(OfflineRegionId regionId, CancellationToken cancellationToken = default);
+    public Task SetOfflineRegionObservedAsync(OfflineRegionId regionId, RuntimeEvents events, CancellationToken cancellationToken = default);
+    public Task SetOfflineRegionDownloadStateAsync(OfflineRegionId regionId, OfflineRegionDownloadState state, CancellationToken cancellationToken = default);
+    public Task InvalidateOfflineRegionAsync(OfflineRegionId regionId, CancellationToken cancellationToken = default);
+    public Task DeleteOfflineRegionAsync(OfflineRegionId regionId, CancellationToken cancellationToken = default);
+    public Started<Map> CreateMapAsync(MapOptions options, CancellationToken cancellationToken = default);
+
+// PluginSource.cs
+
+public enum PluginTileScheme : uint
+    Xyz = 0,
+    Tms = 1,
+public enum PluginTileNecessity : uint
+    Required = 0,
+    Optional = 1,
+public sealed record PluginGeometrySourceOptions
+    public uint? Buffer { get; init; }
+    public double? Tolerance { get; init; }
+    public bool? Clip { get; init; }
+    public bool? Wrap { get; init; }
+public sealed record PluginRasterDemSourceOptions
+    public StyleRasterDemEncoding? Encoding { get; init; }
+public abstract record PluginSourceKindOptions
+    public sealed record Geometry(PluginGeometrySourceOptions Value) : PluginSourceKindOptions;
+    public sealed record Raster : PluginSourceKindOptions;
+    public sealed record RasterDem(PluginRasterDemSourceOptions Value) : PluginSourceKindOptions;
+public sealed record PluginSourceTypeOptions
+    public string Name { get; init; } = "";
+    public required PluginSourceKindOptions Kind { get; init; }
+    public double? MinZoom { get; init; }
+    public double? MaxZoom { get; init; }
+    public uint? TileSize { get; init; }
+    public PluginTileScheme? Scheme { get; init; }
+    public LatLngBounds? Bounds { get; init; }
+    public string? Attribution { get; init; }
+    public bool? FetchesOptional { get; init; }
+public sealed record PluginTileFetchInfo(string SourceId, JsonNode? OptionsJson, CanonicalTileId TileId, PluginTileNecessity Necessity, string ProjectionName, CrsBounds TileBounds);
+public readonly record struct PluginTileTimes
+    public long? ModifiedUnixMs { get; init; }
+    public long? ExpiresUnixMs { get; init; }
+public sealed record PluginTileJson(JsonNode? Json, PluginTileTimes Times);
+public sealed record PluginTileBytes(ReadOnlyMemory<byte> Bytes, PluginTileTimes Times);
+public sealed record PluginTileError(string Message, bool Retrying);
+public abstract record PluginTileResponse
+    public sealed record GeoJson(PluginTileJson Value) : PluginTileResponse;
+    public sealed record Mvt(PluginTileBytes Value) : PluginTileResponse;
+    public sealed record Mlt(PluginTileBytes Value) : PluginTileResponse;
+    public sealed record EncodedImage(PluginTileBytes Value) : PluginTileResponse;
+    public sealed record Empty(PluginTileTimes Value) : PluginTileResponse;
+    public sealed record Missing : PluginTileResponse;
+    public sealed record Error(PluginTileError Value) : PluginTileResponse;
+public sealed partial class TileRequest : IDisposable
+    public void Deliver(PluginTileResponse response);
+    public Task<bool> WaitForCancellationAsync(CancellationToken cancellationToken = default);
+    public void Dispose();
+public sealed record TileRequested(PluginTileFetchInfo Info, TileRequest Request);
+public sealed partial class Map
+    public Task<MapUpdate> InvalidateSourceTileAsync(string sourceId, CanonicalTileId tileId, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> InvalidateSourceRegionAsync(string sourceId, LatLngBounds bounds, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> ClearSourceTilesAsync(string sourceId, CancellationToken cancellationToken = default);
+public sealed partial class RegistryBuilder
+    public EventStream<TileRequested> TileRequests(PluginSourceTypeOptions options);
+
+// Projection.cs
+
+public readonly record struct ProjectedMeters(double Northing, double Easting);
+public readonly record struct CrsPoint(double X, double Y);
+public sealed record CrsBounds(CrsPoint Min, CrsPoint Max);
+public sealed partial class MapProjection : IDisposable
+    public MapProjection(Map forMap, MapView? view = null);
+    public Camera GetCamera();
+    public void SetCamera(CameraOptions? options = null);
+    public ScreenPoint PixelForLatLng(LatLng coordinate);
+    public bool IsLocationOccluded(LatLng coordinate);
+    public LatLng LatLngForPixel(ScreenPoint point);
+    public LatLng LatLngForPixelUnwrapped(ScreenPoint point);
+    public IReadOnlyList<ScreenPoint> PixelsForLatLngs(IReadOnlyList<LatLng> coordinates);
+    public IReadOnlyList<LatLng> LatLngsForPixels(IReadOnlyList<ScreenPoint> points);
+    public IReadOnlyList<LatLng> LatLngsForPixelsUnwrapped(IReadOnlyList<ScreenPoint> points);
+    public double? GetTerrainElevation(LatLng coordinate);
+    public double MetersPerPixelAtLatitude(double latitude);
+    public void Dispose();
+public static partial class Projection
+    public static ProjectedMeters ProjectLatLng(LatLng coordinate);
+    public static LatLng UnprojectMeters(ProjectedMeters meters);
+
+// Query.cs
+
+public sealed record ScreenLineString(IReadOnlyList<ScreenPoint> Points);
+public abstract record RenderedQueryGeometry
+    public sealed record Point(ScreenPoint Value) : RenderedQueryGeometry;
+    public sealed record Box(ScreenBox Value) : RenderedQueryGeometry;
+    public sealed record LineString(ScreenLineString Value) : RenderedQueryGeometry;
+public sealed record RenderedFeatureQueryOptions
+    public IReadOnlyList<string> LayerIds { get; init; } = [];
+    public JsonNode? Filter { get; init; }
+public sealed record SourceFeatureQueryOptions
+    public IReadOnlyList<string> SourceLayerIds { get; init; } = [];
+    public JsonNode? Filter { get; init; }
+public sealed record RenderedFeature(JsonNode? Feature, string LayerId, string SourceId, string? SourceLayerId, JsonNode? State);
+public sealed record SourceFeature(JsonNode? Feature, string? SourceLayerId);
+public sealed partial class RenderSession
+    public Task<IReadOnlyList<RenderedFeature>> QueryRenderedFeaturesAsync(RenderedQueryGeometry geometry, RenderedFeatureQueryOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<IReadOnlyList<SourceFeature>> QuerySourceFeaturesAsync(string sourceId, SourceFeatureQueryOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<JsonNode?> GetClusterChildrenAsync(string sourceId, uint clusterId, CancellationToken cancellationToken = default);
+    public Task<JsonNode?> GetClusterLeavesAsync(string sourceId, uint clusterId, uint limit, uint offset, CancellationToken cancellationToken = default);
+    public Task<uint> GetClusterExpansionZoomAsync(string sourceId, uint clusterId, CancellationToken cancellationToken = default);
+
+// Registry.cs
+
+public sealed partial class Registry : IDisposable
+    public void Dispose();
+public sealed partial class RegistryBuilder : IDisposable
+    public RegistryBuilder();
+    public void RegisterBuiltins();
+    public Registry Build();
+    public void LoadPlugin(PluginModule plugin);
+    public void Dispose();
+public abstract record PluginModule
+    public sealed record LibraryPath(PluginLibraryPathModule Value) : PluginModule;
+    public sealed record EntryPoint(PluginEntryPointModule Value) : PluginModule;
+    public sealed record WebModule(PluginWebModule Value) : PluginModule;
+public sealed record PluginLibraryPathModule(string Path, string? Symbol, ReadOnlyMemory<byte> Config);
+public sealed record PluginEntryPointModule(nint Entry, nint? UserData, ReadOnlyMemory<byte> Config);
+public sealed record PluginWebModule(uint Module, ReadOnlyMemory<byte> Config);
+
+// RenderSession.cs
+
+public sealed record RenderSessionAttachOptions
+    public required RenderDriverKind Driver { get; init; }
+    public required GpuSyncKinds ProducerSyncKinds { get; init; }
+    public Signal? FrameWake { get; init; }
+    public Signal? RedrawWake { get; init; }
+    public Signal? DriverWorkWake { get; init; }
+    public required bool KeepDepth { get; init; }
+public sealed partial class RenderSession : IDisposable, IAsyncDisposable
+    public Task DetachAsync(CancellationToken cancellationToken = default);
+    public Task ReleaseAsync(CancellationToken cancellationToken = default);
+    public Task<GpuSync?> SetTargetAsync(RenderTarget target, CancellationToken cancellationToken = default);
+    public void ServiceDriverWork();
+    public RenderAbandonResult Abandon();
+    public RenderSessionCapabilities GetCapabilities();
+    public RenderSessionSnapshot GetSnapshot();
+    public string GetFailure();
+    public void DemandFrame(FrameDemand demand);
+    public void SetFramePacing(FramePacingOptions? options = null);
+    public void StopFramePacing();
+    public IReadOnlyList<RenderFrameResult> DrainFrameResults();
+    public Task<MapUpdate> ResizeAsync(LogicalExtent extent, CancellationToken cancellationToken = default);
+    public Task<GpuSync?> ReleaseTargetAsync(CancellationToken cancellationToken = default);
+    public Task BarrierAsync(CancellationToken cancellationToken = default);
+    public Task ReduceMemoryUseAsync(CancellationToken cancellationToken = default);
+    public Task ClearDataAsync(CancellationToken cancellationToken = default);
+    public Task DumpDebugLogsAsync(CancellationToken cancellationToken = default);
+    public AcquiredFrame? AcquireFrame();
+    public void Dispose();
+    public ValueTask DisposeAsync();
+public enum RenderAbandonDisposition : uint
+    Clean = 0,
+    Quarantined = 1,
+public readonly record struct RenderAbandonResult(RenderAbandonDisposition Disposition, uint QuarantinedResourceCount);
+public enum RenderSessionState : uint
+    Attaching = 1,
+    Attached = 2,
+    Detaching = 3,
+    Detached = 4,
+    Failed = 5,
+    Abandoned = 6,
+public enum FrameDemandFlags : uint
+    None = 0,
+    Force = 1U << 0,
+    WaitForUpdate = 1U << 1,
+public readonly record struct FrameDemand(FrameDemandFlags Flags, ulong Token);
+public sealed record FramePacingOptions
+    public uint? MaximumFramesPerSecond { get; init; }
+    public nint? View { get; init; }
+public enum RenderResult : uint
+    Rendered = 0,
+    NoUpdate = 1,
+    TargetNotReady = 2,
+    Superseded = 3,
+    Failed = 4,
+public sealed record RenderFrameResult
+    public required RenderResult Disposition { get; init; }
+    public required ulong Token { get; init; }
+    public required ulong MapUpdateGeneration { get; init; }
+    public required ulong Generation { get; init; }
+    public required ulong FrameGeneration { get; init; }
+    public required bool NeedsRepaint { get; init; }
+    public MapView? View { get; init; }
+    public FrameProjection? FrameProjection { get; init; }
+    public required RenderMode Mode { get; init; }
+public readonly record struct RenderSessionSnapshot(RenderSessionState State, LogicalExtent Extent, ulong Generation, ulong FrameGeneration, uint AcquiredFrameCount, ErrorKind? Failure, bool HasTarget);
+public sealed partial class AcquiredFrame : IDisposable
+    public RenderFrameResult GetResult();
+    public GpuSync GetProducerSync();
+    public void Release(GpuSync consumerCompletion);
+    public void Discard();
+    public AcquiredFrameView ViewBegin();
+    public void Dispose();
+public sealed partial class AcquiredFrameView : IDisposable
+    public void Dispose();
+public sealed partial class Map
+    public Started<RenderSession> AttachAsync(RenderTarget target, GpuDevice? device, RenderSessionAttachOptions options, CancellationToken cancellationToken = default);
+public sealed partial class RenderSession
+    public const ulong FrameDemandTokenStillImage = 18446744073709551615;
+    public const ulong FrameDemandTokenPaced = 18446744073709551614;
+
+// RenderTarget.cs
+
+public readonly record struct VulkanNonDispatchableHandle(ulong Value);
+public readonly record struct PhysicalSize(uint Width, uint Height);
+public enum RenderBackend : uint
+    Metal = 1,
+    Vulkan = 2,
+    OpenGl = 3,
+    WebGpu = 4,
+    D3d12 = 5,
+public enum RenderBackends : uint
+    None = 0,
+    Metal = 1U << 0,
+    Vulkan = 1U << 1,
+    OpenGl = 1U << 2,
+    WebGpu = 1U << 3,
+    D3d12 = 1U << 4,
+public enum RenderDriverKind : uint
+    CoreWorker = 1,
+    CallerGraphicsThread = 2,
+public enum RenderSessionCapabilityFlags : uint
+    None = 0,
+    FrameAcquisition = 1U << 0,
+    Readback = 1U << 1,
+    Presentation = 1U << 2,
+public enum GpuSyncKind : uint
+    CpuComplete = 0,
+    OpenGlFence = 1,
+    QueueOrder = 2,
+    VulkanTimelineSemaphore = 3,
+    SyncFd = 4,
+    MetalSharedEvent = 5,
+    D3d12Fence = 6,
+public enum GpuSyncKinds : uint
+    None = 0,
+    CpuComplete = 1U << 0,
+    OpenGlFence = 1U << 1,
+    QueueOrder = 1U << 2,
+    VulkanTimelineSemaphore = 1U << 3,
+    SyncFd = 1U << 4,
+    MetalSharedEvent = 1U << 5,
+    D3d12Fence = 1U << 6,
+public readonly record struct RenderSessionCapabilities(RenderDriverKind Driver, uint TextureRingDepth, RenderSessionCapabilityFlags Flags, GpuSyncKind ProducerSyncKind, GpuSyncKinds ConsumerSyncKinds, GpuExportKind ExportKind);
+public readonly record struct GpuSync(GpuSyncKind Kind, ulong Handle, ulong Value);
+public enum DepthStencilFormats : uint
+    None = 0,
+    Depth24Stencil8 = 1U << 0,
+    Depth32FloatStencil8 = 1U << 1,
+public enum RenderTargetKinds : uint
+    None = 0,
+    Offscreen = 1U << 0,
+    MetalLayer = 1U << 1,
+    Win32Window = 1U << 2,
+    XlibWindow = 1U << 3,
+    WaylandSurface = 1U << 4,
+    AndroidWindow = 1U << 5,
+    OhosWindow = 1U << 6,
+    VulkanSurface = 1U << 9,
+    OpenGlSurface = 1U << 10,
+    MetalBorrowedTextures = 1U << 11,
+    VulkanBorrowedTextures = 1U << 12,
+    OpenGlBorrowedTextures = 1U << 13,
+    WebGpuBorrowedTextures = 1U << 14,
+    ExportedRing = 1U << 15,
+    WebCanvas = 1U << 16,
+    D3d12BorrowedTextures = 1U << 17,
+    D3d12Composition = 1U << 18,
+    WebGlBorrowedTextures = 1U << 19,
+public enum OpenGlClientApi : uint
+    Unspecified = 0,
+    Gl = 1,
+    Gles = 2,
+public enum OpenGlContextProviders : uint
+    None = 0,
+    Wgl = 1U << 0,
+    Egl = 1U << 1,
+    WebGl = 1U << 2,
+public delegate void QueueLockCallback(bool locked);
+public sealed record QueueLock
+    public required QueueLockCallback Callback { get; init; }
+public readonly record struct WglContextDescriptor(nint DeviceContext, nint ShareContext, nint? GetProcAddress);
+public readonly record struct EglContextDescriptor(nint Display, nint Config, nint ShareContext, nint? GetProcAddress);
+public readonly record struct WebGlContextDescriptor(uint Context);
+public enum GpuExportKind : uint
+    None = 0,
+    IoSurface = 1,
+    DmaBuf = 2,
+    AndroidHardwareBuffer = 3,
+    DxgiSharedHandle = 4,
+    OpaqueFd = 5,
+public enum GpuExportKinds : uint
+    None = 0,
+    IoSurface = 1U << 0,
+    DmaBuf = 1U << 1,
+    AndroidHardwareBuffer = 1U << 2,
+    DxgiSharedHandle = 1U << 3,
+    OpaqueFd = 1U << 4,
+public abstract partial record RenderTarget
+    public sealed record Offscreen(OffscreenTarget Value) : RenderTarget;
+    public sealed record MetalLayer(MetalLayerTarget Value) : RenderTarget;
+    public sealed record Win32Window(Win32WindowTarget Value) : RenderTarget;
+    public sealed record XlibWindow(XlibWindowTarget Value) : RenderTarget;
+    public sealed record WaylandSurface(WaylandSurfaceTarget Value) : RenderTarget;
+    public sealed record AndroidWindow(AndroidWindowTarget Value) : RenderTarget;
+    public sealed record OhosWindow(OhosWindowTarget Value) : RenderTarget;
+    public sealed record VulkanSurface(VulkanSurfaceTarget Value) : RenderTarget;
+    public sealed record OpenGlSurface(OpenGlSurfaceTarget Value) : RenderTarget;
+    public sealed record MetalBorrowedTextures(MetalBorrowedTexturesTarget Value) : RenderTarget;
+    public sealed record VulkanBorrowedTextures(VulkanBorrowedTexturesTarget Value) : RenderTarget;
+    public sealed record OpenGlBorrowedTextures(OpenGlBorrowedTexturesTarget Value) : RenderTarget;
+    public sealed record WebGpuBorrowedTextures(WebGpuBorrowedTexturesTarget Value) : RenderTarget;
+    public sealed record ExportedRing(ExportedRingTarget Value) : RenderTarget;
+    public sealed record WebCanvas(WebCanvasTarget Value) : RenderTarget;
+    public sealed record D3d12BorrowedTextures(D3d12BorrowedTexturesTarget Value) : RenderTarget;
+    public sealed record D3d12Composition(D3d12CompositionTarget Value) : RenderTarget;
+    public sealed record WebGlBorrowedTextures(WebGlBorrowedTexturesTarget Value) : RenderTarget;
+public readonly record struct OffscreenTarget(LogicalSize LogicalSize);
+public readonly record struct MetalLayerTarget(LogicalSize LogicalSize, nint Layer);
+public readonly record struct Win32WindowTarget(LogicalSize LogicalSize, nint Window);
+public readonly record struct XlibWindowTarget(LogicalSize LogicalSize, nint Display, ulong Window);
+public readonly record struct WaylandSurfaceTarget(LogicalSize LogicalSize, nint Display, nint Surface);
+public readonly record struct AndroidWindowTarget(LogicalSize LogicalSize, nint Window);
+public readonly record struct OhosWindowTarget(LogicalSize LogicalSize, nint Window);
+public sealed record WebCanvasTarget(LogicalSize LogicalSize, uint Canvas, string? Format);
+public readonly record struct VulkanSurfaceTarget(LogicalSize LogicalSize, VulkanNonDispatchableHandle Surface);
+public readonly record struct OpenGlSurfaceTarget(LogicalSize LogicalSize, nint Surface);
+public readonly record struct MetalBorrowedTexture(nint Texture);
+public sealed record MetalBorrowedTexturesTarget(LogicalSize LogicalSize, uint PhysicalWidth, uint PhysicalHeight, IReadOnlyList<MetalBorrowedTexture> Textures, IReadOnlyList<MetalBorrowedTexture> DepthTextures);
+public readonly record struct VulkanBorrowedTexture(VulkanNonDispatchableHandle Image, VulkanNonDispatchableHandle ImageView);
+public enum VulkanImageOwner : uint
+    GraphicsQueue = 0,
+    External = 1,
+    Foreign = 2,
+public sealed record VulkanBorrowedTexturesTarget(LogicalSize LogicalSize, uint PhysicalWidth, uint PhysicalHeight, IReadOnlyList<VulkanBorrowedTexture> Textures, uint Format, uint FinalLayout, VulkanImageOwner Owner, IReadOnlyList<VulkanBorrowedTexture> DepthTextures, uint DepthFormat, uint DepthFinalLayout);
+public readonly record struct OpenGlBorrowedTexture(uint Texture);
+public sealed record OpenGlBorrowedTexturesTarget(LogicalSize LogicalSize, uint PhysicalWidth, uint PhysicalHeight, IReadOnlyList<OpenGlBorrowedTexture> Textures, uint Target, IReadOnlyList<OpenGlBorrowedTexture> DepthTextures);
+public readonly record struct WebGlBorrowedTexture(uint Texture);
+public sealed record WebGlBorrowedTexturesTarget(LogicalSize LogicalSize, uint PhysicalWidth, uint PhysicalHeight, IReadOnlyList<WebGlBorrowedTexture> Textures, IReadOnlyList<WebGlBorrowedTexture> DepthTextures);
+public readonly record struct WebGpuBorrowedTexture(uint Texture);
+public sealed record WebGpuBorrowedTexturesTarget(LogicalSize LogicalSize, uint PhysicalWidth, uint PhysicalHeight, IReadOnlyList<WebGpuBorrowedTexture> Textures, string Format, IReadOnlyList<WebGpuBorrowedTexture> DepthTextures, string? DepthFormat);
+public readonly record struct D3d12BorrowedTexture(nint Resource);
+public sealed record D3d12BorrowedTexturesTarget(LogicalSize LogicalSize, uint PhysicalWidth, uint PhysicalHeight, IReadOnlyList<D3d12BorrowedTexture> Textures, uint State, IReadOnlyList<D3d12BorrowedTexture> DepthTextures, uint DepthState);
+public enum D3d12CompositionKind : uint
+    Visual = 1,
+    SwapChainPanel = 2,
+public readonly record struct D3d12CompositionTarget(LogicalSize LogicalSize, D3d12CompositionKind Kind, nint Object);
+public readonly record struct DmaBufFormat(uint Fourcc, ulong Modifier);
+public sealed record ExportedRingTarget(LogicalSize LogicalSize, uint TextureCount, GpuExportKinds ExportKinds, IReadOnlyList<DmaBufFormat> DmaBufFormats, ulong AndroidHardwareBufferUsage);
+public abstract partial record RenderTarget
+    public const uint TextureRingMaxDepth = 8;
+    public static PhysicalSize ComputePhysicalSize(LogicalExtent extent);
+    public static RenderBackends SupportedRenderBackends();
+    public static OpenGlContextProviders OpenGlSupportedContextProviders();
+
+// Runtime.cs
+
+public enum CameraChangeMode : uint
+    Immediate = 0,
+    Animated = 1,
+public enum CameraChangeSource : uint
+    Command = 0,
+    Gesture = 1,
+    Momentum = 2,
+public enum CameraChangeParts : uint
+    None = 0,
+    Pan = 1U << 0,
+    Zoom = 1U << 1,
+    Bearing = 1U << 2,
+    Pitch = 1U << 3,
+public enum MapLoadError : uint
+    Unknown = 0,
+    StyleParse = 1,
+    StyleLoad = 2,
+public enum TileOperation : uint
+    RequestedFromCache = 0,
+    RequestedFromNetwork = 1,
+    LoadFromNetwork = 2,
+    LoadFromCache = 3,
+    StartParse = 4,
+    EndParse = 5,
+    Error = 6,
+    Cancelled = 7,
+    NullOp = 8,
+public readonly record struct RenderingStats(double EncodingTimeMs, double RenderingTimeMs, long FrameCount, long DrawCallCount, long TotalDrawCallCount);
+public readonly record struct RuntimeEventRenderFrame(RenderMode Mode, bool NeedsRepaint, bool PlacementChanged, RenderingStats Stats);
+public readonly record struct RuntimeEventCameraChange(CameraChangeMode Mode, CameraChangeSource Source, CameraChangeParts Parts);
+public readonly record struct RuntimeEventLoadingFailed(MapLoadError Error);
+public sealed record RuntimeEventStyleImage(string ImageId);
+public sealed record RuntimeEventSourceChanged(string SourceId);
+public readonly record struct TileId(uint OverscaledZ, int Wrap, uint CanonicalZ, uint CanonicalX, uint CanonicalY);
+public sealed record RuntimeEventTileAction(string SourceId, TileOperation Operation, TileId TileId);
+public sealed record RuntimeEventGlyphs(IReadOnlyList<string> FontStack, uint First, uint Last, bool FontFace);
+public sealed record RuntimeEventSprite(string Id, string Url);
+public readonly record struct RuntimeEventOfflineRegionStatus(OfflineRegionId RegionId, OfflineRegionStatus Status);
+public readonly record struct RuntimeEventOfflineRegionResponseError(OfflineRegionId RegionId, ResourceErrorReason Reason);
+public abstract record RuntimeEventPayload
+    public sealed record None : RuntimeEventPayload;
+    public sealed record CameraChange(RuntimeEventCameraChange Value) : RuntimeEventPayload;
+    public sealed record LoadingFailed(RuntimeEventLoadingFailed Value) : RuntimeEventPayload;
+    public sealed record RenderFrame(RuntimeEventRenderFrame Value) : RuntimeEventPayload;
+    public sealed record StyleImage(RuntimeEventStyleImage Value) : RuntimeEventPayload;
+    public sealed record TileAction(RuntimeEventTileAction Value) : RuntimeEventPayload;
+    public sealed record SourceChanged(RuntimeEventSourceChanged Value) : RuntimeEventPayload;
+    public sealed record OfflineRegionStatus(RuntimeEventOfflineRegionStatus Value) : RuntimeEventPayload;
+    public sealed record OfflineRegionResponseError(RuntimeEventOfflineRegionResponseError Value) : RuntimeEventPayload;
+    public sealed record Glyphs(RuntimeEventGlyphs Value) : RuntimeEventPayload;
+    public sealed record Sprite(RuntimeEventSprite Value) : RuntimeEventPayload;
+public sealed record RuntimeEvent(RuntimeEventType EventType, Map? Source, ulong Generation, string? Message, RuntimeEventPayload Payload);
+public enum NetworkStatus : uint
+    Online = 1,
+    Offline = 2,
+public enum NetworkMode : uint
+    Automatic = 1,
+    Online = 2,
+    Offline = 3,
+public readonly record struct OfflineRegionId(long Value);
+public enum OfflineRegionDownloadState : uint
+    Inactive = 0,
+    Active = 1,
+public readonly record struct OfflineRegionStatus(OfflineRegionDownloadState DownloadState, ulong CompletedResourceCount, ulong CompletedResourceSize, ulong CompletedTileCount, ulong RequiredTileCount, ulong CompletedTileSize, ulong RequiredResourceCount, bool RequiredResourceCountIsPrecise, bool Complete);
+public enum ResourceKind : uint
+    Unknown = 0,
+    Style = 1,
+    Source = 2,
+    Tile = 3,
+    Glyphs = 4,
+    SpriteImage = 5,
+    SpriteJson = 6,
+    Image = 7,
+    Plugin = 8,
+public enum ResourceKinds : uint
+    None = 0,
+    Unknown = 1U << 0,
+    Style = 1U << 1,
+    Source = 1U << 2,
+    Tile = 1U << 3,
+    Glyphs = 1U << 4,
+    SpriteImage = 1U << 5,
+    SpriteJson = 1U << 6,
+    Image = 1U << 7,
+    Plugin = 1U << 8,
+    All = Unknown | Style | Source | Tile | Glyphs | SpriteImage | SpriteJson | Image | Plugin,
+public enum UrlMatchFlags : uint
+    None = 0,
+    Glob = 1U << 0,
+public enum ResourceLoadingMethod : uint
+    All = 0,
+    CacheOnly = 1,
+    NetworkOnly = 2,
+public enum ResourcePriority : uint
+    Regular = 0,
+    Low = 1,
+public enum ResourceUsage : uint
+    Online = 0,
+    Offline = 1,
+public enum ResourceStoragePolicy : uint
+    Permanent = 0,
+    Volatile = 1,
+public enum ResourceResponseStatus : uint
+    Ok = 0,
+    Error = 1,
+    NoContent = 2,
+    NotModified = 3,
+public enum ResourceErrorReason : uint
+    Other = 0,
+    NotFound = 1,
+    Server = 2,
+    Connection = 3,
+    RateLimit = 4,
+public readonly record struct ResourceRange(ulong Start, ulong End);
+public sealed record ResourceRequestInfo
+    public required string RequestedUrl { get; init; }
+    public required string ResolvedUrl { get; init; }
+    public required ResourceKind Kind { get; init; }
+    public required ResourceLoadingMethod LoadingMethod { get; init; }
+    public required ResourcePriority Priority { get; init; }
+    public required ResourceUsage Usage { get; init; }
+    public required ResourceStoragePolicy StoragePolicy { get; init; }
+    public ResourceRange? Range { get; init; }
+    public long? PriorModifiedUnixMs { get; init; }
+    public long? PriorExpiresUnixMs { get; init; }
+    public string? PriorEtag { get; init; }
+    public ReadOnlyMemory<byte> PriorData { get; init; }
+public sealed record ResourceResponse
+    public required ResourceResponseStatus Status { get; init; }
+    public required ResourceErrorReason ErrorReason { get; init; }
+    public ReadOnlyMemory<byte> Bytes { get; init; }
+    public string? ErrorMessage { get; init; }
+    public required bool MustRevalidate { get; init; }
+    public long? ModifiedUnixMs { get; init; }
+    public long? ExpiresUnixMs { get; init; }
+    public string? Etag { get; init; }
+    public long? RetryAfterUnixMs { get; init; }
+    public required bool NoStore { get; init; }
+public sealed partial class ResourceRequest : IDisposable
+    public void Complete(ResourceResponse response);
+    public void PassThrough();
+    public bool IsCancelled();
+    public Task<bool> WaitForCancellationAsync(CancellationToken cancellationToken = default);
+    public void Dispose();
+public sealed record ResourceRoute(ResourceKinds Kinds, UrlMatchFlags Flags, string Url);
+public sealed record ResourceRequested(ResourceRequestInfo Info, ResourceRequest Request);
+public sealed record UrlQueryParameter(string Name, string Value);
+public sealed record ResourceTransformRule(ResourceKinds Kinds, UrlMatchFlags Flags, string Url, IReadOnlyList<UrlQueryParameter> Parameters);
+public delegate string? ResourceTransformCallback(ResourceKind kind, string url);
+public sealed record ResourceTransform
+    public ResourceTransformCallback? Callback { get; init; }
+    public IReadOnlyList<ResourceTransformRule> Rules { get; init; } = [];
+public sealed record HttpHeader(string Name, string Value);
+public sealed record HttpHeaderRule(ResourceKinds Kinds, UrlMatchFlags Flags, string Url, IReadOnlyList<HttpHeader> Headers);
+public delegate IReadOnlyList<HttpHeader> HttpHeaderTransformCallback(ResourceKind kind, string url);
+public sealed record HttpHeaderTransform
+    public HttpHeaderTransformCallback? Callback { get; init; }
+    public IReadOnlyList<HttpHeaderRule> Rules { get; init; } = [];
+public enum RuntimeEventType : uint
+    MapCameraWillChange = 1,
+    MapCameraIsChanging = 2,
+    MapCameraDidChange = 3,
+    MapStyleLoaded = 4,
+    MapLoadingStarted = 5,
+    MapLoadingFinished = 6,
+    MapLoadingFailed = 7,
+    MapIdle = 8,
+    MapRenderError = 9,
+    MapRenderFrameStarted = 10,
+    MapRenderFrameFinished = 11,
+    MapRenderMapStarted = 12,
+    MapRenderMapFinished = 13,
+    MapStyleImageMissing = 14,
+    MapTileAction = 15,
+    MapSourceChanged = 16,
+    OfflineRegionStatusChanged = 17,
+    OfflineRegionResponseError = 18,
+    MapGlyphsRequested = 19,
+    MapGlyphsLoaded = 20,
+    MapGlyphsError = 21,
+    MapSpriteRequested = 22,
+    MapSpriteLoaded = 23,
+    MapSpriteError = 24,
+public enum RuntimeEvents : uint
+    None = 0,
+    MapCameraWillChange = 1U << 1,
+    MapCameraIsChanging = 1U << 2,
+    MapCameraDidChange = 1U << 3,
+    MapStyleLoaded = 1U << 4,
+    MapLoadingStarted = 1U << 5,
+    MapLoadingFinished = 1U << 6,
+    MapLoadingFailed = 1U << 7,
+    MapIdle = 1U << 8,
+    MapRenderError = 1U << 9,
+    MapRenderFrameStarted = 1U << 10,
+    MapRenderFrameFinished = 1U << 11,
+    MapRenderMapStarted = 1U << 12,
+    MapRenderMapFinished = 1U << 13,
+    MapStyleImageMissing = 1U << 14,
+    MapTileAction = 1U << 15,
+    MapSourceChanged = 1U << 16,
+    OfflineRegionStatusChanged = 1U << 17,
+    OfflineRegionResponseError = 1U << 18,
+    MapGlyphsRequested = 1U << 19,
+    MapGlyphsLoaded = 1U << 20,
+    MapGlyphsError = 1U << 21,
+    MapSpriteRequested = 1U << 22,
+    MapSpriteLoaded = 1U << 23,
+    MapSpriteError = 1U << 24,
+    AllMapEvents = MapCameraWillChange | MapCameraIsChanging | MapCameraDidChange | MapStyleLoaded | MapLoadingStarted | MapLoadingFinished | MapLoadingFailed | MapIdle | MapRenderError | MapRenderFrameStarted | MapRenderFrameFinished | MapRenderMapStarted | MapRenderMapFinished | MapStyleImageMissing | MapTileAction | MapSourceChanged | MapGlyphsRequested | MapGlyphsLoaded | MapGlyphsError | MapSpriteRequested | MapSpriteLoaded | MapSpriteError,
+    AllRuntimeEvents = OfflineRegionStatusChanged | OfflineRegionResponseError,
+    All = MapCameraWillChange | MapCameraIsChanging | MapCameraDidChange | MapStyleLoaded | MapLoadingStarted | MapLoadingFinished | MapLoadingFailed | MapIdle | MapRenderError | MapRenderFrameStarted | MapRenderFrameFinished | MapRenderMapStarted | MapRenderMapFinished | MapStyleImageMissing | MapTileAction | MapSourceChanged | OfflineRegionStatusChanged | OfflineRegionResponseError | MapGlyphsRequested | MapGlyphsLoaded | MapGlyphsError | MapSpriteRequested | MapSpriteLoaded | MapSpriteError,
+public enum RenderMode : uint
+    Partial = 0,
+    Full = 1,
+public enum CacheDatabaseOperation : uint
+    Clear = 1,
+    Invalidate = 2,
+    Pack = 3,
+    Reset = 4,
+public sealed record RuntimeOptions
+    public string? AssetPath { get; init; }
+    public string? CachePath { get; init; }
+    public Registry? Registry { get; init; }
+    public string? UserAgent { get; init; }
+public sealed partial class Runtime : IDisposable, IAsyncDisposable
+    public EventStream<RuntimeEvent> Events();
+    public EventStream<ResourceRequested> ResourceRequests(IReadOnlyList<ResourceRoute> routes);
+    public Task ClearResourceProviderAsync(CancellationToken cancellationToken = default);
+    public Task SetResourceTransformAsync(ResourceTransform transform, CancellationToken cancellationToken = default);
+    public Task ClearResourceTransformAsync(CancellationToken cancellationToken = default);
+    public Task SetHttpHeaderTransformAsync(HttpHeaderTransform transform, CancellationToken cancellationToken = default);
+    public Task ClearHttpHeaderTransformAsync(CancellationToken cancellationToken = default);
+    public Runtime(RuntimeOptions? options = null);
+    public Task RunCacheDatabaseOperationAsync(CacheDatabaseOperation operation, CancellationToken cancellationToken = default);
+    public Task SetMaximumAmbientCacheSizeAsync(ulong size, CancellationToken cancellationToken = default);
+    public Task ClearEventHandlerAsync(CancellationToken cancellationToken = default);
+    public Task ReleaseAsync(CancellationToken cancellationToken = default);
+    public void Dispose();
+    public ValueTask DisposeAsync();
+public sealed partial class Runtime
+    public static NetworkStatus GetNetworkStatus();
+    public static NetworkMode GetNetworkMode();
+    public static void SetNetworkMode(NetworkMode mode);
+
+// Style.cs
+
+public readonly record struct CanonicalTileId(uint Z, uint X, uint Y);
+public enum StyleSourceType : uint
+    Unknown = 0,
+    Vector = 1,
+    Raster = 2,
+    RasterDem = 3,
+    GeoJson = 4,
+    Image = 5,
+    Video = 6,
+public enum StyleTileScheme : uint
+    Xyz = 0,
+    Tms = 1,
+public enum StyleVectorTileEncoding : uint
+    Mvt = 0,
+    Mlt = 1,
+public enum StyleRasterDemEncoding : uint
+    Mapbox = 0,
+    Terrarium = 1,
+public readonly record struct ImageStretch(float From, float To);
+public readonly record struct ImageContent(float Left, float Top, float Right, float Bottom);
+public enum StyleImageTextFit : uint
+    StretchOrShrink = 0,
+    StretchOnly = 1,
+    Proportional = 2,
+public enum StyleLayerVisibility : uint
+    Visible = 0,
+    None = 1,
+public sealed record StyleSourceTileInfo(IReadOnlyList<string> TileUrls, double MinZoom, double MaxZoom, StyleTileScheme Scheme);
+public sealed record GeoJsonSourceOptions
+    public double? MinZoom { get; init; }
+    public double? MaxZoom { get; init; }
+    public double? Tolerance { get; init; }
+    public double? ClusterMaxZoom { get; init; }
+    public JsonNode? ClusterProperties { get; init; }
+    public uint? Buffer { get; init; }
+    public uint? ClusterRadius { get; init; }
+    public ulong? ClusterMinPoints { get; init; }
+    public bool? LineMetrics { get; init; }
+    public bool? Cluster { get; init; }
+public sealed record GeoJsonSourceInfo(double MinZoom, double MaxZoom, double Tolerance, double ClusterMaxZoom, JsonNode? ClusterProperties, uint Buffer, uint ClusterRadius, ulong ClusterMinPoints, bool LineMetrics, bool Cluster);
+public sealed record StyleSourceInfo
+    public required string Id { get; init; }
+    public required StyleSourceType SourceType { get; init; }
+    public required bool IsVolatile { get; init; }
+    public string? Attribution { get; init; }
+    public string? Url { get; init; }
+    public StyleSourceTileInfo? TileJson { get; init; }
+    public LatLngBounds? Bounds { get; init; }
+    public uint? TileSize { get; init; }
+    public StyleVectorTileEncoding? VectorEncoding { get; init; }
+    public StyleRasterDemEncoding? RasterEncoding { get; init; }
+    public GeoJsonSourceInfo? GeoJson { get; init; }
+public sealed record StyleLayerInfo(string Id, string LayerType, string? SourceId, string? SourceLayer, double MinZoom, double MaxZoom, StyleLayerVisibility Visibility);
+public sealed record PremultipliedRgba8Image(uint Width, uint Height, uint Stride, ReadOnlyMemory<byte> Pixels);
+public sealed record StyleImageOptions
+    public IReadOnlyList<ImageStretch> StretchX { get; init; } = [];
+    public IReadOnlyList<ImageStretch> StretchY { get; init; } = [];
+    public ImageContent? Content { get; init; }
+    public StyleImageTextFit? TextFitWidth { get; init; }
+    public StyleImageTextFit? TextFitHeight { get; init; }
+    public float? PixelRatio { get; init; }
+    public bool? Sdf { get; init; }
+    public bool? KeepUnused { get; init; }
+public sealed record StyleImageInfo
+    public required uint Width { get; init; }
+    public required uint Height { get; init; }
+    public ReadOnlyMemory<byte> Pixels { get; init; }
+    public required IReadOnlyList<ImageStretch> StretchX { get; init; }
+    public required IReadOnlyList<ImageStretch> StretchY { get; init; }
+    public ImageContent? Content { get; init; }
+    public StyleImageTextFit? TextFitWidth { get; init; }
+    public StyleImageTextFit? TextFitHeight { get; init; }
+    public required float PixelRatio { get; init; }
+    public required bool Sdf { get; init; }
+    public required bool KeepUnused { get; init; }
+public sealed record StyleTransitionOptions
+    public double? DurationMs { get; init; }
+    public double? DelayMs { get; init; }
+    public bool? EnablePlacementTransitions { get; init; }
+    public UnitBezier? Easing { get; init; }
+public sealed partial class Map
+    public Task<MapUpdate> SetGlobalStatePropertyAsync(string propertyName, JsonNode? propertyValue, CancellationToken cancellationToken = default);
+    public Task<JsonNode?> GetGlobalStateAsync(CancellationToken cancellationToken = default);
+    public Task<MapUpdate> AddStyleSourceJsonAsync(string sourceId, JsonNode? sourceJson, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> RemoveStyleSourceAsync(string sourceId, CancellationToken cancellationToken = default);
+    public Task<StyleSourceInfo?> GetStyleSourceAsync(string sourceId, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> SetStyleSourceVolatileAsync(string sourceId, bool isVolatile, CancellationToken cancellationToken = default);
+    public Task<IReadOnlyList<StyleSourceInfo>> ListStyleSourcesAsync(CancellationToken cancellationToken = default);
+    public Task<MapUpdate> AddGeoJsonSourceAsync(string sourceId, GeoJsonSourceOptions? options = null, string? attribution = null, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> SetGeoJsonSourceUrlAsync(string sourceId, string url, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> SetGeoJsonSourceDataAsync(string sourceId, JsonNode? data, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> SetGeoJsonSourceSynchronousTilingAsync(string sourceId, bool enabled, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> SetStyleImageAsync(string imageId, PremultipliedRgba8Image image, StyleImageOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> RemoveStyleImageAsync(string imageId, CancellationToken cancellationToken = default);
+    public Task<StyleImageInfo?> GetStyleImageAsync(string imageId, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> AddImageSourceImageAsync(string sourceId, IReadOnlyList<LatLng> coordinates, PremultipliedRgba8Image image, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> SetImageSourceUrlAsync(string sourceId, string url, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> SetImageSourceImageAsync(string sourceId, PremultipliedRgba8Image image, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> SetImageSourceCoordinatesAsync(string sourceId, IReadOnlyList<LatLng> coordinates, CancellationToken cancellationToken = default);
+    public Task<IReadOnlyList<LatLng>> GetImageSourceCoordinatesAsync(string sourceId, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> AddStyleLayerJsonAsync(JsonNode? layerJson, string? beforeLayerId = null, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> RemoveStyleLayerAsync(string layerId, CancellationToken cancellationToken = default);
+    public Task<StyleLayerInfo?> GetStyleLayerAsync(string layerId, CancellationToken cancellationToken = default);
+    public Task<IReadOnlyList<StyleLayerInfo>> ListStyleLayersAsync(CancellationToken cancellationToken = default);
+    public Task<MapUpdate> MoveStyleLayerAsync(string layerId, string? beforeLayerId = null, CancellationToken cancellationToken = default);
+    public Task<JsonNode?> GetStyleLayerJsonAsync(string layerId, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> SetStyleRootPropertyAsync(string propertyName, JsonNode? propertyValue, CancellationToken cancellationToken = default);
+    public Task<JsonNode?> GetStyleRootPropertyAsync(string propertyName, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> SetStyleTransitionOptionsAsync(StyleTransitionOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<StyleTransitionOptions> GetStyleTransitionOptionsAsync(CancellationToken cancellationToken = default);
+    public Task<MapUpdate> SetStyleLayerPropertyAsync(string layerId, string propertyName, JsonNode? propertyValue, CancellationToken cancellationToken = default);
+    public Task<JsonNode?> GetStyleLayerPropertyAsync(string layerId, string propertyName, CancellationToken cancellationToken = default);
+    public Task<MapUpdate> InvalidateExpressionFunctionsAsync(IReadOnlyList<string> functionNames, CancellationToken cancellationToken = default);
+
+// StyleExpression.cs
+
+public enum StyleExpressionTypeKind : uint
+    Value = 0,
+    Number = 1,
+    String = 2,
+    Boolean = 3,
+    Color = 4,
+    Object = 5,
+    Formatted = 6,
+    Image = 7,
+    Padding = 8,
+    VariableAnchorOffsetCollection = 9,
+    Array = 10,
+public readonly record struct StyleExpressionType(StyleExpressionTypeKind Kind, StyleExpressionTypeKind ItemKind, uint ItemCount);
+public sealed record StyleExpressionOptions
+    public StyleExpressionType? ExpectedType { get; init; }
+    public Registry? Registry { get; init; }
+public readonly record struct StyleExpressionCamera(double Zoom, double Bearing, double Pitch, double Roll, double FieldOfView, LatLng Center, double CenterAltitude, double ViewportWidth, double ViewportHeight, double MetersPerPixel, bool IsGlobe);
+public sealed record StyleExpressionInputs
+    public double? Zoom { get; init; }
+    public double? ColorRampParameter { get; init; }
+    public JsonNode? Feature { get; init; }
+    public JsonNode? FeatureState { get; init; }
+    public JsonNode? GlobalState { get; init; }
+    public CanonicalTileId? CanonicalTileId { get; init; }
+    public IReadOnlyList<string> AvailableImages { get; init; } = [];
+    public StyleExpressionCamera? Camera { get; init; }
+public readonly record struct StyleExpressionInfo(bool IsFeatureConstant, bool IsZoomConstant);
+public sealed partial class StyleExpression : IDisposable
+    public StyleExpression(JsonNode? expression, StyleExpressionOptions? options = null);
+    public StyleExpressionInfo GetInfo();
+    public JsonNode? Evaluate(StyleExpressionInputs? inputs = null);
+    public void Dispose();
+
+// Texture.cs
+
+public readonly record struct AcquiredFrameInfo(uint Width, uint Height, double ScaleFactor, uint Slot);
+public readonly record struct MetalTextureFrame(nint Texture, nint Device, ulong PixelFormat, nint? DepthTexture, ulong DepthPixelFormat);
+public readonly record struct VulkanTextureFrame(VulkanNonDispatchableHandle Image, VulkanNonDispatchableHandle ImageView, nint Device, uint Format, uint Layout, VulkanNonDispatchableHandle? DepthImage, VulkanNonDispatchableHandle? DepthImageView, uint DepthFormat, uint DepthLayout);
+public sealed record WebGpuTextureFrame(uint Texture, uint Device, string Format, uint? DepthTexture, string? DepthFormat);
+public readonly record struct OpenGlTextureFrame(uint Texture, uint Target, uint? DepthTexture, uint DepthInternalFormat);
+public readonly record struct WebGlTextureFrame(uint Texture, uint Target, uint? DepthTexture);
+public readonly record struct IoSurfaceFrame(nint Surface);
+public readonly record struct DmaBufPlane(int Fd, uint Offset, uint Stride);
+public sealed record DmaBufFrame(uint Fourcc, ulong Modifier, IReadOnlyList<DmaBufPlane> Planes);
+public readonly record struct AndroidHardwareBufferFrame(nint Buffer);
+public readonly record struct D3d12TextureFrame(nint Resource, nint Device, uint Format, uint State, nint? DepthResource, uint DepthFormat, uint DepthState);
+public readonly record struct DxgiSharedTextureFrame(uint Format, nint Handle);
+public readonly record struct OpaqueFdFrame
+    public required int Fd { get; init; }
+    public required ulong AllocationSize { get; init; }
+    public required bool Dedicated { get; init; }
+    public required uint Format { get; init; }
+    public OpaqueFdDepth? Depth { get; init; }
+public readonly record struct OpaqueFdDepth(int Fd, ulong AllocationSize, bool Dedicated, uint Format);
+public sealed partial class RenderSession
+    public Task<PremultipliedRgba8Image> ReadTextureAsync(CancellationToken cancellationToken = default);
+public sealed partial class AcquiredFrame
+    public AcquiredFrameInfo GetInfo();
+    public MetalTextureFrame GetMetalTexture();
+    public VulkanTextureFrame GetVulkanTexture();
+    public OpenGlTextureFrame GetOpenGlTexture();
+    public WebGlTextureFrame GetWebGlTexture();
+    public WebGpuTextureFrame GetWebGpuTexture();
+    public IoSurfaceFrame GetIoSurface();
+    public DmaBufFrame GetDmaBuf();
+    public AndroidHardwareBufferFrame GetAndroidHardwareBuffer();
+    public D3d12TextureFrame GetD3d12Texture();
+    public DxgiSharedTextureFrame GetDxgiSharedTexture();
+    public OpaqueFdFrame GetOpaqueFd();

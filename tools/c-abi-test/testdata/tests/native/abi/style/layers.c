@@ -63,7 +63,7 @@ static void copy_layer_result(
     const mln_style_layer_info* layer = result->value;
     probe->info = *layer;
     copy_view_into(layer->id, probe->id, sizeof(probe->id), NULL);
-    copy_view_into(layer->type, probe->type, sizeof(probe->type), NULL);
+    copy_view_into(layer->layer_type, probe->type, sizeof(probe->type), NULL);
     copy_view_into(
       layer->source_id, probe->source_id, sizeof(probe->source_id),
       &probe->source_id_size

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- binding-gen's snapshot of the fixture surface, which holds the shapes
+       that the C API's surface lacks so far, compiled with the handwritten
+       runtime, so that every shape that the emitter writes compiles and
+       passes the analyzers. It calls no library, which the fixture's C
+       exports don't make. -->
+  <PropertyGroup>
+    <RootNamespace>MapLibre.Native</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <NoWarn>$(NoWarn);CS0649;CS0169;CS1573;CS1591</NoWarn>
+    <FixtureDir>$(RepositoryRoot)/tools/binding-gen/tests/fixtures/surface/dotnet</FixtureDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../../src/MapLibre.Native/**/*.cs" Exclude="../../src/MapLibre.Native/obj/**;../../src/MapLibre.Native/bin/**" LinkBase="Runtime" />
+    <Compile Include="$(FixtureDir)/**/*.cs" LinkBase="Fixture" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#MISE description="Render a map to a PNG with the .NET snapshot example (examples/dotnet-snapshot)"
+#MISE tools={"core:dotnet"="10.0.403"}
+#MISE env={DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1"}
+#USAGE arg "<output>" help="The PNG to write"
+#USAGE arg "[style]" help="The style's key in examples/styles.json, which has a URL"
+# Builds the example with the .NET binding and this checkout's C library, with
+# its analyzers' warnings as errors, checks its format with `dotnet format`,
+# and runs it.
+set -euo pipefail
+output="$usage_output"
+[[ $output == /* ]] || output="$PWD/$output"
+cd examples/dotnet-snapshot
+dotnet build
+dotnet format --verify-no-changes --no-restore
+dotnet run --no-build -- "$output" ${usage_style:+"$usage_style"}

@@ -1,0 +1,24 @@
+{
+  "name": "mln-rs-browser-example",
+  "private": true,
+  "license": "BSD-2-Clause",
+  "description": "A map page over @maplibre/native's browser entry: the map runs in a Web Worker and draws on the page's canvas",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.worker.json && tsc -p tsconfig.node.json",
+    "build": "pnpm typecheck && vite build",
+    "preview": "vite preview",
+    "smoke": "node check/smoke.ts"
+  },
+  "dependencies": {
+    "@maplibre/native": "link:../../bindings/typescript"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "playwright-core": "1.61.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  },
+  "packageManager": "pnpm@12.18.0"
+}

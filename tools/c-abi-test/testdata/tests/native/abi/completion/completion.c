@@ -80,15 +80,9 @@ static void discarded_commands_publish_state_and_events_before_a_later_query(
   const mln_logical_extent extent = {
     .width = 96, .height = 80, .scale_factor = 1.0
   };
-  mln_camera_update camera = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  mln_test_transition_end end;
-  mln_test_transition_end_init(&end);
-  camera.animation.end_handler = mln_test_transition_end_handler(&end);
-  camera.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  camera.camera.zoom = 4;
+  mln_camera_options camera = {.size = sizeof(mln_camera_options)};
+  camera.fields = MLN_CAMERA_OPTION_ZOOM;
+  camera.zoom = 4;
   const mln_map_tile_options tile = {
     .size = sizeof(tile),
     .fields = MLN_MAP_TILE_OPTION_PREFETCH_ZOOM_DELTA,
@@ -97,12 +91,13 @@ static void discarded_commands_publish_state_and_events_before_a_later_query(
   MLN_TEST_OK(mln_map_begin_command_group(map, NULL, NULL));
   MLN_TEST_OK(mln_map_resize(map, extent, NULL, NULL));
   MLN_TEST_OK(mln_map_set_tile_options(map, &tile, NULL, NULL));
-  MLN_TEST_OK(mln_map_update_camera(map, &camera, NULL, NULL));
+  MLN_TEST_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &camera, NULL, NULL, NULL
+  ));
   MLN_TEST_OK(mln_map_end_command_group(map, NULL, NULL));
   MLN_TEST_OK(mln_map_request_repaint(map, NULL, NULL));
   MLN_TEST_OK(mln_test_map_fence(map));
 
-  TEST_ASSERT_TRUE(mln_test_wait_transition_end(&end));
   mln_map_snapshot after = {.size = sizeof(after)};
   MLN_TEST_OK(mln_map_get_snapshot(map, &after, NULL));
   TEST_ASSERT_GREATER_THAN_UINT64(before.generation, after.generation);
@@ -113,7 +108,7 @@ static void discarded_commands_publish_state_and_events_before_a_later_query(
   MLN_TEST_OK(mln_test_map_get_camera(map, &observed));
   TEST_ASSERT_EQUAL_DOUBLE(4, observed.zoom);
   TEST_ASSERT_GREATER_THAN_size_t(
-    0, mln_test_drain_counting(runtime, MLN_RUNTIME_EVENT_MAP_CAMERA_DID_CHANGE)
+    0, mln_test_drain_counting(runtime, MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE)
   );
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
@@ -127,12 +122,12 @@ static void a_later_command_completion_fences_discarded_commands(void) {
     .fields = MLN_MAP_TILE_OPTION_PREFETCH_ZOOM_DELTA,
     .prefetch_zoom_delta = 2
   };
-  MLN_TEST_OK(mln_map_set_event_mask(map, 0, NULL, NULL));
+  MLN_TEST_OK(mln_map_set_events(map, 0, NULL, NULL));
   MLN_TEST_OK(mln_map_set_tile_options(map, &tile, NULL, NULL));
   MLN_TEST_AWAIT_OK(mln_map_request_repaint(map, &completion.descriptor, NULL));
   mln_map_snapshot snapshot = {.size = sizeof(snapshot)};
   MLN_TEST_OK(mln_map_get_snapshot(map, &snapshot, NULL));
-  TEST_ASSERT_EQUAL_UINT64(0, snapshot.event_mask);
+  TEST_ASSERT_EQUAL_UINT32(0, snapshot.event_mask);
   TEST_ASSERT_EQUAL_UINT32(2, snapshot.tile.prefetch_zoom_delta);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
@@ -142,8 +137,8 @@ static void discarded_commands_keep_synchronous_validation(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   mln_diagnostic diagnostic = {.size = sizeof(diagnostic)};
-  MLN_TEST_INVALID(mln_map_set_event_mask(map, UINT64_MAX, NULL, &diagnostic));
-  TEST_ASSERT_NOT_NULL(strstr(diagnostic.message, "mask"));
+  MLN_TEST_INVALID(mln_map_set_events(map, UINT32_MAX, NULL, &diagnostic));
+  TEST_ASSERT_NOT_NULL(strstr(diagnostic.message, "events"));
   MLN_TEST_INVALID(mln_map_resize(map, (mln_logical_extent){0}, NULL, NULL));
   mln_completion undersized = {.size = sizeof(mln_completion) - 1};
   MLN_TEST_INVALID(mln_map_request_repaint(map, &undersized, NULL));

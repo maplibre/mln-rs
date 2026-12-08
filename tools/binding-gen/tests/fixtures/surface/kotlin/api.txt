@@ -1,0 +1,204 @@
+// The public API of the Kotlin binding, from `binding-gen emit kotlin`: the
+// public declarations of its handwritten common runtime,
+// src/commonMain/kotlin, and of its generated common Kotlin, without their
+// bodies, in package org.maplibre.mln.
+
+// Wake.kt
+
+public class Wake
+    public val signals: Flow<Unit>
+
+// WebObject.kt
+
+public expect interface WebObject
+
+// Errors.kt
+
+public enum class ErrorKind
+    INVALID_ARGUMENT
+    INVALID_STATE
+    WRONG_THREAD
+    UNSUPPORTED
+    FAILED
+    CANCELLED
+    BUSY
+    TARGET_LOST
+    NOT_FOUND
+    ALREADY_EXISTS
+    STREAM_OVERFLOW
+public sealed interface MapLibreException
+    public val kind: ErrorKind
+public class InvalidArgumentException internal constructor(message: String) : IllegalArgumentException(message), MapLibreException
+    override val kind: ErrorKind get()
+public class InvalidStateException internal constructor(message: String) : IllegalStateException(message), MapLibreException
+    override val kind: ErrorKind get()
+public class WrongThreadException internal constructor(message: String) : IllegalStateException(message), MapLibreException
+    override val kind: ErrorKind get()
+public class UnsupportedException internal constructor(message: String) : UnsupportedOperationException(message), MapLibreException
+    override val kind: ErrorKind get()
+public open class FailedException internal constructor(message: String) : RuntimeException(message), MapLibreException
+    override open val kind: ErrorKind get()
+public class CancelledException internal constructor(message: String) : RuntimeException(message), MapLibreException
+    override val kind: ErrorKind get()
+public class BusyException internal constructor(message: String) : IllegalStateException(message), MapLibreException
+    override val kind: ErrorKind get()
+public class TargetLostException internal constructor(message: String) : RuntimeException(message), MapLibreException
+    override val kind: ErrorKind get()
+public class NotFoundException internal constructor(message: String) : NoSuchElementException(message), MapLibreException
+    override val kind: ErrorKind get()
+public class AlreadyExistsException internal constructor(message: String) : IllegalArgumentException(message), MapLibreException
+    override val kind: ErrorKind get()
+public class StreamOverflowException internal constructor(public val capacity: Int) : FailedException("The stream held $capacity items, its capacity, as its collector fell behind.")
+    override val kind: ErrorKind get()
+
+// Logging.kt
+
+public enum class LogSeverity(internal val value: UInt)
+    INFO(1u)
+    WARNING(2u)
+    ERROR(3u)
+public value class LogSeverities(/** The set's bits. */ public val bits: UInt)
+    public operator fun plus(other: LogSeverities): LogSeverities
+    public operator fun minus(other: LogSeverities): LogSeverities
+    public operator fun contains(other: LogSeverities): Boolean
+    public companion object
+        public val NONE: LogSeverities
+        public val INFO: LogSeverities
+        public val WARNING: LogSeverities
+        public val ERROR: LogSeverities
+        public val DEFAULT: LogSeverities
+        public val ALL: LogSeverities
+public data class LogMessage(val severity: LogSeverity, val code: Long? = null, val message: String)
+public object Logging
+    public const val MAX_QUEUED_MESSAGES: UInt
+    public fun messages(platformSeverities: LogSeverities): Flow<LogMessage>
+    public fun reset(): Unit
+
+// MapLibreRuntime.kt
+
+public data class RuntimeInfo(val mapCount: UInt, val cachePath: String? = null, val snapshot: ByteArray)
+public data class Region(val id: Long, val name: String)
+public data class RegionBatch(val regions: List<Region>)
+public data class ZoomLevels(val levels: List<UShort>)
+public enum class CacheDatabaseOperation(internal val value: UInt)
+    CLEAR(1u)
+    RESET(4u)
+public class Registry internal constructor(internal val handle: ObjectHandle) : AutoCloseable
+    override fun close(): Unit
+    public companion object
+        public suspend fun load(path: String): Registry
+public class CacheView internal constructor(internal val handle: ObjectHandle) : AutoCloseable
+    override fun close(): Unit
+public class MapLibreRuntime internal constructor(internal val handle: ObjectHandle) : AutoCloseable
+    public fun setLogSeverity(severity: LogSeverity): Unit
+    public constructor(cachePath: String? = null, registry: Registry? = null, maximumCacheSize: ULong? = null, tags: List<String> = emptyList(), statuses: List<UInt> = emptyList(), stretchX: List<Float> = emptyList()) : this(NativeApi.runtimeNew(RuntimeOptions(cachePath = cachePath, registry = registry, maximumCacheSize = maximumCacheSize, tags = tags, statuses = statuses, stretchX = stretchX)))
+    public suspend fun release(): Unit
+    override fun close(): Unit
+    public suspend fun runCacheDatabaseOperation(operation: CacheDatabaseOperation): Unit
+    public suspend fun getCacheSize(): ULong
+    public fun getInfo(): RuntimeInfo
+    public suspend fun readInfo(): RuntimeInfo
+    public fun restore(snapshot: ByteArray): Unit
+    public fun setLabel(label: String, registry: Registry): Unit
+    public fun mergeInto(other: MapLibreRuntime): Unit
+    public fun beginCacheView(): CacheView
+    public fun take(registry: Registry? = null): Unit
+    public fun createMap(surface: Surface): MapLibreMap
+    public fun setRequestFilter(handler: RequestFilter): Unit
+    public fun createWork(services: UInt, handler: RequestFilter): HostWork
+    public fun setHeaderSource(source: HeaderSource): Unit
+    public fun prefetch(picker: PriorityPicker? = null, limit: UInt? = null): Unit
+    public fun watch(wake: Wake? = null, interval: UInt? = null): Unit
+    public fun setUrlRewriter(rewriting: UrlRewriter): Unit
+    public fun requests(): Flow<RequestAsked>
+    public fun events(): Flow<RuntimeEvent>
+    public suspend fun clearEventHandler(): Unit
+    public suspend fun setCacheLimit(bytes: ULong): Unit
+    public suspend fun findRegion(name: String): Region?
+    public suspend fun listRegions(): List<Region>
+    public suspend fun readSettings(): JsonElement
+    public fun regions(): List<Region>
+    public fun getLastBatch(): RegionBatch
+    public fun getZoomLevels(): ZoomLevels
+    public fun downloadZoomLevels(levels: ZoomLevels): Unit
+    public fun measureRegions(ids: List<Long>): List<ULong>
+    public fun request(url: String): Unit
+    public companion object
+        public const val MAX_ZOOM_LEVELS: UInt
+        public fun reset(): Unit
+public fun interface RequestFilter
+    public fun allows(url: String): Boolean
+public fun interface PriorityPicker
+    public fun priority(url: String): UInt
+public fun interface HeaderSource
+    public fun headers(url: String): List<RequestHeader>
+public data class RequestHeader(val name: String, val value: String)
+public fun interface UrlRewriter
+    public fun rewrite(url: String): String?
+public data class QueryParameter(val name: String, val value: String)
+public data class RewriteRule(val prefix: String, val parameters: List<QueryParameter>)
+public class RequestQuestion internal constructor(internal val handle: ObjectHandle) : AutoCloseable
+    public fun block(): Unit
+    override fun close(): Unit
+public data class RequestInfo(val url: String, val levels: ZoomLevels)
+public data class RequestAsked(val info: RequestInfo, val question: RequestQuestion, val source: MapLibreRuntime)
+public data class RuntimeEvent(val region: Long, val message: String, val levels: ZoomLevels)
+public class HostWork internal constructor(internal val handle: ObjectHandle) : AutoCloseable
+    public constructor(services: UInt) : this(NativeApi.hostWorkNew(services))
+    public suspend fun release(): Unit
+    override fun close(): Unit
+    public fun service(): UInt
+    public fun getServiceCount(): UInt
+
+// Values.kt
+
+public data class LatLng(val latitude: Double, val longitude: Double)
+public value class DebugOverlays(/** The set's bits. */ public val bits: ULong)
+    public operator fun plus(other: DebugOverlays): DebugOverlays
+    public operator fun minus(other: DebugOverlays): DebugOverlays
+    public operator fun contains(other: DebugOverlays): Boolean
+    public companion object
+        public val NONE: DebugOverlays
+        public val TILE_BORDERS: DebugOverlays
+        public val COLLISION: DebugOverlays
+        public val ALL: DebugOverlays
+public data class Edges(val top: Double? = null, val bottom: Double? = null)
+public data class CameraOptions(val center: LatLng? = null, val padding: Edges = Edges(), val surface: Surface? = null)
+public data class SourceState(val zoom: Double? = null, val error: ErrorKind? = null)
+public sealed interface Surface
+    public data object Detached : Surface
+    public data class Anchored(val value: LatLng) : Surface
+public data class MapStatus(val surface: Surface, val leader: MapLibreMap? = null)
+public data class NativeWindow(val window: Long, val display: Long? = null, val texture: UInt? = null, val canvas: WebObject? = null)
+public value class ImageId(/** The value that the type names. */ public val value: ULong)
+public data class FrameImages(val color: ImageId, val depth: ImageId? = null)
+public class Frame internal constructor(internal val handle: ObjectHandle)
+    public fun getImages(): FrameImages
+    public fun present(times: UInt): Unit
+    public fun discard(): Unit
+public class MapLibreMap internal constructor(internal val handle: ObjectHandle) : AutoCloseable
+    public constructor(surface: Surface) : this(NativeApi.mapNew(surface))
+    public fun jumpTo(options: CameraOptions = CameraOptions()): Unit
+    public fun pad(edges: Edges? = null, zooms: List<Double>? = null): Unit
+    public fun getCenter(): LatLng
+    public fun getZoom(): Double?
+    public fun getDebug(): DebugOverlays
+    public fun getSourceState(id: String): SourceState?
+    public fun getSurface(): Surface
+    public fun getCamera(): CameraOptions
+    public suspend fun readCamera(): CameraOptions
+    public fun getStatus(): MapStatus
+    public fun getLeader(): MapLibreMap?
+    public fun follow(leader: MapLibreMap? = null): Unit
+    public fun setWindow(window: NativeWindow): Unit
+    public fun getWindow(): NativeWindow
+    public fun acquireFrame(images: FrameImages): Frame?
+    override fun close(): Unit
+public object Values
+    public fun maxMaps(): UInt
+
+// Left out: the model's items that this binding has no form for, and why.
+// header_rules: the rules of a synchronous callback, which Kotlin gives as its callback instead
+// request_rules: the rules of a synchronous callback, which Kotlin gives as its callback instead
+// rewrite_rules: the rules of a synchronous callback, which Kotlin gives as its callback instead
+// map.set_center: no optional Prim(F64) parameter yet

@@ -1,0 +1,1037 @@
+// The public API of the Kotlin binding, from `binding-gen emit kotlin`: the
+// public declarations of its handwritten common runtime,
+// src/commonMain/kotlin, and of its generated common Kotlin, without their
+// bodies, in package org.maplibre.mln.
+
+// Wake.kt
+
+public class Wake
+    public val signals: Flow<Unit>
+
+// WebObject.kt
+
+public expect interface WebObject
+
+// Errors.kt
+
+public enum class ErrorKind
+    INVALID_ARGUMENT
+    INVALID_STATE
+    WRONG_THREAD
+    UNSUPPORTED
+    FAILED
+    CANCELLED
+    BUSY
+    TARGET_LOST
+    NOT_FOUND
+    ALREADY_EXISTS
+    STREAM_OVERFLOW
+public sealed interface MapLibreException
+    public val kind: ErrorKind
+public class InvalidArgumentException internal constructor(message: String) : IllegalArgumentException(message), MapLibreException
+    override val kind: ErrorKind get()
+public class InvalidStateException internal constructor(message: String) : IllegalStateException(message), MapLibreException
+    override val kind: ErrorKind get()
+public class WrongThreadException internal constructor(message: String) : IllegalStateException(message), MapLibreException
+    override val kind: ErrorKind get()
+public class UnsupportedException internal constructor(message: String) : UnsupportedOperationException(message), MapLibreException
+    override val kind: ErrorKind get()
+public open class FailedException internal constructor(message: String) : RuntimeException(message), MapLibreException
+    override open val kind: ErrorKind get()
+public class CancelledException internal constructor(message: String) : RuntimeException(message), MapLibreException
+    override val kind: ErrorKind get()
+public class BusyException internal constructor(message: String) : IllegalStateException(message), MapLibreException
+    override val kind: ErrorKind get()
+public class TargetLostException internal constructor(message: String) : RuntimeException(message), MapLibreException
+    override val kind: ErrorKind get()
+public class NotFoundException internal constructor(message: String) : NoSuchElementException(message), MapLibreException
+    override val kind: ErrorKind get()
+public class AlreadyExistsException internal constructor(message: String) : IllegalArgumentException(message), MapLibreException
+    override val kind: ErrorKind get()
+public class StreamOverflowException internal constructor(public val capacity: Int) : FailedException("The stream held $capacity items, its capacity, as its collector fell behind.")
+    override val kind: ErrorKind get()
+
+// Camera.kt
+
+public enum class CameraUpdateMode(internal val value: UInt)
+    JUMP(0u)
+    EASE(1u)
+    FLY(2u)
+public enum class CameraTransitionOutcome(internal val value: UInt)
+    COMPLETED(0u)
+    CANCELLED(1u)
+    CLOSED(2u)
+    REPLACED(3u)
+public data class CameraTransitionEnd(val outcome: CameraTransitionOutcome, val generation: ULong)
+public data class CameraQueryResult(val generation: ULong, val camera: Camera)
+
+// Gesture.kt
+
+public enum class MomentumDecayModel(internal val value: UInt)
+    FRICTION(0u)
+    CURVE(1u)
+public data class MomentumDecay(val model: MomentumDecayModel? = null, val halfLifeMs: Double? = null, val stopSpeed: Double? = null, val referenceSpeed: Double? = null, val durationMs: Double? = null, val durationExponent: Double? = null, val easing: UnitBezier? = null, val minSpeed: Double? = null, val maxSpeed: Double? = null, val maxDistance: Double? = null)
+public data class MomentumSnap(val spacing: Double? = null, val offset: Double? = null, val tolerance: Double? = null, val durationMs: Double? = null)
+public data class GestureNotch(val spacing: Double, val offset: Double, val kind: UInt)
+public enum class GestureAnchor(internal val value: UInt)
+    FOCAL_POINT(0u)
+    CAMERA_CENTER(1u)
+public data class GesturePanOptions(val enabled: Boolean? = null, val glides: Boolean? = null, val momentum: MomentumDecay? = null)
+public data class GestureAxisOptions(val enabled: Boolean? = null, val glides: Boolean? = null, val momentum: MomentumDecay? = null, val snaps: Boolean? = null, val snap: MomentumSnap? = null, val notches: List<GestureNotch>? = null)
+public data class GestureAxes(val pan: GesturePanOptions = GesturePanOptions(), val zoom: GestureAxisOptions = GestureAxisOptions(), val bearing: GestureAxisOptions = GestureAxisOptions(), val pitch: GestureAxisOptions = GestureAxisOptions())
+public data class GestureDragOptions(val pan: Boolean? = null, val rotateBearingPerPx: Double? = null, val rotatePitchPerPx: Double? = null, val rotateAnchor: GestureAnchor? = null)
+public data class GesturePinchOptions(val pan: Boolean? = null, val zoom: Boolean? = null, val rotate: Boolean? = null, val pitch: Boolean? = null, val rotateDuringZoom: Boolean? = null, val zoomAnchor: GestureAnchor? = null, val rotateAnchor: GestureAnchor? = null, val pitchPerPx: Double? = null)
+public data class GestureTapDragOptions(val enabled: Boolean? = null, val zoomPerPx: Double? = null, val anchor: GestureAnchor? = null)
+public data class GestureTapZoomOptions(val enabled: Boolean? = null, val zoomLevels: Double? = null, val anchor: GestureAnchor? = null)
+public data class GestureBoxZoomOptions(val enabled: Boolean? = null, val durationMs: Double? = null)
+public data class GestureDeltaOptions(val stepDurationMs: Double? = null, val maxStepZoom: Double? = null, val idleMs: Double? = null)
+public data class GestureBehaviorOptions(val drag: GestureDragOptions = GestureDragOptions(), val pinch: GesturePinchOptions = GesturePinchOptions(), val tapDrag: GestureTapDragOptions = GestureTapDragOptions(), val doubleTap: GestureTapZoomOptions = GestureTapZoomOptions(), val twoFingerTap: GestureTapZoomOptions = GestureTapZoomOptions(), val boxZoom: GestureBoxZoomOptions = GestureBoxZoomOptions(), val deltas: GestureDeltaOptions = GestureDeltaOptions())
+public data class GestureMetrics(val touchSlop: Double? = null, val pointerSlop: Double? = null, val doubleTapSlop: Double? = null, val doubleTapIntervalMs: Double? = null, val longPressMs: Double? = null, val pinchZoomThreshold: Double? = null, val pinchRotateThreshold: Double? = null, val pinchPitchSlop: Double? = null)
+public enum class PointerKind(internal val value: UInt)
+    MOUSE(0u)
+    TOUCH(1u)
+    PEN(2u)
+public enum class GestureDragAction(internal val value: UInt)
+    PAN(0u)
+    NONE(1u)
+    ROTATE(2u)
+    BOX_ZOOM(3u)
+    DEFER(4u)
+public value class GesturePointerFlags(/** The set's bits. */ public val bits: UInt)
+    public operator fun plus(other: GesturePointerFlags): GesturePointerFlags
+    public operator fun minus(other: GesturePointerFlags): GesturePointerFlags
+    public operator fun contains(other: GesturePointerFlags): Boolean
+    public companion object
+        public val NONE: GesturePointerFlags
+        public val ALLOW_PINCH: GesturePointerFlags
+        public val ALLOW_TAP_DRAG: GesturePointerFlags
+        public val ZOOM_OUT: GesturePointerFlags
+public value class GestureModes(/** The set's bits. */ public val bits: UInt)
+    public operator fun plus(other: GestureModes): GestureModes
+    public operator fun minus(other: GestureModes): GestureModes
+    public operator fun contains(other: GestureModes): Boolean
+    public companion object
+        public val NONE: GestureModes
+        public val ROTATE: GestureModes
+        public val BOX_ZOOM: GestureModes
+        public val ZOOM_OUT: GestureModes
+public data class GesturePointerDown(val id: UInt, val kind: PointerKind, val position: ScreenPoint, val dragAction: GestureDragAction, val flags: GesturePointerFlags)
+public data class GesturePointer(val id: UInt, val position: ScreenPoint)
+public data class GestureDelta(val anchor: ScreenPoint? = null, val discrete: Boolean, val pan: ScreenPoint, val zoom: Double, val bearing: Double, val pitch: Double)
+public data class GestureFling(val anchor: ScreenPoint? = null, val pan: ScreenPoint, val zoom: Double, val bearing: Double, val pitch: Double)
+public data class GestureDeltaEnd(val fling: GestureFling? = null)
+public data class GestureDragDecision(val id: UInt, val dragAction: GestureDragAction)
+public data class GestureConfirmTap(val id: UInt)
+public sealed interface GestureInput
+    public data class PointerDown(val value: GesturePointerDown) : GestureInput
+    public data class PointerMove(val value: GesturePointer) : GestureInput
+    public data class PointerUp(val value: GesturePointer) : GestureInput
+    public data class PointerCancel(val value: GesturePointer) : GestureInput
+    public data class Modes(val value: GestureModes) : GestureInput
+    public data class Delta(val value: GestureDelta) : GestureInput
+    public data class DeltaEnd(val value: GestureDeltaEnd) : GestureInput
+    public data object DeltaCancel : GestureInput
+    public data class DragDecision(val value: GestureDragDecision) : GestureInput
+    public data class ConfirmTap(val value: GestureConfirmTap) : GestureInput
+public data class GestureTap(val id: UInt, val position: ScreenPoint)
+public enum class GestureAxis(internal val value: UInt)
+    ZOOM(0u)
+    BEARING(1u)
+    PITCH(2u)
+public data class GestureNotchEvent(val axis: GestureAxis, val kind: UInt, val value: Double)
+public data class GestureDragPending(val id: UInt, val origin: ScreenPoint, val position: ScreenPoint)
+public sealed interface GestureEvent
+    public data class Tap(val value: GestureTap) : GestureEvent
+    public data class DoubleTap(val value: GestureTap) : GestureEvent
+    public data class TwoFingerTap(val value: GestureTap) : GestureEvent
+    public data class Notch(val value: GestureNotchEvent) : GestureEvent
+    public data class LongPress(val value: GestureTap) : GestureEvent
+    public data class SingleTap(val value: GestureTap) : GestureEvent
+    public data class DragPending(val value: GestureDragPending) : GestureEvent
+public enum class GestureNextTick(internal val value: UInt)
+    NONE(0u)
+    FRAME(1u)
+    AT(2u)
+public data class GestureResult(val handled: Boolean, val nextTick: GestureNextTick, val nextTickMs: Double, val boxZoom: ScreenBox? = null, val events: List<GestureEvent>, val pointerGestureActive: Boolean)
+public class GestureRecognizer internal constructor(internal val handle: ObjectHandle) : AutoCloseable
+    public fun setOptions(axes: GestureAxes = GestureAxes(), gestures: GestureBehaviorOptions = GestureBehaviorOptions(), metrics: GestureMetrics = GestureMetrics()): Unit
+    public fun handleInput(gestureInput: GestureInput, timeMs: Double): GestureResult
+    public fun tick(timeMs: Double): GestureResult
+    override fun close(): Unit
+public object Gesture
+    public const val GESTURE_RESULT_EVENT_CAPACITY: UInt
+
+// GpuDevice.kt
+
+public class GpuDevice internal constructor(internal val handle: ObjectHandle) : AutoCloseable
+    public fun getCapabilities(): GpuDeviceCapabilities
+    public fun getVulkanContext(): VulkanDeviceContext
+    public fun getD3d12Context(): D3d12DeviceContext
+    override fun close(): Unit
+    public companion object
+        public fun create(backend: RenderBackend? = null, adapterIndex: UInt? = null, adapterUuid: ByteArray = ByteArray(0), adapterLuid: ByteArray = ByteArray(0), openGLClientApi: OpenGLClientApi? = null, openGLSingleContext: Boolean? = null, queueLock: QueueLockCallback? = null): GpuDevice
+        public fun wrap(descriptor: GpuDeviceDescriptor, queueLock: QueueLockCallback? = null): GpuDevice
+public data class VulkanContextDescriptor(val instance: Long, val physicalDevice: Long, val device: Long, val graphicsQueue: Long, val graphicsQueueFamilyIndex: UInt, val getInstanceProcAddr: Long? = null, val getDeviceProcAddr: Long? = null)
+public data class VulkanDeviceDescriptor(val context: VulkanContextDescriptor, val enabledExtensions: List<String>)
+public data class MetalDeviceDescriptor(val device: Long, val commandQueue: Long? = null)
+public data class D3d12DeviceDescriptor(val device: Long, val commandQueue: Long)
+public data class WebGpuContextDescriptor(val device: WebObject)
+public sealed interface GpuDeviceDescriptor
+    public data class Vulkan(val value: VulkanDeviceDescriptor) : GpuDeviceDescriptor
+    public data class Metal(val value: MetalDeviceDescriptor) : GpuDeviceDescriptor
+    public data class D3d12(val value: D3d12DeviceDescriptor) : GpuDeviceDescriptor
+    public data class Wgl(val value: WglContextDescriptor) : GpuDeviceDescriptor
+    public data class Egl(val value: EglContextDescriptor) : GpuDeviceDescriptor
+    public data class WebGL(val value: WebGLContextDescriptor) : GpuDeviceDescriptor
+    public data class WebGpu(val value: WebGpuContextDescriptor) : GpuDeviceDescriptor
+public data class VulkanDeviceContext(val context: VulkanContextDescriptor)
+public data class D3d12DeviceContext(val device: Long, val commandQueue: Long)
+public data class GpuDeviceCapabilities(val backend: RenderBackend, val targetKinds: RenderTargetKinds, val exportKinds: GpuExportKinds, val syncKinds: GpuSyncKinds, val depthStencilFormats: DepthStencilFormats, val depthExportKinds: GpuExportKinds)
+
+// Logging.kt
+
+public enum class LogSeverity(internal val value: UInt)
+    INFO(1u)
+    WARNING(2u)
+    ERROR(3u)
+public value class LogSeverities(/** The set's bits. */ public val bits: UInt)
+    public operator fun plus(other: LogSeverities): LogSeverities
+    public operator fun minus(other: LogSeverities): LogSeverities
+    public operator fun contains(other: LogSeverities): Boolean
+    public companion object
+        public val NONE: LogSeverities
+        public val INFO: LogSeverities
+        public val WARNING: LogSeverities
+        public val ERROR: LogSeverities
+        public val DEFAULT: LogSeverities
+        public val ALL: LogSeverities
+public enum class LogEvent(internal val value: UInt)
+    GENERAL(0u)
+    SETUP(1u)
+    PARSE_STYLE(3u)
+    PARSE_TILE(4u)
+    RENDER(5u)
+    STYLE(6u)
+    DATABASE(7u)
+    HTTP_REQUEST(8u)
+    SPRITE(9u)
+    IMAGE(10u)
+    GRAPHICS_BACKEND(11u)
+    CRASH(14u)
+    GLYPH(15u)
+    TIMING(16u)
+public data class LogMessage(val severity: LogSeverity, val event: LogEvent, val code: Long? = null, val message: String)
+public object Logging
+    public fun messages(platformSeverities: LogSeverities): Flow<LogMessage>
+    public fun clearCallback(): Unit
+    public fun setAsyncSeverityMask(mask: LogSeverities): Unit
+
+// MapLibreMap.kt
+
+public data class OfflineTilePyramidRegionDefinition(val styleUrl: String, val bounds: LatLngBounds, val minZoom: Double, val maxZoom: Double, val pixelRatio: Float, val includeIdeographs: Boolean)
+public data class OfflineGeometryRegionDefinition(val styleUrl: String, val geometry: JsonElement, val minZoom: Double, val maxZoom: Double, val pixelRatio: Float, val includeIdeographs: Boolean)
+public sealed interface OfflineRegionDefinition
+    public data class TilePyramid(val value: OfflineTilePyramidRegionDefinition) : OfflineRegionDefinition
+    public data class Geometry(val value: OfflineGeometryRegionDefinition) : OfflineRegionDefinition
+public data class OfflineRegionInfo(val id: OfflineRegionId, val definition: OfflineRegionDefinition, val metadata: ByteArray)
+public data class OfflineRegionExpiry(val staleAfterUnixMs: Long? = null, val usableOfflineUntilUnixMs: Long? = null, val staleResourceCount: ULong, val unusableResourceCount: ULong)
+public data class LogicalSize(val width: UInt, val height: UInt)
+public data class LatLng(val latitude: Double, val longitude: Double)
+public data class LogicalExtent(val width: UInt, val height: UInt, val scaleFactor: Double)
+public data class ScreenPoint(val x: Double, val y: Double)
+public data class ScreenBox(val min: ScreenPoint, val max: ScreenPoint)
+public data class EdgeInsets(val top: Double, val left: Double, val bottom: Double, val right: Double)
+public data class LatLngBounds(val southwest: LatLng, val northeast: LatLng)
+public data class Vec3(val x: Double, val y: Double, val z: Double)
+public data class Vec4(val x: Double, val y: Double, val z: Double, val w: Double)
+public data class Mat4(val x: Vec4, val y: Vec4, val z: Vec4, val w: Vec4)
+public data class Quaternion(val x: Double, val y: Double, val z: Double, val w: Double)
+public data class UnitBezier(val x1: Double, val y1: Double, val x2: Double, val y2: Double)
+public data class Camera(val center: LatLng, val centerAltitude: Double, val padding: EdgeInsets, val zoom: Double, val bearing: Double, val pitch: Double, val roll: Double, val fieldOfView: Double)
+public data class CameraOptions(val center: LatLng? = null, val centerAltitude: Double? = null, val padding: EdgeInsets? = null, val anchor: ScreenPoint? = null, val zoom: Double? = null, val bearing: Double? = null, val pitch: Double? = null, val roll: Double? = null, val fieldOfView: Double? = null)
+public enum class NorthOrientation(internal val value: UInt)
+    UP(0u)
+    RIGHT(1u)
+    DOWN(2u)
+    LEFT(3u)
+public enum class ConstrainMode(internal val value: UInt)
+    NONE(0u)
+    HEIGHT_ONLY(1u)
+    WIDTH_AND_HEIGHT(2u)
+    SCREEN(3u)
+public data class MapViewport(val northOrientation: NorthOrientation, val constrainMode: ConstrainMode, val frustumOffset: EdgeInsets, val centerClampedToGround: Boolean, val globeFreeBearing: Boolean)
+public data class ProjectionMode(val axonometric: Boolean, val xSkew: Double, val ySkew: Double)
+public enum class ProjectionType(internal val value: UInt)
+    MERCATOR(0u)
+    VERTICAL_PERSPECTIVE(1u)
+    GLOBE(2u)
+public data class ProjectionDefinition(val from: ProjectionType, val to: ProjectionType, val transition: Double)
+public data class MapView(val camera: Camera, val extent: LogicalExtent, val projectionMode: ProjectionMode, val viewport: MapViewport, val projection: ProjectionDefinition)
+public enum class ClipDepthRange(internal val value: UInt)
+    ZERO_TO_ONE(1u)
+    NEGATIVE_ONE_TO_ONE(2u)
+public data class FrameProjection(val matrix: Mat4, val clipDepthRange: ClipDepthRange, val nearDistance: Double, val farDistance: Double, val farDepth: Double, val globe: Boolean)
+public enum class MapMode(internal val value: UInt)
+    CONTINUOUS(0u)
+    STATIC(1u)
+    TILE(2u)
+public enum class TerrainSkirtLength(internal val value: UInt)
+    AUTO(0u)
+    NONE(1u)
+public data class MapUpdate(val generation: ULong, val renderUpdateGeneration: ULong)
+public class MapLibreMap internal constructor(internal val handle: ObjectHandle) : AutoCloseable
+    public suspend fun dumpDebugLogs(): MapUpdate
+    public suspend fun setViewportOptions(northOrientation: NorthOrientation? = null, constrainMode: ConstrainMode? = null, frustumOffset: EdgeInsets? = null, centerClampedToGround: Boolean? = null, globeFreeBearing: Boolean? = null): MapUpdate
+    public suspend fun setTileOptions(prefetchZoomDelta: UInt? = null, lodMinRadius: Double? = null, lodScale: Double? = null, lodPitchThreshold: Double? = null, lodZoomShift: Double? = null, lodMode: TileLodMode? = null): MapUpdate
+    public suspend fun updateCamera(mode: CameraUpdateMode, options: CameraOptions = CameraOptions(), durationMs: Double? = null, velocity: Double? = null, minZoom: Double? = null, maxDurationMs: Double? = null, easing: UnitBezier? = null, transitionId: ULong? = null): CameraTransitionEnd
+    public suspend fun applyCameraDelta(offset: ScreenPoint? = null, scale: Double? = null, bearing: Double? = null, pitch: Double? = null, anchor: ScreenPoint? = null, durationMs: Double? = null, velocity: Double? = null, minZoom: Double? = null, maxDurationMs: Double? = null, easing: UnitBezier? = null, transitionId: ULong? = null): CameraTransitionEnd
+    public suspend fun cancelCameraTransitions(): MapUpdate
+    public suspend fun cancelCameraTransitionsWithId(transitionId: ULong): MapUpdate
+    public suspend fun getCamera(): CameraQueryResult
+    public suspend fun cameraForLatLngBounds(bounds: LatLngBounds, margin: EdgeInsets? = null, padding: EdgeInsets? = null, bearing: Double? = null, pitch: Double? = null, maxZoom: Double? = null): CameraOptions
+    public suspend fun cameraForLatLngs(coordinates: List<LatLng>, margin: EdgeInsets? = null, padding: EdgeInsets? = null, bearing: Double? = null, pitch: Double? = null, maxZoom: Double? = null): CameraOptions
+    public suspend fun cameraForGeometry(geometry: JsonElement, margin: EdgeInsets? = null, padding: EdgeInsets? = null, bearing: Double? = null, pitch: Double? = null, maxZoom: Double? = null): CameraOptions
+    public suspend fun fitCameraToLatLngBounds(bounds: LatLngBounds, mode: CameraUpdateMode, margin: EdgeInsets? = null, padding: EdgeInsets? = null, bearing: Double? = null, pitch: Double? = null, maxZoom: Double? = null, durationMs: Double? = null, velocity: Double? = null, minZoom: Double? = null, maxDurationMs: Double? = null, easing: UnitBezier? = null, transitionId: ULong? = null): CameraTransitionEnd
+    public suspend fun fitCameraToLatLngs(coordinates: List<LatLng>, mode: CameraUpdateMode, margin: EdgeInsets? = null, padding: EdgeInsets? = null, bearing: Double? = null, pitch: Double? = null, maxZoom: Double? = null, durationMs: Double? = null, velocity: Double? = null, minZoom: Double? = null, maxDurationMs: Double? = null, easing: UnitBezier? = null, transitionId: ULong? = null): CameraTransitionEnd
+    public suspend fun fitCameraToGeometry(geometry: JsonElement, mode: CameraUpdateMode, margin: EdgeInsets? = null, padding: EdgeInsets? = null, bearing: Double? = null, pitch: Double? = null, maxZoom: Double? = null, durationMs: Double? = null, velocity: Double? = null, minZoom: Double? = null, maxDurationMs: Double? = null, easing: UnitBezier? = null, transitionId: ULong? = null): CameraTransitionEnd
+    public suspend fun latLngBoundsForCamera(options: CameraOptions = CameraOptions()): LatLngBounds
+    public suspend fun setBounds(bounds: LatLngBounds? = null, minZoom: Double? = null, maxZoom: Double? = null, minPitch: Double? = null, maxPitch: Double? = null, unbounded: Boolean? = null): MapUpdate
+    public suspend fun setFreeCameraOptions(position: Vec3? = null, orientation: Quaternion? = null): MapUpdate
+    public suspend fun setProjectionMode(axonometric: Boolean? = null, xSkew: Double? = null, ySkew: Double? = null): MapUpdate
+    public fun createGestureRecognizer(axes: GestureAxes = GestureAxes(), gestures: GestureBehaviorOptions = GestureBehaviorOptions(), metrics: GestureMetrics = GestureMetrics()): GestureRecognizer
+    public suspend fun release(): Unit
+    override fun close(): Unit
+    public fun getSnapshot(): MapSnapshot
+    public suspend fun resize(extent: LogicalExtent): MapUpdate
+    public suspend fun requestRepaint(): MapUpdate
+    public suspend fun beginCommandGroup(): MapUpdate
+    public suspend fun endCommandGroup(): MapUpdate
+    public suspend fun setFeatureState(selector: FeatureStateSelector, state: JsonElement): MapUpdate
+    public suspend fun getFeatureState(selector: FeatureStateSelector): JsonElement
+    public suspend fun removeFeatureState(selector: FeatureStateSelector): MapUpdate
+    public suspend fun requestStillImage(): Unit
+    public suspend fun setStyleUrl(url: String): MapUpdate
+    public suspend fun setStyleJson(json: JsonElement): MapUpdate
+    public suspend fun getLoadedStyleJson(): JsonElement
+    public suspend fun getStyleUrl(): String
+    public suspend fun setEvents(events: RuntimeEvents): MapUpdate
+    public suspend fun invalidateSourceTile(sourceId: String, tileId: CanonicalTileId): MapUpdate
+    public suspend fun invalidateSourceRegion(sourceId: String, bounds: LatLngBounds): MapUpdate
+    public suspend fun clearSourceTiles(sourceId: String): MapUpdate
+    public suspend fun attach(target: RenderTarget, device: GpuDevice? = null, driver: RenderDriverKind, producerSyncKinds: GpuSyncKinds, frameWake: Wake? = null, redrawWake: Wake? = null, driverWorkWake: Wake? = null, keepDepth: Boolean): RenderSession
+    public suspend fun setGlobalStateProperty(propertyName: String, propertyValue: JsonElement): MapUpdate
+    public suspend fun getGlobalState(): JsonElement
+    public suspend fun addStyleSourceJson(sourceId: String, sourceJson: JsonElement): MapUpdate
+    public suspend fun removeStyleSource(sourceId: String): MapUpdate
+    public suspend fun getStyleSource(sourceId: String): StyleSourceInfo?
+    public suspend fun setStyleSourceVolatile(sourceId: String, isVolatile: Boolean): MapUpdate
+    public suspend fun listStyleSources(): List<StyleSourceInfo>
+    public suspend fun addGeoJsonSource(sourceId: String, minZoom: Double? = null, maxZoom: Double? = null, tolerance: Double? = null, clusterMaxZoom: Double? = null, clusterProperties: JsonElement = JsonNull, buffer: UInt? = null, clusterRadius: UInt? = null, clusterMinPoints: ULong? = null, lineMetrics: Boolean? = null, cluster: Boolean? = null, attribution: String? = null): MapUpdate
+    public suspend fun setGeoJsonSourceUrl(sourceId: String, url: String): MapUpdate
+    public suspend fun setGeoJsonSourceData(sourceId: String, data: JsonElement): MapUpdate
+    public suspend fun setGeoJsonSourceSynchronousTiling(sourceId: String, enabled: Boolean): MapUpdate
+    public suspend fun setStyleImage(imageId: String, image: PremultipliedRgba8Image, stretchX: List<ImageStretch> = emptyList(), stretchY: List<ImageStretch> = emptyList(), content: ImageContent? = null, textFitWidth: StyleImageTextFit? = null, textFitHeight: StyleImageTextFit? = null, pixelRatio: Float? = null, sdf: Boolean? = null, keepUnused: Boolean? = null): MapUpdate
+    public suspend fun removeStyleImage(imageId: String): MapUpdate
+    public suspend fun getStyleImage(imageId: String): StyleImageInfo?
+    public suspend fun addImageSourceImage(sourceId: String, coordinates: List<LatLng>, image: PremultipliedRgba8Image): MapUpdate
+    public suspend fun setImageSourceUrl(sourceId: String, url: String): MapUpdate
+    public suspend fun setImageSourceImage(sourceId: String, image: PremultipliedRgba8Image): MapUpdate
+    public suspend fun setImageSourceCoordinates(sourceId: String, coordinates: List<LatLng>): MapUpdate
+    public suspend fun getImageSourceCoordinates(sourceId: String): List<LatLng>
+    public suspend fun addStyleLayerJson(layerJson: JsonElement, beforeLayerId: String? = null): MapUpdate
+    public suspend fun removeStyleLayer(layerId: String): MapUpdate
+    public suspend fun getStyleLayer(layerId: String): StyleLayerInfo?
+    public suspend fun listStyleLayers(): List<StyleLayerInfo>
+    public suspend fun moveStyleLayer(layerId: String, beforeLayerId: String? = null): MapUpdate
+    public suspend fun getStyleLayerJson(layerId: String): JsonElement
+    public suspend fun setStyleRootProperty(propertyName: String, propertyValue: JsonElement): MapUpdate
+    public suspend fun getStyleRootProperty(propertyName: String): JsonElement
+    public suspend fun setStyleTransitionOptions(options: StyleTransitionOptions = StyleTransitionOptions()): MapUpdate
+    public suspend fun getStyleTransitionOptions(): StyleTransitionOptions
+    public suspend fun setStyleLayerProperty(layerId: String, propertyName: String, propertyValue: JsonElement): MapUpdate
+    public suspend fun getStyleLayerProperty(layerId: String, propertyName: String): JsonElement
+    public suspend fun invalidateExpressionFunctions(functionNames: List<String>): MapUpdate
+public enum class TileLodMode(internal val value: UInt)
+    DEFAULT(0u)
+    DISTANCE(1u)
+public data class MapTileSettings(val prefetchZoomDelta: UInt, val lodMinRadius: Double, val lodScale: Double, val lodPitchThreshold: Double, val lodZoomShift: Double, val lodMode: TileLodMode)
+public data class CameraBounds(val bounds: LatLngBounds, val unbounded: Boolean, val minZoom: Double, val maxZoom: Double, val minPitch: Double, val maxPitch: Double)
+public data class FreeCamera(val position: Vec3, val orientation: Quaternion)
+public data class MapSnapshot(val generation: ULong, val fullyLoaded: Boolean, val gestureInProgress: Boolean, val transitionInProgress: Boolean, val eventMask: RuntimeEvents, val latestRenderUpdateGeneration: ULong, val tile: MapTileSettings, val bounds: CameraBounds, val freeCamera: FreeCamera, val view: MapView, val globeRendering: Boolean)
+public sealed interface FeatureId
+    public data class String(val value: kotlin.String) : FeatureId
+    public data class UnsignedInteger(val value: ULong) : FeatureId
+    public data class SignedInteger(val value: Long) : FeatureId
+    public data class Number(val value: Double) : FeatureId
+public data class FeatureStateSelector(val sourceId: String, val sourceLayerId: String? = null, val featureId: FeatureId? = null, val stateKey: String? = null)
+
+// PluginSource.kt
+
+public enum class PluginTileScheme(internal val value: UInt)
+    XYZ(0u)
+    TMS(1u)
+public enum class PluginTileNecessity(internal val value: UInt)
+    REQUIRED(0u)
+    OPTIONAL(1u)
+public data class PluginGeometrySourceOptions(val buffer: UInt? = null, val tolerance: Double? = null, val clip: Boolean? = null, val wrap: Boolean? = null)
+public data class PluginRasterDemSourceOptions(val encoding: StyleRasterDemEncoding? = null)
+public sealed interface PluginSourceKindOptions
+    public data class Geometry(val value: PluginGeometrySourceOptions) : PluginSourceKindOptions
+    public data object Raster : PluginSourceKindOptions
+    public data class RasterDem(val value: PluginRasterDemSourceOptions) : PluginSourceKindOptions
+public data class PluginTileFetchInfo(val sourceId: String, val optionsJson: JsonElement, val tileId: CanonicalTileId, val necessity: PluginTileNecessity, val projectionName: String, val tileBounds: CrsBounds)
+public data class PluginTileTimes(val modifiedUnixMs: Long? = null, val expiresUnixMs: Long? = null)
+public data class PluginTileJson(val json: JsonElement, val times: PluginTileTimes)
+public data class PluginTileBytes(val bytes: ByteArray, val times: PluginTileTimes)
+public data class PluginTileError(val message: String, val retrying: Boolean)
+public sealed interface PluginTileResponse
+    public data class GeoJson(val value: PluginTileJson) : PluginTileResponse
+    public data class Mvt(val value: PluginTileBytes) : PluginTileResponse
+    public data class Mlt(val value: PluginTileBytes) : PluginTileResponse
+    public data class EncodedImage(val value: PluginTileBytes) : PluginTileResponse
+    public data class Empty(val value: PluginTileTimes) : PluginTileResponse
+    public data object Missing : PluginTileResponse
+    public data class Error(val value: PluginTileError) : PluginTileResponse
+public class TileRequest internal constructor(internal val handle: ObjectHandle) : AutoCloseable
+    public fun deliver(response: PluginTileResponse): Unit
+    public suspend fun waitForCancellation(): Boolean
+    override fun close(): Unit
+public data class TileRequested(val info: PluginTileFetchInfo, val request: TileRequest)
+
+// Projection.kt
+
+public data class ProjectedMeters(val northing: Double, val easting: Double)
+public data class CrsPoint(val x: Double, val y: Double)
+public data class CrsBounds(val min: CrsPoint, val max: CrsPoint)
+public class MapProjection internal constructor(internal val handle: ObjectHandle) : AutoCloseable
+    public constructor(forMap: MapLibreMap, view: MapView? = null) : this(NativeApi.mapProjectionCreate(forMap, view))
+    public fun getCamera(): Camera
+    public fun setCamera(options: CameraOptions = CameraOptions()): Unit
+    public fun pixelForLatLng(coordinate: LatLng): ScreenPoint
+    public fun isLocationOccluded(coordinate: LatLng): Boolean
+    public fun latLngForPixel(point: ScreenPoint): LatLng
+    public fun latLngForPixelUnwrapped(point: ScreenPoint): LatLng
+    public fun pixelsForLatLngs(coordinates: List<LatLng>): List<ScreenPoint>
+    public fun latLngsForPixels(points: List<ScreenPoint>): List<LatLng>
+    public fun latLngsForPixelsUnwrapped(points: List<ScreenPoint>): List<LatLng>
+    public fun getTerrainElevation(coordinate: LatLng): Double?
+    public fun metersPerPixelAtLatitude(latitude: Double): Double
+    override fun close(): Unit
+public object Projection
+    public fun projectLatLng(coordinate: LatLng): ProjectedMeters
+    public fun unprojectMeters(meters: ProjectedMeters): LatLng
+
+// Query.kt
+
+public data class ScreenLineString(val points: List<ScreenPoint>)
+public sealed interface RenderedQueryGeometry
+    public data class Point(val value: ScreenPoint) : RenderedQueryGeometry
+    public data class Box(val value: ScreenBox) : RenderedQueryGeometry
+    public data class LineString(val value: ScreenLineString) : RenderedQueryGeometry
+public data class RenderedFeature(val feature: JsonElement, val layerId: String, val sourceId: String, val sourceLayerId: String? = null, val state: JsonElement = JsonNull)
+public data class SourceFeature(val feature: JsonElement, val sourceLayerId: String? = null)
+
+// Registry.kt
+
+public class Registry internal constructor(internal val handle: ObjectHandle) : AutoCloseable
+    override fun close(): Unit
+public class RegistryBuilder internal constructor(internal val handle: ObjectHandle) : AutoCloseable
+    public fun tileRequests(name: String, kind: PluginSourceKindOptions, minZoom: Double? = null, maxZoom: Double? = null, tileSize: UInt? = null, scheme: PluginTileScheme? = null, bounds: LatLngBounds? = null, attribution: String? = null, fetchesOptional: Boolean? = null): Flow<TileRequested>
+    public constructor() : this(NativeApi.registryBuilderCreate())
+    public fun registerBuiltins(): Unit
+    public fun build(): Registry
+    public fun loadPlugin(plugin: PluginModule): Unit
+    override fun close(): Unit
+public sealed interface PluginModule
+    public data class LibraryPath(val value: PluginLibraryPathModule) : PluginModule
+    public data class EntryPoint(val value: PluginEntryPointModule) : PluginModule
+    public data class WebModule(val value: PluginWebModule) : PluginModule
+public data class PluginLibraryPathModule(val path: String, val symbol: String? = null, val config: ByteArray)
+public data class PluginEntryPointModule(val entry: Long, val userData: Long? = null, val config: ByteArray)
+public data class PluginWebModule(val module: WebObject, val config: ByteArray)
+
+// RenderSession.kt
+
+public class RenderSession internal constructor(internal val handle: ObjectHandle) : AutoCloseable
+    public suspend fun queryRenderedFeatures(geometry: RenderedQueryGeometry, layerIds: List<String> = emptyList(), filter: JsonElement = JsonNull): List<RenderedFeature>
+    public suspend fun querySourceFeatures(sourceId: String, sourceLayerIds: List<String> = emptyList(), filter: JsonElement = JsonNull): List<SourceFeature>
+    public suspend fun getClusterChildren(sourceId: String, clusterId: UInt): JsonElement
+    public suspend fun getClusterLeaves(sourceId: String, clusterId: UInt, limit: UInt, offset: UInt): JsonElement
+    public suspend fun getClusterExpansionZoom(sourceId: String, clusterId: UInt): UInt
+    public suspend fun detach(): Unit
+    public suspend fun release(): Unit
+    override fun close(): Unit
+    public suspend fun setTarget(target: RenderTarget): GpuSync?
+    public fun serviceDriverWork(): Unit
+    public fun abandon(): RenderAbandonResult
+    public fun getCapabilities(): RenderSessionCapabilities
+    public fun getSnapshot(): RenderSessionSnapshot
+    public fun getFailure(): String
+    public fun demandFrame(demand: FrameDemand): Unit
+    public fun setFramePacing(maximumFramesPerSecond: UInt? = null, view: Long? = null): Unit
+    public fun stopFramePacing(): Unit
+    public fun drainFrameResults(): List<RenderFrameResult>
+    public suspend fun resize(extent: LogicalExtent): MapUpdate
+    public suspend fun releaseTarget(): GpuSync?
+    public suspend fun barrier(): Unit
+    public suspend fun reduceMemoryUse(): Unit
+    public suspend fun clearData(): Unit
+    public suspend fun dumpDebugLogs(): Unit
+    public fun acquireFrame(): AcquiredFrame?
+    public suspend fun readTexture(): PremultipliedRgba8Image
+    public companion object
+        public const val FRAME_DEMAND_TOKEN_STILL_IMAGE: ULong
+        public const val FRAME_DEMAND_TOKEN_PACED: ULong
+public enum class RenderAbandonDisposition(internal val value: UInt)
+    CLEAN(0u)
+    QUARANTINED(1u)
+public data class RenderAbandonResult(val disposition: RenderAbandonDisposition, val quarantinedResourceCount: UInt)
+public enum class RenderSessionState(internal val value: UInt)
+    ATTACHING(1u)
+    ATTACHED(2u)
+    DETACHING(3u)
+    DETACHED(4u)
+    FAILED(5u)
+    ABANDONED(6u)
+public value class FrameDemandFlags(/** The set's bits. */ public val bits: UInt)
+    public operator fun plus(other: FrameDemandFlags): FrameDemandFlags
+    public operator fun minus(other: FrameDemandFlags): FrameDemandFlags
+    public operator fun contains(other: FrameDemandFlags): Boolean
+    public companion object
+        public val NONE: FrameDemandFlags
+        public val FORCE: FrameDemandFlags
+        public val WAIT_FOR_UPDATE: FrameDemandFlags
+public data class FrameDemand(val flags: FrameDemandFlags, val token: ULong)
+public enum class RenderResult(internal val value: UInt)
+    RENDERED(0u)
+    NO_UPDATE(1u)
+    TARGET_NOT_READY(2u)
+    SUPERSEDED(3u)
+    FAILED(4u)
+public data class RenderFrameResult(val disposition: RenderResult, val token: ULong, val mapUpdateGeneration: ULong, val generation: ULong, val frameGeneration: ULong, val needsRepaint: Boolean, val view: MapView? = null, val frameProjection: FrameProjection? = null, val mode: RenderMode)
+public data class RenderSessionSnapshot(val state: RenderSessionState, val extent: LogicalExtent, val generation: ULong, val frameGeneration: ULong, val acquiredFrameCount: UInt, val failure: ErrorKind? = null, val hasTarget: Boolean)
+public class AcquiredFrame internal constructor(internal val handle: ObjectHandle)
+    public fun getResult(): RenderFrameResult
+    public fun getProducerSync(): GpuSync
+    public fun release(consumerCompletion: GpuSync): Unit
+    public fun discard(): Unit
+    public fun viewBegin(): AcquiredFrameView
+    public fun getInfo(): AcquiredFrameInfo
+    public fun getMetalTexture(): MetalTextureFrame
+    public fun getVulkanTexture(): VulkanTextureFrame
+    public fun getOpenGLTexture(): OpenGLTextureFrame
+    public fun getWebGLTexture(): WebGLTextureFrame
+    public fun getWebGpuTexture(): WebGpuTextureFrame
+    public fun getIOSurface(): IOSurfaceFrame
+    public fun getDmaBuf(): DmaBufFrame
+    public fun getAndroidHardwareBuffer(): AndroidHardwareBufferFrame
+    public fun getD3d12Texture(): D3d12TextureFrame
+    public fun getDxgiSharedTexture(): DxgiSharedTextureFrame
+    public fun getOpaqueFd(): OpaqueFdFrame
+public class AcquiredFrameView internal constructor(internal val handle: ObjectHandle) : AutoCloseable
+    override fun close(): Unit
+
+// RenderTarget.kt
+
+public value class VulkanNonDispatchableHandle(/** The value that the type names. */ public val value: ULong)
+public data class PhysicalSize(val width: UInt, val height: UInt)
+public enum class RenderBackend(internal val value: UInt)
+    METAL(1u)
+    VULKAN(2u)
+    OPEN_GL(3u)
+    WEB_GPU(4u)
+    D3D12(5u)
+public value class RenderBackends(/** The set's bits. */ public val bits: UInt)
+    public operator fun plus(other: RenderBackends): RenderBackends
+    public operator fun minus(other: RenderBackends): RenderBackends
+    public operator fun contains(other: RenderBackends): Boolean
+    public companion object
+        public val NONE: RenderBackends
+        public val METAL: RenderBackends
+        public val VULKAN: RenderBackends
+        public val OPEN_GL: RenderBackends
+        public val WEB_GPU: RenderBackends
+        public val D3D12: RenderBackends
+public enum class RenderDriverKind(internal val value: UInt)
+    CORE_WORKER(1u)
+    CALLER_GRAPHICS_THREAD(2u)
+public value class RenderSessionCapabilityFlags(/** The set's bits. */ public val bits: UInt)
+    public operator fun plus(other: RenderSessionCapabilityFlags): RenderSessionCapabilityFlags
+    public operator fun minus(other: RenderSessionCapabilityFlags): RenderSessionCapabilityFlags
+    public operator fun contains(other: RenderSessionCapabilityFlags): Boolean
+    public companion object
+        public val NONE: RenderSessionCapabilityFlags
+        public val FRAME_ACQUISITION: RenderSessionCapabilityFlags
+        public val READBACK: RenderSessionCapabilityFlags
+        public val PRESENTATION: RenderSessionCapabilityFlags
+public enum class GpuSyncKind(internal val value: UInt)
+    CPU_COMPLETE(0u)
+    OPEN_GL_FENCE(1u)
+    QUEUE_ORDER(2u)
+    VULKAN_TIMELINE_SEMAPHORE(3u)
+    SYNC_FD(4u)
+    METAL_SHARED_EVENT(5u)
+    D3D12_FENCE(6u)
+public value class GpuSyncKinds(/** The set's bits. */ public val bits: UInt)
+    public operator fun plus(other: GpuSyncKinds): GpuSyncKinds
+    public operator fun minus(other: GpuSyncKinds): GpuSyncKinds
+    public operator fun contains(other: GpuSyncKinds): Boolean
+    public companion object
+        public val NONE: GpuSyncKinds
+        public val CPU_COMPLETE: GpuSyncKinds
+        public val OPEN_GL_FENCE: GpuSyncKinds
+        public val QUEUE_ORDER: GpuSyncKinds
+        public val VULKAN_TIMELINE_SEMAPHORE: GpuSyncKinds
+        public val SYNC_FD: GpuSyncKinds
+        public val METAL_SHARED_EVENT: GpuSyncKinds
+        public val D3D12_FENCE: GpuSyncKinds
+public data class RenderSessionCapabilities(val driver: RenderDriverKind, val textureRingDepth: UInt, val flags: RenderSessionCapabilityFlags, val producerSyncKind: GpuSyncKind, val consumerSyncKinds: GpuSyncKinds, val exportKind: GpuExportKind)
+public data class GpuSync(val kind: GpuSyncKind, val handle: ULong, val value: ULong)
+public value class DepthStencilFormats(/** The set's bits. */ public val bits: UInt)
+    public operator fun plus(other: DepthStencilFormats): DepthStencilFormats
+    public operator fun minus(other: DepthStencilFormats): DepthStencilFormats
+    public operator fun contains(other: DepthStencilFormats): Boolean
+    public companion object
+        public val NONE: DepthStencilFormats
+        public val DEPTH24_STENCIL8: DepthStencilFormats
+        public val DEPTH32_FLOAT_STENCIL8: DepthStencilFormats
+public value class RenderTargetKinds(/** The set's bits. */ public val bits: UInt)
+    public operator fun plus(other: RenderTargetKinds): RenderTargetKinds
+    public operator fun minus(other: RenderTargetKinds): RenderTargetKinds
+    public operator fun contains(other: RenderTargetKinds): Boolean
+    public companion object
+        public val NONE: RenderTargetKinds
+        public val OFFSCREEN: RenderTargetKinds
+        public val METAL_LAYER: RenderTargetKinds
+        public val WIN32_WINDOW: RenderTargetKinds
+        public val XLIB_WINDOW: RenderTargetKinds
+        public val WAYLAND_SURFACE: RenderTargetKinds
+        public val ANDROID_WINDOW: RenderTargetKinds
+        public val OHOS_WINDOW: RenderTargetKinds
+        public val VULKAN_SURFACE: RenderTargetKinds
+        public val OPEN_GL_SURFACE: RenderTargetKinds
+        public val METAL_BORROWED_TEXTURES: RenderTargetKinds
+        public val VULKAN_BORROWED_TEXTURES: RenderTargetKinds
+        public val OPEN_GL_BORROWED_TEXTURES: RenderTargetKinds
+        public val WEB_GPU_BORROWED_TEXTURES: RenderTargetKinds
+        public val EXPORTED_RING: RenderTargetKinds
+        public val WEB_CANVAS: RenderTargetKinds
+        public val D3D12_BORROWED_TEXTURES: RenderTargetKinds
+        public val D3D12_COMPOSITION: RenderTargetKinds
+        public val WEB_GL_BORROWED_TEXTURES: RenderTargetKinds
+public enum class OpenGLClientApi(internal val value: UInt)
+    UNSPECIFIED(0u)
+    GL(1u)
+    GLES(2u)
+public value class OpenGLContextProviders(/** The set's bits. */ public val bits: UInt)
+    public operator fun plus(other: OpenGLContextProviders): OpenGLContextProviders
+    public operator fun minus(other: OpenGLContextProviders): OpenGLContextProviders
+    public operator fun contains(other: OpenGLContextProviders): Boolean
+    public companion object
+        public val NONE: OpenGLContextProviders
+        public val WGL: OpenGLContextProviders
+        public val EGL: OpenGLContextProviders
+        public val WEB_GL: OpenGLContextProviders
+public fun interface QueueLockCallback
+    public fun setLocked(locked: Boolean): Unit
+public data class WglContextDescriptor(val deviceContext: Long, val shareContext: Long, val getProcAddress: Long? = null)
+public data class EglContextDescriptor(val display: Long, val config: Long, val shareContext: Long, val getProcAddress: Long? = null)
+public data class WebGLContextDescriptor(val context: WebObject)
+public enum class GpuExportKind(internal val value: UInt)
+    NONE(0u)
+    IO_SURFACE(1u)
+    DMA_BUF(2u)
+    ANDROID_HARDWARE_BUFFER(3u)
+    DXGI_SHARED_HANDLE(4u)
+    OPAQUE_FD(5u)
+public value class GpuExportKinds(/** The set's bits. */ public val bits: UInt)
+    public operator fun plus(other: GpuExportKinds): GpuExportKinds
+    public operator fun minus(other: GpuExportKinds): GpuExportKinds
+    public operator fun contains(other: GpuExportKinds): Boolean
+    public companion object
+        public val NONE: GpuExportKinds
+        public val IO_SURFACE: GpuExportKinds
+        public val DMA_BUF: GpuExportKinds
+        public val ANDROID_HARDWARE_BUFFER: GpuExportKinds
+        public val DXGI_SHARED_HANDLE: GpuExportKinds
+        public val OPAQUE_FD: GpuExportKinds
+public sealed interface RenderTarget
+    public data class Offscreen(val value: OffscreenTarget) : RenderTarget
+    public data class MetalLayer(val value: MetalLayerTarget) : RenderTarget
+    public data class Win32Window(val value: Win32WindowTarget) : RenderTarget
+    public data class XlibWindow(val value: XlibWindowTarget) : RenderTarget
+    public data class WaylandSurface(val value: WaylandSurfaceTarget) : RenderTarget
+    public data class AndroidWindow(val value: AndroidWindowTarget) : RenderTarget
+    public data class OhosWindow(val value: OhosWindowTarget) : RenderTarget
+    public data class VulkanSurface(val value: VulkanSurfaceTarget) : RenderTarget
+    public data class OpenGLSurface(val value: OpenGLSurfaceTarget) : RenderTarget
+    public data class MetalBorrowedTextures(val value: MetalBorrowedTexturesTarget) : RenderTarget
+    public data class VulkanBorrowedTextures(val value: VulkanBorrowedTexturesTarget) : RenderTarget
+    public data class OpenGLBorrowedTextures(val value: OpenGLBorrowedTexturesTarget) : RenderTarget
+    public data class WebGpuBorrowedTextures(val value: WebGpuBorrowedTexturesTarget) : RenderTarget
+    public data class ExportedRing(val value: ExportedRingTarget) : RenderTarget
+    public data class WebCanvas(val value: WebCanvasTarget) : RenderTarget
+    public data class D3d12BorrowedTextures(val value: D3d12BorrowedTexturesTarget) : RenderTarget
+    public data class D3d12Composition(val value: D3d12CompositionTarget) : RenderTarget
+    public data class WebGLBorrowedTextures(val value: WebGLBorrowedTexturesTarget) : RenderTarget
+    public companion object
+        public const val TEXTURE_RING_MAX_DEPTH: UInt
+        public fun computePhysicalSize(extent: LogicalExtent): PhysicalSize
+        public fun supportedRenderBackends(): RenderBackends
+        public fun openGLSupportedContextProviders(): OpenGLContextProviders
+public data class OffscreenTarget(val logicalSize: LogicalSize)
+public data class MetalLayerTarget(val logicalSize: LogicalSize, val layer: Long)
+public data class Win32WindowTarget(val logicalSize: LogicalSize, val window: Long)
+public data class XlibWindowTarget(val logicalSize: LogicalSize, val display: Long, val window: ULong)
+public data class WaylandSurfaceTarget(val logicalSize: LogicalSize, val display: Long, val surface: Long)
+public data class AndroidWindowTarget(val logicalSize: LogicalSize, val window: Long)
+public data class OhosWindowTarget(val logicalSize: LogicalSize, val window: Long)
+public data class WebCanvasTarget(val logicalSize: LogicalSize, val canvas: WebObject, val format: String? = null)
+public data class VulkanSurfaceTarget(val logicalSize: LogicalSize, val surface: VulkanNonDispatchableHandle)
+public data class OpenGLSurfaceTarget(val logicalSize: LogicalSize, val surface: Long)
+public data class MetalBorrowedTexture(val texture: Long)
+public data class MetalBorrowedTexturesTarget(val logicalSize: LogicalSize, val physicalWidth: UInt, val physicalHeight: UInt, val textures: List<MetalBorrowedTexture>, val depthTextures: List<MetalBorrowedTexture>)
+public data class VulkanBorrowedTexture(val image: VulkanNonDispatchableHandle, val imageView: VulkanNonDispatchableHandle)
+public enum class VulkanImageOwner(internal val value: UInt)
+    GRAPHICS_QUEUE(0u)
+    EXTERNAL(1u)
+    FOREIGN(2u)
+public data class VulkanBorrowedTexturesTarget(val logicalSize: LogicalSize, val physicalWidth: UInt, val physicalHeight: UInt, val textures: List<VulkanBorrowedTexture>, val format: UInt, val finalLayout: UInt, val owner: VulkanImageOwner, val depthTextures: List<VulkanBorrowedTexture>, val depthFormat: UInt, val depthFinalLayout: UInt)
+public data class OpenGLBorrowedTexture(val texture: UInt)
+public data class OpenGLBorrowedTexturesTarget(val logicalSize: LogicalSize, val physicalWidth: UInt, val physicalHeight: UInt, val textures: List<OpenGLBorrowedTexture>, val target: UInt, val depthTextures: List<OpenGLBorrowedTexture>)
+public data class WebGLBorrowedTexture(val texture: WebObject)
+public data class WebGLBorrowedTexturesTarget(val logicalSize: LogicalSize, val physicalWidth: UInt, val physicalHeight: UInt, val textures: List<WebGLBorrowedTexture>, val depthTextures: List<WebGLBorrowedTexture>)
+public data class WebGpuBorrowedTexture(val texture: WebObject)
+public data class WebGpuBorrowedTexturesTarget(val logicalSize: LogicalSize, val physicalWidth: UInt, val physicalHeight: UInt, val textures: List<WebGpuBorrowedTexture>, val format: String, val depthTextures: List<WebGpuBorrowedTexture>, val depthFormat: String? = null)
+public data class D3d12BorrowedTexture(val resource: Long)
+public data class D3d12BorrowedTexturesTarget(val logicalSize: LogicalSize, val physicalWidth: UInt, val physicalHeight: UInt, val textures: List<D3d12BorrowedTexture>, val state: UInt, val depthTextures: List<D3d12BorrowedTexture>, val depthState: UInt)
+public enum class D3d12CompositionKind(internal val value: UInt)
+    VISUAL(1u)
+    SWAP_CHAIN_PANEL(2u)
+public data class D3d12CompositionTarget(val logicalSize: LogicalSize, val kind: D3d12CompositionKind, val `object`: Long)
+public data class DmaBufFormat(val fourcc: UInt, val modifier: ULong)
+public data class ExportedRingTarget(val logicalSize: LogicalSize, val textureCount: UInt, val exportKinds: GpuExportKinds, val dmaBufFormats: List<DmaBufFormat>, val androidHardwareBufferUsage: ULong)
+
+// MapLibreRuntime.kt
+
+public enum class CameraChangeMode(internal val value: UInt)
+    IMMEDIATE(0u)
+    ANIMATED(1u)
+public enum class CameraChangeSource(internal val value: UInt)
+    COMMAND(0u)
+    GESTURE(1u)
+    MOMENTUM(2u)
+public value class CameraChangeParts(/** The set's bits. */ public val bits: UInt)
+    public operator fun plus(other: CameraChangeParts): CameraChangeParts
+    public operator fun minus(other: CameraChangeParts): CameraChangeParts
+    public operator fun contains(other: CameraChangeParts): Boolean
+    public companion object
+        public val NONE: CameraChangeParts
+        public val PAN: CameraChangeParts
+        public val ZOOM: CameraChangeParts
+        public val BEARING: CameraChangeParts
+        public val PITCH: CameraChangeParts
+public enum class MapLoadError(internal val value: UInt)
+    UNKNOWN(0u)
+    STYLE_PARSE(1u)
+    STYLE_LOAD(2u)
+public enum class TileOperation(internal val value: UInt)
+    REQUESTED_FROM_CACHE(0u)
+    REQUESTED_FROM_NETWORK(1u)
+    LOAD_FROM_NETWORK(2u)
+    LOAD_FROM_CACHE(3u)
+    START_PARSE(4u)
+    END_PARSE(5u)
+    ERROR(6u)
+    CANCELLED(7u)
+    NULL_OP(8u)
+public data class RenderingStats(val encodingTimeMs: Double, val renderingTimeMs: Double, val frameCount: Long, val drawCallCount: Long, val totalDrawCallCount: Long)
+public data class RuntimeEventRenderFrame(val mode: RenderMode, val needsRepaint: Boolean, val placementChanged: Boolean, val stats: RenderingStats)
+public data class RuntimeEventCameraChange(val mode: CameraChangeMode, val source: CameraChangeSource, val parts: CameraChangeParts)
+public data class RuntimeEventLoadingFailed(val error: MapLoadError)
+public data class RuntimeEventStyleImage(val imageId: String)
+public data class RuntimeEventSourceChanged(val sourceId: String)
+public data class TileId(val overscaledZ: UInt, val wrap: Int, val canonicalZ: UInt, val canonicalX: UInt, val canonicalY: UInt)
+public data class RuntimeEventTileAction(val sourceId: String, val operation: TileOperation, val tileId: TileId)
+public data class RuntimeEventGlyphs(val fontStack: List<String>, val first: UInt, val last: UInt, val fontFace: Boolean)
+public data class RuntimeEventSprite(val id: String, val url: String)
+public data class RuntimeEventOfflineRegionStatus(val regionId: OfflineRegionId, val status: OfflineRegionStatus)
+public data class RuntimeEventOfflineRegionResponseError(val regionId: OfflineRegionId, val reason: ResourceErrorReason)
+public sealed interface RuntimeEventPayload
+    public data object None : RuntimeEventPayload
+    public data class CameraChange(val value: RuntimeEventCameraChange) : RuntimeEventPayload
+    public data class LoadingFailed(val value: RuntimeEventLoadingFailed) : RuntimeEventPayload
+    public data class RenderFrame(val value: RuntimeEventRenderFrame) : RuntimeEventPayload
+    public data class StyleImage(val value: RuntimeEventStyleImage) : RuntimeEventPayload
+    public data class TileAction(val value: RuntimeEventTileAction) : RuntimeEventPayload
+    public data class SourceChanged(val value: RuntimeEventSourceChanged) : RuntimeEventPayload
+    public data class OfflineRegionStatus(val value: RuntimeEventOfflineRegionStatus) : RuntimeEventPayload
+    public data class OfflineRegionResponseError(val value: RuntimeEventOfflineRegionResponseError) : RuntimeEventPayload
+    public data class Glyphs(val value: RuntimeEventGlyphs) : RuntimeEventPayload
+    public data class Sprite(val value: RuntimeEventSprite) : RuntimeEventPayload
+public data class RuntimeEvent(val eventType: RuntimeEventType, val source: MapLibreMap? = null, val generation: ULong, val message: String? = null, val payload: RuntimeEventPayload)
+public enum class NetworkStatus(internal val value: UInt)
+    ONLINE(1u)
+    OFFLINE(2u)
+public enum class NetworkMode(internal val value: UInt)
+    AUTOMATIC(1u)
+    ONLINE(2u)
+    OFFLINE(3u)
+public value class OfflineRegionId(/** The value that the type names. */ public val value: Long)
+public enum class OfflineRegionDownloadState(internal val value: UInt)
+    INACTIVE(0u)
+    ACTIVE(1u)
+public data class OfflineRegionStatus(val downloadState: OfflineRegionDownloadState, val completedResourceCount: ULong, val completedResourceSize: ULong, val completedTileCount: ULong, val requiredTileCount: ULong, val completedTileSize: ULong, val requiredResourceCount: ULong, val requiredResourceCountIsPrecise: Boolean, val complete: Boolean)
+public enum class ResourceKind(internal val value: UInt)
+    UNKNOWN(0u)
+    STYLE(1u)
+    SOURCE(2u)
+    TILE(3u)
+    GLYPHS(4u)
+    SPRITE_IMAGE(5u)
+    SPRITE_JSON(6u)
+    IMAGE(7u)
+    PLUGIN(8u)
+public value class ResourceKinds(/** The set's bits. */ public val bits: UInt)
+    public operator fun plus(other: ResourceKinds): ResourceKinds
+    public operator fun minus(other: ResourceKinds): ResourceKinds
+    public operator fun contains(other: ResourceKinds): Boolean
+    public companion object
+        public val NONE: ResourceKinds
+        public val UNKNOWN: ResourceKinds
+        public val STYLE: ResourceKinds
+        public val SOURCE: ResourceKinds
+        public val TILE: ResourceKinds
+        public val GLYPHS: ResourceKinds
+        public val SPRITE_IMAGE: ResourceKinds
+        public val SPRITE_JSON: ResourceKinds
+        public val IMAGE: ResourceKinds
+        public val PLUGIN: ResourceKinds
+        public val ALL: ResourceKinds
+public value class UrlMatchFlags(/** The set's bits. */ public val bits: UInt)
+    public operator fun plus(other: UrlMatchFlags): UrlMatchFlags
+    public operator fun minus(other: UrlMatchFlags): UrlMatchFlags
+    public operator fun contains(other: UrlMatchFlags): Boolean
+    public companion object
+        public val NONE: UrlMatchFlags
+        public val GLOB: UrlMatchFlags
+public enum class ResourceLoadingMethod(internal val value: UInt)
+    ALL(0u)
+    CACHE_ONLY(1u)
+    NETWORK_ONLY(2u)
+public enum class ResourcePriority(internal val value: UInt)
+    REGULAR(0u)
+    LOW(1u)
+public enum class ResourceUsage(internal val value: UInt)
+    ONLINE(0u)
+    OFFLINE(1u)
+public enum class ResourceStoragePolicy(internal val value: UInt)
+    PERMANENT(0u)
+    VOLATILE(1u)
+public enum class ResourceResponseStatus(internal val value: UInt)
+    OK(0u)
+    ERROR(1u)
+    NO_CONTENT(2u)
+    NOT_MODIFIED(3u)
+public enum class ResourceErrorReason(internal val value: UInt)
+    OTHER(0u)
+    NOT_FOUND(1u)
+    SERVER(2u)
+    CONNECTION(3u)
+    RATE_LIMIT(4u)
+public data class ResourceRange(val start: ULong, val end: ULong)
+public data class ResourceRequestInfo(val requestedUrl: String, val resolvedUrl: String, val kind: ResourceKind, val loadingMethod: ResourceLoadingMethod, val priority: ResourcePriority, val usage: ResourceUsage, val storagePolicy: ResourceStoragePolicy, val range: ResourceRange? = null, val priorModifiedUnixMs: Long? = null, val priorExpiresUnixMs: Long? = null, val priorEtag: String? = null, val priorData: ByteArray)
+public data class ResourceResponse(val status: ResourceResponseStatus, val errorReason: ResourceErrorReason, val bytes: ByteArray, val errorMessage: String? = null, val mustRevalidate: Boolean, val modifiedUnixMs: Long? = null, val expiresUnixMs: Long? = null, val etag: String? = null, val retryAfterUnixMs: Long? = null, val noStore: Boolean)
+public class ResourceRequest internal constructor(internal val handle: ObjectHandle) : AutoCloseable
+    public fun complete(response: ResourceResponse): Unit
+    public fun passThrough(): Unit
+    public fun isCancelled(): Boolean
+    public suspend fun waitForCancellation(): Boolean
+    override fun close(): Unit
+public data class ResourceRoute(val kinds: ResourceKinds, val flags: UrlMatchFlags, val url: String)
+public data class ResourceRequested(val info: ResourceRequestInfo, val request: ResourceRequest)
+public data class UrlQueryParameter(val name: String, val value: String)
+public data class ResourceTransformRule(val kinds: ResourceKinds, val flags: UrlMatchFlags, val url: String, val parameters: List<UrlQueryParameter>)
+public fun interface ResourceTransformCallback
+    public fun transform(kind: ResourceKind, url: String): String?
+public data class HttpHeader(val name: String, val value: String)
+public data class HttpHeaderRule(val kinds: ResourceKinds, val flags: UrlMatchFlags, val url: String, val headers: List<HttpHeader>)
+public fun interface HttpHeaderTransformCallback
+    public fun headers(kind: ResourceKind, url: String): List<HttpHeader>
+public enum class RuntimeEventType(internal val value: UInt)
+    MAP_CAMERA_WILL_CHANGE(1u)
+    MAP_CAMERA_IS_CHANGING(2u)
+    MAP_CAMERA_DID_CHANGE(3u)
+    MAP_STYLE_LOADED(4u)
+    MAP_LOADING_STARTED(5u)
+    MAP_LOADING_FINISHED(6u)
+    MAP_LOADING_FAILED(7u)
+    MAP_IDLE(8u)
+    MAP_RENDER_ERROR(9u)
+    MAP_RENDER_FRAME_STARTED(10u)
+    MAP_RENDER_FRAME_FINISHED(11u)
+    MAP_RENDER_MAP_STARTED(12u)
+    MAP_RENDER_MAP_FINISHED(13u)
+    MAP_STYLE_IMAGE_MISSING(14u)
+    MAP_TILE_ACTION(15u)
+    MAP_SOURCE_CHANGED(16u)
+    OFFLINE_REGION_STATUS_CHANGED(17u)
+    OFFLINE_REGION_RESPONSE_ERROR(18u)
+    MAP_GLYPHS_REQUESTED(19u)
+    MAP_GLYPHS_LOADED(20u)
+    MAP_GLYPHS_ERROR(21u)
+    MAP_SPRITE_REQUESTED(22u)
+    MAP_SPRITE_LOADED(23u)
+    MAP_SPRITE_ERROR(24u)
+public value class RuntimeEvents(/** The set's bits. */ public val bits: UInt)
+    public operator fun plus(other: RuntimeEvents): RuntimeEvents
+    public operator fun minus(other: RuntimeEvents): RuntimeEvents
+    public operator fun contains(other: RuntimeEvents): Boolean
+    public companion object
+        public val NONE: RuntimeEvents
+        public val MAP_CAMERA_WILL_CHANGE: RuntimeEvents
+        public val MAP_CAMERA_IS_CHANGING: RuntimeEvents
+        public val MAP_CAMERA_DID_CHANGE: RuntimeEvents
+        public val MAP_STYLE_LOADED: RuntimeEvents
+        public val MAP_LOADING_STARTED: RuntimeEvents
+        public val MAP_LOADING_FINISHED: RuntimeEvents
+        public val MAP_LOADING_FAILED: RuntimeEvents
+        public val MAP_IDLE: RuntimeEvents
+        public val MAP_RENDER_ERROR: RuntimeEvents
+        public val MAP_RENDER_FRAME_STARTED: RuntimeEvents
+        public val MAP_RENDER_FRAME_FINISHED: RuntimeEvents
+        public val MAP_RENDER_MAP_STARTED: RuntimeEvents
+        public val MAP_RENDER_MAP_FINISHED: RuntimeEvents
+        public val MAP_STYLE_IMAGE_MISSING: RuntimeEvents
+        public val MAP_TILE_ACTION: RuntimeEvents
+        public val MAP_SOURCE_CHANGED: RuntimeEvents
+        public val OFFLINE_REGION_STATUS_CHANGED: RuntimeEvents
+        public val OFFLINE_REGION_RESPONSE_ERROR: RuntimeEvents
+        public val MAP_GLYPHS_REQUESTED: RuntimeEvents
+        public val MAP_GLYPHS_LOADED: RuntimeEvents
+        public val MAP_GLYPHS_ERROR: RuntimeEvents
+        public val MAP_SPRITE_REQUESTED: RuntimeEvents
+        public val MAP_SPRITE_LOADED: RuntimeEvents
+        public val MAP_SPRITE_ERROR: RuntimeEvents
+        public val ALL_MAP_EVENTS: RuntimeEvents
+        public val ALL_RUNTIME_EVENTS: RuntimeEvents
+        public val ALL: RuntimeEvents
+public enum class RenderMode(internal val value: UInt)
+    PARTIAL(0u)
+    FULL(1u)
+public enum class CacheDatabaseOperation(internal val value: UInt)
+    CLEAR(1u)
+    INVALIDATE(2u)
+    PACK(3u)
+    RESET(4u)
+public class MapLibreRuntime internal constructor(internal val handle: ObjectHandle) : AutoCloseable
+    public suspend fun createOfflineRegion(definition: OfflineRegionDefinition, metadata: ByteArray): OfflineRegionInfo
+    public suspend fun getOfflineRegion(regionId: OfflineRegionId): OfflineRegionInfo?
+    public suspend fun listOfflineRegions(): List<OfflineRegionInfo>
+    public suspend fun mergeOfflineRegions(sideDatabasePath: String): List<OfflineRegionInfo>
+    public suspend fun updateOfflineRegionMetadata(regionId: OfflineRegionId, metadata: ByteArray): OfflineRegionInfo
+    public suspend fun getOfflineRegionStatus(regionId: OfflineRegionId): OfflineRegionStatus
+    public suspend fun getOfflineRegionExpiry(regionId: OfflineRegionId): OfflineRegionExpiry
+    public suspend fun setOfflineRegionObserved(regionId: OfflineRegionId, events: RuntimeEvents): Unit
+    public suspend fun setOfflineRegionDownloadState(regionId: OfflineRegionId, state: OfflineRegionDownloadState): Unit
+    public suspend fun invalidateOfflineRegion(regionId: OfflineRegionId): Unit
+    public suspend fun deleteOfflineRegion(regionId: OfflineRegionId): Unit
+    public suspend fun createMap(initialExtent: LogicalExtent, mapMode: MapMode, eventMask: RuntimeEvents? = null, tileCacheEnabled: Boolean? = null, fallbackFontFaces: JsonElement = JsonNull, systemFontsEnabled: Boolean? = null, localIdeographsEnabled: Boolean? = null, terrainSkirtLength: TerrainSkirtLength? = null, terrainDrapeMemoryLimit: ULong? = null, textLanguage: String? = null): MapLibreMap
+    public fun events(): Flow<RuntimeEvent>
+    public fun resourceRequests(routes: List<ResourceRoute> = emptyList()): Flow<ResourceRequested>
+    public suspend fun clearResourceProvider(): Unit
+    public suspend fun setResourceTransform(transform: ResourceTransformCallback): Unit
+    public suspend fun clearResourceTransform(): Unit
+    public suspend fun setHttpHeaderTransform(transform: HttpHeaderTransformCallback): Unit
+    public suspend fun clearHttpHeaderTransform(): Unit
+    public constructor(assetPath: String? = null, cachePath: String? = null, registry: Registry? = null, userAgent: String? = null) : this(NativeApi.runtimeCreate(RuntimeOptions(assetPath = assetPath, cachePath = cachePath, registry = registry, userAgent = userAgent)))
+    public suspend fun runCacheDatabaseOperation(operation: CacheDatabaseOperation): Unit
+    public suspend fun setMaximumAmbientCacheSize(size: ULong): Unit
+    public suspend fun clearEventHandler(): Unit
+    public suspend fun release(): Unit
+    override fun close(): Unit
+    public companion object
+        public fun getNetworkStatus(): NetworkStatus
+        public fun getNetworkMode(): NetworkMode
+        public fun setNetworkMode(mode: NetworkMode): Unit
+
+// Style.kt
+
+public data class CanonicalTileId(val z: UInt, val x: UInt, val y: UInt)
+public enum class StyleSourceType(internal val value: UInt)
+    UNKNOWN(0u)
+    VECTOR(1u)
+    RASTER(2u)
+    RASTER_DEM(3u)
+    GEO_JSON(4u)
+    IMAGE(5u)
+    VIDEO(6u)
+public enum class StyleTileScheme(internal val value: UInt)
+    XYZ(0u)
+    TMS(1u)
+public enum class StyleVectorTileEncoding(internal val value: UInt)
+    MVT(0u)
+    MLT(1u)
+public enum class StyleRasterDemEncoding(internal val value: UInt)
+    MAPBOX(0u)
+    TERRARIUM(1u)
+public data class ImageStretch(val from: Float, val to: Float)
+public data class ImageContent(val left: Float, val top: Float, val right: Float, val bottom: Float)
+public enum class StyleImageTextFit(internal val value: UInt)
+    STRETCH_OR_SHRINK(0u)
+    STRETCH_ONLY(1u)
+    PROPORTIONAL(2u)
+public enum class StyleLayerVisibility(internal val value: UInt)
+    VISIBLE(0u)
+    NONE(1u)
+public data class StyleSourceTileInfo(val tileUrls: List<String>, val minZoom: Double, val maxZoom: Double, val scheme: StyleTileScheme)
+public data class GeoJsonSourceInfo(val minZoom: Double, val maxZoom: Double, val tolerance: Double, val clusterMaxZoom: Double, val clusterProperties: JsonElement = JsonNull, val buffer: UInt, val clusterRadius: UInt, val clusterMinPoints: ULong, val lineMetrics: Boolean, val cluster: Boolean)
+public data class StyleSourceInfo(val id: String, val sourceType: StyleSourceType, val isVolatile: Boolean, val attribution: String? = null, val url: String? = null, val tileJson: StyleSourceTileInfo? = null, val bounds: LatLngBounds? = null, val tileSize: UInt? = null, val vectorEncoding: StyleVectorTileEncoding? = null, val rasterEncoding: StyleRasterDemEncoding? = null, val geoJson: GeoJsonSourceInfo? = null)
+public data class StyleLayerInfo(val id: String, val layerType: String, val sourceId: String? = null, val sourceLayer: String? = null, val minZoom: Double, val maxZoom: Double, val visibility: StyleLayerVisibility)
+public data class PremultipliedRgba8Image(val width: UInt, val height: UInt, val stride: UInt, val pixels: ByteArray)
+public data class StyleImageInfo(val width: UInt, val height: UInt, val pixels: ByteArray, val stretchX: List<ImageStretch>, val stretchY: List<ImageStretch>, val content: ImageContent? = null, val textFitWidth: StyleImageTextFit? = null, val textFitHeight: StyleImageTextFit? = null, val pixelRatio: Float, val sdf: Boolean, val keepUnused: Boolean)
+public data class StyleTransitionOptions(val durationMs: Double? = null, val delayMs: Double? = null, val enablePlacementTransitions: Boolean? = null, val easing: UnitBezier? = null)
+
+// StyleExpression.kt
+
+public enum class StyleExpressionTypeKind(internal val value: UInt)
+    VALUE(0u)
+    NUMBER(1u)
+    STRING(2u)
+    BOOLEAN(3u)
+    COLOR(4u)
+    OBJECT(5u)
+    FORMATTED(6u)
+    IMAGE(7u)
+    PADDING(8u)
+    VARIABLE_ANCHOR_OFFSET_COLLECTION(9u)
+    ARRAY(10u)
+public data class StyleExpressionType(val kind: StyleExpressionTypeKind, val itemKind: StyleExpressionTypeKind, val itemCount: UInt)
+public data class StyleExpressionCamera(val zoom: Double, val bearing: Double, val pitch: Double, val roll: Double, val fieldOfView: Double, val center: LatLng, val centerAltitude: Double, val viewportWidth: Double, val viewportHeight: Double, val metersPerPixel: Double, val isGlobe: Boolean)
+public data class StyleExpressionInfo(val isFeatureConstant: Boolean, val isZoomConstant: Boolean)
+public class StyleExpression internal constructor(internal val handle: ObjectHandle) : AutoCloseable
+    public constructor(expression: JsonElement, expectedType: StyleExpressionType? = null, registry: Registry? = null) : this(NativeApi.styleExpressionCreate(expression, StyleExpressionOptions(expectedType = expectedType, registry = registry)))
+    public fun getInfo(): StyleExpressionInfo
+    public fun evaluate(zoom: Double? = null, colorRampParameter: Double? = null, feature: JsonElement = JsonNull, featureState: JsonElement = JsonNull, globalState: JsonElement = JsonNull, canonicalTileId: CanonicalTileId? = null, availableImages: List<String> = emptyList(), camera: StyleExpressionCamera? = null): JsonElement
+    override fun close(): Unit
+
+// Texture.kt
+
+public data class AcquiredFrameInfo(val width: UInt, val height: UInt, val scaleFactor: Double, val slot: UInt)
+public data class MetalTextureFrame(val texture: Long, val device: Long, val pixelFormat: ULong, val depthTexture: Long? = null, val depthPixelFormat: ULong)
+public data class VulkanTextureFrame(val image: VulkanNonDispatchableHandle, val imageView: VulkanNonDispatchableHandle, val device: Long, val format: UInt, val layout: UInt, val depthImage: VulkanNonDispatchableHandle? = null, val depthImageView: VulkanNonDispatchableHandle? = null, val depthFormat: UInt, val depthLayout: UInt)
+public data class WebGpuTextureFrame(val texture: WebObject, val device: WebObject, val format: String, val depthTexture: WebObject? = null, val depthFormat: String? = null)
+public data class OpenGLTextureFrame(val texture: UInt, val target: UInt, val depthTexture: UInt? = null, val depthInternalFormat: UInt)
+public data class WebGLTextureFrame(val texture: WebObject, val target: UInt, val depthTexture: WebObject? = null)
+public data class IOSurfaceFrame(val surface: Long)
+public data class DmaBufPlane(val fd: Int, val offset: UInt, val stride: UInt)
+public data class DmaBufFrame(val fourcc: UInt, val modifier: ULong, val planes: List<DmaBufPlane>)
+public data class AndroidHardwareBufferFrame(val buffer: Long)
+public data class D3d12TextureFrame(val resource: Long, val device: Long, val format: UInt, val state: UInt, val depthResource: Long? = null, val depthFormat: UInt, val depthState: UInt)
+public data class DxgiSharedTextureFrame(val format: UInt, val handle: Long)
+public data class OpaqueFdFrame(val fd: Int, val allocationSize: ULong, val dedicated: Boolean, val format: UInt, val depth: OpaqueFdDepth? = null)
+public data class OpaqueFdDepth(val fd: Int, val allocationSize: ULong, val dedicated: Boolean, val format: UInt)
+
+// Left out: the model's items that this binding has no form for, and why.
+// http_header_rules: the rules of a synchronous callback, which Kotlin gives as its callback instead
+// resource_transform_rules: the rules of a synchronous callback, which Kotlin gives as its callback instead

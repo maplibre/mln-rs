@@ -53,7 +53,7 @@ mln_engine = { package = "mln-rs-engine", path = "../../crates/core/engine", def
 ] }
 # The devices of every backend, which MLN_RENDER_BACKEND picks among, and
 # the runtime's internal stages, through its `bench` entry points.
-mln_runtime = { package = "mln-rs-runtime", path = "../../ffi/runtime", features = [
+mln_runtime = { package = "mln-rs-runtime", path = "../../crates/core/runtime", features = [
   "bench",
   "default",
   "webgpu",

@@ -4,13 +4,15 @@
 
 use core::ffi::c_void;
 
+use mln_ffi_runtime::api::gesture::GestureRecognizer;
+use mln_ffi_runtime::api::registry::{Registry, RegistryBuilder};
+use mln_ffi_runtime::api::render_session::{AcquiredFrame, AcquiredFrameView};
+use mln_ffi_runtime::api::style_expression::StyleExpression;
+
 use crate::error::Error;
 use crate::generated::types::{mln_diagnostic, mln_render_abandon_result, mln_render_session, mln_status, mln_wake};
 use crate::handles::{self, HandleKind};
-use crate::{
-    abi, acquired_frame, delivery, gesture, gpu_device, log_target, map, projection, render_session, resources,
-    runtime, style_expression, transforms,
-};
+use crate::{abi, delivery, gpu_device, log_target, map, projection, render_session, resources, runtime};
 
 /// A finalizer token: the owned handle that a host's finalizer disposes of.
 struct OwnerToken {
@@ -83,16 +85,15 @@ fn dispose_owner(handle: u64) -> Result<(), Error> {
         HandleKind::MapProjection => projection::release(handle),
         HandleKind::RenderSession => render_session::dispose_keeping_graphics(handle),
         HandleKind::ResourceRequest => resources::release(handle),
-        HandleKind::ResourceTransformRequest => transforms::release(handle),
-        HandleKind::RenderFrameBatch => render_session::release_batch(handle),
         HandleKind::DeliveryQueue => delivery::release(handle),
-        HandleKind::StyleExpression => style_expression::release(handle),
+        HandleKind::StyleExpression => handles::remove::<StyleExpression>(handle).map(drop),
         HandleKind::GpuDevice => gpu_device::release(handle),
-        HandleKind::GestureRecognizer => gesture::release(handle),
-        HandleKind::RegistryBuilder => crate::registry::release_builder(handle),
-        HandleKind::Registry => crate::registry::release(handle),
-        HandleKind::TileRequest => crate::plugin_source::release_request(handle),
-        HandleKind::AcquiredFrame => acquired_frame::discard(handle),
+        HandleKind::GestureRecognizer => handles::remove::<GestureRecognizer>(handle).map(drop),
+        HandleKind::RegistryBuilder => handles::remove::<RegistryBuilder>(handle).map(drop),
+        HandleKind::Registry => handles::remove::<Registry>(handle).map(drop),
+        HandleKind::TileRequest => crate::plugin_source::release(handle),
+        HandleKind::AcquiredFrame => Ok(handles::remove::<AcquiredFrame>(handle)?.discard()?),
+        HandleKind::AcquiredFrameView => handles::remove::<AcquiredFrameView>(handle).map(drop),
     }
 }
 
@@ -207,19 +208,20 @@ pub(crate) unsafe extern "C" fn mln_binding_dart_wake_create(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::acquired_frame::{mln_acquired_frame_get_result, mln_render_session_acquire_frame};
+    use crate::exports::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release};
+    use crate::exports::render_session::{
+        mln_acquired_frame_get_result, mln_map_attach, mln_render_session_acquire_frame,
+    };
     use crate::generated::types::{
-        MLN_FRAME_DEMAND_FORCE, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED, MLN_RENDER_RESULT_RENDERED,
+        MLN_FRAME_DEMAND_FLAG_FORCE, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED, MLN_RENDER_RESULT_RENDERED,
         MLN_RENDER_TARGET_KIND_EXPORTED_RING, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_OK,
         mln_acquired_frame, mln_dma_buf_format, mln_exported_ring_target, mln_gpu_device_capabilities,
         mln_gpu_device_options, mln_logical_size, mln_map, mln_render_frame_result, mln_render_target,
         mln_render_target_data, mln_runtime,
     };
-    use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release};
     use crate::map::tests::{create_map, options, release_map};
     use crate::render_session::abandon_result;
     use crate::render_session::tests::{attach_options, demand, release_session, sized, snapshot, wait_for_result};
-    use crate::render_target::mln_map_attach;
     use crate::runtime::tests::{Waiter, create, release};
 
     const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
@@ -273,7 +275,7 @@ mod tests {
         };
         mln_gpu_device_release(device);
         assert_eq!((status, attached.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
-        assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+        assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, 1), MLN_STATUS_OK);
         assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
         let mut frame = 0;
         // SAFETY: local output.

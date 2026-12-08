@@ -51,11 +51,11 @@ static mln_status start_attach(
   };
   mln_render_session_attach_options options = {
     .size = sizeof(mln_render_session_attach_options),
-    .driver = MLN_RENDER_DRIVER_CORE_WORKER,
+    .driver = MLN_RENDER_DRIVER_KIND_CORE_WORKER,
     .keep_depth = attach_keep_depth,
   };
   options.frame_wake = mln_test_pulse_wake();
-  fixture->driver = MLN_RENDER_DRIVER_CORE_WORKER;
+  fixture->driver = MLN_RENDER_DRIVER_KIND_CORE_WORKER;
   const mln_status status = mln_map_attach(
     map, &target, device, &options, &fixture->session, &completion->descriptor,
     MLN_TEST_DIAGNOSTIC
@@ -91,16 +91,17 @@ static mln_opaque_fd_frame frame_memory(
     mln_acquired_frame_get_opaque_fd(frame, &memory, MLN_TEST_DIAGNOSTIC)
   );
   const mln_acquired_frame_info info = mln_test_frame_info(frame);
-  uint32_t width = 0;
-  uint32_t height = 0;
-  MLN_TEST_OK(mln_logical_extent_physical_size(
+  mln_physical_size size = {0};
+  MLN_TEST_OK(mln_render_target_compute_physical_size(
     (mln_logical_extent){
       .width = logical_width,
       .height = logical_height,
       .scale_factor = info.scale_factor,
     },
-    &width, &height, MLN_TEST_DIAGNOSTIC
+    &size, MLN_TEST_DIAGNOSTIC
   ));
+  const uint32_t width = size.width;
+  const uint32_t height = size.height;
   TEST_ASSERT_EQUAL_UINT32(width, info.width);
   TEST_ASSERT_EQUAL_UINT32(height, info.height);
   TEST_ASSERT_EQUAL_UINT32(vulkan_rgba8, memory.format);
@@ -157,7 +158,7 @@ static void a_frame_renders_into_memory_that_the_host_imports(void) {
         MLN_GPU_EXPORT_KIND_OPAQUE_FD, capabilities.export_kind
       );
       TEST_ASSERT_EQUAL_UINT32(
-        MLN_GPU_SYNC_CPU_COMPLETE, capabilities.producer_sync_kind
+        MLN_GPU_SYNC_KIND_CPU_COMPLETE, capabilities.producer_sync_kind
       );
 
       frame = mln_test_render_and_acquire(&fixture, 1);
@@ -180,7 +181,7 @@ static void a_frame_renders_into_memory_that_the_host_imports(void) {
       TEST_ASSERT_NOT_EQUAL_UINT64(0, texture.image);
       TEST_ASSERT_EQUAL_UINT32(memory.format, texture.format);
       TEST_ASSERT_EQUAL_UINT64(0, texture.depth_image);
-      TEST_ASSERT_EQUAL_INT32(-1, memory.depth_fd);
+      TEST_ASSERT_BITS_LOW(MLN_OPAQUE_FD_FRAME_DEPTH, memory.fields);
       struct stat status = {0};
       TEST_ASSERT_EQUAL_INT(0, fstat(memory.fd, &status));
       release_frame(&frame);
@@ -271,13 +272,14 @@ static void a_ring_that_keeps_depth_shares_its_frames_depth(void) {
     // VK_IMAGE_LAYOUT_GENERAL.
     TEST_ASSERT_EQUAL_UINT32(1, texture.depth_layout);
     if (exports_depth) {
-      TEST_ASSERT_TRUE(memory.depth_fd >= 0);
-      TEST_ASSERT_NOT_EQUAL_INT(-1, fcntl(memory.depth_fd, F_GETFD));
-      TEST_ASSERT_NOT_EQUAL_INT(memory.fd, memory.depth_fd);
-      TEST_ASSERT_TRUE(memory.depth_allocation_size > 0);
-      TEST_ASSERT_EQUAL_UINT32(texture.depth_format, memory.depth_format);
+      TEST_ASSERT_BITS_HIGH(MLN_OPAQUE_FD_FRAME_DEPTH, memory.fields);
+      TEST_ASSERT_TRUE(memory.depth.fd >= 0);
+      TEST_ASSERT_NOT_EQUAL_INT(-1, fcntl(memory.depth.fd, F_GETFD));
+      TEST_ASSERT_NOT_EQUAL_INT(memory.fd, memory.depth.fd);
+      TEST_ASSERT_TRUE(memory.depth.allocation_size > 0);
+      TEST_ASSERT_EQUAL_UINT32(texture.depth_format, memory.depth.format);
     } else {
-      TEST_ASSERT_EQUAL_INT32(-1, memory.depth_fd);
+      TEST_ASSERT_BITS_LOW(MLN_OPAQUE_FD_FRAME_DEPTH, memory.fields);
     }
     release_frame(&frame);
   }

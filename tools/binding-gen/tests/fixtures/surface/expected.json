@@ -1,0 +1,3146 @@
+{
+  "format": 2,
+  "epoch": 0,
+  "modules": [
+    {
+      "name": "logging",
+      "doc": {
+        "summary": "Log messages from the library."
+      }
+    },
+    {
+      "name": "runtime",
+      "doc": {
+        "summary": "Runtimes."
+      }
+    },
+    {
+      "name": "values",
+      "doc": {
+        "summary": "Values of every shape."
+      }
+    }
+  ],
+  "types": [
+    {
+      "id": "log_severity",
+      "module": "logging",
+      "rust": "logging::LogSeverity",
+      "c": {
+        "name": "mln_log_severity"
+      },
+      "doc": {
+        "summary": "The severity of a log message."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "info",
+          "value": 1,
+          "c": "MLN_LOG_SEVERITY_INFO"
+        },
+        {
+          "name": "warning",
+          "value": 2,
+          "c": "MLN_LOG_SEVERITY_WARNING"
+        },
+        {
+          "name": "error",
+          "value": 3,
+          "c": "MLN_LOG_SEVERITY_ERROR"
+        }
+      ]
+    },
+    {
+      "id": "log_severities",
+      "module": "logging",
+      "rust": "logging::LogSeverities",
+      "c": {
+        "name": "mln_log_severity_flags",
+        "flag": "mln_log_severity_flag",
+        "bits": {
+          "info": "MLN_LOG_SEVERITY_FLAG_INFO",
+          "warning": "MLN_LOG_SEVERITY_FLAG_WARNING",
+          "error": "MLN_LOG_SEVERITY_FLAG_ERROR"
+        }
+      },
+      "doc": {
+        "summary": "A set of [[log_severity]] values."
+      },
+      "kind": "flags",
+      "of": "log_severity",
+      "repr": "u32",
+      "constants": [
+        {
+          "name": "default",
+          "values": [
+            "info",
+            "warning"
+          ],
+          "c": "MLN_LOG_SEVERITY_FLAG_DEFAULT",
+          "doc": {
+            "summary": "The severities that [[logging::set_callback]] logs on a background thread."
+          }
+        },
+        {
+          "name": "all",
+          "values": [
+            "info",
+            "warning",
+            "error"
+          ],
+          "c": "MLN_LOG_SEVERITY_FLAG_ALL"
+        }
+      ]
+    },
+    {
+      "id": "log_callback",
+      "module": "logging",
+      "rust": "logging::LogCallback",
+      "c": {
+        "name": "mln_log_callback"
+      },
+      "doc": {
+        "summary": "Receives a log message, of the [[max_queued_messages]] that wait.",
+        "sections": {
+          "threads": "Runs on the thread that logged the message."
+        }
+      },
+      "kind": "callback",
+      "method": "log",
+      "params": [
+        {
+          "name": "severity",
+          "type": {
+            "ref": "log_severity"
+          }
+        },
+        {
+          "name": "code",
+          "type": {
+            "optional": {
+              "prim": "i64"
+            }
+          }
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "reentrant": false,
+      "synchronous": false,
+      "stream": {
+        "capacity": 1024,
+        "overflow": "drop_oldest",
+        "item": "log_message"
+      }
+    },
+    {
+      "id": "log_message",
+      "module": "logging",
+      "rust": "logging::LogMessage",
+      "c": {
+        "name": "mln_log_message",
+        "receiver": "message",
+        "field": "mln_log_message_field",
+        "fields": "mln_log_message_fields"
+      },
+      "doc": {
+        "summary": "A log message, as a [[log_callback]]'s stream yields it."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "severity",
+          "type": {
+            "ref": "log_severity"
+          },
+          "doc": {
+            "summary": "How severe the message is."
+          }
+        },
+        {
+          "name": "code",
+          "type": {
+            "optional": {
+              "prim": "i64"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_LOG_MESSAGE_CODE"
+          },
+          "doc": {
+            "summary": "The code of the event that the message reports, if it has one."
+          }
+        },
+        {
+          "name": "message",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "id": "log_handler",
+      "module": "logging",
+      "rust": "logging::LogHandler",
+      "c": {
+        "name": "mln_log_handler",
+        "receiver": "handler"
+      },
+      "doc": {
+        "summary": "A log handler, for [[logging::set_callback]]."
+      },
+      "kind": "registration",
+      "callback": "log_callback",
+      "fields": [
+        {
+          "name": "platform_severities",
+          "type": {
+            "ref": "log_severities"
+          },
+          "doc": {
+            "summary": "The severities that also go to the platform's log; none sends [[log_severities.all]] nowhere else."
+          }
+        }
+      ],
+      "revoke": "logging::reset"
+    },
+    {
+      "id": "runtime_info",
+      "module": "runtime",
+      "rust": "runtime::RuntimeInfo",
+      "c": {
+        "name": "mln_runtime_info",
+        "receiver": "info"
+      },
+      "doc": {
+        "summary": "What a runtime reports about itself."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "map_count",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "cache_path",
+          "type": {
+            "optional": "string"
+          }
+        },
+        {
+          "name": "snapshot",
+          "type": "bytes",
+          "c": {
+            "count": "snapshot_size"
+          },
+          "doc": {
+            "summary": "The runtime's cache database, as it is on disk."
+          }
+        }
+      ]
+    },
+    {
+      "id": "region",
+      "module": "runtime",
+      "rust": "runtime::Region",
+      "c": {
+        "name": "mln_region",
+        "receiver": "region",
+        "list": "mln_region_list"
+      },
+      "doc": {
+        "summary": "An offline region of a runtime's cache database."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "id",
+          "type": {
+            "prim": "i64"
+          }
+        },
+        {
+          "name": "name",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "id": "region_batch",
+      "module": "runtime",
+      "rust": "runtime::RegionBatch",
+      "c": {
+        "name": "mln_region_batch",
+        "receiver": "batch"
+      },
+      "doc": {
+        "summary": "The regions that one download fetched."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "regions",
+          "type": {
+            "list": {
+              "ref": "region"
+            }
+          },
+          "c": {
+            "count": "region_count",
+            "stride": "region_size"
+          }
+        }
+      ]
+    },
+    {
+      "id": "zoom_levels",
+      "module": "runtime",
+      "rust": "runtime::ZoomLevels",
+      "c": {
+        "name": "mln_zoom_levels",
+        "receiver": "levels"
+      },
+      "doc": {
+        "summary": "The zoom levels that a runtime downloads, at most [[max_zoom_levels]]."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "levels",
+          "type": {
+            "list": {
+              "prim": "u16"
+            }
+          },
+          "capacity": "max_zoom_levels",
+          "c": {
+            "count": "level_count"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cache_database_operation",
+      "module": "runtime",
+      "rust": "runtime::CacheDatabaseOperation",
+      "remote": "upstream::CacheDatabaseOperation",
+      "c": {
+        "name": "mln_cache_database_operation"
+      },
+      "doc": {
+        "summary": "A maintenance action on a runtime's cache database."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "clear",
+          "value": 1,
+          "c": "MLN_CACHE_DATABASE_OPERATION_CLEAR",
+          "doc": {
+            "summary": "Deletes the ambient cache."
+          }
+        },
+        {
+          "name": "reset",
+          "value": 4,
+          "c": "MLN_CACHE_DATABASE_OPERATION_RESET"
+        }
+      ]
+    },
+    {
+      "id": "registry",
+      "module": "runtime",
+      "rust": "runtime::Registry",
+      "c": {
+        "name": "mln_registry",
+        "receiver": "plugins",
+        "release": "mln_registry_release"
+      },
+      "doc": {
+        "summary": "A registry of plugins."
+      },
+      "kind": "object",
+      "phases": "one"
+    },
+    {
+      "id": "cache_view",
+      "module": "runtime",
+      "rust": "runtime::CacheView",
+      "c": {
+        "name": "mln_cache_view",
+        "receiver": "view",
+        "release": "mln_runtime_cache_view_end"
+      },
+      "doc": {
+        "summary": "A view of a runtime's cache database, which stays open while the view lives.",
+        "sections": {
+          "release": "Once the runtime's last view ends, the runtime can close its cache\ndatabase."
+        }
+      },
+      "kind": "object",
+      "phases": "one"
+    },
+    {
+      "id": "runtime",
+      "module": "runtime",
+      "rust": "runtime::Runtime",
+      "c": {
+        "name": "mln_runtime",
+        "receiver": "runtime"
+      },
+      "doc": {
+        "summary": "A runtime, which owns maps and their resources."
+      },
+      "kind": "object",
+      "phases": "two"
+    },
+    {
+      "id": "runtime_options",
+      "module": "runtime",
+      "rust": "runtime::RuntimeOptions",
+      "c": {
+        "name": "mln_runtime_options",
+        "receiver": "options",
+        "field": "mln_runtime_option_field",
+        "fields": "mln_runtime_option_fields"
+      },
+      "doc": {
+        "summary": "The settings of a new runtime."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "cache_path",
+          "type": {
+            "optional": "string"
+          },
+          "bit": null,
+          "doc": {
+            "summary": "The cache database's path, or none for no cache."
+          }
+        },
+        {
+          "name": "registry",
+          "type": {
+            "optional": {
+              "ref": "registry"
+            }
+          },
+          "bit": null
+        },
+        {
+          "name": "maximum_cache_size",
+          "type": {
+            "optional": {
+              "prim": "u64"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE"
+          }
+        },
+        {
+          "name": "tags",
+          "type": {
+            "list": "string"
+          },
+          "bit": null,
+          "c": {
+            "count": "tag_count"
+          }
+        },
+        {
+          "name": "statuses",
+          "type": {
+            "list": {
+              "prim": "u32"
+            }
+          },
+          "bit": null,
+          "c": {
+            "count": "status_count"
+          }
+        },
+        {
+          "name": "stretch_x",
+          "type": {
+            "list": {
+              "prim": "f32"
+            }
+          },
+          "bit": null,
+          "c": {
+            "count": "stretch_x_count"
+          }
+        }
+      ]
+    },
+    {
+      "id": "request_filter",
+      "module": "runtime",
+      "rust": "runtime::RequestFilter",
+      "c": {
+        "name": "mln_request_filter"
+      },
+      "doc": {
+        "summary": "Decides whether a request may go to the network."
+      },
+      "kind": "callback",
+      "method": "allows",
+      "method_doc": {
+        "summary": "A request's URL; the result is whether the request may go."
+      },
+      "params": [
+        {
+          "name": "url",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "returns": {
+        "prim": "bool"
+      },
+      "reentrant": true,
+      "synchronous": true,
+      "rules": "request_rules"
+    },
+    {
+      "id": "request_rules",
+      "module": "runtime",
+      "rust": "runtime::RequestRules",
+      "c": {
+        "name": "mln_request_rules",
+        "receiver": "rules"
+      },
+      "doc": {
+        "summary": "The hosts that requests may go to, which decide for a [[request_filter]] where a host's own code can't."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "allowed_hosts",
+          "type": {
+            "list": "string"
+          },
+          "c": {
+            "count": "allowed_host_count"
+          }
+        }
+      ]
+    },
+    {
+      "id": "request_handler",
+      "module": "runtime",
+      "rust": "runtime::RequestHandler",
+      "c": {
+        "name": "mln_request_handler",
+        "receiver": "handler"
+      },
+      "doc": {
+        "summary": "A request filter, for [[runtime.set_request_filter]]."
+      },
+      "kind": "registration",
+      "callback": "request_filter",
+      "fields": []
+    },
+    {
+      "id": "priority_picker",
+      "module": "runtime",
+      "rust": "runtime::PriorityPicker",
+      "c": {
+        "name": "mln_priority_picker"
+      },
+      "doc": {
+        "summary": "Picks a tile's priority, which only a host that can run its code on a library thread gives."
+      },
+      "kind": "callback",
+      "method": "priority",
+      "method_doc": {
+        "summary": "A tile's URL; the result is its priority."
+      },
+      "params": [
+        {
+          "name": "url",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "returns": {
+        "prim": "u32"
+      },
+      "reentrant": true,
+      "synchronous": true
+    },
+    {
+      "id": "priority_picking",
+      "module": "runtime",
+      "rust": "runtime::PriorityPicking",
+      "c": {
+        "name": "mln_priority_picking",
+        "receiver": "picking"
+      },
+      "doc": {
+        "summary": "A priority picker, for [[prefetch_options.picker]]."
+      },
+      "kind": "registration",
+      "callback": "priority_picker",
+      "fields": []
+    },
+    {
+      "id": "prefetch_options",
+      "module": "runtime",
+      "rust": "runtime::PrefetchOptions",
+      "c": {
+        "name": "mln_prefetch_options",
+        "receiver": "options",
+        "field": "mln_prefetch_option_field",
+        "fields": "mln_prefetch_option_fields"
+      },
+      "doc": {
+        "summary": "How a runtime prefetches tiles."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "picker",
+          "type": {
+            "optional": {
+              "ref": "priority_picking"
+            }
+          },
+          "bit": null,
+          "doc": {
+            "summary": "What picks each tile's priority, or none for the order of requests."
+          }
+        },
+        {
+          "name": "limit",
+          "type": {
+            "optional": {
+              "prim": "u32"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_PREFETCH_OPTION_LIMIT"
+          },
+          "doc": {
+            "summary": "The most tiles to prefetch."
+          }
+        }
+      ]
+    },
+    {
+      "id": "watch_options",
+      "module": "runtime",
+      "rust": "runtime::WatchOptions",
+      "c": {
+        "name": "mln_watch_options",
+        "receiver": "options",
+        "field": "mln_watch_option_field",
+        "fields": "mln_watch_option_fields"
+      },
+      "doc": {
+        "summary": "How a runtime tells its host that its cache changed."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "wake",
+          "type": "wake",
+          "bit": null,
+          "doc": {
+            "summary": "What the runtime calls once the cache changes."
+          }
+        },
+        {
+          "name": "interval",
+          "type": {
+            "optional": {
+              "prim": "u32"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_WATCH_OPTION_INTERVAL"
+          },
+          "doc": {
+            "summary": "The least time between two calls, in milliseconds."
+          }
+        }
+      ]
+    },
+    {
+      "id": "header_source",
+      "module": "runtime",
+      "rust": "runtime::HeaderSource",
+      "c": {
+        "name": "mln_header_source"
+      },
+      "doc": {
+        "summary": "Adds headers to a request before it goes out."
+      },
+      "kind": "callback",
+      "method": "headers",
+      "method_doc": {
+        "summary": "A request's URL; the result is the headers to add."
+      },
+      "params": [
+        {
+          "name": "url",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "returns": {
+        "list": {
+          "ref": "request_header"
+        }
+      },
+      "reentrant": true,
+      "synchronous": true,
+      "rules": "header_rules"
+    },
+    {
+      "id": "request_header",
+      "module": "runtime",
+      "rust": "runtime::RequestHeader",
+      "c": {
+        "name": "mln_request_header",
+        "receiver": "header"
+      },
+      "doc": {
+        "summary": "A header of a request."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "value",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "id": "header_rules",
+      "module": "runtime",
+      "rust": "runtime::HeaderRules",
+      "c": {
+        "name": "mln_header_rules",
+        "receiver": "rules"
+      },
+      "doc": {
+        "summary": "The headers that every request gets, which decide for a [[header_source]] where a host's own code can't."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "headers",
+          "type": {
+            "list": {
+              "ref": "request_header"
+            }
+          },
+          "c": {
+            "count": "header_count"
+          },
+          "doc": {
+            "summary": "The headers, in order."
+          }
+        }
+      ]
+    },
+    {
+      "id": "header_sourcing",
+      "module": "runtime",
+      "rust": "runtime::HeaderSourcing",
+      "c": {
+        "name": "mln_header_sourcing",
+        "receiver": "sourcing"
+      },
+      "doc": {
+        "summary": "A header source, for [[runtime.set_header_source]]."
+      },
+      "kind": "registration",
+      "callback": "header_source",
+      "fields": []
+    },
+    {
+      "id": "url_rewriter",
+      "module": "runtime",
+      "rust": "runtime::UrlRewriter",
+      "c": {
+        "name": "mln_url_rewriter"
+      },
+      "doc": {
+        "summary": "Rewrites a request's URL before it goes out."
+      },
+      "kind": "callback",
+      "method": "rewrite",
+      "method_doc": {
+        "summary": "A request's URL; the result is the URL to load instead, or none to keep it."
+      },
+      "params": [
+        {
+          "name": "url",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "returns": {
+        "optional": "string"
+      },
+      "reentrant": true,
+      "synchronous": true,
+      "rules": "rewrite_rules"
+    },
+    {
+      "id": "query_parameter",
+      "module": "runtime",
+      "rust": "runtime::QueryParameter",
+      "c": {
+        "name": "mln_query_parameter",
+        "receiver": "parameter"
+      },
+      "doc": {
+        "summary": "A query parameter that a [[rewrite_rule]] adds to a URL."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "value",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "id": "rewrite_rule",
+      "module": "runtime",
+      "rust": "runtime::RewriteRule",
+      "c": {
+        "name": "mln_rewrite_rule",
+        "receiver": "rule"
+      },
+      "doc": {
+        "summary": "Query parameters to add to the URLs that start with a prefix."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "prefix",
+          "type": "string",
+          "doc": {
+            "summary": "The start of the URLs to rewrite, as `https://example.com/` covers `https://example.com/*`."
+          }
+        },
+        {
+          "name": "parameters",
+          "type": {
+            "list": {
+              "ref": "query_parameter"
+            }
+          },
+          "c": {
+            "count": "parameter_count"
+          },
+          "doc": {
+            "summary": "The parameters, in order."
+          }
+        }
+      ]
+    },
+    {
+      "id": "rewrite_rules",
+      "module": "runtime",
+      "rust": "runtime::RewriteRules",
+      "c": {
+        "name": "mln_rewrite_rules",
+        "receiver": "rules"
+      },
+      "doc": {
+        "summary": "The rules that rewrite URLs, which decide for a [[url_rewriter]] where a host's own code can't: the first rule whose prefix a URL starts with adds its parameters, and a URL that no rule matches keeps its URL."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "rules",
+          "type": {
+            "list": {
+              "ref": "rewrite_rule"
+            }
+          },
+          "c": {
+            "count": "rule_count",
+            "stride": "rule_size"
+          }
+        }
+      ]
+    },
+    {
+      "id": "url_rewriting",
+      "module": "runtime",
+      "rust": "runtime::UrlRewriting",
+      "c": {
+        "name": "mln_url_rewriting",
+        "receiver": "rewriting"
+      },
+      "doc": {
+        "summary": "A URL rewriter, for [[runtime.set_url_rewriter]]."
+      },
+      "kind": "registration",
+      "callback": "url_rewriter",
+      "fields": []
+    },
+    {
+      "id": "request_question",
+      "module": "runtime",
+      "rust": "runtime::RequestQuestion",
+      "c": {
+        "name": "mln_request_question",
+        "receiver": "question",
+        "release": "mln_request_question_release"
+      },
+      "doc": {
+        "summary": "A question about a request, which its host answers, or drops for the default answer: the request goes ahead."
+      },
+      "kind": "object",
+      "phases": "one"
+    },
+    {
+      "id": "request_info",
+      "module": "runtime",
+      "rust": "runtime::RequestInfo",
+      "c": {
+        "name": "mln_request_info",
+        "receiver": "info"
+      },
+      "doc": {
+        "summary": "What a [[request_callback]] learns of a request."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "url",
+          "type": "string"
+        },
+        {
+          "name": "levels",
+          "type": {
+            "ref": "zoom_levels"
+          },
+          "doc": {
+            "summary": "The zoom levels that the runtime downloads."
+          }
+        }
+      ]
+    },
+    {
+      "id": "request_callback",
+      "module": "runtime",
+      "rust": "runtime::RequestCallback",
+      "c": {
+        "name": "mln_request_callback"
+      },
+      "doc": {
+        "summary": "Asks about each request before it goes out."
+      },
+      "kind": "callback",
+      "method": "ask",
+      "params": [
+        {
+          "name": "info",
+          "type": {
+            "ref": "request_info"
+          }
+        },
+        {
+          "name": "question",
+          "type": {
+            "ref": "request_question"
+          }
+        },
+        {
+          "name": "source",
+          "type": {
+            "ref": "runtime"
+          },
+          "pass": "lent"
+        }
+      ],
+      "reentrant": true,
+      "synchronous": false,
+      "stream": {
+        "capacity": 16,
+        "overflow": "drop_newest",
+        "item": "request_asked"
+      }
+    },
+    {
+      "id": "request_asked",
+      "module": "runtime",
+      "rust": "runtime::RequestAsked",
+      "c": {
+        "name": "mln_request_asked",
+        "receiver": "asked"
+      },
+      "doc": {
+        "summary": "A request that a [[request_callback]] asks about."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "info",
+          "type": {
+            "ref": "request_info"
+          }
+        },
+        {
+          "name": "question",
+          "type": {
+            "ref": "request_question"
+          },
+          "doc": {
+            "summary": "The question, which dropping answers."
+          }
+        },
+        {
+          "name": "source",
+          "type": {
+            "ref": "runtime"
+          },
+          "doc": {
+            "summary": "The runtime that makes the request."
+          }
+        }
+      ]
+    },
+    {
+      "id": "request_questioner",
+      "module": "runtime",
+      "rust": "runtime::RequestQuestioner",
+      "c": {
+        "name": "mln_request_questioner",
+        "receiver": "questioner"
+      },
+      "doc": {
+        "summary": "A runtime's request questioner, for [[runtime.set_request_callback]], whose callback is none to stop asking."
+      },
+      "kind": "registration",
+      "callback": "request_callback",
+      "optional_callback": true,
+      "fields": []
+    },
+    {
+      "id": "runtime_event",
+      "module": "runtime",
+      "rust": "runtime::RuntimeEvent",
+      "c": {
+        "name": "mln_runtime_event",
+        "receiver": "event",
+        "list": "mln_runtime_event_list"
+      },
+      "doc": {
+        "summary": "Something that happened to a runtime."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "region",
+          "type": {
+            "prim": "i64"
+          },
+          "doc": {
+            "summary": "The id of the region that the event concerns."
+          }
+        },
+        {
+          "name": "message",
+          "type": "string"
+        },
+        {
+          "name": "levels",
+          "type": {
+            "ref": "zoom_levels"
+          },
+          "doc": {
+            "summary": "The zoom levels that the region downloads."
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime_event_callback",
+      "module": "runtime",
+      "rust": "runtime::RuntimeEventCallback",
+      "c": {
+        "name": "mln_runtime_event_callback"
+      },
+      "doc": {
+        "summary": "Receives a runtime's [[runtime_event|events]], each batch in the order they happened."
+      },
+      "kind": "callback",
+      "method": "events",
+      "params": [
+        {
+          "name": "events",
+          "type": {
+            "list": {
+              "ref": "runtime_event"
+            }
+          },
+          "pass": "lent",
+          "c_count": "event_count"
+        }
+      ],
+      "reentrant": true,
+      "synchronous": false,
+      "stream": {
+        "capacity": 64,
+        "overflow": "fail",
+        "item": "runtime_event",
+        "batch": true
+      }
+    },
+    {
+      "id": "runtime_event_handler",
+      "module": "runtime",
+      "rust": "runtime::RuntimeEventHandler",
+      "c": {
+        "name": "mln_runtime_event_handler",
+        "receiver": "handler"
+      },
+      "doc": {
+        "summary": "A runtime's event handler, for [[runtime.set_event_handler]]."
+      },
+      "kind": "registration",
+      "callback": "runtime_event_callback",
+      "fields": [],
+      "revoke": "runtime.clear_event_handler"
+    },
+    {
+      "id": "host_work",
+      "module": "runtime",
+      "rust": "runtime::HostWork",
+      "c": {
+        "name": "mln_host_work",
+        "receiver": "work"
+      },
+      "doc": {
+        "summary": "Work that a host runs on a thread of its own, which only its [[host_work.service|service]] finishes."
+      },
+      "kind": "object",
+      "phases": "two"
+    },
+    {
+      "id": "lat_lng",
+      "module": "values",
+      "rust": "values::LatLng",
+      "c": {
+        "name": "mln_lat_lng",
+        "receiver": "coordinate"
+      },
+      "doc": {
+        "summary": "A point on the map."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "latitude",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "longitude",
+          "type": {
+            "prim": "f64"
+          }
+        }
+      ]
+    },
+    {
+      "id": "debug_overlays",
+      "module": "values",
+      "rust": "values::DebugOverlays",
+      "c": {
+        "name": "mln_debug_overlay_flags",
+        "flag": "mln_debug_overlay_flag",
+        "bits": {
+          "tile_borders": "MLN_DEBUG_OVERLAY_FLAG_TILE_BORDERS",
+          "collision": "MLN_DEBUG_OVERLAY_FLAG_COLLISION"
+        }
+      },
+      "doc": {
+        "summary": "The overlays that show how the map draws, each a bit of its own."
+      },
+      "kind": "flags",
+      "repr": "u64",
+      "bits": [
+        {
+          "name": "tile_borders",
+          "bit": 0,
+          "doc": {
+            "summary": "The borders of each tile."
+          }
+        },
+        {
+          "name": "collision",
+          "bit": 40,
+          "doc": {
+            "summary": "The boxes that keep labels apart, which [[debug_overlays.tile_borders]] and [[debug_overlays.tile_borders]] draw beside."
+          }
+        }
+      ],
+      "constants": [
+        {
+          "name": "all",
+          "values": [
+            "tile_borders",
+            "collision"
+          ],
+          "c": "MLN_DEBUG_OVERLAY_FLAG_ALL",
+          "doc": {
+            "summary": "Every overlay."
+          }
+        }
+      ]
+    },
+    {
+      "id": "edges",
+      "module": "values",
+      "rust": "values::Edges",
+      "c": {
+        "name": "mln_edges",
+        "receiver": "edges",
+        "field": "mln_edge_field",
+        "fields": "mln_edge_fields"
+      },
+      "doc": {
+        "summary": "Space around the map's center, in pixels."
+      },
+      "kind": "options",
+      "sized": false,
+      "fields": [
+        {
+          "name": "top",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_EDGE_TOP"
+          }
+        },
+        {
+          "name": "bottom",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_EDGE_BOTTOM"
+          }
+        }
+      ]
+    },
+    {
+      "id": "camera_options",
+      "module": "values",
+      "rust": "values::CameraOptions",
+      "c": {
+        "name": "mln_camera_options",
+        "receiver": "options",
+        "field": "mln_camera_option_field",
+        "fields": "mln_camera_option_fields"
+      },
+      "doc": {
+        "summary": "How the camera moves."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "center",
+          "type": {
+            "optional": {
+              "ref": "lat_lng"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_CAMERA_OPTION_CENTER"
+          },
+          "doc": {
+            "summary": "Where the camera looks, or none to keep its center."
+          }
+        },
+        {
+          "name": "padding",
+          "type": {
+            "ref": "edges"
+          },
+          "bit": null
+        },
+        {
+          "name": "surface",
+          "type": {
+            "optional": {
+              "ref": "surface"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_CAMERA_OPTION_SURFACE"
+          },
+          "doc": {
+            "summary": "Where the map draws from now on, or none to keep its surface."
+          }
+        }
+      ]
+    },
+    {
+      "id": "padding_options",
+      "module": "values",
+      "rust": "values::PaddingOptions",
+      "c": {
+        "name": "mln_padding_options",
+        "receiver": "options",
+        "field": "mln_padding_option_field",
+        "fields": "mln_padding_option_fields"
+      },
+      "doc": {
+        "summary": "How the camera is padded, each setting given or kept."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "edges",
+          "type": {
+            "optional": {
+              "ref": "edges"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_PADDING_OPTION_EDGES"
+          },
+          "doc": {
+            "summary": "The camera's padding."
+          }
+        },
+        {
+          "name": "zooms",
+          "type": {
+            "optional": {
+              "list": {
+                "prim": "f64"
+              }
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_PADDING_OPTION_ZOOMS",
+            "count": "zoom_count"
+          },
+          "doc": {
+            "summary": "The zooms at which the padding applies, of which the map keeps the first as its zoom."
+          }
+        }
+      ]
+    },
+    {
+      "id": "source_state",
+      "module": "values",
+      "rust": "values::SourceState",
+      "c": {
+        "name": "mln_source_state",
+        "receiver": "state",
+        "field": "mln_source_state_field",
+        "fields": "mln_source_state_fields"
+      },
+      "doc": {
+        "summary": "What a source reports about itself."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "zoom",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_SOURCE_STATE_ZOOM"
+          },
+          "doc": {
+            "summary": "The zoom that the source has loaded, if any."
+          }
+        },
+        {
+          "name": "error",
+          "type": {
+            "optional": "error_kind"
+          },
+          "doc": {
+            "summary": "Why the source failed, or none."
+          }
+        }
+      ]
+    },
+    {
+      "id": "surface",
+      "module": "values",
+      "rust": "values::Surface",
+      "c": {
+        "name": "mln_surface",
+        "receiver": "surface",
+        "kind": "mln_surface_kind",
+        "data": "mln_surface_data"
+      },
+      "doc": {
+        "summary": "Where a map draws."
+      },
+      "kind": "union",
+      "repr": "u32",
+      "sized": false,
+      "variants": [
+        {
+          "name": "detached",
+          "value": 0,
+          "c": "MLN_SURFACE_KIND_DETACHED",
+          "doc": {
+            "summary": "Nowhere, until it gets a surface."
+          }
+        },
+        {
+          "name": "anchored",
+          "value": 1,
+          "c": "MLN_SURFACE_KIND_ANCHORED",
+          "payload": {
+            "ref": "lat_lng"
+          },
+          "doc": {
+            "summary": "Around a point."
+          }
+        }
+      ]
+    },
+    {
+      "id": "map_status",
+      "module": "values",
+      "rust": "values::MapStatus",
+      "c": {
+        "name": "mln_map_status",
+        "receiver": "status"
+      },
+      "doc": {
+        "summary": "What a map shows and follows."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "surface",
+          "type": {
+            "ref": "surface"
+          },
+          "doc": {
+            "summary": "Where the map draws."
+          }
+        },
+        {
+          "name": "leader",
+          "type": {
+            "optional": {
+              "ref": "map"
+            }
+          },
+          "doc": {
+            "summary": "The map that this one follows, if any."
+          }
+        }
+      ]
+    },
+    {
+      "id": "native_window",
+      "module": "values",
+      "rust": "values::NativeWindow",
+      "c": {
+        "name": "mln_native_window",
+        "receiver": "window"
+      },
+      "doc": {
+        "summary": "A window of the host's that a map draws into, by its platform's objects."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "window",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "The window."
+          }
+        },
+        {
+          "name": "display",
+          "type": {
+            "optional": "native_pointer"
+          },
+          "doc": {
+            "summary": "The window's display, or none for the platform's default one."
+          }
+        },
+        {
+          "name": "texture",
+          "type": {
+            "optional": {
+              "native_id": "u32"
+            }
+          },
+          "doc": {
+            "summary": "The texture that the window shows, or none."
+          }
+        },
+        {
+          "name": "canvas",
+          "type": {
+            "optional": "web_object"
+          },
+          "doc": {
+            "summary": "The canvas of the window's page, or none."
+          }
+        }
+      ]
+    },
+    {
+      "id": "image_id",
+      "module": "values",
+      "rust": "values::ImageId",
+      "c": {
+        "name": "mln_image_id"
+      },
+      "doc": {
+        "summary": "An image of the host's swapchain, by its platform's nonzero integer."
+      },
+      "kind": "newtype",
+      "inner": {
+        "native_id": "u64"
+      }
+    },
+    {
+      "id": "frame_images",
+      "module": "values",
+      "rust": "values::FrameImages",
+      "c": {
+        "name": "mln_frame_images",
+        "receiver": "images"
+      },
+      "doc": {
+        "summary": "The images that a frame draws into."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "color",
+          "type": {
+            "ref": "image_id"
+          },
+          "doc": {
+            "summary": "The image of the frame's colors."
+          }
+        },
+        {
+          "name": "depth",
+          "type": {
+            "optional": {
+              "ref": "image_id"
+            }
+          },
+          "doc": {
+            "summary": "The image of its depth, or none."
+          }
+        }
+      ]
+    },
+    {
+      "id": "frame",
+      "module": "values",
+      "rust": "values::Frame",
+      "c": {
+        "name": "mln_frame",
+        "receiver": "frame"
+      },
+      "doc": {
+        "summary": "A frame that a map lends its host until one of its methods ends it. Dropping it discards it."
+      },
+      "kind": "object",
+      "phases": "one"
+    },
+    {
+      "id": "map",
+      "module": "values",
+      "rust": "values::Map",
+      "c": {
+        "name": "mln_map",
+        "receiver": "map",
+        "release": "mln_map_release"
+      },
+      "doc": {
+        "summary": "A map."
+      },
+      "kind": "object",
+      "phases": "one"
+    }
+  ],
+  "functions": [
+    {
+      "id": "logging::set_callback",
+      "name": "set_callback",
+      "module": "logging",
+      "rust": "logging::set_callback",
+      "c": "mln_log_set_callback",
+      "role": "free",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "handler",
+          "type": {
+            "ref": "log_handler"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when [[log_handler.platform_severities]] names unknown bits."
+        }
+      ],
+      "stream_name": "messages",
+      "doc": {
+        "summary": "Sends log messages to a handler."
+      }
+    },
+    {
+      "id": "logging::reset",
+      "name": "reset",
+      "module": "logging",
+      "rust": "logging::reset",
+      "c": "mln_logging_reset",
+      "role": "free",
+      "execution": "immediate",
+      "params": [],
+      "result": null,
+      "fallible": false,
+      "doc": {
+        "summary": "Stops logging; [[logging::reset]] is this one, and [[runtime::reset]] another."
+      }
+    },
+    {
+      "id": "runtime.set_log_severity",
+      "name": "set_log_severity",
+      "module": "logging",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::set_log_severity",
+      "c": "mln_runtime_set_log_severity",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "severity",
+          "type": {
+            "ref": "log_severity"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Sets the least [[log_severity|severity]] that the runtime's maps log."
+      }
+    },
+    {
+      "id": "runtime.new",
+      "name": "new",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::new",
+      "c": "mln_runtime_new",
+      "role": "constructor",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "options",
+          "type": {
+            "ref": "runtime_options"
+          }
+        }
+      ],
+      "result": {
+        "ref": "runtime"
+      },
+      "fallible": true,
+      "c_result": "runtime",
+      "doc": {
+        "summary": "Creates a runtime."
+      }
+    },
+    {
+      "id": "runtime.release",
+      "name": "release",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::release",
+      "c": "mln_runtime_release",
+      "role": "release",
+      "execution": "lifecycle",
+      "params": [],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime still has maps."
+        }
+      ],
+      "doc": {
+        "summary": "Releases the runtime once its maps are gone."
+      }
+    },
+    {
+      "id": "runtime.dispose",
+      "name": "dispose",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::dispose",
+      "c": "mln_runtime_dispose",
+      "role": "dispose",
+      "execution": "immediate",
+      "params": [],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Releases the runtime in the background."
+      }
+    },
+    {
+      "id": "runtime.run_cache_database_operation",
+      "name": "run_cache_database_operation",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::run_cache_database_operation",
+      "c": "mln_runtime_run_cache_database_operation",
+      "role": "method",
+      "execution": "operation",
+      "params": [
+        {
+          "name": "operation",
+          "type": {
+            "ref": "cache_database_operation"
+          }
+        }
+      ],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "completion_errors": [
+        {
+          "kind": "unsupported",
+          "doc": "when the runtime has no [[runtime_options.cache_path]]."
+        }
+      ],
+      "doc": {
+        "summary": "Runs a [[cache_database_operation]] on the runtime's database."
+      }
+    },
+    {
+      "id": "runtime.get_cache_size",
+      "name": "get_cache_size",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::get_cache_size",
+      "c": "mln_runtime_get_cache_size",
+      "role": "method",
+      "execution": "query",
+      "params": [],
+      "result": {
+        "completion": {
+          "prim": "u64"
+        }
+      },
+      "fallible": true,
+      "doc": {
+        "summary": "Measures the runtime's cache database, in bytes."
+      }
+    },
+    {
+      "id": "runtime.get_info",
+      "name": "get_info",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::get_info",
+      "c": "mln_runtime_get_info",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "runtime_info"
+      },
+      "fallible": false,
+      "c_result": "info",
+      "doc": {
+        "summary": "Reads the runtime's [[runtime_info|info]]; see [[runtime.dispose]]."
+      }
+    },
+    {
+      "id": "runtime.read_info",
+      "name": "read_info",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::read_info",
+      "c": "mln_runtime_read_info",
+      "role": "method",
+      "execution": "query",
+      "params": [],
+      "result": {
+        "completion": {
+          "ref": "runtime_info"
+        }
+      },
+      "fallible": true,
+      "completion_errors": [
+        {
+          "kind": "cancelled",
+          "doc": "when the runtime is released first."
+        }
+      ],
+      "doc": {
+        "summary": "Reads the runtime's info once its pending commands have run."
+      }
+    },
+    {
+      "id": "runtime.restore",
+      "name": "restore",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::restore",
+      "c": "mln_runtime_restore",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "snapshot",
+          "type": "bytes",
+          "pass": "lent",
+          "c_count": "snapshot_size"
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Replaces the runtime's cache database with a [[runtime_info.snapshot]]."
+      }
+    },
+    {
+      "id": "runtime.set_label",
+      "name": "set_label",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::set_label",
+      "c": "mln_runtime_set_label",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "label",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "registry",
+          "type": {
+            "ref": "registry"
+          },
+          "pass": "lent"
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Names the runtime in its log messages, and shares `registry`'s plugins."
+      }
+    },
+    {
+      "id": "runtime.merge_into",
+      "name": "merge_into",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::merge_into",
+      "c": "mln_runtime_merge_into",
+      "role": "method",
+      "execution": "immediate",
+      "consumes": true,
+      "params": [
+        {
+          "name": "other",
+          "type": {
+            "ref": "runtime"
+          },
+          "pass": "consumed"
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Hands the runtime's maps to `other` and releases the runtime."
+      }
+    },
+    {
+      "id": "runtime.begin_cache_view",
+      "name": "begin_cache_view",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::begin_cache_view",
+      "c": "mln_runtime_begin_cache_view",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "cache_view"
+      },
+      "fallible": true,
+      "c_result": "view",
+      "doc": {
+        "summary": "Opens a [[cache_view|view]] of the runtime's cache database."
+      }
+    },
+    {
+      "id": "runtime.take",
+      "name": "take",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::take",
+      "c": "mln_runtime_take",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "registry",
+          "type": {
+            "optional": {
+              "ref": "registry"
+            }
+          },
+          "pass": "consumed"
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Takes over `registry`'s plugins, if there is one."
+      }
+    },
+    {
+      "id": "runtime.create_map",
+      "name": "create_map",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::create_map",
+      "c": "mln_runtime_create_map",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "surface",
+          "type": {
+            "ref": "surface"
+          }
+        }
+      ],
+      "result": {
+        "ref": "map"
+      },
+      "fallible": true,
+      "c_result": "map",
+      "doc": {
+        "summary": "Creates a map on `surface`, a union of another module."
+      }
+    },
+    {
+      "id": "runtime::reset",
+      "name": "reset",
+      "module": "runtime",
+      "rust": "runtime::reset",
+      "c": "mln_runtime_reset",
+      "role": "free",
+      "execution": "immediate",
+      "params": [],
+      "result": null,
+      "fallible": false,
+      "doc": {
+        "summary": "Resets every runtime, unlike [[logging::reset]]; see [[runtime::reset]]."
+      }
+    },
+    {
+      "id": "runtime.set_request_filter",
+      "name": "set_request_filter",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::set_request_filter",
+      "c": "mln_runtime_set_request_filter",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "handler",
+          "type": {
+            "ref": "request_handler"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Filters the runtime's requests."
+      }
+    },
+    {
+      "id": "runtime.create_work",
+      "name": "create_work",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::create_work",
+      "c": "mln_runtime_create_work",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "services",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "handler",
+          "type": {
+            "ref": "request_handler"
+          }
+        }
+      ],
+      "result": {
+        "ref": "host_work"
+      },
+      "fallible": true,
+      "c_result": "work",
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `services` is the largest count, which no service can count past."
+        }
+      ],
+      "doc": {
+        "summary": "Creates work as [[host_work.new]] does, whose requests a filter checks until the work ends."
+      }
+    },
+    {
+      "id": "runtime.set_header_source",
+      "name": "set_header_source",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::set_header_source",
+      "c": "mln_runtime_set_header_source",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "source",
+          "type": {
+            "ref": "header_sourcing"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Adds headers to the runtime's requests."
+      }
+    },
+    {
+      "id": "runtime.prefetch",
+      "name": "prefetch",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::prefetch",
+      "c": "mln_runtime_prefetch",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "options",
+          "type": {
+            "ref": "prefetch_options"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Prefetches tiles as [[prefetch_options]] say."
+      }
+    },
+    {
+      "id": "runtime.watch",
+      "name": "watch",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::watch",
+      "c": "mln_runtime_watch",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "options",
+          "type": {
+            "ref": "watch_options"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Watches the runtime's cache as [[watch_options]] say."
+      }
+    },
+    {
+      "id": "runtime.set_url_rewriter",
+      "name": "set_url_rewriter",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::set_url_rewriter",
+      "c": "mln_runtime_set_url_rewriter",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "rewriting",
+          "type": {
+            "ref": "url_rewriting"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Rewrites the URLs of the runtime's requests."
+      }
+    },
+    {
+      "id": "request_question.block",
+      "name": "block",
+      "module": "runtime",
+      "owner": "request_question",
+      "rust": "runtime::RequestQuestion::block",
+      "c": "mln_request_question_block",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Stops the request."
+      }
+    },
+    {
+      "id": "runtime.set_request_callback",
+      "name": "set_request_callback",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::set_request_callback",
+      "c": "mln_runtime_set_request_callback",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "questioner",
+          "type": {
+            "ref": "request_questioner"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "stream_name": "requests",
+      "doc": {
+        "summary": "Asks about each of the runtime's requests."
+      }
+    },
+    {
+      "id": "runtime.set_event_handler",
+      "name": "set_event_handler",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::set_event_handler",
+      "c": "mln_runtime_set_event_handler",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "handler",
+          "type": {
+            "ref": "runtime_event_handler"
+          }
+        }
+      ],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "stream_name": "events",
+      "doc": {
+        "summary": "Sends the runtime's events to a handler."
+      }
+    },
+    {
+      "id": "runtime.clear_event_handler",
+      "name": "clear_event_handler",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::clear_event_handler",
+      "c": "mln_runtime_clear_event_handler",
+      "role": "method",
+      "execution": "command",
+      "params": [],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "doc": {
+        "summary": "Stops sending the runtime's events."
+      }
+    },
+    {
+      "id": "runtime.set_cache_limit",
+      "name": "set_cache_limit",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::set_cache_limit",
+      "c": "mln_runtime_set_cache_limit",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "bytes",
+          "type": {
+            "prim": "u64"
+          }
+        }
+      ],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "doc": {
+        "summary": "Limits the runtime's cache database to `bytes`."
+      }
+    },
+    {
+      "id": "runtime.find_region",
+      "name": "find_region",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::find_region",
+      "c": "mln_runtime_find_region",
+      "role": "method",
+      "execution": "query",
+      "params": [
+        {
+          "name": "name",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "completion": {
+          "optional": {
+            "ref": "region"
+          }
+        }
+      },
+      "fallible": true,
+      "doc": {
+        "summary": "Finds the [[region|region]] named `name`, if there is one."
+      }
+    },
+    {
+      "id": "runtime.list_regions",
+      "name": "list_regions",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::list_regions",
+      "c": "mln_runtime_list_regions",
+      "role": "method",
+      "execution": "query",
+      "params": [],
+      "result": {
+        "completion": {
+          "list": {
+            "ref": "region"
+          }
+        }
+      },
+      "fallible": true,
+      "doc": {
+        "summary": "Lists the runtime's regions once its pending commands have run."
+      }
+    },
+    {
+      "id": "runtime.read_settings",
+      "name": "read_settings",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::read_settings",
+      "c": "mln_runtime_read_settings",
+      "role": "method",
+      "execution": "query",
+      "params": [],
+      "result": {
+        "completion": "json"
+      },
+      "fallible": true,
+      "doc": {
+        "summary": "Reads the runtime's settings, as JSON."
+      }
+    },
+    {
+      "id": "runtime.regions",
+      "name": "regions",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::regions",
+      "c": "mln_runtime_regions",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "list": {
+          "ref": "region"
+        }
+      },
+      "fallible": false,
+      "c_result": "regions",
+      "doc": {
+        "summary": "The regions that the runtime knows of now."
+      }
+    },
+    {
+      "id": "runtime.get_last_batch",
+      "name": "get_last_batch",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::get_last_batch",
+      "c": "mln_runtime_get_last_batch",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "region_batch"
+      },
+      "fallible": false,
+      "c_result": "batch",
+      "doc": {
+        "summary": "The regions that the runtime's last download fetched."
+      }
+    },
+    {
+      "id": "runtime.get_zoom_levels",
+      "name": "get_zoom_levels",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::get_zoom_levels",
+      "c": "mln_runtime_get_zoom_levels",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "zoom_levels"
+      },
+      "fallible": false,
+      "c_result": "levels",
+      "doc": {
+        "summary": "The zoom levels that the runtime downloads."
+      }
+    },
+    {
+      "id": "runtime.download_zoom_levels",
+      "name": "download_zoom_levels",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::download_zoom_levels",
+      "c": "mln_runtime_download_zoom_levels",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "levels",
+          "type": {
+            "ref": "zoom_levels"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Downloads `levels` from now on."
+      }
+    },
+    {
+      "id": "runtime.measure_regions",
+      "name": "measure_regions",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::measure_regions",
+      "c": "mln_runtime_measure_regions",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "ids",
+          "type": {
+            "list": {
+              "prim": "i64"
+            }
+          },
+          "pass": "lent",
+          "c_count": "id_count"
+        }
+      ],
+      "result": {
+        "list": {
+          "prim": "u64"
+        }
+      },
+      "fallible": true,
+      "result_len": "ids",
+      "c_result": "sizes",
+      "doc": {
+        "summary": "The size of each region of `ids` in the cache database, in bytes."
+      }
+    },
+    {
+      "id": "runtime.request",
+      "name": "request",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::request",
+      "c": "mln_runtime_request",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "url",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the filter doesn't allow the request."
+        }
+      ],
+      "doc": {
+        "summary": "Makes a request of `url`, which the runtime's [[url_rewriter]] rewrites, its [[request_filter]] allows or not, with the headers of its [[header_source]], and which its [[request_callback]] asks about."
+      }
+    },
+    {
+      "id": "registry.load",
+      "name": "load",
+      "module": "runtime",
+      "owner": "registry",
+      "rust": "runtime::Registry::load",
+      "c": "mln_registry_load",
+      "role": "constructor",
+      "execution": "operation",
+      "params": [
+        {
+          "name": "path",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "started": {
+          "ref": "registry"
+        }
+      },
+      "fallible": true,
+      "c_result": "plugins",
+      "doc": {
+        "summary": "Loads the plugins at `path`, which the registry holds once it's ready."
+      }
+    },
+    {
+      "id": "host_work.new",
+      "name": "new",
+      "module": "runtime",
+      "owner": "host_work",
+      "rust": "runtime::HostWork::new",
+      "c": "mln_host_work_new",
+      "role": "constructor",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "services",
+          "type": {
+            "prim": "u32"
+          }
+        }
+      ],
+      "result": {
+        "ref": "host_work"
+      },
+      "fallible": true,
+      "c_result": "work",
+      "doc": {
+        "summary": "Creates work that no thread has serviced yet, whose count of services starts at `services`."
+      }
+    },
+    {
+      "id": "host_work.release",
+      "name": "release",
+      "module": "runtime",
+      "owner": "host_work",
+      "rust": "runtime::HostWork::release",
+      "c": "mln_host_work_release",
+      "role": "release",
+      "execution": "lifecycle",
+      "params": [],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "doc": {
+        "summary": "Ends the work once a service runs what it left."
+      }
+    },
+    {
+      "id": "host_work.dispose",
+      "name": "dispose",
+      "module": "runtime",
+      "owner": "host_work",
+      "rust": "runtime::HostWork::dispose",
+      "c": "mln_host_work_dispose",
+      "role": "dispose",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "doc": {
+        "summary": "Ends the work in the background, once a service runs what it left."
+      }
+    },
+    {
+      "id": "host_work.service",
+      "name": "service",
+      "module": "runtime",
+      "owner": "host_work",
+      "rust": "runtime::HostWork::service",
+      "c": "mln_host_work_service",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "prim": "u32"
+      },
+      "fallible": true,
+      "c_result": "count",
+      "thread_bound": true,
+      "after_release": true,
+      "doc": {
+        "summary": "Runs the work that's ready, and finishes a pending release or dispose; the result is how many services ran."
+      }
+    },
+    {
+      "id": "host_work.get_service_count",
+      "name": "get_service_count",
+      "module": "runtime",
+      "owner": "host_work",
+      "rust": "runtime::HostWork::get_service_count",
+      "c": "mln_host_work_get_service_count",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "prim": "u32"
+      },
+      "fallible": true,
+      "c_result": "count",
+      "thread_bound": true,
+      "doc": {
+        "summary": "How many services ran."
+      }
+    },
+    {
+      "id": "frame.get_images",
+      "name": "get_images",
+      "module": "values",
+      "owner": "frame",
+      "rust": "values::Frame::get_images",
+      "c": "mln_frame_get_images",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "frame_images"
+      },
+      "fallible": true,
+      "c_result": "images",
+      "platforms": [
+        "linux",
+        "windows"
+      ],
+      "doc": {
+        "summary": "Reads the images that the frame draws into."
+      }
+    },
+    {
+      "id": "frame.present",
+      "name": "present",
+      "module": "values",
+      "owner": "frame",
+      "rust": "values::Frame::present",
+      "c": "mln_frame_present",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "times",
+          "type": {
+            "prim": "u32"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `times` is 0, which leaves the frame to give back again."
+        }
+      ],
+      "retires": true,
+      "doc": {
+        "summary": "Gives the frame back once the host has shown it `times` times."
+      }
+    },
+    {
+      "id": "frame.discard",
+      "name": "discard",
+      "module": "values",
+      "owner": "frame",
+      "rust": "values::Frame::discard",
+      "c": "mln_frame_discard",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": null,
+      "fallible": true,
+      "retires": true,
+      "doc": {
+        "summary": "Gives the frame back without showing it."
+      }
+    },
+    {
+      "id": "map.new",
+      "name": "new",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::new",
+      "c": "mln_map_new",
+      "role": "constructor",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "surface",
+          "type": {
+            "ref": "surface"
+          }
+        }
+      ],
+      "result": {
+        "ref": "map"
+      },
+      "fallible": true,
+      "c_result": "map",
+      "doc": {
+        "summary": "Creates a map."
+      }
+    },
+    {
+      "id": "map.jump_to",
+      "name": "jump_to",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::jump_to",
+      "c": "mln_map_jump_to",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "options",
+          "type": {
+            "ref": "camera_options"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Moves the camera."
+      }
+    },
+    {
+      "id": "map.pad",
+      "name": "pad",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::pad",
+      "c": "mln_map_pad",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "options",
+          "type": {
+            "ref": "padding_options"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Pads the camera as [[padding_options]] say."
+      }
+    },
+    {
+      "id": "map.set_center",
+      "name": "set_center",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::set_center",
+      "c": "mln_map_set_center",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "center",
+          "type": {
+            "optional": {
+              "ref": "lat_lng"
+            }
+          }
+        },
+        {
+          "name": "zoom",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          }
+        },
+        {
+          "name": "overlays",
+          "type": {
+            "optional": {
+              "ref": "debug_overlays"
+            }
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Centers the map, or keeps its center for none, at a zoom, or its zoom for none, and shows overlays, or keeps its overlays for none."
+      }
+    },
+    {
+      "id": "map.get_center",
+      "name": "get_center",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::get_center",
+      "c": "mln_map_get_center",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "lat_lng"
+      },
+      "fallible": false,
+      "c_result": "coordinate",
+      "doc": {
+        "summary": "Reads the map's center."
+      }
+    },
+    {
+      "id": "map.get_zoom",
+      "name": "get_zoom",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::get_zoom",
+      "c": "mln_map_get_zoom",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "optional": {
+          "prim": "f64"
+        }
+      },
+      "fallible": false,
+      "c_result": "zoom",
+      "doc": {
+        "summary": "Reads the map's zoom, if it has one."
+      }
+    },
+    {
+      "id": "map.get_debug",
+      "name": "get_debug",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::get_debug",
+      "c": "mln_map_get_debug",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "debug_overlays"
+      },
+      "fallible": false,
+      "c_result": "overlays",
+      "doc": {
+        "summary": "Reads the overlays that the map shows."
+      }
+    },
+    {
+      "id": "map.get_source_state",
+      "name": "get_source_state",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::get_source_state",
+      "c": "mln_map_get_source_state",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "id",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "optional": {
+          "ref": "source_state"
+        }
+      },
+      "fallible": true,
+      "c_result": "state",
+      "doc": {
+        "summary": "Reads a source's state, or none when the map has no such source."
+      }
+    },
+    {
+      "id": "map.get_surface",
+      "name": "get_surface",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::get_surface",
+      "c": "mln_map_get_surface",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "surface"
+      },
+      "fallible": false,
+      "c_result": "surface",
+      "doc": {
+        "summary": "Reads where the map draws."
+      }
+    },
+    {
+      "id": "map.get_camera",
+      "name": "get_camera",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::get_camera",
+      "c": "mln_map_get_camera",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "camera_options"
+      },
+      "fallible": false,
+      "c_result": "options",
+      "doc": {
+        "summary": "Reads how the camera was last moved, as [[map.jump_to]] takes it."
+      }
+    },
+    {
+      "id": "map.read_camera",
+      "name": "read_camera",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::read_camera",
+      "c": "mln_map_read_camera",
+      "role": "method",
+      "execution": "query",
+      "params": [],
+      "result": {
+        "completion": {
+          "ref": "camera_options"
+        }
+      },
+      "fallible": true,
+      "doc": {
+        "summary": "Reads how the camera was last moved, as [[map.get_camera]] does, once the map has applied its earlier commands."
+      }
+    },
+    {
+      "id": "map.get_status",
+      "name": "get_status",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::get_status",
+      "c": "mln_map_get_status",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "map_status"
+      },
+      "fallible": false,
+      "c_result": "status",
+      "doc": {
+        "summary": "Reads what the map shows and follows."
+      }
+    },
+    {
+      "id": "map.get_leader",
+      "name": "get_leader",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::get_leader",
+      "c": "mln_map_get_leader",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "optional": {
+          "ref": "map"
+        }
+      },
+      "fallible": false,
+      "c_result": "map",
+      "doc": {
+        "summary": "Reads the map that this one follows, if any."
+      }
+    },
+    {
+      "id": "map.follow",
+      "name": "follow",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::follow",
+      "c": "mln_map_follow",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "leader",
+          "type": {
+            "optional": {
+              "ref": "map"
+            }
+          },
+          "pass": "lent"
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Follows another map, or stops following for none."
+      }
+    },
+    {
+      "id": "map.set_window",
+      "name": "set_window",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::set_window",
+      "c": "mln_map_set_window",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "window",
+          "type": {
+            "ref": "native_window"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "doc": {
+        "summary": "Draws into a window from now on."
+      }
+    },
+    {
+      "id": "map.get_window",
+      "name": "get_window",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::get_window",
+      "c": "mln_map_get_window",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "native_window"
+      },
+      "fallible": true,
+      "c_result": "window",
+      "errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the map has no window."
+        }
+      ],
+      "doc": {
+        "summary": "Reads the window that the map draws into."
+      }
+    },
+    {
+      "id": "map.acquire_frame",
+      "name": "acquire_frame",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::acquire_frame",
+      "c": "mln_map_acquire_frame",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "images",
+          "type": {
+            "ref": "frame_images"
+          }
+        }
+      ],
+      "result": {
+        "optional": {
+          "ref": "frame"
+        }
+      },
+      "fallible": true,
+      "c_result": "frame",
+      "doc": {
+        "summary": "Lends the map's next frame, drawn into `images`, or none while the map has no surface to draw."
+      }
+    },
+    {
+      "id": "values::max_maps",
+      "name": "max_maps",
+      "module": "values",
+      "rust": "values::max_maps",
+      "c": "mln_values_max_maps",
+      "role": "free",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "prim": "u32"
+      },
+      "fallible": false,
+      "doc": {
+        "summary": "The most maps at once."
+      }
+    }
+  ],
+  "constants": [
+    {
+      "id": "max_queued_messages",
+      "module": "logging",
+      "rust": "logging::MAX_QUEUED_MESSAGES",
+      "type": "u32",
+      "value": 1024,
+      "c": "MLN_MAX_QUEUED_MESSAGES",
+      "doc": {
+        "summary": "The most messages that wait for a [[log_callback]]."
+      }
+    },
+    {
+      "id": "max_zoom_levels",
+      "module": "runtime",
+      "rust": "runtime::MAX_ZOOM_LEVELS",
+      "type": "u32",
+      "value": 8,
+      "c": "MLN_MAX_ZOOM_LEVELS",
+      "doc": {
+        "summary": "The most zoom levels that [[zoom_levels]] holds."
+      }
+    }
+  ]
+}

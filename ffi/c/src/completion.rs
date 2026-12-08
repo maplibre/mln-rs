@@ -5,7 +5,13 @@
 //! accepts it only once the call succeeds, so a failed call never runs it and
 //! leaves `user_data` with the caller. An accepted [`Completion`] that is
 //! dropped unresolved delivers `MLN_STATUS_CANCELLED`.
+//!
+//! A completion without a delivery queue runs on a library thread, never
+//! inside the call that took it: a result that is there before the call
+//! attaches the completion, such as one that was ready or whose runtime's
+//! thread has ended, runs on the completion thread instead.
 
+use core::cell::Cell;
 use core::ffi::c_void;
 use std::sync::Arc;
 
@@ -18,16 +24,8 @@ use crate::error::Error;
 use crate::generated::types::{
     MLN_STATUS_CANCELLED, MLN_STATUS_OK, mln_buffer_view, mln_completion, mln_completion_result,
 };
+use crate::lend::Memory;
 use crate::{abi, log_target, process_exit};
-
-/// The generations that a map command's completion reports.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Generations {
-    /// The first `mln_map_snapshot` generation that includes the change.
-    pub(crate) snapshot: u64,
-    /// The first render update generation that includes the change.
-    pub(crate) render_update: u64,
-}
 
 /// A completion's result: owned data that lends the callback the C items
 /// that its function's header names, as `value`, until the callback returns.
@@ -89,6 +87,52 @@ impl<T: Send + 'static, const N: usize> CompletionValue for [T; N] {
     }
 }
 
+/// Items of the C type that the header names, with the memory they point
+/// to: `value` points to the items, which with what they point to stay valid
+/// until the callback returns. The exports build one for each form of value
+/// ([`Lending::one`], [`Lending::optional`] and [`Lending::list`]).
+pub(crate) struct Lending<T> {
+    items: Vec<T>,
+    memory: Memory,
+}
+
+// SAFETY: the items are C values that point only into `memory`, which is
+// `Send`; nothing reads them but the callback that they're lent to.
+unsafe impl<T> Send for Lending<T> {}
+
+impl<T> Lending<T> {
+    /// One value, which `encode` turns into its C item, copying what it
+    /// points to into the memory it's given.
+    pub(crate) fn one<V>(value: V, encode: impl FnOnce(V, &mut Memory) -> T) -> Self {
+        let mut memory = Memory::default();
+        let item = encode(value, &mut memory);
+        Self { items: vec![item], memory }
+    }
+
+    /// A value or none, as one item or none.
+    pub(crate) fn optional<V>(value: Option<V>, encode: impl FnOnce(V, &mut Memory) -> T) -> Self {
+        let mut memory = Memory::default();
+        let items = value.map(|value| encode(value, &mut memory)).into_iter().collect();
+        Self { items, memory }
+    }
+
+    /// A list, as an item for each value.
+    pub(crate) fn list<V>(values: Vec<V>, mut encode: impl FnMut(V, &mut Memory) -> T) -> Self {
+        let mut memory = Memory::default();
+        let items = values.into_iter().map(|value| encode(value, &mut memory)).collect();
+        Self { items, memory }
+    }
+}
+
+impl<T: 'static> CompletionValue for Lending<T> {
+    type Item = T;
+
+    fn lend<R>(&self, f: impl FnOnce(&[T]) -> R) -> R {
+        let _ = &self.memory;
+        f(&self.items)
+    }
+}
+
 /// A count or a level: `value` is one `uint32_t`.
 impl CompletionValue for u32 {
     type Item = u32;
@@ -109,13 +153,13 @@ struct Sink {
 }
 
 impl Sink {
-    fn deliver<V: CompletionValue>(self, result: Result<V, Error>, generations: Generations) {
+    fn deliver<V: CompletionValue>(self, result: Result<V, Error>) {
         let Self { callback, user_data, release, queue, hold } = self;
         let run = move || {
             if process_exit::exiting() {
                 return;
             }
-            invoke(callback, user_data, &result, generations);
+            invoke(callback, user_data, &result);
             if let Some(release) = release
                 && !process_exit::exiting()
             {
@@ -125,6 +169,7 @@ impl Sink {
             }
         };
         match queue {
+            None if ATTACHING.get() => run_later(Box::new(run)),
             None => run(),
             // A released queue refuses the call, and reported the user data
             // abandoned when it closed.
@@ -133,12 +178,7 @@ impl Sink {
     }
 }
 
-fn invoke<V: CompletionValue>(
-    callback: Callback,
-    user_data: UserData,
-    result: &Result<V, Error>,
-    generations: Generations,
-) {
+fn invoke<V: CompletionValue>(callback: Callback, user_data: UserData, result: &Result<V, Error>) {
     let (status, diagnostic) = match result {
         Ok(_) => (MLN_STATUS_OK, LentText::default()),
         Err(error) => (error.status(), LentText::new(error.message())),
@@ -149,8 +189,6 @@ fn invoke<V: CompletionValue>(
             size: size_of::<mln_completion_result>() as u32,
             status,
             value_size: value.stride,
-            generation: generations.snapshot,
-            render_update_generation: generations.render_update,
             diagnostic: diagnostic.view(),
             value: value.items,
             value_count: value.count,
@@ -221,37 +259,101 @@ pub(crate) struct Completion(Option<Sink>);
 
 impl Completion {
     /// Delivers the result: to the callback now, or through its queue.
-    pub(crate) fn complete<V: CompletionValue>(mut self, result: Result<V, Error>, generations: Generations) {
+    pub(crate) fn complete<V: CompletionValue>(mut self, result: Result<V, Error>) {
         if let Some(sink) = self.0.take() {
-            sink.deliver(result, generations);
+            sink.deliver(result);
         }
     }
 }
 
 /// Delivers the result of a runtime command to `sink` once it arrives:
-/// `finish` turns it into the completion's result and generations, on the
-/// thread that resolves it. Without a sink, a failure that isn't a
-/// cancellation is logged as one warning, so it isn't lost.
+/// `finish` turns it into the completion's result, on the thread that
+/// resolves it. Without a sink, a failure that isn't a cancellation is
+/// logged as one warning, so it isn't lost.
 pub(crate) fn forward<T: Send + 'static, V: CompletionValue>(
     completion: mln_runtime::Completion<T>,
     sink: Option<Completion>,
-    finish: impl FnOnce(Result<T, mln_style::error::Error>) -> (Result<V, Error>, Generations) + Send + 'static,
+    finish: impl FnOnce(Result<T, mln_style::error::Error>) -> Result<V, Error> + Send + 'static,
 ) {
-    completion.on_complete(move |result| {
-        let (result, generations) = finish(result);
-        complete_or_log(sink, result, generations);
-    });
+    let _attaching = Attaching::enter();
+    completion.on_complete(move |result| complete_or_log(sink, finish(result)));
+}
+
+thread_local! {
+    /// Whether this thread is attaching a completion to its result, where a
+    /// result that is already there would run the host's callback inside
+    /// the host's call.
+    static ATTACHING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Marks this thread as attaching a completion until it drops.
+struct Attaching {
+    previous: bool,
+}
+
+impl Attaching {
+    fn enter() -> Self {
+        Self { previous: ATTACHING.replace(true) }
+    }
+}
+
+impl Drop for Attaching {
+    fn drop(&mut self) {
+        ATTACHING.set(self.previous);
+    }
+}
+
+type Later = Box<dyn FnOnce() + Send>;
+
+/// Runs `call` on the completion thread, after the calls sent there before,
+/// or on this thread when that thread can't start. The thread starts with
+/// the first call and never ends, so it outlives every runtime, and nothing
+/// waits for it at exit.
+#[cfg(not(target_family = "wasm"))]
+fn run_later(call: Later) {
+    use std::sync::mpsc;
+
+    static CALLS: parking_lot::Mutex<Option<mpsc::Sender<Later>>> = parking_lot::Mutex::new(None);
+    let sender = {
+        let mut calls = CALLS.lock();
+        if calls.is_none() {
+            let (sender, receiver) = mpsc::channel::<Later>();
+            let started = mln_engine::exec::thread::spawn("mln-completion", move || {
+                for call in receiver {
+                    crate::export::catch_and_log(call);
+                }
+            });
+            match started {
+                Ok(_) => *calls = Some(sender),
+                Err(error) => {
+                    tracing::warn!(target: log_target::GENERAL, error = %error, "the completion thread didn't start");
+                }
+            }
+        }
+        calls.clone()
+    };
+    match sender {
+        // The thread catches its calls' panics, so it never ends.
+        Some(sender) => {
+            if let Err(mpsc::SendError(call)) = sender.send(call) {
+                call();
+            }
+        }
+        None => call(),
+    }
+}
+
+/// Runs `call` now: the browser's instance has one thread, the library's.
+#[cfg(target_family = "wasm")]
+fn run_later(call: Later) {
+    call();
 }
 
 /// Delivers a command's result to `sink`. Without a sink, a failure that
 /// isn't a cancellation is logged as one warning, so it isn't lost.
-pub(crate) fn complete_or_log<V: CompletionValue>(
-    sink: Option<Completion>,
-    result: Result<V, Error>,
-    generations: Generations,
-) {
+pub(crate) fn complete_or_log<V: CompletionValue>(sink: Option<Completion>, result: Result<V, Error>) {
     match sink {
-        Some(sink) => sink.complete(result, generations),
+        Some(sink) => sink.complete(result),
         None => {
             if let Err(error) = result {
                 log_discarded(&error);
@@ -273,7 +375,7 @@ impl Drop for Completion {
     fn drop(&mut self) {
         if let Some(sink) = self.0.take() {
             let cancelled = Error::new(ErrorKind::Cancelled, "asynchronous work was abandoned");
-            sink.deliver::<()>(Err(cancelled), Generations::default());
+            sink.deliver::<()>(Err(cancelled));
         }
     }
 }
@@ -297,7 +399,6 @@ pub(crate) mod tests {
         terminated: bool,
         values: Vec<u64>,
         value_size: u32,
-        generations: Generations,
     }
 
     static SEEN: Mutex<Vec<(usize, Seen)>> = Mutex::new(Vec::new());
@@ -322,7 +423,6 @@ pub(crate) mod tests {
             terminated: bytes[diagnostic.size] == 0,
             values,
             value_size: result.value_size,
-            generations: Generations { snapshot: result.generation, render_update: result.render_update_generation },
         };
         SEEN.lock().push((user_data as usize, seen));
         Log::record(UserData::new(user_data), 'c');
@@ -364,8 +464,7 @@ pub(crate) mod tests {
     fn an_accepted_completion_runs_and_releases_exactly_once() {
         let log = Log::new();
         let user_data = log.pointer('1');
-        let generations = Generations { snapshot: 3, render_update: 4 };
-        pending(&descriptor(user_data, 0)).accept().complete(Ok(Values(vec![7, 8])), generations);
+        pending(&descriptor(user_data, 0)).accept().complete(Ok(Values(vec![7, 8])));
         assert_eq!(log.take(), "1c1r");
         assert_eq!(
             seen(user_data),
@@ -375,7 +474,6 @@ pub(crate) mod tests {
                 terminated: true,
                 values: vec![7, 8],
                 value_size: 8,
-                generations,
             }]
         );
     }
@@ -385,7 +483,7 @@ pub(crate) mod tests {
         let log = Log::new();
         let user_data = log.pointer('1');
         let error = Error::new(ErrorKind::NotFound, "no such layer");
-        pending(&descriptor(user_data, 0)).accept().complete::<()>(Err(error), Generations::default());
+        pending(&descriptor(user_data, 0)).accept().complete::<()>(Err(error));
         let [seen] = <[Seen; 1]>::try_from(seen(user_data)).unwrap();
         assert_eq!(
             (seen.status, seen.diagnostic.as_str(), seen.terminated),
@@ -422,8 +520,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_command_without_a_completion_logs_its_failure_as_a_warning() {
-        let finish =
-            |result: Result<(), mln_style::error::Error>| (result.map_err(Error::from), Generations::default());
+        let finish = |result: Result<(), mln_style::error::Error>| result.map_err(Error::from);
         let warnings = discard_warnings(|| {
             forward(mln_runtime::Completion::ready(Ok(())), None, finish);
             let failed = mln_style::error::Error::new(ErrorKind::InvalidState, "map has no open command group");
@@ -435,6 +532,53 @@ pub(crate) mod tests {
             [format!("discarded command failed status={MLN_STATUS_INVALID_STATE} error=map has no open command group")],
             warnings.as_slice()
         );
+    }
+
+    unsafe extern "C" fn report_thread(user_data: *mut c_void, _: *const mln_completion_result) {
+        // SAFETY: the test's sender, which `drop_sender` frees after this.
+        let sender = unsafe { &*user_data.cast::<std::sync::mpsc::Sender<std::thread::ThreadId>>() };
+        sender.send(std::thread::current().id()).unwrap();
+    }
+
+    unsafe extern "C" fn drop_sender(user_data: *mut c_void) {
+        // SAFETY: the box that the test leaked into the user data.
+        drop(unsafe { Box::from_raw(user_data.cast::<std::sync::mpsc::Sender<std::thread::ThreadId>>()) });
+    }
+
+    /// The completion of a runtime's release, once the runtime's thread has
+    /// ended.
+    fn released_after_its_thread_ended() -> mln_runtime::Completion<()> {
+        thread_local! {
+            static ENDING: Cell<Option<std::sync::mpsc::Sender<()>>> = const { Cell::new(None) };
+        }
+        let runtime = mln_runtime::Runtime::new(&mln_runtime::RuntimeOptions::default()).unwrap();
+        let (ending, ended) = std::sync::mpsc::channel();
+        // Commands' callbacks run on the runtime's thread, which drops the
+        // sender as it ends.
+        runtime.clear_event_handler().unwrap().on_complete(move |_| ENDING.set(Some(ending)));
+        let released = runtime.release().unwrap();
+        assert!(ended.recv().is_err());
+        released
+    }
+
+    #[test]
+    fn a_result_that_arrives_before_the_call_attaches_its_completion_runs_on_a_library_thread() {
+        let cases = [
+            ("released runtime", released_after_its_thread_ended()),
+            ("ready", mln_runtime::Completion::ready(Ok(()))),
+        ];
+        for (case, started) in cases {
+            let (sender, threads) = std::sync::mpsc::channel();
+            let descriptor = mln_completion {
+                size: size_of::<mln_completion>() as u32,
+                callback: Some(report_thread),
+                user_data: Box::into_raw(Box::new(sender)).cast(),
+                release_user_data: Some(drop_sender),
+                queue: 0,
+            };
+            forward(started, Some(pending(&descriptor).accept()), |result| result.map_err(Error::from));
+            assert_ne!(std::thread::current().id(), threads.recv().unwrap(), "{case}");
+        }
     }
 
     #[test]
@@ -476,7 +620,7 @@ pub(crate) mod tests {
         let log = Log::new();
         let queue = queue();
         let user_data = log.pointer('1');
-        pending(&descriptor(user_data, queue)).accept().complete(Ok(Values(vec![5])), Generations::default());
+        pending(&descriptor(user_data, queue)).accept().complete(Ok(Values(vec![5])));
         assert_eq!(log.take(), "");
         // SAFETY: a null diagnostic.
         assert_eq!(unsafe { mln_delivery_queue_dispatch(queue, core::ptr::null_mut()) }, MLN_STATUS_OK);
@@ -491,7 +635,7 @@ pub(crate) mod tests {
         let (queue, _) = queue_with_abandon(Some(Log::abandon));
         // Queued, and accepted but unresolved; neither has a release.
         let queued = mln_completion { release_user_data: None, ..descriptor(log.pointer('1'), queue) };
-        pending(&queued).accept().complete(Ok(()), Generations::default());
+        pending(&queued).accept().complete(Ok(()));
         let in_flight =
             pending(&mln_completion { release_user_data: None, ..descriptor(log.pointer('2'), queue) }).accept();
         mln_delivery_queue_release(queue);

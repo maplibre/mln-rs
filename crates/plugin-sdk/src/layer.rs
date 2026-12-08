@@ -975,6 +975,13 @@ impl WeakResource {
     }
 
     /// Whether any tile or layer still holds the resource.
+    ///
+    /// The release is asynchronous: the renderer frees a tile's contents off
+    /// the render thread, so this can stay `true` for a while after the last
+    /// tile holding the resource leaves the map, even past a still image
+    /// rendered without it. Check it again in a later callback, such as
+    /// [`LayerInstance::prepare`], rather than expecting it to turn `false`
+    /// by a given frame.
     #[must_use]
     pub fn is_alive(&self) -> bool {
         self.inner.is_alive()

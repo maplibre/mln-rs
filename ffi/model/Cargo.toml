@@ -1,0 +1,29 @@
+# The binding model: the schema of ffi/runtime/api.json, and the parser of
+# the annotated items in ffi/runtime/src/api that ffi/macros and
+# tools/binding-gen share. Internal to the bindings, so not published.
+[package]
+name = "mln-rs-ffi-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+include.workspace = true
+publish = false
+
+[lib]
+name = "mln_ffi_model"
+doctest = false
+
+[dependencies]
+proc-macro2 = "1.0.107"
+quote = "1.0.47"
+serde.workspace = true
+syn = { version = "2.0.119", features = ["full"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

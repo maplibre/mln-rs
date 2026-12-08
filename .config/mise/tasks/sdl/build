@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+#MISE description="Build the SDL example (examples/sdl) against this checkout's C library, with `zig build`'s arguments"
+#MISE tools={"core:zig"="0.17.1","github:rust-cross/cargo-zigbuild"="0.24.1"}
+#USAGE arg "[args]..." var=#true help="Arguments to `zig build`, such as the step `run`"
+# Packs the C library with Cargo's dev profile, as zig:build does for the Zig
+# binding, into <target>/zig-native, checks the example's format, and builds
+# examples/sdl against the extracted archive (examples/sdl/README.md).
+set -euo pipefail
+eval "set -- ${usage_args:-}"
+target="${CARGO_TARGET_DIR:-target}"
+[[ $target == /* ]] || target="$PWD/$target"
+out="$target/zig-native"
+rustup component add llvm-tools
+archive="$(cargo run -q --locked -p mln-rs-package -- --profile dev --out "$out")"
+native="${archive%.tar.gz}"
+rm -rf "$native"
+tar -xzf "$archive" -C "$out"
+cd examples/sdl
+zig build check install -Dnative="$native" "$@"

@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+#MISE description="Test the TypeScript binding on ArkTS, in a hypium test HAP on the OpenHarmony emulator (mise -E target-ohos)"
+#USAGE arg "[pattern]" help="A pattern of the names of the tests to run"
+# Builds the native module for x86_64 OpenHarmony, bundles the suite's
+# runner with the package's ArkTS entry (test/arkts), builds and signs a
+# test HAP with hypium (test/arkts/build-hap.sh), and runs it on this
+# checkout's OpenHarmony emulator through devices-cli. `aa test` exits 0
+# whatever the suite did, so the task reads the suite's report, which the
+# runner prints, and hypium's tally.
+set -euo pipefail
+if [[ -z ${MLN_OHOS_NATIVE:-} ]]; then
+    echo "error: run it in the target-ohos environment: mise -E target-ohos run typescript:arkts-test" >&2
+    exit 2
+fi
+target="${CARGO_TARGET_DIR:-target}"
+[[ $target == /* ]] || target="$PWD/$target"
+package="$PWD/bindings/typescript"
+triple=x86_64-unknown-linux-ohos
+abi=x86_64
+bundle=org.maplibre.mlnjs.test
+work="$target/arkts-test"
+cargo run -q --locked -p mln-rs-binding-gen -- emit typescript --out "$package/src/generated"
+cargo build -q --locked -p mln-rs-typescript --target "$triple" --profile dev-opt
+rm -rf "$work"
+mkdir -p "$work/ets/hypium" "$work/libs/$abi"
+"$MLN_OHOS_NATIVE/llvm/bin/llvm-strip" --strip-debug \
+    -o "$work/libs/$abi/libmln_js.so" "$target/$triple/dev-opt/libmln_js.so"
+node "$package/test/arkts/bundle.ts" "$work/ets"
+# hypium is JavaScript with relative imports, so its modules become records
+# beside the suite's.
+cp -R "$(mise where http:hypium)/package/." "$work/ets/hypium/"
+find "$work/ets/hypium" -type f ! -name '*.js' -delete
+perl -pi -e 's#from "\@ohos/hypium"#from "./hypium/index"#' "$work/ets/TestRunner.js"
+"$package/test/arkts/build-hap.sh" "$work" "$bundle"
+
+# The SDK's hdc, beside its native toolchain, which devices-cli runs too: the
+# mise plugin's SDK puts it on the path, but DevEco Studio's doesn't, and
+# mise's shim may name another SDK's.
+PATH="$(dirname "$MLN_OHOS_NATIVE")/toolchains:$PATH"
+hdc=(hdc -t "$(devices-cli get ohos)")
+"${hdc[@]}" uninstall "$bundle" >/dev/null 2>&1 || true
+"${hdc[@]}" install -r "$work/entry_test.hap"
+arguments=(-s unittest /ets/TestRunner -s timeout 3600000)
+if [[ -n ${usage_pattern:-} ]]; then
+    arguments+=(-s pattern "$usage_pattern")
+fi
+"${hdc[@]}" shell aa test -b "$bundle" -m entry_test "${arguments[@]}" |
+    tr -d '\r' | tee "$work/report.txt"
+summary=$(grep -E '^[0-9]+ passed, [0-9]+ failed, [0-9]+ skipped' "$work/report.txt" | tail -1 || true)
+tally=$(grep -o 'Tests run: [0-9]*, Failure: [0-9]*, Error: [0-9]*, Pass: [0-9]*' "$work/report.txt" | tail -1 || true)
+if [[ -z $summary || -z $tally ]]; then
+    echo "error: the suite didn't finish: no report or no tally" >&2
+    exit 1
+fi
+if [[ $summary != *" 0 failed"* || $tally != *"Failure: 0, Error: 0"* ]]; then
+    exit 1
+fi

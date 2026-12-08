@@ -51,7 +51,7 @@ static bool repaint_waits_for_a_demand(void* context) {
 
 static void request_next(replacement_wait* wait) {
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
+  demand.flags = MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE;
   demand.token = ++wait->token;
   MLN_TEST_OK(
     mln_render_session_demand_frame(wait->fixture->session, &demand, NULL)
@@ -63,23 +63,23 @@ static bool note_settlement(const mln_runtime_event* event, void* context) {
   replacement_wait* wait = context;
   if (event->generation < wait->generation) return false;
   TEST_ASSERT_NOT_EQUAL_UINT32(
-    MLN_RUNTIME_EVENT_MAP_LOADING_FAILED, event->type
+    MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FAILED, event->event_type
   );
-  if (event->type == MLN_RUNTIME_EVENT_MAP_IDLE) wait->idle = true;
+  if (event->event_type == MLN_RUNTIME_EVENT_TYPE_MAP_IDLE) wait->idle = true;
   return false;
 }
 
 static void drain_requested_frame(replacement_wait* wait) {
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_frame_batch batch = MLN_HANDLE_NULL;
   const mln_status status =
     mln_test_drain_frame_results(wait->fixture->session, &batch, NULL);
   MLN_TEST_OK(status);
   if (batch != MLN_HANDLE_NULL) {
-    const mln_render_frame_batch_view view = mln_test_render_batch_view(batch);
-    TEST_ASSERT_EQUAL_size_t(1, view.result_count);
+    const mln_render_frame_result_list view = mln_test_render_batch_view(batch);
+    TEST_ASSERT_EQUAL_size_t(1, view.count);
     const mln_render_frame_result result =
       *mln_test_render_view_result(&view, 0);
-    mln_render_frame_batch_release(batch);
+    mln_test_frame_batch_release(batch);
     TEST_ASSERT_EQUAL_UINT64(wait->token, result.token);
     TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
     // Runtime render events can arrive after a newer style has been applied.
@@ -134,7 +134,7 @@ static void waiting_demands_settle_replaced_styles_with_revalidated_tiles(
          .status = MLN_RESOURCE_RESPONSE_STATUS_OK,
          .bytes = tile,
          .byte_count = sizeof(tile),
-         .fields = MLN_RESOURCE_RESPONSE_EXPIRES,
+         .fields = MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS,
          .expires_unix_ms = 1,
          .etag = MLN_BUFFER_LITERAL("replacement-tile"),
          .must_revalidate = true,
@@ -142,7 +142,7 @@ static void waiting_demands_settle_replaced_styles_with_revalidated_tiles(
      .has_later_response = true,
      .later_response = {
        .status = MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED,
-       .fields = MLN_RESOURCE_RESPONSE_EXPIRES,
+       .fields = MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS,
        .expires_unix_ms = 1,
        .etag = MLN_BUFFER_LITERAL("replacement-tile"),
        .must_revalidate = true,
@@ -157,7 +157,7 @@ static void waiting_demands_settle_replaced_styles_with_revalidated_tiles(
   mln_test_render_prepare_map(map);
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_borrowed_ring(
-    map, &fixture, 1, MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD
+    map, &fixture, 1, MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD
   ));
   replacement_wait wait = {.runtime = runtime, .map = map, .fixture = &fixture};
   request_next(&wait);
@@ -262,7 +262,7 @@ static void expect_green_center(
   MLN_TEST_OK(mln_test_render_still_image(fixture, map));
   enum { side = 64 };
   uint8_t pixels[side * side * 4] = {0};
-  mln_texture_image_info info = {0};
+  mln_test_image_info info = {0};
   MLN_TEST_OK(
     mln_test_render_read_back(fixture, &info, pixels, sizeof(pixels))
   );

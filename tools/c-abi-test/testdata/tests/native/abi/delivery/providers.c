@@ -29,23 +29,23 @@ static kept_request kept;
 
 // Keeps the request's handle for the case to answer after dispatch returns.
 static void keep_request(
-  void* user_data, const mln_resource_request_info* request,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   kept.calls += 1;
   kept.user_data = user_data;
   kept.handle = handle;
-  kept.size = request->size;
-  kept.kind = request->kind;
+  kept.size = info->size;
+  kept.kind = info->kind;
   kept.urls_terminated =
-    mln_test_lent_text_is_terminated(request->requested_url) &&
-    mln_test_lent_text_is_terminated(request->resolved_url) &&
-    mln_test_lent_text_is_terminated(request->prior_etag);
-  kept.prior_etag_size = request->prior_etag.size;
-  const size_t size = request->requested_url.size < sizeof(kept.requested_url)
-                        ? request->requested_url.size
+    mln_test_lent_text_is_terminated(info->requested_url) &&
+    mln_test_lent_text_is_terminated(info->resolved_url) &&
+    mln_test_lent_text_is_terminated(info->prior_etag);
+  kept.prior_etag_size = info->prior_etag.size;
+  const size_t size = info->requested_url.size < sizeof(kept.requested_url)
+                        ? info->requested_url.size
                         : sizeof(kept.requested_url) - 1;
-  memcpy(kept.requested_url, request->requested_url.data, size);
+  memcpy(kept.requested_url, info->requested_url.data, size);
   kept.requested_url[size] = '\0';
   mln_test_record_call('p', user_data, MLN_STATUS_OK, 0);
 }
@@ -120,10 +120,10 @@ typedef struct completing_wake {
 } completing_wake;
 
 static void complete_request(
-  void* user_data, const mln_resource_request_info* request,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
-  (void)request;
+  (void)info;
   completing_wake* wake = user_data;
   const mln_resource_response response = style_response();
   if (mln_resource_request_complete(handle, &response, NULL) == MLN_STATUS_OK) {
@@ -174,11 +174,6 @@ static bool request_cancelled(void* context) {
          cancelled;
 }
 
-static void ignore_cancel(void* user_data, mln_resource_request handle) {
-  (void)user_data;
-  (void)handle;
-}
-
 // MapLibre may cancel a queued request before the host dispatches it.
 static void a_request_cancelled_before_dispatch_reports_it(void) {
   mln_test_delivery_queue queue;
@@ -198,14 +193,15 @@ static void a_request_cancelled_before_dispatch_reports_it(void) {
     request_cancelled, &handle, mln_test_deadline_default(),
     "the request to be cancelled"
   ));
-  const mln_resource_request_cancel_handler handler = {
-    .size = sizeof(mln_resource_request_cancel_handler),
-    .callback = ignore_cancel,
-  };
+  mln_test_completion cancellation = mln_test_completion_default(sizeof(bool));
+  MLN_TEST_OK(mln_resource_request_wait_for_cancellation(
+    handle, &cancellation.descriptor, NULL
+  ));
   bool cancelled = false;
-  MLN_TEST_OK(
-    mln_resource_request_set_cancel_callback(handle, &handler, &cancelled, NULL)
-  );
+  MLN_TEST_OK(mln_test_completion_finish_value(
+    &cancellation, &cancelled, sizeof(cancelled)
+  ));
+  mln_test_completion_destroy(&cancellation);
   TEST_ASSERT_TRUE(cancelled);
   // Passing a cancelled request through fails and still ends the handle.
   MLN_TEST_INVALID_STATE(mln_resource_request_pass_through(handle, NULL));
@@ -289,15 +285,17 @@ static void a_queue_provider_rejects_an_invalid_shape(void) {
   mln_test_destroy_runtime(runtime);
 }
 
-static mln_status submit_routes(
+// Sets a provider with `count` routes, `stride` bytes apart.
+static mln_status submit_strided_routes(
   mln_runtime runtime, const mln_resource_route* routes, size_t count,
-  mln_diagnostic* diagnostic
+  uint32_t stride, mln_diagnostic* diagnostic
 ) {
   mln_test_delivery_queue queue;
   mln_test_delivery_queue_create(&queue);
   mln_resource_provider queued = queue_provider(queue.handle, NULL);
   queued.routes = routes;
   queued.route_count = count;
+  queued.route_size = stride;
   mln_test_completion completion = mln_test_completion_default(0);
   mln_status status = mln_runtime_set_resource_provider(
     runtime, &queued, &completion.descriptor, diagnostic
@@ -313,6 +311,15 @@ static mln_status submit_routes(
   return status;
 }
 
+static mln_status submit_routes(
+  mln_runtime runtime, const mln_resource_route* routes, size_t count,
+  mln_diagnostic* diagnostic
+) {
+  return submit_strided_routes(
+    runtime, routes, count, sizeof(mln_resource_route), diagnostic
+  );
+}
+
 static void invalid_routes_are_rejected(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_diagnostic diagnostic = {.size = sizeof(diagnostic)};
@@ -326,7 +333,7 @@ static void invalid_routes_are_rejected(void) {
      .url = MLN_BUFFER_LITERAL("**")},
   };
   MLN_TEST_INVALID(submit_routes(runtime, routes, 2, &diagnostic));
-  TEST_ASSERT_NOT_NULL(strstr(diagnostic.message, "route 1"));
+  TEST_ASSERT_NOT_NULL(strstr(diagnostic.message, "flags"));
   const mln_resource_route unknown_kind = {
     .size = sizeof(mln_resource_route),
     .kinds = 1U << 31U,
@@ -352,7 +359,7 @@ static void invalid_routes_are_rejected(void) {
   mln_resource_route long_route = {
     .size = sizeof(mln_resource_route),
     .kinds = MLN_RESOURCE_KIND_FLAG_ALL,
-    .flags = MLN_URL_MATCH_GLOB,
+    .flags = MLN_URL_MATCH_FLAG_GLOB,
     .url = {.data = long_url, .size = 4096},
   };
   MLN_TEST_OK(submit_routes(runtime, &long_route, 1, NULL));
@@ -372,7 +379,7 @@ static void invalid_routes_are_rejected(void) {
   const mln_resource_route boundary_route = {
     .size = sizeof(mln_resource_route),
     .kinds = MLN_RESOURCE_KIND_FLAG_ALL,
-    .flags = MLN_URL_MATCH_GLOB,
+    .flags = MLN_URL_MATCH_FLAG_GLOB,
     .url = {.data = escapes_and_run, .size = sizeof(escapes_and_run)},
   };
   MLN_TEST_OK(submit_routes(runtime, &boundary_route, 1, NULL));
@@ -402,28 +409,35 @@ static void routes_step_by_their_declared_size(void) {
        .url = MLN_BUFFER_LITERAL("**")
      }},
   };
-  MLN_TEST_INVALID(submit_routes(runtime, &routes[0].route, 2, &diagnostic));
-  TEST_ASSERT_NOT_NULL(strstr(diagnostic.message, "route 1"));
-  routes[1].route.flags = MLN_URL_MATCH_GLOB;
-  MLN_TEST_OK(submit_routes(runtime, &routes[0].route, 2, NULL));
+  const uint32_t stride = sizeof(later_route);
+  MLN_TEST_INVALID(submit_strided_routes(
+    runtime, &routes[0].route, 2, stride, &diagnostic
+  ));
+  TEST_ASSERT_NOT_NULL(strstr(diagnostic.message, "flags"));
+  routes[1].route.flags = MLN_URL_MATCH_FLAG_GLOB;
+  MLN_TEST_OK(
+    submit_strided_routes(runtime, &routes[0].route, 2, stride, NULL)
+  );
 
   mln_resource_route undersized = {.size = sizeof(mln_resource_route)};
   undersized.size = sizeof(undersized) - sizeof(uint64_t);
   undersized.url = (mln_buffer_view)MLN_BUFFER_LITERAL("**");
   MLN_TEST_INVALID(submit_routes(runtime, &undersized, 1, &diagnostic));
-  TEST_ASSERT_NOT_NULL(
-    strstr(diagnostic.message, "route 0 has an invalid size")
-  );
+  TEST_ASSERT_NOT_NULL(strstr(diagnostic.message, "size is too small"));
+  MLN_TEST_INVALID(submit_strided_routes(
+    runtime, &routes[0].route, 2, sizeof(mln_resource_route), &diagnostic
+  ));
+  TEST_ASSERT_NOT_NULL(strstr(diagnostic.message, "larger than"));
   mln_test_destroy_runtime(runtime);
 }
 
 #if MLN_TEST_PLATFORM_HTTP
 
 static void answer_with_style(
-  void* user_data, const mln_resource_request_info* request,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
-  (void)request;
+  (void)info;
   atomic_fetch_add((atomic_int*)user_data, 1);
   const mln_resource_response response = style_response();
   mln_test_request_answer(handle, &response);
@@ -457,11 +471,11 @@ static void routes_filter_a_callback_provider(void) {
     // Another kind: claims nothing here.
     {.size = sizeof(mln_resource_route),
      .kinds = MLN_RESOURCE_KIND_FLAG_TILE,
-     .flags = MLN_URL_MATCH_GLOB,
+     .flags = MLN_URL_MATCH_FLAG_GLOB,
      .url = MLN_BUFFER_LITERAL("**")},
     {.size = sizeof(mln_resource_route),
      .kinds = MLN_RESOURCE_KIND_FLAG_STYLE,
-     .flags = MLN_URL_MATCH_GLOB,
+     .flags = MLN_URL_MATCH_FLAG_GLOB,
      .url = MLN_BUFFER_LITERAL("http://127.0.0.1:*/routed/**")},
   };
   const mln_resource_provider provider = {
@@ -470,6 +484,7 @@ static void routes_filter_a_callback_provider(void) {
     .user_data = &calls,
     .routes = routes,
     .route_count = 2,
+    .route_size = sizeof(mln_resource_route),
   };
   mln_runtime runtime = mln_test_create_runtime();
   MLN_TEST_OK(mln_test_set_resource_provider(runtime, &provider));
@@ -506,12 +521,13 @@ static void routes_filter_a_queue_provider(void) {
   const mln_resource_route route = {
     .size = sizeof(mln_resource_route),
     .kinds = MLN_RESOURCE_KIND_FLAG_ALL,
-    .flags = MLN_URL_MATCH_GLOB,
+    .flags = MLN_URL_MATCH_FLAG_GLOB,
     .url = MLN_BUFFER_LITERAL("custom://routed/**"),
   };
   mln_resource_provider provider = queue_provider(queue.handle, NULL);
   provider.routes = &route;
   provider.route_count = 1;
+  provider.route_size = sizeof(mln_resource_route);
   mln_runtime runtime = mln_test_create_runtime();
   MLN_TEST_OK(mln_test_set_resource_provider(runtime, &provider));
 
@@ -534,16 +550,16 @@ static void routes_filter_a_queue_provider(void) {
 }
 
 // Answers every transform with the URL in user_data.
-static void transform_to(
+static mln_status transform_to(
   void* user_data, uint32_t kind, mln_buffer_view url,
-  mln_resource_transform_request request
+  mln_resource_transform_callback_response* out_response
 ) {
   (void)kind;
   (void)url;
   const char* target = user_data;
-  MLN_TEST_OK(mln_resource_transform_request_complete(
-    request, mln_buffer_view_from_cstr(target), NULL
-  ));
+  return mln_resource_transform_callback_response_set(
+    out_response, mln_buffer_view_from_cstr(target), NULL
+  );
 }
 
 static void a_dispatched_request_can_pass_through_once(void) {

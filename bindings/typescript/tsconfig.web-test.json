@@ -1,0 +1,13 @@
+{
+  // The suite as a browser runs it (test/web/run.ts): the page, its Web
+  // Workers and the suites that every host runs, compiled beside the
+  // package's browser build, whose modules they import from /src.
+  "extends": "./tsconfig.web.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "build/web-test",
+    "declaration": false,
+    "isolatedDeclarations": false
+  },
+  "include": ["test/web/page.ts", "test/web/teardown.ts", "test/web/worker.ts"]
+}

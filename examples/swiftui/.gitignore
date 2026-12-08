@@ -1,0 +1,4 @@
+# The Xcode project, which XcodeGen writes from project.yml, and the
+# swiftui tasks' builds.
+/MapLibreExample.xcodeproj/
+/build/

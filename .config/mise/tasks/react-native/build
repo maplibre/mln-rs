@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+#MISE description="Build the React Native example (examples/react-native) for Android (mise -E target-android) or the iOS simulator (mise -E target-apple)"
+#USAGE arg "<platform>" help="android or ios"
+#USAGE flag "--release" help="A release build, which bundles the app's JavaScript; a debug build loads it from Metro (react-native:start)"
+#USAGE flag "--abi <abi>" var=#true help="For android, an ABI to build, arm64-v8a or x86_64; by default both"
+# Builds mln_js for the platform into the binding's React Native package
+# (typescript:react-native-build), installs the app's packages, type-checks
+# the app, and builds it: its APK with Gradle, or its simulator app with
+# CocoaPods and xcodebuild, unsigned, into examples/react-native/ios/build.
+set -euo pipefail
+app=examples/react-native
+abi_flags=()
+eval "abis=(${usage_abi:-arm64-v8a x86_64})"
+for abi in "${abis[@]}"; do
+    abi_flags+=(--abi "$abi")
+done
+case "$usage_platform" in
+android) mise run typescript:react-native-build android "${abi_flags[@]}" ;;
+ios) mise run typescript:react-native-build ios ;;
+*)
+    echo "error: the platform is android or ios, not $usage_platform" >&2
+    exit 2
+    ;;
+esac
+pnpm -C "$app" install --frozen-lockfile
+# Metro strips the app's types, so tsc checks them against the binding's.
+pnpm -C "$app" typecheck
+release=${usage_release:-false}
+case "$usage_platform" in
+android)
+    variant=Debug
+    [[ $release == true ]] && variant=Release
+    architectures=$(IFS=,; echo "${abis[*]}")
+    cd "$app/android"
+    ./gradlew "assemble$variant" -PreactNativeArchitectures="$architectures"
+    ;;
+ios)
+    configuration=Debug
+    [[ $release == true ]] && configuration=Release
+    (cd "$app/ios" && pod install)
+    # mln_js's XCFramework has an arm64 simulator slice only.
+    xcodebuild -workspace "$app/ios/MapLibreExample.xcworkspace" \
+        -scheme MapLibreExample -configuration "$configuration" \
+        -sdk iphonesimulator -destination "generic/platform=iOS Simulator" \
+        -derivedDataPath "$app/ios/build" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+    ;;
+esac

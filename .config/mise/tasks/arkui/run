@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+#MISE description="Build the ArkUI example (examples/arkui) and run it on this checkout's OpenHarmony emulator (mise -E target-ohos)"
+#MISE depends=["arkui:build"]
+# Installs the x86_64 HAP that arkui:build builds on the emulator that
+# devices-cli gives this checkout, and starts it.
+set -euo pipefail
+# The SDK's hdc, beside its native toolchain, which devices-cli runs too: the
+# mise plugin's SDK puts it on the path, but DevEco Studio's doesn't, and
+# mise's shim may name another SDK's.
+PATH="$(dirname "$MLN_OHOS_NATIVE")/toolchains:$PATH"
+hdc=(hdc -t "$(devices-cli get ohos)")
+"${hdc[@]}" install -r examples/arkui/build/x86_64/entry.hap
+"${hdc[@]}" shell aa start -a EntryAbility -b org.maplibre.mln.example

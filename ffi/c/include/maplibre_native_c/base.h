@@ -1,6 +1,27 @@
 /**
  * @file maplibre_native_c/base.h
  * Statuses, diagnostics, handles, and other types that every header uses.
+ *
+ * Threads:
+ * Any thread can call any function, and several threads can call at once,
+ * unless the function's `Threads:` section says otherwise. A callback runs on
+ * a thread of the library's unless its registration names a delivery queue.
+ *
+ * Returns:
+ * Besides the statuses that its comment lists, every function that returns an
+ * mln_status can fail with these, which no comment repeats:
+ * - MLN_STATUS_INVALID_ARGUMENT when a handle is null, or isn't one that the
+ *   library made for its type; when a pointer that the function needs is
+ *   null; when a struct's `size` is smaller than its first version's; when a
+ *   `fields` member or a set of flags has a bit that the library doesn't know,
+ *   or an enum a value that it doesn't know; when an out handle doesn't hold
+ *   MLN_HANDLE_NULL; or when text isn't UTF-8 or holds a NUL.
+ * - MLN_STATUS_INVALID_STATE when a handle was released or disposed, or a
+ *   delivery queue was released; when a function other than the ones that
+ *   take it after a release names a handle whose release is pending; or when
+ *   a callback calls a function that the library can't run from inside it.
+ * - MLN_STATUS_WRONG_THREAD when the function's comment binds its handle to
+ *   another thread.
  */
 
 #ifndef MAPLIBRE_NATIVE_C_BASE_H
@@ -12,8 +33,6 @@
 
 #include <stddef.h>
 #include <stdint.h>
-
-#include "binding.h"
 
 #ifdef _WIN32
 #if defined(MLN_STATIC)
@@ -86,117 +105,40 @@ typedef struct mln_diagnostic {
   char message[MLN_DIAGNOSTIC_MESSAGE_CAPACITY];
 } mln_diagnostic;
 
-/** A render backend, as a bit in a set. */
-typedef enum MLN_BINDING("kind=bitmask") mln_render_backend_flag : uint32_t {
-  MLN_RENDER_BACKEND_FLAG_METAL = 1u << 0u,
-  MLN_RENDER_BACKEND_FLAG_VULKAN = 1u << 1u,
-  MLN_RENDER_BACKEND_FLAG_OPEN_GL = 1u << 2u,
-  MLN_RENDER_BACKEND_FLAG_WEB_GPU = 1u << 3u,
-  MLN_RENDER_BACKEND_FLAG_D3D12 = 1u << 4u,
-} mln_render_backend_flag;
-
-/** A set of mln_render_backend_flag bits. */
-typedef uint32_t mln_render_backend_flags;
-
-/** A render backend. */
-typedef enum mln_render_backend : uint32_t {
-  MLN_RENDER_BACKEND_METAL = 1u,
-  MLN_RENDER_BACKEND_VULKAN = 2u,
-  MLN_RENDER_BACKEND_OPEN_GL = 3u,
-  MLN_RENDER_BACKEND_WEB_GPU = 4u,
-  /**
-   * D3D12, on Windows. It compiles its shaders at run time with DXC, which
-   * your app ships: `dxcompiler.dll`, 1.8.2502 or later, beside your app's
-   * executable or in another directory of the DLL search path, which doesn't
-   * take the library's own directory. Without it, the library renders on
-   * another backend.
-   */
-  MLN_RENDER_BACKEND_D3D12 = 5u,
-} mln_render_backend;
-
 /** The handle that names no object. */
 #define MLN_HANDLE_NULL ((uint64_t)0)
 
 /** A runtime owns maps and the network and cache settings that they share. */
-typedef uint64_t mln_runtime MLN_BINDING(
-  "kind=handle;release=mln_runtime_release;"
-  "dispose=mln_runtime_dispose"
-);
+typedef uint64_t mln_runtime;
 /** A map, with its style and camera. */
-typedef uint64_t mln_map MLN_BINDING(
-  "kind=handle;release=mln_map_release;parent=mln_runtime;"
-  "dispose=mln_map_dispose"
-);
+typedef uint64_t mln_map;
 /** A gesture recognizer that moves a map's camera. */
-typedef uint64_t mln_gesture_recognizer MLN_BINDING(
-  "kind=handle;release=mln_gesture_recognizer_release;"
-  "dispose=mln_gesture_recognizer_release"
-);
+typedef uint64_t mln_gesture_recognizer;
 /** A parsed style expression. */
-typedef uint64_t mln_style_expression MLN_BINDING(
-  "kind=handle;release=mln_style_expression_release;"
-  "dispose=mln_style_expression_release"
-);
+typedef uint64_t mln_style_expression;
 /** A GPU, and the queue that render sessions on it share. */
-typedef uint64_t mln_gpu_device MLN_BINDING(
-  "kind=handle;release=mln_gpu_device_release;"
-  "dispose=mln_gpu_device_release"
-);
+typedef uint64_t mln_gpu_device;
 /** A camera view for converting between screen points and coordinates. */
-typedef uint64_t mln_map_projection MLN_BINDING(
-  "kind=handle;release=mln_map_projection_release;"
-  "dispose=mln_map_projection_release"
-);
+typedef uint64_t mln_map_projection;
 /** A resource load that a resource provider answers. */
-typedef uint64_t mln_resource_request MLN_BINDING(
-  "kind=handle;release=mln_resource_request_release;"
-  "dispose=mln_resource_request_release"
-);
-/** A URL rewrite that a resource transform answers with the URL to load. */
-typedef uint64_t mln_resource_transform_request MLN_BINDING(
-  "kind=handle;release=mln_resource_transform_request_release;"
-  "dispose=mln_resource_transform_request_release"
-);
+typedef uint64_t mln_resource_request;
 /** A render session draws a map into a surface or a texture. */
-typedef uint64_t mln_render_session MLN_BINDING(
-  "kind=handle;release=mln_render_session_release;parent=mln_map;"
-  "abandon=mln_render_session_abandon;dispose=mln_render_session_dispose"
-);
+typedef uint64_t mln_render_session;
 /** A rendered frame that the caller holds to read or show. */
-typedef uint64_t mln_acquired_frame MLN_BINDING(
-  "kind=handle;release=mln_acquired_frame_release;parent=mln_render_session;"
-  "discard=mln_acquired_frame_discard;"
-  "view_begin=mln_acquired_frame_view_begin;"
-  "view_end=mln_acquired_frame_view_end"
-);
-/** The frame results that mln_render_session_drain_frame_results() took. */
-typedef uint64_t mln_render_frame_batch MLN_BINDING(
-  "kind=handle;release=mln_render_frame_batch_release;"
-  "dispose=mln_render_frame_batch_release"
-);
+typedef uint64_t mln_acquired_frame;
+/** A view that keeps an acquired frame's texture and sync objects in place. */
+typedef uint64_t mln_acquired_frame_view;
 /** A queue that holds callback calls until the caller dispatches them. */
-typedef uint64_t mln_delivery_queue MLN_BINDING(
-  "kind=handle;release=mln_delivery_queue_release;"
-  "dispose=mln_delivery_queue_release"
-);
+typedef uint64_t mln_delivery_queue;
 /** A builder that collects style and rendering registrations for a registry. */
-typedef uint64_t mln_registry_builder MLN_BINDING(
-  "kind=handle;release=mln_registry_builder_release;"
-  "dispose=mln_registry_builder_release"
-);
+typedef uint64_t mln_registry_builder;
 /**
  * An immutable registry of layer types, source types, expression functions,
  * and projections.
  */
-typedef uint64_t mln_registry MLN_BINDING(
-  "kind=handle;release=mln_registry_release;"
-  "dispose=mln_registry_release"
-);
+typedef uint64_t mln_registry;
 /** A tile fetch request that a plugin source answers. */
-typedef uint64_t mln_tile_request MLN_BINDING(
-  "kind=handle;release=mln_tile_request_release;"
-  "dispose=mln_tile_request_release"
-);
+typedef uint64_t mln_tile_request;
 
 /**
  * A range of bytes, such as UTF-8 text.
@@ -210,16 +152,16 @@ typedef uint64_t mln_tile_request MLN_BINDING(
  */
 typedef struct mln_buffer_view {
   const void* data;
-  size_t size MLN_BINDING("kind=count");
+  size_t size;
 } mln_buffer_view;
 
 /**
  * Frees the `user_data` of a callback registration.
  *
  * Lifetimes:
- * Native calls it once, after the last call to the registration's callback.
- * When the function that takes the registration fails, native never calls it,
- * and the caller still owns `user_data`.
+ * The library calls it once, after the last call to the registration's
+ * callback. When the function that takes the registration fails, the library
+ * never calls it, and the caller still owns `user_data`.
  */
 typedef void (*mln_user_data_release)(void* user_data);
 
@@ -233,10 +175,6 @@ typedef void (*mln_user_data_release)(void* user_data);
  * result with MLN_C_VERSION.
  */
 MLN_API uint32_t mln_c_version(void) MLN_NOEXCEPT;
-
-/** Returns the render backends that this build of the library draws with. */
-MLN_API mln_render_backend_flags
-mln_supported_render_backend_mask(void) MLN_NOEXCEPT;
 
 // Helpers for C callers. Each binding has its own, so the generator skips
 // these.
@@ -262,8 +200,8 @@ static inline mln_buffer_view mln_buffer_view_from_cstr(const char* text) {
 /**
  * Points at item `index` of an array whose items are `stride` bytes apart.
  *
- * Use it to read arrays whose item size native reports, such as a completion's
- * `value`, because a newer library can return larger items.
+ * Use it to read arrays whose item size the library reports, such as a
+ * completion's `value`, because a newer library can return larger items.
  */
 #define MLN_STRIDED_AT(type, items, stride, index) \
   ((const type*)((const unsigned char*)(items) +   \

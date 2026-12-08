@@ -14,16 +14,15 @@ static void read_center_pixel(
     fixture->session, &readback.descriptor, NULL
   ));
   MLN_TEST_OK(mln_test_render_fixture_finish_operation(fixture, &readback));
-  mln_texture_readback_result result = {0};
+  mln_premultiplied_rgba8_image result = {0};
   TEST_ASSERT_TRUE(
     mln_test_completion_copy_value(&readback, &result, sizeof(result))
   );
-  TEST_ASSERT_EQUAL_UINT32(64, result.info.width);
-  TEST_ASSERT_EQUAL_UINT32(64, result.info.height);
-  TEST_ASSERT_EQUAL_size_t(result.info.byte_length, result.data.size);
-  const size_t offset = (size_t)(result.info.height / 2) * result.info.stride +
-                        (size_t)(result.info.width / 2) * 4;
-  memcpy(out, (const uint8_t*)result.data.data + offset, 4);
+  TEST_ASSERT_EQUAL_UINT32(64, result.width);
+  TEST_ASSERT_EQUAL_UINT32(64, result.height);
+  const size_t offset = (size_t)(result.height / 2) * result.stride +
+                        (size_t)(result.width / 2) * 4;
+  memcpy(out, result.pixels + offset, 4);
   mln_test_completion_destroy(&readback);
 }
 
@@ -47,7 +46,9 @@ static const mln_feature_state_selector point_one = {
   .size = sizeof(mln_feature_state_selector),
   .fields = MLN_FEATURE_STATE_SELECTOR_FEATURE_ID,
   .source_id = {.data = "point", .size = 5},
-  .feature_id = {.type = MLN_FEATURE_ID_TYPE_UINT, .data.uint_value = 1},
+  .feature_id = {
+    .kind = MLN_FEATURE_ID_TYPE_UNSIGNED_INTEGER, .data.unsigned_integer = 1
+  },
 };
 
 static void set_selected(mln_map map, const char* state) {
@@ -250,8 +251,8 @@ static void a_frame_shows_a_command_group_whole_or_not_at_all(void) {
   );
   set_property(map, "background-color", "\"#0000ff\"");
   mln_test_render_demand_forced(&fixture, 1);
-  mln_render_frame_batch batch = mln_test_render_wait_for_results(&fixture);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch batch = mln_test_render_wait_for_results(&fixture);
+  mln_test_frame_batch_release(batch);
   expect_center_pixel(&fixture, red, "inside the group");
 
   set_property(map, "background-color", "\"#00ff00\"");
@@ -291,10 +292,10 @@ static void feature_state_stays_with_the_update_held_by_a_command_group(void) {
   );
   set_selected(map, "{\"selected\":true}");
   mln_test_render_demand_forced(&fixture, 9001);
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(&fixture);
   const mln_render_frame_result held = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   uint8_t inside[4];
   read_center_pixel(&fixture, inside);
   MLN_TEST_AWAIT_OK(
@@ -399,7 +400,7 @@ static void set_style_transition(mln_map map, update_state* state) {
   mln_style_transition_options options = {
     .size = sizeof(mln_style_transition_options)
   };
-  options.fields = MLN_STYLE_TRANSITION_OPTION_DURATION;
+  options.fields = MLN_STYLE_TRANSITION_OPTION_DURATION_MS;
   options.duration_ms = 123.0;
   MLN_TEST_AWAIT_OK(mln_map_set_style_transition_options(
     map, &options, &completion.descriptor, NULL
@@ -514,18 +515,18 @@ static bool frame_matches(void* context) {
   MLN_TEST_OK(
     mln_render_session_demand_frame(seek->fixture->session, &demand, NULL)
   );
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(seek->fixture);
-  const mln_render_frame_batch_view view = mln_test_render_batch_view(batch);
+  const mln_render_frame_result_list view = mln_test_render_batch_view(batch);
   bool matched = false;
-  for (size_t index = 0; index < view.result_count; index += 1) {
+  for (size_t index = 0; index < view.count; index += 1) {
     const mln_render_frame_result* result =
       mln_test_render_view_result(&view, index);
     matched |= result->disposition == seek->disposition &&
                (result->disposition != MLN_RENDER_RESULT_RENDERED ||
                 result->needs_repaint == seek->needs_repaint);
   }
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   return matched;
 }
 
@@ -550,7 +551,7 @@ static void frame_results_report_whether_the_map_needs_another_frame(void) {
   demand_until(
     (frame_seek){
       .fixture = &fixture,
-      .flags = MLN_FRAME_DEMAND_FORCE,
+      .flags = MLN_FRAME_DEMAND_FLAG_FORCE,
       .disposition = MLN_RENDER_RESULT_RENDERED,
       .needs_repaint = false,
     },
@@ -579,7 +580,7 @@ static void frame_results_report_whether_the_map_needs_another_frame(void) {
   demand_until(
     (frame_seek){
       .fixture = &fixture,
-      .flags = MLN_FRAME_DEMAND_FORCE,
+      .flags = MLN_FRAME_DEMAND_FLAG_FORCE,
       .disposition = MLN_RENDER_RESULT_RENDERED,
       .needs_repaint = true,
     },
@@ -604,10 +605,10 @@ static mln_render_frame_result render_forced(
   const mln_test_render_fixture* fixture, uint64_t token
 ) {
   mln_test_render_demand_forced(fixture, token);
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   return result;
 }
@@ -636,7 +637,7 @@ static void frame_results_report_whether_the_map_was_fully_loaded(void) {
     MLN_TEST_OK(
       mln_render_session_demand_frame(fixture.session, &demand, NULL)
     );
-    mln_render_frame_batch_release(mln_test_render_wait_for_results(&fixture));
+    mln_test_frame_batch_release(mln_test_render_wait_for_results(&fixture));
     TEST_ASSERT_FALSE_MESSAGE(
       mln_test_deadline_passed(deadline), "the map never asked for its tile"
     );
@@ -692,7 +693,9 @@ static void a_frame_shows_feature_state_moved_between_features(void) {
     .size = sizeof(mln_feature_state_selector),
     .fields = MLN_FEATURE_STATE_SELECTOR_FEATURE_ID,
     .source_id = {.data = "point", .size = 5},
-    .feature_id = {.type = MLN_FEATURE_ID_TYPE_UINT, .data.uint_value = 2},
+    .feature_id = {
+      .kind = MLN_FEATURE_ID_TYPE_UNSIGNED_INTEGER, .data.unsigned_integer = 2
+    },
   };
   MLN_TEST_AWAIT_OK(
     mln_map_remove_feature_state(map, &point_one, &completion.descriptor, NULL)
@@ -724,13 +727,13 @@ typedef struct drawn_frame_wait {
 static bool capture_drawn_frame(const mln_runtime_event* event, void* context) {
   drawn_frame_wait* wait = context;
   if (
-    event->type != MLN_RUNTIME_EVENT_MAP_RENDER_FRAME_FINISHED ||
+    event->event_type != MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_FRAME_FINISHED ||
     event->source != wait->map ||
-    event->payload.render_frame.stats.draw_call_count == 0
+    event->payload.data.render_frame.stats.draw_call_count == 0
   ) {
     return false;
   }
-  wait->stats = event->payload.render_frame.stats;
+  wait->stats = event->payload.data.render_frame.stats;
   return true;
 }
 
@@ -752,7 +755,7 @@ static void a_drawn_frame_reports_its_statistics(void) {
   // The settled map draws its circle in this frame, whatever the frames before
   // it reported.
   mln_test_render_demand_forced(&fixture, 1);
-  mln_render_frame_batch_release(mln_test_render_wait_for_results(&fixture));
+  mln_test_frame_batch_release(mln_test_render_wait_for_results(&fixture));
 
   drawn_frame_wait wait = {.map = map};
   TEST_ASSERT_TRUE(mln_test_await_event_matching(

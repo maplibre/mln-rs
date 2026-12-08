@@ -319,7 +319,7 @@ static void set_transition_options(
 }
 
 static const uint32_t timing =
-  MLN_STYLE_TRANSITION_OPTION_DURATION | MLN_STYLE_TRANSITION_OPTION_DELAY;
+  MLN_STYLE_TRANSITION_OPTION_DURATION_MS | MLN_STYLE_TRANSITION_OPTION_DELAY_MS;
 
 // MapLibre picks the default duration, so the case checks only which fields
 // the read reports.
@@ -336,7 +336,7 @@ static void transition_options_report_the_fields_the_style_sets(void) {
   );
   const mln_style_transition_options read = read_transition_options(map);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_STYLE_TRANSITION_OPTION_DELAY, read.fields & timing
+    MLN_STYLE_TRANSITION_OPTION_DELAY_MS, read.fields & timing
   );
   TEST_ASSERT_EQUAL_DOUBLE(50.0, read.delay_ms);
 
@@ -402,14 +402,13 @@ static void style_transition_options_reject_unsafe_raw_input(void) {
   read = read_transition_options(map);
   TEST_ASSERT_BITS_HIGH(placement.fields, read.fields);
   TEST_ASSERT_FALSE(read.enable_placement_transitions);
+  // Null options are the defaults.
+  set_transition_options(map, NULL);
+  read = read_transition_options(map);
+  TEST_ASSERT_BITS_LOW(timing, read.fields);
+  TEST_ASSERT_TRUE(read.enable_placement_transitions);
   set_transition_options(map, &applied);
 
-  MLN_TEST_EXPECT_COMMAND_REJECTED(
-    "options must not be null",
-    mln_map_set_style_transition_options(
-      map, NULL, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-    )
-  );
   mln_style_transition_options rejected = applied;
   rejected.size = sizeof(mln_style_transition_options) - 1;
   MLN_TEST_EXPECT_COMMAND_REJECTED(
@@ -421,11 +420,11 @@ static void style_transition_options_reject_unsafe_raw_input(void) {
 
   rejected = applied;
   rejected.fields |= UINT32_C(1) << 31;
-  MLN_TEST_EXPECT_COMMAND_FAILED(
-    MLN_STATUS_INVALID_ARGUMENT, "unknown bits",
-    mln_map_set_style_transition_options(
-      map, &rejected, &completion.descriptor, NULL
-    )
+  MLN_TEST_EXPECT_COMMAND_REJECTED(
+    "unknown bits", mln_map_set_style_transition_options(
+                      map, &rejected, &completion.descriptor,
+                      MLN_TEST_DIAGNOSTIC
+                    )
   );
   rejected = applied;
   rejected.duration_ms = -1.0;
@@ -496,7 +495,7 @@ static void root_properties_change_the_light_and_the_transition(void) {
   mln_style_transition_options fine = {
     .size = sizeof(mln_style_transition_options)
   };
-  fine.fields = MLN_STYLE_TRANSITION_OPTION_DURATION;
+  fine.fields = MLN_STYLE_TRANSITION_OPTION_DURATION_MS;
   fine.duration_ms = 0.5;
   set_transition_options(map, &fine);
   EXPECT_ROOT_PROPERTY("{\"duration\":0.5}", map, "transition");

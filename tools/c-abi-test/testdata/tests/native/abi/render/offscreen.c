@@ -25,7 +25,7 @@ static mln_render_session_attach_options core_worker_options(void) {
   mln_render_session_attach_options options = {
     .size = sizeof(mln_render_session_attach_options)
   };
-  options.driver = MLN_RENDER_DRIVER_CORE_WORKER;
+  options.driver = MLN_RENDER_DRIVER_KIND_CORE_WORKER;
   return options;
 }
 
@@ -33,7 +33,7 @@ static mln_render_session_attach_options core_worker_options(void) {
 static mln_test_render_fixture attach_offscreen_session(
   mln_map map, mln_gpu_device device
 ) {
-  mln_test_render_fixture fixture = {.driver = MLN_RENDER_DRIVER_CORE_WORKER};
+  mln_test_render_fixture fixture = {.driver = MLN_RENDER_DRIVER_KIND_CORE_WORKER};
   const mln_render_target target = offscreen_target();
   const mln_render_session_attach_options options = core_worker_options();
   mln_test_completion attach = mln_test_completion_default(0);
@@ -60,7 +60,7 @@ static void detach_offscreen_session(mln_test_render_fixture* fixture) {
 static void expect_red_pixels(const mln_test_render_fixture* fixture) {
   enum { pixel_bytes = 64 * 64 * 4 };
   static uint8_t pixels[pixel_bytes];
-  mln_texture_image_info info = {0};
+  mln_test_image_info info = {0};
   MLN_TEST_OK(mln_test_render_read_back(fixture, &info, pixels, pixel_bytes));
   TEST_ASSERT_EQUAL_UINT32(64, info.width);
   TEST_ASSERT_EQUAL_UINT32(64, info.height);
@@ -79,12 +79,12 @@ static void render_red_frame(
   );
   MLN_TEST_OK(mln_test_map_fence(map));
   mln_test_render_demand_forced(fixture, token);
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
   TEST_ASSERT_EQUAL_UINT64(token, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
 }
 
 static mln_map create_static_red_map(mln_runtime runtime) {
@@ -198,11 +198,11 @@ static void record_delivery(
   ordered_delivery* delivery = user_data;
   delivery->position = atomic_fetch_add(delivery->sequence, 1);
   delivery->status = (mln_status)result->status;
-  const mln_texture_readback_result* readback = result->value;
+  const mln_premultiplied_rgba8_image* readback = result->value;
   if (result->status == MLN_STATUS_OK && readback != NULL) {
-    const size_t center = (size_t)32 * readback->info.stride + (size_t)32 * 4;
-    if (readback->data.size >= center + 4) {
-      memcpy(delivery->center, (const uint8_t*)readback->data.data + center, 4);
+    const size_t center = (size_t)32 * readback->stride + (size_t)32 * 4;
+    if (readback->byte_length >= center + 4) {
+      memcpy(delivery->center, readback->pixels + center, 4);
     }
   }
   mln_test_flag_set(&delivery->delivered);
@@ -267,7 +267,7 @@ static void expect_red_pixels_at(
 ) {
   enum { capacity = 128 * 128 * 4 };
   static uint8_t pixels[capacity];
-  mln_texture_image_info info = {0};
+  mln_test_image_info info = {0};
   MLN_TEST_OK(mln_test_render_read_back(fixture, &info, pixels, capacity));
   TEST_ASSERT_EQUAL_UINT32(width, info.width);
   TEST_ASSERT_EQUAL_UINT32(height, info.height);
@@ -310,9 +310,9 @@ static void a_resize_changes_the_scale_factor_and_keeps_the_tiles(void) {
   TEST_ASSERT_EQUAL_UINT32(64, snapshot.extent.height);
   TEST_ASSERT_EQUAL_DOUBLE(2.0, snapshot.extent.scale_factor);
   mln_test_render_demand_forced(&fixture, 2);
-  mln_render_frame_batch batch = mln_test_render_wait_for_results(&fixture);
+  mln_test_frame_batch batch = mln_test_render_wait_for_results(&fixture);
   mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   TEST_ASSERT_EQUAL_DOUBLE(2.0, result.view.extent.scale_factor);
   expect_red_pixels_at(&fixture, 128, 128);
@@ -381,10 +381,10 @@ static void a_session_reads_back_after_its_device_is_released(void) {
   MLN_TEST_OK(
     mln_render_session_get_capabilities(fixture.session, &capabilities, NULL)
   );
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_DRIVER_CORE_WORKER, capabilities.driver);
+  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_DRIVER_KIND_CORE_WORKER, capabilities.driver);
   TEST_ASSERT_EQUAL_UINT32(1, capabilities.texture_ring_depth);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_SESSION_CAPABILITY_READBACK, capabilities.flags
+    MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK, capabilities.flags
   );
   mln_acquired_frame frame = MLN_HANDLE_NULL;
   MLN_TEST_STATUS(
@@ -470,7 +470,7 @@ static void attach_rejects_what_an_offscreen_session_cannot_take(void) {
     MLN_STATUS_INVALID_ARGUMENT, map, device, &unknown, &options
   );
   mln_render_session_attach_options caller_thread = options;
-  caller_thread.driver = MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD;
+  caller_thread.driver = MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD;
   expect_attach_status(
     MLN_STATUS_UNSUPPORTED, map, device, &descriptor, &caller_thread
   );

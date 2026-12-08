@@ -107,21 +107,21 @@ static void paint_background_blue(mln_map map) {
 static uint32_t render_frame(const mln_test_render_fixture* fixture) {
   static uint64_t next_token = 1;
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_FORCE;
+  demand.flags = MLN_FRAME_DEMAND_FLAG_FORCE;
   demand.token = next_token++;
   MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
-  const mln_render_frame_batch_view view = mln_test_render_batch_view(batch);
+  const mln_render_frame_result_list view = mln_test_render_batch_view(batch);
   uint32_t disposition = UINT32_MAX;
-  for (size_t index = 0; index < view.result_count; index += 1) {
+  for (size_t index = 0; index < view.count; index += 1) {
     const mln_render_frame_result* result =
       mln_test_render_view_result(&view, index);
     if (result->token == demand.token) {
       disposition = result->disposition;
     }
   }
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   return disposition;
 }
 
@@ -160,14 +160,14 @@ static void expect_offscreen_color(
     fixture->session, &readback.descriptor, NULL
   ));
   MLN_TEST_OK(mln_test_render_fixture_finish_operation(fixture, &readback));
-  mln_texture_readback_result result = {0};
+  mln_premultiplied_rgba8_image result = {0};
   TEST_ASSERT_TRUE(
     mln_test_completion_copy_value(&readback, &result, sizeof(result))
   );
-  const size_t offset = (size_t)(result.info.height / 2) * result.info.stride +
-                        (size_t)(result.info.width / 2) * 4;
+  const size_t offset = (size_t)(result.height / 2) * result.stride +
+                        (size_t)(result.width / 2) * 4;
   TEST_ASSERT_EQUAL_HEX8_ARRAY_MESSAGE(
-    color, (const uint8_t*)result.data.data + offset, 4, what
+    color, result.pixels + offset, 4, what
   );
   mln_test_completion_destroy(&readback);
 }
@@ -271,7 +271,7 @@ static mln_status acquire(
 
 static void release(mln_acquired_frame* frame) {
   const mln_gpu_sync sync = {
-    .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_CPU_COMPLETE
+    .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_KIND_CPU_COMPLETE
   };
   MLN_TEST_OK(mln_acquired_frame_release(*frame, &sync, NULL));
   *frame = MLN_HANDLE_NULL;
@@ -338,7 +338,7 @@ static void a_borrowed_retarget_returns_quarantined_slots_to_service(void) {
     MLN_TEST_OK(mln_acquired_frame_discard(frame, NULL));
   }
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_FORCE;
+  demand.flags = MLN_FRAME_DEMAND_FLAG_FORCE;
   demand.token = 2000;
   TEST_ASSERT_EQUAL_INT(
     MLN_STATUS_INVALID_STATE,
@@ -371,7 +371,7 @@ static void a_borrowed_retarget_returns_quarantined_slots_to_service(void) {
 // demand renders into a texture that the replacement retires.
 static void frames_published_before_a_retarget_cannot_be_acquired(void) {
   retarget_map map = {0};
-  open_borrowed_ring(&map, MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD);
+  open_borrowed_ring(&map, MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD);
   const mln_test_render_fixture* fixture = &map.fixture;
   mln_test_graphics_texture* replacements[2] = {
     mln_test_render_fixture_new_texture(fixture),
@@ -385,7 +385,7 @@ static void frames_published_before_a_retarget_cannot_be_acquired(void) {
   // Forced, since the map may have published nothing newer than the frame
   // above.
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_FORCE;
+  demand.flags = MLN_FRAME_DEMAND_FLAG_FORCE;
   demand.token = 1000;
   MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
   mln_test_completion completion = mln_test_completion_default(0);
@@ -399,10 +399,10 @@ static void frames_published_before_a_retarget_cannot_be_acquired(void) {
   MLN_TEST_OK(acquire(fixture, &frame));
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, frame);
 
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT64(demand.token, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   finish(fixture, &completion, MLN_STATUS_OK, "the ring replacement");
@@ -437,7 +437,7 @@ static void a_borrowed_retarget_renders_a_waiting_demand(void) {
   restore_fixture_context(fixture);
 
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
+  demand.flags = MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE;
   demand.token = 3000;
   MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
   // The fence runs after the driver evaluated the demand, which then waits.
@@ -447,7 +447,7 @@ static void a_borrowed_retarget_renders_a_waiting_demand(void) {
     fixture->session, &fence.descriptor, NULL
   ));
   finish(fixture, &fence, MLN_STATUS_OK, "the fence");
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_frame_batch batch = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_test_drain_frame_results(fixture->session, &batch, NULL));
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, batch);
 
@@ -461,7 +461,7 @@ static void a_borrowed_retarget_renders_a_waiting_demand(void) {
   finish(fixture, &completion, MLN_STATUS_OK, "the texture replacement");
   batch = mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT64(3000, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   expect_texture_color(fixture, replacement, red, "the replacement");
@@ -492,7 +492,7 @@ static void a_retarget_to_the_current_target_renders_nothing(void) {
   mln_test_render_until_idle(map.runtime, map.map, fixture);
 
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
+  demand.flags = MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE;
   demand.token = 3500;
   MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
   completion = mln_test_completion_default(0);
@@ -511,7 +511,7 @@ static void a_retarget_to_the_current_target_renders_nothing(void) {
     fixture->session, &fence.descriptor, NULL
   ));
   finish(fixture, &fence, MLN_STATUS_OK, "the fence");
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_frame_batch batch = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_test_drain_frame_results(fixture->session, &batch, NULL));
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, batch);
 
@@ -519,7 +519,7 @@ static void a_retarget_to_the_current_target_renders_nothing(void) {
   release_target(fixture, MLN_STATUS_OK);
   batch = mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT64(demand.token, result.token);
   TEST_ASSERT_EQUAL_UINT32(
     MLN_RENDER_RESULT_TARGET_NOT_READY, result.disposition
@@ -955,7 +955,7 @@ static void a_release_finishes_a_waiting_demand(void) {
   mln_test_render_until_idle(map.runtime, map.map, fixture);
 
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
+  demand.flags = MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE;
   demand.token = 4000;
   MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
   // The fence runs after the driver evaluated the demand, which then waits.
@@ -966,10 +966,10 @@ static void a_release_finishes_a_waiting_demand(void) {
   finish(fixture, &fence, MLN_STATUS_OK, "the fence");
 
   release_target(fixture, MLN_STATUS_OK);
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT64(demand.token, result.token);
   TEST_ASSERT_EQUAL_UINT32(
     MLN_RENDER_RESULT_TARGET_NOT_READY, result.disposition

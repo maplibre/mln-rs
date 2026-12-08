@@ -31,15 +31,13 @@ static void fence_driver(const mln_test_render_fixture* fixture) {
 }
 
 static void move_camera(mln_map map, double zoom) {
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  update.camera.zoom = zoom;
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_ZOOM;
+  update.zoom = zoom;
+  MLN_TEST_AWAIT_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL, &completion.descriptor,
+    NULL
+  ));
 }
 
 // Demands a frame without flags, as a host does after a redraw wake, and
@@ -47,9 +45,9 @@ static void move_camera(mln_map map, double zoom) {
 static mln_render_result redraw(const mln_test_render_fixture* fixture) {
   const mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
   MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
-  mln_render_frame_batch batch = mln_test_render_wait_for_results(fixture);
+  mln_test_frame_batch batch = mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   return result.disposition;
 }
 

@@ -20,7 +20,6 @@ extern "C" {
  * When the app holds `android.permission.ACCESS_NETWORK_STATE`, the context
  * also enables automatic network reachability monitoring.
  */
-MLN_BINDING("platforms=android")
 MLN_API mln_status mln_android_init(
   void* jni_env, void* context, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;

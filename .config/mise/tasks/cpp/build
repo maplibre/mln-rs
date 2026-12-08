@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+#MISE description="Build the C++ binding and its tests against this checkout's C library, with `cmake --build`'s arguments"
+#MISE tools={"aqua:Kitware/CMake"="4.5.1","core:zig"="0.17.1","github:rust-cross/cargo-zigbuild"="0.24.1","pipx:clang-tidy"="23.1.6"}
+#USAGE arg "[args]..." var=#true help="Arguments to `cmake --build`, such as `--target`"
+# Packs the C library as `mise run package:native` does, but with Cargo's dev
+# profile, into <target>/cpp-native, and configures and builds bindings/cpp
+# against the extracted archive in <target>/cpp (bindings/cpp/README.md),
+# with warnings as errors and the checks of bindings/cpp/.clang-tidy.
+set -euo pipefail
+eval "set -- ${usage_args:-}"
+target="${CARGO_TARGET_DIR:-target}"
+[[ $target == /* ]] || target="$PWD/$target"
+out="$target/cpp-native"
+rustup component add llvm-tools
+archive="$(cargo run -q --locked -p mln-rs-package -- --profile dev --out "$out")"
+native="${archive%.tar.gz}"
+rm -rf "$native"
+tar -xzf "$archive" -C "$out"
+export CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
+cmake -S bindings/cpp -B "$target/cpp" -DMLN_NATIVE_DIR="$native" -DMLN_CPP_CLANG_TIDY=ON
+cmake --build "$target/cpp" "$@"

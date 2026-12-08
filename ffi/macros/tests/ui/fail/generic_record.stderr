@@ -1,0 +1,5 @@
+error: an item of the binding surface can't be generic
+  --> tests/ui/fail/generic_record.rs:12:16
+   |
+12 | pub struct Pair<T> {
+   |                ^^^

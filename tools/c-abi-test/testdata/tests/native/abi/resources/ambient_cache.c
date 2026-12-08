@@ -112,7 +112,7 @@ static void apply_change(mln_runtime runtime, const cache_case* row) {
 static const mln_test_provided_resource fresh_style[] = {
   {.url = cached_style_url,
    .response = {
-     .fields = MLN_RESOURCE_RESPONSE_EXPIRES,
+     .fields = MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS,
      .status = MLN_RESOURCE_RESPONSE_STATUS_OK,
      .bytes = (const uint8_t*)cached_style_json,
      .byte_count = sizeof(cached_style_json) - 1,
@@ -153,7 +153,7 @@ static void ambient_cache_changes_reach_the_next_request(void) {
     }
     if (row->entry == ENTRY_INVALIDATED) {
       TEST_ASSERT_BITS_HIGH_MESSAGE(
-        MLN_RESOURCE_REQUEST_PRIOR_EXPIRES, next->fields, row->label
+        MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS, next->fields, row->label
       );
       TEST_ASSERT_LESS_OR_EQUAL_INT64_MESSAGE(
         changed_unix_ms, next->prior_expires_unix_ms, row->label
@@ -173,7 +173,7 @@ static void revalidation_keeps_omitted_cache_validators(void) {
     {.url = cached_style_url,
      .response =
        {.fields =
-          MLN_RESOURCE_RESPONSE_MODIFIED | MLN_RESOURCE_RESPONSE_EXPIRES,
+          MLN_RESOURCE_RESPONSE_MODIFIED_UNIX_MS | MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS,
         .status = MLN_RESOURCE_RESPONSE_STATUS_OK,
         .bytes = (const uint8_t*)cached_style_json,
         .byte_count = sizeof(cached_style_json) - 1,
@@ -185,7 +185,7 @@ static void revalidation_keeps_omitted_cache_validators(void) {
         .etag = MLN_BUFFER_LITERAL("\"validator\"")},
      .has_later_response = true,
      .later_response = {
-       .fields = MLN_RESOURCE_RESPONSE_EXPIRES,
+       .fields = MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS,
        .status = MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED,
        .expires_unix_ms = 4102444800000,
      }},
@@ -214,7 +214,7 @@ static void revalidation_keeps_omitted_cache_validators(void) {
     mln_test_provider_request_at(provider, cached_style_url, 2);
   const bool kept_etag = next != NULL && next->has_prior_etag;
   const bool kept_modified =
-    next != NULL && (next->fields & MLN_RESOURCE_REQUEST_PRIOR_MODIFIED) != 0;
+    next != NULL && (next->fields & MLN_RESOURCE_REQUEST_INFO_PRIOR_MODIFIED_UNIX_MS) != 0;
   mln_test_destroy_map(third);
   mln_test_destroy_map(second);
   mln_test_destroy_map(first);

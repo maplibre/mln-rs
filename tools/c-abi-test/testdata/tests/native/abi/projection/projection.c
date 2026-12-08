@@ -5,11 +5,9 @@
 #include "support/test_support.h"
 
 static mln_camera read_camera(mln_map_projection projection) {
-  mln_map_projection_camera_result result = {
-    .size = sizeof(mln_map_projection_camera_result)
-  };
-  MLN_TEST_OK(mln_map_projection_get_camera(projection, &result, NULL));
-  return result.camera;
+  mln_camera camera = {0};
+  MLN_TEST_OK(mln_map_projection_get_camera(projection, &camera, NULL));
+  return camera;
 }
 
 static void projection_outlives_its_source_map_and_runtime(void) {
@@ -25,9 +23,7 @@ static void projection_outlives_its_source_map_and_runtime(void) {
   mln_map_projection_release(projection);
 
   mln_map_projection_release(projection);
-  mln_map_projection_camera_result camera = {
-    .size = sizeof(mln_map_projection_camera_result)
-  };
+  mln_camera camera = {0};
   MLN_TEST_INVALID_STATE(
     mln_map_projection_get_camera(projection, &camera, NULL)
   );
@@ -70,17 +66,14 @@ static mln_screen_point projected_pixel(
 static void a_projection_without_a_view_converts_for_the_maps_view(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
-  mln_camera_update pitched = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  pitched.mode = MLN_CAMERA_UPDATE_MODE_JUMP;
-  pitched.camera.fields = MLN_CAMERA_OPTION_ZOOM | MLN_CAMERA_OPTION_PITCH;
-  pitched.camera.zoom = 4.0;
-  pitched.camera.pitch = 50.0;
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &pitched, &completion.descriptor, NULL)
-  );
+  mln_camera_options pitched = {.size = sizeof(mln_camera_options)};
+  pitched.fields = MLN_CAMERA_OPTION_ZOOM | MLN_CAMERA_OPTION_PITCH;
+  pitched.zoom = 4.0;
+  pitched.pitch = 50.0;
+  MLN_TEST_AWAIT_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &pitched, NULL, &completion.descriptor,
+    NULL
+  ));
 
   mln_map_snapshot snapshot = {.size = sizeof(mln_map_snapshot)};
   MLN_TEST_OK(mln_map_get_snapshot(map, &snapshot, NULL));
@@ -116,30 +109,24 @@ static void a_projection_without_a_view_converts_for_the_maps_view(void) {
   }
 
   const mln_lat_lng origin = {.latitude = 0.0, .longitude = 0.0};
-  mln_map_projection_terrain_elevation_result elevation = {
-    .size = sizeof(mln_map_projection_terrain_elevation_result),
-    .has_elevation = true,
-  };
+  double elevation = -1.0;
+  bool has_elevation = true;
   MLN_TEST_OK(mln_map_projection_get_terrain_elevation(
-    projection, origin, &elevation, NULL
+    projection, origin, &elevation, &has_elevation, NULL
   ));
-  TEST_ASSERT_FALSE(elevation.has_elevation);
-  mln_map_projection_terrain_elevation_result undersized = {
-    .size = sizeof(mln_map_projection_terrain_elevation_result) - 1,
-    .has_elevation = true,
-  };
+  TEST_ASSERT_FALSE(has_elevation);
+  TEST_ASSERT_EQUAL_DOUBLE(0.0, elevation);
   MLN_TEST_INVALID(mln_map_projection_get_terrain_elevation(
-    projection, origin, &undersized, NULL
+    projection, origin, NULL, &has_elevation, NULL
   ));
-  TEST_ASSERT_TRUE(undersized.has_elevation);
-  MLN_TEST_INVALID(
-    mln_map_projection_get_terrain_elevation(projection, origin, NULL, NULL)
-  );
+  MLN_TEST_INVALID(mln_map_projection_get_terrain_elevation(
+    projection, origin, &elevation, NULL, NULL
+  ));
 
   mln_map_projection_release(projection);
   mln_map_projection_release(from_view);
   MLN_TEST_INVALID_STATE(mln_map_projection_get_terrain_elevation(
-    projection, origin, &elevation, NULL
+    projection, origin, &elevation, &has_elevation, NULL
   ));
 }
 
@@ -153,17 +140,14 @@ static void projection_follows_committed_extent_viewport_and_mode(void) {
   MLN_TEST_AWAIT_OK(mln_map_resize(
     map, (mln_logical_extent){512, 256, 1.0}, &completion.descriptor, NULL
   ));
-  mln_camera_update padded = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  padded.mode = MLN_CAMERA_UPDATE_MODE_JUMP;
-  padded.camera = (mln_camera_options){.size = sizeof(mln_camera_options)};
-  padded.camera.fields = MLN_CAMERA_OPTION_PADDING;
-  padded.camera.padding = (mln_edge_insets){.top = 40.0, .left = 100.0};
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &padded, &completion.descriptor, NULL)
-  );
+  mln_camera_options padded = {.size = sizeof(mln_camera_options)};
+  padded = (mln_camera_options){.size = sizeof(mln_camera_options)};
+  padded.fields = MLN_CAMERA_OPTION_PADDING;
+  padded.padding = (mln_edge_insets){.top = 40.0, .left = 100.0};
+  MLN_TEST_AWAIT_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &padded, NULL, &completion.descriptor,
+    NULL
+  ));
   mln_projection_mode_options mode = {
     .size = sizeof(mln_projection_mode_options)
   };
@@ -242,9 +226,6 @@ static void null_map(void* call) {
 }
 static void null_view(void* call) {
   ((projection_call*)call)->null_view = true;
-}
-static void undersized(void* call) {
-  ((projection_call*)call)->view.size = sizeof(mln_map_view) - 1;
 }
 static void latitude_past_the_pole(void* call) {
   ((projection_call*)call)->view.camera.center.latitude = 90.5;
@@ -336,7 +317,6 @@ static void creation_rejects_invalid_views(void) {
     {"a snapshot's view", NULL, MLN_STATUS_OK, NULL},
     {"the map's view", null_view, MLN_STATUS_OK, NULL},
     {"null map", null_map, MLN_STATUS_INVALID_ARGUMENT, "must not be null"},
-    {"undersized view", undersized, MLN_STATUS_INVALID_ARGUMENT, "size"},
     {"latitude past the pole", latitude_past_the_pole,
      MLN_STATUS_INVALID_ARGUMENT, "within [-90, 90]"},
     {"negative padding", negative_padding, MLN_STATUS_INVALID_ARGUMENT,
@@ -353,7 +333,7 @@ static void creation_rejects_invalid_views(void) {
     {"unknown orientation", unknown_orientation, MLN_STATUS_INVALID_ARGUMENT,
      "north_orientation"},
     {"unknown projection type", unknown_projection_type,
-     MLN_STATUS_INVALID_ARGUMENT, "projection types"},
+     MLN_STATUS_INVALID_ARGUMENT, "is unknown"},
     {"non-finite projection transition", nan_projection_transition,
      MLN_STATUS_INVALID_ARGUMENT, "projection transition"},
     {"done leaving the globe", done_leaving_the_globe, MLN_STATUS_OK, NULL},
@@ -488,14 +468,6 @@ static void setters_apply_before_return(void) {
   mln_map map = mln_test_create_map(runtime);
   mln_map_projection projection = mln_test_map_create_projection(map);
 
-  // A camera passed by pointer versions itself, unlike one embedded in an
-  // update.
-  mln_map_projection_camera_result too_small_result = {
-    .size = sizeof(mln_map_projection_camera_result) - 1
-  };
-  MLN_TEST_INVALID(
-    mln_map_projection_get_camera(projection, &too_small_result, NULL)
-  );
   MLN_TEST_INVALID(mln_map_projection_get_camera(projection, NULL, NULL));
   mln_camera_options too_small = {.size = sizeof(mln_camera_options) - 1};
   MLN_TEST_INVALID(mln_map_projection_set_camera(projection, &too_small, NULL));
@@ -555,17 +527,15 @@ static void coordinates_for_pixels(
 }
 
 static void jump_to(mln_map map, double longitude, double zoom) {
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.camera.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM;
-  update.camera.center.latitude = 0.0;
-  update.camera.center.longitude = longitude;
-  update.camera.zoom = zoom;
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM;
+  update.center.latitude = 0.0;
+  update.center.longitude = longitude;
+  update.zoom = zoom;
+  MLN_TEST_AWAIT_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL, &completion.descriptor,
+    NULL
+  ));
 }
 
 static void unwrapped_conversion_preserves_world_copies(void) {
@@ -657,15 +627,13 @@ static double snapshot_meters_per_pixel(mln_map map, double latitude) {
 static void meters_per_pixel_follows_the_projection_camera(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  update.camera.zoom = 3.0;
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_ZOOM;
+  update.zoom = 3.0;
+  MLN_TEST_AWAIT_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL, &completion.descriptor,
+    NULL
+  ));
   mln_map_projection projection = mln_test_map_create_projection(map);
 
   const double at_creation = snapshot_meters_per_pixel(map, 45.0);
@@ -676,10 +644,11 @@ static void meters_per_pixel_follows_the_projection_camera(void) {
     at_creation, projection_meters_per_pixel(projection, 0.0)
   );
 
-  update.camera.zoom = 4.0;
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  update.zoom = 4.0;
+  MLN_TEST_AWAIT_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL, &completion.descriptor,
+    NULL
+  ));
   TEST_ASSERT_DOUBLE_WITHIN(
     at_creation * 1e-9, at_creation / 2.0, snapshot_meters_per_pixel(map, 45.0)
   );
@@ -717,18 +686,18 @@ static void meters_per_pixel_follows_the_projection_camera(void) {
 static void projected_meters_round_trip(void) {
   mln_projected_meters meters = {0};
   MLN_TEST_OK(
-    mln_projected_meters_for_lat_lng((mln_lat_lng){0}, &meters, NULL)
+    mln_projection_project_lat_lng((mln_lat_lng){0}, &meters, NULL)
   );
   TEST_ASSERT_DOUBLE_WITHIN(1e-9, 0.0, meters.northing);
   TEST_ASSERT_DOUBLE_WITHIN(1e-9, 0.0, meters.easting);
 
   // Signs that differ, so swapped northing and easting would show.
   const mln_lat_lng coordinate = {.latitude = 37.7749, .longitude = -122.4194};
-  MLN_TEST_OK(mln_projected_meters_for_lat_lng(coordinate, &meters, NULL));
+  MLN_TEST_OK(mln_projection_project_lat_lng(coordinate, &meters, NULL));
   TEST_ASSERT_GREATER_THAN_DOUBLE(0.0, meters.northing);
   TEST_ASSERT_LESS_THAN_DOUBLE(0.0, meters.easting);
   mln_lat_lng round_trip = {0};
-  MLN_TEST_OK(mln_lat_lng_for_projected_meters(meters, &round_trip, NULL));
+  MLN_TEST_OK(mln_projection_unproject_meters(meters, &round_trip, NULL));
   TEST_ASSERT_DOUBLE_WITHIN(1e-9, coordinate.latitude, round_trip.latitude);
   TEST_ASSERT_DOUBLE_WITHIN(1e-9, coordinate.longitude, round_trip.longitude);
 }
@@ -736,19 +705,19 @@ static void projected_meters_round_trip(void) {
 static void projected_meters_reject_invalid_arguments(void) {
   const mln_lat_lng center = {.latitude = 37.7749, .longitude = -122.4194};
   mln_projected_meters meters = {.northing = -1.0, .easting = -1.0};
-  MLN_TEST_INVALID(mln_projected_meters_for_lat_lng(center, NULL, NULL));
-  MLN_TEST_INVALID(mln_projected_meters_for_lat_lng(
+  MLN_TEST_INVALID(mln_projection_project_lat_lng(center, NULL, NULL));
+  MLN_TEST_INVALID(mln_projection_project_lat_lng(
     (mln_lat_lng){.latitude = 90.5}, &meters, NULL
   ));
-  MLN_TEST_INVALID(mln_projected_meters_for_lat_lng(
+  MLN_TEST_INVALID(mln_projection_project_lat_lng(
     (mln_lat_lng){.longitude = INFINITY}, &meters, NULL
   ));
   TEST_ASSERT_EQUAL_DOUBLE(-1.0, meters.northing);
   MLN_TEST_INVALID(
-    mln_lat_lng_for_projected_meters((mln_projected_meters){0}, NULL, NULL)
+    mln_projection_unproject_meters((mln_projected_meters){0}, NULL, NULL)
   );
   mln_lat_lng coordinate = {.latitude = -1.0};
-  MLN_TEST_INVALID(mln_lat_lng_for_projected_meters(
+  MLN_TEST_INVALID(mln_projection_unproject_meters(
     (mln_projected_meters){.northing = NAN}, &coordinate, MLN_TEST_DIAGNOSTIC
   ));
   TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "must be finite"));
@@ -775,12 +744,10 @@ static void projection_foreign_thread(void* argument) {
   probe->set_camera_status =
     mln_map_projection_set_camera(probe->projection, &camera, NULL);
 
-  mln_map_projection_camera_result observed = {
-    .size = sizeof(mln_map_projection_camera_result)
-  };
+  mln_camera observed = {0};
   probe->get_camera_status =
     mln_map_projection_get_camera(probe->projection, &observed, NULL);
-  probe->observed_zoom = observed.camera.zoom;
+  probe->observed_zoom = observed.zoom;
 
   mln_screen_point pixel = {0};
   probe->pixel_status = mln_map_projection_pixel_for_lat_lng(
@@ -818,9 +785,7 @@ static void projection_handles_are_callable_from_foreign_threads(void) {
   MLN_TEST_OK(probe.pixel_status);
   MLN_TEST_OK(probe.coordinate_status);
   TEST_ASSERT_DOUBLE_WITHIN(1e-7, 15.0, probe.round_trip_latitude);
-  mln_map_projection_camera_result camera = {
-    .size = sizeof(mln_map_projection_camera_result)
-  };
+  mln_camera camera = {0};
   MLN_TEST_INVALID_STATE(
     mln_map_projection_get_camera(probe.projection, &camera, NULL)
   );

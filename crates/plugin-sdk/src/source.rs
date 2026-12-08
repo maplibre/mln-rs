@@ -287,6 +287,7 @@ pub trait SourcePlugin: Send + Sync + 'static {
     /// [`TileRequest::deliver`].
     fn fetch_tile(&self, info: TileFetchInfo<'_>, request: TileRequest);
 
-    /// Called when the renderer no longer needs a previously requested tile.
+    /// Called when the renderer no longer needs a tile whose request is still
+    /// unanswered.
     fn cancel_tile(&self, _info: TileCancelInfo<'_>) {}
 }

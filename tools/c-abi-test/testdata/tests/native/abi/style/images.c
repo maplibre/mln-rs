@@ -24,9 +24,9 @@ static void copy_image(void* user_data, const mln_completion_result* result) {
   if (probe->found) {
     const mln_style_image_info* info = result->value;
     probe->info = *info;
-    probe->pixel_size = info->pixels.size;
-    if (info->pixels.size <= sizeof(probe->pixels)) {
-      memcpy(probe->pixels, info->pixels.data, info->pixels.size);
+    probe->pixel_size = info->pixels_size;
+    if (info->pixels_size <= sizeof(probe->pixels)) {
+      memcpy(probe->pixels, info->pixels, info->pixels_size);
     }
     if (info->stretch_x_count != 0) probe->x = info->stretch_x[0];
     if (info->stretch_y_count != 0) probe->y = info->stretch_y[0];
@@ -160,8 +160,6 @@ static void style_images_copy_their_metadata_pixels_and_stretches(void) {
   const mln_image_stretch stretch_x = {.from = 0.0f, .to = 1.0f};
   const mln_image_stretch stretch_y = {.from = 0.5f, .to = 2.0f};
   options = (mln_style_image_options){.size = sizeof(mln_style_image_options)};
-  options.fields =
-    MLN_STYLE_IMAGE_OPTION_STRETCH_X | MLN_STYLE_IMAGE_OPTION_STRETCH_Y;
   options.stretch_x = &stretch_x;
   options.stretch_x_count = 1;
   options.stretch_y = &stretch_y;
@@ -192,7 +190,6 @@ static void style_image_inputs_are_validated_at_submission(void) {
   image.byte_length = sizeof(pixel);
   const mln_image_stretch backwards = {2.0f, 1.0f};
   mln_style_image_options options = {.size = sizeof(mln_style_image_options)};
-  options.fields = MLN_STYLE_IMAGE_OPTION_STRETCH_X;
   options.stretch_x = &backwards;
   options.stretch_x_count = 1;
   MLN_TEST_EXPECT_COMMAND_REJECTED(

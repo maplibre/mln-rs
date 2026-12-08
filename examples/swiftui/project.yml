@@ -1,0 +1,57 @@
+# The Xcode project of the SwiftUI example, which XcodeGen writes as
+# MapLibreExample.xcodeproj. The swiftui mise tasks run it.
+#
+# The app builds against an extracted native archive of the C library: the
+# Swift binding finds its headers and library through pkg-config, with the
+# archive's lib/pkgconfig on PKG_CONFIG_PATH, and the app embeds the shared
+# library of the archive that MLN_NATIVE names.
+
+name: MapLibreExample
+options:
+  bundleIdPrefix: org.maplibre.mln
+  deploymentTarget:
+    iOS: "18.0"
+    macOS: "15.0"
+packages:
+  MapLibreNative:
+    path: ../../bindings/swift
+targets:
+  MapLibreExample:
+    type: application
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - Sources
+      - path: ../styles.json
+        buildPhase: resources
+    dependencies:
+      - package: MapLibreNative
+    postCompileScripts:
+      - name: Embed the C library
+        basedOnDependencyAnalysis: false
+        script: |
+          if [ -z "${MLN_NATIVE:-}" ]; then
+            echo "error: MLN_NATIVE names no native archive of the C library"
+            exit 1
+          fi
+          frameworks="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
+          mkdir -p "$frameworks"
+          cp -f "$MLN_NATIVE/lib/libmaplibre_native_c.dylib" "$frameworks/"
+          if [ "$CODE_SIGNING_ALLOWED" = YES ]; then
+            codesign --force --timestamp=none --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" \
+              "$frameworks/libmaplibre_native_c.dylib"
+          fi
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.maplibre.mln.example
+        SWIFT_VERSION: "6.0"
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: true
+        INFOPLIST_KEY_CFBundleDisplayName: MapLibre
+        INFOPLIST_KEY_UILaunchScreen_Generation: true
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: true
+        # The script above reads the archive, outside the project.
+        ENABLE_USER_SCRIPT_SANDBOXING: false
+        "CODE_SIGN_IDENTITY[sdk=macosx*]": "-"
+        "LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]":
+          "$(inherited) @executable_path/../Frameworks"

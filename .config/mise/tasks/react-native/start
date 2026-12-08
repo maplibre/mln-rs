@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Serve the React Native example's JavaScript (examples/react-native) with Metro, for its debug builds"
+#USAGE arg "[args]..." var=#true help="Options for react-native start, such as --port <port>"
+set -euo pipefail
+pnpm -C examples/react-native install --frozen-lockfile
+eval "set -- ${usage_args:-}"
+pnpm -C examples/react-native exec react-native start "$@"

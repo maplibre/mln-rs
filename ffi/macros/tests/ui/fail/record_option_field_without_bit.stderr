@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: `size` needs `#[ffi(bit = n)]`: its type can't hold none itself
+  --> tests/ui/fail/record_option_field_without_bit.rs:18:1
+   |
+18 | #[ffi::record]
+   | ^^^^^^^^^^^^^^ evaluation of `_` failed here

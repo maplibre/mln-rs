@@ -1,0 +1,5 @@
+error: a callback borrows its text, lists and bytes, which stay valid until it returns: take `&str` or `&[T]`
+  --> tests/ui/fail/owned_callback_text.rs:13:29
+   |
+13 |     fn message(&self, text: String);
+   |                             ^^^^^^

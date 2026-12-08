@@ -99,7 +99,7 @@ static void describe_ring(mln_test_target_call* call, void* texture) {
 }
 
 static bool metal_build(void) {
-  return (mln_supported_render_backend_mask() &
+  return (mln_supported_render_backends() &
           MLN_RENDER_BACKEND_FLAG_METAL) != 0;
 }
 
@@ -107,7 +107,7 @@ static void metal_attach_rejects_malformed_calls(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_target_map(runtime);
   mln_test_target_call call =
-    mln_test_target_call_default(map, MLN_RENDER_DRIVER_CORE_WORKER);
+    mln_test_target_call_default(map, MLN_RENDER_DRIVER_KIND_CORE_WORKER);
 #if defined(MLN_FFI_TEST_BACKEND_METAL)
   mln_test_graphics* graphics =
     mln_test_graphics_create(MLN_TEST_GRAPHICS_BACKEND_METAL);
@@ -128,7 +128,7 @@ static void metal_attach_rejects_malformed_calls(void) {
     .kind = MLN_GPU_DEVICE_KIND_METAL,
     .data.metal = {.device = context.metal_device},
   };
-  MLN_TEST_OK(mln_gpu_device_wrap(&host, &call.device, NULL));
+  MLN_TEST_OK(mln_gpu_device_wrap(&host, NULL, &call.device, NULL));
 #else
   describe_ring(&call, MLN_TEST_FAKE_HANDLE);
 #endif
@@ -161,14 +161,25 @@ static void metal_attach_rejects_malformed_calls(void) {
   mln_test_destroy_runtime(runtime);
 }
 
-// set_target checks its ring before the session, so these rows cover a row
-// for each pointer and handle it reads, and its own steps.
+// set_target's rows cover a row for each pointer and handle it reads, and its
+// own steps. The shared rows fail before they read a texture, so they name a
+// fake one.
 static void metal_set_target_rejects_malformed_replacements(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   mln_test_target_call call =
-    mln_test_target_call_default(map, MLN_RENDER_DRIVER_CORE_WORKER);
+    mln_test_target_call_default(map, MLN_RENDER_DRIVER_KIND_CORE_WORKER);
   call.session = mln_test_create_disposed_session(map);
+  describe_ring(&call, MLN_TEST_FAKE_HANDLE);
+  static const mln_test_validation_case ring_rows[] = {
+    MLN_TEST_BORROWED_CASES(metal_borrowed_textures),
+    {"null texture", ring_without_texture, MLN_STATUS_INVALID_ARGUMENT, NULL},
+  };
+  mln_test_run_set_target_table(
+    mln_test_submit_target_set_target, &call, ring_rows,
+    sizeof(ring_rows) / sizeof(ring_rows[0])
+  );
+
 #if defined(MLN_FFI_TEST_BACKEND_METAL)
   // The ring-depth row needs a live ring, whose device makes the textures.
   mln_test_render_fixture fixture = {0};
@@ -192,19 +203,6 @@ static void metal_set_target_rejects_malformed_replacements(void) {
   mln_test_graphics_texture_info second_info = {0};
   TEST_ASSERT_TRUE(mln_test_graphics_texture_get_info(second, &second_info));
   second_texture = second_info.metal_texture;
-#else
-  describe_ring(&call, MLN_TEST_FAKE_HANDLE);
-#endif
-  static const mln_test_validation_case ring_rows[] = {
-    MLN_TEST_BORROWED_CASES(metal_borrowed_textures),
-    {"null texture", ring_without_texture, MLN_STATUS_INVALID_ARGUMENT, NULL},
-  };
-  mln_test_run_set_target_table(
-    mln_test_submit_target_set_target, &call, ring_rows,
-    sizeof(ring_rows) / sizeof(ring_rows[0])
-  );
-
-#if defined(MLN_FFI_TEST_BACKEND_METAL)
   call.session = fixture.session;
   static const mln_test_validation_case session_rows[] = {
     {"more textures than the session's ring has slots", ring_with_another_depth,
@@ -230,17 +228,17 @@ static void wrap_metal_rejects_malformed_descriptors(void) {
     .data.metal = {.device = MLN_TEST_FAKE_HANDLE},
   };
   mln_gpu_device device = MLN_HANDLE_NULL;
-  MLN_TEST_INVALID(mln_gpu_device_wrap(NULL, &device, NULL));
-  MLN_TEST_INVALID(mln_gpu_device_wrap(&fake, NULL, NULL));
+  MLN_TEST_INVALID(mln_gpu_device_wrap(NULL, NULL, &device, NULL));
+  MLN_TEST_INVALID(mln_gpu_device_wrap(&fake, NULL, NULL, NULL));
   mln_gpu_device_descriptor edited = fake;
   edited.size = sizeof(mln_gpu_device_descriptor) - 1;
-  MLN_TEST_INVALID(mln_gpu_device_wrap(&edited, &device, NULL));
+  MLN_TEST_INVALID(mln_gpu_device_wrap(&edited, NULL, &device, NULL));
   edited = fake;
   edited.data.metal.device = NULL;
-  MLN_TEST_INVALID(mln_gpu_device_wrap(&edited, &device, NULL));
+  MLN_TEST_INVALID(mln_gpu_device_wrap(&edited, NULL, &device, NULL));
   if (!metal_build()) {
     MLN_TEST_STATUS(
-      MLN_STATUS_UNSUPPORTED, mln_gpu_device_wrap(&fake, &device, NULL)
+      MLN_STATUS_UNSUPPORTED, mln_gpu_device_wrap(&fake, NULL, &device, NULL)
     );
   }
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, device);

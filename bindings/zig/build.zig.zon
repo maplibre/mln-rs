@@ -1,0 +1,14 @@
+.{
+    .name = .maplibre_native,
+    // The workspace's version, which the binding shares.
+    .version = "0.0.23",
+    .fingerprint = 0xf39f1b6c5ba53122, // Changing this has security and trust implications.
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "README.md",
+    },
+}

@@ -377,11 +377,11 @@ static void accepted_release_is_any_thread_and_retires_the_handle(void) {
 }
 
 static void pass_resource(
-  void* context, const mln_resource_request_info* request,
+  void* context, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   (void)context;
-  (void)request;
+  (void)info;
   mln_test_request_pass_through(handle);
 }
 

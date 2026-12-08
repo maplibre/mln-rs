@@ -20,24 +20,14 @@ extern "C" {
  *
  * Lifetimes:
  * `diagnostic` and `value` stay valid until the callback returns. `value`
- * points at `value_count` results of the type that the function's annotation
- * names, each `value_size` bytes apart, so read them with MLN_STRIDED_AT().
- * `value` is null when there is no result.
+ * points at `value_count` results of the type that the `Lifetimes:` section of
+ * the function that took the completion names, each `value_size` bytes apart,
+ * so read them with MLN_STRIDED_AT(). `value` is null when there is no result.
  */
 typedef struct mln_completion_result {
   uint32_t size;
   mln_status status;
   uint32_t value_size;
-  /**
-   * For a map command, the first mln_map_snapshot generation that includes the
-   * change.
-   */
-  uint64_t generation;
-  /**
-   * For a map command, the first mln_render_frame_result map update generation
-   * that includes the change.
-   */
-  uint64_t render_update_generation;
   /** A message that explains a failure. Empty on success. */
   mln_buffer_view diagnostic;
   const void* value;
@@ -75,12 +65,10 @@ typedef void (*mln_completion_callback)(
 typedef struct mln_completion {
   uint32_t size;
   mln_completion_callback callback;
-  void* user_data MLN_BINDING("kind=context");
+  void* user_data;
   mln_user_data_release release_user_data;
-  mln_delivery_queue queue MLN_BINDING("kind=delivery_queue");
-} mln_completion MLN_BINDING(
-  "kind=callback_registration;release=release_user_data"
-);
+  mln_delivery_queue queue;
+} mln_completion;
 
 #ifdef __cplusplus
 }

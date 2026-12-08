@@ -17,7 +17,7 @@ static mln_status attach(
     .data.metal = {.device = context->metal_device},
   };
   mln_gpu_device device = MLN_HANDLE_NULL;
-  const mln_status wrapped = mln_gpu_device_wrap(&host, &device, NULL);
+  const mln_status wrapped = mln_gpu_device_wrap(&host, NULL, &device, NULL);
   if (wrapped != MLN_STATUS_OK) return wrapped;
   const mln_metal_borrowed_texture entry = {.texture = texture->metal_texture};
   const mln_render_target target = {

@@ -1,0 +1,18 @@
+{
+  // The package's sources for a browser, which `mise run typescript:web-build`
+  // compiles to JavaScript in build/web, beside the native module's two
+  // builds: the browser's entry, its loader and tile workers' script, and the
+  // modules that every host shares. They see only the browser's globals, a
+  // window's or a worker's.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["es2024", "esnext.disposable", "webworker"],
+    "types": [],
+    "noEmit": false,
+    "rewriteRelativeImportExtensions": true,
+    "rootDir": "src",
+    "outDir": "build/web"
+  },
+  "include": ["src/browser.ts", "src/web/*.ts"],
+  "exclude": []
+}

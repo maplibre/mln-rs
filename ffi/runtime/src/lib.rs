@@ -1,117 +1,120 @@
-//! Thread-safe handles over mln-rs's maps, which mirror
-//! the C API (`mln-rs-c`) one to one.
+//! The internal runtime under every language adapter of mln-rs, such as the C
+//! API in ffi/c.
 //!
-//! A [`Runtime`] owns a thread, and the file sources, cache and offline
-//! regions of its maps. Each [`Map`] lives on its runtime's thread, and its
-//! handle sends commands there: they run in the order sent, across the
-//! runtime and all its maps, and report through a [`Completion`]. A map
-//! publishes a [`MapSnapshot`] after each command, which any thread reads
-//! without waiting, and the events of the runtime and its maps reach one
-//! handler in batches. A [`RenderSession`] that [`Map::attach`] creates
-//! draws a map's frames offscreen or onto a surface, on a thread of its own,
-//! or on the host's graphics thread through its [`DriverWork`].
+//! It owns the rules that every binding shares, over mln-rs's public Rust
+//! API:
 //!
-//! The synchronous, single-thread core that these handles drive is
-//! `mln_engine::map`'s; [`Map::with_core`] runs a closure on it.
+//! - `url_rules`: the URL patterns and header checks of resource routes and
+//!   transforms;
+//! - `logging`: the bridge from the library's log events to a host's handler;
+//! - `gesture`: gesture recognizers that move a map's camera;
+//! - `style_expression`: style expressions parsed and evaluated without a
+//!   map;
+//! - `geometry`: the GeoJSON geometries that callers pass as text;
+//! - `query`: the filters of feature queries;
+//! - `map`: a map's fallback font faces, the state of its features, its
+//!   snapshot and its views;
+//! - `camera`: the camera's values, checked, and the camera that shows a
+//!   tile;
+//! - `projection`: projections of a map's views;
+//! - `style`: the images, GeoJSON source options and transitions that
+//!   callers give a map's style, and what it reports of its sources, layers
+//!   and images;
+//! - `geojson_source`: the cluster properties of a GeoJSON source;
+//! - `custom_source`: the options of custom sources, whose tiles a host
+//!   supplies, and the GeoJSON it answers a tile with;
+//! - `plugin_host`: the host side of the plugin ABI (`maplibre_plugin_abi.h`),
+//!   which loads compiled plugins, natively from shared libraries and entry
+//!   functions and in the browser from their own WebAssembly modules, and
+//!   serves their calls;
+//! - `plugin_source`: the plugin sources of maps' styles, as the commands
+//!   that reload their tiles reach them;
+//! - `offline`: the checks on an offline region's definition;
+//! - `render_target`: the checks of the render targets that callers
+//!   describe, and the runtime's targets of them, with the platform's
+//!   objects that they name;
+//! - `render_session`: render sessions' attaches, their frame pacing, and
+//!   the driver work that a host's thread services;
+//! - `gpu_device`: the backends that this build draws with, and the GPU
+//!   devices that render sessions render on, which the library creates or
+//!   wraps;
+//! - `web`: in a browser, the JavaScript objects that the host lends the
+//!   library;
+//! - the process-wide services: what happens at process exit
+//!   (`process_exit`), the thread that parses for callers that wait
+//!   (`parse_thread`), the default registry and its built-ins
+//!   (`registry`), and the platform's setup (`platform`).
 //!
-//! Sessions render with the backends of the crate's features: `metal`,
-//! `vulkan`, `d3d12` and `gl`, on by default, and `webgpu`, each where its
-//! platform has it. A session's [`Device`] picks its backend.
+//! `api` is the binding surface: the types and functions that every binding
+//! presents, annotated with the attributes of ffi/macros and made of the
+//! binding vocabulary (`vocab`). tools/binding-gen extracts it into
+//! `api.json`, which the bindings are generated from. The modules above
+//! implement it.
 //!
-//! In the browser (wasm32-unknown-unknown, without threads), a runtime's
-//! thread and its sessions' are the one that made the runtime: their work
-//! runs in short tasks on that thread's event loop (`web::pump`),
-//! never inside the call that sent it, and nothing blocks. Sessions present
-//! to a canvas (`Surface::web_canvas`) with the browser's WebGPU or WebGL2,
-//! and put their tiles' workers in Web Workers.
+//! An adapter owns what is particular to its language: its handles, ABI types
+//! and delivery queues, and the panic boundary of its exports. This crate's
+//! items take and return plain Rust types, but for the platform handles that
+//! a platform's setup takes (`platform`), and fail with
+//! `mln_style::error::Error`.
 
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]
 
-#[cfg(not(any(feature = "webgpu", has_metal, has_vulkan, has_d3d12, feature = "gl")))]
-compile_error!(
-    "mln_runtime renders with at least one backend: enable `webgpu`, `metal`, `vulkan`, `gl` or, on Windows, `d3d12`"
-);
-
-#[cfg(all(feature = "bench", not(target_family = "wasm")))]
-#[doc(hidden)]
-pub mod bench;
+pub mod api;
 mod camera;
-mod completion;
-mod event;
-mod feature_state;
-pub mod frame_pacer;
-mod gestures;
-mod map;
-#[cfg(has_cache_database)]
-mod offline;
-#[cfg(not(has_cache_database))]
-#[path = "offline_none.rs"]
-mod offline;
+pub mod custom_source;
+pub mod geojson_source;
+pub mod geometry;
+pub mod gesture;
+#[cfg_attr(
+    any(backend_vulkan, backend_metal, backend_d3d12, backend_gl),
+    expect(unsafe_code, reason = "a wrapped device takes the host's device objects, which the adapter vouches for")
+)]
+pub mod gpu_device;
+pub mod logging;
+pub mod map;
+pub mod offline;
+pub mod parse_thread;
+#[expect(unsafe_code, reason = "Android's setup takes the JNI pointers of the app's Java VM")]
+pub mod platform;
+#[expect(
+    unsafe_code,
+    reason = "the plugin ABI's calls take the plugin's pointers and function pointers, which it vouches for"
+)]
+pub mod plugin_host;
+pub mod plugin_source;
+#[cfg_attr(not(target_family = "wasm"), expect(unsafe_code, reason = "registers an atexit handler"))]
+pub mod process_exit;
+mod projection;
+pub mod query;
 pub mod registry;
-mod render;
-mod resources;
-mod runtime;
-mod style;
-#[cfg(all(feature = "testing", not(target_family = "wasm")))]
-#[doc(hidden)]
-pub mod testing;
+#[cfg_attr(
+    any(target_os = "macos", target_os = "ios", target_os = "tvos"),
+    expect(unsafe_code, reason = "a frame pacer follows the display of a host's view")
+)]
+mod render_session;
+#[expect(
+    unsafe_code,
+    reason = "a target names the host's windows, surfaces and textures, which the adapter vouches for"
+)]
+pub mod render_target;
+pub mod style;
+pub mod style_expression;
+pub mod url_rules;
+pub mod vocab;
 #[cfg(target_family = "wasm")]
 pub mod web;
 
-/// The `tracing` targets of this crate's events. Each names the event that
-/// `mln_c` reports it under (`mln_c::logging`).
+use mln_ffi_macros as ffi;
+use mln_style::error::Error;
+
+/// The `tracing` targets of this crate's events.
 mod log_target {
-    pub(crate) const GENERAL: &str = "mln_runtime::general";
-    pub(crate) const CRASH: &str = "mln_runtime::crash";
-    pub(crate) const RENDER: &str = "mln_runtime::render";
-    pub(crate) const HTTP_REQUEST: &str = "mln_runtime::http_request";
-    #[cfg(target_family = "wasm")]
-    pub(crate) const GLYPH: &str = "mln_runtime::glyph";
+    pub(crate) const GENERAL: &str = "mln_ffi_runtime::general";
 }
 
-pub use camera::{CameraFitArea, CameraFitUpdate, TileOptions, ViewportOptions};
-pub use completion::Completion;
-pub use event::{EventHandler, EventMask, EventSource, EventType, RuntimeEvent, RuntimeEventKind};
-pub use feature_state::{FeatureState, FeatureStateSelector};
-pub use map::{Applied, CameraQuery, CommandGroup, Map, MapId, MapOptions};
-pub use mln_engine::camera::{CameraFitOptions, ClipDepthRange, FrameProjection, LogicalExtent};
-pub use mln_engine::map::MapSnapshot;
-pub use mln_engine::query::{RenderedQueryOptions, SourceQueryOptions};
-pub use mln_engine::storage::network_status::{
-    NetworkController, NetworkGuard, NetworkMode, NetworkStatus, Status as NetworkReachability,
-};
-pub use mln_style::error::{Error, ErrorKind};
-
-/// Returns the process-wide [`NetworkMode`] used by runtimes created without a
-/// custom [`NetworkStatus`].
+/// The failure of a call that a panic with `message` stopped.
 #[must_use]
-pub fn network_mode() -> NetworkMode {
-    NetworkController::global().mode()
+pub fn panicked(message: &str) -> Error {
+    Error::failed(format!("a panic in the library stopped the call: {message}"))
 }
-
-/// Sets the process-wide [`NetworkMode`] used by runtimes created without a
-/// custom [`NetworkStatus`].
-pub fn set_network_mode(mode: NetworkMode) {
-    NetworkController::global().set_mode(mode);
-}
-
-/// Returns the current effective reachability of the process-wide network
-/// controller.
-#[must_use]
-pub fn network_status() -> NetworkReachability {
-    NetworkController::global().effective_status()
-}
-pub use offline::Offline;
-pub use render::{
-    AcquiredFrame, Adapter, AttachOptions, BackendRef, BackendType, BorrowedRing, CanvasFormat, ConsumerSync,
-    DemandMode, DemandOrigin, DepthStencilFormat, DepthStencilFormats, Device, DeviceOptions, DmaBufFormat,
-    DmaBufPlane, Driver, DriverWork, ExportKind, ExportKinds, ExportPlan, ExportedImage, ExportedRing, FrameDemand,
-    FrameDepth, FrameDisposition, FrameResult, FrameTexture, FrameTextureKind, FrameView, GlApi, GpuSync, LocalTarget,
-    NativeTexture, PowerPreference, RenderSession, RenderSessionCapabilities, RenderSessionSnapshot,
-    RenderSessionState, RenderTarget, RenderedQueryGeometry, ServiceOutcome, Surface, SurfaceOverlay, SurfaceType,
-    SyncKind, SyncKinds, SyncPlan, Wake,
-};
-pub use resources::{CacheDatabaseOperation, ResourceProvider, ResourceRequest, is_managed_http_header};
-pub use runtime::{Runtime, RuntimeOptions};
-pub use style::{GeoJsonSourceOptions, LayerInfo, SourceInfo, SourceTiles};

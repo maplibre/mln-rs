@@ -10,16 +10,31 @@ members = [
   "crates/backends/*",
   "crates/plugin-sdk",
   "crates/plugins/*",
+  "bindings/gobject",
+  "bindings/kotlin/android",
+  "bindings/python",
+  "bindings/typescript",
   "ffi/*",
-  "examples/*",
+  # The Rust examples; the others in examples/ are apps over the bindings.
+  "examples/common",
+  "examples/custom-layer",
+  "examples/desktop",
+  "examples/web",
   "tools/bench",
   "tools/bench/workload",
   "tools/bench-snapshot",
   "tools/binary-size",
+  "tools/binding-gen",
+  "tools/binding-gen/fixture",
+  "tools/binding-gen/fixture-gobject",
+  "tools/binding-gen/fixture-kotlin-android",
+  "tools/binding-gen/fixture-python",
+  "tools/binding-gen/fixture-typescript",
   "tools/c-abi-gen",
   "tools/c-abi-test",
   "tools/expression-test",
   "tools/image-diff",
+  "tools/package",
   "tools/render-test",
   "tools/style-codegen",
   "tools/unicode-tables",
@@ -62,6 +77,12 @@ mln_bench_workload = { package = "mln-rs-bench-workload", path = "tools/bench/wo
 # offline regions SQLite, so that examples/web leaves both out
 # (crates/core/engine/Cargo.toml).
 mln_engine = { package = "mln-rs-engine", path = "crates/core/engine", version = "=0.0.24", default-features = false }
+# The binding model and the attribute macros of the runtime's binding
+# surface. Not published.
+mln_ffi_macros = { package = "mln-rs-ffi-macros", path = "ffi/macros" }
+mln_ffi_model = { package = "mln-rs-ffi-model", path = "ffi/model" }
+# The runtime that the language adapters share. Not published.
+mln_ffi_runtime = { package = "mln-rs-ffi-runtime", path = "ffi/runtime", default-features = false }
 mln_gfx = { package = "mln-rs-gfx", path = "crates/core/gfx", version = "=0.0.24" }
 mln_gl = { package = "mln-rs-gl", path = "crates/backends/gl", version = "=0.0.24" }
 mln_glsl = { package = "mln-rs-glsl", path = "crates/backends/glsl", version = "=0.0.24" }
@@ -79,7 +100,7 @@ mln_projections = { package = "mln-rs-projections", path = "crates/plugins/proje
 mln_regex = { package = "mln-rs-regex", path = "crates/plugins/regex", version = "=0.0.24" }
 # Without its backends (its default features) unless a package asks for
 # them, so that a browser build of mln_c carries one.
-mln_runtime = { package = "mln-rs-runtime", path = "ffi/runtime", version = "=0.0.24", default-features = false }
+mln_runtime = { package = "mln-rs-runtime", path = "crates/core/runtime", version = "=0.0.24", default-features = false }
 mln_style = { package = "mln-rs-style", path = "crates/core/style", version = "=0.0.24" }
 mln_style_derive = { package = "mln-rs-style-derive", path = "crates/core/style-derive", version = "=0.0.24" }
 mln_vulkan = { package = "mln-rs-vulkan", path = "crates/backends/vulkan", version = "=0.0.24" }
@@ -240,15 +261,17 @@ smallvec = { version = "1.16.4" }
 sys-locale = { version = "0.3.2" }
 # Tests' temporary directories, which they don't share with test runs at the same time.
 tempfile = "3.27.0"
+# The compile errors of mln_style's derive macros and ffi/macros' attribute
+# macros, as UI tests.
 trybuild = "1.0.126"
 # The slot maps a GPU backend keeps its resources in, keyed by the ids of
 # mln_gfx's `Gpu` interface.
 slotmap = { version = "1.1.1" }
 # Derives the libraries' `Display` and `std::error::Error` impls.
 thiserror = "2.0.21"
-# The library's log events; mln_c forwards them to the C API's log callback.
+# The library's log events, which mln_ffi_runtime forwards to hosts' log handlers.
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
-# mln_c and the web example: wgpu's and naga's `log` records as events.
+# mln_ffi_runtime and the web example: wgpu's and naga's `log` records as events.
 tracing-log = { version = "0.2.0", default-features = false, features = [
   "log-tracer",
   "std",
@@ -576,7 +599,7 @@ include = ["/src", "/LICENSE.md"]
 keywords = ["maplibre", "map", "vector-tiles", "gis", "rendering"]
 categories = ["graphics", "rendering::engine", "science::geo"]
 
-# The backends that sessions render with (ffi/runtime/Cargo.toml),
+# The backends that sessions render with (crates/core/runtime/Cargo.toml),
 # each with its crate re-exported: by default the native ones.
 [features]
 default = ["metal", "vulkan", "d3d12", "gl", "mlt", "sqlite-cache"]

@@ -14,7 +14,7 @@ extern crate maplibre_native_c as _;
 use core::ffi::c_void;
 use core::mem::MaybeUninit;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 use mln_plugin::backend::TileRequestBackend;
 use mln_plugin::{
@@ -24,9 +24,9 @@ use mln_plugin::{
 };
 use mln_plugin_c::PluginRegistrar;
 use mln_plugin_c::abi::raw::{
-    BufferView, Diagnostic, PluginEntryFn, STATUS_ALREADY_EXISTS, STATUS_BUSY, STATUS_CANCELLED,
-    STATUS_INVALID_ARGUMENT, STATUS_INVALID_STATE, STATUS_NOT_FOUND, STATUS_OK, STATUS_TARGET_LOST, STATUS_UNSUPPORTED,
-    STATUS_WRONG_THREAD, Status as RawStatus,
+    BufferView, Diagnostic, STATUS_ALREADY_EXISTS, STATUS_BUSY, STATUS_CANCELLED, STATUS_INVALID_ARGUMENT,
+    STATUS_INVALID_STATE, STATUS_NOT_FOUND, STATUS_OK, STATUS_TARGET_LOST, STATUS_UNSUPPORTED, STATUS_WRONG_THREAD,
+    Status as RawStatus,
 };
 
 // ---------------------------------------------------------------------------
@@ -55,7 +55,7 @@ mod c_abi {
     pub const MLN_HANDLE_NULL: u64 = 0;
     pub const MLN_MAP_MODE_STATIC: u32 = 1;
     pub const MLN_RENDER_TARGET_KIND_OFFSCREEN: u32 = 1;
-    pub const MLN_RENDER_DRIVER_CORE_WORKER: u32 = 1;
+    pub const MLN_RENDER_DRIVER_KIND_CORE_WORKER: u32 = 1;
     pub const MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT: u32 = 1;
 
     pub const MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH: u32 = 1;
@@ -70,8 +70,8 @@ mod c_abi {
 
     pub const MLN_PLUGIN_TILE_NECESSITY_REQUIRED: u32 = 0;
 
-    pub const MLN_PLUGIN_TILE_TIMES_MODIFIED: u32 = 1 << 0;
-    pub const MLN_PLUGIN_TILE_TIMES_EXPIRES: u32 = 1 << 1;
+    pub const MLN_PLUGIN_TILE_TIMES_MODIFIED_UNIX_MS: u32 = 1 << 0;
+    pub const MLN_PLUGIN_TILE_TIMES_EXPIRES_UNIX_MS: u32 = 1 << 1;
 
     pub const MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER: u32 = 1 << 0;
     pub const MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE: u32 = 1 << 1;
@@ -87,16 +87,15 @@ mod c_abi {
     pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE: u32 = 1 << 2;
     pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME: u32 = 1 << 3;
     pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS: u32 = 1 << 4;
-    pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_ATTRIBUTION: u32 = 1 << 5;
-    pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL: u32 = 1 << 6;
+    pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL: u32 = 1 << 5;
 
-    pub const MLN_PLUGIN_TILE_RESPONSE_GEOJSON: u32 = 1;
-    pub const MLN_PLUGIN_TILE_RESPONSE_MVT: u32 = 2;
-    pub const MLN_PLUGIN_TILE_RESPONSE_MLT: u32 = 3;
-    pub const MLN_PLUGIN_TILE_RESPONSE_ENCODED_IMAGE: u32 = 4;
-    pub const MLN_PLUGIN_TILE_RESPONSE_EMPTY: u32 = 5;
-    pub const MLN_PLUGIN_TILE_RESPONSE_MISSING: u32 = 6;
-    pub const MLN_PLUGIN_TILE_RESPONSE_ERROR: u32 = 7;
+    pub const MLN_PLUGIN_TILE_RESPONSE_KIND_GEO_JSON: u32 = 1;
+    pub const MLN_PLUGIN_TILE_RESPONSE_KIND_MVT: u32 = 2;
+    pub const MLN_PLUGIN_TILE_RESPONSE_KIND_MLT: u32 = 3;
+    pub const MLN_PLUGIN_TILE_RESPONSE_KIND_ENCODED_IMAGE: u32 = 4;
+    pub const MLN_PLUGIN_TILE_RESPONSE_KIND_EMPTY: u32 = 5;
+    pub const MLN_PLUGIN_TILE_RESPONSE_KIND_MISSING: u32 = 6;
+    pub const MLN_PLUGIN_TILE_RESPONSE_KIND_ERROR: u32 = 7;
 
     pub const MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO: u32 = 1 << 0;
     pub const MLN_STYLE_IMAGE_OPTION_SDF: u32 = 1 << 1;
@@ -112,8 +111,6 @@ mod c_abi {
             request: mln_tile_request,
         ),
     >;
-    pub type mln_plugin_source_cancel_tile_callback =
-        Option<unsafe extern "C" fn(user_data: *mut c_void, info: *const mln_plugin_tile_cancel_info)>;
 
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -164,8 +161,6 @@ mod c_abi {
         pub size: u32,
         pub status: RawStatus,
         pub value_size: u32,
-        pub generation: u64,
-        pub render_update_generation: u64,
         pub diagnostic: BufferView,
         pub value: *const c_void,
         pub value_count: usize,
@@ -203,22 +198,25 @@ mod c_abi {
     pub struct mln_plugin_library_path_module {
         pub path: BufferView,
         pub symbol: BufferView,
-        pub config: BufferView,
+        pub config: *const u8,
+        pub config_size: usize,
     }
 
     #[repr(C)]
     #[derive(Clone, Copy)]
     pub struct mln_plugin_entry_point_module {
-        pub entry: PluginEntryFn,
+        pub entry: *mut c_void,
         pub user_data: *mut c_void,
-        pub config: BufferView,
+        pub config: *const u8,
+        pub config_size: usize,
     }
 
     #[repr(C)]
     #[derive(Clone, Copy)]
     pub struct mln_plugin_web_module {
         pub module: mln_web_object,
-        pub config: BufferView,
+        pub config: *const u8,
+        pub config_size: usize,
     }
 
     #[repr(C)]
@@ -264,9 +262,16 @@ mod c_abi {
 
     #[repr(C)]
     #[derive(Clone, Copy)]
-    pub union mln_plugin_source_kind_options {
+    pub union mln_plugin_source_kind_options_data {
         pub geometry: mln_plugin_geometry_source_options,
         pub raster_dem: mln_plugin_raster_dem_source_options,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct mln_plugin_source_kind_options {
+        pub kind: u32,
+        pub data: mln_plugin_source_kind_options_data,
     }
 
     #[repr(C)]
@@ -275,8 +280,7 @@ mod c_abi {
         pub size: u32,
         pub fields: u32,
         pub name: BufferView,
-        pub kind: u32,
-        pub kind_options: mln_plugin_source_kind_options,
+        pub kind: mln_plugin_source_kind_options,
         pub min_zoom: f64,
         pub max_zoom: f64,
         pub tile_size: u32,
@@ -300,19 +304,9 @@ mod c_abi {
 
     #[repr(C)]
     #[derive(Clone, Copy)]
-    pub struct mln_plugin_tile_cancel_info {
-        pub size: u32,
-        pub source_id: BufferView,
-        pub options_json: BufferView,
-        pub tile_id: mln_canonical_tile_id,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
     pub struct mln_plugin_source_handler {
         pub size: u32,
-        pub fetch_tile: mln_plugin_source_fetch_tile_callback,
-        pub cancel_tile: mln_plugin_source_cancel_tile_callback,
+        pub callback: mln_plugin_source_fetch_tile_callback,
         pub user_data: *mut c_void,
         pub release_user_data: mln_user_data_release,
         pub queue: mln_delivery_queue,
@@ -328,7 +322,8 @@ mod c_abi {
     #[repr(C)]
     #[derive(Clone, Copy)]
     pub struct mln_plugin_tile_bytes {
-        pub bytes: BufferView,
+        pub bytes: *const u8,
+        pub bytes_size: usize,
         pub times: mln_plugin_tile_times,
     }
 
@@ -342,7 +337,7 @@ mod c_abi {
     #[repr(C)]
     #[derive(Clone, Copy)]
     pub union mln_plugin_tile_response_data {
-        pub geojson: mln_plugin_tile_json,
+        pub geo_json: mln_plugin_tile_json,
         pub mvt: mln_plugin_tile_bytes,
         pub mlt: mln_plugin_tile_bytes,
         pub encoded_image: mln_plugin_tile_bytes,
@@ -390,7 +385,7 @@ mod c_abi {
         pub fields: u32,
         pub initial_extent: mln_logical_extent,
         pub map_mode: mln_map_mode,
-        pub event_mask: u64,
+        pub event_mask: u32,
         pub tile_cache_enabled: bool,
         pub fallback_font_faces: BufferView,
         pub system_fonts_enabled: bool,
@@ -443,7 +438,7 @@ mod c_abi {
     #[derive(Clone, Copy)]
     pub struct mln_rendered_query_geometry {
         pub size: u32,
-        pub type_: u32,
+        pub kind: u32,
         pub data: mln_rendered_query_geometry_data,
     }
 
@@ -451,7 +446,6 @@ mod c_abi {
     #[derive(Clone, Copy)]
     pub struct mln_rendered_feature_query_options {
         pub size: u32,
-        pub fields: u32,
         pub layer_ids: *const BufferView,
         pub layer_id_count: usize,
         pub filter: BufferView,
@@ -465,22 +459,6 @@ mod c_abi {
         pub source_id: BufferView,
         pub source_layer_id: BufferView,
         pub state: BufferView,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    pub struct mln_texture_image_info {
-        pub width: u32,
-        pub height: u32,
-        pub stride: u32,
-        pub byte_length: usize,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    pub struct mln_texture_readback_result {
-        pub data: BufferView,
-        pub info: mln_texture_image_info,
     }
 
     #[repr(C)]
@@ -554,6 +532,11 @@ mod c_abi {
             out_diagnostic: *mut Diagnostic,
         ) -> RawStatus;
         pub fn mln_tile_request_release(request: mln_tile_request);
+        pub fn mln_tile_request_wait_for_cancellation(
+            request: mln_tile_request,
+            completion: *const mln_completion,
+            out_diagnostic: *mut Diagnostic,
+        ) -> RawStatus;
 
         pub fn mln_map_invalidate_source_tile(
             map: mln_map,
@@ -780,9 +763,10 @@ impl RegistryBuilder {
             kind: c_abi::MLN_PLUGIN_MODULE_KIND_ENTRY_POINT,
             data: c_abi::mln_plugin_module_data {
                 entry_point: c_abi::mln_plugin_entry_point_module {
-                    entry: Some(mln_plugin_c::__private::entry_point_closure_trampoline::<F>),
+                    entry: mln_plugin_c::__private::entry_point_closure_trampoline::<F> as *mut c_void,
                     user_data: (&raw mut slot).cast::<c_void>(),
-                    config: BufferView::from_slice(config),
+                    config: config.as_ptr(),
+                    config_size: config.len(),
                 },
             },
         };
@@ -802,7 +786,8 @@ impl RegistryBuilder {
                 library_path: c_abi::mln_plugin_library_path_module {
                     path: view_from_str(path),
                     symbol: symbol.map_or_else(view_empty, view_from_str),
-                    config: BufferView::from_slice(config),
+                    config: config.as_ptr(),
+                    config_size: config.len(),
                 },
             },
         };
@@ -873,9 +858,6 @@ impl RegistryBuilder {
         if opts.bounds.is_some() {
             fields |= c_abi::MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS;
         }
-        if opts.attribution.is_some() {
-            fields |= c_abi::MLN_PLUGIN_SOURCE_TYPE_OPTION_ATTRIBUTION;
-        }
         if opts.fetches_optional.is_some() {
             fields |= c_abi::MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL;
         }
@@ -897,7 +879,7 @@ impl RegistryBuilder {
                 }
                 (
                     c_abi::MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
-                    c_abi::mln_plugin_source_kind_options {
+                    c_abi::mln_plugin_source_kind_options_data {
                         geometry: c_abi::mln_plugin_geometry_source_options {
                             fields: g_fields,
                             buffer: g.buffer.unwrap_or(0),
@@ -926,7 +908,7 @@ impl RegistryBuilder {
                 };
                 (
                     c_abi::MLN_PLUGIN_SOURCE_KIND_RASTER_DEM,
-                    c_abi::mln_plugin_source_kind_options {
+                    c_abi::mln_plugin_source_kind_options_data {
                         raster_dem: c_abi::mln_plugin_raster_dem_source_options { fields: d_fields, encoding },
                     },
                 )
@@ -948,8 +930,7 @@ impl RegistryBuilder {
             size: size_of::<c_abi::mln_plugin_source_type_options>() as u32,
             fields,
             name: view_from_str(opts.name),
-            kind,
-            kind_options,
+            kind: c_abi::mln_plugin_source_kind_options { kind, data: kind_options },
             min_zoom: opts.min_zoom.unwrap_or(0.0),
             max_zoom: opts.max_zoom.unwrap_or(22.0),
             tile_size: opts.tile_size.unwrap_or(512),
@@ -962,11 +943,10 @@ impl RegistryBuilder {
             fetches_optional: opts.fetches_optional.unwrap_or(false),
         };
 
-        let user_data = Box::into_raw(Box::new(plugin)).cast::<c_void>();
+        let user_data = Arc::into_raw(Arc::new(SourceRegistration { plugin, queue })).cast_mut().cast::<c_void>();
         let handler = c_abi::mln_plugin_source_handler {
             size: size_of::<c_abi::mln_plugin_source_handler>() as u32,
-            fetch_tile: Some(source_fetch_trampoline::<S>),
-            cancel_tile: Some(source_cancel_trampoline::<S>),
+            callback: Some(source_fetch_trampoline::<S>),
             user_data,
             release_user_data: Some(source_release_trampoline::<S>),
             queue,
@@ -981,7 +961,7 @@ impl RegistryBuilder {
             )
         };
         if st != STATUS_OK {
-            drop(unsafe { Box::from_raw(user_data.cast::<S>()) });
+            drop(unsafe { Arc::from_raw(user_data.cast_const().cast::<SourceRegistration<S>>()) });
             return Err(Error::new(status_from_raw(st), diag_str(&diag)));
         }
         Ok(self)
@@ -1017,10 +997,10 @@ impl CTileRequestBackend {
     fn to_raw_times(times: TileTimes) -> c_abi::mln_plugin_tile_times {
         let mut fields = 0u32;
         if times.modified_unix_ms.is_some() {
-            fields |= c_abi::MLN_PLUGIN_TILE_TIMES_MODIFIED;
+            fields |= c_abi::MLN_PLUGIN_TILE_TIMES_MODIFIED_UNIX_MS;
         }
         if times.expires_unix_ms.is_some() {
-            fields |= c_abi::MLN_PLUGIN_TILE_TIMES_EXPIRES;
+            fields |= c_abi::MLN_PLUGIN_TILE_TIMES_EXPIRES_UNIX_MS;
         }
         c_abi::mln_plugin_tile_times {
             fields,
@@ -1035,50 +1015,53 @@ impl TileRequestBackend for CTileRequestBackend {
         let raw_req = core::mem::replace(&mut self.raw, c_abi::MLN_HANDLE_NULL);
         let (kind, data) = match response {
             TileResponse::GeoJson { json, times } => (
-                c_abi::MLN_PLUGIN_TILE_RESPONSE_GEOJSON,
+                c_abi::MLN_PLUGIN_TILE_RESPONSE_KIND_GEO_JSON,
                 c_abi::mln_plugin_tile_response_data {
-                    geojson: c_abi::mln_plugin_tile_json {
+                    geo_json: c_abi::mln_plugin_tile_json {
                         json: view_from_str(json),
                         times: Self::to_raw_times(times),
                     },
                 },
             ),
             TileResponse::Mvt { bytes, times } => (
-                c_abi::MLN_PLUGIN_TILE_RESPONSE_MVT,
+                c_abi::MLN_PLUGIN_TILE_RESPONSE_KIND_MVT,
                 c_abi::mln_plugin_tile_response_data {
                     mvt: c_abi::mln_plugin_tile_bytes {
-                        bytes: BufferView::from_slice(bytes),
+                        bytes: bytes.as_ptr(),
+                        bytes_size: bytes.len(),
                         times: Self::to_raw_times(times),
                     },
                 },
             ),
             TileResponse::Mlt { bytes, times } => (
-                c_abi::MLN_PLUGIN_TILE_RESPONSE_MLT,
+                c_abi::MLN_PLUGIN_TILE_RESPONSE_KIND_MLT,
                 c_abi::mln_plugin_tile_response_data {
                     mlt: c_abi::mln_plugin_tile_bytes {
-                        bytes: BufferView::from_slice(bytes),
+                        bytes: bytes.as_ptr(),
+                        bytes_size: bytes.len(),
                         times: Self::to_raw_times(times),
                     },
                 },
             ),
             TileResponse::EncodedImage { bytes, times } => (
-                c_abi::MLN_PLUGIN_TILE_RESPONSE_ENCODED_IMAGE,
+                c_abi::MLN_PLUGIN_TILE_RESPONSE_KIND_ENCODED_IMAGE,
                 c_abi::mln_plugin_tile_response_data {
                     encoded_image: c_abi::mln_plugin_tile_bytes {
-                        bytes: BufferView::from_slice(bytes),
+                        bytes: bytes.as_ptr(),
+                        bytes_size: bytes.len(),
                         times: Self::to_raw_times(times),
                     },
                 },
             ),
             TileResponse::Empty { times } => (
-                c_abi::MLN_PLUGIN_TILE_RESPONSE_EMPTY,
+                c_abi::MLN_PLUGIN_TILE_RESPONSE_KIND_EMPTY,
                 c_abi::mln_plugin_tile_response_data { empty: Self::to_raw_times(times) },
             ),
             TileResponse::Missing => {
-                (c_abi::MLN_PLUGIN_TILE_RESPONSE_MISSING, unsafe { MaybeUninit::zeroed().assume_init() })
+                (c_abi::MLN_PLUGIN_TILE_RESPONSE_KIND_MISSING, unsafe { MaybeUninit::zeroed().assume_init() })
             }
             TileResponse::Error { message, retrying } => (
-                c_abi::MLN_PLUGIN_TILE_RESPONSE_ERROR,
+                c_abi::MLN_PLUGIN_TILE_RESPONSE_KIND_ERROR,
                 c_abi::mln_plugin_tile_response_data {
                     error: c_abi::mln_plugin_tile_error { message: view_from_str(message), retrying },
                 },
@@ -1100,6 +1083,21 @@ impl Drop for CTileRequestBackend {
     }
 }
 
+/// A registered source plugin, shared by its source type and its requests'
+/// cancellations, and the queue its calls run on.
+struct SourceRegistration<S> {
+    plugin: S,
+    queue: c_abi::mln_delivery_queue,
+}
+
+/// The tile that a request's cancellation tells its plugin about.
+struct SourceCancellation<S> {
+    registration: Arc<SourceRegistration<S>>,
+    source_id: String,
+    options_json: String,
+    tile_id: CanonicalTileId,
+}
+
 unsafe extern "C" fn source_fetch_trampoline<S: SourcePlugin>(
     user_data: *mut c_void,
     info: *const c_abi::mln_plugin_tile_fetch_info,
@@ -1111,7 +1109,13 @@ unsafe extern "C" fn source_fetch_trampoline<S: SourcePlugin>(
         return;
     }
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        let plugin = unsafe { &*user_data.cast::<S>() };
+        let registration = user_data.cast_const().cast::<SourceRegistration<S>>();
+        // `user_data` is the registration's `Arc`, alive until its release;
+        // this takes another reference to it.
+        let registration = unsafe {
+            Arc::increment_strong_count(registration);
+            Arc::from_raw(registration)
+        };
         let raw = unsafe { &*info };
         let fetch_info = TileFetchInfo {
             source_id: view_to_str(raw.source_id),
@@ -1128,26 +1132,69 @@ unsafe extern "C" fn source_fetch_trampoline<S: SourcePlugin>(
                 CrsPoint::new(raw.tile_bounds.max.x, raw.tile_bounds.max.y),
             ),
         };
-        plugin.fetch_tile(fetch_info, req);
+        watch_cancellation(
+            request,
+            SourceCancellation {
+                registration: Arc::clone(&registration),
+                source_id: fetch_info.source_id.to_owned(),
+                options_json: fetch_info.options_json.to_owned(),
+                tile_id: fetch_info.tile_id,
+            },
+        );
+        registration.plugin.fetch_tile(fetch_info, req);
     }));
 }
 
-unsafe extern "C" fn source_cancel_trampoline<S: SourcePlugin>(
+/// Calls the plugin's `cancel_tile` if the map cancels `request` before it
+/// is answered.
+fn watch_cancellation<S: SourcePlugin>(request: c_abi::mln_tile_request, cancellation: SourceCancellation<S>) {
+    let queue = cancellation.registration.queue;
+    let user_data = Box::into_raw(Box::new(cancellation)).cast::<c_void>();
+    let completion = c_abi::mln_completion {
+        size: size_of::<c_abi::mln_completion>() as u32,
+        callback: Some(source_cancellation_trampoline::<S>),
+        user_data,
+        release_user_data: Some(source_cancellation_release_trampoline::<S>),
+        queue,
+    };
+    let st =
+        unsafe { c_abi::mln_tile_request_wait_for_cancellation(request, &raw const completion, core::ptr::null_mut()) };
+    if st != STATUS_OK {
+        // The call failed, so the library never took `user_data`.
+        drop(unsafe { Box::from_raw(user_data.cast::<SourceCancellation<S>>()) });
+    }
+}
+
+unsafe extern "C" fn source_cancellation_trampoline<S: SourcePlugin>(
     user_data: *mut c_void,
-    info: *const c_abi::mln_plugin_tile_cancel_info,
+    result: *const c_abi::mln_completion_result,
 ) {
-    if user_data.is_null() || info.is_null() {
+    if user_data.is_null() || result.is_null() {
         return;
     }
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        let plugin = unsafe { &*user_data.cast::<S>() };
-        let raw = unsafe { &*info };
-        let cancel_info = TileCancelInfo {
-            source_id: view_to_str(raw.source_id),
-            options_json: view_to_str(raw.options_json),
-            tile_id: CanonicalTileId::new(raw.tile_id.z, raw.tile_id.x, raw.tile_id.y),
-        };
-        plugin.cancel_tile(cancel_info);
+        let result = unsafe { &*result };
+        // A successful cancellation's value is a `bool`.
+        let cancelled =
+            result.status == STATUS_OK && !result.value.is_null() && unsafe { *result.value.cast::<bool>() };
+        if !cancelled {
+            return;
+        }
+        let cancellation = unsafe { &*user_data.cast::<SourceCancellation<S>>() };
+        cancellation.registration.plugin.cancel_tile(TileCancelInfo {
+            source_id: &cancellation.source_id,
+            options_json: &cancellation.options_json,
+            tile_id: cancellation.tile_id,
+        });
+    }));
+}
+
+unsafe extern "C" fn source_cancellation_release_trampoline<S: SourcePlugin>(user_data: *mut c_void) {
+    if user_data.is_null() {
+        return;
+    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        drop(unsafe { Box::from_raw(user_data.cast::<SourceCancellation<S>>()) });
     }));
 }
 
@@ -1156,7 +1203,7 @@ unsafe extern "C" fn source_release_trampoline<S: SourcePlugin>(user_data: *mut 
         return;
     }
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        drop(unsafe { Box::from_raw(user_data.cast::<S>()) });
+        drop(unsafe { Arc::from_raw(user_data.cast_const().cast::<SourceRegistration<S>>()) });
     }));
 }
 
@@ -1247,13 +1294,13 @@ unsafe extern "C" fn on_readback_done(user_data: *mut c_void, result: *const c_a
     let tx = unsafe { &*user_data.cast::<mpsc::Sender<(RawStatus, Option<ReadbackImage>)>>() };
     let res = unsafe { &*result };
     let image = if res.status == STATUS_OK && !res.value.is_null() {
-        let rb = unsafe { &*res.value.cast::<c_abi::mln_texture_readback_result>() };
-        let rgba = if rb.data.data.is_null() || rb.data.size == 0 {
+        let image = unsafe { &*res.value.cast::<c_abi::mln_premultiplied_rgba8_image>() };
+        let rgba = if image.pixels.is_null() || image.byte_length == 0 {
             Vec::new()
         } else {
-            unsafe { core::slice::from_raw_parts(rb.data.data.cast::<u8>(), rb.data.size) }.to_vec()
+            unsafe { core::slice::from_raw_parts(image.pixels, image.byte_length) }.to_vec()
         };
-        Some(ReadbackImage { width: rb.info.width, height: rb.info.height, stride: rb.info.stride, rgba })
+        Some(ReadbackImage { width: image.width, height: image.height, stride: image.stride, rgba })
     } else {
         None
     };
@@ -1377,7 +1424,7 @@ impl CMapHost {
         };
         let attach_opts = c_abi::mln_render_session_attach_options_padded {
             size: size_of::<c_abi::mln_render_session_attach_options_padded>() as u32,
-            driver: c_abi::MLN_RENDER_DRIVER_CORE_WORKER,
+            driver: c_abi::MLN_RENDER_DRIVER_KIND_CORE_WORKER,
             _pad: [0; 32],
         };
         let (comp, rx) = completion_channel::<(RawStatus, String)>(on_status_done);
@@ -1583,12 +1630,11 @@ impl CMapHost {
         let mut diag = new_diag();
         let geom = c_abi::mln_rendered_query_geometry {
             size: size_of::<c_abi::mln_rendered_query_geometry>() as u32,
-            type_: c_abi::MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
+            kind: c_abi::MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
             data: c_abi::mln_rendered_query_geometry_data { point: c_abi::mln_screen_point { x, y } },
         };
         let opts = c_abi::mln_rendered_feature_query_options {
             size: size_of::<c_abi::mln_rendered_feature_query_options>() as u32,
-            fields: 0,
             layer_ids: core::ptr::null(),
             layer_id_count: 0,
             filter: filter_json.map_or_else(view_empty, view_from_str),

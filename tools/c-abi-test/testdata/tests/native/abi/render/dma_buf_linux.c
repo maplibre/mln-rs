@@ -105,7 +105,7 @@ static void attach(
 ) {
   mln_test_completion completion = mln_test_completion_default(0);
   MLN_TEST_OK(start_attach(
-    map, device, MLN_RENDER_DRIVER_CORE_WORKER, linear_formats,
+    map, device, MLN_RENDER_DRIVER_KIND_CORE_WORKER, linear_formats,
     sizeof(linear_formats) / sizeof(linear_formats[0]), &completion, fixture
   ));
   MLN_TEST_OK(mln_test_render_fixture_finish_operation(fixture, &completion));
@@ -135,8 +135,8 @@ static void wait_for_producer(mln_acquired_frame frame) {
   MLN_TEST_OK(
     mln_acquired_frame_get_producer_sync(frame, &sync, MLN_TEST_DIAGNOSTIC)
   );
-  if (sync.kind == MLN_GPU_SYNC_CPU_COMPLETE) return;
-  TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_SYNC_FD, sync.kind);
+  if (sync.kind == MLN_GPU_SYNC_KIND_CPU_COMPLETE) return;
+  TEST_ASSERT_EQUAL_UINT32(MLN_GPU_SYNC_KIND_SYNC_FD, sync.kind);
   const int fd = (int)(int64_t)sync.handle;
   if (fd < 0) return;
   struct pollfd waiting = {.fd = fd, .events = POLLIN};
@@ -183,16 +183,17 @@ static void expect_buffer_size(
   mln_acquired_frame frame, uint32_t logical_width, uint32_t logical_height
 ) {
   const mln_acquired_frame_info info = mln_test_frame_info(frame);
-  uint32_t width = 0;
-  uint32_t height = 0;
-  MLN_TEST_OK(mln_logical_extent_physical_size(
+  mln_physical_size size = {0};
+  MLN_TEST_OK(mln_render_target_compute_physical_size(
     (mln_logical_extent){
       .width = logical_width,
       .height = logical_height,
       .scale_factor = info.scale_factor,
     },
-    &width, &height, MLN_TEST_DIAGNOSTIC
+    &size, MLN_TEST_DIAGNOSTIC
   ));
+  const uint32_t width = size.width;
+  const uint32_t height = size.height;
   TEST_ASSERT_EQUAL_UINT32(width, info.width);
   TEST_ASSERT_EQUAL_UINT32(height, info.height);
 }
@@ -224,7 +225,7 @@ static void a_frame_renders_into_a_dma_buf_that_the_host_reads(void) {
   if (TEST_PROTECT()) {
     if (!exports) {
       expect_attach_status(
-        MLN_STATUS_UNSUPPORTED, map, device, MLN_RENDER_DRIVER_CORE_WORKER,
+        MLN_STATUS_UNSUPPORTED, map, device, MLN_RENDER_DRIVER_KIND_CORE_WORKER,
         linear_formats, sizeof(linear_formats) / sizeof(linear_formats[0])
       );
     } else {
@@ -238,14 +239,14 @@ static void a_frame_renders_into_a_dma_buf_that_the_host_reads(void) {
       TEST_ASSERT_EQUAL_UINT32(buffer_count, capabilities.texture_ring_depth);
       TEST_ASSERT_TRUE(
         (capabilities.flags &
-         MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION) != 0
+         MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION) != 0
       );
       TEST_ASSERT_EQUAL_UINT32(
         MLN_GPU_EXPORT_KIND_DMA_BUF, capabilities.export_kind
       );
       TEST_ASSERT_TRUE(
-        capabilities.producer_sync_kind == MLN_GPU_SYNC_SYNC_FD ||
-        capabilities.producer_sync_kind == MLN_GPU_SYNC_CPU_COMPLETE
+        capabilities.producer_sync_kind == MLN_GPU_SYNC_KIND_SYNC_FD ||
+        capabilities.producer_sync_kind == MLN_GPU_SYNC_KIND_CPU_COMPLETE
       );
       TEST_ASSERT_TRUE(
         (capabilities.consumer_sync_kinds &
@@ -380,7 +381,7 @@ static void a_release_takes_the_hosts_sync_file(void) {
                                 MLN_GPU_SYNC_KIND_FLAG_SYNC_FD) != 0;
         const mln_gpu_sync consumer = {
           .size = sizeof(mln_gpu_sync),
-          .kind = sync_file ? MLN_GPU_SYNC_SYNC_FD : MLN_GPU_SYNC_CPU_COMPLETE,
+          .kind = sync_file ? MLN_GPU_SYNC_KIND_SYNC_FD : MLN_GPU_SYNC_KIND_CPU_COMPLETE,
           .handle = sync_file ? (uint64_t)(int64_t)-1 : 0,
         };
         MLN_TEST_OK(
@@ -403,7 +404,7 @@ static void a_dma_buf_ring_rejects_the_callers_graphics_thread(void) {
   if (TEST_PROTECT()) {
     expect_attach_status(
       MLN_STATUS_UNSUPPORTED, map, MLN_HANDLE_NULL,
-      MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, linear_formats,
+      MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, linear_formats,
       sizeof(linear_formats) / sizeof(linear_formats[0])
     );
   }
@@ -421,7 +422,7 @@ static void a_dma_buf_ring_rejects_formats_that_it_cannot_render(void) {
     };
     expect_attach_status(
       MLN_STATUS_UNSUPPORTED, map, MLN_HANDLE_NULL,
-      MLN_RENDER_DRIVER_CORE_WORKER, formats,
+      MLN_RENDER_DRIVER_KIND_CORE_WORKER, formats,
       sizeof(formats) / sizeof(formats[0])
     );
   }
@@ -434,7 +435,7 @@ static void a_dma_buf_ring_needs_formats(void) {
   if (TEST_PROTECT()) {
     expect_attach_status(
       MLN_STATUS_INVALID_ARGUMENT, map, MLN_HANDLE_NULL,
-      MLN_RENDER_DRIVER_CORE_WORKER, NULL, 0
+      MLN_RENDER_DRIVER_KIND_CORE_WORKER, NULL, 0
     );
   }
   destroy_map_and_runtime(map, runtime);

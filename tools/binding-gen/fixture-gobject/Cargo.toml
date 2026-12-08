@@ -1,0 +1,49 @@
+[package]
+name = "mln-rs-binding-fixture-gobject"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+include.workspace = true
+# Compiles the GObject adapter that tools/binding-gen generates for its
+# fixture surface, over the GObject binding's own runtime, as a shared
+# library that g-ir-scanner introspects (`mise run gobject:fixture`); a dev
+# tool.
+publish = false
+
+[lib]
+name = "maplibre_gobject_fixture"
+crate-type = ["cdylib"]
+doctest = false
+# The library's code runs in a host that loads it through GObject
+# introspection, which `mise run gobject:fixture` tests.
+test = false
+# The fixture's docs link items that only the extractor resolves.
+doc = false
+
+# The library itself, which links the system's GLib 2.80 or later through
+# pkg-config. Without it the library is empty, so that the workspace builds
+# where GLib isn't installed; `mise run gobject:fixture` turns it on.
+[features]
+system-glib = ["dep:gio", "dep:glib"]
+
+[dependencies]
+# GLib's types, classes and signals, and GIO's tasks, from GLib 2.80 on.
+gio = { version = "0.22.11", features = ["v2_80"], optional = true }
+glib = { version = "0.22.11", features = ["v2_80"], optional = true }
+# Panic catching at the library's exports.
+mln_engine.workspace = true
+# The fixture surface, under the name that the generated adapter calls the
+# binding surface by.
+mln_ffi_runtime = { package = "mln-rs-binding-fixture", path = "../fixture" }
+mln_runtime.workspace = true
+mln_style.workspace = true
+parking_lot.workspace = true
+# JSON values as `GVariant`s.
+serde_json.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

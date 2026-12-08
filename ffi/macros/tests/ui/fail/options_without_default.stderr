@@ -1,0 +1,16 @@
+error[E0277]: the trait bound `SessionOptions: Default` is not satisfied
+  --> tests/ui/fail/options_without_default.rs:12:12
+   |
+12 | pub struct SessionOptions {
+   |            ^^^^^^^^^^^^^^ the trait `Default` is not implemented for `SessionOptions`
+   |
+note: required by a bound in `assert_default`
+  --> tests/ui/fail/../vocab.rs
+   |
+   | pub const fn assert_default<T: Default>() {}
+   |                                ^^^^^^^ required by this bound in `assert_default`
+help: consider annotating `SessionOptions` with `#[derive(Default)]`
+   |
+12 + #[derive(Default)]
+13 | pub struct SessionOptions {
+   |

@@ -26,27 +26,48 @@ static void record_tile_call(
   mln_test_record_call(kind, user_data, MLN_STATUS_OK, 0);
 }
 
+// The queue that a held request's cancellation runs on, and the call log
+// index of each held request's fetch.
+static mln_delivery_queue cancellation_queue;
+static size_t held_fetch_calls[mln_test_max_calls];
+
+// Records a held request's cancellation as a call that names its fetch's
+// source and tile; an answer or a release resolves it without a call.
+static void record_cancel_tile(
+  void* user_data, const mln_completion_result* result
+) {
+  if (result->status != MLN_STATUS_OK || !*(const bool*)result->value) return;
+  const size_t fetch = *(const size_t*)user_data;
+  if (mln_test_calls.count < mln_test_max_calls) {
+    memcpy(
+      seen_source_ids[mln_test_calls.count], seen_source_ids[fetch],
+      sizeof(seen_source_ids[0])
+    );
+    seen_tiles[mln_test_calls.count] = seen_tiles[fetch];
+  }
+  mln_test_record_call('x', NULL, MLN_STATUS_OK, 0);
+}
+
 static void record_fetch(
   void* user_data, const mln_plugin_tile_fetch_info* info,
   mln_tile_request request
 ) {
-  if (held_tile_request_count < mln_test_max_calls) {
-    held_tile_requests[held_tile_request_count++] = request;
-  } else {
-    mln_tile_request_release(request);
-  }
+  const size_t fetch = mln_test_calls.count;
   record_tile_call('f', user_data, info->source_id, info->tile_id);
-}
-
-static void record_cancel_tile(
-  void* user_data, const mln_plugin_tile_cancel_info* info
-) {
-  record_tile_call('x', user_data, info->source_id, info->tile_id);
-}
-
-static void record_end(void* user_data, const mln_camera_transition_end* end) {
-  (void)end;
-  mln_test_record_call('e', user_data, MLN_STATUS_OK, 0);
+  if (held_tile_request_count >= mln_test_max_calls ||
+      fetch >= mln_test_max_calls) {
+    mln_tile_request_release(request);
+    return;
+  }
+  held_fetch_calls[held_tile_request_count] = fetch;
+  const mln_completion cancellation = {
+    .size = sizeof(mln_completion),
+    .callback = record_cancel_tile,
+    .user_data = &held_fetch_calls[held_tile_request_count],
+    .queue = cancellation_queue,
+  };
+  MLN_TEST_OK(mln_tile_request_wait_for_cancellation(request, &cancellation, NULL));
+  held_tile_requests[held_tile_request_count++] = request;
 }
 
 static size_t count_kind(char kind) {
@@ -56,46 +77,6 @@ static size_t count_kind(char kind) {
     total += mln_test_calls.calls[index].kind == kind;
   }
   return total;
-}
-
-static mln_camera_update queued_ease(mln_delivery_queue queue, void* token) {
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.mode = MLN_CAMERA_UPDATE_MODE_EASE;
-  update.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  update.camera.zoom = 6;
-  update.animation.fields =
-    MLN_ANIMATION_OPTION_DURATION | MLN_ANIMATION_OPTION_TRANSITION_ID;
-  update.animation.duration_ms = 60000;
-  update.animation.transition_id = 7;
-  update.animation.end_handler = (mln_camera_transition_handler){
-    .callback = record_end,
-    .user_data = token,
-    .queue = queue,
-  };
-  return update;
-}
-
-static void a_camera_end_handler_needs_a_callback_and_a_live_queue(void) {
-  mln_test_delivery_queue queue;
-  mln_test_delivery_queue_create(&queue);
-  mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = mln_test_create_map(runtime);
-  int token = 0;
-
-  mln_camera_update update = queued_ease(queue.handle, &token);
-  update.animation.end_handler.callback = NULL;
-  MLN_TEST_INVALID(mln_map_update_camera(map, &update, NULL, NULL));
-  update.animation.end_handler.callback = record_end;
-
-  mln_test_delivery_queue_release(&queue);
-  MLN_TEST_INVALID_STATE(mln_map_update_camera(map, &update, NULL, NULL));
-  TEST_ASSERT_EQUAL_INT(0, atomic_load(&queue.wakes));
-
-  mln_test_destroy_map(map);
-  mln_test_destroy_runtime(runtime);
 }
 
 typedef struct queued_source {
@@ -120,6 +101,7 @@ static void a_plugin_source_runs_its_fetches_and_cancels_then_its_release(
   held_tile_request_count = 0;
   mln_test_delivery_queue queue;
   mln_test_delivery_queue_create(&queue);
+  cancellation_queue = queue.handle;
   int token = 0;
 
   mln_registry_builder builder = MLN_HANDLE_NULL;
@@ -127,11 +109,11 @@ static void a_plugin_source_runs_its_fetches_and_cancels_then_its_release(
   MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
   MLN_TEST_OK(mln_registry_builder_register_builtins(builder, NULL));
 
-  // A queue does not stand in for fetch_tile.
+  // A queue does not stand in for the fetch callback.
   const mln_plugin_source_type_options refused_options = {
     .size = sizeof(mln_plugin_source_type_options),
     .name = MLN_BUFFER_LITERAL("test.refused-queued"),
-    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+    .kind = {.kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY},
   };
   const mln_plugin_source_handler refused_handler = {
     .size = sizeof(mln_plugin_source_handler),
@@ -144,12 +126,11 @@ static void a_plugin_source_runs_its_fetches_and_cancels_then_its_release(
   const mln_plugin_source_type_options source_options = {
     .size = sizeof(mln_plugin_source_type_options),
     .name = MLN_BUFFER_LITERAL("test.queued-source"),
-    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+    .kind = {.kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY},
   };
   const mln_plugin_source_handler handler = {
     .size = sizeof(mln_plugin_source_handler),
-    .fetch_tile = record_fetch,
-    .cancel_tile = record_cancel_tile,
+    .callback = record_fetch,
     .user_data = &token,
     .release_user_data = mln_test_record_release,
     .queue = queue.handle,
@@ -235,26 +216,26 @@ static void a_plugin_source_runs_its_fetches_and_cancels_then_its_release(
 }
 
 static void keep_request(
-  void* user_data, const mln_resource_request_info* request,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
-  (void)request;
+  (void)info;
   if (mln_test_calls.count < mln_test_max_calls) {
     seen_requests[mln_test_calls.count] = handle;
   }
   mln_test_record_call('p', user_data, MLN_STATUS_OK, 0);
 }
 
-static void record_request_cancel(
-  void* user_data, mln_resource_request handle
+// Records a request's cancellation, with whether the library cancelled it.
+static void record_cancellation(
+  void* user_data, const mln_completion_result* result
 ) {
-  if (mln_test_calls.count < mln_test_max_calls) {
-    seen_requests[mln_test_calls.count] = handle;
-  }
-  mln_test_record_call('k', user_data, MLN_STATUS_OK, 0);
+  const bool cancelled =
+    result->status == MLN_STATUS_OK && *(const bool*)result->value;
+  mln_test_record_call('k', user_data, result->status, cancelled ? 1 : 0);
 }
 
-static void a_request_cancel_handler_runs_its_cancel_then_its_release(void) {
+static void a_request_cancellation_runs_its_completion_then_its_release(void) {
   mln_test_calls_reset();
   mln_test_delivery_queue queue;
   mln_test_delivery_queue_create(&queue);
@@ -273,28 +254,25 @@ static void a_request_cancel_handler_runs_its_cancel_then_its_release(void) {
   const mln_resource_request handle = seen_requests[0];
 
   int token = 0;
-  mln_resource_request_cancel_handler handler = {
-    .size = sizeof(mln_resource_request_cancel_handler),
+  mln_completion completion = {
+    .size = sizeof(mln_completion),
     .user_data = &token,
     .release_user_data = mln_test_record_release,
     .queue = queue.handle,
   };
-  bool cancelled = false;
   MLN_TEST_INVALID(
-    mln_resource_request_set_cancel_callback(handle, &handler, &cancelled, NULL)
+    mln_resource_request_wait_for_cancellation(handle, &completion, NULL)
   );
-  handler.callback = record_request_cancel;
-  MLN_TEST_OK(
-    mln_resource_request_set_cancel_callback(handle, &handler, &cancelled, NULL)
-  );
-  TEST_ASSERT_FALSE(cancelled);
+  completion.callback = record_cancellation;
+  MLN_TEST_OK(mln_resource_request_wait_for_cancellation(handle, &completion, NULL));
 
   // A new style discards the pending style request.
   MLN_TEST_OK(mln_test_map_set_style_json(map, mln_test_empty_style_json));
   mln_test_dispatch_until_calls(queue.handle, 3);
   TEST_ASSERT_EQUAL_CHAR('k', mln_test_call_at(1)->kind);
   TEST_ASSERT_EQUAL_PTR(&token, mln_test_call_at(1)->user_data);
-  TEST_ASSERT_EQUAL_UINT64(handle, seen_requests[1]);
+  MLN_TEST_OK(mln_test_call_at(1)->status);
+  TEST_ASSERT_EQUAL_UINT64(1, mln_test_call_at(1)->generation);
   TEST_ASSERT_EQUAL_CHAR('r', mln_test_call_at(2)->kind);
   TEST_ASSERT_EQUAL_PTR(&token, mln_test_call_at(2)->user_data);
   mln_resource_request_release(handle);
@@ -306,7 +284,6 @@ static void a_request_cancel_handler_runs_its_cancel_then_its_release(void) {
 }
 
 MLN_TEST_GROUP {
-  RUN_TEST(a_camera_end_handler_needs_a_callback_and_a_live_queue);
   RUN_TEST(a_plugin_source_runs_its_fetches_and_cancels_then_its_release);
-  RUN_TEST(a_request_cancel_handler_runs_its_cancel_then_its_release);
+  RUN_TEST(a_request_cancellation_runs_its_completion_then_its_release);
 }

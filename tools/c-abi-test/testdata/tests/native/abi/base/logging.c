@@ -7,7 +7,7 @@
 
 static void restore_log_defaults(void) {
   (void)mln_log_clear_callback(NULL);
-  (void)mln_log_set_async_severity_mask(MLN_LOG_SEVERITY_FLAG_DEFAULT, NULL);
+  (void)mln_log_set_async_severities(MLN_LOG_SEVERITY_FLAG_DEFAULT, NULL);
 }
 
 // Runs body, then restores the defaults whether it passed or failed. A failed
@@ -25,7 +25,7 @@ static void restoring_log_state(void (*body)(void)) {
   static void name##_body(void)
 
 static void ignore_log_record(
-  void* user_data, uint32_t severity, uint32_t event, int64_t code,
+  void* user_data, uint32_t severity, uint32_t event, const int64_t* code,
   mln_buffer_view message
 ) {
   (void)user_data;
@@ -125,7 +125,7 @@ LOG_STATE_CASE(the_async_mask_accepts_only_severity_bits) {
        index += 1) {
     mln_diagnostic diagnostic = {.size = sizeof(diagnostic)};
     const mln_status status =
-      mln_log_set_async_severity_mask(async_masks[index].mask, &diagnostic);
+      mln_log_set_async_severities(async_masks[index].mask, &diagnostic);
     TEST_ASSERT_EQUAL_INT(async_masks[index].expected, status);
     if (status != MLN_STATUS_OK) {
       TEST_ASSERT_NOT_NULL(strstr(diagnostic.message, "unknown bits"));
@@ -141,7 +141,7 @@ typedef struct discarded_failure_probe {
 } discarded_failure_probe;
 
 static void record_discarded_failure(
-  void* user_data, uint32_t severity, uint32_t event, int64_t code,
+  void* user_data, uint32_t severity, uint32_t event, const int64_t* code,
   mln_buffer_view message_view
 ) {
   const char* message = message_view.data;
@@ -159,7 +159,7 @@ LOG_STATE_CASE(a_failed_discarded_command_logs_one_warning) {
   static discarded_failure_probe probe;
   memset(&probe, 0, sizeof(probe));
   atomic_init(&probe.warnings, 0);
-  MLN_TEST_OK(mln_log_set_async_severity_mask(0, NULL));
+  MLN_TEST_OK(mln_log_set_async_severities(0, NULL));
   const mln_log_handler handler =
     log_handler(record_discarded_failure, &probe, NULL);
   MLN_TEST_OK(mln_log_set_callback(&handler, NULL));
@@ -188,7 +188,7 @@ typedef struct reentry_probe {
 } reentry_probe;
 
 static void clear_from_log_callback(
-  void* user_data, uint32_t severity, uint32_t event, int64_t code,
+  void* user_data, uint32_t severity, uint32_t event, const int64_t* code,
   mln_buffer_view message_view
 ) {
   const char* message = message_view.data;
@@ -216,7 +216,7 @@ LOG_STATE_CASE(a_log_callback_cannot_call_back_into_the_c_api) {
   memset(&probe, 0, sizeof(probe));
   atomic_init(&probe.callback_status, MLN_STATUS_OK);
   atomic_init(&probe.release_status, MLN_STATUS_OK);
-  MLN_TEST_OK(mln_log_set_async_severity_mask(0, NULL));
+  MLN_TEST_OK(mln_log_set_async_severities(0, NULL));
   const mln_log_handler handler =
     log_handler(clear_from_log_callback, &probe, clear_from_log_release);
   MLN_TEST_OK(mln_log_set_callback(&handler, NULL));
@@ -255,7 +255,7 @@ static MLN_TEST_THREAD_LOCAL char thread_marker;
 typedef struct dump_record {
   uint32_t severity;
   uint32_t event;
-  int64_t code;
+  bool has_code;
   char message[96];
   const void* thread;
 } dump_record;
@@ -272,10 +272,10 @@ typedef struct dump_probe {
 
 // A camera command's transition-end handler identifies its runtime worker.
 static void record_command_thread(
-  void* user_data, const mln_camera_transition_end* end
+  void* user_data, const mln_completion_result* result
 ) {
   dump_probe* probe = user_data;
-  (void)end;
+  (void)result;
   probe->command_thread = &thread_marker;
   mln_test_flag_set(&probe->command_thread_recorded);
 }
@@ -286,7 +286,7 @@ static bool is_dump_record(const char* message) {
 }
 
 static void record_dump(
-  void* user_data, uint32_t severity, uint32_t event, int64_t code,
+  void* user_data, uint32_t severity, uint32_t event, const int64_t* code,
   mln_buffer_view message_view
 ) {
   const char* message = message_view.data;
@@ -301,7 +301,7 @@ static void record_dump(
     dump_record* record = &probe->records[index];
     record->severity = severity;
     record->event = event;
-    record->code = code;
+    record->has_code = code != NULL;
     record->thread = &thread_marker;
     const size_t length = strlen(message) < sizeof(record->message) - 1
                             ? strlen(message)
@@ -337,19 +337,17 @@ static void dump_debug_logs(dump_probe* probe) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   MLN_TEST_OK(mln_test_map_set_style_json(map, mln_test_empty_style_json));
-  // An empty camera command identifies the worker shared by this map's
-  // commands without changing its camera or relying on a completion's thread.
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.animation.end_handler = (mln_camera_transition_handler){
+  // An empty camera jump identifies the worker shared by this map's commands
+  // without changing its camera: the jump completes where the worker ends it.
+  const mln_camera_options camera = {.size = sizeof(mln_camera_options)};
+  const mln_completion jumped = {
+    .size = sizeof(mln_completion),
     .callback = record_command_thread,
     .user_data = probe,
   };
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  MLN_TEST_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &camera, NULL, &jumped, NULL
+  ));
   TEST_ASSERT_TRUE(mln_test_wait_for_flag(&probe->command_thread_recorded));
   const mln_completion completion = {
     .size = sizeof(mln_completion),
@@ -372,14 +370,13 @@ static void dump_debug_logs(dump_probe* probe) {
     const dump_record* record = &probe->records[index];
     TEST_ASSERT_EQUAL_UINT32(MLN_LOG_SEVERITY_INFO, record->severity);
     TEST_ASSERT_EQUAL_UINT32(MLN_LOG_EVENT_GENERAL, record->event);
-    TEST_ASSERT_EQUAL_INT64(INT64_MIN, record->code);
     TEST_ASSERT_EQUAL_STRING(expected[index], record->message);
   }
 }
 
 LOG_STATE_CASE(a_synchronous_record_arrives_on_the_logging_thread) {
   MLN_TEST_OK(
-    mln_log_set_async_severity_mask(MLN_LOG_SEVERITY_FLAG_ERROR, NULL)
+    mln_log_set_async_severities(MLN_LOG_SEVERITY_FLAG_ERROR, NULL)
   );
   static dump_probe probe;
   dump_debug_logs(&probe);
@@ -394,7 +391,7 @@ LOG_STATE_CASE(a_synchronous_record_arrives_on_the_logging_thread) {
 // MapLibre delivers asynchronous records in order on its own log thread.
 LOG_STATE_CASE(an_asynchronous_record_arrives_on_the_log_thread) {
   MLN_TEST_OK(
-    mln_log_set_async_severity_mask(MLN_LOG_SEVERITY_FLAG_INFO, NULL)
+    mln_log_set_async_severities(MLN_LOG_SEVERITY_FLAG_INFO, NULL)
   );
   static dump_probe probe;
   dump_debug_logs(&probe);
@@ -407,7 +404,7 @@ LOG_STATE_CASE(an_asynchronous_record_arrives_on_the_log_thread) {
 }
 
 LOG_STATE_CASE(a_cleared_callback_receives_no_more_records) {
-  MLN_TEST_OK(mln_log_set_async_severity_mask(0, NULL));
+  MLN_TEST_OK(mln_log_set_async_severities(0, NULL));
   static dump_probe probe;
   dump_debug_logs(&probe);
 
@@ -420,6 +417,75 @@ LOG_STATE_CASE(a_cleared_callback_receives_no_more_records) {
   TEST_ASSERT_EQUAL_INT(DUMP_RECORD_COUNT, atomic_load(&probe.count));
 }
 
+// The dump's records are of events that carry no code, so the callback's code
+// points to none.
+LOG_STATE_CASE(a_record_without_a_code_passes_none) {
+  MLN_TEST_OK(mln_log_set_async_severities(0, NULL));
+  static dump_probe probe;
+  dump_debug_logs(&probe);
+  for (size_t index = 0; index < DUMP_RECORD_COUNT; index += 1) {
+    TEST_ASSERT_FALSE(probe.records[index].has_code);
+  }
+}
+
+// What a callback saw of the first record of the database event: whether it
+// arrived, and its code, if any.
+typedef struct database_code_probe {
+  atomic_int records;
+  bool has_code;
+  int64_t code;
+} database_code_probe;
+
+static void record_database_code(
+  void* user_data, uint32_t severity, uint32_t event, const int64_t* code,
+  mln_buffer_view message
+) {
+  (void)severity;
+  (void)message;
+  database_code_probe* probe = user_data;
+  if (event != MLN_LOG_EVENT_DATABASE || atomic_load(&probe->records) > 0) {
+    return;
+  }
+  probe->has_code = code != NULL;
+  if (code != NULL) {
+    probe->code = *code;
+  }
+  atomic_fetch_add(&probe->records, 1);
+}
+
+// A runtime whose cache file isn't a database logs SQLite's error, with its
+// code, before it starts an empty database.
+LOG_STATE_CASE(a_database_error_passes_its_code) {
+  static database_code_probe probe;
+  memset(&probe, 0, sizeof(probe));
+  atomic_init(&probe.records, 0);
+  MLN_TEST_OK(mln_log_set_async_severities(0, NULL));
+  char path[1024];
+  mln_test_temp_path("not-a-database.db", path, sizeof(path));
+  FILE* file = fopen(path, "wb");
+  TEST_ASSERT_NOT_NULL(file);
+  for (int index = 0; index < 100; index += 1) {
+    fputs("not a database", file);
+  }
+  fclose(file);
+  const mln_log_handler handler =
+    log_handler(record_database_code, &probe, NULL);
+  MLN_TEST_OK(mln_log_set_callback(&handler, NULL));
+  mln_runtime_options options = {.size = sizeof(mln_runtime_options)};
+  options.cache_path = mln_buffer_view_from_cstr(path);
+  mln_runtime runtime = mln_test_create_runtime_with_options(options);
+  MLN_TEST_AWAIT_OK(mln_runtime_run_cache_database_operation(
+    runtime, MLN_CACHE_DATABASE_OPERATION_PACK, &completion.descriptor, NULL
+  ));
+  MLN_TEST_OK(mln_log_clear_callback(NULL));
+  mln_test_destroy_runtime(runtime);
+  (void)remove(path);
+  TEST_ASSERT_EQUAL_INT(1, atomic_load(&probe.records));
+  TEST_ASSERT_TRUE(probe.has_code);
+  // SQLITE_NOTADB.
+  TEST_ASSERT_EQUAL_INT64(26, probe.code);
+}
+
 MLN_TEST_GROUP {
   RUN_TEST(log_callback_releases_owned_user_data);
   RUN_TEST(a_rejected_handler_keeps_the_installed_one);
@@ -429,4 +495,6 @@ MLN_TEST_GROUP {
   RUN_TEST(a_synchronous_record_arrives_on_the_logging_thread);
   RUN_TEST(an_asynchronous_record_arrives_on_the_log_thread);
   RUN_TEST(a_cleared_callback_receives_no_more_records);
+  RUN_TEST(a_record_without_a_code_passes_none);
+  RUN_TEST(a_database_error_passes_its_code);
 }

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Build the browser example (examples/browser) and check that it draws a map in headless Chromium, with WebGPU and with WebGL2"
+#USAGE flag "--profile <profile>" default="dev-opt" help="The Cargo profile, as for `browser:build`"
+# Builds the page (browser:build), and opens it offline in the Chromium that
+# its playwright-core pins (`pnpm -C examples/browser exec playwright-core
+# install --no-shell chromium`), once per backend (check/smoke.ts).
+set -euo pipefail
+mise run browser:build --profile "$usage_profile"
+pnpm -C examples/browser smoke

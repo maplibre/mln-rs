@@ -1,20 +1,20 @@
 # shellcheck shell=bash
-# Sourced by the browser builds' tasks (web:build, c-web:build and web:size),
-# so that each module is built one way, and the module web:size measures is
-# the one the release build ships.
+# Sourced by the browser builds' tasks (web:build, typescript:web-build and
+# web:size), so that each module is built one way, and the module web:size
+# measures is the one the release build ships.
 #
 # `web_build <checkout> <target dir> <profile> <build> [cargo flag]...` builds
 # one of the browser builds for wasm32-unknown-unknown with cargo:
 #
-# - c-webgpu or c-gl: the C library's browser package for that backend, and
-#   the font-face shaper (ffi/web-shaper);
+# - ts-webgpu or ts-gl: the TypeScript binding's native module for that
+#   backend (bindings/typescript), and the font-face shaper (ffi/web-shaper);
 # - demo: the browser demo (examples/web) with WebGPU;
 # - demo-webgl: the browser demo with WebGL2 and the shared font-face shaper,
 #   for browsers without WebGPU.
 #
-# WebGPU builds (`c-webgpu`, `demo`) enable wasm's 128-bit SIMD (`simd128`),
+# WebGPU builds (`ts-webgpu`, `demo`) enable wasm's 128-bit SIMD (`simd128`),
 # which every browser with WebGPU supports, shrinking the module and offsetting
-# `HOT_CRATES`'s size cost. WebGL2 fallback builds (`c-gl`, `demo-webgl`, and
+# `HOT_CRATES`'s size cost. WebGL2 fallback builds (`ts-gl`, `demo-webgl`, and
 # the demo's shared shaper) leave `simd128` off so older WebGL2 browsers such
 # as Safari 15.0–16.3 can still instantiate them. A release build is made
 # small, opt-level "s", except for the leaf crates whose hot loops decode,
@@ -40,12 +40,14 @@ web_build() {
     local checkout="$1" target="$2" profile="$3" build="$4" packages config=() crate simd=false
     shift 4
     case "$build" in
-        c-webgpu)
-            packages=(-p mln-rs-c -p mln-rs-web-shaper --no-default-features --features mln-rs-c/webgpu)
+        ts-webgpu)
+            packages=(-p mln-rs-typescript -p mln-rs-web-shaper --no-default-features
+                --features mln-rs-typescript/webgpu)
             simd=true
             ;;
-        c-gl)
-            packages=(-p mln-rs-c -p mln-rs-web-shaper --no-default-features --features mln-rs-c/gl)
+        ts-gl)
+            packages=(-p mln-rs-typescript -p mln-rs-web-shaper --no-default-features
+                --features mln-rs-typescript/gl)
             ;;
         demo)
             packages=(-p mln-rs-web)

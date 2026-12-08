@@ -1,0 +1,58 @@
+# The GObject binding's shared library, libmaplibre-gobject-0: a Rust adapter
+# over the FFI runtime's binding surface that implements the GObject C API of
+# maplibre-gobject.h, which GObject introspection gives to every language that
+# has it (`mise run gobject:build`). It isn't a Rust library, so it isn't
+# published.
+[package]
+name = "mln-rs-gobject"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+include.workspace = true
+publish = false
+
+[lib]
+name = "maplibre_gobject"
+crate-type = ["cdylib"]
+doctest = false
+# The library's code runs in a host that loads it through GObject
+# introspection, which `mise run gobject:test` tests.
+test = false
+
+# The runtime's backends, by default the native ones, as ffi/c has them.
+[features]
+default = ["metal", "vulkan", "d3d12", "gl"]
+metal = ["mln_ffi_runtime/metal"]
+vulkan = ["mln_ffi_runtime/vulkan"]
+d3d12 = ["mln_ffi_runtime/d3d12"]
+gl = ["mln_ffi_runtime/gl"]
+# The binding itself, which links the system's GLib 2.80 or later through
+# pkg-config (README.md). Without it the library is empty, so that the
+# workspace builds where GLib isn't installed; `mise run gobject:build` turns
+# it on.
+system-glib = ["dep:gio", "dep:glib"]
+
+[dependencies]
+# GLib's types, classes and signals, and GIO's tasks, from GLib 2.80 on.
+gio = { version = "0.22.11", features = ["v2_80"], optional = true }
+glib = { version = "0.22.11", features = ["v2_80"], optional = true }
+# Panic catching at the library's exports.
+mln_engine.workspace = true
+# The binding surface that the generated code (src/generated) presents.
+mln_ffi_runtime.workspace = true
+mln_runtime.workspace = true
+mln_style.workspace = true
+parking_lot.workspace = true
+# JSON values as `GVariant`s.
+serde_json.workspace = true
+tracing.workspace = true
+
+# The ambient cache and offline regions in SQLite, as the C library has them.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+mln_runtime = { workspace = true, features = ["sqlite-cache"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+#MISE description="Run the Kotlin binding's tests (bindings/kotlin/src/commonTest) on this checkout's Android emulator, or a device assigned to it, over its JNI library; in the target-android environment"
+#MISE tools={"core:java"="temurin-25.0.5.1+2.0.LTS"}
+#USAGE arg "[args]..." var=#true help="Arguments to Gradle, such as `-Pandroid.testInstrumentationRunnerArguments.class=org.maplibre.mln.StreamTest`"
+# Gradle builds the JNI library for the device's ABI with Cargo and the NDK of
+# the target-android environment (`mise -E target-android run
+# kotlin:android-test`), packages it in the device tests' app, and runs the
+# common tests there through Gradle's device test task.
+set -euo pipefail
+eval "set -- ${usage_args:-}"
+if [[ -z "${ANDROID_NDK_HOME:-}" ]]; then
+  echo "kotlin:android-test runs in the target-android environment: mise -E target-android run kotlin:android-test" >&2
+  exit 1
+fi
+# The emulator of the host's architecture, as tools/android-test-host's runner
+# asks devices-cli for it, or the device assigned to this checkout.
+case "$(uname -m)" in
+arm64 | aarch64) abi=arm64-v8a ;;
+*) abi=x86_64 ;;
+esac
+serial=$(devices-cli get android --api "${MLN_ANDROID_DEVICE_API:-36}" --abi "$abi")
+cd bindings/kotlin
+ANDROID_SERIAL=$serial gradle :connectedAndroidDeviceTest -Pmaplibre.mln.abis="$abi" "$@"

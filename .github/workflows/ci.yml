@@ -58,6 +58,7 @@ jobs:
       backend: ${{ steps.plan.outputs.backend }}
       target: ${{ steps.plan.outputs.target }}
       prepare-device-tests: ${{ steps.plan.outputs.prepare-device-tests }}
+      native-package: ${{ steps.plan.outputs.native-package }}
     steps:
       - name: Plan coverage
         id: rubberstamp
@@ -480,13 +481,742 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  # The C library's archive for each platform (`mise run package:native`,
+  # tools/package/README.md): the release build, checked to make exactly the C
+  # API's functions visible, with its headers, licenses and manifest. Linux's
+  # links against glibc 2.17.
+  native-package:
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'native-package') }}
+    name: native-package (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.native-package) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          llvm-tools: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Package
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run:
+          mise run package:native "$PLATFORM" --out
+          "$RUNNER_TEMP/native-package"
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-package-${{ matrix.platform }}
+          path: ${{ runner.temp }}/native-package
+          retention-days: 7
+          # The archive is compressed already.
+          compression-level: 0
+          if-no-files-found: error
+
+  # The Zig binding (`mise run zig:test`, bindings/zig/README.md): its source,
+  # generated from the binding model, built against the C library's archive with
+  # Cargo's dev profile, its tests, and `zig fmt --check`. Its tests render
+  # offscreen with Vulkan, on lavapipe. Then the SDL example over it
+  # (examples/sdl), which is built but not run.
+  zig:
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'zig') }}
+    name: zig
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          llvm-tools: "true"
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test the Zig binding
+        run: mise run zig:test
+
+      - name: Build the SDL example
+        run: mise run sdl:build
+
+  # The C++ binding (`mise run cpp:test`, bindings/cpp/README.md): its headers,
+  # generated from the binding model as CMake builds it against the C library's
+  # archive with Cargo's dev profile, its doctest suite, and the projects that
+  # consume it through add_subdirectory() and find_package(). Its tests render
+  # offscreen with Vulkan, on lavapipe.
+  cpp:
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'cpp') }}
+    name: cpp
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          llvm-tools: "true"
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test the C++ binding
+        run: mise run cpp:test
+
+  # The Swift binding (`mise run swift:test`, bindings/swift/README.md): its
+  # sources, generated from the binding model, built with SwiftPM against the C
+  # library's archive with Cargo's dev profile, its Swift Testing suite,
+  # swift-format's lint, and binding-gen's fixture binding type-checked. Its
+  # tests render offscreen with Vulkan, on lavapipe.
+  swift:
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'swift') }}
+    name: swift
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          llvm-tools: "true"
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test the Swift binding
+        run: mise run swift:test
+
+  # The SwiftUI example (examples/swiftui) over the Swift binding: its Xcode
+  # project, written with XcodeGen, built for macOS and the iOS simulator
+  # against the C library's archives with Cargo's dev profile, and not run.
+  swiftui:
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'swiftui') }}
+    name: swiftui
+    runs-on: blacksmith-6vcpu-macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          llvm-tools: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build the SwiftUI example for macOS
+        run: mise run swiftui:build macos
+
+      - name: Build the SwiftUI example for the iOS simulator
+        run: mise run swiftui:build ios-simulator
+
+  # The React Native example's iOS app (`mise -E target-apple run
+  # react-native:build ios`): mln_js's XCFramework for the iOS simulator, the
+  # TypeScript binding's React Native package, its TurboModule and Metal
+  # surface view compiled by the app's CocoaPods and Xcode build, and not run.
+  react-native-ios:
+    name: react-native-ios
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'react-native-ios') }}
+    runs-on: blacksmith-6vcpu-macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          mise-env: target-apple
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install CocoaPods
+        run: mise bootstrap packages apply
+
+      - name: Build the iOS simulator app
+        run: mise run react-native:build ios
+
+  # The Flutter example's macOS app (`mise run flutter:build macos`,
+  # examples/flutter/README.md): dart format and flutter analyze, and its
+  # debug app, with the host's C library of Cargo's dev profile, which the
+  # Dart binding's build hook bundles, and not run.
+  flutter-macos:
+    name: flutter-macos
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'flutter-macos') }}
+    runs-on: blacksmith-6vcpu-macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build the Flutter example for macOS
+        run: mise run flutter:build macos
+
+  # The Python binding (`mise run python:test`, bindings/python/README.md): its
+  # package generated from the binding model, built with maturin into the uv
+  # environment of its lockfile, and its pytest suite, which includes the
+  # interpreter's exit with the library live. Its tests render offscreen with
+  # Vulkan, on lavapipe.
+  python:
+    name: python
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'python') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test
+        run: mise run python:test
+
+  # The Go binding (`mise run go:test`, bindings/go/README.md): its sources,
+  # generated from the binding model by `go generate`, built with cgo against
+  # the C library's archive with Cargo's dev profile, gofmt, go vet,
+  # golangci-lint and its tests, which include the process's exit with the
+  # library live; then the emitter's fixture snapshot, built with the
+  # binding's runtime. Its tests render offscreen with Vulkan, on lavapipe.
+  go:
+    name: go
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'go') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          llvm-tools: "true"
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test the Go binding
+        run: mise run go:test
+
+  # The .NET binding (`mise run dotnet:test`, bindings/dotnet/README.md): its
+  # source, generated from the binding model at build time, built against the C
+  # library of Cargo's dev profile with its analyzers' warnings as errors,
+  # `dotnet format`'s check of its handwritten and generated source, and its
+  # xUnit tests, which include the process's exit with the library live. Its
+  # tests render offscreen with Vulkan, on lavapipe. Then the snapshot example
+  # (examples/dotnet-snapshot), which renders a map to a PNG the same way.
+  dotnet:
+    name: dotnet
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'dotnet') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test the .NET binding
+        run: mise run dotnet:test
+
+      - name: Render a map with the snapshot example
+        run: mise run dotnet-snapshot:run "$RUNNER_TEMP/dotnet-snapshot.png"
+
+      - name: Upload the snapshot
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dotnet-snapshot-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dotnet-snapshot.png
+          if-no-files-found: ignore
+
+  # The WPF example (`mise run wpf:build`, examples/wpf/README.md), on Windows:
+  # the app with the .NET binding and the C library of Cargo's dev profile,
+  # with its analyzers' warnings as errors, and `dotnet format`'s check of its
+  # code style. CI builds it without running it.
+  wpf:
+    name: wpf
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'wpf') }}
+    runs-on: blacksmith-4vcpu-windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build the WPF example
+        run: mise run wpf:build
+
+  # The Dart binding (`mise run dart:test`, bindings/dart/README.md): its
+  # libraries generated from the binding model, the C library of Cargo's dev
+  # profile, which its build hook bundles, `dart format`, `dart analyze` and its
+  # tests, which include the process's exit with the library live. Its tests
+  # render offscreen with Vulkan, on lavapipe.
+  dart:
+    name: dart
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'dart') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test
+        run: mise run dart:test
+
+  # The TypeScript binding (`mise run typescript:test`,
+  # bindings/typescript/README.md): its native module, its modules generated
+  # from the binding model, tsc and oxlint, and its tests on Node, Bun and
+  # Deno, which include the process's exit with the library live on each.
+  # Its tests render offscreen with Vulkan, on lavapipe.
+  typescript:
+    name: typescript
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'typescript') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 60
+    steps:
+      - uses: $/.github/actions/checkout
+
+      # Hermes, which the desktop Hermes host builds against, built from its
+      # pinned release once (tools/hermes-build.sh).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/mln-rs/hermes
+          key: hermes-${{ runner.os }}-${{ hashFiles('tools/hermes-build.sh') }}
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test
+        run: mise run typescript:test
+
+      # The suite on Hermes, React Native's engine, in the desktop Hermes host,
+      # over the React Native package's Node-API shim.
+      - name: Test on Hermes
+        run: mise run typescript:hermes-test
+
+  # The TypeScript binding on OpenHarmony's ArkTS (bindings/typescript/ohpm,
+  # `mise -E target-ohos run typescript:ohpm`): its HAR, with the native
+  # module cross-built for arm64-v8a and x86_64 and the package's TypeScript
+  # bundled by Vite, and the suite in a hypium test HAP on the OpenHarmony
+  # emulator (`typescript:arkts-test`). The OpenHarmony SDK's own tools pack
+  # and sign the HAP; nothing runs DevEco Studio's hvigor, which needs its
+  # IDE's installation. The ArkUI example (examples/arkui) builds over the
+  # HAR the same way.
+  typescript-ohos:
+    name: typescript-ohos
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'typescript-ohos') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 90
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          mise-env: target-ohos
+          device: OpenHarmony emulator
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Pack the HAR
+        run: mise run typescript:ohpm
+
+      # The ArkUI example over the HAR (examples/arkui), its HAP built and
+      # signed with the SDK's own tools, as the suite's is.
+      - name: Build the ArkUI example
+        run:
+          mise run arkui:build --har
+          bindings/typescript/build/ohpm/maplibre-native-0.0.0.har
+
+      - name: Boot OpenHarmony emulator
+        run: mise exec -- devices-cli get ohos
+
+      - name: Test on ArkTS
+        run: mise run typescript:arkts-test
+
+      - name: Upload the HAR
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: typescript-ohpm
+          path: bindings/typescript/build/ohpm/*.har
+          if-no-files-found: error
+
+      - name: Upload device logs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: device-logs-typescript-ohos-${{ github.run_attempt }}
+          path: ~/.local/state/devices-cli/logs
+          if-no-files-found: ignore
+
+  # The TypeScript binding's browser package (`mise run typescript:web-test`,
+  # bindings/typescript/README.md): its native module's WebGPU and WebGL2
+  # builds over wasm-bindgen, and its tests in a Web Worker of headless
+  # Chromium, once per build, after a Web Worker that the page terminates with
+  # the library live. The Chromium is Playwright's build that examples/web
+  # pins, which draws both on the SwiftShader it bundles. Then the browser
+  # example over the package (examples/browser), built and opened offline in
+  # the Chromium that its own playwright-core pins, which checks that it draws
+  # a map with each.
+  typescript-web:
+    name: typescript-web
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'typescript-web') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 40
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key:
+            playwright-${{ hashFiles('examples/web/pnpm-lock.yaml',
+            'examples/browser/pnpm-lock.yaml') }}
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      # The Chromiums that examples/web's and examples/browser's
+      # playwright-core pin. The runner's own Chrome brings the system
+      # libraries they need.
+      - name: Install Chromium
+        run: |
+          pnpm -C examples/web install --frozen-lockfile
+          pnpm -C examples/web exec playwright-core install --no-shell chromium
+          pnpm -C examples/browser install --frozen-lockfile
+          pnpm -C examples/browser exec playwright-core install --no-shell chromium
+
+      - name: Test
+        run: mise run typescript:web-test
+
+      - name: Check the browser example
+        run: mise run browser:check
+
+  # The React Native example (examples/react-native, `mise -E target-android
+  # run react-native:build android`): mln_js for Android's x86_64, the
+  # TypeScript binding's React Native package, its TurboModule and surface
+  # view compiled by the app's Gradle build, and the debug APK; then the app's
+  # JavaScript bundled by Metro, as a release build bundles it.
+  react-native:
+    name: react-native
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'react-native') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 60
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          mise-env: target-android
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build the Android app
+        run: mise run react-native:build android --abi x86_64
+
+      - name: Bundle the app's JavaScript
+        run: >-
+          pnpm -C examples/react-native exec react-native bundle --platform
+          android --dev false --entry-file index.js --bundle-output
+          "$RUNNER_TEMP/index.android.bundle" --assets-dest
+          "$RUNNER_TEMP/assets"
+
+  # The Kotlin binding (`mise run kotlin:test`, bindings/kotlin/README.md): its
+  # common API, JVM calls and Kotlin/Native calls generated from the binding
+  # model, jextract's Java bindings and cinterop's of the C headers, built by
+  # Gradle with its warnings as errors, ktlint's check of its handwritten and
+  # generated Kotlin, and its tests on the JVM and on Kotlin/Native's linuxX64
+  # against the C library of Cargo's dev profile, which include the process's
+  # exit with the library live; then the emitter's fixture snapshot, compiled
+  # with the binding's runtime for both. Its tests render offscreen with Vulkan,
+  # on lavapipe.
+  kotlin:
+    name: kotlin
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'kotlin') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      # Kotlin/Native's compiler and the Linux toolchain that it links with,
+      # which Gradle downloads for the Kotlin that the build names.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.konan
+          key:
+            konan-${{ hashFiles('bindings/kotlin/gradle/libs.versions.toml') }}
+
+      - name: Test the Kotlin binding
+        run: mise run kotlin:test
+
+      - name: Compile the fixture binding
+        run: mise run kotlin:fixture
+
+  # The Kotlin binding's Android target (`mise -E target-android run
+  # kotlin:android-test`, bindings/kotlin/README.md): its JNI library, which
+  # Gradle builds for x86_64 with Cargo and the NDK and packages in the device
+  # tests' app, and the common tests on the x86_64 emulator that
+  # tools/ci/boot-android.sh boots, through Gradle's device test task.
+  kotlin-android:
+    name: kotlin-android
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'kotlin-android') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 60
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          mise-env: target-android
+          device: Android emulator
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      # Named so an infra retry workflow can tell a device boot failure apart
+      # from a build or test failure.
+      - name: Boot Android emulator
+        run: mise exec -- bash tools/ci/boot-android.sh
+
+      - name: Test the Kotlin binding on Android
+        run: mise run kotlin:android-test
+
+      - name: Upload device logs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: device-logs-kotlin-android-${{ github.run_attempt }}
+          path: ~/.local/state/devices-cli/logs
+          if-no-files-found: ignore
+
+  # The Kotlin binding's browser targets (`mise run kotlin:js-test` and
+  # `kotlin:wasm-test`, bindings/kotlin/README.md): the TypeScript binding's
+  # browser package, whose native module the Kotlin/JS and Kotlin/Wasm calls
+  # generated from the binding model call, and the common tests compiled for
+  # each, in headless Chromium through Karma, with the package's WebGPU build
+  # and its WebGL2 build; then the emitter's fixture snapshot, compiled with the
+  # binding's runtime for both. The Chromium is Playwright's build that
+  # examples/web pins, which draws both on the SwiftShader it bundles.
+  kotlin-web:
+    name: kotlin-web
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'kotlin-web') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 50
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ hashFiles('examples/web/pnpm-lock.yaml') }}
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      # The Chromium that examples/web's playwright-core pins. The runner's own
+      # Chrome brings the system libraries it needs.
+      - name: Install Chromium
+        run: |
+          pnpm -C examples/web install --frozen-lockfile
+          pnpm -C examples/web exec playwright-core install --no-shell chromium
+
+      - name: Test Kotlin/JS
+        run: mise run kotlin:js-test
+
+      - name: Test Kotlin/Wasm
+        run: mise run kotlin:wasm-test
+
+      - name: Compile the fixture binding
+        run: mise run kotlin:fixture
+
+  # The Compose example (`mise -E target-android run compose:build`,
+  # examples/compose/README.md): ktlint, its desktop app's jar and its Android
+  # app's debug APK for x86_64, over the Kotlin binding that it builds from
+  # this checkout, whose JNI library Gradle builds with Cargo and the NDK.
+  compose:
+    name: compose
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'compose') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 45
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          mise-env: target-android
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      # Kotlin/Native's compiler, which Gradle downloads for the binding's
+      # Kotlin/Native targets as it configures the binding's build.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.konan
+          key:
+            konan-${{ hashFiles('bindings/kotlin/gradle/libs.versions.toml') }}
+
+      - name: Build the Compose example
+        run: mise run compose:build -Pmaplibre.mln.abis=x86_64
+
+  # The Flutter example (`mise -E target-android run flutter:build android`,
+  # examples/flutter/README.md): dart format and flutter analyze, and its
+  # Android app's debug APK for x86_64, with the C library that Cargo builds
+  # with the NDK, which the Dart binding's build hook bundles.
+  flutter:
+    name: flutter
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'flutter') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 45
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          mise-env: target-android
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build the Flutter example
+        run: mise run flutter:build android
+
+  # The GObject binding (`mise run gobject:test`, bindings/gobject/README.md):
+  # its library, generated from the binding model, introspected into a typelib
+  # with g-ir-scanner's warnings as errors, its header compiled with every
+  # warning as an error, and its PyGObject suite; then the emitter's fixture
+  # adapter, introspected and tested the same way (`mise run gobject:fixture`),
+  # and clippy on the two, which the workspace's builds leave empty without
+  # GLib. Its tests render offscreen with Vulkan, on lavapipe. Then the GTK
+  # example (examples/gtk) on Xvfb, which saves its window once the map loads.
+  gobject:
+    name: gobject
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'gobject') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      # GLib and GObject Introspection, GLib's own GIRs, which g-ir-scanner
+      # includes, cairo, which PyGObject's pycairo builds against, and GTK's
+      # typelib and Xvfb, which the GTK example runs on.
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libglib2.0-dev gir1.2-glib-2.0-dev libgirepository-2.0-dev gobject-introspection pkg-config libcairo2-dev gir1.2-gtk-4.0 xvfb
+
+      - name: Lint
+        run: >-
+          cargo clippy --locked --all-targets -p mln-rs-gobject -p
+          mln-rs-binding-fixture-gobject --features
+          mln-rs-gobject/system-glib,mln-rs-binding-fixture-gobject/system-glib
+
+      - name: Test
+        run: mise run gobject:test
+
+      - name: Test the fixture adapter
+        run: mise run gobject:fixture
+
+      # GTK draws with cairo on Xvfb, which has no GPU.
+      - name: Run the GTK example
+        env:
+          GSK_RENDERER: cairo
+        run: >-
+          xvfb-run --auto-servernum mise run gtk:run --screenshot
+          "$RUNNER_TEMP/gtk-example.png"
+
+      - name: Upload the GTK example's screenshot
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gtk-example-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gtk-example.png
+          if-no-files-found: ignore
+
   # The browser build in headless Chromium (`mise run web:check --profile
   # release`, examples/web/README.md): views of the render suite, served offline from
   # its cache database to the page with its tile workers in Web Workers, each
   # frame compared with the native runner's render of the same view
   # (lavapipe). Twice: the module that draws with WebGPU, and the one that
-  # draws with WebGL2 for browsers without it. Then the C library's browser
-  # packages. The Chromium is Playwright's build, pinned, and runs them all on
+  # draws with WebGL2 for browsers without it. Then the sizes of the release
+  # modules. The Chromium is Playwright's build, pinned, and runs them all on
   # the SwiftShader it bundles.
   web:
     name: web
@@ -533,24 +1263,13 @@ jobs:
           MLN_WASM_KEEP_NAMES_DIR: ${{ runner.temp }}/wasm-named
         run: mise run web:build --profile release
 
-      # A CJK font for the browser's sans-serif, in which the C library's
-      # check draws its CJK label: the runner has none.
-      - name: Install a CJK font
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-wqy-microhei
-
-      # The C library's browser package, one per backend, driven through its
-      # raw C ABI from a Web Worker (ffi/c/web-check). WebGPU builds
-      # release (reusing the compiled release crates from web:check) so we
-      # measure maplibre_native_c's shipping WASM size; GL stays on dev-opt to
-      # avoid a second fat-LTO link.
-      - name: Check the C library's packages
+      # The TypeScript binding's release module, whose size the next step
+      # measures with the demo's. It reuses the release crates that web:check
+      # compiled.
+      - name: Build the TypeScript binding's module
         env:
           MLN_WASM_KEEP_NAMES_DIR: ${{ runner.temp }}/wasm-named
-        run:
-          mise run c-web:check --profile release webgpu && mise run c-web:check
-          gl
+        run: mise run typescript:web-build --profile release webgpu
 
       - name: Measure WASM binary sizes
         if: >-
@@ -828,6 +1547,28 @@ jobs:
         backend,
         target,
         prepare-device-tests,
+        native-package,
+        zig,
+        cpp,
+        swift,
+        swiftui,
+        python,
+        go,
+        dotnet,
+        wpf,
+        dart,
+        typescript,
+        typescript-ohos,
+        typescript-web,
+        kotlin,
+        kotlin-android,
+        kotlin-web,
+        react-native,
+        react-native-ios,
+        compose,
+        flutter,
+        flutter-macos,
+        gobject,
         web,
         web-preview,
         bench,

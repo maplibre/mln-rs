@@ -132,7 +132,7 @@ static void opengl_attach_rejects_malformed_calls(void) {
   mln_map map = mln_test_create_target_map(runtime);
 
   mln_test_target_call call =
-    mln_test_target_call_default(map, MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD);
+    mln_test_target_call_default(map, MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD);
   describe_ring(&call);
   static const mln_test_validation_case ring_rows[] = {
     MLN_TEST_BORROWED_CASES(open_gl_borrowed_textures),
@@ -182,13 +182,13 @@ static void opengl_attach_rejects_malformed_calls(void) {
   mln_test_destroy_runtime(runtime);
 }
 
-// set_target checks its ring before the session, so these rows cover a row
-// for each pointer and handle it reads, and its own steps.
+// set_target's rows cover a row for each pointer and handle it reads, and its
+// own steps.
 static void opengl_set_target_rejects_malformed_replacements(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   mln_test_target_call call =
-    mln_test_target_call_default(map, MLN_RENDER_DRIVER_CORE_WORKER);
+    mln_test_target_call_default(map, MLN_RENDER_DRIVER_KIND_CORE_WORKER);
   call.session = mln_test_create_disposed_session(map);
   describe_ring(&call);
   static const mln_test_validation_case ring_rows[] = {
@@ -226,7 +226,7 @@ static void opengl_set_target_rejects_malformed_replacements(void) {
 static mln_status wrap(const mln_gpu_device_descriptor* descriptor) {
   mln_gpu_device device = MLN_HANDLE_NULL;
   const mln_status status =
-    mln_gpu_device_wrap(descriptor, &device, MLN_TEST_DIAGNOSTIC);
+    mln_gpu_device_wrap(descriptor, NULL, &device, MLN_TEST_DIAGNOSTIC);
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, device);
   return status;
 }
@@ -235,9 +235,9 @@ static mln_status wrap(const mln_gpu_device_descriptor* descriptor) {
 // reaches the platform.
 static void wrap_open_gl_rejects_malformed_contexts(void) {
   mln_gpu_device device = MLN_HANDLE_NULL;
-  MLN_TEST_INVALID(mln_gpu_device_wrap(NULL, &device, NULL));
+  MLN_TEST_INVALID(mln_gpu_device_wrap(NULL, NULL, &device, NULL));
   const mln_gpu_device_descriptor fake = fake_context(PRESET_KIND);
-  MLN_TEST_INVALID(mln_gpu_device_wrap(&fake, NULL, NULL));
+  MLN_TEST_INVALID(mln_gpu_device_wrap(&fake, NULL, NULL, NULL));
   mln_gpu_device_descriptor edited = fake;
   edited.kind = 99;
   MLN_TEST_INVALID(wrap(&edited));
@@ -261,7 +261,7 @@ static void wrap_open_gl_rejects_malformed_contexts(void) {
 // one that renders with Vulkan and OpenGL does. A context of a provider that
 // the build lacks doesn't wrap.
 static void only_the_builds_providers_wrap(void) {
-  const uint32_t supported = mln_open_gl_supported_context_provider_mask();
+  const uint32_t supported = mln_open_gl_supported_context_providers();
   TEST_ASSERT_EQUAL_HEX32(PRESET_PROVIDERS, supported & PRESET_PROVIDERS);
   TEST_ASSERT_EQUAL_HEX32(
     0, supported & ~(uint32_t)(MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL |

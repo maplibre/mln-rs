@@ -1,0 +1,26 @@
+[versions]
+# Android's Gradle plugin, which builds the Android target (android/).
+agp = "9.1.1"
+android-compileSdk = "36"
+# The API level that the JNI library's NDK build targets, as the
+# target-android environment's MLN_ANDROID_API names.
+android-minSdk = "26"
+androidx-test-runner = "1.7.0"
+kotlin = "2.4.21"
+kotlinx-atomicfu = "0.33.0"
+kotlinx-coroutines = "1.11.0"
+kotlinx-serialization = "1.13.0"
+# The JDK that builds and tests the JVM target, whose java.lang.foreign the
+# JVM's bindings call: the mise tasks name the same one.
+java = "25"
+
+[libraries]
+android-gradle = { module = "com.android.tools.build:gradle", version.ref = "agp" }
+androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidx-test-runner" }
+kotlinx-atomicfu = { module = "org.jetbrains.kotlinx:atomicfu", version.ref = "kotlinx-atomicfu" }
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "kotlinx-coroutines" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
+
+[plugins]
+kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }

@@ -37,9 +37,9 @@ SESSION_CASE(invalid_frame_pacing_options_are_refused) {
   MLN_TEST_INVALID(mln_render_session_set_frame_pacing(session, &options, NULL));
 }
 
-// Null options stop pacing, which a session that isn't paced takes too.
-SESSION_CASE(null_options_stop_pacing) {
-  MLN_TEST_OK(mln_render_session_set_frame_pacing(session, NULL, NULL));
+// A session that isn't paced takes a stop too.
+SESSION_CASE(a_session_that_isnt_paced_stops_pacing) {
+  MLN_TEST_OK(mln_render_session_stop_frame_pacing(session, NULL));
 }
 
 // The token of paced frames' results is the library's own.
@@ -89,7 +89,7 @@ static void a_session_with_a_redraw_wake_takes_no_frame_pacing(void) {
   mln_test_completion_destroy(&attach);
 
   MLN_TEST_INVALID_STATE(
-    mln_render_session_set_frame_pacing(fixture.session, NULL, NULL)
+    mln_render_session_stop_frame_pacing(fixture.session, NULL)
   );
 
   mln_test_render_fixture_destroy(&fixture);
@@ -99,7 +99,7 @@ static void a_session_with_a_redraw_wake_takes_no_frame_pacing(void) {
 
 MLN_TEST_GROUP {
   RUN_TEST(invalid_frame_pacing_options_are_refused);
-  RUN_TEST(null_options_stop_pacing);
+  RUN_TEST(a_session_that_isnt_paced_stops_pacing);
   RUN_TEST(a_demand_cannot_use_the_paced_token);
 #if !defined(__APPLE__)
   RUN_TEST(a_view_needs_an_apple_platform);

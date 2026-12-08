@@ -1,0 +1,2 @@
+# The packages that zig build fetches, such as SDL.
+/zig-pkg/

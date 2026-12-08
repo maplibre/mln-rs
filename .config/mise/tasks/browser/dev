@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Serve the browser example (examples/browser) with live reload at http://localhost:5173/"
+#USAGE flag "--profile <profile>" default="dev-opt" help="The Cargo profile, as for `browser:build`"
+# Vite reloads the page's scripts as they change; `mise run
+# typescript:web-build` rebuilds the package that the page serves.
+set -euo pipefail
+mise run typescript:web-build --profile "$usage_profile"
+pnpm -C examples/browser install --frozen-lockfile
+pnpm -C examples/browser dev

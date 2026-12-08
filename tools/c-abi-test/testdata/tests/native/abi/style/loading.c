@@ -93,7 +93,7 @@ static void expect_style_edits_rejected(mln_map map) {
   );
   const mln_style_transition_options transition = {
     .size = sizeof(mln_style_transition_options),
-    .fields = MLN_STYLE_TRANSITION_OPTION_DELAY,
+    .fields = MLN_STYLE_TRANSITION_OPTION_DELAY_MS,
     .delay_ms = 10.0,
   };
   MLN_TEST_EXPECT_COMMAND_FAILED(

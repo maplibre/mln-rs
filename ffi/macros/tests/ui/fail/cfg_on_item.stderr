@@ -1,0 +1,11 @@
+error: the binding surface exists on every target: gate inside the body, and fail with `ErrorKind::Unsupported` where it can't work
+  --> tests/ui/fail/cfg_on_item.rs:14:5
+   |
+14 |     #[cfg(unix)]
+   |     ^^^^^^^^^^^^
+
+error: the binding surface exists on every target: gate inside the body, and fail with `ErrorKind::Unsupported` where it can't work
+  --> tests/ui/fail/cfg_on_item.rs:16:5
+   |
+16 |     #[cfg(not(unix))]
+   |     ^^^^^^^^^^^^^^^^^

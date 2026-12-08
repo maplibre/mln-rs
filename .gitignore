@@ -7,7 +7,26 @@ __pycache__/
 !.vscode/settings.json
 !.vscode/extensions.json
 rustc-ice-*.txt
+# Zig's build cache and output, such as bindings/zig's.
+.zig-cache/
+zig-out/
 # The style spec's tests, which mise deps downloads (.config/mise/config.toml).
 /tools/render-test/testdata/style-spec/
 /tools/expression-test/testdata/style-spec/
 /tools/render-test/testdata/.style-spec.lock/
+# The Python binding's generated modules and environment (bindings/python).
+/bindings/python/python/
+/bindings/python/.venv/
+/bindings/python/.pytest_cache/
+# The Go binding's generated sources, which `go generate` writes
+# (bindings/go).
+/bindings/go/mln/*_gen.go
+# The .NET binding's build output, and the source that it generates into obj/
+# (bindings/dotnet).
+/bindings/dotnet/**/bin/
+/bindings/dotnet/**/obj/
+# The .NET examples' build output (examples/wpf, examples/dotnet-snapshot).
+/examples/wpf/bin/
+/examples/wpf/obj/
+/examples/dotnet-snapshot/bin/
+/examples/dotnet-snapshot/obj/

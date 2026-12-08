@@ -1,0 +1,5 @@
+error: only a list field holds its items inline, up to a `capacity`
+  --> tests/ui/fail/capacity_on_scalar.rs:17:22
+   |
+17 |     #[ffi(capacity = MAX_LEVELS)]
+   |                      ^^^^^^^^^^
