@@ -159,16 +159,17 @@ impl<K: TestTilesetKind> TestTilesetOrigin<K> {
         tile.request = Some(request);
     }
 
-    /// Delivers what `res` brought: a 404 is a missing raster tile and an
-    /// empty vector tile, a sparse tileset's empty tiles are missing.
+    /// Delivers what `res` brought: a 404 is a missing tile of a sparse
+    /// tileset, drawn from an ancestor within its reach, and any other
+    /// tile's 404 or response without content is an empty tile.
     fn deliver(&self, res: &Response, cx: &mut LoadContext<'_, '_, Self>) {
         let sparse = self.tileset.as_ref().is_some_and(|tileset| tileset.sparse);
         let not_found = res.tile_not_found || res.error.as_ref().is_some_and(|e| e.reason == Reason::NotFound);
-        let empty = res.no_content || not_found;
-        if empty && (sparse || (not_found && !K::VECTOR)) {
-            cx.missing();
+        if not_found && sparse {
+            cx.missing_down_to(cx.id().canonical.z.saturating_sub(Tileset::SPARSE_REACH));
             return;
         }
+        let empty = res.no_content || not_found;
         let data = if empty { None } else { res.data.clone() };
         if K::VECTOR {
             cx.deliver_of::<GeometryTiles>(data.map(|data| TileData::Mvt(MvtTile::new(data))));

@@ -44,8 +44,8 @@ pub struct Response {
     /// Why the request failed; `None` when it succeeded.
     pub error: Option<Box<ResourceError>>,
 
-    /// The response has no body: a 204 No Content, or a 404 Not Found for a
-    /// tile.
+    /// The response has no body: a 204 No Content, or a tile the tileset
+    /// doesn't have.
     pub no_content: bool,
 
     /// A 304 Not Modified: the requester's copy is still current.
@@ -56,9 +56,9 @@ pub struct Response {
     /// already.
     pub prior: bool,
 
-    /// Set, with `no_content`, for a 404 Not Found for a tile, which the
-    /// tileset doesn't have, so a tile loader can tell it apart from a tile
-    /// with nothing in it.
+    /// Set, with `no_content`, for a tile the tileset doesn't have: a 404
+    /// Not Found for a tile, or a tile that an archive leaves out. A tile
+    /// loader tells it apart from a tile with nothing in it.
     pub tile_not_found: bool,
 
     /// The body, except for an error, a 304 or no content.
@@ -78,6 +78,12 @@ impl Response {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The answer for a tile that the tileset doesn't have.
+    #[must_use]
+    pub fn absent_tile() -> Self {
+        Response { no_content: true, tile_not_found: true, ..Self::default() }
     }
 }
 

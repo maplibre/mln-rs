@@ -2,6 +2,7 @@
 // which it keeps requesting.
 
 use std::collections::BTreeSet;
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -9,6 +10,7 @@ use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::size::Size;
 use mln_style::tileset::PartialTileset;
 use parking_lot::Mutex;
+use rstest::rstest;
 
 use super::{PendingTileSource, SourceTest, Tiled, tiles_tileset};
 use crate::camera::{CameraOptions, ViewProjection};
@@ -267,18 +269,30 @@ fn raster_dem_sources_request_the_tiles_of_the_rounded_zoom() {
     assert!(zooms.iter().all(|&z| z == 5), "{zooms:?}");
 }
 
-/// A source's maximum overscale factor stops the search for parents to
-/// stand in for missing tiles that many zoom levels up.
-#[test]
-fn the_max_overscale_factor_stops_the_parents_a_source_requests() {
+/// A tile that a sparse tileset doesn't have looks for an ancestor to draw
+/// in its place up to ten zoom levels up, and neither below the tileset's
+/// minimum zoom nor further up than the source's maximum overscale factor.
+/// A tileset that isn't sparse draws such a tile empty, and looks for none.
+#[rstest]
+#[case::ten_levels_up(true, 0, None, 4..=14)]
+#[case::down_to_the_minimum_zoom(true, 8, None, 8..=14)]
+#[case::up_to_a_nearer_max_overscale_factor(true, 0, Some(3), 11..=14)]
+#[case::ten_levels_up_within_a_further_max_overscale_factor(true, 0, Some(12), 4..=14)]
+#[case::none_unless_sparse(false, 0, None, 14..=14)]
+fn the_parents_a_source_requests_for_a_tile_the_tileset_doesnt_have(
+    #[case] sparse: bool,
+    #[case] min_zoom: u8,
+    #[case] max_overscale_factor: Option<u8>,
+    #[case] requested: RangeInclusive<i8>,
+) {
     let mut test = SourceTest::new();
-    test.look_at(LatLng::default(), 8.0);
-    // The tileset has no tiles, so the source requests parents in their place.
+    test.look_at(LatLng::default(), 14.0);
     let (file_source, zooms) = recording_source(&test, |_| empty_response(true));
     let layers = Tiled::Raster.layers();
-    let source = Tiled::Raster.source(tiles_tileset());
+    let source =
+        Tiled::Raster.source(PartialTileset { min_zoom: Some(min_zoom), sparse: Some(sparse), ..tiles_tileset() });
     let mut common = *source.common();
-    common.max_overscale_factor = Some(3);
+    common.max_overscale_factor = max_overscale_factor;
     let source = source.with_common(common);
     let mut store = test.store();
     let mut render_source = crate::tests::create_render_source(&source, &mut store);
@@ -295,7 +309,7 @@ fn the_max_overscale_factor_stops_the_parents_a_source_requests() {
         render_source.is_loaded(store)
     });
 
-    assert_eq!(BTreeSet::from([5, 6, 7, 8]), zooms.lock().iter().copied().collect());
+    assert_eq!(requested.collect::<BTreeSet<_>>(), zooms.lock().iter().copied().collect());
 }
 
 /// A raster-dem source seen past its maxzoom draws its deepest tiles

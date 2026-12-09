@@ -24,6 +24,9 @@ pub(crate) trait RenderablesContext {
     fn is_renderable(&self, tile: &OverscaledTileID) -> bool;
     fn has_tried_cache(&self, tile: &OverscaledTileID) -> bool;
     fn is_loaded(&self, tile: &OverscaledTileID) -> bool;
+    /// The lowest zoom level of a parent that may stand in for the tile,
+    /// which its source said it doesn't have; `None` doesn't limit it.
+    fn lowest_stand_in(&self, tile: &OverscaledTileID) -> Option<u8>;
 }
 
 /// A `PrefetchedTileMap` entry: a tile's id, and its key in the storage.
@@ -69,10 +72,15 @@ pub(crate) fn update_renderables<C: RenderablesContext>(
             // The tile isn't loaded yet, but retain it anyway because it's an
             // ideal tile.
             ctx.retain_tile(&ideal_tile, TileNecessity::Required);
+            // A tile its source doesn't have, which only parents from a zoom
+            // level up may stand in for, takes no children in its place.
+            let lowest_stand_in = ctx.lowest_stand_in(&ideal_tile);
             covered = true;
             parent_or_child_tile_found = false;
             overscaled_z = i32::from(ideal_data_tile_id.overscaled_z) + 1;
-            if overscaled_z > i32::from(zoom_range.max) {
+            if lowest_stand_in.is_some() {
+                covered = false;
+            } else if overscaled_z > i32::from(zoom_range.max) {
                 // We're looking for an overzoomed child tile.
                 let child_data_tile_id = ideal_data_tile_id.scaled_to(overscaled_z as u8);
                 let tile = ctx.existing_tile(&child_data_tile_id);
@@ -109,7 +117,8 @@ pub(crate) fn update_renderables<C: RenderablesContext>(
                 // We couldn't find child tiles that entirely cover the ideal
                 // tile.
                 overscaled_z = i32::from(ideal_data_tile_id.overscaled_z) - 1;
-                while overscaled_z >= i32::from(zoom_range.min) {
+                let lowest_parent_z = lowest_stand_in.map_or(0, i32::from);
+                while overscaled_z >= i32::from(zoom_range.min).max(lowest_parent_z) {
                     let parent_data_tile_id = ideal_data_tile_id.scaled_to(overscaled_z as u8);
 
                     // Request / render parent tile only if it's overscale
@@ -162,7 +171,7 @@ pub(crate) fn update_renderables<C: RenderablesContext>(
                     overscaled_z -= 1;
                 }
 
-                if !parent_or_child_tile_found {
+                if !parent_or_child_tile_found && lowest_stand_in.is_none() {
                     // Reuse prefetched tiles in order to avoid empty screen
                     for (prefetched_data_tile_id, prefetched_tile) in ctx.prefetched_tiles() {
                         let prefetched_render_tile_id = prefetched_data_tile_id.to_unwrapped();

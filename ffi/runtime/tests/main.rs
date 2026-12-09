@@ -9,8 +9,7 @@ mod devices;
 // Continuous maps that the tests draw as a display does, on a held clock.
 mod display;
 mod driver;
-// The tiles of a sparse source that are empty or that its tileset doesn't
-// have.
+// The tiles of a source that are empty or that its tileset doesn't have.
 mod empty_tiles;
 mod events;
 mod exported;

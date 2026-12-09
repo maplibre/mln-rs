@@ -11,6 +11,9 @@ enum State {
     Tried,
     /// Nothing to show; loaded, so the network has nothing for it either.
     Loaded,
+    /// Loaded, and the source doesn't have it: only a parent from this zoom
+    /// level up stands in for it.
+    Missing(u8),
     /// Ready to render.
     Ready,
 }
@@ -61,7 +64,14 @@ impl RenderablesContext for Tiles {
     }
 
     fn is_loaded(&self, tile: &OverscaledTileID) -> bool {
-        matches!(self.tiles[tile], State::Loaded | State::Ready)
+        matches!(self.tiles[tile], State::Loaded | State::Missing(_) | State::Ready)
+    }
+
+    fn lowest_stand_in(&self, tile: &OverscaledTileID) -> Option<u8> {
+        match self.tiles[tile] {
+            State::Missing(zoom) => Some(zoom),
+            _ => None,
+        }
     }
 }
 
@@ -112,7 +122,8 @@ impl Default for Case {
 /// required, and what's ready of its children, or else of its nearest
 /// parent, renders in its place, retained as optional; a missing parent is
 /// created once the tile below it tried the cache, and is required once
-/// that tile loaded without data.
+/// that tile loaded without data. Only a parent stands in for a tile its
+/// source doesn't have, from the zoom level its source allows.
 #[test]
 fn renderables_stand_in_for_the_ideal_tiles_that_arent_ready() {
     use State::*;
@@ -297,6 +308,43 @@ fn renderables_stand_in_for_the_ideal_tiles_that_arent_ready() {
             required: vec![t(4, 0, 0)],
             optional: vec![t(0, 0, 0)],
             created: vec![t(4, 0, 0)],
+            ..Case::default()
+        },
+        Case {
+            what: "a missing tile's parents stop at its lowest stand-in",
+            ideal: vec![t(6, 0, 0)],
+            stored: vec![(t(6, 0, 0), Missing(4)), (t(5, 0, 0), Loaded), (t(4, 0, 0), Loaded), (t(3, 0, 0), Ready)],
+            required: vec![t(6, 0, 0), t(5, 0, 0), t(4, 0, 0)],
+            ..Case::default()
+        },
+        Case {
+            what: "a missing tile's parent rather than its children",
+            ideal: vec![t(6, 0, 0)],
+            stored: vec![
+                (t(6, 0, 0), Missing(4)),
+                (t(7, 0, 0), Ready),
+                (t(7, 1, 0), Ready),
+                (t(7, 0, 1), Ready),
+                (t(7, 1, 1), Ready),
+                (t(5, 0, 0), Ready),
+            ],
+            rendered: vec![t(5, 0, 0)],
+            required: vec![t(6, 0, 0), t(5, 0, 0)],
+            ..Case::default()
+        },
+        Case {
+            what: "no children of a missing tile without a parent in reach",
+            ideal: vec![t(6, 0, 0)],
+            stored: vec![(t(6, 0, 0), Missing(6)), (t(7, 0, 0), Ready)],
+            required: vec![t(6, 0, 0)],
+            ..Case::default()
+        },
+        Case {
+            what: "a missing tile's parent at its lowest stand-in",
+            ideal: vec![t(6, 0, 0)],
+            stored: vec![(t(6, 0, 0), Missing(3)), (t(5, 0, 0), Loaded), (t(4, 0, 0), Loaded), (t(3, 0, 0), Ready)],
+            rendered: vec![t(3, 0, 0)],
+            required: vec![t(6, 0, 0), t(5, 0, 0), t(4, 0, 0), t(3, 0, 0)],
             ..Case::default()
         },
         Case {

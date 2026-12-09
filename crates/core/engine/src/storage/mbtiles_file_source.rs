@@ -179,8 +179,9 @@ impl Databases {
         let sql =
             format!("SELECT tile_data FROM tiles where zoom_level = {z} AND tile_column = {x} AND tile_row = {y}");
 
-        let mut response = Response::new();
-        response.no_content = true;
+        // Without a row, the archive leaves the tile out; a row without data
+        // is an empty tile.
+        let mut response = Response::absent_tile();
 
         let mut db_cache = self.db_cache.lock();
         if !db_cache.contains_key(&path) {
@@ -191,6 +192,7 @@ impl Databases {
         let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
         let mut rows = stmt.query([]).map_err(|e| e.to_string())?;
         while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            response.tile_not_found = false;
             let data = row.get_ref(0).and_then(|value| Ok(value.as_bytes_or_null()?)).map_err(|e| e.to_string())?;
             if let Some(data) = data {
                 let mut data = data.to_vec();

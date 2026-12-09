@@ -97,6 +97,7 @@ mln_runtime = { package = "mln-rs-runtime", path = ".", default-features = false
   "testing",
 ] }
 pollster.workspace = true
+rstest.workspace = true
 tracing-subscriber.workspace = true
 
 # The Metal lent-command test's shader source strings.

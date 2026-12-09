@@ -194,9 +194,9 @@ fn releases_tiles_outside_zoom_range(source: &str, layer: &str, keeper: &str) {
             } else if tile.z == 15 && (tile.x == 16383 || tile.x == 16384) && (tile.y == 16383 || tile.y == 16384) {
                 Response { data: Some(Arc::clone(&large_tile)), ..Response::default() }
             } else {
-                // The tileset has no other tiles (HTTP 404), so a parent is
-                // drawn in their place. An empty raster tile (HTTP 204)
-                // would draw nothing.
+                // The sparse tileset has no other tiles (HTTP 404), so a
+                // parent is drawn in their place. An empty raster tile (HTTP
+                // 204) would draw nothing.
                 Response { no_content: true, tile_not_found: true, ..Response::default() }
             }
         }
@@ -206,7 +206,7 @@ fn releases_tiles_outside_zoom_range(source: &str, layer: &str, keeper: &str) {
     let source_json = if source == "geojson" {
         format!(r#"{{"type":"geojson","data":{}}}"#, features())
     } else {
-        format!(r#"{{"type":"{source}","tiles":["https://example.com/{{z}}/{{x}}/{{y}}.png"]}}"#)
+        format!(r#"{{"type":"{source}","sparse":true,"tiles":["https://example.com/{{z}}/{{x}}/{{y}}.png"]}}"#)
     };
     let layer_json =
         |id: &str, zoom: &str, json: &str| format!(r#"{{"id":"{id}","source":"data",{zoom},{}"#, &json[1..]);

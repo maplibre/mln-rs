@@ -513,6 +513,11 @@ impl RenderablesContext for CoverContext<'_, '_, '_> {
     fn is_loaded(&self, key: &OverscaledTileID) -> bool {
         self.tile(key).is_some_and(Tile::is_settled)
     }
+
+    fn lowest_stand_in(&self, key: &OverscaledTileID) -> Option<u8> {
+        let tile = self.tile(key)?;
+        tile.load.lowest_stand_in
+    }
 }
 
 impl SourceTiles {
@@ -1137,8 +1142,23 @@ impl SourceTiles {
         }
 
         if self.info.kind != SourceKind::Geometry {
-            let renderables: Vec<(UnwrappedTileID, bool)> =
-                self.rendered.iter().map(|(id, entry)| (*id, entry.needs_rendering)).collect();
+            // A tile that is there with nothing in it covers its area as one
+            // that draws does, so that a tile below it doesn't draw there,
+            // unless it fades out to that tile or the view left it.
+            let renderables: Vec<(UnwrappedTileID, bool)> = self
+                .rendered
+                .iter()
+                .map(|(id, entry)| {
+                    let shown = !entry.is_held() && entry.fade.is_none_or(|fade| fade.fade_in);
+                    let empty = shown
+                        && self
+                            .tiles
+                            .get(&entry.key)
+                            .and_then(|slot| slot.tile.contents())
+                            .is_some_and(|contents| matches!(contents, Contents::Empty));
+                    (*id, entry.needs_rendering || empty)
+                })
+                .collect();
             let masks = update_tile_masks(&renderables);
             let SourceTiles { tiles, rendered, masked, masked_before, .. } = self;
             std::mem::swap(masked, masked_before);

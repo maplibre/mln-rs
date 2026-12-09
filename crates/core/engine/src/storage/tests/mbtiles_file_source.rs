@@ -92,14 +92,36 @@ fn bad_metadata_gives_way_to_the_tiles() {
     assert_eq!(None, tilejson.get("bounds"));
 }
 
+/// A tile's data; a tile that the archive leaves out, such as one past its
+/// zooms, is one the tileset doesn't have.
 #[test]
-fn a_tile_answers_with_its_data_or_no_content() {
+fn a_tile_answers_with_its_data_or_as_not_found() {
     let fs = mbtiles_file_source();
     let res = answer(&fs, &tile("geography-class-png.mbtiles", 0));
-    assert!(res.error.is_none() && res.data.is_some() && !res.no_content);
-    // Past the archive's zooms.
+    assert!(res.error.is_none() && res.data.is_some() && !res.no_content && !res.tile_not_found);
     let res = answer(&fs, &tile("geography-class-png.mbtiles", 4));
-    assert!(res.error.is_none() && res.data.is_none() && res.no_content);
+    assert!(res.error.is_none() && res.data.is_none() && res.no_content && res.tile_not_found);
+}
+
+/// A tile whose row has no data is in the tileset, with nothing in it.
+#[test]
+fn a_tile_without_data_is_empty() {
+    let (_path, url) = database(
+        "CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB); INSERT \
+         INTO tiles VALUES (0, 0, 0, NULL);",
+    );
+    let resource = Resource::tile(
+        &format!("{url}?file={{z}}/{{x}}/{{y}}.png"),
+        1.0,
+        0,
+        0,
+        0,
+        Scheme::Xyz,
+        TileFormat::Image,
+        LoadingMethod::All,
+    );
+    let res = answer(&mbtiles_file_source(), &resource);
+    assert!(res.error.is_none() && res.data.is_none() && res.no_content && !res.tile_not_found, "{res:?}");
 }
 
 #[test]
