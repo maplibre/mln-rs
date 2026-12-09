@@ -1011,8 +1011,7 @@ impl<L: Layer> Hosted<L> {
             && self.draws.is_started()
             && !self.draws.has_targets()
             && !self.draws.lends_any()
-            && !self.base.evaluation.needs_repaint
-            && self.base.evaluation.repaint_at.is_none()
+            && self.base.evaluation.repaint == Repaint::Idle
             && !self.base.evaluation.reads_collision_shapes;
 
         if self.values.evaluated.render_passes.is_empty() {
