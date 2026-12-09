@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use etagere::{AllocId, BucketedAtlasAllocator, size2};
+use etagere::{AllocId, BucketedAtlasAllocator, Size as AtlasSize, size2};
 use mln_engine::draw::{Resources, Texture};
 use mln_engine::image::ImageStore;
 use mln_engine::text::atlas::{ImagePosition, RectU16};
@@ -147,10 +147,9 @@ impl PatternAtlas {
         Size::new(size.width as u32, size.height as u32)
     }
 
-    /// Allocates a `width` × `height` bin, growing the atlas until it fits:
-    /// each step doubles the shorter side (the width when they're equal),
-    /// or grows a side the bin is longer than to twice the bin's. The bin is
-    /// at the corner of its allocation, which can be larger.
+    /// Allocates a `width` × `height` bin, growing the atlas ([`grown`])
+    /// until it fits. The bin is at the corner of its allocation, which can
+    /// be larger.
     fn allocate(&mut self, width: u16, height: u16) -> Option<(AllocId, RectU16)> {
         let (w, h) = (i32::from(width), i32::from(height));
         loop {
@@ -158,18 +157,7 @@ impl PatternAtlas {
                 let min = allocation.rectangle.min;
                 return Some((allocation.id, RectU16 { x: min.x as u16, y: min.y as u16, w: width, h: height }));
             }
-            let size = self.allocator.size();
-            let mut grown = size;
-            if size.width <= size.height || w > size.width {
-                grown.width = w.max(size.width) * 2;
-            }
-            if size.height < size.width || h > size.height {
-                grown.height = h.max(size.height) * 2;
-            }
-            if grown.width >= i32::from(u16::MAX) || grown.height >= i32::from(u16::MAX) {
-                return None;
-            }
-            self.allocator.grow(grown);
+            self.allocator.grow(grown(self.allocator.size(), w, h)?);
         }
     }
 
@@ -203,6 +191,21 @@ impl PatternAtlas {
     pub(crate) fn atlas_image(&self) -> &PremultipliedImage {
         &self.atlas_image
     }
+}
+
+/// The size that an atlas of `size` grows to when a `w` × `h` bin doesn't
+/// fit in it: twice as long on its shorter side (the width when they're
+/// equal), and twice as long as the bin on a side the bin is longer than.
+/// `None` when a side would reach `u16::MAX`.
+fn grown(size: AtlasSize, w: i32, h: i32) -> Option<AtlasSize> {
+    let mut grown = size;
+    if size.width <= size.height || w > size.width {
+        grown.width = w.max(size.width) * 2;
+    }
+    if size.height < size.width || h > size.height {
+        grown.height = h.max(size.height) * 2;
+    }
+    (grown.width < i32::from(u16::MAX) && grown.height < i32::from(u16::MAX)).then_some(grown)
 }
 
 #[cfg(test)]
@@ -283,3 +286,7 @@ mod tests {
         assert_eq!(atlas.pattern("wide"), Some(wide));
     }
 }
+
+#[cfg(kani)]
+#[path = "pattern_atlas_proof.rs"]
+mod proofs;
