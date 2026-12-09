@@ -57,12 +57,12 @@ fn covering_zoom_range(
     tile_size: u16,
     zoom_range: Range<u8>,
 ) -> Range<u8> {
-    let min_z = covering_zoom_level(definition.min_zoom(), round_zoom, tile_size).max(i32::from(zoom_range.min));
-    let max_z = covering_zoom_level(definition.max_zoom(), round_zoom, tile_size).min(i32::from(zoom_range.max));
-
-    debug_assert!((0..i32::from(u8::MAX)).contains(&min_z));
-    debug_assert!((0..i32::from(u8::MAX)).contains(&max_z));
-    Range::new(min_z as u8, max_z as u8)
+    // Tiles larger than 512 px cover a view at zoom 0 from a zoom below 0,
+    // where the map shows zoom 0's tiles.
+    let covering = |zoom| covering_zoom_level(zoom, round_zoom, tile_size).clamp(0, i32::from(u8::MAX)) as u8;
+    let min_z = covering(definition.min_zoom()).max(zoom_range.min);
+    let max_z = covering(definition.max_zoom()).min(zoom_range.max);
+    Range::new(min_z, max_z)
 }
 
 /// Where a region lies in the world square of a registered projection.
