@@ -27,6 +27,68 @@ fn the_reflected_pipelines_buffers_have_strides_of_a_multiple_of_4_bytes() {
     }
 }
 
+/// A shader's first pipeline gives it the table of what it reads, whatever
+/// the pipeline draws into and writes: the table of each is the one of the
+/// pipeline that [`MetalGpu::reflect`] makes for bindings made first.
+#[test]
+fn a_shaders_table_is_the_same_from_each_of_its_pipelines() {
+    use mln_builtins::shaders::{every_program, projection_variants};
+    use mln_gfx::shaders::program::{GLOBE_DEFINE, TERRAIN_DEFINE};
+
+    let device = Device::new(None).expect("Metal device");
+    let mut gpu = MetalGpu::new(&device);
+    let unblended = FixedState {
+        primitive: DrawModeType::Triangles,
+        cull: CullFaceMode::disabled(),
+        blend: BlendFunction::Replace,
+        color_mask: Mask { r: true, g: true, b: true, a: true },
+        depth: DepthState { compare: CompareFunction::Always, write: false },
+        stencil: StencilState::from(&StencilMode::disabled()),
+    };
+    let depth_stencil = Some(TextureFormat::Depth32FloatStencil8);
+    let pipelines = [
+        (
+            "no color target",
+            FixedState { depth: DepthState { compare: CompareFunction::Less, write: true }, ..unblended },
+            TargetFormats { color: None, depth_stencil },
+        ),
+        (
+            "no color writes",
+            FixedState { color_mask: Mask { r: false, g: false, b: false, a: false }, ..unblended },
+            TargetFormats { color: Some(TextureFormat::Rgba8Unorm), depth_stencil },
+        ),
+        ("one channel", unblended, TargetFormats { color: Some(TextureFormat::R8Unorm), depth_stencil: None }),
+    ];
+    for program in every_program().filter(|program| program.sources.msl.is_some()) {
+        let layouts = reflection_layouts(program);
+        let uniforms: Vec<String> =
+            program.properties.iter().map(|property| format!("HAS_UNIFORM_u_{}", property.name)).collect();
+        for &projection in projection_variants(program) {
+            let mut defines = vec!["DEVICE_PIXEL_RATIO=1.0".to_owned()];
+            if projection.is_globe() {
+                defines.push(GLOBE_DEFINE.to_owned());
+            }
+            if projection.stands() {
+                defines.push(TERRAIN_DEFINE.to_owned());
+            }
+            for key in
+                [ShaderKey::new(program, defines.clone()), ShaderKey::new(program, [&defines[..], &uniforms].concat())]
+            {
+                let shader = gpu.create_shader(&key).expect("the shader");
+                gpu.reflect(shader).expect("the reflection");
+                let reflected =
+                    gpu.shaders.get_mut(shader).and_then(|shader| shader.table.take()).expect("the reflected table");
+                for (pipeline, state, targets) in &pipelines {
+                    let desc = PipelineDesc { shader, vertex_buffers: &layouts, state: *state, targets: *targets };
+                    autoreleasepool(|_| gpu.make_pipeline(&desc)).expect("the pipeline");
+                    let table = gpu.shaders.get_mut(shader).and_then(|shader| shader.table.take());
+                    assert_eq!(table.as_ref(), Some(&reflected), "{key:?}, {pipeline}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn argument_fallback_triggers_only_when_every_binding_is_unused() {
     let buffer = |index, used| Reflected {

@@ -129,6 +129,7 @@ struct Shader {
 
 /// Where a shader's functions read what they read, and what the checks
 /// read of it.
+#[cfg_attr(test, derive(Debug, PartialEq))]
 struct ShaderTable {
     bindings: Vec<Binding>,
     reads: Vec<ShaderBinding>,
@@ -136,6 +137,7 @@ struct ShaderTable {
 
 /// What a shader reads from its bindings.
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 enum Resource {
     /// `globalIndex`, set with `setVertexBytes`.
     GlobalIndex,
@@ -149,6 +151,7 @@ enum Resource {
 
 /// A resource that a pipeline's shader reads at argument table index
 /// `index` of its vertex stage, its fragment stage or both.
+#[cfg_attr(test, derive(Debug, PartialEq))]
 struct Binding {
     resource: Resource,
     index: usize,
@@ -845,7 +848,8 @@ impl MetalGpu {
     /// Gives `shader` its table of what its functions read, if no pipeline
     /// of them has yet, by reflecting a pipeline of one of each of its
     /// attributes in a buffer of its own, drawing into an `Rgba8Unorm`
-    /// attachment.
+    /// attachment. That pipeline is compiled only for its reflection, so
+    /// bindings made after the shader's first pipeline skip it.
     fn reflect(&mut self, shader: ShaderId) -> Result<(), GpuError> {
         let entry = self.shaders.get(shader).ok_or(GpuError::UnknownId("shader"))?;
         if entry.table.is_some() {
