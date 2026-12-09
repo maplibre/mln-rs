@@ -1649,7 +1649,10 @@ impl ResourcesBackend for EngineResources<'_, '_> {
         let mut shader = self.inner.shader_key(program, uniforms, variant);
         for &define in desc.extra_defines {
             if !define.is_empty() {
-                shader = shader.with_define(define);
+                let (name, value) = define.split_once('=').unwrap_or((define, ""));
+                shader = shader
+                    .with_named_define(name, value)
+                    .map_err(|error| PluginError::invalid_argument(format!("mesh_desc.extra_defines: {error}")))?;
             }
         }
 

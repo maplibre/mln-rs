@@ -40,7 +40,10 @@ use crate::depth_mode::DepthMode;
 use crate::gfx_types::{AttributeDataType, DrawModeType};
 use crate::log_target;
 use crate::shaders::bindings::{BufferBinding, TextureSlot};
-use crate::shaders::program::{Attribute, Program, TERRAIN_DEFINE, Variants};
+use crate::shaders::program::{
+    Attribute, CLIP_LAYER_DEPTH_DEFINE, GLOBE_DEFINE, PIXEL_RATIO_DEFINE, Program, TERRAIN_DEFINE,
+    UNIFORM_DEFINE_PREFIX, Variants,
+};
 use crate::size::Size;
 use crate::stencil_mode::{StencilMode, Test};
 use crate::texture2d::SamplerState;
@@ -341,6 +344,14 @@ pub struct ShaderKey {
     defines: Arc<[String]>,
 }
 
+/// Why [`ShaderKey::with_named_define`] refused a define.
+#[derive(Debug, thiserror::Error)]
+#[error("invalid define {name:?}: {reason}")]
+pub struct InvalidDefine {
+    name: String,
+    reason: &'static str,
+}
+
 impl ShaderKey {
     /// `program` with `defines`, in any order and with repeats: names such
     /// as `PROJECTION_GLOBE` or `HAS_UNIFORM_u_color`, or `NAME=value` for
@@ -363,6 +374,28 @@ impl ShaderKey {
     #[must_use]
     pub fn with_define(&self, define: &str) -> ShaderKey {
         ShaderKey::new(self.program, self.defines.iter().cloned().chain([define.to_owned()]))
+    }
+
+    /// The variant with the define `name` of `value` (`""` for none) too,
+    /// one that none of the engine's defines name, for a program made at
+    /// run time.
+    pub fn with_named_define(&self, name: &str, value: &str) -> Result<ShaderKey, InvalidDefine> {
+        let invalid = |reason| InvalidDefine { name: name.to_owned(), reason };
+        let identifier = name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            && name.bytes().next().is_some_and(|byte| !byte.is_ascii_digit());
+        if !identifier {
+            return Err(invalid("not an identifier"));
+        }
+        if [GLOBE_DEFINE, TERRAIN_DEFINE, CLIP_LAYER_DEPTH_DEFINE, PIXEL_RATIO_DEFINE].contains(&name)
+            || name.starts_with(UNIFORM_DEFINE_PREFIX)
+        {
+            return Err(invalid("the engine sets it"));
+        }
+        if value.contains(['\n', '\r']) {
+            return Err(invalid("its value spans lines"));
+        }
+        let define = if value.is_empty() { name.to_owned() } else { format!("{name}={value}") };
+        Ok(ShaderKey::new(self.program, self.defines.iter().cloned().chain([define])))
     }
 
     #[must_use]
@@ -1046,6 +1079,32 @@ mod tests {
         assert_eq!(key(&["B", "A"]).defines(), ["A", "B"]);
         assert_ne!(key(&["A"]), ShaderKey::new(&B, ["A".to_owned()]));
         assert_eq!(key(&["B=2.0", "A"]).define_values().collect::<Vec<_>>(), [("A", ""), ("B", "2.0")]);
+    }
+
+    #[test]
+    fn a_named_define_is_added_with_its_value() {
+        let key = ShaderKey::new(&A, []).with_named_define("FOO", "1").and_then(|key| key.with_named_define("BAR", ""));
+        let key = key.expect("valid defines");
+        assert_eq!(key.define_values().collect::<Vec<_>>(), [("BAR", ""), ("FOO", "1")]);
+    }
+
+    #[test]
+    fn a_named_define_must_not_alias_the_keys_own() {
+        let cases = [
+            ("TERRAIN", ""),
+            ("PROJECTION_GLOBE", ""),
+            ("CLIP_LAYER_DEPTH", ""),
+            ("DEVICE_PIXEL_RATIO", "3.0"),
+            ("HAS_UNIFORM_u_color", ""),
+            ("", ""),
+            ("FOO BAR", ""),
+            ("FOO=1", ""),
+            ("1FOO", ""),
+            ("FOO", "1\n#define TERRAIN"),
+        ];
+        for (name, value) in cases {
+            assert!(ShaderKey::new(&A, []).with_named_define(name, value).is_err(), "{name:?} = {value:?}");
+        }
     }
 
     #[test]

@@ -462,6 +462,14 @@ impl PropertySet {
 pub const GLOBE_DEFINE: &str = "PROJECTION_GLOBE";
 /// The define that compiles a program's variants that stand on terrain.
 pub const TERRAIN_DEFINE: &str = "TERRAIN";
+/// The define that compiles a program's 2D variants that apply the layer's
+/// depth ([`clip_layer_depth`](Program::clip_layer_depth)).
+pub const CLIP_LAYER_DEPTH_DEFINE: &str = "CLIP_LAYER_DEPTH";
+/// The define that holds the pixel ratio ([`ProgramParameters`]).
+pub const PIXEL_RATIO_DEFINE: &str = "DEVICE_PIXEL_RATIO";
+/// The start of the define that has a variant read the property named by
+/// the rest from its uniform.
+pub const UNIFORM_DEFINE_PREFIX: &str = "HAS_UNIFORM_u_";
 
 impl Program {
     /// The location of the attribute `name`: its index in
