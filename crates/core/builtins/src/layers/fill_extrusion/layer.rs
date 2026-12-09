@@ -67,6 +67,7 @@ use crate::layers::fill_extrusion::bucket::{
 use crate::layers::fill_extrusion::elevation::ELEVATION_COLOR_DEFINE;
 use crate::layers::fill_extrusion::programs;
 use crate::layers::fill_extrusion::ubo::{FillExtrusionDrawableUBO, FillExtrusionPropsUBO, FillExtrusionTilePropsUBO};
+use crate::layers::pattern::PatternOrigin;
 use crate::layers::pattern_layout::PatternLayout;
 use crate::layers::quads::{pulled_quads_ranges, quads_ranges};
 use crate::layers::segments::SegmentBase;
@@ -863,12 +864,7 @@ impl ExtrusionTileUniforms<'_> {
 
         let int_zoom = state.integer_zoom();
         let tile_ratio = 1.0f32 / tile_id.pixels_to_tile_units(1.0, f32::from(int_zoom));
-        let zoom_scale = mln_engine::camera::zoom_scale(f64::from(tile_id.canonical.z));
-        let nearest_zoom_scale = mln_engine::camera::zoom_scale(f64::from(int_zoom) - f64::from(tile_id.canonical.z));
-        let tile_size_at_nearest_zoom = (TILE_SIZE_D * nearest_zoom_scale).floor();
-        let pixel_x = (tile_size_at_nearest_zoom
-            * (f64::from(tile_id.canonical.x) + f64::from(tile_id.wrap) * zoom_scale)) as i32;
-        let pixel_y = (tile_size_at_nearest_zoom * f64::from(tile_id.canonical.y)) as i32;
+        let origin = PatternOrigin::of(&tile_id, int_zoom);
         let num_tiles = 2f64.powi(i32::from(tile_id.canonical.z));
         let height_factor = (-num_tiles / TILE_SIZE_D / 8.0) as f32;
 
@@ -881,8 +877,8 @@ impl ExtrusionTileUniforms<'_> {
         let pattern_t = binders.fill_extrusion_pattern.interpolation_factor(zoom).0;
         let drawable = FillExtrusionDrawableUBO {
             matrix: projection.fallback_matrix.as_mat4().to_cols_array(),
-            pixel_coord_upper: [(pixel_x >> 16) as f32, (pixel_y >> 16) as f32],
-            pixel_coord_lower: [(pixel_x & 0xFFFF) as f32, (pixel_y & 0xFFFF) as f32],
+            pixel_coord_upper: origin.upper,
+            pixel_coord_lower: origin.lower,
             height_factor,
             tile_ratio,
             base_t: binders.fill_extrusion_base.interpolation_factor(zoom),
