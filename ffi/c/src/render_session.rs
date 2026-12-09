@@ -156,7 +156,7 @@ impl AttachRequest {
         if self.driver == Driver::CallerThread { Ok(()) } else { Err(Error::new(ErrorKind::Unsupported, message)) }
     }
 
-    fn wakes(&self) -> [&Wake; 3] {
+    fn wakes(&self) -> [&Arc<Wake>; 3] {
         [&self.frame_wake, &self.redraw_wake, &self.driver_work_wake]
     }
 }
@@ -188,10 +188,7 @@ pub(crate) fn attach(
     };
     // Accepted first, so that a wake that the session runs as it starts
     // reaches the caller.
-    request.wakes().iter().for_each(|wake| wake.accept());
-    let revoke = |request: &Option<AttachRequest>| {
-        request.iter().flat_map(AttachRequest::wakes).for_each(Wake::revoke);
-    };
+    let mut claims = Some(request.wakes().map(Wake::claim_shared));
     let queued_wakes = [&request.frame_wake, &request.redraw_wake, &request.driver_work_wake].map(QueuedWake::new);
     let mut request = Some(request);
     let sent = map.map.attach_target_then(target, options, |id, completion| {
@@ -209,14 +206,22 @@ pub(crate) fn attach(
         if let Some(previous) = previous {
             mark_retiring_if_servicing(map_handle, previous.id);
         }
+        if let Some(claims) = claims.take() {
+            for claim in claims {
+                claim.commit();
+            }
+        }
         request = None;
         attached(completion);
         Ok(())
     });
-    sent.unwrap_or_else(|error| {
-        revoke(&request);
-        Err(error.into())
-    })
+    match sent {
+        Ok(result) => result,
+        Err(error) => {
+            drop(claims);
+            Err(error.into())
+        }
+    }
 }
 
 // MARK: - State

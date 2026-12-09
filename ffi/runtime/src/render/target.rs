@@ -115,18 +115,17 @@ impl RenderTarget {
     /// Validates and plans this FFI render target using `mln_engine`'s shared
     /// [`TargetPlan`](mln_engine::target::TargetPlan).
     pub(crate) fn plan(self, producer_sync_kinds: SyncKinds) -> Result<mln_engine::target::TargetPlan<Surface>, Error> {
-        match self {
-            RenderTarget::Offscreen { size, device } => mln_engine::MapTarget::Offscreen { size, device }.plan(),
-            RenderTarget::Surface { size, surface, device } => {
-                mln_engine::MapTarget::Surface { size, surface, device }.plan()
-            }
+        let target = match self {
+            RenderTarget::Offscreen { size, device } => mln_engine::MapTarget::Offscreen { size, device },
+            RenderTarget::Surface { size, surface, device } => mln_engine::MapTarget::Surface { size, surface, device },
             RenderTarget::Borrowed { size, ring, device } => {
-                mln_engine::target::TargetPlan::borrowed(size, ring, device, producer_sync_kinds)
+                mln_engine::MapTarget::Borrowed { size, ring, device, producer_sync_kinds }
             }
             RenderTarget::Exported { size, ring, device } => {
-                mln_engine::target::TargetPlan::exported(size, ring, device, producer_sync_kinds)
+                mln_engine::MapTarget::Exported { size, ring, device, producer_sync_kinds }
             }
-        }
+        };
+        target.plan()
     }
 }
 

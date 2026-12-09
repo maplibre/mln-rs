@@ -1,4 +1,4 @@
-use mln_engine::draw::projection::{TileTransform, tile_projection};
+use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
 use mln_engine::draw::{
     Composite, Depth, Draw, DrawRange, Draws, Group, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Resources,
     SubLayer, VertexAttribute, VertexBinding,
@@ -16,7 +16,6 @@ use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::shaders::program::Program;
 use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DepthMaskType, DrawMode};
 use mln_style::color::Color;
-use mln_style::constants::TILE_SIZE_D;
 use mln_style::expression::Dependency;
 use mln_style::layers::Fill;
 use mln_style::layers::fill_layer_properties::FillPaintProperties;
@@ -31,6 +30,7 @@ use crate::layers::fill::ubo::{
     FillDrawableUBO, FillEvaluatedPropsUBO, FillOutlineDrawableUBO, FillPatternDrawableUBO, FillPatternTilePropsUBO,
 };
 use crate::layers::fill_extrusion::bucket::tile_units_per_meter;
+use crate::layers::pattern::pattern_pixel_coord;
 use crate::layers::pattern_layout::{FillLayoutSpec, PatternLayout};
 use crate::layers::quads::{positions, pulled_quads_ranges};
 use crate::layers::segments::SegmentBase;
@@ -519,7 +519,7 @@ impl FillTileUniforms<'_, '_> {
         let corner_distance = (f64::from(evaluated.fill_rounded_corner_distance.uniform().max(0.0))
             * tile_units_per_meter(&tile_id.canonical)) as f32;
 
-        let projection = tile_projection(
+        let projection = tile_projection_ubo(
             &tile_id,
             frame,
             TileTransform {
@@ -528,8 +528,7 @@ impl FillTileUniforms<'_, '_> {
                 ..TileTransform::NONE
             },
         );
-        let matrix = projection.fallback_matrix.as_mat4().to_cols_array();
-        let projection = projection.ubo();
+        let matrix = projection.fallback_matrix;
 
         if !self.pattern {
             let blocks = if outline {
@@ -557,17 +556,11 @@ impl FillTileUniforms<'_, '_> {
         let state = frame.view;
         let int_zoom = state.integer_zoom();
         let tile_ratio = 1.0f32 / tile_id.pixels_to_tile_units(1.0, f32::from(int_zoom));
-        let tile_size_at_nearest_zoom =
-            (TILE_SIZE_D * mln_engine::camera::zoom_scale(f64::from(int_zoom) - f64::from(tile_id.canonical.z))) as i32;
-        let pixel_x = (f64::from(tile_size_at_nearest_zoom)
-            * (f64::from(tile_id.canonical.x)
-                + f64::from(tile_id.wrap) * mln_engine::camera::zoom_scale(f64::from(tile_id.canonical.z))))
-            as i32;
-        let pixel_y = tile_size_at_nearest_zoom.wrapping_mul(tile_id.canonical.y as i32);
+        let (pixel_coord_upper, pixel_coord_lower) = pattern_pixel_coord(&tile_id, int_zoom);
         let drawable = FillPatternDrawableUBO {
             matrix,
-            pixel_coord_upper: [(pixel_x >> 16) as f32, (pixel_y >> 16) as f32],
-            pixel_coord_lower: [(pixel_x & 0xFFFF) as f32, (pixel_y & 0xFFFF) as f32],
+            pixel_coord_upper,
+            pixel_coord_lower,
             tile_ratio,
             pattern_from_t: binders.fill_pattern.interpolation_factor(zoom).0,
             pattern_to_t: binders.fill_pattern.interpolation_factor(zoom).0,
@@ -624,6 +617,7 @@ impl RenderFillLayer {
 impl Layer for RenderFillLayer {
     type Style = Fill;
     type Input = Features<PatternLayout<FillLayoutSpec>>;
+    const RETAIN_DRAWS: bool = true;
     fn crossfades(values: &LayerValues<Fill>) -> bool {
         !values.transitioning.fill_pattern.is_undefined() || values.transitioning.fill_pattern.has_transition()
     }

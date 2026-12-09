@@ -258,17 +258,8 @@ impl ClipMasks {
             None => *self.shader_id.insert(context.shader(gpu, shader)?),
         };
 
-        let made = context.global_uniform_buffers().epoch();
-        if self.bindings_made != Some(made) || self.bindings.len() < self.masks.len() {
-            self.bindings.clear();
-            self.bindings_made = None;
-            let stride = size_of::<ProjectionUBO>().next_multiple_of(context.caps().buffer_offset_alignment as usize);
-            for slot in 0..projections.size() / stride {
-                self.bindings.push(bindings(gpu, context, shader_id, projections, (slot * stride) as u64)?);
-            }
-            self.bindings_made = Some(made);
-        }
-
+        // The pipeline before the bindings, which can cost less after it
+        // (`Gpu::create_bindings`).
         let pipeline = if let Some(&(_, id)) = self.pipelines.iter().find(|(cached, _)| *cached == targets) {
             id
         } else {
@@ -279,6 +270,17 @@ impl ClipMasks {
             self.pipelines.push((targets, id));
             id
         };
+
+        let made = context.global_uniform_buffers().epoch();
+        if self.bindings_made != Some(made) || self.bindings.len() < self.masks.len() {
+            self.bindings.clear();
+            self.bindings_made = None;
+            let stride = size_of::<ProjectionUBO>().next_multiple_of(context.caps().buffer_offset_alignment as usize);
+            for slot in 0..projections.size() / stride {
+                self.bindings.push(bindings(gpu, context, shader_id, projections, (slot * stride) as u64)?);
+            }
+            self.bindings_made = Some(made);
+        }
 
         let dynamic = dynamic_state(&target);
         // On the globe each mask is drawn with a border first, then exactly:
@@ -332,6 +334,8 @@ impl ClipMasks {
             return Ok(());
         };
         let shader = context.shader(gpu, &clear.shader)?;
+        // Before the bindings, as in `draw_in`.
+        let pipeline = context.pipeline(gpu, &pipeline_key(shader, CullFaceMode::disabled(), target.targets))?;
         let made = context.global_uniform_buffers().epoch();
         let bindings = match &clear.bindings {
             Some((epoch, bindings)) if *epoch == made => bindings.id(),
@@ -340,7 +344,6 @@ impl ClipMasks {
                 clear.bindings.insert((made, bindings)).1.id()
             }
         };
-        let pipeline = context.pipeline(gpu, &pipeline_key(shader, CullFaceMode::disabled(), target.targets))?;
         let geometry = clear.mesh.geometry(gpu, context, shader)?;
         gpu.draw(&Draw {
             pipeline,

@@ -231,7 +231,7 @@ impl Default for Draw {
 
 /// Parameters for writing a 2D read-only layer's depth into clip-space Z
 /// (`ProjectionUBO::depth_offset`) during [`Group::upload`].
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ClipLayerDepth {
     pub(crate) depth_range_size: f32,
     pub(crate) current_layer: u32,
@@ -508,6 +508,13 @@ pub struct Group {
     /// The per-draw projections in drawing order, written to `PROJECTION_ID`
     /// during [`upload`](Self::upload) once the pass's layer depth is known.
     projections: Vec<ProjectionUBO>,
+    /// Whether `projections` changed since the last [`upload`](Self::upload).
+    projections_dirty: bool,
+    /// The `clip_depth` that `PROJECTION_ID` was last uploaded with.
+    uploaded_clip_depth: Option<ClipLayerDepth>,
+    /// Whether `draws` changed since the last [`upload`](Self::upload) and
+    /// needs its meshes uploaded.
+    meshes_dirty: bool,
     /// How the draws composite onto the frame in the translucent pass, as one
     /// surface, after they draw into a texture of their own; `None` where
     /// they draw straight onto the frame.
@@ -531,6 +538,9 @@ impl Default for Group {
             draws: Vec::new(),
             buffers: DrawBuffers::default(),
             projections: Vec::new(),
+            projections_dirty: false,
+            uploaded_clip_depth: None,
+            meshes_dirty: false,
             composite: None,
             stencil_tiles: Vec::new(),
             pending: Vec::new(),
@@ -722,6 +732,9 @@ impl Group {
         self.composite = None;
         self.draws.clear();
         self.projections.clear();
+        self.projections_dirty = false;
+        self.uploaded_clip_depth = None;
+        self.meshes_dirty = false;
         self.clear_pushed();
         self.buffers.sweep();
     }
@@ -757,6 +770,9 @@ impl Group {
         if draws.iter().any(|draw| draw.clip) {
             stencil_tiles.extend(tiles);
         }
+        self.projections_dirty = !self.projections.is_empty();
+        self.uploaded_clip_depth = None;
+        self.meshes_dirty = !self.draws.is_empty();
         self.buffers.sweep();
         self.clear_pushed();
     }
@@ -796,26 +812,50 @@ impl Group {
 
     /// Writes the per-draw projections (patching `depth_offset` for draws
     /// eligible for clip-space 2D layer depth) and uploads the meshes of the
-    /// draws, in drawing order.
+    /// draws, in drawing order. Skips work when the group's draws and
+    /// `clip_depth` haven't changed since the previous upload.
     pub(crate) fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context, clip_depth: Option<ClipLayerDepth>) {
-        if !self.projections.is_empty() {
+        if !self.projections.is_empty() && (self.projections_dirty || self.uploaded_clip_depth != clip_depth) {
+            let mut changed = self.projections_dirty;
             for (draw, projection) in self.draws.iter_mut().zip(&mut self.projections) {
                 let use_clip = match (clip_depth, draw.depth) {
                     (Some(depth), Depth::Layer { sub_layer, mask: DepthMaskType::ReadOnly })
                         if draw.mesh.program().clip_layer_depth =>
                     {
-                        projection.depth_offset =
+                        let offset =
                             PaintParameters::sublayer_depth(depth.depth_range_size, depth.current_layer, sub_layer);
+                        if projection.depth_offset != offset {
+                            projection.depth_offset = offset;
+                            changed = true;
+                        }
                         true
                     }
-                    _ => false,
+                    _ => {
+                        if draw.clip_layer_depth {
+                            projection.depth_offset = 0.0;
+                            changed = true;
+                        }
+                        false
+                    }
                 };
                 draw.clip_layer_depth = use_clip;
             }
-            self.buffers.write_storage(gpu, PROJECTION_ID, bytemuck::cast_slice(&self.projections), context.device());
+            if changed {
+                self.buffers.write_storage(
+                    gpu,
+                    PROJECTION_ID,
+                    bytemuck::cast_slice(&self.projections),
+                    context.device(),
+                );
+            }
+            self.projections_dirty = false;
+            self.uploaded_clip_depth = clip_depth;
         }
-        for draw in &self.draws {
-            draw.mesh.upload(gpu, context);
+        if self.meshes_dirty {
+            for draw in &self.draws {
+                draw.mesh.upload(gpu, context);
+            }
+            self.meshes_dirty = false;
         }
     }
 
@@ -989,6 +1029,24 @@ impl Draws {
     #[must_use]
     pub(crate) fn lends(&self, at: LendAt) -> bool {
         self.lends[at as usize]
+    }
+
+    /// Whether a frame has started these draws.
+    #[must_use]
+    pub(crate) fn is_started(&self) -> bool {
+        self.started
+    }
+
+    /// Whether the draws include any offscreen targets of the layer's own.
+    #[must_use]
+    pub(crate) fn has_targets(&self) -> bool {
+        self.frame_targets > 0
+    }
+
+    /// Whether the draws lend backend commands at any point in the frame.
+    #[must_use]
+    pub(crate) fn lends_any(&self) -> bool {
+        self.lends[0] || self.lends[1]
     }
 
     /// Starts the draws of a frame the layer has something to draw in: none
@@ -1412,6 +1470,18 @@ mod tests {
             assert_eq!(group.projections[1].depth_offset, 0.0);
             assert!(!group.draws[2].clip_layer_depth);
             assert_eq!(group.projections[2].depth_offset, 0.0);
+
+            // Retained group without a new finish(): changing clip_depth
+            // re-patches depth_offset and resets it to 0 when disabled.
+            let depth2 = ClipLayerDepth { depth_range_size: 0.9, current_layer: 7 };
+            group.upload(gpu, context, Some(depth2));
+            let expected_z2 = PaintParameters::sublayer_depth(depth2.depth_range_size, depth2.current_layer, 2);
+            assert!(group.draws[0].clip_layer_depth);
+            assert_eq!(group.projections[0].depth_offset, expected_z2);
+
+            group.upload(gpu, context, None);
+            assert!(!group.draws[0].clip_layer_depth);
+            assert_eq!(group.projections[0].depth_offset, 0.0);
 
             // Without ClipLayerDepth (e.g. globe, horizon, terrain), all draws fall back.
             group.push_at(

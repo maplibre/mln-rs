@@ -1,5 +1,5 @@
 use mln_engine::draw::ground::{FrameGround, height_binding};
-use mln_engine::draw::projection::{TileTransform, globe_extrude_scale, tile_projection};
+use mln_engine::draw::projection::{TileTransform, globe_extrude_scale, tile_projection_ubo};
 use mln_engine::draw::{
     Draw, DrawRange, Draws, LayerFrame, Mesh, MeshDesc, Pass, RenderTile, Resources, Textures, VertexBinding,
 };
@@ -121,7 +121,7 @@ impl RenderCircleLayer {
         let evaluated = &layer.paint;
         let zoom = frame.view.zoom() as f32;
         let tile_id = tile_id.to_unwrapped();
-        let projection = tile_projection(
+        let projection = tile_projection_ubo(
             &tile_id,
             frame,
             TileTransform {
@@ -134,7 +134,7 @@ impl RenderCircleLayer {
         let pitch_with_map = *evaluated.circle_pitch_alignment.uniform() == AlignmentType::Map;
         let pixels_to_tile_units = tile_id.pixels_to_tile_units(1.0, zoom);
         let draw_ubo = CircleDrawableUBO {
-            matrix: projection.fallback_matrix.as_mat4().to_cols_array(),
+            matrix: projection.fallback_matrix,
             extrude_scale: if pitch_with_map {
                 [pixels_to_tile_units, pixels_to_tile_units]
             } else {
@@ -151,7 +151,7 @@ impl RenderCircleLayer {
             pad2: 0.0,
             pad3: 0.0,
         };
-        (draw_ubo, projection.ubo())
+        (draw_ubo, projection)
     }
 
     /// The block of the layer's values that its draws share.
@@ -175,6 +175,7 @@ impl RenderCircleLayer {
 impl Layer for RenderCircleLayer {
     type Style = Circle;
     type Input = Features<CircleLayout>;
+    const RETAIN_DRAWS: bool = true;
 
     fn query_radius(data: TileData<'_, RenderCircleLayer>, layer: &EvaluatedLayer<Circle>) -> f32 {
         data.bucket.query_radius(layer)

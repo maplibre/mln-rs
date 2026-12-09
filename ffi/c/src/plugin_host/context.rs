@@ -1218,7 +1218,7 @@ pub(crate) fn tile_build_cx_eval_draw_resource(handle: u64, req: &[u8]) -> Resul
     if !spec.usage.draws() {
         return Err(Error::invalid_argument(format!("layout slot {layout_slot} is not a draw resource property")));
     }
-    let from_tile_data = prop.url_from_tile_data();
+    let origin = prop.url_origin();
     let kind = spec.kind;
     let url = eval_layout_value(cx, layer_index, layout_slot, for_current_feature, |prop, def| match (prop, def) {
         (DynamicPropertyValue::String(pv), DynamicDefault::String(d)) => Some((pv, (*d).to_owned())),
@@ -1229,7 +1229,7 @@ pub(crate) fn tile_build_cx_eval_draw_resource(handle: u64, req: &[u8]) -> Resul
     }
     // SAFETY: `build_tile_geometry` is synchronous on one tile worker thread.
     let resources = unsafe { &mut *cx.draw_resources.get() };
-    let index = u32::try_from(resources.add_draw_resource(kind, &url, from_tile_data))
+    let index = u32::try_from(resources.add_draw_resource(kind, &url, origin))
         .map_err(|_| Error::invalid_argument("too many draw resources"))?;
     HostReply::wire(&Some(index))
 }
@@ -1258,7 +1258,7 @@ pub(crate) fn tile_build_cx_eval_layout_resource(handle: u64, req: &[u8]) -> Res
     {
         return Err(Error::invalid_state("feature-dependent layout resource requires for_current_feature = true"));
     }
-    let from_tile_data = prop.url_from_tile_data();
+    let origin = prop.url_origin();
     let url = eval_layout_value(cx, layer_index, layout_slot, for_current_feature, |prop, def| match (prop, def) {
         (DynamicPropertyValue::String(pv), DynamicDefault::String(d)) => Some((pv, (*d).to_owned())),
         _ => None,
@@ -1267,7 +1267,7 @@ pub(crate) fn tile_build_cx_eval_layout_resource(handle: u64, req: &[u8]) -> Res
         return HostReply::wire(&Option::<u64>::None);
     }
     // SAFETY: `cx.raw_cx` lives for the enclosing synchronous callback.
-    let Some(resource) = (unsafe { (*cx.raw_cx).layer_resource(spec.kind, &url, from_tile_data) }) else {
+    let Some(resource) = (unsafe { (*cx.raw_cx).layer_resource(spec.kind, &url, origin) }) else {
         return HostReply::wire(&Option::<u64>::None);
     };
     HostReply::wire_with_payload(&Some(resource.id), resource.bytes.clone())

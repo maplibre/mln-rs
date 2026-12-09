@@ -365,7 +365,7 @@ impl<K: mln_wire::Wire + Ord, V: mln_wire::Wire> mln_wire::Wire for VecMap<K, V>
     }
 
     fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
-        let len = r.length()?;
+        let len = r.length_of::<(K, V)>()?;
         let mut map = VecMap::new();
         for _ in 0..len {
             let k = K::read(r)?;

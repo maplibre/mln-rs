@@ -86,6 +86,9 @@ struct TileState {
     made_from: Option<MadeFrom>,
     /// What of the bucket's vertex data changed since the draws copied it.
     changes: BucketChanges,
+    /// Whether `Layer::tile` has already been called for the current
+    /// `made_from` and layer evaluation (including when it returned `None`).
+    tile_built: bool,
 }
 
 /// The frame's tiles a layer draws, in id order, each with its
@@ -231,11 +234,20 @@ impl TileSet {
         self.states.clear();
     }
 
-    fn mark_changed(&mut self, changed: &ChangedBuckets) {
+    fn mark_changed(&mut self, changed: &ChangedBuckets) -> bool {
+        let mut any = false;
         for state in &mut self.states {
             if let Some(changes) = state.made_from.and_then(|(bucket, _)| changed.get(bucket)) {
                 state.changes |= changes;
+                any = true;
             }
+        }
+        any
+    }
+
+    fn reset_built(&mut self) {
+        for state in &mut self.states {
+            state.tile_built = false;
         }
     }
 }
@@ -299,12 +311,15 @@ impl<T> Default for TileMap<T> {
 impl<T> TileMap<T> {
     /// Makes `tiles`, the frame's tiles of the layer in any order, those the
     /// map has entries for: it keeps the entries of those it had, and drops
-    /// the others.
-    pub(crate) fn set_tiles(&mut self, tiles: impl IntoIterator<Item = OverscaledTileID>) {
+    /// the others. Returns whether the set of tiles changed.
+    pub(crate) fn set_tiles(&mut self, tiles: impl IntoIterator<Item = OverscaledTileID>) -> bool {
         self.set.incoming.clear();
         self.set.incoming.extend(tiles);
         if self.set.set_tiles() {
             self.set.moves.apply(&mut self.values, Slot::default);
+            true
+        } else {
+            false
         }
     }
 
@@ -329,20 +344,28 @@ impl<T> TileMap<T> {
     }
 
     /// Adds `changed` to the changes of the tiles whose values were made from
-    /// a bucket in it.
-    pub(crate) fn mark_changed(&mut self, changed: &ChangedBuckets) {
-        self.set.mark_changed(changed);
+    /// a bucket in it. Returns whether any tile in this map was affected.
+    pub(crate) fn mark_changed(&mut self, changed: &ChangedBuckets) -> bool {
+        self.set.mark_changed(changed)
+    }
+
+    /// Marks every tile's cached value as needing a fresh `Layer::tile` check
+    /// if it currently holds `None`.
+    pub(crate) fn reset_built(&mut self) {
+        self.set.reset_built();
     }
 
     /// Drops the tiles' values and their previous ones. The tiles' entries
     /// stay.
     pub fn clear(&mut self) {
         self.values.fill_with(Slot::default);
+        self.set.reset_built();
     }
 
     /// Makes the tiles' values their previous ones. The tiles' entries stay.
     pub(crate) fn retire(&mut self) {
         self.values.iter_mut().for_each(Slot::retire);
+        self.set.reset_built();
     }
 
     /// Whether `tile_id` is one of the frame's tiles of the layer.
@@ -413,6 +436,25 @@ impl<'a, T> TileEntry<'a, T> {
         if let Some(value) = self.value.take() {
             *self.previous = Some(value);
         }
+        self.state.tile_built = false;
+    }
+
+    /// Whether `Layer::tile` has already been called for this tile's current
+    /// `made_from` and layer evaluation.
+    #[must_use]
+    pub(crate) fn tile_built(&self) -> bool {
+        self.state.tile_built
+    }
+
+    /// Records that `Layer::tile` has been called for this tile.
+    pub(crate) fn mark_tile_built(&mut self) {
+        self.state.tile_built = true;
+    }
+
+    /// Whether the tile's bucket has pending vertex-data changes.
+    #[must_use]
+    pub(crate) fn has_changes(&self) -> bool {
+        self.state.changes.any()
     }
 
     /// Takes the tile's previous value, for the layer's next value of the
@@ -432,12 +474,17 @@ impl<'a, T> TileEntry<'a, T> {
     /// Records what the tile shows the layer: `made_from`, or `None` for
     /// nothing. The tile's value drops for nothing, with its previous one,
     /// and retires where it was made from something else, which drops the
-    /// changes of what it was made from too.
-    pub(crate) fn show(&mut self, made_from: Option<MadeFrom>) {
+    /// changes of what it was made from too. Returns whether what the tile
+    /// shows changed.
+    pub(crate) fn show(&mut self, made_from: Option<MadeFrom>) -> bool {
         match made_from {
             None => {
+                let changed = self.state.made_from.take().is_some() || self.value.is_some();
                 *self.value = None;
                 *self.previous = None;
+                self.state.changes = BucketChanges::default();
+                self.state.tile_built = false;
+                changed
             }
             Some(made_from) if self.state.made_from != Some(made_from) => {
                 if self.state.made_from.is_some() {
@@ -445,8 +492,10 @@ impl<'a, T> TileEntry<'a, T> {
                 }
                 self.state.made_from = Some(made_from);
                 self.state.changes = BucketChanges::default();
+                self.state.tile_built = false;
+                true
             }
-            Some(_) => {}
+            Some(_) => false,
         }
     }
 

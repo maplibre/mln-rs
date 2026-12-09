@@ -264,10 +264,29 @@ pub struct PaintParameters<'a> {
     pub(crate) symbol_fade_change: f32,
 
     pub(crate) scissor_rect: Scissor,
+    /// Epochs of the frame-wide inputs for retaining unchanged layer draws.
+    pub(crate) draw_epochs: DrawFrameEpochs,
     /// Where the frame draws the map as it lends layers the backend's
     /// commands ([`Lent::projection`](crate::draw::draws::Lent::projection)),
     /// set before the first lend.
     pub(crate) lent_projection: Option<crate::camera::FrameProjection>,
+}
+
+/// Monotonic epochs for the frame-wide inputs that layers read during
+/// [`Layer::prepare`](crate::layer::Layer::prepare). A layer whose own state,
+/// tiles, and relevant epochs haven't changed since it last prepared can keep
+/// its previous frame's draws.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DrawFrameEpochs {
+    /// Camera view, target size, pixel ratio, moving flag, terrain flag,
+    /// frame depth compositing, or a failed previous submission.
+    pub(crate) base: u64,
+    /// Evaluated light changed.
+    pub(crate) light: u64,
+    /// Terrain ground elevation or depth texture changed.
+    pub(crate) ground: u64,
+    /// Style images changed.
+    pub(crate) images: u64,
 }
 
 /// The render target's dimensions, pixel ratio, scissor, and depth-compositing capability.
@@ -328,6 +347,7 @@ impl<'a> PaintParameters<'a> {
             opaque_pass_cutoff: 0,
             symbol_fade_change: frame.symbol_fade_change,
             scissor_rect: target.scissor_rect,
+            draw_epochs: DrawFrameEpochs::default(),
             lent_projection: None,
         }
     }
@@ -386,6 +406,7 @@ impl<'a> PaintParameters<'a> {
             // A drape draws no symbols, and keeps no fade of theirs.
             symbol_fade_change: 1.0,
             scissor_rect: Scissor::whole(size),
+            draw_epochs: self.draw_epochs,
             lent_projection: None,
         }
     }

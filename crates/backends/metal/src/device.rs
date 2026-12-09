@@ -20,6 +20,8 @@ pub struct Device {
     host_queue: bool,
     /// The kinds that the device has exported an image of, probed once.
     export_kinds: Arc<OnceLock<ExportKinds>>,
+    /// Why the device was lost, once Metal rejected a command buffer of it.
+    lost: Arc<OnceLock<String>>,
 }
 
 impl Device {
@@ -49,7 +51,7 @@ impl Device {
         };
         let queue = device.newCommandQueue().ok_or_else(|| Error::failed("Failed to create a Metal command queue"))?;
         tracing::info!(target: log_target::RENDER, device = %device.name(), "graphics device uses a Metal device");
-        Ok(Device { device, queue, host_queue: false, export_kinds: Arc::default() })
+        Ok(Device { device, queue, host_queue: false, export_kinds: Arc::default(), lost: Arc::default() })
     }
 
     /// The host's device and command queue, or a queue of the device's own
@@ -69,11 +71,11 @@ impl Device {
             .ok_or_else(|| Error::invalid_argument("the Metal device must not be null"))?;
         // SAFETY: as above.
         if let Some(queue) = unsafe { Retained::retain(queue.cast()) } {
-            Ok(Device { device, queue, host_queue: true, export_kinds: Arc::default() })
+            Ok(Device { device, queue, host_queue: true, export_kinds: Arc::default(), lost: Arc::default() })
         } else {
             let queue =
                 device.newCommandQueue().ok_or_else(|| Error::failed("Failed to create a Metal command queue"))?;
-            Ok(Device { device, queue, host_queue: false, export_kinds: Arc::default() })
+            Ok(Device { device, queue, host_queue: false, export_kinds: Arc::default(), lost: Arc::default() })
         }
     }
 
@@ -97,6 +99,21 @@ impl Device {
     /// images in: those it exported an image of, once, when first asked.
     pub(crate) fn export_kinds(&self) -> ExportKinds {
         *self.export_kinds.get_or_init(|| crate::exported_target::probe(self))
+    }
+
+    /// Why the device was lost, once Metal rejected a command buffer of it,
+    /// as iOS does for one committed while the app is in the background:
+    /// what it would have uploaded is gone, so nothing renders on the device
+    /// again.
+    #[must_use]
+    pub fn lost(&self) -> Option<&str> {
+        self.lost.get().map(String::as_str)
+    }
+
+    /// Where a command buffer's completed handler records that Metal
+    /// rejected it.
+    pub(crate) fn loss(&self) -> Arc<OnceLock<String>> {
+        Arc::clone(&self.lost)
     }
 
     /// The name of the GPU.
