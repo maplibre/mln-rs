@@ -255,3 +255,7 @@ impl TileRange {
 #[cfg(test)]
 #[path = "tile_range_test.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "tile_range_proof.rs"]
+mod proofs;

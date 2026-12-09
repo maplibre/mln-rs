@@ -84,24 +84,29 @@ impl Offset {
     }
 }
 
-/// The neighbours of tile `id`, and where each is. A neighbour across the
-/// antimeridian is in the next world copy. Rows above the first and below
-/// the last have no tiles; at zoom 0, the tile's neighbours east and west
-/// are itself, which it has no border from.
+/// The neighbours of tile `id`, and where each is: [`neighbor`] at each
+/// offset.
 pub(crate) fn neighbors(id: &OverscaledTileID) -> impl Iterator<Item = (Offset, OverscaledTileID)> + '_ {
+    (-1i8..=1)
+        .flat_map(|dy| (-1i8..=1).map(move |dx| Offset { dx, dy }))
+        .filter_map(|offset| Some((offset, neighbor(id, offset)?)))
+}
+
+/// The neighbour of tile `id` at `offset`, one of the eight around it. A
+/// neighbour across the antimeridian is in the next world copy. Rows above
+/// the first and below the last have no tiles; at zoom 0, the tile's
+/// neighbours east and west are itself, which it has no border from.
+fn neighbor(id: &OverscaledTileID, offset: Offset) -> Option<OverscaledTileID> {
     let canonical = id.canonical;
     let dim = 1i64 << canonical.z;
-    (-1i8..=1).flat_map(move |dy| (-1i8..=1).map(move |dx| Offset { dx, dy })).filter_map(move |offset| {
-        let y = i64::from(canonical.y) + i64::from(offset.dy);
-        if offset == (Offset { dx: 0, dy: 0 }) || !(0..dim).contains(&y) || (offset.dx != 0 && dim == 1) {
-            return None;
-        }
-        let x = i64::from(canonical.x) + i64::from(offset.dx);
-        let wrap = id.wrap + x.div_euclid(dim) as i16;
-        let neighbor =
-            OverscaledTileID::with_zxy(id.overscaled_z, wrap, canonical.z, x.rem_euclid(dim) as u32, y as u32);
-        Some((offset, neighbor))
-    })
+    let y = i64::from(canonical.y) + i64::from(offset.dy);
+    if offset == (Offset { dx: 0, dy: 0 }) || !(0..dim).contains(&y) || (offset.dx != 0 && dim == 1) {
+        return None;
+    }
+    let x = i64::from(canonical.x) + i64::from(offset.dx);
+    // World copies past `i16`'s range wrap, as the store's ids' do.
+    let wrap = id.wrap.wrapping_add(x.div_euclid(dim) as i16);
+    Some(OverscaledTileID::with_zxy(id.overscaled_z, wrap, canonical.z, x.rem_euclid(dim) as u32, y as u32))
 }
 
 /// Backfills the DEM of `tile`, a raster-dem tile's contents, from the edge
@@ -117,3 +122,7 @@ pub(crate) fn backfill_pair(tile: &mut Contents, border: &mut Contents, offset: 
     tile.backfill(border, offset);
     border.backfill(tile, offset.opposite());
 }
+
+#[cfg(kani)]
+#[path = "dem_proof.rs"]
+mod proofs;

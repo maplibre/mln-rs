@@ -599,3 +599,7 @@ mod tests {
         assert_eq!(error(&[9, 2, 0], 40000.0), "geometry coordinates outside the i16 range");
     }
 }
+
+#[cfg(kani)]
+#[path = "mvt_proof.rs"]
+mod proofs;
