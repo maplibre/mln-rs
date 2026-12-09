@@ -25,8 +25,8 @@ mod tests {
     /// The pixel ratio is a float literal in the shaders, a whole one too.
     #[test]
     fn the_pixel_ratio_defines_a_float_literal() {
-        for (pixel_ratio, value) in [(1.0, "1.0"), (2.5, "2.5"), (3.0, "3.0")] {
-            assert_eq!(ProgramParameters::new(pixel_ratio).pixel_ratio_literal(), value, "{pixel_ratio}");
-        }
+        assert_eq!(ProgramParameters::new(1.0).pixel_ratio_literal(), "1.0");
+        assert_eq!(ProgramParameters::new(2.5).pixel_ratio_literal(), "2.5");
+        assert_eq!(ProgramParameters::new(3.0).pixel_ratio_literal(), "3.0");
     }
 }
