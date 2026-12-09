@@ -94,15 +94,9 @@ impl UnwrappedTileID {
     #[must_use]
     pub fn new(z: u8, x: i64, y: i64) -> Self {
         let dim = 1i64.wrapping_shl(u32::from(z));
-        let wrap = ((if x < 0 { x - dim + 1 } else { x }) / dim) as i16;
-        let canonical_x = (x - i64::from(wrap) * dim) as u32;
-        let canonical_y = if y < 0 {
-            0
-        } else {
-            let max = (1u64.wrapping_shl(u32::from(z)) as u32).wrapping_sub(1);
-            let y = y as u32;
-            if max < y { max } else { y }
-        };
+        let wrap = x.div_euclid(dim) as i16;
+        let canonical_x = x.rem_euclid(dim) as u32;
+        let canonical_y = y.clamp(0, dim - 1) as u32;
         UnwrappedTileID { wrap, canonical: CanonicalTileID::new(z, canonical_x, canonical_y) }
     }
 
@@ -161,3 +155,7 @@ impl fmt::Display for UnwrappedTileID {
 #[cfg(test)]
 #[path = "tile_id_test.rs"]
 mod tile_id_test;
+
+#[cfg(kani)]
+#[path = "tile_id_proof.rs"]
+mod proofs;

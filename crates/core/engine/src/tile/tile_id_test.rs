@@ -32,13 +32,7 @@ fn overscaled_ids_order_by_zoom_then_overscaling() {
 }
 
 #[test]
-fn an_overscaled_id_scales_overscales_and_unwraps() {
-    // (overscaled zoom, overscale factor)
-    for (z, factor) in [(4, 1), (5, 2), (6, 4), (7, 8)] {
-        assert_eq!(ow(z, 0, c(4, 2, 3)).overscale_factor(), factor);
-    }
-    assert_eq!(ow(31, 0, c(0, 0, 0)).overscale_factor(), 2_147_483_648);
-
+fn an_overscaled_id_scales_and_unwraps() {
     // (zoom, scaled)
     let scaled = [(0, c(0, 0, 0)), (1, c(1, 0, 0)), (2, c(2, 0, 0)), (3, c(3, 1, 1)), (4, c(4, 2, 3))];
     for (z, canonical) in scaled {
@@ -80,25 +74,7 @@ fn an_overscaled_id_is_a_child_of_its_ancestors_in_its_world() {
 }
 
 #[test]
-fn an_unwrapped_id_wraps_x_into_its_world_and_clamps_y() {
-    // (zoom, x, y, canonical x, canonical y, wrap)
-    let cases = [
-        (0, 0, 0, 0, 0, 0),
-        (0, 1, 0, 0, 0, 1),
-        (0, 4, 0, 0, 0, 4),
-        (0, -1, 0, 0, 0, -1),
-        (0, 0, 1, 0, 0, 0),
-        (0, 0, -1, 0, 0, 0),
-        (18, 262_143, 0, 262_143, 0, 0),
-        (18, 262_144, 0, 0, 0, 1),
-        (2, 4, 3, 0, 3, 1),
-        (1, -2, 1, 0, 1, -1),
-        (1, -1, 0, 1, 0, -1),
-    ];
-    for (z, x, y, canonical_x, canonical_y, wrap) in cases {
-        assert_eq!(u(z, x, y), uw(wrap, c(z, canonical_x, canonical_y)), "{z}/{x}/{y}");
-    }
-
+fn unwrapped_ids_order_by_world_then_tile_and_have_four_children_in_their_world() {
     assert!(u(0, 0, 0) < u(1, 0, 0));
     assert!(u(1, 0, 0) < u(0, 1, 0));
     assert_eq!([u(1, 0, 0), u(1, 0, 1), u(1, 1, 0), u(1, 1, 1)], u(0, 0, 0).children());

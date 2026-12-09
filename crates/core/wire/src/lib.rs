@@ -44,6 +44,9 @@ pub mod payload;
 pub mod shared;
 pub mod sorted;
 
+#[cfg(kani)]
+mod proofs;
+
 use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;

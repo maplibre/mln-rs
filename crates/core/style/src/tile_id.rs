@@ -1,9 +1,10 @@
 //! The canonical tile id: a tile of the tile pyramid, by zoom level and
 //! column and row.
 
-// Arithmetic on the coordinates wraps, and shifts mask their count, so an id
-// outside the pyramid gives a wrong id rather than a panic; `new` checks the
-// id in debug builds. The derived `Ord` compares z, then x, then y.
+// Arithmetic on the coordinates wraps, and a shift to a higher zoom masks its
+// count, so an id outside the pyramid gives a wrong id rather than a panic;
+// `new` checks the id in debug builds. The derived `Ord` compares z, then x,
+// then y.
 
 use std::fmt;
 
@@ -29,12 +30,10 @@ impl CanonicalTileID {
 
     #[must_use]
     pub fn is_child_of(&self, parent: &CanonicalTileID) -> bool {
-        // Every tile is a child of 0/0/0, which a tile at z 32 couldn't shift
-        // its coordinates to.
-        parent.z == 0
-            || (parent.z < self.z
-                && parent.x == self.x.wrapping_shr(u32::from(self.z - parent.z))
-                && parent.y == self.y.wrapping_shr(u32::from(self.z - parent.z)))
+        parent.z < self.z && {
+            let shift = u32::from(self.z - parent.z);
+            parent.x == shifted_down(self.x, shift) && parent.y == shifted_down(self.y, shift)
+        }
     }
 
     /// The tile at zoom level `target_z` that holds this one, or the
@@ -43,8 +42,8 @@ impl CanonicalTileID {
     pub fn scaled_to(&self, target_z: u8) -> CanonicalTileID {
         if target_z <= self.z {
             // parent or same
-            let shift = (i32::from(self.z) - i32::from(target_z)) as u32;
-            CanonicalTileID::new(target_z, self.x.wrapping_shr(shift), self.y.wrapping_shr(shift))
+            let shift = u32::from(self.z - target_z);
+            CanonicalTileID::new(target_z, shifted_down(self.x, shift), shifted_down(self.y, shift))
         } else {
             // child
             let shift = (i32::from(target_z) - i32::from(self.z)) as u32;
@@ -66,6 +65,12 @@ impl CanonicalTileID {
     }
 }
 
+/// A coordinate `shift` zoom levels up. A zoom 32 tile is 32 levels below
+/// 0/0/0, which a `u32` can't shift by.
+fn shifted_down(coordinate: u32, shift: u32) -> u32 {
+    coordinate.checked_shr(shift).unwrap_or(0)
+}
+
 /// `z/x/y`.
 impl fmt::Display for CanonicalTileID {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -76,3 +81,7 @@ impl fmt::Display for CanonicalTileID {
 #[cfg(test)]
 #[path = "tile_id_test.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "tile_id_proof.rs"]
+mod proofs;
