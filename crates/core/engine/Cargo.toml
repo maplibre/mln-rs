@@ -160,12 +160,14 @@ objc2-quartz-core = { workspace = true, features = [
 [target.'cfg(target_os = "windows")'.dependencies]
 mln_d3d12 = { workspace = true, optional = true }
 ureq = { workspace = true, features = ["gzip", "native-tls-no-default"] }
-# The network monitor's route and interface notifications (IP Helper API).
+# The network monitor's route and interface notifications (IP Helper API),
+# and the priorities of the library's threads.
 windows-sys = { workspace = true, features = [
   "Win32_Foundation",
   "Win32_NetworkManagement_IpHelper",
   "Win32_NetworkManagement_Ndis",
   "Win32_Networking_WinSock",
+  "Win32_System_Threading",
 ] }
 # The system fonts, through DirectWrite's font fallback.
 windows = { workspace = true, optional = true, features = [
@@ -176,6 +178,11 @@ windows-core = { workspace = true, optional = true }
 
 # The network monitor's rtnetlink and PF_ROUTE sockets.
 [target.'cfg(any(all(target_os = "linux", not(target_env = "ohos")), target_os = "freebsd"))'.dependencies]
+libc.workspace = true
+
+# The priorities of the library's threads: nice values and quality-of-service
+# classes.
+[target.'cfg(any(target_os = "linux", target_vendor = "apple"))'.dependencies]
 libc.workspace = true
 
 [target.'cfg(not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm")))'.dependencies]

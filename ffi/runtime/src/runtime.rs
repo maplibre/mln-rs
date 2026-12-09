@@ -628,19 +628,24 @@ impl Runtime {
         queued: BurstCounter,
         failure: Arc<OnceLock<Error>>,
     ) -> Result<(ThreadId, Option<Joined>), Error> {
-        let thread = mln_engine::exec::thread::spawn("Runtime", move || {
-            let own_pool = context.pool().clone();
-            let mut core = CoreState::Live(Box::new(RuntimeCore::new(context, queue.clone(), queued, failure)));
-            queue.run(&mut core);
-            // What comes after the shutdown drops at once, so tasks that hold
-            // the queue can't keep it alive.
-            queue.close();
-            drop(core);
-            // Nothing of the runtime runs after this, but a render session
-            // that kept its graphics forgot its renderer, which holds the
-            // pool: its workers stop here rather than with the last handle.
-            own_pool.shut_down();
-        })
+        // Its maps' frames, and the core worker's renders, are made here.
+        let thread = mln_engine::exec::thread::spawn_with_priority(
+            "Runtime",
+            mln_engine::exec::thread::Priority::Display,
+            move || {
+                let own_pool = context.pool().clone();
+                let mut core = CoreState::Live(Box::new(RuntimeCore::new(context, queue.clone(), queued, failure)));
+                queue.run(&mut core);
+                // What comes after the shutdown drops at once, so tasks that hold
+                // the queue can't keep it alive.
+                queue.close();
+                drop(core);
+                // Nothing of the runtime runs after this, but a render session
+                // that kept its graphics forgot its renderer, which holds the
+                // pool: its workers stop here rather than with the last handle.
+                own_pool.shut_down();
+            },
+        )
         .map_err(|error| Error::failed(format!("can't start the runtime's thread: {error}")))?;
         let thread_id = thread.thread().id();
         // The thread ends by itself once the runtime shuts down.

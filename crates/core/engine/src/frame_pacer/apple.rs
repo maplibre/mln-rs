@@ -11,7 +11,7 @@
 /// [`Vsyncs`], which holds it weakly.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
 pub(crate) mod display_link {
-    use core::ffi::{c_int, c_void};
+    use core::ffi::c_void;
     use std::collections::VecDeque;
     use std::sync::mpsc;
     use std::thread::{self, ThreadId};
@@ -28,14 +28,8 @@ pub(crate) mod display_link {
     use objc2_quartz_core::{CADisplayLink, CAFrameRateRange, CAFrameRateRangeDefault};
     use parking_lot::Mutex;
 
+    use crate::exec::thread::{Priority, set_current_priority};
     use crate::frame_pacer::{Limit, VsyncSource, Vsyncs};
-
-    // A vsync that waits behind other work delays the frames it demands.
-    const QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
-
-    unsafe extern "C" {
-        fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: c_int) -> c_int;
-    }
 
     // NSView and NSScreen, which make the display links on macOS, are
     // AppKit's.
@@ -154,8 +148,8 @@ pub(crate) mod display_link {
 
     /// The link thread's body.
     fn run(ready: &mpsc::Sender<LinkThread>) {
-        // SAFETY: sets the calling thread's own class.
-        let _ = unsafe { pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) };
+        // A vsync that waits behind other work delays the frames it demands.
+        set_current_priority(Priority::Display);
         let Some(run_loop) = CFRunLoop::current() else {
             return;
         };
