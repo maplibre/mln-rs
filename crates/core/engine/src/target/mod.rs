@@ -6,11 +6,12 @@ mod backends;
 mod device;
 mod frame;
 mod local;
+mod ring;
 
-pub use attachment::{MapTarget, physical_size};
+pub use attachment::{MapTarget, RingPlan, physical_size};
 #[doc(hidden)]
 pub use attachment::{
-    RenderStep, RenderedFrame, RendererFactory, RingPlan, StillOutcome, TargetAttachment, TargetPlan, disown_still,
+    RenderStep, RenderedFrame, RendererFactory, StillOutcome, TargetAttachment, TargetPlan, disown_still,
 };
 #[doc(hidden)]
 pub use device::DeviceLease;
@@ -28,6 +29,9 @@ pub use local::{BackendRef, LocalTarget};
 #[cfg(has_any_backend)]
 use mln_style::error::{Error, ErrorKind};
 use mln_style::size::Size;
+pub use ring::{AcquiredFrame, DiscardFrameError, ReleaseFrameError};
+#[doc(hidden)]
+pub use ring::{PublishedFrame, RingPick, RingState};
 
 /// A graphics backend's `error` as the engine's.
 #[cfg(has_any_backend)]

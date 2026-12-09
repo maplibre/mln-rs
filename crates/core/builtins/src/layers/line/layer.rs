@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::sync::Once;
 
-use mln_engine::draw::projection::{TileTransform, tile_projection};
+use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
 use mln_engine::draw::{
     Composite, Draw, Draws, Group, LayerFrame, Mesh, MeshDesc, Pass, Passes, Resources, Texture, Textures,
     VertexBinding, refresh_paint_attributes,
@@ -233,8 +233,8 @@ fn offset_line(
     debug_assert!(offset != 0.0);
     debug_assert!(!rings.is_empty());
 
-    let to_f64 = |p: Point<i16>| Point::new(f64::from(p.x), f64::from(p.y));
-    let sub = |a: Point<i16>, b: Point<i16>| Point::new(a.x.wrapping_sub(b.x), a.y.wrapping_sub(b.y));
+    let sub =
+        |a: Point<i16>, b: Point<i16>| Point::new(f64::from(a.x) - f64::from(b.x), f64::from(a.y) - f64::from(b.y));
 
     let zero = Point::new(0.0, 0.0);
     let mut new_rings = Vec::with_capacity(rings.len());
@@ -244,18 +244,18 @@ fn offset_line(
         for i in 0..ring.len() {
             let p = ring[i];
 
-            let a_to_b = if i == 0 { zero } else { perp(unit(to_f64(sub(p, ring[i - 1])))) };
+            let a_to_b = if i == 0 { zero } else { perp(unit(sub(p, ring[i - 1]))) };
             // At the last vertex, use the incoming normal so the endpoint receives the full offset.
-            let b_to_c = if i + 1 == ring.len() { a_to_b } else { perp(unit(to_f64(sub(ring[i + 1], p)))) };
+            let b_to_c = if i + 1 == ring.len() { a_to_b } else { perp(unit(sub(ring[i + 1], p))) };
             let mut extrude = unit(Point::new(a_to_b.x + b_to_c.x, a_to_b.y + b_to_c.y));
 
             let cos_half_angle = extrude.x * b_to_c.x + extrude.y * b_to_c.y;
             let scale = if cos_half_angle == 0.0 { 0.0 } else { 1.0 / cos_half_angle };
             extrude = Point::new(extrude.x * scale, extrude.y * scale);
 
-            // The offset rounds toward zero to tile units, which wrap.
+            // The offset rounds toward zero to tile units, which saturate.
             let shifted = Point::new((extrude.x * offset) as i16, (extrude.y * offset) as i16);
-            new_ring.push(Point::new(shifted.x.wrapping_add(p.x), shifted.y.wrapping_add(p.y)));
+            new_ring.push(Point::new(shifted.x.saturating_add(p.x), shifted.y.saturating_add(p.y)));
         }
         new_rings.push(new_ring);
     }
@@ -266,6 +266,7 @@ fn offset_line(
 impl Layer for RenderLineLayer {
     type Style = Line;
     type Input = Features<PatternLayout<LineLayoutSpec>>;
+    const RETAIN_DRAWS: bool = true;
     fn crossfades(values: &LayerValues<Line>) -> bool {
         !values.transitioning.line_pattern.is_undefined()
             || values.transitioning.line_pattern.has_transition()
@@ -641,7 +642,7 @@ impl RenderLineLayer {
         let int_zoom = state.integer_zoom();
         let pixel_scale = frame.pixel_scale() as f32;
 
-        let projection = tile_projection(
+        let projection = tile_projection_ubo(
             &tile_id,
             frame,
             TileTransform {
@@ -650,8 +651,7 @@ impl RenderLineLayer {
                 ..TileTransform::NONE
             },
         );
-        let matrix = projection.fallback_matrix.as_mat4().to_cols_array();
-        let projection = projection.ubo();
+        let matrix = projection.fallback_matrix;
         let ratio = pixel_scale / tile_id.pixels_to_tile_units(1.0, zoom);
         let ramp_height = tile_bucket.bucket.clips.len() as f32;
 
@@ -795,7 +795,26 @@ impl RenderLineLayer {
 
 #[cfg(test)]
 mod tests {
+    use mln_style::geometry::Point;
+
     use super::*;
+
+    /// A positive offset is to the line's right, y down, even between points
+    /// farther apart than an `i16` holds, and stops at the edge of its range.
+    #[test]
+    fn a_line_offsets_to_its_right_across_the_tile_coordinate_range() {
+        let cases = [
+            ([(-20, 0), (20, 0)], 10.0, [(-20, 10), (20, 10)]),
+            ([(-20_000, 0), (20_000, 0)], 10.0, [(-20_000, 10), (20_000, 10)]),
+            ([(0, 32_760), (100, 32_760)], 10.0, [(0, i16::MAX), (100, i16::MAX)]),
+        ];
+        for (line, offset, offset_line_points) in cases {
+            let rings: mln_style::feature::GeometryCollection =
+                vec![line.iter().map(|&(x, y)| Point::new(x, y)).collect()].into();
+            let expected: Vec<Point<i16>> = offset_line_points.iter().map(|&(x, y)| Point::new(x, y)).collect();
+            assert_eq!(offset_line(&rings, offset), [expected], "{line:?} by {offset}");
+        }
+    }
 
     #[test]
     fn a_step_ramp_is_as_wide_as_a_device_allows() {

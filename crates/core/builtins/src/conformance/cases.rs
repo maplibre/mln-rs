@@ -1316,6 +1316,27 @@ pub fn readbacks(gpu: &mut impl Gpu) -> Result<(), GpuError> {
     assert_eq!(take(gpu, before)?, [row.clone(), row].concat(), "the writes before the readback, in order");
     assert_eq!(read_texels(gpu, written, part)?, [3; 4 * 2 * 2], "the write after it");
 
+    // A write between passes reaches the work after it, over what the
+    // writes before the first pass wrote: of a texture's texels, then of
+    // the vertices of a quad, which the second write narrows to the left
+    // half.
+    gpu.write_texture(written, TextureRegion::whole(size), &[4; 4 * 4 * 2])?;
+    frame.frame(gpu, &[])?;
+    gpu.write_texture(written, part, &[5; 4 * 2 * 2])?;
+    let row = [[4; 4], [5; 4], [5; 4], [4; 4]].concat();
+    let texels = read_texels(gpu, written, TextureRegion::whole(size))?;
+    assert_eq!(texels, [row.clone(), row].concat(), "a write between passes, over one before them");
+    let e = EXTENT as i16;
+    let quad: [[i16; 2]; 4] = [[0, 0], [e, 0], [0, e], [e, e]];
+    gpu.write_buffer(frame.quad, 0, bytemuck::cast_slice(&quad))?;
+    frame.frame(gpu, &[])?;
+    let left: [[i16; 2]; 4] = [[0, 0], [e / 2, 0], [0, e], [e / 2, e]];
+    gpu.write_buffer(frame.quad, 0, bytemuck::cast_slice(&left))?;
+    frame.frame(gpu, &[frame.draw(frame.pipeline)])?;
+    let pixels = read(gpu, frame.target)?;
+    assert_eq!(texel(&pixels, 0, 0), red, "a vertex write between passes");
+    assert_eq!(texel(&pixels, SIZE.width - 1, 0), black, "a vertex write between passes, over one before them");
+
     let dropped = gpu.read_texture(written, part)?;
     gpu.destroy(ResourceId::Readback(dropped))?;
     assert!(matches!(gpu.take_readback(dropped, true), Err(GpuError::UnknownId("readback"))));

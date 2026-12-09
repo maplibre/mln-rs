@@ -97,7 +97,8 @@ pub(crate) fn neighbors(id: &OverscaledTileID) -> impl Iterator<Item = (Offset, 
             return None;
         }
         let x = i64::from(canonical.x) + i64::from(offset.dx);
-        let wrap = id.wrap + x.div_euclid(dim) as i16;
+        // World copies wrap, as the store's other arithmetic on them does.
+        let wrap = id.wrap.wrapping_add(x.div_euclid(dim) as i16);
         let neighbor =
             OverscaledTileID::with_zxy(id.overscaled_z, wrap, canonical.z, x.rem_euclid(dim) as u32, y as u32);
         Some((offset, neighbor))

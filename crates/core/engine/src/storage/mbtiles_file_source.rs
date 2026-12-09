@@ -19,7 +19,7 @@ use crate::storage::constants::MBTILES_PROTOCOL;
 use crate::storage::file_source::FileSource;
 use crate::storage::local_file_request::path_from_utf8;
 use crate::storage::request::Responder;
-use crate::storage::resource::{Kind, Resource};
+use crate::storage::resource::{Kind, Resource, flipped_row};
 use crate::storage::response::{Reason, ResourceError, Response};
 
 fn accepts_url(url: &str) -> bool {
@@ -172,12 +172,9 @@ impl Databases {
         let path = db_path(&base_path).to_vec();
 
         let tile_data = resource.tile_data.as_ref().ok_or("tile resource without tile data")?;
-        let iy = tile_data.y;
-        let iz = i32::from(tile_data.z as u8);
-
         let x = tile_data.x.to_string();
-        let y = ((2f64.powi(iz) - 1.0) as i32 - iy).to_string();
-        let z = iz.to_string();
+        let y = flipped_row(tile_data.y, tile_data.z).to_string();
+        let z = i32::from(tile_data.z as u8).to_string();
 
         let sql =
             format!("SELECT tile_data FROM tiles where zoom_level = {z} AND tile_column = {x} AND tile_row = {y}");

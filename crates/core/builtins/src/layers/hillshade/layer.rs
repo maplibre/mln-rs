@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use glam::dcamera::rh::proj::opengl::orthographic;
 use glam::{DMat4, DVec3};
-use mln_engine::draw::projection::{TileTransform, tile_projection};
+use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
 use mln_engine::draw::{
     Draw, Draws, LayerFrame, Mesh, MeshDesc, Resources, Target, Texture, Textures, Uniforms, VertexBinding,
 };
@@ -242,6 +242,7 @@ impl Layer for RenderHillshadeLayer {
     type Input = DemTiles;
     type Tile = HillshadeTile;
     const TERRAIN: OnTerrain = OnTerrain::Drapes;
+    const RETAIN_DRAWS: bool = true;
     // A tile's draw holds its mask's geometry and samples its DEM's render
     // target, whose sampler each frame sets: nothing of the style's values.
     const RESTYLE_KEEPS_TILES: bool = true;
@@ -264,12 +265,12 @@ impl Layer for RenderHillshadeLayer {
         }
         let Illumination { props, num_lights } = Self::illumination(&mut self.illumination, evaluated, frame);
         let paint = &evaluated.paint;
-        let tile = HillshadeTilePropsUBO {
-            exaggeration: *paint.hillshade_exaggeration.uniform(),
-            method: method_to_int(*paint.hillshade_method.uniform()),
-            num_lights: num_lights as i32,
-            ..HillshadeTilePropsUBO::default()
-        };
+        let tile = HillshadeTilePropsUBO::new(
+            [0.0; 2],
+            *paint.hillshade_exaggeration.uniform(),
+            method_to_int(*paint.hillshade_method.uniform()),
+            num_lights as i32,
+        );
         Some(SurfaceLight { props, tile })
     }
 
@@ -444,22 +445,19 @@ impl RenderHillshadeLayer {
         num_lights: usize,
         frame: &LayerFrame<'_>,
     ) -> ((HillshadeDrawableUBO, HillshadeTilePropsUBO), ProjectionUBO) {
-        let projection = tile_projection(
+        let projection = tile_projection_ubo(
             tile_id,
             frame,
             TileTransform { pixel_aligned: !frame.camera_moving, ..TileTransform::NONE },
         );
-        let drawable = HillshadeDrawableUBO { matrix: projection.fallback_matrix.as_mat4().to_cols_array() };
-        let tile_props = HillshadeTilePropsUBO {
-            latrange: mln_engine::geo::lat_range(tile_id, frame.view.world()),
-            exaggeration: *evaluated.hillshade_exaggeration.uniform(),
-            method: method_to_int(*evaluated.hillshade_method.uniform()),
-            num_lights: num_lights as i32,
-            pad0: 0.0,
-            pad1: 0.0,
-            pad2: 0.0,
-        };
-        ((drawable, tile_props), projection.ubo())
+        let drawable = HillshadeDrawableUBO { matrix: projection.fallback_matrix };
+        let tile_props = HillshadeTilePropsUBO::new(
+            mln_engine::geo::lat_range(tile_id, frame.view.world()),
+            *evaluated.hillshade_exaggeration.uniform(),
+            method_to_int(*evaluated.hillshade_method.uniform()),
+            num_lights as i32,
+        );
+        ((drawable, tile_props), projection)
     }
 
     /// The illumination of the layer's evaluation `layer` at `frame`'s

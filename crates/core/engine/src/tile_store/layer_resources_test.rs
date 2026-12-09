@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use mln_style::error::Error;
 use mln_style::layer::dynamic::{
-    DynamicDefault, DynamicLayerDesc, DynamicPropertyDesc, DynamicStyleLayerType, ResourceSpec, ResourceUse,
+    DynamicDefault, DynamicLayerDesc, DynamicPropertyDesc, DynamicStyleLayerType, ResourceSpec, ResourceUse, UrlOrigin,
 };
 use mln_style::layer::{LayerTypeInfo, PropertyScope, SourceKind};
 use parking_lot::Mutex;
@@ -110,12 +110,12 @@ fn failure(reason: Reason) -> Response {
     response
 }
 
-fn resource_ref(kind: u32, url: &str, from_tile_data: bool) -> DrawResourceRef {
-    DrawResourceRef { kind, url: url.to_owned(), from_tile_data }
+fn resource_ref(kind: u32, url: &str, origin: UrlOrigin) -> DrawResourceRef {
+    DrawResourceRef { kind, url: url.to_owned(), origin }
 }
 
-fn url(url: &str, from_tile_data: bool) -> DrawResourceRef {
-    resource_ref(0, url, from_tile_data)
+fn url(url: &str, origin: UrlOrigin) -> DrawResourceRef {
+    resource_ref(0, url, origin)
 }
 
 fn decoded(resources: &HeldResources, index: usize) -> Option<Arc<DecodedResource>> {
@@ -207,8 +207,8 @@ fn tiles_share_one_load_and_one_decode_per_layer_type_and_kind() {
     let (models, models_handler) = layer_type("test:share-models");
     let (labels, labels_handler) = layer_type("test:share-labels");
     let mut fixture = Fixture::new(|_| Ok("car"));
-    let car_0 = resource_ref(0, "https://example.com/car.glb", false);
-    let car_1 = resource_ref(1, "https://example.com/car.glb", false);
+    let car_0 = resource_ref(0, "https://example.com/car.glb", UrlOrigin::Style);
+    let car_1 = resource_ref(1, "https://example.com/car.glb", UrlOrigin::Style);
 
     let tile_a = fixture.hold(models, std::slice::from_ref(&car_0));
     let tile_b = fixture.hold(models, std::slice::from_ref(&car_0));
@@ -240,7 +240,7 @@ fn a_failed_file_settles_and_loads_again_only_when_a_retry_may_work() {
         _ => Ok("model"),
     });
     let cases = [("https://example.com/down.glb", true), ("https://example.com/missing.glb", false)];
-    let urls: Vec<_> = cases.iter().map(|(url_, _)| url(url_, false)).collect();
+    let urls: Vec<_> = cases.iter().map(|(url_, _)| url(url_, UrlOrigin::Style)).collect();
     let held = fixture.hold(layer_type, &urls);
     fixture.settle();
     assert!(held.are_settled(), "a failure settles the tile");
@@ -268,7 +268,7 @@ fn a_file_that_fails_to_decode_settles_without_a_value() {
     let mut fixture = Fixture::new(|_| Ok("model"));
     // Not UTF-8, which the layer type fails to decode.
     fixture.file_source.set_response(Kind::Plugin, |_| Some(data(&[0xff, 0xfe])));
-    let held = fixture.hold(layer_type, &[url("https://example.com/bad.glb", false)]);
+    let held = fixture.hold(layer_type, &[url("https://example.com/bad.glb", UrlOrigin::Style)]);
     fixture.settle();
     assert_eq!(*handler.decoded.lock(), [(0, "https://example.com/bad.glb".to_owned())]);
     assert!(matches!(held.get(0).unwrap().state(), ResourceState::Failed { retry: false, .. }));
@@ -280,14 +280,14 @@ fn a_url_from_tile_data_cant_name_a_local_file() {
     let (layer_type, _) = layer_type("test:local-files");
     let mut fixture = Fixture::new(|_| Ok("model"));
     let cases = [
-        (url("file:///etc/passwd", true), false),
-        (url("MBTILES:///data/tiles.mbtiles", true), false),
-        (url("pmtiles:///data/tiles.pmtiles", true), false),
-        (url("asset://car.glb", true), false),
-        (url("asset://car.glb", false), true),
+        (url("file:///etc/passwd", UrlOrigin::TileData), false),
+        (url("MBTILES:///data/tiles.mbtiles", UrlOrigin::TileData), false),
+        (url("pmtiles:///data/tiles.pmtiles", UrlOrigin::TileData), false),
+        (url("asset://car.glb", UrlOrigin::TileData), false),
+        (url("asset://car.glb", UrlOrigin::Style), true),
         // The style may name a local file, even one that tile data names too.
-        (url("file:///style/car.glb", true), false),
-        (url("file:///style/car.glb", false), true),
+        (url("file:///style/car.glb", UrlOrigin::TileData), false),
+        (url("file:///style/car.glb", UrlOrigin::Style), true),
     ];
     let urls: Vec<_> = cases.iter().map(|(url, _)| url.clone()).collect();
     let held = fixture.hold(layer_type, &urls);
@@ -300,10 +300,39 @@ fn a_url_from_tile_data_cant_name_a_local_file() {
 }
 
 #[test]
+fn a_layout_resource_key_from_tile_data_cant_name_a_local_file() {
+    use mln_style::collections::VecSet;
+
+    use super::LayerResourceWait;
+    use crate::RegistryBuilder;
+    use crate::layer::layer_resource::LayoutResourceKey;
+
+    let (layer_type, _) = layer_type("test:layout-refused");
+    let mut builder = RegistryBuilder::new();
+    builder.add_dynamic_layer_type(layer_type).unwrap();
+    let registry = builder.build();
+    let mut fixture = Fixture::new(|_| Ok("bbox"));
+    let key = LayoutResourceKey::new("test:layout-refused", 0, "file:///etc/passwd", UrlOrigin::TileData);
+    let wants = VecSet::from([key.clone()]);
+    let file_source: Arc<dyn FileSource> = Arc::<StubFileSource>::clone(&fixture.file_source);
+    let inbox = fixture.inbox.sender().clone();
+
+    let mut wait = LayerResourceWait::default();
+    let load_cx = LoadCx { file_source: Some(&file_source), inbox: &inbox };
+    let resolved =
+        fixture.store.resolve(&wants, &mut wait, &registry, &load_cx).expect("a refused key settles at once");
+    fixture.settle();
+
+    assert!(resolved.resources.get(&key).unwrap().is_none());
+    assert!(!resolved.failed.contains(&key));
+    assert_eq!(fixture.requests(), Vec::<String>::new());
+}
+
+#[test]
 fn a_load_that_no_tile_waits_for_anymore_is_cancelled() {
     let (layer_type, handler) = layer_type("test:cancel");
     let mut fixture = Fixture::new(|_| Ok("model"));
-    let held = fixture.hold(layer_type, &[url("https://example.com/car.glb", false)]);
+    let held = fixture.hold(layer_type, &[url("https://example.com/car.glb", UrlOrigin::Style)]);
     drop(held);
     fixture.store.sweep();
     fixture.settle();
@@ -320,8 +349,10 @@ fn host_image_decoding_supports_premultiplied_and_straight_alpha() {
         _ => Err(Reason::NotFound),
     });
 
-    let held =
-        fixture.hold(layer_type, &[url("https://example.com/color", false), url("https://example.com/normal", false)]);
+    let held = fixture.hold(
+        layer_type,
+        &[url("https://example.com/color", UrlOrigin::Style), url("https://example.com/normal", UrlOrigin::Style)],
+    );
     fixture.settle();
 
     let premul = decoded(&held, 0).unwrap();
@@ -340,7 +371,7 @@ fn host_image_decoding_supports_premultiplied_and_straight_alpha() {
 fn lane_lost_requeues_in_flight_resource_decode() {
     let (layer_type, handler) = layer_type("test:lane-lost");
     let mut fixture = Fixture::new(|_| Ok("mesh"));
-    let held = fixture.hold(layer_type, &[url("https://example.com/car.glb", false)]);
+    let held = fixture.hold(layer_type, &[url("https://example.com/car.glb", UrlOrigin::Style)]);
     // Deliver network response and submit job without running the pool yet.
     fixture.file_source.respond_to_all();
     let sender = fixture.inbox.sender().clone();
@@ -365,8 +396,8 @@ fn style_authored_and_tile_derived_remote_resources_share_one_decode() {
         _ => Err(Reason::NotFound),
     });
 
-    let style_ok = fixture.hold(layer_type, &[url("https://example.com/models/shared.glb", false)]);
-    let tile_ok = fixture.hold(layer_type, &[url("https://example.com/models/shared.glb", true)]);
+    let style_ok = fixture.hold(layer_type, &[url("https://example.com/models/shared.glb", UrlOrigin::Style)]);
+    let tile_ok = fixture.hold(layer_type, &[url("https://example.com/models/shared.glb", UrlOrigin::TileData)]);
     fixture.settle();
 
     assert!(Arc::ptr_eq(style_ok.get(0).unwrap(), tile_ok.get(0).unwrap()));
@@ -387,7 +418,7 @@ fn retry_held_restarts_live_transient_failures() {
         _ => Err(Reason::NotFound),
     });
 
-    let held = fixture.hold(layer_type, &[url("https://example.com/down.glb", false)]);
+    let held = fixture.hold(layer_type, &[url("https://example.com/down.glb", UrlOrigin::Style)]);
     fixture.settle();
     assert!(held.are_settled());
     assert!(matches!(held.get(0).unwrap().state(), ResourceState::Failed { retry: true, .. }));
@@ -422,7 +453,7 @@ fn resolve_delivers_layout_bytes_and_reports_recovery_after_failure() {
     let mut fixture =
         Fixture::new(move |_| if fail_flag.load(Ordering::Relaxed) { Err(Reason::Connection) } else { Ok("bbox") });
 
-    let key = LayoutResourceKey::new("test:layout-resolve", 0, "https://example.com/a.glb", false);
+    let key = LayoutResourceKey::new("test:layout-resolve", 0, "https://example.com/a.glb", UrlOrigin::Style);
     let wants = VecSet::from([key.clone()]);
     let file_source: Arc<dyn FileSource> = Arc::<StubFileSource>::clone(&fixture.file_source);
     let inbox = fixture.inbox.sender().clone();
@@ -487,8 +518,8 @@ fn resolve_delivers_layout_bytes_and_reports_recovery_after_failure() {
         "https://example.com/slow.glb" => Ok("slow"),
         _ => Err(Reason::NotFound),
     });
-    let flaky = LayoutResourceKey::new("test:layout-resolve", 0, "https://example.com/flaky.glb", false);
-    let slow = LayoutResourceKey::new("test:layout-resolve", 0, "https://example.com/slow.glb", false);
+    let flaky = LayoutResourceKey::new("test:layout-resolve", 0, "https://example.com/flaky.glb", UrlOrigin::Style);
+    let slow = LayoutResourceKey::new("test:layout-resolve", 0, "https://example.com/slow.glb", UrlOrigin::Style);
     let both = VecSet::from([flaky.clone(), slow.clone()]);
     let file_source2: Arc<dyn FileSource> = Arc::<StubFileSource>::clone(&fixture2.file_source);
     let inbox2 = fixture2.inbox.sender().clone();
@@ -531,7 +562,8 @@ fn sweep_evicts_failed_layouts_once_holders_drop() {
     let registry = builder.build();
 
     let mut fixture = Fixture::new(|_| Err(Reason::NotFound));
-    let key = LayoutResourceKey::new("test:evict-failed-layout", 0, "https://example.com/missing.glb", false);
+    let key =
+        LayoutResourceKey::new("test:evict-failed-layout", 0, "https://example.com/missing.glb", UrlOrigin::Style);
     let wants = VecSet::from([key.clone()]);
     let file_source: Arc<dyn FileSource> = Arc::<StubFileSource>::clone(&fixture.file_source);
     let inbox = fixture.inbox.sender().clone();
@@ -566,7 +598,7 @@ fn permanent_failures_are_reported_again_on_new_still_requests() {
 
     // Still request #1 fails with NotFound (retry = false) and emits one ResourceError.
     fixture.store.set_still_mode(true, true);
-    let held = fixture.hold(layer_type, &[url("https://example.com/404.glb", false)]);
+    let held = fixture.hold(layer_type, &[url("https://example.com/404.glb", UrlOrigin::Style)]);
     fixture.settle();
     let events_1 = fixture.store.take_events();
     assert_eq!(events_1.len(), 1);
@@ -580,13 +612,13 @@ fn permanent_failures_are_reported_again_on_new_still_requests() {
 
     // Continuous mode does not re-emit cached permanent errors.
     fixture.store.set_still_mode(false, false);
-    let _again = fixture.hold(layer_type, &[url("https://example.com/404.glb", false)]);
+    let _again = fixture.hold(layer_type, &[url("https://example.com/404.glb", UrlOrigin::Style)]);
     assert!(fixture.store.take_events().is_empty());
 
     // Still request #2 reports the cached permanent failure once (without re-fetching).
     fixture.store.set_still_mode(true, true);
     fixture.store.retry_held(&held, &cx);
-    let _other_tile = fixture.hold(layer_type, &[url("https://example.com/404.glb", false)]);
+    let _other_tile = fixture.hold(layer_type, &[url("https://example.com/404.glb", UrlOrigin::Style)]);
     let events_2 = fixture.store.take_events();
     assert_eq!(events_2.len(), 1);
     assert!(matches!(events_2[0], RendererEvent::ResourceError(_)));

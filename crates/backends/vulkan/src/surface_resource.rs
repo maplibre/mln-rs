@@ -484,6 +484,30 @@ impl SurfaceResource {
         state.update_latency = if use_delay { max_frames as i32 * 3 } else { 0 };
     }
 
+    /// Has the swapchain, which an acquire or present found suboptimal,
+    /// rebuilt a few frames from now, unless the rebuild would make the same
+    /// swapchain. Swapchains are made with the identity transform, so one on
+    /// a surface turned away from its natural orientation, such as an
+    /// Android phone's held sideways, stays suboptimal until the surface's
+    /// extent changes.
+    fn suboptimal(&mut self) {
+        let device = &self.device;
+        let capabilities = device.shared.surface().and_then(|loader| {
+            // SAFETY: the surface is the instance's.
+            unsafe {
+                loader.get_physical_device_surface_capabilities(device.shared.physical_device(), self.state.surface)
+            }
+            .ok()
+        });
+        let only_turned = capabilities.is_some_and(|capabilities| {
+            capabilities.current_transform != vk::SurfaceTransformFlagsKHR::IDENTITY
+                && capabilities.current_extent == self.state.extent
+        });
+        if !only_turned {
+            self.request_surface_update(true);
+        }
+    }
+
     fn update_surface(&mut self, gpu: &mut VulkanGpu) {
         // The request stays pending if this fails, so the next frame
         // retries it.
@@ -594,7 +618,7 @@ impl SurfaceResource {
             match device.note_loss("acquiring a swapchain image", result) {
                 Ok((image, suboptimal)) => {
                     if suboptimal {
-                        self.request_surface_update(true);
+                        self.suboptimal();
                     }
                     return Ok(Some(Acquired { image, slot }));
                 }
@@ -721,7 +745,7 @@ impl SurfaceResource {
         // the semaphore.
         let handoff = match self.device.present(&present_info) {
             Ok(true) => {
-                self.request_surface_update(true);
+                self.suboptimal();
                 Ok(Handoff::Presented)
             }
             Ok(false) => Ok(Handoff::Presented),

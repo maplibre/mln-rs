@@ -1,14 +1,13 @@
 //! `gpu_device.h`: the GPU devices that render sessions render on.
 
 use core::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use ::mln_runtime::{Adapter, BackendType, Device, DeviceOptions, GlApi, SurfaceType, SyncKind, SyncKinds};
 use mln_style::error::ErrorKind;
 
 use crate::abi::{self, Fields};
 use crate::buffer;
-use crate::callback::UserData;
+use crate::callback::{Ownership, UserData};
 use crate::error::Error;
 use crate::generated::abi::KNOWN_GPU_DEVICE_OPTION_FIELDS;
 use crate::generated::types;
@@ -92,7 +91,7 @@ pub(crate) struct HostQueueLock {
     unlock: unsafe extern "C" fn(*mut c_void),
     user_data: UserData,
     release: mln_user_data_release,
-    accepted: AtomicBool,
+    ownership: Ownership,
 }
 
 impl HostQueueLock {
@@ -105,7 +104,7 @@ impl HostQueueLock {
                 unlock: unlock_fn,
                 user_data: UserData::new(lock.user_data),
                 release: lock.release_user_data,
-                accepted: AtomicBool::new(false),
+                ownership: Ownership::default(),
             })),
             (None, None) if lock.release_user_data.is_some() => {
                 Err(Error::invalid_argument("a disabled queue lock must not retain user data"))
@@ -117,7 +116,7 @@ impl HostQueueLock {
 
     /// Takes the user data: dropping the lock from here on releases it.
     pub(crate) fn accept(&self) {
-        self.accepted.store(true, Ordering::Release);
+        self.ownership.accept();
     }
 }
 
@@ -153,7 +152,7 @@ impl std::fmt::Debug for HostQueueLock {
 
 impl Drop for HostQueueLock {
     fn drop(&mut self) {
-        if *self.accepted.get_mut()
+        if self.ownership.is_owned()
             && let Some(release) = self.release
             && !crate::process_exit::exiting()
         {

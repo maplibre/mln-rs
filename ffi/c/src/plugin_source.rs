@@ -62,7 +62,7 @@ use crate::generated::types::{
     mln_plugin_tile_times, mln_registry_builder, mln_source_tile_selection, mln_status, mln_tile_request,
 };
 use crate::handles::{HandleKind, HandleTable};
-use crate::{log_target, map, registry, style};
+use crate::{geo, log_target, map, registry, style};
 
 // ---------------------------------------------------------------------------
 // GeoJSON tile cutting options & helper
@@ -1478,8 +1478,13 @@ unsafe fn validate_handler(handler_ptr: *const mln_plugin_source_handler) -> Res
     let Some(fetch_tile) = handler.fetch_tile else {
         return Err(Error::invalid_argument("plugin source handler requires a fetch_tile callback"));
     };
-    let registration =
-        Registration::new("plugin source handler", true, handler.user_data, handler.release_user_data, handler.queue)?;
+    let (fetch_tile, registration) = Registration::new(
+        "plugin source handler",
+        Some(fetch_tile),
+        handler.user_data,
+        handler.release_user_data,
+        handler.queue,
+    )?;
     Ok(SourceCallbacks { registration, fetch_tile, cancel_tile: handler.cancel_tile })
 }
 
@@ -1760,7 +1765,9 @@ pub(crate) unsafe extern "C" fn mln_map_invalidate_source_tiles(
         // caller's contract initializes.
         let selection = match tiles.kind {
             MLN_SOURCE_TILE_SELECTION_KIND_ALL => Ok(TileSelection::All),
-            MLN_SOURCE_TILE_SELECTION_KIND_TILE => style::tile_id(unsafe { tiles.data.tile }).map(TileSelection::Tile),
+            MLN_SOURCE_TILE_SELECTION_KIND_TILE => {
+                geo::canonical_tile_id(unsafe { tiles.data.tile }, "tile_id").map(TileSelection::Tile)
+            }
             MLN_SOURCE_TILE_SELECTION_KIND_REGION => {
                 style::bounds(unsafe { tiles.data.region }).map(TileSelection::Region)
             }

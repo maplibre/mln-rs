@@ -3,10 +3,27 @@
 
 use std::sync::Arc;
 
+use mln_gfx::shaders::program::Program;
+use mln_gfx::shaders::source::GlslSource;
 use mln_gfx::util_hash::HashMap;
 use mln_glsl::{Module, ResourceUse, Stage};
 use naga::back::spv;
 use parking_lot::Mutex;
+
+/// Makes a fragment stage's `texture(sampler, uv)` sample with an explicit
+/// LOD bias of 0, which picks the same level as the implicit form: Adreno 6xx
+/// drivers can lose the device on implicit-LOD sampling. Other stages have no
+/// bias form.
+const FRAGMENT_DEFINES: &str = "#define texture(sampler, uv) texture(sampler, uv, 0.0)\n";
+
+/// `mln_glsl::compose` for Vulkan: the source of `stage` of `program`, with
+/// `defines` and the backend's own.
+pub(crate) fn compose(source: &GlslSource, program: &Program, stage: Stage, defines: &str) -> Result<String, String> {
+    match stage {
+        Stage::Vertex => mln_glsl::compose(source, program, stage, defines),
+        Stage::Fragment => mln_glsl::compose(source, program, stage, &format!("{FRAGMENT_DEFINES}{defines}")),
+    }
+}
 
 /// Compiles Vulkan GLSL, whose clip space is y-down, to SPIR-V 1.0, with the
 /// entry point `main`.

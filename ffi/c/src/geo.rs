@@ -130,14 +130,10 @@ pub(crate) fn from_edge_insets(insets: EdgeInsets) -> mln_edge_insets {
 
 /// A tile ID at a zoom from 0 to 32 whose `x` and `y` are within the zoom.
 pub(crate) fn canonical_tile_id(tile: mln_canonical_tile_id, name: &str) -> Result<CanonicalTileID, Error> {
-    let Some(z) = u8::try_from(tile.z).ok().filter(|z| *z <= 32) else {
-        return Err(Error::invalid_argument(format!("{name}.z must be within [0, 32]")));
-    };
-    let limit = 1u64 << z;
-    if u64::from(tile.x) >= limit || u64::from(tile.y) >= limit {
-        return Err(Error::invalid_argument(format!("{name}.x and {name}.y must be less than 2^{name}.z")));
-    }
-    Ok(CanonicalTileID::new(z, tile.x, tile.y))
+    let z =
+        u8::try_from(tile.z).map_err(|_| Error::invalid_argument(format!("{name}.z {} exceeds maximum 32", tile.z)))?;
+    CanonicalTileID::try_new(z, tile.x, tile.y)
+        .map_err(|error| Error::invalid_argument(format!("{name}: {}", error.message)))
 }
 
 #[cfg(test)]
@@ -206,6 +202,6 @@ mod tests {
         assert!(canonical_tile_id(mln_canonical_tile_id { z: 33, x: 0, y: 0 }, "tile").is_err());
         assert!(canonical_tile_id(mln_canonical_tile_id { z: u32::MAX, x: 0, y: 0 }, "tile").is_err());
         let outside = canonical_tile_id(mln_canonical_tile_id { z: 1, x: 2, y: 0 }, "tile_id").unwrap_err();
-        assert_eq!(outside.message(), "tile_id.x and tile_id.y must be less than 2^tile_id.z");
+        assert_eq!(outside.message(), "tile_id: tile coordinates (2, 0) out of range for zoom 1");
     }
 }
