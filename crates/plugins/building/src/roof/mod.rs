@@ -9,6 +9,7 @@ mod radial;
 mod skeleton;
 
 use glam::DVec2;
+use mln_plugin::GroundFrame;
 
 pub(crate) use self::geometry::{
     CleanPolygon, TILE_EXTENT, classify_rings, clean_polygon, is_entirely_outside, polygon_centroid,
@@ -104,6 +105,7 @@ pub(crate) struct RoofSpec {
     pub(crate) shape: RoofShape,
     pub(crate) orientation: RoofOrientation,
     pub(crate) direction_deg: Option<f64>,
+    pub(crate) ground_frame: Option<GroundFrame>,
 }
 
 /// Packed GPU vertex for a building wall or roof surface.
@@ -531,11 +533,11 @@ mod tests {
         // Gabled Along (ridge along X, half_v = 50) vs Across (ridge along Y, half_v = 150).
         let along = build_building_mesh(
             &poly,
-            &RoofSpec { shape: RoofShape::Gabled, orientation: RoofOrientation::Along, direction_deg: None },
+            &RoofSpec { shape: RoofShape::Gabled, orientation: RoofOrientation::Along, ..RoofSpec::default() },
         );
         let across = build_building_mesh(
             &poly,
-            &RoofSpec { shape: RoofShape::Gabled, orientation: RoofOrientation::Across, direction_deg: None },
+            &RoofSpec { shape: RoofShape::Gabled, orientation: RoofOrientation::Across, ..RoofSpec::default() },
         );
         assert!((along.vertices[0].pos[2] - 50.0).abs() < 1e-3);
         assert!((across.vertices[0].pos[2] - 150.0).abs() < 1e-3);
@@ -543,20 +545,30 @@ mod tests {
         // Gabled with explicit east direction (90 deg) snaps downslope to X -> ridge along Y.
         let dir_east = build_building_mesh(
             &poly,
-            &RoofSpec { shape: RoofShape::Gabled, orientation: RoofOrientation::Along, direction_deg: Some(90.0) },
+            &RoofSpec {
+                shape: RoofShape::Gabled,
+                orientation: RoofOrientation::Along,
+                direction_deg: Some(90.0),
+                ground_frame: None,
+            },
         );
         assert!((dir_east.vertices[0].pos[2] - 150.0).abs() < 1e-3);
 
         // Skillion at arbitrary bearing 37 deg slopes directly down along compass_dir(37).
         let skillion = build_building_mesh(
             &poly,
-            &RoofSpec { shape: RoofShape::Skillion, orientation: RoofOrientation::Along, direction_deg: Some(37.0) },
+            &RoofSpec {
+                shape: RoofShape::Skillion,
+                orientation: RoofOrientation::Along,
+                direction_deg: Some(37.0),
+                ground_frame: None,
+            },
         );
         verify_winding(&skillion, "skillion/37");
         verify_upper_closure(&skillion, "skillion/37");
         let roof_v = skillion.vertices.iter().find(|v| v.roof[1] == KIND_ROOF).expect("skillion roof vertex");
         let grad = DVec2::new(f64::from(roof_v.roof[2]), f64::from(roof_v.roof[3])).normalize();
-        let downslope = compass_dir(37.0);
+        let downslope = compass_dir(37.0, None);
         // Gradient points uphill (opposite downslope).
         assert!(grad.dot(downslope) < -0.9999, "grad={grad:?}, downslope={downslope:?}");
 
@@ -564,11 +576,21 @@ mod tests {
         // the steeper slope magnitude is on the opposite side of the center.
         let sb_north = build_building_mesh(
             &poly,
-            &RoofSpec { shape: RoofShape::Saltbox, orientation: RoofOrientation::Along, direction_deg: Some(0.0) },
+            &RoofSpec {
+                shape: RoofShape::Saltbox,
+                orientation: RoofOrientation::Along,
+                direction_deg: Some(0.0),
+                ground_frame: None,
+            },
         );
         let sb_south = build_building_mesh(
             &poly,
-            &RoofSpec { shape: RoofShape::Saltbox, orientation: RoofOrientation::Along, direction_deg: Some(180.0) },
+            &RoofSpec {
+                shape: RoofShape::Saltbox,
+                orientation: RoofOrientation::Along,
+                direction_deg: Some(180.0),
+                ground_frame: None,
+            },
         );
         verify_winding(&sb_north, "saltbox/0");
         verify_upper_closure(&sb_north, "saltbox/0");
@@ -702,7 +724,8 @@ mod tests {
             };
             for shape in ALL_SHAPES {
                 for direction_deg in [None, Some(f64::NAN), Some(f64::INFINITY), Some(45.0)] {
-                    let spec = RoofSpec { shape, orientation: RoofOrientation::Along, direction_deg };
+                    let spec =
+                        RoofSpec { shape, orientation: RoofOrientation::Along, direction_deg, ground_frame: None };
                     let mesh = build_building_mesh(&poly, &spec);
                     verify_winding(&mesh, &format!("{name}/{shape:?}/{direction_deg:?}"));
                 }

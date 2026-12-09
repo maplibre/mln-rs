@@ -2692,6 +2692,7 @@ dependencies = [
  "geo-straight-skeleton",
  "glam",
  "mln-rs-plugin",
+ "mln-rs-projections",
  "mln-rs-render-test",
 ]
 
@@ -3039,6 +3040,7 @@ dependencies = [
  "mln-rs-gfx",
  "mln-rs-glsl",
  "mln-rs-plugin",
+ "mln-rs-projections",
  "mln-rs-render-test",
  "mln-rs-style",
  "serde_json",
@@ -3078,6 +3080,7 @@ dependencies = [
  "mln-rs-builtins",
  "mln-rs-engine",
  "mln-rs-plugin",
+ "mln-rs-projections",
  "mln-rs-render-test",
  "mln-rs-style",
  "serde_json",
@@ -3135,6 +3138,7 @@ dependencies = [
  "mln-rs-builtins",
  "mln-rs-engine",
  "mln-rs-plugin",
+ "mln-rs-projections",
  "mln-rs-render-test",
  "mln-rs-style",
 ]

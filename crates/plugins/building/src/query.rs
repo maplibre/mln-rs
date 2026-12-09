@@ -8,7 +8,9 @@ use crate::layer::{
     SLOT_ROOF_ANGLE, SLOT_ROOF_HEIGHT, SLOT_TRANSLATE, SLOT_TRANSLATE_ANCHOR, meters_per_tile_unit,
     roof_spec_from_layout,
 };
-use crate::roof::{build_building_mesh, classify_rings, clean_polygon, is_entirely_outside, polygon_centroid};
+use crate::roof::{
+    RoofSpec, build_building_mesh, classify_rings, clean_polygon, is_entirely_outside, polygon_centroid,
+};
 
 /// Minimum signed camera distance retained when clipping triangles against the camera plane.
 const NEAR_CAMERA_W: f64 = 1e-4;
@@ -110,12 +112,15 @@ pub(crate) fn hit(cx: HitCx<'_>) -> Hit {
         let Some(clean) = clean_polygon(&polygon) else {
             continue;
         };
-        let bmesh = build_building_mesh(&clean, &spec);
+        let [cx_i16, cy_i16] = polygon_centroid(&polygon);
+        let ground_frame = spec
+            .direction_deg
+            .and_then(|_| view.tile_ground_frame(info.tile_id, f64::from(cx_i16), f64::from(cy_i16)).ok().flatten());
+        let bmesh = build_building_mesh(&clean, &RoofSpec { ground_frame, ..spec });
         if bmesh.is_empty() || bmesh.vertices.is_empty() {
             continue;
         }
 
-        let [cx_i16, cy_i16] = polygon_centroid(&polygon);
         let ground = if info.has_ground { cx.ground_height(PointI16::new(cx_i16, cy_i16)) } else { 0.0 };
         let base_z = if info.has_ground && building_base == 0.0 { ground - 10.0 } else { ground + building_base };
 

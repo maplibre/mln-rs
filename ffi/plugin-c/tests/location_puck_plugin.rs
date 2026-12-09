@@ -11,10 +11,13 @@ use std::path::Path;
 
 use common::{Registry, RegistryBuilder};
 use mln_location_puck::LocationPuckPlugin;
+use mln_projections::{Epsg3413Plugin, Epsg4326Plugin};
 
 fn build_puck_registry() -> Registry {
     let mut builder = RegistryBuilder::with_builtins().expect("registry builder");
     builder.register_layer(LocationPuckPlugin::new()).expect("register location-puck plugin");
+    builder.register_projection(Epsg3413Plugin::new()).expect("register EPSG:3413");
+    builder.register_projection(Epsg4326Plugin::new()).expect("register EPSG:4326");
     builder.build().expect("build registry")
 }
 

@@ -106,10 +106,11 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const float base_elev = altitude_m;
 #endif
 
-    const float mercator_y = drawable.tile_scale.x + anchor.y * drawable.tile_scale.y;
-    const float exp_y = exp(GLTF_PI * (1.0 - 2.0 * mercator_y));
-    const float cos_lat = max((2.0 * exp_y) / (exp_y * exp_y + 1.0), 1e-6);
-    const float tile_units_per_meter = drawable.tile_scale.z / cos_lat;
+    // What a meter east and a meter north span in tile units at the anchor,
+    // and what a meter of height spans in the frame's projection matrix.
+    float2 frame_east = vertx.ground_frame.xy;
+    float2 frame_north = vertx.ground_frame.zw;
+    const float ground_up = max(drawable.interp_b.w, 1e-12);
 
 #if defined(PROJECTION_GLOBE)
     const float3 anchor_offset = projectToSphere(anchor + projection.translate, anchor, projection);
@@ -128,26 +129,35 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const float3 light_dir = props.light_dir.xyz;
 #endif
 
+    const float h_rad = heading_deg * (GLTF_PI / 180.0);
+    const float p_rad = pitch_deg * (GLTF_PI / 180.0);
+    const float r_rad = roll_deg * (GLTF_PI / 180.0);
+
     float meters_per_unit = scale_val;
     if (props.scale_mode != 0) {
         const float persp = max(anchor_clip.w, 1e-4) / max(paintParams.camera_to_center_distance, 1e-4);
-        const float flat_m_per_px = drawable.tile_scale.w / tile_units_per_meter;
+        const float flat_m_per_px = drawable.pixels_to_tile_units / ground_up;
 #if defined(PROJECTION_GLOBE)
         const float globe_m_per_px = drawable.interp_b.z * GLTF_GLOBE_RADIUS;
         meters_per_unit = scale_val * mix(flat_m_per_px, globe_m_per_px, projection.projection_transition) * persp;
 #else
         meters_per_unit = scale_val * flat_m_per_px * persp;
 #endif
+        // Project the geographic heading through the ground frame so a rigid
+        // viewport-sized model points along the same map direction as a
+        // meter-sized one without stretching its shape.
+        const float sh = sin(h_rad);
+        const float ch = cos(h_rad);
+        const float2 fwd_dir = normalize(frame_east * sh + frame_north * ch);
+        const float2 right_dir = float2(-fwd_dir.y, fwd_dir.x);
+        frame_north = (ch * fwd_dir - sh * right_dir) * ground_up;
+        frame_east = (sh * fwd_dir + ch * right_dir) * ground_up;
     }
 
-    const float h_rad = heading_deg * (GLTF_PI / 180.0);
-    const float p_rad = pitch_deg * (GLTF_PI / 180.0);
-    const float r_rad = roll_deg * (GLTF_PI / 180.0);
+    const float3 enu_m = gltf_rotate_to_enu(vertx.pos_u.xyz, h_rad, p_rad, r_rad) * meters_per_unit;
+    const float3 normal_enu = gltf_rotate_to_enu(vertx.normal_v.xyz, h_rad, p_rad, r_rad);
 
-    const float3 enu_m = gltf_rotate_to_enu(vertx.pos, h_rad, p_rad, r_rad) * meters_per_unit;
-    const float3 normal_enu = gltf_rotate_to_enu(vertx.normal, h_rad, p_rad, r_rad);
-
-    const float2 tile_pos = anchor + float2(enu_m.x * tile_units_per_meter, -enu_m.y * tile_units_per_meter);
+    const float2 tile_pos = anchor + frame_east * enu_m.x + frame_north * enu_m.y;
     const float elev_m = base_elev + enu_m.z;
 
     float4 position;
@@ -164,13 +174,30 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     position = projection.matrix * float4(tile_pos, elev_m, 1.0);
 #endif
 
+    // Normals turn by the frame's inverse transpose, scaled by `ground_up` so
+    // the varying stays O(1) across zooms and projection extents.
+    const float2 e = frame_east / ground_up;
+    const float2 n = frame_north / ground_up;
+    const float frame_det = e.x * n.y - e.y * n.x;
+    const float2 normal_tile = float2(
+        n.y * normal_enu.x - e.y * normal_enu.y,
+        e.x * normal_enu.y - n.x * normal_enu.x
+    ) / frame_det;
+    const float3 flat_normal = float3(normal_tile, normal_enu.z);
+#if defined(PROJECTION_GLOBE)
+    const float3 globe_normal = float3(normal_enu.x, -normal_enu.y, normal_enu.z);
+    const float3 normal_esu = mix(normalize(flat_normal), globe_normal, projection.projection_transition);
+#else
+    const float3 normal_esu = flat_normal;
+#endif
+
     const float3 tint_srgb = tint_premul.a > 0.0 ? clamp(tint_premul.rgb / tint_premul.a, float3(0.0), float3(1.0)) : float3(1.0);
     const float3 tint_lin = gltf_srgb_to_linear(tint_srgb);
 
     return {
         .position = position,
-        .normal_esu = float3(normal_enu.x, -normal_enu.y, normal_enu.z),
-        .uv = vertx.texcoord,
+        .normal_esu = normal_esu,
+        .uv = float2(vertx.pos_u.w, vertx.normal_v.w),
         .color_lin = float4(vertx.vertex_color.rgb * tint_lin, vertx.vertex_color.a * tint_premul.a),
         .light_dir = light_dir,
     };

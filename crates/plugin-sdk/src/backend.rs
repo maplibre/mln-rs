@@ -18,10 +18,10 @@ use crate::layer::{
 use crate::program::{Program, ProgramDesc, TextureSlot};
 use crate::source::TileResponse;
 use crate::types::{
-    Alignment, CollisionItem, CollisionShape, Color, DrawOptions, DrawRange, FrameInfo, GpuEnd, IndexStreamId, LatLng,
-    LendAt, LightInfo, MapMode, PlacementItemState, PointI16, ProjectedPoint, ProjectionUbo, RenderPass, RenderPasses,
-    SamplerState, ScreenPoint, SharedTargetInfo, StyleImageInfo, TextureChannelType, TextureFormat, TileChanges,
-    TileId, TileTransform, Vec2, VertexStreamId, ViewInfo,
+    Alignment, CollisionItem, CollisionShape, Color, DrawOptions, DrawRange, FrameInfo, GpuEnd, GroundFrame,
+    IndexStreamId, LatLng, LendAt, LightInfo, MapMode, PlacementItemState, PointI16, ProjectedPoint, ProjectionUbo,
+    RenderPass, RenderPasses, SamplerState, ScreenPoint, SharedTargetInfo, StyleImageInfo, TextureChannelType,
+    TextureFormat, TileChanges, TileId, TileTransform, Vec2, VertexStreamId, ViewInfo,
 };
 
 // ---------------------------------------------------------------------------
@@ -170,6 +170,8 @@ pub trait ViewBackend {
     fn map_aligned_scale_at(&self, tile_id: TileId, x: f64, y: f64) -> f64;
     fn globe_extrude_scale(&self, tile_id: TileId) -> f32;
     fn tile_unit_translation(&self, tile_id: TileId, translate: Vec2, anchor: Alignment) -> Result<Vec2>;
+    fn tile_ground_frame(&self, tile_id: TileId, x: f64, y: f64) -> Result<Option<GroundFrame>>;
+    fn height_meters_per_world_unit(&self) -> f64;
 }
 
 pub trait FrameBackend {
@@ -297,6 +299,7 @@ pub trait TileBuildCxBackend {
     fn feature_count(&self) -> usize;
     fn load_feature(&mut self, selected_index: usize) -> Result<LoadedFeatureInfo>;
     fn feature_ring(&self, ring_index: usize) -> Option<Cow<'_, [PointI16]>>;
+    fn ground_frames(&self, points: &[PointI16]) -> Result<Vec<Option<GroundFrame>>>;
     fn populate_binders(&mut self, vertex_count: usize) -> Result<()>;
     fn index_current_feature(&mut self) -> Result<()>;
     fn depend_on_image(&mut self, name: &str) -> Result<()>;

@@ -5,6 +5,7 @@
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use glam::DVec2;
+use mln_plugin::GroundFrame;
 
 use super::geometry::{CleanPolygon, clip_polygon_half_plane, convex_hull, intersect_half_plane, triangulate_polygon};
 use super::{BuildingMesh, MeshBuilder, RoofOrientation, RoofShape, RoofSpec};
@@ -16,10 +17,21 @@ const ROUND_STRIPS: usize = 12;
 const ROUND_COS_FLOOR: f64 = 0.05;
 
 /// Converts a compass bearing in degrees clockwise from north into a unit vector in
-/// tile coordinates (`+x` east, `+y` south).
-pub(crate) fn compass_dir(deg: f64) -> DVec2 {
+/// tile coordinates, projecting through `frame` when available and falling back to
+/// tile north (`+x` east, `-y` north).
+pub(crate) fn compass_dir(deg: f64, frame: Option<GroundFrame>) -> DVec2 {
     let rad = deg.to_radians();
-    DVec2::new(rad.sin(), -rad.cos())
+    let (sin, cos) = rad.sin_cos();
+    if let Some(frame) = frame {
+        let dir = DVec2::new(
+            sin * f64::from(frame.east.x) + cos * f64::from(frame.north.x),
+            sin * f64::from(frame.east.y) + cos * f64::from(frame.north.y),
+        );
+        if let Some(unit) = dir.try_normalize() {
+            return unit;
+        }
+    }
+    DVec2::new(sin, -cos)
 }
 
 /// Oriented bounding frame for heightfield roofs.
@@ -47,11 +59,11 @@ impl RoofFrame {
 
         let dir_deg = spec.direction_deg.filter(|d| d.is_finite());
 
-        // Skillion with an explicit direction slopes directly along `compass_dir(deg)`.
+        // Skillion with an explicit direction slopes directly along `compass_dir`.
         if spec.shape == RoofShape::Skillion
             && let Some(deg) = dir_deg
         {
-            let v = compass_dir(deg);
+            let v = compass_dir(deg, spec.ground_frame);
             let u = DVec2::new(v.y, -v.x);
             return project_frame(&hull, u, v);
         }
@@ -64,7 +76,7 @@ impl RoofFrame {
         };
 
         let (u, v, half_u, half_v) = if let Some(deg) = dir_deg {
-            let dir = compass_dir(deg);
+            let dir = compass_dir(deg, spec.ground_frame);
             let candidates = [
                 (short_axis, half_short, half_long),
                 (-short_axis, half_short, half_long),

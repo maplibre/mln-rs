@@ -158,6 +158,8 @@ mod tests {
             HostOp::ViewMapAlignedScaleAt,
             HostOp::ViewGlobeExtrudeScale,
             HostOp::ViewTileUnitTranslation,
+            HostOp::ViewTileGroundFrame,
+            HostOp::ViewHeightMetersPerWorldUnit,
             HostOp::FrameInfo,
             HostOp::FrameTileProjection,
             HostOp::FrameCameraRelativeProjection,
@@ -193,6 +195,7 @@ mod tests {
             HostOp::TileBuildCxPopulateBinders,
             HostOp::TileBuildCxIndexCurrentFeature,
             HostOp::TileBuildCxDependOnImage,
+            HostOp::TileBuildCxGroundFrames,
             HostOp::TileGeomBuilderAddVertices,
             HostOp::TileGeomBuilderAddIndexes,
             HostOp::TileGeomBuilderAddDrawRange,
@@ -674,5 +677,24 @@ mod tests {
             assert_eq!(slices, &[&b"abcd"[..], &b"ef"[..]]);
         })
         .unwrap();
+    }
+
+    #[test]
+    fn ground_frames_pod_round_trip_and_validation() {
+        let frames = [Some([1.25f32, -0.5, 0.5, -1.25]), None, Some([0.0, 2.0, -2.0, 0.0])];
+        let encoded = encode_ground_frames(&frames);
+        assert_eq!(encoded.len(), 48);
+        assert_eq!(decode_ground_frames(&encoded).unwrap(), frames);
+
+        // Non-finite inputs encode as None.
+        let overflowed = encode_ground_frames(&[Some([f32::INFINITY, 0.0, 0.0, -1.0])]);
+        assert_eq!(decode_ground_frames(&overflowed).unwrap(), vec![None]);
+
+        // Bad stride and partially non-finite payloads are rejected.
+        assert!(matches!(decode_ground_frames(&[0u8; 12]), Err(AbiError::InvalidPayloadStride { stride: 16, .. })));
+        let mut partial = [0u8; 16];
+        partial[0..4].copy_from_slice(&f32::NAN.to_le_bytes());
+        partial[4..8].copy_from_slice(&1.0f32.to_le_bytes());
+        assert!(matches!(decode_ground_frames(&partial), Err(AbiError::InvalidValue(_))));
     }
 }

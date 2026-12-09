@@ -20,8 +20,8 @@ use crate::extension::CompiledExpr;
 use crate::program::{AttributeFormat, Program, ProgramDesc, TextureSlot};
 use crate::types::{
     Alignment, CollisionItem, CollisionShape, Color, ColorMode, CullFaceMode, DrawMode, DrawOptions, DrawRange,
-    FeatureId, FeatureType, FrameInfo, GpuEnd, IndexStreamId, LatLng, LayerInput, LendAt, LendFrame, LendStage,
-    LightInfo, MapMode, PlacementItemState, PlacementParams, PointI16, ProjectedPoint, ProjectionUbo,
+    FeatureId, FeatureType, FrameInfo, GpuEnd, GroundFrame, IndexStreamId, LatLng, LayerInput, LendAt, LendFrame,
+    LendStage, LightInfo, MapMode, PlacementItemState, PlacementParams, PointI16, ProjectedPoint, ProjectionUbo,
     ProjectionVariant, RenderPass, RenderPasses, SamplerState, ScreenPoint, SharedTargetInfo, StyleImageInfo,
     TerrainMode, TextureChannelType, TextureFormat, TileChanges, TileId, TileOrder, TileTransform, Vec2,
     VertexStreamId, ViewInfo,
@@ -1543,6 +1543,19 @@ impl<'a> TileBuildCx<'a> {
         self.backend.feature_ring(ring_index)
     }
 
+    /// The [`GroundFrame`] at each point of the tile in `points`, in the
+    /// map's projection: `None` where the projection has no location there or
+    /// its metric is singular (as at a cylindrical projection's poles). At an
+    /// exact pole where the projection is smooth (such as polar stereographic),
+    /// returns a grid-aligned metric frame.
+    ///
+    /// A frame depends only on the tile and the point, so a plugin can compute
+    /// it here once for geometry it draws in meters, such as a model standing
+    /// at a point, rather than every frame.
+    pub fn ground_frames(&self, points: &[PointI16]) -> Result<Vec<Option<GroundFrame>>> {
+        self.backend.ground_frames(points)
+    }
+
     pub fn populate_binders(&mut self, vertex_count: usize) -> Result<()> {
         self.backend.populate_binders(vertex_count)
     }
@@ -1725,6 +1738,22 @@ impl<'a> View<'a> {
 
     pub fn tile_unit_translation(&self, tile_id: TileId, translate: Vec2, anchor: Alignment) -> Result<Vec2> {
         self.backend.tile_unit_translation(tile_id, translate, anchor)
+    }
+
+    /// The [`GroundFrame`] at `(x, y)` in `tile_id`'s tile units, in the map's
+    /// projection: `None` where the projection has no location there or its
+    /// metric is singular (as at a cylindrical projection's poles). At an exact
+    /// pole where the projection is smooth (such as polar stereographic),
+    /// returns a grid-aligned metric frame.
+    pub fn tile_ground_frame(&self, tile_id: TileId, x: f64, y: f64) -> Result<Option<GroundFrame>> {
+        self.backend.tile_ground_frame(tile_id, x, y)
+    }
+
+    /// Meters of elevation per world unit used by the view's projection
+    /// matrices (terrain, extrusions, camera altitude).
+    #[must_use]
+    pub fn height_meters_per_world_unit(&self) -> f64 {
+        self.backend.height_meters_per_world_unit()
     }
 }
 

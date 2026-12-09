@@ -10,7 +10,7 @@ use std::f64::consts::PI;
 use std::fmt;
 
 pub use mapping::{BoxSamples, WorldBox};
-pub use world::{MERCATOR, WorldMapping};
+pub use world::{GroundFrame, MERCATOR, WorldMapping};
 
 use crate::constants::EARTH_RADIUS_M;
 use crate::expression::functions::RegisterError;
@@ -122,7 +122,9 @@ impl Default for DistanceMetric {
 /// Converts positions between WGS84 geographic coordinates and a coordinate
 /// reference system's planar coordinates, a batch at a time. A position that
 /// has no answer comes out as [`CrsPoint::INVALID`] / [`CrsLatLng::INVALID`]
-/// (`NaN`). The map calls it concurrently from any thread.
+/// (`NaN`). Conversions must be orientation-preserving (right-handed with CRS
+/// `+y` up: rotated grids such as polar or south-west CRSs are supported,
+/// reflected grids are not). The map calls it concurrently from any thread.
 pub trait CrsConverter: Send + Sync {
     /// Converts each geographic coordinate in `coords` to CRS coordinates in
     /// `out`, which has the same length.
@@ -199,7 +201,8 @@ impl TileMatrixSet {
 /// A planar coordinate reference system and the tile grid over it, which a
 /// map draws in when its style's `projection.type` names it. Every tiled
 /// source of the map is taken to be cut in that grid, and its tiles draw as
-/// they are.
+/// they are. The CRS plane is right-handed (orientation-preserving with `+y`
+/// up; rotations are supported, reflections are not).
 pub struct Crs {
     /// The namespaced name that `projection.type` gives, such as `EPSG:2193`
     /// or `org.maplibre.planar`. Bare names without a colon or dot are

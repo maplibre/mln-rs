@@ -224,6 +224,12 @@ pub struct WireViewInfo {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Wire)]
+pub struct WireGroundFrame {
+    pub east: WireVec2,
+    pub north: WireVec2,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Wire)]
 pub struct WireProjectedPoint {
     pub clip_x: f64,
     pub clip_y: f64,
