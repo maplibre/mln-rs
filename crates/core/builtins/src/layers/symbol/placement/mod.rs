@@ -94,10 +94,10 @@ pub(crate) struct JointOpacityState {
 
 impl JointOpacityState {
     #[must_use]
-    pub(crate) fn new(placed_text: bool, placed_icon: bool, skip_fade: bool) -> Self {
+    pub(crate) fn new(placed: JointPlacement) -> Self {
         JointOpacityState {
-            icon: OpacityState::new(placed_icon, skip_fade),
-            text: OpacityState::new(placed_text, skip_fade),
+            icon: OpacityState::new(placed.icon, placed.skip_fade),
+            text: OpacityState::new(placed.text, placed.skip_fade),
         }
     }
 
@@ -376,7 +376,7 @@ impl Symbols {
                 JointOpacityState::from_prev(prev_opacity, increment, placement)
             } else {
                 placement_changed |= placement.icon || placement.text;
-                JointOpacityState::new(placement.text, placement.icon, placement.skip_fade)
+                JointOpacityState::new(placement)
             };
             self.opacities.insert(*id, opacity);
         }
@@ -412,7 +412,7 @@ impl Symbols {
 
     fn static_commit(&mut self) {
         for (id, placement) in &self.placements {
-            self.opacities.insert(*id, JointOpacityState::new(placement.text, placement.icon, placement.skip_fade));
+            self.opacities.insert(*id, JointOpacityState::new(*placement));
         }
     }
 }
