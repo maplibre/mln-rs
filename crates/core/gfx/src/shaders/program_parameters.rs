@@ -11,8 +11,7 @@ impl ProgramParameters {
         ProgramParameters { pixel_ratio }
     }
 
-    /// The value of `DEVICE_PIXEL_RATIO`, a float literal: the shortest
-    /// digits, with a trailing ".0" for a whole number.
+    /// The value of `DEVICE_PIXEL_RATIO` as a float literal
     #[must_use]
     pub fn pixel_ratio_literal(&self) -> String {
         let v = f64::from(self.pixel_ratio);
