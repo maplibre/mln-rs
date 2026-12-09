@@ -16,7 +16,6 @@ use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::shaders::program::Program;
 use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DepthMaskType, DrawMode};
 use mln_style::color::Color;
-use mln_style::constants::TILE_SIZE_D;
 use mln_style::expression::Dependency;
 use mln_style::layers::Fill;
 use mln_style::layers::fill_layer_properties::FillPaintProperties;
@@ -31,6 +30,7 @@ use crate::layers::fill::ubo::{
     FillDrawableUBO, FillEvaluatedPropsUBO, FillOutlineDrawableUBO, FillPatternDrawableUBO, FillPatternTilePropsUBO,
 };
 use crate::layers::fill_extrusion::bucket::tile_units_per_meter;
+use crate::layers::pattern::PatternOrigin;
 use crate::layers::pattern_layout::{FillLayoutSpec, PatternLayout};
 use crate::layers::quads::{positions, pulled_quads_ranges};
 use crate::layers::segments::SegmentBase;
@@ -552,22 +552,14 @@ impl FillTileUniforms<'_, '_> {
             return Some((blocks, projection));
         }
 
-        // Where the tile is in pixels at the nearest integer zoom, which the
-        // pattern is laid out over.
         let state = frame.view;
         let int_zoom = state.integer_zoom();
         let tile_ratio = 1.0f32 / tile_id.pixels_to_tile_units(1.0, f32::from(int_zoom));
-        let tile_size_at_nearest_zoom =
-            (TILE_SIZE_D * mln_engine::camera::zoom_scale(f64::from(int_zoom) - f64::from(tile_id.canonical.z))) as i32;
-        let pixel_x = (f64::from(tile_size_at_nearest_zoom)
-            * (f64::from(tile_id.canonical.x)
-                + f64::from(tile_id.wrap) * mln_engine::camera::zoom_scale(f64::from(tile_id.canonical.z))))
-            as i32;
-        let pixel_y = tile_size_at_nearest_zoom.wrapping_mul(tile_id.canonical.y as i32);
+        let origin = PatternOrigin::of(&tile_id, int_zoom);
         let drawable = FillPatternDrawableUBO {
             matrix,
-            pixel_coord_upper: [(pixel_x >> 16) as f32, (pixel_y >> 16) as f32],
-            pixel_coord_lower: [(pixel_x & 0xFFFF) as f32, (pixel_y & 0xFFFF) as f32],
+            pixel_coord_upper: origin.upper,
+            pixel_coord_lower: origin.lower,
             tile_ratio,
             pattern_from_t: binders.fill_pattern.interpolation_factor(zoom).0,
             pattern_to_t: binders.fill_pattern.interpolation_factor(zoom).0,

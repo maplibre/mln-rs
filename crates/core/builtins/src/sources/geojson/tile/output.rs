@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use geo_types::{Coord, Geometry, LineString, MultiLineString, MultiPoint, MultiPolygon, Point, Polygon};
 use mln_style::feature::{Feature as TileFeature, PropertyMap, Value};
+use mln_style::tile_id::CanonicalTileID;
 
-use super::TileId;
 use super::geometry::{Feature, Geometry as VtGeometry, Line, Parts, Ring, Vertex};
 use crate::sources::geojson::TileFeatures;
 
@@ -21,7 +21,13 @@ impl Tile {
     /// Writes `features` in the coordinates of tile `id`, `extent` units
     /// wide, leaving out what simplifying with `tolerance` (in the unit
     /// square) drops.
-    pub(super) fn new(features: &[Feature], id: TileId, extent: u16, tolerance: f64, line_metrics: bool) -> Self {
+    pub(super) fn new(
+        features: &[Feature],
+        id: CanonicalTileID,
+        extent: u16,
+        tolerance: f64,
+        line_metrics: bool,
+    ) -> Self {
         let writer = Writer {
             z2: 2f64.powi(i32::from(id.z)),
             x: f64::from(id.x),

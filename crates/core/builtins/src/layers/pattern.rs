@@ -1,5 +1,47 @@
 //! The pattern snippets that the background, fill and fill extrusion
-//! programs share, in each language.
+//! programs share, in each language, and where their patterns start.
+
+use mln_engine::tile::UnwrappedTileID;
+
+/// Where the top left corner of a tile lies in the pixels of the world at
+/// the integer zoom `int_zoom`, over which a pattern repeats: the shaders'
+/// `get_pattern_pos` takes it as `upper · 2^16 + lower`, with `lower` in
+/// `[0, 2^16)`, since a GPU's float holds each part exactly where it can't
+/// hold the whole. Each part is exact within 2^40 pixels of the origin.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PatternOrigin {
+    pub(crate) upper: [f32; 2],
+    pub(crate) lower: [f32; 2],
+}
+
+impl PatternOrigin {
+    pub(crate) fn of(tile: &UnwrappedTileID, int_zoom: u8) -> PatternOrigin {
+        let canonical = tile.canonical;
+        // A tile's zoom is at most 32; the bound keeps the shift defined for
+        // any id.
+        let column = i64::from(canonical.x) + i64::from(tile.wrap) * (1i64 << canonical.z.min(32));
+        let [x, y] = [column, i64::from(canonical.y)].map(|tiles| split(pixels(tiles, canonical.z, int_zoom)));
+        PatternOrigin { upper: [x.0, y.0], lower: [x.1, y.1] }
+    }
+}
+
+/// `tiles` tiles of zoom `z` in the pixels of zoom `int_zoom`: a tile is
+/// 2^9 pixels at its own zoom and twice as many at each zoom past it, and
+/// less than a pixel counts as none. Saturates past `i64`.
+fn pixels(tiles: i64, z: u8, int_zoom: u8) -> i64 {
+    let tile_size = match u32::try_from(i32::from(int_zoom) + 9 - i32::from(z)) {
+        Ok(shift) if shift < 63 => 1i64 << shift,
+        Ok(_) => i64::MAX,
+        Err(_) => 0,
+    };
+    tiles.saturating_mul(tile_size)
+}
+
+/// `pixels` as `(upper, lower)`: `upper · 2^16 + lower`, with `lower` in
+/// `[0, 2^16)`.
+fn split(pixels: i64) -> (f32, f32) {
+    ((pixels >> 16) as f32, (pixels & 0xFFFF) as f32)
+}
 
 /// The WGSL snippets.
 pub(crate) mod wgsl {
@@ -71,3 +113,7 @@ vec2 get_pattern_pos(const vec2 pixel_coord_upper, const vec2 pixel_coord_lower,
 }
 pub(crate) use pattern_pos;
 }
+
+#[cfg(kani)]
+#[path = "pattern_proof.rs"]
+mod proofs;

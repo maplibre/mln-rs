@@ -14,7 +14,6 @@ use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_gfx::{ColorMode, CullFaceMode, DepthMaskType, DrawMode};
-use mln_style::constants::TILE_SIZE_D;
 use mln_style::layers::Background;
 use mln_style::range::Range;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
@@ -24,6 +23,7 @@ use crate::layers::background::programs;
 use crate::layers::background::ubo::{
     BackgroundDrawableUBO, BackgroundPatternDrawableUBO, BackgroundPatternPropsUBO, BackgroundPropsUBO,
 };
+use crate::layers::pattern::PatternOrigin;
 use crate::layers::quads::{QUAD_RANGE, positions, quad_triangle_indices, tile_vertices};
 
 /// What the layer keeps of a tile: its mesh, and the passes it was built
@@ -96,19 +96,12 @@ impl RenderBackgroundLayer {
         let draw_ubo = if pattern {
             let state = frame.view;
             let int_zoom = state.integer_zoom();
-            let tile_size_at_nearest_zoom = (TILE_SIZE_D
-                * mln_engine::camera::zoom_scale(f64::from(int_zoom) - f64::from(tile_id.canonical.z)))
-                as i32;
-            let pixel_x = (f64::from(tile_size_at_nearest_zoom)
-                * (f64::from(tile_id.canonical.x)
-                    + f64::from(tile_id.wrap) * mln_engine::camera::zoom_scale(f64::from(tile_id.canonical.z))))
-                as i32;
-            let pixel_y = tile_size_at_nearest_zoom.wrapping_mul(tile_id.canonical.y as i32);
+            let origin = PatternOrigin::of(&tile_id, int_zoom);
             let pix_to_tile = tile_id.pixels_to_tile_units(1.0, f32::from(int_zoom));
             DrawableBlock::Pattern(BackgroundPatternDrawableUBO {
                 matrix,
-                pixel_coord_upper: [(pixel_x >> 16) as f32, (pixel_y >> 16) as f32],
-                pixel_coord_lower: [(pixel_x & 0xFFFF) as f32, (pixel_y & 0xFFFF) as f32],
+                pixel_coord_upper: origin.upper,
+                pixel_coord_lower: origin.lower,
                 tile_units_to_pixels: if pix_to_tile == 0.0 { 0.0 } else { 1.0 / pix_to_tile },
                 pad1: 0.0,
                 pad2: 0.0,
