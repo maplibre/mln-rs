@@ -1,4 +1,4 @@
-use mln_engine::draw::projection::{TileTransform, tile_projection};
+use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
 use mln_engine::draw::{
     Composite, Depth, Draw, DrawRange, Draws, Group, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Resources,
     VertexAttribute, VertexBinding,
@@ -519,7 +519,7 @@ impl FillTileUniforms<'_, '_> {
         let corner_distance = (f64::from(evaluated.fill_rounded_corner_distance.uniform().max(0.0))
             * tile_units_per_meter(&tile_id.canonical)) as f32;
 
-        let projection = tile_projection(
+        let projection = tile_projection_ubo(
             &tile_id,
             frame,
             TileTransform {
@@ -528,8 +528,7 @@ impl FillTileUniforms<'_, '_> {
                 ..TileTransform::NONE
             },
         );
-        let matrix = projection.fallback_matrix.as_mat4().to_cols_array();
-        let projection = projection.ubo();
+        let matrix = projection.fallback_matrix;
 
         if !self.pattern {
             let blocks = if outline {
@@ -624,6 +623,7 @@ impl RenderFillLayer {
 impl Layer for RenderFillLayer {
     type Style = Fill;
     type Input = Features<PatternLayout<FillLayoutSpec>>;
+    const RETAIN_DRAWS: bool = true;
     fn crossfades(values: &LayerValues<Fill>) -> bool {
         !values.transitioning.fill_pattern.is_undefined() || values.transitioning.fill_pattern.has_transition()
     }

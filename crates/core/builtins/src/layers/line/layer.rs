@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::sync::Once;
 
-use mln_engine::draw::projection::{TileTransform, tile_projection};
+use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
 use mln_engine::draw::{
     Composite, Draw, Draws, Group, LayerFrame, Mesh, MeshDesc, Pass, Passes, Resources, Texture, Textures,
     VertexBinding, refresh_paint_attributes,
@@ -266,6 +266,7 @@ fn offset_line(
 impl Layer for RenderLineLayer {
     type Style = Line;
     type Input = Features<PatternLayout<LineLayoutSpec>>;
+    const RETAIN_DRAWS: bool = true;
     fn crossfades(values: &LayerValues<Line>) -> bool {
         !values.transitioning.line_pattern.is_undefined()
             || values.transitioning.line_pattern.has_transition()
@@ -641,7 +642,7 @@ impl RenderLineLayer {
         let int_zoom = state.integer_zoom();
         let pixel_scale = frame.pixel_scale() as f32;
 
-        let projection = tile_projection(
+        let projection = tile_projection_ubo(
             &tile_id,
             frame,
             TileTransform {
@@ -650,8 +651,7 @@ impl RenderLineLayer {
                 ..TileTransform::NONE
             },
         );
-        let matrix = projection.fallback_matrix.as_mat4().to_cols_array();
-        let projection = projection.ubo();
+        let matrix = projection.fallback_matrix;
         let ratio = pixel_scale / tile_id.pixels_to_tile_units(1.0, zoom);
         let ramp_height = tile_bucket.bucket.clips.len() as f32;
 

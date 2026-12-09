@@ -80,6 +80,7 @@ use crate::draw::draws::{Draws, Group, LayerFrame};
 use crate::draw::ground::{FrameGround, GroundHeights, height_binding};
 use crate::draw::projection::{
     TileTransform, apply_volume_depth, camera_relative_projection, globe_extrude_scale, tile_projection,
+    tile_projection_ubo,
 };
 use crate::draw::{
     Composite, Depth, Draw, DrawRange, IndexBuffer, Mesh, MeshDesc, Resources, Target, Texture, Textures, Uniforms,
@@ -1183,9 +1184,18 @@ impl FrameBackend for EngineFrame<'_, '_> {
             near_clipped: transform.near_clipped,
             pixel_aligned: transform.pixel_aligned,
         };
-        let mut proj = tile_projection(&tile, self.inner, tf);
-        apply_volume_depth(&mut proj, self.inner, transform.volume_depth, transform.depth_setback);
-        Ok(from_projection_ubo(proj.ubo()))
+        let ubo = if transform.depth_setback == 0.0
+            && !(transform.volume_depth
+                && self.inner.clip_depth == crate::camera::ClipDepthRange::NegativeOneToOne
+                && !self.inner.view.is_globe())
+        {
+            tile_projection_ubo(&tile, self.inner, tf)
+        } else {
+            let mut proj = tile_projection(&tile, self.inner, tf);
+            apply_volume_depth(&mut proj, self.inner, transform.volume_depth, transform.depth_setback);
+            proj.ubo()
+        };
+        Ok(from_projection_ubo(ubo))
     }
 
     fn camera_relative_projection(&self, origin_world: [f64; 3], volume_depth: bool) -> [f32; 16] {

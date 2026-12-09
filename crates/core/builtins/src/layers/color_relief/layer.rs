@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use half::f16;
 use half::slice::HalfFloatSliceExt as _;
-use mln_engine::draw::projection::{TileTransform, tile_projection};
+use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
 use mln_engine::draw::{Draw, Draws, Mesh, MeshDesc, Resources, Texture, Textures, Uniforms, VertexBinding};
 use mln_engine::layer::{
     DemContents, EvaluateCx, Evaluation, FrameTile, ImageId, Layer, LayerValues, OnTerrain, PrepareCx,
@@ -327,6 +327,7 @@ impl Layer for RenderColorReliefLayer {
     type Input = DemTiles;
     type Tile = ReliefTile;
     const TERRAIN: OnTerrain = OnTerrain::Drapes;
+    const RETAIN_DRAWS: bool = true;
 
     fn new(values: &LayerValues<ColorRelief>) -> Self {
         // Initialize color ramp data with RGBA format (4 floats per stop)
@@ -471,11 +472,10 @@ impl Layer for RenderColorReliefLayer {
             for (slot, texture) in textures {
                 cached.mesh.set_texture(res, slot, Some(texture));
             }
-            let projection = tile_projection(&tile_id.to_unwrapped(), cx.frame, TileTransform::NONE);
-            let drawable = ColorReliefDrawableUBO { matrix: projection.fallback_matrix.as_mat4().to_cols_array() };
+            let projection = tile_projection_ubo(&tile_id.to_unwrapped(), cx.frame, TileTransform::NONE);
+            let drawable = ColorReliefDrawableUBO { matrix: projection.fallback_matrix };
             cached.mesh.set_color_mode(res, color_mode);
             let draw = Draw { order: cached.mesh.seq(), ..draw };
-            let projection = projection.ubo();
             out.main().push_at(&cached.mesh, tile_id, &projection, draw, (drawable, cached.tile_props));
         }
 

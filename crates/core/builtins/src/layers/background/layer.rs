@@ -1,5 +1,5 @@
 use mln_engine::draw::globe::tile_mesh;
-use mln_engine::draw::projection::{TileTransform, tile_projection};
+use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
 use mln_engine::draw::{
     Depth, Draw, DrawRange, Draws, LayerFrame, Mesh, MeshDesc, Pass, Passes, Resources, Textures, Uniforms,
 };
@@ -91,8 +91,8 @@ impl RenderBackgroundLayer {
     /// The block of the draw of `tile_id`, and its projection.
     fn uniforms(tile_id: &OverscaledTileID, pattern: bool, frame: &LayerFrame<'_>) -> (DrawableBlock, ProjectionUBO) {
         let tile_id = tile_id.to_unwrapped();
-        let projection = tile_projection(&tile_id, frame, TileTransform::NONE);
-        let matrix = projection.fallback_matrix.as_mat4().to_cols_array();
+        let projection = tile_projection_ubo(&tile_id, frame, TileTransform::NONE);
+        let matrix = projection.fallback_matrix;
         let draw_ubo = if pattern {
             let state = frame.view;
             let int_zoom = state.integer_zoom();
@@ -117,13 +117,14 @@ impl RenderBackgroundLayer {
         } else {
             DrawableBlock::Plain(BackgroundDrawableUBO { matrix })
         };
-        (draw_ubo, projection.ubo())
+        (draw_ubo, projection)
     }
 }
 
 impl Layer for RenderBackgroundLayer {
     type Style = Background;
     type Input = NoTiles;
+    const RETAIN_DRAWS: bool = true;
     fn crossfades(values: &LayerValues<Background>) -> bool {
         !values.transitioning.background_pattern.is_undefined()
             || values.transitioning.background_pattern.has_transition()
