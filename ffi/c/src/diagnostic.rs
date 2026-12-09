@@ -69,3 +69,7 @@ pub(crate) mod tests {
         unsafe { CStr::from_ptr(diagnostic.message.as_ptr()) }.to_str().unwrap_or("not UTF-8")
     }
 }
+
+#[cfg(kani)]
+#[path = "diagnostic_proof.rs"]
+mod proofs;

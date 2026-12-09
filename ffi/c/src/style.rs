@@ -142,6 +142,22 @@ unsafe fn image(image: *const mln_premultiplied_rgba8_image) -> Result<Premultip
 ///
 /// `image.pixels` is null or holds `byte_length` readable bytes.
 unsafe fn packed_image(image: mln_premultiplied_rgba8_image) -> Result<PremultipliedImage, Error> {
+    let (row, stride) = image_rows(&image)?;
+    // SAFETY: non-null, and `byte_length` readable bytes by the caller's
+    // contract.
+    let pixels = unsafe { core::slice::from_raw_parts(image.pixels, image.byte_length) };
+    let mut packed = Vec::with_capacity(row * image.height as usize);
+    for line in pixels.chunks(stride).take(image.height as usize) {
+        packed.extend_from_slice(&line[..row]);
+    }
+    Ok(PremultipliedImage::from_vec(Size::new(image.width, image.height), packed))
+}
+
+/// The bytes of each row of a caller's image and the stride between them,
+/// checked: positive dimensions, a row whose length fits a `u32`, a stride
+/// that covers it, and non-null pixels whose `byte_length` covers every row
+/// but the last's padding.
+fn image_rows(image: &mln_premultiplied_rgba8_image) -> Result<(usize, usize), Error> {
     if image.width == 0 || image.height == 0 {
         return Err(Error::invalid_argument("image dimensions must be positive"));
     }
@@ -160,14 +176,7 @@ unsafe fn packed_image(image: mln_premultiplied_rgba8_image) -> Result<Premultip
     if required.is_none_or(|required| image.byte_length < required) {
         return Err(Error::invalid_argument("image byte_length is too small"));
     }
-    // SAFETY: non-null, and `byte_length` readable bytes by the caller's
-    // contract.
-    let pixels = unsafe { core::slice::from_raw_parts(image.pixels, image.byte_length) };
-    let mut packed = Vec::with_capacity(row * image.height as usize);
-    for line in pixels.chunks(stride).take(image.height as usize) {
-        packed.extend_from_slice(&line[..row]);
-    }
-    Ok(PremultipliedImage::from_vec(Size::new(image.width, image.height), packed))
+    Ok((row, stride))
 }
 
 /// The four corners of an image source, clockwise from the top left.
@@ -1021,8 +1030,6 @@ mod tests {
         unsafe {
             let packed = image(&pixels(1, 2, 6, &padded)).unwrap();
             assert_eq!(packed.data, [1, 2, 3, 4, 5, 6, 7, 8]);
-            // The last row needs no padding.
-            assert!(image(&pixels(1, 2, 6, &padded[..10])).is_ok());
             assert_eq!(image(&pixels(1, 2, 6, &padded[..9])).unwrap_err().message(), "image byte_length is too small");
             assert!(image(&pixels(1, 2, 3, &padded)).unwrap_err().message().contains("stride"));
             assert!(image(&pixels(0, 2, 6, &padded)).unwrap_err().message().contains("dimensions"));
@@ -1059,3 +1066,7 @@ mod tests {
         assert!(inverted.unwrap_err().message().contains("southwest must be less than or equal"));
     }
 }
+
+#[cfg(kani)]
+#[path = "style_proof.rs"]
+mod proofs;

@@ -165,27 +165,6 @@ mod tests {
     }
 
     #[test]
-    fn text_out_reports_its_full_length() {
-        let mut out = [b'x' as c_char; 8];
-        let mut length = 0;
-        // SAFETY: `out` has the capacity passed, and `length` is a local.
-        unsafe {
-            write_text("toolong!", out.as_mut_ptr(), out.len(), &raw mut length, ("out", "out_length")).unwrap();
-            assert_eq!(length, 8);
-            assert_eq!(out[0], b'x' as c_char);
-
-            write_text("fits", out.as_mut_ptr(), out.len(), &raw mut length, ("out", "out_length")).unwrap();
-            assert_eq!(length, 4);
-            assert_eq!(&out[..5], b"fits\0".map(|byte| byte as c_char));
-
-            write_text("measure", core::ptr::null_mut(), 0, &raw mut length, ("out", "out_length")).unwrap();
-            assert_eq!(length, 7);
-            assert!(write_text("x", core::ptr::null_mut(), 4, &raw mut length, ("out", "out_length")).is_err());
-            assert!(write_text("x", out.as_mut_ptr(), 4, core::ptr::null_mut(), ("out", "out_length")).is_err());
-        }
-    }
-
-    #[test]
     fn strided_reports_the_item_size() {
         let items = [1u64, 2, 3];
         let strided = Strided::new(&items);
@@ -195,3 +174,7 @@ mod tests {
         assert_eq!((empty.count, empty.stride), (0, 0));
     }
 }
+
+#[cfg(kani)]
+#[path = "buffer_proof.rs"]
+mod proofs;

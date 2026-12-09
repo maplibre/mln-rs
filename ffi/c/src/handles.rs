@@ -161,20 +161,9 @@ impl<T> HandleTable<T> {
     /// handle is stale from here on.
     pub(crate) fn remove(&self, handle: u64) -> Result<Arc<T>, Error> {
         let mut table = self.slots.lock();
-        let index = index_of(handle);
-        let object = match table.live_mut(self.kind, handle) {
-            Some(slot) => {
-                slot.generation += 1;
-                slot.object.take()
-            }
-            None => None,
-        };
-        let Some(object) = object else {
+        let Some(object) = table.remove(self.kind, handle) else {
             return Err(self.fault(&table, handle));
         };
-        if table.slots[index].generation <= MAX_GENERATION {
-            table.free.push(index as u32);
-        }
         drop(table);
         Ok(object)
     }
@@ -235,6 +224,19 @@ impl<T> HandleTable<T> {
 }
 
 impl<T> Slots<T> {
+    /// Retires `handle` and returns the object it named, or `None` when it
+    /// names none.
+    fn remove(&mut self, kind: HandleKind, handle: u64) -> Option<Arc<T>> {
+        let index = index_of(handle);
+        let slot = self.live_mut(kind, handle)?;
+        slot.generation += 1;
+        let object = slot.object.take();
+        if slot.generation <= MAX_GENERATION {
+            self.free.push(index as u32);
+        }
+        object
+    }
+
     /// Whether `handle` once named an object of the table, which has been
     /// retired since.
     fn issued(&self, kind: HandleKind, handle: u64) -> bool {
@@ -358,3 +360,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(kani)]
+#[path = "handles_proof.rs"]
+mod proofs;
