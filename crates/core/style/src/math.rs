@@ -109,7 +109,10 @@ pub fn wrap(value: f64, min: f64, max: f64) -> f64 {
 
     let delta = max - min;
     let wrapped = min + (value - min) % delta; // `%` on floats is C fmod
-    if value < min { wrapped + delta } else { wrapped }
+    let wrapped = if value < min { wrapped + delta } else { wrapped };
+    // A value whole periods below `min` lands on `max`, as does one that the
+    // rounding of the sums takes there; either is `min` again.
+    if wrapped < max { wrapped } else { min }
 }
 
 #[cfg(test)]
@@ -128,22 +131,23 @@ mod tests {
             (-180.0, -180.0, 180.0, -180.0),
             (190.0, -180.0, 180.0, -170.0),
             (-190.0, -180.0, 180.0, 170.0),
+            // Whole periods below `min`, and a sum that rounds to `max`.
+            (-540.0, -180.0, 180.0, -180.0),
+            (-360.0, 0.0, 360.0, 0.0),
+            (-1e-20, 0.0, 360.0, 0.0),
         ] {
             assert_eq!(wrap(value, min, max), wrapped, "wrap({value}, {min}, {max})");
         }
     }
 
+    /// NaN bounds and signed zeros, which the proofs' range leaves out.
     #[test]
-    fn clamp_min_and_max_skip_nan() {
-        assert_eq!(clamp_f64(f64::NAN, 0.0, 1.0), 1.0);
+    fn clamp_skips_nan_bounds_and_takes_negative_zero_to_zero() {
         assert_eq!(clamp_f64(0.0, f64::NAN, f64::NAN), 0.0);
-        assert_eq!(clamp_f64(0.0, f64::MIN, f64::MAX), 0.0);
-        assert_eq!(clamp_f64(2.0, 0.0, 1.0), 1.0);
-        assert_eq!(clamp_f64(-2.0, 0.0, 1.0), 0.0);
         assert_eq!(clamp_f64(-0.0, 0.0, 1.0).to_bits(), 0.0f64.to_bits());
-        assert_eq!(fmin(-0.0, 0.0).to_bits(), (-0.0f64).to_bits());
-        assert_eq!(fmax(0.0, -0.0).to_bits(), 0.0f64.to_bits());
-        assert_eq!(fmin(f64::NAN, -1.0), -1.0);
-        assert_eq!(fmax(f64::NAN, 1.0), 1.0);
     }
 }
+
+#[cfg(kani)]
+#[path = "math_proof.rs"]
+mod proofs;

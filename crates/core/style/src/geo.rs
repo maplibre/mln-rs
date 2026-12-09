@@ -501,3 +501,7 @@ mod tests {
         assert_ne!(LatLngBounds::infinite(), LatLngBounds::world());
     }
 }
+
+#[cfg(kani)]
+#[path = "geo_proof.rs"]
+mod proofs;

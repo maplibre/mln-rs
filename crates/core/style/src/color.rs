@@ -344,10 +344,12 @@ impl Color {
         Color { r: normalize_zero(r), g: normalize_zero(g), b: normalize_zero(b), a: normalize_zero(a) }
     }
 
-    /// A straight extended-sRGB color from `f64` channels.
+    /// A straight extended-sRGB color from `f64` channels, its alpha
+    /// clamped into `0..=1`: a blend past either end, as an easing that
+    /// overshoots gives, takes it outside.
     #[must_use]
     pub(crate) fn from_straight(rgb: [f64; 3], alpha: f64) -> Color {
-        Color::rgba(rgb[0] as f32, rgb[1] as f32, rgb[2] as f32, alpha as f32)
+        Color::rgba(rgb[0] as f32, rgb[1] as f32, rgb[2] as f32, crate::math::clamp_f64(alpha, 0.0, 1.0) as f32)
     }
 
     /// The alpha channel, in `0..=1`.
@@ -629,3 +631,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(kani)]
+#[path = "color_proof.rs"]
+mod proofs;

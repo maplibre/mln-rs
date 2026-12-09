@@ -116,14 +116,12 @@ impl<M: AlphaMode> Image<M> {
     }
 
     pub fn from_slice(size: Size, src: &[u8]) -> Result<Self, ImageError> {
-        let mut image = Image { size, data: Vec::new(), _mode: PhantomData };
-        if src.len() != image.bytes() {
+        // Checked: the bytes of a size past `usize` wrap.
+        let bytes = M::CHANNELS.checked_mul(size.width as usize).and_then(|n| n.checked_mul(size.height as usize));
+        if bytes != Some(src.len()) {
             return Err(ImageError::WrongLength);
         }
-        if image.bytes() != 0 {
-            image.data = src.to_vec();
-        }
-        Ok(image)
+        Ok(Image { size, data: src.to_vec(), _mode: PhantomData })
     }
 
     /// Takes the buffer as is, without checking its length against `size`.
@@ -417,3 +415,7 @@ mod tests {
         assert!(mln_wire::from_slice::<PremultipliedImage>(&mln_wire::to_vec(&short).unwrap()).is_err());
     }
 }
+
+#[cfg(kani)]
+#[path = "bitmap_proof.rs"]
+mod proofs;
