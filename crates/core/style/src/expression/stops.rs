@@ -92,22 +92,32 @@ impl Stops {
 #[must_use]
 pub(crate) fn covering_stops(stops: &Stops, lower: f64, upper: f64) -> Range<f64> {
     debug_assert!(!stops.is_empty());
-    if stops.is_empty() {
-        return Range::new(f64::NAN, f64::NAN);
-    }
-
-    let mut min_it = stops.lower_bound(lower);
-    let max_it = stops.lower_bound(upper);
-    let end = stops.len();
-
-    // lower_bound yields the first stop >= `lower`, but we want the *last*
-    // stop <= `lower`, so if we found a stop > `lower`, back up by one.
-    if min_it != 0 && min_it != end && stops.key(min_it) > lower {
-        min_it -= 1;
-    }
-    let last = stops.key(end - 1);
-    Range::new(
-        if min_it == end { last } else { stops.key(min_it) },
-        if max_it == end { last } else { stops.key(max_it) },
-    )
+    covering_keys(&stops.keys, lower, upper)
 }
+
+/// The keys of the smallest range of `keys`, in ascending order, that covers
+/// the interval from `lower` to `upper`: from the last key at or below
+/// `lower` to the first at or above `upper`, or the keys at the ends where
+/// there is none. NaN without keys.
+fn covering_keys(keys: &[f64], lower: f64, upper: f64) -> Range<f64> {
+    let Some(&last) = keys.last() else {
+        return Range::new(f64::NAN, f64::NAN);
+    };
+    let lower_bound = |key: f64| keys.partition_point(|k| *k < key);
+    let min_it = lower_bound(lower);
+    let max_it = lower_bound(upper);
+
+    // `min_it` is the first key at or above `lower`: the one before it is the
+    // last at or below, unless it is `lower` itself.
+    let min = match keys.get(min_it) {
+        None => last,
+        Some(&key) if min_it > 0 && key > lower => keys[min_it - 1],
+        Some(&key) => key,
+    };
+    let max = keys.get(max_it).copied().unwrap_or(last);
+    Range::new(min, max)
+}
+
+#[cfg(kani)]
+#[path = "stops_proof.rs"]
+mod proofs;

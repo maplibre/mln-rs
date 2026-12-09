@@ -169,3 +169,7 @@ pub(super) fn geojson_geometries(geojson: &GeoJson) -> Vec<&geojson::Geometry> {
         }
     }
 }
+
+#[cfg(kani)]
+#[path = "spatial_proof.rs"]
+mod proofs;
