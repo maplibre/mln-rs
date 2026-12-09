@@ -57,12 +57,22 @@ fn covering_zoom_range(
     tile_size: u16,
     zoom_range: Range<u8>,
 ) -> Range<u8> {
-    let min_z = covering_zoom_level(definition.min_zoom(), round_zoom, tile_size).max(i32::from(zoom_range.min));
-    let max_z = covering_zoom_level(definition.max_zoom(), round_zoom, tile_size).min(i32::from(zoom_range.max));
+    zooms_between(
+        covering_zoom_level(definition.min_zoom(), round_zoom, tile_size),
+        covering_zoom_level(definition.max_zoom(), round_zoom, tile_size),
+        zoom_range,
+    )
+}
 
-    debug_assert!((0..i32::from(u8::MAX)).contains(&min_z));
-    debug_assert!((0..i32::from(u8::MAX)).contains(&max_z));
-    Range::new(min_z as u8, max_z as u8)
+/// The zooms of `zoom_range` from `min_z` to `max_z`; a range whose minimum
+/// is above its maximum when there are none.
+fn zooms_between(min_z: i32, max_z: i32, zoom_range: Range<u8>) -> Range<u8> {
+    let min_z = min_z.max(i32::from(zoom_range.min));
+    let max_z = max_z.min(i32::from(zoom_range.max));
+    match (u8::try_from(min_z), u8::try_from(max_z)) {
+        (Ok(min_z), Ok(max_z)) => Range::new(min_z, max_z),
+        _ => Range::new(1, 0),
+    }
 }
 
 /// Where a region lies in the world square of a registered projection.
@@ -1028,3 +1038,7 @@ mod in_world_tests {
         assert_eq!(tile_count(&full, &identity, false, 512, Range::new(31, 32)), u64::MAX);
     }
 }
+
+#[cfg(kani)]
+#[path = "offline_download_proof.rs"]
+mod proofs;

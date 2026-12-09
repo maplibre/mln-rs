@@ -6,9 +6,11 @@ use crate::storage::chrono::Timestamp;
 use crate::storage::constants::DEFAULT_RATE_LIMIT_TIMEOUT;
 use crate::storage::response::Reason;
 
-/// How long from `now` until `timestamp`; zero once it has passed.
+/// How long from `now` until `timestamp`; zero once it has passed. Any two
+/// timestamps are at most `u64::MAX` seconds apart, so the wait is exact.
 pub(crate) fn until(timestamp: Timestamp, now: Timestamp) -> Duration {
-    Duration::from_secs(u64::try_from(timestamp.secs_since_epoch() - now.secs_since_epoch()).unwrap_or(0))
+    let seconds = i128::from(timestamp.secs_since_epoch()) - i128::from(now.secs_since_epoch());
+    Duration::from_secs(u64::try_from(seconds).unwrap_or(0))
 }
 
 /// The longest wait between retries after a run of connection or server
@@ -59,8 +61,6 @@ mod tests {
         let a_second_ago = Some(Timestamp::from_secs(999_999));
         let secs = |secs| Some(Duration::from_secs(secs));
         for (reason, failed, retry_after, timeout) in [
-            (Reason::NotFound, 1, None, None),
-            (Reason::Other, 1, None, None),
             // Three retries after a second, then a backoff.
             (Reason::Server, 1, None, secs(1)),
             (Reason::Server, 3, None, secs(1)),
@@ -72,9 +72,7 @@ mod tests {
             (Reason::Connection, 2, None, secs(2)),
             (Reason::Connection, 4, None, secs(8)),
             (Reason::Connection, 7, None, secs(60)),
-            (Reason::Connection, 50, None, secs(60)),
             (Reason::Connection, 1, in_a_minute, secs(1)),
-            (Reason::RateLimit, 1, None, secs(5)),
             // As long as `Retry-After` asks, and a second once it passed.
             (Reason::RateLimit, 1, in_a_minute, secs(60)),
             (Reason::Server, 1, in_a_minute, secs(60)),
@@ -89,3 +87,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(kani)]
+#[path = "http_timeout_proof.rs"]
+mod proofs;

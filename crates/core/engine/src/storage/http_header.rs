@@ -2,6 +2,7 @@
 //! and when a rate-limited request may be retried.
 
 use crate::storage::chrono::{Timestamp, now, parse_http_date};
+use crate::storage::http_timeout::until;
 
 /// The directives of a response's `Cache-Control` that a private cache
 /// heeds (RFC 9111 §5.2.2). Durations are in seconds.
@@ -98,8 +99,9 @@ const MAX_HEURISTIC_LIFETIME: u64 = 7 * 24 * 60 * 60;
 #[derive(Clone, Debug)]
 pub(crate) struct CachingHeaders<'a> {
     pub(crate) cache_control: &'a CacheControl,
-    /// The `Expires` field value; one that isn't a date means expired.
-    pub(crate) expires: Option<&'a str>,
+    /// The `Expires` date; a field value that isn't a date is the epoch,
+    /// long past.
+    pub(crate) expires: Option<Timestamp>,
     pub(crate) date: Option<Timestamp>,
     /// The `Age` in seconds.
     pub(crate) age: Option<u64>,
@@ -128,6 +130,9 @@ impl CachingHeaders<'_> {
     ///   the time since `last_modified`, at most a week, else none.
     /// - It counts from the response's `Age`. The apparent age from `Date`
     ///   isn't added, since it holds the difference between the clocks.
+    ///
+    /// Any headers give a freshness: one past what a [`Timestamp`] holds
+    /// saturates.
     #[must_use]
     pub(crate) fn freshness(&self, received: Timestamp) -> Freshness {
         let cc = self.cache_control;
@@ -137,17 +142,17 @@ impl CachingHeaders<'_> {
         } else if let Some(max_age) = cc.max_age {
             max_age
         } else if let Some(expires) = self.expires {
-            let expires = parse_http_date(expires).unwrap_or_default();
-            u64::try_from(expires.secs_since_epoch() - origin.secs_since_epoch()).unwrap_or(0)
+            until(expires, origin).as_secs()
         } else if let Some(modified) = self.last_modified {
-            (u64::try_from(origin.secs_since_epoch() - modified.secs_since_epoch()).unwrap_or(0) / 10)
-                .min(MAX_HEURISTIC_LIFETIME)
+            (until(origin, modified).as_secs() / 10).min(MAX_HEURISTIC_LIFETIME)
         } else {
             0
         };
-        let remaining = lifetime as i64 - self.age.unwrap_or(0).min(MAX_DELTA_SECONDS) as i64;
+        let age = self.age.unwrap_or(0).min(MAX_DELTA_SECONDS);
+        let expires = i128::from(received.secs_since_epoch()) + i128::from(lifetime) - i128::from(age);
+        let expires = expires.clamp(i64::MIN.into(), i64::MAX.into());
         Freshness {
-            expires: Timestamp::from_secs(received.secs_since_epoch() + remaining),
+            expires: Timestamp::from_secs(i64::try_from(expires).unwrap_or_default()),
             must_revalidate: cc.must_revalidate || cc.no_cache,
             no_store: cc.no_store,
         }
@@ -219,7 +224,7 @@ mod tests {
         let cc = CacheControl::parse(cache_control);
         let headers = CachingHeaders {
             cache_control: &cc,
-            expires,
+            expires: expires.map(|expires| parse_http_date(expires).unwrap_or_default()),
             date: date.map(Timestamp::from_secs),
             age,
             last_modified: modified.map(Timestamp::from_secs),
@@ -280,3 +285,7 @@ mod tests {
         assert!(f.must_revalidate);
     }
 }
+
+#[cfg(kani)]
+#[path = "http_header_proof.rs"]
+mod proofs;

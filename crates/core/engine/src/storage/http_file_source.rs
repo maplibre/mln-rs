@@ -36,7 +36,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use crate::log_target;
-use crate::storage::chrono::{now, parse_http_date};
+use crate::storage::chrono::{Timestamp, now, parse_http_date};
 #[cfg(not(target_family = "wasm"))]
 use crate::storage::file_source::FileSource;
 use crate::storage::http_header::{CacheControl, CachingHeaders, parse_retry_headers};
@@ -207,7 +207,7 @@ fn build_response(resource: &Resource, transfer: Result<Transfer, Box<ResourceEr
     let mut retry_after: Option<String> = None;
     let mut x_rate_limit_reset: Option<String> = None;
     let mut cache_control: Option<String> = None;
-    let mut expires: Option<&str> = None;
+    let mut expires: Option<Timestamp> = None;
     let mut date = None;
     let mut age = None;
     let mut content_type = None;
@@ -227,7 +227,7 @@ fn build_response(resource: &Resource, transfer: Result<Transfer, Box<ResourceEr
                 None => cache_control = Some(value.to_owned()),
             }
         } else if let Some(value) = header_value(name, "expires", value) {
-            expires = Some(value);
+            expires = Some(parse_http_date(value).unwrap_or_default());
         } else if let Some(value) = header_value(name, "date", value) {
             date = parse_http_date(value);
         } else if let Some(value) = header_value(name, "age", value) {
@@ -546,7 +546,6 @@ impl FileSource for HTTPFileSource {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::chrono::Timestamp;
 
     fn response(status: i64, headers: &[(&str, &str)], resource: &Resource) -> Response {
         let transfer = Transfer {

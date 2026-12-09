@@ -996,3 +996,7 @@ mod tests {
         assert_eq!(answers[0].etag.as_deref(), Some("\"v1\""));
     }
 }
+
+#[cfg(kani)]
+#[path = "pmtiles_file_source_proof.rs"]
+mod proofs;
