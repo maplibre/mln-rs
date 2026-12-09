@@ -26,7 +26,7 @@ pub mod map {
         S: BuildHasher + Default,
     {
         let len = r.length()?;
-        let mut map = HashMap::with_capacity_and_hasher(len.min(r.rest().len()), S::default());
+        let mut map = HashMap::with_capacity_and_hasher(len, S::default());
         for _ in 0..len {
             let k = K::read(r)?;
             map.insert(k, V::read(r)?);
@@ -57,7 +57,7 @@ pub mod set {
         S: BuildHasher + Default,
     {
         let len = r.length()?;
-        let mut set = HashSet::with_capacity_and_hasher(len.min(r.rest().len()), S::default());
+        let mut set = HashSet::with_capacity_and_hasher(len, S::default());
         for _ in 0..len {
             set.insert(T::read(r)?);
         }
