@@ -1475,7 +1475,8 @@ mod tests {
             // re-patches depth_offset and resets it to 0 when disabled.
             let depth2 = ClipLayerDepth { depth_range_size: 0.9, current_layer: 7 };
             group.upload(gpu, context, Some(depth2));
-            let expected_z2 = PaintParameters::sublayer_depth(depth2.depth_range_size, depth2.current_layer, 2);
+            let expected_z2 =
+                PaintParameters::sublayer_depth(depth2.depth_range_size, depth2.current_layer, SubLayer::L2);
             assert!(group.draws[0].clip_layer_depth);
             assert_eq!(group.projections[0].depth_offset, expected_z2);
 
