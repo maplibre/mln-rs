@@ -18,7 +18,7 @@ use mln_style::time::Instant;
 use mln_style::{Source, Style};
 use parking_lot::Mutex;
 
-use super::{TestRenderer, update_parameters};
+use super::{TestRenderer, still, update_parameters};
 use crate::RegistryBuilder;
 use crate::camera::transform::Transform;
 use crate::camera::{CameraOptions, ConstrainMode};
@@ -1017,8 +1017,7 @@ fn paint_resources_load_switch_hide_and_retry_on_new_still() {
     let still1 = UpdateParameters {
         fade_duration: Some(Duration::ZERO),
         file_source: Some(Arc::clone(&file_source)),
-        still_image_request: true,
-        still_image_request_id: 1,
+        still_image: Some(still(1)),
         ..update_parameters(Arc::clone(&down_style), transform.view().clone(), MapMode::Static)
     };
     let (rendered, _) = renderer.try_frame(&Arc::new(still1.clone()));
@@ -1031,8 +1030,7 @@ fn paint_resources_load_switch_hide_and_retry_on_new_still() {
     let still2 = UpdateParameters {
         fade_duration: Some(Duration::ZERO),
         file_source: Some(Arc::clone(&file_source)),
-        still_image_request: true,
-        still_image_request_id: 2,
+        still_image: Some(still(2)),
         ..update_parameters(Arc::clone(&down_style), transform.view().clone(), MapMode::Static)
     };
     let (rendered, _) = renderer.try_frame(&Arc::new(still2.clone()));

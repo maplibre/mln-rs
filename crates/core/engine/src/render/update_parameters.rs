@@ -1,3 +1,4 @@
+use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use mln_style::Style;
@@ -16,6 +17,41 @@ use crate::tile_store::TileLodMode;
 pub struct HostExpressionEpochs {
     pub all: u64,
     pub by_name: VecMap<String, u64>,
+}
+
+/// Identifies a still image request among its map's, which number them
+/// from 1 in the order they're made: each new one retries the resources
+/// that failed to load.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct StillImageId(NonZeroU64);
+
+impl StillImageId {
+    #[must_use]
+    pub const fn new(id: NonZeroU64) -> Self {
+        StillImageId(id)
+    }
+
+    #[must_use]
+    pub const fn get(self) -> NonZeroU64 {
+        self.0
+    }
+
+    /// The request after `last`, or the first.
+    pub(crate) fn after(last: Option<Self>) -> Self {
+        last.map_or(StillImageId(NonZeroU64::MIN), |last| StillImageId(last.0.saturating_add(1)))
+    }
+}
+
+/// Identifies an update among its map's, which number them from 1 in the
+/// order they're made. The default is the 0 before the first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct UpdateId(u64);
+
+impl UpdateId {
+    /// The update after this one.
+    pub(crate) fn next(self) -> Self {
+        UpdateId(self.0 + 1)
+    }
 }
 
 #[derive(Clone)]
@@ -50,17 +86,13 @@ pub struct UpdateParameters {
     pub file_source: Option<Arc<dyn crate::storage::FileSource>>,
     pub prefetch_zoom_delta: u8,
 
-    /// For still image requests, render requested.
-    pub still_image_request: bool,
-    /// Identifies the still image request: each new one retries the
-    /// resources that failed to load.
-    pub still_image_request_id: u64,
-    /// Identifies the update among its map's, which number them from 1 in
-    /// the order they're made. A frame's report names the update it drew
-    /// ([`RendererEvent::RenderFrameFinished`]).
+    /// The still image request that the update renders for, or `None`.
+    pub still_image: Option<StillImageId>,
+    /// Identifies the update among its map's. A frame's report names the
+    /// update it drew ([`RendererEvent::RenderFrameFinished`]).
     ///
     /// [`RendererEvent::RenderFrameFinished`]: crate::RendererEvent::RenderFrameFinished
-    pub update_id: u64,
+    pub update_id: UpdateId,
     pub cross_source_collisions: bool,
     /// The map's [`fade_duration`](crate::map::MapOptions::fade_duration).
     pub fade_duration: Option<std::time::Duration>,

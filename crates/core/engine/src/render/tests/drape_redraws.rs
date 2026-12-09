@@ -20,12 +20,12 @@ use mln_style::types::{ProjectionDefinition, ProjectionType};
 use mln_style::{Edit, Style};
 use parking_lot::Mutex;
 
-use super::{TestRenderer, style_of, update_parameters};
+use super::{TestRenderer, still, style_of, update_parameters};
 use crate::camera::transform::Transform;
 use crate::camera::{CameraOptions, ConstrainMode, Elevation};
 use crate::map::{MapMode, TerrainOptions};
 use crate::render::events::{RenderMode, RendererEvent};
-use crate::render::update_parameters::UpdateParameters;
+use crate::render::update_parameters::{StillImageId, UpdateParameters};
 use crate::storage::{FileSource, Resource, Responder, Response};
 use crate::tile::OverscaledTileID;
 use crate::tile_store::tile::TileOperation;
@@ -164,8 +164,8 @@ struct DrapedMap {
     terrain: TerrainOptions,
     /// Whether the updates report the camera as moving.
     camera_moving: bool,
-    /// Whether the updates request a still image.
-    still_image_request: bool,
+    /// The still image request that the updates carry, if any.
+    still_image: Option<StillImageId>,
     /// The held frame clock carried in updates, if any.
     time_point: Option<Instant>,
     work: TileWork,
@@ -197,7 +197,7 @@ impl DrapedMap {
             elevation: None,
             terrain: TerrainOptions::default(),
             camera_moving: false,
-            still_image_request: false,
+            still_image: None,
             time_point: None,
             work: TileWork::default(),
             pool,
@@ -215,7 +215,7 @@ impl DrapedMap {
             terrain: self.terrain,
             elevation: self.elevation.clone(),
             camera_moving: self.camera_moving,
-            still_image_request: self.still_image_request,
+            still_image: self.still_image,
             time_point: self.time_point,
             ..update_parameters(Arc::clone(&self.style), self.transform.view().clone(), MapMode::Continuous)
         };
@@ -754,12 +754,12 @@ fn continuous_zoom_defers_drape_redraws_until_step_or_settle() {
     assert!(drawn.is_empty());
     assert!(repaint);
 
-    map.still_image_request = true;
+    map.still_image = Some(still(1));
     map.transform.jump_to(&CameraOptions { zoom: Some(2.50), ..Default::default() });
     let (_, repaint, drawn) = map.frame_status();
     assert_eq!(drapes, drawn, "still image request redraws immediately even while zooming");
     assert!(!repaint);
-    map.still_image_request = false;
+    map.still_image = None;
 
     // A held gesture whose zoom stops changing refines (2/frame) instead of looping.
     map.transform.jump_to(&CameraOptions { zoom: Some(2.45), ..Default::default() });

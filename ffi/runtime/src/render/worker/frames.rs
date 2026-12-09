@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 
 use mln_engine::target::{DemandMode, DemandOrigin, FrameDisposition, FrameResult, RenderStep, TargetAttachment};
-use mln_engine::{RendererEvent, Update};
+use mln_engine::{RendererEvent, StillImageId, Update};
 use mln_gfx::Handoff;
 use mln_style::error::Error;
 
@@ -28,8 +28,8 @@ pub(super) struct PendingDemand {
 /// The demand that renders the map's still image while the image waits for
 /// a frame. Its result has the origin [`DemandOrigin::StillImage`].
 pub(super) struct StillDemand {
-    /// The `still_image_request_id` of the image.
-    pub(super) request: u64,
+    /// The still image request of the image.
+    pub(super) request: StillImageId,
     /// The update that the demand tried and drew nothing of, since a
     /// resource that the image needs had yet to load. The demand waits for
     /// a newer one.
@@ -310,13 +310,13 @@ impl Worker {
         self.serve_still(turn);
     }
 
-    /// The still image that waits for a frame, as the
-    /// `still_image_request_id` of the updates that ask for it, or 0.
-    pub(super) fn pending_still_image(&self, turn: &Turn<'_>) -> u64 {
+    /// The still image that waits for a frame, which the updates that ask
+    /// for it carry, or `None`.
+    pub(super) fn pending_still_image(&self, turn: &Turn<'_>) -> Option<StillImageId> {
         match &self.channel {
-            MapChannel::Core(_) => self.core_entry(turn).map_or(0, |entry| entry.published().pending_still_image()),
+            MapChannel::Core(_) => self.core_entry(turn)?.published().pending_still_image(),
             MapChannel::Caller(caller) => caller.map_published.pending_still_image(),
-            MapChannel::Unbound => 0,
+            MapChannel::Unbound => None,
         }
     }
 
@@ -335,7 +335,7 @@ impl Worker {
         let pending = self.pending_still_image(turn);
         // The image completed or failed meanwhile, and the next one, if one
         // waits, gets a demand of its own.
-        if self.still.as_ref().is_some_and(|still| still.request != pending) {
+        if self.still.as_ref().is_some_and(|still| Some(still.request) != pending) {
             self.still = None;
             let result = FrameResult::unrendered(
                 DemandOrigin::StillImage,
@@ -344,23 +344,23 @@ impl Worker {
             );
             self.publish(&result, turn);
         }
-        if pending == 0 {
+        let Some(pending) = pending else {
             return;
-        }
+        };
         if self.still.is_none() {
-            if pending <= self.still_rendered || !self.can_render() {
+            if self.still_rendered.is_some_and(|rendered| pending <= rendered) || !self.can_render() {
                 return;
             }
             self.still = Some(StillDemand { request: pending, tried: None });
         }
         // The demand ends once the map fails the image.
-        if pending == self.still_failing.get() {
+        if Some(pending) == self.still_failing.get() {
             return;
         }
         let Some(update) = self.latest(turn) else { return };
         // The update that asks for the image comes before the map says that
         // the image waits.
-        let asks = update.parameters.still_image_request && update.parameters.still_image_request_id == pending;
+        let asks = update.parameters.still_image == Some(pending);
         let tried = self.still.as_ref().and_then(|still| still.tried);
         if !asks || tried == Some(update.generation) || self.retargeting() {
             return;
@@ -377,7 +377,7 @@ impl Worker {
             // queued first.
             if self.attachment.as_ref().is_some_and(|attachment| attachment.local().is_offscreen()) {
                 self.still = None;
-                self.still_rendered = pending;
+                self.still_rendered = Some(pending);
                 self.publish(
                     &FrameResult::unrendered(DemandOrigin::StillImage, FrameDisposition::NoUpdate, update.generation),
                     turn,
@@ -410,14 +410,14 @@ impl Worker {
         // demand ends first, so that the image fails with its result queued.
         let fails = frame.events.iter().any(|event| match event {
             RendererEvent::ResourceError(_) => true,
-            RendererEvent::RenderFrameFinished { error, still_image_request_id, .. } => {
-                error.is_some() && *still_image_request_id == pending
+            RendererEvent::RenderFrameFinished { error, still_image, .. } => {
+                error.is_some() && *still_image == Some(pending)
             }
             _ => false,
         });
         if fails {
             self.still = None;
-            self.still_rendered = pending;
+            self.still_rendered = Some(pending);
             let result =
                 FrameResult::unrendered(DemandOrigin::StillImage, FrameDisposition::NoUpdate, update.generation);
             self.publish_frame(frame.slot.map(|(slot, _)| (slot, None)), &result, turn);
@@ -426,7 +426,7 @@ impl Worker {
         match frame.result.disposition {
             FrameDisposition::Rendered => {
                 self.still = None;
-                self.still_rendered = pending;
+                self.still_rendered = Some(pending);
                 self.publish_rendered(frame, turn);
             }
             disposition => {

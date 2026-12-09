@@ -13,6 +13,7 @@ mod orchestrator;
 mod stencil_clear;
 mod terrain;
 
+use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use mln_gfx::frame::FrameTarget;
@@ -27,9 +28,14 @@ use crate::map::{MapMode, TerrainOptions};
 use crate::render::events::{RendererEvent, RendererEvents};
 use crate::render::orchestrator::RenderOrchestrator;
 use crate::render::renderer::Renderer;
-use crate::render::update_parameters::UpdateParameters;
+use crate::render::update_parameters::{StillImageId, UpdateId, UpdateParameters};
 use crate::tests::fake_gpu::FakeGpu;
 use crate::tile_store::TileLodMode;
+
+/// The still image request numbered `n`.
+pub(super) fn still(n: u64) -> StillImageId {
+    StillImageId::new(NonZeroU64::new(n).expect("requests number from 1"))
+}
 
 /// An update in `mode` of `style`, loaded, in `view`, with the map's
 /// defaults otherwise: no clock, file source, fades or ground.
@@ -49,9 +55,8 @@ pub(super) fn update_parameters(style: Arc<Style>, view: View, mode: MapMode) ->
         feature_states: Arc::default(),
         file_source: None,
         prefetch_zoom_delta: 0,
-        still_image_request: false,
-        still_image_request_id: 0,
-        update_id: 0,
+        still_image: None,
+        update_id: UpdateId::default(),
         cross_source_collisions: true,
         fade_duration: None,
         fades: true,

@@ -21,7 +21,7 @@ use crate::render::layer_composite::LayerComposite;
 use crate::render::orchestrator::RenderOrchestrator;
 use crate::render::paint_parameters::{OpenPass, PaintParameters};
 use crate::render::pass::Pass;
-use crate::render::update_parameters::UpdateParameters;
+use crate::render::update_parameters::{StillImageId, UpdateId, UpdateParameters};
 use crate::text::GlyphCache;
 use crate::text::local_fonts::LocalGlyphs;
 use crate::worker::worker_codec::RemoteWorkers;
@@ -106,10 +106,10 @@ pub struct DrawnFrame {
     /// When the frame's placement wants the next frame, if it does.
     repaint_at: Option<Instant>,
     placement_changed: bool,
-    /// The `still_image_request_id` of a still image's frame, or 0.
-    still_image_request_id: u64,
+    /// The still image request of a still image's frame, or `None`.
+    still_image: Option<StillImageId>,
     /// The `update_id` of the update the frame drew.
-    update_id: u64,
+    update_id: UpdateId,
     started: Instant,
     symbols_started: Instant,
     updated: Instant,
@@ -340,7 +340,7 @@ impl Renderer {
     /// if drawing or handing off failed. For a still image, waits for deferred
     /// drops queued on the renderer's workers before reporting completion.
     pub fn finish_frame(&mut self, gpu: &mut dyn Gpu, frame: DrawnFrame, handoff: Result<Handoff, mln_gfx::Error>) {
-        if frame.still_image_request_id != 0 {
+        if frame.still_image.is_some() {
             self.orchestrator.wait_for_drops();
         }
         self.encoder.finish(gpu, self.events.as_ref(), &mut self.pending_events, frame, handoff);
@@ -725,11 +725,7 @@ impl Encoder {
             needs_repaint: needs_repaint || drape_repaint || prepare_repaint,
             repaint_at,
             placement_changed,
-            still_image_request_id: if update_parameters.still_image_request {
-                update_parameters.still_image_request_id
-            } else {
-                0
-            },
+            still_image: update_parameters.still_image,
             update_id: update_parameters.update_id,
             started,
             symbols_started,
@@ -756,7 +752,7 @@ impl Encoder {
             needs_repaint,
             repaint_at,
             placement_changed,
-            still_image_request_id,
+            still_image,
             update_id,
             started,
             symbols_started,
@@ -795,7 +791,7 @@ impl Encoder {
                 needs_repaint,
                 repaint_at,
                 placement_changed,
-                still_image_request_id,
+                still_image,
                 update_id,
                 stats,
                 error: error.map(Box::new),

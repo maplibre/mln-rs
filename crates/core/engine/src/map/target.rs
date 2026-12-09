@@ -27,7 +27,7 @@ use crate::target::{
 };
 use crate::text::local_fonts::LocalGlyphs;
 use crate::tile::feature::Feature;
-use crate::{RenderMode, RendererEvent, log_target};
+use crate::{RenderMode, RendererEvent, StillImageId, log_target};
 
 /// GPU target and renderer currently attached to a [`Map`].
 pub(super) struct AttachedTarget {
@@ -35,7 +35,7 @@ pub(super) struct AttachedTarget {
     pub(super) target_generation: u64,
     pub(super) rendered_generation: u64,
     pub(super) frame_generation: u64,
-    pub(super) still_rendered: u64,
+    pub(super) still_rendered: Option<StillImageId>,
 }
 
 impl Map {
@@ -82,7 +82,7 @@ impl Map {
             target_generation: self.target_generation,
             rendered_generation: 0,
             frame_generation: 0,
-            still_rendered: 0,
+            still_rendered: None,
         });
         Ok(())
     }
@@ -320,15 +320,16 @@ impl Map {
             let animating = self.is_animating();
             let newer_update = self.update_generation() > update.generation;
             let scheduled_repaint = self.repaint_at().is_some();
-            let is_still = update.parameters.still_image_request;
-            let still_id = update.parameters.still_image_request_id;
+            let still_image = update.parameters.still_image;
 
             if let Some(attached) = self.attached.as_mut() {
                 attached.rendered_generation = attached.target_generation;
                 if rendered.result.disposition == FrameDisposition::Rendered {
                     attached.frame_generation = rendered.result.frame_generation;
-                    if is_still && rendered.result.mode == RenderMode::Full {
-                        attached.still_rendered = attached.still_rendered.max(still_id);
+                    if let Some(still_image) = still_image
+                        && rendered.result.mode == RenderMode::Full
+                    {
+                        attached.still_rendered = attached.still_rendered.max(Some(still_image));
                     }
                     rendered.result.needs_repaint |= animating || newer_update || scheduled_repaint;
                 }

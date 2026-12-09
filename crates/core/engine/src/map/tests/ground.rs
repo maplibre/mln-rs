@@ -2,6 +2,7 @@
 //! map's updates carry that ground back to the renderer, which completes a
 //! frame only of an update whose camera stands as it would on its newest.
 
+use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,7 +15,7 @@ use crate::camera::{AnimationOptions, BoundOptions, CameraOptions, CameraUpdate,
 use crate::exec::queue::Queue;
 use crate::map::{Map, MapEvent, MapMode, MapOptions};
 use crate::storage::stub_file_source::{ResponseType, StubFileSource};
-use crate::{RenderMode, RendererEvent};
+use crate::{RenderMode, RendererEvent, StillImageId, UpdateId};
 
 pub(super) const STYLE: &str = r#"{
     "version": 8,
@@ -175,19 +176,24 @@ fn carries(map: &Map, elevation: Option<&Arc<dyn Elevation>>) -> bool {
 }
 
 /// The `update_id` of the map's latest update.
-fn latest_update(map: &Map) -> u64 {
-    map.update_reader().latest().map_or(0, |update| update.parameters.update_id)
+fn latest_update(map: &Map) -> UpdateId {
+    map.update_reader().latest().map_or(UpdateId::default(), |update| update.parameters.update_id)
+}
+
+/// The still image request numbered `n`.
+fn still(n: u64) -> StillImageId {
+    StillImageId::new(NonZeroU64::new(n).expect("requests number from 1"))
 }
 
 /// The report of a frame in `mode` of the update `update_id`, of the still
-/// image `still_image_request_id`, or of none with 0.
-fn frame(mode: RenderMode, still_image_request_id: u64, update_id: u64) -> RendererEvent {
+/// image `still_image`, or of none.
+fn frame(mode: RenderMode, still_image: Option<StillImageId>, update_id: UpdateId) -> RendererEvent {
     RendererEvent::RenderFrameFinished {
         mode,
         needs_repaint: false,
         repaint_at: None,
         placement_changed: false,
-        still_image_request_id,
+        still_image,
         update_id,
         stats: Arc::default(),
         error: None,
@@ -195,10 +201,10 @@ fn frame(mode: RenderMode, still_image_request_id: u64, update_id: u64) -> Rende
 }
 
 /// Reports a frame of the map's latest update in `mode`, of the still image
-/// `still_image_request_id`, or of none with 0.
-fn report_frame(map: &mut Map, mode: RenderMode, still_image_request_id: u64) {
+/// `still_image`, or of none.
+fn report_frame(map: &mut Map, mode: RenderMode, still_image: Option<StillImageId>) {
     let update_id = latest_update(map);
-    report(map, frame(mode, still_image_request_id, update_id));
+    report(map, frame(mode, still_image, update_id));
 }
 
 fn camera_events(events: &[MapEvent]) -> usize {
@@ -379,17 +385,17 @@ fn a_partial_frame_ends_no_still_and_no_idle() {
     let run_loop = Queue::<()>::new();
     let mut map = map(MapMode::Static, &run_loop);
     map.request_still_image().unwrap();
-    report_frame(&mut map, RenderMode::Partial, 1);
+    report_frame(&mut map, RenderMode::Partial, Some(still(1)));
     assert_eq!(None, map.take_still_image());
-    report_frame(&mut map, RenderMode::Full, 1);
+    report_frame(&mut map, RenderMode::Full, Some(still(1)));
     assert_eq!(Some(Ok(())), map.take_still_image());
 
     let mut map = self::map(MapMode::Continuous, &run_loop);
     map.drain_events();
     let idle = |events: Vec<MapEvent>| events.iter().any(|event| matches!(event, MapEvent::Idle));
-    report_frame(&mut map, RenderMode::Partial, 0);
+    report_frame(&mut map, RenderMode::Partial, None);
     assert!(!idle(map.drain_events()));
-    report_frame(&mut map, RenderMode::Full, 0);
+    report_frame(&mut map, RenderMode::Full, None);
     assert!(idle(map.drain_events()));
 }
 
@@ -406,16 +412,16 @@ fn a_continuous_map_goes_idle_only_on_a_frame_of_its_last_update() {
     for (what, taken_in) in
         [("new ground", ground_event(&flat(Some(0.0), 0.0))), ("a late wake", RendererEvent::Invalidate)]
     {
-        report_frame(&mut map, RenderMode::Full, 0);
+        report_frame(&mut map, RenderMode::Full, None);
         assert_eq!(1, idle(&mut map), "the map isn't idle before {what}");
         let drawn = latest_update(&map);
         map.renderer_events().push(taken_in);
-        map.renderer_events().push(frame(RenderMode::Full, 0, drawn));
+        map.renderer_events().push(frame(RenderMode::Full, None, drawn));
         map.process_events();
         assert_ne!(drawn, latest_update(&map), "the map answers {what} with an update");
         assert_eq!(0, idle(&mut map), "idle on a frame before the answer to {what}");
         let answer = latest_update(&map);
-        report_frame(&mut map, RenderMode::Full, 0);
+        report_frame(&mut map, RenderMode::Full, None);
         assert_eq!(1, idle(&mut map), "the answer to {what} leaves the map idle");
         assert_eq!(answer, latest_update(&map), "the idle map asks for another frame after {what}");
     }
@@ -441,7 +447,7 @@ fn a_still_image_stops_following_ground_that_never_settles() {
     let mut moves = [100.0, 200.0].repeat(4);
     moves.extend([200.0; 12]);
     assert_eq!(moves, altitudes);
-    report_frame(&mut map, RenderMode::Full, 1);
+    report_frame(&mut map, RenderMode::Full, Some(still(1)));
     assert_eq!(Some(Ok(())), map.take_still_image());
 
     // The next still image follows the ground again.

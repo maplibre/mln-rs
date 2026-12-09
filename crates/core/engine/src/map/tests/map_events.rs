@@ -1,6 +1,7 @@
 //! The map's event queue: what it reports to its owner, what it does with
 //! the events of its style and renderer, and its waker.
 
+use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -13,13 +14,13 @@ use mln_style::geo::LatLng;
 use mln_style::size::Size;
 use mln_style::time::Instant;
 
-use crate::RendererEvent;
 use crate::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode};
 use crate::exec::queue::Queue;
 use crate::map::options::UnusedStyleImagePolicy;
 use crate::map::{CameraChange, CameraChangeMode, CameraChangeSource, Map, MapEvent, MapMode, MapOptions};
 use crate::storage::stub_file_source::{ResponseType, StubFileSource};
 use crate::storage::{Kind, Response};
+use crate::{RendererEvent, StillImageId, UpdateId};
 
 fn map(options: MapOptions, run_loop: &Queue<()>) -> Map {
     super::test_map(StubFileSource::on_queue(run_loop, ResponseType::Asynchronous), options)
@@ -31,8 +32,13 @@ fn report(map: &Map, event: RendererEvent) {
 }
 
 /// The `update_id` of the map's latest update, which a frame of it names.
-fn latest_update(map: &Map) -> u64 {
-    map.update_reader().latest().map_or(0, |update| update.parameters.update_id)
+fn latest_update(map: &Map) -> UpdateId {
+    map.update_reader().latest().map_or(UpdateId::default(), |update| update.parameters.update_id)
+}
+
+/// The still image request numbered `n`.
+fn still(n: u64) -> StillImageId {
+    StillImageId::new(NonZeroU64::new(n).expect("requests number from 1"))
 }
 
 /// The report of a `Full` frame of `map`'s latest update.
@@ -42,7 +48,7 @@ fn full_frame(map: &Map) -> RendererEvent {
         needs_repaint: false,
         repaint_at: None,
         placement_changed: false,
-        still_image_request_id: 0,
+        still_image: None,
         update_id: latest_update(map),
         stats: Arc::default(),
         error: None,
@@ -214,7 +220,7 @@ fn a_frame_waiting_for_a_placement_asks_for_no_update_until_then() {
         needs_repaint: false,
         repaint_at,
         placement_changed: false,
-        still_image_request_id: 0,
+        still_image: None,
         update_id: latest_update(map),
         stats: Arc::default(),
         error: None,
@@ -265,7 +271,7 @@ fn a_held_clock_brings_the_next_change_once_it_passes_it() {
         needs_repaint: false,
         repaint_at: Some(at),
         placement_changed: false,
-        still_image_request_id: 0,
+        still_image: None,
         update_id: latest_update(map),
         stats: Arc::default(),
         error: None,
@@ -415,20 +421,20 @@ fn a_still_image_completes_with_a_full_frame() {
     map.request_still_image().unwrap();
 
     let stats = Arc::default();
-    let frame = |mode, still_image_request_id| RendererEvent::RenderFrameFinished {
+    let frame = |mode, still_image| RendererEvent::RenderFrameFinished {
         mode,
         needs_repaint: false,
         repaint_at: None,
         placement_changed: false,
-        still_image_request_id,
-        update_id: 0,
+        still_image: Some(still_image),
+        update_id: UpdateId::default(),
         stats: Arc::clone(&stats),
         error: None,
     };
-    report(&map, frame(crate::RenderMode::Partial, 1));
+    report(&map, frame(crate::RenderMode::Partial, still(1)));
     map.process_events();
     assert_eq!(map.take_still_image(), None);
-    report(&map, frame(crate::RenderMode::Full, 1));
+    report(&map, frame(crate::RenderMode::Full, still(1)));
     map.process_events();
     assert_eq!(map.take_still_image(), Some(Ok(())));
     assert_eq!(map.take_still_image(), None);
@@ -438,10 +444,10 @@ fn a_still_image_completes_with_a_full_frame() {
     // the next image, nor does a request while one is on its way.
     map.request_still_image().unwrap();
     assert!(map.request_still_image().is_err());
-    report(&map, frame(crate::RenderMode::Full, 1));
+    report(&map, frame(crate::RenderMode::Full, still(1)));
     map.process_events();
     assert_eq!(map.take_still_image(), None);
-    report(&map, frame(crate::RenderMode::Full, 2));
+    report(&map, frame(crate::RenderMode::Full, still(2)));
     map.process_events();
     assert_eq!(map.take_still_image(), Some(Ok(())));
 }
@@ -470,15 +476,15 @@ fn a_continuous_map_goes_idle_once_on_the_frame_of_its_last_update() {
 }
 
 /// The report of a frame of `map`'s latest update for the still image
-/// `still_image_request_id`, or for none with 0, with everything loaded,
-/// that failed on the GPU with `message`, if it did.
-fn failed_frame(map: &Map, still_image_request_id: u64, message: Option<&str>) -> RendererEvent {
+/// `still_image`, or for none, with everything loaded, that failed on the
+/// GPU with `message`, if it did.
+fn failed_frame(map: &Map, still_image: Option<StillImageId>, message: Option<&str>) -> RendererEvent {
     RendererEvent::RenderFrameFinished {
         mode: crate::RenderMode::Full,
         needs_repaint: false,
         repaint_at: None,
         placement_changed: false,
-        still_image_request_id,
+        still_image,
         update_id: latest_update(map),
         stats: Arc::default(),
         error: message.map(|message| Box::new(Error::failed(message))),
@@ -506,7 +512,7 @@ fn a_failed_frame_fails_only_the_still_image_it_was_drawn_for() {
     map.load_style_json(STYLE);
     map.process_events();
     map.request_still_image().unwrap();
-    report(&map, failed_frame(&map, 1, Some("the GPU failed")));
+    report(&map, failed_frame(&map, Some(still(1)), Some("the GPU failed")));
     map.process_events();
     let ended = map.take_still_image().expect("the image ended").expect_err("the image succeeded");
     assert_eq!(("the GPU failed", ErrorKind::Failed), (ended.message.as_str(), ended.kind));
@@ -519,12 +525,12 @@ fn a_failed_frame_fails_only_the_still_image_it_was_drawn_for() {
     map.process_events();
     assert!(map.take_still_image().expect("the image ended").is_err());
     map.request_still_image().unwrap();
-    report(&map, failed_frame(&map, 2, Some("late")));
-    report(&map, failed_frame(&map, 0, Some("the host's frame")));
+    report(&map, failed_frame(&map, Some(still(2)), Some("late")));
+    report(&map, failed_frame(&map, None, Some("the host's frame")));
     map.process_events();
     assert_eq!(map.take_still_image(), None, "a frame of another image failed this one");
     assert_eq!(vec!["late".to_owned(), "the host's frame".to_owned()], render_errors(&map.drain_events()));
-    report(&map, failed_frame(&map, 3, None));
+    report(&map, failed_frame(&map, Some(still(3)), None));
     map.process_events();
     assert_eq!(map.take_still_image(), Some(Ok(())));
 }
@@ -543,7 +549,7 @@ fn a_continuous_map_reports_a_run_of_failures_once_and_retries_once() {
     let idle = |events: &[MapEvent]| events.iter().any(|event| matches!(event, MapEvent::Idle));
     let fail = |map: &mut Map, message| {
         let before = map.frame_clock().get().unwrap();
-        report(map, failed_frame(map, 0, Some(message)));
+        report(map, failed_frame(map, None, Some(message)));
         map.process_events();
         let events = map.drain_events();
         (render_errors(&events), idle(&events), map.repaint_at().map(|at| at - before))
@@ -555,7 +561,7 @@ fn a_continuous_map_reports_a_run_of_failures_once_and_retries_once() {
     map.trigger_repaint();
     assert_eq!((Vec::new(), true, None), fail(&mut map, "the GPU failed"));
 
-    report(&map, failed_frame(&map, 0, None));
+    report(&map, failed_frame(&map, None, None));
     map.process_events();
     assert!(idle(&map.drain_events()));
     let (errors, went_idle, retry) = fail(&mut map, "again");

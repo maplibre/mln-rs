@@ -11,6 +11,7 @@ use mln_style::time::Instant;
 
 use crate::camera::Elevation;
 use crate::exec::event_queue::EventQueue;
+use crate::render::update_parameters::{StillImageId, UpdateId};
 pub use crate::text::font_stack::FontStack;
 pub use crate::text::glyph::GlyphRange;
 use crate::tile::OverscaledTileID;
@@ -50,15 +51,15 @@ pub enum RendererEvent {
         /// again.
         repaint_at: Option<Instant>,
         placement_changed: bool,
-        /// The still image request of the update that the frame drew, or 0
-        /// when the update requested none. Only a frame of the request's own
-        /// updates completes it, not one of an earlier update that a renderer
-        /// on another thread drew late.
-        still_image_request_id: u64,
+        /// The still image request of the update that the frame drew, or
+        /// `None` when the update requested none. Only a frame of the
+        /// request's own updates completes it, not one of an earlier update
+        /// that a renderer on another thread drew late.
+        still_image: Option<StillImageId>,
         /// The [`update_id`] of the update that the frame drew.
         ///
         /// [`update_id`]: crate::UpdateParameters::update_id
-        update_id: u64,
+        update_id: UpdateId,
         /// The context's counters after the frame.
         stats: Arc<RenderingStats>,
         /// Why the frame failed on the GPU, if it did
