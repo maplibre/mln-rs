@@ -107,18 +107,12 @@ impl LatLng {
         self.lon = wrap(self.lon, -constants::LONGITUDE_MAX, constants::LONGITUDE_MAX);
     }
 
-    /// If the distance from start to end longitudes is more than half a
-    /// world and at most a whole one, unwrap the start longitude to ensure
-    /// the shortest path is taken.
+    /// Moves the longitude by whole turns to within half a turn of `end`'s,
+    /// so that the path from it to `end` is the shortest.
     pub fn unwrap_for_shortest_path(&mut self, end: &LatLng) {
-        let delta = (end.lon - self.lon).abs();
-        if delta <= constants::LONGITUDE_MAX || delta > constants::DEGREES_MAX {
-            return;
-        }
-        if self.lon > 0.0 && end.lon < 0.0 {
-            self.lon -= constants::DEGREES_MAX;
-        } else if self.lon < 0.0 && end.lon > 0.0 {
-            self.lon += constants::DEGREES_MAX;
+        let delta = self.lon - end.lon;
+        if delta.abs() > constants::LONGITUDE_MAX {
+            self.lon = end.lon + wrap(delta, -constants::LONGITUDE_MAX, constants::LONGITUDE_MAX);
         }
     }
 }
@@ -354,18 +348,19 @@ mod tests {
         LatLng::new(lat, lon).unwrap()
     }
 
-    /// The start moves a turn when that brings it within half a turn of the
-    /// end, as with longitudes just under a turn apart, whose difference
-    /// rounds to a whole turn.
+    /// The start moves by whole turns to within half a turn of the end, from
+    /// longitudes just under a turn apart, whose difference rounds to a
+    /// whole turn, or more than a turn apart.
     #[test]
     fn the_shortest_path_starts_within_half_a_turn_of_its_end() {
         for (start, end, unwrapped) in [
             (10.0, 20.0, 10.0),
             (170.0, -170.0, -190.0),
             (-170.0, 170.0, 190.0),
-            (179.999_999_999_999_97, -180.0, -180.000_000_000_000_03),
+            (179.999_999_999_999_97, -180.0, -180.0),
             (-180.0, 180.0, 180.0),
-            (-200.0, 200.0, -200.0),
+            (-200.0, 200.0, 160.0),
+            (900.0, 0.0, -180.0),
         ] {
             let mut lat_lng = ll(0.0, start);
             lat_lng.unwrap_for_shortest_path(&ll(0.0, end));

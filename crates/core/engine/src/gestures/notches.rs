@@ -188,16 +188,14 @@ fn distance(axis: Axis, a: f64, b: f64) -> f64 {
     if axis.circular() { bearing_delta(a, b).abs() } else { (a - b).abs() }
 }
 
-/// `bearing` in [0°, 360°). `rem_euclid` rounds a bearing just under a
-/// whole turn up to 360°, which is 0°.
+/// `bearing` in [0°, 360°).
 fn normalize_bearing(bearing: f64) -> f64 {
-    let normalized = bearing.rem_euclid(360.0);
-    if normalized == 360.0 { 0.0 } else { normalized }
+    mln_style::math::wrap(bearing, 0.0, 360.0)
 }
 
 /// The shorter turn from `from` to `to`, in [-180°, 180°).
 fn bearing_delta(from: f64, to: f64) -> f64 {
-    normalize_bearing(normalize_bearing(to) - normalize_bearing(from) + 180.0) - 180.0
+    mln_style::math::wrap(to - from, -180.0, 180.0)
 }
 
 #[cfg(test)]

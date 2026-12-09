@@ -29,7 +29,6 @@ use crate::camera::{
     NorthOrientation, ProjectionMode, TransformState, TransitionEnd, VerticalPerspectiveProjection, View,
     ViewProjection,
 };
-use crate::geo::constants::M2PI;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::log_target;
 
@@ -51,26 +50,14 @@ use crate::map::events::{CameraChange, CameraChangeSource, CameraParts};
 /// that draws sets a fresh one first.
 pub(crate) const STALE_FRAME_TIME: Duration = Duration::from_millis(100);
 
-/// Converts the given angle (in radians) to be numerically close to the
-/// anchor angle, allowing it to be interpolated properly without sudden
-/// jumps.
-fn normalize_angle(mut angle: f64, anchor_angle: f64) -> f64 {
+/// `angle`, in radians, moved by whole turns to within half a turn of
+/// `anchor_angle`, so that interpolating between them turns the short way.
+fn normalize_angle(angle: f64, anchor_angle: f64) -> f64 {
     if angle.is_nan() || anchor_angle.is_nan() {
         return 0.0;
     }
-
-    angle = mln_style::math::wrap(angle, -PI, PI);
-    if angle == -PI {
-        angle = PI;
-    }
-    let diff = (angle - anchor_angle).abs();
-    if (angle - M2PI - anchor_angle).abs() < diff {
-        angle -= M2PI;
-    } else if (angle + M2PI - anchor_angle).abs() < diff {
-        angle += M2PI;
-    }
-
-    angle
+    let delta = angle - anchor_angle;
+    if delta.abs() <= PI { angle } else { anchor_angle + mln_style::math::wrap(delta, -PI, PI) }
 }
 
 /// A `LatLng` from coordinates the transform state keeps valid, saturating
