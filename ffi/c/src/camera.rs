@@ -9,7 +9,6 @@ use ::mln_engine::camera::{
     CameraUpdateMode, ConstrainMode, FreeCameraOptions, GesturePhase, NorthOrientation, ProjectionMode, TransitionEnd,
     TransitionOutcome,
 };
-use ::mln_engine::tile_store::TileLodMode;
 use mln_engine::geo::{EdgeInsets, ScreenCoordinate};
 use mln_runtime::{Applied, CameraFitArea, CameraFitOptions, CameraFitUpdate, TileOptions, ViewportOptions};
 use mln_style::geo::LatLngBounds;
@@ -40,16 +39,14 @@ use crate::generated::types::{
     MLN_CONSTRAIN_MODE_SCREEN, MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT, MLN_FREE_CAMERA_OPTION_ORIENTATION,
     MLN_FREE_CAMERA_OPTION_POSITION, MLN_MAP_OPTION_AXONOMETRIC, MLN_MAP_OPTION_BOUNDS,
     MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND, MLN_MAP_OPTION_CONSTRAIN_MODE, MLN_MAP_OPTION_FRUSTUM_OFFSET,
-    MLN_MAP_OPTION_GLOBE_FREE_BEARING, MLN_MAP_OPTION_LOD_MIN_RADIUS, MLN_MAP_OPTION_LOD_MODE,
-    MLN_MAP_OPTION_LOD_PITCH_THRESHOLD, MLN_MAP_OPTION_LOD_SCALE, MLN_MAP_OPTION_LOD_ZOOM_SHIFT,
+    MLN_MAP_OPTION_GLOBE_FREE_BEARING, MLN_MAP_OPTION_LOD_ZOOM_SHIFT, MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE,
     MLN_MAP_OPTION_MAX_PITCH, MLN_MAP_OPTION_MAX_ZOOM, MLN_MAP_OPTION_MIN_PITCH, MLN_MAP_OPTION_MIN_ZOOM,
     MLN_MAP_OPTION_NORTH_ORIENTATION, MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA, MLN_MAP_OPTION_UNBOUNDED,
     MLN_MAP_OPTION_X_SKEW, MLN_MAP_OPTION_Y_SKEW, MLN_NORTH_ORIENTATION_DOWN, MLN_NORTH_ORIENTATION_LEFT,
-    MLN_NORTH_ORIENTATION_RIGHT, MLN_NORTH_ORIENTATION_UP, MLN_TILE_LOD_MODE_DEFAULT, MLN_TILE_LOD_MODE_DISTANCE,
-    mln_animation_options, mln_camera, mln_camera_delta, mln_camera_fit_area, mln_camera_fit_options,
-    mln_camera_fit_update, mln_camera_options, mln_camera_query_result, mln_camera_transition_end,
-    mln_camera_transition_handler, mln_camera_update, mln_completion, mln_diagnostic, mln_edge_insets,
-    mln_free_camera_options, mln_lat_lng, mln_map, mln_map_options, mln_status,
+    MLN_NORTH_ORIENTATION_RIGHT, MLN_NORTH_ORIENTATION_UP, mln_animation_options, mln_camera, mln_camera_delta,
+    mln_camera_fit_area, mln_camera_fit_options, mln_camera_fit_update, mln_camera_options, mln_camera_query_result,
+    mln_camera_transition_end, mln_camera_transition_handler, mln_camera_update, mln_completion, mln_diagnostic,
+    mln_edge_insets, mln_free_camera_options, mln_lat_lng, mln_map, mln_map_options, mln_status,
 };
 use crate::map::{command, query};
 use crate::{buffer, geo, handles};
@@ -382,14 +379,11 @@ pub(crate) unsafe fn viewport_options(
 pub(crate) unsafe fn tile_options(fields: Fields, options: *const mln_map_options) -> Result<TileOptions, Error> {
     // SAFETY: the caller's contract; each member is read only when its bit is
     // set.
-    let (prefetch_zoom_delta, lod_min_radius, lod_scale, lod_pitch_threshold, lod_zoom_shift, lod_mode) = unsafe {
+    let (prefetch_zoom_delta, lod_zoom_tolerance, lod_zoom_shift) = unsafe {
         (
             fields.read(MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA, &raw const (*options).prefetch_zoom_delta),
-            fields.read(MLN_MAP_OPTION_LOD_MIN_RADIUS, &raw const (*options).lod_min_radius),
-            fields.read(MLN_MAP_OPTION_LOD_SCALE, &raw const (*options).lod_scale),
-            fields.read(MLN_MAP_OPTION_LOD_PITCH_THRESHOLD, &raw const (*options).lod_pitch_threshold),
+            fields.read(MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE, &raw const (*options).lod_zoom_tolerance),
             fields.read(MLN_MAP_OPTION_LOD_ZOOM_SHIFT, &raw const (*options).lod_zoom_shift),
-            fields.read(MLN_MAP_OPTION_LOD_MODE, &raw const (*options).lod_mode),
         )
     };
     let prefetch_zoom_delta = prefetch_zoom_delta
@@ -397,21 +391,13 @@ pub(crate) unsafe fn tile_options(fields: Fields, options: *const mln_map_option
             u8::try_from(delta).map_err(|_| Error::invalid_argument("prefetch_zoom_delta must be at most 255"))
         })
         .transpose()?;
-    let number = |value: Option<f64>| match value {
-        Some(value) if !value.is_finite() => Err(Error::invalid_argument("tile LOD values must be finite")),
-        value => Ok(value),
-    };
-    let lod_min_radius = number(lod_min_radius)?;
-    let lod_scale = number(lod_scale)?;
-    let lod_pitch_threshold = number(lod_pitch_threshold)?;
-    let lod_zoom_shift = number(lod_zoom_shift)?;
-    let lod_mode = match lod_mode {
-        None => None,
-        Some(MLN_TILE_LOD_MODE_DEFAULT) => Some(TileLodMode::Default),
-        Some(MLN_TILE_LOD_MODE_DISTANCE) => Some(TileLodMode::Distance),
-        Some(_) => return Err(Error::invalid_argument("lod_mode is invalid")),
-    };
-    Ok(TileOptions { prefetch_zoom_delta, lod_min_radius, lod_scale, lod_pitch_threshold, lod_zoom_shift, lod_mode })
+    if lod_zoom_tolerance.is_some_and(|tolerance| !tolerance.is_finite() || tolerance < 0.0) {
+        return Err(Error::invalid_argument("lod_zoom_tolerance must be finite and not negative"));
+    }
+    if lod_zoom_shift.is_some_and(|shift| !shift.is_finite()) {
+        return Err(Error::invalid_argument("lod_zoom_shift must be finite"));
+    }
+    Ok(TileOptions { prefetch_zoom_delta, lod_zoom_tolerance, lod_zoom_shift })
 }
 
 /// The limits on the camera of a caller's map options.

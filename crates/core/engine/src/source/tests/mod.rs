@@ -36,7 +36,6 @@ use crate::source::render_source::RenderSource;
 use crate::storage::stub_file_source::{ResponseType, StubFileSource};
 use crate::storage::{FileSource, Kind, RequestOrder, Resource, Responder, Response};
 use crate::tile::OverscaledTileID;
-use crate::tile_store::TileLodMode;
 use crate::tile_store::source_tiles::SourceTiles;
 use crate::tile_store::store::TileStore;
 use crate::tile_store::tile_parameters::TileParameters;
@@ -66,11 +65,8 @@ fn tile_parameters(
         mode,
         time: None,
         prefetch_zoom_delta: 0,
-        tile_lod_min_radius: 3.0,
-        tile_lod_scale: 1.0,
-        tile_lod_pitch_threshold: (60.0 / 180.0) * std::f64::consts::PI,
+        tile_lod_zoom_tolerance: crate::tile_store::DEFAULT_ZOOM_TOLERANCE,
         tile_lod_zoom_shift: 0.0,
-        tile_lod_mode: TileLodMode::Default,
         subdivision_granularity: SubdivisionGranularitySetting::none(),
         global_state: None,
         font_faces: None,

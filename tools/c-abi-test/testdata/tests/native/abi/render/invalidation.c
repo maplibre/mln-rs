@@ -392,11 +392,11 @@ static void raise_prefetch_delta(mln_map map, update_state* state) {
   options.prefetch_zoom_delta = state->initial_tile.prefetch_zoom_delta + 1;
   set_map_options(map, &options);
 }
-static void use_distance_lod(mln_map map, update_state* state) {
+static void lower_lod_zoom_tolerance(mln_map map, update_state* state) {
   (void)state;
   mln_map_options options = {.size = sizeof(mln_map_options)};
-  options.fields = MLN_MAP_OPTION_LOD_MODE;
-  options.lod_mode = MLN_TILE_LOD_MODE_DISTANCE;
+  options.fields = MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE;
+  options.lod_zoom_tolerance = 0.0;
   set_map_options(map, &options);
 }
 static void set_layer_transition(mln_map map, update_state* state) {
@@ -452,8 +452,8 @@ static const update_row update_rows[] = {
   {"a style image removed", remove_icon, true},
   {"the prefetch delta raised", raise_prefetch_delta, true},
   {"the prefetch delta unchanged", raise_prefetch_delta, false},
-  {"the LOD mode changed", use_distance_lod, true},
-  {"the LOD mode unchanged", use_distance_lod, false},
+  {"the LOD zoom tolerance lowered", lower_lod_zoom_tolerance, true},
+  {"the LOD zoom tolerance unchanged", lower_lod_zoom_tolerance, false},
   {"a layer transition set", set_layer_transition, true},
   {"the style transition set", set_style_transition, true},
   {"feature state set", select_point, true},

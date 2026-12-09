@@ -111,7 +111,6 @@ use crate::render::tile::RenderTile;
 use crate::source::render_source::TileOrder;
 use crate::tile::feature::Feature;
 use crate::tile::{OverscaledTileID, TileLayer, UnwrappedTileID};
-use crate::tile_store::TileLodMode;
 use crate::tile_store::tile_cover::{TileCoverParameters, tile_cover};
 
 // ---------------------------------------------------------------------------
@@ -1082,10 +1081,7 @@ impl ViewBackend for EngineView<'_> {
     fn world_copies(&self) -> PluginResult<Vec<i16>> {
         let parameters = TileCoverParameters {
             view: self.inner.clone(),
-            tile_lod_min_radius: 3.0,
-            tile_lod_scale: 1.0,
-            tile_lod_pitch_threshold: std::f64::consts::FRAC_PI_3,
-            tile_lod_mode: TileLodMode::Default,
+            zoom_tolerance: crate::tile_store::DEFAULT_ZOOM_TOLERANCE,
             requested_zoom: None,
             round_zoom: false,
             max_content_elevation: 0.0,

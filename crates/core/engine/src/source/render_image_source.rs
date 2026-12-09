@@ -505,10 +505,7 @@ impl RenderSource for RenderImageSource {
             None => tile_cover(
                 &TileCoverParameters {
                     view: view.clone(),
-                    tile_lod_min_radius: parameters.tile_lod_min_radius,
-                    tile_lod_scale: parameters.tile_lod_scale,
-                    tile_lod_pitch_threshold: parameters.tile_lod_pitch_threshold,
-                    tile_lod_mode: parameters.tile_lod_mode,
+                    zoom_tolerance: parameters.tile_lod_zoom_tolerance,
                     requested_zoom: None,
                     round_zoom: false,
                     max_content_elevation: 0.0,

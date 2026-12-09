@@ -97,14 +97,6 @@ typedef enum mln_constrain_mode : uint32_t {
   MLN_CONSTRAIN_MODE_SCREEN = 3,
 } mln_constrain_mode;
 
-/** How the map picks the level of detail of its tiles. */
-typedef enum mln_tile_lod_mode : uint32_t {
-  /** Uses the most detail at the center of the screen. */
-  MLN_TILE_LOD_MODE_DEFAULT = 0,
-  /** Uses the most detail closest to the camera. */
-  MLN_TILE_LOD_MODE_DISTANCE = 1,
-} mln_tile_lod_mode;
-
 /** When a map renders. */
 typedef enum mln_map_mode : uint32_t {
   /** Renders whenever the map changes. */
@@ -1155,12 +1147,8 @@ typedef struct mln_frame_projection {
  */
 typedef struct mln_map_tile_settings {
   uint32_t prefetch_zoom_delta;
-  double lod_min_radius;
-  double lod_scale;
-  /** The pitch, in degrees, above which the map lowers the detail. */
-  double lod_pitch_threshold;
+  double lod_zoom_tolerance;
   double lod_zoom_shift;
-  mln_tile_lod_mode lod_mode;
 } mln_map_tile_settings;
 
 /** The fields that mln_map_options sets. */
@@ -1171,27 +1159,24 @@ typedef enum MLN_BINDING("kind=bitmask") mln_map_option_field : uint32_t {
   MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND = 1U << 3U,
   MLN_MAP_OPTION_GLOBE_FREE_BEARING = 1U << 4U,
   MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA = 1U << 5U,
-  MLN_MAP_OPTION_LOD_MIN_RADIUS = 1U << 6U,
-  MLN_MAP_OPTION_LOD_SCALE = 1U << 7U,
-  MLN_MAP_OPTION_LOD_PITCH_THRESHOLD = 1U << 8U,
-  MLN_MAP_OPTION_LOD_ZOOM_SHIFT = 1U << 9U,
-  MLN_MAP_OPTION_LOD_MODE = 1U << 10U,
-  MLN_MAP_OPTION_BOUNDS = 1U << 11U,
+  MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE = 1U << 6U,
+  MLN_MAP_OPTION_LOD_ZOOM_SHIFT = 1U << 7U,
+  MLN_MAP_OPTION_BOUNDS = 1U << 8U,
   /**
    * Removes the area that limits the camera's center. It can't be combined
    * with MLN_MAP_OPTION_BOUNDS.
    */
-  MLN_MAP_OPTION_UNBOUNDED = 1U << 12U,
-  MLN_MAP_OPTION_MIN_ZOOM = 1U << 13U,
-  MLN_MAP_OPTION_MAX_ZOOM = 1U << 14U,
-  MLN_MAP_OPTION_MIN_PITCH = 1U << 15U,
-  MLN_MAP_OPTION_MAX_PITCH = 1U << 16U,
-  MLN_MAP_OPTION_AXONOMETRIC = 1U << 17U,
-  MLN_MAP_OPTION_X_SKEW = 1U << 18U,
-  MLN_MAP_OPTION_Y_SKEW = 1U << 19U,
-  MLN_MAP_OPTION_EVENT_MASK = 1U << 20U,
-  MLN_MAP_OPTION_TRANSITION_EASING = 1U << 21U,
-  MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS = 1U << 22U,
+  MLN_MAP_OPTION_UNBOUNDED = 1U << 9U,
+  MLN_MAP_OPTION_MIN_ZOOM = 1U << 10U,
+  MLN_MAP_OPTION_MAX_ZOOM = 1U << 11U,
+  MLN_MAP_OPTION_MIN_PITCH = 1U << 12U,
+  MLN_MAP_OPTION_MAX_PITCH = 1U << 13U,
+  MLN_MAP_OPTION_AXONOMETRIC = 1U << 14U,
+  MLN_MAP_OPTION_X_SKEW = 1U << 15U,
+  MLN_MAP_OPTION_Y_SKEW = 1U << 16U,
+  MLN_MAP_OPTION_EVENT_MASK = 1U << 17U,
+  MLN_MAP_OPTION_TRANSITION_EASING = 1U << 18U,
+  MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS = 1U << 19U,
 } mln_map_option_field;
 
 /** A set of mln_map_option_field bits. */
@@ -1202,8 +1187,11 @@ typedef uint32_t mln_map_option_fields;
  * projects its view, which tiles it loads, which events it reports, and how
  * its style's transitions run.
  *
- * The `lod_` members lower the level of detail away from the camera, so the
- * map loads fewer tiles when the pitch is high.
+ * The map loads each tile at a zoom of its own. A tile in the middle of the
+ * view loads at the map's zoom. One that the view shows larger or smaller
+ * than that, as a pitched view, a globe, and terrain do, can load at a finer
+ * or a coarser zoom, which keeps the map sharp near the camera and loads fewer
+ * tiles far from it. The `lod_` members set how readily the map does that.
  */
 typedef struct mln_map_options {
   uint32_t size;
@@ -1233,20 +1221,26 @@ typedef struct mln_map_options {
    */
   uint32_t prefetch_zoom_delta
     MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA");
-  /** The radius around the view point, in tiles, that keeps full detail. */
-  double lod_min_radius
-    MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_LOD_MIN_RADIUS");
-  /** Scales the distance to the view point. Above 1 lowers the detail. */
-  double lod_scale MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_LOD_SCALE");
-  /** The pitch, in degrees, above which the map lowers the detail. */
-  double lod_pitch_threshold
-    MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_LOD_PITCH_THRESHOLD");
-  /** Zoom levels to add for picking the detail. Below 0 loads fewer tiles. */
+  /**
+   * How many zoom levels a tile's zoom may be from the zoom its size in the
+   * view calls for before the map loads the tile at another zoom. It isn't
+   * negative, and is 2.5 by default, which keeps a view pitched up to 60
+   * degrees at one zoom.
+   *
+   * At 0, every tile loads at the zoom its size calls for, finer near the
+   * camera and coarser far from it. A higher tolerance keeps more of the view
+   * at the map's zoom, with every layer and feature that zoom shows, and loads
+   * more tiles. A vector tile at a coarser zoom leaves out the layers whose
+   * `minzoom` is above it, such as buildings far from the camera.
+   */
+  double lod_zoom_tolerance
+    MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE");
+  /**
+   * Zoom levels to add to the map's zoom for picking every tile's zoom.
+   * Below 0 loads fewer, coarser tiles.
+   */
   double lod_zoom_shift
     MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_LOD_ZOOM_SHIFT");
-  /** MLN_TILE_LOD_MODE_DISTANCE ignores `lod_min_radius`. */
-  mln_tile_lod_mode lod_mode
-    MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_LOD_MODE");
   /** The area that the camera's center stays within. */
   mln_lat_lng_bounds bounds
     MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_BOUNDS");

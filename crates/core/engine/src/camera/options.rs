@@ -11,7 +11,6 @@ use crate::camera::{
     NorthOrientation,
 };
 use crate::geo::EdgeInsets;
-use crate::tile_store::TileLodMode;
 
 /// An area for a camera to fit in the map's view.
 #[derive(Clone, Debug, PartialEq)]
@@ -52,12 +51,8 @@ pub struct ViewportOptions {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TileOptions {
     pub prefetch_zoom_delta: Option<u8>,
-    pub lod_min_radius: Option<f64>,
-    pub lod_scale: Option<f64>,
-    /// In degrees.
-    pub lod_pitch_threshold: Option<f64>,
+    pub lod_zoom_tolerance: Option<f64>,
     pub lod_zoom_shift: Option<f64>,
-    pub lod_mode: Option<TileLodMode>,
 }
 
 /// The camera that fits `area` in `map`'s view. Fails with
@@ -135,10 +130,7 @@ pub fn set_viewport(map: &mut crate::map::Map, options: &ViewportOptions) {
 pub fn set_tile_options(map: &mut crate::map::Map, options: &TileOptions) {
     let mut tile = map.snapshot().tile;
     tile.prefetch_zoom_delta = options.prefetch_zoom_delta.unwrap_or(tile.prefetch_zoom_delta);
-    tile.lod_min_radius = options.lod_min_radius.unwrap_or(tile.lod_min_radius);
-    tile.lod_scale = options.lod_scale.unwrap_or(tile.lod_scale);
-    tile.lod_pitch_threshold = options.lod_pitch_threshold.unwrap_or(tile.lod_pitch_threshold);
+    tile.lod_zoom_tolerance = options.lod_zoom_tolerance.unwrap_or(tile.lod_zoom_tolerance);
     tile.lod_zoom_shift = options.lod_zoom_shift.unwrap_or(tile.lod_zoom_shift);
-    tile.lod_mode = options.lod_mode.unwrap_or(tile.lod_mode);
     map.set_tile_settings(&tile);
 }

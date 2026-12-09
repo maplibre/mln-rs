@@ -137,7 +137,6 @@ mod tests {
     use mln_engine::camera::TransformState;
     use mln_engine::map::{MapMode, TerrainOptions};
     use mln_engine::tile::TileData;
-    use mln_engine::tile_store::TileLodMode;
     use mln_style::Style;
     use mln_style::bitmap::PremultipliedImage;
     use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
@@ -213,11 +212,8 @@ mod tests {
             fades: true,
             terrain: TerrainOptions::default(),
             elevation: None,
-            tile_lod_min_radius: 3.0,
-            tile_lod_scale: 1.0,
-            tile_lod_pitch_threshold: mln_style::math::deg2rad(60.0),
+            tile_lod_zoom_tolerance: mln_engine::tile_store::DEFAULT_ZOOM_TOLERANCE,
             tile_lod_zoom_shift: 0.0,
-            tile_lod_mode: TileLodMode::Default,
             subdivision_granularity: style.projection().subdivision_granularity(),
             host_expression_epochs: Arc::default(),
         }

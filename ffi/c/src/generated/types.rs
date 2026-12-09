@@ -1012,12 +1012,6 @@ pub const MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT: mln_constrain_mode = 2;
 pub const MLN_CONSTRAIN_MODE_SCREEN: mln_constrain_mode = 3;
 /// How the map keeps the camera within the world or within its bounds.
 pub type mln_constrain_mode = u32;
-/// Uses the most detail at the center of the screen.
-pub const MLN_TILE_LOD_MODE_DEFAULT: mln_tile_lod_mode = 0;
-/// Uses the most detail closest to the camera.
-pub const MLN_TILE_LOD_MODE_DISTANCE: mln_tile_lod_mode = 1;
-/// How the map picks the level of detail of its tiles.
-pub type mln_tile_lod_mode = u32;
 /// Renders whenever the map changes.
 pub const MLN_MAP_MODE_CONTINUOUS: mln_map_mode = 0;
 /// Renders only when mln_map_request_still_image() asks for an image.
@@ -1747,12 +1741,8 @@ pub struct mln_frame_projection {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_map_tile_settings {
     pub prefetch_zoom_delta: u32,
-    pub lod_min_radius: f64,
-    pub lod_scale: f64,
-    /// The pitch, in degrees, above which the map lowers the detail.
-    pub lod_pitch_threshold: f64,
+    pub lod_zoom_tolerance: f64,
     pub lod_zoom_shift: f64,
-    pub lod_mode: mln_tile_lod_mode,
 }
 pub const MLN_MAP_OPTION_NORTH_ORIENTATION: mln_map_option_field = 1;
 pub const MLN_MAP_OPTION_CONSTRAIN_MODE: mln_map_option_field = 2;
@@ -1760,45 +1750,42 @@ pub const MLN_MAP_OPTION_FRUSTUM_OFFSET: mln_map_option_field = 4;
 pub const MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND: mln_map_option_field = 8;
 pub const MLN_MAP_OPTION_GLOBE_FREE_BEARING: mln_map_option_field = 16;
 pub const MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA: mln_map_option_field = 32;
-pub const MLN_MAP_OPTION_LOD_MIN_RADIUS: mln_map_option_field = 64;
-pub const MLN_MAP_OPTION_LOD_SCALE: mln_map_option_field = 128;
-pub const MLN_MAP_OPTION_LOD_PITCH_THRESHOLD: mln_map_option_field = 256;
-pub const MLN_MAP_OPTION_LOD_ZOOM_SHIFT: mln_map_option_field = 512;
-pub const MLN_MAP_OPTION_LOD_MODE: mln_map_option_field = 1024;
-pub const MLN_MAP_OPTION_BOUNDS: mln_map_option_field = 2048;
+pub const MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE: mln_map_option_field = 64;
+pub const MLN_MAP_OPTION_LOD_ZOOM_SHIFT: mln_map_option_field = 128;
+pub const MLN_MAP_OPTION_BOUNDS: mln_map_option_field = 256;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_UNBOUNDED: mln_map_option_field = 4096;
+pub const MLN_MAP_OPTION_UNBOUNDED: mln_map_option_field = 512;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_MIN_ZOOM: mln_map_option_field = 8192;
+pub const MLN_MAP_OPTION_MIN_ZOOM: mln_map_option_field = 1024;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_MAX_ZOOM: mln_map_option_field = 16384;
+pub const MLN_MAP_OPTION_MAX_ZOOM: mln_map_option_field = 2048;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_MIN_PITCH: mln_map_option_field = 32768;
+pub const MLN_MAP_OPTION_MIN_PITCH: mln_map_option_field = 4096;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_MAX_PITCH: mln_map_option_field = 65536;
+pub const MLN_MAP_OPTION_MAX_PITCH: mln_map_option_field = 8192;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_AXONOMETRIC: mln_map_option_field = 131072;
+pub const MLN_MAP_OPTION_AXONOMETRIC: mln_map_option_field = 16384;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_X_SKEW: mln_map_option_field = 262144;
+pub const MLN_MAP_OPTION_X_SKEW: mln_map_option_field = 32768;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_Y_SKEW: mln_map_option_field = 524288;
+pub const MLN_MAP_OPTION_Y_SKEW: mln_map_option_field = 65536;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_EVENT_MASK: mln_map_option_field = 1048576;
+pub const MLN_MAP_OPTION_EVENT_MASK: mln_map_option_field = 131072;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_TRANSITION_EASING: mln_map_option_field = 2097152;
+pub const MLN_MAP_OPTION_TRANSITION_EASING: mln_map_option_field = 262144;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS: mln_map_option_field = 4194304;
+pub const MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS: mln_map_option_field = 524288;
 /// The fields that mln_map_options sets.
 pub type mln_map_option_field = u32;
 /// A set of mln_map_option_field bits.
@@ -1807,8 +1794,11 @@ pub type mln_map_option_fields = u32;
  projects its view, which tiles it loads, which events it reports, and how
  its style's transitions run.
 
- The `lod_` members lower the level of detail away from the camera, so the
- map loads fewer tiles when the pitch is high.*/
+ The map loads each tile at a zoom of its own. A tile in the middle of the
+ view loads at the map's zoom. One that the view shows larger or smaller
+ than that, as a pitched view, a globe, and terrain do, can load at a finer
+ or a coarser zoom, which keeps the map sharp near the camera and loads fewer
+ tiles far from it. The `lod_` members set how readily the map does that.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_map_options {
@@ -1827,16 +1817,20 @@ pub struct mln_map_options {
     /** How many zoom levels lower the map also loads tiles for, so it can show a
  coarse map while the current tiles load. 0 loads only the current tiles.*/
     pub prefetch_zoom_delta: u32,
-    /// The radius around the view point, in tiles, that keeps full detail.
-    pub lod_min_radius: f64,
-    /// Scales the distance to the view point. Above 1 lowers the detail.
-    pub lod_scale: f64,
-    /// The pitch, in degrees, above which the map lowers the detail.
-    pub lod_pitch_threshold: f64,
-    /// Zoom levels to add for picking the detail. Below 0 loads fewer tiles.
+    /** How many zoom levels a tile's zoom may be from the zoom its size in the
+ view calls for before the map loads the tile at another zoom. It isn't
+ negative, and is 2.5 by default, which keeps a view pitched up to 60
+ degrees at one zoom.
+
+ At 0, every tile loads at the zoom its size calls for, finer near the
+ camera and coarser far from it. A higher tolerance keeps more of the view
+ at the map's zoom, with every layer and feature that zoom shows, and loads
+ more tiles. A vector tile at a coarser zoom leaves out the layers whose
+ `minzoom` is above it, such as buildings far from the camera.*/
+    pub lod_zoom_tolerance: f64,
+    /** Zoom levels to add to the map's zoom for picking every tile's zoom.
+ Below 0 loads fewer, coarser tiles.*/
     pub lod_zoom_shift: f64,
-    /// MLN_TILE_LOD_MODE_DISTANCE ignores `lod_min_radius`.
-    pub lod_mode: mln_tile_lod_mode,
     /// The area that the camera's center stays within.
     pub bounds: mln_lat_lng_bounds,
     pub min_zoom: f64,

@@ -23,7 +23,6 @@ use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::map::snapshot::{CameraBounds, FreeCamera, TileSettings};
 use crate::map::{Map, MapMode, MapOptions};
 use crate::storage::stub_file_source::{ResponseType, StubFileSource};
-use crate::tile_store::TileLodMode;
 
 fn map(options: MapOptions, run_loop: &Queue<()>) -> Map {
     super::test_map(StubFileSource::on_queue(run_loop, ResponseType::Asynchronous), options)
@@ -56,7 +55,7 @@ fn snapshot_reports_every_member() {
     assert!(!snapshot.transition_in_progress);
     assert_eq!(snapshot.bounds.bounds, None);
     assert_eq!(snapshot.tile.prefetch_zoom_delta, 4);
-    assert_abs_diff_eq!(snapshot.tile.lod_pitch_threshold, 60.0, epsilon = 1e-9);
+    assert_eq!(snapshot.tile.lod_zoom_tolerance, 2.5);
 
     let bounds = LatLngBounds::hull(ll(-10.0, -20.0), ll(30.0, 40.0));
     map.set_bounds(&BoundOptions {
@@ -67,14 +66,7 @@ fn snapshot_reports_every_member() {
         max_pitch: Some(50.0),
     })
     .unwrap();
-    map.set_tile_settings(&TileSettings {
-        prefetch_zoom_delta: 2,
-        lod_min_radius: 2.5,
-        lod_scale: 1.5,
-        lod_pitch_threshold: 45.0,
-        lod_zoom_shift: -0.5,
-        lod_mode: TileLodMode::Distance,
-    });
+    map.set_tile_settings(&TileSettings { prefetch_zoom_delta: 2, lod_zoom_tolerance: 1.5, lod_zoom_shift: -0.5 });
     map.set_viewport(&Viewport {
         north_orientation: NorthOrientation::Rightwards,
         frustum_offset: insets(1.0, 2.0, 3.0, 4.0),
@@ -110,11 +102,8 @@ fn snapshot_reports_every_member() {
 
     let tile = snapshot.tile;
     assert_eq!(tile.prefetch_zoom_delta, 2);
-    assert_eq!(tile.lod_min_radius, 2.5);
-    assert_eq!(tile.lod_scale, 1.5);
-    assert_abs_diff_eq!(tile.lod_pitch_threshold, 45.0, epsilon = 1e-9);
+    assert_eq!(tile.lod_zoom_tolerance, 1.5);
     assert_eq!(tile.lod_zoom_shift, -0.5);
-    assert_eq!(tile.lod_mode, TileLodMode::Distance);
 
     assert_eq!(
         snapshot.bounds,
@@ -212,7 +201,7 @@ fn generation_grows_with_each_change() {
 
     map.jump_to(&CameraOptions { zoom: Some(3.0), ..Default::default() });
     assert_changed(&map, true, "jump_to");
-    let tile = TileSettings { lod_scale: 2.0, ..map.snapshot().tile };
+    let tile = TileSettings { lod_zoom_tolerance: 2.0, ..map.snapshot().tile };
     map.set_tile_settings(&tile);
     assert_changed(&map, true, "set_tile_settings");
     map.set_tile_settings(&tile);

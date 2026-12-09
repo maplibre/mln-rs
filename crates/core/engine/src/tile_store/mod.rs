@@ -22,4 +22,4 @@ pub(crate) mod update_renderables;
 pub(crate) mod update_tile_masks;
 
 pub use tile::TileOperation;
-pub use tile_lod::TileLodMode;
+pub use tile_lod::DEFAULT_ZOOM_TOLERANCE;

@@ -48,7 +48,6 @@ use crate::storage::FileSource;
 use crate::storage::{Loader, ResourceOptions};
 use crate::target::SurfaceOverlay;
 use crate::text::glyph::{FontFace, FontFaces};
-use crate::tile_store::TileLodMode;
 use crate::{
     Registry, RendererEvent, RendererEvents, RenderingStats, StillImageId, UpdateId, UpdateParameters, UpdateReader,
     UpdateSlot, log_target,
@@ -310,11 +309,8 @@ impl Map {
             camera_mutated: false,
             tile: TileSettings {
                 prefetch_zoom_delta: mln_style::constants::DEFAULT_PREFETCH_ZOOM_DELTA,
-                lod_min_radius: 3.0,
-                lod_scale: 1.0,
-                lod_pitch_threshold: 60.0,
+                lod_zoom_tolerance: crate::tile_store::DEFAULT_ZOOM_TOLERANCE,
                 lod_zoom_shift: 0.0,
-                lod_mode: TileLodMode::Default,
             },
             loading: false,
             renderer_fully_loaded: false,
@@ -895,11 +891,8 @@ impl Map {
             fades: self.idled,
             terrain: self.terrain,
             elevation: self.elevation.clone(),
-            tile_lod_min_radius: self.tile.lod_min_radius,
-            tile_lod_scale: self.tile.lod_scale,
-            tile_lod_pitch_threshold: mln_style::math::deg2rad(self.tile.lod_pitch_threshold),
+            tile_lod_zoom_tolerance: self.tile.lod_zoom_tolerance,
             tile_lod_zoom_shift: self.tile.lod_zoom_shift,
-            tile_lod_mode: self.tile.lod_mode,
             // Crossing to or from plain Mercator re-lays a source's tiles out.
             subdivision_granularity: if self.transform.state().view().is_globe() {
                 self.style.projection().subdivision_granularity()

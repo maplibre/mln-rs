@@ -16,7 +16,6 @@ use mln_builtins::bench::{SymbolIndex, SymbolView};
 use mln_engine::bench::LaidOut;
 use mln_engine::camera::TransformState;
 use mln_engine::map::MapMode;
-use mln_engine::tile_store::TileLodMode;
 use mln_engine::{UpdateId, UpdateParameters};
 use mln_style::Style;
 use mln_style::size::Size;
@@ -170,11 +169,8 @@ fn update(style: &Style, state: &TransformState) -> UpdateParameters {
         fades: true,
         terrain: mln_engine::map::TerrainOptions::default(),
         elevation: None,
-        tile_lod_min_radius: 3.0,
-        tile_lod_scale: 1.0,
-        tile_lod_pitch_threshold: 60.0 * std::f64::consts::PI / 180.0,
+        tile_lod_zoom_tolerance: mln_engine::tile_store::DEFAULT_ZOOM_TOLERANCE,
         tile_lod_zoom_shift: 0.0,
-        tile_lod_mode: TileLodMode::Default,
         subdivision_granularity: style.projection().subdivision_granularity(),
     }
 }

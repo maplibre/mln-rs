@@ -288,7 +288,7 @@ fn operations_parse() {
         ["removeFeatureState", {"source": "a"}],
         ["setFeatureState", {"source": "a", "sourceLayer": "b", "id": 7}, {"hover": true}],
         ["setTerrain"],
-        ["setTileLodMode", "distance"],
+        ["setTileLodZoomShift", 2],
         ["setVerticalFieldOfView", 90]
     ]))
     .unwrap();

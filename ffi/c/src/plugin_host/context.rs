@@ -25,7 +25,6 @@ use mln_engine::layer::layer_resource::{
 use mln_engine::layer::{GeometryVec, bucket_indexes, bucket_vertices, paint_vertices};
 use mln_engine::placement::Shape;
 use mln_engine::tile::{OverscaledTileID, TileLayer};
-use mln_engine::tile_store::TileLodMode;
 use mln_engine::tile_store::tile_cover::{TileCoverParameters, tile_cover};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_plugin_abi::wire::{
@@ -555,10 +554,7 @@ pub(crate) fn view_world_copies(handle: u64) -> Result<HostReply, Error> {
     let v = borrow_view(handle)?;
     let parameters = TileCoverParameters {
         view: v.clone(),
-        tile_lod_min_radius: 3.0,
-        tile_lod_scale: 1.0,
-        tile_lod_pitch_threshold: core::f64::consts::FRAC_PI_3,
-        tile_lod_mode: TileLodMode::Default,
+        zoom_tolerance: mln_engine::tile_store::DEFAULT_ZOOM_TOLERANCE,
         requested_zoom: None,
         round_zoom: false,
         max_content_elevation: 0.0,

@@ -34,7 +34,6 @@ use crate::render::orchestrator::RenderOrchestrator;
 use crate::render::renderer::Renderer;
 use crate::render::update_parameters::{StillImageId, UpdateId, UpdateParameters};
 use crate::tests::fake_gpu::FakeGpu;
-use crate::tile_store::TileLodMode;
 
 /// The still image request numbered `n`.
 pub(super) fn still(n: u64) -> StillImageId {
@@ -66,11 +65,8 @@ pub(super) fn update_parameters(style: Arc<Style>, view: View, mode: MapMode) ->
         fades: true,
         terrain: TerrainOptions::default(),
         elevation: None,
-        tile_lod_min_radius: 3.0,
-        tile_lod_scale: 1.0,
-        tile_lod_pitch_threshold: mln_style::math::deg2rad(60.0),
+        tile_lod_zoom_tolerance: crate::tile_store::DEFAULT_ZOOM_TOLERANCE,
         tile_lod_zoom_shift: 0.0,
-        tile_lod_mode: TileLodMode::Default,
         subdivision_granularity: SubdivisionGranularitySetting::none(),
         host_expression_epochs: Arc::default(),
     }

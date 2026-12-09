@@ -132,19 +132,14 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
     );
   }
 
-  // The engine's default is 60 degrees, which it keeps in radians.
-  TEST_ASSERT_DOUBLE_WITHIN(1e-9, 60.0, snapshot.tile.lod_pitch_threshold);
+  TEST_ASSERT_EQUAL_DOUBLE(2.5, snapshot.tile.lod_zoom_tolerance);
   mln_map_options tile = {.size = sizeof(mln_map_options)};
   tile.fields = MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA |
-                MLN_MAP_OPTION_LOD_MIN_RADIUS | MLN_MAP_OPTION_LOD_SCALE |
-                MLN_MAP_OPTION_LOD_PITCH_THRESHOLD |
-                MLN_MAP_OPTION_LOD_ZOOM_SHIFT | MLN_MAP_OPTION_LOD_MODE;
+                MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE |
+                MLN_MAP_OPTION_LOD_ZOOM_SHIFT;
   tile.prefetch_zoom_delta = 3;
-  tile.lod_min_radius = 2.5;
-  tile.lod_scale = 1.5;
-  tile.lod_pitch_threshold = 45.0;
+  tile.lod_zoom_tolerance = 1.5;
   tile.lod_zoom_shift = -1.25;
-  tile.lod_mode = MLN_TILE_LOD_MODE_DISTANCE;
   for (size_t pass = 0; pass < 2; pass += 1) {
     COMMIT(
       "tile options",
@@ -153,13 +148,12 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
     TEST_ASSERT_EQUAL_UINT32(
       tile.prefetch_zoom_delta, snapshot.tile.prefetch_zoom_delta
     );
-    TEST_ASSERT_EQUAL_DOUBLE(tile.lod_min_radius, snapshot.tile.lod_min_radius);
-    TEST_ASSERT_EQUAL_DOUBLE(tile.lod_scale, snapshot.tile.lod_scale);
-    TEST_ASSERT_DOUBLE_WITHIN(1e-9, 45.0, snapshot.tile.lod_pitch_threshold);
+    TEST_ASSERT_EQUAL_DOUBLE(
+      tile.lod_zoom_tolerance, snapshot.tile.lod_zoom_tolerance
+    );
     TEST_ASSERT_EQUAL_DOUBLE(tile.lod_zoom_shift, snapshot.tile.lod_zoom_shift);
-    TEST_ASSERT_EQUAL_UINT32(tile.lod_mode, snapshot.tile.lod_mode);
-    tile.fields = MLN_MAP_OPTION_LOD_MODE;
-    tile.lod_mode = MLN_TILE_LOD_MODE_DEFAULT;
+    tile.fields = MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE;
+    tile.lod_zoom_tolerance = 0.0;
   }
 
   mln_map_options mode = {.size = sizeof(mln_map_options)};
@@ -311,15 +305,15 @@ static void options_prefetch_past_a_byte(void* descriptor) {
   options->fields = MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA;
   options->prefetch_zoom_delta = 256;
 }
-static void options_nan_lod_radius(void* descriptor) {
+static void options_nan_lod_zoom_shift(void* descriptor) {
   mln_map_options* options = descriptor;
-  options->fields = MLN_MAP_OPTION_LOD_MIN_RADIUS;
-  options->lod_min_radius = NAN;
+  options->fields = MLN_MAP_OPTION_LOD_ZOOM_SHIFT;
+  options->lod_zoom_shift = NAN;
 }
-static void options_bad_lod_mode(void* descriptor) {
+static void options_negative_lod_zoom_tolerance(void* descriptor) {
   mln_map_options* options = descriptor;
-  options->fields = MLN_MAP_OPTION_LOD_MODE;
-  options->lod_mode = MLN_TILE_LOD_MODE_DISTANCE + 1;
+  options->fields = MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE;
+  options->lod_zoom_tolerance = -1.0;
 }
 static void options_bounds_and_unbounded(void* descriptor) {
   mln_map_options* options = descriptor;
@@ -355,10 +349,10 @@ static const mln_test_validation_case options_cases[] = {
    MLN_STATUS_INVALID_ARGUMENT, "greater than or equal to 0"},
   {"prefetch delta past a byte", options_prefetch_past_a_byte,
    MLN_STATUS_INVALID_ARGUMENT, "at most 255"},
-  {"NaN lod min radius", options_nan_lod_radius, MLN_STATUS_INVALID_ARGUMENT,
-   "must be finite"},
-  {"lod mode out of range", options_bad_lod_mode, MLN_STATUS_INVALID_ARGUMENT,
-   "lod_mode is invalid"},
+  {"NaN lod zoom shift", options_nan_lod_zoom_shift,
+   MLN_STATUS_INVALID_ARGUMENT, "must be finite"},
+  {"negative lod zoom tolerance", options_negative_lod_zoom_tolerance,
+   MLN_STATUS_INVALID_ARGUMENT, "not negative"},
   {"bounds and unbounded", options_bounds_and_unbounded,
    MLN_STATUS_INVALID_ARGUMENT, "mutually exclusive"},
   {"NaN x skew", options_nan_x_skew, MLN_STATUS_INVALID_ARGUMENT,
@@ -388,7 +382,7 @@ static void option_descriptors_reject_what_they_cannot_express(void) {
   TEST_ASSERT_EQUAL_UINT32(
     MLN_NORTH_ORIENTATION_UP, snapshot.view.viewport.north_orientation
   );
-  TEST_ASSERT_EQUAL_UINT32(MLN_TILE_LOD_MODE_DEFAULT, snapshot.tile.lod_mode);
+  TEST_ASSERT_EQUAL_DOUBLE(2.5, snapshot.tile.lod_zoom_tolerance);
 
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
@@ -419,11 +413,11 @@ static void a_rejected_limit_leaves_the_other_settings_as_they_were(void) {
       &(mln_map_options){
         .size = sizeof(mln_map_options),
         .fields = MLN_MAP_OPTION_MAX_ZOOM | MLN_MAP_OPTION_NORTH_ORIENTATION |
-                  MLN_MAP_OPTION_LOD_MODE |
+                  MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE |
                   MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS,
         .max_zoom = 3.0,
         .north_orientation = MLN_NORTH_ORIENTATION_RIGHT,
-        .lod_mode = MLN_TILE_LOD_MODE_DISTANCE,
+        .lod_zoom_tolerance = 0.0,
         .enable_placement_transitions = false
       },
       &completion.descriptor, NULL
@@ -436,7 +430,7 @@ static void a_rejected_limit_leaves_the_other_settings_as_they_were(void) {
   TEST_ASSERT_EQUAL_UINT32(
     MLN_NORTH_ORIENTATION_UP, after.view.viewport.north_orientation
   );
-  TEST_ASSERT_EQUAL_UINT32(MLN_TILE_LOD_MODE_DEFAULT, after.tile.lod_mode);
+  TEST_ASSERT_EQUAL_DOUBLE(2.5, after.tile.lod_zoom_tolerance);
   TEST_ASSERT_TRUE(after.transitions.enable_placement_transitions);
 
   mln_test_destroy_map(map);
@@ -582,46 +576,6 @@ static void map_extent_snapshot_tracks_resize_and_scale_factor(void) {
   mln_map_snapshot undersized = {.size = sizeof(mln_map_snapshot) - 1};
   MLN_TEST_INVALID(mln_map_get_snapshot(map, &undersized, NULL));
   MLN_TEST_INVALID(mln_map_get_snapshot(map, NULL, NULL));
-  mln_test_destroy_map(map);
-  mln_test_destroy_runtime(runtime);
-}
-
-// The snapshot reports the LOD pitch threshold in degrees, converted from the
-// engine's radians. Sending that value back must not count as a change.
-static void reapplying_the_reported_lod_pitch_threshold_changes_nothing(void) {
-  mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = mln_test_create_map(runtime);
-  mln_map_options tile = {
-    .size = sizeof(mln_map_options),
-    .fields = MLN_MAP_OPTION_LOD_PITCH_THRESHOLD,
-    .lod_pitch_threshold = 75.0,
-  };
-
-  mln_map_snapshot snapshot = read_snapshot(map);
-  uint64_t render_update = snapshot.latest_render_update_generation;
-  MLN_TEST_AWAIT_OK(
-    mln_map_set_options(map, &tile, &completion.descriptor, NULL)
-  );
-  MLN_TEST_OK(mln_test_map_fence(map));
-  snapshot = read_snapshot(map);
-  TEST_ASSERT_GREATER_THAN_UINT64(
-    render_update, snapshot.latest_render_update_generation
-  );
-
-  render_update = snapshot.latest_render_update_generation;
-  tile.lod_pitch_threshold = snapshot.tile.lod_pitch_threshold;
-  MLN_TEST_AWAIT_OK(
-    mln_map_set_options(map, &tile, &completion.descriptor, NULL)
-  );
-  MLN_TEST_OK(mln_test_map_fence(map));
-  snapshot = read_snapshot(map);
-  TEST_ASSERT_EQUAL_UINT64(
-    render_update, snapshot.latest_render_update_generation
-  );
-  TEST_ASSERT_EQUAL_DOUBLE(
-    tile.lod_pitch_threshold, snapshot.tile.lod_pitch_threshold
-  );
-
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -792,7 +746,6 @@ MLN_TEST_GROUP {
   RUN_TEST(a_rejected_limit_leaves_the_other_settings_as_they_were);
   RUN_TEST(limits_are_checked_against_the_viewport_their_command_sets);
   RUN_TEST(map_extent_snapshot_tracks_resize_and_scale_factor);
-  RUN_TEST(reapplying_the_reported_lod_pitch_threshold_changes_nothing);
   RUN_TEST(transition_settings_read_back_and_outlast_a_style_load);
   RUN_TEST(resizes_apply_in_order_and_the_last_sets_the_extent);
   RUN_TEST(generations_increase_across_submitting_threads);

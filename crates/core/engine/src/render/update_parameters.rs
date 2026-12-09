@@ -9,7 +9,6 @@ use mln_style::time::Instant;
 use crate::camera::{Elevation, View};
 use crate::map::{MapMode, TerrainOptions};
 use crate::text::glyph::FontFaces;
-use crate::tile_store::TileLodMode;
 
 /// Monotonic invalidation counters for host-dependent expression functions
 /// (`Dependency::HOST`), tracked globally (`all`) and per function name.
@@ -110,11 +109,8 @@ pub struct UpdateParameters {
     /// [`RendererEvent::TerrainElevation`]: crate::RendererEvent::TerrainElevation
     pub elevation: Option<Arc<dyn Elevation>>,
 
-    pub tile_lod_min_radius: f64,
-    pub tile_lod_scale: f64,
-    pub tile_lod_pitch_threshold: f64,
+    pub tile_lod_zoom_tolerance: f64,
     pub tile_lod_zoom_shift: f64,
-    pub tile_lod_mode: TileLodMode,
 
     /// How finely tiles are subdivided: the style projection's granularity
     /// while `view` shows any of the sphere, none while it draws plain

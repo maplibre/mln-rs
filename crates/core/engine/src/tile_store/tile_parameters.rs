@@ -9,7 +9,6 @@ use crate::map::MapMode;
 use crate::render::terrain::TerrainCover;
 use crate::storage::FileSource;
 use crate::text::glyph::FontFaces;
-use crate::tile_store::TileLodMode;
 
 /// What a source's update gives its tiles.
 pub(crate) struct TileParameters<'a> {
@@ -23,11 +22,8 @@ pub(crate) struct TileParameters<'a> {
     /// The update's time; `None` in still modes, which fade no tiles.
     pub(crate) time: Option<Instant>,
     pub(crate) prefetch_zoom_delta: u8,
-    pub(crate) tile_lod_min_radius: f64,
-    pub(crate) tile_lod_scale: f64,
-    pub(crate) tile_lod_pitch_threshold: f64,
+    pub(crate) tile_lod_zoom_tolerance: f64,
     pub(crate) tile_lod_zoom_shift: f64,
-    pub(crate) tile_lod_mode: TileLodMode,
     pub(crate) subdivision_granularity: SubdivisionGranularitySetting,
     pub(crate) global_state: Option<Arc<GlobalStateMap>>,
     /// The style's font faces, which the tiles' layouts shape text with.

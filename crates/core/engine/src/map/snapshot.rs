@@ -6,7 +6,6 @@ use mln_style::HostTransitionSettings;
 use mln_style::geo::LatLngBounds;
 
 use crate::camera::{BoundOptions, FreeCameraOptions, MapView};
-use crate::tile_store::TileLodMode;
 
 /// A map's state at one moment.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,15 +40,16 @@ pub struct TileSettings {
     /// How many zoom levels lower the map also loads tiles for, so it can show
     /// a coarse map while the current tiles load.
     pub prefetch_zoom_delta: u8,
-    /// The radius around the view point, in tiles, that keeps full detail.
-    pub lod_min_radius: f64,
-    /// Scales the distance to the view point. Above 1 lowers the detail.
-    pub lod_scale: f64,
-    /// The pitch, in degrees, above which the map lowers the detail.
-    pub lod_pitch_threshold: f64,
+    /// How many zoom levels a tile's zoom may be from the one its size on
+    /// screen calls for before the map loads it at another: finer for a tile
+    /// that the camera magnifies more than that, and coarser for one it
+    /// shrinks more. At 0 every tile loads at the zoom its size on screen
+    /// calls for; higher values keep more of a pitched view, a globe or
+    /// terrain at the map's zoom, with the layers and the detail that zoom
+    /// shows.
+    pub lod_zoom_tolerance: f64,
     /// Zoom levels to add for picking the detail. Below 0 loads fewer tiles.
     pub lod_zoom_shift: f64,
-    pub lod_mode: TileLodMode,
 }
 
 /// All the limits on a map's camera.

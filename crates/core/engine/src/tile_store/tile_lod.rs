@@ -26,69 +26,97 @@ const MAX_ZOOM_LEVELS_ON_SCREEN: f64 = 9.314;
 /// before its tiles' zooms drop to keep the count within that.
 const TILE_COUNT_MAX_MIN_RATIO: f64 = 3.0;
 
-/// The zoom each tile is loaded at when the view is pitched: finer for tiles
-/// nearer the camera, coarser toward the horizon, under a total tile budget.
-/// The globe's cover picks its tiles' zooms with it, and Mercator's over
-/// terrain.
+/// How many zoom levels a tile's zoom may be from the one its size on screen
+/// calls for before a cover picks it another, unless the map sets it
+/// (`TileSettings::lod_zoom_tolerance`): a little over the levels between
+/// the center and the top edge of a view pitched 60 degrees, so that a view
+/// up to that pitch shows its tiles at one zoom, but for the far corners of
+/// a very wide one. Past that pitch it keeps about as many tiles at the
+/// nominal zoom as a view pitched 60 degrees shows.
+pub const DEFAULT_ZOOM_TOLERANCE: f64 = 2.5;
+
+/// The zoom each tile of a view loads at.
+///
+/// A tile's size on screen calls for a zoom: finer than the zoom asked for
+/// at the view's center where the camera is nearer the tile, coarser toward
+/// the horizon, under a total tile budget. A tile keeps the center's zoom
+/// while the zoom it calls for is within the tolerance of it, and past that
+/// loads the tolerance nearer the center's zoom than the one it calls for.
+/// Every cover of a view picks its tiles' zooms with it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TileZoomFunction {
-    camera_vertical_fov: f64,
+    requested_center_zoom: f64,
+    tolerance: f64,
+    /// The camera's height over the center, and its distance to it, in one
+    /// unit.
+    distance_z: f64,
+    distance_to_center_3d: f64,
     pitch_tile_loading_behavior: f64,
-    tile_count_pitch0: f64,
+    /// What the field of view scales every tile's distance by.
+    fov_scale: f64,
+    /// The zoom levels the view's tile budget takes off every tile.
+    budget: f64,
 }
 
 impl TileZoomFunction {
-    /// The function for a camera of `camera_vertical_fov_degrees`, with the
-    /// terms that depend on the field of view alone computed once, for a
-    /// whole cover.
+    /// The function for a view whose camera, of `camera_vertical_fov_degrees`,
+    /// is `distance_z` above its center and `distance_to_center_3d` from it,
+    /// in one unit. `requested_center_zoom` is the zoom asked for at the
+    /// center, and `tolerance` how many zoom levels a tile's zoom may be
+    /// from the one its size on screen calls for: 0 loads every tile at
+    /// that zoom, and infinity every tile at the center's.
     #[must_use]
-    pub(crate) fn new(camera_vertical_fov_degrees: f64) -> Self {
+    pub(crate) fn new(
+        camera_vertical_fov_degrees: f64,
+        tolerance: f64,
+        requested_center_zoom: f64,
+        distance_z: f64,
+        distance_to_center_3d: f64,
+    ) -> Self {
+        let half_fov = deg2rad(camera_vertical_fov_degrees / 2.0);
         let pitch_tile_loading_behavior = 2.0
             * ((MAX_ZOOM_LEVELS_ON_SCREEN - 1.0)
                 / (deg2rad(MAX_MERCATOR_HORIZON_ANGLE_DEGREES - camera_vertical_fov_degrees).cos()
                     / deg2rad(MAX_MERCATOR_HORIZON_ANGLE_DEGREES).cos())
                 .log2()
                 - 1.0);
+        let tile_count_pitch0 = 2.0 * integral_of_cos_x_by_p(pitch_tile_loading_behavior - 1.0, 0.0, half_fov);
+        let center_pitch = f64::min(1.0, distance_z / distance_to_center_3d).acos();
+        let highest_pitch = f64::min(deg2rad(MAX_MERCATOR_HORIZON_ANGLE_DEGREES), center_pitch + half_fov);
+        let lowest_pitch = f64::min(highest_pitch, center_pitch - half_fov);
+        let tile_count = integral_of_cos_x_by_p(pitch_tile_loading_behavior - 1.0, lowest_pitch, highest_pitch);
         TileZoomFunction {
-            camera_vertical_fov: camera_vertical_fov_degrees,
+            requested_center_zoom,
+            // A tolerance that isn't a number is none.
+            tolerance: tolerance.max(0.0),
+            distance_z,
+            distance_to_center_3d,
             pitch_tile_loading_behavior,
-            tile_count_pitch0: 2.0
-                * integral_of_cos_x_by_p(
-                    pitch_tile_loading_behavior - 1.0,
-                    0.0,
-                    deg2rad(camera_vertical_fov_degrees / 2.0),
-                ),
+            fov_scale: f64::max(0.5, half_fov.cos()),
+            budget: f64::max(1.0, tile_count / tile_count_pitch0 / TILE_COUNT_MAX_MIN_RATIO).log2() / 2.0,
         }
     }
 
-    /// The zoom to load a tile at, unrounded: from the zoom asked for at the
-    /// center, the camera's distances to the tile, in 2D and along z, and
-    /// its distance to the center in 3D, all in one unit.
+    /// The zoom that the size on screen of a tile `distance_to_tile_2d` from
+    /// the camera along the ground calls for, unrounded.
     #[must_use]
-    pub(crate) fn zoom_for(
-        &self,
-        requested_center_zoom: f64,
-        distance_to_tile_2d: f64,
-        distance_to_tile_z: f64,
-        distance_to_center_3d: f64,
-    ) -> f64 {
-        let center_pitch = f64::min(1.0, distance_to_tile_z / distance_to_center_3d).acos();
-        let highest_pitch = f64::min(
-            deg2rad(MAX_MERCATOR_HORIZON_ANGLE_DEGREES),
-            center_pitch + deg2rad(self.camera_vertical_fov / 2.0),
-        );
-        let lowest_pitch = f64::min(highest_pitch, center_pitch - deg2rad(self.camera_vertical_fov / 2.0));
-        let tile_count = integral_of_cos_x_by_p(self.pitch_tile_loading_behavior - 1.0, lowest_pitch, highest_pitch);
-        let this_tile_pitch = distance_to_tile_2d.atan2(distance_to_tile_z);
-        let distance_to_tile_3d = distance_to_tile_2d.hypot(distance_to_tile_z);
-        let mut desired = requested_center_zoom;
-        desired += (distance_to_center_3d
-            / distance_to_tile_3d
-            / f64::max(0.5, deg2rad(self.camera_vertical_fov / 2.0).cos()))
-        .log2();
+    pub(crate) fn called_for(&self, distance_to_tile_2d: f64) -> f64 {
+        let this_tile_pitch = distance_to_tile_2d.atan2(self.distance_z);
+        let distance_to_tile_3d = distance_to_tile_2d.hypot(self.distance_z);
+        let mut desired = self.requested_center_zoom;
+        desired += (self.distance_to_center_3d / distance_to_tile_3d / self.fov_scale).log2();
         desired += self.pitch_tile_loading_behavior * this_tile_pitch.cos().log2() / 2.0;
-        desired -= f64::max(1.0, tile_count / self.tile_count_pitch0 / TILE_COUNT_MAX_MIN_RATIO).log2() / 2.0;
+        desired -= self.budget;
         desired
+    }
+
+    /// The zoom to load a tile `distance_to_tile_2d` from the camera along
+    /// the ground at, unrounded.
+    #[must_use]
+    pub(crate) fn zoom_for(&self, distance_to_tile_2d: f64) -> f64 {
+        let called_for = self.called_for(distance_to_tile_2d);
+        let off = called_for - self.requested_center_zoom;
+        called_for - off.max(-self.tolerance).min(self.tolerance)
     }
 }
 
@@ -140,23 +168,40 @@ mod tests {
         assert_abs_diff_eq!(allowance(85.0, 0.0, 300.0), 500.0);
     }
 
+    /// A tile keeps the center's zoom while its size on screen calls for
+    /// one within the tolerance of it, and past that loads the tolerance
+    /// nearer the center's zoom than the one it calls for, finer or coarser.
+    #[test]
+    fn a_tile_keeps_the_centers_zoom_within_the_tolerance() {
+        // A camera 100 above its center, looking straight down.
+        let zoom = |tolerance| TileZoomFunction::new(36.87, tolerance, 10.0, 100.0, 100.0);
+        // Tiles under the camera, a little way off, and far off.
+        let (under, near, far) = (0.0, 100.0, 1600.0);
+        let called_for = [under, near, far].map(|distance| zoom(0.0).called_for(distance));
+        assert!(called_for[0] > 10.0 && called_for[1] > 9.0 && called_for[2] < 5.0, "{called_for:?}");
+
+        assert_eq!([under, near, far].map(|distance| zoom(0.0).zoom_for(distance)), called_for);
+        assert_eq!(zoom(1.0).zoom_for(under), 10.0);
+        assert_eq!(zoom(1.0).zoom_for(near), 10.0);
+        assert_abs_diff_eq!(zoom(1.0).zoom_for(far), called_for[2] + 1.0, epsilon = 1e-12);
+        assert_eq!([under, near, far].map(|distance| zoom(f64::INFINITY).zoom_for(distance)), [10.0; 3]);
+        // A tolerance that isn't one is none.
+        assert_eq!([under, near, far].map(|distance| zoom(f64::NAN).zoom_for(distance)), called_for);
+        assert_eq!([under, near, far].map(|distance| zoom(-1.0).zoom_for(distance)), called_for);
+
+        // A camera 100 above its center and 1600 from it, looking toward
+        // the horizon: the tile under it calls for a much finer zoom.
+        let low = |tolerance| TileZoomFunction::new(36.87, tolerance, 10.0, 100.0, 1600.0);
+        assert!(low(0.0).called_for(under) > 13.0);
+        assert_abs_diff_eq!(low(2.0).zoom_for(under), low(0.0).called_for(under) - 2.0, epsilon = 1e-12);
+    }
+
     #[test]
     fn a_level_camera_over_the_tile_it_is_in_gets_a_zoom() {
-        let zoom = TileZoomFunction::new(36.87);
         // At pitch = 90°, camera_coord.z == center_coord.z (distance_z == 0.0)
         // on platforms whose trig leaves no residual, and the root tile contains
         // the camera (distance_to_tile_2d == 0.0).
-        let desired = zoom.zoom_for(13.0, 0.0, 0.0, 1e-4);
+        let desired = TileZoomFunction::new(36.87, 0.0, 13.0, 0.0, 1e-4).called_for(0.0);
         assert!(!desired.is_nan() && desired >= 13.0, "desired zoom: {desired}");
     }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[repr(u8)]
-pub enum TileLodMode {
-    /// Default `TileLOD` algorithm
-    #[default]
-    Default,
-    /// Distance-based `TileLOD` algorithm
-    Distance,
 }

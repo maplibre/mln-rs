@@ -35,6 +35,7 @@ use crate::source::{Cover, MapSettings};
 use crate::tile::tile_range::TileRange;
 use crate::tile::{OverscaledTileID, UnwrappedTileID};
 use crate::tile_store::contents::{Contents, RenderedFeatureQuery};
+use crate::tile_store::dem;
 use crate::tile_store::store::{SourceInfo, StoreContext};
 use crate::tile_store::tile::{Tile, TileLoadOrder, TileNecessity};
 use crate::tile_store::tile_cover::{
@@ -44,7 +45,6 @@ use crate::tile_store::tile_mut::{CopyStart, TileMut, retire};
 use crate::tile_store::tile_parameters::TileParameters;
 use crate::tile_store::update_renderables::{PrefetchedTile, RenderablesContext, update_renderables};
 use crate::tile_store::update_tile_masks::update_tile_masks;
-use crate::tile_store::{TileLodMode, dem};
 use crate::worker::job::SourceStyle;
 
 /// How many times the tiles in view the cache keeps, at least.
@@ -877,10 +877,7 @@ impl SourceTiles {
 
         let tile_cover_parameters = TileCoverParameters {
             view: parameters.view.clone(),
-            tile_lod_min_radius: parameters.tile_lod_min_radius,
-            tile_lod_scale: parameters.tile_lod_scale,
-            tile_lod_pitch_threshold: parameters.tile_lod_pitch_threshold,
-            tile_lod_mode: parameters.tile_lod_mode,
+            zoom_tolerance: parameters.tile_lod_zoom_tolerance,
             requested_zoom: Some(zoom + (constants::TILE_SIZE_D / f64::from(tile_size)).log2()),
             round_zoom: info.round_zoom,
             max_content_elevation: f64::from(self.update_max_content_elevation(update.layers)),
@@ -889,15 +886,15 @@ impl SourceTiles {
             content_overflows: self.info.kind == SourceKind::Geometry && parameters.mode != MapMode::Tile,
         };
 
-        // While terrain draws, every source covers the view as the terrain
-        // does, with the tiles under raised ground, and only a source that
-        // cuts overscaled tiles loads them at a deeper zoom.
-        let cover = |parameters: &TileCoverParameters, z: u8, overscaled_z: Option<u8>| match update.parameters.terrain
-        {
-            Some(terrain) => {
-                terrain_tile_cover(parameters, z, zoom_range, overscaled_z.filter(|_| info.overscale), &terrain.ranges)
+        // While terrain draws, every source's cover holds the tiles under
+        // raised ground, as the terrain's does. Only a source that cuts
+        // overscaled tiles loads them at a deeper zoom.
+        let cover = |parameters: &TileCoverParameters, z: u8, overscaled_z: Option<u8>| {
+            let overscaled_z = overscaled_z.filter(|_| info.overscale);
+            match update.parameters.terrain {
+                Some(terrain) => terrain_tile_cover(parameters, z, zoom_range, overscaled_z, &terrain.ranges),
+                None => tile_cover(parameters, z, zoom_range, overscaled_z),
             }
-            None => tile_cover(parameters, z, zoom_range, overscaled_z),
         };
 
         // A source that only the terrain reads covers nothing of the view.
@@ -959,21 +956,14 @@ impl SourceTiles {
             }
         }
 
-        // `update_renderables` creates tiles at the ideal zoom or lower, and
-        // only uses children from the cache. A cover that picks each tile's
-        // zoom by its distance from the camera, as the globe's does, asks for
-        // tiles finer than the nominal zoom, up to the source's maximum.
-        let tile_range = update.cover.bounds.as_ref().map(|bounds| {
-            let variable_zoom = parameters.tile_lod_mode == TileLodMode::Distance
-                || parameters.view.is_globe()
-                || parameters.terrain.is_some();
-            let max_zoom: i32 = if variable_zoom {
-                i32::from(zoom_range.max)
-            } else {
-                std::cmp::min(tile_zoom, i32::from(zoom_range.max))
-            };
-            self.tile_range(parameters.view.world(), bounds, zoom_range.min, max_zoom as u8)
-        });
+        // A cover gives a tile near the camera a zoom finer than the nominal
+        // one where its size on screen calls for it, up to the source's
+        // maximum.
+        let tile_range = update
+            .cover
+            .bounds
+            .as_ref()
+            .map(|bounds| self.tile_range(parameters.view.world(), bounds, zoom_range.min, zoom_range.max));
 
         DesiredCovers { ideal: ideal_tiles, pan: pan_tiles, tile_range }
     }

@@ -1,6 +1,6 @@
 #[cfg(any(test, feature = "sqlite-cache"))]
 use geo_types::{Coord, Geometry, LineString, Polygon};
-use glam::{DVec2, DVec3};
+use glam::DVec3;
 #[cfg(any(test, feature = "sqlite-cache"))]
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
@@ -10,16 +10,14 @@ use mln_style::range::Range;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::{constants, sort};
 
-use crate::camera::{TileCoordinate, View};
-use crate::geo::ScreenCoordinate;
+use crate::camera::View;
 use crate::geo::bounding_volumes::{Aabb, Frustum, IntersectionResult};
 use crate::geo::projection::Projection;
 use crate::render::terrain::ElevationRanges;
 use crate::tile::{OverscaledTileID, UnwrappedTileID};
-use crate::tile_store::TileLodMode;
 #[cfg(any(test, feature = "sqlite-cache"))]
 use crate::tile_store::tile_cover_impl::ScanCover;
-use crate::tile_store::tile_lod::{TileZoomFunction, elevation_for_tile_culling};
+use crate::tile_store::tile_lod::{DEFAULT_ZOOM_TOLERANCE, TileZoomFunction, elevation_for_tile_culling};
 
 /// A corner of a `LatLngBounds` with its latitude clamped to
 /// ±`LATITUDE_MAX`.
@@ -258,13 +256,14 @@ impl Iterator for TileCover {
 #[derive(Clone, Debug)]
 pub struct TileCoverParameters {
     pub view: View,
-    pub tile_lod_min_radius: f64,
-    pub tile_lod_scale: f64,
-    pub tile_lod_pitch_threshold: f64,
-    pub tile_lod_mode: TileLodMode,
+    /// How many zoom levels a tile's zoom may be from the one its size on
+    /// screen calls for before the cover picks it another: 0 gives every
+    /// tile the zoom its size on screen calls for, and infinity gives every
+    /// tile the nominal zoom.
+    pub zoom_tolerance: f64,
     /// The zoom the source loads at the center of the view, shifted for its
-    /// tile size and not yet clamped to its zoom range; the level of detail
-    /// of the globe and of terrain falls off from it.
+    /// tile size and not yet clamped to its zoom range; the tiles' level of
+    /// detail falls off from it.
     pub requested_zoom: Option<f64>,
     /// Whether the source rounds zooms to whole tiles, as raster sources do,
     /// instead of flooring them.
@@ -274,8 +273,8 @@ pub struct TileCoverParameters {
     /// tiles under content this high stay while the content is in view.
     pub max_content_elevation: f64,
     /// Whether the content draws past its tiles' edges, as circles, lines
-    /// and labels do. The flat cover then holds the tiles that only touch the
-    /// view, as their content can reach into it.
+    /// and labels do. Mercator's cover then holds the tiles that only touch
+    /// the view, as their content can reach into it.
     pub content_overflows: bool,
 }
 
@@ -285,10 +284,7 @@ impl TileCoverParameters {
     pub(crate) fn new(view: View) -> Self {
         TileCoverParameters {
             view,
-            tile_lod_min_radius: 3.0,
-            tile_lod_scale: 1.0,
-            tile_lod_pitch_threshold: (60.0 / 180.0) * std::f64::consts::PI,
-            tile_lod_mode: TileLodMode::Default,
+            zoom_tolerance: DEFAULT_ZOOM_TOLERANCE,
             requested_zoom: None,
             round_zoom: false,
             max_content_elevation: 0.0,
@@ -719,7 +715,13 @@ mod globe {
         let distance_z = (center_coord[2] - camera_coord[2]).abs();
         let distance_to_center_3d = distance_to_center_2d.hypot(distance_z);
         let fov_degrees = transform.fov() * 180.0 / PI;
-        let tile_zoom = TileZoomFunction::new(fov_degrees);
+        let tile_zoom = TileZoomFunction::new(
+            fov_degrees,
+            state.zoom_tolerance,
+            requested_center_zoom,
+            distance_z,
+            distance_to_center_3d,
+        );
         let culling_elevation = elevation_for_tile_culling(
             transform.pitch() * 180.0 / PI,
             fov_degrees,
@@ -758,12 +760,7 @@ mod globe {
             let mut desired_z = f64::from(z);
             if allow_variable_zoom {
                 let dist_to_tile_2d = distance_to_tile_2d(camera_coord[0] - center_world, camera_coord[1], &tile);
-                desired_z = whole_zoom(tile_zoom.zoom_for(
-                    requested_center_zoom,
-                    dist_to_tile_2d,
-                    distance_z,
-                    distance_to_center_3d,
-                ));
+                desired_z = whole_zoom(tile_zoom.zoom_for(dist_to_tile_2d));
             }
             let target_zoom = desired_z.clamp(0.0, f64::from(max_zoom)) as u8;
 
@@ -850,13 +847,16 @@ pub(crate) fn globe_level_cover(
     globe::level_cover(state, z, zoom_range, overscaled_z)
 }
 
-/// The tiles of zoom `z` that cover the view of `state`, nearest its focus
-/// first, at the zooms of `zoom_range` where the view's level of detail
-/// falls off; on the globe, the globe's cover.
+/// The tiles that cover the view of `state`, nearest its center first: on
+/// the globe, the globe's cover.
 ///
-/// A tile at the range's maximum takes the overscaled zoom it loads at,
-/// `overscaled_z` being the nominal zoom before the clamp; `None` keeps
-/// every tile at its own zoom.
+/// `z` is the cover's nominal zoom, the zoom of a tile at the view's
+/// center, at most `zoom_range.max`. A tile's own zoom, within `zoom_range`,
+/// is finer or coarser than that where its size on screen calls for a zoom
+/// more than the tolerance away ([`TileCoverParameters::zoom_tolerance`]). A
+/// tile at the range's maximum takes the overscaled zoom `overscaled_z`, the
+/// nominal zoom before the clamp, for a source that cuts overscaled tiles;
+/// `None` keeps every tile at its own zoom.
 #[must_use]
 pub fn tile_cover(
     state: &TileCoverParameters,
@@ -872,8 +872,7 @@ pub fn tile_cover(
 
 /// The cover of a view over terrain, and of every source while terrain
 /// draws: [`tile_cover`], with each tile culled by the elevation range of
-/// its ground in `ranges` and the content standing on it, and its zoom
-/// falling off with its distance from the camera at any pitch.
+/// its ground in `ranges` and the content standing on it.
 pub(crate) fn terrain_tile_cover(
     state: &TileCoverParameters,
     z: u8,
@@ -885,42 +884,6 @@ pub(crate) fn terrain_tile_cover(
         return globe::tile_cover(state, z, zoom_range, overscaled_z, Some(ranges));
     }
     mercator_tile_cover(state, z, zoom_range, overscaled_z, Some(ranges))
-}
-
-/// What the cover does with a tile the view reaches.
-enum Step {
-    /// Covers the view with it, at this overscaled zoom.
-    Keep(u8),
-    /// Covers the view with its children.
-    Split,
-    /// Leaves it out, too coarse for the source.
-    Drop,
-}
-
-/// How a Mercator cover picks each tile's level of detail.
-enum Detail {
-    /// Over flat ground: the nominal zoom, or past the pitch threshold
-    /// coarser with distance from the focus by the host's tile LOD settings.
-    Flat {
-        min_zoom: u8,
-        max_zoom: u8,
-        overscaled_zoom: u8,
-        /// The camera, in tiles of the nominal zoom.
-        camera: DVec3,
-        /// The ground under the middle of the view, in tiles of the nominal
-        /// zoom.
-        center: DVec3,
-        camera_to_center_distance: f64,
-    },
-    /// Over terrain: coarser with distance from the camera at any pitch.
-    Terrain {
-        tile_zoom: TileZoomFunction,
-        requested_center_zoom: f64,
-        /// The camera, in units of the world's width.
-        camera: DVec3,
-        distance_z: f64,
-        distance_to_center_3d: f64,
-    },
 }
 
 /// The Mercator cover of [`tile_cover`] and [`terrain_tile_cover`]. Each
@@ -946,55 +909,30 @@ fn mercator_tile_cover(
     let transform = &state.view;
     let num_tiles = 2.0f64.powi(i32::from(z));
     let world_size = Projection::world_size(transform.scale());
-    let Some(camera_world) = transform.free_camera_options().position else {
+    // The camera, in units of the world's width; it is above the center,
+    // which over terrain is at its altitude.
+    let Some(camera) = transform.free_camera_options().position else {
         return Vec::new();
     };
     // x and y in tiles of zoom `z`, z in meters, as the boxes are.
     let frustum =
         Frustum::from_inv_proj_matrix_metres(&transform.inverse_projection_matrix(), world_size, f64::from(z));
-    let whole_zoom = |zoom: f64| if state.round_zoom { zoom.round() } else { zoom.floor() };
 
-    let detail = if ranges.is_some() {
-        let center = transform.center_world();
-        let meters_per_world = transform.meters_per_pixel() * world_size;
-        let center = DVec3::new(center.x, center.y, transform.center_altitude() / meters_per_world);
-        let distance_z = (center.z - camera_world.z).abs();
-        Detail::Terrain {
-            tile_zoom: TileZoomFunction::new(transform.fov().to_degrees()),
-            requested_center_zoom: state
-                .requested_zoom
-                .unwrap_or(transform.zoom() + (f64::from(z) - transform.zoom().floor())),
-            camera: camera_world,
-            distance_z,
-            distance_to_center_3d: (center.x - camera_world.x).hypot(center.y - camera_world.y).hypot(distance_z),
-        }
-    } else {
-        let allow_variable_zoom = transform.pitch() > state.tile_lod_pitch_threshold;
-        let max_zoom =
-            if state.tile_lod_mode == TileLodMode::Distance && allow_variable_zoom { zoom_range.max } else { z };
-        let size = transform.size();
-        let middle = ScreenCoordinate::new(f64::from(size.width) / 2.0, f64::from(size.height) / 2.0);
-        let center = TileCoordinate::from_screen_coordinate(transform, z, &middle).p;
-        let center = DVec3::new(center.x, center.y, 0.0);
-        let camera = camera_world * num_tiles;
-        Detail::Flat {
-            min_zoom: if allow_variable_zoom { zoom_range.min } else { z },
-            max_zoom,
-            overscaled_zoom: std::cmp::max(overscaled_z.unwrap_or(z), max_zoom),
-            camera,
-            center,
-            camera_to_center_distance: camera.distance(center) / world_size,
-        }
-    };
-    // The tiles nearest this point, in tiles of zoom `z`, load first.
-    let focus = match &detail {
-        Detail::Flat { camera, .. } if state.tile_lod_mode == TileLodMode::Distance => camera.truncate(),
-        Detail::Flat { center, .. } => center.truncate(),
-        Detail::Terrain { .. } => {
-            let center = transform.center_world();
-            DVec2::new(center.x, center.y) * num_tiles
-        }
-    };
+    let center = transform.center_world();
+    let meters_per_world = transform.meters_per_pixel() * world_size;
+    let center = DVec3::new(center.x, center.y, transform.center_altitude() / meters_per_world);
+    let distance_z = (center.z - camera.z).abs();
+    let distance_to_center_3d = (center.x - camera.x).hypot(center.y - camera.y).hypot(distance_z);
+    let requested_center_zoom =
+        state.requested_zoom.unwrap_or(transform.zoom() + (f64::from(z) - transform.zoom().floor()));
+    let tile_zoom = TileZoomFunction::new(
+        transform.fov().to_degrees(),
+        state.zoom_tolerance,
+        requested_center_zoom,
+        distance_z,
+        distance_to_center_3d,
+    );
+    let whole_zoom = |zoom: f64| if state.round_zoom { zoom.round() } else { zoom.floor() };
 
     // A tile reaches from its ground to the content standing on it. Where
     // its ground isn't known, near the horizon it reaches up to the
@@ -1018,11 +956,6 @@ fn mercator_tile_cover(
     // a pixel, so a touching tile grows by a sixteenth of one to reach them.
     let edge = if state.content_overflows { num_tiles / world_size / 16.0 } else { 0.0 };
     let edge = DVec3::new(edge, edge, 0.0);
-
-    debug_assert!(state.tile_lod_min_radius >= 1.0);
-    // There is always a certain number of maximum zoom level tiles around
-    // the center.
-    let radius_of_max_lvl_lod_in_tiles = f64::max(1.0, state.tile_lod_min_radius);
 
     let mut stack: Vec<Node> = Vec::with_capacity(128);
     let mut result: Vec<(OverscaledTileID, f64)> = Vec::with_capacity(64);
@@ -1051,8 +984,7 @@ fn mercator_tile_cover(
             f64::from(node.y) * side,
             min_elevation,
         );
-        let aabb = Aabb::new(corner, DVec3::new(corner.x + side, corner.y + side, max_elevation));
-        let culling_box = Aabb::new(aabb.min - edge, aabb.max + edge);
+        let culling_box = Aabb::new(corner - edge, DVec3::new(corner.x + side, corner.y + side, max_elevation) + edge);
 
         if !node.fully_visible {
             let intersection = frustum.intersects(&culling_box);
@@ -1063,89 +995,43 @@ fn mercator_tile_cover(
         }
 
         // A tile's detail goes by its ground footprint.
-        let ground = Aabb::new(aabb.min.with_z(0.0), aabb.max.with_z(0.0));
-        let step = match &detail {
-            Detail::Flat { min_zoom, max_zoom, overscaled_zoom, camera, center, camera_to_center_distance } => {
-                let should_split = if state.tile_lod_mode == TileLodMode::Distance {
-                    let cam_to_tile = ground.distance_xyz(*camera) / world_size;
-                    let distance_to_tile = cam_to_tile.length();
-                    let cos_pitch_to_tile = f64::max(0.0, cam_to_tile.z / distance_to_tile);
-                    // 0: constant screen width, 1/2: constant screen area, 1:
-                    // constant screen height.
-                    let pitch_exponent = 0.5;
-                    let tile_scale = 2.0f64.powf(f64::from(node.zoom));
-                    distance_to_tile * tile_scale
-                        < cos_pitch_to_tile.powf(pitch_exponent) * camera_to_center_distance / state.tile_lod_scale
-                            * num_tiles
-                } else {
-                    // A parent is twice the size of its children along each
-                    // axis, so a tile at k levels above the maximum splits
-                    // within offset + 2 + 4 + ... + 2^k = offset + 2^(k+1) - 2
-                    // tiles of the center.
-                    let dist_to_split = radius_of_max_lvl_lod_in_tiles
-                        + f64::from(1i32.wrapping_shl((i32::from(*max_zoom) - i32::from(node.zoom)) as u32))
-                        - 2.0;
-                    ground.distance_xyz(*center).max_element() * state.tile_lod_scale < dist_to_split
-                };
-                if node.zoom == *max_zoom {
-                    Step::Keep(*overscaled_zoom)
-                } else if !should_split && node.zoom >= *min_zoom {
-                    Step::Keep(node.zoom)
-                } else {
-                    Step::Split
-                }
-            }
-            Detail::Terrain { tile_zoom, requested_center_zoom, camera, distance_z, distance_to_center_3d } => {
-                let distance = (ground.distance_xyz(*camera * num_tiles) / num_tiles).truncate();
-                let desired_z = f64::max(
-                    0.0,
-                    whole_zoom(tile_zoom.zoom_for(
-                        *requested_center_zoom,
-                        distance.length(),
-                        *distance_z,
-                        *distance_to_center_3d,
-                    )),
-                );
-                let target_zoom = f64::min(desired_z, f64::from(zoom_range.max)) as u8;
-                if node.zoom < target_zoom {
-                    Step::Split
-                } else if node.zoom < zoom_range.min {
-                    Step::Drop
-                } else if node.zoom == zoom_range.max && overscaled_z.is_some() {
-                    Step::Keep(f64::max(f64::from(node.zoom), desired_z).min(255.0) as u8)
-                } else {
-                    Step::Keep(node.zoom)
-                }
-            }
-        };
+        let ground = Aabb::new(corner.with_z(0.0), DVec3::new(corner.x + side, corner.y + side, 0.0));
+        let distance = (ground.distance_xyz(camera * num_tiles) / num_tiles).truncate();
+        let desired_z = f64::max(0.0, whole_zoom(tile_zoom.zoom_for(distance.length())));
+        let target_zoom = f64::min(desired_z, f64::from(zoom_range.max)) as u8;
 
-        match step {
-            Step::Keep(overscaled_zoom) => {
-                // The precise test culls the few boxes the quick one lets
-                // through.
-                if node.fully_visible || frustum.intersects_precise(&culling_box, true) != IntersectionResult::Separate
-                {
-                    let id = OverscaledTileID::with_zxy(overscaled_zoom, node.wrap, node.zoom, node.x, node.y);
-                    // The tile's own x and y, whatever its zoom, against the
-                    // focus at the nominal zoom.
-                    let dx = f64::from(node.wrap) * num_tiles + f64::from(node.x) + 0.5 - focus.x;
-                    let dy = f64::from(node.y) + 0.5 - focus.y;
-                    result.push((id, dx * dx + dy * dy));
-                }
+        if node.zoom < target_zoom {
+            for i in 0..4u32 {
+                stack.push(Node {
+                    zoom: node.zoom + 1,
+                    x: (node.x << 1) + (i % 2),
+                    y: (node.y << 1) + (i >> 1),
+                    wrap: node.wrap,
+                    fully_visible: node.fully_visible,
+                });
             }
-            Step::Split => {
-                for i in 0..4u32 {
-                    stack.push(Node {
-                        zoom: node.zoom + 1,
-                        x: (node.x << 1) + (i % 2),
-                        y: (node.y << 1) + (i >> 1),
-                        wrap: node.wrap,
-                        fully_visible: node.fully_visible,
-                    });
-                }
-            }
-            Step::Drop => {}
+            continue;
         }
+        // Too coarse for the source, which has no tile to show there.
+        if node.zoom < zoom_range.min {
+            continue;
+        }
+        // The precise test culls the few boxes the quick one lets through.
+        if !node.fully_visible && frustum.intersects_precise(&culling_box, true) == IntersectionResult::Separate {
+            continue;
+        }
+        // A tile at the source's finest zoom holds the same data whatever
+        // zoom it is laid out for, so it keeps the map's.
+        let overscaled_zoom =
+            if node.zoom == zoom_range.max { overscaled_z.map_or(node.zoom, |z| z.max(node.zoom)) } else { node.zoom };
+        // The sort key: the tile's own x and y, whatever its zoom, against
+        // the center at the nominal zoom.
+        let dx = f64::from(node.wrap) * num_tiles + f64::from(node.x) + 0.5 - center.x * num_tiles;
+        let dy = f64::from(node.y) + 0.5 - center.y * num_tiles;
+        result.push((
+            OverscaledTileID::with_zxy(overscaled_zoom, node.wrap, node.zoom, node.x, node.y),
+            dx * dx + dy * dy,
+        ));
     }
 
     sort_by_distance(&mut result, |tile| tile.1);

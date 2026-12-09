@@ -31,7 +31,6 @@ use crate::storage::response::{Reason, ResourceError};
 use crate::storage::{FileSource, Resource, Responder, Response};
 use crate::tile::OverscaledTileID;
 use crate::tile::dem::{DemCoords, DemUnpack};
-use crate::tile_store::TileLodMode;
 use crate::tile_store::contents::Contents;
 use crate::tile_store::store::{StoreEvent, TileStore};
 use crate::tile_store::tile::Tile;
@@ -317,11 +316,8 @@ impl TerrainLoad {
             mode: MapMode::Static,
             time: None,
             prefetch_zoom_delta: 0,
-            tile_lod_min_radius: 3.0,
-            tile_lod_scale: 1.0,
-            tile_lod_pitch_threshold: mln_style::math::deg2rad(60.0),
+            tile_lod_zoom_tolerance: crate::tile_store::DEFAULT_ZOOM_TOLERANCE,
             tile_lod_zoom_shift: 0.0,
-            tile_lod_mode: TileLodMode::Default,
             subdivision_granularity: SubdivisionGranularitySetting::none(),
             global_state: None,
             font_faces: None,

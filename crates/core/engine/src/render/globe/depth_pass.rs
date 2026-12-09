@@ -84,10 +84,7 @@ impl GlobeDepthPass {
         let tile_cover = tile_cover(
             &TileCoverParameters {
                 view: state.clone(),
-                tile_lod_min_radius: update_parameters.tile_lod_min_radius,
-                tile_lod_scale: update_parameters.tile_lod_scale,
-                tile_lod_pitch_threshold: update_parameters.tile_lod_pitch_threshold,
-                tile_lod_mode: update_parameters.tile_lod_mode,
+                zoom_tolerance: update_parameters.tile_lod_zoom_tolerance,
                 requested_zoom: None,
                 round_zoom: false,
                 max_content_elevation: 0.0,
