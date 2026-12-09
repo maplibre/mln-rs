@@ -364,6 +364,11 @@ fn event(target: &str) -> (mln_log_event, &'static str) {
 /// events there.
 pub(crate) fn install_logger() {
     static LOGGER: Once = Once::new();
+    // The panic hook can't change on a thread that is panicking, as one that
+    // first calls the library from a `Drop` may be, so a later call installs.
+    if std::thread::panicking() {
+        return;
+    }
     LOGGER.call_once(|| {
         if tracing::subscriber::set_global_default(Bridge).is_ok() {
             // Only wgpu's and naga's warnings and errors reach the handler.
@@ -596,6 +601,21 @@ pub(crate) mod tests {
         );
         assert!(seen[0].message.starts_with("The library panicked at "), "{}", seen[0].message);
         assert!(seen[0].message.ends_with(": crash marker"), "{}", seen[0].message);
+    }
+
+    #[test]
+    fn a_first_call_while_the_thread_panics_unwinds_on() {
+        struct CallsOnDrop;
+        impl Drop for CallsOnDrop {
+            fn drop(&mut self) {
+                install_logger();
+            }
+        }
+        let unwound = std::panic::catch_unwind(|| {
+            let _calls = CallsOnDrop;
+            panic!("a host's panic");
+        });
+        assert!(unwound.is_err());
     }
 
     #[test]
