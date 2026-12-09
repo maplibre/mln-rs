@@ -1427,3 +1427,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(kani)]
+#[path = "distance_proof.rs"]
+mod proofs;

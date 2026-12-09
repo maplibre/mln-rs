@@ -385,3 +385,7 @@ pub(crate) fn parse_match(value: &Convertible<'_>, ctx: &mut ParsingContext) -> 
         }
     }
 }
+
+#[cfg(kani)]
+#[path = "match_proof.rs"]
+mod proofs;

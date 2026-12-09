@@ -26,7 +26,7 @@ type TilePolygon = Vec<Vec<Point<i64>>>;
 /// from a tile's `u32` coordinates and `i16` offsets, shifted by at most a
 /// world's width toward the polygon, stay within 2^63 of it. Differences
 /// then fit in 64 bits and cross products of two differences in `i128`.
-const COORDINATE_LIMIT: i64 = 1 << 61;
+pub(super) const COORDINATE_LIMIT: i64 = 1 << 61;
 
 fn line_intersect_polygon(p1: &Point<i64>, p2: &Point<i64>, polygon: &TilePolygon) -> bool {
     // loop through every edge of every ring
@@ -144,11 +144,13 @@ fn tile_polygons_in_world(
 
 fn update_point(p: &mut Point<i64>, bbox: &mut BBox<i64>, poly_bbox: &BBox<i64>, world_size: i64) {
     if p.x < poly_bbox[0] || p.x > poly_bbox[2] {
+        // The differences saturate: the box is empty, `i64::MAX` to
+        // `i64::MIN`, when the polygons have no points.
         let get_shift = |point: &Point<i64>, polygon_side: i64, size: i64| -> i64 {
-            if point.x - polygon_side > size / 2 {
+            if point.x.saturating_sub(polygon_side) > size / 2 {
                 return -size;
             }
-            if polygon_side - point.x > size / 2 {
+            if polygon_side.saturating_sub(point.x) > size / 2 {
                 return size;
             }
             0
@@ -503,16 +505,24 @@ mod tests {
         assert_eq!(is_within(3641, 7281), Ok(Value::Bool(false)));
     }
 
-    /// An empty multi-polygon parses, and contains nothing.
+    /// An empty multi-polygon, or a polygon whose ring has no points,
+    /// parses and contains no point, in its tile or in the tile's buffer.
     #[test]
-    fn nothing_is_within_an_empty_multi_polygon() {
-        let document = serde_json::json!(["within", {"type": "MultiPolygon", "coordinates": []}]);
-        let mut ctx = ParsingContext::new(&Functions::with_builtins());
-        let within = ctx.parse_expression(&Convertible::from(&document), None).expect("parses");
-        let feature = PointFeature(vec![vec![Point::new(10, 10)]].into());
-        let canonical = CanonicalTileID::new(3, 3, 3);
-        let params = EvaluationContext::from_feature(Some(&feature)).with_canonical_tile_id(Some(&canonical));
-        assert_eq!(within.evaluate(&params), Ok(Value::Bool(false)));
+    fn nothing_is_within_a_polygon_without_points() {
+        for geojson in [
+            serde_json::json!({"type": "MultiPolygon", "coordinates": []}),
+            serde_json::json!({"type": "Polygon", "coordinates": [[]]}),
+        ] {
+            let document = serde_json::json!(["within", geojson]);
+            let mut ctx = ParsingContext::new(&Functions::with_builtins());
+            let within = ctx.parse_expression(&Convertible::from(&document), None).expect("parses");
+            let canonical = CanonicalTileID::new(3, 0, 3);
+            for point in [Point::new(10, 10), Point::new(-10, 10)] {
+                let feature = PointFeature(vec![vec![point]].into());
+                let params = EvaluationContext::from_feature(Some(&feature)).with_canonical_tile_id(Some(&canonical));
+                assert_eq!(within.evaluate(&params), Ok(Value::Bool(false)), "{geojson} {point:?}");
+            }
+        }
     }
 
     /// A polygon keeps its place past Mercator's latitude limit: a point on
@@ -561,3 +571,7 @@ mod tests {
         assert_eq!(within.evaluate(&params), Ok(Value::Bool(false)));
     }
 }
+
+#[cfg(kani)]
+#[path = "within_proof.rs"]
+mod proofs;
