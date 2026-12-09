@@ -33,18 +33,18 @@ use mln_gfx::util_hash::HashMap;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{NSObject, NSObjectProtocol as _, ProtocolObject};
 use objc2::{Message, sel};
-use objc2_foundation::{NSDictionary, NSString};
+use objc2_foundation::{NSDictionary, NSError, NSString};
 use objc2_metal::{
     MTLBinding, MTLBindingType, MTLBlendFactor, MTLBlendOperation, MTLBlitCommandEncoder, MTLBuffer, MTLBufferBinding,
-    MTLClearColor, MTLColorWriteMask, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue,
-    MTLCompareFunction, MTLCompileOptions, MTLCullMode, MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice,
-    MTLDrawable, MTLEvent, MTLFunction, MTLGPUFamily, MTLIndexType, MTLLanguageVersion, MTLLibrary, MTLLoadAction,
-    MTLOrigin, MTLPipelineOption, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
-    MTLRenderPipelineDescriptor, MTLRenderPipelineReflection, MTLRenderPipelineState, MTLResource, MTLResourceOptions,
-    MTLSamplerAddressMode, MTLSamplerDescriptor, MTLSamplerMinMagFilter, MTLSamplerMipFilter, MTLSamplerState,
-    MTLScissorRect, MTLSize, MTLStencilDescriptor, MTLStencilOperation, MTLStorageMode, MTLStoreAction, MTLTexture,
-    MTLTextureDescriptor, MTLTextureUsage, MTLVertexDescriptor, MTLVertexFormat, MTLVertexStepFunction, MTLViewport,
-    MTLWinding,
+    MTLClearColor, MTLColorWriteMask, MTLCommandBuffer, MTLCommandBufferError, MTLCommandBufferErrorDomain,
+    MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue, MTLCompareFunction, MTLCompileOptions, MTLCullMode,
+    MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLDrawable, MTLEvent, MTLFunction, MTLGPUFamily,
+    MTLIndexType, MTLLanguageVersion, MTLLibrary, MTLLoadAction, MTLOrigin, MTLPipelineOption, MTLPixelFormat,
+    MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor,
+    MTLRenderPipelineReflection, MTLRenderPipelineState, MTLResource, MTLResourceOptions, MTLSamplerAddressMode,
+    MTLSamplerDescriptor, MTLSamplerMinMagFilter, MTLSamplerMipFilter, MTLSamplerState, MTLScissorRect, MTLSize,
+    MTLStencilDescriptor, MTLStencilOperation, MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor,
+    MTLTextureUsage, MTLVertexDescriptor, MTLVertexFormat, MTLVertexStepFunction, MTLViewport, MTLWinding,
 };
 use parking_lot::{Condvar, Mutex};
 
@@ -309,6 +309,14 @@ fn encode_uploads(command_buffer: &ProtocolObject<dyn MTLCommandBuffer>, copies:
         }
     }
     blit.endEncoding();
+}
+
+/// Whether `error` is Metal rejecting a command buffer, which it does to one
+/// committed while an iOS app is in the background.
+fn is_rejection(error: &NSError) -> bool {
+    // SAFETY: an immutable string that Metal defines.
+    let domain = unsafe { MTLCommandBufferErrorDomain };
+    error.domain().isEqualToString(domain) && usize::try_from(error.code()) == Ok(MTLCommandBufferError::NotPermitted.0)
 }
 
 /// Whether a committed command buffer has finished, which its completed
@@ -655,6 +663,7 @@ impl MetalGpu {
         let completion = Arc::new(Completion::default());
         let handler = RcBlock::new({
             let completion = Arc::clone(&completion);
+            let loss = self.device.loss();
             move |cb: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
                 let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     // SAFETY: Metal invokes the completed handler with the
@@ -662,10 +671,18 @@ impl MetalGpu {
                     let cb = unsafe { cb.as_ref() };
                     (cb.status() == MTLCommandBufferStatus::Error).then(|| {
                         autoreleasepool(|_| {
-                            cb.error().map_or_else(
+                            let error = cb.error();
+                            let message = error.as_ref().map_or_else(
                                 || "Metal command buffer failed".to_owned(),
                                 |error| error.localizedDescription().to_string(),
-                            )
+                            );
+                            // A rejected command buffer, such as one iOS rejects in
+                            // the background, did none of its uploads, which the
+                            // device's objects then lack.
+                            if error.is_some_and(|error| is_rejection(&error)) {
+                                let _ = loss.set(format!("Metal rejected a command buffer: {message}"));
+                            }
+                            message
                         })
                     })
                 }))
