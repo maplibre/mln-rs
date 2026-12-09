@@ -20,6 +20,14 @@ else
 fi
 
 if [ $# -gt 0 ]; then
+    # A subcommand takes its own options, after its name.
+    case "$1" in
+        autoharness | playback)
+            subcommand="$1"
+            shift
+            exec cargo kani "$subcommand" --target-dir "$target_dir" "$@"
+            ;;
+    esac
     exec cargo kani --target-dir "$target_dir" "$@"
 fi
 
