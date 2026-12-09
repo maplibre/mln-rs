@@ -3,7 +3,7 @@
 use mln_engine::draw::POS;
 use mln_gfx::gfx_types::AttributeDataType::{Float2, Float4, Short2, Short4, UShort4};
 use mln_gfx::shaders::program::{
-    Attribute, Program, ProgramBuffer, Projection, Property, Stages, Variants, VertexWord,
+    Attribute, Define, Program, ProgramBuffer, Projection, Property, Stages, Variants, VertexWord,
 };
 use mln_gfx::shaders::source::Sources;
 
@@ -12,7 +12,11 @@ use super::ubo::{
     FillPatternTilePropsUBO, FillTilePropsUnionUBO,
 };
 use super::{glsl, msl, wgsl};
+use crate::layers::TILE_CLIP_DEFINES;
 use crate::shaders::IMAGE;
+
+/// The define of the fill programs' variants that clip to their tile.
+pub(crate) const TILE_CLIP: Define = FILL.define("TILE_CLIP");
 
 /// The fills' buffers: the draws of a layer's fill programs write one buffer
 /// of draws and one of tiles. The tiles' buffer takes the uniform block's
@@ -109,6 +113,7 @@ pub static FILL: Program = Program {
     instance_attributes: &[],
     textures: &[],
     properties: FILL_PROPERTIES,
+    defines: TILE_CLIP_DEFINES,
     sources: Sources::NONE.wgsl(&wgsl::FILL).msl(&msl::FILL).glsl(&glsl::FILL).glsl_es(&glsl::FILL_ES),
 };
 
@@ -122,6 +127,7 @@ pub static FILL_OUTLINE: Program = Program {
     instance_attributes: &[],
     textures: &[],
     properties: FILL_OUTLINE_PROPERTIES,
+    defines: TILE_CLIP_DEFINES,
     // No MSL: Metal draws no lines wider than 1 px, so it draws every
     // outline as quads.
     sources: Sources::NONE.wgsl(&wgsl::FILL_OUTLINE).glsl(&glsl::FILL_OUTLINE).glsl_es(&glsl::FILL_OUTLINE_ES),
@@ -145,6 +151,7 @@ pub static FILL_PATTERN: Program = Program {
     instance_attributes: &[],
     textures: &[IMAGE],
     properties: FILL_PATTERN_PROPERTIES,
+    defines: TILE_CLIP_DEFINES,
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_PATTERN)
         .msl(&msl::FILL_PATTERN)
@@ -170,6 +177,7 @@ pub static FILL_OUTLINE_PATTERN: Program = Program {
     instance_attributes: &[],
     textures: &[IMAGE],
     properties: FILL_PATTERN_PROPERTIES,
+    defines: TILE_CLIP_DEFINES,
     // No MSL, as for `FILL_OUTLINE`.
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_OUTLINE_PATTERN)
@@ -194,6 +202,7 @@ pub static FILL_OUTLINE_INSTANCED: Program = Program {
     ],
     textures: &[],
     properties: FILL_OUTLINE_INSTANCED_PROPERTIES,
+    defines: TILE_CLIP_DEFINES,
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_OUTLINE_INSTANCED)
         .msl(&msl::FILL_OUTLINE_INSTANCED)
@@ -220,6 +229,7 @@ pub static FILL_OUTLINE_PULLED: Program = Program {
     instance_attributes: &[],
     textures: &[],
     properties: FILL_OUTLINE_PULLED_PROPERTIES,
+    defines: TILE_CLIP_DEFINES,
     // No GL ES, whose vertex stages read no storage buffers.
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_OUTLINE_PULLED)
@@ -247,6 +257,7 @@ pub static FILL_OUTLINE_PATTERN_INSTANCED: Program = Program {
     ],
     textures: &[IMAGE],
     properties: FILL_OUTLINE_PATTERN_INSTANCED_PROPERTIES,
+    defines: TILE_CLIP_DEFINES,
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_OUTLINE_PATTERN_INSTANCED)
         .msl(&msl::FILL_OUTLINE_PATTERN_INSTANCED)

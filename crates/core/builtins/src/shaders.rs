@@ -225,6 +225,10 @@ mod tests {
                 program.name,
             );
 
+            for define in program.variant_defines() {
+                assert!(program.defines.contains(&define), "{}: {define} is not one of its defines", program.name);
+            }
+
             let targets = target_defines(program);
             assert!(targets.len() >= 3, "{} has fewer than 3 shader targets", program.name);
             let (first_backend, first_defines) = &targets[0];

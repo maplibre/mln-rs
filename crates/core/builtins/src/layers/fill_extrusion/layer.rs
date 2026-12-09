@@ -97,10 +97,8 @@ use crate::layers::fill_extrusion::bucket::{
     FillExtrusionBinders, FillExtrusionBucket, FillExtrusionLayoutSpec, FillExtrusionLayoutVertex,
     FillExtrusionRoofVertex, FillExtrusionStaticVertex, FillExtrusionWallVertex, RoofStyle, wall_quad_paint,
 };
-use crate::layers::fill_extrusion::elevation::{ELEVATION_COLOR_DEFINE, reads_elevation};
-use crate::layers::fill_extrusion::programs::{
-    self, OCCLUSION_RESOLVE_DEFINE, PITCHED_ROOFS_DEFINE, WALL_OCCLUSION_DEFINE,
-};
+use crate::layers::fill_extrusion::elevation::reads_elevation;
+use crate::layers::fill_extrusion::programs;
 use crate::layers::fill_extrusion::ubo::{FillExtrusionDrawableUBO, FillExtrusionPropsUBO, FillExtrusionTilePropsUBO};
 use crate::layers::pattern::pattern_pixel_coord;
 use crate::layers::pattern_layout::PatternLayout;
@@ -187,7 +185,7 @@ pub(crate) struct ExtrusionTile {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Occludes {
     /// The walls near the ground: their draws are of the variants that
-    /// darken ([`WALL_OCCLUSION_DEFINE`]).
+    /// darken ([`programs::WALL_OCCLUSION`]).
     walls: bool,
     /// The ground near the walls in the map's frame, which keeps the layer
     /// from compositing.
@@ -456,13 +454,13 @@ impl ExtrusionShaders {
         let mut key = |program: &'static Program, wall_occlusion: bool| {
             let mut key = res.shader_key(program, uniforms, self.projection);
             if self.pitched {
-                key = key.with_define(PITCHED_ROOFS_DEFINE);
+                key = key.with_define(programs::PITCHED_ROOFS);
             }
             if self.by_elevation {
-                key = key.with_define(ELEVATION_COLOR_DEFINE);
+                key = key.with_define(programs::ELEVATION_COLOR);
             }
             if wall_occlusion {
-                key = key.with_define(WALL_OCCLUSION_DEFINE);
+                key = key.with_define(programs::WALL_OCCLUSION);
             }
             key
         };
@@ -480,7 +478,7 @@ fn ground_occlusion_keys(
     projection: ProjectionVariant,
 ) -> (ShaderKey, ShaderKey) {
     let occluded = res.shader_key(&programs::FILL_EXTRUSION_GROUND_OCCLUSION, uniforms, projection);
-    let resolve = occluded.with_define(OCCLUSION_RESOLVE_DEFINE);
+    let resolve = occluded.clone().with_define(programs::OCCLUSION_RESOLVE);
     (occluded, resolve)
 }
 

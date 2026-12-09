@@ -62,6 +62,10 @@ pub struct Program {
     /// its source tests, and no others, since a variant defines only these.
     /// At most [`PropertySet::CAPACITY`].
     pub properties: &'static [Property],
+    /// The defines a draw may add to its key ([`define`](Program::define)):
+    /// those of its [`Variants::Defined`] items, and those its sources test
+    /// alone. At most [`Define::CAPACITY`].
+    pub defines: &'static [&'static str],
     /// The text its shaders compile from, in each language it has.
     pub sources: Sources,
 }
@@ -469,6 +473,23 @@ pub const PIXEL_RATIO_DEFINE: &str = "DEVICE_PIXEL_RATIO";
 /// The start of the define that has a variant read the property named by the rest from its uniform.
 pub const UNIFORM_DEFINE_PREFIX: &str = "HAS_UNIFORM_u_";
 
+/// One of a program's [`defines`](Program::defines), which a draw adds to
+/// its key ([`ShaderKey::with_define`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Define {
+    name: &'static str,
+}
+
+impl Define {
+    /// The most defines a program declares.
+    pub const CAPACITY: usize = u8::BITS as usize;
+
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        self.name
+    }
+}
+
 impl Program {
     /// The location of the attribute `name`: its index in
     /// [`attributes`](Program::attributes), or in
@@ -506,6 +527,26 @@ impl Program {
         let vertex = self.attributes.iter().map(|attribute| (VertexStep::Vertex, attribute));
         let instance = self.instance_attributes.iter().map(|attribute| (VertexStep::Instance, attribute));
         vertex.chain(instance).enumerate().map(|(location, (step, attribute))| (location, step, attribute))
+    }
+
+    /// The define `name` of [`defines`](Program::defines). For a `const`,
+    /// whose build fails where the program doesn't declare it, as the call
+    /// does.
+    #[must_use]
+    pub const fn define(&self, name: &str) -> Define {
+        let mut index = 0;
+        while index < self.defines.len() && !same(self.defines[index], name) {
+            index += 1;
+        }
+        assert!(index < self.defines.len(), "the program declares no define of the name");
+        assert!(index < Define::CAPACITY, "the program declares more defines than a key holds");
+        Define { name: self.defines[index] }
+    }
+
+    /// The index of the define `name` in [`defines`](Program::defines).
+    #[must_use]
+    pub fn define_index(&self, name: &str) -> Option<usize> {
+        self.defines.iter().take(Define::CAPACITY).position(|&define| define == name)
     }
 
     /// The defines of the variants that read some of its buffers,
@@ -769,6 +810,7 @@ mod tests {
         instance_attributes: &[],
         textures: &[],
         properties: &[Property::new("opacity"), Property::new("elevation")],
+        defines: &["ELEVATION_COLOR"],
         sources: Sources::NONE,
     };
 
@@ -786,6 +828,7 @@ mod tests {
             instance_attributes: &[],
             textures: &[],
             properties: &[],
+            defines: &["ELEVATION_COLOR", "WALL_OCCLUSION"],
             sources,
         };
         assert_eq!(program.variant_defines(), ["ELEVATION_COLOR", "WALL_OCCLUSION"]);

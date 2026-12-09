@@ -27,7 +27,7 @@ use mln_gfx::gpu::{
     VertexBufferLayout, VertexStep,
 };
 use mln_gfx::shaders::bindings::{BUFFER_IDS, BlockBinding, MAX_TEXTURES, PerTexture, TextureSlot, VerticesBinding};
-use mln_gfx::shaders::program::Program;
+use mln_gfx::shaders::program::{Define, Program};
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::texture2d::SamplerState;
 use mln_style::hash::HashMap;
@@ -859,19 +859,10 @@ impl DrawObjects {
     /// Toggles `define` on the mesh's shader key, keeping the same program and
     /// attributes. Invalidates cached pipelines, geometry, and bindings only
     /// when the define's presence changes.
-    pub(crate) fn set_shader_define(&mut self, define: &str, enabled: bool) {
-        let has = self.shader.defines().iter().any(|existing| existing == define);
-        if has == enabled {
+    pub(crate) fn set_shader_define(&mut self, define: Define, enabled: bool) {
+        if !self.shader.set_define(define, enabled) {
             return;
         }
-        self.shader = if enabled {
-            self.shader.with_define(define)
-        } else {
-            ShaderKey::new(
-                self.shader.program(),
-                self.shader.defines().iter().filter(|existing| existing.as_str() != define).cloned(),
-            )
-        };
         self.shader_id = None;
         self.pipelines.clear();
         self.geometry = None;
@@ -1097,7 +1088,7 @@ impl Mesh {
     }
 
     /// See `DrawObjects::set_shader_define`.
-    pub fn set_shader_define(&self, res: &mut Resources<'_>, define: &str, enabled: bool) {
+    pub fn set_shader_define(&self, res: &mut Resources<'_>, define: Define, enabled: bool) {
         if let Some(objects) = res.context.mesh_mut(self) {
             objects.set_shader_define(define, enabled);
         }

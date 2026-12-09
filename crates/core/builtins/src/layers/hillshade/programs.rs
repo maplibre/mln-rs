@@ -23,6 +23,7 @@ pub static HILLSHADE: Program = Program {
     instance_attributes: &[],
     textures: &[IMAGE],
     properties: &[],
+    defines: &[],
     sources: Sources::NONE
         .wgsl(&wgsl::HILLSHADE)
         .msl(&msl::HILLSHADE)
@@ -43,6 +44,7 @@ pub static HILLSHADE_PREPARE: Program = Program {
     instance_attributes: &[],
     textures: &[IMAGE],
     properties: &[],
+    defines: &[],
     sources: Sources::NONE
         .wgsl(&wgsl::HILLSHADE_PREPARE)
         .msl(&msl::HILLSHADE_PREPARE)

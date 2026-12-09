@@ -70,6 +70,7 @@ pub static SYMBOL_ICON: Program = Program {
     instance_attributes: &[],
     textures: &[SYMBOL_TEXTURE, ProgramTexture::UNUSED, GROUND_DEPTH],
     properties: &[Property::new("opacity")],
+    defines: &[],
     sources: Sources::NONE
         .wgsl(&wgsl::SYMBOL_ICON)
         .msl(&msl::SYMBOL_ICON)
@@ -100,6 +101,7 @@ pub static SYMBOL_SDF: Program = Program {
     instance_attributes: &[],
     textures: &[SYMBOL_TEXTURE, ProgramTexture::UNUSED, GROUND_DEPTH],
     properties: SYMBOL_SDF_PROPERTIES,
+    defines: &[],
     sources: Sources::NONE
         .wgsl(&wgsl::SYMBOL_SDF)
         .msl(&msl::SYMBOL_SDF)
@@ -129,6 +131,7 @@ pub static SYMBOL_TEXT_AND_ICON: Program = Program {
     instance_attributes: &[],
     textures: &[SYMBOL_TEXTURE, ProgramTexture::new("texture_icon", Stages::Fragment), GROUND_DEPTH],
     properties: SYMBOL_SDF_PROPERTIES,
+    defines: &[],
     sources: Sources::NONE
         .wgsl(&wgsl::SYMBOL_TEXT_AND_ICON)
         .msl(&msl::SYMBOL_TEXT_AND_ICON)

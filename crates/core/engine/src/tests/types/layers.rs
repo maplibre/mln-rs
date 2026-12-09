@@ -109,6 +109,7 @@ static TEST: Program = Program {
     instance_attributes: &[],
     textures: &[],
     properties: &[],
+    defines: &[],
     sources: Sources::NONE.wgsl(&TEST_WGSL),
 };
 
@@ -589,7 +590,7 @@ impl<S: TestDemStyle> Layer for TestDem<S> {
 /// that a test tells the shaders of its layers apart.
 fn background_shader(res: &mut Resources<'_>, base: &RenderLayerBase, projection: ProjectionVariant) -> ShaderKey {
     let key = res.shader_key(&TEST, Uniforms::default(), projection);
-    key.with_define(&format!("LAYER_{}", base.style.base().id))
+    key.with_named_define(&format!("LAYER_{}", base.style.base().id), "").expect("a layer id that names a define")
 }
 
 /// The tests' render half of the background layer type: the tiles that
