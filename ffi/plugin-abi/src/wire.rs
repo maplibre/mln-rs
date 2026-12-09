@@ -1221,7 +1221,7 @@ pub fn decode_expr_eval_req_borrowed<'a, R>(
         }
         Ok(f(ExprEvalMeta { overload_index, camera, tile }, &stack_args[..arg_len]))
     } else {
-        let mut heap_args = Vec::with_capacity(arg_len.min(r.rest().len()));
+        let mut heap_args = Vec::with_capacity(arg_len);
         for _ in 0..arg_len {
             let Some(arg) = WireExprArgRef::read(&mut r) else {
                 return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));
@@ -1389,7 +1389,7 @@ pub fn decode_draws_push_borrowed<'p, R>(
         }
         Ok(f(target_handle, mesh_handle, tile, options, &stack_slices[..block_count]))
     } else {
-        let mut slices = Vec::with_capacity(block_count.min(r.rest().len()));
+        let mut slices = Vec::with_capacity(block_count);
         for _ in 0..block_count {
             let Some(len) = u32::read(&mut r) else {
                 return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));

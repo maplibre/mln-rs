@@ -1094,7 +1094,7 @@ impl View {
 
         let offset = offset0 + (offset1 - offset0) * t;
         let center = self.center_coordinate();
-        let factor = f64::from(1i32.wrapping_shl(u32::from(at_zoom)));
+        let factor = 2f64.powi(i32::from(at_zoom));
         let scale = self.params.scale;
         TileCoordinate {
             p: Point::new((center.x + offset.x) / scale * factor, (center.y + offset.y) / scale * factor),

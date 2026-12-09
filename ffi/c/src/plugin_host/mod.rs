@@ -23,7 +23,7 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::ops::Deref;
 use std::any::Any;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Weak};
 
 use mln_engine::MapMode;
@@ -53,7 +53,7 @@ use mln_style::time::Instant;
 use mln_style::types::TranslateAnchorType;
 use parking_lot::Mutex;
 
-use crate::callback::UserData;
+use crate::callback::{Ownership, UserData};
 use crate::error::Error;
 use crate::generated::types::{
     MLN_STATUS_ALREADY_EXISTS, MLN_STATUS_BUSY, MLN_STATUS_CANCELLED, MLN_STATUS_INVALID_ARGUMENT,
@@ -318,14 +318,14 @@ pub(crate) enum GuestTarget {
         invoke: NativeInvokeFn,
         user_data: UserData,
         release_user_data: raw::UserDataReleaseFn,
-        accepted: AtomicBool,
+        ownership: Ownership,
     },
     #[cfg(target_family = "wasm")]
     Wasm {
         instance_id: u32,
         registration_id: u64,
         guard: Arc<web::WasmInstanceGuard>,
-        accepted: AtomicBool,
+        ownership: Ownership,
         send_release: bool,
     },
 }
@@ -333,9 +333,9 @@ pub(crate) enum GuestTarget {
 impl GuestTarget {
     pub(crate) fn accept(&self) {
         match self {
-            Self::Native { accepted, .. } => accepted.store(true, Ordering::Release),
+            Self::Native { ownership, .. } => ownership.accept(),
             #[cfg(target_family = "wasm")]
-            Self::Wasm { accepted, .. } => accepted.store(true, Ordering::Release),
+            Self::Wasm { ownership, .. } => ownership.accept(),
         }
     }
 
@@ -510,8 +510,8 @@ impl Drop for GuestTarget {
             return;
         }
         match self {
-            Self::Native { user_data, release_user_data, accepted, .. } => {
-                if *accepted.get_mut()
+            Self::Native { user_data, release_user_data, ownership, .. } => {
+                if ownership.is_owned()
                     && let Some(release) = *release_user_data
                 {
                     crate::export::catch_and_log(|| {
@@ -522,8 +522,8 @@ impl Drop for GuestTarget {
                 }
             }
             #[cfg(target_family = "wasm")]
-            Self::Wasm { instance_id, registration_id, guard, accepted, send_release } => {
-                if *accepted.get_mut() && *send_release {
+            Self::Wasm { instance_id, registration_id, guard, ownership, send_release } => {
+                if ownership.is_owned() && *send_release {
                     crate::export::catch_and_log(|| {
                         let _scope = CallScope::enter();
                         let _guard = ActiveWasmGuard::push(Arc::clone(guard));
@@ -562,7 +562,7 @@ pub(crate) fn parse_registration_target(
                 instance_id,
                 registration_id,
                 guard,
-                accepted: AtomicBool::new(false),
+                ownership: Ownership::default(),
                 send_release: send_release_on_wasm,
             }))
         }
@@ -605,7 +605,7 @@ pub(crate) fn parse_registration_target(
                 invoke,
                 user_data: UserData::new(cb.user_data),
                 release_user_data: cb.release_user_data,
-                accepted: AtomicBool::new(false),
+                ownership: Ownership::default(),
             }))
         }
     }
@@ -1036,30 +1036,17 @@ pub(crate) fn instant_to_ns(instant: Instant) -> i64 {
 }
 
 fn canonical_tile_id(z: u32, x: u32, y: u32) -> Result<CanonicalTileID, Error> {
-    if z > 32 {
-        return Err(Error::invalid_argument(format!("tile_id.canonical_z {z} exceeds maximum 32")));
-    }
-    let extent = 1u64 << z;
-    if u64::from(x) >= extent || u64::from(y) >= extent {
-        return Err(Error::invalid_argument(format!(
-            "tile_id coordinates ({x}, {y}) out of range for canonical_z {z}"
-        )));
-    }
-    Ok(CanonicalTileID::new(z as u8, x, y))
+    let z =
+        u8::try_from(z).map_err(|_| Error::invalid_argument(format!("tile_id.canonical_z {z} exceeds maximum 32")))?;
+    Ok(CanonicalTileID::try_new(z, x, y)?)
 }
 
 pub(crate) fn overscaled_tile_id(id: WireTileId) -> Result<OverscaledTileID, Error> {
     let canonical = canonical_tile_id(id.canonical_z, id.canonical_x, id.canonical_y)?;
     let overscaled_z =
         u8::try_from(id.overscaled_z).map_err(|_| Error::invalid_argument("tile_id.overscaled_z out of range"))?;
-    if overscaled_z < canonical.z {
-        return Err(Error::invalid_argument(format!(
-            "tile_id.overscaled_z {overscaled_z} must be >= canonical_z {}",
-            canonical.z
-        )));
-    }
     let wrap = i16::try_from(id.wrap).map_err(|_| Error::invalid_argument("tile_id.wrap out of range"))?;
-    Ok(OverscaledTileID::new(overscaled_z, wrap, canonical))
+    Ok(OverscaledTileID::try_new(overscaled_z, wrap, canonical)?)
 }
 
 pub(crate) fn unwrapped_tile_id(id: WireTileId) -> Result<UnwrappedTileID, Error> {

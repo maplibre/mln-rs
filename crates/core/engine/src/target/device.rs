@@ -785,8 +785,8 @@ impl Device {
     }
 
     /// Why the device was lost, once it is: the failure of the sessions that
-    /// render on it. Metal and OpenGL devices, and a browser's WebGPU device,
-    /// never report one.
+    /// render on it. OpenGL devices and a browser's WebGPU device never
+    /// report one.
     #[doc(hidden)]
     #[must_use]
     pub fn lost(&self) -> Option<Error> {
@@ -797,6 +797,8 @@ impl Device {
             Device::Vulkan(ref device) => device.lost().map(|message| Error::target_lost(message.to_owned())),
             #[cfg(has_d3d12)]
             Device::D3d12(ref device) => device.removed_reason().map(Error::target_lost),
+            #[cfg(has_metal)]
+            Device::Metal(ref device) => device.lost().map(|message| Error::target_lost(message.to_owned())),
             _ => None,
         }
     }

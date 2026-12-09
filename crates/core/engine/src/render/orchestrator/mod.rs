@@ -5,7 +5,7 @@ mod draws;
 mod query;
 mod style;
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use mln_style::collections::VecSet;
@@ -21,6 +21,7 @@ pub(crate) use self::draws::step_opaque_cutoff;
 use crate::camera::View;
 use crate::draw::draws::SingleDraw;
 use crate::draw::projection::TileProjections;
+use crate::draw::store::TextureKey;
 use crate::exec::pool::{Pool, TaskGroup};
 use crate::image::image_store::ImageStore;
 use crate::layer::layer_drawing::ChangedBuckets;
@@ -30,8 +31,9 @@ use crate::placement::Placements;
 use crate::render::events::RendererEvent;
 use crate::render::frame::Frame;
 use crate::render::globe::depth_pass::GlobeDepthPass;
+use crate::render::paint_parameters::DrawFrameEpochs;
 use crate::render::shared_targets::{Routing, SharedTargets};
-use crate::render::terrain::{DrapeStacks, RenderTerrain};
+use crate::render::terrain::{DrapeStacks, RenderTerrain, TerrainElevation};
 use crate::render::tile::{FoundTile, TileContent};
 use crate::render::update_parameters::{HostExpressionEpochs, StillImageId, UpdateParameters};
 use crate::source::render_source::RenderSource;
@@ -51,6 +53,18 @@ const JOBS_PER_THREAD: usize = 2;
 /// The jobs in flight on a pool without threads, whose host runs them
 /// between its own work.
 const JOBS_WITHOUT_THREADS: usize = 8;
+
+/// Snapshot of the previous frame's draw-wide inputs, used to advance
+/// [`DrawFrameEpochs`] once per frame rather than per layer.
+pub(super) struct DrawFrameState {
+    pub(super) view: View,
+    pub(super) pixel_ratio_bits: u32,
+    pub(super) renderable_size: mln_gfx::Size,
+    pub(super) camera_moving: bool,
+    pub(super) terrain: bool,
+    pub(super) composites_with_frame_depth: bool,
+    pub(super) ground: Option<(Weak<TerrainElevation>, Option<TextureKey>)>,
+}
 
 pub(crate) struct RenderOrchestrator {
     registry: Arc<Registry>,
@@ -127,6 +141,10 @@ pub(crate) struct RenderOrchestrator {
     /// The storage of the last drawn frame's tile projections, which the
     /// next frame's transform takes.
     tile_projections: TileProjections,
+    /// Frame-wide epochs and previous frame snapshot for retaining unchanged
+    /// layer draws across frames.
+    draw_epochs: DrawFrameEpochs,
+    draw_frame_state: Option<DrawFrameState>,
 
     /// Last, so that they drop after the fields above: the render sources'
     /// tiles free their data on the thread pool (`drop_on_workers`).
@@ -139,6 +157,13 @@ impl RenderOrchestrator {
     /// next frame.
     pub(crate) fn recycle_tile_projections(&mut self, frame: Frame) {
         self.tile_projections = frame.transform.tile_projections.recycle();
+    }
+
+    /// Forces every layer to rebuild its draws on the next frame, e.g. after a
+    /// failed frame submission.
+    pub(crate) fn invalidate_layer_draws(&mut self) {
+        self.draw_epochs.base = self.draw_epochs.base.wrapping_add(1);
+        self.draw_frame_state = None;
     }
 
     /// An orchestrator whose background work runs in a group of its own on
@@ -195,6 +220,8 @@ impl RenderOrchestrator {
             filtered_layers_for_source: Vec::new(),
             layers_by_source: Vec::new(),
             tile_projections: TileProjections::default(),
+            draw_epochs: DrawFrameEpochs::default(),
+            draw_frame_state: None,
             _wait_for_thread_pool: WaitOnDrop(thread_pool.clone()),
             _wait_for_drops: WaitOnDrop(drops.clone()),
             thread_pool,
@@ -278,6 +305,7 @@ impl RenderOrchestrator {
         // The drapes' keys don't tell what the style's images draw.
         if !(image_diff.added.is_empty() && image_diff.removed.is_empty() && image_diff.changed.is_empty()) {
             self.terrain.redraw_drapes();
+            self.draw_epochs.images = self.draw_epochs.images.wrapping_add(1);
         }
 
         let render_layers_remade = self.apply_layer_changes(&layer_changes, &layers, &clock);

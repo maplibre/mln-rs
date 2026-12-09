@@ -149,6 +149,28 @@ fn a_pack_that_fits_no_page_takes_a_new_one_as_large_as_it_needs() {
     assert_eq!(pages.atlas.page_count(), 2);
 }
 
+/// An image too large for the largest page gets no position, like a missing
+/// image, and the images packed with it still get theirs.
+#[test]
+fn an_image_larger_than_the_largest_page_is_left_out() {
+    let mut pages = Pages::new();
+    let padding = 2 * u32::from(super::PADDING);
+    let widest = super::MAX_SIZE.width - padding;
+    let icons = ImageMap::from_iter(
+        [
+            image("widest", false, Size::new(widest, 1)),
+            image("too wide", false, Size::new(widest + 1, 1)),
+            image("far too wide", false, Size::new(70_000, 1)),
+            image_16("small"),
+        ]
+        .map(|image| (image.id.clone(), image)),
+    );
+    let page = pages.images(&icons, &ImageMap::new());
+    let mut packed: Vec<&str> = page.icons.keys().map(String::as_str).collect();
+    packed.sort_unstable();
+    assert_eq!(packed, ["small", "widest"]);
+}
+
 /// A revision is forgotten with its last lease, so packing it again packs
 /// and uploads it under a new bin.
 #[test]

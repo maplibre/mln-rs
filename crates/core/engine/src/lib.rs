@@ -52,6 +52,7 @@ pub use render::events::{
 pub use render::renderer::{DrawnFrame, RenderTimings, Renderer, UpdatedFrame};
 pub use render::update_parameters::{StillImageId, UpdateId, UpdateParameters};
 pub use render::update_slot::{Update, UpdateReader, UpdateSlot};
+pub use target::{AcquiredFrame, DiscardFrameError, ReleaseFrameError, RingPlan};
 
 /// What the expansions of the crate's macros and of `#[derive(Wire)]` name,
 /// so that a crate that invokes them needn't depend on it.

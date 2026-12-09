@@ -659,7 +659,11 @@ impl Encoder {
         orchestrator.upload_draws(gpu, parameters.context, draw_groups.count, cutoffs, clip_layer_depth);
         let (proj_state, transform) = (parameters.view, parameters.transform_params);
         parameters.clip_masks.update(gpu, parameters.context, proj_state.is_globe(), &draw_groups.clip_tiles, |tile| {
-            (transform.projection_data_for_tile(tile, false)).ubo()
+            crate::draw::projection::tile_projection_ubo_for_transform(
+                tile,
+                transform,
+                crate::draw::projection::TileTransform::NONE,
+            )
         });
         orchestrator.terrain().upload_drapes(gpu, &mut parameters);
         parameters.layer_composite.update(
@@ -699,10 +703,11 @@ impl Encoder {
         parameters.context.end_targets(submitted.is_ok());
         let error = parameters.context.device().take_failure().map(Error::failed);
         drop(parameters);
-        // A drape of a frame that failed may lack what failed: every drape
-        // draws again in the next frame.
+        // A drape or retained layer draw of a frame that failed may lack what
+        // failed: redraw every drape and rebuild layer draws in the next frame.
         if error.is_some() {
             orchestrator.terrain().redraw_drapes();
+            orchestrator.invalidate_layer_draws();
         }
 
         self.timings.layers = layers_updated - uploaded;

@@ -110,6 +110,24 @@ fn fast_moves_coalesce_crossings_without_replaying_suppressed_ones() {
     assert_eq!(probe.to(5.0, 300.0), Some((0.0, 0)));
 }
 
+/// Bearings and turns stay in their ranges, [0°, 360°) and [-180°, 180°),
+/// where rounding would put them at the excluded end.
+#[test]
+fn bearings_and_turns_stay_in_their_ranges() {
+    for (bearing, normalized) in [(0.0, 0.0), (370.0, 10.0), (-10.0, 350.0), (-1e-16, 0.0), (360.0, 0.0)] {
+        assert_eq!(normalize_bearing(bearing), normalized, "{bearing}");
+    }
+    for (from, to, turn) in [
+        (10.0, 20.0, 10.0),
+        (350.0, 10.0, 20.0),
+        (10.0, 350.0, -20.0),
+        (0.0, 180.0, -180.0),
+        (180.000_000_000_000_03, 0.0, -180.0),
+    ] {
+        assert_eq!(bearing_delta(from, to), turn, "{from} to {to}");
+    }
+}
+
 #[test]
 fn bearing_notches_lie_every_spacing_from_the_offset_within_one_turn() {
     // From -358°: 2°, 92°, 182° and 272°.

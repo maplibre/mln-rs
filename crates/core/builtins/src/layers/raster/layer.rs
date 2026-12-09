@@ -12,7 +12,7 @@
 
 use std::time::Duration;
 
-use mln_engine::draw::projection::{TileTransform, tile_projection};
+use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
 use mln_engine::draw::{
     Composite, Draws, Group, LayerFrame, Mesh, MeshDesc, Resources, Texture, Textures, Uniforms, VertexBinding,
 };
@@ -139,20 +139,20 @@ impl RenderRasterLayer {
     /// The block and the projection of a draw of `tile_id`, which fades as
     /// `fade` says.
     fn uniforms(tile_id: &UnwrappedTileID, fade: Fade, frame: &LayerFrame<'_>) -> (RasterDrawableUBO, ProjectionUBO) {
-        let projection = tile_projection(
+        let projection = tile_projection_ubo(
             tile_id,
             frame,
             TileTransform { pixel_aligned: !frame.camera_moving, ..TileTransform::NONE },
         );
         let drawable = RasterDrawableUBO {
-            matrix: projection.fallback_matrix.as_mat4().to_cols_array(),
+            matrix: projection.fallback_matrix,
             tl_parent: fade.tl_parent,
             scale_parent: fade.scale_parent,
             fade_t: fade.fade_t,
             fade_opacity: fade.opacity,
             ..Default::default()
         };
-        (drawable, projection.ubo())
+        (drawable, projection)
     }
 
     /// The texture of `image`, the image of the tile `parent` that a tile
@@ -304,6 +304,7 @@ impl Layer for RenderRasterLayer {
     type Input = RasterTiles;
     type Tile = ImageDraw;
     const TERRAIN: OnTerrain = OnTerrain::Drapes;
+    const RETAIN_DRAWS: bool = true;
 
     fn new(_values: &LayerValues<Raster>) -> Self {
         RenderRasterLayer { geometry: MaskedTileGeometry::new(), parent_textures: HashMap::default() }

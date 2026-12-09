@@ -1,5 +1,5 @@
 // Integer arithmetic wraps, as `CanonicalTileID`'s does (mln_style::tile_id),
-// and `UnwrappedTileID::new` narrows with `as` casts.
+// and `UnwrappedTileID::new` clamps.
 //
 // Ordering: the derived `Ord` compares fields in declaration order.
 
@@ -23,6 +23,17 @@ impl OverscaledTileID {
     pub fn new(overscaled_z: u8, wrap: i16, canonical: CanonicalTileID) -> Self {
         debug_assert!(overscaled_z >= canonical.z);
         OverscaledTileID { overscaled_z, wrap, canonical }
+    }
+
+    /// A tile whose `overscaled_z` is at least the canonical zoom.
+    pub fn try_new(overscaled_z: u8, wrap: i16, canonical: CanonicalTileID) -> Result<Self, mln_style::error::Error> {
+        if overscaled_z < canonical.z {
+            return Err(mln_style::error::Error::invalid_argument(format!(
+                "overscaled zoom {overscaled_z} must be at least canonical zoom {}",
+                canonical.z
+            )));
+        }
+        Ok(OverscaledTileID { overscaled_z, wrap, canonical })
     }
 
     #[must_use]
@@ -94,15 +105,11 @@ impl UnwrappedTileID {
     #[must_use]
     pub fn new(z: u8, x: i64, y: i64) -> Self {
         let dim = 1i64.wrapping_shl(u32::from(z));
-        let wrap = ((if x < 0 { x - dim + 1 } else { x }) / dim) as i16;
-        let canonical_x = (x - i64::from(wrap) * dim) as u32;
-        let canonical_y = if y < 0 {
-            0
-        } else {
-            let max = (1u64.wrapping_shl(u32::from(z)) as u32).wrapping_sub(1);
-            let y = y as u32;
-            if max < y { max } else { y }
-        };
+        // A column more world copies away than an `i16` counts lands in the
+        // farthest copy it counts.
+        let wrap = x.div_euclid(dim).clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16;
+        let canonical_x = x.rem_euclid(dim) as u32;
+        let canonical_y = y.clamp(0, dim - 1) as u32;
         UnwrappedTileID { wrap, canonical: CanonicalTileID::new(z, canonical_x, canonical_y) }
     }
 

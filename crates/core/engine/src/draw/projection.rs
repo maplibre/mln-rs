@@ -58,23 +58,62 @@ impl Default for TileTransform {
 /// transform once, for all of its layers.
 #[must_use]
 pub fn tile_projection(tile_id: &UnwrappedTileID, frame: &LayerFrame<'_>, transform: TileTransform) -> ProjectionData {
+    cached_tile_projection(tile_id, frame.view, frame.transform_params, transform, |entry| entry.data)
+}
+
+/// The shader block of [`tile_projection`] for `tile_id` in `frame`, with its
+/// geometry placed as `transform` says. Cached alongside [`ProjectionData`] so
+/// layers sharing a tile do not repeat the `f64` matrix multiply and casts.
+#[must_use]
+pub fn tile_projection_ubo(
+    tile_id: &UnwrappedTileID,
+    frame: &LayerFrame<'_>,
+    transform: TileTransform,
+) -> ProjectionUBO {
+    cached_tile_projection(tile_id, frame.view, frame.transform_params, transform, |entry| entry.ubo)
+}
+
+/// The shader block of `tile_id` for `transform_params` with no translation,
+/// using the same per-frame cache as [`tile_projection_ubo`].
+#[must_use]
+pub(crate) fn tile_projection_ubo_for_transform(
+    tile_id: &UnwrappedTileID,
+    transform_params: &TransformParameters,
+    transform: TileTransform,
+) -> ProjectionUBO {
+    cached_tile_projection(tile_id, &transform_params.view, transform_params, transform, |entry| entry.ubo)
+}
+
+fn cached_tile_projection<R>(
+    tile_id: &UnwrappedTileID,
+    view: &View,
+    transform_params: &TransformParameters,
+    transform: TileTransform,
+    project: impl FnOnce(&CachedProjection) -> R,
+) -> R {
     let make = || {
-        let matrix = tile_matrix(tile_id, frame.view, frame.transform_params, &transform);
-        let mut data = frame.view.projection_data_for_matrix(tile_id, &matrix);
-        let translate = RenderTile::tile_unit_translation(tile_id, transform.translate, transform.anchor, frame.view);
+        let matrix = tile_matrix(tile_id, view, transform_params, &transform);
+        let mut data = view.projection_data_for_matrix(tile_id, &matrix);
+        let translate = RenderTile::tile_unit_translation(tile_id, transform.translate, transform.anchor, view);
         data.translate = DVec2::new(f64::from(translate[0]), f64::from(translate[1]));
         // A draw's depth range keeps the layers apart, so the shader's depth
         // offset stays 0.
-        data
+        let ubo = data.ubo();
+        CachedProjection { data, ubo }
     };
-    frame.transform_params.tile_projections.get_or_make(tile_id, &transform, make)
+    transform_params.tile_projections.get_or_make(tile_id, &transform, make, project)
+}
+
+struct CachedProjection {
+    data: ProjectionData,
+    ubo: ProjectionUBO,
 }
 
 /// The tile projections that the layers of a frame's transform asked for,
 /// by tile and [`TileTransform`]. A transform's projection matrices and view
 /// don't change, so neither do they.
 #[derive(Default)]
-pub(crate) struct TileProjections(Mutex<HashMap<(UnwrappedTileID, TransformKey), ProjectionData>>);
+pub(crate) struct TileProjections(Mutex<HashMap<(UnwrappedTileID, TransformKey), CachedProjection>>);
 
 impl TileProjections {
     /// No projections, in the storage of `self`'s, for the transform of
@@ -85,15 +124,18 @@ impl TileProjections {
         TileProjections(Mutex::new(projections))
     }
 
-    /// The projection of `tile_id` placed as `transform` says, made by
-    /// `make` the first time it is asked for.
-    fn get_or_make(
+    /// Projects the cached entry for `tile_id` placed as `transform` says,
+    /// computing it with `make` the first time it is asked for.
+    fn get_or_make<R>(
         &self,
         tile_id: &UnwrappedTileID,
         transform: &TileTransform,
-        make: impl FnOnce() -> ProjectionData,
-    ) -> ProjectionData {
-        *self.0.lock().entry((*tile_id, TransformKey::of(transform))).or_insert_with(make)
+        make: impl FnOnce() -> CachedProjection,
+        project: impl FnOnce(&CachedProjection) -> R,
+    ) -> R {
+        let mut projections = self.0.lock();
+        let entry = projections.entry((*tile_id, TransformKey::of(transform))).or_insert_with(make);
+        project(entry)
     }
 }
 
@@ -108,10 +150,11 @@ struct TransformKey {
 
 impl TransformKey {
     fn of(transform: &TileTransform) -> TransformKey {
+        let has_translate = transform.translate[0] != 0.0 || transform.translate[1] != 0.0;
         TransformKey {
-            translate: transform.translate.map(f32::to_bits),
-            anchor: transform.anchor,
-            near_clipped: transform.near_clipped,
+            translate: if has_translate { transform.translate.map(f32::to_bits) } else { [0, 0] },
+            anchor: if has_translate { transform.anchor } else { TranslateAnchorType::Viewport },
+            near_clipped: !transform.pixel_aligned && transform.near_clipped,
             pixel_aligned: transform.pixel_aligned,
         }
     }
@@ -126,15 +169,23 @@ impl ProjectionData {
         // Mercator.
         let anchor = self.sphere_anchor;
         let plane = self.clipping_plane;
+        let (matrix, anchor_vec) = if anchor == DVec3::ZERO {
+            (cast_matrix(&self.main_matrix), [0.0, 0.0, 0.0, plane.w as f32])
+        } else {
+            (
+                cast_matrix(&(self.main_matrix * DMat4::from_translation(anchor))),
+                anchor.extend(anchor.dot(plane.truncate()) + plane.w).as_vec4().to_array(),
+            )
+        };
         ProjectionUBO {
-            matrix: cast_matrix(&(self.main_matrix * DMat4::from_translation(anchor))),
+            matrix,
             fallback_matrix: cast_matrix(&self.fallback_matrix),
             tile_mercator_coords: self.tile_mercator_coords.as_vec4().to_array(),
-            clipping_plane: self.clipping_plane.as_vec4().to_array(),
+            clipping_plane: plane.as_vec4().to_array(),
             projection_transition: self.projection_transition as f32,
             depth_offset: self.depth_offset as f32,
             translate: self.translate.as_vec2().to_array(),
-            anchor: anchor.extend(anchor.dot(plane.truncate()) + plane.w).as_vec4().to_array(),
+            anchor: anchor_vec,
             anchor_angles: self.sphere_anchor_angles.as_vec4().to_array(),
         }
     }
@@ -237,4 +288,62 @@ fn tile_matrix(
 /// `m` as the column-major `f32`s that a block's matrix holds.
 fn cast_matrix(m: &DMat4) -> [f32; 16] {
     m.as_mat4().to_cols_array()
+}
+
+#[cfg(test)]
+mod tests {
+    use mln_style::types::{ProjectionDefinition, ProjectionType};
+
+    use super::*;
+    use crate::camera::transform::Transform;
+    use crate::camera::{CameraOptions, ConstrainMode};
+
+    #[test]
+    fn tile_projection_ubo_matches_projection_data_and_canonicalizes_zero_translate() {
+        let mut transform = Transform::new(ConstrainMode::HeightOnly);
+        transform.resize(mln_style::size::Size::new(512, 512)).unwrap();
+        transform.jump_to(&CameraOptions {
+            center: Some(mln_style::geo::LatLng::new(37.77, -122.42).unwrap()),
+            zoom: Some(12.0),
+            bearing: Some(30.0),
+            pitch: Some(45.0),
+            ..Default::default()
+        });
+        let mercator = transform.view().clone();
+        transform.set_projection(ProjectionDefinition::new(ProjectionType::VerticalPerspective).into());
+        transform.jump_to(&CameraOptions { zoom: Some(2.0), ..Default::default() });
+        let globe = transform.view().clone();
+
+        for (view, tile) in [(mercator, UnwrappedTileID::new(12, 655, 1583)), (globe, UnwrappedTileID::new(2, 0, 1))] {
+            let params = TransformParameters::new(&view);
+            let none = tile_projection_ubo_for_transform(&tile, &params, TileTransform::NONE);
+            let zero_map = tile_projection_ubo_for_transform(
+                &tile,
+                &params,
+                TileTransform { translate: [-0.0, 0.0], anchor: TranslateAnchorType::Map, ..TileTransform::NONE },
+            );
+            assert_eq!(none, zero_map);
+            // Both zero-translate variants share one cache entry.
+            assert_eq!(params.tile_projections.0.lock().len(), 1);
+
+            // Matches uncached ProjectionData::ubo() directly.
+            let expected = params.projection_data_for_tile(&tile, false).ubo();
+            assert_eq!(none, expected);
+
+            // Non-zero translate with different anchors produces distinct UBOs.
+            let shifted_vp = tile_projection_ubo_for_transform(
+                &tile,
+                &params,
+                TileTransform { translate: [10.0, -5.0], anchor: TranslateAnchorType::Viewport, ..TileTransform::NONE },
+            );
+            let shifted_map = tile_projection_ubo_for_transform(
+                &tile,
+                &params,
+                TileTransform { translate: [10.0, -5.0], anchor: TranslateAnchorType::Map, ..TileTransform::NONE },
+            );
+            assert_ne!(shifted_vp, none);
+            assert_ne!(shifted_vp, shifted_map);
+            assert_eq!(params.tile_projections.0.lock().len(), 3);
+        }
+    }
 }

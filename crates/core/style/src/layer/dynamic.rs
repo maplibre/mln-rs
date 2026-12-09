@@ -619,6 +619,15 @@ impl DynamicStyleLayerType {
     }
 }
 
+/// Where a plugin resource URL comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, mln_wire::Wire)]
+pub enum UrlOrigin {
+    /// Written in the style, so it may name a local file.
+    Style,
+    /// Can come from tile feature data, so it can't name a local file.
+    TileData,
+}
+
 /// One dynamic property's style value (undefined, constant, or expression).
 #[derive(Clone, Debug, PartialEq, mln_wire::Wire)]
 pub enum DynamicPropertyValue {
@@ -672,21 +681,20 @@ impl DynamicPropertyValue {
         Ok(converted)
     }
 
-    /// Whether a string resource property's evaluated URL can originate from
-    /// untrusted tile feature data rather than style-authored literals.
+    /// Where a string resource property's evaluated URL can come from.
     ///
     /// A style expression that branches on feature properties (such as `match`
-    /// or `case`) is still style-trusted when every possible output is a
-    /// style-authored literal.
+    /// or `case`) is still [`UrlOrigin::Style`] when every possible output is
+    /// a style-authored literal.
     #[must_use]
-    pub fn url_from_tile_data(&self) -> bool {
+    pub fn url_origin(&self) -> UrlOrigin {
         let Self::String(PropertyValue::Expression(expression)) = self else {
-            return false;
+            return UrlOrigin::Style;
         };
         if expression.is_feature_constant() {
-            return false;
+            return UrlOrigin::Style;
         }
-        expression.possible_outputs().iter().any(Option::is_none)
+        if expression.possible_outputs().iter().any(Option::is_none) { UrlOrigin::TileData } else { UrlOrigin::Style }
     }
 
     #[must_use]
@@ -1997,6 +2005,24 @@ mod tests {
 
     fn eval_params(now: Instant) -> PropertyEvaluationParameters {
         PropertyEvaluationParameters { now: Some(now), ..PropertyEvaluationParameters::new(0.0) }
+    }
+
+    #[test]
+    fn a_string_property_says_where_its_url_comes_from() {
+        let desc = DynamicPropertyDesc {
+            data_driven: true,
+            ..prop("model", PropertyScope::Paint, DynamicDefault::String(""))
+        };
+        let functions = Arc::new(Functions::with_builtins());
+        let origin = |json: serde_json::Value| {
+            DynamicPropertyValue::convert(&desc, &Convertible::from(&json), &functions).unwrap().url_origin()
+        };
+        assert_eq!(origin(serde_json::json!(["get", "url"])), UrlOrigin::TileData);
+        assert_eq!(origin(serde_json::json!("car.glb")), UrlOrigin::Style);
+        assert_eq!(
+            origin(serde_json::json!(["match", ["get", "kind"], "car", "car.glb", "truck.glb"])),
+            UrlOrigin::Style
+        );
     }
 
     #[test]

@@ -19,26 +19,88 @@ pub(super) enum DragPlane {
     Center,
 }
 
+/// Counts gestures, so that an earlier gesture's momentum doesn't end a later
+/// gesture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct GestureSerial(u64);
+
+/// Where a gesture is in its life.
+#[derive(Clone, Copy, Debug, Default)]
+enum GestureStage {
+    #[default]
+    Idle,
+    /// Between its first `Begin` or `Update` and its `End` or `Cancel`.
+    Active {
+        /// The last cursor position and captured drag plane of a continuous
+        /// flat pan gesture.
+        pan_hold: Option<(ScreenCoordinate, DragPlane)>,
+    },
+    /// After its `End`, until its momentum ends.
+    Gliding,
+}
+
 /// The gesture that camera deltas and updates with a phase make.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct GestureState {
-    /// Between its first `Begin` or `Update` and its `End` or `Cancel`.
-    pub(super) active: bool,
-    /// Counts gestures, so that an earlier gesture's momentum doesn't end a
-    /// later gesture.
-    serial: u64,
+    serial: GestureSerial,
     /// The fields the gesture changed (`ZOOM`, `BEARING`, `PITCH`), which
     /// alone may settle.
     changed: u16,
     /// The altitude the gesture holds over terrain, once it took it
     /// (see `terrain`).
     pub(super) altitude: Option<f64>,
-    /// The last cursor position and captured drag plane of a continuous flat
-    /// pan gesture.
-    pub(super) pan_hold: Option<(ScreenCoordinate, DragPlane)>,
+    stage: GestureStage,
 }
 
 impl GestureState {
+    /// Whether the gesture runs, its momentum included.
+    pub(super) fn in_progress(&self) -> bool {
+        !matches!(self.stage, GestureStage::Idle)
+    }
+
+    pub(super) fn is_active(&self) -> bool {
+        matches!(self.stage, GestureStage::Active { .. })
+    }
+
+    pub(super) fn is_gliding(&self) -> bool {
+        matches!(self.stage, GestureStage::Gliding)
+    }
+
+    pub(super) fn pan_hold(&self) -> Option<(ScreenCoordinate, DragPlane)> {
+        match self.stage {
+            GestureStage::Active { pan_hold } => pan_hold,
+            GestureStage::Idle | GestureStage::Gliding => None,
+        }
+    }
+
+    /// Holds the pan of an active gesture.
+    pub(super) fn set_pan_hold(&mut self, hold: Option<(ScreenCoordinate, DragPlane)>) {
+        if let GestureStage::Active { pan_hold } = &mut self.stage {
+            *pan_hold = hold;
+        }
+    }
+
+    /// Starts the next gesture, in the stage the last one left.
+    fn next(&mut self) {
+        let stage = match self.stage {
+            GestureStage::Active { .. } => GestureStage::Active { pan_hold: None },
+            stage => stage,
+        };
+        *self = Self { serial: GestureSerial(self.serial.0.wrapping_add(1)), stage, ..Self::default() };
+    }
+
+    fn activate(&mut self) {
+        if !self.is_active() {
+            self.stage = GestureStage::Active { pan_hold: None };
+        }
+    }
+
+    fn glide(&mut self) {
+        if self.is_active() {
+            self.stage = GestureStage::Gliding;
+        }
+    }
+
     /// Records the fields a gesture's change moves.
     fn change(&mut self, parts: CameraParts) {
         self.changed |= (if parts.zoom { ZOOM } else { 0 })
@@ -127,7 +189,7 @@ impl Transform {
                 // The gesture ends as its momentum starts, rather than in
                 // `gesture_phase_after`, so that a momentum with nothing to
                 // move, which ends at once, ends it too.
-                self.gesture.active = false;
+                self.gesture.glide();
                 let serial = self.gesture.serial;
                 self.with_source(CameraChangeSource::Momentum, |transform| {
                     transform.start_momentum_now(&momentum, &delta.animation, Some(serial));
@@ -178,8 +240,8 @@ impl Transform {
     /// drag). The first phase after a gesture ended starts a new one, which
     /// an earlier gesture's momentum no longer ends.
     fn gesture_phase_before(&mut self, phase: GesturePhase) {
-        if phase != GesturePhase::None && (phase == GesturePhase::Begin || !self.gesture.active) {
-            self.gesture = GestureState { serial: self.gesture.serial.wrapping_add(1), ..GestureState::default() };
+        if phase != GesturePhase::None && (phase == GesturePhase::Begin || !self.gesture.is_active()) {
+            self.gesture.next();
             // A new gesture with the bearing free turns the globe from its own
             // start, even where the last one let go.
             if self.globe_drag_hold.as_ref().is_some_and(|hold| matches!(hold.grip, super::GlobeGrip::Trackball(_))) {
@@ -190,8 +252,7 @@ impl Transform {
             self.cancel_transitions();
         }
         if matches!(phase, GesturePhase::Begin | GesturePhase::Update) {
-            self.gesture.active = true;
-            self.gesture_in_progress = true;
+            self.gesture.activate();
         }
     }
 
@@ -204,20 +265,17 @@ impl Transform {
         if phase == GesturePhase::Cancel {
             self.cancel_transitions();
         }
-        if matches!(phase, GesturePhase::End | GesturePhase::Cancel) {
-            self.gesture.active = false;
-            if !momentum {
-                self.gesture_in_progress = false;
-                if self.come_to_rest() {
-                    // Coming to rest moves no part.
-                    let change = CameraChange {
-                        mode: CameraChangeMode::Immediate,
-                        source: CameraChangeSource::Gesture,
-                        parts: CameraParts::default(),
-                    };
-                    self.emit(TransformEvent::CameraWillChange(change));
-                    self.emit(TransformEvent::CameraDidChange(change));
-                }
+        if matches!(phase, GesturePhase::End | GesturePhase::Cancel) && !momentum {
+            self.gesture.stage = GestureStage::Idle;
+            if self.come_to_rest() {
+                // Coming to rest moves no part.
+                let change = CameraChange {
+                    mode: CameraChangeMode::Immediate,
+                    source: CameraChangeSource::Gesture,
+                    parts: CameraParts::default(),
+                };
+                self.emit(TransformEvent::CameraWillChange(change));
+                self.emit(TransformEvent::CameraDidChange(change));
             }
         }
     }
@@ -233,19 +291,19 @@ impl Transform {
 
     /// The end of a gesture's momentum ends the gesture, unless another
     /// gesture started since. The caller brings the camera to rest.
-    pub(super) fn end_gesture_momentum(&mut self, gesture: Option<u64>) {
-        if gesture == Some(self.gesture.serial) && !self.gesture.active {
-            self.gesture_in_progress = false;
+    pub(super) fn end_gesture_momentum(&mut self, gesture: Option<GestureSerial>) {
+        if gesture == Some(self.gesture.serial) && self.gesture.is_gliding() {
+            self.gesture.stage = GestureStage::Idle;
         }
     }
 
     #[cfg(test)]
     pub(crate) fn set_gesture_in_progress(&mut self, in_progress: bool) {
-        self.gesture_in_progress = in_progress;
+        self.gesture.stage = if in_progress { GestureStage::Gliding } else { GestureStage::Idle };
     }
 
     #[must_use]
     pub(crate) fn is_gesture_in_progress(&self) -> bool {
-        self.gesture_in_progress
+        self.gesture.in_progress()
     }
 }
