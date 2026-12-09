@@ -109,7 +109,10 @@ pub fn wrap(value: f64, min: f64, max: f64) -> f64 {
 
     let delta = max - min;
     let wrapped = min + (value - min) % delta; // `%` on floats is C fmod
-    if value < min { wrapped + delta } else { wrapped }
+    let wrapped = if value < min { wrapped + delta } else { wrapped };
+    // A value whole periods below `min` lands on `max`, as does one that the
+    // rounding of the sums takes there; either is `min` again.
+    if wrapped < max { wrapped } else { min }
 }
 
 #[cfg(test)]
@@ -128,6 +131,8 @@ mod tests {
             (-180.0, -180.0, 180.0, -180.0),
             (190.0, -180.0, 180.0, -170.0),
             (-190.0, -180.0, 180.0, 170.0),
+            (-540.0, -180.0, 180.0, -180.0),
+            (-1e-20, 0.0, 360.0, 0.0),
         ] {
             assert_eq!(wrap(value, min, max), wrapped, "wrap({value}, {min}, {max})");
         }

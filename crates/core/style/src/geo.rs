@@ -107,11 +107,12 @@ impl LatLng {
         self.lon = wrap(self.lon, -constants::LONGITUDE_MAX, constants::LONGITUDE_MAX);
     }
 
-    /// If the distance from start to end longitudes is between half and full
-    /// world, unwrap the start longitude to ensure the shortest path is taken.
+    /// If the distance from start to end longitudes is more than half a
+    /// world and at most a whole one, unwrap the start longitude to ensure
+    /// the shortest path is taken.
     pub fn unwrap_for_shortest_path(&mut self, end: &LatLng) {
         let delta = (end.lon - self.lon).abs();
-        if delta <= constants::LONGITUDE_MAX || delta >= constants::DEGREES_MAX {
+        if delta <= constants::LONGITUDE_MAX || delta > constants::DEGREES_MAX {
             return;
         }
         if self.lon > 0.0 && end.lon < 0.0 {
@@ -351,6 +352,25 @@ mod tests {
 
     fn ll(lat: f64, lon: f64) -> LatLng {
         LatLng::new(lat, lon).unwrap()
+    }
+
+    /// The start moves a turn when that brings it within half a turn of the
+    /// end, as with longitudes just under a turn apart, whose difference
+    /// rounds to a whole turn.
+    #[test]
+    fn the_shortest_path_starts_within_half_a_turn_of_its_end() {
+        for (start, end, unwrapped) in [
+            (10.0, 20.0, 10.0),
+            (170.0, -170.0, -190.0),
+            (-170.0, 170.0, 190.0),
+            (179.999_999_999_999_97, -180.0, -180.000_000_000_000_03),
+            (-180.0, 180.0, 180.0),
+            (-200.0, 200.0, -200.0),
+        ] {
+            let mut lat_lng = ll(0.0, start);
+            lat_lng.unwrap_for_shortest_path(&ll(0.0, end));
+            assert_eq!(lat_lng.longitude(), unwrapped, "{start} to {end}");
+        }
     }
 
     #[test]
