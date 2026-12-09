@@ -420,14 +420,16 @@ impl Strip<'_> {
     /// the buffer holds gets pairs of vertices along it where the distance
     /// starts over.
     fn advance(&mut self, mut from: Point<i16>, to: Point<i16>, normal: DVec2) {
-        while self.clip.is_none() && self.distance + distance(from, to) >= MAX_LINE_DISTANCE {
+        let mut length = distance(from, to);
+        while self.clip.is_none() && self.distance + length >= MAX_LINE_DISTANCE {
             // Just past half the range, where `add_pair` starts it over.
             let reset = toward(from, to, (MAX_LINE_DISTANCE / 2.0 - self.distance + 1.0).max(1.0));
             self.distance += distance(from, reset);
             self.add_pair(reset, normal, normal, 0.0, 0.0, VertexRound::Sharp);
             from = reset;
+            length = distance(from, to);
         }
-        self.distance += distance(from, to);
+        self.distance += length;
     }
 
     /// Adds the vertices of `corner` at `at`: those that end the segment
