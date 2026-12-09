@@ -319,10 +319,9 @@ fn a_layout_resource_key_from_tile_data_cant_name_a_local_file() {
 
     let mut wait = LayerResourceWait::default();
     let load_cx = LoadCx { file_source: Some(&file_source), inbox: &inbox };
-    let resolved = fixture.store.resolve(&wants, &mut wait, &registry, &load_cx);
+    let resolved =
+        fixture.store.resolve(&wants, &mut wait, &registry, &load_cx).expect("a refused key settles at once");
     fixture.settle();
-    let resolved = resolved.or_else(|| fixture.store.resolve(&wants, &mut wait, &registry, &load_cx));
-    let resolved = resolved.expect("a refused key settles at once");
 
     assert!(resolved.resources.get(&key).unwrap().is_none());
     assert!(!resolved.failed.contains(&key));
