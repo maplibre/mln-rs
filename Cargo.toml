@@ -660,9 +660,17 @@ opt-level = 2
 
 # Fat LTO with one codegen unit: smaller release binaries, for a longer
 # build. The browser build adds opt-level "s" (`mise run web:build`).
+#
+# A panic aborts the process instead of unwinding. Hosts link the C library
+# and plugins as static libraries, often beside other Rust libraries, and an
+# Apple binary's compact unwind table holds only three personality functions,
+# too few for each library's own copy of Rust's. Code that never unwinds lets
+# their packaging strip the unwind tables that name it. Tests and benchmarks
+# ignore this setting and unwind.
 [profile.release]
 lto = "fat"
 codegen-units = 1
+panic = "abort"
 
 # Debug builds, the tests' among them, compress and decompress tiles, the
 # offline database and PNGs through zlib-rs, which is many times slower

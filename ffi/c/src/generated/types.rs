@@ -4147,7 +4147,10 @@ pub type mln_log_event = u32;
  Threads:
  Runs on the thread that logged the message, or on a background thread for the
  severities that mln_log_set_async_severity_mask() selects. The callback can't
- call the library.
+ call the library. A MLN_LOG_EVENT_CRASH message, a panic in the library,
+ which a release build ends the process right after, runs on the thread that
+ panicked whatever the mask, but a handler's queue may not run it before the
+ process ends.
 
  Lifetimes:
  `message` stays valid until the callback returns.*/

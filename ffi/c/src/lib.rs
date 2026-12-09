@@ -111,7 +111,6 @@ pub fn extract_registry(handle: u64) -> Option<ExtractedRegistry> {
 /// `mln_c` reports it under (`mln_c::logging`).
 mod log_target {
     pub(crate) const GENERAL: &str = "mln_c::general";
-    pub(crate) const CRASH: &str = "mln_c::crash";
 }
 
 #[rustfmt::skip]
