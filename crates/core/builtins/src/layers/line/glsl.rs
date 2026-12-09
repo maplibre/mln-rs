@@ -160,7 +160,7 @@ void main() {
 
     // the distance over which the line edge fades out.
     // Retina devices need a smaller distance to avoid aliasing.
-    float ANTIALIASING = 1.0 / DEVICE_PIXEL_RATIO / 2.0;
+    float ANTIALIASING = 1.0 / paintParams.pixel_ratio / 2.0;
 
     vec2 a_extrude = vec2(a_data.xy) - 128.0;
     vec2 pos_normal = vec2(a_pos_normal);
@@ -261,7 +261,7 @@ void main() {
     // Calculate the antialiasing fade factor. This is either when fading in
     // the line in case of an offset line (v_width2.t) or when fading out
     // (v_width2.s)
-    float blur2 = (blur + 1.0 / DEVICE_PIXEL_RATIO) * v_gamma_scale;
+    float blur2 = (blur + 1.0 / paintParams.pixel_ratio) * v_gamma_scale;
     float alpha = clamp(min(dist - (v_width2.t - blur2), v_width2.s - dist) / blur2, 0.0, 1.0);
 
     fragColor = color * (alpha * opacity);
@@ -322,7 +322,7 @@ void main() {
 
     // the distance over which the line edge fades out.
     // Retina devices need a smaller distance to avoid aliasing.
-    float ANTIALIASING = 1.0 / DEVICE_PIXEL_RATIO / 2.0;
+    float ANTIALIASING = 1.0 / paintParams.pixel_ratio / 2.0;
 
     vec4 data = vec4(a_data);
     vec2 a_extrude = data.xy - 128.0;
@@ -417,7 +417,7 @@ void main() {
     // Calculate the antialiasing fade factor. This is either when fading in
     // the line in case of an offset line (v_width2.t) or when fading out
     // (v_width2.s)
-    float blur2 = (blur + 1.0 / DEVICE_PIXEL_RATIO) * v_gamma_scale;
+    float blur2 = (blur + 1.0 / paintParams.pixel_ratio) * v_gamma_scale;
     float alpha = clamp(min(dist - (v_width2.t - blur2), v_width2.s - dist) / blur2, 0.0, 1.0);
 
     vec4 color = texture(u_image, v_uv);
@@ -502,7 +502,7 @@ void main() {
 
     // the distance over which the line edge fades out.
     // Retina devices need a smaller distance to avoid aliasing.
-    float ANTIALIASING = 1.0 / DEVICE_PIXEL_RATIO / 2.0;
+    float ANTIALIASING = 1.0 / paintParams.pixel_ratio / 2.0;
     const float LINE_DISTANCE_SCALE = 2.0;
 
     vec4 data = vec4(a_data);
@@ -647,7 +647,7 @@ void main() {
     // Calculate the antialiasing fade factor. This is either when fading in
     // the line in case of an offset line (v_width2.y) or when fading out
     // (v_width2.x)
-    float blur2 = (blur + 1.0 / DEVICE_PIXEL_RATIO) * v_gamma_scale;
+    float blur2 = (blur + 1.0 / paintParams.pixel_ratio) * v_gamma_scale;
     float alpha = clamp(min(dist - (v_width2.y - blur2), v_width2.x - dist) / blur2, 0.0, 1.0);
 
     float y = 0.5 * v_normal.y + 0.5;
@@ -755,7 +755,7 @@ void main() {
 
     // the distance over which the line edge fades out.
     // Retina devices need a smaller distance to avoid aliasing.
-    float ANTIALIASING = 1.0 / DEVICE_PIXEL_RATIO / 2.0;
+    float ANTIALIASING = 1.0 / paintParams.pixel_ratio / 2.0;
     const float LINE_DISTANCE_SCALE = 2.0;
 
     vec4 data = vec4(a_data);
@@ -891,7 +891,7 @@ void main() {
 
     // Calculate the antialiasing fade factor. This is either when fading in the
     // line in case of an offset line (`v_width2.y`) or when fading out (`v_width2.x`)
-    float blur2 = (blur + 1.0 / DEVICE_PIXEL_RATIO) * v_gamma_scale;
+    float blur2 = (blur + 1.0 / paintParams.pixel_ratio) * v_gamma_scale;
 
     float sdfdist_a = texture(u_image, v_tex_a).a;
     float sdfdist_b = texture(u_image, v_tex_b).a;
@@ -979,7 +979,7 @@ void main() {
 
     // the distance over which the line edge fades out.
     // Retina devices need a smaller distance to avoid aliasing.
-    float ANTIALIASING = 1.0 / DEVICE_PIXEL_RATIO / 2.0;
+    float ANTIALIASING = 1.0 / paintParams.pixel_ratio / 2.0;
     const float LINE_DISTANCE_SCALE = 2.0;
 
     vec4 data = vec4(a_data);
@@ -1108,7 +1108,7 @@ void main() {
 
     // Calculate the antialiasing fade factor. This is either when fading in the
     // line in case of an offset line (`v_width2.y`) or when fading out (`v_width2.x`)
-    float blur2 = (blur + 1.0 / DEVICE_PIXEL_RATIO) * v_gamma_scale;
+    float blur2 = (blur + 1.0 / paintParams.pixel_ratio) * v_gamma_scale;
 
     float sdfdist_a = texture(u_image_dash, v_tex_a).a;
     float sdfdist_b = texture(u_image_dash, v_tex_b).a;

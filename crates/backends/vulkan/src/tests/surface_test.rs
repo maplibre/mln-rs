@@ -39,7 +39,6 @@ use mln_gfx::gpu::{
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::bindings::{BufferBinding, PROJECTION_ID};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
-use mln_gfx::shaders::program_parameters::ProgramParameters;
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::types::CompareFunction;
 use mln_gfx::{Error, FramePixels, RendererBackend as _, Rgba, Size};
@@ -201,8 +200,7 @@ impl Scene {
     fn new(backend: &mut Window) -> Scene {
         let gpu = backend.backend.gpu();
         let program = &BACKGROUND;
-        let parameters = ProgramParameters::new(1.0);
-        let key = program.variant_key(&parameters, [], ProjectionVariant::Mercator);
+        let key = program.variant_key([], ProjectionVariant::Mercator);
         let shader = gpu.create_shader(&key).expect("the shader");
         let location = program.location("pos") as u32;
         let layouts = [VertexBufferLayout {

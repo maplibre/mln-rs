@@ -109,9 +109,6 @@ pub(crate) struct RenderOrchestrator {
     longitude: f32,
     tile_cache_enabled: bool,
 
-    /// Whether the next update makes the render layers again, for new
-    /// shaders.
-    remake_render_layers: bool,
     filtered_layers_for_source: Vec<Arc<dyn ErasedEvaluatedLayer>>,
     /// The indexes in `layers` of each source's layers, by the source's
     /// place in `sources_by_id`, as the last update sorted them out.
@@ -216,7 +213,6 @@ impl RenderOrchestrator {
             background_layer_as_color,
             longitude: 0.0,
             tile_cache_enabled: true,
-            remake_render_layers: false,
             filtered_layers_for_source: Vec::new(),
             layers_by_source: Vec::new(),
             tile_projections: TileProjections::default(),
@@ -308,9 +304,9 @@ impl RenderOrchestrator {
             self.draw_epochs.images = self.draw_epochs.images.wrapping_add(1);
         }
 
-        let render_layers_remade = self.apply_layer_changes(&layer_changes, &layers, &clock);
+        self.apply_layer_changes(&layer_changes, &layers, &clock);
         let routers = self.registry.routers();
-        if !routers.is_empty() && (style_changed || render_layers_remade) {
+        if !routers.is_empty() && style_changed {
             self.routing = Routing::of(routers, style, &self.layer_indexes);
             // The frame's draws route only while the routing has routes.
             if self.routing.is_empty() {
@@ -319,7 +315,7 @@ impl RenderOrchestrator {
                 }
             }
         }
-        let constants_mask_changed = self.evaluate_layers(&layer_changes, render_layers_remade, &mut clock);
+        let constants_mask_changed = self.evaluate_layers(&layer_changes, &mut clock);
         self.apply_source_diff(&source_diff, update_parameters);
 
         // A still image fails at the first resource error, and nothing
@@ -464,18 +460,6 @@ impl RenderOrchestrator {
         self.tile_store.images_mut().clear();
         self.tile_store.glyphs().evict(&VecSet::new());
         self.terrain.clear_data(&mut self.events);
-    }
-
-    /// Drops what holds the renderer's shaders: the sky and globe depth
-    /// passes and the terrain's draws now, and the render layers in the next
-    /// update, which makes them again. The draws made after that use the
-    /// shaders the renderer has then. The sources keep their tiles, and the
-    /// tiles their layout.
-    pub(crate) fn release_shaders(&mut self) {
-        self.remake_render_layers = true;
-        self.sky_pass = crate::render::sky_pass::SkyPass::default();
-        self.globe_depth_pass = GlobeDepthPass::default();
-        self.terrain.release_shaders();
     }
 
     /// Drops every render layer, and the shared targets.

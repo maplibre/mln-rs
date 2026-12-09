@@ -64,7 +64,7 @@ fn a_shaders_table_is_the_same_from_each_of_its_pipelines() {
         let uniforms: Vec<String> =
             program.properties.iter().map(|property| format!("HAS_UNIFORM_u_{}", property.name)).collect();
         for &projection in projection_variants(program) {
-            let mut defines = vec!["DEVICE_PIXEL_RATIO=1.0".to_owned()];
+            let mut defines = Vec::new();
             if projection.is_globe() {
                 defines.push(GLOBE_DEFINE.to_owned());
             }

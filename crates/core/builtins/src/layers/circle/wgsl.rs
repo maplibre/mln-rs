@@ -8,9 +8,6 @@ macro_rules! circle_vertex {
         concat!(
             ground_visibility!(),
             r"
-// The key's DEVICE_PIXEL_RATIO, which the pipeline sets.
-override DEVICE_PIXEL_RATIO: f32 = 1.0;
-
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) extrude: vec2<f32>,
@@ -148,7 +145,7 @@ fn main(in: VertexInput) -> VertexOutput {
         position = vec4<f32>(position.x + delta.x, position.y + delta.y, position.z, position.w);
     }
 
-    let antialiasblur = 1.0 / max(DEVICE_PIXEL_RATIO * radius_with_stroke, 1e-6);
+    let antialiasblur = 1.0 / max(paintParams.pixel_ratio * radius_with_stroke, 1e-6);
 
     out.position = select(
         position,

@@ -378,28 +378,8 @@ impl RenderOrchestrator {
     }
 
     /// Makes, removes and restyles the render layers for the layers that
-    /// changed, and puts them in the style's order. Returns whether it made
-    /// every render layer again, for new shaders.
-    pub(super) fn apply_layer_changes(
-        &mut self,
-        layer_changes: &LayerChanges,
-        layers: &LayerList,
-        clock: &FrameClock,
-    ) -> bool {
-        // Make each render layer again from its layer, without the relayout
-        // that adding the layer would take.
-        let render_layers_remade = std::mem::take(&mut self.remake_render_layers);
-        if render_layers_remade {
-            for render_layer in &mut self.layers {
-                let style = Arc::clone(&render_layer.base().style);
-                let Some(mut new_layer) = create_render_layer(&self.registry, &style) else {
-                    continue;
-                };
-                new_layer.transition(&clock.added_layer_transition);
-                *render_layer = new_layer;
-            }
-        }
-
+    /// changed, and puts them in the style's order.
+    pub(super) fn apply_layer_changes(&mut self, layer_changes: &LayerChanges, layers: &LayerList, clock: &FrameClock) {
         if layer_changes.order_changed {
             let mut by_id: HashMap<String, Box<dyn RenderLayer>> =
                 self.layers.drain(..).map(|layer| (layer.id().to_owned(), layer)).collect();
@@ -434,10 +414,9 @@ impl RenderOrchestrator {
             }
         }
 
-        if render_layers_remade || layer_changes.order_changed || !layer_changes.is_empty() {
+        if layer_changes.order_changed || !layer_changes.is_empty() {
             self.tile_store.glyphs().evict(&layer::font_stacks(layers.iter().map(Layer::style)));
         }
-        render_layers_remade
     }
 
     /// Transitions and evaluates the layers whose values may have changed:
@@ -446,17 +425,12 @@ impl RenderOrchestrator {
     /// and the visible ones that asked for another frame or reached their
     /// scheduled repaint time. Returns the ids of the layers whose evaluated
     /// constants changed, which lays their sources out again.
-    pub(super) fn evaluate_layers(
-        &mut self,
-        layer_changes: &LayerChanges,
-        render_layers_remade: bool,
-        clock: &mut FrameClock,
-    ) -> VecSet<String> {
+    pub(super) fn evaluate_layers(&mut self, layer_changes: &LayerChanges, clock: &mut FrameClock) -> VecSet<String> {
         let zoom = self.zoom_history.last_zoom;
         let mut constants_mask_changed: VecSet<String> = VecSet::new();
         for layer in &mut self.layers {
-            let layer_added_or_changed = render_layers_remade
-                || layer_changes.get(layer.id()).is_some_and(|change| change != LayerChange::Removed);
+            let layer_added_or_changed =
+                layer_changes.get(layer.id()).is_some_and(|change| change != LayerChange::Removed);
             clock.evaluation.layer_changed = layer_added_or_changed;
             clock.evaluation.has_crossfade = layer.has_crossfade();
 

@@ -77,7 +77,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     // the distance over which the line edge fades out.
     // Retina devices need a smaller distance to avoid aliasing.
-    const float ANTIALIASING = 1.0 / DEVICE_PIXEL_RATIO / 2.0;
+    const float ANTIALIASING = 1.0 / paintParams.pixel_ratio / 2.0;
     const float LINE_DISTANCE_SCALE = 2.0;
 
     const float2 a_extrude = float2(vertx.data.xy) - 128.0;
@@ -190,7 +190,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 
     // Calculate the antialiasing fade factor. This is either when fading in the
     // line in case of an offset line (`v_width2.y`) or when fading out (`v_width2.x`)
-    const float blur2 = (blur + 1.0 / DEVICE_PIXEL_RATIO) * in.gamma_scale;
+    const float blur2 = (blur + 1.0 / paintParams.pixel_ratio) * in.gamma_scale;
 
     const float sdfdist_a = image_dash.sample(image_dash_sampler, in.tex_a).a;
     const float sdfdist_b = image_dash.sample(image_dash_sampler, in.tex_b).a;
@@ -265,7 +265,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     // the distance over which the line edge fades out.
     // Retina devices need a smaller distance to avoid aliasing.
-    const float ANTIALIASING = 1.0 / DEVICE_PIXEL_RATIO / 2.0;
+    const float ANTIALIASING = 1.0 / paintParams.pixel_ratio / 2.0;
 
     const float2 a_extrude = float2(vertx.data.xy) - 128.0;
     // Along the row of the tile's color ramp that covers the clipped line.
@@ -346,7 +346,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 
     // Calculate the antialiasing fade factor. This is either when fading in the
     // line in case of an offset line (v_width2.y) or when fading out (v_width2.x)
-    const float blur2 = (blur + 1.0 / DEVICE_PIXEL_RATIO) * in.gamma_scale;
+    const float blur2 = (blur + 1.0 / paintParams.pixel_ratio) * in.gamma_scale;
     const float alpha = clamp(min(dist - (in.width2.y - blur2), in.width2.x - dist) / blur2, 0.0, 1.0);
 
     const float4 color = image.sample(image_sampler, in.uv);
@@ -420,7 +420,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     // the distance over which the line edge fades out.
     // Retina devices need a smaller distance to avoid aliasing.
-    const float ANTIALIASING = 1.0 / DEVICE_PIXEL_RATIO / 2.0;
+    const float ANTIALIASING = 1.0 / paintParams.pixel_ratio / 2.0;
     const float LINE_DISTANCE_SCALE = 2.0;
 
     const float2 a_extrude = float2(vertx.data.xy) - 128.0;
@@ -551,7 +551,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     // Calculate the antialiasing fade factor. This is either when fading in
     // the line in case of an offset line (in.width2.y) or when fading out
     // (in.width2.x)
-    const float blur2 = (blur + 1.0 / DEVICE_PIXEL_RATIO) * in.gamma_scale;
+    const float blur2 = (blur + 1.0 / paintParams.pixel_ratio) * in.gamma_scale;
     const float alpha = clamp(min(dist - (in.width2.y - blur2), in.width2.x - dist) / blur2, 0.0, 1.0);
 
     const float y = 0.5 * in.normal.y + 0.5;
@@ -648,7 +648,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     // the distance over which the line edge fades out.
     // Retina devices need a smaller distance to avoid aliasing.
-    const float ANTIALIASING = 1.0 / DEVICE_PIXEL_RATIO / 2.0;
+    const float ANTIALIASING = 1.0 / paintParams.pixel_ratio / 2.0;
     const float LINE_DISTANCE_SCALE = 2.0;
 
     const float2 a_extrude = float2(vertx.data.xy) - 128.0;
@@ -768,7 +768,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 
     // Calculate the antialiasing fade factor. This is either when fading in the
     // line in case of an offset line (`v_width2.y`) or when fading out (`v_width2.x`)
-    const float blur2 = (blur + 1.0 / DEVICE_PIXEL_RATIO) * in.gamma_scale;
+    const float blur2 = (blur + 1.0 / paintParams.pixel_ratio) * in.gamma_scale;
 
     const float sdfdist_a = image.sample(image_sampler, in.tex_a).a;
     const float sdfdist_b = image.sample(image_sampler, in.tex_b).a;
@@ -839,7 +839,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     // the distance over which the line edge fades out.
     // Retina devices need a smaller distance to avoid aliasing.
-    const float ANTIALIASING = 1.0 / DEVICE_PIXEL_RATIO / 2.0;
+    const float ANTIALIASING = 1.0 / paintParams.pixel_ratio / 2.0;
 
     const float2 a_extrude = float2(vertx.data.xy) - 128.0;
     const float2 pos = floor(float2(vertx.pos_normal) * 0.5);
@@ -927,7 +927,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 
     // Calculate the antialiasing fade factor. This is either when fading in the
     // line in case of an offset line (v_width2.y) or when fading out (v_width2.x)
-    const float blur2 = (blur + 1.0 / DEVICE_PIXEL_RATIO) * in.gamma_scale;
+    const float blur2 = (blur + 1.0 / paintParams.pixel_ratio) * in.gamma_scale;
     const float alpha = clamp(min(dist - (in.width2.y - blur2), in.width2.x - dist) / blur2, 0.0, 1.0);
 
     return half4(color * (alpha * opacity));

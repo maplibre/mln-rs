@@ -230,11 +230,9 @@ impl RenderTerrain {
 
     /// Makes the surface's shader on `gpu` in `context` for the update of
     /// `parameters`, before [`update`], if its style has terrain. A backend
-    /// that fails to make it draws no terrain until the shaders are made
-    /// again ([`release_shaders`]).
+    /// that fails to make it draws no terrain.
     ///
     /// [`update`]: Self::update
-    /// [`release_shaders`]: Self::release_shaders
     pub(crate) fn make_shader(&mut self, gpu: &mut dyn Gpu, context: &mut Context, parameters: &UpdateParameters) {
         if parameters.style.terrain().is_some() && parameters.mode != MapMode::Tile {
             self.draws.shaders(gpu, context, &parameters.view);
@@ -497,16 +495,6 @@ impl RenderTerrain {
             events.push(RendererEvent::TerrainElevation(None));
         }
         *self = RenderTerrain::default();
-    }
-
-    /// Drops the draws and the drapes, which hold the renderer's shaders,
-    /// and the DEM textures; the next frame makes them again.
-    pub(crate) fn release_shaders(&mut self) {
-        self.drapes = Drapes::default();
-        self.draws = TerrainDraws::default();
-        self.dem_textures = DemTextures::default();
-        self.dems = None;
-        self.ground_depth.clear();
     }
 }
 

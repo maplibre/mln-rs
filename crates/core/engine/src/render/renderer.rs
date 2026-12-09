@@ -128,10 +128,6 @@ struct Encoder {
     /// What layers drawn as a whole draw into and composite with, between
     /// frames.
     layer_composite: LayerComposite,
-    /// Whether the context's shaders and pipelines are of an earlier pixel
-    /// ratio, which the next update's render layers no
-    /// longer draw with.
-    shaders_replaced: bool,
     render_state: RenderState,
     /// Where the last frame drew the map.
     frame_projection: Option<FrameProjection>,
@@ -220,11 +216,10 @@ impl Renderer {
                 pool,
             ),
             encoder: Encoder {
-                context: Context::new(*gpu.caps(), pixel_ratio),
+                context: Context::new(*gpu.caps()),
                 pixel_ratio,
                 clip_masks: ClipMasks::default(),
                 layer_composite: LayerComposite::default(),
-                shaders_replaced: false,
                 render_state: RenderState::Never,
                 frame_projection: None,
                 timings: RenderTimings::default(),
@@ -236,29 +231,11 @@ impl Renderer {
 
     /// Draws at `pixel_ratio` device pixels per logical pixel from the next
     /// frame on, which should be the map's (`Map::set_pixel_ratio`). The
-    /// renderer makes its shaders and draws again, frees the ones they
-    /// replace, and keeps its tiles. The host sizes the backend's
-    /// framebuffer for the new ratio.
+    /// shaders read the ratio from the frame's paint parameters, so the
+    /// renderer keeps its shaders, pipelines and tiles. The host sizes the
+    /// backend's framebuffer for the new ratio.
     pub fn set_pixel_ratio(&mut self, pixel_ratio: f32) {
-        if pixel_ratio == self.encoder.pixel_ratio {
-            return;
-        }
-        // The shaders build the pixel ratio in on some backends, so a new
-        // ratio takes new shaders, and new draws that use them.
-        self.replace_shaders(pixel_ratio);
-    }
-
-    /// Compiles the shaders at `pixel_ratio` from the next update on. The render layers' draws go with
-    /// that update, which makes the layers again, and the old shaders after
-    /// it.
-    fn replace_shaders(&mut self, pixel_ratio: f32) {
-        let encoder = &mut self.encoder;
-        encoder.pixel_ratio = pixel_ratio;
-        encoder.context.set_program_parameters(pixel_ratio);
-        encoder.clip_masks = ClipMasks::default();
-        encoder.layer_composite = LayerComposite::default();
-        encoder.shaders_replaced = true;
-        self.orchestrator.release_shaders();
+        self.encoder.pixel_ratio = pixel_ratio;
     }
 
     /// Runs the tiles' jobs, and the raster tiles' workers, in
@@ -317,9 +294,6 @@ impl Renderer {
         report(orchestrator, self.events.as_ref(), &mut self.pending_events);
         let encoder = &mut self.encoder;
         encoder.context.after_gpu().finish(gpu);
-        if std::mem::take(&mut encoder.shaders_replaced) {
-            encoder.context.release_shaders();
-        }
         let frame = frame?;
         Some(UpdatedFrame { frame, parameters: Arc::clone(update_parameters), updated: Instant::now() })
     }
@@ -343,6 +317,13 @@ impl Renderer {
             self.orchestrator.wait_for_drops();
         }
         self.encoder.finish(gpu, self.events.as_ref(), &mut self.pending_events, frame, handoff);
+    }
+
+    /// The buffer of the paint parameters that the frames' draws read.
+    #[cfg(test)]
+    pub(crate) fn paint_params_buffer(&self) -> Option<mln_gfx::gpu::BufferId> {
+        let buffers = self.encoder.context.global_uniform_buffers();
+        buffers.get(PAINT_PARAMS_ID).map(crate::draw::buffer::Buffer::id)
     }
 
     /// The terrain of the frames it draws.

@@ -12,7 +12,6 @@ use mln_gfx::depth_mode::DepthMode;
 use mln_gfx::gfx_types::DrawModeType;
 use mln_gfx::gpu::{DepthState, FixedState, StencilState, VertexAttribute, VertexBufferLayout, VertexStep};
 use mln_gfx::shaders::program::Program;
-use mln_gfx::shaders::program_parameters::ProgramParameters;
 use mln_gfx::shaders::source::WgslSource;
 use mln_gfx::stencil_mode::StencilMode;
 
@@ -80,7 +79,6 @@ fn every_program_compiles() {
     let device = device.device();
     let index_table = IndexTable::new(device);
     let mut failed = Vec::new();
-    let parameters = ProgramParameters::new(1.0);
     let state = FixedState {
         primitive: DrawModeType::Triangles,
         cull: CullFaceMode::disabled(),
@@ -91,8 +89,7 @@ fn every_program_compiles() {
     };
     for (program, source) in programs() {
         for &variant in projection_variants(program) {
-            let plain =
-                [&[][..], program.properties].map(|uniforms| program.variant_key(&parameters, uniforms, variant));
+            let plain = [&[][..], program.properties].map(|uniforms| program.variant_key(uniforms, variant));
             let defined = program.variant_defines().into_iter().map(|define| plain[0].with_define(define));
             let tile_clip = (!variant.is_globe()
                 && [source.vertex, source.fragment].into_iter().flatten().any(|text| text.contains("TILE_CLIP")))

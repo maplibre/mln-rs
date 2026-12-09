@@ -20,7 +20,6 @@ use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::rendering_stats::RenderingStats;
 use mln_gfx::shaders::bindings::BlockBinding;
 use mln_gfx::shaders::program::{Program, PropertySet};
-use mln_gfx::shaders::program_parameters::ProgramParameters;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::TextureChannelDataType;
 use mln_style::hash::HashMap;
@@ -49,8 +48,6 @@ pub struct Context {
     global_uniform_buffers: UniformBufferArray,
     /// The sampler of each state a texture is sampled with.
     samplers: HashMap<SamplerState, SamplerId>,
-    /// What the programs are compiled with: the pixel ratio's defines.
-    program_parameters: ProgramParameters,
     /// The key of each variant a draw used, by program, the properties of
     /// the program it reads from uniforms, and projection.
     shader_keys: HashMap<(&'static Program, PropertySet, ProjectionVariant), ShaderKey>,
@@ -91,16 +88,14 @@ pub struct Context {
 }
 
 impl Context {
-    /// The renderer's state over a `Gpu` of `caps`, for draws at
-    /// `pixel_ratio` device pixels per logical pixel.
+    /// The renderer's state over a `Gpu` of `caps`.
     #[must_use]
-    pub(crate) fn new(caps: Caps, pixel_ratio: f32) -> Context {
+    pub(crate) fn new(caps: Caps) -> Context {
         Context {
             device: Device::default(),
             caps,
             global_uniform_buffers: UniformBufferArray::default(),
             samplers: HashMap::default(),
-            program_parameters: ProgramParameters::new(pixel_ratio),
             shader_keys: HashMap::default(),
             shaders: HashMap::default(),
             pipelines: HashMap::default(),
@@ -489,8 +484,7 @@ impl Context {
     }
 
     /// The key of the variant of `program` that reads its properties of
-    /// `uniforms` from their uniforms, for `projection`, at the context's
-    /// pixel ratio.
+    /// `uniforms` from their uniforms, for `projection`.
     pub(crate) fn shader_key(
         &mut self,
         program: &'static Program,
@@ -498,22 +492,14 @@ impl Context {
         projection: ProjectionVariant,
     ) -> ShaderKey {
         let read = PropertySet::of(program, |property| uniforms.contains(property.name));
-        let parameters = &self.program_parameters;
         self.shader_keys
             .entry((program, read, projection))
             .or_insert_with(|| {
                 let properties = program.properties.iter().enumerate();
                 let uniforms = properties.filter(|&(index, _)| read.contains(index)).map(|(_, property)| property);
-                program.variant_key(parameters, uniforms, projection)
+                program.variant_key(uniforms, projection)
             })
             .clone()
-    }
-
-    /// Makes the keys of later variants at `pixel_ratio`. The shaders of
-    /// the earlier keys stay until [`release_shaders`](Self::release_shaders).
-    pub(crate) fn set_program_parameters(&mut self, pixel_ratio: f32) {
-        self.program_parameters = ProgramParameters::new(pixel_ratio);
-        self.shader_keys.clear();
     }
 
     /// The shader of `key`, made through `gpu` on first use.
@@ -630,8 +616,8 @@ fn sampler(
 impl Context {
     /// Lets go of the shaders and pipelines the draws made, which the next
     /// [`destroy_released`](Self::destroy_released) destroys after the
-    /// bindings and geometry released before it: for a new pixel ratio,
-    /// once the draws made with them went. Draws made later make new ones.
+    /// bindings and geometry released before it. Draws made later make new
+    /// ones.
     pub(crate) fn release_shaders(&mut self) {
         let queue = &self.device.queue;
         for (_, pipeline) in self.pipelines.drain() {

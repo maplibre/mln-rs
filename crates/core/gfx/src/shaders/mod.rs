@@ -6,5 +6,4 @@ pub mod bindings;
 pub mod block;
 pub mod layer_ubo;
 pub mod program;
-pub mod program_parameters;
 pub mod source;

@@ -13,7 +13,6 @@ use crate::shaders::bindings::{
 };
 use crate::shaders::block::{Block, UniformBlock};
 use crate::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
-use crate::shaders::program_parameters::ProgramParameters;
 use crate::shaders::source::Sources;
 
 /// A program: the buffers, attributes, textures and paint properties its
@@ -640,24 +639,22 @@ impl Program {
         }
     }
 
-    /// The key of the variant compiled with `parameters` that reads
-    /// `uniforms`, properties of the program, from their uniforms, for
-    /// `variant`'s projection. It has the parameters' define
-    /// (`DEVICE_PIXEL_RATIO=<ratio>`), a `HAS_UNIFORM_u_<name>` define for
-    /// each of `uniforms`, and the globe's and terrain's defines of its
-    /// variant.
+    /// The key of the variant that reads `uniforms`, properties of the
+    /// program, from their uniforms, for `variant`'s projection: a
+    /// `HAS_UNIFORM_u_<name>` define for each of `uniforms`, and the globe's
+    /// and terrain's defines of its variant. The pixel ratio isn't part of
+    /// it: shaders read it from the paint parameters, so one variant draws
+    /// at every ratio.
     #[must_use]
     pub fn variant_key<'a>(
         &'static self,
-        parameters: &ProgramParameters,
         uniforms: impl IntoIterator<Item = &'a Property>,
         variant: ProjectionVariant,
     ) -> ShaderKey {
-        let parameters = std::iter::once(format!("DEVICE_PIXEL_RATIO={}", parameters.pixel_ratio_literal()));
         let uniforms = uniforms.into_iter().map(|property| format!("HAS_UNIFORM_u_{}", property.name));
         let globe = variant.is_globe().then(|| GLOBE_DEFINE.to_owned());
         let terrain = variant.stands().then(|| TERRAIN_DEFINE.to_owned());
-        ShaderKey::new(self, parameters.chain(uniforms).chain(globe).chain(terrain))
+        ShaderKey::new(self, uniforms.chain(globe).chain(terrain))
     }
 }
 

@@ -185,8 +185,7 @@ impl<'a> Resources<'a> {
     }
 
     /// The key of the variant of `program` that reads its properties of
-    /// `uniforms` from their uniforms, for `projection`, at the frame's
-    /// pixel ratio.
+    /// `uniforms` from their uniforms, for `projection`.
     pub fn shader_key(
         &mut self,
         program: &'static Program,
@@ -471,10 +470,9 @@ fn write_bytes(gpu: &mut dyn Gpu, buffer: &Buffer, offset: usize, data: &[u8]) -
 /// API.
 #[doc(hidden)]
 impl Resources<'_> {
-    /// Runs `f` with resources over `gpu`, at a pixel ratio of 1, which it
-    /// then tears down.
+    /// Runs `f` with resources over `gpu`, which it then tears down.
     pub fn with_test_resources<R>(gpu: &mut dyn Gpu, f: impl FnOnce(&mut Resources<'_>) -> R) -> R {
-        let mut context = Context::new(*gpu.caps(), 1.0);
+        let mut context = Context::new(*gpu.caps());
         let result = f(&mut Resources::new(gpu, &mut context));
         context.tear_down(gpu);
         result

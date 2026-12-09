@@ -48,6 +48,8 @@ pub(crate) struct FakeGpu {
     mip_generations: HashMap<TextureId, usize>,
     samplers: SlotMap<SamplerId, ()>,
     shaders: SlotMap<ShaderId, ()>,
+    /// How many shaders were made, destroyed ones too.
+    shaders_made: usize,
     pipelines: SlotMap<PipelineId, ()>,
     /// The shaders that a pipeline was made of.
     piped_shaders: HashSet<ShaderId>,
@@ -78,6 +80,11 @@ impl FakeGpu {
             + self.bindings.len()
             + self.geometry.len()
             + self.readbacks.len()
+    }
+
+    /// How many shaders were made, destroyed ones too.
+    pub(crate) fn shaders_made(&self) -> usize {
+        self.shaders_made
     }
 
     /// The bytes of `buffer`, as its writes left them.
@@ -174,6 +181,7 @@ impl Gpu for FakeGpu {
     }
 
     fn create_shader(&mut self, _key: &ShaderKey) -> Result<ShaderId, GpuError> {
+        self.shaders_made += 1;
         Ok(self.shaders.insert(()))
     }
 

@@ -8,7 +8,6 @@ use mln_gfx::gpu::{
     ColorAttachment, Gpu as _, GpuError, LoadOp, PassDesc, TextureDesc, TextureFormat, TextureRegion, TextureUsage,
     read_texels,
 };
-use mln_gfx::shaders::program_parameters::ProgramParameters;
 use mln_gfx::{Rgba, Size};
 
 use crate::{ImportedImage, VulkanGpu};
@@ -94,11 +93,10 @@ fn every_program_compiles_for_gpu() {
         return;
     };
     let mut gpu = VulkanGpu::new(&device).expect("VulkanGpu");
-    let parameters = ProgramParameters::new(1.0);
     for program in every_program().filter(|program| program.sources.glsl.is_some()) {
         for &variant in projection_variants(program) {
             for uniforms in [&[][..], program.properties] {
-                let key = program.variant_key(&parameters, uniforms, variant);
+                let key = program.variant_key(uniforms, variant);
                 if let Err(error) = gpu.create_shader(&key) {
                     panic!("{key:?}: {error}");
                 }

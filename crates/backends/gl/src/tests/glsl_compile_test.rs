@@ -14,7 +14,6 @@ use mln_gfx::RendererBackend as _;
 use mln_gfx::gpu::{Gpu as _, ShaderKey};
 use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::program::Program;
-use mln_gfx::shaders::program_parameters::ProgramParameters;
 use mln_gfx::shaders::source::GlslEsSource;
 use mln_gfx::util_hash::HashSet;
 
@@ -92,7 +91,6 @@ struct Variant {
 /// from its uniform, and with every property per vertex and each of its
 /// variant defines.
 fn variants(program: &'static Program) -> Vec<Variant> {
-    let parameters = ProgramParameters::new(1.0);
     let mut property_sets = vec![&[][..]];
     if !program.properties.is_empty() {
         property_sets.push(program.properties);
@@ -102,7 +100,7 @@ fn variants(program: &'static Program) -> Vec<Variant> {
         for (i, &property_set) in property_sets.iter().enumerate() {
             variants.push(Variant {
                 what: format!("{} ({variant:?}, {})", program.name, ["attributes", "uniforms"][i]),
-                key: program.variant_key(&parameters, property_set, variant),
+                key: program.variant_key(property_set, variant),
                 uniforms: i == 1,
                 flat: !variant.stands() && stands(program),
             });
@@ -110,7 +108,7 @@ fn variants(program: &'static Program) -> Vec<Variant> {
         for define in program.variant_defines() {
             variants.push(Variant {
                 what: format!("{} ({variant:?}, {define})", program.name),
-                key: program.variant_key(&parameters, &[], variant).with_define(define),
+                key: program.variant_key(&[], variant).with_define(define),
                 uniforms: false,
                 flat: !variant.stands() && stands(program),
             });

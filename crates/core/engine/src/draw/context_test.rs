@@ -57,7 +57,7 @@ fn dynamic_vertices_write_only_what_changed() {
     use mln_gfx::gpu::Gpu as _;
 
     let mut gpu = crate::tests::fake_gpu::FakeGpu::default();
-    let mut context = crate::draw::context::Context::new(*gpu.caps(), 1.0);
+    let mut context = crate::draw::context::Context::new(*gpu.caps());
     let mut vertices = vec![[0u32; 4]; 2048];
     let typed = context.add_dynamic_vertices(&vertices);
     let buffer = context.upload_vertices(&mut gpu, &typed).expect("uploads").expect("a buffer");

@@ -395,7 +395,7 @@ void main() {
 #else
     lowp float halo_blur = unpack_mix_float(a_halo_blur, MLN_ELEM(drawableVector).halo_blur_t);
 #endif
-    float EDGE_GAMMA = 0.105 / DEVICE_PIXEL_RATIO;
+    float EDGE_GAMMA = 0.105 / paintParams.pixel_ratio;
 #ifdef MLN_GL
     uint instance = uint(gl_InstanceID);
 #else
@@ -671,7 +671,7 @@ void main() {
 #else
     lowp float halo_blur = unpack_mix_float(a_halo_blur, MLN_ELEM(drawableVector).halo_blur_t);
 #endif
-    float EDGE_GAMMA = 0.105 / DEVICE_PIXEL_RATIO;
+    float EDGE_GAMMA = 0.105 / paintParams.pixel_ratio;
 #ifdef MLN_GL
     uint instance = uint(gl_InstanceID);
 #else

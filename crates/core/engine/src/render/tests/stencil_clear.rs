@@ -52,7 +52,7 @@ fn clearing_the_stencil_zeroes_every_pixel_on_the_globe() {
     };
     let mut backend = mln_webgpu::RendererBackend::new(&device);
     let gpu = backend.gpu();
-    let mut context = Context::new(*gpu.caps(), 1.0);
+    let mut context = Context::new(*gpu.caps());
     let pixels = cleared_and_probed(gpu, &mut context);
     context.tear_down(gpu);
     let pixels = pixels.unwrap();
