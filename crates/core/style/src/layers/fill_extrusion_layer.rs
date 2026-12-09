@@ -3,7 +3,7 @@ use crate::expression::Dependency;
 use crate::layer::{LayerStyle, LayerTypeInfo, SourceKind, StyleLayerType};
 use crate::layers::fill_extrusion_layer_properties::{FillExtrusionLayoutProperties, FillExtrusionPaintProperties};
 use crate::property::stage::{Transitionable, Unevaluated};
-use crate::property::value::StyleValue as _;
+use crate::property::value::{PropertyValue, StyleValue as _};
 
 /// The `fill-extrusion` layer type.
 pub struct FillExtrusion;
@@ -23,6 +23,11 @@ impl StyleLayerType for FillExtrusion {
         };
         (by_elevation(a) || by_elevation(b))
             && a.paint.fill_extrusion_height.value != b.paint.fill_extrusion_height.value
+    }
+
+    /// The height, which the roofs stand at.
+    fn content_elevation(style: &LayerStyle<Self>) -> Option<&PropertyValue<f32>> {
+        Some(&style.paint.fill_extrusion_height.value)
     }
 
     /// The height's, which a color by `["elevation"]` is laid out up to.

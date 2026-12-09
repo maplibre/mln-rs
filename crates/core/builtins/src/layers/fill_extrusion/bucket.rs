@@ -428,6 +428,12 @@ impl Bucket for FillExtrusionBucket {
         }
         up.binders(&mut self.paint_property_binders);
     }
+
+    /// The tallest extrusion's height, which a roof stands at.
+    fn max_elevation(&self) -> f32 {
+        let heights = self.paint_property_binders.values().filter_map(|binders| binders.fill_extrusion_height.max());
+        heights.fold(0.0, f32::max)
+    }
 }
 
 /// The pattern layout of fill-extrusion layers, which have no sort key.

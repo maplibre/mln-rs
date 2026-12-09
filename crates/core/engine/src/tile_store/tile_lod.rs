@@ -92,11 +92,14 @@ impl TileZoomFunction {
     }
 }
 
-/// Near the bottom of a steeply pitched view, tiles are culled with room for
-/// the tallest feature they might hold, so buildings do not vanish before
-/// their tile leaves the screen. `center_elevation` is the terrain height under
-/// the map center and `max_content_elevation` the tallest content the style is
-/// known to hold; both are zero without terrain.
+/// How high above the ground tiles are culled, in meters, so content raised
+/// off a tile, such as a building, keeps the tile while it stands in view
+/// after the tile's ground has left it. Tiles get room for
+/// `max_content_elevation`, the tallest content the source is known to hold,
+/// and near the bottom of a steeply pitched view for the tallest feature they
+/// might hold, whose height isn't known before their tiles load. Both start
+/// from `center_elevation`, the terrain height under the map center, zero
+/// without terrain.
 #[must_use]
 pub(crate) fn elevation_for_tile_culling(
     pitch_degrees: f64,
@@ -108,7 +111,7 @@ pub(crate) fn elevation_for_tile_culling(
     let proximity = (TILE_CULLING_HORIZON_ONSET_DEGREES - bottom_edge_degrees_above_horizontal)
         / TILE_CULLING_HORIZON_ONSET_DEGREES;
     let proximity_to_horizon = proximity.clamp(0.0, 1.0);
-    center_elevation + proximity_to_horizon * f64::max(ASSUMED_MAX_FEATURE_HEIGHT_METERS, max_content_elevation)
+    center_elevation + f64::max(max_content_elevation, proximity_to_horizon * ASSUMED_MAX_FEATURE_HEIGHT_METERS)
 }
 
 #[cfg(test)]
@@ -117,12 +120,11 @@ mod tests {
 
     use super::{TileZoomFunction, elevation_for_tile_culling};
 
-    /// The culling allowance is zero while the bottom of the view is well
-    /// above the horizon, grows as it nears the horizon, and reaches the
-    /// tallest feature's height there; it starts from the elevation under
-    /// the center, and content taller than the assumed feature raises it.
+    /// The culling allowance covers the content the source is known to
+    /// hold at any pitch; near the horizon it grows to the tallest feature
+    /// a tile might hold, and it starts from the elevation under the center.
     #[test]
-    fn the_culling_allowance_grows_toward_the_horizon() {
+    fn the_culling_allowance_covers_known_content_and_grows_toward_the_horizon() {
         const FOV: f64 = 36.869_897_645_844_02;
         let allowance = |pitch, center, content| elevation_for_tile_culling(pitch, FOV, center, content);
         assert_abs_diff_eq!(allowance(0.0, 0.0, 0.0), 0.0);
@@ -130,11 +132,12 @@ mod tests {
         let rising = [60.0, 65.0, 70.0].map(|pitch| allowance(pitch, 0.0, 0.0));
         assert!(0.0 < rising[0] && rising[0] < rising[1] && rising[1] < rising[2] && rising[2] < 500.0, "{rising:?}");
         assert_abs_diff_eq!(allowance(85.0, 0.0, 0.0), 500.0);
-        assert_abs_diff_eq!(allowance(85.0, 0.0, 300.0), 500.0);
 
-        let at_70 = rising[2] / 500.0;
-        assert_abs_diff_eq!(allowance(70.0, 0.0, 900.0), 900.0 * at_70, epsilon = 1e-9);
-        assert_abs_diff_eq!(allowance(70.0, 1200.0, 800.0), 1200.0 + 800.0 * at_70, epsilon = 1e-9);
+        assert_abs_diff_eq!(allowance(0.0, 0.0, 40.0), 40.0);
+        assert_abs_diff_eq!(allowance(50.0, 1200.0, 40.0), 1240.0);
+        assert_abs_diff_eq!(allowance(70.0, 0.0, 40.0), rising[2]);
+        assert_abs_diff_eq!(allowance(70.0, 0.0, 900.0), 900.0);
+        assert_abs_diff_eq!(allowance(85.0, 0.0, 300.0), 500.0);
     }
 
     #[test]

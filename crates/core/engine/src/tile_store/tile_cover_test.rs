@@ -557,6 +557,45 @@ fn steep_pitch_keeps_the_tiles_whose_buildings_stand_in_view() {
     }
 }
 
+/// Tiles whose ground has left the bottom of a pitched view stay while the
+/// source's content, as tall as the view's buildings, still stands in it:
+/// on a map and a globe, on flat ground, and on terrain whose height is
+/// known, where the content stands on the ground.
+#[test]
+fn a_pitched_view_keeps_the_tiles_whose_content_rises_into_it() {
+    // The tile below the view comes into it with content about 25 m high.
+    // On terrain 20 m up, 20 m of content reaches it only from the ground.
+    let mut raised = ElevationRanges::default();
+    raised.insert(cn(0, 0, 0), 20.0, 20.0);
+    for projection in ["mercator", "vertical-perspective"] {
+        for (ranges, content) in [(None, 40.0), (Some(&raised), 20.0)] {
+            let mut transform = transform(1024, 768);
+            transform.set_projection(ProjectionDefinition::from_name(projection).into());
+            transform.jump_to(&CameraOptions { pitch: Some(55.0), ..at(48.8545, 2.3468, 18.8) });
+            // Screen coordinates here count up from the bottom of the view.
+            let bottom =
+                TileCoordinate::from_screen_coordinate(transform.view(), 18, &ScreenCoordinate::new(512.0, 0.0)).p;
+            // The tile south of the one the bottom of the view meets.
+            let below = cn(18, bottom.x as u32, bottom.y as u32 + 1);
+
+            let mut parameters = params(&transform);
+            parameters.requested_zoom = Some(transform.view().zoom());
+            let covers_below = |parameters: &TileCoverParameters| {
+                let range = Range::new(0, 18);
+                let cover = match ranges {
+                    Some(ranges) => terrain_tile_cover(parameters, 18, range, None, ranges),
+                    None => tile_cover(parameters, 18, range, None),
+                };
+                cover.iter().any(|tile| tile.canonical == below)
+            };
+            let case = format!("{projection}, terrain: {}", ranges.is_some());
+            assert!(!covers_below(&parameters), "{case}, no content");
+            parameters.max_content_elevation = content;
+            assert!(covers_below(&parameters), "{case}, {content} m of content");
+        }
+    }
+}
+
 /// The globe's cover, nearest the center first: its level of detail falls
 /// off with the distance from the camera, and the far side of the planet
 /// isn't covered.

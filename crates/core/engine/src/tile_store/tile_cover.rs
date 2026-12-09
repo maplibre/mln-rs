@@ -734,12 +734,14 @@ mod globe {
 
         while let Some(mut node) = stack.pop() {
             let tile = CanonicalTileID::new(node.zoom, node.x, node.y);
-            // A volume reaches up to the allowance, and so to sea level, at
-            // least: the horizon plane is the sea-level
-            // sphere's, which ground wholly below sea level under a camera
-            // near the surface can lie behind.
+            // A volume reaches up to the content on its highest ground, and
+            // to the allowance, and so to sea level, at least: the horizon
+            // plane is the sea-level sphere's, which ground wholly below sea
+            // level under a camera near the surface can lie behind.
             let range = ranges.and_then(|ranges| ranges.range(tile));
-            let elevations = range.map_or(allowance, |(lowest, highest)| (lowest, highest.max(allowance.1)));
+            let elevations = range.map_or(allowance, |(lowest, highest)| {
+                (lowest, (highest + state.max_content_elevation).max(allowance.1))
+            });
             let volume = tile_bounding_volume(&tile, elevations);
 
             if !node.fully_visible {
@@ -1062,8 +1064,8 @@ pub fn tile_cover(
 /// The cover of a view over terrain, and of every source while terrain
 /// draws. On Mercator, each tile's zoom falls off with its distance from
 /// the camera at any pitch, and each tile is culled by a box that spans its
-/// elevation range in `ranges`, or the flat culling allowance where the
-/// range isn't known. On the globe, the globe's cover, each tile culled by
+/// elevation range in `ranges` and the content standing on it, or the flat
+/// culling allowance where the range isn't known. On the globe, the globe's cover, each tile culled by
 /// the volume over its range in the same way.
 ///
 /// `z` is the cover's nominal zoom, at most `zoom_range.max`. A tile at the
@@ -1137,8 +1139,12 @@ pub(crate) fn terrain_tile_cover(
             continue;
         }
         let tile = CanonicalTileID::new(node.zoom, node.x, node.y);
-        let (min_elevation, max_elevation) =
-            ranges.range(tile).unwrap_or((f64::min(0.0, culling_elevation), f64::max(0.0, culling_elevation)));
+        // The content stands on the ground, as high as that reaches.
+        let (min_elevation, max_elevation) = ranges
+            .range(tile)
+            .map_or((f64::min(0.0, culling_elevation), f64::max(0.0, culling_elevation)), |(lowest, highest)| {
+                (lowest, highest + state.max_content_elevation)
+            });
         let tiles_at_zoom = 2.0f64.powi(i32::from(node.zoom));
         let aabb = Aabb::new(
             DVec3::new(

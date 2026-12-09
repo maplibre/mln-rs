@@ -441,6 +441,19 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
         }
     }
 
+    /// The largest value the binder holds for its features: its constant,
+    /// or the largest it evaluated for them at either zoom stop. `None` for
+    /// value types without statistics, and before any feature is added.
+    #[must_use]
+    pub fn max(&self) -> Option<f32> {
+        match &self.kind {
+            PaintPropertyBinderKind::Constant { constant } => constant.statistic(),
+            PaintPropertyBinderKind::SourceFunction { .. } | PaintPropertyBinderKind::CompositeFunction { .. } => {
+                self.statistics.max()
+            }
+        }
+    }
+
     /// The factor that interpolates between the vertex's two zoom stops; 0
     /// unless the binder is a composite function.
     pub fn interpolation_factor(&self, current_zoom: f32) -> f32 {

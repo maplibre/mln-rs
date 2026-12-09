@@ -160,3 +160,48 @@ fn a_roof_beyond_the_index_limit_keeps_its_granularity() {
     assert!(bucket.triangle_segments.len() >= 2);
     assert_eq!(64, roof_granularity(&bucket, &polygon, &tile));
 }
+
+/// A bucket's elevation is its tallest extrusion's height, whether the height
+/// differs by feature or only by zoom.
+#[rstest::rstest]
+#[case::by_feature(serde_json::json!(["get", "height"]), 30.0)]
+#[case::by_zoom(serde_json::json!(["interpolate", ["linear"], ["zoom"], 0, 12, 10, 112]), 12.0)]
+fn a_buckets_elevation_is_its_tallest_extrusions_height(#[case] height: serde_json::Value, #[case] expected: f32) {
+    use std::sync::Arc;
+
+    use mln_engine::bench::TileLayout;
+    use mln_engine::layer::bucket::Bucket as _;
+    use mln_engine::tile::TileData;
+    use mln_style::Style;
+    use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
+
+    let style = serde_json::json!({
+        "version": 8,
+        "sources": {"source": {"type": "vector", "tiles": ["tiles"]}},
+        "layers": [{
+            "id": "extrusion", "type": "fill-extrusion", "source": "source",
+            "paint": {"fill-extrusion-height": height}
+        }],
+    });
+    let registry = crate::registry();
+    let style = Style::from_json(registry.style(), &style.to_string()).expect("the style");
+    let features = [10.0, 30.0, 20.0]
+        .into_iter()
+        .enumerate()
+        .map(|(i, height)| {
+            let x = 1000 * i as i16;
+            Feature {
+                geometry: Some(geo_types::Geometry::Polygon(geo_types::Polygon::new(
+                    geo_types::LineString::from(vec![(x, 0), (x + 500, 0), (x + 500, 500), (x, 500), (x, 0)]),
+                    vec![],
+                ))),
+                properties: Arc::new(PropertyMap::from_iter([("height".to_owned(), Value::Double(height))])),
+                id: Identifier::Null,
+            }
+        })
+        .collect();
+    let data = TileData::Features(Arc::new(features));
+    let layout = TileLayout::new(&registry, &style, "source", |_| true, (0, 0, 0), &data, |_| None).expect("a layout");
+    let laid_out = layout.run(data).expect("the layout's buckets");
+    assert_eq!(laid_out.bucket::<FillExtrusionBucket>("extrusion").unwrap().max_elevation(), expected);
+}

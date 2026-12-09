@@ -1173,7 +1173,8 @@ impl SourceTiles {
     }
 
     /// Raises the high-water mark of the content elevation, such as
-    /// `symbol-height-offset`, to `layers`' and the cover's, and returns it.
+    /// `symbol-height-offset` or `fill-extrusion-height`, to `layers`' and the
+    /// cover's, and returns it.
     fn update_max_content_elevation(&mut self, layers: &[Arc<dyn ErasedEvaluatedLayer>]) -> f32 {
         let mut max = self.max_content_elevation;
         // Only the buckets know the heights of an expression.
