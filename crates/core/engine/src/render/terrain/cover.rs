@@ -376,3 +376,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(kani)]
+#[path = "cover_proof.rs"]
+mod proofs;

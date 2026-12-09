@@ -374,3 +374,7 @@ mod tests {
         assert_eq!(grid.query(&aabb(12.0, 12.0, 15.0, 15.0)).map(|(&v, _)| v).collect::<Vec<_>>(), [2]);
     }
 }
+
+#[cfg(kani)]
+#[path = "grid_proof.rs"]
+mod proofs;

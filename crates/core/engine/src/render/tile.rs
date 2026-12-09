@@ -181,18 +181,19 @@ pub(crate) const TILE_BOUNDS: [i32; 4] = [0, 0, constants::EXTENT, constants::EX
 /// the tile `other`. A box that only touches its edge doesn't.
 pub(crate) fn overlaps(tile: &UnwrappedTileID, bounds: [i32; 4], other: &UnwrappedTileID) -> bool {
     // Both boxes in the tile units of the finer of the two zooms, from the
-    // west edge of world copy 0.
+    // west edge of world copy 0, which an `i128` holds for any box of any
+    // tile of the pyramid.
     let zoom = tile.canonical.z.max(other.canonical.z);
     let place = |id: &UnwrappedTileID| {
-        let scale = 1i64 << (zoom - id.canonical.z);
-        let extent = i64::from(constants::EXTENT) * scale;
-        let x = ((i64::from(id.wrap) << id.canonical.z) + i64::from(id.canonical.x)) * extent;
-        (x, i64::from(id.canonical.y) * extent, scale)
+        let shift = zoom - id.canonical.z;
+        let column = (i128::from(id.wrap) << id.canonical.z) + i128::from(id.canonical.x);
+        let extent = i128::from(constants::EXTENT);
+        ((column * extent) << shift, (i128::from(id.canonical.y) * extent) << shift, shift)
     };
-    let (left, top, scale) = place(tile);
-    let [min_x, min_y, max_x, max_y] = bounds.map(|bound| i64::from(bound) * scale);
-    let (other_left, other_top, other_scale) = place(other);
-    let other_extent = i64::from(constants::EXTENT) * other_scale;
+    let (left, top, shift) = place(tile);
+    let [min_x, min_y, max_x, max_y] = bounds.map(|bound| i128::from(bound) << shift);
+    let (other_left, other_top, other_shift) = place(other);
+    let other_extent = i128::from(constants::EXTENT) << other_shift;
     left + min_x < other_left + other_extent
         && other_left < left + max_x
         && top + min_y < other_top + other_extent
@@ -446,3 +447,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(kani)]
+#[path = "tile_proof.rs"]
+mod proofs;
