@@ -7,7 +7,7 @@ use mln_style::constants::{EXTENT, TILE_SIZE_D};
 use mln_style::geometry::Point;
 use mln_style::types::{LineCapType, LineJoinType};
 
-use crate::layers::segments::{Indexed, VertexBuffer};
+use crate::layers::segments::{Indexed, VertexBuffer, doubled_with_flag};
 
 /// Whether a vertex is rounded or sharp.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,14 +64,10 @@ impl LineLayoutVertex {
         // In units of 1/63.
         let scale = |v: f64| (v * 63.0).round().clamp(-128.0, 127.0);
         let byte = |v: f64| (scale(v) + 128.0) as u8;
+        let [low, high] = packed_distance(distance);
         LineLayoutVertex {
-            a1: [
-                at.x.wrapping_mul(2) | i16::from(bool::from(round)),
-                at.y.wrapping_mul(2) | i16::from(bool::from(side)),
-            ],
-            // The distance's low 6 bits above two unused ones, then its high
-            // 8 bits.
-            a2: [byte(extrude.x), byte(extrude.y), ((distance & 0x3F) << 2) as u8, (distance >> 6) as u8],
+            a1: [doubled_with_flag(at.x, round.into()), doubled_with_flag(at.y, side.into())],
+            a2: [byte(extrude.x), byte(extrude.y), low, high],
             a3: [scale(offset.x) as i8, scale(offset.y) as i8],
             padding: [0; 2],
         }
@@ -99,6 +95,19 @@ const LINE_DISTANCE_SCALE: f64 = 0.5;
 /// The longest distance along a line, in tile units, that fits the buffer's
 /// 14 bits.
 const MAX_LINE_DISTANCE: f64 = (1 << 14) as f64 / LINE_DISTANCE_SCALE;
+
+/// The most distance, in the buffer's units, that its 14 bits hold.
+const MAX_PACKED_DISTANCE: u32 = (1 << 14) - 1;
+
+/// `distance`, in the buffer's units, as a vertex's last two bytes of data
+/// hold it: its low 6 bits above two unused ones, then its high 8 bits. A
+/// distance past the 14 bits clamps to them, as at the end of a segment
+/// longer than half of [`MAX_LINE_DISTANCE`], which the strip starts the
+/// distance over only after.
+fn packed_distance(distance: u32) -> [u8; 2] {
+    let distance = distance.min(MAX_PACKED_DISTANCE);
+    [((distance & 0x3F) << 2) as u8, (distance >> 6) as u8]
+}
 
 /// A corner whose half angle has a cosine under this, cos(37.5°), tilts a
 /// dash pattern visibly, since its inner and outer edges have the same
@@ -653,3 +662,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(kani)]
+#[path = "mesh_proof.rs"]
+mod proofs;

@@ -778,8 +778,8 @@ impl SymbolBucket {
         size: Range<f32>,
         height_offset: f32,
     ) -> SymbolLayoutVertex {
-        let pack = |size: f32| MAX_PACKED_SIZE.min((size * f32::from(SIZE_PACK_FACTOR)) as u16);
         let QuadCorner { offset, tex, pixel_offset } = corner;
+        let [size_min, size_max] = packed_sizes(size, quad.is_sdf);
         SymbolLayoutVertex {
             // The position and the offset share an attribute, as some
             // devices take only eight.
@@ -790,7 +790,7 @@ impl SymbolBucket {
                 (offset.x * 32.0).round() as i16,
                 ((offset.y + quad.glyph_offset.y) * 32.0).round() as i16,
             ],
-            a2: [tex[0], tex[1], (pack(size.min) << 1).wrapping_add(u16::from(quad.is_sdf)), pack(size.max)],
+            a2: [tex[0], tex[1], size_min, size_max],
             a3: [
                 (pixel_offset.x * 16.0) as i16,
                 (pixel_offset.y * 16.0) as i16,
@@ -815,6 +815,14 @@ impl SymbolBucket {
     pub(crate) fn opacity_attributes(placed: bool, opacity: f32) -> SymbolOpacityVertex {
         SymbolOpacityVertex { a1: [((u32::from((opacity * 127.0) as u8) << 1) | u32::from(placed)) as f32] }
     }
+}
+
+/// A symbol's least and most sizes, in 1/[`SIZE_PACK_FACTOR`] pixels up to
+/// [`MAX_GLYPH_ICON_SIZE`] pixels, with `is_sdf` in the low bit of the
+/// least, doubled, for the shader to halve.
+fn packed_sizes(size: Range<f32>, is_sdf: bool) -> [u16; 2] {
+    let pack = |size: f32| MAX_PACKED_SIZE.min((size * f32::from(SIZE_PACK_FACTOR)) as u16);
+    [(pack(size.min) << 1) | u16::from(is_sdf), pack(size.max)]
 }
 
 /// Whether an icon whose `icon-rotation-alignment` is `alignment`, of a
@@ -1084,3 +1092,7 @@ mod tests {
         assert_eq!(falling.text_size_binder.evaluate_for_zoom(5.0).size, 0.0);
     }
 }
+
+#[cfg(kani)]
+#[path = "bucket_proof.rs"]
+mod proofs;

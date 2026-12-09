@@ -64,10 +64,20 @@ impl SegmentBase {
 /// indices.
 pub(crate) const MAX_SEGMENT_VERTICES: usize = u16::MAX as usize;
 
+/// `coordinate` doubled, with `flag` in its low bit, as the vertices of
+/// points and lines hold their positions for the shaders to halve. A
+/// coordinate past the 15 bits that leaves, which a source's tile buffer
+/// can reach, clamps to them rather than wrap to the far side of the tile.
+#[must_use]
+pub(crate) fn doubled_with_flag(coordinate: i16, flag: bool) -> i16 {
+    (coordinate.clamp(i16::MIN / 2, i16::MAX / 2) * 2) | i16::from(flag)
+}
+
 /// Adds the quads that circles and heatmap points are drawn as, one for
 /// each of `points`, and indexes their triangles into segments of
 /// `sort_key` ([`Indexed::add_keyed`]). `vertex` makes each corner from the
-/// point doubled, with the corner's right and top sides in the low bits.
+/// point doubled, with the corner's right and top sides in the low bits
+/// ([`doubled_with_flag`]).
 pub(crate) fn add_point_quads<V: Copy>(
     vertices: &mut Vec<V>,
     triangles: &mut Indexed<'_>,
@@ -76,9 +86,9 @@ pub(crate) fn add_point_quads<V: Copy>(
     vertex: impl Fn([i16; 2]) -> V,
 ) {
     for p in points {
-        let (x, y) = (p.x.wrapping_mul(2), p.y.wrapping_mul(2));
         let first = vertices.len();
-        vertices.extend([[x, y], [x | 1, y], [x | 1, y | 1], [x, y | 1]].map(&vertex));
+        let corner = |right, top| vertex([doubled_with_flag(p.x, right), doubled_with_flag(p.y, top)]);
+        vertices.extend([corner(false, false), corner(true, false), corner(true, true), corner(false, true)]);
         triangles.add_keyed(vertices, first, sort_key, [[0, 1, 2], [0, 3, 2]]);
     }
 }
@@ -351,3 +361,7 @@ mod tests {
         assert_eq!(drawn::<2>(&vertices, &indexes, &segments), expected);
     }
 }
+
+#[cfg(kani)]
+#[path = "segments_proof.rs"]
+mod proofs;

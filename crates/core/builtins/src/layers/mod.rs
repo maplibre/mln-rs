@@ -144,3 +144,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(kani)]
+#[path = "mod_proof.rs"]
+mod proofs;
