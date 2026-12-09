@@ -242,18 +242,6 @@ mod tests {
     }
 
     #[test]
-    fn a_read_zeroes_what_an_older_caller_left_out() {
-        let older = Options { size: 8, first: 3, second: 9 };
-        // SAFETY: a local of the size it declares.
-        let read = unsafe { read_sized(&raw const older) }.unwrap();
-        assert_eq!(read, Options { size: 8, first: 3, second: 0 });
-
-        let current = Options { size: size_of::<Options>() as u32, ..older };
-        // SAFETY: as above.
-        assert_eq!(unsafe { read_sized(&raw const current) }.unwrap(), current);
-    }
-
-    #[test]
     fn a_read_rejects_a_size_below_the_first_and_null() {
         let small = Options { size: 4, first: 0, second: 0 };
         // SAFETY: a local, and null.
@@ -261,24 +249,6 @@ mod tests {
             assert_eq!(read_sized(&raw const small).unwrap_err().message(), "options.size is too small");
             assert_eq!(read_sized::<Options>(core::ptr::null()).unwrap_err().message(), "options must not be null");
         }
-    }
-
-    #[test]
-    fn a_write_stays_within_the_callers_size() {
-        let value = Options { size: 99, first: 1, second: 2 };
-        let mut older = Options { size: 8, first: 0, second: 7 };
-        // SAFETY: a local of the size it declares.
-        unsafe { write_sized(&raw mut older, &value) }.unwrap();
-        assert_eq!(older, Options { size: 8, first: 1, second: 7 });
-
-        let mut current = Options { size: size_of::<Options>() as u32, first: 0, second: 0 };
-        // SAFETY: as above.
-        unsafe { write_sized(&raw mut current, &value) }.unwrap();
-        assert_eq!(current, Options { size: size_of::<Options>() as u32, first: 1, second: 2 });
-
-        let mut small = Options { size: 0, first: 0, second: 0 };
-        // SAFETY: as above.
-        assert!(unsafe { write_sized(&raw mut small, &value) }.is_err());
     }
 
     #[test]
@@ -323,3 +293,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(kani)]
+#[path = "abi_proof.rs"]
+mod proofs;
