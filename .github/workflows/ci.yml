@@ -127,6 +127,25 @@ jobs:
           JACTIONLINT_ONLINE: "1"
         run: mise run ci:lint
 
+  # The Kani proofs (`mise run kani`, tools/kani/README.md): what each
+  # `#[kani::proof]` harness asserts, for every input. Runs on every event
+  # without waiting for the plan. Kani builds with its own compiler, so the job
+  # shares no build cache with the others.
+  proofs:
+    name: proofs
+    if: ${{ github.event.pull_request.state != 'closed' }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          rust-cache: "false"
+
+      - name: Prove
+        run: mise run kani
+
   # Each crates.io package built from its packaged sources with every test
   # target (RELEASING.md).
   package:
@@ -852,6 +871,7 @@ jobs:
       [
         plan,
         lint,
+        proofs,
         package,
         test,
         backend,
