@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use glam::dcamera::rh::proj::opengl::orthographic;
 use mln_engine::draw::ground::height_binding;
-use mln_engine::draw::projection::{TileTransform, globe_extrude_scale, tile_projection};
+use mln_engine::draw::projection::{TileTransform, globe_extrude_scale, tile_projection_ubo};
 use mln_engine::draw::{
     Depth, Draw, Draws, Group, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Target, Texture, Textures, Uniforms,
     VertexBinding, VertexBuffer,
@@ -282,15 +282,15 @@ impl RenderHeatmapLayer {
     ) -> (HeatmapDrawableUBO, ProjectionUBO) {
         let zoom = frame.view.zoom() as f32;
         let tile_id = tile_id.to_unwrapped();
-        let projection = tile_projection(&tile_id, frame, TileTransform::NONE);
+        let projection = tile_projection_ubo(&tile_id, frame, TileTransform::NONE);
         let drawable = HeatmapDrawableUBO {
-            matrix: projection.fallback_matrix.as_mat4().to_cols_array(),
+            matrix: projection.fallback_matrix,
             extrude_scale: tile_id.pixels_to_tile_units(1.0, zoom),
             weight_t: binders.heatmap_weight.interpolation_factor(zoom),
             radius_t: binders.heatmap_radius.interpolation_factor(zoom),
             globe_extrude_scale: globe_extrude_scale(frame.view, &tile_id),
         };
-        (drawable, projection.ubo())
+        (drawable, projection)
     }
 
     /// The block that the tiles' draws into the target share, of a

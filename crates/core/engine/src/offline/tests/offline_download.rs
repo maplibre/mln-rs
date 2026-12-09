@@ -529,7 +529,7 @@ fn the_required_tile_count_follows_the_zooms_and_the_grid() {
         OfflineTilePyramidRegionDefinition::new(STYLE_URL, bounds, min_zoom, max_zoom, 1.0, true).unwrap().into()
     };
     let test = OfflineTest::new();
-    let cases: [Case; 3] = [
+    let cases: [Case; 6] = [
         // One tile at z14, and one at the source's max zoom, z15.
         (
             "a speck to an infinite max zoom",
@@ -554,6 +554,40 @@ fn the_required_tile_count_follows_the_zooms_and_the_grid() {
             pyramid(hull((10.0, -90.0), (10.0, 90.0)), 0.0, 32.0),
             vec![(Resource::style(STYLE_URL), identity_style(IDENTITY_TILES, 32))],
             (1u64 << 33) - 1,
+        ),
+        // Past the source's last zoom, z15, the map shows the speck from
+        // z15's tile; below its first, z5, nothing.
+        (
+            "a speck past the source's last zoom",
+            pyramid(hull((0.5, 0.5), (0.5001, 0.5001)), 18.0, 20.0),
+            vec![(Resource::style(STYLE_URL), identity_style(IDENTITY_TILES, 15))],
+            1,
+        ),
+        (
+            "the world before the source's first zoom",
+            pyramid(LatLngBounds::world(), 0.0, 4.0),
+            vec![(
+                Resource::style(STYLE_URL),
+                with_data(format!(
+                    r#"{{"version": 8, "sources": {{"inline": {{"type": "vector", "minzoom": 5, "maxzoom": 15, "tiles": ["{TILES}"]}}}},
+                        "layers": [{{"id": "fill", "type": "fill", "source": "inline", "source-layer": "water"}}]}}"#
+                )),
+            )],
+            0,
+        ),
+        // A view at zoom 0 shows 1024 px tiles from zoom 0, as it would
+        // from zoom -1.
+        (
+            "zoom 0 over tiles larger than 512 px",
+            pyramid(LatLngBounds::world(), 0.0, 0.0),
+            vec![(
+                Resource::style(STYLE_URL),
+                with_data(format!(
+                    r#"{{"version": 8, "sources": {{"inline": {{"type": "raster", "tileSize": 1024, "tiles": ["{TILES}"]}}}},
+                        "layers": [{{"id": "raster", "type": "raster", "source": "inline"}}]}}"#
+                )),
+            )],
+            1,
         ),
     ];
     for (case, definition, stored, tiles) in cases {

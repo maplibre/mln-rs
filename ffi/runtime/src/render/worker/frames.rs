@@ -1,12 +1,14 @@
 use std::sync::atomic::Ordering;
 
-use mln_engine::target::{DemandMode, DemandOrigin, FrameDisposition, FrameResult, RenderStep, TargetAttachment};
+use mln_engine::target::{
+    DemandMode, DemandOrigin, FrameDisposition, FrameResult, PublishedFrame, RenderStep, RingPick, TargetAttachment,
+};
 use mln_engine::{RendererEvent, Update};
 use mln_gfx::Handoff;
 use mln_style::error::Error;
 
 use super::{MapChannel, RendererReporting, Task, Turn, Worker};
-use crate::render::session::{DemandGuard, Published, RenderSessionState};
+use crate::render::session::{DemandGuard, RenderSessionState};
 
 /// A frame demand of the host or the pacer on its way, and the last command
 /// sent before it.
@@ -43,7 +45,7 @@ struct RenderedFrame {
     events: Vec<RendererEvent>,
     /// The ring slot that the frame rendered into, with what the host may
     /// acquire of it.
-    slot: Option<(usize, Option<Published>)>,
+    slot: Option<(usize, Option<PublishedFrame>)>,
 }
 
 /// Work that waits for the work sent before it: resizes that haven't
@@ -54,19 +56,6 @@ pub(super) struct Behind {
     /// How many demands reached the session before the work.
     demands: u64,
     task: Task,
-}
-
-/// The texture of a borrowed ring that the next frame renders into.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum RingPick {
-    /// The target isn't a ring.
-    None,
-    /// The ring's texture at this slot, which is now marked as rendering.
-    Slot(usize),
-    /// The host holds a frame in every texture it may render into.
-    Full,
-    /// No texture may be rendered into again.
-    Quarantined,
 }
 
 impl Worker {
@@ -451,9 +440,7 @@ impl Worker {
             return false;
         }
         let state = self.shared.state.lock();
-        state.lifecycle == RenderSessionState::Attached
-            && state.has_target
-            && (state.ring.is_empty() || !state.ring.iter().all(|slot| slot.quarantined))
+        state.lifecycle == RenderSessionState::Attached && state.has_target && !state.ring.all_quarantined()
     }
 
     fn generation(&self) -> u64 {
@@ -513,11 +500,11 @@ impl Worker {
                 Some(Ok(Handoff::GivenBack { slot: given, sync })) if given == slot && result.view.is_some() => {
                     let device = self.attachment.as_ref().map(|a| a.local().device().clone());
                     let texture = self.ring.as_ref().zip(device).and_then(|(ring, device)| ring.texture(slot, &device));
-                    Some(Published { result: result.clone(), sync, texture })
+                    Some(PublishedFrame { result: result.clone(), sync, texture })
                 }
                 Some(Ok(Handoff::Queued { slot: given, sync })) if given == slot && result.view.is_some() => {
                     let texture = self.attachment.as_ref().and_then(|a| a.local().exported_texture(slot));
-                    Some(Published { result: result.clone(), sync, texture })
+                    Some(PublishedFrame { result: result.clone(), sync, texture })
                 }
                 _ => None,
             };
@@ -545,14 +532,11 @@ impl Worker {
     /// The slot, the result and the session's frame generation change under
     /// one lock, so a snapshot shows a frame only once its result can be
     /// drained and, in a ring, its slot acquired.
-    fn publish_frame(&self, slot: Option<(usize, Option<Published>)>, result: &FrameResult, turn: &mut Turn<'_>) {
+    fn publish_frame(&self, slot: Option<(usize, Option<PublishedFrame>)>, result: &FrameResult, turn: &mut Turn<'_>) {
         let wake = {
             let mut state = self.shared.state.lock();
-            if let Some((slot, published)) = slot
-                && let Some(entry) = state.ring.get_mut(slot)
-            {
-                entry.rendering = false;
-                entry.frame = published;
+            if let Some((slot, published)) = slot {
+                state.ring.finish_slot(slot, published);
             }
             state.results.push(result.clone());
             state.frame_generation = state.frame_generation.max(result.frame_generation);

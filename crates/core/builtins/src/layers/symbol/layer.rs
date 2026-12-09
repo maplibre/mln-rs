@@ -8,9 +8,9 @@
 
 use glam::dcamera::rh::proj::opengl::orthographic;
 use glam::{DMat4, DVec3};
-use mln_engine::camera::{Projection, ProjectionData};
+use mln_engine::camera::Projection;
 use mln_engine::draw::ground::FrameGround;
-use mln_engine::draw::projection::{TileTransform, tile_projection};
+use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
 use mln_engine::draw::{
     Draw, DrawRange, Draws, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Passes, RenderTile, Resources, Uniforms,
     VertexAttribute, VertexBinding, VertexBuffer,
@@ -558,10 +558,13 @@ impl RenderSymbolLayer {
 
         let translate = if is_text { &evaluated.text_translate } else { &evaluated.icon_translate };
         let anchor = if is_text { &evaluated.text_translate_anchor } else { &evaluated.icon_translate_anchor };
-        let mut projection: ProjectionData = if is_screen_space {
-            Projection::Mercator.projection_data(state, &tile_id, &screen_matrix(*translate.uniform()))
+        let projection = if is_screen_space {
+            let mut projection =
+                Projection::Mercator.projection_data(state, &tile_id, &screen_matrix(*translate.uniform()));
+            projection.translate = glam::DVec2::ZERO;
+            projection.ubo()
         } else {
-            tile_projection(&tile_id, frame, TileTransform { anchor: *anchor.uniform(), ..TileTransform::NONE })
+            tile_projection_ubo(&tile_id, frame, TileTransform::NONE)
         };
         // The translation stays out of the matrices on every projection: the
         // shader adds it to point anchors, and placement to the positions it
@@ -571,7 +574,6 @@ impl RenderSymbolLayer {
         } else {
             RenderTile::tile_unit_translation(&tile_id, *translate.uniform(), *anchor.uniform(), state)
         };
-        projection.translate = glam::DVec2::ZERO;
         let matrix = projection.fallback_matrix;
 
         let pixels_to_tile_units = tile_id.pixels_to_tile_units(1.0, zoom);
@@ -619,7 +621,7 @@ impl RenderSymbolLayer {
         };
 
         let drawable = SymbolDrawableUBO {
-            matrix: matrix.as_mat4().to_cols_array(),
+            matrix,
             label_plane_matrix: label_plane_matrix.as_mat4().to_cols_array(),
             coord_matrix: gl_coord_matrix.as_mat4().to_cols_array(),
             texsize: texture_size(res, &draw.mesh, TEXTURE_SLOT),
@@ -644,7 +646,7 @@ impl RenderSymbolLayer {
             gamma_scale,
             draws_halo: i32::from(data.halo),
         };
-        Some((drawable, projection.ubo()))
+        Some((drawable, projection))
     }
 
     /// Pushes into `out` the frame's draws of the layer's draws of `tiles`
@@ -713,6 +715,7 @@ impl Layer for RenderSymbolLayer {
     type Style = Symbol;
     type Input = Features<SymbolLayout>;
     type Tile = SymbolTile;
+    const RETAIN_DRAWS: bool = true;
 
     /// Symbols draw the lower of two tiles' overlapping symbols over the
     /// higher's.

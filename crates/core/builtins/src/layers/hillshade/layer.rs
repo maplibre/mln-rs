@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use glam::dcamera::rh::proj::opengl::orthographic;
 use glam::{DMat4, DVec3};
-use mln_engine::draw::projection::{TileTransform, tile_projection};
+use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
 use mln_engine::draw::{
     Draw, Draws, LayerFrame, Mesh, MeshDesc, Resources, Target, Texture, Textures, Uniforms, VertexBinding,
 };
@@ -242,6 +242,7 @@ impl Layer for RenderHillshadeLayer {
     type Input = DemTiles;
     type Tile = HillshadeTile;
     const TERRAIN: OnTerrain = OnTerrain::Drapes;
+    const RETAIN_DRAWS: bool = true;
     // A tile's draw holds its mask's geometry and samples its DEM's render
     // target, whose sampler each frame sets: nothing of the style's values.
     const RESTYLE_KEEPS_TILES: bool = true;
@@ -444,19 +445,19 @@ impl RenderHillshadeLayer {
         num_lights: usize,
         frame: &LayerFrame<'_>,
     ) -> ((HillshadeDrawableUBO, HillshadeTilePropsUBO), ProjectionUBO) {
-        let projection = tile_projection(
+        let projection = tile_projection_ubo(
             tile_id,
             frame,
             TileTransform { pixel_aligned: !frame.camera_moving, ..TileTransform::NONE },
         );
-        let drawable = HillshadeDrawableUBO { matrix: projection.fallback_matrix.as_mat4().to_cols_array() };
+        let drawable = HillshadeDrawableUBO { matrix: projection.fallback_matrix };
         let tile_props = HillshadeTilePropsUBO::new(
             mln_engine::geo::lat_range(tile_id, frame.view.world()),
             *evaluated.hillshade_exaggeration.uniform(),
             method_to_int(*evaluated.hillshade_method.uniform()),
             num_lights as i32,
         );
-        ((drawable, tile_props), projection.ubo())
+        ((drawable, tile_props), projection)
     }
 
     /// The illumination of the layer's evaluation `layer` at `frame`'s

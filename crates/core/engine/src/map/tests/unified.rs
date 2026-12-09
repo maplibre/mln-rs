@@ -32,7 +32,7 @@ fn test_context() -> Context {
     Context::with_pool_and_file_source(crate::tests::registry(), pool, stub)
 }
 
-fn solid_background_style(color: &str) -> String {
+pub(super) fn solid_background_style(color: &str) -> String {
     format!(
         r#"{{
             "version": 8,
@@ -264,7 +264,7 @@ fn headless_map_works_with_gesture_recognizer_and_waker() {
 }
 
 #[cfg(all(has_any_backend, not(target_family = "wasm")))]
-mod gpu_tests {
+pub(super) mod gpu_tests {
     use mln_style::layers::{Background, Fill};
 
     use super::*;
@@ -331,7 +331,7 @@ mod gpu_tests {
         }
     }
 
-    fn portable_map(mode: MapMode, size: Size) -> Map {
+    pub(in super::super) fn portable_map(mode: MapMode, size: Size) -> Map {
         let mut builder = RegistryBuilder::new();
         mln_style::expression::functions::register_builtin_functions(builder.functions_mut()).expect("fns");
         crate::register_builtin_projections(&mut builder).expect("projections");

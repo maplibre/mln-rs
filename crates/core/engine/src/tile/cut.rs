@@ -482,7 +482,10 @@ impl CutData {
     pub(crate) fn read(r: &mut Reader<'_>) -> Option<Self> {
         let ancestor = shared::read::<SharedAncestor>(r)?;
         let cut = Cut { dz: r.byte()?, x: u32::read(r)?, y: u32::read(r)? };
-        Some(CutData::new(ancestor, cut))
+        // What `Cut::of` gives: a tile at most 32 zooms deeper, inside its
+        // ancestor.
+        let side = 1u64.checked_shl(u32::from(cut.dz)).filter(|_| (1..=32).contains(&cut.dz))?;
+        (u64::from(cut.x) < side && u64::from(cut.y) < side).then(|| CutData::new(ancestor, cut))
     }
 }
 

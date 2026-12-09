@@ -219,7 +219,8 @@ fn write_fixed_cstr(buf: &mut [u8], offset: usize, cap: usize, text: &str) -> Re
 
 fn read_fixed_cstr(buf: &[u8], offset: usize, cap: usize) -> Result<String, AbiError> {
     let slice = &buf[offset..offset + cap];
-    let len = slice.iter().position(|&b| b == 0).unwrap_or(cap);
+    // The header's strings end in a NUL within their field.
+    let len = slice.iter().position(|&b| b == 0).ok_or(AbiError::InvalidValue("fixed C string without a NUL"))?;
     std::str::from_utf8(&slice[..len])
         .map(str::to_owned)
         .map_err(|_| AbiError::InvalidValue("invalid UTF-8 in fixed C string"))
@@ -1257,5 +1258,21 @@ impl RouterRouteReqPod {
             return Err(AbiError::InvalidPodLength { expected: Self::BYTE_SIZE, actual: bytes.len() });
         }
         Ok(Self { style_view: read_u64(bytes, 0), routes: read_u64(bytes, 8) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fixed C string reads back what was written, and one that fills its
+    /// field without a NUL, which the header doesn't allow, is an error.
+    #[test]
+    fn a_fixed_c_string_ends_in_a_nul_within_its_field() {
+        let mut buf = [0u8; 32];
+        write_fixed_cstr(&mut buf, 0, 32, "rgba8unorm").unwrap();
+        assert_eq!(read_fixed_cstr(&buf, 0, 32).unwrap(), "rgba8unorm");
+        assert!(write_fixed_cstr(&mut buf, 0, 32, &"a".repeat(32)).is_err());
+        assert!(read_fixed_cstr(&[b'a'; 32], 0, 32).is_err());
     }
 }

@@ -9,6 +9,7 @@ mod dynamic_plugins;
 mod expression_invalidation;
 mod layer_repaint;
 mod orchestrator;
+mod pipelines_before_bindings;
 #[cfg(feature = "webgpu")]
 mod stencil_clear;
 mod terrain;

@@ -611,10 +611,16 @@ impl DrawObjects {
             Some(id) => id,
             None => *self.shader_id.insert(context.shader(gpu, &self.shader)?),
         };
-        let bindings = frame.bindings(gpu, context, self, shader_id)?;
-        let slots = if let Some(slots) = &self.vertex_slots {
-            slots
-        } else {
+        // A selection past the ranges draws none of them.
+        let ranges = match ranges {
+            Some(ranges) => self.ranges.get(ranges).unwrap_or_default(),
+            None => &self.ranges[..],
+        };
+        // Nor does one of no indexes, which makes no pipeline or bindings.
+        if ranges.iter().all(|range| range.index_count == 0) {
+            return Ok(());
+        }
+        if self.vertex_slots.is_none() {
             let slots = vertex_slots(self.shader.program(), &self.attribute_bindings, &self.instance_bindings);
             // New buffers in the layouts of the old ones keep the
             // pipelines.
@@ -623,7 +629,30 @@ impl DrawObjects {
                 self.pipeline_layouts = layouts.cloned().collect();
                 self.pipelines.clear();
             }
-            self.vertex_slots.insert(slots)
+            self.vertex_slots = Some(slots);
+        }
+        let depth = DepthState::from(&depth_mode);
+        let stencil = StencilState::from(&stencil_mode);
+        let mode = self.mode;
+        let variant = PipelineVariant { primitive: mode.kind, depth, stencil, targets };
+        let pipeline = if let Some(&(_, id)) = self.pipelines.iter().find(|(cached, _)| *cached == variant) {
+            id
+        } else {
+            let key = PipelineKey {
+                shader: shader_id,
+                vertex_buffers: self.pipeline_layouts.clone(),
+                state: fixed_state(variant, &self.color_mode, self.cull_face_mode),
+                targets,
+            };
+            let id = context.pipeline(gpu, &key)?;
+            self.pipelines.push((variant, id));
+            id
+        };
+        // After the pipeline, as bindings can cost less after one
+        // (`Gpu::create_bindings`).
+        let bindings = frame.bindings(gpu, context, self, shader_id)?;
+        let Some(slots) = &self.vertex_slots else {
+            return Err(GpuError::Invalid("its vertex slots aren't made".to_owned()));
         };
         let geometries = match &mut self.geometry {
             Some((indices, geometries)) if *indices == index_buffer => geometries,
@@ -637,33 +666,11 @@ impl DrawObjects {
             blend_constant: self.color_mode.blend_color,
             line_width: 1.0,
         };
-        let depth = DepthState::from(&depth_mode);
-        let stencil = StencilState::from(&stencil_mode);
         let mut draws = 0;
-        let mode = self.mode;
-        // A selection past the ranges draws none of them.
-        let ranges = match ranges {
-            Some(ranges) => self.ranges.get(ranges).unwrap_or_default(),
-            None => &self.ranges[..],
-        };
         for range in ranges {
             if range.index_count == 0 {
                 continue;
             }
-            let variant = PipelineVariant { primitive: mode.kind, depth, stencil, targets };
-            let pipeline = if let Some(&(_, id)) = self.pipelines.iter().find(|(cached, _)| *cached == variant) {
-                id
-            } else {
-                let key = PipelineKey {
-                    shader: shader_id,
-                    vertex_buffers: self.pipeline_layouts.clone(),
-                    state: fixed_state(variant, &self.color_mode, self.cull_face_mode),
-                    targets,
-                };
-                let id = context.pipeline(gpu, &key)?;
-                self.pipelines.push((variant, id));
-                id
-            };
             let line_width = if mode.primitive_type() == PrimitiveType::Line { mode.size } else { 1.0 };
             let (start, base_vertex) = segment_start(range.base_vertex)?;
             let geometry = if let Some((_, geometry)) = geometries.iter().find(|(at, _)| *at == start) {

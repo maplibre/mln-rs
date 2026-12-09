@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock, Weak};
 use std::thread::ThreadId;
 use std::time::Duration;
 
-use mln_engine::target::{DemandMode, DemandOrigin, FrameResult};
+use mln_engine::target::{DemandMode, DemandOrigin, FrameResult, RingState};
 use mln_style::error::Error;
 use mln_style::size::Size;
 use parking_lot::Mutex;
@@ -16,7 +16,7 @@ use crate::completion::{Completion, Home, Resolver};
 use crate::frame_pacer::{FramePacer, RefreshWaiter};
 use crate::log_target;
 use crate::map::MapShared;
-use crate::render::target::{DeviceLease, Driver, FrameTexture, GpuSync, Wake};
+use crate::render::target::{DeviceLease, Driver, Wake};
 #[cfg(target_family = "wasm")]
 use crate::render::worker::CoreSession;
 use crate::render::worker::{self, SessionQueue, SessionSink, Worker};
@@ -24,39 +24,6 @@ use crate::render::worker::{self, SessionQueue, SessionSink, Worker};
 /// The ID of a render session, unique in the process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct SessionId(pub(crate) u64);
-
-/// A frame of a borrowed ring that the session published, and what the
-/// host waits for before it reads it.
-#[derive(Clone, Debug)]
-pub(crate) struct Published {
-    pub(crate) result: FrameResult,
-    pub(crate) sync: GpuSync,
-    pub(crate) texture: Option<FrameTexture>,
-}
-
-/// One texture of a borrowed ring.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct RingSlot {
-    /// The newest frame rendered into the texture, which the host hasn't
-    /// acquired.
-    pub(crate) frame: Option<Published>,
-    pub(crate) acquired: bool,
-    pub(crate) rendering: bool,
-    /// The host's GPU may still read the texture, so the session renders
-    /// into it no more, even when a new ring has it again, until a release
-    /// of the ring.
-    pub(crate) quarantined: bool,
-    /// The host holds an exported ring's image from before a resize, which
-    /// gave the slot a new one that never reached the host: giving the old
-    /// one up quarantines nothing.
-    pub(crate) retired: bool,
-}
-
-impl RingSlot {
-    pub(crate) fn busy(&self) -> bool {
-        self.acquired || self.rendering || self.quarantined
-    }
-}
 
 /// Work sent to a session's worker, whose completion an abandon or runtime
 /// stop can fail at once instead of waiting for the worker to run it.
@@ -184,8 +151,8 @@ pub(crate) struct SessionState {
     /// Whether an abandon keeps the graphics objects on any thread, as
     /// `Device::abandon_keeps_graphics` says of the session's device.
     pub(crate) abandon_keeps_graphics: bool,
-    /// The slots of a borrowed ring, and none for another target.
-    pub(crate) ring: Vec<RingSlot>,
+    /// The slots of a borrowed or exported ring, empty for another target.
+    pub(crate) ring: RingState,
     /// How many of the ring's frames the host holds.
     pub(crate) acquired_frames: u32,
     /// The ring replacements and releases on their way: no frame is
@@ -502,7 +469,7 @@ impl SessionShared {
         state: &mut SessionState,
     ) -> Result<(u64, u64, u64, DemandGuard), Error> {
         check_usable(state)?;
-        if !state.ring.is_empty() && state.ring.iter().all(|slot| slot.quarantined) {
+        if state.ring.all_quarantined() {
             return Err(Error::invalid_state(
                 "every texture of the ring is quarantined: give the session new textures",
             ));
