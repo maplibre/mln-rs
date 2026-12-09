@@ -38,7 +38,7 @@ use mln_style::types::{IconTextFitType, SymbolPlacementType, TextRotationAlignme
 
 use crate::layers::atlas_binding::AtlasBinding;
 use crate::layers::segments::SegmentBase;
-use crate::layers::symbol::alignment::{LabelAlignment, Plane};
+use crate::layers::symbol::alignment::{Alignment, LabelAlignment};
 use crate::layers::symbol::bucket::{
     Buffer, PaintProperties, SymbolBucket, SymbolBucketState, SymbolDynamicLayoutVertex, SymbolOpacityVertex,
 };
@@ -113,11 +113,11 @@ impl SymbolDrawData {
 #[must_use]
 pub(crate) fn icon_property_values(
     layout: &SymbolLayoutProperties<PossiblyEvaluated>,
-    rotation: Plane,
+    rotation: Alignment,
 ) -> SymbolPropertyValues {
     SymbolPropertyValues {
         alignment: LabelAlignment::icon(layout, rotation),
-        along_line: rotation == Plane::Map && *layout.symbol_placement.uniform() != SymbolPlacementType::Point,
+        along_line: rotation == Alignment::Map && *layout.symbol_placement.uniform() != SymbolPlacementType::Point,
     }
 }
 
@@ -575,7 +575,7 @@ impl RenderSymbolLayer {
             label_plane_matrix(alignment, state, pixels_to_tile_units)
         };
         let gl_coord_matrix = gl_coord_matrix(alignment, state, pixels_to_tile_units);
-        let gamma_scale = if alignment.pitch == Plane::Map {
+        let gamma_scale = if alignment.pitch == Alignment::Map {
             (state.pitch().cos() * state.camera_to_center_distance()) as f32
         } else {
             1.0
@@ -585,7 +585,8 @@ impl RenderSymbolLayer {
         // lines (`reproject_line_labels`). Pitched point labels rotate with
         // the label plane matrix's projection. Unpitched point labels need
         // their rotation applied after projection.
-        let rotate_in_shader = alignment.rotation == Plane::Map && alignment.pitch == Plane::Viewport && !along_line;
+        let rotate_in_shader =
+            alignment.rotation == Alignment::Map && alignment.pitch == Alignment::Viewport && !along_line;
 
         let size_binder = if is_text { &bucket.text_size_binder } else { &bucket.icon_size_binder };
         let size = size_binder.evaluate_for_zoom(state.zoom());
@@ -618,7 +619,7 @@ impl RenderSymbolLayer {
             texsize_icon: texture_size(res, &draw.mesh, TEXTURE_ICON_SLOT),
             is_text_prop: i32::from(is_text),
             rotate_symbol: i32::from(rotate_in_shader),
-            pitch_with_map: i32::from(alignment.pitch == Plane::Map),
+            pitch_with_map: i32::from(alignment.pitch == Alignment::Map),
             is_size_zoom_constant: i32::from(size.kind.is_zoom_constant()),
             is_size_feature_constant: i32::from(size.kind.is_feature_constant()),
             is_offset: i32::from(data.is_offset),
@@ -943,7 +944,10 @@ impl Layer for RenderSymbolLayer {
             let values = if is_text {
                 text_property_values(bucket_layout)
             } else {
-                icon_property_values(bucket_layout, if group.map_aligned { Plane::Map } else { Plane::Viewport })
+                icon_property_values(
+                    bucket_layout,
+                    if group.map_aligned { Alignment::Map } else { Alignment::Viewport },
+                )
             };
 
             let atlases = render_data.atlas_textures();

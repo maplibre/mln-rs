@@ -4,9 +4,9 @@ use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
 use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::types::{AlignmentType, SymbolPlacementType, TextRotationAlignmentType};
 
-/// The plane a label aligns with.
+/// What a label aligns with: the map or the viewport.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, mln_wire::Wire)]
-pub(crate) enum Plane {
+pub(crate) enum Alignment {
     Map,
     Viewport,
 }
@@ -14,8 +14,8 @@ pub(crate) enum Plane {
 /// How a label pitches and rotates, once `auto` is resolved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, mln_wire::Wire)]
 pub(crate) struct LabelAlignment {
-    pub(crate) pitch: Plane,
-    pub(crate) rotation: Plane,
+    pub(crate) pitch: Alignment,
+    pub(crate) rotation: Alignment,
 }
 
 impl LabelAlignment {
@@ -25,12 +25,12 @@ impl LabelAlignment {
     pub(crate) fn text(layout: &SymbolLayoutProperties<PossiblyEvaluated>) -> Self {
         LabelAlignment {
             pitch: match *layout.text_pitch_alignment.uniform() {
-                AlignmentType::Map => Plane::Map,
-                AlignmentType::Viewport | AlignmentType::Auto => Plane::Viewport,
+                AlignmentType::Map => Alignment::Map,
+                AlignmentType::Viewport | AlignmentType::Auto => Alignment::Viewport,
             },
             rotation: match *layout.text_rotation_alignment.uniform() {
-                TextRotationAlignmentType::Map => Plane::Map,
-                _ => Plane::Viewport,
+                TextRotationAlignmentType::Map => Alignment::Map,
+                _ => Alignment::Viewport,
             },
         }
     }
@@ -39,24 +39,24 @@ impl LabelAlignment {
     /// they pitch as `icon-pitch-alignment` says, or where that is `auto`,
     /// as they rotate.
     #[must_use]
-    pub(crate) fn icon(layout: &SymbolLayoutProperties<PossiblyEvaluated>, rotation: Plane) -> Self {
+    pub(crate) fn icon(layout: &SymbolLayoutProperties<PossiblyEvaluated>, rotation: Alignment) -> Self {
         let pitch = match *layout.icon_pitch_alignment.uniform() {
-            AlignmentType::Map => Plane::Map,
-            AlignmentType::Viewport => Plane::Viewport,
+            AlignmentType::Map => Alignment::Map,
+            AlignmentType::Viewport => Alignment::Viewport,
             AlignmentType::Auto => rotation,
         };
         LabelAlignment { pitch, rotation }
     }
 }
 
-/// The plane an icon whose `icon-rotation-alignment` is `alignment`, of a
+/// What an icon whose `icon-rotation-alignment` is `alignment`, of a
 /// layer placed as `placement`, rotates in: `auto` rotates the icons that
 /// follow lines with the map.
 #[must_use]
-pub(crate) fn icon_rotation(alignment: AlignmentType, placement: SymbolPlacementType) -> Plane {
+pub(crate) fn icon_rotation(alignment: AlignmentType, placement: SymbolPlacementType) -> Alignment {
     match alignment {
-        AlignmentType::Viewport => Plane::Viewport,
-        AlignmentType::Auto if placement == SymbolPlacementType::Point => Plane::Viewport,
-        AlignmentType::Map | AlignmentType::Auto => Plane::Map,
+        AlignmentType::Viewport => Alignment::Viewport,
+        AlignmentType::Auto if placement == SymbolPlacementType::Point => Alignment::Viewport,
+        AlignmentType::Map | AlignmentType::Auto => Alignment::Map,
     }
 }

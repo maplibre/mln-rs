@@ -26,7 +26,7 @@ use mln_style::types::TextWritingModeType;
 use mln_wire::payload::pod;
 
 use crate::layers::segments::SegmentBase;
-use crate::layers::symbol::alignment::Plane;
+use crate::layers::symbol::alignment::Alignment;
 use crate::layers::symbol::instance::{SymbolInstance, SymbolInstancePools, WritingMode};
 use crate::layers::symbol::placement::PositionsStamp;
 use crate::layers::symbol::pool::PoolRange;
@@ -749,7 +749,7 @@ impl SymbolBucket {
                 let buffer = if icon.sdf { &mut state.sdf_icon } else { &mut state.icon };
                 for (run, _) in icon.runs() {
                     let triangles =
-                        if icon.rotation == Plane::Map { &mut buffer.map_triangles } else { &mut buffer.triangles };
+                        if icon.rotation == Alignment::Map { &mut buffer.map_triangles } else { &mut buffer.triangles };
                     add_placed_symbol(&mut triangles.indexes, &buffer.placed_symbols[run]);
                 }
             }

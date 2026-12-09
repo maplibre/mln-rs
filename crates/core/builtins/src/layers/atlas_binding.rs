@@ -9,7 +9,7 @@ use mln_gfx::shaders::program::Program;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
 
-use crate::layers::symbol::alignment::Plane;
+use crate::layers::symbol::alignment::Alignment;
 
 /// Gives a draw the textures of its tile's glyph and icon atlases, and
 /// the states it samples them with, before each frame draws it.
@@ -21,7 +21,7 @@ pub(crate) struct AtlasBinding {
     glyph_slot: Option<TextureSlot>,
     is_text: bool,
     always_linear_icons: bool,
-    rotation: Plane,
+    rotation: Alignment,
     text_size_is_zoom_constant: bool,
 }
 
@@ -35,7 +35,7 @@ impl AtlasBinding {
             glyph_slot,
             is_text: false,
             always_linear_icons: false,
-            rotation: Plane::Viewport,
+            rotation: Alignment::Viewport,
             text_size_is_zoom_constant: false,
         }
     }
@@ -52,7 +52,7 @@ impl AtlasBinding {
         atlases: &TileAtlasTextures,
         icon_slot: TextureSlot,
         glyph_slot: TextureSlot,
-        rotation: Plane,
+        rotation: Alignment,
         text_size_is_zoom_constant: bool,
     ) -> Self {
         AtlasBinding {
@@ -69,7 +69,7 @@ impl AtlasBinding {
         atlases: &TileAtlasTextures,
         icon_slot: TextureSlot,
         glyph_slot: TextureSlot,
-        rotation: Plane,
+        rotation: Alignment,
         always_linear: bool,
     ) -> Self {
         AtlasBinding {
@@ -92,7 +92,7 @@ impl AtlasBinding {
     /// glyphs' linearly, and the icons' linearly where the icons scale,
     /// turn or move with the frame's camera.
     pub(crate) fn bind(&self, mesh: &Mesh, res: &mut Resources<'_>, frame: &LayerFrame<'_>) {
-        let transformed = self.rotation == Plane::Map || frame.view.pitch() != 0.0;
+        let transformed = self.rotation == Alignment::Map || frame.view.pitch() != 0.0;
         let linear_filter_for_icons = if self.is_text {
             frame.camera_moving || transformed || !self.text_size_is_zoom_constant
         } else {

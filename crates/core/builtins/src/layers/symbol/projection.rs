@@ -16,7 +16,7 @@ use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
 use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::types::SymbolHeightAnchorType;
 
-use crate::layers::symbol::alignment::{LabelAlignment, Plane};
+use crate::layers::symbol::alignment::{Alignment, LabelAlignment};
 use crate::layers::symbol::bucket::{
     PlacedSymbol, PlacedSymbolPools, SymbolBucket, SymbolDynamicLayoutVertex, SymbolSizeBinder, ZoomEvaluatedSize,
 };
@@ -51,10 +51,10 @@ pub(crate) fn tile_skew_matrix(state: &View) -> DMat4 {
 /// when pitched with the map and from clip space otherwise; the shaders apply
 /// the tile's projection themselves.
 pub(crate) fn label_plane_matrix(alignment: LabelAlignment, state: &View, pixels_to_tile_units: f32) -> DMat4 {
-    if alignment.pitch == Plane::Map {
+    if alignment.pitch == Alignment::Map {
         let s = f64::from(1.0 / pixels_to_tile_units);
         let scale = DMat4::from_scale(DVec3::new(s, s, 1.0));
-        if alignment.rotation == Plane::Map {
+        if alignment.rotation == Alignment::Map {
             scale
         } else {
             let skew = tile_skew_matrix(state);
@@ -70,10 +70,10 @@ pub(crate) fn label_plane_matrix(alignment: LabelAlignment, state: &View, pixels
 /// A matrix for converting from the label coordinate space back to tile
 /// units when pitched with the map, and to GL coordinates otherwise.
 pub(crate) fn gl_coord_matrix(alignment: LabelAlignment, state: &View, pixels_to_tile_units: f32) -> DMat4 {
-    if alignment.pitch == Plane::Map {
+    if alignment.pitch == Alignment::Map {
         let s = f64::from(pixels_to_tile_units);
         let scale = DMat4::from_scale(DVec3::new(s, s, 1.0));
-        if alignment.rotation == Plane::Map { scale } else { scale * tile_skew_matrix(state) }
+        if alignment.rotation == Alignment::Map { scale } else { scale * tile_skew_matrix(state) }
     } else {
         let size = state.size();
         DMat4::from_scale(DVec3::new(1.0, -1.0, 1.0))
@@ -100,9 +100,9 @@ pub(crate) fn evaluate_size_for_feature(size: &ZoomEvaluatedSize, symbol: &Place
 /// perspective ratio the shaders scale them by, before the scale of a plane
 /// pitched with the map.
 #[must_use]
-pub(crate) fn drawn_font_size(font_size: f32, pitch: Plane, camera_to_anchor: f32, camera_to_center: f32) -> f32 {
+pub(crate) fn drawn_font_size(font_size: f32, pitch: Alignment, camera_to_anchor: f32, camera_to_center: f32) -> f32 {
     let distance_ratio =
-        if pitch == Plane::Map { camera_to_anchor / camera_to_center } else { camera_to_center / camera_to_anchor };
+        if pitch == Alignment::Map { camera_to_anchor / camera_to_center } else { camera_to_center / camera_to_anchor };
     font_size * (0.5 + 0.5 * distance_ratio).clamp(0.0, 4.0)
 }
 
@@ -187,7 +187,7 @@ impl<'a> SymbolHeights<'a> {
 #[derive(Clone)]
 pub(crate) struct LabelPlaneProjector<'a> {
     tile: TileProjector<'a>,
-    pitch: Plane,
+    pitch: Alignment,
     translation: Vec2,
     /// Tile units to the pitched label plane, and back.
     pitched: DMat4,
@@ -211,7 +211,7 @@ impl<'a> LabelPlaneProjector<'a> {
         translation: Vec2,
     ) -> Self {
         let size = tile.view().size();
-        let (pitched, pitched_inverse) = if alignment.pitch == Plane::Map {
+        let (pitched, pitched_inverse) = if alignment.pitch == Alignment::Map {
             let matrix = label_plane_matrix(alignment, tile.view(), pixels_to_tile_units);
             (matrix, matrix.try_inverse().unwrap_or(DMat4::ZERO))
         } else {
@@ -258,7 +258,7 @@ impl<'a> LabelPlaneProjector<'a> {
     #[must_use]
     pub(crate) fn project_at(&self, tile_point: Vec2, elevation: f32) -> ProjectedPoint {
         let translated = tile_point + self.translation;
-        if self.pitch == Plane::Map {
+        if self.pitch == Alignment::Map {
             let pos = self.pitched * translated.as_dvec2().extend(0.0).extend(1.0);
             return ProjectedPoint {
                 point: (pos.truncate().truncate() / pos.w).as_vec2(),
@@ -279,7 +279,7 @@ impl<'a> LabelPlaneProjector<'a> {
     /// pitched with the map needs and one in the viewport's has already.
     #[must_use]
     pub(crate) fn to_clip_space(&self, label_plane_point: Vec2, elevation: f32) -> Vec2 {
-        if self.pitch == Plane::Map {
+        if self.pitch == Alignment::Map {
             let pos = self.pitched_inverse * label_plane_point.as_dvec2().extend(0.0).extend(1.0);
             let tile_point = (pos.truncate().truncate() / pos.w).as_vec2();
             let projected: ProjectedPoint = self.tile.project(&tile_point_f64(tile_point), f64::from(elevation)).into();
@@ -850,7 +850,7 @@ pub(crate) struct LineLabelAlignment {
     /// The rotation is `Map` where glyphs turn to follow the line, and
     /// `Viewport` where they stay level with the viewport
     /// (`text-rotation-alignment: viewport-glyph`).
-    pub(crate) planes: LabelAlignment,
+    pub(crate) glyphs: LabelAlignment,
     pub(crate) keep_upright: bool,
 }
 
@@ -885,7 +885,7 @@ pub(crate) fn reproject_line_labels(
 
     let pixels_to_tile_units = tile_projector.tile_id().pixels_to_tile_units(1.0, zoom);
     let label_plane =
-        LabelPlaneProjector::new(tile_projector, heights, alignment.planes, pixels_to_tile_units, translation);
+        LabelPlaneProjector::new(tile_projector, heights, alignment.glyphs, pixels_to_tile_units, translation);
     let mut placer = LinePlacer::new(&label_plane, scratch);
 
     vertices.clear();
@@ -909,7 +909,7 @@ pub(crate) fn reproject_line_labels(
         let tile_anchor = tile_point_f64(symbol.anchor_point);
         let elevation = f64::from(heights.at(symbol.anchor_point, 0.0));
         let anchor = tile_projector.project(&tile_anchor, elevation);
-        let viewport_clipped = alignment.planes.pitch == Plane::Viewport && {
+        let viewport_clipped = alignment.glyphs.pitch == Alignment::Viewport && {
             let drawn = if translation == Vec2::ZERO {
                 anchor
             } else {
@@ -917,7 +917,7 @@ pub(crate) fn reproject_line_labels(
             };
             tile_projector.is_behind_camera_or_horizon(&drawn)
         };
-        if (alignment.planes.pitch == Plane::Map && anchor.occluded)
+        if (alignment.glyphs.pitch == Alignment::Map && anchor.occluded)
             || viewport_clipped
             || !DVec2::new(anchor.point.x, anchor.point.y).abs().cmple(clip_extent).all()
         {
@@ -927,11 +927,11 @@ pub(crate) fn reproject_line_labels(
 
         let font_size = drawn_font_size(
             evaluate_size_for_feature(&sizes, symbol),
-            alignment.planes.pitch,
+            alignment.glyphs.pitch,
             anchor.signed_distance_from_camera as f32,
             camera_to_center,
         );
-        let font_size = if alignment.planes.pitch == Plane::Map {
+        let font_size = if alignment.glyphs.pitch == Alignment::Map {
             font_size * tile_projector.map_aligned_scale_at(&tile_anchor) as f32
         } else {
             font_size
@@ -939,7 +939,7 @@ pub(crate) fn reproject_line_labels(
 
         let mut label = placer.begin(LineLabel::new(symbol, pools), font_size);
         if let Err(unplaced) =
-            label.place_glyphs(alignment.keep_upright, alignment.planes.rotation == Plane::Map, vertices)
+            label.place_glyphs(alignment.keep_upright, alignment.glyphs.rotation == Alignment::Map, vertices)
         {
             show_vertical = unplaced == LineUnplaced::UseVertical;
             hide_glyphs(glyph_count, vertices);
@@ -962,7 +962,7 @@ mod tests {
         LineLabelAlignment, LineLabelProjection, LinePlacerScratch, PlacedSymbol, PlacedSymbolPools, SymbolHeights,
         SymbolSizeBinder, WritingMode, reproject_line_labels,
     };
-    use crate::layers::symbol::alignment::{LabelAlignment, Plane};
+    use crate::layers::symbol::alignment::{Alignment, LabelAlignment};
     use crate::layers::symbol::pool::PoolRange;
 
     /// Tile 12/2000/1500, in a 512 px square view of its middle at zoom
@@ -1018,7 +1018,7 @@ mod tests {
         let anchor = Vec2::new(4100.0, 7200.0);
         let (symbol, pools) = line_label(anchor, &[Point::new(1000, 7200), Point::new(7000, 7200)], &[-40.0, 40.0]);
         let alignment = LineLabelAlignment {
-            planes: LabelAlignment { pitch: Plane::Viewport, rotation: Plane::Map },
+            glyphs: LabelAlignment { pitch: Alignment::Viewport, rotation: Alignment::Map },
             keep_upright: false,
         };
         let size = SymbolSizeBinder::Constant {
@@ -1084,7 +1084,7 @@ mod tests {
 
         let (symbol, pools) = line_label(anchor, &[Point::new(2000, 7500), Point::new(6000, 7500)], &[-20.0, 20.0]);
         let alignment = LineLabelAlignment {
-            planes: LabelAlignment { pitch: Plane::Viewport, rotation: Plane::Map },
+            glyphs: LabelAlignment { pitch: Alignment::Viewport, rotation: Alignment::Map },
             keep_upright: false,
         };
         let size = SymbolSizeBinder::Constant {

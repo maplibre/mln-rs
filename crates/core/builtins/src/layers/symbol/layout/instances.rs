@@ -19,7 +19,7 @@ use mln_style::types::{
 
 use super::shaping::ShapedFeature;
 use super::{CutTransform, SymbolLayout, evaluate_size, feature_context};
-use crate::layers::symbol::alignment::{Plane, icon_rotation};
+use crate::layers::symbol::alignment::{Alignment, icon_rotation};
 use crate::layers::symbol::anchor::{Anchor, line_around, line_length, point_along};
 use crate::layers::symbol::anchors::{LineAnchor, LineLabel, center_anchor, line_anchors, line_anchors_where};
 use crate::layers::symbol::bucket::SortKeyRange;
@@ -42,7 +42,7 @@ struct FeatureSymbols<'a> {
     values: &'a SymbolLayoutProperties<Values>,
     icons: &'a ImagePositions,
     text_placement: SymbolPlacementType,
-    icon_rotation: Plane,
+    icon_rotation: Alignment,
     has_icon_text_fit: bool,
     allow_vertical_placement: bool,
     overscaling: f32,

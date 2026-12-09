@@ -18,7 +18,7 @@ use super::context::translation;
 use super::{
     BucketPlacementData, JointOpacityState, JointPlacement, PlacedTile, SymbolTranslate, Symbols, VariableOffset,
 };
-use crate::layers::symbol::alignment::{LabelAlignment, Plane};
+use crate::layers::symbol::alignment::{Alignment, LabelAlignment};
 use crate::layers::symbol::bucket::{Buffer, SymbolBucket, SymbolBucketState};
 use crate::layers::symbol::instance::{Justification, SymbolInstance, TextPart};
 use crate::layers::symbol::projection::{
@@ -305,7 +305,7 @@ impl Shown<'_> {
             // The icons that turn with the map follow their lines; the
             // others draw at their anchors.
             let alignment = LineLabelAlignment {
-                planes: LabelAlignment::icon(layout, Plane::Map),
+                glyphs: LabelAlignment::icon(layout, Alignment::Map),
                 keep_upright: *layout.icon_keep_upright.uniform(),
             };
             let SymbolBucketState { symbol_instances, icon, sdf_icon, .. } = &mut bucket.state;
@@ -321,7 +321,7 @@ impl Shown<'_> {
                 if !buffer.triangles.segments.is_empty() {
                     follows.resize(buffer.placed_symbols.len(), false);
                     let icons = symbol_instances.iter().filter_map(|symbol| symbol.icon.as_ref());
-                    for icon in icons.filter(|icon| icon.sdf == sdf && icon.rotation == Plane::Map) {
+                    for icon in icons.filter(|icon| icon.sdf == sdf && icon.rotation == Alignment::Map) {
                         for (run, _) in icon.runs() {
                             follows[run] = true;
                         }
@@ -352,7 +352,7 @@ impl Shown<'_> {
                     size_binder: &bucket.text_size_binder,
                     translation: text_translation,
                     alignment: LineLabelAlignment {
-                        planes: LabelAlignment::text(layout),
+                        glyphs: LabelAlignment::text(layout),
                         keep_upright: *layout.text_keep_upright.uniform(),
                     },
                 };
@@ -401,7 +401,7 @@ impl Shown<'_> {
         );
         // The shift follows the axes the collision box was projected along,
         // so the label lands in its own box.
-        let (east, south) = if alignment.pitch == Plane::Map && alignment.rotation == Plane::Viewport {
+        let (east, south) = if alignment.pitch == Alignment::Map && alignment.rotation == Alignment::Viewport {
             let (east, south) = tile_skew_vectors(view);
             (east.as_vec2(), south.as_vec2())
         } else {
@@ -410,12 +410,12 @@ impl Shown<'_> {
         let shifted_anchor = |offset: &VariableOffset, run: &crate::layers::symbol::bucket::PlacedSymbol| {
             let label_plane = label_plane.raised(run.height_offset);
             let tile_anchor = run.anchor_point;
-            let projected = if alignment.pitch == Plane::Map {
+            let projected = if alignment.pitch == Alignment::Map {
                 label_plane.to_clip_space_from_tile(tile_anchor)
             } else {
                 label_plane.project(tile_anchor)
             };
-            if alignment.pitch == Plane::Viewport
+            if alignment.pitch == Alignment::Viewport
                 && (projected.occluded
                     || projected.camera_distance <= 0.0
                     || tile_projector.is_past_mercator_horizon(f64::from(projected.camera_distance)))
@@ -425,19 +425,19 @@ impl Shown<'_> {
             let projected_anchor = projected.point;
             let perspective_ratio = 0.5 + 0.5 * (view.camera_to_center_distance() as f32 / projected.camera_distance);
             let mut size = evaluate_size_for_feature(&text_size, run) * perspective_ratio / ONE_EM;
-            if alignment.pitch == Plane::Map {
+            if alignment.pitch == Alignment::Map {
                 // From pixels to tile units.
                 size *= bucket.tile_pixel_ratio / tile_scale;
             }
             let shift = offset.render_shift(size);
-            Some(if alignment.pitch == Plane::Map {
+            Some(if alignment.pitch == Alignment::Map {
                 // Pitched text shifts in tile units before it projects.
                 let correction = tile_projector.map_aligned_scale_at(&Point::new(
                     f64::from(tile_anchor.x + translation.x),
                     f64::from(tile_anchor.y + translation.y),
                 )) as f32;
                 label_plane.project(tile_anchor + (east * shift.x + south * shift.y) * correction).point
-            } else if alignment.rotation == Plane::Map {
+            } else if alignment.rotation == Alignment::Map {
                 // Viewport labels stay east-west aligned, so the shift
                 // follows the projected east, at the anchor's height, as
                 // the shaders and the collision box turn it.
