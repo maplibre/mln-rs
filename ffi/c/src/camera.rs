@@ -164,7 +164,7 @@ impl EndHandler {
     /// Checks a caller's handler: none when it has neither a callback nor a
     /// queue.
     fn new(handler: &mln_camera_transition_handler) -> Result<Option<Self>, Error> {
-        let Some(callback) = handler.callback else {
+        if handler.callback.is_none() {
             if handler.queue != handles::NULL {
                 return Err(Error::invalid_argument("camera transition handler requires a callback"));
             }
@@ -172,10 +172,10 @@ impl EndHandler {
                 return Err(Error::invalid_argument("a disabled camera transition handler must not retain user data"));
             }
             return Ok(None);
-        };
-        let registration = Registration::new(
+        }
+        let (callback, registration) = Registration::new(
             "camera transition handler",
-            true,
+            handler.callback,
             handler.user_data,
             handler.release_user_data,
             handler.queue,

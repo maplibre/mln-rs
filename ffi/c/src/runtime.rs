@@ -203,16 +203,14 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_event_handler(
         }
         // SAFETY: the caller's contract.
         let handler = unsafe { abi::read_sized(handler) }?;
-        let Some(callback) = handler.callback else {
-            return Err(Error::invalid_argument("event handler requires a callback"));
-        };
-        let registration = Arc::new(Registration::new(
+        let (callback, registration) = Registration::new(
             "event handler",
-            true,
+            handler.callback,
             handler.user_data,
             handler.release_user_data,
             handler.queue,
-        )?);
+        )?;
+        let registration = Arc::new(registration);
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let maps = Arc::clone(&object.maps);
