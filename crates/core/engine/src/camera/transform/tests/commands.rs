@@ -778,3 +778,15 @@ fn immediate_jumps_match_timed_ease_endpoints() {
         assert_eq!(jv.padding(), ev.padding(), "{name}");
     }
 }
+
+/// An animation's bearing normalizes to within half a turn of where it
+/// starts, so that it turns the shorter way, also where rounding makes the
+/// two ways almost equal.
+#[test]
+fn a_normalized_angle_is_within_half_a_turn_of_its_anchor() {
+    // (angle, anchor)
+    for (angle, anchor) in [(0.067_782_776_064_696_74, -3.089_962_991_320_071), (3.0, -3.0), (-3.0, 3.0), (1.0, 0.5)] {
+        let normalized = super::super::normalize_angle(angle, anchor);
+        assert!((normalized - anchor).abs() <= std::f64::consts::PI, "{angle} near {anchor}: {normalized}");
+    }
+}

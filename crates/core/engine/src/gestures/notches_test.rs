@@ -175,3 +175,17 @@ fn an_axis_is_silent_until_the_gesture_drives_it() {
     assert_eq!(probe.to(-5.0, 300.0), None);
     assert_eq!(probe.to(0.5, 400.0), Some((0.0, 0)));
 }
+
+/// Bearings normalize into [0°, 360°) and turns between them into
+/// [-180°, 180°), also where `rem_euclid` rounds up to a whole turn.
+#[test]
+fn bearings_and_turns_stay_within_their_half_open_ranges() {
+    // (bearing, normalized)
+    for (bearing, normalized) in [(-1e-16, 0.0), (-90.0, 270.0), (360.0, 0.0), (725.0, 5.0)] {
+        assert_eq!(normalize_bearing(bearing), normalized, "{bearing}");
+    }
+    // (from, to, turn)
+    for (from, to, turn) in [(180.000_000_000_000_03, 0.0, -180.0), (0.0, 180.0, -180.0), (350.0, 10.0, 20.0)] {
+        assert_eq!(bearing_delta(from, to), turn, "{from} to {to}");
+    }
+}

@@ -36,6 +36,11 @@ pub use apple::display_link::Refreshes;
 pub struct Limit {
     frames_per_second: u32,
     period: Duration,
+    /// How early a refresh can come and still count as on time, a tenth of
+    /// the period: a display that runs at the limit's rate reports refreshes
+    /// with some jitter, and a pacer that skipped each one that came a little
+    /// early would call back at half the rate.
+    slack: Duration,
 }
 
 impl Limit {
@@ -43,21 +48,13 @@ impl Limit {
     #[must_use]
     pub fn new(frames_per_second: u32) -> Option<Self> {
         let period = Duration::from_secs(1).checked_div(frames_per_second)?;
-        Some(Self { frames_per_second, period })
+        Some(Self { frames_per_second, period, slack: period / 10 })
     }
 
     /// The most frames per second.
     #[must_use]
     pub fn frames_per_second(self) -> u32 {
         self.frames_per_second
-    }
-
-    /// How early a refresh can come and still count as on time: a display
-    /// that runs at the limit's rate reports refreshes with some jitter, and
-    /// a pacer that skipped each one that came a little early would call
-    /// back at half the rate.
-    fn slack(self) -> Duration {
-        self.period / 10
     }
 }
 
@@ -95,12 +92,14 @@ impl Throttle {
         if self.last.is_some_and(|last| time < last) {
             self.next = None;
         }
-        if self.next.is_some_and(|next| time + limit.slack() < next) {
+        // The sums saturate: a refresh at the end of `Duration`'s range
+        // waits for no grid point past it.
+        if self.next.is_some_and(|next| time.saturating_add(limit.slack) < next) {
             return false;
         }
         self.next = Some(match self.next {
-            Some(next) if time < next + limit.period => next + limit.period,
-            _ => time + limit.period,
+            Some(next) if time < next.saturating_add(limit.period) => next.saturating_add(limit.period),
+            _ => time.saturating_add(limit.period),
         });
         self.last = Some(time);
         true
@@ -111,7 +110,7 @@ impl Throttle {
     /// the next.
     fn set_limit(&mut self, limit: Option<Limit>) {
         self.limit = limit;
-        self.next = limit.zip(self.last).map(|(limit, last)| last + limit.period);
+        self.next = limit.zip(self.last).map(|(limit, last)| last.saturating_add(limit.period));
     }
 }
 
@@ -346,3 +345,7 @@ pub(super) fn catch_callback<R>(fallback: R, body: impl FnOnce() -> R) -> R {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(kani)]
+#[path = "proofs.rs"]
+mod proofs;
