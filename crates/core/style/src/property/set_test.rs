@@ -6,7 +6,7 @@ use crate::conversion::{Converter, Convertible, Error};
 use crate::expression::{Functions, GlobalStateMap, Image, ValueConverter, dsl};
 use crate::feature::Value;
 use crate::light::LightProperties;
-use crate::property::convert::convert_property_value;
+use crate::property::convert::{ParseOptions, convert_property_value};
 use crate::property::evaluation::ZoomHistory;
 use crate::property::expression::PropertyExpression;
 use crate::property::value::PropertyValue;
@@ -107,9 +107,7 @@ fn global_state_value<T: Converter + ValueConverter + Clone>(json: &str) -> Prop
     let value = convert_property_value::<T>(
         &Convertible::from(&parse_json(json)),
         &mut error,
-        true,
-        false,
-        T::INTERPOLATED,
+        ParseOptions { allow_data_expressions: true, convert_tokens: false, interpolated: T::INTERPOLATED },
         &Functions::with_builtins(),
     );
     value.unwrap_or_else(|| panic!("{json}: {}", error.message))
