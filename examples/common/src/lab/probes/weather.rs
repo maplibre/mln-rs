@@ -2,8 +2,14 @@
 //!
 //! GPU-instanced volumetric particles overlaid directly on whichever style,
 //! 3D terrain, or projection the user currently has loaded: rain streaks,
-//! fluttering snow, rising additive embers, and spinning autumn leaves using
-//! a procedural SDF style image.
+//! fluttering snow, glowing embers, and spinning autumn leaves using a
+//! procedural SDF style image.
+//!
+//! Embers stack three layers that share particle positions: a `multiply` soot
+//! halo, then a soft `plus-lighter` glow and a small hot core. Light only adds,
+//! so on a light map the glow and core alone would wash out to white; the soot
+//! darkens the map under each ember so the light has somewhere to go. On a dark
+//! map the soot barely changes anything and the embers glow as pure light.
 
 use mln_particles::LAYER_TYPE;
 use mln_style::bitmap::PremultipliedImage;
@@ -13,17 +19,27 @@ use serde_json::json;
 
 use crate::lab::{Control, ControlValue, HostState, Probe, ProbeCx, ProbeMeta, SegmentOption};
 
-const WEATHER_LAYER: &str = "lab-weather-particles";
+/// One layer id per [`Pass`], bottom to top. Every pass leaves
+/// `particle-seed` at its default, so a preset's layers place the same
+/// particles at the same positions.
+const WEATHER_LAYERS: [&str; 3] = ["lab-weather-particles", "lab-weather-particles-1", "lab-weather-particles-2"];
 const LEAF_IMAGE_ID: &str = "lab-weather-leaf";
 const FROZEN_TIME_S: f64 = 12.5;
 
+/// How one layer of a preset draws its particles.
 #[derive(Clone, Copy)]
-struct PresetSpec {
+struct Pass {
     color: &'static str,
     opacity: f64,
     layer_blend: &'static str,
     size: f64,
     blur: f64,
+}
+
+#[derive(Clone, Copy)]
+struct PresetSpec {
+    /// At most `WEATHER_LAYERS.len()` passes, bottom to top.
+    passes: &'static [Pass],
     image: &'static str,
     base_elevation: f64,
     wind_elevation_shift: f64,
@@ -37,11 +53,7 @@ struct PresetSpec {
 }
 
 const RAIN: PresetSpec = PresetSpec {
-    color: "rgba(195, 222, 255, 0.72)",
-    opacity: 1.0,
-    layer_blend: "normal",
-    size: 2.2,
-    blur: 0.25,
+    passes: &[Pass { color: "rgba(195, 222, 255, 0.72)", opacity: 1.0, layer_blend: "normal", size: 2.2, blur: 0.25 }],
     image: "",
     base_elevation: -86.0,
     wind_elevation_shift: 28.0,
@@ -55,11 +67,7 @@ const RAIN: PresetSpec = PresetSpec {
 };
 
 const SNOW: PresetSpec = PresetSpec {
-    color: "rgba(248, 252, 255, 0.92)",
-    opacity: 1.0,
-    layer_blend: "normal",
-    size: 5.5,
-    blur: 0.65,
+    passes: &[Pass { color: "rgba(248, 252, 255, 0.92)", opacity: 1.0, layer_blend: "normal", size: 5.5, blur: 0.65 }],
     image: "",
     base_elevation: -84.0,
     wind_elevation_shift: 42.0,
@@ -73,29 +81,27 @@ const SNOW: PresetSpec = PresetSpec {
 };
 
 const EMBERS: PresetSpec = PresetSpec {
-    color: "#ff8c2e",
-    opacity: 0.92,
-    layer_blend: "plus-lighter",
-    size: 4.5,
-    blur: 0.6,
+    passes: &[
+        // A `particle-blur` of 1 fades from the center out, so the soot and
+        // glow have no solid disc or hard rim.
+        Pass { color: "#5a200c", opacity: 0.55, layer_blend: "multiply", size: 12.0, blur: 1.0 },
+        Pass { color: "#ff4a0a", opacity: 0.5, layer_blend: "plus-lighter", size: 9.0, blur: 1.0 },
+        Pass { color: "#ffd48a", opacity: 1.0, layer_blend: "plus-lighter", size: 2.5, blur: 0.6 },
+    ],
     image: "",
     base_elevation: 72.0,
     wind_elevation_shift: -36.0,
     spread: 24.0,
     base_speed: 90.0,
     wind_speed_boost: 120.0,
-    stretch: 0.032,
+    stretch: 0.016,
     base_turbulence: 28.0,
     wind_turbulence_boost: 52.0,
     spin: 0.0,
 };
 
 const LEAVES: PresetSpec = PresetSpec {
-    color: "#e06a2b",
-    opacity: 0.92,
-    layer_blend: "normal",
-    size: 14.0,
-    blur: 0.0,
+    passes: &[Pass { color: "#e06a2b", opacity: 0.92, layer_blend: "normal", size: 14.0, blur: 0.0 }],
     image: LEAF_IMAGE_ID,
     base_elevation: -70.0,
     wind_elevation_shift: 42.0,
@@ -106,6 +112,15 @@ const LEAVES: PresetSpec = PresetSpec {
     base_turbulence: 30.0,
     wind_turbulence_boost: 60.0,
     spin: 135.0,
+};
+
+const _: () = {
+    let presets = [RAIN, SNOW, EMBERS, LEAVES];
+    let mut i = 0;
+    while i < presets.len() {
+        assert!(!presets[i].passes.is_empty() && presets[i].passes.len() <= WEATHER_LAYERS.len());
+        i += 1;
+    }
 };
 
 /// Generates a crisp 32×32 analytical SDF silhouette of a pointed leaf with a
@@ -181,18 +196,24 @@ impl WeatherProbe {
         if self.frozen { FROZEN_TIME_S } else { -1.0 }
     }
 
-    pub(crate) fn layer_json(&self) -> String {
+    /// The current preset's layers, bottom to top.
+    pub(crate) fn layers_json(&self) -> Vec<String> {
+        let s = self.spec();
+        WEATHER_LAYERS.iter().zip(s.passes).map(|(id, pass)| self.layer_json(id, pass)).collect()
+    }
+
+    fn layer_json(&self, id: &str, pass: &Pass) -> String {
         let s = self.spec();
         json!({
-            "id": WEATHER_LAYER,
+            "id": id,
             "type": LAYER_TYPE,
             "paint": {
                 "particle-density": self.intensity,
-                "particle-color": s.color,
-                "particle-opacity": s.opacity,
-                "particle-layer-blend": s.layer_blend,
-                "particle-size": s.size,
-                "particle-blur": s.blur,
+                "particle-color": pass.color,
+                "particle-opacity": pass.opacity,
+                "particle-layer-blend": pass.layer_blend,
+                "particle-size": pass.size,
+                "particle-blur": pass.blur,
                 "particle-image": s.image,
                 "particle-direction": self.wind_dir,
                 "particle-elevation": self.elevation(),
@@ -209,27 +230,23 @@ impl WeatherProbe {
 
     fn attach(&self, cx: &mut ProbeCx<'_>) {
         cx.set_style_image(leaf_sdf_image());
-        cx.remove_layer(WEATHER_LAYER);
-        cx.add_layer_json(&self.layer_json(), None);
+        Self::remove_layers(cx);
+        for json in self.layers_json() {
+            cx.add_layer_json(&json, None);
+        }
     }
 
-    fn sync_all_properties(&self, cx: &mut ProbeCx<'_>) {
-        let s = self.spec();
-        cx.set_layer_property(WEATHER_LAYER, "particle-density", &format!("{:.2}", self.intensity));
-        cx.set_layer_property(WEATHER_LAYER, "particle-color", &json!(s.color).to_string());
-        cx.set_layer_property(WEATHER_LAYER, "particle-opacity", &format!("{:.2}", s.opacity));
-        cx.set_layer_property(WEATHER_LAYER, "particle-layer-blend", &json!(s.layer_blend).to_string());
-        cx.set_layer_property(WEATHER_LAYER, "particle-size", &format!("{:.2}", s.size));
-        cx.set_layer_property(WEATHER_LAYER, "particle-blur", &format!("{:.2}", s.blur));
-        cx.set_layer_property(WEATHER_LAYER, "particle-image", &json!(s.image).to_string());
-        cx.set_layer_property(WEATHER_LAYER, "particle-direction", &format!("{:.1}", self.wind_dir));
-        cx.set_layer_property(WEATHER_LAYER, "particle-elevation", &format!("{:.1}", self.elevation()));
-        cx.set_layer_property(WEATHER_LAYER, "particle-spread", &format!("{:.1}", s.spread));
-        cx.set_layer_property(WEATHER_LAYER, "particle-speed", &format!("{:.1}", self.speed()));
-        cx.set_layer_property(WEATHER_LAYER, "particle-stretch", &format!("{:.4}", s.stretch));
-        cx.set_layer_property(WEATHER_LAYER, "particle-turbulence", &format!("{:.1}", self.turbulence()));
-        cx.set_layer_property(WEATHER_LAYER, "particle-spin", &format!("{:.1}", s.spin));
-        cx.set_layer_property(WEATHER_LAYER, "particle-time", &format!("{:.1}", self.time_value()));
+    fn remove_layers(cx: &mut ProbeCx<'_>) {
+        for id in WEATHER_LAYERS {
+            cx.remove_layer(id);
+        }
+    }
+
+    /// Sets a property that every pass of the current preset shares.
+    fn set_all(&self, cx: &mut ProbeCx<'_>, property: &str, value_json: &str) {
+        for id in &WEATHER_LAYERS[..self.spec().passes.len()] {
+            cx.set_layer_property(id, property, value_json);
+        }
     }
 }
 
@@ -280,32 +297,32 @@ impl Probe for WeatherProbe {
         match (id, value) {
             ("effect", ControlValue::String(v)) => {
                 self.effect = v;
-                self.sync_all_properties(cx);
+                self.attach(cx);
             }
             ("intensity", ControlValue::Number(n)) => {
                 self.intensity = n.clamp(0.0, 24.0);
-                cx.set_layer_property(WEATHER_LAYER, "particle-density", &format!("{:.2}", self.intensity));
+                self.set_all(cx, "particle-density", &format!("{:.2}", self.intensity));
             }
             ("wind_dir", ControlValue::Number(n)) => {
                 self.wind_dir = n.clamp(0.0, 360.0);
-                cx.set_layer_property(WEATHER_LAYER, "particle-direction", &format!("{:.1}", self.wind_dir));
+                self.set_all(cx, "particle-direction", &format!("{:.1}", self.wind_dir));
             }
             ("wind", ControlValue::Number(n)) => {
                 self.wind = n.clamp(0.0, 100.0);
-                cx.set_layer_property(WEATHER_LAYER, "particle-elevation", &format!("{:.1}", self.elevation()));
-                cx.set_layer_property(WEATHER_LAYER, "particle-speed", &format!("{:.1}", self.speed()));
-                cx.set_layer_property(WEATHER_LAYER, "particle-turbulence", &format!("{:.1}", self.turbulence()));
+                self.set_all(cx, "particle-elevation", &format!("{:.1}", self.elevation()));
+                self.set_all(cx, "particle-speed", &format!("{:.1}", self.speed()));
+                self.set_all(cx, "particle-turbulence", &format!("{:.1}", self.turbulence()));
             }
             ("frozen", ControlValue::Bool(b)) => {
                 self.frozen = b;
-                cx.set_layer_property(WEATHER_LAYER, "particle-time", &format!("{:.1}", self.time_value()));
+                self.set_all(cx, "particle-time", &format!("{:.1}", self.time_value()));
             }
             _ => {}
         }
     }
 
     fn deactivate(&mut self, cx: &mut ProbeCx<'_>) {
-        cx.remove_layer(WEATHER_LAYER);
+        Self::remove_layers(cx);
         cx.remove_style_image(LEAF_IMAGE_ID);
     }
 }

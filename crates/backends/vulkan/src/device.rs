@@ -553,6 +553,9 @@ pub(crate) struct Shared {
     export_kinds: OnceLock<ExportKinds>,
     /// The kinds that the device has exported a depth image of, probed once.
     depth_export_kinds: OnceLock<ExportKinds>,
+    /// Why the device was lost, once a call on it reported
+    /// `VK_ERROR_DEVICE_LOST`.
+    lost: OnceLock<String>,
     physical_device: vk::PhysicalDevice,
     device: ash::Device,
     properties: vk::PhysicalDeviceProperties,
@@ -753,6 +756,7 @@ impl Device {
             dxgi: OnceLock::new(),
             export_kinds: OnceLock::new(),
             depth_export_kinds: OnceLock::new(),
+            lost: OnceLock::new(),
             physical_device,
             device,
             properties,
@@ -1169,6 +1173,7 @@ impl Device {
             dxgi: OnceLock::new(),
             export_kinds: OnceLock::new(),
             depth_export_kinds: OnceLock::new(),
+            lost: OnceLock::new(),
             physical_device,
             device: ash_device,
             properties,
@@ -1219,7 +1224,7 @@ impl Device {
         f: impl FnOnce(vk::Queue) -> ash::prelude::VkResult<T>,
     ) -> ash::prelude::VkResult<T> {
         let _guard = self.shared.queue_mutex.lock();
-        let Some(hold) = &self.host_lock else { return f(self.shared.queue) };
+        let Some(hold) = &self.host_lock else { return self.note_loss("using its queue", f(self.shared.queue)) };
         // Held through the call, so a revoke waits for it.
         let lock = hold.0.lock();
         let Some(lock) = &*lock else { return Err(vk::Result::ERROR_DEVICE_LOST) };
@@ -1228,6 +1233,23 @@ impl Device {
         }
         let result = f(self.shared.queue);
         lock.unlock();
+        self.note_loss("using its queue", result)
+    }
+
+    /// Why the device was lost, once a call on it reported
+    /// `VK_ERROR_DEVICE_LOST`: nothing renders on it again. A revoked hold
+    /// on the host's queue lock doesn't lose it.
+    #[must_use]
+    pub fn lost(&self) -> Option<&str> {
+        self.shared.lost.get().map(String::as_str)
+    }
+
+    /// Passes on `result`, the result of `what`, recording that the device
+    /// was lost when it says so.
+    pub(crate) fn note_loss<T>(&self, what: &str, result: ash::prelude::VkResult<T>) -> ash::prelude::VkResult<T> {
+        if matches!(result, Err(vk::Result::ERROR_DEVICE_LOST)) {
+            let _ = self.shared.lost.set(format!("the Vulkan device was lost while {what}"));
+        }
         result
     }
 
@@ -1244,7 +1266,9 @@ impl Device {
             device.create_fence(&vk::FenceCreateInfo::default(), None).is_ok_and(|fence| {
                 let done = self
                     .with_queue(|queue| device.queue_submit(queue, &[], fence))
-                    .and_then(|()| device.wait_for_fences(&[fence], true, u64::MAX))
+                    .and_then(|()| {
+                        self.note_loss("waiting for its queue", device.wait_for_fences(&[fence], true, u64::MAX))
+                    })
                     .is_ok();
                 device.destroy_fence(fence, None);
                 done

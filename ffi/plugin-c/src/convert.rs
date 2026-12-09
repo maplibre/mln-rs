@@ -340,7 +340,10 @@ pub(crate) const fn collision_item_to_wire(c: CollisionItem) -> WireCollisionIte
         elevation: c.elevation,
         base_box_px: c.base_box_px,
         sort_key: c.sort_key,
-        cross_tile_key: c.cross_tile_key,
+        cross_tile_key: match c.cross_tile_key {
+            Some(key) => key.get(),
+            None => 0,
+        },
         feature_index: c.feature_index,
     }
 }

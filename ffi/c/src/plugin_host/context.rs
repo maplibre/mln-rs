@@ -2,6 +2,7 @@
 //! tiles, buckets, tile-worker geometry building, and decoded resources.
 
 use core::cell::UnsafeCell;
+use std::num::NonZeroU64;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -1412,7 +1413,7 @@ pub(crate) fn tile_geom_builder_add_collision_item(handle: u64, req: &[u8]) -> R
         elevation: raw.elevation,
         base_box_px: raw.base_box_px,
         sort_key: raw.sort_key,
-        cross_tile_key: raw.cross_tile_key,
+        cross_tile_key: NonZeroU64::new(raw.cross_tile_key),
         feature_index: raw.feature_index,
     });
     HostReply::wire(&U32Reply { value: idx as u32 })

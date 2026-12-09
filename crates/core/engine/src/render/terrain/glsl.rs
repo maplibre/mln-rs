@@ -182,16 +182,17 @@ float get_aspect(vec2 deriv) {
     return deriv.x != 0.0 ? atan(deriv.y, -deriv.x) : PI / 2.0 * (deriv.y > 0.0 ? 1.0 : -1.0);
 }
 
-// MapLibre's legacy hillshade algorithm (Method 0: STANDARD)
-void standard_hillshade(vec2 deriv, float intensity) {
+// MapLibre's legacy hillshade algorithm (Method 0: STANDARD), which scales
+// the slope exponentially by `curve`, a `HillshadeTilePropsUBO`'s
+// `curve_rate` and `curve_scale`.
+void standard_hillshade(vec2 deriv, float intensity, highp vec2 curve) {
     float azimuth = props.azimuths.x + PI;
     float slope = atan(0.625 * length(deriv));
     float aspect = get_aspect(deriv);
 
-    // Scale the slope exponentially based on intensity
-    float base = 1.875 - intensity * 1.75;
-    float maxValue = 0.5 * PI;
-    float scaledSlope = abs(intensity - 0.5) > 1e-6 ? ((pow(base, slope) - 1.0) / (pow(base, maxValue) - 1.0)) * maxValue : slope;
+    // `exp2(...) - 1` cancels for a slope or a rate near 0, which `mediump`,
+    // a 16-bit float on most phone GPUs, would round to 0.
+    float scaledSlope = curve.x != 0.0 ? (exp2(curve.x * slope) - 1.0) * curve.y : slope;
 
     float accent = cos(scaledSlope);
     vec4 accent_color = (1.0 - accent) * props.accent * clamp(intensity * 2.0, 0.0, 1.0);
@@ -302,8 +303,8 @@ void igor_hillshade(vec2 deriv, float exaggeration) {
 }
 
 // Writes to `fragColor` the color of the slope `deriv`, shaded as
-// `method`/`exaggeration`/`num_lights` say by the lights of `props`.
-void hillshade(vec2 deriv, float exaggeration, int num_lights, int method) {
+// `method`/`exaggeration`/`curve`/`num_lights` say by the lights of `props`.
+void hillshade(vec2 deriv, float exaggeration, highp vec2 curve, int num_lights, int method) {
     if (method == BASIC) {
         basic_hillshade(deriv, exaggeration);
     } else if (method == COMBINED) {
@@ -313,7 +314,7 @@ void hillshade(vec2 deriv, float exaggeration, int num_lights, int method) {
     } else if (method == MULTIDIRECTIONAL) {
         multidirectional_hillshade(deriv, exaggeration, num_lights);
     } else {
-        standard_hillshade(deriv, exaggeration);
+        standard_hillshade(deriv, exaggeration, curve);
     }
 }
 "
@@ -386,7 +387,8 @@ void main() {
     if (v_cap > 0.0) {
         deriv = vec2(0.0);
     }
-    hillshade(deriv, MLN_ELEM(lightVector).exaggeration, num_lights, MLN_ELEM(lightVector).method);
+    highp vec2 curve = vec2(MLN_ELEM(lightVector).curve_rate, MLN_ELEM(lightVector).curve_scale);
+    hillshade(deriv, MLN_ELEM(lightVector).exaggeration, curve, num_lights, MLN_ELEM(lightVector).method);
     fragColor = fogged(fragColor * color.a, v_view_depth);
 }
 "

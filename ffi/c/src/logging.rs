@@ -357,18 +357,46 @@ fn event(target: &str) -> (mln_log_event, &'static str) {
     (*event, name)
 }
 
-/// Makes [`Bridge`] the process's subscriber, and `log`'s records its events,
-/// once, before the library first logs: when an entry point first runs. A Rust
-/// program that links the library and installed a subscriber of its own keeps
-/// it, and reads the library's events there.
+/// Makes [`Bridge`] the process's subscriber, `log`'s records its events, and
+/// [`report_panic`] part of the panic hook, once, before the library first
+/// logs: when an entry point first runs. A Rust program that links the library
+/// and installed a subscriber of its own keeps it, and reads the library's
+/// events there.
 pub(crate) fn install_logger() {
     static LOGGER: Once = Once::new();
+    // The panic hook can't change on a thread that is panicking, as one that
+    // first calls the library from a `Drop` may be, so a later call installs.
+    if std::thread::panicking() {
+        return;
+    }
     LOGGER.call_once(|| {
         if tracing::subscriber::set_global_default(Bridge).is_ok() {
             // Only wgpu's and naga's warnings and errors reach the handler.
             let _ = tracing_log::LogTracer::init_with_filter(tracing_log::log::LevelFilter::Warn);
+            let previous = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                report_panic(info);
+                previous(info);
+            }));
         }
     });
+}
+
+/// Sends a panic, a bug in the library, to the host's handler as a crash, on
+/// this thread whatever the async mask: a release build aborts the process
+/// next. The previous hook prints it to stderr, the platform's log, so a
+/// handler doesn't send it there again, and a panic in a log callback goes
+/// there only.
+fn report_panic(info: &std::panic::PanicHookInfo<'_>) {
+    if IN_CALLBACK.get() {
+        return;
+    }
+    let payload = info.payload_as_str().unwrap_or("a panic without a message");
+    let message = match info.location() {
+        Some(location) => format!("The library panicked at {location}: {payload}"),
+        None => format!("The library panicked: {payload}"),
+    };
+    deliver(&Record { severity: MLN_LOG_SEVERITY_ERROR, event: MLN_LOG_EVENT_CRASH, code: None, message });
 }
 
 /// Replaces the handler, and releases the one it replaces as a log callback's
@@ -436,7 +464,9 @@ pub(crate) mod tests {
     use parking_lot::MutexGuard;
 
     use super::*;
-    use crate::generated::types::{MLN_LOG_SEVERITY_FLAG_ERROR, MLN_LOG_SEVERITY_FLAG_INFO, MLN_STATUS_OK};
+    use crate::generated::types::{
+        MLN_LOG_SEVERITY_FLAG_ALL, MLN_LOG_SEVERITY_FLAG_ERROR, MLN_LOG_SEVERITY_FLAG_INFO, MLN_STATUS_OK,
+    };
     use crate::gpu_device::mln_gpu_device_create;
 
     const NULL_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
@@ -553,6 +583,39 @@ pub(crate) mod tests {
         assert_eq!(probe.records().len(), 3);
         assert_eq!(clear(), MLN_STATUS_OK);
         assert!(!kept_out(MLN_LOG_SEVERITY_WARNING));
+    }
+
+    #[test]
+    fn a_panic_reaches_the_handler_as_a_crash_on_its_thread() {
+        let _state = LogState::take();
+        install_logger();
+        // Even with errors on the log thread: the process may end next.
+        assert_eq!(set_async(MLN_LOG_SEVERITY_FLAG_ALL), MLN_STATUS_OK);
+        let probe = Probe::new("crash marker");
+        assert_eq!(set(&handler(&probe)), MLN_STATUS_OK);
+        assert!(mln_engine::exec::panic::catch(|| panic!("crash marker")).is_err());
+        let seen = probe.records();
+        assert_eq!(
+            seen.iter().map(|seen| (seen.severity, seen.event, seen.code, seen.thread)).collect::<Vec<_>>(),
+            [(MLN_LOG_SEVERITY_ERROR, MLN_LOG_EVENT_CRASH, NO_CODE, std::thread::current().id())]
+        );
+        assert!(seen[0].message.starts_with("The library panicked at "), "{}", seen[0].message);
+        assert!(seen[0].message.ends_with(": crash marker"), "{}", seen[0].message);
+    }
+
+    #[test]
+    fn a_first_call_while_the_thread_panics_unwinds_on() {
+        struct CallsOnDrop;
+        impl Drop for CallsOnDrop {
+            fn drop(&mut self) {
+                install_logger();
+            }
+        }
+        let unwound = std::panic::catch_unwind(|| {
+            let _calls = CallsOnDrop;
+            panic!("a host's panic");
+        });
+        assert!(unwound.is_err());
     }
 
     #[test]

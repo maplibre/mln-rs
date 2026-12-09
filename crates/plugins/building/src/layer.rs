@@ -7,10 +7,11 @@ use glam::{DVec3, Mat3, Vec3};
 use mln_plugin::{
     Alignment, AttributeFormat, Color, ColorMode, Composite, CullFaceMode, CullFaceSide, CullFaceWinding, DepthMode,
     DrawMode, DrawOptions, DrawRange, Draws, Error, EvaluateCx, EvaluatedLayer, Evaluation, FeatureType, GroundHeights,
-    Hit, HitCx, Host, LatLng, LayerBlend, LayerDesc, LayerInput, LayerInstance, LayerPlugin, LightAnchor, LightInfo,
-    Mesh, MeshDesc, PointI16, PrepareCx, Program, ProjectionVariant, PropertyDefault, PropertyDesc, RenderPass,
-    RenderPasses, Resources, Result, TILE_EXTENT, TerrainMode, Tile, TileBuildCx, TileCx, TileGeometry,
-    TileGeometryBuilder, TileId, TileOrder, TileTransform, Vec2, VertexAttribute, VertexBinding, View, ViewInfo,
+    Hit, HitCx, Host, IndexStreamId, LatLng, LayerBlend, LayerDesc, LayerInput, LayerInstance, LayerPlugin,
+    LightAnchor, LightInfo, Mesh, MeshDesc, PointI16, PrepareCx, Program, ProjectionVariant, PropertyDefault,
+    PropertyDesc, RenderPass, RenderPasses, Resources, Result, TILE_EXTENT, TerrainMode, Tile, TileBuildCx, TileCx,
+    TileGeometry, TileGeometryBuilder, TileId, TileOrder, TileTransform, Vec2, VertexAttribute, VertexBinding,
+    VertexStreamId, View, ViewInfo,
 };
 
 use crate::program::{BuildingDrawableUbo, BuildingPropsUbo, create_program};
@@ -308,15 +309,15 @@ impl BuildingInstance {
         variant: ProjectionVariant,
         mode: VolumeMode,
     ) -> Result<Option<TileMeshes>> {
-        let vertex_count = geometry.vertex_count(0);
-        let index_count = geometry.index_count(0);
+        let vertex_count = geometry.vertex_count(VertexStreamId::new(0));
+        let index_count = geometry.index_count(IndexStreamId::new(0));
         if vertex_count == 0 || index_count == 0 {
             return Ok(None);
         }
-        let Some(vertices) = tile.geometry_vertices(0) else {
+        let Some(vertices) = tile.geometry_vertices(VertexStreamId::new(0)) else {
             return Ok(None);
         };
-        let Some(indexes) = tile.geometry_indexes(0) else {
+        let Some(indexes) = tile.geometry_indexes(IndexStreamId::new(0)) else {
             return Ok(None);
         };
         let ranges = geometry.draw_ranges();

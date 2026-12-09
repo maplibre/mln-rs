@@ -5,10 +5,11 @@ use core::f32::consts::PI;
 use glam::Vec2 as GlamVec2;
 use mln_plugin::{
     Alignment, AttributeFormat, Color, ColorMode, CullFaceMode, DrawMode, DrawOptions, DrawRange, Draws, Error,
-    EvaluateCx, EvaluatedLayer, Evaluation, Frame, GroundHeights, Hit, HitCx, Host, LayerDesc, LayerInput,
-    LayerInstance, LayerPlugin, MapMode, Mesh, MeshDesc, PointI16, PrepareCx, Program, ProjectionUbo, PropertyDefault,
-    PropertyDesc, RenderPass, RenderPasses, Result, TerrainMode, TextureSlot, TileBuildCx, TileCx, TileGeometry,
-    TileGeometryBuilder, TileId, TileOrder, TileTransform, Vec2, VertexAttribute, VertexBinding,
+    EvaluateCx, EvaluatedLayer, Evaluation, Frame, GroundHeights, Hit, HitCx, Host, IndexStreamId, LayerDesc,
+    LayerInput, LayerInstance, LayerPlugin, MapMode, Mesh, MeshDesc, PointI16, PrepareCx, Program, ProjectionUbo,
+    PropertyDefault, PropertyDesc, RenderPass, RenderPasses, Result, TerrainMode, TextureSlot, TileBuildCx, TileCx,
+    TileGeometry, TileGeometryBuilder, TileId, TileOrder, TileTransform, Vec2, VertexAttribute, VertexBinding,
+    VertexStreamId,
 };
 
 use crate::program::{NgonDrawableUbo, NgonEvaluatedPropsUbo, create_program};
@@ -288,15 +289,15 @@ impl LayerInstance for NgonInstance {
         let Some(geometry) = tile.geometry() else {
             return Ok(None);
         };
-        let vertex_count = geometry.vertex_count(0);
-        let index_count = geometry.index_count(0);
+        let vertex_count = geometry.vertex_count(VertexStreamId::new(0));
+        let index_count = geometry.index_count(IndexStreamId::new(0));
         if vertex_count == 0 || index_count == 0 {
             return Ok(None);
         }
-        let Some(vertices) = tile.geometry_vertices(0) else {
+        let Some(vertices) = tile.geometry_vertices(VertexStreamId::new(0)) else {
             return Ok(None);
         };
-        let Some(indexes) = tile.geometry_indexes(0) else {
+        let Some(indexes) = tile.geometry_indexes(IndexStreamId::new(0)) else {
             return Ok(None);
         };
         let evaluated = cx.evaluated();

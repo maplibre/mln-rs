@@ -20,10 +20,11 @@ use crate::extension::CompiledExpr;
 use crate::program::{AttributeFormat, Program, ProgramDesc, TextureSlot};
 use crate::types::{
     Alignment, CollisionItem, CollisionShape, Color, ColorMode, CullFaceMode, DrawMode, DrawOptions, DrawRange,
-    FeatureId, FeatureType, FrameInfo, GpuEnd, LatLng, LayerInput, LendAt, LendFrame, LendStage, LightInfo, MapMode,
-    PlacementItemState, PlacementParams, PointI16, ProjectedPoint, ProjectionUbo, ProjectionVariant, RenderPass,
-    RenderPasses, SamplerState, ScreenPoint, SharedTargetInfo, StyleImageInfo, TerrainMode, TextureChannelType,
-    TextureFormat, TileChanges, TileId, TileOrder, TileTransform, Vec2, ViewInfo,
+    FeatureId, FeatureType, FrameInfo, GpuEnd, IndexStreamId, LatLng, LayerInput, LendAt, LendFrame, LendStage,
+    LightInfo, MapMode, PlacementItemState, PlacementParams, PointI16, ProjectedPoint, ProjectionUbo,
+    ProjectionVariant, RenderPass, RenderPasses, SamplerState, ScreenPoint, SharedTargetInfo, StyleImageInfo,
+    TerrainMode, TextureChannelType, TextureFormat, TileChanges, TileId, TileOrder, TileTransform, Vec2,
+    VertexStreamId, ViewInfo,
 };
 
 // ---------------------------------------------------------------------------
@@ -1296,13 +1297,13 @@ impl<'a> Tile<'a> {
     }
 
     #[must_use]
-    pub fn geometry_vertices(&self, stream_index: usize) -> Option<VertexBuffer> {
-        self.backend.geometry_vertices(stream_index)
+    pub fn geometry_vertices(&self, stream: VertexStreamId) -> Option<VertexBuffer> {
+        self.backend.geometry_vertices(stream)
     }
 
     #[must_use]
-    pub fn geometry_indexes(&self, stream_index: usize) -> Option<IndexBuffer> {
-        self.backend.geometry_indexes(stream_index)
+    pub fn geometry_indexes(&self, stream: IndexStreamId) -> Option<IndexBuffer> {
+        self.backend.geometry_indexes(stream)
     }
 
     #[must_use]
@@ -1357,13 +1358,13 @@ impl<'a> TileGeometry<'a> {
     }
 
     #[must_use]
-    pub fn vertex_count(&self, stream_index: usize) -> usize {
-        self.backend.vertex_count(stream_index)
+    pub fn vertex_count(&self, stream: VertexStreamId) -> usize {
+        self.backend.vertex_count(stream)
     }
 
     #[must_use]
-    pub fn vertex_stride(&self, stream_index: usize) -> u32 {
-        self.backend.vertex_stride(stream_index)
+    pub fn vertex_stride(&self, stream: VertexStreamId) -> u32 {
+        self.backend.vertex_stride(stream)
     }
 
     #[must_use]
@@ -1372,8 +1373,8 @@ impl<'a> TileGeometry<'a> {
     }
 
     #[must_use]
-    pub fn index_count(&self, stream_index: usize) -> usize {
-        self.backend.index_count(stream_index)
+    pub fn index_count(&self, stream: IndexStreamId) -> usize {
+        self.backend.index_count(stream)
     }
 
     #[must_use]
@@ -1571,11 +1572,11 @@ impl<'a> TileGeometryBuilder<'a> {
         Self { backend }
     }
 
-    pub fn add_vertices(&mut self, bytes: &[u8], vertex_count: usize, stride: u32) -> Result<usize> {
+    pub fn add_vertices(&mut self, bytes: &[u8], vertex_count: usize, stride: u32) -> Result<VertexStreamId> {
         self.backend.add_vertices(bytes, vertex_count, stride)
     }
 
-    pub fn add_indexes(&mut self, indexes: &[u16]) -> Result<usize> {
+    pub fn add_indexes(&mut self, indexes: &[u16]) -> Result<IndexStreamId> {
         self.backend.add_indexes(indexes)
     }
 

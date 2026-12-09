@@ -49,6 +49,14 @@ impl OffscreenHarness {
         self.map.set_style_image(image).unwrap();
     }
 
+    fn add_layer(&mut self, json: &str) {
+        self.map.add_style_layer_json(json, None).unwrap();
+    }
+
+    fn remove_layer(&mut self, layer_id: &str) {
+        self.map.remove_style_layer(layer_id).unwrap();
+    }
+
     fn set_layer_property(&mut self, layer_id: &str, name: &str, json: &str) {
         self.map.set_style_layer_property(layer_id, name, json).unwrap();
     }
@@ -207,6 +215,36 @@ fn host_frame_clock_drives_animation_and_particle_time_freezes_it() {
         "frozen particle overlay should render visible particles"
     );
     assert_eq!(frozen_t0.data, frozen_t1.data, "explicit particle-time >= 0 must freeze animation");
+}
+
+#[test]
+fn a_layer_added_later_animates_on_the_clock_earlier_layers_started() {
+    let size = Size::new(128, 128);
+    let t0 = Instant::now();
+    let layer = |id: &str| {
+        format!(
+            r##"{{"id": "{id}", "type": "org.maplibre.particle-overlay", "paint": {{
+              "particle-density": 14, "particle-color": "#ffffff", "particle-size": 10, "particle-speed": 150
+            }}}}"##
+        )
+    };
+
+    // The first live layer starts the clock at `t0`.
+    let mut harness = OffscreenHarness::new(size, &animation_style(None), t0);
+    harness.render_at(Duration::ZERO);
+
+    // A layer added two seconds later is two seconds into the same simulation,
+    // not at its start.
+    harness.remove_layer("particles");
+    harness.add_layer(&layer("later"));
+    let live = harness.render_at(Duration::from_secs(2));
+    harness.set_layer_property("later", "particle-time", "2");
+    let frozen_at_two = harness.render_at(Duration::from_secs(2));
+    harness.set_layer_property("later", "particle-time", "0");
+    let frozen_at_zero = harness.render_at(Duration::from_secs(2));
+
+    assert_ne!(frozen_at_two.data, frozen_at_zero.data, "the overlay must move between 0 s and 2 s");
+    assert_eq!(live.data, frozen_at_two.data, "a layer added at 2 s must draw as the simulation does at 2 s");
 }
 
 fn blend_style(blend_mode: &str) -> String {

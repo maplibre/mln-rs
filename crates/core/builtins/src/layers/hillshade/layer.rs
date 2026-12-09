@@ -264,12 +264,12 @@ impl Layer for RenderHillshadeLayer {
         }
         let Illumination { props, num_lights } = Self::illumination(&mut self.illumination, evaluated, frame);
         let paint = &evaluated.paint;
-        let tile = HillshadeTilePropsUBO {
-            exaggeration: *paint.hillshade_exaggeration.uniform(),
-            method: method_to_int(*paint.hillshade_method.uniform()),
-            num_lights: num_lights as i32,
-            ..HillshadeTilePropsUBO::default()
-        };
+        let tile = HillshadeTilePropsUBO::new(
+            [0.0; 2],
+            *paint.hillshade_exaggeration.uniform(),
+            method_to_int(*paint.hillshade_method.uniform()),
+            num_lights as i32,
+        );
         Some(SurfaceLight { props, tile })
     }
 
@@ -450,15 +450,12 @@ impl RenderHillshadeLayer {
             TileTransform { pixel_aligned: !frame.camera_moving, ..TileTransform::NONE },
         );
         let drawable = HillshadeDrawableUBO { matrix: projection.fallback_matrix.as_mat4().to_cols_array() };
-        let tile_props = HillshadeTilePropsUBO {
-            latrange: mln_engine::geo::lat_range(tile_id, frame.view.world()),
-            exaggeration: *evaluated.hillshade_exaggeration.uniform(),
-            method: method_to_int(*evaluated.hillshade_method.uniform()),
-            num_lights: num_lights as i32,
-            pad0: 0.0,
-            pad1: 0.0,
-            pad2: 0.0,
-        };
+        let tile_props = HillshadeTilePropsUBO::new(
+            mln_engine::geo::lat_range(tile_id, frame.view.world()),
+            *evaluated.hillshade_exaggeration.uniform(),
+            method_to_int(*evaluated.hillshade_method.uniform()),
+            num_lights as i32,
+        );
         ((drawable, tile_props), projection.ubo())
     }
 

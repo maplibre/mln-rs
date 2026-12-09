@@ -105,7 +105,9 @@ mod tests {
         for effect in ["rain", "snow", "embers", "leaves"] {
             weather.effect = effect.to_owned();
             let mut s = Style::from_json(style_reg, r#"{"version":8,"sources":{},"layers":[]}"#).expect("base style");
-            s.add_layer_json(&weather.layer_json(), None).unwrap_or_else(|e| panic!("weather '{effect}' parses: {e}"));
+            for json in weather.layers_json() {
+                s.add_layer_json(&json, None).unwrap_or_else(|e| panic!("weather '{effect}' parses: {e}"));
+            }
         }
     }
 

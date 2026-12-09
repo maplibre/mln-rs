@@ -16,12 +16,12 @@ use mln_plugin::backend::{
 };
 use mln_plugin::{
     Alignment, CollisionItem, CollisionShape, Color, CompiledExpr, Composite, DrawGroup, DrawOptions, DrawRange, Error,
-    EvaluatedLayer, Frame, FrameInfo, GroundHeights, IndexBuffer, LatLng, LayoutResource, LendAt, LightInfo,
-    LoadedFeatureInfo, LoadedResource, MAX_TEXTURES, MapMode, Mesh, MeshDesc, PaintAttributes, PlacementItemState,
-    PointI16, Program, ProgramDesc, ProjectedPoint, ProjectionUbo, RasterTileInfo, RenderPass, RenderPasses,
-    ResourceId, Resources, Result, SamplerState, SharedTargetInfo, StyleImageInfo, Target, Texture, TextureChannelType,
-    TextureFormat, TextureSlot, Tile, TileChanges, TileGeometry, TileId, TileTransform, Vec2, VertexBinding,
-    VertexBuffer, View, ViewInfo,
+    EvaluatedLayer, Frame, FrameInfo, GroundHeights, IndexBuffer, IndexStreamId, LatLng, LayoutResource, LendAt,
+    LightInfo, LoadedFeatureInfo, LoadedResource, MAX_TEXTURES, MapMode, Mesh, MeshDesc, PaintAttributes,
+    PlacementItemState, PointI16, Program, ProgramDesc, ProjectedPoint, ProjectionUbo, RasterTileInfo, RenderPass,
+    RenderPasses, ResourceId, Resources, Result, SamplerState, SharedTargetInfo, StyleImageInfo, Target, Texture,
+    TextureChannelType, TextureFormat, TextureSlot, Tile, TileChanges, TileGeometry, TileId, TileTransform, Vec2,
+    VertexBinding, VertexBuffer, VertexStreamId, View, ViewInfo,
 };
 use mln_plugin_abi::wire::{
     AddVerticesReq, BinderStatsReq, BoolReply, CameraRelativeProjectionReq, CompiledExprValue, CreateTargetReq,
@@ -565,20 +565,20 @@ impl TileGeometryBackend for AbiTileGeometry {
         self.cached().info.vertex_streams.len()
     }
 
-    fn vertex_count(&self, stream_index: usize) -> usize {
-        self.cached().info.vertex_streams.get(stream_index).map_or(0, |s| s.count as usize)
+    fn vertex_count(&self, stream: VertexStreamId) -> usize {
+        self.cached().info.vertex_streams.get(stream.index() as usize).map_or(0, |s| s.count as usize)
     }
 
-    fn vertex_stride(&self, stream_index: usize) -> u32 {
-        self.cached().info.vertex_streams.get(stream_index).map_or(0, |s| s.stride)
+    fn vertex_stride(&self, stream: VertexStreamId) -> u32 {
+        self.cached().info.vertex_streams.get(stream.index() as usize).map_or(0, |s| s.stride)
     }
 
     fn index_stream_count(&self) -> usize {
         self.cached().info.index_counts.len()
     }
 
-    fn index_count(&self, stream_index: usize) -> usize {
-        self.cached().info.index_counts.get(stream_index).map_or(0, |&c| c as usize)
+    fn index_count(&self, stream: IndexStreamId) -> usize {
+        self.cached().info.index_counts.get(stream.index() as usize).map_or(0, |&c| c as usize)
     }
 
     fn draw_ranges(&self) -> Cow<'_, [DrawRange]> {
@@ -666,18 +666,20 @@ impl TileBackend for AbiTile {
         self.geometry.as_ref().map(|g| TileGeometry::from_backend(g))
     }
 
-    fn geometry_vertices(&self, stream_index: usize) -> Option<VertexBuffer> {
-        let idx = u32::try_from(stream_index).ok()?;
-        let (handle_opt, _): (Option<u64>, _) =
-            self.host.call_wire(HostOp::TileGeometryVertices, self.handle, &U32Req { value: idx }, &[]).ok()?;
+    fn geometry_vertices(&self, stream: VertexStreamId) -> Option<VertexBuffer> {
+        let (handle_opt, _): (Option<u64>, _) = self
+            .host
+            .call_wire(HostOp::TileGeometryVertices, self.handle, &U32Req { value: stream.index() }, &[])
+            .ok()?;
         let handle = handle_opt.filter(|&h| h != 0)?;
         Some(VertexBuffer::from_handle(Box::new(AbiVertexBuffer { host: self.host, handle })))
     }
 
-    fn geometry_indexes(&self, stream_index: usize) -> Option<IndexBuffer> {
-        let idx = u32::try_from(stream_index).ok()?;
-        let (handle_opt, _): (Option<u64>, _) =
-            self.host.call_wire(HostOp::TileGeometryIndexes, self.handle, &U32Req { value: idx }, &[]).ok()?;
+    fn geometry_indexes(&self, stream: IndexStreamId) -> Option<IndexBuffer> {
+        let (handle_opt, _): (Option<u64>, _) = self
+            .host
+            .call_wire(HostOp::TileGeometryIndexes, self.handle, &U32Req { value: stream.index() }, &[])
+            .ok()?;
         let handle = handle_opt.filter(|&h| h != 0)?;
         Some(IndexBuffer::from_handle(Box::new(AbiIndexBuffer { host: self.host, handle })))
     }
@@ -1234,20 +1236,20 @@ pub(crate) struct AbiTileGeometryBuilder {
 }
 
 impl TileGeometryBuilderBackend for AbiTileGeometryBuilder {
-    fn add_vertices(&mut self, bytes: &[u8], vertex_count: usize, stride: u32) -> Result<usize> {
+    fn add_vertices(&mut self, bytes: &[u8], vertex_count: usize, stride: u32) -> Result<VertexStreamId> {
         let vertex_count =
             u32::try_from(vertex_count).map_err(|_| Error::invalid_argument("vertex_count exceeds u32::MAX"))?;
         let req = AddVerticesReq { vertex_count, stride };
         let (reply, _): (U32Reply, _) =
             self.host.call_wire(HostOp::TileGeomBuilderAddVertices, self.handle, &req, bytes)?;
-        Ok(reply.value as usize)
+        Ok(VertexStreamId::new(reply.value))
     }
 
-    fn add_indexes(&mut self, indexes: &[u16]) -> Result<usize> {
+    fn add_indexes(&mut self, indexes: &[u16]) -> Result<IndexStreamId> {
         let payload = pod::encode_u16_slice(indexes);
         let res = self.host.call_raw(HostOp::TileGeomBuilderAddIndexes, self.handle, &[], &payload)?;
         let reply: U32Reply = mln_plugin_abi::decode_wire(&res.reply).map_err(abi_err)?;
-        Ok(reply.value as usize)
+        Ok(IndexStreamId::new(reply.value))
     }
 
     fn add_draw_range(&mut self, range: DrawRange) -> Result<()> {

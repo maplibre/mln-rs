@@ -124,11 +124,9 @@ fn standard_hillshade(deriv: vec2<f32>, tileProps: HillshadeTilePropsUBO) -> vec
 
     let intensity = tileProps.exaggeration;
 
-    let base = 1.875 - intensity * 1.75;
-    let maxValue = 0.5 * PI;
-    let denom = pow(base, maxValue) - 1.0;
-    let useNonLinear = abs(intensity - 0.5) > 1e-6;
-    let scaledSlope = select(slope, ((pow(base, slope) - 1.0) / denom) * maxValue, useNonLinear);
+    // Scale the slope exponentially by the tile's curve.
+    let curved = (exp2(tileProps.curve_rate * slope) - 1.0) * tileProps.curve_scale;
+    let scaledSlope = select(slope, curved, tileProps.curve_rate != 0.0);
 
     let accent = cos(scaledSlope);
     let accentColor = (1.0 - accent) * props.accent * clamp(intensity * 2.0, 0.0, 1.0);

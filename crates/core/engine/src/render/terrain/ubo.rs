@@ -113,16 +113,52 @@ impl TerrainSurfaceUBO {
 pub const MAX_ILLUMINATION_SOURCES: usize = 4;
 
 uniform_block! {
-    /// The hillshade shader's per-tile uniform block.
+    /// The hillshade shader's per-tile uniform block, which
+    /// [`HillshadeTilePropsUBO::new`] makes.
     pub struct HillshadeTilePropsUBO {
         pub latrange: [f32; 2],
         pub exaggeration: f32,
         pub method: i32,
         pub num_lights: i32,
+        /// How the standard method scales a slope `s`, in radians:
+        /// `(exp2(curve_rate * s) - 1) * curve_scale`, or `s` itself where
+        /// `curve_rate` is 0.
+        pub curve_rate: f32,
+        pub curve_scale: f32,
         pub pad0: f32,
-        pub pad1: f32,
-        pub pad2: f32,
     }
+}
+
+impl HillshadeTilePropsUBO {
+    /// The block of a tile between the latitudes `latrange` of a hillshade
+    /// of `exaggeration`, shaded by `method` with `num_lights` lights.
+    #[must_use]
+    pub fn new(latrange: [f32; 2], exaggeration: f32, method: i32, num_lights: i32) -> HillshadeTilePropsUBO {
+        let (curve_rate, curve_scale) = standard_slope_curve(exaggeration);
+        HillshadeTilePropsUBO { latrange, exaggeration, method, num_lights, curve_rate, curve_scale, pad0: 0.0 }
+    }
+}
+
+/// The standard method's `curve_rate` and `curve_scale` for `exaggeration`,
+/// which scale a slope `s` from 0 to π/2 exponentially to
+/// `(b^s - 1) / (b^(π/2) - 1) * π/2`, of the base `b = 1.875 - 1.75 *
+/// exaggeration`: `log2(b)` and `(π/2) / (b^(π/2) - 1)`. The exaggeration
+/// is clamped to the style spec's range, 0 to 1, which keeps `b` positive.
+///
+/// Near a base of 1, an exaggeration near 0.5, the scaling approaches `s`
+/// itself, and `b^s - 1` cancels: a 32-bit `exp2`'s error in it, a few
+/// 1e-7, outweighs the curve's distance from `s`, at most
+/// `|ln b| * (π/2)² / 8`. Within `|ln b| < 1e-3` the slope stays as it is,
+/// so that neither error passes 4e-4 radians, and nothing divides by a
+/// vanishing `b^(π/2) - 1`.
+fn standard_slope_curve(exaggeration: f32) -> (f32, f32) {
+    const MAX_SLOPE: f64 = std::f64::consts::FRAC_PI_2;
+    let base = 1.875 - 1.75 * f64::from(exaggeration.clamp(0.0, 1.0));
+    let ln_base = base.ln();
+    if ln_base.is_nan() || ln_base.abs() < 1e-3 {
+        return (0.0, 0.0);
+    }
+    (base.log2() as f32, (MAX_SLOPE / (ln_base * MAX_SLOPE).exp_m1()) as f32)
 }
 
 uniform_block! {
@@ -134,5 +170,41 @@ uniform_block! {
         pub azimuths: [f32; 4],
         pub shadows: [[f32; 4]; MAX_ILLUMINATION_SOURCES],
         pub highlights: [[f32; 4]; MAX_ILLUMINATION_SOURCES],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::FRAC_PI_2;
+
+    use super::*;
+
+    /// The standard method's scaling of `slope` for `exaggeration`, in
+    /// 64-bit floats: the slope itself where the base is 1.
+    fn exact_scaled_slope(exaggeration: f64, slope: f64) -> f64 {
+        let ln_base = (1.875 - 1.75 * exaggeration).ln();
+        if ln_base == 0.0 {
+            return slope;
+        }
+        (ln_base * slope).exp_m1() / (ln_base * FRAC_PI_2).exp_m1() * FRAC_PI_2
+    }
+
+    #[test]
+    fn standard_slope_curve_follows_the_exponential_scaling_through_a_base_of_one() {
+        for exaggeration in [0.0, 0.25, 0.49, 0.4998, 0.499_999, 0.5, 0.500_001, 0.5003, 0.51, 0.75, 1.0_f32] {
+            let ubo = HillshadeTilePropsUBO::new([0.0; 2], exaggeration, 0, 1);
+            for step in 0..=32 {
+                let slope = FRAC_PI_2 * f64::from(step) / 32.0;
+                let s = slope as f32;
+                // As the shaders do, in 32-bit floats.
+                let scaled =
+                    if ubo.curve_rate == 0.0 { s } else { ((ubo.curve_rate * s).exp2() - 1.0) * ubo.curve_scale };
+                let exact = exact_scaled_slope(f64::from(exaggeration), slope);
+                assert!(
+                    (f64::from(scaled) - exact).abs() < 4e-4,
+                    "exaggeration {exaggeration}, slope {slope}: {scaled} != {exact}"
+                );
+            }
+        }
     }
 }
