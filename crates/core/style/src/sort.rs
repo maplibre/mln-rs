@@ -85,3 +85,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(kani)]
+#[path = "sort_proof.rs"]
+mod proofs;
