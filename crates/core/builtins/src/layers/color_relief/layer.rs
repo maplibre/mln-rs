@@ -19,7 +19,7 @@ use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
 use mln_engine::draw::{Draw, Draws, Mesh, MeshDesc, Resources, Texture, Textures, Uniforms, VertexBinding};
 use mln_engine::layer::{
     DemContents, EvaluateCx, Evaluation, FrameTile, ImageId, Layer, LayerValues, OnTerrain, PrepareCx,
-    RasterLayoutVertex, TileCx, TileData,
+    RasterLayoutVertex, ShadersCx, TileCx, TileData,
 };
 use mln_engine::source::DemTiles;
 use mln_engine::tile::dem::DemUnpack;
@@ -360,6 +360,12 @@ impl Layer for RenderColorReliefLayer {
         }
         let evaluation = if self.draws_opaque(opacity) { Evaluation::OPAQUE } else { Evaluation::TRANSLUCENT };
         Evaluation { drapes_by_zoom: false, ..evaluation }
+    }
+
+    /// The shader that colors the DEM.
+    fn shaders(&self, cx: &mut ShadersCx<'_, '_, Self>) {
+        let key = cx.res.shader_key(&programs::COLOR_RELIEF, Uniforms::default(), cx.projection);
+        cx.add(key);
     }
 
     /// The draw that colors a tile's DEM with the ramps, with the DEM's

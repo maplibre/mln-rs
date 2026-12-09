@@ -19,7 +19,7 @@ use mln_engine::draw::{
 };
 use mln_engine::layer::{
     DemContents, EvaluateCx, EvaluatedLayer, Evaluation, FrameTile, ImageId, Layer, LayerValues, OnTerrain, PrepareCx,
-    RasterLayoutVertex, SurfaceLight, TileCx, TileData, UpdateCx,
+    RasterLayoutVertex, ShadersCx, SurfaceLight, TileCx, TileData, UpdateCx,
 };
 use mln_engine::shaders::terrain::ubo::{HillshadeEvaluatedPropsUBO, HillshadeTilePropsUBO, MAX_ILLUMINATION_SOURCES};
 use mln_engine::source::DemTiles;
@@ -284,6 +284,14 @@ impl Layer for RenderHillshadeLayer {
             Evaluation::NONE
         };
         Evaluation { drapes_by_bearing: lit_by_bearing(evaluated), drapes_by_zoom: false, ..evaluation }
+    }
+
+    /// The shader that prepares a tile's DEM and the one that shades it.
+    fn shaders(&self, cx: &mut ShadersCx<'_, '_, Self>) {
+        let prepare = cx.res.shader_key(&programs::HILLSHADE_PREPARE, Uniforms::default(), ProjectionVariant::Mercator);
+        cx.add(prepare);
+        let shade = cx.res.shader_key(&programs::HILLSHADE, Uniforms::default(), cx.projection);
+        cx.add(shade);
     }
 
     /// The draw that shades the slopes of a tile's DEM, with the DEM's

@@ -485,6 +485,10 @@ pub struct TargetFormats {
     pub depth_stencil: Option<TextureFormat>,
 }
 
+/// The work of a compile that a backend hands its caller to run on another
+/// thread ([`Gpu::prepare_shader`]).
+pub type CompileJob = Box<dyn FnOnce() + Send>;
+
 /// What [`Gpu::create_pipeline`] makes a pipeline of.
 #[derive(Clone, Copy, Debug)]
 pub struct PipelineDesc<'a> {
@@ -842,6 +846,24 @@ pub trait Gpu {
     /// Compiles the program of `key`. Fails with [`GpuError::Unsupported`]
     /// for a program the backend has no source for.
     fn create_shader(&mut self, key: &ShaderKey) -> Result<ShaderId, GpuError>;
+    /// Starts compiling the program of `key` ahead of a
+    /// [`create_shader`](Self::create_shader) of it, for a caller that
+    /// expects to draw with it: returns the part of the compile the backend
+    /// does off the calling thread, as a job for the caller to run on
+    /// another thread, or `None` where it has none, as by default. A later
+    /// `create_shader` of `key` takes what the job made, waiting for it only
+    /// while it runs, and compiles as it would have without it where the job
+    /// hasn't started or the caller dropped it. Either way it fails as it
+    /// would have without the job.
+    fn prepare_shader(&mut self, _key: &ShaderKey) -> Option<CompileJob> {
+        None
+    }
+    /// Whether [`prepare_shader`](Self::prepare_shader) returns jobs, which
+    /// a caller works out the keys of the shaders it expects to draw with
+    /// for: not by default.
+    fn prepares_shaders(&self) -> bool {
+        false
+    }
     /// Makes a pipeline of `desc`'s shader and state. Fails with
     /// [`GpuError::Unsupported`] for a primitive the backend doesn't draw.
     fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<PipelineId, GpuError>;

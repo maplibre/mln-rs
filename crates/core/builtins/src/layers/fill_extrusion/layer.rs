@@ -45,7 +45,8 @@ use mln_engine::draw::{
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
     BucketGeometry, EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain,
-    PrepareCx, QueryRegion, TileCx, TileData, bucket_indexes, bucket_vertices, derived_vertices, paint_vertices,
+    PrepareCx, QueryRegion, ShadersCx, TileCx, TileData, bucket_indexes, bucket_vertices, derived_vertices,
+    paint_vertices,
 };
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_gfx::gpu::{Caps, ClipDepthRange, ShaderKey};
@@ -64,7 +65,7 @@ use crate::layers::fill_extrusion::bucket::{
     FillExtrusionBinders, FillExtrusionBucket, FillExtrusionLayoutSpec, FillExtrusionLayoutVertex,
     FillExtrusionStaticVertex, FillExtrusionWallVertex, wall_quad_paint,
 };
-use crate::layers::fill_extrusion::elevation::ELEVATION_COLOR_DEFINE;
+use crate::layers::fill_extrusion::elevation::{ELEVATION_COLOR_DEFINE, reads_elevation};
 use crate::layers::fill_extrusion::programs;
 use crate::layers::fill_extrusion::ubo::{FillExtrusionDrawableUBO, FillExtrusionPropsUBO, FillExtrusionTilePropsUBO};
 use crate::layers::pattern::pattern_pixel_coord;
@@ -232,6 +233,20 @@ impl Walls {
             Walls::Pulled
         } else {
             Walls::Instanced
+        }
+    }
+}
+
+/// The programs of a layer's roofs and walls, with a pattern if
+/// `has_pattern`, whose walls draw as `walls` say.
+fn extrusion_programs(has_pattern: bool, walls: Walls) -> (&'static Program, &'static Program) {
+    match (has_pattern, walls) {
+        (false, Walls::Instanced) => (&programs::FILL_EXTRUSION, &programs::FILL_EXTRUSION_INSTANCED),
+        (false, Walls::Quads) => (&programs::FILL_EXTRUSION, &programs::FILL_EXTRUSION_WALL),
+        (false, Walls::Pulled) => (&programs::FILL_EXTRUSION, &programs::FILL_EXTRUSION_PULLED),
+        (true, Walls::Quads) => (&programs::FILL_EXTRUSION_PATTERN, &programs::FILL_EXTRUSION_PATTERN_WALL),
+        (true, Walls::Instanced | Walls::Pulled) => {
+            (&programs::FILL_EXTRUSION_PATTERN, &programs::FILL_EXTRUSION_PATTERN_INSTANCED)
         }
     }
 }
@@ -443,6 +458,25 @@ impl Layer for RenderFillExtrusionLayer {
         }
     }
 
+    /// The roofs' shader and the walls', of the variant that reads the
+    /// constant paint values from uniforms, and by elevation where the color
+    /// reads it, and the composite's where they composite.
+    fn shaders(&self, cx: &mut ShadersCx<'_, '_, Self>) {
+        let has_pattern = !cx.values.transitioning.fill_extrusion_pattern.is_undefined();
+        let programs: [_; 2] = extrusion_programs(has_pattern, Walls::of(&cx.res, has_pattern)).into();
+        let uniforms = FillExtrusionBinders::uniforms(&cx.values.evaluated.paint);
+        // A pattern draws over the color.
+        let by_elevation = !has_pattern && reads_elevation(&cx.values.evaluated.paint.fill_extrusion_color);
+        for program in programs {
+            let key = cx.res.shader_key(program, uniforms, cx.projection);
+            cx.add(if by_elevation { key.with_define(ELEVATION_COLOR_DEFINE) } else { key });
+        }
+        // Where the frame's depth composites, as `composite` says.
+        if translucent(&cx.values.evaluated) && !has_pattern {
+            cx.add_composite();
+        }
+    }
+
     /// The draws of a tile's roofs and walls.
     fn tile(
         &mut self,
@@ -455,15 +489,7 @@ impl Layer for RenderFillExtrusionLayer {
         let binders = render_data.bucket.paint_property_binders.get(cx.base.style.base().id.as_str())?;
         let has_pattern = !cx.values.transitioning.fill_extrusion_pattern.is_undefined();
         let walls = Walls::of(&cx.res, has_pattern);
-        let (program, wall_program) = match (has_pattern, walls) {
-            (false, Walls::Instanced) => (&programs::FILL_EXTRUSION, &programs::FILL_EXTRUSION_INSTANCED),
-            (false, Walls::Quads) => (&programs::FILL_EXTRUSION, &programs::FILL_EXTRUSION_WALL),
-            (false, Walls::Pulled) => (&programs::FILL_EXTRUSION, &programs::FILL_EXTRUSION_PULLED),
-            (true, Walls::Quads) => (&programs::FILL_EXTRUSION_PATTERN, &programs::FILL_EXTRUSION_PATTERN_WALL),
-            (true, Walls::Instanced | Walls::Pulled) => {
-                (&programs::FILL_EXTRUSION_PATTERN, &programs::FILL_EXTRUSION_PATTERN_INSTANCED)
-            }
-        };
+        let (program, wall_program) = extrusion_programs(has_pattern, walls);
 
         let layer = &*cx.values.evaluated;
         let composite = composite(layer, has_pattern, cx.frame);

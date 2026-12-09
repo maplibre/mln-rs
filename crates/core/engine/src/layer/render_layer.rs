@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use mln_gfx::Size;
-use mln_gfx::gpu::Gpu;
+use mln_gfx::gpu::{Gpu, ShaderKey};
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::types::TextureChannelDataType;
 use mln_style::color::Color;
@@ -27,6 +27,7 @@ use crate::draw::context::Context;
 use crate::draw::draws::{ClipLayerDepth, DrawOrder, Draws, Group, LayerFrame, LendAt, Lent};
 use crate::draw::resources::Resources;
 use crate::draw::store::Texture;
+use crate::draw::vertex_attribute::Uniforms;
 use crate::geo::ScreenCoordinate;
 use crate::image::image_store::ImageStore;
 use crate::layer::bucket::ErasedBucket;
@@ -45,6 +46,7 @@ use crate::render::shared_targets::SharedTargets;
 use crate::render::terrain::{SurfaceLight, TerrainElevation, TileGround};
 use crate::render::tile::{FoundTile, FrameTile, RenderTile, TILE_BOUNDS, TileContent, TileFade, TileStamp, overlaps};
 use crate::render::update_parameters::UpdateParameters;
+use crate::shaders::programs;
 use crate::source::render_source::{RenderSource, TileOrder};
 use crate::tile::feature::Feature;
 use crate::tile::{OverscaledTileID, UnwrappedTileID};
@@ -554,6 +556,42 @@ pub struct TileCx<'a, 'f, L: Layer> {
     pub frame: &'a LayerFrame<'f>,
 }
 
+/// What a layer's [`Layer::shaders`] reads, and the keys it adds.
+pub struct ShadersCx<'a, 'r, L: Layer> {
+    pub base: &'a RenderLayerBase,
+    pub values: &'a LayerValues<L::Style>,
+    /// What the layer makes the keys with
+    /// ([`Resources::shader_key`]).
+    pub res: Resources<'r>,
+    /// The projection the layer's draws would draw in: the frame's, on
+    /// terrain where the layer stands on it, or Mercator where it drapes
+    /// over it.
+    pub projection: ProjectionVariant,
+    keys: &'a mut Vec<ShaderKey>,
+}
+
+impl<L: Layer> ShadersCx<'_, '_, L> {
+    /// Adds `key` to the shaders the renderer compiles ahead.
+    pub fn add(&mut self, key: ShaderKey) {
+        self.keys.push(key);
+    }
+
+    /// Adds the shader of the masks of the layer's tiles, for a layer whose
+    /// draws clip to them ([`Draw::clip`](crate::draw::draws::Draw::clip)).
+    pub fn add_clip_masks(&mut self) {
+        let variant = if self.projection.is_globe() { ProjectionVariant::Globe } else { ProjectionVariant::Mercator };
+        let key = self.res.shader_key(&programs::CLIPPING_MASK, Uniforms::default(), variant);
+        self.add(key);
+    }
+
+    /// Adds the shader that composites a layer's draws onto the frame, for
+    /// a layer whose draws composite ([`Group::composite`]).
+    pub fn add_composite(&mut self) {
+        let key = self.res.shader_key(&programs::LAYER_COMPOSITE, Uniforms::default(), ProjectionVariant::Mercator);
+        self.add(key);
+    }
+}
+
 /// What a layer's [`Layer::update`] reads, besides its tiles.
 pub struct UpdateCx<'a, 'p, L: Layer> {
     pub values: &'a LayerValues<L::Style>,
@@ -698,6 +736,16 @@ pub trait Layer: Sized + 'static {
     fn surface_light(&mut self, _values: &LayerValues<Self::Style>, _frame: &LayerFrame<'_>) -> Option<SurfaceLight> {
         None
     }
+
+    /// Adds to `cx` the keys of the shaders that the layer's draws are
+    /// likely to draw with in `cx.projection`, from its values, which the
+    /// engine asks for once the layer has values, before it has tiles, and
+    /// again after a restyle or for another projection. The renderer
+    /// compiles them ahead of the layer's first draws, off the thread that
+    /// draws where the backend can (`Gpu::prepare_shader`). A guess: a key
+    /// that no draw uses costs a compile, and a draw of a key not added
+    /// compiles it as it draws. None by default.
+    fn shaders(&self, _cx: &mut ShadersCx<'_, '_, Self>) {}
 
     /// Called in the frame's update of the layer with `tiles`, the frame's
     /// tiles of its source in the order the layer draws them, each with
@@ -860,6 +908,9 @@ pub(crate) struct Hosted<L: Layer> {
     draws_dirty: bool,
     /// The relevant frame epochs that `draws` was last prepared against.
     prepared_epochs: Option<DrawFrameEpochs>,
+    /// The projection whose shaders the layer added with its values
+    /// ([`Layer::shaders`]), until a restyle.
+    shaders_added: Option<ProjectionVariant>,
     layer: L,
 }
 
@@ -876,6 +927,7 @@ impl<L: Layer> Hosted<L> {
             draws: Draws::default(),
             draws_dirty: true,
             prepared_epochs: None,
+            shaders_added: None,
             layer,
         }
     }
@@ -1130,6 +1182,13 @@ pub trait RenderLayer {
     /// for a type without a source, runs its update without tiles.
     fn update(&mut self, parameters: &mut LayerUpdateParameters<'_>);
 
+    /// Adds to `keys` the keys of the shaders the layer's draws are likely
+    /// to draw with in a frame on the globe if `globe`, over terrain if
+    /// `terrain` ([`Layer::shaders`]): once the layer has values and draws
+    /// in a pass, and again after a restyle or for another projection. None
+    /// by default: the layer's draws compile their shaders as they draw.
+    fn add_shaders(&mut self, _res: Resources<'_>, _globe: bool, _terrain: bool, _keys: &mut Vec<ShaderKey>) {}
+
     /// The encode's update of the layer's draws: picks the shader variant
     /// for the frame's projection, standing on the frame's ground where the
     /// layer stands and the frame has one, dropping the draws and tile values
@@ -1338,6 +1397,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     }
 
     fn restyle(&mut self, parameters: &TransitionParameters, style: &Arc<dyn ErasedLayerStyle>) {
+        self.shaders_added = None;
         if L::RESTYLE_KEEPS_TILES {
             self.draws.clear();
             self.draws_dirty = true;
@@ -1407,6 +1467,20 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         if map.set_tiles(tiles.iter().map(|tile| tile.id())) {
             *draws_dirty = true;
         }
+    }
+
+    fn add_shaders(&mut self, res: Resources<'_>, globe: bool, terrain: bool, keys: &mut Vec<ShaderKey>) {
+        let projection = if terrain && L::TERRAIN.drapes() {
+            ProjectionVariant::Mercator
+        } else {
+            ProjectionVariant::new(globe, terrain && L::TERRAIN.stands())
+        };
+        if self.shaders_added == Some(projection) || self.values.evaluated.render_passes.is_empty() {
+            return;
+        }
+        self.shaders_added = Some(projection);
+        let Hosted { base, values, layer, .. } = self;
+        layer.shaders(&mut ShadersCx { base, values, res, projection, keys });
     }
 
     fn update_draws(

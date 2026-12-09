@@ -30,6 +30,8 @@ use std::cmp::Ordering;
 use mln_engine::RegistryBuilder;
 use mln_engine::draw::{Depth, Draw, SubLayer};
 use mln_engine::tile::UnwrappedTileID;
+use mln_gfx::gpu::Caps;
+use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::{ColorMode, DepthMaskType};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::expression::functions::RegisterError;
@@ -84,6 +86,13 @@ fn opaque_2d(opaque: bool, order: i64) -> (ColorMode, Draw) {
     };
     let draw = Draw { order, opaque, depth: Depth::Layer { sub_layer: SubLayer::L0, mask }, ..Draw::DEFAULT };
     (color_mode, draw)
+}
+
+/// Whether flat draws in `projection` on a device of `caps` clip their
+/// tiles in their fragment shader (`TILE_CLIP`) by default, rather than to
+/// the tiles' stencil masks.
+pub(crate) fn shader_tile_clip(caps: &Caps, projection: ProjectionVariant) -> bool {
+    caps.shader_tile_clip && !projection.is_globe()
 }
 
 /// Whether `tiles` are pairwise disjoint in tile space (no duplicates and no

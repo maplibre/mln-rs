@@ -11,6 +11,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
+use mln_gfx::gpu::ShaderKey;
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::block::uniform_block;
 use mln_gfx::shaders::program::{Program, ProgramBuffer, Projection, Stages};
@@ -42,7 +43,9 @@ use crate::layer::bucket_geometry::{GeometryVec, bucket_indexes, bucket_vertices
 use crate::layer::layer_type::EvaluatedLayer;
 use crate::layer::layout::{BuildCx, Layout, LayoutCx};
 use crate::layer::paint_property_binder::{LayerBinders, PaintBinders};
-use crate::layer::render_layer::{EvaluateCx, Evaluation, Layer, LayerValues, OnTerrain, PrepareCx, TileCx, UpdateCx};
+use crate::layer::render_layer::{
+    EvaluateCx, Evaluation, Layer, LayerValues, OnTerrain, PrepareCx, RenderLayerBase, ShadersCx, TileCx, UpdateCx,
+};
 use crate::layer::tile_input::{Features, NoTiles, TileData};
 use crate::render::static_data::RenderStaticData;
 use crate::render::terrain::SurfaceLight;
@@ -125,11 +128,16 @@ fn push_draws<L: Layer<Tile = Mesh>>(cx: &mut PrepareCx<'_, '_, L>, ids: &[Overs
     out.main().block(&TestPropsUBO { color: [0.0, 0.0, 1.0, 1.0] });
 }
 
-/// The square of a tile, of the test program.
+/// The square of a tile, of the test program in `projection_variant`.
 fn square(res: &mut Resources<'_>, projection_variant: ProjectionVariant) -> Mesh {
+    let shader = res.shader_key(&TEST, Uniforms::default(), projection_variant);
+    square_of(res, shader)
+}
+
+/// The square of a tile, of `shader`, a variant of the test program.
+fn square_of(res: &mut Resources<'_>, shader: ShaderKey) -> Mesh {
     let vertices = RenderStaticData::tile_vertices();
     let vertices: Vec<TestVertex> = vertices.into_iter().map(|pos| TestVertex { pos }).collect();
-    let shader = res.shader_key(&TEST, Uniforms::default(), projection_variant);
     let buffer = res.vertices(&vertices);
     let indexes = res.indexes(&RenderStaticData::quad_triangle_indices());
     res.mesh(MeshDesc {
@@ -564,6 +572,14 @@ impl<S: TestDemStyle> Layer for TestDem<S> {
     }
 }
 
+/// The variant of the test program that a background layer of `base` draws
+/// with in `projection`: one of its own, named by a define of its id, so
+/// that a test tells the shaders of its layers apart.
+fn background_shader(res: &mut Resources<'_>, base: &RenderLayerBase, projection: ProjectionVariant) -> ShaderKey {
+    let key = res.shader_key(&TEST, Uniforms::default(), projection);
+    key.with_define(&format!("LAYER_{}", base.style.base().id))
+}
+
 /// The tests' render half of the background layer type: the tiles that
 /// cover the view.
 pub(crate) struct TestBackground;
@@ -611,12 +627,18 @@ impl Layer for TestBackground {
         cx.pick_tiles(tiles);
     }
 
+    fn shaders(&self, cx: &mut ShadersCx<'_, '_, Self>) {
+        let key = background_shader(&mut cx.res, cx.base, cx.projection);
+        cx.add(key);
+    }
+
     fn prepare(&mut self, cx: &mut PrepareCx<'_, '_, Self>, _tiles: &[FrameTile<'_, Self>], out: &mut Draws) {
         let picked = cx.picked.to_vec();
         for &tile_id in &picked {
             let Some(entry) = cx.tiles.entry(&tile_id) else { continue };
             if entry.value.is_none() {
-                *entry.value = Some(square(&mut cx.res, cx.base.projection_variant));
+                let shader = background_shader(&mut cx.res, cx.base, cx.base.projection_variant);
+                *entry.value = Some(square_of(&mut cx.res, shader));
             }
         }
         push_draws(cx, &picked, out);

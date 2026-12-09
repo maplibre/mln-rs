@@ -3,18 +3,20 @@ use std::sync::Once;
 
 use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
 use mln_engine::draw::{
-    Composite, Draw, Draws, Group, LayerFrame, Mesh, MeshDesc, Pass, Passes, Resources, Texture, Textures,
+    Composite, Draw, Draws, Group, LayerFrame, Mesh, MeshDesc, Pass, Passes, Resources, Texture, Textures, Uniforms,
     VertexBinding, refresh_paint_attributes,
 };
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
-    QueryRegion, TileCx, TileData, UpdateCx, bucket_indexes, bucket_vertices, paint_vertices,
+    QueryRegion, ShadersCx, TileCx, TileData, UpdateCx, bucket_indexes, bucket_vertices, paint_vertices,
 };
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
-use mln_gfx::gpu::TextureFormat;
+use mln_gfx::gpu::{ShaderKey, TextureFormat};
+use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
+use mln_gfx::shaders::program::Program;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_gfx::{ColorMode, CullFaceMode, DrawMode};
@@ -41,6 +43,7 @@ use crate::layers::line::ubo::{
 };
 use crate::layers::pattern_layout::{LineLayoutSpec, PatternLayout};
 use crate::layers::segments::SegmentBase;
+use crate::layers::shader_tile_clip;
 use crate::log_target;
 
 /// The slots of the programs' textures that the draws bind.
@@ -317,6 +320,26 @@ impl Layer for RenderLineLayer {
             && tile.color_ramp_version.is_none_or(|version| version == self.color_ramp_version)
     }
 
+    /// The lines' shader, of the variant that reads the constant paint
+    /// values from uniforms.
+    fn shaders(&self, cx: &mut ShadersCx<'_, '_, Self>) {
+        let paint = &cx.values.evaluated.paint;
+        let transitioning = &cx.values.transitioning;
+        let has_pattern = !transitioning.line_pattern.is_undefined();
+        let has_dasharray =
+            !has_pattern && (!paint.line_dasharray.is_constant() || !paint.line_dasharray.faded().from.is_empty());
+        let has_gradient = !transitioning.line_gradient.value().is_undefined();
+        let (_, program) = line_program(has_dasharray, has_pattern, has_gradient);
+        let key = line_key(&mut cx.res, program, LineBinders::uniforms(paint), cx.projection);
+        cx.add(key);
+        if !shader_tile_clip(cx.res.caps(), cx.projection) {
+            cx.add_clip_masks();
+        }
+        if Composite::of(*paint.line_layer_opacity.uniform(), *paint.line_layer_blend.uniform()).is_some() {
+            cx.add_composite();
+        }
+    }
+
     /// The draw of a tile's lines, if its bucket has any and the layer has
     /// what it draws them with.
     fn tile(
@@ -479,6 +502,34 @@ impl Layer for RenderLineLayer {
     }
 }
 
+/// The line type and program of a layer's lines, dashed with
+/// `has_dasharray`, with `has_pattern` and with `has_gradient`.
+fn line_program(has_dasharray: bool, has_pattern: bool, has_gradient: bool) -> (LineType, &'static Program) {
+    if has_dasharray && has_gradient {
+        (LineType::GradientSdf, &programs::LINE_GRADIENT_SDF)
+    } else if has_dasharray {
+        (LineType::Sdf, &programs::LINE_SDF)
+    } else if has_pattern {
+        (LineType::Pattern, &programs::LINE_PATTERN)
+    } else if has_gradient {
+        (LineType::Gradient, &programs::LINE_GRADIENT)
+    } else {
+        (LineType::Simple, &programs::LINE)
+    }
+}
+
+/// The key of the lines' shader of `program`, which reads `uniforms`, in
+/// `projection`.
+fn line_key(
+    res: &mut Resources<'_>,
+    program: &'static Program,
+    uniforms: Uniforms,
+    projection: ProjectionVariant,
+) -> ShaderKey {
+    let key = res.shader_key(program, uniforms, projection);
+    if shader_tile_clip(res.caps(), projection) { key.with_define("TILE_CLIP") } else { key }
+}
+
 /// The tile ID, bucket data and binders used to build a line tile's uniforms.
 struct LineUniformTile<'a> {
     tile_id: UnwrappedTileID,
@@ -515,34 +566,24 @@ impl RenderLineLayer {
             None
         };
         let has_gradient = !cx.values.transitioning.line_gradient.value().is_undefined();
+        let (line_type, program) = line_program(has_dasharray, has_pattern, has_gradient);
 
         let mut textures = Textures::default();
         let mut atlases = None;
-        let (line_type, program) = if has_dasharray && has_gradient {
-            textures[IMAGE_SLOT] = Some(self.color_ramp_texture(res, cx.values, bucket)?);
-            textures[DASH_SLOT] = dash_texture;
-            (LineType::GradientSdf, &programs::LINE_GRADIENT_SDF)
-        } else if has_dasharray {
-            textures[IMAGE_SLOT] = dash_texture;
-            (LineType::Sdf, &programs::LINE_SDF)
-        } else if has_pattern {
-            let icons = Some(tile_bucket.atlas_textures()).filter(|atlases| atlases.icon().is_some())?;
-            atlases = Some(AtlasBinding::pattern(icons, IMAGE_SLOT, true));
-            (LineType::Pattern, &programs::LINE_PATTERN)
-        } else if has_gradient {
-            textures[IMAGE_SLOT] = Some(self.color_ramp_texture(res, cx.values, bucket)?);
-            (LineType::Gradient, &programs::LINE_GRADIENT)
-        } else {
-            (LineType::Simple, &programs::LINE)
-        };
-        let shader = {
-            let key = res.shader_key(program, paint.uniforms, cx.base.projection_variant);
-            if res.caps().shader_tile_clip && !cx.base.projection_variant.is_globe() {
-                key.with_define("TILE_CLIP")
-            } else {
-                key
+        match line_type {
+            LineType::GradientSdf => {
+                textures[IMAGE_SLOT] = Some(self.color_ramp_texture(res, cx.values, bucket)?);
+                textures[DASH_SLOT] = dash_texture;
             }
-        };
+            LineType::Sdf => textures[IMAGE_SLOT] = dash_texture,
+            LineType::Pattern => {
+                let icons = Some(tile_bucket.atlas_textures()).filter(|atlases| atlases.icon().is_some())?;
+                atlases = Some(AtlasBinding::pattern(icons, IMAGE_SLOT, true));
+            }
+            LineType::Gradient => textures[IMAGE_SLOT] = Some(self.color_ramp_texture(res, cx.values, bucket)?),
+            LineType::Simple => {}
+        }
+        let shader = line_key(res, program, paint.uniforms, cx.base.projection_variant);
         if let Some(atlases) = &atlases {
             // A pattern binds the atlas's texture and no other.
             textures = atlases.textures(&shader);

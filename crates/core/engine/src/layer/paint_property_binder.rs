@@ -1226,6 +1226,19 @@ macro_rules! paint_property_binders {
         }
 
         impl $name {
+            /// The properties of `evaluated` that a program reads from
+            /// uniforms where every data-driven one has values per vertex,
+            /// as [`paint`](Self::paint) finds them of a bucket with
+            /// features: the constant ones. What a layer's shaders read,
+            /// as far as its values tell before it has tiles.
+            pub(crate) fn uniforms(evaluated: &$props) -> $crate::draw::Uniforms {
+                let mut uniforms = $crate::draw::Uniforms::default();
+                $(if evaluated.$field.is_constant() {
+                    $(uniforms.insert($attribute);)+
+                })+
+                uniforms
+            }
+
             /// How a program reads the values of `evaluated`'s data-driven
             /// properties in `vertices`, the vertices of the paint values,
             /// and which of the properties it reads from uniforms.

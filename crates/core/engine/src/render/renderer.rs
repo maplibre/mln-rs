@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu, LoadOp, Scissor, StoreOp, TargetFormats};
+use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu, LoadOp, Scissor, ShaderKey, StoreOp, TargetFormats};
 use mln_gfx::rendering_stats::{RenderingStats, TerrainStats};
 use mln_gfx::shaders::bindings::PAINT_PARAMS_ID;
 use mln_gfx::{FrameImage, Handoff, Rgba};
@@ -21,6 +21,7 @@ use crate::render::layer_composite::LayerComposite;
 use crate::render::orchestrator::RenderOrchestrator;
 use crate::render::paint_parameters::{OpenPass, PaintParameters};
 use crate::render::pass::Pass;
+use crate::render::shader_compiles::ShaderCompiles;
 use crate::render::update_parameters::{StillImageId, UpdateId, UpdateParameters};
 use crate::text::GlyphCache;
 use crate::text::local_fonts::LocalGlyphs;
@@ -77,6 +78,10 @@ pub struct RenderTimings {
 /// when it drops, and runs the work after the GPU that its layers queued as
 /// lost ([`GpuEnd::Lost`](crate::draw::GpuEnd::Lost)).
 pub struct Renderer {
+    /// Where the shaders the layers are likely to draw with compile ahead.
+    /// First, so that the compiles that haven't started stop before the
+    /// rest of the renderer goes.
+    compiles: ShaderCompiles,
     orchestrator: RenderOrchestrator,
     encoder: Encoder,
     /// Where the renderer reports its events, once the host gives it one.
@@ -128,6 +133,9 @@ struct Encoder {
     /// What layers drawn as a whole draw into and composite with, between
     /// frames.
     layer_composite: LayerComposite,
+    /// The keys of the shaders the layers are likely to draw with, kept
+    /// for their storage.
+    likely_shaders: Vec<ShaderKey>,
     render_state: RenderState,
     /// Where the last frame drew the map.
     frame_projection: Option<FrameProjection>,
@@ -206,6 +214,7 @@ impl Renderer {
         pool: &Pool,
     ) -> Self {
         Renderer {
+            compiles: ShaderCompiles::new(pool),
             orchestrator: RenderOrchestrator::new(
                 true,
                 local_glyphs,
@@ -220,6 +229,7 @@ impl Renderer {
                 pixel_ratio,
                 clip_masks: ClipMasks::default(),
                 layer_composite: LayerComposite::default(),
+                likely_shaders: Vec::new(),
                 render_state: RenderState::Never,
                 frame_projection: None,
                 timings: RenderTimings::default(),
@@ -294,6 +304,12 @@ impl Renderer {
         report(orchestrator, self.events.as_ref(), &mut self.pending_events);
         let encoder = &mut self.encoder;
         encoder.context.after_gpu().finish(gpu);
+        // The cover that decides whether frames stand on terrain, which an
+        // update of a still image that isn't drawn yet makes too.
+        let terrain = orchestrator.terrain().cover().is_some();
+        if gpu.prepares_shaders() {
+            encoder.prepare_shaders(gpu, orchestrator, &self.compiles, update_parameters.view.is_globe(), terrain);
+        }
         let frame = frame?;
         Some(UpdatedFrame { frame, parameters: Arc::clone(update_parameters), updated: Instant::now() })
     }
@@ -496,6 +512,7 @@ impl Renderer {
     /// the renderer goes, when its device or target went first: the
     /// renderer's other GPU objects stay those of the lost device.
     pub fn lose_context(&mut self) {
+        self.compiles.cancel_queued();
         self.orchestrator.leave_layers();
         self.encoder.context.after_gpu().lose();
     }
@@ -534,7 +551,8 @@ impl Renderer {
     /// the GPU once `gpu` finished. Returns its rendering stats as it leaves
     /// them, with all its resources released.
     pub fn tear_down(self, gpu: &mut dyn Gpu) -> RenderingStats {
-        let Renderer { mut orchestrator, mut encoder, .. } = self;
+        let Renderer { compiles, mut orchestrator, mut encoder, .. } = self;
+        drop(compiles);
         // The layers' GPU objects go to the context's queue, and their work
         // after the GPU to its queue.
         orchestrator.leave_layers();
@@ -548,6 +566,25 @@ impl Renderer {
 }
 
 impl Encoder {
+    /// Starts compiling, on `compiles`, the shaders that the layers the
+    /// update draws are likely to draw with in frames on the globe if
+    /// `globe`, over terrain if `terrain`, which they add once they have
+    /// values ([`RenderLayer::add_shaders`]), before their tiles arrive.
+    ///
+    /// [`RenderLayer::add_shaders`]: crate::layer::render_layer::RenderLayer::add_shaders
+    fn prepare_shaders(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        orchestrator: &mut RenderOrchestrator,
+        compiles: &ShaderCompiles,
+        globe: bool,
+        terrain: bool,
+    ) {
+        let Encoder { context, likely_shaders: keys, .. } = self;
+        orchestrator.add_shaders(gpu, context, globe, terrain, keys);
+        context.prepare_shaders(gpu, keys.drain(..), &mut |job| compiles.spawn(job));
+    }
+
     /// The second phase of a frame: builds and refreshes the GPU objects of
     /// the layers' draws of `frame` on `gpu`, draws them into `image` and
     /// submits them. It reads the style, the sources, the tiles each layer

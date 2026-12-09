@@ -293,11 +293,17 @@ pub(crate) enum FillExtrusionColorBinder {
     Elevation(ElevationColors),
 }
 
+/// Whether the color `value` reads the elevation of the point it colors,
+/// which the draws read by elevation ([`ELEVATION_COLOR_DEFINE`]).
+pub(crate) fn reads_elevation(value: &Evaluated<Color>) -> bool {
+    matches!(value, Evaluated::PerFeature { expression, .. } if expression.expression().has(Dependency::ELEVATION))
+}
+
 impl FillExtrusionColorBinder {
     /// The binder of `value`, of a tile at `zoom`.
     pub(crate) fn create(value: &Evaluated<Color>, zoom: f32) -> Self {
         match value {
-            Evaluated::PerFeature { expression, default } if expression.expression().has(Dependency::ELEVATION) => {
+            Evaluated::PerFeature { expression, default } if reads_elevation(value) => {
                 FillExtrusionColorBinder::Elevation(ElevationColors::new(expression.clone(), *default, zoom))
             }
             _ => FillExtrusionColorBinder::Plain(PaintPropertyBinder::create(value, zoom)),

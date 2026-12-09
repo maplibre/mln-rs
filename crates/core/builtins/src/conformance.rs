@@ -3,7 +3,8 @@
 //! [`clip_mask_and_background`] draws a clipping mask into the stencil
 //! buffer as an ordinary draw, then the background shader tested against
 //! it. The mask covers the left half, so the background colors only that
-//! half. [`stored_stencil`] draws the mask in one pass and the background
+//! half; [`prepared_shaders`] draws it with shaders compiled ahead.
+//! [`stored_stencil`] draws the mask in one pass and the background
 //! in the next, and [`stencil_cleared_in_pass`] clears the stencil inside
 //! a pass, on a backend that clears it there. [`invalid_calls`] checks the
 //! calls that every backend rejects, and
@@ -73,9 +74,10 @@ pub type Check<G> = fn(&mut G) -> Result<(), GpuError>;
 /// that rasterize on the CPU (`Caps::cpu_rasterizer`), which Metal never
 /// does, so it has no MSL; each other backend runs it as its own.
 #[must_use]
-pub fn checks<G: Gpu>() -> [(&'static str, Check<G>); 17] {
+pub fn checks<G: Gpu>() -> [(&'static str, Check<G>); 18] {
     [
         ("clip_mask_and_background", clip_mask_and_background),
+        ("prepared_shaders", prepared_shaders),
         ("stored_stencil", stored_stencil),
         ("stencil_cleared_in_pass", stencil_cleared_in_pass),
         ("invalid_calls", invalid_calls),
@@ -218,6 +220,37 @@ fn fixed(color: ColorMode, stencil: StencilState) -> FixedState {
 ///
 /// Where a check doesn't hold.
 pub fn clip_mask_and_background(gpu: &mut impl Gpu) -> Result<(), GpuError> {
+    let frame = draw_clipped(gpu)?;
+    let unbound = gpu.create_bindings(&BindingsDesc {
+        label: "mask's",
+        shader: frame.background_shader,
+        entries: &frame.mask_entries,
+    });
+    assert!(matches!(unbound, Err(GpuError::Invalid(_))), "bindings without the shader's buffers");
+    Ok(())
+}
+
+/// Draws [`clip_mask_and_background`]'s frame with shaders prepared ahead
+/// ([`Gpu::prepare_shader`]): the mask's, whose job ran on another thread,
+/// and the background's, whose job was dropped unrun. Each draws as a
+/// shader compiled at once. Returns the error of a call that should
+/// succeed.
+///
+/// # Panics
+///
+/// Where a check doesn't hold.
+pub fn prepared_shaders(gpu: &mut impl Gpu) -> Result<(), GpuError> {
+    if let Some(job) = gpu.prepare_shader(&ShaderKey::new(&CLIPPING_MASK, [])) {
+        assert!(gpu.prepares_shaders(), "prepare_shader returned a job while prepares_shaders is false");
+        std::thread::spawn(job).join().map_err(|_| GpuError::Invalid("the mask's job panicked".to_owned()))?;
+    }
+    drop(gpu.prepare_shader(&ShaderKey::new(&BACKGROUND, [])));
+    draw_clipped(gpu).map(drop)
+}
+
+/// Draws [`clip_mask_and_background`]'s frame into textures of its own and
+/// checks it, and returns it.
+fn draw_clipped(gpu: &mut impl Gpu) -> Result<ClippedFrame, GpuError> {
     let color = gpu.create_texture(&TextureDesc {
         label: "color",
         size: SIZE,
@@ -235,14 +268,7 @@ pub fn clip_mask_and_background(gpu: &mut impl Gpu) -> Result<(), GpuError> {
     let frame = clipped_frame(gpu)?;
     frame.draw(gpu, frame_pass(color, depth_stencil), true)?;
     check_clipped(&read(gpu, color)?);
-
-    let unbound = gpu.create_bindings(&BindingsDesc {
-        label: "mask's",
-        shader: frame.background_shader,
-        entries: &frame.mask_entries,
-    });
-    assert!(matches!(unbound, Err(GpuError::Invalid(_))), "bindings without the shader's buffers");
-    Ok(())
+    Ok(frame)
 }
 
 /// Checks what a pass does with its depth and stencil as it ends: one that

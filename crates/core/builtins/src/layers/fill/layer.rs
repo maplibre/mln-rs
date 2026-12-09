@@ -1,12 +1,12 @@
 use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
 use mln_engine::draw::{
     Composite, Depth, Draw, DrawRange, Draws, Group, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Resources,
-    SubLayer, VertexAttribute, VertexBinding,
+    SubLayer, Uniforms, VertexAttribute, VertexBinding,
 };
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
-    QueryRegion, TileCx, TileData, bucket_indexes, bucket_vertices, paint_vertices,
+    QueryRegion, ShadersCx, TileCx, TileData, bucket_indexes, bucket_vertices, paint_vertices,
 };
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_gfx::gpu::{Caps, ShaderKey};
@@ -18,6 +18,7 @@ use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DepthMaskType, DrawMod
 use mln_style::color::Color;
 use mln_style::expression::Dependency;
 use mln_style::layers::Fill;
+use mln_style::layers::fill_layer::rounds_corners;
 use mln_style::layers::fill_layer_properties::FillPaintProperties;
 use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::types::TranslateAnchorType;
@@ -34,6 +35,7 @@ use crate::layers::pattern::pattern_pixel_coord;
 use crate::layers::pattern_layout::{FillLayoutSpec, PatternLayout};
 use crate::layers::quads::{positions, pulled_quads_ranges};
 use crate::layers::segments::SegmentBase;
+use crate::layers::shader_tile_clip;
 
 /// The ids of the buffers that the draws bind.
 const OUTLINE_VERTICES_ID: VerticesBinding = programs::FILL_OUTLINE_PULLED.vertices_binding("outlineVertices");
@@ -90,6 +92,57 @@ impl Outlines {
             Outlines::Instanced
         }
     }
+}
+
+/// The programs of a layer's fills and outlines, with a `pattern` or not,
+/// whose outlines draw as `outlines` say.
+fn fill_programs(pattern: bool, outlines: Outlines) -> (&'static Program, &'static Program) {
+    match (pattern, outlines) {
+        (false, Outlines::Lines) => (&programs::FILL, &programs::FILL_OUTLINE),
+        (false, Outlines::Instanced) => (&programs::FILL, &programs::FILL_OUTLINE_INSTANCED),
+        (false, Outlines::Pulled) => (&programs::FILL, &programs::FILL_OUTLINE_PULLED),
+        (true, Outlines::Lines) => (&programs::FILL_PATTERN, &programs::FILL_OUTLINE_PATTERN),
+        (true, Outlines::Instanced | Outlines::Pulled) => {
+            (&programs::FILL_PATTERN, &programs::FILL_OUTLINE_PATTERN_INSTANCED)
+        }
+    }
+}
+
+/// `uniforms`, the paint properties the draws read from uniforms, with the
+/// arcs where the bucket doesn't round the corners: the variant that reads
+/// them "from their uniforms" binds none, and leaves the vertices where
+/// they are.
+fn corner_uniforms(mut uniforms: Uniforms, rounds_corners: bool) -> Uniforms {
+    if !rounds_corners {
+        for arcs in ["arc", "outline_pos_arc", "outline_end_arc"] {
+            uniforms.insert(arcs);
+        }
+    }
+    uniforms
+}
+
+/// The key of the fills' shader of `program`, which reads `uniforms`, in
+/// `projection`.
+fn fill_key(
+    res: &mut Resources<'_>,
+    program: &'static Program,
+    uniforms: Uniforms,
+    projection: ProjectionVariant,
+) -> ShaderKey {
+    let key = res.shader_key(program, uniforms, projection);
+    if shader_tile_clip(res.caps(), projection) { key.with_define("TILE_CLIP") } else { key }
+}
+
+/// The key of the outlines' shader of `program`, as [`fill_key`] makes the
+/// fills': outlines that draw as `lines` clip against the stencil.
+fn outline_key(
+    res: &mut Resources<'_>,
+    program: &'static Program,
+    uniforms: Uniforms,
+    projection: ProjectionVariant,
+    lines: bool,
+) -> ShaderKey {
+    if lines { res.shader_key(program, uniforms, projection) } else { fill_key(res, program, uniforms, projection) }
 }
 
 /// Where the shader of the pulled outlines finds a vertex's paint values in
@@ -319,14 +372,7 @@ impl TileBuilder<'_> {
         let buffer = &binders.interleaved_vertex_buffer;
         let paint = paint_vertices(res, geometry, buffer, binders.depends_on_feature_state());
         let paint_attributes = binders.paint(evaluated, paint.as_ref());
-        let mut uniforms = paint_attributes.uniforms;
-        if !bucket.rounds_corners {
-            // The variant that reads the arcs "from their uniforms" binds
-            // none, and leaves the vertices where they are.
-            for arcs in ["arc", "outline_pos_arc", "outline_end_arc"] {
-                uniforms.insert(arcs);
-            }
-        }
+        let uniforms = corner_uniforms(paint_attributes.uniforms, bucket.rounds_corners);
 
         let fill_vertex_count = bucket.vertices.len();
         let arcs = bucket.rounds_corners.then(|| bucket_vertices(geometry, &bucket.arcs)).flatten();
@@ -343,15 +389,9 @@ impl TileBuilder<'_> {
         // The outlines fade at their edges, so they blend.
         let color_mode = ColorMode::alpha_blended();
         let hardware_line_outline = self.pulled_indexes.is_none() && self.outline_quad.is_none();
-        let default_tile_clip = res.caps().shader_tile_clip && !self.projection_variant.is_globe();
-        let fill_shader = {
-            let key = res.shader_key(self.fill_program, uniforms, self.projection_variant);
-            if default_tile_clip { key.with_define("TILE_CLIP") } else { key }
-        };
-        let outline_shader = do_outline.then(|| {
-            let key = res.shader_key(self.outline_program, uniforms, self.projection_variant);
-            if default_tile_clip && !hardware_line_outline { key.with_define("TILE_CLIP") } else { key }
-        });
+        let fill_shader = fill_key(res, self.fill_program, uniforms, self.projection_variant);
+        let outline_shader = do_outline
+            .then(|| outline_key(res, self.outline_program, uniforms, self.projection_variant, hardware_line_outline));
 
         let uniform_paint = uniforms.contains("color") && uniforms.contains("opacity");
         let opaque = self.opaque && uniform_paint;
@@ -663,6 +703,32 @@ impl Layer for RenderFillLayer {
         Evaluation { drapes_by_bearing, drapes_by_zoom, ..evaluation }
     }
 
+    /// The fills' shader and the outlines', where they draw, of the
+    /// variant that reads the constant paint values from uniforms.
+    fn shaders(&self, cx: &mut ShadersCx<'_, '_, Self>) {
+        let paint = &cx.values.evaluated.paint;
+        let pattern = !cx.values.transitioning.fill_pattern.is_undefined();
+        let rounds_corners = rounds_corners(&cx.values.style);
+        let outlines = Outlines::of(&cx.res, pattern, rounds_corners);
+        let (fill_program, outline_program) = fill_programs(pattern, outlines);
+        let uniforms = corner_uniforms(FillBinders::uniforms(paint), rounds_corners);
+        let outline_is_fill_color = cx.values.transitioning.fill_outline_color.is_undefined();
+        let do_outline = *paint.fill_antialias.uniform() && (!pattern || outline_is_fill_color);
+        let fill = fill_key(&mut cx.res, fill_program, uniforms, cx.projection);
+        cx.add(fill);
+        let lines = outlines == Outlines::Lines;
+        if !shader_tile_clip(cx.res.caps(), cx.projection) || (do_outline && lines) {
+            cx.add_clip_masks();
+        }
+        if do_outline {
+            let outline = outline_key(&mut cx.res, outline_program, uniforms, cx.projection, lines);
+            cx.add(outline);
+        }
+        if Composite::of(*paint.fill_layer_opacity.uniform(), *paint.fill_layer_blend.uniform()).is_some() {
+            cx.add_composite();
+        }
+    }
+
     /// The draws of a tile's fill and outline, if its bucket has any to
     /// draw.
     fn tile(
@@ -678,15 +744,7 @@ impl Layer for RenderFillLayer {
         let outlines = Outlines::of(&cx.res, pattern, render_data.bucket.rounds_corners);
         // The outlines draw as lines, or as quads on a device that draws no
         // `LINE_WIDTH` lines and rasterizes on the GPU.
-        let (fill_program, outline_program) = match (pattern, outlines) {
-            (false, Outlines::Lines) => (&programs::FILL, &programs::FILL_OUTLINE),
-            (false, Outlines::Instanced) => (&programs::FILL, &programs::FILL_OUTLINE_INSTANCED),
-            (false, Outlines::Pulled) => (&programs::FILL, &programs::FILL_OUTLINE_PULLED),
-            (true, Outlines::Lines) => (&programs::FILL_PATTERN, &programs::FILL_OUTLINE_PATTERN),
-            (true, Outlines::Instanced | Outlines::Pulled) => {
-                (&programs::FILL_PATTERN, &programs::FILL_OUTLINE_PATTERN_INSTANCED)
-            }
-        };
+        let (fill_program, outline_program) = fill_programs(pattern, outlines);
 
         if outlines == Outlines::Instanced && self.outline_quad.is_none() {
             self.outline_quad = Some(OutlineQuad::new(&mut cx.res));

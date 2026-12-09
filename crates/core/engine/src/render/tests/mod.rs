@@ -11,6 +11,7 @@ mod layer_repaint;
 mod orchestrator;
 mod pipelines_before_bindings;
 mod pixel_ratio;
+mod shader_prewarm;
 #[cfg(feature = "webgpu")]
 mod stencil_clear;
 mod terrain;

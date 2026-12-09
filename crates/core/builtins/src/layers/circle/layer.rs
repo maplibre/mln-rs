@@ -6,7 +6,7 @@ use mln_engine::draw::{
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
-    QueryRegion, TileCx, TileData, bucket_indexes, bucket_vertices, paint_vertices,
+    QueryRegion, ShadersCx, TileCx, TileData, bucket_indexes, bucket_vertices, paint_vertices,
 };
 use mln_engine::tile::OverscaledTileID;
 use mln_gfx::shaders::bindings::TextureSlot;
@@ -200,6 +200,14 @@ impl Layer for RenderCircleLayer {
         } else {
             Evaluation::NONE
         }
+    }
+
+    /// The circles' shader, of the variant that reads the constant paint
+    /// values from uniforms.
+    fn shaders(&self, cx: &mut ShadersCx<'_, '_, Self>) {
+        let uniforms = CircleBinders::uniforms(&cx.values.evaluated.paint);
+        let key = cx.res.shader_key(&programs::CIRCLE, uniforms, cx.projection);
+        cx.add(key);
     }
 
     /// The draw of a tile's circles.
