@@ -555,3 +555,7 @@ fn vec(p: Point<i16>) -> DVec2 {
 #[cfg(test)]
 #[path = "subdivision_test.rs"]
 mod tests;
+
+#[cfg(kani)]
+#[path = "subdivision_proof.rs"]
+mod proofs;
