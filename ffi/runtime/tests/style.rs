@@ -79,7 +79,10 @@ fn a_source_reports_its_style_json() {
 #[test]
 fn a_geojson_source_reports_json_that_adds_the_same_source() {
     let (_runtime, map) = styled_map();
-    let clustered = r#"{"type":"geojson","data":{"type":"FeatureCollection","features":[]},"minzoom":3,"maxzoom":12,"buffer":64,"tolerance":0.5,"cluster":true,"clusterRadius":40,"clusterMaxZoom":10,"clusterMinPoints":3,"clusterProperties":{"total":["+",["get","weight"]]},"attribution":"Fixture data"}"#;
+    let clustered = format!(
+        r#"{{"type":"geojson","data":{},"minzoom":3,"maxzoom":12,"buffer":64,"tolerance":0.5,"cluster":true,"clusterRadius":40,"clusterMaxZoom":10,"clusterMinPoints":3,"clusterProperties":{{"total":["+",["get","weight"]]}},"attribution":"Fixture data"}}"#,
+        point_collection("inline")
+    );
     wait(map.add_style_source_json("clustered", clustered));
     let reported = source_json(&map, "clustered").unwrap();
     assert_eq!(
@@ -88,17 +91,31 @@ fn a_geojson_source_reports_json_that_adds_the_same_source() {
     );
     assert!(reported["clusterProperties"]["total"].is_array(), "{reported}");
 
+    // The JSON adds a source with the same options, which starts empty and
+    // takes data.
     wait(map.add_style_source_json("copy", reported.to_string()));
     assert_eq!(source_json(&map, "copy").unwrap(), reported);
+    wait(map.set_geojson_source_data("copy", point_collection("set")));
+    assert_eq!(source_json(&map, "copy").unwrap(), reported);
+}
 
-    // Data the API sets replaces the style's, which the JSON then reports as
-    // an empty collection, and keeps the attribution.
-    wait(map.set_geojson_source_data("clustered", point_collection("set")));
-    let replaced = source_json(&map, "clustered").unwrap();
-    assert_eq!(
-        (&replaced["data"], &replaced["attribution"]),
-        (&json!({"type": "FeatureCollection", "features": []}), &json!("Fixture data"))
-    );
+/// A GeoJSON source reports `data` only when it loads its GeoJSON from a
+/// URL, so that reading a source never copies its GeoJSON.
+#[test]
+fn a_geojson_source_reports_data_only_for_a_url() {
+    let (_runtime, map) = styled_map();
+    wait(map.add_style_source_json("inline", format!(r#"{{"type":"geojson","data":{}}}"#, point_collection("a"))));
+    wait(map.add_style_source_json("set", EMPTY_GEOJSON_SOURCE));
+    wait(map.set_geojson_source_data("set", point_collection("b")));
+    wait(map.add_style_source_json("remote", r#"{"type":"geojson","data":"fixture://points.geojson"}"#));
+
+    assert_eq!(source_json(&map, "inline").unwrap().get("data"), None);
+    assert_eq!(source_json(&map, "set").unwrap().get("data"), None);
+    assert_eq!(source_json(&map, "remote").unwrap()["data"], "fixture://points.geojson");
+    let listed: Value = serde_json::from_str(&wait(map.style_sources_json())).unwrap();
+    assert_eq!(listed["inline"].get("data"), None);
+    assert_eq!(listed["set"].get("data"), None);
+    assert_eq!(listed["remote"]["data"], "fixture://points.geojson");
 }
 
 #[test]
