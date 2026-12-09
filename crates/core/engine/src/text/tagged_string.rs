@@ -77,9 +77,9 @@ pub enum Section {
     /// from a font file.
     Text(SectionOptions),
     /// Glyphs that a font face shaped, in visual order. The section's text
-    /// holds a [`SHAPED_GLYPH`] for each. Bidi reorders a section shaped
-    /// right to left as one block, and the glyphs of one shaped top to
-    /// bottom stand upright in a vertical line.
+    /// holds U+FFFC OBJECT REPLACEMENT CHARACTER for each. Bidi reorders a
+    /// section shaped right to left as one block, and the glyphs of one
+    /// shaped top to bottom stand upright in a vertical line.
     Shaped { options: SectionOptions, shaped: Arc<ShapedText>, direction: ShapeDirection },
     /// An inline image.
     Image { id: String, vertical_align: VerticalAlign },
@@ -104,13 +104,13 @@ impl Section {
 
     /// Whether the section is text drawn from glyph PBFs.
     #[must_use]
-    pub fn is_pbf_text(&self) -> bool {
+    pub(crate) fn is_pbf_text(&self) -> bool {
         self.options().is_some_and(|options| options.font == GlyphFont::FontPBF)
     }
 
     /// Whether the section is text drawn from a font file.
     #[must_use]
-    pub fn is_font_text(&self) -> bool {
+    pub(crate) fn is_font_text(&self) -> bool {
         self.options().is_some_and(|options| options.font != GlyphFont::FontPBF)
     }
 
