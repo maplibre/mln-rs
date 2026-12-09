@@ -346,10 +346,10 @@ pub(crate) struct SessionShared {
     /// Whether the driver-work wake may run: from the start of the last
     /// service until it runs.
     pub(crate) driver_armed: Arc<AtomicBool>,
-    /// On a caller-driven session, the first of the map's commands that the
-    /// session's work waits for, or `u64::MAX` for none: the map tells the
-    /// session's thread when it ran a command only from that one on, so a
-    /// command that no work waits for wakes no caller's driver.
+    /// The first of the map's commands that the session's work waits for, or
+    /// `u64::MAX` for none: the map tells the session's thread when it ran a
+    /// command only from that one on, so a command that no work waits for
+    /// wakes neither a caller's driver nor a core worker.
     pub(crate) awaited_command: Arc<AtomicU64>,
     /// In the browser, whether a caller-driven session waits for the device
     /// that it asked the browser's WebGPU for: its services build nothing

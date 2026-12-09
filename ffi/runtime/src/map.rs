@@ -1169,7 +1169,7 @@ impl Map {
             guard.disarm();
             let id = shared.id;
             build_core(core, &shared, outbox);
-            bind_core_on_queue(core, map_id, sequence, id, size, outbox);
+            bind_core_on_queue(core, map_id, sequence, id, Arc::clone(&shared.awaited_command), size, outbox);
         });
         sent.map(drop)
     }
@@ -1184,7 +1184,7 @@ impl Map {
             guard.disarm();
             let id = shared.id;
             core.core_sessions.insert(id, crate::render::CoreSession::Preparing(std::collections::VecDeque::new()));
-            bind_core_on_queue(core, map_id, sequence, id, size, outbox);
+            bind_core_on_queue(core, map_id, sequence, id, Arc::clone(&shared.awaited_command), size, outbox);
         });
         sent.map(drop)
     }
@@ -1761,6 +1761,7 @@ fn bind_core_on_queue(
     map_id: MapId,
     sequence: u64,
     id: SessionId,
+    awaited: Arc<AtomicU64>,
     size: Size,
     outbox: &mut Outbox,
 ) {
@@ -1783,7 +1784,7 @@ fn bind_core_on_queue(
         if resized.is_ok()
             && let Some(entry) = core.maps.get_mut(&map_id)
         {
-            entry.session = Some(SessionLink::Core { id, notify_queued: false });
+            entry.session = Some(SessionLink::Core { id, notify_queued: false, awaited });
             entry.core_notified_update = entry.map.update_generation();
         }
         run_core_in_task(
@@ -1809,8 +1810,9 @@ pub(crate) fn unbind(core: &mut RuntimeCore, map_id: MapId, id: SessionId) {
 }
 
 /// The render session bound to a map, as the runtime's thread knows it.
+/// `awaited` is the session's first command that its demands wait for.
 pub(crate) enum SessionLink {
-    Core { id: SessionId, notify_queued: bool },
+    Core { id: SessionId, notify_queued: bool, awaited: Arc<AtomicU64> },
     Caller { id: SessionId, queue: SessionQueue, awaited: Arc<AtomicU64> },
 }
 
@@ -1889,7 +1891,7 @@ impl MapEntry {
     }
 
     fn notify_core(&mut self, queue: &CoreQueue) {
-        if let Some(SessionLink::Core { id, notify_queued }) = &mut self.session
+        if let Some(SessionLink::Core { id, notify_queued, .. }) = &mut self.session
             && !*notify_queued
         {
             *notify_queued = true;
@@ -2008,23 +2010,28 @@ pub(crate) fn apply_command<T>(
     entry.applied = sequence;
     flush(core, id, outbox);
     let holding = core.holding_updates();
+    let queue = core.queue.clone();
     let Some(entry) = core.maps.get_mut(&id) else { return };
     after(entry, value, entry.applied(), outbox);
     if holding {
         entry.held_applied = Some(sequence);
     } else {
-        report_applied(entry, sequence);
+        report_applied(entry, sequence, &queue);
     }
 }
 
 /// Tells the map's session that the command `sequence` ran, once a frame can
 /// show it.
-fn report_applied(entry: &MapEntry, sequence: u64) {
+fn report_applied(entry: &mut MapEntry, sequence: u64, queue: &CoreQueue) {
     entry.published.applied.store(sequence, Ordering::SeqCst);
-    if let Some(SessionLink::Caller { queue, awaited, .. }) = &entry.session
-        && sequence >= awaited.load(Ordering::SeqCst)
-    {
-        post_caller(queue, move |worker, turn| worker.map_applied(sequence, turn));
+    match &entry.session {
+        Some(SessionLink::Caller { queue, awaited, .. }) if sequence >= awaited.load(Ordering::SeqCst) => {
+            post_caller(queue, move |worker, turn| worker.map_applied(sequence, turn));
+        }
+        Some(SessionLink::Core { awaited, .. }) if sequence >= awaited.load(Ordering::SeqCst) => {
+            entry.notify_core(queue);
+        }
+        _ => {}
     }
 }
 
@@ -2047,7 +2054,7 @@ pub(crate) fn report_held(entry: &mut MapEntry, queue: &CoreQueue) {
     let applied = entry.held_applied.take();
     let sampled = entry.held_sampled.take();
     if let Some(sequence) = applied {
-        report_applied(entry, sequence);
+        report_applied(entry, sequence, queue);
     }
     if let Some(sample) = sampled {
         report_sampled(entry, sample, queue);
@@ -2231,7 +2238,7 @@ fn flush_inner(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox, notify_co
         entry.core_notified_update = update_gen;
     }
     match &mut entry.session {
-        Some(SessionLink::Core { id, notify_queued }) => {
+        Some(SessionLink::Core { id, notify_queued, .. }) => {
             if notify_core && (update_changed || still_changed) && !*notify_queued {
                 *notify_queued = true;
                 let id = *id;

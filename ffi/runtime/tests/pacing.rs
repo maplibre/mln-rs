@@ -193,6 +193,42 @@ fn a_paced_session_draws_a_late_update_after_an_active_refresh() {
 }
 
 #[test]
+fn a_refresh_credit_spent_before_a_later_command_ran_draws_once_it_runs() {
+    let runtime = runtime();
+    let map = map(&runtime);
+    let display = Arc::new(FakeDisplay::default());
+    let session = settled_session(&map);
+    session.set_frame_pacer(Some(display.pacer())).unwrap();
+    let first = paint(&map, "red");
+    display.refresh_when_scheduled();
+    poll_for_paced_frame(&session, first, || {});
+    // An idle refresh leaves a refresh credit.
+    display.refresh_when_scheduled();
+
+    // The runtime's thread holds between the repaint, which posts its
+    // update for the session, and that update: a query, which changes
+    // nothing that renders, is sent in between, so the update spends the
+    // credit on a demand that waits for the query.
+    let repainted = map.request_repaint().unwrap();
+    let (entered, entry) = std::sync::mpsc::channel();
+    let (gate, parked) = std::sync::mpsc::channel();
+    let held = map
+        .with_core(move |_| {
+            entered.send(()).unwrap();
+            parked.recv().unwrap();
+        })
+        .unwrap();
+    entry.recv().unwrap();
+    let queried = map.camera().unwrap();
+    gate.send(()).unwrap();
+    let second = result_of(repainted).unwrap().render_update_generation;
+    result_of(held).unwrap();
+    result_of(queried).unwrap();
+
+    poll_for_paced_frame(&session, second, || {});
+}
+
+#[test]
 fn a_paced_session_goes_idle_after_unused_refreshes_without_spurious_results() {
     let runtime = runtime();
     let map = map(&runtime);
