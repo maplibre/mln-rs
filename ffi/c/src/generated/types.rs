@@ -71,11 +71,10 @@ pub const MLN_RENDER_BACKEND_METAL: mln_render_backend = 1;
 pub const MLN_RENDER_BACKEND_VULKAN: mln_render_backend = 2;
 pub const MLN_RENDER_BACKEND_OPEN_GL: mln_render_backend = 3;
 pub const MLN_RENDER_BACKEND_WEB_GPU: mln_render_backend = 4;
-/** D3D12, on Windows. It compiles its shaders at run time with DXC, which
- your app ships: `dxcompiler.dll`, 1.8.2502 or later, beside your app's
- executable or in another directory of the DLL search path, which doesn't
- take the library's own directory. Without it, the library renders on
- another backend.*/
+/** D3D12, on Windows. It compiles its shaders at run time with DXC,
+ `dxcompiler.dll` 1.8.2502 or later, which it loads from its own directory,
+ where its packages put it, or else from the DLL search path. Without it,
+ the library renders on another backend.*/
 pub const MLN_RENDER_BACKEND_D3D12: mln_render_backend = 5;
 /// A render backend.
 pub type mln_render_backend = u32;
@@ -4147,7 +4146,10 @@ pub type mln_log_event = u32;
  Threads:
  Runs on the thread that logged the message, or on a background thread for the
  severities that mln_log_set_async_severity_mask() selects. The callback can't
- call the library.
+ call the library. A MLN_LOG_EVENT_CRASH message, a panic in the library,
+ which a release build ends the process right after, runs on the thread that
+ panicked whatever the mask, but a handler's queue may not run it before the
+ process ends.
 
  Lifetimes:
  `message` stays valid until the callback returns.*/

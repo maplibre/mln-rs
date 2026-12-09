@@ -42,8 +42,9 @@ pub struct CompiledProgram {
 }
 
 impl ShaderCompiler {
-    /// Loads DXC. Without `dxcompiler.dll` on the DLL search path, it fails
-    /// with `GpuError::Unsupported`.
+    /// Loads DXC. Without `dxcompiler.dll` beside the executable or DLL that
+    /// holds this crate or on the DLL search path, it fails with
+    /// `GpuError::Unsupported`.
     pub fn new() -> Result<ShaderCompiler, GpuError> {
         let dxc = Dxc::load().map_err(|error| GpuError::Unsupported(format!("DXC: {error}")))?;
         Ok(ShaderCompiler { dxc, cache: DiskCache::open("d3d12") })

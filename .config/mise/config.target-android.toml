@@ -50,10 +50,11 @@ CARGO_TARGET_I686_LINUX_ANDROID_LINKER = "{{ env.CC_i686_linux_android }}"
 CARGO_TARGET_AARCH64_LINUX_ANDROID_RUNNER = "{{ config_root }}/tools/android-test-host/runner.sh arm64-v8a"
 CARGO_TARGET_X86_64_LINUX_ANDROID_RUNNER = "{{ config_root }}/tools/android-test-host/runner.sh x86_64"
 CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_RUNNER = "{{ config_root }}/tools/android-test-host/runner.sh armeabi-v7a"
-# Their executables export main, which the test host calls.
-CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS = "-C link-arg=-Wl,--export-dynamic-symbol=main"
-CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS = "-C link-arg=-Wl,--export-dynamic-symbol=main"
-CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_RUSTFLAGS = "-C link-arg=-Wl,--export-dynamic-symbol=main"
+# Their executables export main, which the test host calls, and JNI_OnLoad,
+# which it calls first with the Java VM (mln_style::android).
+CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS = "--cfg mln_android_test_host -C link-arg=-Wl,--export-dynamic-symbol=main -C link-arg=-Wl,--export-dynamic-symbol=JNI_OnLoad"
+CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS = "--cfg mln_android_test_host -C link-arg=-Wl,--export-dynamic-symbol=main -C link-arg=-Wl,--export-dynamic-symbol=JNI_OnLoad"
+CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_RUSTFLAGS = "--cfg mln_android_test_host -C link-arg=-Wl,--export-dynamic-symbol=main -C link-arg=-Wl,--export-dynamic-symbol=JNI_OnLoad"
 # The emulator's Vulkan driver (vulkan.ranchu) dereferences a null pointer when
 # wgpu names a descriptor set layout, as it does for each labeled object in a
 # debug build: wgpu leaves them unnamed.
