@@ -344,14 +344,10 @@ mod tests {
     #[test]
     fn tile_distances_measure_along_the_line_from_the_anchor() {
         let line = |ys: &[i16]| ys.iter().map(|&y| Point::new(1, y)).collect::<Vec<_>>();
-        for (line, anchor, expected) in [
-            (line(&[1]), Anchor::new(1.0, 1.0, 0.0, Some(0)), vec![0.0]),
-            (line(&[1, 2, 3, 4]), Anchor::new(1.0, 3.0, 0.0, Some(2)), vec![2.0, 1.0, 0.0, 1.0]),
-            (line(&[]), Anchor::new(1.0, 1.0, 0.0, None), vec![]),
-            // An anchor off the line's segments measures nothing.
-            (line(&[1, 2]), Anchor::new(1.0, 1.0, 0.0, Some(5)), vec![0.0, 0.0]),
-        ] {
-            assert_eq!(tile_distances(&line, &anchor), expected, "{anchor:?}");
-        }
+        assert_eq!(tile_distances(&line(&[1]), &Anchor::new(1.0, 1.0, 0.0, Some(0))), [0.0]);
+        assert_eq!(tile_distances(&line(&[1, 2, 3, 4]), &Anchor::new(1.0, 3.0, 0.0, Some(2))), [2.0, 1.0, 0.0, 1.0]);
+        assert_eq!(tile_distances(&line(&[]), &Anchor::new(1.0, 1.0, 0.0, None)), Vec::<f32>::new());
+        // An anchor off the line's segments measures nothing.
+        assert_eq!(tile_distances(&line(&[1, 2]), &Anchor::new(1.0, 1.0, 0.0, Some(5))), [0.0, 0.0]);
     }
 }

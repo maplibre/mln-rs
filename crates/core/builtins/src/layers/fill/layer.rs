@@ -874,21 +874,19 @@ mod tests {
     #[test]
     fn a_fill_draws_opaque_where_it_covers_what_is_under_it() {
         use serde_json::json;
-        for (paint, expected) in [
-            (json!({}), true),
-            (json!({"fill-color": "red"}), true),
-            (json!({"fill-color": "rgba(255, 0, 0, 0.5)"}), false),
-            (json!({"fill-opacity": 0.5}), false),
-            (json!({"fill-color": ["to-color", ["get", "c"]]}), false),
-            (json!({"fill-opacity": ["get", "o"]}), false),
-            (json!({"fill-pattern": "dots"}), false),
-            (json!({"fill-layer-opacity": 0.5}), false),
-            (json!({"fill-layer-blend": "multiply"}), false),
-            (json!({"fill-layer-opacity": 1, "fill-layer-blend": "normal"}), true),
-        ] {
-            let values = evaluate(&paint, 10.0);
-            assert_eq!(opaque(&values), (expected, expected), "{paint}");
-        }
+        assert_eq!(opaque(&evaluate(&json!({}), 10.0)), (true, true));
+        assert_eq!(opaque(&evaluate(&json!({"fill-color": "red"}), 10.0)), (true, true));
+        assert_eq!(opaque(&evaluate(&json!({"fill-color": "rgba(255, 0, 0, 0.5)"}), 10.0)), (false, false));
+        assert_eq!(opaque(&evaluate(&json!({"fill-opacity": 0.5}), 10.0)), (false, false));
+        assert_eq!(opaque(&evaluate(&json!({"fill-color": ["to-color", ["get", "c"]]}), 10.0)), (false, false));
+        assert_eq!(opaque(&evaluate(&json!({"fill-opacity": ["get", "o"]}), 10.0)), (false, false));
+        assert_eq!(opaque(&evaluate(&json!({"fill-pattern": "dots"}), 10.0)), (false, false));
+        assert_eq!(opaque(&evaluate(&json!({"fill-layer-opacity": 0.5}), 10.0)), (false, false));
+        assert_eq!(opaque(&evaluate(&json!({"fill-layer-blend": "multiply"}), 10.0)), (false, false));
+        assert_eq!(
+            opaque(&evaluate(&json!({"fill-layer-opacity": 1, "fill-layer-blend": "normal"}), 10.0)),
+            (true, true)
+        );
     }
 
     /// A tile's fill, without a pattern, of one triangle, built `opaque` or

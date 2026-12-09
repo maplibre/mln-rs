@@ -239,18 +239,14 @@ mod tests {
     /// one it can, on its own side of the tile.
     #[test]
     fn a_coordinate_doubles_from_the_nearest_one_an_i16_holds() {
-        for (coordinate, twice) in [
-            (0, 0),
-            (100, 200),
-            (-100, -200),
-            (16_383, 32_766),
-            (16_384, 32_766),
-            (i16::MAX, 32_766),
-            (-16_384, i16::MIN),
-            (i16::MIN, i16::MIN),
-        ] {
-            assert_eq!(doubled(coordinate), twice, "{coordinate}");
-        }
+        assert_eq!(doubled(0), 0);
+        assert_eq!(doubled(100), 200);
+        assert_eq!(doubled(-100), -200);
+        assert_eq!(doubled(16_383), 32_766);
+        assert_eq!(doubled(16_384), 32_766);
+        assert_eq!(doubled(i16::MAX), 32_766);
+        assert_eq!(doubled(-16_384), i16::MIN);
+        assert_eq!(doubled(i16::MIN), i16::MIN);
     }
 
     /// The primitives a draw of every segment fetches, as vertex values.

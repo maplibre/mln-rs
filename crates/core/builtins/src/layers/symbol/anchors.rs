@@ -218,19 +218,15 @@ mod tests {
 
     #[test]
     fn line_anchors_repeat_at_the_spacing_where_the_label_fits() {
-        for (line, spacing, expected) in [
-            (vertical(1), 3.0, vec![up(2.0, 1), up(5.0, 4), up(8.0, 7)]),
-            // Labels longer than three quarters of the spacing keep a
-            // quarter of it between them.
-            (vertical(1), 2.0, vec![up(2.0, 1), up(5.0, 3), up(7.0, 6)]),
-            // A line that continues from the next tile has no extra offset.
-            (vertical(0), 3.0, vec![up(2.0, 1), up(5.0, 4), up(8.0, 7)]),
-            (vertical(0), 2.0, vec![up(1.0, 1), up(4.0, 3), up(6.0, 6)]),
-            // A line too short for the offset gets one label at its middle.
-            (line(&[(1, 1), (1, 3)]), 2.0, vec![up(2.0, 0)]),
-        ] {
-            assert_eq!(line_anchors(&line, &LABEL, spacing, PI, 1.0), expected, "{line:?} at {spacing}");
-        }
+        assert_eq!(line_anchors(&vertical(1), &LABEL, 3.0, PI, 1.0), vec![up(2.0, 1), up(5.0, 4), up(8.0, 7)]);
+        // Labels longer than three quarters of the spacing keep a
+        // quarter of it between them.
+        assert_eq!(line_anchors(&vertical(1), &LABEL, 2.0, PI, 1.0), vec![up(2.0, 1), up(5.0, 3), up(7.0, 6)]);
+        // A line that continues from the next tile has no extra offset.
+        assert_eq!(line_anchors(&vertical(0), &LABEL, 3.0, PI, 1.0), vec![up(2.0, 1), up(5.0, 4), up(8.0, 7)]);
+        assert_eq!(line_anchors(&vertical(0), &LABEL, 2.0, PI, 1.0), vec![up(1.0, 1), up(4.0, 3), up(6.0, 6)]);
+        // A line too short for the offset gets one label at its middle.
+        assert_eq!(line_anchors(&line(&[(1, 1), (1, 3)]), &LABEL, 2.0, PI, 1.0), vec![up(2.0, 0)]);
     }
 
     #[test]
@@ -255,12 +251,14 @@ mod tests {
 
     #[test]
     fn the_center_anchor_is_at_the_middle_of_the_line_if_the_label_fits_there() {
-        for (points, max_angle, expected) in [
-            (&[(1, 1), (1, 3), (3, 6), (4, 7)][..], PI, Some(Anchor::new(2.0, 4.0, 0.982_793_75, Some(1)))),
-            (&[(-10, -10), (5, 5)], PI, Some(Anchor::new(-3.0, -3.0, FRAC_PI_4, Some(0)))),
-            (&[(1, 1), (1, 3), (3, 3)], PI / 4.0, None),
-        ] {
-            assert_eq!(center_anchor(&line(points), &LABEL, max_angle), expected, "{points:?}");
-        }
+        assert_eq!(
+            center_anchor(&line(&[(1, 1), (1, 3), (3, 6), (4, 7)]), &LABEL, PI),
+            Some(Anchor::new(2.0, 4.0, 0.982_793_75, Some(1)))
+        );
+        assert_eq!(
+            center_anchor(&line(&[(-10, -10), (5, 5)]), &LABEL, PI),
+            Some(Anchor::new(-3.0, -3.0, FRAC_PI_4, Some(0)))
+        );
+        assert_eq!(center_anchor(&line(&[(1, 1), (1, 3), (3, 3)]), &LABEL, PI / 4.0), None);
     }
 }
