@@ -7,6 +7,7 @@ use mln_style::constants::EXTENT;
 use mln_style::geometry::Point;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
+use rstest::rstest;
 
 use super::{
     GlobeTileMeshCache, MAX_SEGMENT_VERTICES, MaskedTileGeometry, TileMask, globe_mesh_data, mask_quads,
@@ -110,38 +111,34 @@ fn globe_mesh_cache_keeps_the_meshes_in_use() {
     });
 }
 
-#[test]
-fn a_mask_draws_a_quad_for_each_of_its_parts() {
+#[rstest]
+#[case::no_parts(&[], &[])]
+#[case::the_whole_tile_draws_the_tiles_own_quad(&[(0, 0, 0)], &[])]
+#[case::two_quarters(&[(1, 0, 0), (1, 1, 1)], &[(0, 0, 4096, 4096), (4096, 4096, 8192, 8192)])]
+#[case::parts_of_three_zooms(
+    &[(1, 0, 1), (1, 1, 0), (2, 2, 3), (2, 3, 2), (3, 6, 7), (3, 7, 6)],
+    &[
+        (0, 4096, 4096, 8192),
+        (4096, 0, 8192, 4096),
+        (4096, 6144, 6144, 8192),
+        (6144, 4096, 8192, 6144),
+        (6144, 7168, 7168, 8192),
+        (7168, 6144, 8192, 7168),
+    ],
+)]
+fn a_mask_draws_a_quad_for_each_of_its_parts(#[case] parts: &[(u8, u32, u32)], #[case] quads: &[(i16, i16, i16, i16)]) {
     // The rectangles of the quads, left, top, right and bottom.
-    for (parts, quads) in [
-        (&[][..], &[][..]),
-        // The whole tile draws the tile's own quad.
-        (&[(0, 0, 0)], &[]),
-        (&[(1, 0, 0), (1, 1, 1)], &[(0, 0, 4096, 4096), (4096, 4096, 8192, 8192)]),
-        (
-            &[(1, 0, 1), (1, 1, 0), (2, 2, 3), (2, 3, 2), (3, 6, 7), (3, 7, 6)],
-            &[
-                (0, 4096, 4096, 8192),
-                (4096, 0, 8192, 4096),
-                (4096, 6144, 6144, 8192),
-                (6144, 4096, 8192, 6144),
-                (6144, 7168, 7168, 8192),
-                (7168, 6144, 8192, 7168),
-            ],
-        ),
-    ] {
-        let (vertices, indices, segments) = mask_quads(&mask(parts));
-        let corner = |x: i16, y: i16| RasterLayoutVertex::new(Point::new(x, y), Point::new(x as u16, y as u16));
-        let expected: Vec<RasterLayoutVertex> =
-            quads.iter().flat_map(|&(l, t, r, b)| [corner(l, t), corner(r, t), corner(l, b), corner(r, b)]).collect();
-        assert_eq!(vertices, expected, "{parts:?}");
-        let expected: Vec<u16> = (0..quads.len() as u16).flat_map(|q| [0, 1, 2, 1, 2, 3].map(|i| 4 * q + i)).collect();
-        assert_eq!(indices, expected, "{parts:?}");
-        let segments: Vec<_> =
-            segments.iter().map(|s| (s.vertex_offset, s.index_offset, s.vertex_length, s.index_length)).collect();
-        let expected = if quads.is_empty() { vec![] } else { vec![(0, 0, 4 * quads.len(), 6 * quads.len())] };
-        assert_eq!(segments, expected, "{parts:?}");
-    }
+    let (vertices, indices, segments) = mask_quads(&mask(parts));
+    let corner = |x: i16, y: i16| RasterLayoutVertex::new(Point::new(x, y), Point::new(x as u16, y as u16));
+    let expected: Vec<RasterLayoutVertex> =
+        quads.iter().flat_map(|&(l, t, r, b)| [corner(l, t), corner(r, t), corner(l, b), corner(r, b)]).collect();
+    assert_eq!(vertices, expected);
+    let expected: Vec<u16> = (0..quads.len() as u16).flat_map(|q| [0, 1, 2, 1, 2, 3].map(|i| 4 * q + i)).collect();
+    assert_eq!(indices, expected);
+    let segments: Vec<_> =
+        segments.iter().map(|s| (s.vertex_offset, s.index_offset, s.vertex_length, s.index_length)).collect();
+    let expected = if quads.is_empty() { vec![] } else { vec![(0, 0, 4 * quads.len(), 6 * quads.len())] };
+    assert_eq!(segments, expected);
 }
 
 #[test]
