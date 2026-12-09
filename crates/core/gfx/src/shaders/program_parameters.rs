@@ -1,5 +1,4 @@
-/// What every variant of the programs is compiled with: the device pixel
-/// ratio (`DEVICE_PIXEL_RATIO`).
+/// What every variant of the programs is compiled with
 #[derive(Clone, Debug)]
 pub struct ProgramParameters {
     pixel_ratio: f32,
