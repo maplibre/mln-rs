@@ -18,9 +18,9 @@ use mln_gfx::gpu::validation::{
 };
 use mln_gfx::gpu::{
     BindingsDesc, BindingsId, BufferDesc, BufferId, BufferRange, BufferUsage, BufferWindows, Caps, ClipDepthRange,
-    Draw, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId, ReadbackId,
-    ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StagingPages, StencilClearMethod, StoreOp, TargetFormats,
-    TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexStep, WindowRing,
+    CompileJob, Draw, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId,
+    ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StagingPages, StencilClearMethod, StoreOp,
+    TargetFormats, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexStep, WindowRing,
 };
 use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::program::Program;
@@ -992,10 +992,7 @@ impl VulkanGpu {
     fn compile(&self, key: &ShaderKey) -> Result<Shader, GpuError> {
         let name = key.program().name;
         let source = key.program().sources.glsl.ok_or_else(|| GpuError::Unsupported(format!("{name} has no GLSL")))?;
-        let mut defines = String::new();
-        for (name, value) in key.define_values() {
-            let _ = writeln!(defines, "#define {name} {value}");
-        }
+        let defines = defines(key);
 
         let mut bindings: [Vec<(u32, layout::Resource)>; DescriptorSetType::COUNT] = Default::default();
         let mut reads: Vec<ShaderBinding> = Vec::new();
@@ -1862,6 +1859,15 @@ fn memory_barrier(
     }
 }
 
+/// The `#define` lines of `key`'s defines.
+fn defines(key: &ShaderKey) -> String {
+    let mut defines = String::new();
+    for (name, value) in key.define_values() {
+        let _ = writeln!(defines, "#define {name} {value}");
+    }
+    defines
+}
+
 impl Gpu for VulkanGpu {
     fn caps(&self) -> &Caps {
         &self.caps
@@ -2280,6 +2286,38 @@ impl Gpu for VulkanGpu {
     fn create_shader(&mut self, key: &ShaderKey) -> Result<ShaderId, GpuError> {
         let shader = self.compile(key)?;
         Ok(self.shaders.insert(shader))
+    }
+
+    fn prepares_shaders(&self) -> bool {
+        true
+    }
+
+    /// Compiles the stages to SPIR-V on the job's thread, into the
+    /// process's stages (`shaders::compile_program`), which the shader's
+    /// modules are made of.
+    fn prepare_shader(&mut self, key: &ShaderKey) -> Option<CompileJob> {
+        let program = key.program();
+        let source = program.sources.glsl?;
+        let defines = defines(key);
+        Some(Box::new(move || {
+            // A stage that fails or panics here fails as the shader's
+            // compile again, on the thread that makes it.
+            if std::panic::catch_unwind(|| {
+                for stage in [Stage::Vertex, Stage::Fragment] {
+                    if let Ok(composed) = shaders::compose(source, program, stage, &defines) {
+                        let _ = shaders::compile_program(stage, &composed);
+                    }
+                }
+            })
+            .is_err()
+            {
+                tracing::error!(
+                    target: crate::log_target::RENDER,
+                    program = program.name,
+                    "A prepared Vulkan shader compile panicked; create_shader compiles it"
+                );
+            }
+        }))
     }
 
     fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<PipelineId, GpuError> {

@@ -6,10 +6,10 @@ mod dxc;
 pub(crate) mod hlsl;
 
 use std::fmt::Write as _;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use mln_gfx::disk_cache::DiskCache;
-use mln_gfx::gpu::{GpuError, ShaderKey};
+use mln_gfx::gpu::{CompileJob, GpuError, ShaderKey};
 use mln_gfx::shaders::program::Program;
 use mln_gfx::shaders::source::GlslSource;
 use mln_gfx::util_hash::HashMap;
@@ -41,6 +41,50 @@ pub struct CompiledProgram {
     pub reads_draw_offsets: bool,
 }
 
+type ProgramSlot = Arc<OnceLock<Result<Arc<CompiledProgram>, String>>>;
+
+/// The programs compiled to DXIL in this process, shared across renderers.
+static PROGRAMS: Mutex<Option<HashMap<ShaderKey, ProgramSlot>>> = Mutex::new(None);
+
+/// The program of `key`, which `compile` compiles once a process. A failure
+/// isn't kept: the next compile of `key` tries again, as does a caller that
+/// waited for another's compile that failed, with its own `compile`.
+fn compile_once(
+    key: &ShaderKey,
+    compile: impl FnOnce() -> Result<CompiledProgram, String>,
+) -> Result<Arc<CompiledProgram>, GpuError> {
+    let mut compile = Some(compile);
+    loop {
+        let slot = {
+            let mut programs = PROGRAMS.lock();
+            let programs = programs.get_or_insert_default();
+            if let Some(slot) = programs.get(key) {
+                Arc::clone(slot)
+            } else {
+                let slot = ProgramSlot::default();
+                programs.insert(key.clone(), Arc::clone(&slot));
+                slot
+            }
+        };
+        let compiled = slot
+            .get_or_init(|| match compile.take() {
+                Some(compile) => compile().map(Arc::new),
+                None => Err("compiled before".to_owned()),
+            })
+            .clone();
+        let Err(error) = compiled else { return compiled.map_err(GpuError::Invalid) };
+        let mut programs = PROGRAMS.lock();
+        if let Some(programs) = programs.as_mut()
+            && programs.get(key).is_some_and(|kept| Arc::ptr_eq(kept, &slot))
+        {
+            programs.remove(key);
+        }
+        if compile.is_none() {
+            return Err(GpuError::Invalid(error));
+        }
+    }
+}
+
 impl ShaderCompiler {
     /// Loads DXC. Without `dxcompiler.dll` beside the executable or DLL that
     /// holds this crate or on the DLL search path, it fails with
@@ -52,25 +96,53 @@ impl ShaderCompiler {
 
     /// The program of `key` with its defines, compiled from `source` once a
     /// process: it doesn't depend on the device, and every renderer compiles
-    /// the same.
+    /// the same. A call for a program that another thread is compiling waits
+    /// for that compile; one that failed compiles again.
     pub fn compile(&self, key: &ShaderKey, source: &'static GlslSource) -> Result<Arc<CompiledProgram>, GpuError> {
-        static PROGRAMS: Mutex<Option<HashMap<ShaderKey, Arc<CompiledProgram>>>> = Mutex::new(None);
-        if let Some(program) = PROGRAMS.lock().get_or_insert_default().get(key) {
-            return Ok(Arc::clone(program));
-        }
-        let program = Arc::new(self.compile_uncached(key, source)?);
-        PROGRAMS.lock().get_or_insert_default().insert(key.clone(), Arc::clone(&program));
-        Ok(program)
+        compile_once(key, || self.compile_uncached(key, source))
     }
 
-    fn compile_uncached(&self, key: &ShaderKey, source: &'static GlslSource) -> Result<CompiledProgram, GpuError> {
+    /// The work of [`compile`](Self::compile) for `key`, for another thread
+    /// to run: it compiles with a DXC compiler of its own, since a DXC
+    /// compiler stays on the thread that made it, and only where no other
+    /// compile of `key` came first. `None` when `key` is already compiled in
+    /// this process.
+    pub(crate) fn prepare(&self, key: &ShaderKey, source: &'static GlslSource) -> Option<CompileJob> {
+        if PROGRAMS
+            .lock()
+            .as_ref()
+            .and_then(|programs| programs.get(key))
+            .and_then(|slot| slot.get())
+            .is_some_and(Result::is_ok)
+        {
+            return None;
+        }
+        let key = key.clone();
+        let cache = self.cache.clone();
+        Some(Box::new(move || {
+            // A compile that fails or panics here fails as the shader's
+            // compile again, on the thread that makes it.
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                compile_once(&key, || ShaderCompiler { dxc: Dxc::load()?, cache }.compile_uncached(&key, source))
+            }))
+            .is_err()
+            {
+                tracing::error!(
+                    target: crate::log_target::RENDER,
+                    program = key.program().name,
+                    "A prepared D3D12 shader compile panicked; create_shader compiles it"
+                );
+            }
+        }))
+    }
+
+    fn compile_uncached(&self, key: &ShaderKey, source: &'static GlslSource) -> Result<CompiledProgram, String> {
         let program = key.program();
         let mut defines = String::new();
         for (name, value) in key.define_values() {
             let _ = writeln!(defines, "#define {name} {value}");
         }
-        self.compile_source(program, source, &defines)
-            .map_err(|error| GpuError::Invalid(format!("{}: {error}", program.name)))
+        self.compile_source(program, source, &defines).map_err(|error| format!("{}: {error}", program.name))
     }
 
     /// Compiles the HLSL `source` of a `stage`, whose entry point is

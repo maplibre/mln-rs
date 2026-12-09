@@ -13,10 +13,10 @@ use mln_gfx::gpu::validation::{
 };
 use mln_gfx::gpu::{
     BindingsDesc, BindingsId, BufferDesc, BufferId, BufferRange, BufferUsage, BufferWindows, Caps, ClipDepthRange,
-    Draw, DrawOffsets, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId,
-    ReadbackId, ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap, StagingPages, StencilClearMethod,
-    StoreOp, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexStep, WindowRing,
-    destroy_unused,
+    CompileJob, Draw, DrawOffsets, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc,
+    PipelineId, ReadbackId, ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap, StagingPages,
+    StencilClearMethod, StoreOp, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexStep,
+    WindowRing, destroy_unused,
 };
 use mln_gfx::shaders::bindings::{BufferBinding, TextureSlot};
 use mln_gfx::texture2d::SamplerState;
@@ -1170,6 +1170,16 @@ impl Gpu for D3d12Gpu {
     fn create_sampler(&mut self, state: SamplerState) -> Result<SamplerId, GpuError> {
         let slot = self.sampler_heap.slot(self.device.device(), &state)?;
         Ok(self.samplers.insert(slot))
+    }
+
+    fn prepares_shaders(&self) -> bool {
+        true
+    }
+
+    /// Compiles the program to DXIL on the job's thread, into the
+    /// process's programs (`ShaderCompiler::compile`).
+    fn prepare_shader(&mut self, key: &ShaderKey) -> Option<CompileJob> {
+        self.compiler.prepare(key, key.program().sources.glsl?)
     }
 
     fn create_shader(&mut self, key: &ShaderKey) -> Result<ShaderId, GpuError> {
