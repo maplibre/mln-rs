@@ -113,9 +113,8 @@ A test:
   those are the contract;
 - reads time from a held clock and waits on events, never on the wall clock or a
   sleep: nextest ends a test that hangs;
-- spells out its cases rather than looping over a table: a few simple ones as
-  one assert per line, and ones that need their own setup or name as `#[rstest]`
-  cases;
+- spells out its cases as ideomatic rust.
+  A few simple ones as one assert per line, and ones that need their own setup or name as `#[rstest]` cases with an descriptive name
 - answers to mln-rs's contracts, not to the shape of another renderer's suite:
   no mocks copied from another codebase, and no names or markers from its tests.
 
