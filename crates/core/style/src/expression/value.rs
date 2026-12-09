@@ -14,11 +14,12 @@ use crate::geo::LatLng;
 use crate::padding::Padding;
 use crate::string::to_string_double;
 use crate::types::{
-    AlignmentType, CirclePitchScaleType, ColorArray, HillshadeIlluminationAnchorType, HillshadeMethodType,
-    IconOverlapType, IconTextFitType, LayerBlendType, LightAnchorType, LineCapType, LineJoinType, NumberArray,
-    Position, ProjectionDefinition, RasterResamplingType, ResamplingType, RotateAnchorType, Rotation, SymbolAnchorType,
-    SymbolHeightAnchorType, SymbolPlacementType, SymbolZOrderType, TextJustifyType, TextRotationAlignmentType,
-    TextTransformType, TextWritingModeType, TranslateAnchorType, VariableAnchorOffsetCollection, VisibilityType,
+    AlignmentType, CirclePitchScaleType, ColorArray, FillExtrusionRoofShapeType, HillshadeIlluminationAnchorType,
+    HillshadeMethodType, IconOverlapType, IconTextFitType, LayerBlendType, LightAnchorType, LineCapType, LineJoinType,
+    NumberArray, Position, ProjectionDefinition, RasterResamplingType, ResamplingType, RotateAnchorType, Rotation,
+    SymbolAnchorType, SymbolHeightAnchorType, SymbolPlacementType, SymbolZOrderType, TextJustifyType,
+    TextRotationAlignmentType, TextTransformType, TextWritingModeType, TranslateAnchorType,
+    VariableAnchorOffsetCollection, VisibilityType,
 };
 
 /// The object alternative of [`Value`], which iterates in key order.
@@ -697,6 +698,7 @@ enum_value_converter!(
     AlignmentType,
     CirclePitchScaleType,
     HillshadeIlluminationAnchorType,
+    FillExtrusionRoofShapeType,
     HillshadeMethodType,
     IconOverlapType,
     IconTextFitType,

@@ -34,6 +34,7 @@ fn a_polygon_rounded_off_the_tile_adds_nothing() {
     let triangle = collection(&[&[(0, 100), (-10, 90), (-10, 110), (0, 100)]]);
     let layout = FillExtrusionLayoutProperties::<PossiblyEvaluated> {
         fill_extrusion_rounded_corner_distance: Evaluated::Constant(100.0),
+        ..Default::default()
     };
     let mut bucket = FillExtrusionBucket::new(layout, LayerBinders::default(), SubdivisionGranularitySetting::none());
     bucket.add_geometry(&triangle, &CanonicalTileID::new(16, 32768, 32768), &mut Tessellator::default());

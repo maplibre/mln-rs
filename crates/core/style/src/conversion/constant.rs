@@ -5,12 +5,12 @@ use crate::color::Color;
 use crate::padding::Padding;
 use crate::projection::is_registered_projection_name;
 use crate::types::{
-    AlignmentType, AnchorOffsetPair, CirclePitchScaleType, ColorArray, HillshadeIlluminationAnchorType,
-    HillshadeMethodType, IconOverlapType, IconTextFitType, LayerBlendType, LightAnchorType, LineCapType, LineJoinType,
-    NumberArray, ProjectionDefinition, RasterResamplingType, ResamplingType, SymbolAnchorType, SymbolHeightAnchorType,
-    SymbolPlacementType, SymbolZOrderType, TextJustifyType, TextRotationAlignmentType, TextTransformType,
-    TextWritingModeType, TranslateAnchorType, VariableAnchorOffsetCollection, VisibilityType,
-    projection_type_from_name,
+    AlignmentType, AnchorOffsetPair, CirclePitchScaleType, ColorArray, FillExtrusionRoofShapeType,
+    HillshadeIlluminationAnchorType, HillshadeMethodType, IconOverlapType, IconTextFitType, LayerBlendType,
+    LightAnchorType, LineCapType, LineJoinType, NumberArray, ProjectionDefinition, RasterResamplingType,
+    ResamplingType, SymbolAnchorType, SymbolHeightAnchorType, SymbolPlacementType, SymbolZOrderType, TextJustifyType,
+    TextRotationAlignmentType, TextTransformType, TextWritingModeType, TranslateAnchorType,
+    VariableAnchorOffsetCollection, VisibilityType, projection_type_from_name,
 };
 
 impl Converter for bool {
@@ -102,6 +102,7 @@ enum_converters!(
     AlignmentType,
     CirclePitchScaleType,
     HillshadeIlluminationAnchorType,
+    FillExtrusionRoofShapeType,
     HillshadeMethodType,
     IconOverlapType,
     IconTextFitType,

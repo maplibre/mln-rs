@@ -21,7 +21,7 @@ for var in $(git rev-parse --local-env-vars); do
     unset "$var"
 done
 
-commit=979879f16c894270eb26bf913ab5711914dc28a1
+commit=0e4375c2258c2ce8d8de556bb098f161ac7ec997
 render=tools/render-test/testdata/style-spec
 expression=tools/expression-test/testdata/style-spec
 checkout="$(mktemp -d)"

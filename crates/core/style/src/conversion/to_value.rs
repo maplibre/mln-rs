@@ -139,6 +139,7 @@ enum_value_factory!(
     crate::types::AlignmentType,
     crate::types::CirclePitchScaleType,
     crate::types::HillshadeIlluminationAnchorType,
+    crate::types::FillExtrusionRoofShapeType,
     crate::types::HillshadeMethodType,
     crate::types::IconOverlapType,
     crate::types::IconTextFitType,

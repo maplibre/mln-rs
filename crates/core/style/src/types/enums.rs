@@ -92,6 +92,23 @@ pub enum HillshadeMethodType {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
 #[repr(u8)]
+pub enum FillExtrusionRoofShapeType {
+    #[default]
+    Flat,
+    Skillion,
+    Gabled,
+    Hipped,
+    HalfHipped,
+    Pyramidal,
+    Mansard,
+    Gambrel,
+    Saltbox,
+    Round,
+    Dome,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
+#[repr(u8)]
 pub enum TranslateAnchorType {
     #[default]
     Map,
@@ -291,6 +308,20 @@ style_spec_names!(VisibilityType {
     None => "none",
 });
 
+style_spec_names!(FillExtrusionRoofShapeType {
+    Flat => "flat",
+    Skillion => "skillion",
+    Gabled => "gabled",
+    Hipped => "hipped",
+    HalfHipped => "half_hipped",
+    Pyramidal => "pyramidal",
+    Mansard => "mansard",
+    Gambrel => "gambrel",
+    Saltbox => "saltbox",
+    Round => "round",
+    Dome => "dome",
+});
+
 style_spec_names!(TranslateAnchorType {
     Map => "map",
     Viewport => "viewport",
@@ -467,6 +498,7 @@ uninterpolated_enums!(
     LayerBlendType,
     HillshadeIlluminationAnchorType,
     HillshadeMethodType,
+    FillExtrusionRoofShapeType,
     TranslateAnchorType,
     RotateAnchorType,
     CirclePitchScaleType,

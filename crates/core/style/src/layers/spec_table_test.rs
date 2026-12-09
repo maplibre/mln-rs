@@ -151,6 +151,14 @@ pub(super) const SPEC_TABLES: [(&str, &PropertyTable, &[PropertyInfo]); 10] = [
         "fill-extrusion",
         <LayerStyle<FillExtrusion> as Properties>::TABLE,
         &[
+            PropertyInfo::paint("fill-extrusion-ambient-occlusion-ground-intensity")
+                .interpolated(),
+            PropertyInfo::paint("fill-extrusion-ambient-occlusion-ground-radius")
+                .interpolated(),
+            PropertyInfo::paint("fill-extrusion-ambient-occlusion-wall-intensity")
+                .interpolated(),
+            PropertyInfo::paint("fill-extrusion-ambient-occlusion-wall-radius")
+                .interpolated(),
             PropertyInfo::paint("fill-extrusion-base").data_driven().interpolated(),
             PropertyInfo::paint("fill-extrusion-color")
                 .data_driven()
@@ -159,9 +167,17 @@ pub(super) const SPEC_TABLES: [(&str, &PropertyTable, &[PropertyInfo]); 10] = [
             PropertyInfo::paint("fill-extrusion-height").data_driven().interpolated(),
             PropertyInfo::paint("fill-extrusion-opacity").data_driven().interpolated(),
             PropertyInfo::paint("fill-extrusion-pattern").data_driven().cross_faded(),
+            PropertyInfo::paint("fill-extrusion-roof-color")
+                .data_driven()
+                .interpolated(),
+            PropertyInfo::paint("fill-extrusion-roof-height")
+                .data_driven()
+                .interpolated(),
             PropertyInfo::paint("fill-extrusion-translate").interpolated(),
             PropertyInfo::paint("fill-extrusion-translate-anchor"),
             PropertyInfo::paint("fill-extrusion-vertical-gradient"),
+            PropertyInfo::layout("fill-extrusion-roof-direction").data_driven(),
+            PropertyInfo::layout("fill-extrusion-roof-shape").data_driven(),
             PropertyInfo::layout("fill-extrusion-rounded-corner-distance"),
         ],
     ),
