@@ -16,6 +16,7 @@ fn a_tile_is_a_child_of_its_ancestors_only() {
     for ancestor in [c(3, 1, 1), c(2, 0, 0), c(1, 0, 0), c(0, 0, 0)] {
         assert!(child.is_child_of(&ancestor), "{ancestor}");
     }
+    assert!(!c(0, 0, 0).is_child_of(&c(0, 0, 0)));
     for other in [c(4, 2, 3), c(5, 4, 6), c(4, 2, 4), c(3, 2, 2), c(2, 1, 0), c(1, 0, 1)] {
         assert!(!child.is_child_of(&other), "{other}");
     }
@@ -46,6 +47,7 @@ fn scaled_to_is_the_ancestor_or_the_first_descendant() {
     ] {
         assert_eq!(base.scaled_to(z), expected, "z = {z}");
     }
+    assert_eq!(c(32, 524_298, 0).scaled_to(0), c(0, 0, 0));
 }
 
 #[test]
