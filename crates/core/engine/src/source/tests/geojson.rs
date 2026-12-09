@@ -303,6 +303,6 @@ fn geojson_tiles_show_data_that_changes_faster_than_they_finish() {
     for _ in 0..5 {
         shown = frame(&mut store, &source, usize::MAX);
     }
-    assert_ne!(shown, [] as [std::option::Option<u64>; 0]);
+    assert!(!shown.is_empty(), "the frames show tiles");
     assert!(shown.iter().all(|frame| *frame == Some(30)), "the tiles show the latest data: {shown:?}");
 }
