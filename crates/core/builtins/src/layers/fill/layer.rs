@@ -1,7 +1,7 @@
 use mln_engine::draw::projection::{TileTransform, tile_projection};
 use mln_engine::draw::{
     Composite, Depth, Draw, DrawRange, Draws, Group, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Resources,
-    VertexAttribute, VertexBinding,
+    SubLayer, VertexAttribute, VertexBinding,
 };
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
@@ -142,7 +142,7 @@ fn fill_color_mode(opaque: bool) -> ColorMode {
 struct FillDraw {
     mesh: Mesh,
     /// The sub-layer of the layer's depth the draw is at.
-    sub_layer: u8,
+    sub_layer: SubLayer,
     depth: DepthMaskType,
     /// Of a pulled outline, where its shader finds a vertex's paint values
     /// (`FillOutlineDrawableUBO::paint_layout`).
@@ -158,7 +158,7 @@ impl FillDraw {
         res: &mut Resources<'_>,
         shader: ShaderKey,
         color_mode: ColorMode,
-        sub_layer: u8,
+        sub_layer: SubLayer,
         depth: DepthMaskType,
         geometry: FillGeometry,
         atlases: Option<&AtlasBinding>,
@@ -356,9 +356,9 @@ impl TileBuilder<'_> {
         let uniform_paint = uniforms.contains("color") && uniforms.contains("opacity");
         let opaque = self.opaque && uniform_paint;
         let (fill_depth, outline_sub_layer) = if self.pattern {
-            (DepthMaskType::ReadWrite, 2)
+            (DepthMaskType::ReadWrite, SubLayer::L2)
         } else {
-            (fill_depth(opaque), if self.outline_is_fill_color { 2 } else { 0 })
+            (fill_depth(opaque), if self.outline_is_fill_color { SubLayer::L2 } else { SubLayer::L0 })
         };
         if fill_vertex_count == 0 {
             return None;
@@ -379,7 +379,7 @@ impl TileBuilder<'_> {
                 ranges: bucket.triangle_segments.iter().map(SegmentBase::range).collect(),
             };
             let fill_color_mode = fill_color_mode(opaque);
-            FillDraw::new(res, fill_shader, fill_color_mode, 1, fill_depth, fill_geometry, atlases.as_ref())
+            FillDraw::new(res, fill_shader, fill_color_mode, SubLayer::L1, fill_depth, fill_geometry, atlases.as_ref())
         });
 
         // The bucket's lines, or a quad for each vertex, from it to its
@@ -839,7 +839,7 @@ impl Layer for RenderFillLayer {
 mod tests {
     use std::sync::Arc;
 
-    use mln_engine::draw::{DrawRange, Pass, Resources, Uniforms, VertexAttribute, VertexBinding};
+    use mln_engine::draw::{DrawRange, Pass, Resources, SubLayer, Uniforms, VertexAttribute, VertexBinding};
     use mln_engine::layer::EvaluatedLayer;
     use mln_gfx::AttributeDataType::{Float, Float2, Float4};
     use mln_gfx::projection_variant::ProjectionVariant;
@@ -911,7 +911,7 @@ mod tests {
             ranges: vec![DrawRange::indexes(0)],
         };
         let depth = super::fill_depth(opaque);
-        let fill = FillDraw::new(res, shader, fill_color_mode(opaque), 1, depth, geometry, None);
+        let fill = FillDraw::new(res, shader, fill_color_mode(opaque), SubLayer::L1, depth, geometry, None);
         FillTile {
             pattern: false,
             uniform_paint,

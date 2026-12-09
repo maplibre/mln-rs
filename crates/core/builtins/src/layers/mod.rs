@@ -28,7 +28,7 @@ mod tessellator;
 use std::cmp::Ordering;
 
 use mln_engine::RegistryBuilder;
-use mln_engine::draw::{Depth, Draw};
+use mln_engine::draw::{Depth, Draw, SubLayer};
 use mln_engine::tile::UnwrappedTileID;
 use mln_gfx::{ColorMode, DepthMaskType};
 use mln_style::bitmap::PremultipliedImage;
@@ -82,7 +82,7 @@ fn opaque_2d(opaque: bool, order: i64) -> (ColorMode, Draw) {
     } else {
         (ColorMode::alpha_blended(), DepthMaskType::ReadOnly)
     };
-    let draw = Draw { order, opaque, depth: Depth::Layer { sub_layer: 0, mask }, ..Draw::DEFAULT };
+    let draw = Draw { order, opaque, depth: Depth::Layer { sub_layer: SubLayer::L0, mask }, ..Draw::DEFAULT };
     (color_mode, draw)
 }
 

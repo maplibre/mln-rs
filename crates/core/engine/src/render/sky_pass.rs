@@ -12,7 +12,7 @@ use mln_style::types::LightAnchorType;
 
 use crate::camera::View;
 use crate::draw::context::Context;
-use crate::draw::draws::{Depth, Draw, SingleDraw};
+use crate::draw::draws::{Depth, Draw, SingleDraw, SubLayer};
 use crate::draw::indexes::DrawIndexes;
 use crate::draw::objects::{DrawGeometry, Mesh, Textures, raw_vertices};
 use crate::draw::range::DrawRange;
@@ -124,7 +124,7 @@ impl SkyPass {
 
         let sky = self.sky.get_or_insert_with(|| {
             let shader = context.shader_key(&programs::SKY, Uniforms::default(), ProjectionVariant::Mercator);
-            let depth = Depth::Layer { sub_layer: 0, mask: DepthMaskType::ReadWrite };
+            let depth = Depth::Layer { sub_layer: SubLayer::L0, mask: DepthMaskType::ReadWrite };
             fullscreen_draw(context, shader, "pos", depth)
         });
         let horizon_distance = state.mercator_horizon() * f64::from(pixel_ratio);

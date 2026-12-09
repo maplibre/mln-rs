@@ -1,7 +1,7 @@
 use mln_engine::draw::globe::tile_mesh;
 use mln_engine::draw::projection::{TileTransform, tile_projection};
 use mln_engine::draw::{
-    Depth, Draw, DrawRange, Draws, LayerFrame, Mesh, MeshDesc, Pass, Passes, Resources, Textures, Uniforms,
+    Depth, Draw, DrawRange, Draws, LayerFrame, Mesh, MeshDesc, Pass, Passes, Resources, SubLayer, Textures, Uniforms,
 };
 use mln_engine::layer::{
     EvaluateCx, Evaluation, FrameTile, Layer, LayerValues, NoTiles, OnTerrain, PrepareCx, UpdateCx,
@@ -209,7 +209,7 @@ impl Layer for RenderBackgroundLayer {
             let draw = Draw {
                 order: cached.mesh.seq(),
                 opaque: draw_passes.contains(Pass::Opaque),
-                depth: Depth::Layer { sub_layer: 0, mask: DepthMaskType::ReadWrite },
+                depth: Depth::Layer { sub_layer: SubLayer::L0, mask: DepthMaskType::ReadWrite },
                 ..Draw::DEFAULT
             };
             let group = out.main();

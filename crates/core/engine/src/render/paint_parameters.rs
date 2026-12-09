@@ -15,7 +15,7 @@ use mln_style::time::Instant;
 
 use crate::camera::{ProjectionData, View};
 use crate::draw::context::Context;
-use crate::draw::draws::{DrawsInto, LayerFrame};
+use crate::draw::draws::{DrawsInto, LayerFrame, SubLayer};
 use crate::draw::identity::SimpleIdentity;
 use crate::draw::projection::TileProjections;
 use crate::placement::TestedShape;
@@ -280,7 +280,7 @@ pub(crate) struct PaintTarget {
 }
 
 impl<'a> PaintParameters<'a> {
-    pub(crate) const NUM_SUBLAYERS: i32 = 3;
+    pub(crate) const NUM_SUBLAYERS: i32 = SubLayer::COUNT as i32;
     pub(crate) const DEPTH_EPSILON: f32 = 1.0 / (1 << 16) as f32;
     pub(crate) const MAX_STENCIL_VALUE: i32 = 255;
 
@@ -608,7 +608,7 @@ impl<'a> PaintParameters<'a> {
             let depth = if self.layer_composite.draws_with_frame_depth(group) {
                 DepthMode::disabled()
             } else {
-                self.depth_mode_for_sublayer(0, DepthMaskType::ReadOnly)
+                self.depth_mode_for_sublayer(SubLayer::L0, DepthMaskType::ReadOnly)
             };
             self.layer_composite.draw(gpu, target, depth, self.context, group);
         }
@@ -649,20 +649,20 @@ impl<'a> PaintParameters<'a> {
     }
 
     #[must_use]
-    pub(crate) fn sublayer_depth(depth_range_size: f32, current_layer: u32, n: u8) -> f32 {
+    pub(crate) fn sublayer_depth(depth_range_size: f32, current_layer: u32, sub_layer: SubLayer) -> f32 {
         // Wrapping unsigned arithmetic, then a float product.
         let steps =
-            (1u32.wrapping_add(current_layer)).wrapping_mul(Self::NUM_SUBLAYERS as u32).wrapping_add(u32::from(n));
+            (1u32.wrapping_add(current_layer)).wrapping_mul(Self::NUM_SUBLAYERS as u32).wrapping_add(sub_layer.step());
         depth_range_size + steps as f32 * Self::DEPTH_EPSILON
     }
 
     #[must_use]
-    pub(crate) fn depth_mode_for_sublayer(&self, n: u8, mask: DepthMaskType) -> DepthMode {
+    pub(crate) fn depth_mode_for_sublayer(&self, sub_layer: SubLayer, mask: DepthMaskType) -> DepthMode {
         if !self.depth_test_enabled_for_layer() {
             return DepthMode::disabled();
         }
 
-        let depth = Self::sublayer_depth(self.depth_range_size, self.current_layer, n);
+        let depth = Self::sublayer_depth(self.depth_range_size, self.current_layer, sub_layer);
         DepthMode { func: CompareFunction::LessEqual, mask, range: (depth, depth) }
     }
 

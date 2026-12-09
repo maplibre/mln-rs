@@ -44,12 +44,12 @@ use mln_plugin::{
     OverlapMode, PaintAttributes as PluginPaintAttributes, PlacementItemState, PlacementParams, PointI16, PrepareCx,
     ProjectedPoint, ProjectionUbo, ProjectionVariant, PropertyDefault, PropertyScope, RasterTileInfo, RenderPass,
     RenderPasses, ResourceBuilder, ResourceDecodeCx, ResourceId, Resources as PluginResources, Result as PluginResult,
-    SamplerState, ScreenPoint, SharedTargetInfo, Status, StyleImageInfo, Target as PluginTarget, TerrainMode,
-    Texture as PluginTexture, TextureChannelType, TextureFilter, TextureFormat, TextureSlot as PluginTextureSlot,
-    TextureWrap, Tile, TileBuildCx, TileChanges, TileCx, TileGeometry, TileGeometryBuilder, TileId,
-    TileOrder as PluginTileOrder, TileTransform as PluginTileTransform, UpdateCx, Vec2 as PluginVec2,
-    VertexBinding as PluginVertexBinding, VertexBuffer as PluginVertexBuffer, VertexStreamId, View as PluginView,
-    ViewInfo, WeakResource,
+    SamplerState, ScreenPoint, SharedTargetInfo, Status, StyleImageInfo, SubLayer as PluginSubLayer,
+    Target as PluginTarget, TerrainMode, Texture as PluginTexture, TextureChannelType, TextureFilter, TextureFormat,
+    TextureSlot as PluginTextureSlot, TextureWrap, Tile, TileBuildCx, TileChanges, TileCx, TileGeometry,
+    TileGeometryBuilder, TileId, TileOrder as PluginTileOrder, TileTransform as PluginTileTransform, UpdateCx,
+    Vec2 as PluginVec2, VertexBinding as PluginVertexBinding, VertexBuffer as PluginVertexBuffer, VertexStreamId,
+    View as PluginView, ViewInfo, WeakResource,
 };
 use mln_style::PropertyEvaluationParameters;
 use mln_style::color::Color;
@@ -76,7 +76,7 @@ use mln_style::types::{
 };
 
 use crate::camera::{TileProjector, View};
-use crate::draw::draws::{Draws, Group, LayerFrame};
+use crate::draw::draws::{Draws, Group, LayerFrame, SubLayer};
 use crate::draw::ground::{FrameGround, GroundHeights, height_binding};
 use crate::draw::projection::{
     TileTransform, apply_volume_depth, camera_relative_projection, globe_extrude_scale, tile_projection,
@@ -333,6 +333,11 @@ fn to_draw_mode(m: DrawMode) -> GfxDrawMode {
 fn to_draw_options(o: DrawOptions) -> Draw {
     let depth = match o.depth {
         DepthMode::Layer { sub_layer, write } => {
+            let sub_layer = match sub_layer {
+                PluginSubLayer::L0 => SubLayer::L0,
+                PluginSubLayer::L1 => SubLayer::L1,
+                PluginSubLayer::L2 => SubLayer::L2,
+            };
             Depth::Layer { sub_layer, mask: if write { DepthMaskType::ReadWrite } else { DepthMaskType::ReadOnly } }
         }
         DepthMode::Off => Depth::Off,

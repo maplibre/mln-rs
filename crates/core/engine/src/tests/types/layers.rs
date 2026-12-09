@@ -29,7 +29,7 @@ use mln_style::types::{HillshadeIlluminationAnchorType, TranslateAnchorType};
 
 use crate::RegistryBuilder;
 use crate::draw::POS;
-use crate::draw::draws::{Depth, Draw, Draws, LayerFrame};
+use crate::draw::draws::{Depth, Draw, Draws, LayerFrame, SubLayer};
 use crate::draw::objects::{Mesh, MeshDesc, Textures};
 use crate::draw::projection::{TileTransform, tile_projection};
 use crate::draw::range::DrawRange;
@@ -117,7 +117,7 @@ fn push_draws<L: Layer<Tile = Mesh>>(cx: &mut PrepareCx<'_, '_, L>, ids: &[Overs
         let projection = tile_projection(&tile_id.to_unwrapped(), cx.frame, TileTransform::NONE);
         let draw = Draw {
             order: mesh.seq(),
-            depth: Depth::Layer { sub_layer: 0, mask: DepthMaskType::ReadOnly },
+            depth: Depth::Layer { sub_layer: SubLayer::L0, mask: DepthMaskType::ReadOnly },
             ..Draw::DEFAULT
         };
         out.main().push_at(mesh, tile_id, &projection.ubo(), draw, ());
