@@ -2216,14 +2216,14 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
                 "layout slot {layout_slot} is not a draw resource property"
             )));
         }
-        let from_tile_data = prop.url_from_tile_data();
+        let origin = prop.url_origin();
         let kind = spec.kind;
         let url = self.eval_layout_str(layer_index, layout_slot, for_current_feature)?;
         if url.is_empty() {
             return Ok(None);
         }
         let url = url.to_owned();
-        let index = self.draw_resources.add_draw_resource(kind, &url, from_tile_data);
+        let index = self.draw_resources.add_draw_resource(kind, &url, origin);
         u32::try_from(index).map(Some).map_err(|_| PluginError::invalid_state("too many draw resources"))
     }
 
@@ -2261,14 +2261,14 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
             ));
         }
         let kind = spec.kind;
-        let from_tile_data = prop.url_from_tile_data();
+        let origin = prop.url_origin();
         let url = self.eval_layout_str(layer_index, layout_slot, for_current_feature)?.to_owned();
         if url.is_empty() {
             return Ok(None);
         }
         Ok(self
             .cx
-            .layer_resource(kind, &url, from_tile_data)
+            .layer_resource(kind, &url, origin)
             .map(|r| PluginLayoutResource { id: ResourceId(r.id), bytes: &r.bytes }))
     }
 
