@@ -146,3 +146,7 @@ mod tests {
         assert!(error.message.starts_with("invalid WebP: "), "{error}");
     }
 }
+
+#[cfg(kani)]
+#[path = "image_proof.rs"]
+mod proofs;
