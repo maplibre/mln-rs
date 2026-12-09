@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use mln_builtins::sources::{ClusterQueries, GeoJSONData};
 use mln_engine::query::{RenderedQueryGeometry, RenderedQueryOptions, SourceQueryOptions};
-use mln_engine::target::{FrameDisposition, physical_size};
+use mln_engine::target::{FrameDisposition, PublishedFrame, RingPick, physical_size};
 use mln_engine::tile::feature::Feature;
 use mln_gfx::{ConsumerSync, GpuSync, SyncKind};
 use mln_style::bitmap::PremultipliedImage;
@@ -11,9 +11,8 @@ use mln_style::size::Size;
 use mln_style::source::SourceData;
 use mln_style::sources::GeoJsonSourceType;
 
-use super::frames::RingPick;
 use super::{Turn, Worker, target_lost};
-use crate::render::session::{Published, RenderSessionState};
+use crate::render::session::RenderSessionState;
 use crate::render::target::{BorrowedRing, Surface};
 
 impl Worker {
@@ -23,36 +22,13 @@ impl Worker {
     /// it as rendering: one that holds no frame, or else the one with the
     /// oldest frame that the host didn't acquire.
     pub(super) fn pick_slot(&self) -> RingPick {
-        let mut state = self.shared.state.lock();
-        if state.ring.is_empty() {
-            return RingPick::None;
-        }
-        if state.ring.iter().all(|slot| slot.quarantined) {
-            return RingPick::Quarantined;
-        }
-        let free = state.ring.iter().enumerate().filter(|(_, slot)| !slot.busy());
-        let index = free
-            .clone()
-            .find(|(_, slot)| slot.frame.is_none())
-            .or_else(|| {
-                free.min_by_key(|(_, slot)| slot.frame.as_ref().map_or(0, |frame| frame.result.frame_generation))
-            })
-            .map(|(index, _)| index);
-        let Some(index) = index else { return RingPick::Full };
-        let slot = &mut state.ring[index];
-        slot.rendering = true;
-        slot.frame = None;
-        RingPick::Slot(index)
+        self.shared.state.lock().ring.pick_slot()
     }
 
     /// Ends a frame rendered into the ring's `slot`, which then holds
     /// `published` for the host to acquire.
-    pub(super) fn end_slot(&self, slot: usize, published: Option<Published>) {
-        let mut state = self.shared.state.lock();
-        if let Some(entry) = state.ring.get_mut(slot) {
-            entry.rendering = false;
-            entry.frame = published;
-        }
+    pub(super) fn end_slot(&self, slot: usize, published: Option<PublishedFrame>) {
+        self.shared.state.lock().ring.finish_slot(slot, published);
     }
 
     /// The host gave the ring's `slot` back with its `consumer` sync: the
@@ -61,12 +37,7 @@ impl Worker {
         let kind = consumer.sync.kind;
         let released = match self.attachment.as_mut() {
             Some(attachment) if attachment.local().ring_released() => {
-                let mut state = self.shared.state.lock();
-                if let Some(entry) = state.ring.get_mut(slot) {
-                    entry.acquired = false;
-                    entry.quarantined |= kind != SyncKind::CpuComplete;
-                }
-                drop(state);
+                self.shared.state.lock().ring.complete_release(slot, Some(kind), false);
                 return self.pump(turn);
             }
             Some(attachment) => attachment.local_mut().release_slot(slot, consumer),
@@ -74,11 +45,7 @@ impl Worker {
         };
         let failure = {
             let mut state = self.shared.state.lock();
-            if let Some(entry) = state.ring.get_mut(slot) {
-                entry.acquired = false;
-                entry.quarantined |= released.is_err() && kind != SyncKind::CpuComplete && !entry.retired;
-                entry.retired = false;
-            }
+            state.ring.complete_release(slot, Some(kind), released.is_ok());
             match &released {
                 Err(error) if self.attachment.is_some() && state.lifecycle == RenderSessionState::Attached => {
                     state.lifecycle = RenderSessionState::Failed;
@@ -129,24 +96,7 @@ impl Worker {
         let sync = attachment.local_mut().set_ring(ring.clone())?;
         attachment.clear_frame();
         let old = self.ring.replace(ring.clone());
-        {
-            let mut state = self.shared.state.lock();
-            let quarantined: Vec<bool> = (0..state.ring.len())
-                .map(|slot| {
-                    old.as_ref().is_some_and(|old| {
-                        state
-                            .ring
-                            .iter()
-                            .enumerate()
-                            .any(|(old_slot, entry)| entry.quarantined && ring.same_texture(slot, old, old_slot))
-                    })
-                })
-                .collect();
-            for (entry, quarantined) in state.ring.iter_mut().zip(quarantined) {
-                entry.frame = None;
-                entry.quarantined = quarantined;
-            }
-        }
+        self.shared.state.lock().ring.on_set_ring(old.as_ref(), ring);
         self.target_changed(size, Some(true));
         self.wake_for_redraw(turn);
         let waiting: Vec<_> = self.waiting.drain(..).map(|(pending, _)| pending).collect();
@@ -171,12 +121,8 @@ impl Worker {
             return Ok(());
         }
         let attachment = self.attachment.as_mut().ok_or_else(target_lost)?;
-        let held: Vec<usize> = if attachment.local().exported_size().is_some_and(|current| current != physical) {
-            let mut state = self.shared.state.lock();
-            for slot in state.ring.iter_mut().filter(|slot| !slot.acquired) {
-                slot.frame = None;
-            }
-            state.ring.iter().enumerate().filter(|(_, slot)| slot.acquired).map(|(index, _)| index).collect()
+        let held = if attachment.local().exported_size().is_some_and(|current| current != physical) {
+            self.shared.state.lock().ring.prepare_exported_resize()
         } else {
             Vec::new()
         };
@@ -184,14 +130,7 @@ impl Worker {
         self.scale_factor = scale_factor;
         match resized {
             Ok(true) => {
-                let mut state = self.shared.state.lock();
-                for slot in &mut state.ring {
-                    if slot.acquired {
-                        slot.retired = true;
-                    } else {
-                        slot.quarantined = false;
-                    }
-                }
+                self.shared.state.lock().ring.on_exported_resized();
             }
             Ok(false) => {}
             Err(error) => {
@@ -215,10 +154,7 @@ impl Worker {
             self.fail(error.clone(), turn);
             return Err(error);
         }
-        for slot in &mut self.shared.state.lock().ring {
-            slot.frame = None;
-            slot.quarantined = false;
-        }
+        self.shared.state.lock().ring.reset_slots();
         self.target_changed(size, Some(true));
         self.wake_for_redraw(turn);
         let waiting: Vec<_> = self.waiting.drain(..).map(|(pending, _)| pending).collect();
@@ -257,10 +193,7 @@ impl Worker {
             if let Some(pacing) = state.pacing.as_mut() {
                 pacing.clear();
             }
-            for slot in &mut state.ring {
-                slot.frame = None;
-                slot.quarantined = false;
-            }
+            state.ring.reset_slots();
         }
         self.end_demands(FrameDisposition::TargetNotReady, turn);
         Ok(sync)

@@ -30,7 +30,6 @@ use tracing_log::NormalizeEvent;
 use crate::abi::{self, Fields};
 use crate::buffer::LentText;
 use crate::callback::Registration;
-use crate::error::Error;
 use crate::export::ForbidReentry;
 use crate::generated::abi::KNOWN_LOG_SEVERITY_FLAGS;
 use crate::generated::types::{
@@ -425,11 +424,13 @@ pub(crate) unsafe extern "C" fn mln_log_set_callback(
         // SAFETY: the caller's contract.
         let handler = unsafe { abi::read_sized(handler) }?;
         Fields::new(handler.platform_severities, KNOWN_LOG_SEVERITY_FLAGS, "log handler platform_severities")?;
-        let Some(callback) = handler.callback else {
-            return Err(Error::invalid_argument("log handler requires a callback"));
-        };
-        let registration =
-            Registration::new("log handler", true, handler.user_data, handler.release_user_data, handler.queue)?;
+        let (callback, registration) = Registration::new(
+            "log handler",
+            handler.callback,
+            handler.user_data,
+            handler.release_user_data,
+            handler.queue,
+        )?;
         registration.accept();
         // Before the log thread can call the host.
         crate::process_exit::watch();

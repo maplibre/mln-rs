@@ -304,6 +304,7 @@ impl RenderOrchestrator {
             clock.evaluation.layer_changed = light_changed;
             clock.evaluation.has_crossfade = false;
             self.render_light.evaluate(&clock.evaluation);
+            self.draw_epochs.light = self.draw_epochs.light.wrapping_add(1);
         }
 
         let mut sky_changed = false;

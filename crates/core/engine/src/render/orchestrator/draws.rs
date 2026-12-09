@@ -239,6 +239,61 @@ impl RenderOrchestrator {
         }
     }
 
+    /// Compares this frame's draw-wide inputs against the previous frame and
+    /// advances the corresponding epochs in `self.draw_epochs`.
+    fn advance_draw_epochs(&mut self, paint_parameters: &PaintParameters<'_>) {
+        let pixel_ratio_bits = paint_parameters.pixel_ratio.to_bits();
+        let current_ground = paint_parameters.ground.as_ref().map(|ground| {
+            (std::sync::Arc::downgrade(ground.elevation()), ground.depth().map(crate::draw::store::Shared::key))
+        });
+        let same_ground = |prev: &Option<(
+            std::sync::Weak<crate::render::terrain::TerrainElevation>,
+            Option<crate::draw::store::TextureKey>,
+        )>| {
+            match (prev, paint_parameters.ground.as_ref()) {
+                (None, None) => true,
+                (Some((prev_elev, prev_depth)), Some(ground)) => {
+                    *prev_depth == ground.depth().map(crate::draw::store::Shared::key)
+                        && prev_elev.upgrade().is_some_and(|elev| std::sync::Arc::ptr_eq(&elev, ground.elevation()))
+                }
+                _ => false,
+            }
+        };
+        if let Some(prev) = &mut self.draw_frame_state {
+            if prev.view != *paint_parameters.view
+                || prev.pixel_ratio_bits != pixel_ratio_bits
+                || prev.renderable_size != paint_parameters.renderable_size
+                || prev.camera_moving != paint_parameters.camera_moving
+                || prev.terrain != paint_parameters.terrain
+                || prev.composites_with_frame_depth != paint_parameters.composites_with_frame_depth
+            {
+                self.draw_epochs.base = self.draw_epochs.base.wrapping_add(1);
+                prev.view = paint_parameters.view.clone();
+                prev.pixel_ratio_bits = pixel_ratio_bits;
+                prev.renderable_size = paint_parameters.renderable_size;
+                prev.camera_moving = paint_parameters.camera_moving;
+                prev.terrain = paint_parameters.terrain;
+                prev.composites_with_frame_depth = paint_parameters.composites_with_frame_depth;
+            }
+            if !same_ground(&prev.ground) {
+                self.draw_epochs.ground = self.draw_epochs.ground.wrapping_add(1);
+                prev.ground = current_ground;
+            }
+        } else {
+            self.draw_epochs.base = self.draw_epochs.base.wrapping_add(1);
+            self.draw_epochs.ground = self.draw_epochs.ground.wrapping_add(1);
+            self.draw_frame_state = Some(super::DrawFrameState {
+                view: paint_parameters.view.clone(),
+                pixel_ratio_bits,
+                renderable_size: paint_parameters.renderable_size,
+                camera_moving: paint_parameters.camera_moving,
+                terrain: paint_parameters.terrain,
+                composites_with_frame_depth: paint_parameters.composites_with_frame_depth,
+                ground: current_ground,
+            });
+        }
+    }
+
     /// Makes the draws of the layers the frame draws, of the terrain, and of
     /// the sky and globe depth passes. Over terrain, the layers that drape
     /// over it make theirs in the terrain's drapes rather than in the frame,
@@ -273,6 +328,8 @@ impl RenderOrchestrator {
         let stands = frame.terrain && layers().any(|layer| layer.terrain().stands());
         let hides = layers().any(|layer| layer.terrain().hides_behind_ground());
         paint_parameters.ground = self.terrain.update_ground(paint_parameters, stands, hides);
+        self.advance_draw_epochs(paint_parameters);
+        paint_parameters.draw_epochs = self.draw_epochs;
         // Whether a 3D layer draws before the terrain's first surface, which
         // writes the depth of the ground and of the planet.
         let mut needs_depth = false;

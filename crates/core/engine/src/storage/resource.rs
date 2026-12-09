@@ -176,15 +176,25 @@ pub struct Resource {
     pub storage_policy: StoragePolicy,
 }
 
-fn quad_key(x: i32, y: i32, z: i8) -> String {
-    let mut quad_key = String::with_capacity(z.max(0) as usize);
-    let mut i = z;
-    while i > 0 {
-        let mask: i32 = 1 << (i - 1);
-        quad_key.push((b'0' + u8::from(x & mask != 0) + (if y & mask != 0 { 2 } else { 0 })) as char);
-        i -= 1;
+/// Row `y` of zoom `z` counted from the other edge of the zoom's rows: the
+/// TMS scheme counts rows from the bottom, XYZ from the top. A zoom with
+/// more rows than an `i32` holds, or none, leaves the row as it is.
+pub(crate) fn flipped_row(y: i32, z: i8) -> i32 {
+    match u32::try_from(z).ok().and_then(|z| 1i32.checked_shl(z)) {
+        Some(rows) => rows.wrapping_sub(y).wrapping_sub(1),
+        None => y,
     }
-    quad_key
+}
+
+fn quad_key(x: i32, y: i32, z: i8) -> String {
+    (0..u32::try_from(z).unwrap_or(0)).rev().map(|bit| char::from(b'0' + quadrant(x, y, bit))).collect()
+}
+
+/// The quadrant of tile `x`, `y` at its `bit`: 1 for the column's bit, plus
+/// 2 for the row's. Bits past an `i32`'s are 0.
+fn quadrant(x: i32, y: i32, bit: u32) -> u8 {
+    let set = |v: i32| (v as u32).checked_shr(bit).is_some_and(|v| v & 1 != 0);
+    u8::from(set(x)) + 2 * u8::from(set(y))
 }
 
 /// The box of the tile in column `x` and row `y`, counted from the top, at
@@ -391,10 +401,7 @@ impl Resource {
         let TileAddressing { scheme, tile_matrix_set } = addressing.into();
         let supports_ratio = url_template.contains("{ratio}");
         let row = y;
-        let mut y = y;
-        if scheme == Scheme::Tms {
-            y = (1i32 << z).wrapping_sub(y).wrapping_sub(1);
-        }
+        let y = if scheme == Scheme::Tms { flipped_row(y, z) } else { y };
         let hex = b"0123456789abcdef";
         let url = replace_tokens(url_template, |token: &str| -> Option<String> {
             token.parse::<TileTemplateToken>().ok().map(|token| match token {
@@ -503,6 +510,24 @@ mod tests {
         let tile_matrix_set = TileMatrixSet::new(mln_style::crs::CrsPoint::new(-90.0, 90.0), 180.0);
         let addressing = TileAddressing { scheme, tile_matrix_set };
         Resource::tile(url, 1.0, x, y, z, addressing, TileFormat::Image, LoadingMethod::All).url
+    }
+
+    /// A zoom with more rows than an `i32` holds, or a negative one, still
+    /// gives a URL: TMS leaves such a row as it is, and a quadkey's digits
+    /// past an `i32`'s bits are 0.
+    #[test]
+    fn rows_and_quadkeys_at_zooms_past_an_i32s_bits() {
+        let deep = format!("{}1", "0".repeat(33));
+        for (template, (x, y, z), scheme, url) in [
+            ("{y}", (0, 0, 31), Scheme::Tms, "2147483647".to_owned()),
+            ("{y}", (0, 5, 32), Scheme::Tms, "5".to_owned()),
+            ("{y}", (0, 5, i8::MAX), Scheme::Tms, "5".to_owned()),
+            ("{y}", (0, 5, -1), Scheme::Tms, "5".to_owned()),
+            ("{quadkey}", (1, 0, 34), Scheme::Xyz, deep),
+            ("{quadkey}", (0, 0, -1), Scheme::Xyz, String::new()),
+        ] {
+            assert_eq!(identity_tile_url(template, x, y, z, scheme), url, "{template} at {x}/{y}/{z}");
+        }
     }
 
     /// `{bbox}` is the tile's box in the tile matrix set of the map's

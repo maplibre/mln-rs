@@ -1478,8 +1478,13 @@ unsafe fn validate_handler(handler_ptr: *const mln_plugin_source_handler) -> Res
     let Some(fetch_tile) = handler.fetch_tile else {
         return Err(Error::invalid_argument("plugin source handler requires a fetch_tile callback"));
     };
-    let registration =
-        Registration::new("plugin source handler", true, handler.user_data, handler.release_user_data, handler.queue)?;
+    let (fetch_tile, registration) = Registration::new(
+        "plugin source handler",
+        Some(fetch_tile),
+        handler.user_data,
+        handler.release_user_data,
+        handler.queue,
+    )?;
     Ok(SourceCallbacks { registration, fetch_tile, cancel_tile: handler.cancel_tile })
 }
 

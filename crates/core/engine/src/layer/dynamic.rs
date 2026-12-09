@@ -27,7 +27,7 @@ use mln_style::expression::{Dependency, EvaluationContext, GlobalStateMap, Unava
 use mln_style::feature::{FeatureState, GeometryCollection, GeometryTileFeature};
 use mln_style::layer::dynamic::{
     DynamicDefault, DynamicEvaluated, DynamicEvaluatedPaint, DynamicLayerStyle, DynamicPropertyValue,
-    DynamicStyleLayerType, DynamicTransitioningPaint,
+    DynamicStyleLayerType, DynamicTransitioningPaint, UrlOrigin,
 };
 use mln_style::layer::{ErasedLayerStyle, ErasedStyleLayerType, SourceKind};
 use mln_style::property::evaluated::Evaluated;
@@ -400,15 +400,17 @@ impl DynamicBucket {
         index
     }
 
-    /// Adds `(kind, url, from_tile_data)` to the bucket's draw resources,
+    /// Adds `(kind, url, origin)` to the bucket's draw resources,
     /// unless it has it already, and returns its index there.
-    pub fn add_draw_resource(&mut self, kind: u32, url: &str, from_tile_data: bool) -> usize {
-        if let Some(index) = self.draw_resources.iter().position(|resource| {
-            resource.kind == kind && resource.url == url && resource.from_tile_data == from_tile_data
-        }) {
+    pub fn add_draw_resource(&mut self, kind: u32, url: &str, origin: UrlOrigin) -> usize {
+        if let Some(index) = self
+            .draw_resources
+            .iter()
+            .position(|resource| resource.kind == kind && resource.url == url && resource.origin == origin)
+        {
             return index;
         }
-        self.draw_resources.push(DrawResourceRef { kind, url: url.to_owned(), from_tile_data });
+        self.draw_resources.push(DrawResourceRef { kind, url: url.to_owned(), origin });
         self.draw_resources.len() - 1
     }
 
@@ -923,9 +925,9 @@ impl<'a> DynamicBuildCx<'a> {
     /// Returns the resolved compact layout resource for `(kind, url)`; `None`
     /// if it was not requested, refused, or failed.
     #[must_use]
-    pub fn layer_resource(&self, kind: u32, url: &str, from_tile_data: bool) -> Option<&'a Arc<LayoutResource>> {
+    pub fn layer_resource(&self, kind: u32, url: &str, origin: UrlOrigin) -> Option<&'a Arc<LayoutResource>> {
         let layer_type = self.layers.first()?.style.dynamic_type().info().name;
-        let key = LayoutResourceKey::new(layer_type, kind, url, from_tile_data);
+        let key = LayoutResourceKey::new(layer_type, kind, url, origin);
         self.layer_resources?.get(&key)?.as_ref()
     }
 
@@ -1114,9 +1116,9 @@ fn record_layout_resources(
     let style = &leader.style;
     let layer_type = style.dynamic_type();
     let type_name = layer_type.info().name;
-    let mut record = |kind: u32, url: String, from_tile_data: bool| {
+    let mut record = |kind: u32, url: String, origin: UrlOrigin| {
         if !url.is_empty() {
-            dependencies.insert(LayoutResourceKey::new(type_name, kind, url, from_tile_data));
+            dependencies.insert(LayoutResourceKey::new(type_name, kind, url, origin));
         }
     };
     let mut per_feature = Vec::new();
@@ -1129,13 +1131,13 @@ fn record_layout_resources(
         let DynamicPropertyValue::String(value) = prop else { continue };
         let DynamicDefault::String(default) = desc.default else { continue };
         let evaluated = Evaluated::plain(value, parameters, default.to_owned());
-        let from_tile_data = prop.url_from_tile_data();
+        let origin = prop.url_origin();
         if let Some(url) = evaluated.constant() {
-            record(spec.kind, url, from_tile_data);
+            record(spec.kind, url, origin);
         } else if value.as_expression().is_some_and(|expr| expr.is_feature_constant()) {
-            record(spec.kind, evaluated.evaluate(context), from_tile_data);
+            record(spec.kind, evaluated.evaluate(context), origin);
         } else {
-            per_feature.push((spec.kind, evaluated, from_tile_data));
+            per_feature.push((spec.kind, evaluated, origin));
         }
     }
     if per_feature.is_empty() {
@@ -1144,8 +1146,8 @@ fn record_layout_resources(
     for &index in selected {
         let feature = tile_layer.feature(index)?;
         let feature_cx = EvaluationContext { feature: Some(&feature), ..*context };
-        for (kind, evaluated, from_tile_data) in &per_feature {
-            record(*kind, evaluated.evaluate(&feature_cx), *from_tile_data);
+        for (kind, evaluated, origin) in &per_feature {
+            record(*kind, evaluated.evaluate(&feature_cx), *origin);
         }
     }
     Ok(())
@@ -1821,7 +1823,7 @@ impl RenderLayer for DynamicHosted {
             };
             let url = self.values.evaluated.paint.get(slot).and_then(DynamicEvaluated::uniform_str);
             if let (Some(url), Ok(slot)) = (url.filter(|url| !url.is_empty()), u32::try_from(slot)) {
-                wanted.push((slot, DrawResourceRef { kind: spec.kind, url: url.to_owned(), from_tile_data: false }));
+                wanted.push((slot, DrawResourceRef { kind: spec.kind, url: url.to_owned(), origin: UrlOrigin::Style }));
             }
         }
         let layer_type = self.layer_type;
@@ -2068,7 +2070,7 @@ mod tests {
         };
         bucket.add_vertices(vec![0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3, 4);
         bucket.add_indexes(vec![0, 1, 2]);
-        bucket.add_draw_resource(0, "https://example.com/car.glb", true);
+        bucket.add_draw_resource(0, "https://example.com/car.glb", UrlOrigin::TileData);
         let mut w = Writer::new();
         bucket.write(&mut w);
         let bytes = w.finish().unwrap();
@@ -2081,7 +2083,7 @@ mod tests {
         assert_eq!(decoded.max_elevation, 1.5);
         assert_eq!(
             decoded.draw_resources,
-            [DrawResourceRef { kind: 0, url: "https://example.com/car.glb".to_owned(), from_tile_data: true }]
+            [DrawResourceRef { kind: 0, url: "https://example.com/car.glb".to_owned(), origin: UrlOrigin::TileData }]
         );
         assert_eq!(decoded.binders.get("b").unwrap().statistics_max_f32(0), Some(20.0));
 

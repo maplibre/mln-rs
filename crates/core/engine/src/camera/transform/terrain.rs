@@ -258,7 +258,7 @@ impl Transform {
     /// Whether a gesture holds the altitude: from its first step to the end
     /// of its momentum, except while its fingers are up and a command runs.
     pub(super) fn gesture_holds_altitude(&self) -> bool {
-        self.gesture_in_progress && (self.gesture.active || !self.transitions.iter().any(Transition::is_command))
+        self.gesture.is_active() || (self.gesture.is_gliding() && !self.transitions.iter().any(Transition::is_command))
     }
 
     /// Puts the center at the height of the ground under it, where that is
@@ -332,7 +332,7 @@ impl Transform {
         let Some(TerrainGround { elevation: Some(ground), clamped: true }) = &self.terrain else { return false };
         let view = self.view();
         let off = ground.ground_at(view.center(WrapMode::Wrapped)).is_some_and(|h| h != view.center_altitude());
-        if !off || self.gesture_in_progress || !self.transitions.is_empty() {
+        if !off || self.gesture.in_progress() || !self.transitions.is_empty() {
             return false;
         }
         let ground = Arc::clone(ground);

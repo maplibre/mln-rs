@@ -483,6 +483,25 @@ impl LayerComposite {
             None => *self.shader_id.insert(context.shader(gpu, shader)?),
         };
 
+        // The pipeline before the bindings, which can cost less after it
+        // (`Gpu::create_bindings`).
+        let pipeline = context.pipeline(
+            gpu,
+            &PipelineKey {
+                shader: shader_id,
+                vertex_buffers: vec![layout()],
+                state: FixedState {
+                    primitive: DrawModeType::Triangles,
+                    cull: CullFaceMode::disabled(),
+                    blend,
+                    color_mask: ColorMode::alpha_blended().mask,
+                    depth: DepthState::from(&depth),
+                    stencil: StencilState::from(&StencilMode::disabled()),
+                },
+                targets,
+            },
+        )?;
+
         let layer = &target.color;
         let frame = self.frame.as_ref();
         let slots = self.groups.len() + 1;
@@ -544,22 +563,6 @@ impl LayerComposite {
             geometry
         };
 
-        let pipeline = context.pipeline(
-            gpu,
-            &PipelineKey {
-                shader: shader_id,
-                vertex_buffers: vec![layout()],
-                state: FixedState {
-                    primitive: DrawModeType::Triangles,
-                    cull: CullFaceMode::disabled(),
-                    blend,
-                    color_mask: ColorMode::alpha_blended().mask,
-                    depth: DepthState::from(&depth),
-                    stencil: StencilState::from(&StencilMode::disabled()),
-                },
-                targets,
-            },
-        )?;
         let full = Scissor { x: 0, y: 0, width: size.width, height: size.height };
         gpu.draw(&Draw {
             pipeline,

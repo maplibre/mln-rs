@@ -69,7 +69,7 @@ impl shared::Kind for SharedSourceStyle {
     fn read(r: &mut Reader<'_>) -> Option<Arc<SourceStyle>> {
         let version = u64::read(r)?;
         let len = r.length()?;
-        let mut layers = Vec::with_capacity(len.min(r.rest().len()));
+        let mut layers = Vec::with_capacity(len);
         for _ in 0..len {
             layers.push(shared::read::<SharedEvaluatedLayer>(r)?);
         }
@@ -251,7 +251,7 @@ impl Wire for LayoutResult {
         let buckets = r.length()?;
         for _ in 0..buckets {
             let len = r.length()?;
-            let mut layers = Vec::with_capacity(len.min(r.rest().len()));
+            let mut layers = Vec::with_capacity(len);
             for _ in 0..len {
                 layers.push((String::read(r)?, shared::read::<SharedEvaluatedLayer>(r)?));
             }

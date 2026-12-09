@@ -95,8 +95,10 @@ impl TileRange {
             min_x = west_column as u32;
             max_x = (if east_column < max_tile { east_column } else { east_column - max_tile }) as u32;
         }
-        let min_y = clamp_f64(ne_proj.y.floor(), 0.0, max_tile) as u32;
-        let max_y = clamp_f64(sw_proj.y.floor(), 0.0, max_tile) as u32;
+        // An edge past Mercator's latitude limit projects past the first or
+        // last row: it ends in that row.
+        let min_y = clamp_f64(ne_proj.y.floor(), 0.0, max_tile - 1.0) as u32;
+        let max_y = clamp_f64(sw_proj.y.floor(), 0.0, max_tile - 1.0) as u32;
 
         TileRange {
             range: Range::new(Point::new(min_x, min_y), Point::new(max_x, max_y)),
