@@ -366,8 +366,8 @@ type BeforeCommit = Box<dyn Fn(&ProtocolObject<dyn MTLCommandBuffer>)>;
 /// Draws encode into a render encoder of the frame's command buffer at
 /// once. Uniform and storage buffers are in shared memory, with a window
 /// for each of the last three flushes, which writes reach at once.
-/// Other writes go into staging pages that a command buffer of their own,
-/// committed ahead of the frame's at each flush, copies in. Command
+/// Other writes go into staging pages, which the frame's command buffer
+/// copies in ahead of the next work encoded outside a pass. Command
 /// buffers keep what they use alive, so a destroyed resource goes once the
 /// command buffers that use it do. Each call that encodes commands or
 /// compiles a pipeline drains an autorelease pool of its own.
@@ -387,23 +387,19 @@ pub struct MetalGpu {
     bindings: SlotMap<BindingsId, Bindings>,
     geometries: SlotMap<GeometryId, Geometry>,
     dependents: Dependents,
-    /// The copies of the writes since the last flush, which the next one
-    /// makes before its passes.
+    /// The copies of the writes that the frame's command buffer doesn't
+    /// make yet.
     uploads: Vec<Upload>,
     /// The memory that `uploads` copy from, by the number of the command
     /// buffer that copies.
     staging: StagingPages<Id<dyn MTLBuffer>>,
     /// The windows of uniform and storage buffers across flushes.
     windows: WindowRing,
-    /// The number of flushes that committed a frame's command buffer.
-    frames: u64,
-    /// The number of the last frame's command buffer of each window's
-    /// flushes, by window.
-    window_reads: [u64; WINDOWS],
     /// The command buffer of the passes since the last flush.
     frame: Option<Id<dyn MTLCommandBuffer>>,
     pass: Option<OpenPass>,
-    /// The number of command buffers committed so far.
+    /// The number of command buffers committed so far, one for each flush
+    /// that had work.
     submitted: u64,
     /// The committed command buffers whose completed handlers may not have
     /// run, by their number, oldest first.
@@ -463,8 +459,6 @@ impl MetalGpu {
             uploads: Vec::new(),
             staging: StagingPages::default(),
             windows: WindowRing::new(WINDOWS),
-            frames: 0,
-            window_reads: [0; WINDOWS],
             frame: None,
             pass: None,
             submitted: 0,
@@ -591,7 +585,7 @@ impl MetalGpu {
     /// offset.
     fn stage(&mut self, data: &[u8]) -> Result<(Id<dyn MTLBuffer>, usize), GpuError> {
         let device = self.device.device();
-        // The next flush's copies are its first command buffer.
+        // The next flush's command buffer copies it.
         let (staging, from) =
             self.staging.take(self.submitted + 1, self.finished(), data.len() as u64, 16, |size| {
                 device
@@ -606,11 +600,11 @@ impl MetalGpu {
     /// recorded reads. Its first call in a flush waits for the flushes that
     /// read the window before, then brings the window up to date.
     fn open_window(&mut self) -> usize {
-        let serial = self.frames + 1;
+        let serial = self.submitted + 1;
         if let Some(window) = self.windows.opened(serial) {
             return window;
         }
-        self.wait_for(self.window_reads[serial as usize % WINDOWS]);
+        self.wait_for(serial.saturating_sub(WINDOWS as u64));
         let buffers = &mut self.buffers;
         self.windows.activate(serial, |id, sync| {
             if let Some(Buffer { buffer, windows: Some(windows), .. }) = buffers.get_mut(id) {
@@ -619,17 +613,25 @@ impl MetalGpu {
         })
     }
 
-    /// The command buffer of the passes since the last flush, which waits
-    /// for the events the textures they use wait for.
+    /// The command buffer of the work since the last flush, which waits
+    /// for the events the textures it uses wait for. Outside a pass, it
+    /// first makes the copies of the writes it doesn't make yet, so that
+    /// the work encoded next reads them.
     fn frame(&mut self) -> Result<Id<dyn MTLCommandBuffer>, GpuError> {
-        if let Some(frame) = &self.frame {
-            return Ok(frame.clone());
+        let frame = if let Some(frame) = &self.frame {
+            frame.clone()
+        } else {
+            let frame = self.command_buffer("frame")?;
+            for (event, value) in self.waits.drain(..) {
+                frame.encodeWaitForEvent_value(&event, value);
+            }
+            self.frame = Some(frame.clone());
+            frame
+        };
+        if self.pass.is_none() && !self.uploads.is_empty() {
+            encode_uploads(&frame, &self.uploads);
+            self.uploads.clear();
         }
-        let frame = self.command_buffer("frame")?;
-        for (event, value) in self.waits.drain(..) {
-            frame.encodeWaitForEvent_value(&event, value);
-        }
-        self.frame = Some(frame.clone());
         Ok(frame)
     }
 
@@ -678,17 +680,12 @@ impl MetalGpu {
         self.in_flight.push_back((self.submitted, completion));
     }
 
-    /// Commits a command buffer of the copies of the writes made so far,
-    /// then the frame's, which signals and presents what the next flush
+    /// Commits the frame's command buffer, which makes the copies of the
+    /// writes made so far and signals and presents what the next flush
     /// does. Call it in an autorelease pool, outside a pass.
     fn commit_frame(&mut self) -> Result<(), GpuError> {
         self.retire();
-        if !self.uploads.is_empty() {
-            let uploads = self.command_buffer("uploads")?;
-            encode_uploads(&uploads, &std::mem::take(&mut self.uploads));
-            self.commit(&uploads);
-        }
-        if self.frame.is_none() && !self.has_sync() {
+        if self.frame.is_none() && self.uploads.is_empty() && !self.has_sync() {
             return Ok(());
         }
         let frame = self.frame()?;
@@ -700,8 +697,6 @@ impl MetalGpu {
             frame.presentDrawable(&drawable);
         }
         self.commit(&frame);
-        self.frames += 1;
-        self.window_reads[self.frames as usize % WINDOWS] = self.submitted;
         #[cfg(feature = "bench")]
         if let Some(timer) = &mut self.timer {
             timer.committed(self.submitted);

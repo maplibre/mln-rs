@@ -774,7 +774,11 @@ pub struct DrawOffsets {
 ///
 /// A draw reads what the buffers and textures it binds hold when the work
 /// is flushed, or what they held when it was recorded, for each write since
-/// it was recorded; work flushed later reads what the writes wrote.
+/// it was recorded; work flushed later reads what the writes wrote. A write
+/// made while a pass is open, to a texture or to a buffer that isn't
+/// [`Uniform`](BufferUsage::Uniform) or [`Storage`](BufferUsage::Storage),
+/// reaches the work after the pass, but the pass's later draws may read
+/// what it held before.
 pub trait Gpu {
     fn caps(&self) -> &Caps;
 
