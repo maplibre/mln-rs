@@ -7,7 +7,7 @@ use mln_style::constants::{EXTENT, TILE_SIZE_D};
 use mln_style::geometry::Point;
 use mln_style::types::{LineCapType, LineJoinType};
 
-use crate::layers::segments::{Indexed, VertexBuffer};
+use crate::layers::segments::{Indexed, VertexBuffer, doubled};
 
 /// Whether a vertex is rounded or sharp.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,10 +65,7 @@ impl LineLayoutVertex {
         let scale = |v: f64| (v * 63.0).round().clamp(-128.0, 127.0);
         let byte = |v: f64| (scale(v) + 128.0) as u8;
         LineLayoutVertex {
-            a1: [
-                at.x.wrapping_mul(2) | i16::from(bool::from(round)),
-                at.y.wrapping_mul(2) | i16::from(bool::from(side)),
-            ],
+            a1: [doubled(at.x) | i16::from(bool::from(round)), doubled(at.y) | i16::from(bool::from(side))],
             // The distance's low 6 bits above two unused ones, then its high
             // 8 bits.
             a2: [byte(extrude.x), byte(extrude.y), ((distance & 0x3F) << 2) as u8, (distance >> 6) as u8],
@@ -393,11 +390,11 @@ impl Strip<'_> {
                 // A ring's first corner leaves this to its last.
                 if sharp && i > 0 && distance(from, at) > 2.0 * sharp_corner_offset {
                     let before = toward(at, from, sharp_corner_offset);
-                    self.distance += distance(from, before);
+                    self.advance(from, before, prev_normal);
                     self.add_pair(before, prev_normal, turn.offset_near(prev_normal), 0.0, 0.0, VertexRound::Sharp);
                     from = before;
                 }
-                self.distance += distance(from, at);
+                self.advance(from, at, prev_normal);
             }
 
             self.add_corner(corner, at, i > 0, next.is_some(), &turn);
@@ -410,12 +407,27 @@ impl Strip<'_> {
                 && distance(at, next) > 2.0 * sharp_corner_offset
             {
                 let after = toward(at, next, sharp_corner_offset);
-                self.distance += distance(at, after);
+                self.advance(at, after, next_normal);
                 self.add_pair(after, next_normal, turn.offset_near(next_normal), 0.0, 0.0, VertexRound::Sharp);
                 prev = Some(after);
             }
             prev_normal = next_normal;
         }
+    }
+
+    /// Adds the segment from `from` to `to`, whose normal is `normal`, to the
+    /// distance along the line. One that would carry the distance past what
+    /// the buffer holds gets pairs of vertices along it where the distance
+    /// starts over.
+    fn advance(&mut self, mut from: Point<i16>, to: Point<i16>, normal: DVec2) {
+        while self.clip.is_none() && self.distance + distance(from, to) >= MAX_LINE_DISTANCE {
+            // Just past half the range, where `add_pair` starts it over.
+            let reset = toward(from, to, (MAX_LINE_DISTANCE / 2.0 - self.distance + 1.0).max(1.0));
+            self.distance += distance(from, reset);
+            self.add_pair(reset, normal, normal, 0.0, 0.0, VertexRound::Sharp);
+            from = reset;
+        }
+        self.distance += distance(from, to);
     }
 
     /// Adds the vertices of `corner` at `at`: those that end the segment
@@ -638,6 +650,42 @@ mod tests {
             assert!((f64::from(along) - distance(x, y) / 64_998.0).abs() < 1e-6, "{x} {y} {along}");
             assert_eq!(row, 5.0);
         }
+    }
+
+    /// A segment longer than what the distance's bits hold past where it
+    /// starts over gets vertices along it where it does: each vertex holds
+    /// the distance along the line from the last one where it started over.
+    #[test]
+    fn the_distance_along_a_line_starts_over_before_it_wraps() {
+        let line = [Point::new(-8384, 0), Point::new(8000, 0), Point::new(16_383, 14_520)];
+        let (mut vertices, mut indexes, mut segments) = (Vec::new(), Vec::new(), Vec::new());
+        let mut triangles = Indexed { indexes: &mut indexes, segments: &mut segments };
+        add_line(
+            &mut vertices,
+            &mut Vec::new(),
+            &mut triangles,
+            &mut LineScratch::default(),
+            &line,
+            &LineOptions::default(),
+        );
+
+        let left = vertices.iter().filter(|v| v.a1[1] & 1 == 1).map(|v| {
+            let at = DVec2::new(f64::from(v.a1[0] >> 1), f64::from(v.a1[1] >> 1));
+            let packed = u32::from(v.a2[2] >> 2) | u32::from(v.a2[3]) << 6;
+            (at, f64::from(packed) / LINE_DISTANCE_SCALE)
+        });
+        let (mut last, mut starts_over) = ((DVec2::new(-8384.0, 0.0), 0.0), 0);
+        for (at, distance) in left {
+            if distance == 0.0 {
+                starts_over += usize::from(at == last.0);
+            } else {
+                let expected = last.1 + at.distance(last.0);
+                assert!((distance - expected).abs() <= 1.0 / LINE_DISTANCE_SCALE, "{distance} at {at}, not {expected}");
+            }
+            last = (at, distance);
+        }
+        assert_eq!(last.0, DVec2::new(16_383.0, 14_520.0));
+        assert!(starts_over >= 2, "{starts_over}");
     }
 
     #[test]

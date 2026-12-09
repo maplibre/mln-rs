@@ -203,7 +203,10 @@ impl LayerPlugin for NgonPlugin {
                     if !all && !in_tile(p) {
                         continue;
                     }
-                    let (x, y) = (p.x.wrapping_mul(2), p.y.wrapping_mul(2));
+                    // Doubled, with a flag in the low bit, from the nearest
+                    // tile coordinate that an `i16` holds doubled.
+                    let double = |v: i16| v.clamp(i16::MIN / 2, i16::MAX / 2) * 2;
+                    let (x, y) = (double(p.x), double(p.y));
                     let first = (4 * (vertices.len() / 4 % RANGE_QUADS)) as u16;
                     let quad = [[x, y], [x | 1, y], [x | 1, y | 1], [x, y | 1]];
                     for corner in quad {
