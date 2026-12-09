@@ -1,0 +1,26 @@
+[package]
+name = "mln-rs-hlsl-tool"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+# Spike: compiles the programs' HLSL to SPIR-V and DXIL ahead of time
+# (`mise run generate:hlsl`), and checks that what is checked in is fresh.
+publish = false
+
+[[bin]]
+name = "mln-hlsl"
+path = "src/main.rs"
+
+# The crate is empty where mln_hlsl is.
+[target.'cfg(not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm")))'.dependencies]
+mln_builtins.workspace = true
+mln_gfx = { workspace = true, features = ["hlsl"] }
+mln_hlsl.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

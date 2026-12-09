@@ -23,8 +23,10 @@ bench = []
 # The crate is empty except on Windows. DXC, which compiles its HLSL, loads at
 # run time.
 [target.'cfg(windows)'.dependencies]
-mln_gfx.workspace = true
+# Spike: `dxil`, the DXIL that DXC compiles ahead of time from programs' HLSL.
+mln_gfx = { workspace = true, features = ["dxil"] }
 mln_glsl.workspace = true
+mln_hlsl.workspace = true
 gpu-allocator = { workspace = true, features = ["d3d12"] }
 tracing.workspace = true
 naga = { workspace = true, features = ["hlsl-out"] }

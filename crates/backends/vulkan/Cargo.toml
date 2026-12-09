@@ -26,8 +26,11 @@ ash.workspace = true
 bytemuck.workspace = true
 gpu-allocator.workspace = true
 tracing.workspace = true
-mln_gfx.workspace = true
+# Spike: `spirv`, the SPIR-V that DXC compiles ahead of time from programs'
+# HLSL.
+mln_gfx = { workspace = true, features = ["spirv"] }
 mln_glsl.workspace = true
+mln_hlsl.workspace = true
 naga = { workspace = true, features = ["spv-out"] }
 parking_lot.workspace = true
 

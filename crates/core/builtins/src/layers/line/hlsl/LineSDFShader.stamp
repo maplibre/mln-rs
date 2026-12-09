@@ -1,0 +1,5 @@
+LineSDFShader.vert.spv cf6e97f89ae10bf52bd0d627dee6ecff95819b5ba8f562d70a34bffa64214832
+LineSDFShader.frag.spv 517303c094ad69e9d73ef70c9fe6410f5fffd6694cb29976629cd20eda9b2826
+LineSDFShader.vert.dxil bf795d2b73939d372441ba05ebae0cd096cf89e140d5bd7e2cb494312fee9c35
+LineSDFShader.frag.dxil f126252b36325194ed64022fd83ba56dad5cd2cd807fd60bc583607211281bf5
+dxc libdxcompiler.dylib: 1.9(1-01b62ad4)(1.9.0.1); SPIRV-Tools v2026.4 unknown hash, 2026-09-10T13:28:18+00:00

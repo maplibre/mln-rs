@@ -1,0 +1,26 @@
+[package]
+name = "mln-rs-hlsl"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+include.workspace = true
+# Spike: not published.
+publish = false
+
+[lib]
+name = "mln_hlsl"
+doctest = false
+
+[dependencies]
+mln_gfx = { workspace = true, features = ["hlsl"] }
+# Only for `layout`, the descriptor sets' bindings, which would move here
+# (or to mln_gfx) once mln_glsl and naga go.
+mln_glsl.workspace = true
+
+[lints]
+workspace = true

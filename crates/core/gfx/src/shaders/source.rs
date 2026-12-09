@@ -23,11 +23,13 @@ pub struct Sources {
     pub msl: Option<&'static MslSource>,
     pub glsl: Option<&'static GlslSource>,
     pub glsl_es: Option<&'static GlslEsSource>,
+    /// Spike: HLSL that the Vulkan and D3D12 backends compile without naga.
+    pub hlsl: Option<&'static HlslSource>,
 }
 
 impl Sources {
     /// No text in any language.
-    pub const NONE: Sources = Sources { wgsl: None, msl: None, glsl: None, glsl_es: None };
+    pub const NONE: Sources = Sources { wgsl: None, msl: None, glsl: None, glsl_es: None, hlsl: None };
 
     /// It, with `source` as its WGSL where the `wgsl` feature is on.
     #[must_use]
@@ -45,6 +47,12 @@ impl Sources {
     #[must_use]
     pub const fn glsl(self, source: &'static GlslSource) -> Sources {
         if cfg!(feature = "glsl") { Sources { glsl: Some(source), ..self } } else { self }
+    }
+
+    /// It, with `source` as its HLSL where the `hlsl` feature is on.
+    #[must_use]
+    pub const fn hlsl(self, source: &'static HlslSource) -> Sources {
+        if cfg!(feature = "hlsl") { Sources { hlsl: Some(source), ..self } } else { self }
     }
 
     /// It, with `source` as its GLSL ES where the `glsl-es` feature is on.
@@ -101,6 +109,51 @@ impl GlslSource {
     #[must_use]
     pub const fn es(&self, declarations: &'static GlslEsDeclarations) -> GlslEsSource {
         GlslEsSource { vertex: self.vertex, fragment: self.fragment, declarations }
+    }
+}
+
+/// Spike: a program's HLSL, which `mln_hlsl` composes for Vulkan (SPIR-V
+/// that DXC compiles ahead of time) and D3D12 (DXIL), and the compiled
+/// stages that are checked in beside it.
+///
+/// Variants are constants rather than preprocessor defines: the source reads
+/// `HAS_UNIFORM_<name>`, `PROJECTION_GLOBE`, `TERRAIN`, `CLIP_LAYER_DEPTH`
+/// and `DEVICE_PIXEL_RATIO` as values (specialization constants in SPIR-V),
+/// and declares every input and varying in every variant.
+#[derive(Debug)]
+pub struct HlslSource {
+    /// The struct `VertexOutput` that the vertex stage writes and the
+    /// fragment stage reads, and anything else both stages share.
+    pub shared: &'static str,
+    /// The vertex stage: `VertexOutput main(VertexInput input)`.
+    pub vertex: &'static str,
+    /// The fragment stage: `float4 main(VertexOutput input) : SV_Target0`.
+    pub fragment: &'static str,
+    /// The stages as SPIR-V 1.0, compiled by `tools/hlsl`.
+    pub spirv: Option<CompiledStages>,
+    /// The stages as DXIL for shader model 6.0 that read the variant from
+    /// root constants, compiled by `tools/hlsl`.
+    pub dxil: Option<CompiledStages>,
+}
+
+/// A program's two stages compiled ahead of time.
+#[derive(Debug)]
+pub struct CompiledStages {
+    pub vertex: &'static [u8],
+    pub fragment: &'static [u8],
+}
+
+impl CompiledStages {
+    /// SPIR-V stages, kept where the `spirv` feature is on.
+    #[must_use]
+    pub const fn spirv(vertex: &'static [u8], fragment: &'static [u8]) -> Option<CompiledStages> {
+        if cfg!(feature = "spirv") { Some(CompiledStages { vertex, fragment }) } else { None }
+    }
+
+    /// DXIL stages, kept where the `dxil` feature is on.
+    #[must_use]
+    pub const fn dxil(vertex: &'static [u8], fragment: &'static [u8]) -> Option<CompiledStages> {
+        if cfg!(feature = "dxil") { Some(CompiledStages { vertex, fragment }) } else { None }
     }
 }
 

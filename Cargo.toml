@@ -19,6 +19,7 @@ members = [
   "tools/c-abi-gen",
   "tools/c-abi-test",
   "tools/expression-test",
+  "tools/hlsl",
   "tools/image-diff",
   "tools/render-test",
   "tools/style-codegen",
@@ -65,6 +66,7 @@ mln_engine = { package = "mln-rs-engine", path = "crates/core/engine", version =
 mln_gfx = { package = "mln-rs-gfx", path = "crates/core/gfx", version = "=0.0.25" }
 mln_gl = { package = "mln-rs-gl", path = "crates/backends/gl", version = "=0.0.25" }
 mln_glsl = { package = "mln-rs-glsl", path = "crates/backends/glsl", version = "=0.0.25" }
+mln_hlsl = { package = "mln-rs-hlsl", path = "crates/backends/hlsl" }
 mln_gltf = { package = "mln-rs-gltf", path = "crates/plugins/gltf", version = "=0.0.25" }
 mln_image_process = { package = "mln-rs-image-process", path = "crates/plugins/image-process", version = "=0.0.25" }
 mln_location_puck = { package = "mln-rs-location-puck", path = "crates/plugins/location-puck", version = "=0.0.25" }

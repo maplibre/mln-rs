@@ -11,12 +11,14 @@ use std::sync::Arc;
 use mln_gfx::disk_cache::DiskCache;
 use mln_gfx::gpu::{GpuError, ShaderKey};
 use mln_gfx::shaders::program::Program;
-use mln_gfx::shaders::source::GlslSource;
+use mln_gfx::shaders::source::{GlslSource, HlslSource};
 use mln_gfx::util_hash::HashMap;
 use mln_glsl::{Module, ResourceUse, Stage};
+use mln_hlsl::{Target, Variant};
 use parking_lot::Mutex;
 
 use self::dxc::Dxc;
+use crate::log_target;
 
 /// Compiles programs to DXIL, which it keeps in the disk cache
 /// (`mln_gfx::disk_cache`) for the next process.
@@ -39,6 +41,38 @@ pub struct CompiledProgram {
     /// include the base vertex and the first instance in naga's special
     /// constants.
     pub reads_draw_offsets: bool,
+    /// Spike: the variant, for DXIL that reads it from the special
+    /// constants at run time (`mln_hlsl::dynamic_values`).
+    pub variant_constants: Option<[u32; 2]>,
+    /// Spike: whether its vertex stage has an input for each of the
+    /// program's attributes in every variant, as one compiled from HLSL does.
+    pub every_attribute: bool,
+}
+
+/// Spike: how a program with HLSL compiles, as `MLN_SPIKE_HLSL` says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HlslMode {
+    /// From its GLSL through naga (`0`).
+    Naga,
+    /// By DXC, per variant, with the variant's constants as literals
+    /// (`static`): option (a).
+    Static,
+    /// From the DXIL compiled ahead of time, which reads the variant from
+    /// root constants (`dynamic`): option (b).
+    Dynamic,
+}
+
+/// The mode of `program`: by default, the dashed lines compile per variant
+/// and the plain lines read their variant at run time, so that one run of
+/// the tests covers both.
+fn hlsl_mode(program: &Program) -> HlslMode {
+    match std::env::var("MLN_SPIKE_HLSL").as_deref() {
+        Ok("0") => HlslMode::Naga,
+        Ok("static") => HlslMode::Static,
+        Ok("dynamic") => HlslMode::Dynamic,
+        _ if program.name == "LineSDFShader" => HlslMode::Static,
+        _ => HlslMode::Dynamic,
+    }
 }
 
 impl ShaderCompiler {
@@ -53,14 +87,60 @@ impl ShaderCompiler {
     /// The program of `key` with its defines, compiled from `source` once a
     /// process: it doesn't depend on the device, and every renderer compiles
     /// the same.
-    pub fn compile(&self, key: &ShaderKey, source: &'static GlslSource) -> Result<Arc<CompiledProgram>, GpuError> {
+    pub fn compile(&self, key: &ShaderKey) -> Result<Arc<CompiledProgram>, GpuError> {
         static PROGRAMS: Mutex<Option<HashMap<ShaderKey, Arc<CompiledProgram>>>> = Mutex::new(None);
         if let Some(program) = PROGRAMS.lock().get_or_insert_default().get(key) {
             return Ok(Arc::clone(program));
         }
-        let program = Arc::new(self.compile_uncached(key, source)?);
+        let declared = key.program();
+        let program = match declared.sources.hlsl {
+            Some(hlsl) if hlsl_mode(declared) != HlslMode::Naga => self
+                .compile_spike(key, hlsl)
+                .map_err(|error| GpuError::Invalid(format!("{}: {error}", declared.name)))?,
+            _ => {
+                let source = declared
+                    .sources
+                    .glsl
+                    .ok_or_else(|| GpuError::Unsupported(format!("{} has no GLSL", declared.name)))?;
+                self.compile_uncached(key, source)?
+            }
+        };
+        let program = Arc::new(program);
         PROGRAMS.lock().get_or_insert_default().insert(key.clone(), Arc::clone(&program));
         Ok(program)
+    }
+
+    /// Spike: compiles the program of `key` from its HLSL without naga, as
+    /// [`hlsl_mode`] says, with the bindings its program declares.
+    fn compile_spike(&self, key: &ShaderKey, source: &'static HlslSource) -> Result<CompiledProgram, String> {
+        let program = key.program();
+        let resources = mln_hlsl::bindings(key)?
+            .into_iter()
+            .map(|mln_hlsl::Binding { set, binding, size }| ResourceUse { set, binding, size })
+            .collect();
+        let (vertex, fragment, variant_constants) = if hlsl_mode(program) == HlslMode::Dynamic
+            && let Some(dxil) = &source.dxil
+        {
+            let _span = tracing::trace_span!(target: log_target::RENDER, "dxil_load").entered();
+            (dxil.vertex.to_vec(), dxil.fragment.to_vec(), Some(mln_hlsl::dynamic_values(key)?))
+        } else {
+            let compile = |stage| -> Result<Vec<u8>, String> {
+                let text = mln_hlsl::compose(source, program, stage, Target::Dxil, Variant::Static(key))?;
+                let hlsl = hlsl::Hlsl { source: text, entry_point: "main".to_owned(), hlsl_2021: true };
+                self.dxc.compile(stage, &hlsl, self.cache.as_ref()).map_err(|error| format!("{stage:?}: {error}"))
+            };
+            (compile(Stage::Vertex)?, compile(Stage::Fragment)?, None)
+        };
+        Ok(CompiledProgram {
+            name: program.name,
+            program,
+            vertex,
+            fragment,
+            resources,
+            reads_draw_offsets: false,
+            variant_constants,
+            every_attribute: true,
+        })
     }
 
     fn compile_uncached(&self, key: &ShaderKey, source: &'static GlslSource) -> Result<CompiledProgram, GpuError> {
@@ -77,7 +157,7 @@ impl ShaderCompiler {
     /// `entry_point`, to DXIL for shader model 6.0: a host's own shaders, such
     /// as an overlay's, which bind through a root signature of the host's.
     pub fn compile_hlsl(&self, stage: Stage, source: &str, entry_point: &str) -> Result<Vec<u8>, GpuError> {
-        let hlsl = hlsl::Hlsl { source: source.to_owned(), entry_point: entry_point.to_owned() };
+        let hlsl = hlsl::Hlsl { source: source.to_owned(), entry_point: entry_point.to_owned(), hlsl_2021: false };
         self.dxc.compile(stage, &hlsl, self.cache.as_ref()).map_err(GpuError::Invalid)
     }
 
@@ -110,6 +190,15 @@ impl ShaderCompiler {
         };
         let vertex = compile(Stage::Vertex)?;
         let fragment = compile(Stage::Fragment)?;
-        Ok(CompiledProgram { name: program.name, program, vertex, fragment, resources, reads_draw_offsets })
+        Ok(CompiledProgram {
+            name: program.name,
+            program,
+            vertex,
+            fragment,
+            resources,
+            reads_draw_offsets,
+            variant_constants: None,
+            every_attribute: false,
+        })
     }
 }

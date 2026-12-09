@@ -11,7 +11,7 @@ use gpu_allocator::MemoryLocation;
 use gpu_allocator::vulkan::Allocator;
 use mln_gfx::Size;
 use mln_gfx::color_mode::BlendFunction;
-use mln_gfx::gfx_types::DrawModeType;
+use mln_gfx::gfx_types::{AttributeDataType, DrawModeType};
 use mln_gfx::gpu::validation::{
     self, BindingsTags, BufferInfo, GeometryTags, LayoutTags, Lookup, PipelineTags, ShaderBinding, TextureInfo as Info,
     no_pass, open_pass,
@@ -24,6 +24,7 @@ use mln_gfx::gpu::{
 };
 use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::program::Program;
+use mln_gfx::shaders::source::CompiledStages;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{CompareFunction, TextureFilterType, TextureWrapType};
 use mln_gfx::util_hash::HashMap;
@@ -40,7 +41,7 @@ use crate::descriptor_set::{
     build_pipeline_layout,
 };
 use crate::device::Device;
-use crate::{shaders, vk_state};
+use crate::{log_target, shaders, vk_state};
 
 /// The sets each descriptor pool starts with room for.
 const DESCRIPTOR_POOL_SIZE: u32 = 256;
@@ -158,6 +159,9 @@ pub(crate) struct Shader {
     bindings: [Vec<(u32, layout::Resource)>; DescriptorSetType::COUNT],
     /// What its stages read from its bindings.
     reads: Vec<ShaderBinding>,
+    /// Spike: the values of the specialization constants of a shader
+    /// compiled from HLSL ahead of time, which its pipelines set, by id.
+    specialization: Option<Vec<u32>>,
 }
 
 impl Shader {
@@ -174,6 +178,22 @@ impl Shader {
 struct Pipeline {
     pipeline: vk::Pipeline,
     tags: PipelineTags,
+    /// Spike: whether it reads attributes that the draw's variant doesn't
+    /// from [`PLACEHOLDER_VERTEX_BINDING`].
+    placeholder_vertices: bool,
+}
+
+/// Spike: the vertex binding that a pipeline of a shader compiled from HLSL
+/// reads the attributes its variant doesn't from: every input of the
+/// SPIR-V needs one. The placeholder buffer, with a stride of 0.
+const PLACEHOLDER_VERTEX_BINDING: u32 = 15;
+
+/// Spike: whether programs with SPIR-V compiled from HLSL ahead of time
+/// use it, rather than their GLSL through naga: unless
+/// `MLN_SPIKE_HLSL=0`.
+fn uses_hlsl() -> bool {
+    static USES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *USES.get_or_init(|| std::env::var("MLN_SPIKE_HLSL").map_or(true, |value| value != "0"))
 }
 
 /// A resource a descriptor set binds.
@@ -292,6 +312,9 @@ struct OpenPass {
     /// [`Gpu::clear_stencil`] clears.
     has_stencil: bool,
     sets: [vk::DescriptorSet; DescriptorSetType::COUNT],
+    /// Spike: whether the placeholder buffer is bound at
+    /// [`PLACEHOLDER_VERTEX_BINDING`].
+    placeholder_vertices: bool,
 }
 
 impl OpenPass {
@@ -299,6 +322,7 @@ impl OpenPass {
     fn forget_state(&mut self) {
         self.state.forget();
         self.sets = [vk::DescriptorSet::null(); DescriptorSetType::COUNT];
+        self.placeholder_vertices = false;
     }
 }
 
@@ -454,7 +478,9 @@ impl VulkanGpu {
             raw,
             &mut allocator,
             256,
-            vk::BufferUsageFlags::UNIFORM_BUFFER | vk::BufferUsageFlags::STORAGE_BUFFER,
+            vk::BufferUsageFlags::UNIFORM_BUFFER
+                | vk::BufferUsageFlags::STORAGE_BUFFER
+                | vk::BufferUsageFlags::VERTEX_BUFFER,
             MemoryLocation::GpuOnly,
             "Gpu_PlaceholderBuffer",
         )
@@ -988,9 +1014,76 @@ impl VulkanGpu {
         }
     }
 
+    /// Spike: makes the shader of `key` from the SPIR-V that DXC compiled
+    /// ahead of time from its program's HLSL, with the bindings that the
+    /// program declares for the variant.
+    fn load_spirv(&self, key: &ShaderKey, stages: &CompiledStages) -> Result<Shader, GpuError> {
+        let program = key.program();
+        let name = program.name;
+        let invalid = |error: String| GpuError::Invalid(format!("{name}: {error}"));
+        let specialization = mln_hlsl::specialization(key).map_err(invalid)?;
+        let mut bindings: [Vec<(u32, layout::Resource)>; DescriptorSetType::COUNT] = Default::default();
+        let mut reads: Vec<ShaderBinding> = Vec::new();
+        for mln_hlsl::Binding { set, binding, size } in mln_hlsl::bindings(key).map_err(invalid)? {
+            let (kind, resource) = layout::resource_for(program, set, binding)?;
+            let set_bindings = &mut bindings[kind as usize];
+            if !set_bindings.contains(&(binding, resource)) {
+                set_bindings.push((binding, resource));
+            }
+            let shader_binding = match resource {
+                layout::Resource::Buffer(id) => ShaderBinding::Buffer { id, min_size: size },
+                layout::Resource::Texture(slot) | layout::Resource::Sampler(slot) => ShaderBinding::Texture { slot },
+            };
+            ShaderBinding::merge(&mut reads, shader_binding);
+        }
+        for set_bindings in &mut bindings {
+            set_bindings.sort_unstable_by_key(|&(binding, _)| binding);
+        }
+        let mut modules = Vec::with_capacity(2);
+        for code in [stages.vertex, stages.fragment] {
+            let words = ash::util::read_spv(&mut std::io::Cursor::new(code))
+                .map_err(|error| invalid(format!("reading SPIR-V: {error}")));
+            let module = words.and_then(|words| {
+                let create_info = vk::ShaderModuleCreateInfo::default().code(&words);
+                let _span = tracing::trace_span!(target: log_target::RENDER, "vk_shader_module").entered();
+                // SAFETY: the code is a SPIR-V module that DXC wrote and
+                // `tools/hlsl` checked in.
+                unsafe { self.vk().create_shader_module(&create_info, None) }.map_err(vk_error(name))
+            });
+            match module {
+                Ok(module) => modules.push(module),
+                Err(error) => {
+                    // SAFETY: no pipeline is made from them yet.
+                    unsafe {
+                        for &module in &modules {
+                            self.vk().destroy_shader_module(module, None);
+                        }
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        self.device.set_debug_name(modules[0], &format!("{name}.vert"));
+        self.device.set_debug_name(modules[1], &format!("{name}.frag"));
+        Ok(Shader {
+            program,
+            vertex: modules[0],
+            fragment: modules[1],
+            bindings,
+            reads,
+            specialization: Some(specialization),
+        })
+    }
+
     /// Compiles the program of `key`.
     fn compile(&self, key: &ShaderKey) -> Result<Shader, GpuError> {
         let name = key.program().name;
+        if let Some(stages) = key.program().sources.hlsl.and_then(|hlsl| hlsl.spirv.as_ref())
+            && uses_hlsl()
+        {
+            let _span = tracing::trace_span!(target: log_target::RENDER, "spirv_load").entered();
+            return self.load_spirv(key, stages);
+        }
         let source = key.program().sources.glsl.ok_or_else(|| GpuError::Unsupported(format!("{name} has no GLSL")))?;
         let mut defines = String::new();
         for (name, value) in key.define_values() {
@@ -1044,7 +1137,14 @@ impl VulkanGpu {
         }
         self.device.set_debug_name(modules[0], &format!("{name}.vert"));
         self.device.set_debug_name(modules[1], &format!("{name}.frag"));
-        Ok(Shader { program: key.program(), vertex: modules[0], fragment: modules[1], bindings, reads })
+        Ok(Shader {
+            program: key.program(),
+            vertex: modules[0],
+            fragment: modules[1],
+            bindings,
+            reads,
+            specialization: None,
+        })
     }
 
     /// The render pass of `key`, made on first use.
@@ -1163,7 +1263,7 @@ impl VulkanGpu {
         self.render_pass(RenderPassKey { color, depth_stencil })
     }
 
-    fn create_vk_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<vk::Pipeline, GpuError> {
+    fn create_vk_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<(vk::Pipeline, bool), GpuError> {
         let shader = self.shaders.get(desc.shader).ok_or(GpuError::UnknownId("shader"))?;
         let state = &desc.state;
         let mut input_bindings = Vec::with_capacity(desc.vertex_buffers.len());
@@ -1184,6 +1284,37 @@ impl VulkanGpu {
                         .binding(slot as u32)
                         .format(vk_state::format(attribute.format))
                         .offset(attribute.offset),
+                );
+            }
+        }
+        // Spike: SPIR-V compiled from HLSL has every attribute of its
+        // program as an input, which a pipeline must give a binding.
+        let mut placeholder_vertices = false;
+        if shader.specialization.is_some() {
+            for (location, _, attribute) in shader.program.locations() {
+                let location = location as u32;
+                if input_attributes.iter().any(|input| input.location == location) {
+                    continue;
+                }
+                let format = match attribute.format {
+                    AttributeDataType::Float if shader.program.is_property(attribute) => AttributeDataType::Float2,
+                    format => format,
+                };
+                input_attributes.push(
+                    vk::VertexInputAttributeDescription::default()
+                        .location(location)
+                        .binding(PLACEHOLDER_VERTEX_BINDING)
+                        .format(vk_state::format(format))
+                        .offset(0),
+                );
+                placeholder_vertices = true;
+            }
+            if placeholder_vertices {
+                input_bindings.push(
+                    vk::VertexInputBindingDescription::default()
+                        .binding(PLACEHOLDER_VERTEX_BINDING)
+                        .stride(0)
+                        .input_rate(vk::VertexInputRate::VERTEX),
                 );
             }
         }
@@ -1271,7 +1402,14 @@ impl VulkanGpu {
         let dynamic_state = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
 
         let (name, vertex, fragment) = (shader.program.name, shader.vertex, shader.fragment);
-        let shader_stages = [
+        let specialization_values = shader.specialization.clone().unwrap_or_default();
+        let specialization_entries: Vec<vk::SpecializationMapEntry> = (0..specialization_values.len() as u32)
+            .map(|id| vk::SpecializationMapEntry { constant_id: id, offset: id * 4, size: 4 })
+            .collect();
+        let specialization_info = vk::SpecializationInfo::default()
+            .map_entries(&specialization_entries)
+            .data(bytemuck::cast_slice(&specialization_values));
+        let mut shader_stages = [
             vk::PipelineShaderStageCreateInfo::default()
                 .stage(vk::ShaderStageFlags::VERTEX)
                 .module(vertex)
@@ -1281,6 +1419,11 @@ impl VulkanGpu {
                 .module(fragment)
                 .name(c"main"),
         ];
+        if !specialization_values.is_empty() {
+            for stage in &mut shader_stages {
+                *stage = stage.specialization_info(&specialization_info);
+            }
+        }
         let render_pass = self.compatible_render_pass(desc.targets)?;
         let create_info = vk::GraphicsPipelineCreateInfo::default()
             .stages(&shader_stages)
@@ -1300,7 +1443,7 @@ impl VulkanGpu {
             .map_err(|(_, error)| GpuError::Invalid(format!("{name} pipeline: {error}")))?[0];
         self.device.shared.mark_pipeline_cache_dirty();
         self.device.set_debug_name(pipeline, &format!("{name}_pipeline"));
-        Ok(pipeline)
+        Ok((pipeline, placeholder_vertices))
     }
 
     /// Takes a share of the descriptor set of `key`, which live bindings
@@ -2283,10 +2426,11 @@ impl Gpu for VulkanGpu {
     }
 
     fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<PipelineId, GpuError> {
-        let pipeline = self.create_vk_pipeline(desc)?;
+        let (pipeline, placeholder_vertices) = self.create_vk_pipeline(desc)?;
         let layout = self.layout_tags.tag(desc.shader, desc.vertex_buffers);
         let tags = PipelineTags { shader: desc.shader, layout, targets: desc.targets };
-        Ok(self.dependents.insert_pipeline(&mut self.pipelines, desc.shader, Pipeline { pipeline, tags }))
+        let pipeline = Pipeline { pipeline, tags, placeholder_vertices };
+        Ok(self.dependents.insert_pipeline(&mut self.pipelines, desc.shader, pipeline))
     }
 
     fn create_bindings(&mut self, desc: &BindingsDesc<'_>) -> Result<BindingsId, GpuError> {
@@ -2427,6 +2571,7 @@ impl Gpu for VulkanGpu {
                 .and_then(|attachment| self.textures.get(attachment.texture))
                 .is_some_and(|texture| texture.format.has_stencil()),
             sets: [vk::DescriptorSet::null(); DescriptorSetType::COUNT],
+            placeholder_vertices: false,
         });
         Ok(())
     }
@@ -2448,6 +2593,17 @@ impl Gpu for VulkanGpu {
         // layout.
         if open.state.set_pipeline(draw.pipeline) {
             unsafe { device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::GRAPHICS, pipeline.pipeline) };
+        }
+        if pipeline.placeholder_vertices && !open.placeholder_vertices {
+            unsafe {
+                device.cmd_bind_vertex_buffers(
+                    command_buffer,
+                    PLACEHOLDER_VERTEX_BINDING,
+                    &[self.placeholder_buffer.buffer()],
+                    &[0],
+                );
+            }
+            open.placeholder_vertices = true;
         }
         let handles = &bindings.handles[self.windows.current_window()];
         for kind in DescriptorSetType::ALL {

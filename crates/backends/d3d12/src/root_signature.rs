@@ -16,8 +16,8 @@ use windows::Win32::Graphics::Direct3D12::{
     D3D12_ROOT_PARAMETER, D3D12_ROOT_PARAMETER_0, D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
     D3D12_ROOT_PARAMETER_TYPE_CBV, D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE, D3D12_ROOT_PARAMETER_TYPE_SRV,
     D3D12_ROOT_SIGNATURE_DESC, D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT,
-    D3D12_SHADER_VISIBILITY_ALL, D3D12_SHADER_VISIBILITY_PIXEL, D3D12_SHADER_VISIBILITY_VERTEX,
-    D3D12SerializeRootSignature, ID3D12Device, ID3D12RootSignature,
+    D3D12_SHADER_VISIBILITY_ALL, D3D12_SHADER_VISIBILITY_PIXEL, D3D12SerializeRootSignature, ID3D12Device,
+    ID3D12RootSignature,
 };
 
 use crate::heaps::{SAMPLER_HEAP_SIZE, TABLE_SIZE};
@@ -155,7 +155,8 @@ pub(crate) fn create(device: &ID3D12Device) -> Result<ID3D12RootSignature, GpuEr
                 Num32BitValues: SPECIAL_CONSTANTS_VALUES,
             },
         },
-        ShaderVisibility: D3D12_SHADER_VISIBILITY_VERTEX,
+        // Spike: both stages read a program's variant from them.
+        ShaderVisibility: all,
     });
     let desc = D3D12_ROOT_SIGNATURE_DESC {
         NumParameters: parameters.len() as u32,

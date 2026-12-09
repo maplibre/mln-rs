@@ -48,6 +48,10 @@ wgsl = []
 msl = []
 glsl = []
 glsl-es = []
+# Spike: HLSL for Vulkan and D3D12 without naga.
+hlsl = []
+spirv = []
+dxil = []
 
 [lints]
 workspace = true

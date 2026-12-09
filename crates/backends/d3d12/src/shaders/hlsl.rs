@@ -36,8 +36,15 @@ const COMPARISON_SAMPLER_HEAP_SPACE: u8 = SAMPLER_HEAP_SPACE + 1;
 /// The register in `ROOT_CONSTANT_SPACE` of naga's special constants.
 pub(crate) const SPECIAL_CONSTANTS_REGISTER: u32 = 1;
 /// The values of naga's special constants: the first vertex, the first
-/// instance and one more.
-pub(crate) const SPECIAL_CONSTANTS_VALUES: u32 = 3;
+/// instance and one more; then, for the spike, the variant of a program
+/// whose DXIL reads it at run time (`mln_hlsl::dynamic_values`).
+pub(crate) const SPECIAL_CONSTANTS_VALUES: u32 = 5;
+/// The first of the special constants that hold a program's variant.
+pub(crate) const VARIANT_CONSTANTS_OFFSET: u32 = 3;
+const _: () = assert!(ROOT_CONSTANT_SPACE as u32 == mln_hlsl::ROOT_CONSTANT_SPACE);
+const _: () = assert!(SAMPLER_HEAP_SPACE as u32 == mln_hlsl::SAMPLER_HEAP_SPACE);
+const _: () = assert!(SPECIAL_CONSTANTS_REGISTER == mln_hlsl::SPECIAL_CONSTANTS_REGISTER);
+const _: () = assert!(SAMPLER_INDEX_REGISTER == mln_hlsl::SAMPLER_INDEX_REGISTER);
 /// The register in the image set's space of the sampler index buffer: the one
 /// after its textures.
 pub(crate) const SAMPLER_INDEX_REGISTER: u32 = IMAGE_TEXTURE_COUNT as u32;
@@ -92,6 +99,8 @@ pub(crate) struct Hlsl {
     pub(crate) source: String,
     /// The name naga gave the entry point.
     pub(crate) entry_point: String,
+    /// Whether it is HLSL 2021, rather than naga's 2018.
+    pub(crate) hlsl_2021: bool,
 }
 
 /// Writes a parsed stage as HLSL.
@@ -107,5 +116,5 @@ pub(crate) fn write(stage: Stage, module: &Module) -> Result<Hlsl, String> {
         Some(Err(error)) => return Err(format!("{error:?}")),
         None => return Err("no entry point".to_owned()),
     };
-    Ok(Hlsl { source, entry_point })
+    Ok(Hlsl { source, entry_point, hlsl_2021: false })
 }

@@ -127,7 +127,7 @@ impl Dxc {
             profile,
             // naga writes HLSL 2018.
             w!("-HV"),
-            w!("2018"),
+            if hlsl.hlsl_2021 { w!("2021") } else { w!("2018") },
             DXC_ARG_OPTIMIZATION_LEVEL3,
             w!("-no-warnings"),
         ];

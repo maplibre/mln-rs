@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use gpu_allocator::MemoryLocation;
 use mln_gfx::Size;
+use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::gpu::validation::{
     self, BindingsTags, BufferInfo, GeometryTags, LayoutTags, Lookup, PipelineTags, ShaderBinding, TextureInfo,
     no_pass, open_pass,
@@ -64,6 +65,7 @@ use crate::mipmaps::Mipmapper;
 use crate::root_signature::{
     self, ROOT_CONSTANTS, SAMPLER_INDICES, SAMPLER_TABLE, SPECIAL_CONSTANTS, TEXTURE_TABLE, View,
 };
+use crate::shaders::hlsl::VARIANT_CONSTANTS_OFFSET;
 use crate::shaders::{CompiledProgram, ShaderCompiler};
 use crate::{CustomLayerEncoder, CustomLayerPass, Device, conv};
 
@@ -120,8 +122,18 @@ struct Pipeline {
     /// Whether its vertex stage reads the base vertex and the first instance
     /// in the special constants.
     reads_draw_offsets: bool,
+    /// Spike: the variant its DXIL reads from the special constants.
+    variant_constants: Option<[u32; 2]>,
+    /// Spike: whether it reads attributes the draw's variant doesn't from
+    /// [`PLACEHOLDER_VERTEX_SLOT`].
+    placeholder_vertices: bool,
     tags: PipelineTags,
 }
+
+/// Spike: the input slot that a pipeline of a program compiled from HLSL
+/// reads the attributes its variant doesn't from: every input of its vertex
+/// stage needs an element. A buffer of zeros, with a stride of 0.
+const PLACEHOLDER_VERTEX_SLOT: u32 = 31;
 
 /// A buffer that bindings bind: its root parameter and view, the address of
 /// the range in its first window, and the bytes to each next window.
@@ -188,6 +200,11 @@ struct OpenPass {
     /// buffer: geometries of other indices or attributes often share them.
     vertex_buffers: Vec<D3D12_VERTEX_BUFFER_VIEW>,
     index_buffer: Option<D3D12_INDEX_BUFFER_VIEW>,
+    /// Spike: the variant in the special constants.
+    variant_constants: Option<[u32; 2]>,
+    /// Spike: whether the placeholder buffer is bound at
+    /// [`PLACEHOLDER_VERTEX_SLOT`].
+    placeholder_vertices: bool,
 }
 
 impl OpenPass {
@@ -197,6 +214,8 @@ impl OpenPass {
         self.draw_offsets = None;
         self.vertex_buffers.clear();
         self.index_buffer = None;
+        self.variant_constants = None;
+        self.placeholder_vertices = false;
     }
 }
 
@@ -234,6 +253,8 @@ enum Garbage {
 pub struct D3d12Gpu {
     device: Device,
     compiler: ShaderCompiler,
+    /// Spike: the buffer at [`PLACEHOLDER_VERTEX_SLOT`], made on first use.
+    placeholder_vertices: Option<BufferId>,
     caps: Caps,
     fence: ID3D12Fence,
     /// The batch that the work being recorded will be.
@@ -405,6 +426,7 @@ impl D3d12Gpu {
         };
         Ok(D3d12Gpu {
             compiler,
+            placeholder_vertices: None,
             caps,
             fence,
             serial: 1,
@@ -1173,10 +1195,7 @@ impl Gpu for D3d12Gpu {
     }
 
     fn create_shader(&mut self, key: &ShaderKey) -> Result<ShaderId, GpuError> {
-        let declared = key.program();
-        let source =
-            declared.sources.glsl.ok_or_else(|| GpuError::Unsupported(format!("{} has no GLSL", declared.name)))?;
-        let program = self.compiler.compile(key, source)?;
+        let program = self.compiler.compile(key)?;
         let mut reads: Vec<ShaderBinding> = Vec::new();
         let mut buffers = Vec::new();
         let mut textures = Vec::new();
@@ -1211,13 +1230,26 @@ impl Gpu for D3d12Gpu {
             .ok_or_else(|| GpuError::Unsupported(format!("{:?} primitives", desc.state.primitive)))?;
         let key = (shader.key.clone(), desc.vertex_buffers.to_vec(), desc.state, desc.targets);
         let state = self.device.pipeline(key, || create_pipeline_state(&self.device, program, desc, topology_type))?;
+        let placeholder_vertices = program.every_attribute
+            && program.program.locations().any(|(location, _, _)| {
+                !desc
+                    .vertex_buffers
+                    .iter()
+                    .any(|layout| layout.attributes.iter().any(|attribute| attribute.location as usize == location))
+            });
         let layout = self.layout_tags.tag(desc.shader, desc.vertex_buffers);
         let tags = PipelineTags { shader: desc.shader, layout, targets: desc.targets };
         let reads_draw_offsets = program.reads_draw_offsets;
+        let variant_constants = program.variant_constants;
+        if placeholder_vertices && self.placeholder_vertices.is_none() {
+            let desc = BufferDesc { label: "PlaceholderVertices", usage: BufferUsage::Vertex, size: 256 };
+            self.placeholder_vertices = Some(self.create_buffer(&desc)?);
+            self.write_buffer(self.placeholder_vertices.unwrap_or_default(), 0, &[0; 256])?;
+        }
         Ok(self.dependents.insert_pipeline(
             &mut self.pipelines,
             desc.shader,
-            Pipeline { state, topology, reads_draw_offsets, tags },
+            Pipeline { state, topology, reads_draw_offsets, variant_constants, placeholder_vertices, tags },
         ))
     }
 
@@ -1460,6 +1492,8 @@ impl Gpu for D3d12Gpu {
             draw_offsets: None,
             vertex_buffers: Vec::new(),
             index_buffer: None,
+            variant_constants: None,
+            placeholder_vertices: false,
         });
         Ok(())
     }
@@ -1479,6 +1513,29 @@ impl Gpu for D3d12Gpu {
             if open.state.set_pipeline(draw.pipeline) {
                 list.SetPipelineState(&pipeline.state);
                 list.IASetPrimitiveTopology(pipeline.topology);
+            }
+            if let Some(values) = pipeline.variant_constants
+                && open.variant_constants != Some(values)
+            {
+                list.SetGraphicsRoot32BitConstants(
+                    SPECIAL_CONSTANTS,
+                    2,
+                    values.as_ptr().cast(),
+                    VARIANT_CONSTANTS_OFFSET,
+                );
+                open.variant_constants = Some(values);
+            }
+            if pipeline.placeholder_vertices
+                && !open.placeholder_vertices
+                && let Some(buffer) = self.placeholder_vertices.and_then(|id| self.buffers.get(id))
+            {
+                let view = D3D12_VERTEX_BUFFER_VIEW {
+                    BufferLocation: buffer.memory.address(),
+                    SizeInBytes: buffer.size as u32,
+                    StrideInBytes: 0,
+                };
+                list.IASetVertexBuffers(PLACEHOLDER_VERTEX_SLOT, Some(&[view]));
+                open.placeholder_vertices = true;
             }
             if open.state.set_bindings(draw.bindings) {
                 for buffer in &bindings.buffers {
@@ -1817,6 +1874,31 @@ fn create_pipeline_state(
                 AlignedByteOffset: attribute.offset,
                 InputSlotClass: class,
                 InstanceDataStepRate: rate,
+            });
+        }
+    }
+    // Spike: a program compiled from HLSL has an input for each of its
+    // attributes in every variant.
+    if program.every_attribute {
+        for (location, _, attribute) in program.program.locations() {
+            let location = location as u32;
+            if elements.iter().any(|element| element.SemanticIndex == location) {
+                continue;
+            }
+            let format = match attribute.format {
+                AttributeDataType::Float if program.program.is_property(attribute) => AttributeDataType::Float2,
+                format => format,
+            };
+            let format = conv::vertex_format(format)
+                .ok_or_else(|| GpuError::Unsupported(format!("vertex attribute format {format:?}")))?;
+            elements.push(D3D12_INPUT_ELEMENT_DESC {
+                SemanticName: s!("LOC"),
+                SemanticIndex: location,
+                Format: format,
+                InputSlot: PLACEHOLDER_VERTEX_SLOT,
+                AlignedByteOffset: 0,
+                InputSlotClass: D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,
+                InstanceDataStepRate: 0,
             });
         }
     }

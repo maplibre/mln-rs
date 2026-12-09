@@ -210,6 +210,12 @@ run_windows = "cargo doc --no-deps --workspace {{ usage.args | default(value=[])
 description = "Regenerate the C library's bindings (ffi/c/src/generated) and the C plugin adapter's (ffi/plugin-c/src/sys/generated.rs) from its headers"
 run = "cargo run -q -p mln-rs-c-abi-gen"
 
+# Spike: DXC from $DXC, or `dxc` on the path: upstream's release for Linux x64
+# and Windows, or a build of its source elsewhere.
+[tasks."generate:hlsl"]
+description = "Compile the programs' HLSL to the SPIR-V and DXIL checked in beside it (tools/hlsl)"
+run = "cargo run -q -p mln-rs-hlsl-tool"
+
 # From the files of deps.ucd, which it downloads first if `mise deps` hasn't.
 [tasks."generate:unicode-tables"]
 description = "Regenerate mln_engine's Arabic presentation forms and Bidi_Mirroring_Glyph table from the Unicode Character Database"

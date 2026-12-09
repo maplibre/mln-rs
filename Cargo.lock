@@ -2808,6 +2808,7 @@ dependencies = [
  "mln-rs-engine",
  "mln-rs-gfx",
  "mln-rs-glsl",
+ "mln-rs-hlsl",
  "naga",
  "parking_lot",
  "tempfile",
@@ -3041,6 +3042,25 @@ dependencies = [
  "mln-rs-render-test",
  "mln-rs-style",
  "serde_json",
+]
+
+[[package]]
+name = "mln-rs-hlsl"
+version = "0.0.25"
+dependencies = [
+ "mln-rs-gfx",
+ "mln-rs-glsl",
+]
+
+[[package]]
+name = "mln-rs-hlsl-tool"
+version = "0.0.25"
+dependencies = [
+ "mln-rs-builtins",
+ "mln-rs-gfx",
+ "mln-rs-hlsl",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]
@@ -3337,6 +3357,7 @@ dependencies = [
  "mln-rs-engine",
  "mln-rs-gfx",
  "mln-rs-glsl",
+ "mln-rs-hlsl",
  "naga",
  "parking_lot",
  "tempfile",
