@@ -121,7 +121,7 @@ fn create_layout(
     let mut layout = unevaluated.evaluate(&evaluation_parameters);
 
     // Each icon resolves its own `icon-rotation-alignment`, and the
-    // `icon-pitch-alignment` that follows it (`icon_rotates_with_map`).
+    // `icon-pitch-alignment` that follows it (`LabelAlignment::icon`).
     let placement = layout.symbol_placement.clone();
     if *layout.text_rotation_alignment.uniform() == TextRotationAlignmentType::Auto {
         layout.text_rotation_alignment = Evaluated::Constant(if *placement.uniform() == SymbolPlacementType::Point {

@@ -683,16 +683,11 @@ mod tests {
 
     #[test]
     fn hostile_and_degenerate_footprints_never_panic() {
-        let degenerate_cases: &[Vec<Vec<[i16; 2]>>] = &[
-            vec![],
-            vec![vec![]],
-            vec![vec![[0, 0], [10, 0]]],
-            vec![vec![[0, 0], [50, 0], [100, 0]]],
-            vec![vec![[0, 0], [100, 100], [100, 0], [0, 100]]],
-        ];
-        for raw in degenerate_cases {
-            assert!(clean_polygon(raw).is_none());
-        }
+        assert!(clean_polygon(&[]).is_none());
+        assert!(clean_polygon(&[vec![]]).is_none());
+        assert!(clean_polygon(&[vec![[0, 0], [10, 0]]]).is_none());
+        assert!(clean_polygon(&[vec![[0, 0], [50, 0], [100, 0]]]).is_none());
+        assert!(clean_polygon(&[vec![[0, 0], [100, 100], [100, 0], [0, 100]]]).is_none());
 
         let tricky_cases: &[(&str, Vec<Vec<[i16; 2]>>)] = &[
             ("tiny_1x1", vec![rect_ring(10, 10, 11, 11)]),

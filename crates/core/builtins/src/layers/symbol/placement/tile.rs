@@ -292,7 +292,7 @@ impl Placer<'_> {
                         anchor,
                         text_box_scale,
                     }
-                    .screen_shift(ctx.rotate_text_with_map, ctx.pitch_text_with_map, ctx.bearing)
+                    .screen_shift(ctx.text_alignment, ctx.bearing)
                 })
             };
             let mut status = IntersectStatus::default();

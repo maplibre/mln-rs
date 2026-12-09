@@ -41,6 +41,7 @@ use crate::map::snapshot::{CameraBounds, FreeCamera, MapSnapshot, TileSettings};
 use crate::map::style_loader::{LoadEvent, StyleLoader};
 use crate::map::target::AttachedTarget;
 use crate::map::{FeatureState, FeatureStateSelector, MapMode, TerrainOptions};
+use crate::render::events::Repaint;
 use crate::render::update_parameters::HostExpressionEpochs;
 use crate::storage::FileSource;
 #[cfg(not(target_family = "wasm"))]
@@ -49,7 +50,8 @@ use crate::target::SurfaceOverlay;
 use crate::text::glyph::{FontFace, FontFaces};
 use crate::tile_store::TileLodMode;
 use crate::{
-    Registry, RendererEvent, RendererEvents, RenderingStats, UpdateParameters, UpdateReader, UpdateSlot, log_target,
+    Registry, RendererEvent, RendererEvents, RenderingStats, StillImageId, UpdateId, UpdateParameters, UpdateReader,
+    UpdateSlot, log_target,
 };
 
 /// How many times the terrain may move the camera while a still image
@@ -147,10 +149,10 @@ pub struct Map {
     render_failing: bool,
     /// A still image that [`Map::request_still_image`] asked for, until it ends.
     still_image: StillImage,
-    /// Counts the still image requests, so the renderer can tell a new one.
-    still_image_request_id: u64,
+    /// The last still image request, so the renderer can tell a new one.
+    still_image_id: Option<StillImageId>,
     /// The `update_id` of the last update the map made.
-    update_id: u64,
+    update_id: UpdateId,
 
     /// Grows with each change to the map's state.
     generation: u64,
@@ -319,8 +321,8 @@ impl Map {
             repaint_at: None,
             render_failing: false,
             still_image: StillImage::None,
-            still_image_request_id: 0,
-            update_id: 0,
+            still_image_id: None,
+            update_id: UpdateId::default(),
             generation: 1,
             renderer_events,
             events,
@@ -675,24 +677,26 @@ impl Map {
             }
             RendererEvent::RenderFrameFinished {
                 mode,
-                needs_repaint,
-                repaint_at,
+                repaint,
                 placement_changed,
-                still_image_request_id,
+                still_image,
                 update_id,
                 stats,
                 error,
             } => {
-                self.repaint_at = repaint_at.filter(|_| continuous && !needs_repaint);
+                self.repaint_at = match repaint {
+                    Repaint::At(at) if continuous => Some(at),
+                    Repaint::Idle | Repaint::Now | Repaint::At(_) => None,
+                };
                 match error {
-                    Some(error) => self.on_render_failure(*error, still_image_request_id),
+                    Some(error) => self.on_render_failure(*error, still_image),
                     None => self.render_failing = false,
                 }
                 self.on_render_frame_finished(
                     mode,
-                    needs_repaint,
+                    repaint == Repaint::Now,
                     placement_changed,
-                    still_image_request_id,
+                    still_image,
                     update_id,
                     stats,
                 );
@@ -755,13 +759,13 @@ impl Map {
     /// Reports a frame that failed on the GPU, and fails the still image it
     /// was drawn for. A continuous map reports a run of failed frames once,
     /// and draws again after [`RETRY_DELAY`] unless a frame comes sooner.
-    fn on_render_failure(&mut self, error: Error, still_image_request_id: u64) {
+    fn on_render_failure(&mut self, error: Error, still_image: Option<StillImageId>) {
         if self.mode == MapMode::Continuous {
             if std::mem::replace(&mut self.render_failing, true) {
                 return;
             }
             self.repaint_at.get_or_insert(self.transform.clock_now() + RETRY_DELAY);
-        } else if still_image_request_id != 0 && still_image_request_id == self.still_image_request_id {
+        } else if still_image.is_some_and(|still_image| Some(still_image) == self.still_image_id) {
             self.on_resource_error(error.clone());
         }
         self.emit(MapEvent::RenderError(error));
@@ -786,8 +790,8 @@ impl Map {
         mode: crate::RenderMode,
         needs_repaint: bool,
         placement_changed: bool,
-        still_image_request_id: u64,
-        update_id: u64,
+        still_image: Option<StillImageId>,
+        update_id: UpdateId,
         stats: Arc<RenderingStats>,
     ) {
         let fully_loaded = mode == crate::RenderMode::Full;
@@ -818,7 +822,7 @@ impl Map {
                 self.emit(MapEvent::Idle);
             }
         } else if self.renderer_fully_loaded
-            && still_image_request_id == self.still_image_request_id
+            && still_image.is_some_and(|still_image| Some(still_image) == self.still_image_id)
             && self.still_image == StillImage::Pending
         {
             self.still_image = StillImage::Ended(Ok(()));
@@ -868,7 +872,7 @@ impl Map {
         self.transform.set_projection(projection);
         self.follow_terrain();
 
-        self.update_id += 1;
+        self.update_id = self.update_id.next();
         let params = UpdateParameters {
             style_loaded: self.style_loaded(),
             mode: self.mode,
@@ -884,8 +888,7 @@ impl Map {
             feature_states: self.feature_state.shared(),
             file_source: self.file_source.clone(),
             prefetch_zoom_delta: self.tile.prefetch_zoom_delta,
-            still_image_request: self.still_image == StillImage::Pending,
-            still_image_request_id: self.still_image_request_id,
+            still_image: self.pending_still_image(),
             update_id: self.update_id,
             cross_source_collisions: self.cross_source_collisions,
             fade_duration: self.fade_duration,
@@ -982,7 +985,7 @@ impl Map {
             return Err(error.clone());
         }
         self.still_image = StillImage::Pending;
-        self.still_image_request_id += 1;
+        self.still_image_id = Some(StillImageId::after(self.still_image_id));
         self.ground_moves = 0;
         self.on_update();
         Ok(())
@@ -1039,12 +1042,11 @@ impl Map {
         self.still_image == StillImage::Pending
     }
 
-    /// The still image request that waits for a frame, as the
-    /// `still_image_request_id` of the updates that ask for it, or `None`
-    /// once it ended.
+    /// The still image request that waits for a frame, which the updates
+    /// that ask for it carry, or `None` once it ended.
     #[must_use]
-    pub fn pending_still_image(&self) -> Option<u64> {
-        (self.still_image == StillImage::Pending).then_some(self.still_image_request_id)
+    pub fn pending_still_image(&self) -> Option<StillImageId> {
+        self.still_image_id.filter(|_| self.still_image == StillImage::Pending)
     }
 
     /// Triggers a repaint.

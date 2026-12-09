@@ -38,6 +38,7 @@ use crate::layer::tile_input::input::Find;
 use crate::layer::tile_input::{TileData, TileInput};
 use crate::placement::Overlap;
 use crate::query::feature_index::{Hit, QueryRegion};
+use crate::render::events::Repaint;
 use crate::render::paint_parameters::{DrawFrameEpochs, PaintParameters};
 use crate::render::pass::{Pass, Passes};
 use crate::render::shared_targets::SharedTargets;
@@ -388,12 +389,9 @@ pub struct Evaluation {
     /// paint properties (e.g. screen-space line widths, patterns, or
     /// translations).
     pub drapes_by_zoom: bool,
-    /// Whether the layer animates continuously and needs another frame on
-    /// the next vsync (in continuous mode).
-    pub needs_repaint: bool,
-    /// When, without `needs_repaint`, the layer changes next on its own
-    /// (in continuous mode): the map schedules a repaint then.
-    pub repaint_at: Option<Instant>,
+    /// [`Repaint::Now`], or when the layer changes next on its own (in
+    /// continuous mode): [`Repaint::At`], where the map schedules a repaint.
+    pub repaint: Repaint,
     /// Whether the layer draws the shapes the frame's placement tested
     /// ([`LayerFrame::collision_shapes`]): the placement records them
     /// while a layer the frame draws reads them.
@@ -417,8 +415,7 @@ impl Evaluation {
         solid: None,
         drapes_by_bearing: false,
         drapes_by_zoom: false,
-        needs_repaint: false,
-        repaint_at: None,
+        repaint: Repaint::Idle,
         reads_collision_shapes: false,
         reads_backdrop: false,
         blends: false,
@@ -1014,8 +1011,7 @@ impl<L: Layer> Hosted<L> {
             && self.draws.is_started()
             && !self.draws.has_targets()
             && !self.draws.lends_any()
-            && !self.base.evaluation.needs_repaint
-            && self.base.evaluation.repaint_at.is_none()
+            && self.base.evaluation.repaint == Repaint::Idle
             && !self.base.evaluation.reads_collision_shapes;
 
         if self.values.evaluated.render_passes.is_empty() {
@@ -1307,16 +1303,10 @@ pub trait RenderLayer {
         !self.base().passes.is_empty() && self.base().style.base().visibility != VisibilityType::None
     }
 
-    /// Whether the layer's last evaluation asked for another frame on the
-    /// next vsync.
-    fn needs_repaint(&self) -> bool {
-        self.base().evaluation.needs_repaint
-    }
-
-    /// When, without [`needs_repaint`](Self::needs_repaint), the layer's last
-    /// evaluation said it changes next on its own.
-    fn repaint_at(&self) -> Option<Instant> {
-        self.base().evaluation.repaint_at
+    /// What the layer's last evaluation asked for: another frame on the next
+    /// vsync, or when it changes next on its own.
+    fn repaint(&self) -> Repaint {
+        self.base().evaluation.repaint
     }
 
     /// Whether the layer draws at `zoom`. A minimum zoom of 0 is no

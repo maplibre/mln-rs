@@ -18,7 +18,7 @@ use mln_style::time::Instant;
 use mln_style::{Source, Style};
 use parking_lot::Mutex;
 
-use super::{TestRenderer, update_parameters};
+use super::{TestRenderer, still, update_parameters};
 use crate::RegistryBuilder;
 use crate::camera::transform::Transform;
 use crate::camera::{CameraOptions, ConstrainMode};
@@ -31,7 +31,7 @@ use crate::layer::dynamic::{
 use crate::layer::{Evaluation, Hit};
 use crate::map::MapMode;
 use crate::query::feature_index::QueryRegion;
-use crate::render::events::RendererEvent;
+use crate::render::events::{RendererEvent, Repaint};
 use crate::render::update_parameters::UpdateParameters;
 use crate::source::Cover;
 use crate::source::dynamic::{
@@ -68,11 +68,11 @@ impl DynamicLayerInstance for OverlayInstance {
         let now = cx.time_point();
         let mut probe = self.probe.lock();
         probe.evaluate_times.push(now);
-        let needs_repaint = match (now, probe.repaint_until) {
-            (Some(now), Some(until)) => now < until,
-            _ => false,
+        let repaint = match (now, probe.repaint_until) {
+            (Some(now), Some(until)) if now < until => Repaint::Now,
+            _ => Repaint::Idle,
         };
-        Evaluation { needs_repaint, ..Evaluation::TRANSLUCENT }
+        Evaluation { repaint, ..Evaluation::TRANSLUCENT }
     }
 
     fn prepare(&mut self, cx: &mut DynamicPrepareCx<'_, '_>, _tiles: &[DynamicFrameTile<'_>], _out: &mut Draws) {
@@ -251,7 +251,7 @@ fn render_frame(
     transform: &Transform,
     mode: MapMode,
     time_point: Option<Instant>,
-) -> (bool, Option<Instant>) {
+) -> Repaint {
     let params = UpdateParameters {
         time_point,
         fade_duration: Some(Duration::ZERO),
@@ -261,9 +261,9 @@ fn render_frame(
         .frame(&Arc::new(params))
         .into_iter()
         .find_map(|event| match event {
-            RendererEvent::RenderFrameFinished { needs_repaint, repaint_at, error, .. } => {
+            RendererEvent::RenderFrameFinished { repaint, error, .. } => {
                 assert!(error.is_none(), "frame failed: {error:?}");
-                Some((needs_repaint, repaint_at))
+                Some(repaint)
             }
             _ => None,
         })
@@ -360,10 +360,10 @@ fn dynamic_overlay_layer_receives_time_point_and_signals_repaints_through_render
     transform.resize(Size::new(64, 64)).unwrap();
     transform.jump_to(&CameraOptions::default());
 
-    let (repaint_0, _) = render_frame(&mut renderer, &style, &transform, MapMode::Continuous, Some(t0));
-    assert!(repaint_0, "before deadline should request repaint");
-    let (repaint_1, _) = render_frame(&mut renderer, &style, &transform, MapMode::Continuous, Some(until));
-    assert!(!repaint_1, "at deadline should stop requesting repaint");
+    let repaint_0 = render_frame(&mut renderer, &style, &transform, MapMode::Continuous, Some(t0));
+    assert_eq!(repaint_0, Repaint::Now, "before deadline should request repaint");
+    let repaint_1 = render_frame(&mut renderer, &style, &transform, MapMode::Continuous, Some(until));
+    assert_eq!(repaint_1, Repaint::Idle, "at deadline should stop requesting repaint");
 
     let recorded = probe.lock();
     assert_eq!(recorded.evaluate_times, vec![Some(t0), Some(until)]);
@@ -1017,8 +1017,7 @@ fn paint_resources_load_switch_hide_and_retry_on_new_still() {
     let still1 = UpdateParameters {
         fade_duration: Some(Duration::ZERO),
         file_source: Some(Arc::clone(&file_source)),
-        still_image_request: true,
-        still_image_request_id: 1,
+        still_image: Some(still(1)),
         ..update_parameters(Arc::clone(&down_style), transform.view().clone(), MapMode::Static)
     };
     let (rendered, _) = renderer.try_frame(&Arc::new(still1.clone()));
@@ -1031,8 +1030,7 @@ fn paint_resources_load_switch_hide_and_retry_on_new_still() {
     let still2 = UpdateParameters {
         fade_duration: Some(Duration::ZERO),
         file_source: Some(Arc::clone(&file_source)),
-        still_image_request: true,
-        still_image_request_id: 2,
+        still_image: Some(still(2)),
         ..update_parameters(Arc::clone(&down_style), transform.view().clone(), MapMode::Static)
     };
     let (rendered, _) = renderer.try_frame(&Arc::new(still2.clone()));
@@ -1285,33 +1283,29 @@ fn prepare_request_repaint_and_repaint_after_drive_frames() {
     transform.jump_to(&CameraOptions::default());
 
     let t0 = crate::tests::start_time();
-    let (needs_0, at_0) = render_frame(&mut renderer, &style, &transform, MapMode::Continuous, Some(t0));
-    assert!(needs_0, "request_repaint() in prepare must set needs_repaint");
-    assert_eq!(at_0, None);
+    let repaint_0 = render_frame(&mut renderer, &style, &transform, MapMode::Continuous, Some(t0));
+    assert_eq!(repaint_0, Repaint::Now, "request_repaint() in prepare must repaint now");
     assert_eq!(probe.lock().eval_count, 1);
 
     // Switch to delayed repaint from prepare: next frame must re-evaluate (due to previous immediate repaint)
-    // and report repaint_at = Some(t1 + 100ms).
+    // and report At(t1 + 100ms).
     let t1 = t0 + Duration::from_millis(16);
     probe.lock().mode = Mode::After(Duration::from_millis(100));
-    let (needs_1, at_1) = render_frame(&mut renderer, &style, &transform, MapMode::Continuous, Some(t1));
-    assert!(!needs_1);
-    assert_eq!(at_1, Some(t1 + Duration::from_millis(100)));
+    let repaint_1 = render_frame(&mut renderer, &style, &transform, MapMode::Continuous, Some(t1));
+    assert_eq!(repaint_1, Repaint::At(t1 + Duration::from_millis(100)));
     assert_eq!(probe.lock().eval_count, 2);
 
     // Before the deadline: evaluate must NOT run, deadline stays scheduled.
     let t2 = t1 + Duration::from_millis(50);
     probe.lock().mode = Mode::Idle;
-    let (needs_2, at_2) = render_frame(&mut renderer, &style, &transform, MapMode::Continuous, Some(t2));
-    assert!(!needs_2);
-    assert_eq!(at_2, Some(t1 + Duration::from_millis(100)));
+    let repaint_2 = render_frame(&mut renderer, &style, &transform, MapMode::Continuous, Some(t2));
+    assert_eq!(repaint_2, Repaint::At(t1 + Duration::from_millis(100)));
     assert_eq!(probe.lock().eval_count, 2);
 
     // At the deadline: evaluate runs and clears the schedule.
     let t3 = t1 + Duration::from_millis(100);
-    let (needs_3, at_3) = render_frame(&mut renderer, &style, &transform, MapMode::Continuous, Some(t3));
-    assert!(!needs_3);
-    assert_eq!(at_3, None);
+    let repaint_3 = render_frame(&mut renderer, &style, &transform, MapMode::Continuous, Some(t3));
+    assert_eq!(repaint_3, Repaint::Idle);
     assert_eq!(probe.lock().eval_count, 3);
 }
 

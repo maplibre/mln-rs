@@ -181,8 +181,8 @@ impl ClusterQueries for ClusterData {
         self.clusters.children(cluster_id).map_err(|e| Error::not_found(e.to_string()))
     }
 
-    fn leaves(&self, cluster_id: u32, limit: u32, offset: u32) -> Result<Features, Error> {
-        self.clusters.leaves(cluster_id, limit as usize, offset as usize).map_err(|e| Error::not_found(e.to_string()))
+    fn leaves(&self, cluster_id: u32, page: Page) -> Result<Features, Error> {
+        self.clusters.leaves(cluster_id, page).map_err(|e| Error::not_found(e.to_string()))
     }
 
     fn expansion_zoom(&self, cluster_id: u32) -> Result<u8, Error> {
@@ -294,15 +294,22 @@ pub trait GeoJSONData: Send + Sync {
     fn world(&self) -> &WorldMapping;
 }
 
+/// A page of a cluster's leaves: up to `limit` of them after skipping
+/// `offset`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Page {
+    pub limit: u32,
+    pub offset: u32,
+}
+
 /// The clusters of clustered data. A cluster ID the data doesn't have
 /// fails with [`ErrorKind::NotFound`](mln_style::error::ErrorKind).
 pub trait ClusterQueries {
     /// The clusters and points that cluster `cluster_id` splits into at the
     /// next zoom level.
     fn children(&self, cluster_id: u32) -> Result<Features, Error>;
-    /// The points of cluster `cluster_id`: it skips the first `offset`, then
-    /// holds up to `limit`.
-    fn leaves(&self, cluster_id: u32, limit: u32, offset: u32) -> Result<Features, Error>;
+    /// The points of cluster `cluster_id` on `page`.
+    fn leaves(&self, cluster_id: u32, page: Page) -> Result<Features, Error>;
     /// The zoom level at which cluster `cluster_id` splits into two or more
     /// clusters or points.
     fn expansion_zoom(&self, cluster_id: u32) -> Result<u8, Error>;
@@ -616,7 +623,10 @@ fn query_feature_extension(
     let Some(clusters) = geojson_data(source).and_then(|data| data.clusters()) else {
         return Ok(FeatureExtensionValue::default());
     };
-    supercluster_extension(clusters, extension_field, cluster_id as u32, args)
+    let Ok(cluster_id) = u32::try_from(cluster_id) else {
+        return Err(Error::not_found(cluster::Error::NoSuchCluster.to_string()));
+    };
+    supercluster_extension(clusters, extension_field, cluster_id, args)
         .unwrap_or_else(|| Ok(FeatureExtensionValue::default()))
 }
 
@@ -640,11 +650,14 @@ fn supercluster_extension(
         "children" => clusters.children(cluster_id).map(FeatureExtensionValue::FeatureCollection),
         "leaves" => {
             // Offset cannot be set without limit.
-            let (limit, offset) = match args.and_then(|args| Some((uint_property(args, "limit")?, args))) {
-                Some((limit, args)) => (limit as u32, uint_property(args, "offset").map_or(0, |offset| offset as u32)),
-                None => (10, 0),
+            let saturate = |value: u64| u32::try_from(value).unwrap_or(u32::MAX);
+            let page = match args.and_then(|args| Some((uint_property(args, "limit")?, args))) {
+                Some((limit, args)) => {
+                    Page { limit: saturate(limit), offset: uint_property(args, "offset").map_or(0, saturate) }
+                }
+                None => Page { limit: 10, offset: 0 },
             };
-            clusters.leaves(cluster_id, limit, offset).map(FeatureExtensionValue::FeatureCollection)
+            clusters.leaves(cluster_id, page).map(FeatureExtensionValue::FeatureCollection)
         }
         "expansion-zoom" => {
             clusters.expansion_zoom(cluster_id).map(|zoom| FeatureExtensionValue::Value(Value::Uint(u64::from(zoom))))

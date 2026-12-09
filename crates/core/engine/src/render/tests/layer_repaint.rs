@@ -1,6 +1,5 @@
 //! Frame clock propagation to `Layer::evaluate` and `Layer::prepare`, and
-//! continuous / scheduled layer repaint signaling (`Evaluation::needs_repaint`
-//! and `Evaluation::repaint_at`).
+//! continuous / scheduled layer repaint signaling (`Evaluation::repaint`).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,7 +18,7 @@ use crate::camera::{CameraOptions, ConstrainMode};
 use crate::draw::draws::Draws;
 use crate::layer::{EvaluateCx, Evaluation, FrameTile, Layer, LayerValues, NoTiles, PrepareCx};
 use crate::map::MapMode;
-use crate::render::events::RendererEvent;
+use crate::render::events::{RendererEvent, Repaint};
 use crate::render::update_parameters::UpdateParameters;
 
 /// What the test layer's `evaluate` returns next, based on the frame's time.
@@ -28,9 +27,9 @@ enum RepaintPlan {
     /// Default `Evaluation::TRANSLUCENT` with no repaint requested.
     #[default]
     Idle,
-    /// Requests `needs_repaint: true` while `time_point < until`, then stops.
+    /// Requests `Repaint::Now` while `time_point < until`, then stops.
     ContinuousUntil(Instant),
-    /// Requests `repaint_at: Some(at)` while `time_point < at`, then stops.
+    /// Requests `Repaint::At(at)` while `time_point < at`, then stops.
     ScheduledAt(Instant),
     /// Always returns the given `Evaluation`.
     Fixed(Evaluation),
@@ -76,12 +75,12 @@ impl Layer for ProbeLayer {
         match state.plan {
             RepaintPlan::Idle => Evaluation::TRANSLUCENT,
             RepaintPlan::ContinuousUntil(until) => {
-                let needs_repaint = now.is_some_and(|now| now < until);
-                Evaluation { needs_repaint, ..Evaluation::TRANSLUCENT }
+                let repaint = if now.is_some_and(|now| now < until) { Repaint::Now } else { Repaint::Idle };
+                Evaluation { repaint, ..Evaluation::TRANSLUCENT }
             }
             RepaintPlan::ScheduledAt(at) => {
-                let repaint_at = now.filter(|&now| now < at).map(|_| at);
-                Evaluation { repaint_at, ..Evaluation::TRANSLUCENT }
+                let repaint = if now.is_some_and(|now| now < at) { Repaint::At(at) } else { Repaint::Idle };
+                Evaluation { repaint, ..Evaluation::TRANSLUCENT }
             }
             RepaintPlan::Fixed(eval) => eval,
         }
@@ -246,7 +245,7 @@ impl Harness {
         self.style.set_layer_property_json(id, "visibility", json).unwrap();
     }
 
-    fn frame(&mut self, mode: MapMode, time_point: Option<Instant>) -> (bool, Option<Instant>) {
+    fn frame(&mut self, mode: MapMode, time_point: Option<Instant>) -> Repaint {
         let parameters = UpdateParameters {
             time_point,
             fade_duration: Some(Duration::ZERO),
@@ -256,9 +255,9 @@ impl Harness {
             .frame(&Arc::new(parameters))
             .into_iter()
             .find_map(|event| match event {
-                RendererEvent::RenderFrameFinished { needs_repaint, repaint_at, error, .. } => {
+                RendererEvent::RenderFrameFinished { repaint, error, .. } => {
                     assert!(error.is_none(), "frame failed: {error:?}");
-                    Some((needs_repaint, repaint_at))
+                    Some(repaint)
                 }
                 _ => None,
             })
@@ -282,7 +281,7 @@ fn custom_layer_receives_frame_time_point_in_evaluate_and_prepare() {
     harness.frame(MapMode::Continuous, Some(start));
     harness.frame(MapMode::Continuous, Some(t1));
     // Static mode has no frame clock; the layer re-evaluates with `None`.
-    assert_eq!(harness.frame(MapMode::Static, None), (false, None));
+    assert_eq!(harness.frame(MapMode::Static, None), Repaint::Idle);
 
     let state = probe.0.lock();
     assert_eq!(state.evaluate_times, vec![Some(start), Some(t1), None]);
@@ -296,15 +295,15 @@ fn continuous_needs_repaint_drives_frames_until_layer_stops() {
     let end = start + Duration::from_millis(100);
     let probe = harness.add_probe("anim", RepaintPlan::ContinuousUntil(end), VisibilityType::Visible, 0.0, 24.0);
 
-    assert_eq!(harness.frame(MapMode::Continuous, Some(start)), (true, None));
-    assert_eq!(harness.frame(MapMode::Continuous, Some(start + Duration::from_millis(50))), (true, None));
-    assert_eq!(harness.frame(MapMode::Continuous, Some(end)), (false, None));
+    assert_eq!(harness.frame(MapMode::Continuous, Some(start)), Repaint::Now);
+    assert_eq!(harness.frame(MapMode::Continuous, Some(start + Duration::from_millis(50))), Repaint::Now);
+    assert_eq!(harness.frame(MapMode::Continuous, Some(end)), Repaint::Idle);
 
     // Once the layer stops asking for repaints, subsequent frames do not
     // re-evaluate it and the map remains idle.
     let eval_count_at_end = probe.0.lock().evaluate_times.len();
     assert_eq!(eval_count_at_end, 3);
-    assert_eq!(harness.frame(MapMode::Continuous, Some(end + Duration::from_millis(50))), (false, None));
+    assert_eq!(harness.frame(MapMode::Continuous, Some(end + Duration::from_millis(50))), Repaint::Idle);
     assert_eq!(probe.0.lock().evaluate_times.len(), eval_count_at_end);
 }
 
@@ -315,20 +314,20 @@ fn scheduled_repaint_at_waits_until_deadline_then_reevaluates() {
     let due = start + Duration::from_millis(200);
     let probe = harness.add_probe("blink", RepaintPlan::ScheduledAt(due), VisibilityType::Visible, 0.0, 24.0);
 
-    assert_eq!(harness.frame(MapMode::Continuous, Some(start)), (false, Some(due)));
+    assert_eq!(harness.frame(MapMode::Continuous, Some(start)), Repaint::At(due));
     assert_eq!(probe.0.lock().evaluate_times, vec![Some(start)]);
 
-    // An earlier frame before the deadline preserves `repaint_at` without
+    // An earlier frame before the deadline preserves the instant without
     // re-evaluating the layer.
-    assert_eq!(harness.frame(MapMode::Continuous, Some(start + Duration::from_millis(50))), (false, Some(due)));
+    assert_eq!(harness.frame(MapMode::Continuous, Some(start + Duration::from_millis(50))), Repaint::At(due));
     assert_eq!(probe.0.lock().evaluate_times, vec![Some(start)]);
 
-    // At the deadline, the layer re-evaluates and clears `repaint_at`.
-    assert_eq!(harness.frame(MapMode::Continuous, Some(due)), (false, None));
+    // At the deadline, the layer re-evaluates and clears the instant.
+    assert_eq!(harness.frame(MapMode::Continuous, Some(due)), Repaint::Idle);
     assert_eq!(probe.0.lock().evaluate_times, vec![Some(start), Some(due)]);
 
     // Subsequent frames stay idle.
-    assert_eq!(harness.frame(MapMode::Continuous, Some(due + Duration::from_millis(50))), (false, None));
+    assert_eq!(harness.frame(MapMode::Continuous, Some(due + Duration::from_millis(50))), Repaint::Idle);
     assert_eq!(probe.0.lock().evaluate_times, vec![Some(start), Some(due)]);
 }
 
@@ -337,29 +336,29 @@ fn hidden_out_of_zoom_and_static_layers_do_not_request_repaints() {
     let mut harness = Harness::new();
     let start = crate::tests::start_time();
     let due = start + Duration::from_millis(100);
-    let always_repaint = Evaluation { needs_repaint: true, ..Evaluation::TRANSLUCENT };
-    let always_scheduled = Evaluation { repaint_at: Some(due), ..Evaluation::TRANSLUCENT };
+    let always_repaint = Evaluation { repaint: Repaint::Now, ..Evaluation::TRANSLUCENT };
+    let always_scheduled = Evaluation { repaint: Repaint::At(due), ..Evaluation::TRANSLUCENT };
 
     // Hidden layer does not request repaints until made visible.
     harness.add_probe("hidden", RepaintPlan::Fixed(always_repaint), VisibilityType::None, 0.0, 24.0);
-    assert_eq!(harness.frame(MapMode::Continuous, Some(start)), (false, None));
+    assert_eq!(harness.frame(MapMode::Continuous, Some(start)), Repaint::Idle);
 
     harness.set_visibility("hidden", VisibilityType::Visible);
-    assert_eq!(harness.frame(MapMode::Continuous, Some(start)), (true, None));
+    assert_eq!(harness.frame(MapMode::Continuous, Some(start)), Repaint::Now);
     harness.set_visibility("hidden", VisibilityType::None);
-    assert_eq!(harness.frame(MapMode::Continuous, Some(start)), (false, None));
+    assert_eq!(harness.frame(MapMode::Continuous, Some(start)), Repaint::Idle);
 
     // Layer outside its zoom range does not request repaints until in range.
     let ranged = harness.add_probe("ranged", RepaintPlan::Fixed(always_scheduled), VisibilityType::Visible, 5.0, 24.0);
     harness.transform.jump_to(&CameraOptions { zoom: Some(2.0), ..Default::default() });
-    assert_eq!(harness.frame(MapMode::Continuous, Some(start)), (false, None));
+    assert_eq!(harness.frame(MapMode::Continuous, Some(start)), Repaint::Idle);
 
     harness.transform.jump_to(&CameraOptions { zoom: Some(6.0), ..Default::default() });
-    assert_eq!(harness.frame(MapMode::Continuous, Some(start)), (false, Some(due)));
+    assert_eq!(harness.frame(MapMode::Continuous, Some(start)), Repaint::At(due));
 
     // Static mode never requests repaints even for visible layers in range.
     harness.set_visibility("hidden", VisibilityType::Visible);
-    assert_eq!(harness.frame(MapMode::Static, None), (false, None));
+    assert_eq!(harness.frame(MapMode::Static, None), Repaint::Idle);
     assert!(ranged.0.lock().evaluate_times.last().is_some_and(Option::is_none));
 }
 
@@ -371,8 +370,8 @@ fn default_evaluation_leaves_idle_map_without_repaint() {
     harness.style.apply(Edit::AddLayer { layer, before: None }).unwrap();
 
     let start = crate::tests::start_time();
-    assert_eq!(harness.frame(MapMode::Continuous, Some(start)), (false, None));
-    assert_eq!(harness.frame(MapMode::Continuous, Some(start + Duration::from_millis(16))), (false, None));
+    assert_eq!(harness.frame(MapMode::Continuous, Some(start)), Repaint::Idle);
+    assert_eq!(harness.frame(MapMode::Continuous, Some(start + Duration::from_millis(16))), Repaint::Idle);
 }
 
 #[test]

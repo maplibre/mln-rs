@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use ::mln_runtime::{RenderedQueryGeometry, RenderedQueryOptions, SourceQueryOptions};
+use mln_builtins::sources::Page;
 use mln_engine::geo::ScreenCoordinate;
 use mln_style::expression::Functions;
 use mln_style::filter::Filter;
@@ -364,7 +365,9 @@ pub(crate) unsafe extern "C" fn mln_map_get_cluster_features(
                 completion,
                 move |session| match leaves {
                     None => session.cluster_children(source_id, cluster_id),
-                    Some(page) => session.cluster_leaves(source_id, cluster_id, page.limit, page.offset),
+                    Some(page) => {
+                        session.cluster_leaves(source_id, cluster_id, Page { limit: page.limit, offset: page.offset })
+                    }
                 },
                 |features| feature_collection(&features),
             )

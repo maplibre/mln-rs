@@ -14,6 +14,7 @@ use mln_style::tile_id::CanonicalTileID;
 
 use super::SymbolLayout;
 use crate::layers::segments::Indexed;
+use crate::layers::symbol::alignment::Alignment;
 use crate::layers::symbol::anchor::Anchor;
 use crate::layers::symbol::bucket::{
     Buffer, PaintProperties, PlacedSymbol, QuadCorner, SymbolBucket, SymbolBucketState, SymbolBucketStyle,
@@ -111,7 +112,7 @@ impl BucketWriter<'_> {
         if let Some(icon) = &mut symbol.icon {
             let size = self.icon_size.vertex_size_data(feature, self.canonical);
             let buffer = if icon.sdf { &mut self.state.sdf_icon } else { &mut self.state.icon };
-            let map_aligned = icon.rotate_with_map;
+            let map_aligned = icon.rotation == Alignment::Map;
             let mut add = |run_quads: &[SymbolQuad], writing_modes| {
                 let line = PoolRange::extend(&mut buffer.pools.lines, quads.line.iter().copied());
                 let info = run(size, icon_offset, writing_modes, line, PoolRange::default(), map_aligned);
@@ -343,14 +344,10 @@ mod tests {
     #[test]
     fn tile_distances_measure_along_the_line_from_the_anchor() {
         let line = |ys: &[i16]| ys.iter().map(|&y| Point::new(1, y)).collect::<Vec<_>>();
-        for (line, anchor, expected) in [
-            (line(&[1]), Anchor::new(1.0, 1.0, 0.0, Some(0)), vec![0.0]),
-            (line(&[1, 2, 3, 4]), Anchor::new(1.0, 3.0, 0.0, Some(2)), vec![2.0, 1.0, 0.0, 1.0]),
-            (line(&[]), Anchor::new(1.0, 1.0, 0.0, None), vec![]),
-            // An anchor off the line's segments measures nothing.
-            (line(&[1, 2]), Anchor::new(1.0, 1.0, 0.0, Some(5)), vec![0.0, 0.0]),
-        ] {
-            assert_eq!(tile_distances(&line, &anchor), expected, "{anchor:?}");
-        }
+        assert_eq!(tile_distances(&line(&[1]), &Anchor::new(1.0, 1.0, 0.0, Some(0))), [0.0]);
+        assert_eq!(tile_distances(&line(&[1, 2, 3, 4]), &Anchor::new(1.0, 3.0, 0.0, Some(2))), [2.0, 1.0, 0.0, 1.0]);
+        assert_eq!(tile_distances(&line(&[]), &Anchor::new(1.0, 1.0, 0.0, None)), Vec::<f32>::new());
+        // An anchor off the line's segments measures nothing.
+        assert_eq!(tile_distances(&line(&[1, 2]), &Anchor::new(1.0, 1.0, 0.0, Some(5))), [0.0, 0.0]);
     }
 }

@@ -12,6 +12,7 @@ use super::collision::{self, LabelRun, PartCollision, PlacedFeatureResult};
 use super::collision_feature::CollisionFeature;
 use super::context::PlacementContext;
 use super::{JointPlacement, Placer, VariableOffset};
+use crate::layers::symbol::alignment::{Alignment, LabelAlignment};
 use crate::layers::symbol::instance::{IconPart, SymbolInstance, TextPart};
 use crate::layers::symbol::projection::evaluate_size_for_feature;
 
@@ -24,10 +25,10 @@ impl VariableOffset {
 
     /// The shift as a viewport offset, for boxes that aren't projected:
     /// turned with the map where the label turns with it.
-    pub(crate) fn screen_shift(&self, rotate_with_map: bool, pitch_with_map: bool, bearing: f32) -> Vec2 {
+    pub(crate) fn screen_shift(&self, alignment: LabelAlignment, bearing: f32) -> Vec2 {
         let shift = self.layout_shift();
-        if rotate_with_map {
-            Vec2::from_angle(if pitch_with_map { bearing } else { -bearing }).rotate(shift)
+        if alignment.rotation == Alignment::Map {
+            Vec2::from_angle(if alignment.pitch == Alignment::Map { bearing } else { -bearing }).rotate(shift)
         } else {
             shift
         }
@@ -322,7 +323,7 @@ impl Placer<'_> {
                     text_box_scale: text.box_scale,
                 };
                 let shift = offset.layout_shift();
-                let screen_shift = offset.screen_shift(ctx.rotate_text_with_map, ctx.pitch_text_with_map, ctx.bearing);
+                let screen_shift = offset.screen_shift(ctx.text_alignment, ctx.bearing);
                 self.run.text_boxes.clear();
                 if !self.can_place_at_variable_anchor(text_box, anchor, screen_shift, anchors, ctx) {
                     continue;

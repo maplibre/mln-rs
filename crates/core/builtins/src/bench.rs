@@ -132,6 +132,7 @@ pub struct SymbolIndex(CrossTileSymbolIndex);
 #[cfg(test)]
 mod tests {
     use geo_types::{Geometry, LineString, Point};
+    use mln_engine::UpdateId;
     use mln_engine::bench::TileLayout;
     use mln_engine::camera::TransformState;
     use mln_engine::map::{MapMode, TerrainOptions};
@@ -205,9 +206,8 @@ mod tests {
             feature_states: Arc::default(),
             file_source: None,
             prefetch_zoom_delta: 0,
-            still_image_request: false,
-            still_image_request_id: 0,
-            update_id: 0,
+            still_image: None,
+            update_id: UpdateId::default(),
             cross_source_collisions: true,
             fade_duration: None,
             fades: true,

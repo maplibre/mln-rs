@@ -15,7 +15,7 @@ use mln_style::source::SourceData;
 use mln_style::sources::geojson::{GeoJSONOptions, GeoJsonSourceType};
 use mln_style::tile_id::CanonicalTileID;
 
-use super::{GeoJSONData, GeoJsonSource, create_geojson_data_in};
+use super::{GeoJSONData, GeoJsonSource, Page, create_geojson_data_in};
 use crate::registry;
 
 const POINT_AT_45: &str = r#"{"type": "Point", "coordinates": [45, 45]}"#;
@@ -137,7 +137,7 @@ fn geojson_data_returns_a_clusters_children_and_leaves_in_lng_lat_in_a_registere
     let children = clusters.children(id).expect("children");
     assert_eq!(2, children.len());
     assert_at_45(&children);
-    let leaves = clusters.leaves(id, 10, 0).expect("leaves");
+    let leaves = clusters.leaves(id, Page { limit: 10, offset: 0 }).expect("leaves");
     assert_eq!(2, leaves.len());
     assert_at_45(&leaves);
 }

@@ -56,7 +56,7 @@ pub use types::{
     LendPass, LendStage, LightAnchor, LightInfo, MapMode, MetalEncoder, MetalPass, OpenGlEncoder, OpenGlPass,
     OverlapMode, PlacementItemState, PlacementParams, PointI16, ProjectedPoint, ProjectionUbo, ProjectionVariant,
     RasterEncoding, RenderBackend, RenderPass, RenderPasses, SamplerState, ScreenPoint, SharedTargetInfo,
-    StyleImageInfo, TILE_EXTENT, TerrainMode, TextureChannelType, TextureFilter, TextureFormat, TextureWrap,
+    StyleImageInfo, SubLayer, TILE_EXTENT, TerrainMode, TextureChannelType, TextureFilter, TextureFormat, TextureWrap,
     TileChanges, TileId, TileNecessity, TileOrder, TileScheme, TileTimes, TileTransform, Vec2, VertexStreamId,
     ViewInfo, VulkanContextDescriptor, VulkanEncoder, VulkanPass, WebGpuEncoder,
 };

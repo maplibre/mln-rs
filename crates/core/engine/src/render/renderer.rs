@@ -14,14 +14,14 @@ use crate::draw::draws::{DrawGroups, DrawOrder};
 use crate::exec::event_queue::Waker;
 use crate::exec::pool::Pool;
 use crate::render::clip_masks::ClipMasks;
-use crate::render::events::{RenderMode, RendererEvent, RendererEvents};
+use crate::render::events::{RenderMode, RendererEvent, RendererEvents, Repaint};
 use crate::render::frame::Frame;
 use crate::render::frame_projection;
 use crate::render::layer_composite::LayerComposite;
 use crate::render::orchestrator::RenderOrchestrator;
 use crate::render::paint_parameters::{OpenPass, PaintParameters};
 use crate::render::pass::Pass;
-use crate::render::update_parameters::UpdateParameters;
+use crate::render::update_parameters::{StillImageId, UpdateId, UpdateParameters};
 use crate::text::GlyphCache;
 use crate::text::local_fonts::LocalGlyphs;
 use crate::worker::worker_codec::RemoteWorkers;
@@ -102,14 +102,13 @@ pub struct DrawnFrame {
     /// Why the frame failed on the GPU, if it did.
     error: Option<Error>,
     mode: RenderMode,
-    needs_repaint: bool,
-    /// When the frame's placement wants the next frame, if it does.
-    repaint_at: Option<Instant>,
+    /// What the frame's transitions and placement ask for next.
+    repaint: Repaint,
     placement_changed: bool,
-    /// The `still_image_request_id` of a still image's frame, or 0.
-    still_image_request_id: u64,
+    /// The still image request of a still image's frame, or `None`.
+    still_image: Option<StillImageId>,
     /// The `update_id` of the update the frame drew.
-    update_id: u64,
+    update_id: UpdateId,
     started: Instant,
     symbols_started: Instant,
     updated: Instant,
@@ -340,7 +339,7 @@ impl Renderer {
     /// if drawing or handing off failed. For a still image, waits for deferred
     /// drops queued on the renderer's workers before reporting completion.
     pub fn finish_frame(&mut self, gpu: &mut dyn Gpu, frame: DrawnFrame, handoff: Result<Handoff, mln_gfx::Error>) {
-        if frame.still_image_request_id != 0 {
+        if frame.still_image.is_some() {
             self.orchestrator.wait_for_drops();
         }
         self.encoder.finish(gpu, self.events.as_ref(), &mut self.pending_events, frame, handoff);
@@ -641,8 +640,7 @@ impl Encoder {
         // - DRAW UPDATE ---------------------------------------------------
         // The layers' draws of the frame.
         let uploaded = Instant::now();
-        let (prepare_repaint, prepare_repaint_at) =
-            orchestrator.update_layer_draws(gpu, &update_parameters, &mut parameters, &frame);
+        let prepare_repaint = orchestrator.update_layer_draws(gpu, &update_parameters, &mut parameters, &frame);
         let layers_updated = Instant::now();
 
         // What the frame's update and draw update replaced goes before the
@@ -713,28 +711,17 @@ impl Encoder {
         self.timings.layers = layers_updated - uploaded;
         self.timings.upload = (uploaded - start) + (layers_uploaded - layers_updated);
         self.frame_projection = Some(frame_projection);
-        let (drape_repaint, drape_repaint_at) = match orchestrator.terrain().drape_repaint() {
-            crate::render::terrain::DrapeRepaint::None => (false, None),
-            crate::render::terrain::DrapeRepaint::Immediate => (true, None),
-            crate::render::terrain::DrapeRepaint::At(at) => (false, Some(at)),
-        };
-        let repaint_at = [frame.repaint_at, drape_repaint_at, prepare_repaint_at].into_iter().flatten().min();
-        let (mode, needs_repaint) =
-            (if frame.loaded { RenderMode::Full } else { RenderMode::Partial }, frame.needs_repaint);
+        let repaint = frame.repaint.merge(orchestrator.terrain().drape_repaint()).merge(prepare_repaint);
+        let mode = if frame.loaded { RenderMode::Full } else { RenderMode::Partial };
         let (placement_changed, started, symbols_started) =
             (frame.placement_changed, frame.started, frame.symbols_started);
         orchestrator.recycle_tile_projections(frame);
         DrawnFrame {
             mode,
             error,
-            needs_repaint: needs_repaint || drape_repaint || prepare_repaint,
-            repaint_at,
+            repaint,
             placement_changed,
-            still_image_request_id: if update_parameters.still_image_request {
-                update_parameters.still_image_request_id
-            } else {
-                0
-            },
+            still_image: update_parameters.still_image,
             update_id: update_parameters.update_id,
             started,
             symbols_started,
@@ -758,10 +745,9 @@ impl Encoder {
         let DrawnFrame {
             error,
             mode,
-            needs_repaint,
-            repaint_at,
+            repaint,
             placement_changed,
-            still_image_request_id,
+            still_image,
             update_id,
             started,
             symbols_started,
@@ -797,10 +783,9 @@ impl Encoder {
             pending,
             RendererEvent::RenderFrameFinished {
                 mode,
-                needs_repaint,
-                repaint_at,
+                repaint,
                 placement_changed,
-                still_image_request_id,
+                still_image,
                 update_id,
                 stats,
                 error: error.map(Box::new),
