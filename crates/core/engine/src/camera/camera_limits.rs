@@ -69,3 +69,7 @@ impl CameraLimits {
         })
     }
 }
+
+#[cfg(kani)]
+#[path = "camera_limits_proof.rs"]
+mod proofs;

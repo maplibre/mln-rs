@@ -66,8 +66,7 @@ fn normalize_angle(mut angle: f64, anchor_angle: f64) -> f64 {
     let diff = (angle - anchor_angle).abs();
     if (angle - M2PI - anchor_angle).abs() < diff {
         angle -= M2PI;
-    }
-    if (angle + M2PI - anchor_angle).abs() < diff {
+    } else if (angle + M2PI - anchor_angle).abs() < diff {
         angle += M2PI;
     }
 
