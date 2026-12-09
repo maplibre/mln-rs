@@ -232,3 +232,7 @@ mod tests {
         assert_eq!(written, Some((128, vec![1, 2, 3, 4, 0, 0, 0, 0, 5, 6, 7, 8])));
     }
 }
+
+#[cfg(kani)]
+#[path = "windows_proof.rs"]
+mod proofs;
