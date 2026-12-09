@@ -10,6 +10,12 @@
 //! so on a light map the glow and core alone would wash out to white; the soot
 //! darkens the map under each ember so the light has somewhere to go. On a dark
 //! map the soot barely changes anything and the embers glow as pure light.
+//!
+//! Every preset keeps its own layers in the style, and only the selected
+//! preset's are opaque. Switching effects crossfades their `particle-opacity`
+//! rather than transitioning one set of layers between presets: a particle's
+//! position is its velocity times the simulation time, so interpolating speed
+//! or direction would sweep every particle through all the time elapsed.
 
 use mln_particles::LAYER_TYPE;
 use mln_style::bitmap::PremultipliedImage;
@@ -19,16 +25,17 @@ use serde_json::json;
 
 use crate::lab::{Control, ControlValue, HostState, Probe, ProbeCx, ProbeMeta, SegmentOption};
 
-/// One layer id per [`Pass`], bottom to top. Every pass leaves
-/// `particle-seed` at its default, so a preset's layers place the same
-/// particles at the same positions.
-const WEATHER_LAYERS: [&str; 3] = ["lab-weather-particles", "lab-weather-particles-1", "lab-weather-particles-2"];
 const LEAF_IMAGE_ID: &str = "lab-weather-leaf";
 const FROZEN_TIME_S: f64 = 12.5;
+/// How long switching effects takes to fade one out and the next in.
+const FADE_MS: u32 = 600;
 
-/// How one layer of a preset draws its particles.
+/// How one layer of a preset draws its particles. Every pass leaves
+/// `particle-seed` at its default, so a preset's layers place the same
+/// particles at the same positions.
 #[derive(Clone, Copy)]
 struct Pass {
+    id: &'static str,
     color: &'static str,
     opacity: f64,
     layer_blend: &'static str,
@@ -38,7 +45,8 @@ struct Pass {
 
 #[derive(Clone, Copy)]
 struct PresetSpec {
-    /// At most `WEATHER_LAYERS.len()` passes, bottom to top.
+    effect: &'static str,
+    /// The preset's layers, bottom to top.
     passes: &'static [Pass],
     image: &'static str,
     base_elevation: f64,
@@ -53,7 +61,15 @@ struct PresetSpec {
 }
 
 const RAIN: PresetSpec = PresetSpec {
-    passes: &[Pass { color: "rgba(195, 222, 255, 0.72)", opacity: 1.0, layer_blend: "normal", size: 2.2, blur: 0.25 }],
+    effect: "rain",
+    passes: &[Pass {
+        id: "lab-weather-rain",
+        color: "rgba(195, 222, 255, 0.72)",
+        opacity: 1.0,
+        layer_blend: "normal",
+        size: 2.2,
+        blur: 0.25,
+    }],
     image: "",
     base_elevation: -86.0,
     wind_elevation_shift: 28.0,
@@ -67,7 +83,15 @@ const RAIN: PresetSpec = PresetSpec {
 };
 
 const SNOW: PresetSpec = PresetSpec {
-    passes: &[Pass { color: "rgba(248, 252, 255, 0.92)", opacity: 1.0, layer_blend: "normal", size: 5.5, blur: 0.65 }],
+    effect: "snow",
+    passes: &[Pass {
+        id: "lab-weather-snow",
+        color: "rgba(248, 252, 255, 0.92)",
+        opacity: 1.0,
+        layer_blend: "normal",
+        size: 5.5,
+        blur: 0.65,
+    }],
     image: "",
     base_elevation: -84.0,
     wind_elevation_shift: 42.0,
@@ -81,12 +105,34 @@ const SNOW: PresetSpec = PresetSpec {
 };
 
 const EMBERS: PresetSpec = PresetSpec {
+    effect: "embers",
     passes: &[
         // A `particle-blur` of 1 fades from the center out, so the soot and
         // glow have no solid disc or hard rim.
-        Pass { color: "#5a200c", opacity: 0.55, layer_blend: "multiply", size: 12.0, blur: 1.0 },
-        Pass { color: "#ff4a0a", opacity: 0.5, layer_blend: "plus-lighter", size: 9.0, blur: 1.0 },
-        Pass { color: "#ffd48a", opacity: 1.0, layer_blend: "plus-lighter", size: 2.5, blur: 0.6 },
+        Pass {
+            id: "lab-weather-embers-soot",
+            color: "#5a200c",
+            opacity: 0.55,
+            layer_blend: "multiply",
+            size: 12.0,
+            blur: 1.0,
+        },
+        Pass {
+            id: "lab-weather-embers-glow",
+            color: "#ff4a0a",
+            opacity: 0.5,
+            layer_blend: "plus-lighter",
+            size: 9.0,
+            blur: 1.0,
+        },
+        Pass {
+            id: "lab-weather-embers-core",
+            color: "#ffd48a",
+            opacity: 1.0,
+            layer_blend: "plus-lighter",
+            size: 2.5,
+            blur: 0.6,
+        },
     ],
     image: "",
     base_elevation: 72.0,
@@ -101,7 +147,15 @@ const EMBERS: PresetSpec = PresetSpec {
 };
 
 const LEAVES: PresetSpec = PresetSpec {
-    passes: &[Pass { color: "#e06a2b", opacity: 0.92, layer_blend: "normal", size: 14.0, blur: 0.0 }],
+    effect: "leaves",
+    passes: &[Pass {
+        id: "lab-weather-leaves",
+        color: "#e06a2b",
+        opacity: 0.92,
+        layer_blend: "normal",
+        size: 14.0,
+        blur: 0.0,
+    }],
     image: LEAF_IMAGE_ID,
     base_elevation: -70.0,
     wind_elevation_shift: 42.0,
@@ -114,14 +168,13 @@ const LEAVES: PresetSpec = PresetSpec {
     spin: 135.0,
 };
 
-const _: () = {
-    let presets = [RAIN, SNOW, EMBERS, LEAVES];
-    let mut i = 0;
-    while i < presets.len() {
-        assert!(!presets[i].passes.is_empty() && presets[i].passes.len() <= WEATHER_LAYERS.len());
-        i += 1;
-    }
-};
+/// Every preset, in the order their layers stack.
+const PRESETS: [PresetSpec; 4] = [RAIN, SNOW, EMBERS, LEAVES];
+
+/// Every preset's layer ids.
+fn layer_ids() -> impl Iterator<Item = &'static str> {
+    PRESETS.iter().flat_map(|preset| preset.passes).map(|pass| pass.id)
+}
 
 /// Generates a crisp 32×32 analytical SDF silhouette of a pointed leaf with a
 /// short stem, using MapLibre's `0.75` SDF contour convention.
@@ -150,7 +203,7 @@ fn leaf_sdf_image() -> StyleImage {
 }
 
 pub(crate) struct WeatherProbe {
-    pub(crate) effect: String,
+    effect: String,
     intensity: f64,
     wind_dir: f64,
     wind: f64,
@@ -164,63 +217,56 @@ impl Default for WeatherProbe {
 }
 
 impl WeatherProbe {
-    fn spec(&self) -> PresetSpec {
-        match self.effect.as_str() {
-            "snow" => SNOW,
-            "embers" => EMBERS,
-            "leaves" => LEAVES,
-            _ => RAIN,
-        }
-    }
-
     fn wind_factor(&self) -> f64 {
         (self.wind / 100.0).clamp(0.0, 1.0)
     }
 
-    fn elevation(&self) -> f64 {
-        let s = self.spec();
+    fn elevation(&self, s: &PresetSpec) -> f64 {
         (s.base_elevation + s.wind_elevation_shift * self.wind_factor()).clamp(-90.0, 90.0)
     }
 
-    fn speed(&self) -> f64 {
-        let s = self.spec();
+    fn speed(&self, s: &PresetSpec) -> f64 {
         s.base_speed + s.wind_speed_boost * self.wind_factor()
     }
 
-    fn turbulence(&self) -> f64 {
-        let s = self.spec();
+    fn turbulence(&self, s: &PresetSpec) -> f64 {
         s.base_turbulence + s.wind_turbulence_boost * self.wind_factor()
+    }
+
+    /// The opacity `pass` of `preset` draws at: its own while `preset` is the
+    /// selected effect, otherwise `0`, which also stops its draws.
+    fn opacity(&self, preset: &PresetSpec, pass: &Pass) -> f64 {
+        if preset.effect == self.effect { pass.opacity } else { 0.0 }
     }
 
     fn time_value(&self) -> f64 {
         if self.frozen { FROZEN_TIME_S } else { -1.0 }
     }
 
-    /// The current preset's layers, bottom to top.
+    /// Every preset's layers, bottom to top.
     pub(crate) fn layers_json(&self) -> Vec<String> {
-        let s = self.spec();
-        WEATHER_LAYERS.iter().zip(s.passes).map(|(id, pass)| self.layer_json(id, pass)).collect()
+        PRESETS.iter().flat_map(|s| s.passes.iter().map(move |pass| self.layer_json(s, pass))).collect()
     }
 
-    fn layer_json(&self, id: &str, pass: &Pass) -> String {
-        let s = self.spec();
+    fn layer_json(&self, s: &PresetSpec, pass: &Pass) -> String {
         json!({
-            "id": id,
+            "id": pass.id,
             "type": LAYER_TYPE,
             "paint": {
                 "particle-density": self.intensity,
                 "particle-color": pass.color,
-                "particle-opacity": pass.opacity,
+                "particle-opacity": self.opacity(s, pass),
+                "particle-opacity-transition": { "duration": FADE_MS, "delay": 0 },
                 "particle-layer-blend": pass.layer_blend,
                 "particle-size": pass.size,
                 "particle-blur": pass.blur,
                 "particle-image": s.image,
                 "particle-direction": self.wind_dir,
-                "particle-elevation": self.elevation(),
+                "particle-elevation": self.elevation(s),
                 "particle-spread": s.spread,
-                "particle-speed": self.speed(),
+                "particle-speed": self.speed(s),
                 "particle-stretch": s.stretch,
-                "particle-turbulence": self.turbulence(),
+                "particle-turbulence": self.turbulence(s),
                 "particle-spin": s.spin,
                 "particle-time": self.time_value(),
             }
@@ -237,15 +283,35 @@ impl WeatherProbe {
     }
 
     fn remove_layers(cx: &mut ProbeCx<'_>) {
-        for id in WEATHER_LAYERS {
+        for id in layer_ids() {
             cx.remove_layer(id);
         }
     }
 
-    /// Sets a property that every pass of the current preset shares.
-    fn set_all(&self, cx: &mut ProbeCx<'_>, property: &str, value_json: &str) {
-        for id in &WEATHER_LAYERS[..self.spec().passes.len()] {
+    /// Sets a property to the same value on every preset's layers, so a hidden
+    /// preset is current when it fades in.
+    fn set_all(cx: &mut ProbeCx<'_>, property: &str, value_json: &str) {
+        for id in layer_ids() {
             cx.set_layer_property(id, property, value_json);
+        }
+    }
+
+    /// Sets a property to a per-preset value on each preset's layers.
+    fn set_each(cx: &mut ProbeCx<'_>, property: &str, value: impl Fn(&PresetSpec) -> f64) {
+        for preset in &PRESETS {
+            let value_json = format!("{:.1}", value(preset));
+            for pass in preset.passes {
+                cx.set_layer_property(pass.id, property, &value_json);
+            }
+        }
+    }
+
+    /// Fades the selected preset's layers in and every other preset's out.
+    fn show_selected(&self, cx: &mut ProbeCx<'_>) {
+        for preset in &PRESETS {
+            for pass in preset.passes {
+                cx.set_layer_property(pass.id, "particle-opacity", &format!("{:.2}", self.opacity(preset, pass)));
+            }
         }
     }
 }
@@ -297,25 +363,25 @@ impl Probe for WeatherProbe {
         match (id, value) {
             ("effect", ControlValue::String(v)) => {
                 self.effect = v;
-                self.attach(cx);
+                self.show_selected(cx);
             }
             ("intensity", ControlValue::Number(n)) => {
                 self.intensity = n.clamp(0.0, 24.0);
-                self.set_all(cx, "particle-density", &format!("{:.2}", self.intensity));
+                Self::set_all(cx, "particle-density", &format!("{:.2}", self.intensity));
             }
             ("wind_dir", ControlValue::Number(n)) => {
                 self.wind_dir = n.clamp(0.0, 360.0);
-                self.set_all(cx, "particle-direction", &format!("{:.1}", self.wind_dir));
+                Self::set_all(cx, "particle-direction", &format!("{:.1}", self.wind_dir));
             }
             ("wind", ControlValue::Number(n)) => {
                 self.wind = n.clamp(0.0, 100.0);
-                self.set_all(cx, "particle-elevation", &format!("{:.1}", self.elevation()));
-                self.set_all(cx, "particle-speed", &format!("{:.1}", self.speed()));
-                self.set_all(cx, "particle-turbulence", &format!("{:.1}", self.turbulence()));
+                Self::set_each(cx, "particle-elevation", |s| self.elevation(s));
+                Self::set_each(cx, "particle-speed", |s| self.speed(s));
+                Self::set_each(cx, "particle-turbulence", |s| self.turbulence(s));
             }
             ("frozen", ControlValue::Bool(b)) => {
                 self.frozen = b;
-                self.set_all(cx, "particle-time", &format!("{:.1}", self.time_value()));
+                Self::set_all(cx, "particle-time", &format!("{:.1}", self.time_value()));
             }
             _ => {}
         }
