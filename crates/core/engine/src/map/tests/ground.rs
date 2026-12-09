@@ -14,7 +14,7 @@ use crate::camera::{AnimationOptions, BoundOptions, CameraOptions, CameraUpdate,
 use crate::exec::queue::Queue;
 use crate::map::{Map, MapEvent, MapMode, MapOptions};
 use crate::storage::stub_file_source::{ResponseType, StubFileSource};
-use crate::{RenderMode, RendererEvent};
+use crate::{RenderMode, RendererEvent, Repaint};
 
 pub(super) const STYLE: &str = r#"{
     "version": 8,
@@ -184,8 +184,7 @@ fn latest_update(map: &Map) -> u64 {
 fn frame(mode: RenderMode, still_image_request_id: u64, update_id: u64) -> RendererEvent {
     RendererEvent::RenderFrameFinished {
         mode,
-        needs_repaint: false,
-        repaint_at: None,
+        repaint: Repaint::Idle,
         placement_changed: false,
         still_image_request_id,
         update_id,

@@ -21,6 +21,7 @@ use super::{RenderOrchestrator, SourceContents, layer_source_id};
 use crate::layer::layer_drawing::ChangedBuckets;
 use crate::layer::render_layer::{FrameSourceTiles, LayerUpdateParameters, RenderLayer};
 use crate::map::MapMode;
+use crate::render::events::Repaint;
 use crate::render::frame::Frame;
 use crate::render::update_parameters::{HostExpressionEpochs, UpdateParameters};
 use crate::source::render_source::{self, RenderSource, RenderTileParameters, TileOrder};
@@ -481,8 +482,11 @@ impl RenderOrchestrator {
             }
 
             let repaint_due = is_visible_at(layer.as_ref(), zoom)
-                && (layer.needs_repaint()
-                    || layer.repaint_at().is_some_and(|at| clock.evaluation.now.is_none_or(|now| now >= at)));
+                && match layer.repaint() {
+                    Repaint::Now => true,
+                    Repaint::At(at) => clock.evaluation.now.is_none_or(|now| now >= at),
+                    Repaint::Idle => false,
+                };
 
             if layer_added_or_changed
                 || zoom_changed_and_matters
@@ -715,12 +719,11 @@ impl RenderOrchestrator {
         frame.placement_changed = placed.changed;
         frame.symbol_fade_change = placed.fade;
         if update_parameters.mode == MapMode::Continuous {
-            let layer_repaint_at = self.layer_repaint_at();
-            frame.repaint_at = match (placed.repaint_at, layer_repaint_at) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
+            frame.repaint = if self.has_transitions(update_parameters.time_point) {
+                Repaint::Now
+            } else {
+                placed.repaint_at.map_or(Repaint::Idle, Repaint::At).merge(self.layer_repaint())
             };
-            frame.needs_repaint = self.has_transitions(update_parameters.time_point);
         }
         placed.changed
     }
@@ -728,13 +731,14 @@ impl RenderOrchestrator {
     /// The earliest scheduled repaint requested by a visible layer at the
     /// current zoom whose last evaluation didn't already ask for an immediate
     /// repaint.
-    fn layer_repaint_at(&self) -> Option<Instant> {
+    fn layer_repaint(&self) -> Repaint {
         let zoom = self.zoom_history.last_zoom;
         self.layers
             .iter()
-            .filter(|layer| is_visible_at(layer.as_ref(), zoom) && !layer.needs_repaint())
-            .filter_map(|layer| layer.repaint_at())
-            .min()
+            .filter(|layer| is_visible_at(layer.as_ref(), zoom))
+            .map(|layer| layer.repaint())
+            .filter(|repaint| matches!(repaint, Repaint::At(_)))
+            .fold(Repaint::Idle, Repaint::merge)
     }
 
     pub(crate) fn has_transitions(&self, time_point: Option<Instant>) -> bool {
@@ -747,11 +751,9 @@ impl RenderOrchestrator {
         }
 
         let zoom = self.zoom_history.last_zoom;
-        if self
-            .layers
-            .iter()
-            .any(|layer| layer.has_transition() || (is_visible_at(layer.as_ref(), zoom) && layer.needs_repaint()))
-        {
+        if self.layers.iter().any(|layer| {
+            layer.has_transition() || (is_visible_at(layer.as_ref(), zoom) && layer.repaint() == Repaint::Now)
+        }) {
             return true;
         }
 

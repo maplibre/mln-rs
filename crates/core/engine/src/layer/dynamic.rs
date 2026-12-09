@@ -70,6 +70,7 @@ use crate::layer::tile_input::RasterTile;
 use crate::layer::tile_layout::{Built, Resolved};
 use crate::map::MapMode;
 use crate::query::feature_index::{FeatureIndexBuilder, Hit, QueryRegion};
+use crate::render::events::Repaint;
 use crate::render::paint_parameters::PaintParameters;
 use crate::render::pass::{Pass, Passes};
 use crate::render::shared_targets::SharedTargets;
@@ -773,7 +774,7 @@ impl DynamicPrepareCx<'_, '_> {
 
     /// Requests another frame on the next vsync (in continuous mode).
     pub fn request_repaint(&mut self) {
-        self.base.evaluation.needs_repaint = true;
+        self.base.evaluation.repaint = Repaint::Now;
     }
 
     /// Requests another frame after `delay` from the current frame's time point
@@ -789,10 +790,7 @@ impl DynamicPrepareCx<'_, '_> {
         let Some(at) = now.checked_add(delay) else {
             return;
         };
-        self.base.evaluation.repaint_at = match self.base.evaluation.repaint_at {
-            Some(prev) => Some(prev.min(at)),
-            None => Some(at),
-        };
+        self.base.evaluation.repaint = self.base.evaluation.repaint.merge(Repaint::At(at));
     }
 
     #[must_use]

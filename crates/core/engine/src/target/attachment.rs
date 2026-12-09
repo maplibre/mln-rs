@@ -23,7 +23,7 @@ use crate::text::GlyphCache;
 use crate::text::font_face_engine::FontFaceEngine;
 use crate::text::local_fonts::LocalGlyphs;
 use crate::tile::feature::Feature;
-use crate::{Registry, Renderer, RendererEvent, RendererEvents, Update};
+use crate::{Registry, Renderer, RendererEvent, RendererEvents, Repaint, Update};
 
 /// Converts logical `size` at `scale_factor` to physical pixels.
 pub fn physical_size(size: Size, scale_factor: f64) -> Result<Size, Error> {
@@ -598,9 +598,7 @@ impl TargetAttachment {
 
         self.rendered_update = update.generation;
         let report = events.iter().rev().find_map(|event| match event {
-            RendererEvent::RenderFrameFinished { mode, needs_repaint, repaint_at, .. } => {
-                Some((*mode, *needs_repaint || repaint_at.is_some()))
-            }
+            RendererEvent::RenderFrameFinished { mode, repaint, .. } => Some((*mode, *repaint != Repaint::Idle)),
             _ => None,
         });
 
@@ -831,13 +829,12 @@ mod tests {
     use mln_style::error::Error;
 
     use super::{StillOutcome, disown_still};
-    use crate::{RenderMode, RendererEvent};
+    use crate::{RenderMode, RendererEvent, Repaint};
 
     fn still_ended(failed: bool, outcome: StillOutcome) -> u64 {
         let mut events = [RendererEvent::RenderFrameFinished {
             mode: RenderMode::Full,
-            needs_repaint: false,
-            repaint_at: None,
+            repaint: Repaint::Idle,
             placement_changed: false,
             still_image_request_id: 7,
             update_id: 0,

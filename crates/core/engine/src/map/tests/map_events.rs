@@ -13,13 +13,13 @@ use mln_style::geo::LatLng;
 use mln_style::size::Size;
 use mln_style::time::Instant;
 
-use crate::RendererEvent;
 use crate::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode};
 use crate::exec::queue::Queue;
 use crate::map::options::UnusedStyleImagePolicy;
 use crate::map::{CameraChange, CameraChangeMode, CameraChangeSource, Map, MapEvent, MapMode, MapOptions};
 use crate::storage::stub_file_source::{ResponseType, StubFileSource};
 use crate::storage::{Kind, Response};
+use crate::{RendererEvent, Repaint};
 
 fn map(options: MapOptions, run_loop: &Queue<()>) -> Map {
     super::test_map(StubFileSource::on_queue(run_loop, ResponseType::Asynchronous), options)
@@ -39,8 +39,7 @@ fn latest_update(map: &Map) -> u64 {
 fn full_frame(map: &Map) -> RendererEvent {
     RendererEvent::RenderFrameFinished {
         mode: crate::RenderMode::Full,
-        needs_repaint: false,
-        repaint_at: None,
+        repaint: Repaint::Idle,
         placement_changed: false,
         still_image_request_id: 0,
         update_id: latest_update(map),
@@ -209,10 +208,9 @@ fn a_frame_waiting_for_a_placement_asks_for_no_update_until_then() {
     map.load_style_json(STYLE);
     map.process_events();
     map.drain_events();
-    let frame = |map: &Map, repaint_at| RendererEvent::RenderFrameFinished {
+    let frame = |map: &Map, repaint| RendererEvent::RenderFrameFinished {
         mode: crate::RenderMode::Full,
-        needs_repaint: false,
-        repaint_at,
+        repaint,
         placement_changed: false,
         still_image_request_id: 0,
         update_id: latest_update(map),
@@ -232,7 +230,7 @@ fn a_frame_waiting_for_a_placement_asks_for_no_update_until_then() {
     map.set_frame_time(Some(now.checked_sub(Duration::from_millis(20)).unwrap()));
     let at = now.checked_sub(Duration::from_millis(10)).unwrap();
     let updates = map.update_generation();
-    report(&map, frame(&map, Some(at)));
+    report(&map, frame(&map, Repaint::At(at)));
     map.process_events();
     assert_eq!(map.update_generation(), updates, "no update until the owner repaints");
     assert_eq!(map.repaint_at(), Some(at));
@@ -242,7 +240,7 @@ fn a_frame_waiting_for_a_placement_asks_for_no_update_until_then() {
     assert_eq!(map.repaint_at(), None);
     let update = map.update_reader().latest().expect("an update");
     assert!(update.parameters.time_point >= Some(at), "the repaint shows the map at its time");
-    report(&map, frame(&map, None));
+    report(&map, frame(&map, Repaint::Idle));
     map.process_events();
     assert_eq!(finished(&mut map), (Some(true), true));
 }
@@ -262,8 +260,7 @@ fn a_held_clock_brings_the_next_change_once_it_passes_it() {
     map.frame_clock().hold(Some(held));
     let frame = |map: &Map| RendererEvent::RenderFrameFinished {
         mode: crate::RenderMode::Full,
-        needs_repaint: false,
-        repaint_at: Some(at),
+        repaint: Repaint::At(at),
         placement_changed: false,
         still_image_request_id: 0,
         update_id: latest_update(map),
@@ -417,8 +414,7 @@ fn a_still_image_completes_with_a_full_frame() {
     let stats = Arc::default();
     let frame = |mode, still_image_request_id| RendererEvent::RenderFrameFinished {
         mode,
-        needs_repaint: false,
-        repaint_at: None,
+        repaint: Repaint::Idle,
         placement_changed: false,
         still_image_request_id,
         update_id: 0,
@@ -475,8 +471,7 @@ fn a_continuous_map_goes_idle_once_on_the_frame_of_its_last_update() {
 fn failed_frame(map: &Map, still_image_request_id: u64, message: Option<&str>) -> RendererEvent {
     RendererEvent::RenderFrameFinished {
         mode: crate::RenderMode::Full,
-        needs_repaint: false,
-        repaint_at: None,
+        repaint: Repaint::Idle,
         placement_changed: false,
         still_image_request_id,
         update_id: latest_update(map),

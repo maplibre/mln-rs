@@ -56,7 +56,7 @@ use std::sync::Arc;
 pub(crate) use cover::{ElevationRanges, TerrainCover};
 #[cfg(test)]
 pub(crate) use cover::{REMEMBERED_RANGES, TerrainTile};
-pub(crate) use drapes::{DrapeRepaint, Drapes};
+pub(crate) use drapes::Drapes;
 pub use elevation::{TerrainElevation, TileGround};
 pub(crate) use fog::terrain_fog;
 pub use ground::{FrameGround, GroundHeights, StandingDraw, height_binding, point_center};
@@ -72,7 +72,7 @@ use crate::draw::context::Context;
 use crate::draw::store::Texture;
 use crate::layer::layer_drawing::ChangedBuckets;
 use crate::map::{MapMode, TerrainSkirtLength};
-use crate::render::events::RendererEvent;
+use crate::render::events::{RendererEvent, Repaint};
 use crate::render::paint_parameters::PaintParameters;
 use crate::render::terrain::cover::dem_contents;
 use crate::render::terrain::dem_textures::DemTextures;
@@ -406,7 +406,7 @@ impl RenderTerrain {
     }
 
     /// Follow-up repaint needed for any deferred drapes from the last frame.
-    pub(crate) fn drape_repaint(&self) -> DrapeRepaint {
+    pub(crate) fn drape_repaint(&self) -> Repaint {
         self.drapes.repaint()
     }
 

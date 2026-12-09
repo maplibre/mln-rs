@@ -41,6 +41,7 @@ use crate::map::snapshot::{CameraBounds, FreeCamera, MapSnapshot, TileSettings};
 use crate::map::style_loader::{LoadEvent, StyleLoader};
 use crate::map::target::AttachedTarget;
 use crate::map::{FeatureState, FeatureStateSelector, MapMode, TerrainOptions};
+use crate::render::events::Repaint;
 use crate::render::update_parameters::HostExpressionEpochs;
 use crate::storage::FileSource;
 #[cfg(not(target_family = "wasm"))]
@@ -675,22 +676,24 @@ impl Map {
             }
             RendererEvent::RenderFrameFinished {
                 mode,
-                needs_repaint,
-                repaint_at,
+                repaint,
                 placement_changed,
                 still_image_request_id,
                 update_id,
                 stats,
                 error,
             } => {
-                self.repaint_at = repaint_at.filter(|_| continuous && !needs_repaint);
+                self.repaint_at = match repaint {
+                    Repaint::At(at) if continuous => Some(at),
+                    Repaint::Idle | Repaint::Now | Repaint::At(_) => None,
+                };
                 match error {
                     Some(error) => self.on_render_failure(*error, still_image_request_id),
                     None => self.render_failing = false,
                 }
                 self.on_render_frame_finished(
                     mode,
-                    needs_repaint,
+                    repaint == Repaint::Now,
                     placement_changed,
                     still_image_request_id,
                     update_id,
