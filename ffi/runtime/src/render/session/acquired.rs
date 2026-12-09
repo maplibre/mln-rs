@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use mln_engine::target::FrameResult;
+use mln_engine::target::{FrameResult, PublishedFrame};
 use mln_style::error::Error;
 
 use super::RenderSessionState;
-use super::shared::{Published, SessionShared, with_unlocked_wakes};
+use super::shared::{SessionShared, with_unlocked_wakes};
 #[cfg(not(target_family = "wasm"))]
 use crate::render::target::Driver;
 use crate::render::target::{ConsumerSync, FrameTexture, GpuSync, SyncKind};
@@ -16,7 +16,7 @@ use crate::render::worker::{self, SessionSink};
 pub struct AcquiredFrame {
     pub(super) shared: Arc<SessionShared>,
     pub(super) slot: usize,
-    pub(super) frame: Published,
+    pub(super) frame: PublishedFrame,
     pub(super) done: bool,
 }
 
@@ -180,24 +180,14 @@ fn give_back(shared: &Arc<SessionShared>, slot: usize, consumer: Option<Consumer
             RenderSessionState::Attaching | RenderSessionState::Attached | RenderSessionState::Detaching
         );
         if !live {
-            if let Some(entry) = state.ring.get_mut(slot) {
-                entry.acquired = false;
-                // The host's GPU may still read a texture whose wait never
-                // ran.
-                entry.quarantined |=
-                    consumer.as_ref().is_none_or(|consumer| consumer.sync.kind != SyncKind::CpuComplete);
-            }
+            state.ring.complete_release(slot, consumer.as_ref().map(|consumer| consumer.sync.kind), false);
             // A sync file that no backend waits on closes with `consumer`.
             return;
         }
         if let Some(sync) = consumer {
             shared.sink.post(move |worker, turn| worker.release_slot(slot, sync, turn));
         } else {
-            if let Some(entry) = state.ring.get_mut(slot) {
-                entry.acquired = false;
-                entry.quarantined = !entry.retired;
-                entry.retired = false;
-            }
+            state.ring.mark_discarded(slot);
             shared.sink.post(move |worker, turn| worker.discard_slot(slot, turn));
         }
     });
