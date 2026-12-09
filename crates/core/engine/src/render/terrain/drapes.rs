@@ -70,6 +70,7 @@ use crate::layer::layer_drawing::ChangedBuckets;
 use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::layer::render_layer::{DrapeTile, FrameSourceTiles, RenderLayer};
 use crate::render::clip_masks::ClipMasks;
+use crate::render::events::Repaint;
 use crate::render::layer_composite::LayerComposite;
 use crate::render::orchestrator::step_opaque_cutoff;
 use crate::render::paint_parameters::{OpenPass, PaintParameters, TransformParameters};
@@ -99,18 +100,6 @@ const MAX_DRAPES_PER_FRAME: usize = 2;
 /// Maximum number of dropped drape textures kept in the recycle pool while
 /// terrain is actively panning or zooming.
 const MAX_POOLED_TEXTURES: usize = 6;
-
-/// Follow-up repaint requested by deferred drapes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum DrapeRepaint {
-    #[default]
-    None,
-    /// Staggered drapes are queued behind the per-frame budget and should
-    /// continue draining on the very next frame.
-    Immediate,
-    /// Zoom-deferred drapes are waiting for zoom to settle before refining.
-    At(Instant),
-}
 
 #[derive(Clone, Copy, PartialEq)]
 struct CameraStamp {
@@ -497,7 +486,7 @@ pub(crate) struct Drapes {
     zoom_changing: bool,
     last_zoom_moved_at: Option<Instant>,
     /// Follow-up repaint needed for any deferred drapes from the last frame.
-    repaint: DrapeRepaint,
+    repaint: Repaint,
 }
 
 impl Drapes {
@@ -613,7 +602,7 @@ impl Drapes {
     }
 
     /// Follow-up repaint needed for any deferred drapes from the last frame.
-    pub(crate) fn repaint(&self) -> DrapeRepaint {
+    pub(crate) fn repaint(&self) -> Repaint {
         self.repaint
     }
 
@@ -636,7 +625,7 @@ impl Drapes {
         let base = layer.base();
         let by_bearing = !lit && base.evaluation.drapes_by_bearing;
         let by_zoom = !lit && base.evaluation.drapes_by_zoom;
-        let transitioning = layer.has_transition() || layer.needs_repaint() || layer.repaint_at().is_some();
+        let transitioning = layer.has_transition() || layer.repaint() != Repaint::Idle;
         let crossfading = layer.has_crossfade();
         let found = source.zip(layer.found());
         for drape in &mut self.drapes {
@@ -711,7 +700,7 @@ impl Drapes {
             && (parameters.camera_moving
                 || self.camera_changing
                 || self.zoom_changing
-                || self.repaint != DrapeRepaint::None);
+                || self.repaint != Repaint::Idle);
         self.was_camera_moving = parameters.camera_moving;
         self.zoom_changing = (zoom_moved && !motion_ended) || within_settle;
         self.camera_changing = camera_moved;
@@ -720,7 +709,7 @@ impl Drapes {
         if camera_moved {
             self.pool_deadline = time_point.map(|now| now + ZOOM_SETTLE_DELAY);
         }
-        self.repaint = DrapeRepaint::None;
+        self.repaint = Repaint::Idle;
 
         // Rank tiles nearest-to-view-center in normalized world coordinates so
         // the per-frame budget favors nearer tiles even on mixed-LOD or wrapped
@@ -912,14 +901,14 @@ impl Drapes {
             }
         }
         self.repaint = if any_budget_deferred {
-            DrapeRepaint::Immediate
+            Repaint::Now
         } else if any_zoom_deferred {
             match time_point {
-                Some(now) => DrapeRepaint::At(self.last_zoom_moved_at.unwrap_or(now) + ZOOM_SETTLE_DELAY),
-                None => DrapeRepaint::Immediate,
+                Some(now) => Repaint::At(self.last_zoom_moved_at.unwrap_or(now) + ZOOM_SETTLE_DELAY),
+                None => Repaint::Now,
             }
         } else {
-            DrapeRepaint::None
+            Repaint::Idle
         };
     }
 
@@ -1004,7 +993,7 @@ impl Drapes {
             self.pool_deadline = self.last_time_point.map(|now| now + ZOOM_SETTLE_DELAY);
         }
         let active_motion =
-            self.was_camera_moving || self.camera_changing || self.zoom_changing || self.repaint != DrapeRepaint::None;
+            self.was_camera_moving || self.camera_changing || self.zoom_changing || self.repaint != Repaint::Idle;
         if !active_motion {
             self.pool.clear();
             self.pool_deadline = None;
@@ -1047,10 +1036,10 @@ impl Drapes {
             if now >= deadline {
                 self.pool.clear();
                 self.pool_deadline = None;
-            } else if self.repaint == DrapeRepaint::None {
-                self.repaint = DrapeRepaint::At(deadline);
+            } else if self.repaint == Repaint::Idle {
+                self.repaint = Repaint::At(deadline);
             }
-        } else if self.repaint == DrapeRepaint::None {
+        } else if self.repaint == Repaint::Idle {
             self.pool.clear();
             self.pool_deadline = None;
         }
@@ -1168,11 +1157,8 @@ impl Drapes {
     /// their keys don't tell, such as the style's images, or the frame that
     /// drew them failed.
     pub(crate) fn redraw(&mut self) {
-        self.repaint = if self.pool.is_empty() {
-            DrapeRepaint::None
-        } else {
-            self.pool_deadline.map_or(DrapeRepaint::None, DrapeRepaint::At)
-        };
+        self.repaint =
+            if self.pool.is_empty() { Repaint::Idle } else { self.pool_deadline.map_or(Repaint::Idle, Repaint::At) };
         self.last_zoom_moved_at = None;
         self.retired.clear();
         for drape in self.drapes.iter_mut().flat_map(|drape| &mut drape.stacks) {
@@ -1601,9 +1587,12 @@ mod tests {
             }
 
             fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
-                let repaint_at =
-                    self.0.load(Ordering::Relaxed).then(|| cx.time_point().unwrap() + Duration::from_millis(50));
-                Evaluation { repaint_at, ..Evaluation::TRANSLUCENT }
+                let repaint = if self.0.load(Ordering::Relaxed) {
+                    Repaint::At(cx.time_point().unwrap() + Duration::from_millis(50))
+                } else {
+                    Repaint::Idle
+                };
+                Evaluation { repaint, ..Evaluation::TRANSLUCENT }
             }
 
             fn prepare(&mut self, _cx: &mut PrepareCx<'_, '_, Self>, _tiles: &[FrameTile<'_, Self>], _out: &mut Draws) {

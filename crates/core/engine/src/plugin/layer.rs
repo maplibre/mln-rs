@@ -104,6 +104,7 @@ use crate::plugin::program::{
 };
 use crate::query::feature_index::{Hit, QueryRegion};
 use crate::query::translate_query_geometry;
+use crate::render::events::Repaint;
 use crate::render::pass::{Pass, Passes};
 use crate::render::shared_targets::SharedTargets;
 use crate::render::tile::RenderTile;
@@ -451,8 +452,7 @@ fn to_evaluation(ev: PluginEvaluation, time_point: Option<Instant>) -> Evaluatio
         solid,
         drapes_by_bearing: ev.drapes_by_bearing,
         drapes_by_zoom: ev.drapes_by_zoom,
-        needs_repaint: ev.needs_repaint,
-        repaint_at,
+        repaint: Repaint::from_plugin(ev.needs_repaint, repaint_at),
         reads_collision_shapes: ev.reads_collision_shapes,
         reads_backdrop: ev.reads_backdrop,
         blends: ev.blends,
@@ -1871,12 +1871,12 @@ impl PrepareCxMutBackend for EnginePrepareCxRw<'_, '_> {
     }
 
     fn request_repaint(&mut self) {
-        self.evaluation.needs_repaint = true;
+        self.evaluation.repaint = Repaint::Now;
     }
 
     fn request_repaint_after_ns(&mut self, delay_ns: u64) {
         if delay_ns == 0 {
-            self.evaluation.needs_repaint = true;
+            self.evaluation.repaint = Repaint::Now;
             return;
         }
         let Some(now) = self.time_point else {
@@ -1885,10 +1885,7 @@ impl PrepareCxMutBackend for EnginePrepareCxRw<'_, '_> {
         let Some(at) = now.checked_add(Duration::from_nanos(delay_ns)) else {
             return;
         };
-        self.evaluation.repaint_at = match self.evaluation.repaint_at {
-            Some(prev) => Some(prev.min(at)),
-            None => Some(at),
-        };
+        self.evaluation.repaint = self.evaluation.repaint.merge(Repaint::At(at));
     }
 }
 

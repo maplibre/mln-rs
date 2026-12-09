@@ -24,6 +24,41 @@ pub enum RenderMode {
     Full,
 }
 
+/// When the map next changes without a new command.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Repaint {
+    /// Nothing changes until a command or an arriving resource asks for a
+    /// frame.
+    #[default]
+    Idle,
+    /// Transitions or animations still run: the next frame follows at once.
+    Now,
+    /// The map changes next on its own at this instant: a layer's deadline,
+    /// a drape's settle or pool cleanup, or a symbol placement.
+    At(Instant),
+}
+
+impl Repaint {
+    /// The request of a plugin's evaluation: [`Now`](Self::Now) when it needs
+    /// a repaint, else [`At`](Self::At) its deadline if it has one.
+    #[must_use]
+    pub fn from_plugin(needs_repaint: bool, at: Option<Instant>) -> Repaint {
+        if needs_repaint { Repaint::Now } else { at.map_or(Repaint::Idle, Repaint::At) }
+    }
+
+    /// The request that is due first: [`Now`](Self::Now) over any instant,
+    /// the earlier of two instants, and [`Idle`](Self::Idle) for neither.
+    #[must_use]
+    pub fn merge(self, other: Repaint) -> Repaint {
+        match (self, other) {
+            (Repaint::Now, _) | (_, Repaint::Now) => Repaint::Now,
+            (Repaint::At(a), Repaint::At(b)) => Repaint::At(a.min(b)),
+            (Repaint::At(at), Repaint::Idle) | (Repaint::Idle, Repaint::At(at)) => Repaint::At(at),
+            (Repaint::Idle, Repaint::Idle) => Repaint::Idle,
+        }
+    }
+}
+
 /// An event of a renderer.
 #[derive(Clone, Debug)]
 pub enum RendererEvent {
@@ -44,12 +79,11 @@ pub enum RendererEvent {
         ///
         /// [`UpdateParameters::elevation`]: crate::UpdateParameters::elevation
         mode: RenderMode,
-        /// The frame has transitions still running.
-        needs_repaint: bool,
-        /// When, without `needs_repaint`, the map changes next though
-        /// nothing asks for a frame before: a frame then places the symbols
-        /// again.
-        repaint_at: Option<Instant>,
+        /// What the map does next without a command: [`Repaint::Now`] while
+        /// transitions still run, [`Repaint::At`] when it changes next on its
+        /// own: a layer's deadline, a drape's settle or pool cleanup, or
+        /// placement.
+        repaint: Repaint,
         placement_changed: bool,
         /// The still image request of the update that the frame drew, or
         /// `None` when the update requested none. Only a frame of the
@@ -116,3 +150,25 @@ const _: () = {
     const fn assert_send<T: Send>() {}
     assert_send::<RendererEvent>();
 };
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn merge_takes_now_over_the_earlier_instant_over_idle() {
+        let early = Instant::now();
+        let late = early + Duration::from_secs(1);
+
+        assert_eq!(Repaint::Idle.merge(Repaint::Idle), Repaint::Idle);
+        assert_eq!(Repaint::Idle.merge(Repaint::At(late)), Repaint::At(late));
+        assert_eq!(Repaint::At(late).merge(Repaint::Idle), Repaint::At(late));
+        assert_eq!(Repaint::At(late).merge(Repaint::At(early)), Repaint::At(early));
+        assert_eq!(Repaint::At(early).merge(Repaint::At(late)), Repaint::At(early));
+        assert_eq!(Repaint::At(early).merge(Repaint::Now), Repaint::Now);
+        assert_eq!(Repaint::Now.merge(Repaint::At(early)), Repaint::Now);
+        assert_eq!(Repaint::Now.merge(Repaint::Idle), Repaint::Now);
+    }
+}

@@ -28,7 +28,7 @@ use crate::layer::layer_drawing::ChangedBuckets;
 use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::layer::render_layer::{FrameSourceTiles, RenderLayer};
 use crate::placement::Placements;
-use crate::render::events::RendererEvent;
+use crate::render::events::{RendererEvent, Repaint};
 use crate::render::frame::Frame;
 use crate::render::globe::depth_pass::GlobeDepthPass;
 use crate::render::paint_parameters::DrawFrameEpochs;
@@ -417,7 +417,7 @@ impl RenderOrchestrator {
         frame.symbols_started = Instant::now();
         let placed = self.place(update_parameters, &mut frame);
 
-        if !frame.needs_repaint && frame.loaded {
+        if frame.repaint != Repaint::Now && frame.loaded {
             // Ask the app to remove the unused images it added once the map
             // is fully loaded and there are no ongoing transitions.
             if self.tile_store.images().exceeds_cache_size_limit() {
