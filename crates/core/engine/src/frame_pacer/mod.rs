@@ -95,12 +95,14 @@ impl Throttle {
         if self.last.is_some_and(|last| time < last) {
             self.next = None;
         }
-        if self.next.is_some_and(|next| time + limit.slack() < next) {
+        // A host's source can report a time near the end of `Duration`'s
+        // range, where the grid stops.
+        if self.next.is_some_and(|next| time.saturating_add(limit.slack()) < next) {
             return false;
         }
         self.next = Some(match self.next {
-            Some(next) if time < next + limit.period => next + limit.period,
-            _ => time + limit.period,
+            Some(next) if time < next.saturating_add(limit.period) => next.saturating_add(limit.period),
+            _ => time.saturating_add(limit.period),
         });
         self.last = Some(time);
         true
@@ -111,7 +113,7 @@ impl Throttle {
     /// the next.
     fn set_limit(&mut self, limit: Option<Limit>) {
         self.limit = limit;
-        self.next = limit.zip(self.last).map(|(limit, last)| last + limit.period);
+        self.next = limit.zip(self.last).map(|(limit, last)| last.saturating_add(limit.period));
     }
 }
 
