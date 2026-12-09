@@ -21,6 +21,7 @@ mod index_table;
 mod mipmaps;
 mod renderer_backend;
 mod shaders;
+mod space;
 mod surface_target;
 mod writes;
 
