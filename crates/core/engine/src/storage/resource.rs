@@ -176,15 +176,27 @@ pub struct Resource {
     pub storage_policy: StoragePolicy,
 }
 
+/// The quadkey of tile `x`, `y` at zoom `z`: the [`quadrant`] of each of
+/// its `z` bits, the highest first.
 fn quad_key(x: i32, y: i32, z: i8) -> String {
-    let mut quad_key = String::with_capacity(z.max(0) as usize);
-    let mut i = z;
-    while i > 0 {
-        let mask: i32 = 1 << (i - 1);
-        quad_key.push((b'0' + u8::from(x & mask != 0) + (if y & mask != 0 { 2 } else { 0 })) as char);
-        i -= 1;
+    (0..u32::try_from(z).unwrap_or(0)).rev().map(|bit| char::from(b'0' + quadrant(x, y, bit))).collect()
+}
+
+/// The quadrant of tile `x`, `y` at its `bit`: 1 for the column's bit, plus
+/// 2 for the row's. Bits past an `i32`'s are 0.
+fn quadrant(x: i32, y: i32, bit: u32) -> u8 {
+    let set = |v: i32| (v as u32).checked_shr(bit).is_some_and(|v| v & 1 != 0);
+    u8::from(set(x)) + 2 * u8::from(set(y))
+}
+
+/// Row `y` of zoom `z` counted from the other edge of the zoom's rows: the
+/// TMS scheme counts rows from the bottom, XYZ from the top. A zoom with
+/// more rows than an `i32` holds, or none, leaves the row as it is.
+pub(crate) fn flipped_row(y: i32, z: i8) -> i32 {
+    match u32::try_from(z).ok().and_then(|z| 1i32.checked_shl(z)) {
+        Some(rows) => rows.wrapping_sub(y).wrapping_sub(1),
+        None => y,
     }
-    quad_key
 }
 
 /// The box of the tile in column `x` and row `y`, counted from the top, at
@@ -393,7 +405,7 @@ impl Resource {
         let row = y;
         let mut y = y;
         if scheme == Scheme::Tms {
-            y = (1i32 << z).wrapping_sub(y).wrapping_sub(1);
+            y = flipped_row(y, z);
         }
         let hex = b"0123456789abcdef";
         let url = replace_tokens(url_template, |token: &str| -> Option<String> {
@@ -480,11 +492,7 @@ mod tests {
             ("http://example.com/{z}/{x}/{y}{ratio}.png", (1, 2, 3), 2.0, Scheme::Tms, "http://example.com/3/1/5@2x.png".to_owned(), 5, 2),
             ("http://example.com/{z}/{x}/{y}{ratio}.png", (1, 2, 3), 1.0, Scheme::Xyz, "http://example.com/3/1/2.png".to_owned(), 2, 1),
             ("http://example.com/{prefix}/{z}/{x}/{y}.mvt", (1, 2, 3), 2.0, Scheme::Xyz, "http://example.com/12/3/1/2.mvt".to_owned(), 2, 1),
-            ("http://example.com/{quadkey}.png", (0, 0, 1), 2.0, Scheme::Xyz, "http://example.com/0.png".to_owned(), 0, 1),
-            ("http://example.com/{quadkey}.png", (0, 0, 2), 2.0, Scheme::Xyz, "http://example.com/00.png".to_owned(), 0, 1),
-            ("http://example.com/{quadkey}.png", (1, 1, 2), 2.0, Scheme::Xyz, "http://example.com/03.png".to_owned(), 1, 1),
             ("http://example.com/{quadkey}.png", (29, 3, 6), 2.0, Scheme::Xyz, "http://example.com/011123.png".to_owned(), 3, 1),
-            ("http://example.com/{quadkey}.png", (22914, 52870, 17), 2.0, Scheme::Xyz, "http://example.com/02301322130000230.png".to_owned(), 52870, 1),
             ("http://example.com/?bbox={bbox-epsg-3857}", (0, 0, 1), 2.0, Scheme::Xyz, format!("http://example.com/?bbox={mercator_box}"), 0, 1),
             ("http://example.com/?bbox={bbox}", (0, 0, 1), 2.0, Scheme::Xyz, format!("http://example.com/?bbox={mercator_box}"), 0, 1),
         ];
@@ -614,3 +622,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(kani)]
+#[path = "resource_proof.rs"]
+mod proofs;

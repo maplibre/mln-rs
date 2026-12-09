@@ -103,3 +103,7 @@ mod tests {
         assert_eq!(parse_http_date(""), None);
     }
 }
+
+#[cfg(kani)]
+#[path = "chrono_proof.rs"]
+mod proofs;
