@@ -123,10 +123,12 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_resource_transform(
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         // As for a resource provider, the runtime owns the user data from
         // before the command goes out.
-        registration.accept();
+        let claim = registration.claim();
         let command = object.runtime.set_resource_transform(host_transform(Arc::clone(&registration), callback));
-        if command.is_err() {
-            registration.revoke();
+        if command.is_ok() {
+            claim.commit();
+        } else {
+            drop(claim);
         }
         runtime::complete_command(command, pending)
     })

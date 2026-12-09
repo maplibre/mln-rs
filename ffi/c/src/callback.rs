@@ -5,7 +5,9 @@
 //!
 //! A registration is created unaccepted: dropping it then releases nothing,
 //! because the function that took it failed and the caller still owns its
-//! `user_data`. Accepting it hands that ownership to the library.
+//! `user_data`. Accepting it hands that ownership to the library. A call
+//! that sends a command which might fail takes it through a [`Claim`]
+//! instead, which gives it back unless the call commits.
 
 use core::ffi::c_void;
 use std::sync::Arc;
@@ -37,6 +39,84 @@ impl UserData {
     /// the field, so that they capture the `Send` wrapper.
     pub(crate) fn get(self) -> *mut c_void {
         self.0
+    }
+}
+
+/// Whether the library owns a host's `user_data`: the host keeps it until
+/// then, and the library releases it on drop once it is owned.
+#[derive(Default)]
+pub(crate) struct Ownership(AtomicBool);
+
+impl Ownership {
+    /// Takes ownership for good, once everything that could fail has not.
+    pub(crate) fn accept(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    /// Takes ownership now, and gives it back when the claim drops
+    /// uncommitted.
+    pub(crate) fn claim(&self) -> Claim<'_> {
+        debug_assert!(!self.owned(), "user data claimed while already owned");
+        self.0.store(true, Ordering::Release);
+        Claim { ownership: self, kept: false }
+    }
+
+    fn give_back(&self) {
+        self.0.store(false, Ordering::Release);
+    }
+
+    pub(crate) fn owned(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    /// For a `Drop` impl.
+    pub(crate) fn is_owned(&mut self) -> bool {
+        *self.0.get_mut()
+    }
+}
+
+/// Ownership taken before a command goes out. Dropping it without
+/// [`commit`](Self::commit) gives the user data back to the caller, so that
+/// a command that failed releases nothing.
+#[must_use = "a claim that drops gives the user data back"]
+pub(crate) struct Claim<'a> {
+    ownership: &'a Ownership,
+    kept: bool,
+}
+
+impl Claim<'_> {
+    /// Keeps the ownership for good.
+    pub(crate) fn commit(mut self) {
+        self.kept = true;
+    }
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        if !self.kept {
+            self.ownership.give_back();
+        }
+    }
+}
+
+/// A [`Claim`] on a wake that holds the wake's `Arc`, for a caller that must
+/// let go of its own references before the command finishes. Dropping it
+/// uncommitted gives the user data back before it lets go of the wake.
+#[must_use = "a claim that drops gives the user data back"]
+pub(crate) struct WakeClaim(Option<Arc<Wake>>);
+
+impl WakeClaim {
+    /// Keeps the ownership for good, and lets go of the wake.
+    pub(crate) fn commit(mut self) {
+        self.0.take();
+    }
+}
+
+impl Drop for WakeClaim {
+    fn drop(&mut self) {
+        if let Some(wake) = self.0.take() {
+            wake.ownership.give_back();
+        }
     }
 }
 
@@ -76,7 +156,7 @@ pub(crate) struct Registration {
     release: mln_user_data_release,
     queue: Option<Arc<Queue>>,
     hold: Option<Hold>,
-    accepted: AtomicBool,
+    ownership: Ownership,
 }
 
 impl Registration {
@@ -98,19 +178,19 @@ impl Registration {
             (Some(queue), Some(_)) => queue.hold(user_data)?,
             _ => None,
         };
-        Ok((callback, Self { user_data, release, queue, hold, accepted: AtomicBool::new(false) }))
+        Ok((callback, Self { user_data, release, queue, hold, ownership: Ownership::default() }))
     }
 
     /// Takes ownership of the user data: dropping the registration from here
     /// on releases it.
     pub(crate) fn accept(&self) {
-        self.accepted.store(true, Ordering::Release);
+        self.ownership.accept();
     }
 
-    /// Gives the user data back to the caller, for a call that fails after
-    /// it accepted: dropping the registration then releases nothing.
-    pub(crate) fn revoke(&self) {
-        self.accepted.store(false, Ordering::Release);
+    /// Takes the user data now, and gives it back when the claim drops
+    /// uncommitted.
+    pub(crate) fn claim(&self) -> Claim<'_> {
+        self.ownership.claim()
     }
 
     /// Runs `call` with the user data: on this thread now, or from the queue's
@@ -132,7 +212,7 @@ impl Registration {
 
 impl Drop for Registration {
     fn drop(&mut self) {
-        if *self.accepted.get_mut() {
+        if self.ownership.is_owned() {
             retire(self.user_data, self.release, self.queue.as_ref(), self.hold.take());
         }
     }
@@ -155,7 +235,7 @@ pub(crate) struct Wake {
     hold: Option<Hold>,
     /// For a queued wake, its [`QUEUED`] and [`WANTED`] bits.
     state: Arc<AtomicU8>,
-    accepted: AtomicBool,
+    ownership: Ownership,
     closed: AtomicBool,
 }
 
@@ -185,20 +265,22 @@ impl Wake {
             queue,
             hold,
             state: Arc::new(AtomicU8::new(0)),
-            accepted: AtomicBool::new(false),
+            ownership: Ownership::default(),
             closed: AtomicBool::new(false),
         })
     }
 
     /// Takes ownership of the user data, and turns the wake on.
     pub(crate) fn accept(&self) {
-        self.accepted.store(true, Ordering::Release);
+        self.ownership.accept();
     }
 
-    /// Gives the user data back to the caller and turns the wake off, for a
-    /// call that fails after it accepted.
-    pub(crate) fn revoke(&self) {
-        self.accepted.store(false, Ordering::Release);
+    /// Takes the user data now, and gives it back when the claim drops
+    /// uncommitted.
+    pub(crate) fn claim_shared(this: &Arc<Self>) -> WakeClaim {
+        debug_assert!(!this.ownership.owned(), "user data claimed while already owned");
+        this.ownership.0.store(true, Ordering::Release);
+        WakeClaim(Some(Arc::clone(this)))
     }
 
     /// Turns the wake off for good. A call already running finishes.
@@ -207,7 +289,7 @@ impl Wake {
     }
 
     pub(crate) fn notify(&self) {
-        if !self.accepted.load(Ordering::Acquire) || self.closed.load(Ordering::Acquire) {
+        if !self.ownership.owned() || self.closed.load(Ordering::Acquire) {
             return;
         }
         let Some(callback) = self.callback else { return };
@@ -253,7 +335,7 @@ impl Wake {
 
 impl Drop for Wake {
     fn drop(&mut self) {
-        if *self.accepted.get_mut() {
+        if self.ownership.is_owned() {
             retire(self.user_data, self.release, self.queue.as_ref(), self.hold.take());
         }
     }
@@ -281,6 +363,51 @@ mod tests {
         assert_eq!(log.take(), "hc");
         drop(registration);
         assert_eq!(log.take(), "hr");
+    }
+
+    #[test]
+    fn a_claim_releases_nothing_unless_committed() {
+        let log = Log::new();
+        let ((), uncommitted) =
+            Registration::new("handler", Some(()), log.pointer('h'), Some(Log::release), handles::NULL).unwrap();
+        let claim = uncommitted.claim();
+        drop(claim);
+        drop(uncommitted);
+        assert_eq!(log.take(), "");
+        let ((), committed) =
+            Registration::new("handler", Some(()), log.pointer('h'), Some(Log::release), handles::NULL).unwrap();
+        committed.claim().commit();
+        drop(committed);
+        assert_eq!(log.take(), "hr");
+    }
+
+    #[test]
+    fn claimed_wakes_release_nothing_unless_committed() {
+        let log = Log::new();
+        let wake = |token| {
+            Arc::new(
+                Wake::new(&mln_wake {
+                    callback: Some(Log::wake),
+                    user_data: log.pointer(token),
+                    release_user_data: Some(Log::release),
+                    queue: handles::NULL,
+                })
+                .unwrap(),
+            )
+        };
+        let dropped = [wake('a'), wake('b')];
+        let claims = dropped.each_ref().map(Wake::claim_shared);
+        drop(dropped);
+        drop(claims);
+        assert_eq!(log.take(), "");
+        let committed = [wake('c'), wake('d')];
+        let claims = committed.each_ref().map(Wake::claim_shared);
+        drop(committed);
+        assert_eq!(log.take(), "");
+        for claim in claims {
+            claim.commit();
+        }
+        assert_eq!(log.take(), "crdr");
     }
 
     #[test]
