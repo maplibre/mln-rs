@@ -25,7 +25,7 @@ pub mod map {
         V: crate::Wire,
         S: BuildHasher + Default,
     {
-        let len = r.length()?;
+        let len = r.length_of::<(K, V)>()?;
         let mut map = HashMap::with_capacity_and_hasher(len, S::default());
         for _ in 0..len {
             let k = K::read(r)?;
@@ -56,7 +56,7 @@ pub mod set {
         T: Eq + Hash + crate::Wire,
         S: BuildHasher + Default,
     {
-        let len = r.length()?;
+        let len = r.length_of::<T>()?;
         let mut set = HashSet::with_capacity_and_hasher(len, S::default());
         for _ in 0..len {
             set.insert(T::read(r)?);
