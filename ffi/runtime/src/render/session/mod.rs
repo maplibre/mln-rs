@@ -19,8 +19,7 @@ use mln_style::size::Size;
 pub use self::acquired::{AcquiredFrame, FrameView};
 pub(crate) use self::attach::attach;
 pub(crate) use self::shared::{
-    Abandoner, CoreFinishGuard, CoreWorkGuard, Published, RedrawAction, SessionId, SessionShared, WorkId,
-    with_unlocked_wakes,
+    Abandoner, CoreFinishGuard, CoreWorkGuard, RedrawAction, SessionId, SessionShared, WorkId, with_unlocked_wakes,
 };
 use self::shared::{Pacing, check_usable, released};
 use super::driver::DriverWork;
@@ -245,22 +244,7 @@ impl Map {
         if state.pending_retargets != 0 {
             return Ok(None);
         }
-        let newest = state
-            .ring
-            .iter()
-            .enumerate()
-            .filter(|(_, slot)| !slot.acquired && slot.frame.is_some())
-            .max_by_key(|(_, slot)| slot.frame.as_ref().map_or(0, |frame| frame.result.frame_generation))
-            .map(|(index, _)| index);
-        let Some(index) = newest else { return Ok(None) };
-        for (other, slot) in state.ring.iter_mut().enumerate() {
-            if other != index && !slot.acquired {
-                slot.frame = None;
-            }
-        }
-        let slot = &mut state.ring[index];
-        let Some(frame) = slot.frame.take() else { return Ok(None) };
-        slot.acquired = true;
+        let Some((index, frame)) = state.ring.acquire_newest() else { return Ok(None) };
         state.acquired_frames += 1;
         drop(state);
         Ok(Some(AcquiredFrame { shared, slot: index, frame, done: false }))
@@ -284,7 +268,7 @@ impl Map {
             if state.acquired_frames != 0 {
                 return Err(Error::invalid_state("cannot replace the render target while a texture frame is acquired"));
             }
-            if ring.depth() != state.ring.len() {
+            if ring.depth() != state.ring.depth() {
                 return Err(Error::invalid_argument(
                     "texture_count must equal the ring depth the session attached with",
                 ));

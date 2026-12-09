@@ -131,10 +131,8 @@ void standard_hillshade(float2 deriv, device const HillshadeTilePropsUBO& tilePr
 
     float intensity = tileProps.exaggeration;
 
-    // Scale the slope exponentially based on intensity
-    float base = 1.875 - intensity * 1.75;
-    float maxValue = 0.5 * PI;
-    float scaledSlope = abs(intensity - 0.5) > 1e-6 ? ((pow(base, slope) - 1.0) / (pow(base, maxValue) - 1.0)) * maxValue : slope;
+    // Scale the slope exponentially by the tile's curve.
+    float scaledSlope = tileProps.curve_rate != 0.0 ? (exp2(tileProps.curve_rate * slope) - 1.0) * tileProps.curve_scale : slope;
 
     float accent = cos(scaledSlope);
     float4 accent_color = (1.0 - accent) * props.accent * clamp(intensity * 2.0, 0.0, 1.0);

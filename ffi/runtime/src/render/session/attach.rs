@@ -2,10 +2,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use mln_engine::target::RingState;
 use mln_style::error::Error;
 use parking_lot::Mutex;
 
-use super::shared::{RingSlot, SessionId, SessionShared, SessionState, wake_unlocked, with_unlocked_wakes};
+use super::shared::{SessionId, SessionShared, SessionState, wake_unlocked, with_unlocked_wakes};
 use super::{RenderSessionCapabilities, RenderSessionState};
 use crate::completion::Completion;
 use crate::map::Map;
@@ -88,7 +89,7 @@ fn attach_unlocked<R>(
             graphics_objects: 0,
             keep_graphics: false,
             abandon_keeps_graphics: false,
-            ring: vec![RingSlot::default(); ring.map_or(0, |ring| ring.depth)],
+            ring: RingState::new(ring.map_or(0, |ring| ring.depth)),
             acquired_frames: 0,
             pending_retargets: 0,
             views: 0,

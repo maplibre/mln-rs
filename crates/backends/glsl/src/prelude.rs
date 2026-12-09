@@ -84,18 +84,13 @@ float globeExpm1(float x) {
     return abs(x) < 0.01 ? x * (1.0 + x * (0.5 + x * (1.0 / 6.0 + x * (1.0 / 24.0)))) : exp(x) - 1.0;
 }
 
-float globeAtan(float x) {
-    const float x2 = x * x;
-    return abs(x) < 0.05 ? x * (1.0 - x2 * (1.0 / 3.0 - x2 * (0.2 - x2 / 7.0))) : atan(x);
-}
-
 float globeTan(float a) {
     const float a2 = a * a;
     return abs(a) < 0.1 ? a * (1.0 + a2 * (1.0 / 3.0 + a2 * (2.0 / 15.0))) : tan(a);
 }
 
-// The change in the sine and cosine of an angle whose sine and cosine are `sc` when it turns by `a`.
-vec2 globeTurn(vec2 sc, float a) {
+// The sine and versine (1 - cosine) of `a`.
+vec2 globeSinVersin(float a) {
     const float a2 = a * a;
     float sin_a = a * (1.0 - a2 / 6.0 * (1.0 - a2 / 20.0));
     // 1 - cos(a)
@@ -105,7 +100,19 @@ vec2 globeTurn(vec2 sc, float a) {
         sin_a = sin(a);
         versin_a = 2.0 * half_sin * half_sin;
     }
-    return vec2(sc.y * sin_a - sc.x * versin_a, -sc.x * sin_a - sc.y * versin_a);
+    return vec2(sin_a, versin_a);
+}
+
+// The sine and versine of the angle whose half has the tangent `t`, which are rational in `t`: exact to float32 at any
+// angle, where the trigonometric builtins may err by a few pixels across a magnified tile.
+vec2 globeHalfTangentSinVersin(float t) {
+    return vec2(2.0 * t, 2.0 * t * t) / (1.0 + t * t);
+}
+
+// The change in the sine and cosine of an angle whose sine and cosine are `sc` when it turns by the angle whose sine and
+// versine are `turn`.
+vec2 globeTurn(vec2 sc, vec2 turn) {
+    return vec2(sc.y * turn.x - sc.x * turn.y, -sc.x * turn.x - sc.y * turn.y);
 }
 
 // Tile position (0..EXTENT) to a point on the unit sphere, as its offset from the tile's anchor. The offset is built from
@@ -115,12 +122,12 @@ vec3 projectToSphere(vec2 translatedPos, vec2 rawPos, ProjectionUBO projection) 
     const vec2 d = translatedPos - GLOBE_ANCHOR;
     const vec4 anchor = projection.anchor_angles;
     const float d_lng = d.x * projection.tile_mercator_coords.z * (2.0 * M_PI);
-    // The latitude is 2 atan(e^m) - pi/2 of the Mercator exponent m = pi - 2 pi y; its change from the anchor's, as one
-    // atan of e^(m - m_anchor) - 1.
+    // The latitude is 2 atan(e^m) - pi/2 of the Mercator exponent m = pi - 2 pi y; the tangent of half its change from
+    // the anchor's is rational in e^(m - m_anchor) - 1.
     const float e = globeExpm1(d.y * projection.tile_mercator_coords.w * (-2.0 * M_PI));
-    const float d_lat = 2.0 * globeAtan(anchor.w * e / (2.0 + (1.0 + anchor.z) * e));
-    const vec2 lng = globeTurn(anchor.xy, d_lng);
-    const vec2 lat = globeTurn(anchor.zw, d_lat);
+    const float half_d_lat_tan = anchor.w * e / (2.0 + (1.0 + anchor.z) * e);
+    const vec2 lng = globeTurn(anchor.xy, globeSinVersin(d_lng));
+    const vec2 lat = globeTurn(anchor.zw, globeHalfTangentSinVersin(half_d_lat_tan));
     const float cos_lat = anchor.w + lat.y;
     vec3 offset = vec3(lng.x * cos_lat + anchor.x * lat.y, lat.x, lng.y * cos_lat + anchor.y * lat.y);
     if (rawPos.y < GLOBE_POLE_NORTH_Y) {

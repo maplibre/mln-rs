@@ -7,6 +7,7 @@ use mln_style::bitmap::PremultipliedImage;
 use mln_style::collections::VecSet;
 use mln_style::conversion::{Convertible, Error as ConversionError};
 use mln_style::crs::WorldMapping;
+use mln_style::layer::dynamic::UrlOrigin;
 use mln_style::layer::{Layer, convert_layer};
 use mln_style::layers::Fill;
 use mln_style::property::evaluation::PropertyEvaluationParameters;
@@ -1047,9 +1048,12 @@ fn layout_resources_cross_without_reparsing() {
         }
 
         fn build_bucket(&self, cx: &mut DynamicBuildCx<'_>) -> Result<Option<DynamicBucket>, Error> {
-            let layout = cx.layer_resource(5, "https://example.com/box.glb", false);
-            // URL-only (`from_tile_data = true`) lookup finds style-authored remote URLs too.
-            assert_eq!(layout.map(|r| r.id), cx.layer_resource(5, "https://example.com/box.glb", true).map(|r| r.id));
+            let layout = cx.layer_resource(5, "https://example.com/box.glb", UrlOrigin::Style);
+            // URL-only (`UrlOrigin::TileData`) lookup finds style-authored remote URLs too.
+            assert_eq!(
+                layout.map(|r| r.id),
+                cx.layer_resource(5, "https://example.com/box.glb", UrlOrigin::TileData).map(|r| r.id)
+            );
             let mut bucket = DynamicBucket::default();
             if let Some(res) = layout {
                 bucket.metadata = res.bytes.clone();
@@ -1101,7 +1105,8 @@ fn layout_resources_cross_without_reparsing() {
     let JobResult::NeedsDeps(deps) = codec.run(&job(&source_style, full(&data), Resolved::default())) else {
         panic!("expected NeedsDeps");
     };
-    let expected_key = LayoutResourceKey::new("test:wire-layout-resource", 5, "https://example.com/box.glb", false);
+    let expected_key =
+        LayoutResourceKey::new("test:wire-layout-resource", 5, "https://example.com/box.glb", UrlOrigin::Style);
     assert!(deps.layer_resources.contains(&expected_key));
 
     // Pass 2: deliver pre-decoded LayoutResource twice (reused via SharedLayoutResource).

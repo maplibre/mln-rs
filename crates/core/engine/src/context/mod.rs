@@ -63,8 +63,9 @@ pub struct ContextOptions {
     /// memory.
     pub cache_path: Option<PathBuf>,
     /// The network status that the context's network requests follow. `None`
-    /// uses the process-wide [`NetworkController::global`] status (which
-    /// follows OS network reachability by default while the context is alive).
+    /// uses the process-wide [`NetworkController::global`] status, which by
+    /// default follows OS network reachability once the context first loads
+    /// a resource, and until it drops.
     pub network_status: Option<Arc<NetworkStatus>>,
     /// The `User-Agent` header of the context's HTTP requests outside the
     /// browser, when the resource transform doesn't set its own. `None` uses the
@@ -106,7 +107,10 @@ struct ContextInner {
     font_face_engine: Arc<dyn FontFaceEngine>,
     resource_options: ResourceOptions,
     network_status: Arc<NetworkStatus>,
-    _network_guard: Option<NetworkGuard>,
+    /// Whether `network_status` is the global controller's, which the context
+    /// holds a guard on once it first needs the network.
+    follows_global_network: bool,
+    network_guard: OnceLock<NetworkGuard>,
     #[cfg(not(target_family = "wasm"))]
     user_agent: Option<String>,
     #[cfg(target_family = "wasm")]
@@ -311,11 +315,9 @@ impl Context {
         if let Some(user_agent) = &options.user_agent {
             OnlineFileSource::validate_user_agent(user_agent)?;
         }
-        let (network_status, network_guard) = if let Some(status) = &options.network_status {
-            (Arc::clone(status), None)
-        } else {
-            let controller = NetworkController::global();
-            (Arc::clone(controller.status()), Some(controller.acquire()))
+        let (network_status, follows_global_network) = match &options.network_status {
+            Some(status) => (Arc::clone(status), false),
+            None => (Arc::clone(NetworkController::global().status()), true),
         };
         #[cfg(not(target_family = "wasm"))]
         let pool = Pool::new(POOL_THREADS);
@@ -335,7 +337,8 @@ impl Context {
                 font_face_engine: default_font_face_engine(),
                 resource_options,
                 network_status,
-                _network_guard: network_guard,
+                follows_global_network,
+                network_guard: OnceLock::new(),
                 #[cfg(not(target_family = "wasm"))]
                 user_agent: options.user_agent.clone(),
                 #[cfg(target_family = "wasm")]
@@ -372,7 +375,8 @@ impl Context {
                 font_face_engine: default_font_face_engine(),
                 resource_options: ResourceOptions::default(),
                 network_status: Arc::new(NetworkStatus::default()),
-                _network_guard: None,
+                follows_global_network: false,
+                network_guard: OnceLock::new(),
                 #[cfg(not(target_family = "wasm"))]
                 user_agent: None,
                 #[cfg(target_family = "wasm")]
@@ -642,6 +646,9 @@ impl Context {
 
     fn online(&self) -> &Arc<OnlineFileSource> {
         self.inner.online.get_or_init(|| {
+            if self.inner.follows_global_network {
+                self.inner.network_guard.get_or_init(|| NetworkController::global().acquire());
+            }
             #[cfg(not(target_family = "wasm"))]
             let online = match &self.inner.user_agent {
                 Some(user_agent) => {

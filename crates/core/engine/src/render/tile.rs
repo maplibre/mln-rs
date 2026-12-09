@@ -183,16 +183,17 @@ pub(crate) fn overlaps(tile: &UnwrappedTileID, bounds: [i32; 4], other: &Unwrapp
     // Both boxes in the tile units of the finer of the two zooms, from the
     // west edge of world copy 0.
     let zoom = tile.canonical.z.max(other.canonical.z);
+    // An `i128` holds a box far outside a tile 32 zooms above the other.
     let place = |id: &UnwrappedTileID| {
-        let scale = 1i64 << (zoom - id.canonical.z);
-        let extent = i64::from(constants::EXTENT) * scale;
-        let x = ((i64::from(id.wrap) << id.canonical.z) + i64::from(id.canonical.x)) * extent;
-        (x, i64::from(id.canonical.y) * extent, scale)
+        let shift = zoom - id.canonical.z;
+        let column = (i128::from(id.wrap) << id.canonical.z) + i128::from(id.canonical.x);
+        let extent = i128::from(constants::EXTENT);
+        ((column * extent) << shift, (i128::from(id.canonical.y) * extent) << shift, shift)
     };
-    let (left, top, scale) = place(tile);
-    let [min_x, min_y, max_x, max_y] = bounds.map(|bound| i64::from(bound) * scale);
-    let (other_left, other_top, other_scale) = place(other);
-    let other_extent = i64::from(constants::EXTENT) * other_scale;
+    let (left, top, shift) = place(tile);
+    let [min_x, min_y, max_x, max_y] = bounds.map(|bound| i128::from(bound) << shift);
+    let (other_left, other_top, other_shift) = place(other);
+    let other_extent = i128::from(constants::EXTENT) << other_shift;
     left + min_x < other_left + other_extent
         && other_left < left + max_x
         && top + min_y < other_top + other_extent
@@ -440,6 +441,10 @@ mod tests {
             // eastern neighbor's tiles.
             (tile(0, 3, 5, 2), sliver, tile(0, 10, 6 * 128, 2 * 128), true),
             (tile(0, 3, 5, 2), sliver, tile(0, 10, 6 * 128 + 1, 2 * 128), false),
+            // 32 zooms apart, a box at a corner of the tile holds the
+            // deepest tile there, and one far east of the tile doesn't.
+            (tile(0, 0, 0, 0), [0, 0, 1, 1], tile(0, 32, 0, 0), true),
+            (tile(1, 0, 0, 0), [i32::MAX - 10, 0, i32::MAX, 10], tile(0, 32, 0, 0), false),
         ];
         for (tile, bounds, other, expected) in cases {
             assert_eq!(expected, overlaps(&tile, bounds, &other), "{bounds:?} of {tile:?} over {other:?}");

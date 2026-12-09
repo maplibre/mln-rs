@@ -11,6 +11,22 @@ const LINEAR: UnitBezier = UnitBezier::new(1.0 / 3.0, 1.0 / 3.0, 2.0 / 3.0, 2.0 
 
 /// An ease and a flight move toward their target at every frame and end on
 /// it, completed, at rest; a center beside an anchor wins over it.
+/// An animation's bearing starts within half a turn of where it ends, so
+/// the camera turns the short way, even for bearings almost exactly half a
+/// turn apart.
+#[test]
+fn an_animated_bearing_turns_the_short_way() {
+    use std::f64::consts::PI;
+
+    use crate::camera::transform::normalize_angle;
+
+    for (angle, anchor) in [(0.0, 0.1), (3.0, -3.0), (-3.0, 3.0), (0.067_782_776_064_696_74, -3.089_962_991_320_071)] {
+        let normalized = normalize_angle(angle, anchor);
+        assert!((normalized - anchor).abs() <= PI, "{angle} near {anchor}: {normalized}");
+        assert_abs_diff_eq!(normalized.rem_euclid(2.0 * PI), f64::rem_euclid(angle, 2.0 * PI), epsilon = 1e-9);
+    }
+}
+
 #[test]
 fn eases_and_flights_end_on_their_target() {
     let mut transform = sized(1000, 1000);

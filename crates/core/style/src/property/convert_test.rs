@@ -14,9 +14,7 @@ where
     convert_property_value::<T>(
         &Convertible::from(&value),
         &mut error,
-        allow_data_expressions,
-        false,
-        T::INTERPOLATED,
+        ParseOptions { allow_data_expressions, convert_tokens: false, interpolated: T::INTERPOLATED },
         &Functions::with_builtins(),
     )
     .ok_or(error.message)
@@ -178,9 +176,7 @@ fn array_properties_interpolate_and_coerce_as_their_spec_says() {
     let reparsed = convert_property_value::<ColorArray>(
         &Convertible::from(&serialized),
         &mut Error::default(),
-        false,
-        false,
-        true,
+        ParseOptions { allow_data_expressions: false, convert_tokens: false, interpolated: true },
         &Functions::with_builtins(),
     )
     .unwrap();
@@ -206,9 +202,7 @@ fn wide_gamut_and_rgba_stops_round_trip_through_json() {
         let reparsed = convert_property_value::<Color>(
             &Convertible::from(&serialized),
             &mut Error::default(),
-            false,
-            false,
-            true,
+            ParseOptions { allow_data_expressions: false, convert_tokens: false, interpolated: true },
             &Functions::with_builtins(),
         )
         .unwrap();
@@ -230,9 +224,7 @@ fn wide_gamut_and_rgba_stops_round_trip_through_json() {
         let reparsed = convert_property_value::<ColorArray>(
             &Convertible::from(&serialized),
             &mut Error::default(),
-            false,
-            false,
-            true,
+            ParseOptions { allow_data_expressions: false, convert_tokens: false, interpolated: true },
             &Functions::with_builtins(),
         )
         .unwrap();
@@ -259,9 +251,7 @@ fn wide_gamut_and_rgba_stops_round_trip_through_json() {
     let reparsed = convert_property_value::<ColorArray>(
         &Convertible::from(&serialized),
         &mut Error::default(),
-        false,
-        false,
-        true,
+        ParseOptions { allow_data_expressions: false, convert_tokens: false, interpolated: true },
         &Functions::with_builtins(),
     )
     .unwrap();

@@ -21,15 +21,25 @@ use super::dynamic_texture::{DynamicTexture, DynamicTextureBinId, TextureHandle}
 use crate::draw::context::Context;
 use crate::draw::store::Texture;
 use crate::image::image_store::{ImageMap, ImageType};
+use crate::log_target;
 use crate::text::atlas::{ImagePosition, ImagePositions, RectU16};
 use crate::text::glyph::{Glyph, GlyphID, GlyphMap, GlyphPosition, GlyphPositions};
 
 const EXTRA_PADDING: u16 = 1;
 const PADDING: u16 = ImagePosition::PADDING + EXTRA_PADDING;
 const START_SIZE: Size = Size { width: 512, height: 512 };
+/// The largest page: pages double from `START_SIZE`, and a page's sides are
+/// at most `u16::MAX` pixels.
+const MAX_SIZE: Size = Size { width: 32_768, height: 32_768 };
 const DUMMY_SIZE: Size = Size { width: 1, height: 1 };
 /// The bin of a 1×1 page: the first of its page.
 const DUMMY_BIN: DynamicTextureBinId = DynamicTextureBinId::first();
+
+/// The size of `image`'s bin, with the padding around it.
+fn padded_size(image: &StyleImage) -> Size {
+    let padding = 2 * u32::from(PADDING);
+    Size::new(image.image.size.width.saturating_add(padding), image.image.size.height.saturating_add(padding))
+}
 
 fn rect_without_extra_padding(rect: RectU16) -> RectU16 {
     RectU16 {
@@ -284,7 +294,7 @@ impl DynamicTextureAtlas {
         let (lease, texture_handles) = if drawn.is_empty() {
             (self.dummy_lease(TexturePixelType::Alpha), Vec::new())
         } else {
-            let (index, mut texture_handles) = self.place(TexturePixelType::Alpha, |atlas, page, handles| {
+            let placed = self.place(TexturePixelType::Alpha, |atlas, page, handles| {
                 for (_, glyph) in &drawn {
                     let Some(handle) = atlas.reserve_glyph(page, glyph) else {
                         return false;
@@ -293,6 +303,11 @@ impl DynamicTextureAtlas {
                 }
                 true
             });
+            let Some((index, mut texture_handles)) = placed else {
+                tracing::warn!(target: log_target::RENDER, glyphs = drawn.len(), "A layout's glyphs fit no atlas page");
+                let lease = self.dummy_lease(TexturePixelType::Alpha);
+                return GlyphPage { positions: GlyphPositions::new(), lease };
+            };
             let texture = &mut self.pages[index].texture;
             for (tex_handle, (_, glyph)) in texture_handles.iter_mut().zip(&drawn) {
                 if tex_handle.is_upload_needed() {
@@ -330,16 +345,32 @@ impl DynamicTextureAtlas {
             ImagePositions::with_capacity_and_hasher(icons.len(), RandomState::default()),
             ImagePositions::with_capacity_and_hasher(patterns.len(), RandomState::default()),
         );
-        if icons.is_empty() && patterns.is_empty() {
-            let lease = self.dummy_lease(TexturePixelType::Rgba);
-            return ImagePage { icons: positions.0, patterns: positions.1, lease };
-        }
+        // An image larger than the largest page gets no position, like a
+        // missing image.
         let images: Vec<(&Arc<StyleImage>, ImageType)> = icons
             .values()
             .map(|icon| (icon, ImageType::Icon))
             .chain(patterns.values().map(|pattern| (pattern, ImageType::Pattern)))
+            .filter(|(image, _)| {
+                let size = padded_size(image);
+                let fits = size.width <= MAX_SIZE.width && size.height <= MAX_SIZE.height;
+                if !fits {
+                    tracing::warn!(
+                        target: log_target::RENDER,
+                        image = %image.id,
+                        width = image.image.size.width,
+                        height = image.image.size.height,
+                        "An image is too large for the atlas and isn't drawn"
+                    );
+                }
+                fits
+            })
             .collect();
-        let (index, mut texture_handles) = self.place(TexturePixelType::Rgba, |atlas, page, handles| {
+        if images.is_empty() {
+            let lease = self.dummy_lease(TexturePixelType::Rgba);
+            return ImagePage { icons: positions.0, patterns: positions.1, lease };
+        }
+        let placed = self.place(TexturePixelType::Rgba, |atlas, page, handles| {
             for (image, kind) in &images {
                 let Some(handle) = atlas.reserve_image(page, image, *kind) else {
                     return false;
@@ -348,6 +379,11 @@ impl DynamicTextureAtlas {
             }
             true
         });
+        let Some((index, mut texture_handles)) = placed else {
+            tracing::warn!(target: log_target::RENDER, images = images.len(), "A layout's images fit no atlas page");
+            let lease = self.dummy_lease(TexturePixelType::Rgba);
+            return ImagePage { icons: positions.0, patterns: positions.1, lease };
+        };
 
         let texture = &mut self.pages[index].texture;
         for (tex_handle, (image, kind)) in texture_handles.iter_mut().zip(&images) {
@@ -369,45 +405,44 @@ impl DynamicTextureAtlas {
     }
 
     /// The index of the first page of `pixel_type` that `reserve` fits on,
-    /// in a new page if none does, and the handles it reserved there. A
-    /// page that `reserve` doesn't fit on gets back what it reserved.
+    /// in a new page if none does, and the handles it reserved there; `None`
+    /// if it fits on no page up to `MAX_SIZE`. A page that `reserve` doesn't
+    /// fit on gets back what it reserved.
     fn place(
         &mut self,
         pixel_type: TexturePixelType,
         mut reserve: impl FnMut(&mut Self, usize, &mut Vec<TextureHandle>) -> bool,
-    ) -> (usize, Vec<TextureHandle>) {
+    ) -> Option<(usize, Vec<TextureHandle>)> {
         let mut handles = Vec::new();
         for index in 0..self.pages.len() {
             if self.pages[index].texture.pixel_format() != pixel_type {
                 continue;
             }
             if reserve(self, index, &mut handles) {
-                return (index, handles);
+                return Some((index, handles));
             }
             self.release_handles(index, &handles);
             handles.clear();
         }
         let mut size = START_SIZE;
-        loop {
+        while size.width <= MAX_SIZE.width && size.height <= MAX_SIZE.height {
             let id = self.new_page_id();
             self.pages.push(Page { id, texture: DynamicTexture::new(size, pixel_type) });
             let index = self.pages.len() - 1;
             if reserve(self, index, &mut handles) {
-                return (index, handles);
+                return Some((index, handles));
             }
             self.release_handles(index, &handles);
             handles.clear();
             self.pages.pop();
             size = Size::new(size.width * 2, size.height * 2);
         }
+        None
     }
 
     fn reserve_image(&mut self, index: usize, image: &Arc<StyleImage>, kind: ImageType) -> Option<TextureHandle> {
         let page = &mut self.pages[index];
-        let size = Size::new(
-            image.image.size.width + 2 * u32::from(PADDING),
-            image.image.size.height + 2 * u32::from(PADDING),
-        );
+        let size = padded_size(image);
         let key = ImageAllocationKey { page: page.id, image: Arc::as_ptr(image) as usize, kind };
 
         // Reuse the bin of this exact revision; otherwise let the shelf pack

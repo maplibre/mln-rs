@@ -661,6 +661,16 @@ impl<'a, 't, O: ?Sized> LoadContext<'a, 't, O> {
         self.tile.tile().is_renderable()
     }
 
+    /// Whether the tile is still laying out or decoding what it was given,
+    /// or waits for its first data: data given now replaces that work
+    /// before it shows. An origin whose data changes faster than its tiles
+    /// finish gives a tile new data once this clears, so that the tile shows
+    /// each data it takes in.
+    #[must_use]
+    pub fn is_pending(&self) -> bool {
+        self.tile.tile().is_pending()
+    }
+
     /// [`begin_load`](Self::begin_load) of a load whose replies are `R`,
     /// which must be the [`Reply`](DataOrigin::Reply) of the tile's origin:
     /// the origin gets no other replies.

@@ -37,7 +37,7 @@ use std::mem::offset_of;
 
 use mln_engine::camera::View;
 use mln_engine::draw::ground::{FrameGround, GroundHeights, height_binding};
-use mln_engine::draw::projection::{TileTransform, tile_projection, zero_to_one_clip_z};
+use mln_engine::draw::projection::{TileTransform, tile_projection, tile_projection_ubo, zero_to_one_clip_z};
 use mln_engine::draw::{
     Composite, Depth, Draw, DrawRange, Draws, EvaluatedLight, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Resources,
     Texture, VertexAttribute, VertexBinding, VertexBuffer,
@@ -67,6 +67,7 @@ use crate::layers::fill_extrusion::bucket::{
 use crate::layers::fill_extrusion::elevation::ELEVATION_COLOR_DEFINE;
 use crate::layers::fill_extrusion::programs;
 use crate::layers::fill_extrusion::ubo::{FillExtrusionDrawableUBO, FillExtrusionPropsUBO, FillExtrusionTilePropsUBO};
+use crate::layers::pattern::pattern_pixel_coord;
 use crate::layers::pattern_layout::PatternLayout;
 use crate::layers::quads::{pulled_quads_ranges, quads_ranges};
 use crate::layers::segments::SegmentBase;
@@ -408,6 +409,7 @@ fn composite(
 impl Layer for RenderFillExtrusionLayer {
     type Style = FillExtrusion;
     type Input = Features<PatternLayout<FillExtrusionLayoutSpec>>;
+    const RETAIN_DRAWS: bool = true;
     fn crossfades(values: &LayerValues<FillExtrusion>) -> bool {
         !values.transitioning.fill_extrusion_pattern.is_undefined()
             || values.transitioning.fill_extrusion_pattern.has_transition()
@@ -836,39 +838,37 @@ impl ExtrusionTileUniforms<'_> {
         let zoom = state.zoom() as f32;
         let tile_id = tile_id.to_unwrapped();
 
-        let mut projection = tile_projection(
-            &tile_id,
-            frame,
-            TileTransform {
-                translate: *evaluated.fill_extrusion_translate.uniform(),
-                anchor: *evaluated.fill_extrusion_translate_anchor.uniform(),
-                near_clipped,
-                ..TileTransform::NONE
-            },
-        );
-        if draw.priority == 0 {
-            // z + setback * w: x, y and w, and so the pixels the draw
-            // covers, stay those of the draw in color.
-            for matrix in [&mut projection.main_matrix, &mut projection.fallback_matrix] {
-                matrix.set_row(2, matrix.row(2) + DEPTH_PASS_SETBACK * matrix.row(3));
+        let transform = TileTransform {
+            translate: *evaluated.fill_extrusion_translate.uniform(),
+            anchor: *evaluated.fill_extrusion_translate_anchor.uniform(),
+            near_clipped,
+            ..TileTransform::NONE
+        };
+        let needs_depth_remap = res.caps().clip_depth == ClipDepthRange::NegativeOneToOne && !state.is_globe();
+        let projection = if draw.priority == 0 || needs_depth_remap {
+            let mut projection = tile_projection(&tile_id, frame, transform);
+            if draw.priority == 0 {
+                // z + setback * w: x, y and w, and so the pixels the draw
+                // covers, stay those of the draw in color.
+                for matrix in [&mut projection.main_matrix, &mut projection.fallback_matrix] {
+                    matrix.set_row(2, matrix.row(2) + DEPTH_PASS_SETBACK * matrix.row(3));
+                }
             }
-        }
-        // A backend whose clip depth runs from -1 writes the depth of one
-        // whose runs from 0 (`frame_projection`). The globe projects in its
-        // shaders.
-        if res.caps().clip_depth == ClipDepthRange::NegativeOneToOne && !state.is_globe() {
-            zero_to_one_clip_z(&mut projection.main_matrix);
-            zero_to_one_clip_z(&mut projection.fallback_matrix);
-        }
+            // A backend whose clip depth runs from -1 writes the depth of one
+            // whose runs from 0 (`frame_projection`). The globe projects in its
+            // shaders.
+            if needs_depth_remap {
+                zero_to_one_clip_z(&mut projection.main_matrix);
+                zero_to_one_clip_z(&mut projection.fallback_matrix);
+            }
+            projection.ubo()
+        } else {
+            tile_projection_ubo(&tile_id, frame, transform)
+        };
 
         let int_zoom = state.integer_zoom();
         let tile_ratio = 1.0f32 / tile_id.pixels_to_tile_units(1.0, f32::from(int_zoom));
-        let zoom_scale = mln_engine::camera::zoom_scale(f64::from(tile_id.canonical.z));
-        let nearest_zoom_scale = mln_engine::camera::zoom_scale(f64::from(int_zoom) - f64::from(tile_id.canonical.z));
-        let tile_size_at_nearest_zoom = (TILE_SIZE_D * nearest_zoom_scale).floor();
-        let pixel_x = (tile_size_at_nearest_zoom
-            * (f64::from(tile_id.canonical.x) + f64::from(tile_id.wrap) * zoom_scale)) as i32;
-        let pixel_y = (tile_size_at_nearest_zoom * f64::from(tile_id.canonical.y)) as i32;
+        let (pixel_coord_upper, pixel_coord_lower) = pattern_pixel_coord(&tile_id, int_zoom);
         let num_tiles = 2f64.powi(i32::from(tile_id.canonical.z));
         let height_factor = (-num_tiles / TILE_SIZE_D / 8.0) as f32;
 
@@ -880,9 +880,9 @@ impl ExtrusionTileUniforms<'_> {
 
         let pattern_t = binders.fill_extrusion_pattern.interpolation_factor(zoom).0;
         let drawable = FillExtrusionDrawableUBO {
-            matrix: projection.fallback_matrix.as_mat4().to_cols_array(),
-            pixel_coord_upper: [(pixel_x >> 16) as f32, (pixel_y >> 16) as f32],
-            pixel_coord_lower: [(pixel_x & 0xFFFF) as f32, (pixel_y & 0xFFFF) as f32],
+            matrix: projection.fallback_matrix,
+            pixel_coord_upper,
+            pixel_coord_lower,
             height_factor,
             tile_ratio,
             base_t: binders.fill_extrusion_base.interpolation_factor(zoom),
@@ -902,7 +902,7 @@ impl ExtrusionTileUniforms<'_> {
             pixel_ratio_from: pixel_ratio(pattern.from.id()),
             pixel_ratio_to: pixel_ratio(pattern.to.id()),
         };
-        (drawable, tile_props, projection.ubo())
+        (drawable, tile_props, projection)
     }
 }
 

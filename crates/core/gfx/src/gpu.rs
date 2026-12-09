@@ -774,7 +774,11 @@ pub struct DrawOffsets {
 ///
 /// A draw reads what the buffers and textures it binds hold when the work
 /// is flushed, or what they held when it was recorded, for each write since
-/// it was recorded; work flushed later reads what the writes wrote.
+/// it was recorded; work flushed later reads what the writes wrote. A write
+/// made while a pass is open, to a texture or to a buffer that isn't
+/// [`Uniform`](BufferUsage::Uniform) or [`Storage`](BufferUsage::Storage),
+/// reaches the work after the pass, but the pass's later draws may read
+/// what it held before.
 pub trait Gpu {
     fn caps(&self) -> &Caps;
 
@@ -850,6 +854,9 @@ pub trait Gpu {
     /// an offset the backend doesn't align, a texture that isn't
     /// [`sampled`](TextureUsage::sampled), two entries of one id, or a
     /// buffer or texture the shader reads and no entry binds.
+    ///
+    /// A backend may learn what the shader reads from a pipeline of it, so
+    /// bindings made after the shader's first pipeline can cost less.
     fn create_bindings(&mut self, desc: &BindingsDesc<'_>) -> Result<BindingsId, GpuError>;
     /// Makes geometry of `desc`'s buffers. Fails as
     /// [`validation::check_geometry`] does: for a buffer of another usage

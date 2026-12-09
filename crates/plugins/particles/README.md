@@ -68,24 +68,24 @@ below. Sizes and speeds are in logical pixels. Setting `particle-density`,
 `particle-opacity`, `particle-size`, or `particle-color`'s alpha to `0` hides
 the layer and stops continuous repaints.
 
-| property               | default     |                                                                                                              |
-| ---------------------- | ----------- | ------------------------------------------------------------------------------------------------------------ |
-| `particle-density`     | `2.0`       | particles per 100×100 logical px of viewport (per zoom octave); `0` hides the layer                          |
-| `particle-color`       | `"#ffffff"` | particle color (also tints `particle-image`)                                                                 |
-| `particle-opacity`     | `1.0`       | layer opacity in `[0, 1]`; `0` hides the layer                                                               |
-| `particle-layer-blend` | `"normal"`  | compositing blend mode (`normal`, `multiply`, `screen`, `overlay`, `plus-lighter`, …); does not transition   |
-| `particle-size`        | `6.0`       | particle diameter in logical pixels (`0..=512`); `0` hides the layer                                         |
-| `particle-blur`        | `0.5`       | edge softness in `[0, 1]` for procedural discs and capsules                                                  |
-| `particle-image`       | `""`        | style image name (RGBA or SDF) drawn instead of procedural shapes; hidden while missing; does not transition |
-| `particle-direction`   | `0.0`       | horizontal travel azimuth, degrees clockwise from north                                                      |
-| `particle-elevation`   | `-90.0`     | vertical travel pitch in degrees (`-90` straight down, `0` horizontal, `90` straight up)                     |
-| `particle-spread`      | `10.0`      | random angular half-width around the travel direction, degrees (`0..=180`)                                   |
-| `particle-speed`       | `80.0`      | travel speed in logical pixels per second (`0..=10000`)                                                      |
-| `particle-stretch`     | `0.0`       | velocity-aligned streak duration in seconds (`0..=2`), stretching particles into capsules                    |
-| `particle-turbulence`  | `0.0`       | sinusoidal flutter amplitude in logical pixels (`0..=2000`)                                                  |
-| `particle-spin`        | `0.0`       | per-particle rotation speed in degrees per second (`0..=3600`)                                               |
-| `particle-seed`        | `0.0`       | hash seed (`0..=65535`) for independent layered effects; does not transition                                 |
-| `particle-time`        | `-1.0`      | simulation time override in seconds (`< 0` follows the frame clock; `>= 0` freezes); does not transition     |
+| property               | default     |                                                                                                                                                                                                     |
+| ---------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `particle-density`     | `2.0`       | particles per 100×100 logical px of viewport (per zoom octave); `0` hides the layer                                                                                                                 |
+| `particle-color`       | `"#ffffff"` | particle color (also tints `particle-image`)                                                                                                                                                        |
+| `particle-opacity`     | `1.0`       | layer opacity in `[0, 1]`; `0` hides the layer                                                                                                                                                      |
+| `particle-layer-blend` | `"normal"`  | compositing blend mode (`normal`, `multiply`, `screen`, `overlay`, `plus-lighter`, …); does not transition                                                                                          |
+| `particle-size`        | `6.0`       | particle diameter in logical pixels (`0..=512`); `0` hides the layer                                                                                                                                |
+| `particle-blur`        | `0.5`       | edge softness in `[0, 1]` for procedural discs and capsules                                                                                                                                         |
+| `particle-image`       | `""`        | style image name (RGBA or SDF) drawn instead of procedural shapes; hidden while missing; does not transition                                                                                        |
+| `particle-direction`   | `0.0`       | horizontal travel azimuth, degrees clockwise from north                                                                                                                                             |
+| `particle-elevation`   | `-90.0`     | vertical travel pitch in degrees (`-90` straight down, `0` horizontal, `90` straight up)                                                                                                            |
+| `particle-spread`      | `10.0`      | random angular half-width around the travel direction, degrees (`0..=180`)                                                                                                                          |
+| `particle-speed`       | `80.0`      | travel speed in logical pixels per second (`0..=10000`)                                                                                                                                             |
+| `particle-stretch`     | `0.0`       | velocity-aligned streak duration in seconds (`0..=2`), stretching particles into capsules                                                                                                           |
+| `particle-turbulence`  | `0.0`       | sinusoidal flutter amplitude in logical pixels (`0..=2000`)                                                                                                                                         |
+| `particle-spin`        | `0.0`       | per-particle rotation speed in degrees per second (`0..=3600`)                                                                                                                                      |
+| `particle-seed`        | `0.0`       | hash seed (`0..=65535`); layers with the same seed and motion move the same particles in step, so they can stack into one effect, and different seeds give independent effects; does not transition |
+| `particle-time`        | `-1.0`      | simulation time override in seconds (`< 0` follows the frame clock; `>= 0` freezes); does not transition                                                                                            |
 
 Its code is under the root license ([LICENSE.md](LICENSE.md)).
 

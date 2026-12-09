@@ -38,7 +38,7 @@ use crate::layer::tile_input::input::Find;
 use crate::layer::tile_input::{TileData, TileInput};
 use crate::placement::Overlap;
 use crate::query::feature_index::{Hit, QueryRegion};
-use crate::render::paint_parameters::PaintParameters;
+use crate::render::paint_parameters::{DrawFrameEpochs, PaintParameters};
 use crate::render::pass::{Pass, Passes};
 use crate::render::shared_targets::SharedTargets;
 use crate::render::terrain::{SurfaceLight, TerrainElevation, TileGround};
@@ -676,6 +676,13 @@ pub trait Layer: Sized + 'static {
     /// ([`add_placing_layer_type`](crate::RegistryBuilder::add_placing_layer_type)).
     const PLACES: bool = false;
 
+    /// Whether the engine may retain the layer's map draws across frames when
+    /// the frame's camera/target state, the layer's evaluated properties, and
+    /// its tiles haven't changed. Opt in only for layers whose [`prepare`](Self::prepare)
+    /// depends solely on those inputs (not `time_point`, `collision_shapes`,
+    /// shared targets, or external state).
+    const RETAIN_DRAWS: bool = false;
+
     /// The layer of the values `values`, before they transition.
     fn new(values: &LayerValues<Self::Style>) -> Self;
 
@@ -852,6 +859,10 @@ pub(crate) struct Hosted<L: Layer> {
     /// in id order, which it draws in the map's frame.
     picked: Vec<OverscaledTileID>,
     draws: Draws,
+    /// Whether the layer's map draws must be rebuilt on the next frame.
+    draws_dirty: bool,
+    /// The relevant frame epochs that `draws` was last prepared against.
+    prepared_epochs: Option<DrawFrameEpochs>,
     layer: L,
 }
 
@@ -860,7 +871,26 @@ impl<L: Layer> Hosted<L> {
     pub(crate) fn new(style: Arc<LayerStyle<L::Style>>) -> Self {
         let (base, values) = LayerValues::new(style, entry::<L>());
         let layer = L::new(&values);
-        Hosted { base, values, tiles: TileMap::default(), picked: Vec::new(), draws: Draws::default(), layer }
+        Hosted {
+            base,
+            values,
+            tiles: TileMap::default(),
+            picked: Vec::new(),
+            draws: Draws::default(),
+            draws_dirty: true,
+            prepared_epochs: None,
+            layer,
+        }
+    }
+
+    /// The subset of `epochs` that affect layers of type `L`.
+    fn relevant_epochs(epochs: DrawFrameEpochs) -> DrawFrameEpochs {
+        DrawFrameEpochs {
+            base: epochs.base,
+            light: epochs.light,
+            ground: if L::TERRAIN.stands() { epochs.ground } else { 0 },
+            images: epochs.images,
+        }
     }
 
     /// [`new`](Self::new), boxed as a [`RenderLayer`].
@@ -891,6 +921,8 @@ impl<L: Layer> Hosted<L> {
     fn retire_draws(&mut self) {
         self.tiles.retire();
         self.draws.clear();
+        self.draws_dirty = true;
+        self.prepared_epochs = None;
     }
 
     /// Readies the values of `tiles`, the tiles the layer draws, before the
@@ -900,29 +932,48 @@ impl<L: Layer> Hosted<L> {
     /// none of ([`Layer::tile`]), from their previous values. For a
     /// layer that picks its tiles, retires those of its picked tiles that it
     /// doesn't keep.
+    ///
+    /// Returns `(changed, fading)`: whether any tile's value, bucket data, or
+    /// active fade changed since the previous frame, and whether any tile is
+    /// currently fading (so the next frame rebuilds once the fade ends).
     fn ready_tiles(
         &mut self,
         gpu: &mut dyn Gpu,
         context: &mut Context,
         frame: &LayerFrame<'_>,
         tiles: &[FrameTile<'_, L>],
-    ) {
+        can_skip_empty: bool,
+    ) -> (bool, bool) {
         let Hosted { base, values, tiles: map, layer, .. } = self;
+        let mut changed = false;
+        let mut fading = false;
         if !has_tiles::<L>() {
             for (_, mut entry) in map.entries() {
                 if entry.value.as_ref().is_some_and(|value| !layer.keeps(values, value)) {
                     entry.retire();
+                    changed = true;
                 }
             }
-            return;
+            return (changed, false);
         }
         for &tile in tiles {
             let Some(mut entry) = map.entry(&tile.id()) else { continue };
-            entry.show(tile.made_from());
+            if tile.fade().is_some() {
+                changed = true;
+                fading = true;
+            }
+            if entry.show(tile.made_from()) {
+                changed = true;
+            }
+            if entry.has_changes() {
+                changed = true;
+            }
             if entry.value.as_ref().is_some_and(|value| !layer.keeps(values, value)) {
                 entry.retire();
+                changed = true;
             }
             if entry.value.is_none()
+                && (!can_skip_empty || !entry.tile_built())
                 && let Some(data) = tile.data()
             {
                 // A new value copies its bucket as it is.
@@ -930,8 +981,13 @@ impl<L: Layer> Hosted<L> {
                 let previous = entry.take_previous();
                 let res = Resources::new(&mut *gpu, &mut *context);
                 *entry.value = layer.tile(&mut TileCx { base, values, res, frame }, tile, data, previous);
+                entry.mark_tile_built();
+                if entry.value.is_some() {
+                    changed = true;
+                }
             }
         }
+        (changed, fading)
     }
 
     /// Makes the layer's draws of `into`'s frame, the map's or a drape's,
@@ -949,16 +1005,38 @@ impl<L: Layer> Hosted<L> {
         tiles: &[FrameTile<'_, L>],
         into: DrawsFor<'_>,
     ) {
+        let epochs = Self::relevant_epochs(parameters.draw_epochs);
+        let is_map = matches!(into, DrawsFor::Map(_));
+        let can_retain = L::RETAIN_DRAWS
+            && matches!(into, DrawsFor::Map(ref targets) if !targets.is_active())
+            && !self.draws_dirty
+            && self.prepared_epochs == Some(epochs)
+            && self.draws.is_started()
+            && !self.draws.has_targets()
+            && !self.draws.lends_any()
+            && !self.base.evaluation.needs_repaint
+            && self.base.evaluation.repaint_at.is_none()
+            && !self.base.evaluation.reads_collision_shapes;
+
         if self.values.evaluated.render_passes.is_empty() {
-            match into {
-                DrawsFor::Map(_) => self.draws.begin(),
-                DrawsFor::Drape(draws, _) => draws.begin(),
+            if !can_retain {
+                match into {
+                    DrawsFor::Map(_) => {
+                        self.draws.begin();
+                        self.draws_dirty = false;
+                        self.prepared_epochs = Some(epochs);
+                    }
+                    DrawsFor::Drape(draws, _) => draws.begin(),
+                }
             }
             return;
         }
         let frame = parameters.frame();
-        self.ready_tiles(gpu, parameters.context, &frame, tiles);
-        let Hosted { base, values, tiles: map, picked, draws, layer } = self;
+        let (tiles_changed, has_fading_tile) = self.ready_tiles(gpu, parameters.context, &frame, tiles, can_retain);
+        if can_retain && !tiles_changed {
+            return;
+        }
+        let Hosted { base, values, tiles: map, picked, draws, layer, .. } = self;
         let (draws, picked, targets) = match into {
             DrawsFor::Map(targets) => (draws, &picked[..], Some(targets)),
             DrawsFor::Drape(draws, tile) => (draws, std::slice::from_ref(tile), None),
@@ -969,6 +1047,12 @@ impl<L: Layer> Hosted<L> {
         let paint_params = parameters.own_paint_params();
         let clip_tiles = tiles.iter().map(|tile| tile.draw_id().to_unwrapped());
         draws.finish(gpu, parameters.context, paint_params.as_ref(), clip_tiles);
+        if is_map {
+            // Keep dirty while any tile is fading so the first frame after
+            // expiry rebuilds with final opacity instead of reusing a partial fade.
+            self.draws_dirty = has_fading_tile;
+            self.prepared_epochs = Some(epochs);
+        }
     }
 }
 
@@ -1266,6 +1350,9 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     fn restyle(&mut self, parameters: &TransitionParameters, style: &Arc<dyn ErasedLayerStyle>) {
         if L::RESTYLE_KEEPS_TILES {
             self.draws.clear();
+            self.draws_dirty = true;
+            self.prepared_epochs = None;
+            self.tiles.reset_built();
         } else {
             self.retire_draws();
         }
@@ -1291,6 +1378,8 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         self.base.passes = evaluation.passes();
         self.base.evaluation = evaluation;
         self.values.set_evaluated(&mut self.base, evaluated);
+        self.draws_dirty = true;
+        self.tiles.reset_built();
     }
 
     fn has_transition(&self) -> bool {
@@ -1306,7 +1395,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     }
 
     fn update(&mut self, parameters: &mut LayerUpdateParameters<'_>) {
-        let Hosted { base, values, tiles: map, picked, layer, .. } = self;
+        let Hosted { base, values, tiles: map, picked, draws_dirty, layer, .. } = self;
         if !has_tiles::<L>() {
             layer.update(UpdateCx { values, parameters, picked }, &[]);
             return;
@@ -1317,11 +1406,17 @@ impl<L: Layer> RenderLayer for Hosted<L> {
             None => FrameTiles::new(),
         };
         base.found = start..parameters.found.len();
+        let prev_passes = base.passes;
         for data in tiles.iter().filter_map(|tile| tile.data()) {
             base.passes |= <L::Input as Find<L::Style>>::passes(data);
         }
+        if base.passes != prev_passes {
+            *draws_dirty = true;
+        }
         layer.update(UpdateCx { values, parameters, picked }, &tiles);
-        map.set_tiles(tiles.iter().map(|tile| tile.id()));
+        if map.set_tiles(tiles.iter().map(|tile| tile.id())) {
+            *draws_dirty = true;
+        }
     }
 
     fn update_draws(
@@ -1336,8 +1431,8 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         self.use_projection_variant(ProjectionVariant::new(parameters.view.is_globe(), stands));
         if !has_tiles::<L>() {
             // A layer that picks tiles draws those its update picked.
-            if L::PICKS_TILES {
-                self.tiles.set_tiles(self.picked.iter().copied());
+            if L::PICKS_TILES && self.tiles.set_tiles(self.picked.iter().copied()) {
+                self.draws_dirty = true;
             }
             if L::PICKS_TILES && self.tiles.is_empty() {
                 self.remove_all_draws();
@@ -1368,7 +1463,10 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     }
 
     fn set_route(&mut self, route: Option<usize>) {
-        self.base.route = route;
+        if self.base.route != route {
+            self.base.route = route;
+            self.draws_dirty = true;
+        }
     }
 
     fn is_routed(&self) -> bool {
@@ -1432,15 +1530,22 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     }
 
     fn mark_changed(&mut self, changed: &ChangedBuckets) {
-        self.tiles.mark_changed(changed);
+        if self.tiles.mark_changed(changed) {
+            self.draws_dirty = true;
+        }
     }
 
     fn handle_wrap_jump(&mut self, wrap_delta: i16) {
         self.tiles.shift_wraps(wrap_delta);
+        if wrap_delta != 0 {
+            self.draws_dirty = true;
+        }
     }
 
     fn set_renderable(&mut self, renderable: bool) {
         self.base.is_renderable = renderable;
+        self.draws_dirty = true;
+        self.prepared_epochs = None;
         if !renderable {
             self.tiles.clear_tiles();
             self.draws.clear();
@@ -1450,10 +1555,14 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     fn remove_all_draws(&mut self) {
         self.tiles.clear();
         self.draws.clear();
+        self.draws_dirty = true;
+        self.prepared_epochs = None;
     }
 
     fn remove_frame_draws(&mut self) {
         self.draws.clear();
+        self.draws_dirty = true;
+        self.prepared_epochs = None;
     }
 
     fn visit_draw_groups<'a>(&'a self, visit: &mut dyn FnMut(&'a Group)) {

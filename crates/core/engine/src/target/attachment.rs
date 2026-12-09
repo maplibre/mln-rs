@@ -41,15 +41,48 @@ pub enum MapTarget {
     /// A surface of `size` logical pixels, rendered at the map's scale factor,
     /// presenting each rendered frame.
     Surface { size: Size, surface: Surface, device: Option<Device> },
+    /// A ring of the host's textures of `size` logical pixels, on `device`,
+    /// whose backend is the ring's. Each rendered frame goes to the host via
+    /// [`crate::Map::acquire_frame`], which returns it with
+    /// [`crate::Map::release_frame`] or [`crate::Map::discard_frame`].
+    ///
+    /// The ring's textures determine the physical pixel size. Call
+    /// [`crate::Map::set_ring`] to supply new textures (for example on resize)
+    /// while keeping the renderer, tiles, and map state.
+    ///
+    /// `producer_sync_kinds` lists the sync kinds the host can wait for before
+    /// reading a frame ([`SyncKinds::NONE`] selects [`SyncKind::CpuComplete`]
+    /// where supported, or [`SyncKind::QueueOrder`] otherwise: see
+    /// [`SyncKinds::pick`]).
+    Borrowed { size: Size, ring: BorrowedRing, device: Device, producer_sync_kinds: SyncKinds },
+    /// A ring of images of `size` logical pixels, rendered at the map's scale
+    /// factor, that the map allocates on `device` (or the first backend whose
+    /// device exports one of `ring.kinds` when `device` is `None`) and shares
+    /// with the host in a kind of `ring.kinds`.
+    ///
+    /// Each rendered frame goes to the host via [`crate::Map::acquire_frame`].
+    /// [`crate::Map::resize`] reallocates the ring at the new size while any
+    /// frames the host still holds keep their previous images until released.
+    ///
+    /// `producer_sync_kinds` lists the sync kinds the host can wait for before
+    /// reading a frame ([`SyncKinds::NONE`] selects [`SyncKind::CpuComplete`]
+    /// where supported, or [`SyncKind::QueueOrder`] otherwise: see
+    /// [`SyncKinds::pick`]).
+    Exported { size: Size, ring: ExportedRing, device: Option<Device>, producer_sync_kinds: SyncKinds },
 }
 
-/// Negotiated ring capabilities from [`MapTarget::plan`].
-#[doc(hidden)]
-#[derive(Clone, Copy, Debug)]
+/// Negotiated configuration of an attached borrowed or exported texture ring.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RingPlan {
+    /// Number of texture slots in the ring.
     pub depth: usize,
+    /// Producer sync kind attached to each frame returned by
+    /// [`crate::Map::acquire_frame`].
     pub producer: SyncKind,
+    /// Consumer sync kinds accepted by [`crate::Map::release_frame`].
     pub consumer: SyncKinds,
+    /// Export mechanism chosen for an exported ring, or `None` for a borrowed
+    /// ring.
     pub export_kind: Option<ExportKind>,
 }
 
@@ -72,24 +105,34 @@ pub struct TargetPlan<S = Surface> {
 }
 
 impl MapTarget {
-    /// Validates the target's size, surface, and device.
+    /// Validates the target's size, surface, ring, sync kinds, and device.
     #[doc(hidden)]
     pub fn plan(self) -> Result<TargetPlan<Surface>, Error> {
-        let (size, kind) = match self {
-            MapTarget::Offscreen { size, device } => (size, PlannedKind::Offscreen(device)),
+        match self {
+            MapTarget::Offscreen { size, device } => {
+                if size.is_empty() {
+                    return Err(Error::invalid_argument("the target's size must not be empty"));
+                }
+                Ok(TargetPlan { size, ring: None, kind: PlannedKind::Offscreen(device) })
+            }
             MapTarget::Surface { size, surface, device } => {
                 if device.is_none() && !surface.needs_no_device() {
                     return Err(Error::invalid_argument("a surface that the host made needs the host's device"));
                 }
                 surface.check_area()?;
                 surface.check_pixel_format(device.as_ref())?;
-                (size, PlannedKind::Surface { surface, device })
+                if size.is_empty() {
+                    return Err(Error::invalid_argument("the target's size must not be empty"));
+                }
+                Ok(TargetPlan { size, ring: None, kind: PlannedKind::Surface { surface, device } })
             }
-        };
-        if size.is_empty() {
-            return Err(Error::invalid_argument("the target's size must not be empty"));
+            MapTarget::Borrowed { size, ring, device, producer_sync_kinds } => {
+                TargetPlan::borrowed(size, ring, device, producer_sync_kinds)
+            }
+            MapTarget::Exported { size, ring, device, producer_sync_kinds } => {
+                TargetPlan::exported(size, ring, device, producer_sync_kinds)
+            }
         }
-        Ok(TargetPlan { size, ring: None, kind })
     }
 }
 
@@ -537,7 +580,9 @@ impl TargetAttachment {
     /// `slot`) and collects the resulting [`FrameResult`], [`RendererEvent`]s,
     /// and [`Handoff`].
     pub fn render_update(&mut self, update: &Update, step: RenderStep<'_>) -> RenderedFrame {
-        if !self.local.ready_for_frame() {
+        if let Some(slot) = step.slot
+            && self.local.select_slot(slot).is_err()
+        {
             return RenderedFrame {
                 result: FrameResult::unrendered(step.origin, FrameDisposition::TargetNotReady, update.generation),
                 events: Vec::new(),
@@ -545,9 +590,7 @@ impl TargetAttachment {
                 dropped: false,
             };
         }
-        if let Some(slot) = step.slot
-            && self.local.select_slot(slot).is_err()
-        {
+        if !self.local.ready_for_frame() {
             return RenderedFrame {
                 result: FrameResult::unrendered(step.origin, FrameDisposition::TargetNotReady, update.generation),
                 events: Vec::new(),
@@ -662,7 +705,6 @@ impl TargetAttachment {
     /// Resizes the target to `physical` pixels and updates the renderer's pixel
     /// ratio. For exported rings, returns whether new images were allocated.
     pub fn resize(&mut self, physical: Size, pixel_ratio: f32, held_exported_slots: &[usize]) -> Result<bool, Error> {
-        self.set_pixel_ratio(pixel_ratio);
         let reallocated = match self.local.exported_size() {
             Some(current) if current == physical => false,
             Some(_) => self.local.resize_exported(physical, held_exported_slots)?,
@@ -671,14 +713,15 @@ impl TargetAttachment {
                 false
             }
         };
+        self.set_pixel_ratio(pixel_ratio);
         self.has_frame = false;
         Ok(reallocated)
     }
 
     /// Restores an exported ring's images at `physical` pixels after release.
     pub fn restore_exported(&mut self, physical: Size, pixel_ratio: f32) -> Result<(), Error> {
-        self.set_pixel_ratio(pixel_ratio);
         self.local.restore_exported(physical)?;
+        self.set_pixel_ratio(pixel_ratio);
         self.has_frame = false;
         Ok(())
     }

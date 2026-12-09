@@ -374,6 +374,7 @@ impl Context {
     /// [`VertexStore::write_dynamic_again`]: crate::draw::vertices::VertexStore::write_dynamic_again
     pub(crate) fn write_dynamic_vertices_again(&mut self) {
         self.vertices.write_dynamic_again();
+        self.device.invalidate_uniform_writes();
     }
 
     /// The buffer of the vertices of `shared`, made of them by their first

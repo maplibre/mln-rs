@@ -9,6 +9,7 @@ use mln_style::collections::{VecMap, VecSet};
 use mln_style::crs::WorldMapping;
 use mln_style::feature::{Feature, Identifier, PropertyMap};
 use mln_style::image::StyleImage;
+use mln_style::layer::dynamic::UrlOrigin;
 use mln_style::size::Size;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
@@ -174,11 +175,22 @@ fn dependencies_are_satisfied_once_each_is_answered() {
     let stack = vec!["Test".to_owned()];
     let a = GlyphID::from(u16::from(b'a'));
     let text = vec!['a'];
-    let style_key = crate::layer::layer_resource::LayoutResourceKey::new("test:models", 0, "file:///a.bin", false);
-    // Remote URLs share one key regardless of `from_tile_data` so URL-only lookup works.
+    let style_key =
+        crate::layer::layer_resource::LayoutResourceKey::new("test:models", 0, "file:///a.bin", UrlOrigin::Style);
+    // Remote URLs share one key regardless of `UrlOrigin` so URL-only lookup works.
     assert_eq!(
-        crate::layer::layer_resource::LayoutResourceKey::new("test:models", 0, "https://example.com/a.glb", false),
-        crate::layer::layer_resource::LayoutResourceKey::new("test:models", 0, "https://example.com/a.glb", true),
+        crate::layer::layer_resource::LayoutResourceKey::new(
+            "test:models",
+            0,
+            "https://example.com/a.glb",
+            UrlOrigin::Style
+        ),
+        crate::layer::layer_resource::LayoutResourceKey::new(
+            "test:models",
+            0,
+            "https://example.com/a.glb",
+            UrlOrigin::TileData
+        ),
     );
     let dependencies = Dependencies {
         glyphs: GlyphDependencies {

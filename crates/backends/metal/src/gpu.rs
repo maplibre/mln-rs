@@ -33,22 +33,23 @@ use mln_gfx::util_hash::HashMap;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{NSObject, NSObjectProtocol as _, ProtocolObject};
 use objc2::{Message, sel};
-use objc2_foundation::{NSDictionary, NSString};
+use objc2_foundation::{NSDictionary, NSError, NSString};
 use objc2_metal::{
     MTLBinding, MTLBindingType, MTLBlendFactor, MTLBlendOperation, MTLBlitCommandEncoder, MTLBuffer, MTLBufferBinding,
-    MTLClearColor, MTLColorWriteMask, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue,
-    MTLCompareFunction, MTLCompileOptions, MTLCullMode, MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice,
-    MTLDrawable, MTLEvent, MTLFunction, MTLGPUFamily, MTLIndexType, MTLLanguageVersion, MTLLibrary, MTLLoadAction,
-    MTLOrigin, MTLPipelineOption, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
-    MTLRenderPipelineDescriptor, MTLRenderPipelineReflection, MTLRenderPipelineState, MTLResource, MTLResourceOptions,
-    MTLSamplerAddressMode, MTLSamplerDescriptor, MTLSamplerMinMagFilter, MTLSamplerMipFilter, MTLSamplerState,
-    MTLScissorRect, MTLSize, MTLStencilDescriptor, MTLStencilOperation, MTLStorageMode, MTLStoreAction, MTLTexture,
-    MTLTextureDescriptor, MTLTextureUsage, MTLVertexDescriptor, MTLVertexFormat, MTLVertexStepFunction, MTLViewport,
-    MTLWinding,
+    MTLClearColor, MTLColorWriteMask, MTLCommandBuffer, MTLCommandBufferError, MTLCommandBufferErrorDomain,
+    MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue, MTLCompareFunction, MTLCompileOptions, MTLCullMode,
+    MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLDrawable, MTLEvent, MTLFunction, MTLGPUFamily,
+    MTLIndexType, MTLLanguageVersion, MTLLibrary, MTLLoadAction, MTLOrigin, MTLPipelineOption, MTLPixelFormat,
+    MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor,
+    MTLRenderPipelineReflection, MTLRenderPipelineState, MTLResource, MTLResourceOptions, MTLSamplerAddressMode,
+    MTLSamplerDescriptor, MTLSamplerMinMagFilter, MTLSamplerMipFilter, MTLSamplerState, MTLScissorRect, MTLSize,
+    MTLStencilDescriptor, MTLStencilOperation, MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor,
+    MTLTextureUsage, MTLVertexDescriptor, MTLVertexFormat, MTLVertexStepFunction, MTLViewport, MTLWinding,
 };
 use parking_lot::{Condvar, Mutex};
 
 use crate::custom_layer::{AttachmentFormats, CustomLayerEncoder, CustomLayerPass};
+use crate::pages::{Pages, Slot as PageSlot};
 use crate::readback::{buffer_bytes, encode_region_copy};
 use crate::shaders::shader_source::{compose, first_vertex_buffer};
 use crate::{Device, Id};
@@ -64,15 +65,34 @@ const BUFFER_OFFSET_ALIGNMENT: u32 = 256;
 /// flight: those of the drawables of a `CAMetalLayer`.
 const WINDOWS: usize = 3;
 
+/// Size of each shared-memory page suballocated to small uniform and storage
+/// buffers (covering all `WINDOWS` copies).
+const SHARED_PAGE: usize = 256 << 10;
+
+/// Size of each private-memory page suballocated to small vertex and index
+/// buffers.
+const PRIVATE_PAGE: usize = 1 << 20;
+
+/// Which page pool a suballocated buffer belongs to.
+#[derive(Clone, Copy)]
+enum PageKind {
+    Shared,
+    Private,
+}
+
 /// A buffer, and what the checks read of it.
 struct Buffer {
     buffer: Id<dyn MTLBuffer>,
+    /// Where this buffer starts in `buffer` (0 for dedicated allocations).
+    offset: usize,
     usage: BufferUsage,
     /// The size asked for, rounded up to a multiple of 4.
     size: u64,
     /// The windows of a uniform or storage buffer, which is in shared
     /// memory; other buffers are private.
     windows: Option<BufferWindows>,
+    /// The page pool and slot when suballocated out of a shared page.
+    slot: Option<(PageKind, PageSlot)>,
 }
 
 /// Copies `bytes` into the shared `buffer` at `offset`.
@@ -109,6 +129,7 @@ struct Shader {
 
 /// Where a shader's functions read what they read, and what the checks
 /// read of it.
+#[cfg_attr(test, derive(Debug, PartialEq))]
 struct ShaderTable {
     bindings: Vec<Binding>,
     reads: Vec<ShaderBinding>,
@@ -116,6 +137,7 @@ struct ShaderTable {
 
 /// What a shader reads from its bindings.
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 enum Resource {
     /// `globalIndex`, set with `setVertexBytes`.
     GlobalIndex,
@@ -129,6 +151,7 @@ enum Resource {
 
 /// A resource that a pipeline's shader reads at argument table index
 /// `index` of its vertex stage, its fragment stage or both.
+#[cfg_attr(test, derive(Debug, PartialEq))]
 struct Binding {
     resource: Resource,
     index: usize,
@@ -169,6 +192,9 @@ struct Bindings {
 struct VertexBuffer {
     index: usize,
     buffer: Id<dyn MTLBuffer>,
+    /// Where the logical buffer starts in `buffer`.
+    base: usize,
+    /// Where the vertex slice starts in the logical buffer.
     offset: usize,
     stride: usize,
     step: VertexStep,
@@ -182,12 +208,12 @@ fn shifted_offset(vb: &VertexBuffer, offsets: DrawOffsets) -> Result<usize, GpuE
         VertexStep::Instance => i64::from(offsets.first_instance),
     };
     if first == 0 {
-        return Ok(vb.offset);
+        return Ok(vb.base + vb.offset);
     }
     i64::try_from(vb.offset)
         .ok()
-        .and_then(|base| i64::try_from(vb.stride).ok()?.checked_mul(first)?.checked_add(base))
-        .and_then(|start| usize::try_from(start).ok())
+        .and_then(|offset| i64::try_from(vb.stride).ok()?.checked_mul(first)?.checked_add(offset))
+        .and_then(|start| usize::try_from(start).ok()?.checked_add(vb.base))
         .ok_or_else(|| GpuError::Unsupported("a draw from a base vertex or instance".to_owned()))
 }
 
@@ -196,6 +222,7 @@ fn shifted_offset(vb: &VertexBuffer, offsets: DrawOffsets) -> Result<usize, GpuE
 struct Geometry {
     vertex_buffers: Vec<VertexBuffer>,
     index_buffer: Id<dyn MTLBuffer>,
+    index_offset: usize,
     tags: GeometryTags,
 }
 
@@ -232,29 +259,78 @@ struct Bound {
     winding: Option<MTLWinding>,
 }
 
-/// A stage's argument tables, by index, with each buffer's offset. Metal's
-/// tables hold at least as many textures and samplers; an index past these
-/// is never recorded, so it's set every time.
-#[derive(Default)]
-struct StageBound {
-    buffers: [Option<(Id<dyn MTLBuffer>, usize)>; MAX_BUFFERS],
-    textures: [Option<(Id<dyn MTLTexture>, usize)>; 31],
-    samplers: [Option<(Id<dyn MTLSamplerState>, usize)>; 16],
+/// What currently occupies one entry of a stage's buffer argument table.
+enum BoundBuffer {
+    Buffer(Id<dyn MTLBuffer>, usize),
+    GlobalIndex(u32),
 }
 
-/// Records `object` at `offset` in `index` of `table`, and returns whether
-/// the table held something else there.
-fn record<O: Message>(
-    table: &mut [Option<(Retained<O>, usize)>],
+/// How a requested buffer binding compares with the slot's current binding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BufferBind {
+    Same,
+    OffsetOnly,
+    Changed,
+}
+
+/// A stage's argument tables, by index. Metal's tables hold at least as many
+/// textures and samplers; an index past these is never recorded, so it's set
+/// every time.
+#[derive(Default)]
+struct StageBound {
+    buffers: [Option<BoundBuffer>; MAX_BUFFERS],
+    textures: [Option<Id<dyn MTLTexture>>; 31],
+    samplers: [Option<Id<dyn MTLSamplerState>>; 16],
+}
+
+/// Records `buffer` at `offset` in `index` of `table` and reports whether the
+/// encoder needs a full bind, an offset-only update, or nothing.
+fn record_buffer(
+    table: &mut [Option<BoundBuffer>; MAX_BUFFERS],
     index: usize,
-    object: &Retained<O>,
+    buffer: &Id<dyn MTLBuffer>,
     offset: usize,
-) -> bool {
-    let Some(entry) = table.get_mut(index) else { return true };
-    if entry.as_ref().is_some_and(|(held, at)| Retained::as_ptr(held) == Retained::as_ptr(object) && *at == offset) {
+) -> BufferBind {
+    let Some(entry) = table.get_mut(index) else {
+        return BufferBind::Changed;
+    };
+    match entry {
+        Some(BoundBuffer::Buffer(held, at)) if Retained::as_ptr(held) == Retained::as_ptr(buffer) => {
+            if *at == offset {
+                BufferBind::Same
+            } else {
+                *at = offset;
+                BufferBind::OffsetOnly
+            }
+        }
+        _ => {
+            *entry = Some(BoundBuffer::Buffer(buffer.clone(), offset));
+            BufferBind::Changed
+        }
+    }
+}
+
+/// Records `global_index` bytes in `index` of `table`, returning whether the
+/// slot held something else.
+fn record_global_index(table: &mut [Option<BoundBuffer>; MAX_BUFFERS], index: usize, global_index: u32) -> bool {
+    let Some(entry) = table.get_mut(index) else {
+        return true;
+    };
+    if matches!(entry, Some(BoundBuffer::GlobalIndex(held)) if *held == global_index) {
         return false;
     }
-    *entry = Some((object.clone(), offset));
+    *entry = Some(BoundBuffer::GlobalIndex(global_index));
+    true
+}
+
+/// Records `object` in `index` of `table`, returning whether the table held
+/// something else there.
+fn record_object<O: Message>(table: &mut [Option<Retained<O>>], index: usize, object: &Retained<O>) -> bool {
+    let Some(entry) = table.get_mut(index) else { return true };
+    if entry.as_ref().is_some_and(|held| Retained::as_ptr(held) == Retained::as_ptr(object)) {
+        return false;
+    }
+    *entry = Some(object.clone());
     true
 }
 
@@ -309,6 +385,14 @@ fn encode_uploads(command_buffer: &ProtocolObject<dyn MTLCommandBuffer>, copies:
         }
     }
     blit.endEncoding();
+}
+
+/// Whether `error` is Metal rejecting a command buffer, which it does to one
+/// committed while an iOS app is in the background.
+fn is_rejection(error: &NSError) -> bool {
+    // SAFETY: an immutable string that Metal defines.
+    let domain = unsafe { MTLCommandBufferErrorDomain };
+    error.domain().isEqualToString(domain) && usize::try_from(error.code()) == Ok(MTLCommandBufferError::NotPermitted.0)
 }
 
 /// Whether a committed command buffer has finished, which its completed
@@ -366,8 +450,8 @@ type BeforeCommit = Box<dyn Fn(&ProtocolObject<dyn MTLCommandBuffer>)>;
 /// Draws encode into a render encoder of the frame's command buffer at
 /// once. Uniform and storage buffers are in shared memory, with a window
 /// for each of the last three flushes, which writes reach at once.
-/// Other writes go into staging pages that a command buffer of their own,
-/// committed ahead of the frame's at each flush, copies in. Command
+/// Other writes go into staging pages, which the frame's command buffer
+/// copies in ahead of the next work encoded outside a pass. Command
 /// buffers keep what they use alive, so a destroyed resource goes once the
 /// command buffers that use it do. Each call that encodes commands or
 /// compiles a pipeline drains an autorelease pool of its own.
@@ -387,23 +471,23 @@ pub struct MetalGpu {
     bindings: SlotMap<BindingsId, Bindings>,
     geometries: SlotMap<GeometryId, Geometry>,
     dependents: Dependents,
-    /// The copies of the writes since the last flush, which the next one
-    /// makes before its passes.
+    /// The copies of the writes that the frame's command buffer doesn't
+    /// make yet.
     uploads: Vec<Upload>,
     /// The memory that `uploads` copy from, by the number of the command
     /// buffer that copies.
     staging: StagingPages<Id<dyn MTLBuffer>>,
+    /// Shared-memory pages suballocated to small uniform and storage buffers.
+    shared_pages: Pages<Id<dyn MTLBuffer>>,
+    /// Private-memory pages suballocated to small vertex and index buffers.
+    private_pages: Pages<Id<dyn MTLBuffer>>,
     /// The windows of uniform and storage buffers across flushes.
     windows: WindowRing,
-    /// The number of flushes that committed a frame's command buffer.
-    frames: u64,
-    /// The number of the last frame's command buffer of each window's
-    /// flushes, by window.
-    window_reads: [u64; WINDOWS],
     /// The command buffer of the passes since the last flush.
     frame: Option<Id<dyn MTLCommandBuffer>>,
     pass: Option<OpenPass>,
-    /// The number of command buffers committed so far.
+    /// The number of command buffers committed so far, one for each flush
+    /// that had work.
     submitted: u64,
     /// The committed command buffers whose completed handlers may not have
     /// run, by their number, oldest first.
@@ -462,9 +546,9 @@ impl MetalGpu {
             dependents: Dependents::default(),
             uploads: Vec::new(),
             staging: StagingPages::default(),
+            shared_pages: Pages::new(SHARED_PAGE),
+            private_pages: Pages::new(PRIVATE_PAGE),
             windows: WindowRing::new(WINDOWS),
-            frames: 0,
-            window_reads: [0; WINDOWS],
             frame: None,
             pass: None,
             submitted: 0,
@@ -541,9 +625,13 @@ impl MetalGpu {
     }
 
     /// Forgets the command buffers whose completed handlers have run, records
-    /// any GPU fault they reported, and frees the staging memory they leave
-    /// that later flushes don't reuse.
+    /// any GPU fault they reported, and frees the staging and page memory they
+    /// leave that later flushes don't reuse.
     fn retire(&mut self) {
+        self.retire_with(true);
+    }
+
+    fn retire_with(&mut self, drop_idle: bool) {
         while self.in_flight.front().is_some_and(|(_, completion)| completion.is_done()) {
             if let Some((_, completion)) = self.in_flight.pop_front()
                 && let Some(error) = completion.take_error()
@@ -552,13 +640,13 @@ impl MetalGpu {
                 self.pending_error.get_or_insert(error);
             }
         }
-        self.staging.trim(self.finished(), drop);
+        let finished = self.finished();
+        self.staging.trim(finished, drop);
+        self.shared_pages.release(finished, drop_idle);
+        self.private_pages.release(finished, drop_idle);
         #[cfg(feature = "bench")]
-        {
-            let finished = self.finished();
-            if let Some(timer) = &mut self.timer {
-                timer.finished(finished);
-            }
+        if let Some(timer) = &mut self.timer {
+            timer.finished(finished);
         }
     }
 
@@ -591,7 +679,7 @@ impl MetalGpu {
     /// offset.
     fn stage(&mut self, data: &[u8]) -> Result<(Id<dyn MTLBuffer>, usize), GpuError> {
         let device = self.device.device();
-        // The next flush's copies are its first command buffer.
+        // The next flush's command buffer copies it.
         let (staging, from) =
             self.staging.take(self.submitted + 1, self.finished(), data.len() as u64, 16, |size| {
                 device
@@ -606,30 +694,39 @@ impl MetalGpu {
     /// recorded reads. Its first call in a flush waits for the flushes that
     /// read the window before, then brings the window up to date.
     fn open_window(&mut self) -> usize {
-        let serial = self.frames + 1;
+        let serial = self.submitted + 1;
         if let Some(window) = self.windows.opened(serial) {
             return window;
         }
-        self.wait_for(self.window_reads[serial as usize % WINDOWS]);
+        self.wait_for(serial.saturating_sub(WINDOWS as u64));
         let buffers = &mut self.buffers;
         self.windows.activate(serial, |id, sync| {
-            if let Some(Buffer { buffer, windows: Some(windows), .. }) = buffers.get_mut(id) {
-                sync.sync(windows, |at, bytes| copy_shared(buffer, at, bytes));
+            if let Some(Buffer { buffer, offset, windows: Some(windows), .. }) = buffers.get_mut(id) {
+                let base = *offset;
+                sync.sync(windows, |at, bytes| copy_shared(buffer, base + at, bytes));
             }
         })
     }
 
-    /// The command buffer of the passes since the last flush, which waits
-    /// for the events the textures they use wait for.
+    /// The command buffer of the work since the last flush, which waits
+    /// for the events the textures it uses wait for. Outside a pass, it
+    /// first makes the copies of the writes it doesn't make yet, so that
+    /// the work encoded next reads them.
     fn frame(&mut self) -> Result<Id<dyn MTLCommandBuffer>, GpuError> {
-        if let Some(frame) = &self.frame {
-            return Ok(frame.clone());
+        let frame = if let Some(frame) = &self.frame {
+            frame.clone()
+        } else {
+            let frame = self.command_buffer("frame")?;
+            for (event, value) in self.waits.drain(..) {
+                frame.encodeWaitForEvent_value(&event, value);
+            }
+            self.frame = Some(frame.clone());
+            frame
+        };
+        if self.pass.is_none() && !self.uploads.is_empty() {
+            encode_uploads(&frame, &self.uploads);
+            self.uploads.clear();
         }
-        let frame = self.command_buffer("frame")?;
-        for (event, value) in self.waits.drain(..) {
-            frame.encodeWaitForEvent_value(&event, value);
-        }
-        self.frame = Some(frame.clone());
         Ok(frame)
     }
 
@@ -653,6 +750,7 @@ impl MetalGpu {
         let completion = Arc::new(Completion::default());
         let handler = RcBlock::new({
             let completion = Arc::clone(&completion);
+            let loss = self.device.loss();
             move |cb: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
                 let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     // SAFETY: Metal invokes the completed handler with the
@@ -660,10 +758,18 @@ impl MetalGpu {
                     let cb = unsafe { cb.as_ref() };
                     (cb.status() == MTLCommandBufferStatus::Error).then(|| {
                         autoreleasepool(|_| {
-                            cb.error().map_or_else(
+                            let error = cb.error();
+                            let message = error.as_ref().map_or_else(
                                 || "Metal command buffer failed".to_owned(),
                                 |error| error.localizedDescription().to_string(),
-                            )
+                            );
+                            // A rejected command buffer, such as one iOS rejects in
+                            // the background, did none of its uploads, which the
+                            // device's objects then lack.
+                            if error.is_some_and(|error| is_rejection(&error)) {
+                                let _ = loss.set(format!("Metal rejected a command buffer: {message}"));
+                            }
+                            message
                         })
                     })
                 }))
@@ -678,17 +784,12 @@ impl MetalGpu {
         self.in_flight.push_back((self.submitted, completion));
     }
 
-    /// Commits a command buffer of the copies of the writes made so far,
-    /// then the frame's, which signals and presents what the next flush
+    /// Commits the frame's command buffer, which makes the copies of the
+    /// writes made so far and signals and presents what the next flush
     /// does. Call it in an autorelease pool, outside a pass.
     fn commit_frame(&mut self) -> Result<(), GpuError> {
         self.retire();
-        if !self.uploads.is_empty() {
-            let uploads = self.command_buffer("uploads")?;
-            encode_uploads(&uploads, &std::mem::take(&mut self.uploads));
-            self.commit(&uploads);
-        }
-        if self.frame.is_none() && !self.has_sync() {
+        if self.frame.is_none() && self.uploads.is_empty() && !self.has_sync() {
             return Ok(());
         }
         let frame = self.frame()?;
@@ -700,8 +801,6 @@ impl MetalGpu {
             frame.presentDrawable(&drawable);
         }
         self.commit(&frame);
-        self.frames += 1;
-        self.window_reads[self.frames as usize % WINDOWS] = self.submitted;
         #[cfg(feature = "bench")]
         if let Some(timer) = &mut self.timer {
             timer.committed(self.submitted);
@@ -749,7 +848,8 @@ impl MetalGpu {
     /// Gives `shader` its table of what its functions read, if no pipeline
     /// of them has yet, by reflecting a pipeline of one of each of its
     /// attributes in a buffer of its own, drawing into an `Rgba8Unorm`
-    /// attachment.
+    /// attachment. That pipeline is compiled only for its reflection, so
+    /// bindings made after the shader's first pipeline skip it.
     fn reflect(&mut self, shader: ShaderId) -> Result<(), GpuError> {
         let entry = self.shaders.get(shader).ok_or(GpuError::UnknownId("shader"))?;
         if entry.table.is_some() {
@@ -1459,26 +1559,87 @@ impl Gpu for MetalGpu {
     }
 
     fn create_buffer(&mut self, desc: &BufferDesc<'_>) -> Result<BufferId, GpuError> {
-        let size = desc.size.max(4).next_multiple_of(4);
-        let windows = matches!(desc.usage, BufferUsage::Uniform | BufferUsage::Storage)
-            .then(|| self.windows.new_buffer(size, u64::from(BUFFER_OFFSET_ALIGNMENT)));
-        let (length, options) = match &windows {
-            Some(windows) => (windows.stride() as usize * WINDOWS, MTLResourceOptions::StorageModeShared),
-            None => (size as usize, MTLResourceOptions::StorageModePrivate),
-        };
-        let buffer = self
-            .device
-            .device()
-            .newBufferWithLength_options(length, options)
-            .ok_or_else(|| GpuError::Invalid(format!("{}: Metal made no buffer of {length} bytes", desc.label)))?;
-        buffer.setLabel(Some(&NSString::from_str(desc.label)));
-        if windows.is_some() {
+        let too_large = || GpuError::Invalid(format!("{}: buffer of {} bytes is too large", desc.label, desc.size));
+        let size = desc.size.max(4).checked_next_multiple_of(4).ok_or_else(too_large)?;
+        let max_length = self.device.device().maxBufferLength();
+        let (buffer, offset, windows, slot) = if matches!(desc.usage, BufferUsage::Uniform | BufferUsage::Storage) {
+            let stride = size.checked_next_multiple_of(u64::from(BUFFER_OFFSET_ALIGNMENT)).ok_or_else(too_large)?;
+            let length = usize::try_from(stride)
+                .ok()
+                .and_then(|stride| stride.checked_mul(WINDOWS))
+                .filter(|&length| length <= max_length)
+                .ok_or_else(too_large)?;
+            let windows = self.windows.new_buffer(size, u64::from(BUFFER_OFFSET_ALIGNMENT));
+            let (buffer, offset, slot) = if length <= SHARED_PAGE / 4 {
+                if self.shared_pages.has_retired() {
+                    self.retire_with(false);
+                }
+                let device = self.device.device();
+                let (buffer, slot) =
+                    self.shared_pages.allocate(length, BUFFER_OFFSET_ALIGNMENT as usize, |page_size| {
+                        let buffer = device
+                            .newBufferWithLength_options(page_size, MTLResourceOptions::StorageModeShared)
+                            .ok_or_else(|| {
+                                GpuError::Invalid(format!("Metal made no shared buffer page of {page_size} bytes"))
+                            })?;
+                        buffer.setLabel(Some(&NSString::from_str("shared buffer page")));
+                        Ok(buffer)
+                    })?;
+                let offset = slot.range.start;
+                (buffer, offset, Some((PageKind::Shared, slot)))
+            } else {
+                let buffer = self
+                    .device
+                    .device()
+                    .newBufferWithLength_options(length, MTLResourceOptions::StorageModeShared)
+                    .ok_or_else(|| {
+                        GpuError::Invalid(format!("{}: Metal made no buffer of {length} bytes", desc.label))
+                    })?;
+                buffer.setLabel(Some(&NSString::from_str(desc.label)));
+                (buffer, 0, None)
+            };
             // The windows start out holding their zeroed contents.
-            // SAFETY: the buffer is shared, of `length` bytes, which nothing
-            // reads yet.
-            unsafe { std::ptr::write_bytes(buffer.contents().as_ptr().cast::<u8>(), 0, length) };
-        }
-        Ok(self.buffers.insert(Buffer { buffer, usage: desc.usage, size, windows }))
+            // SAFETY: the buffer is shared and `[offset..offset + length]` is
+            // exclusively owned by this allocation (no command buffer in flight
+            // reads it).
+            unsafe { std::ptr::write_bytes(buffer.contents().as_ptr().cast::<u8>().add(offset), 0, length) };
+            (buffer, offset, Some(windows), slot)
+        } else {
+            let length = usize::try_from(size).ok().filter(|&length| length <= max_length).ok_or_else(too_large)?;
+            if length <= PRIVATE_PAGE / 4 {
+                if self.private_pages.has_retired() {
+                    self.retire_with(false);
+                }
+                // A vertex buffer may also bind as a storage buffer for pulled quads.
+                let alignment = match desc.usage {
+                    BufferUsage::Vertex => BUFFER_OFFSET_ALIGNMENT as usize,
+                    _ => 4,
+                };
+                let device = self.device.device();
+                let (buffer, slot) = self.private_pages.allocate(length, alignment, |page_size| {
+                    let buffer = device
+                        .newBufferWithLength_options(page_size, MTLResourceOptions::StorageModePrivate)
+                        .ok_or_else(|| {
+                            GpuError::Invalid(format!("Metal made no private buffer page of {page_size} bytes"))
+                        })?;
+                    buffer.setLabel(Some(&NSString::from_str("private buffer page")));
+                    Ok(buffer)
+                })?;
+                let offset = slot.range.start;
+                (buffer, offset, None, Some((PageKind::Private, slot)))
+            } else {
+                let buffer = self
+                    .device
+                    .device()
+                    .newBufferWithLength_options(length, MTLResourceOptions::StorageModePrivate)
+                    .ok_or_else(|| {
+                        GpuError::Invalid(format!("{}: Metal made no buffer of {length} bytes", desc.label))
+                    })?;
+                buffer.setLabel(Some(&NSString::from_str(desc.label)));
+                (buffer, 0, None, None)
+            }
+        };
+        Ok(self.buffers.insert(Buffer { buffer, offset, usage: desc.usage, size, windows, slot }))
     }
 
     fn write_buffer(&mut self, buffer: BufferId, offset: u64, data: &[u8]) -> Result<(), GpuError> {
@@ -1488,15 +1649,20 @@ impl Gpu for MetalGpu {
         if let Some(windows) = &entry.windows {
             if !windows.matches(offset, data) {
                 let window = self.open_window();
-                let Buffer { buffer: native, windows: Some(windows), .. } = self.buffers.require_mut(buffer)? else {
+                let Buffer { buffer: native, offset: base, windows: Some(windows), .. } =
+                    self.buffers.require_mut(buffer)?
+                else {
                     return Err(GpuError::UnknownId("buffer"));
                 };
-                self.windows.write(buffer, windows, window, offset, data, |at, bytes| copy_shared(native, at, bytes));
+                let base = *base;
+                self.windows
+                    .write(buffer, windows, window, offset, data, |at, bytes| copy_shared(native, base + at, bytes));
             }
         } else if size > 0 {
             let to = entry.buffer.clone();
+            let base = entry.offset;
             let (staging, from) = self.stage(data)?;
-            self.uploads.push(Upload::Buffer { staging, from, to, offset, size });
+            self.uploads.push(Upload::Buffer { staging, from, to, offset: base + offset, size });
         }
         Ok(())
     }
@@ -1667,7 +1833,12 @@ impl Gpu for MetalGpu {
                         desc.buffer(id).ok_or_else(|| missing(format!("buffer {id}")))?;
                     let buffer = self.buffers.require(buffer)?;
                     let stride = buffer.windows.as_ref().map_or(0, BufferWindows::stride);
-                    bindings.buffers.push((slot, buffer.buffer.clone(), offset as usize, stride as usize));
+                    bindings.buffers.push((
+                        slot,
+                        buffer.buffer.clone(),
+                        buffer.offset + offset as usize,
+                        stride as usize,
+                    ));
                 }
                 Resource::Texture(id) => {
                     let (texture, _) = desc.texture(id).ok_or_else(|| missing(format!("texture {id}")))?;
@@ -1693,22 +1864,28 @@ impl Gpu for MetalGpu {
         };
         let layouts = desc.vertex_buffers.iter().map(|binding| binding.layout);
         let (_, indices) = vertex_descriptor(program, active_attributes, layouts.clone())?;
-        let native = |id| Ok::<_, GpuError>(self.buffers.require(id)?.buffer.clone());
         let mut vertex_buffers = Vec::with_capacity(desc.vertex_buffers.len());
         for (binding, index) in desc.vertex_buffers.iter().zip(indices) {
             if let Some(index) = index {
+                let vb = self.buffers.require(binding.slice.buffer)?;
                 vertex_buffers.push(VertexBuffer {
                     index,
-                    buffer: native(binding.slice.buffer)?,
+                    buffer: vb.buffer.clone(),
+                    base: vb.offset,
                     offset: binding.slice.offset as usize,
                     stride: binding.layout.stride as usize,
                     step: binding.layout.step,
                 });
             }
         }
-        let index_buffer = native(desc.index_buffer)?;
+        let ib = self.buffers.require(desc.index_buffer)?;
+        let (index_buffer, index_offset) = (ib.buffer.clone(), ib.offset);
         let tags = GeometryTags { layout: self.layout_tags.tag(desc.shader, layouts), ranges };
-        Ok(self.dependents.insert_geometry(&mut self.geometries, desc, Geometry { vertex_buffers, index_buffer, tags }))
+        Ok(self.dependents.insert_geometry(
+            &mut self.geometries,
+            desc,
+            Geometry { vertex_buffers, index_buffer, index_offset, tags },
+        ))
     }
 
     /// Drops this backend's reference: the command buffers that use a
@@ -1716,7 +1893,17 @@ impl Gpu for MetalGpu {
     fn destroy(&mut self, resource: ResourceId) -> Result<(), GpuError> {
         self.dependents.destroy(resource)?;
         match resource {
-            ResourceId::Buffer(id) => drop(self.buffers.remove(id)),
+            ResourceId::Buffer(id) => {
+                if let Some(removed) = self.buffers.remove(id)
+                    && let Some((kind, slot)) = removed.slot
+                {
+                    let after = self.submitted + u64::from(self.frame.is_some() || !self.uploads.is_empty());
+                    match kind {
+                        PageKind::Shared => self.shared_pages.retire(slot, after),
+                        PageKind::Private => self.private_pages.retire(slot, after),
+                    }
+                }
+            }
             ResourceId::Texture(id) => drop(self.textures.remove(id)),
             ResourceId::Sampler(id) => drop(self.samplers.remove(id)),
             ResourceId::Shader(id) => drop(self.shaders.remove(id)),
@@ -1803,30 +1990,42 @@ impl Gpu for MetalGpu {
             for (slot, buffer, offset, stride) in &bindings.buffers {
                 let offset = offset + window * stride;
                 unsafe {
-                    if slot.vertex && record(&mut bound.vertex.buffers, slot.index, buffer, offset) {
-                        encoder.setVertexBuffer_offset_atIndex(Some(buffer), offset, slot.index);
+                    if slot.vertex {
+                        match record_buffer(&mut bound.vertex.buffers, slot.index, buffer, offset) {
+                            BufferBind::Same => {}
+                            BufferBind::OffsetOnly => encoder.setVertexBufferOffset_atIndex(offset, slot.index),
+                            BufferBind::Changed => {
+                                encoder.setVertexBuffer_offset_atIndex(Some(buffer), offset, slot.index);
+                            }
+                        }
                     }
-                    if slot.fragment && record(&mut bound.fragment.buffers, slot.index, buffer, offset) {
-                        encoder.setFragmentBuffer_offset_atIndex(Some(buffer), offset, slot.index);
+                    if slot.fragment {
+                        match record_buffer(&mut bound.fragment.buffers, slot.index, buffer, offset) {
+                            BufferBind::Same => {}
+                            BufferBind::OffsetOnly => encoder.setFragmentBufferOffset_atIndex(offset, slot.index),
+                            BufferBind::Changed => {
+                                encoder.setFragmentBuffer_offset_atIndex(Some(buffer), offset, slot.index);
+                            }
+                        }
                     }
                 }
             }
             for (slot, texture) in &bindings.textures {
                 unsafe {
-                    if slot.vertex && record(&mut bound.vertex.textures, slot.index, texture, 0) {
+                    if slot.vertex && record_object(&mut bound.vertex.textures, slot.index, texture) {
                         encoder.setVertexTexture_atIndex(Some(texture), slot.index);
                     }
-                    if slot.fragment && record(&mut bound.fragment.textures, slot.index, texture, 0) {
+                    if slot.fragment && record_object(&mut bound.fragment.textures, slot.index, texture) {
                         encoder.setFragmentTexture_atIndex(Some(texture), slot.index);
                     }
                 }
             }
             for (slot, sampler) in &bindings.samplers {
                 unsafe {
-                    if slot.vertex && record(&mut bound.vertex.samplers, slot.index, sampler, 0) {
+                    if slot.vertex && record_object(&mut bound.vertex.samplers, slot.index, sampler) {
                         encoder.setVertexSamplerState_atIndex(Some(sampler), slot.index);
                     }
-                    if slot.fragment && record(&mut bound.fragment.samplers, slot.index, sampler, 0) {
+                    if slot.fragment && record_object(&mut bound.fragment.samplers, slot.index, sampler) {
                         encoder.setFragmentSamplerState_atIndex(Some(sampler), slot.index);
                     }
                 }
@@ -1840,13 +2039,12 @@ impl Gpu for MetalGpu {
                 // SAFETY: `bytes` points at `length` bytes, which Metal
                 // copies.
                 unsafe {
-                    if slot.vertex {
+                    if slot.vertex && record_global_index(&mut bound.vertex.buffers, slot.index, draw.global_index) {
                         encoder.setVertexBytes_length_atIndex(bytes, length, slot.index);
-                        bound.vertex.buffers[slot.index] = None;
                     }
-                    if slot.fragment {
+                    if slot.fragment && record_global_index(&mut bound.fragment.buffers, slot.index, draw.global_index)
+                    {
                         encoder.setFragmentBytes_length_atIndex(bytes, length, slot.index);
-                        bound.fragment.buffers[slot.index] = None;
                     }
                 }
             }
@@ -1854,8 +2052,14 @@ impl Gpu for MetalGpu {
         if open.state.set_geometry((draw.geometry, bind_offsets)) {
             for vb in &geometry.vertex_buffers {
                 let offset = shifted_offset(vb, bind_offsets)?;
-                if record(&mut bound.vertex.buffers, vb.index, &vb.buffer, offset) {
-                    unsafe { encoder.setVertexBuffer_offset_atIndex(Some(&vb.buffer), offset, vb.index) };
+                unsafe {
+                    match record_buffer(&mut bound.vertex.buffers, vb.index, &vb.buffer, offset) {
+                        BufferBind::Same => {}
+                        BufferBind::OffsetOnly => encoder.setVertexBufferOffset_atIndex(offset, vb.index),
+                        BufferBind::Changed => {
+                            encoder.setVertexBuffer_offset_atIndex(Some(&vb.buffer), offset, vb.index);
+                        }
+                    }
                 }
             }
         }
@@ -1889,13 +2093,14 @@ impl Gpu for MetalGpu {
         // Metal draws no wide lines.
         // SAFETY: the draw's checks passed.
         unsafe {
+            let index_offset = geometry.index_offset + draw.first_index as usize * size_of::<u16>();
             if self.base_vertex_instance {
                 encoder.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset_instanceCount_baseVertex_baseInstance(
                     pipeline.primitive,
                     draw.index_count as usize,
                     MTLIndexType::UInt16,
                     &geometry.index_buffer,
-                    draw.first_index as usize * size_of::<u16>(),
+                    index_offset,
                     draw.instance_count as usize,
                     draw.base_vertex as isize,
                     draw.first_instance as usize,
@@ -1906,7 +2111,7 @@ impl Gpu for MetalGpu {
                     draw.index_count as usize,
                     MTLIndexType::UInt16,
                     &geometry.index_buffer,
-                    draw.first_index as usize * size_of::<u16>(),
+                    index_offset,
                     draw.instance_count as usize,
                 );
             }
@@ -1923,14 +2128,14 @@ impl Gpu for MetalGpu {
                 f(&mut CustomLayerEncoder { command_buffer });
                 return Ok(());
             };
+            open.state.forget();
+            open.bound = Bound::default();
             f(&mut CustomLayerPass {
                 encoder: open.encoder.clone(),
                 command_buffer,
                 formats: open.formats,
                 sample_count: 1,
             });
-            open.state.forget();
-            open.bound = Bound::default();
             Ok(())
         })
     }

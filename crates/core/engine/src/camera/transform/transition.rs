@@ -9,6 +9,7 @@ use mln_style::geo::{LatLng, WrapMode};
 use mln_style::time::Instant;
 
 use super::anchor::sees_plane;
+use super::gesture::GestureSerial;
 use super::momentum::MomentumState;
 use super::terrain::TerrainGround;
 use super::{
@@ -71,7 +72,7 @@ pub(super) struct Transition {
     pub(super) command: Option<CameraCommandId>,
     /// For a gesture's momentum, the gesture's serial: its end ends the
     /// gesture, unless another one started since.
-    pub(super) gesture: Option<u64>,
+    pub(super) gesture: Option<GestureSerial>,
 }
 
 impl Transition {

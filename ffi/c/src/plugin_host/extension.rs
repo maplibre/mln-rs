@@ -19,7 +19,7 @@ use mln_style::error::ErrorKind;
 use mln_style::expression::{Dependency, EvaluationContext, Functions, ValueConverter};
 use mln_style::layer::ErasedLayerStyle;
 use mln_style::member::{ErasedMember, Place, is_extension_member};
-use mln_style::property::convert::convert_property_value;
+use mln_style::property::convert::{ParseOptions, convert_property_value};
 use mln_style::property::value::PropertyValue;
 use mln_style::{PropertyEvaluationParameters, Style};
 
@@ -55,8 +55,12 @@ where
         serde_json::from_str(json).map_err(|err| Error::invalid_argument(format!("invalid JSON: {err}")))?;
     let convertible = Convertible::from(&value);
     let mut error = ConversionError::default();
-    let Some(prop) = convert_property_value::<T>(&convertible, &mut error, false, false, T::INTERPOLATED, functions)
-    else {
+    let Some(prop) = convert_property_value::<T>(
+        &convertible,
+        &mut error,
+        ParseOptions { allow_data_expressions: false, convert_tokens: false, interpolated: T::INTERPOLATED },
+        functions,
+    ) else {
         return Err(Error::invalid_argument(error.message));
     };
     let deps = match &prop {

@@ -1009,7 +1009,7 @@ impl VulkanGpu {
             }
         };
         for stage in [Stage::Vertex, Stage::Fragment] {
-            let result = mln_glsl::compose(source, key.program(), stage, &defines)
+            let result = shaders::compose(source, key.program(), stage, &defines)
                 .and_then(|composed| shaders::compile_program(stage, &composed))
                 .map_err(|error| GpuError::Invalid(format!("{name}: {error}")))
                 .and_then(|compiled| {
