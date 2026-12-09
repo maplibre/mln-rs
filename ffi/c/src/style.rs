@@ -102,13 +102,9 @@ unsafe fn command_with<T>(
 
 /// A tile ID within its zoom level, checked in the command.
 pub(crate) fn tile_id(tile: mln_canonical_tile_id) -> Result<CanonicalTileID, Error> {
-    let z = u8::try_from(tile.z).ok().filter(|z| *z <= 32);
-    match z {
-        Some(z) if u64::from(tile.x) < 1u64 << z && u64::from(tile.y) < 1u64 << z => {
-            Ok(CanonicalTileID::new(z, tile.x, tile.y))
-        }
-        _ => Err(Error::invalid_argument("tile_id must be a tile within zoom bounds, with z at most 32")),
-    }
+    let z = u8::try_from(tile.z)
+        .map_err(|_| Error::invalid_argument(format!("tile_id.z {} exceeds maximum 32", tile.z)))?;
+    Ok(CanonicalTileID::try_new(z, tile.x, tile.y)?)
 }
 
 /// Bounds whose corners are on the globe, southwest of each other, checked
@@ -1052,7 +1048,7 @@ mod tests {
     fn tile_ids_and_bounds_stay_on_the_globe() {
         assert!(tile_id(mln_canonical_tile_id { z: 1, x: 1, y: 1 }).is_ok());
         let outside = tile_id(mln_canonical_tile_id { z: 1, x: 2, y: 0 }).unwrap_err();
-        assert!(outside.message().contains("within zoom bounds"));
+        assert!(outside.message().contains("out of range for zoom 1"));
         let point = |latitude, longitude| mln_lat_lng { latitude, longitude };
         assert!(bounds(mln_lat_lng_bounds { southwest: point(-1.0, -1.0), northeast: point(1.0, 1.0) }).is_ok());
         let inverted = bounds(mln_lat_lng_bounds { southwest: point(1.0, 1.0), northeast: point(-1.0, -1.0) });

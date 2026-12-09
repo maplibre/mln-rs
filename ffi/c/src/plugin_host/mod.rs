@@ -1036,30 +1036,17 @@ pub(crate) fn instant_to_ns(instant: Instant) -> i64 {
 }
 
 fn canonical_tile_id(z: u32, x: u32, y: u32) -> Result<CanonicalTileID, Error> {
-    if z > 32 {
-        return Err(Error::invalid_argument(format!("tile_id.canonical_z {z} exceeds maximum 32")));
-    }
-    let extent = 1u64 << z;
-    if u64::from(x) >= extent || u64::from(y) >= extent {
-        return Err(Error::invalid_argument(format!(
-            "tile_id coordinates ({x}, {y}) out of range for canonical_z {z}"
-        )));
-    }
-    Ok(CanonicalTileID::new(z as u8, x, y))
+    let z =
+        u8::try_from(z).map_err(|_| Error::invalid_argument(format!("tile_id.canonical_z {z} exceeds maximum 32")))?;
+    Ok(CanonicalTileID::try_new(z, x, y)?)
 }
 
 pub(crate) fn overscaled_tile_id(id: WireTileId) -> Result<OverscaledTileID, Error> {
     let canonical = canonical_tile_id(id.canonical_z, id.canonical_x, id.canonical_y)?;
     let overscaled_z =
         u8::try_from(id.overscaled_z).map_err(|_| Error::invalid_argument("tile_id.overscaled_z out of range"))?;
-    if overscaled_z < canonical.z {
-        return Err(Error::invalid_argument(format!(
-            "tile_id.overscaled_z {overscaled_z} must be >= canonical_z {}",
-            canonical.z
-        )));
-    }
     let wrap = i16::try_from(id.wrap).map_err(|_| Error::invalid_argument("tile_id.wrap out of range"))?;
-    Ok(OverscaledTileID::new(overscaled_z, wrap, canonical))
+    Ok(OverscaledTileID::try_new(overscaled_z, wrap, canonical)?)
 }
 
 pub(crate) fn unwrapped_tile_id(id: WireTileId) -> Result<UnwrappedTileID, Error> {

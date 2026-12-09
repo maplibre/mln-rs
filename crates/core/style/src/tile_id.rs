@@ -27,6 +27,19 @@ impl CanonicalTileID {
         CanonicalTileID { z, x, y }
     }
 
+    /// The tile at zoom `z` (at most 32) with `x` and `y` below `2^z`.
+    pub fn try_new(z: u8, x: u32, y: u32) -> Result<Self, crate::error::Error> {
+        if z > 32 {
+            return Err(crate::error::Error::invalid_argument(format!("tile zoom {z} exceeds maximum 32")));
+        }
+        if u64::from(x) >= 1u64 << z || u64::from(y) >= 1u64 << z {
+            return Err(crate::error::Error::invalid_argument(format!(
+                "tile coordinates ({x}, {y}) out of range for zoom {z}"
+            )));
+        }
+        Ok(CanonicalTileID { z, x, y })
+    }
+
     #[must_use]
     pub fn is_child_of(&self, parent: &CanonicalTileID) -> bool {
         // Every tile is a child of 0/0/0, which a tile at z 32 couldn't shift

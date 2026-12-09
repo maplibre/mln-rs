@@ -185,13 +185,17 @@ fn overscaled_tile_id(id: TileId) -> PluginResult<OverscaledTileID> {
     let oz = u8::try_from(id.overscaled_z).map_err(|_| PluginError::invalid_argument("overscaled_z out of range"))?;
     let wrap = i16::try_from(id.wrap).map_err(|_| PluginError::invalid_argument("tile wrap out of range"))?;
     let cz = u8::try_from(id.canonical_z).map_err(|_| PluginError::invalid_argument("canonical_z out of range"))?;
-    Ok(OverscaledTileID::new(oz, wrap, CanonicalTileID::new(cz, id.canonical_x, id.canonical_y)))
+    let canonical = CanonicalTileID::try_new(cz, id.canonical_x, id.canonical_y)
+        .map_err(|error| PluginError::invalid_argument(error.message))?;
+    OverscaledTileID::try_new(oz, wrap, canonical).map_err(|error| PluginError::invalid_argument(error.message))
 }
 
 fn unwrapped_tile_id(id: TileId) -> PluginResult<UnwrappedTileID> {
     let wrap = i16::try_from(id.wrap).map_err(|_| PluginError::invalid_argument("tile wrap out of range"))?;
     let cz = u8::try_from(id.canonical_z).map_err(|_| PluginError::invalid_argument("canonical_z out of range"))?;
-    Ok(UnwrappedTileID::with_wrap(wrap, CanonicalTileID::new(cz, id.canonical_x, id.canonical_y)))
+    let canonical = CanonicalTileID::try_new(cz, id.canonical_x, id.canonical_y)
+        .map_err(|error| PluginError::invalid_argument(error.message))?;
+    Ok(UnwrappedTileID::with_wrap(wrap, canonical))
 }
 
 fn from_projection_variant(v: GfxProjectionVariant) -> ProjectionVariant {
@@ -3320,3 +3324,7 @@ pub fn build_layer_type<P: LayerPlugin>(mut plugin: P) -> PluginResult<&'static 
     let handler = Arc::new(PluginLayerHandler { name, plugin });
     Ok(DynamicLayerType::leak(config, handler))
 }
+
+#[cfg(test)]
+#[path = "layer_test.rs"]
+mod layer_test;
