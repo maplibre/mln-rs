@@ -204,13 +204,12 @@ impl LayerPlugin for NgonPlugin {
                         continue;
                     }
                     let (x, y) = (p.x.wrapping_mul(2), p.y.wrapping_mul(2));
-                    let first = (4 * (vertices.len() / 4 % RANGE_QUADS)) as u16;
+                    indexes.extend(quad_indexes(vertices.len() / 4));
                     let quad = [[x, y], [x | 1, y], [x | 1, y | 1], [x, y | 1]];
                     for corner in quad {
                         vertices.push(corner);
                         centers.push([corner[0] >> 1, corner[1] >> 1]);
                     }
-                    indexes.extend([0, 1, 2, 0, 3, 2].map(|o| first + o));
                 }
             }
             cx.populate_binders(vertices.len())?;
@@ -225,13 +224,7 @@ impl LayerPlugin for NgonPlugin {
         out.add_indexes(&indexes)?;
         let quads = vertices.len() / 4;
         for first in (0..quads).step_by(RANGE_QUADS) {
-            out.add_draw_range(DrawRange {
-                first_index: (6 * first) as u32,
-                index_count: (6 * RANGE_QUADS.min(quads - first)) as u32,
-                base_vertex: (4 * first) as i32,
-                first_instance: 0,
-                instance_count: 1,
-            })?;
+            out.add_draw_range(draw_range(first, quads))?;
         }
         out.set_metadata(bytemuck::cast_slice(&centers))?;
         Ok(())
@@ -465,6 +458,26 @@ impl LayerInstance for NgonInstance {
     }
 }
 
+/// The indexes of a tile's `quad`th quad's two triangles, which count its
+/// four vertices from the first of its draw range's: `u16` indexes reach the
+/// vertices of `RANGE_QUADS` quads.
+fn quad_indexes(quad: usize) -> [u16; 6] {
+    let first = (4 * (quad % RANGE_QUADS)) as u16;
+    [0, 1, 2, 0, 3, 2].map(|o| first + o)
+}
+
+/// The draw range of the up to `RANGE_QUADS` quads from the `first`th of a
+/// tile's `quads`, whose indexes count its vertices from its base vertex.
+fn draw_range(first: usize, quads: usize) -> DrawRange {
+    DrawRange {
+        first_index: (6 * first) as u32,
+        index_count: (6 * RANGE_QUADS.min(quads - first)) as u32,
+        base_vertex: (4 * first) as i32,
+        first_instance: 0,
+        instance_count: 1,
+    }
+}
+
 /// The corners of a polygon whose `ngon-corners` is `value`.
 fn corners(value: f32) -> u32 {
     value.round().clamp(3.0, 360.0) as u32
@@ -586,3 +599,7 @@ mod tests {
         assert!(polygons_intersect(&[GlamVec2::splat(corner - 0.25)], &outline));
     }
 }
+
+#[cfg(kani)]
+#[path = "layer_proof.rs"]
+mod proofs;

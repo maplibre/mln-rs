@@ -24,6 +24,7 @@ use crate::index_table::IndexTable;
 use crate::mipmaps::Mipmapper;
 use crate::shaders::declaration;
 use crate::shaders::shader_program::{self, BindingInfo, BindingType, ShaderProgram, validated};
+use crate::space::Space;
 use crate::writes::Writes;
 use crate::{CustomLayerEncoder, CustomLayerPass, Device};
 
@@ -80,93 +81,27 @@ struct Slot {
     range: Range<u64>,
 }
 
-/// A buffer that small buffers share, and which of its bytes are free: those
-/// from `tail` on, and the holes before it that given-back slots left. The
-/// bytes that aligning a slot skips are free again once the page empties.
+/// A buffer that small buffers share.
 struct Page {
     buffer: wgpu::Buffer,
-    /// The holes, in order, neither overlapping nor touching nor reaching
-    /// `tail`.
-    holes: Vec<Range<u64>>,
-    tail: u64,
-    /// How many slots are taken, retired ones included.
-    taken: usize,
+    /// Which of its bytes are free. A retired slot stays taken until
+    /// [`Pages::release`] gives it back.
+    space: Space,
     /// Whether the page was empty at the last release.
     idle: bool,
 }
 
 impl Page {
     fn new(buffer: wgpu::Buffer) -> Page {
-        Page { buffer, holes: Vec::new(), tail: 0, taken: 0, idle: false }
+        Page { buffer, space: Space::new(PAGE), idle: false }
     }
 
-    /// `size` bytes at a multiple of `alignment` after `tail`, if they fit.
-    fn take_tail(&mut self, size: u64, alignment: u64) -> Option<u64> {
-        let start = self.tail.next_multiple_of(alignment);
-        if start + size > PAGE {
-            return None;
-        }
-        self.tail = start + size;
-        Some(self.took(start))
-    }
-
-    /// `size` bytes at a multiple of `alignment` in the first hole they fit
-    /// in, if there is one.
-    fn take_hole(&mut self, size: u64, alignment: u64) -> Option<u64> {
-        let (i, start) = self.holes.iter().enumerate().find_map(|(i, range)| {
-            let start = range.start.next_multiple_of(alignment);
-            (start + size <= range.end).then_some((i, start))
-        })?;
-        let Range { start: before, end: after } = self.holes[i].clone();
-        let end = start + size;
-        match (before < start, end < after) {
-            (false, false) => drop(self.holes.remove(i)),
-            (true, false) => self.holes[i] = before..start,
-            (false, true) => self.holes[i] = end..after,
-            (true, true) => {
-                self.holes[i] = before..start;
-                self.holes.insert(i + 1, end..after);
-            }
-        }
-        Some(self.took(start))
-    }
-
-    fn took(&mut self, start: u64) -> u64 {
-        self.taken += 1;
+    /// `size` bytes at a multiple of `alignment`: from the first hole they
+    /// fit in for `hole`, else after the tail.
+    fn take(&mut self, size: u64, alignment: u64, hole: bool) -> Option<u64> {
+        let start = if hole { self.space.take_hole(size, alignment) } else { self.space.take_tail(size, alignment) }?;
         self.idle = false;
-        start
-    }
-
-    /// Frees `range`, which a slot took.
-    fn give_back(&mut self, range: Range<u64>) {
-        self.taken = self.taken.saturating_sub(1);
-        if self.taken == 0 {
-            self.holes.clear();
-            self.tail = 0;
-            return;
-        }
-        if range.end == self.tail {
-            self.tail = range.start;
-            if let Some(last) = self.holes.last()
-                && last.end == self.tail
-            {
-                self.tail = last.start;
-                self.holes.pop();
-            }
-            return;
-        }
-        let i = self.holes.partition_point(|hole| hole.start < range.start);
-        let joins_before = i > 0 && self.holes[i - 1].end == range.start;
-        let joins_after = self.holes.get(i).is_some_and(|hole| hole.start == range.end);
-        match (joins_before, joins_after) {
-            (true, true) => {
-                self.holes[i - 1].end = self.holes[i].end;
-                self.holes.remove(i);
-            }
-            (true, false) => self.holes[i - 1].end = range.end,
-            (false, true) => self.holes[i].start = range.start,
-            (false, false) => self.holes.insert(i, range),
-        }
+        Some(start)
     }
 }
 
@@ -208,7 +143,7 @@ impl Pages {
             let Some(Some(page)) = self.pages.get_mut(n) else {
                 continue;
             };
-            let taken = if hole { page.take_hole(size, alignment) } else { page.take_tail(size, alignment) };
+            let taken = page.take(size, alignment, hole);
             if let Some(offset) = taken {
                 self.current = n;
                 return Ok((page.buffer.clone(), slot(n, offset)));
@@ -225,7 +160,7 @@ impl Pages {
         .map_err(|error| GpuError::Invalid(format!("{}: {error}", self.label)))?;
         let mut page = Page::new(buffer.clone());
         let offset =
-            page.take_tail(size, alignment).ok_or_else(|| GpuError::Invalid(format!("{size} bytes in a page")))?;
+            page.take(size, alignment, false).ok_or_else(|| GpuError::Invalid(format!("{size} bytes in a page")))?;
         let n = self.pages.iter().position(Option::is_none).unwrap_or(self.pages.len());
         match self.pages.get_mut(n) {
             Some(empty) => *empty = Some(page),
@@ -241,12 +176,12 @@ impl Pages {
     fn release(&mut self) {
         for Slot { page, range } in self.retired.drain(..) {
             if let Some(Some(page)) = self.pages.get_mut(page) {
-                page.give_back(range);
+                page.space.give_back(range);
             }
         }
         for slot in &mut self.pages {
             if let Some(page) = slot
-                && page.taken == 0
+                && page.space.is_empty()
             {
                 if page.idle {
                     *slot = None;

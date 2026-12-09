@@ -238,3 +238,7 @@ pub fn resource_for(program: &Program, set: u32, binding: u32) -> Result<(Descri
     }
     Ok((set_type, resource))
 }
+
+#[cfg(kani)]
+#[path = "layout_proof.rs"]
+mod proofs;

@@ -58,63 +58,7 @@ pub(crate) fn parse_glb(bytes: &[u8]) -> Result<DecodedModel<'_>> {
             bytes.len()
         )));
     }
-    if bytes.len() < 12 {
-        return Err(Error::invalid_argument("GLB header truncated (fewer than 12 bytes)"));
-    }
-
-    let magic = read_u32_le(bytes, 0)?;
-    if magic != GLB_MAGIC {
-        return Err(Error::invalid_argument("invalid GLB magic (expected 'glTF')"));
-    }
-    let version = read_u32_le(bytes, 4)?;
-    if version != GLB_VERSION {
-        return Err(Error::invalid_argument(format!("unsupported GLB version {version} (expected 2)")));
-    }
-    let declared_len = read_u32_le(bytes, 8)? as usize;
-    if declared_len < 12 || declared_len > bytes.len() {
-        return Err(Error::invalid_argument(format!(
-            "invalid GLB declared length {declared_len} for {} byte input",
-            bytes.len()
-        )));
-    }
-    let payload = &bytes[..declared_len];
-
-    // Parse GLB chunks: chunk 0 must be JSON; optional BIN chunk follows;
-    // unknown chunks are skipped per glTF 2.0 §4.4.3.2.
-    let mut offset = 12usize;
-    let mut json_chunk: Option<&[u8]> = None;
-    let mut bin_chunk: Option<&[u8]> = None;
-    let mut chunk_index = 0usize;
-
-    while offset < payload.len() {
-        let header_end = offset.checked_add(8).ok_or_else(|| Error::invalid_argument("GLB chunk offset overflow"))?;
-        if header_end > payload.len() {
-            return Err(Error::invalid_argument("truncated GLB chunk header"));
-        }
-        let chunk_len = read_u32_le(payload, offset)? as usize;
-        let chunk_type = read_u32_le(payload, offset + 4)?;
-        let data_end =
-            header_end.checked_add(chunk_len).ok_or_else(|| Error::invalid_argument("GLB chunk length overflow"))?;
-        if data_end > payload.len() {
-            return Err(Error::invalid_argument("GLB chunk extends past end of file"));
-        }
-        let chunk_data = &payload[header_end..data_end];
-        if chunk_index == 0 {
-            if chunk_type != CHUNK_JSON {
-                return Err(Error::invalid_argument("first GLB chunk must be JSON"));
-            }
-            if chunk_len > MAX_JSON_BYTES {
-                return Err(Error::invalid_argument("GLB JSON chunk exceeds size limit"));
-            }
-            json_chunk = Some(chunk_data);
-        } else if chunk_type == CHUNK_BIN && bin_chunk.is_none() {
-            bin_chunk = Some(chunk_data);
-        }
-        offset = data_end;
-        chunk_index += 1;
-    }
-
-    let json_bytes = json_chunk.ok_or_else(|| Error::invalid_argument("GLB missing JSON chunk"))?;
+    let Chunks { json: json_bytes, bin: bin_chunk } = split_chunks(bytes)?;
     let doc: Value = serde_json::from_slice(json_bytes)
         .map_err(|e| Error::invalid_argument(format!("invalid glTF JSON chunk: {e}")))?;
     let root = doc.as_object().ok_or_else(|| Error::invalid_argument("glTF JSON root must be an object"))?;
@@ -129,6 +73,101 @@ pub(crate) fn parse_glb(bytes: &[u8]) -> Result<DecodedModel<'_>> {
     };
 
     ctx.bake()
+}
+
+/// Why the bytes of a GLB file or of its buffer views aren't what they
+/// claim. It becomes an [`Error`] where it's reported, which formats its
+/// numbers.
+#[derive(Debug)]
+enum Invalid {
+    Bytes(&'static str),
+    Version(u32),
+    DeclaredLength { declared: usize, len: usize },
+    View(usize),
+    PastView { end: usize, len: usize },
+    SparseView(usize),
+}
+
+impl From<Invalid> for Error {
+    fn from(invalid: Invalid) -> Error {
+        Error::invalid_argument(match invalid {
+            Invalid::Bytes(message) => message.to_owned(),
+            Invalid::Version(version) => format!("unsupported GLB version {version} (expected 2)"),
+            Invalid::DeclaredLength { declared, len } => {
+                format!("invalid GLB declared length {declared} for {len} byte input")
+            }
+            Invalid::View(index) => format!("accessor references invalid bufferView {index}"),
+            Invalid::PastView { end, len } => format!("accessor exceeds bufferView byteLength ({end} > {len})"),
+            Invalid::SparseView(index) => format!("sparse bufferView {index} out of bounds"),
+        })
+    }
+}
+
+/// A value read from bytes, or why they don't hold it.
+type Parsed<T> = std::result::Result<T, Invalid>;
+
+/// A GLB file's JSON chunk and its first BIN chunk, if it has one.
+struct Chunks<'a> {
+    json: &'a [u8],
+    bin: Option<&'a [u8]>,
+}
+
+/// Splits a GLB file into its chunks: the header's magic, version and
+/// length, then the chunks that length holds. The first chunk must be JSON;
+/// chunks of unknown types are skipped (glTF 2.0 §4.4.3.2).
+fn split_chunks(bytes: &[u8]) -> Parsed<Chunks<'_>> {
+    if bytes.len() < 12 {
+        return Err(Invalid::Bytes("GLB header truncated (fewer than 12 bytes)"));
+    }
+
+    let magic = read_u32_le(bytes, 0)?;
+    if magic != GLB_MAGIC {
+        return Err(Invalid::Bytes("invalid GLB magic (expected 'glTF')"));
+    }
+    let version = read_u32_le(bytes, 4)?;
+    if version != GLB_VERSION {
+        return Err(Invalid::Version(version));
+    }
+    let declared_len = read_u32_le(bytes, 8)? as usize;
+    if declared_len < 12 || declared_len > bytes.len() {
+        return Err(Invalid::DeclaredLength { declared: declared_len, len: bytes.len() });
+    }
+    let payload = &bytes[..declared_len];
+
+    let mut offset = 12usize;
+    let mut json_chunk: Option<&[u8]> = None;
+    let mut bin_chunk: Option<&[u8]> = None;
+    let mut chunk_index = 0usize;
+
+    while offset < payload.len() {
+        let header_end = offset.checked_add(8).ok_or(Invalid::Bytes("GLB chunk offset overflow"))?;
+        if header_end > payload.len() {
+            return Err(Invalid::Bytes("truncated GLB chunk header"));
+        }
+        let chunk_len = read_u32_le(payload, offset)? as usize;
+        let chunk_type = read_u32_le(payload, offset + 4)?;
+        let data_end = header_end.checked_add(chunk_len).ok_or(Invalid::Bytes("GLB chunk length overflow"))?;
+        if data_end > payload.len() {
+            return Err(Invalid::Bytes("GLB chunk extends past end of file"));
+        }
+        let chunk_data = &payload[header_end..data_end];
+        if chunk_index == 0 {
+            if chunk_type != CHUNK_JSON {
+                return Err(Invalid::Bytes("first GLB chunk must be JSON"));
+            }
+            if chunk_len > MAX_JSON_BYTES {
+                return Err(Invalid::Bytes("GLB JSON chunk exceeds size limit"));
+            }
+            json_chunk = Some(chunk_data);
+        } else if chunk_type == CHUNK_BIN && bin_chunk.is_none() {
+            bin_chunk = Some(chunk_data);
+        }
+        offset = data_end;
+        chunk_index += 1;
+    }
+
+    let json = json_chunk.ok_or(Invalid::Bytes("GLB missing JSON chunk"))?;
+    Ok(Chunks { json, bin: bin_chunk })
 }
 
 fn validate_asset_and_extensions(root: &serde_json::Map<String, Value>) -> Result<()> {
@@ -892,51 +931,6 @@ impl<'a> GltfDoc<'a, '_> {
         Ok((img_slot, sampler_flags))
     }
 
-    fn accessor_slice(&self, acc: &Accessor) -> Result<Option<(&'a [u8], usize)>> {
-        let elem_size = acc
-            .ty
-            .components()
-            .checked_mul(acc.component_type.byte_size())
-            .ok_or_else(|| Error::invalid_argument("accessor element size overflow"))?;
-        let Some(view_idx) = acc.buffer_view else {
-            return Ok(None);
-        };
-        let view = self
-            .buffer_views
-            .get(view_idx)
-            .ok_or_else(|| Error::invalid_argument(format!("accessor references invalid bufferView {view_idx}")))?;
-        let stride = view.byte_stride.unwrap_or(elem_size);
-        if stride < elem_size {
-            return Err(Error::invalid_argument("bufferView byteStride smaller than accessor element size"));
-        }
-        if acc.count > 0 {
-            let last_elem_start = (acc.count - 1)
-                .checked_mul(stride)
-                .and_then(|n| n.checked_add(acc.byte_offset))
-                .ok_or_else(|| Error::invalid_argument("accessor byte span overflow"))?;
-            let end = last_elem_start
-                .checked_add(elem_size)
-                .ok_or_else(|| Error::invalid_argument("accessor byte end overflow"))?;
-            if end > view.byte_length {
-                return Err(Error::invalid_argument(format!(
-                    "accessor exceeds bufferView byteLength ({end} > {})",
-                    view.byte_length
-                )));
-            }
-        }
-        let start = view
-            .byte_offset
-            .checked_add(acc.byte_offset)
-            .ok_or_else(|| Error::invalid_argument("accessor global offset overflow"))?;
-        let end = view
-            .byte_offset
-            .checked_add(view.byte_length)
-            .ok_or_else(|| Error::invalid_argument("bufferView end overflow"))?;
-        let slice =
-            self.bin.get(start..end).ok_or_else(|| Error::invalid_argument("accessor slice out of BIN bounds"))?;
-        Ok(Some((slice, stride)))
-    }
-
     fn read_accessor_floats(&self, acc_idx: usize, expected_ty: AccessorType) -> Result<Vec<f32>> {
         let acc = self
             .accessors
@@ -959,7 +953,7 @@ impl<'a> GltfDoc<'a, '_> {
             acc.count.checked_mul(comps).ok_or_else(|| Error::invalid_argument("accessor float count overflow"))?;
         let mut out = vec![0.0f32; total];
 
-        if let Some((slice, stride)) = self.accessor_slice(acc)? {
+        if let Some((slice, stride)) = accessor_slice(&self.buffer_views, self.bin, acc)? {
             for i in 0..acc.count {
                 let base = i * stride;
                 for c in 0..comps {
@@ -982,11 +976,23 @@ impl<'a> GltfDoc<'a, '_> {
         }
         let comps = acc.ty.components();
         let idx_stride = sparse.indices_component_type.byte_size();
-        let idx_slice =
-            self.sparse_view_slice(sparse.indices_view, sparse.indices_byte_offset, sparse.count, idx_stride)?;
+        let idx_slice = sparse_view_slice(
+            &self.buffer_views,
+            self.bin,
+            sparse.indices_view,
+            sparse.indices_byte_offset,
+            sparse.count,
+            idx_stride,
+        )?;
         let val_stride = comps * acc.component_type.byte_size();
-        let val_slice =
-            self.sparse_view_slice(sparse.values_view, sparse.values_byte_offset, sparse.count, val_stride)?;
+        let val_slice = sparse_view_slice(
+            &self.buffer_views,
+            self.bin,
+            sparse.values_view,
+            sparse.values_byte_offset,
+            sparse.count,
+            val_stride,
+        )?;
 
         for s in 0..sparse.count {
             let target_idx = read_uint(idx_slice, s * idx_stride, sparse.indices_component_type)? as usize;
@@ -1000,35 +1006,6 @@ impl<'a> GltfDoc<'a, '_> {
             }
         }
         Ok(())
-    }
-
-    fn sparse_view_slice(
-        &self,
-        view_idx: usize,
-        byte_offset: usize,
-        count: usize,
-        elem_size: usize,
-    ) -> Result<&'a [u8]> {
-        let view = self
-            .buffer_views
-            .get(view_idx)
-            .ok_or_else(|| Error::invalid_argument(format!("sparse bufferView {view_idx} out of bounds")))?;
-        if view.byte_stride.is_some() {
-            return Err(Error::invalid_argument("sparse bufferView must not define byteStride"));
-        }
-        let span = count
-            .checked_mul(elem_size)
-            .and_then(|n| n.checked_add(byte_offset))
-            .ok_or_else(|| Error::invalid_argument("sparse byte span overflow"))?;
-        if span > view.byte_length {
-            return Err(Error::invalid_argument("sparse bufferView slice exceeds byteLength"));
-        }
-        let start = view
-            .byte_offset
-            .checked_add(byte_offset)
-            .ok_or_else(|| Error::invalid_argument("sparse offset overflow"))?;
-        let end = view.byte_offset.checked_add(span).ok_or_else(|| Error::invalid_argument("sparse end overflow"))?;
-        self.bin.get(start..end).ok_or_else(|| Error::invalid_argument("sparse slice out of BIN bounds"))
     }
 
     fn read_vec3_accessor(&self, acc_idx: usize) -> Result<Vec<Vec3>> {
@@ -1087,7 +1064,7 @@ impl<'a> GltfDoc<'a, '_> {
             )));
         }
         let mut out = vec![0u32; acc.count];
-        if let Some((slice, stride)) = self.accessor_slice(acc)? {
+        if let Some((slice, stride)) = accessor_slice(&self.buffer_views, self.bin, acc)? {
             for (i, dst) in out.iter_mut().enumerate() {
                 *dst = read_uint(slice, i * stride, acc.component_type)?;
             }
@@ -1096,11 +1073,23 @@ impl<'a> GltfDoc<'a, '_> {
             && sparse.count > 0
         {
             let idx_stride = sparse.indices_component_type.byte_size();
-            let idx_slice =
-                self.sparse_view_slice(sparse.indices_view, sparse.indices_byte_offset, sparse.count, idx_stride)?;
+            let idx_slice = sparse_view_slice(
+                &self.buffer_views,
+                self.bin,
+                sparse.indices_view,
+                sparse.indices_byte_offset,
+                sparse.count,
+                idx_stride,
+            )?;
             let val_stride = acc.component_type.byte_size();
-            let val_slice =
-                self.sparse_view_slice(sparse.values_view, sparse.values_byte_offset, sparse.count, val_stride)?;
+            let val_slice = sparse_view_slice(
+                &self.buffer_views,
+                self.bin,
+                sparse.values_view,
+                sparse.values_byte_offset,
+                sparse.count,
+                val_stride,
+            )?;
             for s in 0..sparse.count {
                 let target = read_uint(idx_slice, s * idx_stride, sparse.indices_component_type)? as usize;
                 if target >= acc.count {
@@ -1164,6 +1153,67 @@ impl ParsedMaterial {
             pad2: 0,
         }
     }
+}
+
+/// The bytes of `bin` that `acc` reads, from its first element, and the
+/// stride of its elements there; `None` for an accessor without a buffer
+/// view. Every element lies in the bytes: the last starts
+/// `(count - 1) * stride` bytes in.
+fn accessor_slice<'a>(views: &[BufferView], bin: &'a [u8], acc: &Accessor) -> Parsed<Option<(&'a [u8], usize)>> {
+    let elem_size = acc
+        .ty
+        .components()
+        .checked_mul(acc.component_type.byte_size())
+        .ok_or(Invalid::Bytes("accessor element size overflow"))?;
+    let Some(view_idx) = acc.buffer_view else {
+        return Ok(None);
+    };
+    let view = views.get(view_idx).ok_or(Invalid::View(view_idx))?;
+    let stride = view.byte_stride.unwrap_or(elem_size);
+    if stride < elem_size {
+        return Err(Invalid::Bytes("bufferView byteStride smaller than accessor element size"));
+    }
+    if acc.count > 0 {
+        let last_elem_start = (acc.count - 1)
+            .checked_mul(stride)
+            .and_then(|n| n.checked_add(acc.byte_offset))
+            .ok_or(Invalid::Bytes("accessor byte span overflow"))?;
+        let end = last_elem_start.checked_add(elem_size).ok_or(Invalid::Bytes("accessor byte end overflow"))?;
+        if end > view.byte_length {
+            return Err(Invalid::PastView { end, len: view.byte_length });
+        }
+    }
+    let start =
+        view.byte_offset.checked_add(acc.byte_offset).ok_or(Invalid::Bytes("accessor global offset overflow"))?;
+    let end = view.byte_offset.checked_add(view.byte_length).ok_or(Invalid::Bytes("bufferView end overflow"))?;
+    let slice = bin.get(start..end).ok_or(Invalid::Bytes("accessor slice out of BIN bounds"))?;
+    Ok(Some((slice, stride)))
+}
+
+/// The `count * elem_size` bytes of `bin` that a sparse accessor's indices
+/// or values take, `byte_offset` bytes into buffer view `view_idx`.
+fn sparse_view_slice<'a>(
+    views: &[BufferView],
+    bin: &'a [u8],
+    view_idx: usize,
+    byte_offset: usize,
+    count: usize,
+    elem_size: usize,
+) -> Parsed<&'a [u8]> {
+    let view = views.get(view_idx).ok_or(Invalid::SparseView(view_idx))?;
+    if view.byte_stride.is_some() {
+        return Err(Invalid::Bytes("sparse bufferView must not define byteStride"));
+    }
+    let span = count
+        .checked_mul(elem_size)
+        .and_then(|n| n.checked_add(byte_offset))
+        .ok_or(Invalid::Bytes("sparse byte span overflow"))?;
+    if span > view.byte_length {
+        return Err(Invalid::Bytes("sparse bufferView slice exceeds byteLength"));
+    }
+    let start = view.byte_offset.checked_add(byte_offset).ok_or(Invalid::Bytes("sparse offset overflow"))?;
+    let end = view.byte_offset.checked_add(span).ok_or(Invalid::Bytes("sparse end overflow"))?;
+    bin.get(start..end).ok_or(Invalid::Bytes("sparse slice out of BIN bounds"))
 }
 
 fn check_caps(vertices: usize, indices: usize, primitives: usize) -> Result<()> {
@@ -1274,49 +1324,47 @@ fn to_u8_color(v: f32) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
-fn read_u32_le(bytes: &[u8], offset: usize) -> Result<u32> {
+fn read_u32_le(bytes: &[u8], offset: usize) -> Parsed<u32> {
     let slice = bytes
-        .get(offset..offset.checked_add(4).ok_or_else(|| Error::invalid_argument("offset overflow"))?)
-        .ok_or_else(|| Error::invalid_argument("unexpected end of GLB data"))?;
+        .get(offset..offset.checked_add(4).ok_or(Invalid::Bytes("offset overflow"))?)
+        .ok_or(Invalid::Bytes("unexpected end of GLB data"))?;
     Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
 
-fn read_uint(slice: &[u8], offset: usize, ty: ComponentType) -> Result<u32> {
+fn read_uint(slice: &[u8], offset: usize, ty: ComponentType) -> Parsed<u32> {
     match ty {
-        ComponentType::U8 => slice
-            .get(offset)
-            .copied()
-            .map(u32::from)
-            .ok_or_else(|| Error::invalid_argument("unexpected end of u8 buffer")),
+        ComponentType::U8 => {
+            slice.get(offset).copied().map(u32::from).ok_or(Invalid::Bytes("unexpected end of u8 buffer"))
+        }
         ComponentType::U16 => {
             let s =
-                slice.get(offset..offset + 2).ok_or_else(|| Error::invalid_argument("unexpected end of u16 buffer"))?;
+                slice.get(offset..).and_then(|s| s.get(..2)).ok_or(Invalid::Bytes("unexpected end of u16 buffer"))?;
             Ok(u32::from(u16::from_le_bytes([s[0], s[1]])))
         }
         ComponentType::U32 => read_u32_le(slice, offset),
-        _ => Err(Error::invalid_argument("expected unsigned integer component type")),
+        _ => Err(Invalid::Bytes("expected unsigned integer component type")),
     }
 }
 
-fn read_component_f32(slice: &[u8], offset: usize, ty: ComponentType, normalized: bool) -> Result<f32> {
+fn read_component_f32(slice: &[u8], offset: usize, ty: ComponentType, normalized: bool) -> Parsed<f32> {
     match ty {
         ComponentType::I8 => {
-            let b = *slice.get(offset).ok_or_else(|| Error::invalid_argument("unexpected end of i8 buffer"))? as i8;
+            let b = *slice.get(offset).ok_or(Invalid::Bytes("unexpected end of i8 buffer"))? as i8;
             Ok(if normalized { (f32::from(b) / 127.0).max(-1.0) } else { f32::from(b) })
         }
         ComponentType::U8 => {
-            let b = *slice.get(offset).ok_or_else(|| Error::invalid_argument("unexpected end of u8 buffer"))?;
+            let b = *slice.get(offset).ok_or(Invalid::Bytes("unexpected end of u8 buffer"))?;
             Ok(if normalized { f32::from(b) / 255.0 } else { f32::from(b) })
         }
         ComponentType::I16 => {
             let s =
-                slice.get(offset..offset + 2).ok_or_else(|| Error::invalid_argument("unexpected end of i16 buffer"))?;
+                slice.get(offset..).and_then(|s| s.get(..2)).ok_or(Invalid::Bytes("unexpected end of i16 buffer"))?;
             let v = i16::from_le_bytes([s[0], s[1]]);
             Ok(if normalized { (f32::from(v) / 32767.0).max(-1.0) } else { f32::from(v) })
         }
         ComponentType::U16 => {
             let s =
-                slice.get(offset..offset + 2).ok_or_else(|| Error::invalid_argument("unexpected end of u16 buffer"))?;
+                slice.get(offset..).and_then(|s| s.get(..2)).ok_or(Invalid::Bytes("unexpected end of u16 buffer"))?;
             let v = u16::from_le_bytes([s[0], s[1]]);
             Ok(if normalized { f32::from(v) / 65535.0 } else { f32::from(v) })
         }
@@ -1326,7 +1374,7 @@ fn read_component_f32(slice: &[u8], offset: usize, ty: ComponentType, normalized
         }
         ComponentType::F32 => {
             let s =
-                slice.get(offset..offset + 4).ok_or_else(|| Error::invalid_argument("unexpected end of f32 buffer"))?;
+                slice.get(offset..).and_then(|s| s.get(..4)).ok_or(Invalid::Bytes("unexpected end of f32 buffer"))?;
             Ok(f32::from_le_bytes([s[0], s[1], s[2], s[3]]))
         }
     }
@@ -1608,15 +1656,6 @@ mod tests {
 
     #[test]
     fn rejects_hostile_and_corrupt_inputs_without_panicking() {
-        // Truncated header / bad magic / bad version
-        assert!(parse_glb(&[]).is_err());
-        assert!(parse_glb(&[0u8; 11]).is_err());
-        assert!(parse_glb(b"NOPE\x02\x00\x00\x00\x0c\x00\x00\x00").is_err());
-        assert!(parse_glb(b"glTF\x01\x00\x00\x00\x0c\x00\x00\x00").is_err());
-
-        // Declared length past EOF
-        assert!(parse_glb(b"glTF\x02\x00\x00\x00\xff\x00\x00\x00").is_err());
-
         // Cycle in node graph (0 -> 1 -> 0)
         let cycle = json!({
             "asset": { "version": "2.0" },
@@ -1775,3 +1814,7 @@ mod tests {
         assert!(decoded.vertices.iter().any(|v| (v.pos[1] - 2.0).abs() < 1e-5));
     }
 }
+
+#[cfg(kani)]
+#[path = "glb_proof.rs"]
+mod proofs;
