@@ -259,3 +259,100 @@ fn a_faulted_command_buffer_fails_flush_and_readback() {
     assert!(error.to_string().contains("readback fault"), "{error}");
     assert!(matches!(gpu.take_readback(readback, false), Err(GpuError::UnknownId("readback"))));
 }
+
+#[test]
+fn small_buffers_share_pages_and_zero_reused_slots() {
+    let device = Device::new(None).expect("Metal device");
+    let mut gpu = MetalGpu::new(&device);
+
+    let mut shared = Vec::new();
+    for i in 0..64 {
+        let usage = if i % 2 == 0 { BufferUsage::Uniform } else { BufferUsage::Storage };
+        let id = gpu.create_buffer(&BufferDesc { label: "shared", usage, size: 64 }).unwrap();
+        let entry = gpu.buffers.require(id).unwrap();
+        assert_eq!(entry.offset % BUFFER_OFFSET_ALIGNMENT as usize, 0);
+        shared.push(id);
+    }
+    assert_eq!(gpu.shared_pages.page_count(), 1);
+
+    let mut private = Vec::new();
+    for i in 0..64 {
+        let usage = if i % 2 == 0 { BufferUsage::Vertex } else { BufferUsage::Index };
+        let id = gpu.create_buffer(&BufferDesc { label: "private", usage, size: 64 }).unwrap();
+        let entry = gpu.buffers.require(id).unwrap();
+        if usage == BufferUsage::Vertex {
+            assert_eq!(entry.offset % BUFFER_OFFSET_ALIGNMENT as usize, 0);
+        } else {
+            assert_eq!(entry.offset % 4, 0);
+        }
+        private.push(id);
+    }
+    assert_eq!(gpu.private_pages.page_count(), 1);
+
+    // Keep the first shared slot alive so the page stays live; dirty and free
+    // the last slot, flush, and verify its replacement reuses the exact same
+    // backing buffer and offset with all windows zeroed.
+    let last = shared.pop().unwrap();
+    let (old_ptr, old_offset, window_bytes) = {
+        let entry = gpu.buffers.require(last).unwrap();
+        let stride = entry.windows.as_ref().unwrap().stride() as usize;
+        let window_bytes = stride * WINDOWS;
+        // SAFETY: shared buffer is idle and owns `[entry.offset..entry.offset + window_bytes]`.
+        unsafe {
+            std::ptr::write_bytes(entry.buffer.contents().as_ptr().cast::<u8>().add(entry.offset), 0xAB, window_bytes);
+        }
+        (Retained::as_ptr(&entry.buffer), entry.offset, window_bytes)
+    };
+    gpu.destroy(ResourceId::Buffer(last)).unwrap();
+    gpu.flush(true).unwrap();
+    let reused = gpu.create_buffer(&BufferDesc { label: "reused", usage: BufferUsage::Uniform, size: 64 }).unwrap();
+    let entry = gpu.buffers.require(reused).unwrap();
+    assert_eq!(Retained::as_ptr(&entry.buffer), old_ptr);
+    assert_eq!(entry.offset, old_offset);
+    // SAFETY: shared buffer is idle and owns `[old_offset..old_offset + window_bytes]`.
+    let bytes = unsafe {
+        std::slice::from_raw_parts(entry.buffer.contents().as_ptr().cast::<u8>().add(old_offset), window_bytes)
+    };
+    assert!(bytes.iter().all(|&b| b == 0), "reused shared page slot was not zeroed across all windows");
+
+    for id in shared {
+        gpu.destroy(ResourceId::Buffer(id)).unwrap();
+    }
+    for id in private {
+        gpu.destroy(ResourceId::Buffer(id)).unwrap();
+    }
+    gpu.destroy(ResourceId::Buffer(reused)).unwrap();
+
+    // Oversized buffers fail cleanly without wrapping or panicking.
+    for usage in [BufferUsage::Uniform, BufferUsage::Storage, BufferUsage::Vertex, BufferUsage::Index] {
+        assert!(matches!(
+            gpu.create_buffer(&BufferDesc { label: "huge", usage, size: u64::MAX }),
+            Err(GpuError::Invalid(_))
+        ));
+    }
+}
+
+#[test]
+fn stage_bound_tracks_offset_only_and_global_index_transitions() {
+    let device = Device::new(None).expect("Metal device");
+    let buf_a =
+        device.device().newBufferWithLength_options(512, MTLResourceOptions::StorageModeShared).expect("buffer A");
+    let buf_b =
+        device.device().newBufferWithLength_options(512, MTLResourceOptions::StorageModeShared).expect("buffer B");
+    let mut table: [Option<BoundBuffer>; MAX_BUFFERS] = std::array::from_fn(|_| None);
+
+    assert_eq!(record_buffer(&mut table, 2, &buf_a, 0), BufferBind::Changed);
+    assert_eq!(record_buffer(&mut table, 2, &buf_a, 0), BufferBind::Same);
+    assert_eq!(record_buffer(&mut table, 2, &buf_a, 256), BufferBind::OffsetOnly);
+    assert_eq!(record_buffer(&mut table, 2, &buf_a, 256), BufferBind::Same);
+    assert_eq!(record_buffer(&mut table, 2, &buf_b, 256), BufferBind::Changed);
+
+    assert!(record_global_index(&mut table, 2, 0));
+    assert!(!record_global_index(&mut table, 2, 0));
+    assert!(record_global_index(&mut table, 2, 1));
+    assert!(!record_global_index(&mut table, 2, 1));
+
+    // After set*Bytes overwrote the slot, binding a buffer again must do a full
+    // bind rather than an offset-only update.
+    assert_eq!(record_buffer(&mut table, 2, &buf_b, 0), BufferBind::Changed);
+}
