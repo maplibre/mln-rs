@@ -8,7 +8,6 @@ use mln_style::bitmap::PremultipliedImage;
 use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::image::{ImageContent, StyleImage, TextFit};
 use mln_style::size::Size;
-use mln_style::tile_id::CanonicalTileID;
 
 use crate::buffer::LentText;
 use crate::completion::{self, CompletionValue, PendingCompletion};
@@ -24,11 +23,10 @@ use crate::generated::types::{
     MLN_STYLE_IMAGE_OPTION_TEXT_FIT_HEIGHT, MLN_STYLE_IMAGE_OPTION_TEXT_FIT_WIDTH,
     MLN_STYLE_IMAGE_TEXT_FIT_PROPORTIONAL, MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_ONLY,
     MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_OR_SHRINK, MLN_STYLE_LAYER_VISIBILITY_NONE, MLN_STYLE_LAYER_VISIBILITY_VISIBLE,
-    MLN_STYLE_SOURCE_OPTION_SYNCHRONOUS_TILING, MLN_STYLE_SOURCE_OPTION_VOLATILE, mln_buffer_view,
-    mln_canonical_tile_id, mln_completion, mln_diagnostic, mln_image_content, mln_image_source_options,
-    mln_image_stretch, mln_json_document, mln_lat_lng, mln_lat_lng_bounds, mln_map, mln_premultiplied_rgba8_image,
-    mln_status, mln_style_image_info, mln_style_image_options, mln_style_image_text_fit, mln_style_layer_info,
-    mln_style_source_options,
+    MLN_STYLE_SOURCE_OPTION_SYNCHRONOUS_TILING, MLN_STYLE_SOURCE_OPTION_VOLATILE, mln_buffer_view, mln_completion,
+    mln_diagnostic, mln_image_content, mln_image_source_options, mln_image_stretch, mln_json_document, mln_lat_lng,
+    mln_lat_lng_bounds, mln_map, mln_premultiplied_rgba8_image, mln_status, mln_style_image_info,
+    mln_style_image_options, mln_style_image_text_fit, mln_style_layer_info, mln_style_source_options,
 };
 use crate::map::{self, JsonDocument, command, query};
 use crate::{abi, buffer, geo};
@@ -98,13 +96,6 @@ unsafe fn command_with<T>(
         // SAFETY: the caller's contract.
         Err(error) => unsafe { fail_in_order(map, completion, error) },
     }
-}
-
-/// A tile ID within its zoom level, checked in the command.
-pub(crate) fn tile_id(tile: mln_canonical_tile_id) -> Result<CanonicalTileID, Error> {
-    let z = u8::try_from(tile.z)
-        .map_err(|_| Error::invalid_argument(format!("tile_id.z {} exceeds maximum 32", tile.z)))?;
-    Ok(CanonicalTileID::try_new(z, tile.x, tile.y)?)
 }
 
 /// Bounds whose corners are on the globe, southwest of each other, checked
@@ -1045,10 +1036,7 @@ mod tests {
     }
 
     #[test]
-    fn tile_ids_and_bounds_stay_on_the_globe() {
-        assert!(tile_id(mln_canonical_tile_id { z: 1, x: 1, y: 1 }).is_ok());
-        let outside = tile_id(mln_canonical_tile_id { z: 1, x: 2, y: 0 }).unwrap_err();
-        assert!(outside.message().contains("out of range for zoom 1"));
+    fn bounds_stay_on_the_globe() {
         let point = |latitude, longitude| mln_lat_lng { latitude, longitude };
         assert!(bounds(mln_lat_lng_bounds { southwest: point(-1.0, -1.0), northeast: point(1.0, 1.0) }).is_ok());
         let inverted = bounds(mln_lat_lng_bounds { southwest: point(1.0, 1.0), northeast: point(-1.0, -1.0) });
