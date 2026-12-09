@@ -54,10 +54,11 @@ impl Cut {
     /// The part of the source tile, in its units and widened to whole ones,
     /// that the cut tile and `buffer` around it cover.
     fn reach(&self, buffer: i64) -> Bounds {
-        let size = 1i64 << self.dz;
         let edge = |at: u32, end: i64| (i64::from(at) + end) * i64::from(EXTENT);
-        let min = [(edge(self.x, 0) - buffer).div_euclid(size), (edge(self.y, 0) - buffer).div_euclid(size)];
-        let ceil = |at: i64| (at + size - 1).div_euclid(size);
+        // An arithmetic shift right divides by `2^dz`, rounding down.
+        let floor = |at: i64| at >> self.dz;
+        let ceil = |at: i64| (at + (1 << self.dz) - 1) >> self.dz;
+        let min = [floor(edge(self.x, 0) - buffer), floor(edge(self.y, 0) - buffer)];
         let max = [ceil(edge(self.x, 1) + buffer), ceil(edge(self.y, 1) + buffer)];
         Bounds { min, max }
     }
@@ -498,24 +499,11 @@ mod tests {
     }
 
     #[test]
-    fn a_tile_finds_its_place_in_an_ancestor() {
-        assert_eq!(Cut::of(&CanonicalTileID::new(16, 4 * 10 + 3, 4 * 20 + 1), 14), Some(Cut { dz: 2, x: 3, y: 1 }));
-        assert_eq!(Cut::of(&CanonicalTileID::new(14, 10, 20), 14), None);
-    }
-
-    #[test]
     fn the_buffer_is_128_units_of_the_layer_or_a_32nd_of_the_tile() {
         let extent = i64::from(EXTENT);
         assert_eq!(buffer(4096), extent / 32);
         assert_eq!(buffer(8192), extent / 32);
         assert_eq!(buffer(1024), extent / 8);
-    }
-
-    #[test]
-    fn a_cut_reaches_its_buffer_in_the_ancestor() {
-        let quarter = i64::from(EXTENT) / 4;
-        let reach = Cut { dz: 2, x: 1, y: 0 }.reach(256);
-        assert_eq!(reach, Bounds { min: [quarter - 64, -64], max: [2 * quarter + 64, quarter + 64] });
     }
 
     #[test]
@@ -600,3 +588,7 @@ mod tests {
         assert_eq!(uncut.to_cut([f64::from(half), 10.0]), [f64::from(EXTENT), 20.0]);
     }
 }
+
+#[cfg(kani)]
+#[path = "cut_proof.rs"]
+mod proofs;

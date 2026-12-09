@@ -110,11 +110,16 @@ impl MltTile {
     }
 }
 
-/// Reads an unsigned LEB128 varint (at most 5 bytes for `u32`).
+/// Reads an unsigned LEB128 varint (at most 5 bytes for `u32`); `None` for
+/// one that ends past five bytes or encodes a number past `u32::MAX`.
 fn read_varint_u32(bytes: &[u8]) -> Option<(u32, usize)> {
     let mut result = 0u32;
     let mut shift = 0u32;
     for (i, &byte) in bytes.iter().take(5).enumerate() {
+        // The fifth byte holds the top four bits.
+        if i == 4 && byte & 0x7f > 0x0f {
+            return None;
+        }
         result |= u32::from(byte & 0x7f) << shift;
         if byte & 0x80 == 0 {
             return Some((result, i + 1));
@@ -130,37 +135,51 @@ fn index_layers(data: &[u8]) -> Result<Vec<LayerSlot>, String> {
     let mut slots = Vec::new();
     let mut pos = 0usize;
     while pos < data.len() {
-        let start = pos;
-        let (size, varint_len) =
-            read_varint_u32(&data[pos..]).ok_or_else(|| "truncated MLT layer header".to_owned())?;
-        let body_len = size.checked_sub(1).ok_or_else(|| "zero MLT layer size".to_owned())? as usize;
-        let tag_pos = pos.checked_add(varint_len).ok_or_else(|| "MLT layer size overflow".to_owned())?;
-        let body_start = tag_pos.checked_add(1).ok_or_else(|| "MLT layer size overflow".to_owned())?;
-        let end = body_start
-            .checked_add(body_len)
-            .filter(|&end| end <= data.len())
-            .ok_or_else(|| "MLT layer size out of bounds".to_owned())?;
-        let tag = data[tag_pos];
-        if tag >= 0x80 {
-            return Err("invalid MLT layer tag".to_owned());
+        let frame = frame_at(data, pos)?;
+        if frame.tag == 1 {
+            let name = std::str::from_utf8(layer_name(&data[frame.body.clone()])?).map_err(|e| e.to_string())?;
+            slots.push(LayerSlot { name: name.to_owned(), bytes: pos..frame.body.end, decoded: OnceLock::new() });
         }
-        if tag == 1 {
-            let body = &data[body_start..end];
-            let (name_len, name_varint_len) =
-                read_varint_u32(body).ok_or_else(|| "truncated MLT layer name".to_owned())?;
-            let name_end = name_varint_len
-                .checked_add(name_len as usize)
-                .filter(|&end| end <= body.len())
-                .ok_or_else(|| "truncated MLT layer name".to_owned())?;
-            let name = std::str::from_utf8(&body[name_varint_len..name_end]).map_err(|e| e.to_string())?;
-            if name.is_empty() {
-                return Err("missing MLT layer name".to_owned());
-            }
-            slots.push(LayerSlot { name: name.to_owned(), bytes: start..end, decoded: OnceLock::new() });
-        }
-        pos = end;
+        pos = frame.body.end;
     }
     Ok(slots)
+}
+
+/// A layer's frame in a tile's bytes: `varint(size) + tag + body`, where
+/// `size` counts the tag and the body.
+struct Frame {
+    tag: u8,
+    /// The body's bytes, which end the frame.
+    body: Range<usize>,
+}
+
+/// The frame of the layer at `pos`, before the end of `data`; fails for a
+/// frame that `data` doesn't hold or whose tag isn't one byte.
+fn frame_at(data: &[u8], pos: usize) -> Result<Frame, &'static str> {
+    let (size, varint_len) = read_varint_u32(&data[pos..]).ok_or("truncated MLT layer header")?;
+    let body_len = size.checked_sub(1).ok_or("zero MLT layer size")? as usize;
+    let tag_pos = pos.checked_add(varint_len).ok_or("MLT layer size overflow")?;
+    let body_start = tag_pos.checked_add(1).ok_or("MLT layer size overflow")?;
+    let end =
+        body_start.checked_add(body_len).filter(|&end| end <= data.len()).ok_or("MLT layer size out of bounds")?;
+    let tag = data[tag_pos];
+    if tag >= 0x80 {
+        return Err("invalid MLT layer tag");
+    }
+    Ok(Frame { tag, body: body_start..end })
+}
+
+/// The name of a Tag01 layer whose body is `body`, a varint length and as
+/// many bytes; fails for a name past the body or an empty one.
+fn layer_name(body: &[u8]) -> Result<&[u8], &'static str> {
+    let (name_len, varint_len) = read_varint_u32(body).ok_or("truncated MLT layer name")?;
+    let end =
+        varint_len.checked_add(name_len as usize).filter(|&end| end <= body.len()).ok_or("truncated MLT layer name")?;
+    let name = &body[varint_len..end];
+    if name.is_empty() {
+        return Err("missing MLT layer name");
+    }
+    Ok(name)
 }
 
 thread_local! {
@@ -818,7 +837,8 @@ impl MltFeature<'_> {
 /// Appends `corners`, the triangles of a feature as indices of the layer's
 /// vertices, to `out` as indices of the feature's decoded vertices; returns
 /// `false`, appending nothing, when a corner is not one of the feature's
-/// vertices.
+/// vertices, and for `rings` that a feature can't have: one that decodes
+/// shorter than it is stored, or counts past `u32::MAX`.
 ///
 /// `first_vertex` is the feature's first vertex in the layer, and `rings`
 /// the stored and decoded vertex counts of its rings. A ring decodes one
@@ -836,18 +856,22 @@ fn rebase_triangles(
     let (mut stored, mut decoded) = (0u32, 0u32);
     for &(stored_len, decoded_len) in rings {
         ring_shifts.push((stored, decoded - stored));
-        stored += stored_len;
-        decoded += decoded_len;
+        // A malformed tile's offsets can make any counts.
+        match (stored.checked_add(stored_len), decoded.checked_add(decoded_len)) {
+            (Some(next_stored), Some(next_decoded)) if decoded_len >= stored_len => {
+                (stored, decoded) = (next_stored, next_decoded);
+            }
+            _ => return false,
+        }
     }
     // Only a closing vertex before the last ring moves any corner.
     let moved = ring_shifts.last().is_some_and(|&(_, shift)| shift > 0);
     let first = out.len();
     for &corner in corners {
-        let i = corner.wrapping_sub(first_vertex);
-        if i >= stored {
+        let Some(i) = corner.checked_sub(first_vertex).filter(|&i| i < stored) else {
             out.truncate(first);
             return false;
-        }
+        };
         let shift = if moved { ring_shifts[ring_shifts.partition_point(|&(start, _)| start <= i) - 1].1 } else { 0 };
         out.push(i + shift);
     }
@@ -1018,3 +1042,7 @@ mod tests {
         assert_eq!(groups.first.len(), 3);
     }
 }
+
+#[cfg(kani)]
+#[path = "mlt_proof.rs"]
+mod proofs;
