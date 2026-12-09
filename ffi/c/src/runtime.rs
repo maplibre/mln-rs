@@ -438,8 +438,8 @@ pub(crate) mod tests {
         let state = network_state();
         assert_eq!((state.mode, state.status), (MLN_NETWORK_MODE_AUTOMATIC, MLN_NETWORK_STATUS_ONLINE));
 
-        // Creating and releasing a runtime in automatic mode exercises the live
-        // OS reachability monitor start/teardown path.
+        // A runtime in automatic mode leaves the status online, or as the OS
+        // monitor saw it if one of its maps loaded a resource.
         let runtime = create();
         assert!(matches!(network_state().status, MLN_NETWORK_STATUS_ONLINE | MLN_NETWORK_STATUS_OFFLINE));
         release(runtime);
