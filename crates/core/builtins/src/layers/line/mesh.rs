@@ -394,7 +394,14 @@ impl Strip<'_> {
                     self.add_pair(before, prev_normal, turn.offset_near(prev_normal), 0.0, 0.0, VertexRound::Sharp);
                     from = before;
                 }
-                self.advance(from, at, prev_normal);
+                if i == 0 {
+                    // A ring's first corner starts as far along as its
+                    // closing edge, which its last corner draws, in the
+                    // range the distance's bits hold.
+                    self.distance = (self.distance + distance(from, at)) % MAX_LINE_DISTANCE;
+                } else {
+                    self.advance(from, at, prev_normal);
+                }
             }
 
             self.add_corner(corner, at, i > 0, next.is_some(), &turn);
@@ -657,37 +664,41 @@ mod tests {
     /// A segment longer than what the distance's bits hold past where it
     /// starts over gets vertices along it where it does: each vertex holds
     /// the distance along the line from the last one where it started over.
+    /// A ring's long closing edge gets them once, where its last corner
+    /// draws it, and the ring's mesh starts at its first point.
     #[test]
     fn the_distance_along_a_line_starts_over_before_it_wraps() {
-        let line = [Point::new(-8384, 0), Point::new(8000, 0), Point::new(16_383, 14_520)];
-        let (mut vertices, mut indexes, mut segments) = (Vec::new(), Vec::new(), Vec::new());
-        let mut triangles = Indexed { indexes: &mut indexes, segments: &mut segments };
-        add_line(
-            &mut vertices,
-            &mut Vec::new(),
-            &mut triangles,
-            &mut LineScratch::default(),
-            &line,
-            &LineOptions::default(),
-        );
+        let open = vec![(-8384, 0), (8000, 0), (16_383, 14_520)];
+        let ring = vec![(-8192, -8192), (-8192, 16_383), (16_383, 16_383), (-8192, -8192)];
+        for (points, closed) in [(open, false), (ring, true)] {
+            let line: Vec<_> = points.iter().map(|&(x, y)| Point::new(x, y)).collect();
+            let (mut vertices, mut indexes, mut segments) = (Vec::new(), Vec::new(), Vec::new());
+            let mut triangles = Indexed { indexes: &mut indexes, segments: &mut segments };
+            let options = LineOptions { closed, ..LineOptions::default() };
+            add_line(&mut vertices, &mut Vec::new(), &mut triangles, &mut LineScratch::default(), &line, &options);
 
-        let left = vertices.iter().filter(|v| v.a1[1] & 1 == 1).map(|v| {
-            let at = DVec2::new(f64::from(v.a1[0] >> 1), f64::from(v.a1[1] >> 1));
-            let packed = u32::from(v.a2[2] >> 2) | u32::from(v.a2[3]) << 6;
-            (at, f64::from(packed) / LINE_DISTANCE_SCALE)
-        });
-        let (mut last, mut starts_over) = ((DVec2::new(-8384.0, 0.0), 0.0), 0);
-        for (at, distance) in left {
-            if distance == 0.0 {
-                starts_over += usize::from(at == last.0);
-            } else {
-                let expected = last.1 + at.distance(last.0);
-                assert!((distance - expected).abs() <= 1.0 / LINE_DISTANCE_SCALE, "{distance} at {at}, not {expected}");
+            let mut left = vertices.iter().filter(|v| v.a1[1] & 1 == 1).map(|v| {
+                let at = DVec2::new(f64::from(v.a1[0] >> 1), f64::from(v.a1[1] >> 1));
+                let packed = u32::from(v.a2[2] >> 2) | u32::from(v.a2[3]) << 6;
+                (at, f64::from(packed) / LINE_DISTANCE_SCALE)
+            });
+            let point = |(x, y): (i16, i16)| DVec2::new(f64::from(x), f64::from(y));
+            let mut last = left.next().expect("a vertex");
+            assert_eq!(last.0, point(points[0]), "{points:?}");
+            let mut starts_over = 0;
+            for (at, distance) in left {
+                if distance == 0.0 {
+                    starts_over += usize::from(at == last.0);
+                } else {
+                    let expected = last.1 + at.distance(last.0);
+                    let off = (distance - expected).abs();
+                    assert!(off <= 1.0 / LINE_DISTANCE_SCALE, "{distance} at {at}, not {expected}, in {points:?}");
+                }
+                last = (at, distance);
             }
-            last = (at, distance);
+            assert_eq!(last.0, point(points[points.len() - 1]), "{points:?}");
+            assert!(starts_over >= 2, "{starts_over} in {points:?}");
         }
-        assert_eq!(last.0, DVec2::new(16_383.0, 14_520.0));
-        assert!(starts_over >= 2, "{starts_over}");
     }
 
     #[test]
