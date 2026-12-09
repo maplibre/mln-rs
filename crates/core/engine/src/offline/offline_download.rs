@@ -60,7 +60,9 @@ fn covering_zoom_range(
     // Tiles larger than 512 px cover a view at zoom 0 from a zoom below 0,
     // where the map shows zoom 0's tiles.
     let covering = |zoom| covering_zoom_level(zoom, round_zoom, tile_size).clamp(0, i32::from(u8::MAX)) as u8;
-    let min_z = covering(definition.min_zoom()).max(zoom_range.min);
+    // Past the source's last zoom, the map shows that zoom's tiles; below
+    // its first, none.
+    let min_z = covering(definition.min_zoom()).max(zoom_range.min).min(zoom_range.max);
     let max_z = covering(definition.max_zoom()).min(zoom_range.max);
     Range::new(min_z, max_z)
 }
