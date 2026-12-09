@@ -10,7 +10,7 @@ use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
 use serde_json::Value as Json;
 
 use super::{Aggregate, Clusters, Error, MAX_ZOOM, Options, abbreviate};
-use crate::sources::geojson::TileFeatures;
+use crate::sources::geojson::{Page, TileFeatures};
 
 const DEFAULT: Options = Options { max_zoom: 16, radius: 40.0, extent: 512, min_points: 2, generate_id: false };
 
@@ -106,7 +106,7 @@ fn finds_a_clusters_children_leaves_and_expansion_zoom() {
     assert_eq!(clusters.expansion_zoom(257), Ok(1));
     assert_eq!(clusters.expansion_zoom(994), Ok(2));
 
-    let leaves = clusters.leaves(1, 10, 5).unwrap();
+    let leaves = clusters.leaves(1, Page { limit: 10, offset: 5 }).unwrap();
     assert_eq!(
         leaves.iter().map(name).collect::<Vec<_>>(),
         [
@@ -127,7 +127,7 @@ fn finds_a_clusters_children_leaves_and_expansion_zoom() {
 #[test]
 fn leaves_page_through_every_point_of_a_cluster() {
     let clusters = mercator(places(), DEFAULT, None);
-    let all = clusters.leaves(1, usize::MAX, 0).unwrap();
+    let all = clusters.leaves(1, Page { limit: u32::MAX, offset: 0 }).unwrap();
     let count = clusters
         .children(1)
         .unwrap()
@@ -135,10 +135,13 @@ fn leaves_page_through_every_point_of_a_cluster() {
         .map(|c| c.properties.get("point_count").map_or(1, |_| uint(&c.properties, "point_count")))
         .sum::<u64>();
     assert_eq!(all.len() as u64, count);
-    let paged: Vec<_> = (0..all.len()).step_by(4).flat_map(|offset| clusters.leaves(1, 4, offset).unwrap()).collect();
+    let paged: Vec<_> = (0..all.len())
+        .step_by(4)
+        .flat_map(|offset| clusters.leaves(1, Page { limit: 4, offset: u32::try_from(offset).unwrap() }).unwrap())
+        .collect();
     assert_eq!(paged, all);
-    assert_eq!(clusters.leaves(1, 10, all.len()), Ok(Vec::new()));
-    assert_eq!(clusters.leaves(1, 0, 0), Ok(Vec::new()));
+    assert_eq!(clusters.leaves(1, Page { limit: 10, offset: u32::try_from(all.len()).unwrap() }), Ok(Vec::new()));
+    assert_eq!(clusters.leaves(1, Page { limit: 0, offset: 0 }), Ok(Vec::new()));
 }
 
 #[test]
@@ -146,7 +149,7 @@ fn an_unknown_cluster_is_not_found() {
     let clusters = mercator(places(), DEFAULT, None);
     for id in [0, 7, 32, u32::MAX] {
         assert_eq!(clusters.children(id), Err(Error::NoSuchCluster), "{id}");
-        assert_eq!(clusters.leaves(id, 0, 0), Err(Error::NoSuchCluster), "{id}");
+        assert_eq!(clusters.leaves(id, Page { limit: 0, offset: 0 }), Err(Error::NoSuchCluster), "{id}");
         assert_eq!(clusters.expansion_zoom(id), Err(Error::NoSuchCluster), "{id}");
     }
 }

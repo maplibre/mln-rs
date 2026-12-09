@@ -7,6 +7,7 @@ use std::sync::Arc;
 use mln_engine::query::FeatureExtensionValue;
 use mln_engine::source::{Described, Fetch, Load, SourceType};
 use mln_style::conversion::{Convertible, Error};
+use mln_style::error::ErrorKind;
 use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
 use mln_style::source::{SourceData, convert_source};
 use mln_style::sources::geojson::{GeoJSONOptions, GeoJsonSourceType};
@@ -287,5 +288,31 @@ fn unclustered_geojson_answers_cluster_queries_with_null() {
             let value = GeoJsonSource::query_feature_extension(&source, &feature, "supercluster", field, None);
             assert_eq!(Ok(FeatureExtensionValue::default()), value, "{json} {field}");
         }
+    }
+}
+
+#[test]
+fn a_cluster_id_above_u32_is_an_unknown_cluster() {
+    let point = r#"{"type": "Feature", "properties": {}, "geometry": {"type": "Point", "coordinates": [0, 0]}}"#;
+    let json = format!(
+        r#"{{"type": "geojson", "cluster": true, "data": {{"type": "FeatureCollection", "features": [{point}, {point}]}}}}"#
+    );
+    let source = described_geojson(&converted_source(&json).unwrap(), None);
+    let tile = geojson_data(&source).expect("data").tile(&mln_style::tile_id::CanonicalTileID::new(0, 0, 0));
+    let [cluster] = &tile[..] else { panic!("one cluster: {tile:?}") };
+    let Some(Value::Uint(id)) = cluster.properties.get("cluster_id") else { panic!("a cluster ID") };
+    let query = |id: u64| {
+        let feature = mln_engine::tile::feature::Feature {
+            properties: PropertyMap::from_iter([("cluster_id".to_owned(), Value::Uint(id))]),
+            ..Default::default()
+        };
+        ["children", "leaves", "expansion-zoom"]
+            .map(|field| GeoJsonSource::query_feature_extension(&source, &feature, "supercluster", field, None))
+    };
+    for value in query(*id) {
+        assert!(value.is_ok(), "{value:?}");
+    }
+    for value in query(u64::from(u32::MAX) - 1).iter().chain(&query(*id + (1 << 32))) {
+        assert_eq!(Err(ErrorKind::NotFound), value.as_ref().map_err(|e| e.kind), "{value:?}");
     }
 }

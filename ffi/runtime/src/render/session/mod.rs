@@ -8,6 +8,7 @@ mod shared;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use mln_builtins::sources::Page;
 use mln_engine::camera::LogicalExtent;
 use mln_engine::query::{RenderedQueryGeometry, RenderedQueryOptions, SourceQueryOptions};
 use mln_engine::target::{DemandOrigin, FrameDemand, FrameResult};
@@ -512,12 +513,11 @@ impl Map {
         &self,
         source_id: impl Into<String>,
         cluster_id: u32,
-        limit: u32,
-        offset: u32,
+        page: Page,
     ) -> Result<Completion<Vec<mln_style::feature::Feature<f64>>>, Error> {
         let source_id = source_id_of(source_id)?;
         self.target_operation(move |worker, _| {
-            worker.cluster(&source_id, cluster_id, |clusters, _| clusters.leaves(cluster_id, limit, offset))
+            worker.cluster(&source_id, cluster_id, |clusters, _| clusters.leaves(cluster_id, page))
         })
     }
 

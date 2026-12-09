@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
 
+use mln_builtins::sources::Page;
 use mln_engine::TileOperation;
 use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode};
 use mln_engine::geo::ScreenCoordinate;
@@ -1531,7 +1532,7 @@ fn cluster_queries_read_a_clustered_source_and_fail_with_the_kind_of_their_error
         .unwrap_or_else(|| panic!("no cluster in {clusters:?}"));
 
     assert_ne!(wait(session.cluster_children("clustered", cluster_id)), Vec::<mln_style::feature::Feature>::new());
-    assert_eq!(3, wait(session.cluster_leaves("clustered", cluster_id, 10, 0)).len());
+    assert_eq!(3, wait(session.cluster_leaves("clustered", cluster_id, Page { limit: 10, offset: 0 })).len());
     assert!(wait(session.cluster_expansion_zoom("clustered", cluster_id)) > 0);
 
     let kind = |completion| wait_err(completion).kind;
@@ -1539,7 +1540,7 @@ fn cluster_queries_read_a_clustered_source_and_fail_with_the_kind_of_their_error
     assert_eq!(ErrorKind::InvalidArgument, kind(session.cluster_children("points", cluster_id)));
     assert_eq!(ErrorKind::NotFound, kind(session.cluster_children("clustered", 0)));
     // A limit of 0 still checks the cluster ID.
-    assert_eq!(ErrorKind::NotFound, kind(session.cluster_leaves("clustered", 0, 0, 0)));
+    assert_eq!(ErrorKind::NotFound, kind(session.cluster_leaves("clustered", 0, Page { limit: 0, offset: 0 })));
 }
 
 // MARK: - Panics
