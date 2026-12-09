@@ -26,7 +26,7 @@ use mln_style::layers::{
     Background, Circle, ColorRelief, Fill, FillExtrusion, Heatmap, Hillshade, Line, Raster, Symbol,
 };
 use mln_style::range::Range;
-use mln_style::types::{HillshadeIlluminationAnchorType, TranslateAnchorType};
+use mln_style::types::{HillshadeIlluminationAnchorType, LayerBlendType, TranslateAnchorType};
 
 use crate::RegistryBuilder;
 use crate::draw::POS;
@@ -47,6 +47,7 @@ use crate::layer::render_layer::{
     EvaluateCx, Evaluation, Layer, LayerValues, OnTerrain, PrepareCx, RenderLayerBase, ShadersCx, TileCx, UpdateCx,
 };
 use crate::layer::tile_input::{Features, NoTiles, TileData};
+use crate::render::layer_composite::Composite;
 use crate::render::static_data::RenderStaticData;
 use crate::render::terrain::SurfaceLight;
 use crate::render::tile::FrameTile;
@@ -642,5 +643,8 @@ impl Layer for TestBackground {
             }
         }
         push_draws(cx, &picked, out);
+        // Below full opacity, it composites, as a layer of a layer opacity does.
+        let opacity = *cx.values.evaluated.paint.background_opacity.uniform();
+        out.main().composite(Composite::of(opacity, LayerBlendType::Normal));
     }
 }

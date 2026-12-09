@@ -778,11 +778,30 @@ impl<'a> PaintParameters<'a> {
     pub(crate) fn stencil_mode_for_clipping(&self, tile_id: &UnwrappedTileID) -> StencilMode {
         let it = self.tile_clipping_mask_ids.get(tile_id);
         debug_assert!(it.is_some());
-        let id = it.copied().unwrap_or(0b0000_0000);
+        Self::clipping_stencil(it.copied().unwrap_or(0b0000_0000))
+    }
+
+    /// The stencil of a draw that clips to the tile mask `id`.
+    #[must_use]
+    pub(crate) fn clipping_stencil(id: i32) -> StencilMode {
         StencilMode {
             test: Test::Equal { mask: 0b1111_1111 },
             ref_: id,
             mask: 0b0000_0000,
+            fail: StencilOpType::Keep,
+            depth_fail: StencilOpType::Keep,
+            pass: StencilOpType::Replace,
+        }
+    }
+
+    /// The stencil of a 3D draw that clips to where none of the 3D draws
+    /// of the stencil value `id` drew before it.
+    #[must_use]
+    pub(crate) fn volume_stencil(id: i32) -> StencilMode {
+        StencilMode {
+            test: Test::NotEqual { mask: 0b1111_1111 },
+            ref_: id,
+            mask: 0b1111_1111,
             fail: StencilOpType::Keep,
             depth_fail: StencilOpType::Keep,
             pass: StencilOpType::Replace,
@@ -801,13 +820,6 @@ impl<'a> PaintParameters<'a> {
 
         let id = self.next_stencil_id;
         self.next_stencil_id += 1;
-        StencilMode {
-            test: Test::NotEqual { mask: 0b1111_1111 },
-            ref_: id,
-            mask: 0b1111_1111,
-            fail: StencilOpType::Keep,
-            depth_fail: StencilOpType::Keep,
-            pass: StencilOpType::Replace,
-        }
+        Self::volume_stencil(id)
     }
 }

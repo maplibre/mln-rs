@@ -12,9 +12,13 @@
 //! is written to them, for the tests to read ([`FakeGpu::buffer_bytes`]).
 //! It records the shaders it prepares and makes ([`FakeGpu::shader_calls`]),
 //! and hands out a compile job for each it prepares, which reports where it
-//! ran, where a test asks for them ([`FakeGpu::send_jobs_to`]).
+//! ran, where a test asks for them ([`FakeGpu::send_jobs_to`]), and a job
+//! for each pipeline it prepares, which counts the jobs that ran by each
+//! pass's beginning.
 
 use std::any::Any;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
 use std::thread::ThreadId;
 
@@ -22,8 +26,8 @@ use mln_gfx::gpu::validation::{self, BufferInfo, Dependents, TextureInfo};
 use mln_gfx::gpu::{
     BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, Caps, ClipDepthRange, CompileJob,
     DepthStencilAttachment, Draw, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PipelineDesc, PipelineId,
-    ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StencilClearMethod, StoreOp, TextureDesc,
-    TextureFormat, TextureId, TextureRegion,
+    PipelineKey, ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StencilClearMethod, StoreOp,
+    TextureDesc, TextureFormat, TextureId, TextureRegion,
 };
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::util_hash::{HashMap, HashSet};
@@ -48,6 +52,10 @@ const CAPS: Caps = Caps {
 pub(crate) enum ShaderCall {
     Prepare(ShaderKey),
     Create(ShaderKey),
+    PreparePipeline(PipelineKey),
+    CreatePipeline(PipelineKey),
+    /// A pass began, once this many of the prepared pipelines' jobs ran.
+    BeginPass(usize),
 }
 
 #[derive(Default)]
@@ -59,6 +67,11 @@ pub(crate) struct FakeGpu {
     /// Whether it prepares no shaders, as a backend that compiles them only
     /// as they're made.
     prepares_no_shaders: bool,
+    /// Whether it prepares no pipelines, as a backend that compiles them only
+    /// as they're made.
+    prepares_no_pipelines: bool,
+    /// How many of the prepared pipelines' jobs ran.
+    pipeline_jobs_ran: Arc<AtomicUsize>,
     buffers: SlotMap<BufferId, BufferInfo>,
     /// The bytes written to each buffer, zeros where nothing was.
     buffer_bytes: HashMap<BufferId, Vec<u8>>,
@@ -115,6 +128,12 @@ impl FakeGpu {
     /// ([`Gpu::prepares_shaders`]).
     pub(crate) fn prepare_no_shaders(&mut self) {
         self.prepares_no_shaders = true;
+    }
+
+    /// Makes it prepare no pipelines from now on
+    /// ([`Gpu::prepares_pipelines`]).
+    pub(crate) fn prepare_no_pipelines(&mut self) {
+        self.prepares_no_pipelines = true;
     }
 
     /// Hands out a job for each shader prepared from now on, which sends
@@ -226,6 +245,18 @@ impl Gpu for FakeGpu {
         !self.prepares_no_shaders
     }
 
+    fn prepares_pipelines(&self) -> bool {
+        !self.prepares_no_pipelines
+    }
+
+    fn prepare_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Option<CompileJob> {
+        self.shader_calls.push(ShaderCall::PreparePipeline(desc.to_key()));
+        let ran = Arc::clone(&self.pipeline_jobs_ran);
+        Some(Box::new(move || {
+            ran.fetch_add(1, Ordering::Relaxed);
+        }))
+    }
+
     fn prepare_shader(&mut self, key: &ShaderKey) -> Option<CompileJob> {
         self.shader_calls.push(ShaderCall::Prepare(key.clone()));
         let jobs = self.jobs.clone()?;
@@ -237,6 +268,7 @@ impl Gpu for FakeGpu {
 
     fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<PipelineId, GpuError> {
         self.shader(desc.shader)?;
+        self.shader_calls.push(ShaderCall::CreatePipeline(desc.to_key()));
         self.piped_shaders.insert(desc.shader);
         Ok(self.dependents.insert_pipeline(&mut self.pipelines, desc.shader, ()))
     }
@@ -289,6 +321,7 @@ impl Gpu for FakeGpu {
 
     fn begin_pass(&mut self, desc: &PassDesc<'_>) -> Result<(), GpuError> {
         self.outside_pass("begin_pass")?;
+        self.shader_calls.push(ShaderCall::BeginPass(self.pipeline_jobs_ran.load(Ordering::Relaxed)));
         let color = desc.color.map(|color| self.texture(color.texture)).transpose()?;
         let depth = desc.depth_stencil.map(|depth| self.texture(depth.texture)).transpose()?;
         if color.is_none() && depth.is_none() {

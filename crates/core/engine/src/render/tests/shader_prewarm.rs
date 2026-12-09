@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, mpsc};
 
-use mln_gfx::gpu::ShaderKey;
+use mln_gfx::gpu::{PipelineKey, ShaderKey};
 use mln_style::size::Size;
 use mln_style::types::ProjectionDefinition;
 
@@ -158,4 +158,52 @@ fn lose_context_cancels_queued_compile_jobs() {
     renderer.renderer.lose_context();
     pool.run_all();
     assert!(ran.try_recv().is_err(), "a job queued before lose_context ran");
+}
+
+/// The pipelines a frame's draws make were prepared, and their compiles
+/// run, before the frame's passes, as the draws draw: on Mercator, where 2D layers test depth, on
+/// the globe, where they don't, and into the layer composite's texture, with
+/// the composite's onto the frame.
+#[test]
+fn draws_make_the_pipelines_prepared_before_the_passes() {
+    const COMPOSITED: &str = r#"{"version": 8, "sources": {}, "layers": [{"id": "background", "type": "background", "paint": {"background-color": "white", "background-opacity": 0.5}}]}"#;
+    for (style, globe) in [(STYLE, false), (STYLE, true), (COMPOSITED, false)] {
+        let style = Arc::new(style_of(style));
+        let mut renderer = TestRenderer::new(SIZE, &crate::tests::pool());
+        let view = transform(globe).view().clone();
+        renderer.frame(&Arc::new(update_parameters(Arc::clone(&style), view, MapMode::Continuous)));
+        let calls = renderer.gpu.shader_calls();
+        let made: Vec<&PipelineKey> = calls
+            .iter()
+            .enumerate()
+            .filter_map(|(at, call)| match call {
+                ShaderCall::CreatePipeline(key) if !calls[..at].contains(&ShaderCall::PreparePipeline(key.clone())) => {
+                    Some(key)
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(calls.iter().any(|call| matches!(call, ShaderCall::CreatePipeline(_))), "globe {globe}: no draw");
+        assert_eq!(made, Vec::<&PipelineKey>::new(), "globe {globe}: pipelines made unprepared");
+        // Each prepared pipeline's job ran before the frame's first pass.
+        let prepared = calls.iter().filter(|call| matches!(call, ShaderCall::PreparePipeline(_))).count();
+        let ran = calls.iter().find_map(|call| match call {
+            ShaderCall::BeginPass(ran) => Some(*ran),
+            _ => None,
+        });
+        assert_eq!(ran, Some(prepared), "globe {globe}: the jobs that ran by the first pass");
+    }
+}
+
+/// A backend that compiles pipelines only as they're made is asked to prepare
+/// none: the renderer skips the pre-pass pipeline sweep for it.
+#[test]
+fn a_backend_that_prepares_no_pipelines_is_asked_for_none() {
+    let mut renderer = TestRenderer::new(SIZE, &crate::tests::pool());
+    renderer.gpu.prepare_no_pipelines();
+    let view = transform(false).view().clone();
+    renderer.frame(&Arc::new(update_parameters(Arc::new(style_of(STYLE)), view, MapMode::Continuous)));
+    let calls = renderer.gpu.shader_calls();
+    assert!(calls.iter().any(|call| matches!(call, ShaderCall::CreatePipeline(_))), "no draw");
+    assert!(!calls.iter().any(|call| matches!(call, ShaderCall::PreparePipeline(_))), "a pipeline prepared");
 }

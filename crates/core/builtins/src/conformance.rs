@@ -230,11 +230,11 @@ pub fn clip_mask_and_background(gpu: &mut impl Gpu) -> Result<(), GpuError> {
     Ok(())
 }
 
-/// Draws [`clip_mask_and_background`]'s frame with shaders prepared ahead
-/// ([`Gpu::prepare_shader`]): the mask's, whose job ran on another thread,
-/// and the background's, whose job was dropped unrun. Each draws as a
-/// shader compiled at once. Returns the error of a call that should
-/// succeed.
+/// Draws [`clip_mask_and_background`]'s frame with shaders and pipelines
+/// prepared ahead ([`Gpu::prepare_shader`], [`Gpu::prepare_pipeline`]):
+/// the mask's, whose jobs ran on another thread, and the background's,
+/// whose jobs were dropped unrun. Each draws as one compiled at once.
+/// Returns the error of a call that should succeed.
 ///
 /// # Panics
 ///
@@ -245,12 +245,40 @@ pub fn prepared_shaders(gpu: &mut impl Gpu) -> Result<(), GpuError> {
         std::thread::spawn(job).join().map_err(|_| GpuError::Invalid("the mask's job panicked".to_owned()))?;
     }
     drop(gpu.prepare_shader(&ShaderKey::new(&BACKGROUND, [])));
-    draw_clipped(gpu).map(drop)
+    draw_clipped_with(gpu, Prepare::Pipelines).map(drop)
+}
+
+/// Whether [`clipped_frame`] prepares its pipelines before it makes them:
+/// the mask's, whose job runs on another thread, and the background's,
+/// whose job it drops.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Prepare {
+    Nothing,
+    Pipelines,
+}
+
+/// Prepares the pipeline of `desc` as `prepare` says, running its job on
+/// another thread if `run`, and makes it.
+fn pipeline(gpu: &mut impl Gpu, desc: &PipelineDesc<'_>, prepare: Prepare, run: bool) -> Result<PipelineId, GpuError> {
+    if prepare == Prepare::Pipelines
+        && let Some(job) = gpu.prepare_pipeline(desc)
+    {
+        assert!(gpu.prepares_pipelines(), "prepare_pipeline returned a job while prepares_pipelines is false");
+        if run {
+            std::thread::spawn(job).join().map_err(|_| GpuError::Invalid("a pipeline's job panicked".to_owned()))?;
+        }
+    }
+    gpu.create_pipeline(desc)
 }
 
 /// Draws [`clip_mask_and_background`]'s frame into textures of its own and
 /// checks it, and returns it.
 fn draw_clipped(gpu: &mut impl Gpu) -> Result<ClippedFrame, GpuError> {
+    draw_clipped_with(gpu, Prepare::Nothing)
+}
+
+/// [`draw_clipped`], its pipelines prepared as `prepare` says.
+fn draw_clipped_with(gpu: &mut impl Gpu, prepare: Prepare) -> Result<ClippedFrame, GpuError> {
     let color = gpu.create_texture(&TextureDesc {
         label: "color",
         size: SIZE,
@@ -265,7 +293,7 @@ fn draw_clipped(gpu: &mut impl Gpu) -> Result<ClippedFrame, GpuError> {
         usage: TextureUsage { render_target: true, ..TextureUsage::default() },
         mipmapped: false,
     })?;
-    let frame = clipped_frame(gpu)?;
+    let frame = clipped_frame_with(gpu, prepare)?;
     frame.draw(gpu, frame_pass(color, depth_stencil), true)?;
     check_clipped(&read(gpu, color)?);
     Ok(frame)
@@ -375,6 +403,11 @@ impl ClippedFrame {
 /// an [`Rgba8Unorm`](TextureFormat) color texture and a
 /// [`Depth24PlusStencil8`](TextureFormat) one, of [`SIZE`].
 fn clipped_frame(gpu: &mut impl Gpu) -> Result<ClippedFrame, GpuError> {
+    clipped_frame_with(gpu, Prepare::Nothing)
+}
+
+/// [`clipped_frame`], its pipelines prepared as `prepare` says.
+fn clipped_frame_with(gpu: &mut impl Gpu, prepare: Prepare) -> Result<ClippedFrame, GpuError> {
     let targets = TargetFormats {
         color: Some(TextureFormat::Rgba8Unorm),
         depth_stencil: Some(TextureFormat::Depth24PlusStencil8),
@@ -383,21 +416,26 @@ fn clipped_frame(gpu: &mut impl Gpu) -> Result<ClippedFrame, GpuError> {
 
     let mask_shader = gpu.create_shader(&ShaderKey::new(&CLIPPING_MASK, []))?;
     let mask_layouts = [position_layout(&CLIPPING_MASK)];
-    let mask_pipeline = gpu.create_pipeline(&PipelineDesc {
-        shader: mask_shader,
-        vertex_buffers: &mask_layouts,
-        state: fixed(
-            ColorMode::disabled(),
-            StencilState {
-                test: Test::Always,
-                write_mask: 0xFF,
-                fail: StencilOpType::Keep,
-                depth_fail: StencilOpType::Keep,
-                pass: StencilOpType::Replace,
-            },
-        ),
-        targets,
-    })?;
+    let mask_pipeline = pipeline(
+        gpu,
+        &PipelineDesc {
+            shader: mask_shader,
+            vertex_buffers: &mask_layouts,
+            state: fixed(
+                ColorMode::disabled(),
+                StencilState {
+                    test: Test::Always,
+                    write_mask: 0xFF,
+                    fail: StencilOpType::Keep,
+                    depth_fail: StencilOpType::Keep,
+                    pass: StencilOpType::Replace,
+                },
+            ),
+            targets,
+        },
+        prepare,
+        true,
+    )?;
     let clip = ProjectionUBO { matrix: tile_matrix(0.0), ..ProjectionUBO::default() };
     let clip_buffer = buffer(gpu, BufferUsage::Uniform, bytemuck::bytes_of(&clip))?;
     let mask_entries = vec![whole(PROJECTION_ID, clip_buffer, bytemuck::bytes_of(&clip))];
@@ -411,22 +449,27 @@ fn clipped_frame(gpu: &mut impl Gpu) -> Result<ClippedFrame, GpuError> {
 
     let background_shader = gpu.create_shader(&ShaderKey::new(&BACKGROUND, []))?;
     let background_layouts = [position_layout(&BACKGROUND)];
-    let background_pipeline = gpu.create_pipeline(&PipelineDesc {
-        shader: background_shader,
-        vertex_buffers: &background_layouts,
-        state: fixed(
-            ColorMode::unblended(),
-            StencilState::from(&StencilMode {
-                test: Test::Equal { mask: 0xFF },
-                ref_: 0,
-                mask: 0,
-                fail: StencilOpType::Keep,
-                depth_fail: StencilOpType::Keep,
-                pass: StencilOpType::Keep,
-            }),
-        ),
-        targets,
-    })?;
+    let background_pipeline = pipeline(
+        gpu,
+        &PipelineDesc {
+            shader: background_shader,
+            vertex_buffers: &background_layouts,
+            state: fixed(
+                ColorMode::unblended(),
+                StencilState::from(&StencilMode {
+                    test: Test::Equal { mask: 0xFF },
+                    ref_: 0,
+                    mask: 0,
+                    fail: StencilOpType::Keep,
+                    depth_fail: StencilOpType::Keep,
+                    pass: StencilOpType::Keep,
+                }),
+            ),
+            targets,
+        },
+        prepare,
+        false,
+    )?;
     let projections =
         [ProjectionUBO::default(), ProjectionUBO { matrix: tile_matrix(1.0), ..ProjectionUBO::default() }];
     let drawables = [<BackgroundDrawableUnionUBO as bytemuck::Zeroable>::zeroed(); 2];

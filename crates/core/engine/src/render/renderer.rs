@@ -18,7 +18,7 @@ use crate::render::events::{RenderMode, RendererEvent, RendererEvents, Repaint};
 use crate::render::frame::Frame;
 use crate::render::frame_projection;
 use crate::render::layer_composite::LayerComposite;
-use crate::render::orchestrator::RenderOrchestrator;
+use crate::render::orchestrator::{MapPasses, RenderOrchestrator};
 use crate::render::paint_parameters::{OpenPass, PaintParameters};
 use crate::render::pass::Pass;
 use crate::render::shader_compiles::ShaderCompiles;
@@ -689,6 +689,25 @@ impl Encoder {
             image.targets.color,
             &draw_groups.composited,
         );
+        // The pipelines of the draws, whose vertex layouts the uploads made,
+        // and of the layer composite, which made its texture, compile
+        // together before the passes need them, on a backend that compiles
+        // pipelines off the thread that draws.
+        if gpu.prepares_pipelines() {
+            let layers_test_depth = !frame.transform.view.is_globe() && !frame.terrain;
+            let mut jobs = Vec::new();
+            let passes = MapPasses {
+                targets: image.targets,
+                draw_groups_count: draw_groups.count,
+                depth_test_cutoff: cutoffs.depth_test,
+                layers_test_depth,
+            };
+            let (context, layer_composite) = (&mut *parameters.context, &mut *parameters.layer_composite);
+            let spawn = &mut |job| jobs.push(job);
+            orchestrator.prepare_pipelines(gpu, context, layer_composite, parameters.clip_masks, passes, spawn);
+            layer_composite.prepare_copy_pipeline(gpu, context, spawn);
+            crate::render::shader_compiles::run_now(jobs);
+        }
         let global_paint_params_ubo = parameters.global_paint_params();
         parameters.context.write_global_uniform_buffer(gpu, PAINT_PARAMS_ID, &global_paint_params_ubo);
         // What the uploads replaced goes before the passes make what

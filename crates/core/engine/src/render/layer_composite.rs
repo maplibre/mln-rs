@@ -18,7 +18,7 @@
 
 use mln_gfx::color_mode::{BlendFunction, LinearBlend};
 use mln_gfx::gpu::{
-    BindGroupEntry, BindingsDesc, BindingsId, BufferSlice, BufferUsage, ColorAttachment, DepthState,
+    BindGroupEntry, BindingsDesc, BindingsId, BufferSlice, BufferUsage, ColorAttachment, CompileJob, DepthState,
     DepthStencilAttachment, Draw, DynamicState, FixedState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp,
     PipelineKey, SamplerId, Scissor, ShaderId, ShaderKey, StencilState, StoreOp, TargetFormats, TextureDesc,
     TextureFormat, TextureId, TextureUsage, VertexAttribute, VertexBufferBinding, VertexBufferLayout, VertexStep,
@@ -27,7 +27,7 @@ use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::bindings::{BlockBinding, PROJECTION_ID, TextureSlot};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::texture2d::SamplerState;
-use mln_gfx::types::ColorBlendFactorType;
+use mln_gfx::types::{ColorBlendFactorType, CompareFunction, DepthMaskType};
 use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DepthMode, DrawModeType, Rgba, Size, StencilMode};
 use mln_style::types::LayerBlendType;
 
@@ -45,6 +45,24 @@ use crate::shaders::ubo::{LayerCompositeBlendMode, LayerCompositeUBO};
 
 /// The ids of the buffers that the draws bind.
 const PROPS_ID: BlockBinding = programs::LAYER_COMPOSITE.block_binding("props");
+
+/// The key of the pipeline of the quad of `shader`, which composites a
+/// texture onto a pass into `targets` with `blend`, testing `depth`.
+fn quad_pipeline_key(shader: ShaderId, blend: BlendFunction, depth: DepthMode, targets: TargetFormats) -> PipelineKey {
+    PipelineKey {
+        shader,
+        vertex_buffers: vec![layout()],
+        state: FixedState {
+            primitive: DrawModeType::Triangles,
+            cull: CullFaceMode::disabled(),
+            blend,
+            color_mask: ColorMode::alpha_blended().mask,
+            depth: DepthState::from(&depth),
+            stencil: StencilState::from(&StencilMode::disabled()),
+        },
+        targets,
+    }
+}
 
 /// The format of the texture a composited layer draws into: its colors are
 /// premultiplied, as the frame's are.
@@ -401,6 +419,73 @@ impl LayerComposite {
         self.groups.iter().any(|(id, composite)| *id == group && composite.frame_depth)
     }
 
+    /// The formats of the pass that draws the draw group `group` into the
+    /// texture ([`pass`](Self::pass)), for a frame's pass of `frame`.
+    pub(crate) fn group_targets(&self, group: SimpleIdentity, frame: TargetFormats) -> TargetFormats {
+        let depth_stencil = if self.draws_with_frame_depth(group) { frame.depth_stencil } else { Some(DEPTH_STENCIL) };
+        TargetFormats { color: Some(COLOR), depth_stencil }
+    }
+
+    /// Starts compiling, through `gpu`, the pipeline that composites the
+    /// draw group `group` onto a frame's pass of `frame`, as
+    /// `PaintParameters::end_composited` composites it, where the layers
+    /// test depth if `layer_depth_test`, as [`Context::prepare_pipeline`]
+    /// does: the composite takes what the compile made. Makes the shader.
+    pub(crate) fn prepare_pipeline(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        context: &mut Context,
+        group: SimpleIdentity,
+        frame: TargetFormats,
+        layer_depth_test: bool,
+        spawn: &mut dyn FnMut(CompileJob),
+    ) {
+        let Some(shader) = &self.shader else { return };
+        let Some((_, composite)) = self.groups.iter().find(|(id, _)| *id == group) else { return };
+        let blend = composite.blend_function();
+        // What drew with the frame's depth composites without testing it,
+        // the others at the layer's depth.
+        let depth = if composite.frame_depth || !layer_depth_test {
+            DepthMode::disabled()
+        } else {
+            DepthMode { func: CompareFunction::LessEqual, mask: DepthMaskType::ReadOnly, range: (0.0, 1.0) }
+        };
+        let shader_id = match self.shader_id {
+            Some(id) => id,
+            None => match context.shader(gpu, shader) {
+                Ok(id) => *self.shader_id.insert(id),
+                // A shader that fails here fails again in the composite.
+                Err(_) => return,
+            },
+        };
+        context.prepare_pipeline(gpu, quad_pipeline_key(shader_id, blend, depth, frame), spawn);
+    }
+
+    /// Starts compiling, through `gpu`, the pipeline of the copies of the
+    /// frame's texture, where the frame draws into one, as
+    /// [`Context::prepare_pipeline`] does. Makes the shader.
+    pub(crate) fn prepare_copy_pipeline(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        context: &mut Context,
+        spawn: &mut dyn FnMut(CompileJob),
+    ) {
+        let (Some(shader), Some(frame)) = (&self.shader, &self.frame) else { return };
+        // The backdrop's pass and the frame's target's take its format,
+        // without depth.
+        let targets = TargetFormats { color: Some(frame.format), depth_stencil: None };
+        let shader_id = match self.shader_id {
+            Some(id) => id,
+            None => match context.shader(gpu, shader) {
+                Ok(id) => *self.shader_id.insert(id),
+                // A shader that fails here fails again in the copy.
+                Err(_) => return,
+            },
+        };
+        let key = quad_pipeline_key(shader_id, BlendFunction::Replace, DepthMode::disabled(), targets);
+        context.prepare_pipeline(gpu, key, spawn);
+    }
+
     /// The pass that draws the draw group `group` into the texture, cleared
     /// to transparent: with the texture's depth cleared to 1 and its stencil
     /// to 0, which nothing reads after it, or with the depth and stencil of
@@ -485,22 +570,7 @@ impl LayerComposite {
 
         // The pipeline before the bindings, which can cost less after it
         // (`Gpu::create_bindings`).
-        let pipeline = context.pipeline(
-            gpu,
-            &PipelineKey {
-                shader: shader_id,
-                vertex_buffers: vec![layout()],
-                state: FixedState {
-                    primitive: DrawModeType::Triangles,
-                    cull: CullFaceMode::disabled(),
-                    blend,
-                    color_mask: ColorMode::alpha_blended().mask,
-                    depth: DepthState::from(&depth),
-                    stencil: StencilState::from(&StencilMode::disabled()),
-                },
-                targets,
-            },
-        )?;
+        let pipeline = context.pipeline(gpu, &quad_pipeline_key(shader_id, blend, depth, targets))?;
 
         let layer = &target.color;
         let frame = self.frame.as_ref();

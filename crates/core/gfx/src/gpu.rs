@@ -486,7 +486,7 @@ pub struct TargetFormats {
 }
 
 /// The work of a compile that a backend hands its caller to run on another
-/// thread ([`Gpu::prepare_shader`]).
+/// thread ([`Gpu::prepare_shader`], [`Gpu::prepare_pipeline`]).
 pub type CompileJob = Box<dyn FnOnce() + Send>;
 
 /// What [`Gpu::create_pipeline`] makes a pipeline of.
@@ -497,6 +497,19 @@ pub struct PipelineDesc<'a> {
     pub vertex_buffers: &'a [VertexBufferLayout],
     pub state: FixedState,
     pub targets: TargetFormats,
+}
+
+impl PipelineDesc<'_> {
+    /// An owned [`PipelineKey`] equal to this descriptor.
+    #[must_use]
+    pub fn to_key(self) -> PipelineKey {
+        PipelineKey {
+            shader: self.shader,
+            vertex_buffers: self.vertex_buffers.to_vec(),
+            state: self.state,
+            targets: self.targets,
+        }
+    }
 }
 
 /// A [`PipelineDesc`] that owns its layouts. Equal keys make
@@ -867,6 +880,25 @@ pub trait Gpu {
     /// Makes a pipeline of `desc`'s shader and state. Fails with
     /// [`GpuError::Unsupported`] for a primitive the backend doesn't draw.
     fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<PipelineId, GpuError>;
+    /// Starts compiling the pipeline of `desc` ahead of a
+    /// [`create_pipeline`](Self::create_pipeline) of an equal `desc`, as
+    /// [`prepare_shader`](Self::prepare_shader) starts a shader's: returns
+    /// the part of the compile the backend does off the calling thread, as a
+    /// job for the caller to run on another thread, or `None` where it has
+    /// none, as by default. The later `create_pipeline` takes what the job
+    /// made, and fails as it would have without the job; one that comes
+    /// while the job runs waits for it or compiles the pipeline itself, as
+    /// the backend does. The job may read `desc.shader`'s objects: the
+    /// caller runs or drops it before it destroys the shader.
+    fn prepare_pipeline(&mut self, _desc: &PipelineDesc<'_>) -> Option<CompileJob> {
+        None
+    }
+    /// Whether [`prepare_pipeline`](Self::prepare_pipeline) returns jobs,
+    /// which a caller works out the keys of its pipelines for: not by
+    /// default.
+    fn prepares_pipelines(&self) -> bool {
+        false
+    }
     /// Makes the bindings of `desc`'s entries that its shader reads. Fails
     /// as [`validation::check_bindings`] does: for an entry of a buffer of
     /// another usage than [`Uniform`](BufferUsage::Uniform) or

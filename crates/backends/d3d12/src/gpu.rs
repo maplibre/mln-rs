@@ -1231,6 +1231,29 @@ impl Gpu for D3d12Gpu {
         ))
     }
 
+    fn prepares_pipelines(&self) -> bool {
+        true
+    }
+
+    /// Creates the pipeline state on the job's thread into the device's
+    /// (`Device::pipeline`), which the `create_pipeline` of an equal `desc`
+    /// takes.
+    fn prepare_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Option<CompileJob> {
+        let shader = self.shaders.get(desc.shader)?;
+        let (topology_type, _) = conv::topology(desc.state.primitive)?;
+        let key = (shader.key.clone(), desc.vertex_buffers.to_vec(), desc.state, desc.targets);
+        if self.device.has_pipeline(&key) {
+            return None;
+        }
+        let (device, program) = (self.device.clone(), Arc::clone(&shader.program));
+        let (id, state, targets) = (desc.shader, desc.state, desc.targets);
+        Some(Box::new(move || {
+            let desc = PipelineDesc { shader: id, vertex_buffers: &key.1, state, targets };
+            // A creation that fails here fails again in `create_pipeline`.
+            let _ = device.pipeline(key.clone(), || create_pipeline_state(&device, &program, &desc, topology_type));
+        }))
+    }
+
     fn create_bindings(&mut self, desc: &BindingsDesc<'_>) -> Result<BindingsId, GpuError> {
         let shader = self.shaders.require(desc.shader)?;
         let elements = {

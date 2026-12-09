@@ -58,6 +58,9 @@ pub struct Context {
     prepared: HashSet<ShaderKey>,
     /// The pipeline of each key a draw used.
     pipelines: HashMap<PipelineKey, PipelineId>,
+    /// The keys whose compiles [`prepare_pipeline`](Self::prepare_pipeline)
+    /// started, until [`release_shaders`](Self::release_shaders).
+    prepared_pipelines: HashSet<PipelineKey>,
     /// The buffers of default attribute values, one per format, with the
     /// vertex count each covers.
     default_vertex_buffers: HashMap<AttributeDataType, (usize, Rc<Buffer>)>,
@@ -103,6 +106,7 @@ impl Context {
             shaders: HashMap::default(),
             prepared: HashSet::default(),
             pipelines: HashMap::default(),
+            prepared_pipelines: HashSet::default(),
             default_vertex_buffers: HashMap::default(),
             textures: Store::default(),
             indexes: Store::default(),
@@ -569,11 +573,36 @@ impl Context {
         sampler(&mut self.samplers, gpu, state)
     }
 
+    /// Starts compiling the pipeline of `key`, unless a draw made it or an
+    /// earlier call started it, through `gpu`, which hands `spawn` the work
+    /// it does off this thread ([`Gpu::prepare_pipeline`]): the draw that
+    /// makes it ([`pipeline`](Self::pipeline)) takes what the work made.
+    /// Returns the pipeline id when a draw already made it.
+    pub(crate) fn prepare_pipeline(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        key: PipelineKey,
+        spawn: &mut dyn FnMut(CompileJob),
+    ) -> Option<PipelineId> {
+        if let Some(&pipeline) = self.pipelines.get(&key) {
+            return Some(pipeline);
+        }
+        if self.prepared_pipelines.contains(&key) {
+            return None;
+        }
+        if let Some(job) = gpu.prepare_pipeline(&key.desc()) {
+            spawn(job);
+        }
+        self.prepared_pipelines.insert(key);
+        None
+    }
+
     /// The pipeline of `key`, made through `gpu` on first use.
     pub(crate) fn pipeline(&mut self, gpu: &mut dyn Gpu, key: &PipelineKey) -> Result<PipelineId, GpuError> {
         if let Some(&pipeline) = self.pipelines.get(key) {
             return Ok(pipeline);
         }
+        self.prepared_pipelines.remove(key);
         let pipeline = gpu.create_pipeline(&key.desc())?;
         self.pipelines.insert(key.clone(), pipeline);
         Ok(pipeline)
@@ -654,6 +683,7 @@ impl Context {
     /// ones.
     pub(crate) fn release_shaders(&mut self) {
         self.prepared.clear();
+        self.prepared_pipelines.clear();
         let queue = &self.device.queue;
         for (_, pipeline) in self.pipelines.drain() {
             queue.push(Release::Resource(pipeline.into()));

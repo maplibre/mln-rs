@@ -2,9 +2,10 @@ use std::collections::BTreeMap;
 
 use glam::{Mat4, Vec3};
 use mln_gfx::gpu::{
-    BindGroupEntry, BindingsDesc, BindingsId, BufferSlice, BufferUsage, DepthState, Draw, DynamicState, FixedState,
-    GeometryDesc, GeometryId, Gpu, GpuError, PipelineId, PipelineKey, Scissor, ShaderId, ShaderKey, StencilClearMethod,
-    StencilState, TargetFormats, VertexAttribute, VertexBufferBinding, VertexBufferLayout, VertexStep,
+    BindGroupEntry, BindingsDesc, BindingsId, BufferSlice, BufferUsage, CompileJob, DepthState, Draw, DynamicState,
+    FixedState, GeometryDesc, GeometryId, Gpu, GpuError, PipelineId, PipelineKey, Scissor, ShaderId, ShaderKey,
+    StencilClearMethod, StencilState, TargetFormats, VertexAttribute, VertexBufferBinding, VertexBufferLayout,
+    VertexStep,
 };
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::bindings::{BlockBinding, PROJECTION_ID};
@@ -242,6 +243,42 @@ impl ClipMasks {
         }
     }
 
+    /// Starts compiling, through `gpu`, the pipeline of the masks of the
+    /// frame's tiles in a pass into `targets`, where the frame has masks to
+    /// draw, as [`Context::prepare_pipeline`] does: their draw takes what
+    /// the compile made. Makes their shader.
+    pub(crate) fn prepare_pipeline(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        context: &mut Context,
+        targets: TargetFormats,
+        spawn: &mut dyn FnMut(CompileJob),
+    ) {
+        let Some(shader) = self.shader.as_ref().filter(|_| !self.masks.is_empty()) else {
+            return;
+        };
+        if self.pipelines.iter().any(|(cached, _)| *cached == targets) {
+            return;
+        }
+        let shader_id = match self.shader_id {
+            Some(id) => id,
+            None => match context.shader(gpu, shader) {
+                Ok(id) => *self.shader_id.insert(id),
+                // A shader that fails here fails again in the draw.
+                Err(_) => return,
+            },
+        };
+        if let Some(id) = context.prepare_pipeline(gpu, pipeline_key(shader_id, self.cull(), targets), spawn) {
+            self.pipelines.push((targets, id));
+        }
+    }
+
+    /// How the masks cull: the far side of a limb tile projects inside the
+    /// disc; culled, it doesn't overwrite the tile in front.
+    fn cull(&self) -> CullFaceMode {
+        if self.globe { CullFaceMode::back_ccw() } else { CullFaceMode::disabled() }
+    }
+
     fn draw_in(
         &mut self,
         gpu: &mut dyn Gpu,
@@ -263,10 +300,7 @@ impl ClipMasks {
         let pipeline = if let Some(&(_, id)) = self.pipelines.iter().find(|(cached, _)| *cached == targets) {
             id
         } else {
-            // The far side of a limb tile projects inside the disc; cull it
-            // or it overwrites the tile in front.
-            let cull = if self.globe { CullFaceMode::back_ccw() } else { CullFaceMode::disabled() };
-            let id = context.pipeline(gpu, &pipeline_key(shader_id, cull, targets))?;
+            let id = context.pipeline(gpu, &pipeline_key(shader_id, self.cull(), targets))?;
             self.pipelines.push((targets, id));
             id
         };
