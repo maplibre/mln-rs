@@ -71,7 +71,7 @@ use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::layer::render_layer::{DrapeTile, FrameSourceTiles, RenderLayer};
 use crate::render::clip_masks::ClipMasks;
 use crate::render::events::Repaint;
-use crate::render::layer_composite::LayerComposite;
+use crate::render::layer_composite::{FrameCopyFormats, LayerComposite};
 use crate::render::orchestrator::step_opaque_cutoff;
 use crate::render::paint_parameters::{OpenPass, PaintParameters, TransformParameters};
 use crate::render::pass::{Pass, Passes};
@@ -1279,7 +1279,8 @@ impl Drapes {
                 self.drapes.iter().flat_map(|drape| &drape.stacks).filter(|drape| redraws_at(drape, targets.side));
             let composited: Vec<_> = redrawn.flat_map(|drape| drape.groups.composited.iter().copied()).collect();
             let size = Size::new(targets.side, targets.side);
-            targets.layer_composite.update(gpu, parameters.context, size, Some(COLOR), &composited);
+            let formats = FrameCopyFormats { color: COLOR, depth_stencil: None };
+            targets.layer_composite.update(gpu, parameters.context, size, Some(formats), &composited);
         }
     }
 

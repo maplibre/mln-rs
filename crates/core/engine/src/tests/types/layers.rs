@@ -182,6 +182,12 @@ pub(crate) trait TestGeometry: StyleLayerType + Sized {
         true
     }
 
+    /// How the layer composites onto the frame with `paint`, as a layer of
+    /// a layer opacity or blend does: `None` where it draws onto the frame.
+    fn composite(_paint: &<Self::PaintProperties as PaintSet>::PossiblyEvaluated) -> Option<Composite> {
+        None
+    }
+
     /// Whether a layout of `group` may ask for glyphs or images.
     fn needs_resources(group: &[Arc<EvaluatedLayer<Self>>]) -> bool {
         group.iter().any(|layer| Self::pattern(layer).is_some())
@@ -268,6 +274,10 @@ impl TestGeometry for Fill {
                 | paint.fill_outline_color.dependencies()
                 | paint.fill_opacity.dependencies())
             .intersects(Dependency::ZOOM)
+    }
+
+    fn composite(paint: &<Self::PaintProperties as PaintSet>::PossiblyEvaluated) -> Option<Composite> {
+        Composite::of(*paint.fill_layer_opacity.uniform(), *paint.fill_layer_blend.uniform())
     }
 }
 
@@ -469,6 +479,7 @@ impl<S: TestGeometry> Layer for TestFeatures<S> {
         }
         let ids: Vec<_> = tiles.iter().map(|tile| tile.id()).collect();
         push_draws(cx, &ids, out);
+        out.main().composite(S::composite(&cx.values.evaluated.paint));
     }
 }
 

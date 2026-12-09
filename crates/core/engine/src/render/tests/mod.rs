@@ -7,6 +7,7 @@ mod drape_redraws;
 mod drapes;
 mod dynamic_plugins;
 mod expression_invalidation;
+mod layer_blend;
 mod layer_repaint;
 mod orchestrator;
 mod pipelines_before_bindings;
@@ -112,6 +113,9 @@ pub(super) struct TestRenderer {
     target: OffscreenTarget<FakeGpu>,
     pub(super) renderer: Renderer,
     events: RendererEvents,
+    /// Whether passes draw into the frame's depth and stencil only with its
+    /// color, as into a window's.
+    window_attachments: bool,
 }
 
 impl TestRenderer {
@@ -129,7 +133,16 @@ impl TestRenderer {
         let events = RendererEvents::new();
         renderer.set_event_queue(Some(events.clone()));
         let target = OffscreenTarget::new(mln_gfx::Size::new(size.width, size.height));
-        TestRenderer { gpu, target, renderer, events }
+        TestRenderer { gpu, target, renderer, events, window_attachments: false }
+    }
+
+    /// A renderer of `size` pixels whose background work runs on `pool`,
+    /// whose frames' depth and stencil passes draw into only with the
+    /// frames' color, as into a window's.
+    pub(super) fn with_window_attachments(size: Size, pool: &Pool) -> Self {
+        let mut renderer = Self::new(size, pool);
+        renderer.window_attachments = true;
+        renderer
     }
 
     /// Draws a frame of `parameters`, and returns what the renderer reported.
@@ -147,6 +160,11 @@ impl TestRenderer {
             return (false, self.events.take());
         };
         let image = self.target.begin_frame(gpu).expect("the frame's image");
+        if self.window_attachments
+            && let Some(depth_stencil) = image.depth_stencil
+        {
+            gpu.pair_attachments(image.color, depth_stencil);
+        }
         let drawn = self.renderer.render(gpu, &image, frame);
         let handoff = self.target.end_frame(gpu);
         self.renderer.finish_frame(gpu, drawn, handoff);

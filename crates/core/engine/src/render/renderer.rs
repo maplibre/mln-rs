@@ -17,7 +17,7 @@ use crate::render::clip_masks::ClipMasks;
 use crate::render::events::{RenderMode, RendererEvent, RendererEvents, Repaint};
 use crate::render::frame::Frame;
 use crate::render::frame_projection;
-use crate::render::layer_composite::LayerComposite;
+use crate::render::layer_composite::{FrameCopyFormats, LayerComposite};
 use crate::render::orchestrator::{MapPasses, RenderOrchestrator};
 use crate::render::paint_parameters::{OpenPass, PaintParameters};
 use crate::render::pass::Pass;
@@ -682,13 +682,17 @@ impl Encoder {
             )
         });
         orchestrator.terrain().upload_drapes(gpu, &mut parameters);
-        parameters.layer_composite.update(
-            gpu,
-            parameters.context,
-            image.size,
-            image.targets.color,
-            &draw_groups.composited,
-        );
+        // A frame whose depth and stencil draw only with its target's color
+        // draws with the layer composite's own where it draws into the
+        // composite's texture, unless the host reads them after the frame:
+        // its layers that blend in the shader then blend as `normal`.
+        let frame_copy = match (image.targets.color, image.depth_stencil) {
+            (Some(color), Some(_)) if !composites_with_frame_depth => {
+                (!image.keeps_depth).then_some(FrameCopyFormats { color, depth_stencil: image.targets.depth_stencil })
+            }
+            (color, _) => color.map(|color| FrameCopyFormats { color, depth_stencil: None }),
+        };
+        parameters.layer_composite.update(gpu, parameters.context, image.size, frame_copy, &draw_groups.composited);
         // The pipelines of the draws, whose vertex layouts the uploads made,
         // and of the layer composite, which made its texture, compile
         // together before the passes need them, on a backend that compiles
@@ -875,7 +879,8 @@ fn draw(
             texture: parameters.layer_composite.frame_texture().unwrap_or(image.color),
             load: LoadOp::Clear(color),
         }),
-        depth_stencil: image.depth_stencil.map(|texture| DepthStencilAttachment::cleared(texture, store)),
+        depth_stencil: (parameters.layer_composite.frame_depth_stencil().or(image.depth_stencil))
+            .map(|texture| DepthStencilAttachment::cleared(texture, store)),
         size: image.size,
         targets: image.targets,
     };

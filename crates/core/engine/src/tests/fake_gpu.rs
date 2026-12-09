@@ -8,7 +8,9 @@
 //! debug builds, as every backend's), and a pass, a draw or a flush out of
 //! order fails with [`GpuError::Invalid`], as does a pass that loads a depth
 //! or stencil that the last pass into its texture discarded, whose draws
-//! would test undefined values. A readback reads zeros. Buffers keep what
+//! would test undefined values, or that draws into a depth and stencil
+//! paired with another color ([`FakeGpu::pair_attachments`]). A readback
+//! reads zeros. Buffers keep what
 //! is written to them, for the tests to read ([`FakeGpu::buffer_bytes`]).
 //! It records the shaders it prepares and makes ([`FakeGpu::shader_calls`]),
 //! and hands out a compile job for each it prepares, which reports where it
@@ -98,6 +100,9 @@ pub(crate) struct FakeGpu {
     /// Whether the last pass into each depth texture discarded its depth,
     /// and its stencil.
     discarded: HashMap<TextureId, (bool, bool)>,
+    /// The depth and stencil textures that passes draw into only with one
+    /// color texture, by that color.
+    paired: HashMap<TextureId, TextureId>,
 }
 
 impl FakeGpu {
@@ -151,6 +156,12 @@ impl FakeGpu {
     /// was made before it, in the order they were made.
     pub(crate) fn bound(&self) -> &[(String, bool)] {
         &self.bound
+    }
+
+    /// Makes passes draw into `depth_stencil` only with `color`, as into
+    /// the attachments of a framebuffer made elsewhere, such as a window's.
+    pub(crate) fn pair_attachments(&mut self, color: TextureId, depth_stencil: TextureId) {
+        self.paired.insert(depth_stencil, color);
     }
 
     /// How many times the mips of `texture` were generated, `None` for a
@@ -327,6 +338,12 @@ impl Gpu for FakeGpu {
         if color.is_none() && depth.is_none() {
             return Err(GpuError::Invalid("a pass without attachments".to_owned()));
         }
+        if let Some(attachment) = desc.depth_stencil
+            && let Some(&paired) = self.paired.get(&attachment.texture)
+            && desc.color.is_none_or(|color| color.texture != paired)
+        {
+            return Err(GpuError::Invalid(format!("{}: a depth and stencil with another color", desc.label)));
+        }
         if let (Some(attachment), Some(info)) = (desc.depth_stencil, depth) {
             let (depth, stencil) = self.discarded.get(&attachment.texture).copied().unwrap_or_default();
             let has_stencil = info.format.is_some_and(TextureFormat::has_stencil);
@@ -341,6 +358,10 @@ impl Gpu for FakeGpu {
         self.in_pass = true;
         self.open_depth_stencil = desc.depth_stencil;
         Ok(())
+    }
+
+    fn attaches_with_any_color(&self, depth_stencil: TextureId) -> bool {
+        !self.paired.contains_key(&depth_stencil)
     }
 
     fn draw(&mut self, draw: &Draw) -> Result<(), GpuError> {

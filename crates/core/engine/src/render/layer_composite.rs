@@ -14,7 +14,9 @@
 //! computed in the shader against the backdrop, which a pass can't sample
 //! while it draws into it: a frame with such a layer draws into a texture of
 //! its own, copied into a second texture before each such layer and onto the
-//! frame's target at the end.
+//! frame's target at the end. Where the frame's depth and stencil draw only
+//! with its target's color, as a window's or a canvas's do, that frame draws
+//! with a depth and stencil of the composite's own.
 
 use mln_gfx::color_mode::{BlendFunction, LinearBlend};
 use mln_gfx::gpu::{
@@ -192,11 +194,24 @@ struct Target {
 
 /// The textures of a frame with a layer that blends in the shader: the
 /// frame draws into `frame`, which is copied into `backdrop` for each such
-/// layer and onto the frame's target at the end.
+/// layer and onto the frame's target at the end, with `depth_stencil` where
+/// it doesn't draw with its target's.
 struct FrameCopy {
-    format: TextureFormat,
+    formats: FrameCopyFormats,
     frame: Texture,
     backdrop: Texture,
+    depth_stencil: Option<GpuTexture>,
+}
+
+/// The formats of the textures a frame with a layer that blends in the
+/// shader draws into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FrameCopyFormats {
+    /// The frame's color, which the copy takes.
+    pub color: TextureFormat,
+    /// A depth and stencil of the copy's own, where the frame's draw only
+    /// with its target's color; `None` to draw with the frame's.
+    pub depth_stencil: Option<TextureFormat>,
 }
 
 /// The quad that covers the frame.
@@ -236,15 +251,16 @@ pub(crate) struct LayerComposite {
 
 impl LayerComposite {
     /// Makes what the frame composites `groups` with, each a draw group and
-    /// how it composites, onto a frame of `size` whose color is of `format`,
-    /// and drops it where there are none. Without `format`, every group
-    /// that blends in the shader blends as `normal`.
+    /// how it composites, onto a frame of `size` that draws into textures of
+    /// `formats` where a layer blends in the shader, and drops it where there
+    /// are none. Without `formats`, every group that blends in the shader
+    /// blends as `normal`.
     pub(crate) fn update(
         &mut self,
         gpu: &mut dyn Gpu,
         context: &mut Context,
         size: Size,
-        format: Option<TextureFormat>,
+        formats: Option<FrameCopyFormats>,
         groups: &[(SimpleIdentity, Composite)],
     ) {
         self.groups.clear();
@@ -257,13 +273,13 @@ impl LayerComposite {
             context.shader_key(&programs::LAYER_COMPOSITE, Uniforms::default(), ProjectionVariant::Mercator)
         });
         for &(group, mut composite) in groups {
-            if format.is_none() && composite.reads_backdrop() {
+            if formats.is_none() && composite.reads_backdrop() {
                 composite.blend = LayerBlendType::Normal;
             }
             self.groups.push((group, composite));
         }
-        let frame_format = format.filter(|_| self.groups.iter().any(|(_, c)| c.reads_backdrop()));
-        if let Err(error) = self.make(gpu, context, size, frame_format) {
+        let frame_formats = formats.filter(|_| self.groups.iter().any(|(_, c)| c.reads_backdrop()));
+        if let Err(error) = self.make(gpu, context, size, frame_formats) {
             context.fail(format!("Making the layer composite's textures failed: {error}"));
             self.groups.clear();
             self.drop_textures();
@@ -306,13 +322,13 @@ impl LayerComposite {
 
     /// Makes the target of `size`, unless it is made, with a depth and
     /// stencil of its own where a group draws with them, the frame copy of
-    /// `frame_format` where there is one, and the quad.
+    /// `frame_formats` where there is one, and the quad.
     fn make(
         &mut self,
         gpu: &mut dyn Gpu,
         context: &mut Context,
         size: Size,
-        frame_format: Option<TextureFormat>,
+        frame_formats: Option<FrameCopyFormats>,
     ) -> Result<(), GpuError> {
         if self.target.as_ref().is_none_or(|target| target.size != size) {
             self.drop_textures();
@@ -325,18 +341,22 @@ impl LayerComposite {
             target.depth_stencil =
                 Some(context.device().attachment(gpu, "layer composite depth and stencil", size, DEPTH_STENCIL)?);
         }
-        match frame_format {
+        match frame_formats {
             None => {
                 if self.frame.take().is_some() {
                     self.drop_bindings();
                 }
             }
-            Some(format) if self.frame.as_ref().is_none_or(|frame| frame.format != format) => {
+            Some(formats) if self.frame.as_ref().is_none_or(|frame| frame.formats != formats) => {
                 self.frame = None;
                 self.drop_bindings();
-                let frame = Texture::new(gpu, context, size, format)?;
-                let backdrop = Texture::new(gpu, context, size, format)?;
-                self.frame = Some(FrameCopy { format, frame, backdrop });
+                let frame = Texture::new(gpu, context, size, formats.color)?;
+                let backdrop = Texture::new(gpu, context, size, formats.color)?;
+                let depth_stencil = match formats.depth_stencil {
+                    Some(format) => Some(context.device().attachment(gpu, "frame depth and stencil", size, format)?),
+                    None => None,
+                };
+                self.frame = Some(FrameCopy { formats, frame, backdrop, depth_stencil });
             }
             Some(_) => {}
         }
@@ -353,12 +373,15 @@ impl LayerComposite {
     }
 
     /// The bytes of its textures: its target's color, depth and stencil,
-    /// and the frame and backdrop of a frame with a layer that blends in
-    /// the shader.
+    /// and the frame, backdrop, and any depth and stencil of a frame with a
+    /// layer that blends in the shader.
     pub(crate) fn bytes(&self) -> u64 {
         let Some(target) = &self.target else { return 0 };
         let depth_stencil = target.depth_stencil.as_ref().map_or(0, |_| attachment_bytes(target.size, DEPTH_STENCIL));
-        let frame = self.frame.as_ref().map_or(0, |frame| 2 * attachment_bytes(target.size, frame.format));
+        let frame = self.frame.as_ref().map_or(0, |frame| {
+            let FrameCopyFormats { color, depth_stencil } = frame.formats;
+            2 * attachment_bytes(target.size, color) + depth_stencil.map_or(0, |f| attachment_bytes(target.size, f))
+        });
         attachment_bytes(target.size, COLOR) + depth_stencil + frame
     }
 
@@ -367,6 +390,14 @@ impl LayerComposite {
     #[must_use]
     pub(crate) fn frame_texture(&self) -> Option<TextureId> {
         self.frame.as_ref().map(|frame| frame.frame.id())
+    }
+
+    /// The depth and stencil the frame draws with rather than its target's,
+    /// where it draws into [`frame_texture`](Self::frame_texture) and its
+    /// target's draw only with the target's color.
+    #[must_use]
+    pub(crate) fn frame_depth_stencil(&self) -> Option<TextureId> {
+        self.frame.as_ref()?.depth_stencil.as_ref().map(GpuTexture::id)
     }
 
     /// The texture a pass whose draw groups are `groups` draws into rather
@@ -396,7 +427,7 @@ impl LayerComposite {
             }),
             depth_stencil: None,
             size: target.size,
-            targets: TargetFormats { color: Some(frame.format), depth_stencil: None },
+            targets: TargetFormats { color: Some(frame.formats.color), depth_stencil: None },
         })
     }
 
@@ -473,7 +504,7 @@ impl LayerComposite {
         let (Some(shader), Some(frame)) = (&self.shader, &self.frame) else { return };
         // The backdrop's pass and the frame's target's take its format,
         // without depth.
-        let targets = TargetFormats { color: Some(frame.format), depth_stencil: None };
+        let targets = TargetFormats { color: Some(frame.formats.color), depth_stencil: None };
         let shader_id = match self.shader_id {
             Some(id) => id,
             None => match context.shader(gpu, shader) {
