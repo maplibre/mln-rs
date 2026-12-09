@@ -109,8 +109,34 @@ the harness changes, or the code is:
 
 - Floating point beyond comparisons, clamps and the four operations: Kani has no
   model of `powf`, `sin` or `ln`, and proofs over `f64` arithmetic are slow.
+- Float `%` and `rem_euclid`: Kani 0.68's model of them is wrong. It gives
+  counterexamples that a normal build doesn't reproduce, so neither a pass nor a
+  failure of code built on them means anything.
 - Maps, sets, strings and formatting: Kani checks them, in minutes rather than
-  seconds, and a proof that goes through `HashMap` or `format!` rarely finishes.
+  seconds, and a proof that goes through `HashMap`, `from_utf8` or `format!`
+  rarely finishes.
+- Anything behind a `parking_lot::Mutex`: Kani's compiler fails on it.
 - Loops over a whole tile or font: the bound is too large. Prove the step, the
   function that handles one record, and test the loop.
 - Code that calls the platform, a GPU or C.
+
+## Keeping a proof fast
+
+How a harness builds its inputs and states its result moves it between seconds
+and tens of minutes:
+
+- Compare the parts, not the whole: `assert_eq!` on a `Result` or `Option` that
+  holds a slice or a `String` unwinds a byte comparison of unknown length.
+- Compare floats by `to_bits`.
+- Give a field before the one under test a fixed size: a variable-length one
+  makes every later offset unknown.
+- Keep a symbolic number out of error paths that format it.
+- A multiplication or division of two unknown 64-bit values is slow: fix one, or
+  use a shift.
+
+## Running it safely
+
+A solver that doesn't finish keeps growing: single harnesses have held 20 GB.
+Stopping `cargo kani` leaves its `cbmc` running, so after stopping a run, stop
+its solvers too (`pgrep -af cbmc`). Run a new harness under a time limit
+(`timeout 300 mise run kani ...`), one at a time.
