@@ -102,6 +102,17 @@ fn a_new_limit_counts_from_the_last_callback() {
     assert!(throttle.admit(at(1200)));
 }
 
+/// A host's source can report refreshes at the end of `Duration`'s range;
+/// the first calls back, and later ones and a new limit don't panic.
+#[test]
+fn refreshes_at_the_end_of_the_clock_are_taken() {
+    let mut throttle = Throttle::new(Limit::new(60));
+    assert!(throttle.admit(Duration::MAX));
+    throttle.admit(Duration::MAX);
+    throttle.set_limit(Limit::new(30));
+    throttle.admit(Duration::MAX);
+}
+
 #[test]
 fn a_limit_set_before_any_callback_takes_the_next_refresh() {
     let mut throttle = Throttle::new(None);

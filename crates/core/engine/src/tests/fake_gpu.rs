@@ -21,7 +21,7 @@ use mln_gfx::gpu::{
     TextureRegion,
 };
 use mln_gfx::texture2d::SamplerState;
-use mln_gfx::util_hash::HashMap;
+use mln_gfx::util_hash::{HashMap, HashSet};
 
 /// The fake's capabilities: a WebGPU device's, which draws into render
 /// targets with a depth attachment and clears the stencil by drawing.
@@ -49,7 +49,12 @@ pub(crate) struct FakeGpu {
     samplers: SlotMap<SamplerId, ()>,
     shaders: SlotMap<ShaderId, ()>,
     pipelines: SlotMap<PipelineId, ()>,
+    /// The shaders that a pipeline was made of.
+    piped_shaders: HashSet<ShaderId>,
     bindings: SlotMap<BindingsId, ()>,
+    /// The label of each bindings made, and whether a pipeline of its shader
+    /// was made before it.
+    bound: Vec<(String, bool)>,
     geometry: SlotMap<GeometryId, ()>,
     readbacks: SlotMap<ReadbackId, usize>,
     dependents: Dependents,
@@ -78,6 +83,12 @@ impl FakeGpu {
     /// The bytes of `buffer`, as its writes left them.
     pub(crate) fn buffer_bytes(&self, buffer: BufferId) -> Option<&[u8]> {
         self.buffer_bytes.get(&buffer).map(Vec::as_slice)
+    }
+
+    /// The label of each bindings made, and whether a pipeline of its shader
+    /// was made before it, in the order they were made.
+    pub(crate) fn bound(&self) -> &[(String, bool)] {
+        &self.bound
     }
 
     /// How many times the mips of `texture` were generated, `None` for a
@@ -168,6 +179,7 @@ impl Gpu for FakeGpu {
 
     fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<PipelineId, GpuError> {
         self.shader(desc.shader)?;
+        self.piped_shaders.insert(desc.shader);
         Ok(self.dependents.insert_pipeline(&mut self.pipelines, desc.shader, ()))
     }
 
@@ -182,6 +194,7 @@ impl Gpu for FakeGpu {
                 }
             }
         }
+        self.bound.push((desc.label.to_owned(), self.piped_shaders.contains(&desc.shader)));
         Ok(self.dependents.insert_bindings(&mut self.bindings, desc, ()))
     }
 

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use glam::Vec2;
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::text::atlas::ImagePositions;
-use mln_engine::text::tagged_string::SectionOptions;
+use mln_engine::text::tagged_string::Section;
 use mln_style::collections::VecMap;
 use mln_style::crs::WorldMapping;
 use mln_style::expression::Value;
@@ -25,11 +25,11 @@ use crate::layers::symbol::instance::{Justification, LaidOutSymbol, SymbolInstan
 use crate::layers::symbol::pool::PoolRange;
 use crate::layers::symbol::quads::SymbolQuad;
 
-fn section_options_to_value(options: &SectionOptions) -> Value {
+fn section_options_to_value(section: &Section) -> Value {
     let mut result = mln_style::expression::value::ObjectType::new();
     // TODO: Data driven properties that can be overridden on per section
     // basis. TextOpacity TextHaloColor TextHaloWidth TextHaloBlur
-    if let Some(text_color) = options.text_color {
+    if let Some(text_color) = section.options().and_then(|options| options.text_color) {
         result.insert(K_FORMATTED_SECTION_TEXT_COLOR.to_owned(), Value::Color(text_color));
     }
     Value::Object(result)
@@ -152,8 +152,8 @@ impl BucketWriter<'_> {
                 Some(VerticalText::Shaped(vertical)) => vertical.sections(),
                 _ => formatted_text.sections(),
             };
-            let mut section: Option<&SectionOptions> = None;
-            let mut populate_section = |section: Option<&SectionOptions>, length: usize| {
+            let mut section: Option<&Section> = None;
+            let mut populate_section = |section: Option<&Section>, length: usize| {
                 let section = section.map_or_else(
                     || Value::Object(mln_style::expression::value::ObjectType::new()),
                     section_options_to_value,

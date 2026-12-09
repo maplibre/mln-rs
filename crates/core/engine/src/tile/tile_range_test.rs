@@ -139,6 +139,23 @@ fn world_box(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> WorldBox {
     WorldBox { min: Point::new(min_x, min_y), max: Point::new(max_x, max_y) }
 }
 
+/// Bounds past Mercator's latitude limit end in the first or last row,
+/// and name only tiles of the pyramid.
+#[test]
+fn bounds_past_the_latitude_limit_end_in_the_first_or_last_row() {
+    for (bounds, rows) in [(hull((-90.0, -10.0), (10.0, 10.0)), 1..=3), (hull((-10.0, -10.0), (90.0, 10.0)), 0..=2)] {
+        let range = TileRange::from_lat_lng_bounds(&bounds, 2);
+        let mut tiles = Vec::new();
+        range.for_each_at_zoom(2, |id| tiles.push((id.x, id.y)));
+        let expected: Vec<_> = rows.flat_map(|y| [(1, y), (2, y)]).collect();
+        tiles.sort_unstable();
+        let mut sorted = expected.clone();
+        sorted.sort_unstable();
+        assert_eq!(tiles, sorted, "{bounds:?}");
+        assert_eq!(range.count_at_zoom(2), expected.len() as u64, "{bounds:?}");
+    }
+}
+
 #[test]
 fn a_range_of_a_world_box_holds_the_tiles_it_covers_part_of() {
     let polar = crate::tests::crs::mapping(crate::tests::crs::polar_stereographic("test:polar"));

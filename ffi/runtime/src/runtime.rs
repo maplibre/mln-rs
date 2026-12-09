@@ -2,7 +2,7 @@
 //! backed by a passive [`mln_engine::Context`].
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::ThreadId;
 
@@ -23,6 +23,7 @@ use mln_style::hash::HashMap;
 use mln_style::time::Instant;
 use parking_lot::Mutex;
 
+use self::burst::{BurstCounter, BurstTicket};
 use crate::completion::{Completion, Home, Resolver};
 use crate::event::{EventHandler, RuntimeEvent};
 use crate::log_target;
@@ -71,6 +72,33 @@ impl std::fmt::Debug for Runtime {
     }
 }
 
+mod burst {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// The count of the tasks that were posted into a burst and haven't begun.
+    #[derive(Clone, Default)]
+    pub(super) struct BurstCounter(Arc<AtomicUsize>);
+
+    /// Proof that [`BurstCounter::count_task`] counted a task.
+    pub(super) struct BurstTicket(());
+
+    impl BurstCounter {
+        /// Counts a task that is about to be posted.
+        #[must_use]
+        pub(super) fn count_task(&self) -> BurstTicket {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            BurstTicket(())
+        }
+
+        /// Uncounts the task that `ticket` stands for as it begins, and
+        /// returns the count from before.
+        pub(super) fn redeem(&self, _ticket: BurstTicket) -> usize {
+            self.0.fetch_sub(1, Ordering::SeqCst)
+        }
+    }
+}
+
 struct Lifecycle {
     released: bool,
     live_maps: usize,
@@ -80,7 +108,7 @@ struct Lifecycle {
 pub(crate) struct RuntimeShared {
     queue: CoreQueue,
     /// The tasks that [`post`](Self::post) sent and the thread hasn't run.
-    queued: Arc<AtomicUsize>,
+    queued: BurstCounter,
     thread: ThreadId,
     lifecycle: Mutex<Lifecycle>,
     /// Why the runtime stopped, once a panic in its work stopped it.
@@ -99,8 +127,8 @@ impl RuntimeShared {
     /// Runs `task` on the runtime's thread, after everything sent before it,
     /// in the burst of the tasks queued with it.
     pub(crate) fn post(&self, task: impl FnOnce(&mut RuntimeCore, &mut Outbox) + Send + 'static) {
-        self.queued.fetch_add(1, Ordering::SeqCst);
-        self.queue.post(move |core| run(core, task, true));
+        let ticket = self.queued.count_task();
+        self.queue.post(move |core| run(core, task, Some(ticket)));
     }
 
     /// Runs `task` with `value` on the runtime's thread, after everything
@@ -113,10 +141,10 @@ impl RuntimeShared {
         task: impl FnOnce(&mut RuntimeCore, &mut Outbox, V) + Send + 'static,
         stopped: impl FnOnce(V) + Send + 'static,
     ) {
-        self.queued.fetch_add(1, Ordering::SeqCst);
+        let ticket = self.queued.count_task();
         self.queue.post(move |core| {
             if core.is_live() {
-                run(core, move |core, outbox| task(core, outbox, value), true);
+                run(core, move |core, outbox| task(core, outbox, value), Some(ticket));
             } else {
                 stopped(value);
             }
@@ -332,7 +360,7 @@ pub(crate) struct Background {
 
 /// Posts `task` to the runtime thread that runs `queue`.
 pub(crate) fn post(queue: &CoreQueue, task: impl FnOnce(&mut RuntimeCore, &mut Outbox) + Send + 'static) {
-    queue.post(move |core| run(core, task, false));
+    queue.post(move |core| run(core, task, None));
 }
 
 /// Posts `task` to the runtime thread that runs `queue`, to run once
@@ -342,19 +370,20 @@ pub(crate) fn post_at(
     deadline: Instant,
     task: impl FnOnce(&mut RuntimeCore, &mut Outbox) + Send + 'static,
 ) -> TimedTask {
-    queue.post_at(deadline, move |core| run(core, task, false))
+    queue.post_at(deadline, move |core| run(core, task, None))
 }
 
 /// Runs `task` on the runtime's state, then delivers what it sends to the
 /// host. A task that comes after the runtime shut down drops, which cancels
-/// its completions. A task that [`RuntimeShared::post`] sent runs in its
-/// burst.
-fn run(core: &mut CoreState, task: impl FnOnce(&mut RuntimeCore, &mut Outbox), in_burst: bool) {
+/// its completions. A task that [`RuntimeShared::post`] or
+/// [`RuntimeShared::post_or_stopped`] sent runs in its burst.
+fn run(core: &mut CoreState, task: impl FnOnce(&mut RuntimeCore, &mut Outbox), ticket: Option<BurstTicket>) {
     let Some(state) = core.as_mut() else { return };
     let mut outbox = Outbox { deliveries: std::mem::take(&mut state.spare_deliveries) };
     let ran = mln_engine::exec::panic::catch(|| {
-        if in_burst {
-            state.begin_burst_task();
+        let in_burst = ticket.is_some();
+        if let Some(ticket) = ticket {
+            state.begin_burst_task(ticket);
         }
         task(state, &mut outbox);
         if in_burst {
@@ -428,7 +457,7 @@ pub(crate) struct RuntimeCore {
     /// The runtime's thread's work.
     pub(crate) queue: CoreQueue,
     /// [`RuntimeShared::queued`].
-    queued: Arc<AtomicUsize>,
+    queued: BurstCounter,
     /// [`RuntimeShared::failure`].
     failure: Arc<OnceLock<Error>>,
     /// The tasks of the burst in progress that haven't finished.
@@ -444,7 +473,7 @@ impl RuntimeCore {
     fn new(
         context: mln_engine::Context,
         queue: CoreQueue,
-        queued: Arc<AtomicUsize>,
+        queued: BurstCounter,
         failure: Arc<OnceLock<Error>>,
     ) -> Self {
         RuntimeCore {
@@ -467,8 +496,8 @@ impl RuntimeCore {
     /// a render session draws what the whole burst changed in one frame. A
     /// task sent during a burst is in the next one, so a host that keeps
     /// sending holds no update back for longer than a burst.
-    fn begin_burst_task(&mut self) {
-        let queued = self.queued.fetch_sub(1, Ordering::SeqCst);
+    fn begin_burst_task(&mut self, ticket: BurstTicket) {
+        let queued = self.queued.redeem(ticket);
         if self.burst_left == 0 {
             self.burst_left = queued;
             self.holding = queued > 1;
@@ -563,7 +592,7 @@ impl Runtime {
     }
 
     fn from_context(context: mln_engine::Context) -> Result<Runtime, Error> {
-        let queued = Arc::new(AtomicUsize::new(0));
+        let queued = BurstCounter::default();
         let failure = Arc::new(OnceLock::new());
         let queue = CoreQueue::default();
         let renderer_factory = context.renderer_factory(LocalGlyphs::default());
@@ -575,7 +604,7 @@ impl Runtime {
                 queue.post(move |core| fail(core, &message));
             }
         })));
-        let (thread, thread_end) = Self::start(context, queue.clone(), Arc::clone(&queued), Arc::clone(&failure))?;
+        let (thread, thread_end) = Self::start(context, queue.clone(), queued.clone(), Arc::clone(&failure))?;
         Ok(Runtime {
             shared: Arc::new(RuntimeShared {
                 queue,
@@ -596,7 +625,7 @@ impl Runtime {
     fn start(
         context: mln_engine::Context,
         queue: CoreQueue,
-        queued: Arc<AtomicUsize>,
+        queued: BurstCounter,
         failure: Arc<OnceLock<Error>>,
     ) -> Result<(ThreadId, Option<Joined>), Error> {
         let thread = mln_engine::exec::thread::spawn("Runtime", move || {
@@ -625,7 +654,7 @@ impl Runtime {
     fn start(
         context: mln_engine::Context,
         queue: CoreQueue,
-        queued: Arc<AtomicUsize>,
+        queued: BurstCounter,
         failure: Arc<OnceLock<Error>>,
     ) -> Result<(ThreadId, Option<Joined>), Error> {
         let core = CoreState::Live(Box::new(RuntimeCore::new(context, queue.clone(), queued, failure)));

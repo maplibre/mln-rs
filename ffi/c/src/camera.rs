@@ -3,7 +3,6 @@
 
 use core::ffi::c_void;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use ::mln_engine::camera::{
     AnimationOptions, AxonometricMode, BoundOptions, Camera, CameraDelta, CameraOptions, CameraUpdate,
@@ -19,7 +18,7 @@ use mln_style::unitbezier::UnitBezier;
 use parking_lot::Mutex;
 
 use crate::abi::{self, Fields};
-use crate::callback::Registration;
+use crate::callback::{Claim, Ownership, Registration};
 use crate::completion::Plain;
 use crate::error::Error;
 use crate::generated::abi::{
@@ -151,20 +150,20 @@ type EndCallback = unsafe extern "C" fn(*mut c_void, *const mln_camera_transitio
 /// A camera command's `mln_camera_transition_handler`, which receives the end
 /// of the command's camera change once and then releases its user data.
 ///
-/// The command accepts it as it sends, and gives it back to the caller when
+/// The command claims it as it sends, and gives it back to the caller when
 /// the send fails. An accepted handler whose command drops without ending
 /// its change, as when its map is gone, reports the change as cancelled.
 struct EndHandler {
     callback: EndCallback,
     registration: Mutex<Option<Registration>>,
-    accepted: AtomicBool,
+    ownership: Ownership,
 }
 
 impl EndHandler {
     /// Checks a caller's handler: none when it has neither a callback nor a
     /// queue.
     fn new(handler: &mln_camera_transition_handler) -> Result<Option<Self>, Error> {
-        let Some(callback) = handler.callback else {
+        if handler.callback.is_none() {
             if handler.queue != handles::NULL {
                 return Err(Error::invalid_argument("camera transition handler requires a callback"));
             }
@@ -172,30 +171,26 @@ impl EndHandler {
                 return Err(Error::invalid_argument("a disabled camera transition handler must not retain user data"));
             }
             return Ok(None);
-        };
-        let registration = Registration::new(
+        }
+        let (callback, registration) = Registration::new(
             "camera transition handler",
-            true,
+            handler.callback,
             handler.user_data,
             handler.release_user_data,
             handler.queue,
         )?;
-        Ok(Some(Self { callback, registration: Mutex::new(Some(registration)), accepted: AtomicBool::new(false) }))
+        Ok(Some(Self { callback, registration: Mutex::new(Some(registration)), ownership: Ownership::default() }))
     }
 
-    fn set_accepted(&self, accepted: bool) {
-        self.accepted.store(accepted, Ordering::Release);
-        if let Some(registration) = &*self.registration.lock() {
-            if accepted {
-                registration.accept();
-            } else {
-                registration.revoke();
-            }
-        }
+    fn claim(&self) -> Claim<'_> {
+        self.ownership.claim()
     }
 
     fn end(&self, end: &TransitionEnd) {
         let Some(registration) = self.registration.lock().take() else { return };
+        if self.ownership.owned() {
+            registration.accept();
+        }
         let callback = self.callback;
         let end = from_transition_end(end);
         // SAFETY: the host's end callback with its user data, and an end that
@@ -208,7 +203,7 @@ impl EndHandler {
 
 impl Drop for EndHandler {
     fn drop(&mut self) {
-        if *self.accepted.get_mut() {
+        if self.ownership.is_owned() {
             self.end(&TransitionEnd { outcome: TransitionOutcome::Cancelled, ..TransitionEnd::default() });
         }
     }
@@ -285,9 +280,7 @@ fn send_with(
     send: impl FnOnce(EndCallbackFn) -> Result<mln_runtime::Completion<Applied>, mln_style::error::Error>,
 ) -> Result<mln_runtime::Completion<Applied>, mln_style::error::Error> {
     let handler = handler.map(Arc::new);
-    if let Some(handler) = &handler {
-        handler.set_accepted(true);
-    }
+    let claim = handler.as_ref().map(|handler| handler.claim());
     let ended = handler.clone();
     // A command that drops without an end drops the accepted handler, which
     // reports the change as cancelled.
@@ -296,8 +289,12 @@ fn send_with(
             handler.end(&end);
         }
     }));
-    if let (Err(_), Some(handler)) = (&sent, &handler) {
-        handler.set_accepted(false);
+    if let Some(claim) = claim {
+        if sent.is_ok() {
+            claim.commit();
+        } else {
+            drop(claim);
+        }
     }
     sent
 }
@@ -891,20 +888,19 @@ mod tests {
         };
 
         let ended = EndHandler::new(&handler('e')).unwrap().unwrap();
-        ended.set_accepted(true);
+        ended.ownership.accept();
         ended.end(&TransitionEnd { outcome: TransitionOutcome::Replaced, ..TransitionEnd::default() });
         ended.end(&TransitionEnd::default());
         drop(ended);
         assert_eq!(log.take(), "e3er");
 
         let dropped = EndHandler::new(&handler('d')).unwrap().unwrap();
-        dropped.set_accepted(true);
+        dropped.ownership.accept();
         drop(dropped);
         assert_eq!(log.take(), "d1dr");
 
         let refused = EndHandler::new(&handler('x')).unwrap().unwrap();
-        refused.set_accepted(true);
-        refused.set_accepted(false);
+        drop(refused.claim());
         drop(refused);
         assert_eq!(log.take(), "");
     }

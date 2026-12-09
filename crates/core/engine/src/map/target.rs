@@ -2,8 +2,9 @@
 //! [`Map`].
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use mln_gfx::Handoff;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::error::Error;
 use mln_style::feature::PropertyMap;
@@ -22,12 +23,26 @@ use crate::map::options::MapMode;
 use crate::query::{FeatureExtensionValue, RenderedQueryGeometry, RenderedQueryOptions, SourceQueryOptions};
 pub use crate::target::MapTarget;
 use crate::target::{
-    BackendRef, DemandMode, DemandOrigin, Device, FrameDisposition, FrameResult, RenderStep, RendererFactory, Surface,
-    SurfaceOverlay, TargetAttachment, TargetPlan, physical_size,
+    AcquiredFrame, BackendRef, BorrowedRing, ConsumerSync, DemandMode, DemandOrigin, Device, DiscardFrameError,
+    FrameDisposition, FrameResult, GpuSync, PublishedFrame, ReleaseFrameError, RenderStep, RendererFactory, RingPick,
+    RingPlan, RingState, Surface, SurfaceOverlay, SyncKind, TargetAttachment, TargetPlan, physical_size,
 };
 use crate::text::local_fonts::LocalGlyphs;
 use crate::tile::feature::Feature;
 use crate::{RenderMode, RendererEvent, log_target};
+
+fn next_ring_id() -> u64 {
+    static NEXT_RING_ID: AtomicU64 = AtomicU64::new(1);
+    NEXT_RING_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Ring-specific state for an attached borrowed or exported texture ring.
+pub(super) struct AttachedRing {
+    pub(super) id: u64,
+    pub(super) plan: RingPlan,
+    pub(super) state: RingState,
+    pub(super) borrowed: Option<BorrowedRing>,
+}
 
 /// GPU target and renderer currently attached to a [`Map`].
 pub(super) struct AttachedTarget {
@@ -36,6 +51,7 @@ pub(super) struct AttachedTarget {
     pub(super) rendered_generation: u64,
     pub(super) frame_generation: u64,
     pub(super) still_rendered: u64,
+    pub(super) ring: Option<AttachedRing>,
 }
 
 impl Map {
@@ -65,6 +81,8 @@ impl Map {
         let size = plan.size();
         let scale_factor = self.scale_factor();
         let physical = physical_size(size, scale_factor)?;
+        let ring_plan = plan.ring().copied();
+        let borrowed_ring = plan.borrowed_ring().cloned();
         let overlay = plan.is_presenting().then(|| self.overlay.take()).flatten();
         let local = plan.build(physical, overlay)?;
         let waker = self.renderer_waker();
@@ -77,12 +95,19 @@ impl Map {
 
         self.clear_target();
         self.target_generation += 1;
+        let ring = ring_plan.map(|plan| AttachedRing {
+            id: next_ring_id(),
+            plan,
+            state: RingState::new(plan.depth),
+            borrowed: borrowed_ring,
+        });
         self.attached = Some(AttachedTarget {
             attachment,
             target_generation: self.target_generation,
             rendered_generation: 0,
             frame_generation: 0,
             still_rendered: 0,
+            ring,
         });
         Ok(())
     }
@@ -166,32 +191,339 @@ impl Map {
         self.attached.as_ref().map(|attached| attached.attachment.local().device())
     }
 
-    /// Resizes the map's logical extent and updates the attached renderer's
-    /// pixel ratio and target framebuffer size in lockstep.
-    pub fn resize(&mut self, extent: LogicalExtent) -> Result<(), Error> {
+    /// Negotiated configuration of the attached borrowed or exported texture
+    /// ring, or `None` when no ring target is attached.
+    #[must_use]
+    pub fn ring_plan(&self) -> Option<RingPlan> {
+        self.attached.as_ref().and_then(|attached| attached.ring.as_ref()).map(|ring| ring.plan)
+    }
+
+    /// Number of ring frames currently acquired by the host.
+    #[must_use]
+    pub fn acquired_frames(&self) -> usize {
+        self.attached.as_ref().and_then(|attached| attached.ring.as_ref()).map_or(0, |ring| ring.state.acquired_count())
+    }
+
+    /// Takes the newest unacquired frame rendered into the attached borrowed
+    /// or exported ring, discarding any older unacquired frames so the host
+    /// always receives the latest one.
+    ///
+    /// Returns `Ok(None)` when no new frame has been rendered since the last
+    /// acquisition, `Err(InvalidState)` when no target is attached, and
+    /// `Err(Unsupported)` when the attached target is not a ring target.
+    pub fn acquire_frame(&mut self) -> Result<Option<AcquiredFrame>, Error> {
+        let attached =
+            self.attached.as_mut().ok_or_else(|| Error::invalid_state("the map has no attached render target"))?;
+        let ring =
+            attached.ring.as_mut().ok_or_else(|| Error::unsupported("only a ring target exposes acquired frames"))?;
+        let Some((slot, published)) = ring.state.acquire_newest() else {
+            return Ok(None);
+        };
+        Ok(Some(AcquiredFrame::new(ring.id, slot, published, ring.plan.consumer)))
+    }
+
+    /// Hands an acquired ring `frame` back once the host's reads reach
+    /// `consumer`: the target waits for `consumer` before rendering into the
+    /// slot again, and takes ownership of any sync file or GL fence it names.
+    ///
+    /// When `frame` does not belong to this map's currently attached ring
+    /// ([`ErrorKind::InvalidState`](mln_style::error::ErrorKind)) or the ring
+    /// does not support `consumer.sync.kind`
+    /// ([`ErrorKind::Unsupported`](mln_style::error::ErrorKind)), the error
+    /// returns `frame` and `consumer` unconsumed so the caller can retry or
+    /// call [`discard_frame`](Self::discard_frame). When installing the wait
+    /// fails in the backend, the slot is un-acquired (and quarantined unless
+    /// retired or [`SyncKind::CpuComplete`]) and `frame`/`consumer` are `None`.
+    #[expect(
+        clippy::result_large_err,
+        reason = "returns the unconsumed frame and consumer sync so the caller can retry or discard it"
+    )]
+    pub fn release_frame(&mut self, frame: AcquiredFrame, consumer: ConsumerSync) -> Result<(), ReleaseFrameError> {
+        let Some(attached) = self.attached.as_mut() else {
+            return Err(ReleaseFrameError {
+                error: Error::invalid_state("the map has no attached render target"),
+                frame: Some(frame),
+                consumer: Some(consumer),
+            });
+        };
+        let Some(ring) = attached.ring.as_mut().filter(|ring| ring.id == frame.ring_id) else {
+            return Err(ReleaseFrameError {
+                error: Error::invalid_state("the frame does not belong to this map's current render target"),
+                frame: Some(frame),
+                consumer: Some(consumer),
+            });
+        };
+        let kind = consumer.sync.kind;
+        if !ring.plan.consumer.contains(kind) {
+            return Err(ReleaseFrameError {
+                error: Error::unsupported("render target does not support this gpu sync kind"),
+                frame: Some(frame),
+                consumer: Some(consumer),
+            });
+        }
+        let slot = frame.slot();
+        let released = attached.attachment.local_mut().release_slot(slot, consumer);
+        ring.state.complete_release(slot, Some(kind), released.is_ok());
+        released.map_err(|error| ReleaseFrameError { error, frame: None, consumer: None })
+    }
+
+    /// Gives an acquired ring `frame` up without a consumer sync: the target
+    /// quarantines the slot and never renders into its texture again while it
+    /// remains in the ring across [`set_ring`](Self::set_ring) replacements,
+    /// until [`release_target`](Self::release_target) releases the ring or the
+    /// texture is replaced with a different one, unless the frame was already
+    /// retired by an exported-ring [`resize`](Self::resize).
+    ///
+    /// Fails with [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) when
+    /// `frame` does not belong to this map's currently attached ring, returning
+    /// `frame` intact so the caller can pass it to its owning map.
+    #[expect(
+        clippy::result_large_err,
+        reason = "returns the unconsumed frame so the caller can pass it to its owning map"
+    )]
+    pub fn discard_frame(&mut self, frame: AcquiredFrame) -> Result<(), DiscardFrameError> {
+        let Some(attached) = self.attached.as_mut() else {
+            return Err(DiscardFrameError {
+                error: Error::invalid_state("the map has no attached render target"),
+                frame,
+            });
+        };
+        let Some(ring) = attached.ring.as_mut().filter(|ring| ring.id == frame.ring_id) else {
+            return Err(DiscardFrameError {
+                error: Error::invalid_state("the frame does not belong to this map's current render target"),
+                frame,
+            });
+        };
+        let slot = frame.slot();
+        let _ = attached.attachment.local_mut().discard_slot(slot);
+        ring.state.mark_discarded(slot);
+        Ok(())
+    }
+
+    /// Replaces the textures of an attached borrowed ring and updates the
+    /// map's logical `extent` in lockstep, keeping the renderer, tiles, and
+    /// map state alive.
+    ///
+    /// Returns the [`GpuSync`] after which the map's own GPU work on textures
+    /// removed from the ring has finished (or [`SyncKind::CpuComplete`] when
+    /// the ring had already been released or was unchanged); any host reads
+    /// left outstanding by [`discard_frame`](Self::discard_frame) must still
+    /// complete before destroying or reusing those textures. Textures kept in
+    /// the replacement ring remain in use by the map. Any object named by the
+    /// returned sync belongs to the target and stays valid until the next
+    /// `set_ring`, [`set_target`](Self::set_target) / `set_target_async`,
+    /// [`release_target`](Self::release_target),
+    /// [`clear_target`](Self::clear_target),
+    /// [`abandon_target`](Self::abandon_target), or map drop.
+    ///
+    /// Fails with [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) when
+    /// no target is attached or frames are still acquired, with
+    /// [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) when the
+    /// attached target is not a borrowed ring, and with
+    /// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) when
+    /// `extent` is invalid or `ring`'s depth or pixel size is invalid.
+    #[cfg_attr(
+        not(has_any_backend),
+        expect(unreachable_code, reason = "BorrowedRing is uninhabited when no graphics backend is enabled")
+    )]
+    pub fn set_ring(&mut self, extent: LogicalExtent, ring: BorrowedRing) -> Result<GpuSync, Error> {
         let LogicalExtent { size, scale_factor } = extent;
         if size.is_empty() {
             return Err(Error::invalid_argument("logical size dimensions must be positive"));
         }
-        if !scale_factor.is_finite() || scale_factor <= 0.0 {
+        let pixel_ratio = scale_factor as f32;
+        if !scale_factor.is_finite() || scale_factor <= 0.0 || !pixel_ratio.is_finite() || pixel_ratio <= 0.0 {
             return Err(Error::invalid_argument(format!("scale factor {scale_factor} isn't finite and positive")));
         }
-        let physical = physical_size(size, scale_factor)?;
-        let pixel_ratio = scale_factor as f32;
+        let effective_scale = f64::from(pixel_ratio);
+        let _ = physical_size(size, effective_scale)?;
         let current = self.snapshot().view.extent;
-        if current.size == size && current.scale_factor == f64::from(pixel_ratio) {
-            return Ok(());
+        {
+            let attached =
+                self.attached.as_ref().ok_or_else(|| Error::invalid_state("the map has no attached render target"))?;
+            let attached_ring = attached
+                .ring
+                .as_ref()
+                .ok_or_else(|| Error::unsupported("only a borrowed ring target takes replacement textures"))?;
+            if attached_ring.plan.export_kind.is_some() {
+                return Err(Error::unsupported(
+                    "an exported ring allocates its own images; use resize or restore_exported",
+                ));
+            }
+            if attached_ring.state.acquired_count() != 0 {
+                return Err(Error::invalid_state("release or discard every acquired frame before replacing the ring"));
+            }
+            if ring.depth() != attached_ring.plan.depth {
+                return Err(Error::invalid_argument("replacement ring depth must match the attached ring depth"));
+            }
+            if ring.physical_size().is_empty() {
+                return Err(Error::invalid_argument("a borrowed ring needs textures of a size"));
+            }
+            let same_extent = current.size == size && current.scale_factor == effective_scale;
+            if attached_ring.borrowed.as_ref() == Some(&ring)
+                && !attached.attachment.local().ring_released()
+                && same_extent
+            {
+                return Ok(GpuSync::of(SyncKind::CpuComplete));
+            }
+        }
+        let sync = {
+            let Some(attached) = self.attached.as_mut() else {
+                return Err(Error::invalid_state("the map has no attached render target"));
+            };
+            let sync = attached.attachment.local_mut().set_ring(ring.clone())?;
+            attached.attachment.clear_frame();
+            attached.attachment.set_pixel_ratio(pixel_ratio);
+            if let Some(attached_ring) = attached.ring.as_mut() {
+                attached_ring.state.on_set_ring(attached_ring.borrowed.as_ref(), &ring);
+                attached_ring.borrowed = Some(ring);
+            }
+            sync
+        };
+        if current.size != size {
+            self.set_size_logical(size)?;
+        }
+        self.set_pixel_ratio_logical(pixel_ratio)?;
+        self.target_generation += 1;
+        if let Some(attached) = self.attached.as_mut() {
+            attached.target_generation = self.target_generation;
+        }
+        Ok(sync)
+    }
+
+    /// Releases the attached surface, borrowed ring textures, or exported ring
+    /// images while keeping the renderer, cached tiles, and map state alive.
+    ///
+    /// For a borrowed ring, returns `Some(GpuSync)` after which the host may
+    /// safely destroy or reuse its textures. Subsequent [`render`](Self::render)
+    /// calls return [`FrameDisposition::TargetNotReady`] until
+    /// [`set_surface`](Self::set_surface), [`set_ring`](Self::set_ring), or
+    /// [`restore_exported`](Self::restore_exported) supplies a new target.
+    ///
+    /// Fails with [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) when
+    /// no target is attached or ring frames are still acquired, and with
+    /// [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) for an offscreen
+    /// target.
+    pub fn release_target(&mut self) -> Result<Option<GpuSync>, Error> {
+        let attached =
+            self.attached.as_mut().ok_or_else(|| Error::invalid_state("the map has no attached render target"))?;
+        if attached.attachment.local().is_offscreen() {
+            return Err(Error::unsupported("an offscreen target cannot release its backing image; use clear_target"));
+        }
+        if let Some(ring) = attached.ring.as_ref()
+            && ring.state.acquired_count() != 0
+        {
+            return Err(Error::invalid_state("release or discard every acquired frame before releasing the target"));
+        }
+        let sync = attached.attachment.local_mut().release_surface()?;
+        attached.attachment.clear_frame();
+        if let Some(ring) = attached.ring.as_mut() {
+            ring.borrowed = None;
+            ring.state.reset_slots();
+        }
+        self.target_generation += 1;
+        attached.target_generation = self.target_generation;
+        Ok(sync)
+    }
+
+    /// Allocates fresh images for an attached exported ring at logical
+    /// `extent` (for example after [`release_target`](Self::release_target)),
+    /// keeping the renderer, tiles, and map state alive.
+    ///
+    /// Fails with [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) when
+    /// no target is attached or ring frames are still acquired, and with
+    /// [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) when the
+    /// attached target is not an exported ring.
+    pub fn restore_exported(&mut self, extent: LogicalExtent) -> Result<(), Error> {
+        let LogicalExtent { size, scale_factor } = extent;
+        if size.is_empty() {
+            return Err(Error::invalid_argument("logical size dimensions must be positive"));
+        }
+        let pixel_ratio = scale_factor as f32;
+        if !scale_factor.is_finite() || scale_factor <= 0.0 || !pixel_ratio.is_finite() || pixel_ratio <= 0.0 {
+            return Err(Error::invalid_argument(format!("scale factor {scale_factor} isn't finite and positive")));
+        }
+        let physical = physical_size(size, f64::from(pixel_ratio))?;
+        let current = self.snapshot().view.extent;
+        {
+            let attached =
+                self.attached.as_mut().ok_or_else(|| Error::invalid_state("the map has no attached render target"))?;
+            let attached_ring = attached
+                .ring
+                .as_mut()
+                .filter(|ring| ring.plan.export_kind.is_some())
+                .ok_or_else(|| Error::unsupported("only an exported ring target restores exported images"))?;
+            if attached_ring.state.acquired_count() != 0 {
+                return Err(Error::invalid_state(
+                    "release or discard every acquired frame before restoring exported images",
+                ));
+            }
+            attached.attachment.restore_exported(physical, pixel_ratio)?;
+            attached_ring.state.reset_slots();
         }
         if current.size != size {
             self.set_size_logical(size)?;
         }
         self.set_pixel_ratio_logical(pixel_ratio)?;
-        self.resize_attached_target(physical, pixel_ratio)
+        self.target_generation += 1;
+        if let Some(attached) = self.attached.as_mut() {
+            attached.target_generation = self.target_generation;
+        }
+        Ok(())
+    }
+
+    /// Resizes the map's logical extent and updates the attached renderer's
+    /// pixel ratio and target framebuffer size in lockstep.
+    ///
+    /// For an exported ring, reallocates the ring's images at the new physical
+    /// size while keeping any acquired frames' previous images alive until
+    /// released or discarded. For a borrowed ring, fails with
+    /// [`ErrorKind::Unsupported`](mln_style::error::ErrorKind): call
+    /// [`set_ring`](Self::set_ring) with new textures instead.
+    pub fn resize(&mut self, extent: LogicalExtent) -> Result<(), Error> {
+        if self
+            .attached
+            .as_ref()
+            .and_then(|attached| attached.ring.as_ref())
+            .is_some_and(|ring| ring.plan.export_kind.is_none())
+        {
+            return Err(Error::unsupported(
+                "a borrowed ring is sized by its owner: call set_ring with new textures instead",
+            ));
+        }
+        let LogicalExtent { size, scale_factor } = extent;
+        if size.is_empty() {
+            return Err(Error::invalid_argument("logical size dimensions must be positive"));
+        }
+        let pixel_ratio = scale_factor as f32;
+        if !scale_factor.is_finite() || scale_factor <= 0.0 || !pixel_ratio.is_finite() || pixel_ratio <= 0.0 {
+            return Err(Error::invalid_argument(format!("scale factor {scale_factor} isn't finite and positive")));
+        }
+        let effective_scale = f64::from(pixel_ratio);
+        let physical = physical_size(size, effective_scale)?;
+        let current = self.snapshot().view.extent;
+        if current.size == size && current.scale_factor == effective_scale {
+            return Ok(());
+        }
+        self.resize_attached_target(physical, pixel_ratio)?;
+        if current.size != size {
+            self.set_size_logical(size)?;
+        }
+        self.set_pixel_ratio_logical(pixel_ratio)?;
+        Ok(())
     }
 
     pub(super) fn resize_attached_target(&mut self, physical: Size, pixel_ratio: f32) -> Result<(), Error> {
         if let Some(attached) = self.attached.as_mut() {
-            attached.attachment.resize(physical, pixel_ratio, &[])?;
+            let held = if attached.attachment.local().exported_size().is_some_and(|current| current != physical) {
+                attached.ring.as_ref().map_or_else(Vec::new, |ring| ring.state.held_slots())
+            } else {
+                Vec::new()
+            };
+            let reallocated = attached.attachment.resize(physical, pixel_ratio, &held)?;
+            if reallocated && let Some(ring) = attached.ring.as_mut() {
+                ring.state.on_exported_resized();
+            }
             self.target_generation += 1;
             attached.target_generation = self.target_generation;
         }
@@ -238,17 +570,35 @@ impl Map {
             return Err(error);
         }
 
-        let ready = self.attached.as_mut().is_some_and(|attached| attached.attachment.local_mut().ready_for_frame());
-        if !ready {
-            if self.still_image_pending()
-                && self.attached.as_ref().is_some_and(|attached| attached.attachment.local().is_offscreen())
-            {
-                let error = Error::invalid_state(
-                    "the offscreen target has no pixels at its size and scale factor, or more than the device's textures take",
-                );
-                self.handle_renderer_event(RendererEvent::ResourceError(error));
+        let is_ring = self.attached.as_ref().is_some_and(|attached| attached.ring.is_some());
+        if is_ring {
+            let ring_unavailable = self.attached.as_ref().is_some_and(|attached| {
+                let Some(ring) = attached.ring.as_ref() else { return false };
+                let local = attached.attachment.local();
+                let released = if ring.plan.export_kind.is_some() {
+                    local.exported_size().is_none()
+                } else {
+                    local.ring_released()
+                };
+                released || ring.state.all_quarantined()
+            });
+            if ring_unavailable {
+                return Ok(FrameResult::unrendered(origin, FrameDisposition::TargetNotReady, latest_generation));
             }
-            return Ok(FrameResult::unrendered(origin, FrameDisposition::TargetNotReady, latest_generation));
+        } else {
+            let ready =
+                self.attached.as_mut().is_some_and(|attached| attached.attachment.local_mut().ready_for_frame());
+            if !ready {
+                if self.still_image_pending()
+                    && self.attached.as_ref().is_some_and(|attached| attached.attachment.local().is_offscreen())
+                {
+                    let error = Error::invalid_state(
+                        "the offscreen target has no pixels at its size and scale factor, or more than the device's textures take",
+                    );
+                    self.handle_renderer_event(RendererEvent::ResourceError(error));
+                }
+                return Ok(FrameResult::unrendered(origin, FrameDisposition::TargetNotReady, latest_generation));
+            }
         }
 
         let Some(mut update) = self.latest_update() else {
@@ -262,6 +612,18 @@ impl Map {
         if mode != DemandMode::Force && !changed {
             return Ok(FrameResult::unrendered(origin, FrameDisposition::NoUpdate, update.generation));
         }
+
+        let selected_slot = if let Some(ring) = self.attached.as_mut().and_then(|attached| attached.ring.as_mut()) {
+            match ring.state.pick_slot() {
+                RingPick::Slot(slot) => Some(slot),
+                RingPick::Full | RingPick::Quarantined => {
+                    return Ok(FrameResult::unrendered(origin, FrameDisposition::TargetNotReady, update.generation));
+                }
+                RingPick::None => None,
+            }
+        } else {
+            None
+        };
 
         let mut ground_retries: u32 = 0;
         let max_retries = MAX_GROUND_MOVES_PER_STILL + 1;
@@ -279,7 +641,7 @@ impl Map {
                         scale_factor,
                         generation: attached.target_generation,
                         next_frame_generation: attached.frame_generation + 1,
-                        slot: None,
+                        slot: selected_slot,
                         still_owner: true,
                         queued_events: None,
                     },
@@ -298,6 +660,11 @@ impl Map {
             self.resolve_gesture_ends();
 
             if rendered.dropped {
+                if let Some(slot) = selected_slot
+                    && let Some(ring) = self.attached.as_mut().and_then(|attached| attached.ring.as_mut())
+                {
+                    ring.state.finish_slot(slot, None);
+                }
                 return Ok(rendered.result);
             }
 
@@ -324,13 +691,38 @@ impl Map {
             let still_id = update.parameters.still_image_request_id;
 
             if let Some(attached) = self.attached.as_mut() {
-                attached.rendered_generation = attached.target_generation;
+                if rendered.result.disposition != FrameDisposition::TargetNotReady {
+                    attached.rendered_generation = attached.target_generation;
+                }
                 if rendered.result.disposition == FrameDisposition::Rendered {
                     attached.frame_generation = rendered.result.frame_generation;
                     if is_still && rendered.result.mode == RenderMode::Full {
                         attached.still_rendered = attached.still_rendered.max(still_id);
                     }
                     rendered.result.needs_repaint |= animating || newer_update || scheduled_repaint;
+                }
+                if let Some(slot) = selected_slot
+                    && let Some(ring) = attached.ring.as_mut()
+                {
+                    let published = if rendered.result.disposition == FrameDisposition::Rendered
+                        && rendered.result.view.is_some()
+                    {
+                        match rendered.handoff {
+                            Some(Ok(Handoff::GivenBack { slot: given, sync })) if given == slot => {
+                                let device = attached.attachment.local().device();
+                                let texture = ring.borrowed.as_ref().and_then(|b| b.texture(slot, device));
+                                Some(PublishedFrame { result: rendered.result.clone(), sync, texture })
+                            }
+                            Some(Ok(Handoff::Queued { slot: given, sync })) if given == slot => {
+                                let texture = attached.attachment.local().exported_texture(slot);
+                                Some(PublishedFrame { result: rendered.result.clone(), sync, texture })
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+                    ring.state.finish_slot(slot, published);
                 }
             }
             return Ok(rendered.result);

@@ -167,4 +167,27 @@ mod tests {
         let ctx = context(&ContextOptions::default()).expect("context");
         assert!(Arc::ptr_eq(ctx.registry(), &registry()));
     }
+
+    #[test]
+    fn facade_exports_ring_target_types() {
+        fn assert_types(
+            _: fn(&mut Map) -> Result<Option<AcquiredFrame>, Error>,
+            _: fn(&Map) -> Option<RingPlan>,
+            _: fn(&mut Map, AcquiredFrame, ConsumerSync) -> Result<(), ReleaseFrameError>,
+            _: fn(&mut Map, AcquiredFrame) -> Result<(), DiscardFrameError>,
+            _: fn(&mut Map, LogicalExtent, BorrowedRing) -> Result<GpuSync, Error>,
+            _: fn(&mut Map) -> Result<Option<GpuSync>, Error>,
+            _: fn(&mut Map, LogicalExtent) -> Result<(), Error>,
+        ) {
+        }
+        assert_types(
+            Map::acquire_frame,
+            Map::ring_plan,
+            Map::release_frame,
+            Map::discard_frame,
+            Map::set_ring,
+            Map::release_target,
+            Map::restore_exported,
+        );
+    }
 }

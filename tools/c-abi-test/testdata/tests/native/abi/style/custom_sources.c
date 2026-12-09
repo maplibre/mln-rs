@@ -840,7 +840,7 @@ static void invalidation_checks_source_tile_and_bounds(void) {
     )
   );
   MLN_TEST_EXPECT_COMMAND_FAILED(
-    MLN_STATUS_INVALID_ARGUMENT, "within zoom bounds",
+    MLN_STATUS_INVALID_ARGUMENT, "out of range for zoom",
     mln_map_invalidate_source_tiles(
       map, plugin,
       &(mln_source_tile_selection){

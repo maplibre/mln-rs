@@ -15,7 +15,9 @@ use mln_style::types::{IconTextFitType, TextRotationAlignmentType, TextWritingMo
 
 use super::collision::{icon_overlap, text_overlap};
 use super::context::translation;
-use super::{BucketPlacementData, JointOpacityState, PlacedTile, SymbolTranslate, Symbols, VariableOffset};
+use super::{
+    BucketPlacementData, JointOpacityState, JointPlacement, PlacedTile, SymbolTranslate, Symbols, VariableOffset,
+};
 use crate::layers::symbol::alignment::{LabelAlignment, Plane};
 use crate::layers::symbol::bucket::{Buffer, SymbolBucket, SymbolBucketState};
 use crate::layers::symbol::instance::{Justification, SymbolInstance, TextPart};
@@ -159,12 +161,12 @@ impl Shown<'_> {
         // for placement to say whether it passes.
         let shows_early =
             (*layout.symbol_screen_space.uniform() || bucket.state.just_reloaded) && bucket.camera_filter.is_none();
-        let default_opacity = JointOpacityState::new(
-            shows_early && text_always && (icon_always || !has_icons || *layout.icon_optional.uniform()),
-            shows_early && icon_always && (text_always || !has_text || *layout.text_optional.uniform()),
-            true,
-        );
-        let duplicate_opacity = JointOpacityState::new(false, false, true);
+        let default_opacity = JointOpacityState::new(JointPlacement {
+            text: shows_early && text_always && (icon_always || !has_icons || *layout.icon_optional.uniform()),
+            icon: shows_early && icon_always && (text_always || !has_text || *layout.text_optional.uniform()),
+            skip_fade: true,
+        });
+        let duplicate_opacity = JointOpacityState::new(JointPlacement { text: false, icon: false, skip_fade: true });
 
         let state = &mut bucket.state;
         for buffer in [&mut state.text, &mut state.icon, &mut state.sdf_icon] {

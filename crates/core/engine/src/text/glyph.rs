@@ -188,11 +188,19 @@ impl Glyph {
 pub(crate) type Glyphs = BTreeMap<GlyphID, Option<Arc<Glyph>>>;
 pub type GlyphMap = VecMap<FontStackHash, Glyphs>;
 
+/// What a [`PositionedGlyph`] draws.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PositionedContent {
+    Glyph(GlyphID),
+    /// An inline image, by its ID.
+    Image(String),
+}
+
 /// A glyph or an inline image of a shaped label, placed relative to the
 /// label's anchor, in pixels at a font size of `ONE_EM`.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PositionedGlyph {
-    pub glyph: GlyphID,
+    pub content: PositionedContent,
     pub x: f32,
     pub y: f32,
     /// Whether the glyph stands upright in a vertical line rather than
@@ -202,8 +210,6 @@ pub struct PositionedGlyph {
     /// Where the glyph or image is in its atlas.
     pub rect: RectU16,
     pub metrics: GlyphMetrics,
-    /// The image an image section draws.
-    pub image_id: Option<String>,
     /// The index of the glyph's section in its `TaggedString`.
     pub section_index: usize,
 }

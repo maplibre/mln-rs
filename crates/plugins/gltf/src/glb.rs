@@ -1281,6 +1281,11 @@ fn read_u32_le(bytes: &[u8], offset: usize) -> Result<u32> {
     Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
 
+/// The `N` bytes of `slice` from `offset`, if it holds them.
+fn bytes_at<const N: usize>(slice: &[u8], offset: usize) -> Option<[u8; N]> {
+    slice.get(offset..)?.first_chunk().copied()
+}
+
 fn read_uint(slice: &[u8], offset: usize, ty: ComponentType) -> Result<u32> {
     match ty {
         ComponentType::U8 => slice
@@ -1289,9 +1294,8 @@ fn read_uint(slice: &[u8], offset: usize, ty: ComponentType) -> Result<u32> {
             .map(u32::from)
             .ok_or_else(|| Error::invalid_argument("unexpected end of u8 buffer")),
         ComponentType::U16 => {
-            let s =
-                slice.get(offset..offset + 2).ok_or_else(|| Error::invalid_argument("unexpected end of u16 buffer"))?;
-            Ok(u32::from(u16::from_le_bytes([s[0], s[1]])))
+            let s = bytes_at(slice, offset).ok_or_else(|| Error::invalid_argument("unexpected end of u16 buffer"))?;
+            Ok(u32::from(u16::from_le_bytes(s)))
         }
         ComponentType::U32 => read_u32_le(slice, offset),
         _ => Err(Error::invalid_argument("expected unsigned integer component type")),
@@ -1309,15 +1313,13 @@ fn read_component_f32(slice: &[u8], offset: usize, ty: ComponentType, normalized
             Ok(if normalized { f32::from(b) / 255.0 } else { f32::from(b) })
         }
         ComponentType::I16 => {
-            let s =
-                slice.get(offset..offset + 2).ok_or_else(|| Error::invalid_argument("unexpected end of i16 buffer"))?;
-            let v = i16::from_le_bytes([s[0], s[1]]);
+            let s = bytes_at(slice, offset).ok_or_else(|| Error::invalid_argument("unexpected end of i16 buffer"))?;
+            let v = i16::from_le_bytes(s);
             Ok(if normalized { (f32::from(v) / 32767.0).max(-1.0) } else { f32::from(v) })
         }
         ComponentType::U16 => {
-            let s =
-                slice.get(offset..offset + 2).ok_or_else(|| Error::invalid_argument("unexpected end of u16 buffer"))?;
-            let v = u16::from_le_bytes([s[0], s[1]]);
+            let s = bytes_at(slice, offset).ok_or_else(|| Error::invalid_argument("unexpected end of u16 buffer"))?;
+            let v = u16::from_le_bytes(s);
             Ok(if normalized { f32::from(v) / 65535.0 } else { f32::from(v) })
         }
         ComponentType::U32 => {
@@ -1325,9 +1327,8 @@ fn read_component_f32(slice: &[u8], offset: usize, ty: ComponentType, normalized
             Ok(v as f32)
         }
         ComponentType::F32 => {
-            let s =
-                slice.get(offset..offset + 4).ok_or_else(|| Error::invalid_argument("unexpected end of f32 buffer"))?;
-            Ok(f32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+            let s = bytes_at(slice, offset).ok_or_else(|| Error::invalid_argument("unexpected end of f32 buffer"))?;
+            Ok(f32::from_le_bytes(s))
         }
     }
 }
@@ -1401,6 +1402,21 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// A component read past the end of its slice, from any offset, is an
+    /// error.
+    #[test]
+    fn a_component_past_the_end_of_its_slice_is_an_error() {
+        let bytes = [1, 0, 0, 0];
+        assert_eq!(read_uint(&bytes, 0, ComponentType::U16).ok(), Some(1));
+        assert_eq!(read_component_f32(&bytes, 0, ComponentType::U16, false).ok(), Some(1.0));
+        for offset in [3, 4, usize::MAX - 1, usize::MAX] {
+            assert!(read_uint(&bytes, offset, ComponentType::U16).is_err(), "{offset}");
+            for ty in [ComponentType::I16, ComponentType::U16, ComponentType::F32] {
+                assert!(read_component_f32(&bytes, offset, ty, false).is_err(), "{ty:?} at {offset}");
+            }
+        }
+    }
 
     fn single_triangle_glb(extra_root: &Value, node_transform: &Value, material: Option<Value>) -> Vec<u8> {
         let positions: [[f32; 3]; 3] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
