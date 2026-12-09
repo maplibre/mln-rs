@@ -126,3 +126,7 @@ pub(crate) fn decode<T: Wire>(bytes: &[u8], mut context: impl Context) -> Result
         None => Err(format!("malformed: {}", r.error())),
     }
 }
+
+#[cfg(kani)]
+#[path = "envelope_proof.rs"]
+mod proofs;

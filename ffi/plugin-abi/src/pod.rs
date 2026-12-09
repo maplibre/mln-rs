@@ -236,6 +236,7 @@ pub const RENDER_PASS_TRANSLUCENT: u32 = 1 << 1;
 /// `mln_plugin_projection_variant`.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum ProjectionVariantPod {
     #[default]
     Mercator = 0,
@@ -260,6 +261,7 @@ impl ProjectionVariantPod {
 /// `mln_plugin_alignment`.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum AlignmentPod {
     #[default]
     Map = 0,
@@ -280,6 +282,7 @@ impl AlignmentPod {
 /// `mln_plugin_overlap_mode`.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum OverlapModePod {
     #[default]
     Never = 0,
@@ -302,6 +305,7 @@ impl OverlapModePod {
 /// `mln_plugin_lend_at`.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum LendAtPod {
     BeforePasses = 1,
     Pass = 2,
@@ -331,6 +335,7 @@ impl LendAtPod {
 /// `mln_plugin_gpu_end`.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum GpuEndPod {
     Completed = 1,
     ContextLost = 2,
@@ -360,6 +365,7 @@ impl GpuEndPod {
 /// `mln_render_backend` from `maplibre_native_c/base.h`.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum RenderBackendPod {
     Metal = 1,
     Vulkan = 2,
@@ -1259,3 +1265,7 @@ impl RouterRouteReqPod {
         Ok(Self { style_view: read_u64(bytes, 0), routes: read_u64(bytes, 8) })
     }
 }
+
+#[cfg(kani)]
+#[path = "pod_proof.rs"]
+mod proofs;

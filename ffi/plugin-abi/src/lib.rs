@@ -91,8 +91,7 @@ pub fn decode_wire<T: Wire>(bytes: &[u8]) -> Result<T, AbiError> {
 }
 
 pub(crate) fn wire_error_str(err: mln_wire::Error) -> &'static str {
-    // `mln_wire::Error` wraps a `&'static str`, exposed through Display.
-    match err.to_string().as_str() {
+    match err.message() {
         "unexpected end of input" => "unexpected end of input",
         "bytes after the end" => "bytes after the end",
         "unknown variant" => "unknown variant",
@@ -129,173 +128,6 @@ mod tests {
     use crate::wire::*;
 
     #[test]
-    fn host_and_guest_opcodes_round_trip() {
-        let host_ops = [
-            HostOp::RegisterLayer,
-            HostOp::RegisterExpression,
-            HostOp::RegisterProjection,
-            HostOp::RegisterMember,
-            HostOp::RegisterRouter,
-            HostOp::ClockNowNs,
-            HostOp::ProgramCreate,
-            HostOp::ProgramRelease,
-            HostOp::ProgramBufferId,
-            HostOp::ProgramTextureSlot,
-            HostOp::GroundHeightsCreate,
-            HostOp::GroundHeightsRelease,
-            HostOp::GroundHeightsApply,
-            HostOp::EvaluatedLayerId,
-            HostOp::EvaluatedLayerPaint,
-            HostOp::EvaluatedLayerMember,
-            HostOp::EvaluateCxEvalExpr,
-            HostOp::ViewInfo,
-            HostOp::ViewEyeWorld,
-            HostOp::ViewWorldFromLatLng,
-            HostOp::ViewLatLngNearCenter,
-            HostOp::ViewGroundMetersPerWorldUnit,
-            HostOp::ViewWorldCopies,
-            HostOp::ViewProjectTilePoint,
-            HostOp::ViewMapAlignedScaleAt,
-            HostOp::ViewGlobeExtrudeScale,
-            HostOp::ViewTileUnitTranslation,
-            HostOp::FrameInfo,
-            HostOp::FrameTileProjection,
-            HostOp::FrameCameraRelativeProjection,
-            HostOp::FrameGroundHeight,
-            HostOp::FrameGroundDepthTexture,
-            HostOp::FrameCollisionShapes,
-            HostOp::TileInfo,
-            HostOp::TileGeometryVertices,
-            HostOp::TileGeometryIndexes,
-            HostOp::TilePaintAttributes,
-            HostOp::TileRasterInfo,
-            HostOp::TileResource,
-            HostOp::TilePlacementStates,
-            HostOp::TileGeometryInfo,
-            HostOp::TileGeometryBinderInterpolationFactor,
-            HostOp::TileGeometryBinderStatisticsMaxF32,
-            HostOp::UpdateCxInfo,
-            HostOp::UpdateCxPickTiles,
-            HostOp::PrepareCxInfo,
-            HostOp::PrepareCxTileResources,
-            HostOp::PrepareCxTakeTileChanges,
-            HostOp::PrepareCxStyleImage,
-            HostOp::PrepareCxReadSharedTarget,
-            HostOp::PrepareCxSharedTargetInfo,
-            HostOp::PrepareCxRequestRepaint,
-            HostOp::PaintResource,
-            HostOp::TileBuildCxInfo,
-            HostOp::TileBuildCxEvalLayout,
-            HostOp::TileBuildCxEvalDrawResource,
-            HostOp::TileBuildCxEvalLayoutResource,
-            HostOp::TileBuildCxLoadFeature,
-            HostOp::TileBuildCxFeatureRing,
-            HostOp::TileBuildCxPopulateBinders,
-            HostOp::TileBuildCxIndexCurrentFeature,
-            HostOp::TileBuildCxDependOnImage,
-            HostOp::TileGeomBuilderAddVertices,
-            HostOp::TileGeomBuilderAddIndexes,
-            HostOp::TileGeomBuilderAddDrawRange,
-            HostOp::TileGeomBuilderSetMetadata,
-            HostOp::TileGeomBuilderSetMaxElevation,
-            HostOp::TileGeomBuilderAddCollisionItem,
-            HostOp::ResourcesCreateVertices,
-            HostOp::ResourcesUpdateVertices,
-            HostOp::ResourcesCreateIndexes,
-            HostOp::ResourcesQuadIndexes,
-            HostOp::ResourcesCreateTexture,
-            HostOp::ResourcesWriteTexture,
-            HostOp::ResourcesCreateTarget,
-            HostOp::ResourcesTargetSetSize,
-            HostOp::ResourcesTargetHolds,
-            HostOp::TargetTexture,
-            HostOp::ResourcesCreateMesh,
-            HostOp::ResourcesMeshSetTexture,
-            HostOp::ResourcesMeshSetSampler,
-            HostOp::ResourcesMeshSetPaint,
-            HostOp::ResourcesMeshBindVertices,
-            HostOp::TextureClone,
-            HostOp::VertexBufferRelease,
-            HostOp::IndexBufferRelease,
-            HostOp::TextureRelease,
-            HostOp::TargetRelease,
-            HostOp::PaintAttributesRelease,
-            HostOp::MeshRelease,
-            HostOp::DrawsPush,
-            HostOp::DrawsSetBlock,
-            HostOp::DrawsSetComposite,
-            HostOp::DrawsLend,
-            HostOp::AfterGpuClone,
-            HostOp::AfterGpuRelease,
-            HostOp::AfterGpuPush,
-            HostOp::ResourceBuilderSetLayout,
-            HostOp::ResourceBuilderAddBuffer,
-            HostOp::ResourceBuilderAddEncodedImage,
-            HostOp::LoadedResourceBuffer,
-            HostOp::LoadedResourceImage,
-            HostOp::LoadedResourceDowngrade,
-            HostOp::LoadedResourceRelease,
-            HostOp::WeakResourceIsAlive,
-            HostOp::WeakResourceRelease,
-            HostOp::HitCxInfo,
-            HostOp::HitCxFeatureRing,
-            HostOp::HitCxEvalProperty,
-            HostOp::HitCxGroundHeight,
-            HostOp::HitCxTranslatedQueryGeometry,
-            HostOp::HitCxPlaneGeometry,
-            HostOp::HitCxViewportPoint,
-            HostOp::HitCxMapAlignedScaleAt,
-            HostOp::HitCxPitchScaledSize,
-            HostOp::HitCxShows,
-            HostOp::FrameQueryCxInfo,
-            HostOp::FrameQueryCxGroundHeight,
-            HostOp::FrameQueryCxGroundVisibility,
-            HostOp::FrameQueryCxPushFeatureJson,
-            HostOp::FrameQueryCxPushPointFeature,
-            HostOp::ExprCompile,
-            HostOp::CompiledExprRelease,
-            HostOp::StyleViewLayers,
-            HostOp::StyleViewRootMember,
-            HostOp::StyleViewLayerMember,
-            HostOp::RoutesTarget,
-            HostOp::RoutesRoute,
-        ];
-        for op in host_ops {
-            assert_eq!(HostOp::from_u32(op.as_u32()), Some(op));
-        }
-        assert_eq!(HostOp::from_u32(0), None);
-
-        let guest_ops = [
-            GuestOp::ReleaseRegistration,
-            GuestOp::LayerCreateInstance,
-            GuestOp::LayerDestroyInstance,
-            GuestOp::LayerEvaluate,
-            GuestOp::LayerTileFadeNs,
-            GuestOp::LayerUpdate,
-            GuestOp::LayerCreateTileResources,
-            GuestOp::LayerDestroyTileResources,
-            GuestOp::LayerPrepare,
-            GuestOp::LayerBuildTileGeometry,
-            GuestOp::LayerDecodeResource,
-            GuestOp::LayerQueryRadius,
-            GuestOp::LayerHit,
-            GuestOp::LayerHitFrame,
-            GuestOp::LayerLend,
-            GuestOp::GpuEnd,
-            GuestOp::ExprEval,
-            GuestOp::ProjectionForward,
-            GuestOp::ProjectionInverse,
-            GuestOp::MemberParse,
-            GuestOp::MemberDestroyValue,
-            GuestOp::RouterRoute,
-        ];
-        for op in guest_ops {
-            assert_eq!(GuestOp::from_u32(op.as_u32()), Some(op));
-        }
-        assert_eq!(GuestOp::from_u32(0), None);
-    }
-
-    #[test]
     fn minimal_handwritten_json_descriptors_deserialize_with_defaults() {
         let layer: LayerDescJson = decode_json(br#"{"name":"test.lend-a","input":"frame"}"#).unwrap();
         assert_eq!(layer.name, "test.lend-a");
@@ -323,34 +155,6 @@ mod tests {
 
         let router: RouterDescJson = decode_json_or_default(b"").unwrap();
         assert_eq!(router, RouterDescJson::default());
-    }
-
-    #[test]
-    fn evaluation_result_pod_round_trips() {
-        let eval = EvaluationResultPod {
-            passes: RENDER_PASS_OPAQUE | RENDER_PASS_TRANSLUCENT,
-            solid_color: Some([0.25, 0.5, 0.75, 1.0]),
-            drapes_by_bearing: true,
-            drapes_by_zoom: false,
-            needs_repaint: true,
-            repaint_after_ns: Some(16_666_667),
-            reads_collision_shapes: true,
-            reads_backdrop: false,
-            blends: true,
-            placement: Some(PlacementParamsPod {
-                overlap: OverlapModePod::Cooperative,
-                translate_x: 3.5,
-                translate_y: -2.0,
-                translate_anchor: AlignmentPod::Viewport,
-                box_scale: 1.25,
-                ignore_placement: true,
-                pitch_with_map: false,
-                rotate_with_map: true,
-            }),
-        };
-        let bytes = eval.to_bytes();
-        assert_eq!(bytes.len(), EvaluationResultPod::BYTE_SIZE);
-        assert_eq!(EvaluationResultPod::from_bytes(&bytes).unwrap(), eval);
     }
 
     #[test]
@@ -489,41 +293,35 @@ mod tests {
         }
     }
 
+    /// WebGPU's format names fill the fixed C strings of the lending
+    /// parameters up to their NUL.
     #[test]
-    fn guest_request_pods_and_bulk_slices_round_trip() {
-        let eval_req = LayerEvaluateReqPod { evaluate_cx: 10, evaluated: 20, time_point_ns: Some(-42) };
-        assert_eq!(LayerEvaluateReqPod::from_bytes(&eval_req.to_bytes()).unwrap(), eval_req);
-
-        let tile_req = LayerCreateTileResourcesReqPod {
-            tile_cx: 1,
-            evaluated: 2,
-            frame: 3,
-            tile: 4,
-            resources: 5,
-            previous_tile_resources: 6,
-            projection_variant: ProjectionVariantPod::GlobeStanding,
+    fn webgpu_format_names_read_back_from_lend_parameters() {
+        let parameters = LendParametersPod {
+            after_gpu: 6,
+            frame: LendFramePod::default(),
+            stage: LendStagePod::Pass {
+                layer_depth: 0.125,
+                pass: LendPassPod::WebGpu(WebGpuPassPod {
+                    device: 12,
+                    encoder: 13,
+                    sample_count: 1,
+                    color_format: "bgra8unorm".to_owned(),
+                    depth_stencil_format: "depth32float-stencil8-31-bytes!".to_owned(),
+                }),
+            },
         };
-        assert_eq!(LayerCreateTileResourcesReqPod::from_bytes(&tile_req.to_bytes()).unwrap(), tile_req);
-
-        let prep_req = LayerPrepareReqPod {
-            prepare_cx: 11,
-            evaluated: 22,
-            frame: 33,
-            draws: 44,
-            projection_variant: ProjectionVariantPod::MercatorStanding,
+        let bytes = parameters.to_bytes().unwrap();
+        assert_eq!(LendParametersPod::from_bytes(&bytes).unwrap(), parameters);
+        let LendStagePod::Pass { pass: LendPassPod::WebGpu(mut pass), layer_depth } = parameters.stage else {
+            unreachable!()
         };
-        assert_eq!(LayerPrepareReqPod::from_bytes(&prep_req.to_bytes()).unwrap(), prep_req);
-
-        let f64_pairs = [[37.5, -122.25], [f64::NAN, f64::NAN]];
-        let decoded_f64 = decode_f64_pairs(&encode_f64_pairs(&f64_pairs)).unwrap();
-        assert_eq!(decoded_f64[0], f64_pairs[0]);
-        assert!(decoded_f64[1][0].is_nan() && decoded_f64[1][1].is_nan());
-
-        let i16_pairs = [[-10, 8192], [0, 4096]];
-        assert_eq!(decode_i16_pairs(&encode_i16_pairs(&i16_pairs)).unwrap(), i16_pairs);
-
-        let u16s = [0u16, 1, 2, 65535];
-        assert_eq!(decode_u16_slice(&encode_u16_slice(&u16s)).unwrap(), u16s);
+        pass.color_format = "x".repeat(32);
+        let too_long = LendParametersPod {
+            stage: LendStagePod::Pass { pass: LendPassPod::WebGpu(pass), layer_depth },
+            ..parameters
+        };
+        assert!(too_long.to_bytes().is_err());
     }
 
     #[test]

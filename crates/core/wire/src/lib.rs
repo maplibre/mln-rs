@@ -231,6 +231,14 @@ impl Writer<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Error(&'static str);
 
+impl Error {
+    /// Why the value couldn't be read.
+    #[must_use]
+    pub const fn message(self) -> &'static str {
+        self.0
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.0)
@@ -976,40 +984,6 @@ mod geo {
 mod tests {
     use super::*;
 
-    #[derive(Debug, PartialEq, Wire)]
-    struct Named<T> {
-        a: u32,
-        b: Option<T>,
-        #[wire(skip)]
-        c: u8,
-    }
-
-    #[derive(Debug, PartialEq, Wire)]
-    enum Shape {
-        Empty,
-        Point(f32, f32),
-        Named { name: String, sides: Vec<i32> },
-    }
-
-    #[test]
-    fn values_round_trip() {
-        let named = Named { a: 300, b: Some(Shape::Named { name: "x".into(), sides: vec![-1, 2, -300] }), c: 0 };
-        let bytes = to_vec(&named).unwrap();
-        assert_eq!(from_slice::<Named<Shape>>(&bytes).unwrap(), named);
-        for shape in [Shape::Empty, Shape::Point(1.0, -2.5)] {
-            assert_eq!(from_slice::<Shape>(&to_vec(&shape).unwrap()).unwrap(), shape);
-        }
-    }
-
-    #[test]
-    fn truncated_input_is_an_error() {
-        let bytes = to_vec(&Shape::Named { name: "abc".into(), sides: vec![1, 2] }).unwrap();
-        for end in 0..bytes.len() {
-            assert!(from_slice::<Shape>(&bytes[..end]).is_err());
-        }
-        assert_eq!(from_slice::<Shape>(&[9]), Err(Error("unknown variant")));
-    }
-
     struct Count(u32);
 
     impl Context for Count {
@@ -1052,15 +1026,5 @@ mod tests {
         assert_eq!(w.context::<Name>().map(|name| name.0), Some("name"));
         assert!(w.context_mut::<Name>().is_none());
         assert!(w.context::<Count>().is_none());
-    }
-
-    #[test]
-    fn varints_past_64_bits_are_errors() {
-        let mut max = vec![0xff; 9];
-        max.push(0x01);
-        assert_eq!(from_slice::<u64>(&max), Ok(u64::MAX));
-        let mut over = vec![0x80; 9];
-        over.push(0x02);
-        assert!(from_slice::<u64>(&over).is_err());
     }
 }

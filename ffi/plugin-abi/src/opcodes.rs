@@ -3,6 +3,7 @@
 /// Guest-to-host RPC opcodes (`MLN_PLUGIN_HOST_OP_*` in `maplibre_plugin_abi.h`).
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum HostOp {
     // 0x0000: Registration & global
     RegisterLayer = 0x0001,
@@ -314,6 +315,7 @@ impl HostOp {
 /// Host-to-guest RPC opcodes (`MLN_PLUGIN_GUEST_OP_*` in `maplibre_plugin_abi.h`).
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub enum GuestOp {
     // 0x0000: Registration lifecycle
     ReleaseRegistration = 0x0001,
@@ -388,3 +390,7 @@ impl GuestOp {
         }
     }
 }
+
+#[cfg(kani)]
+#[path = "opcodes_proof.rs"]
+mod proofs;
