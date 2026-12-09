@@ -65,13 +65,19 @@ const DIRTY_RUN: usize = 64;
 /// Copies the changed bounding span of `from` into `to`, which is as long, and
 /// widens `dirty` to cover it. Unchanged updates touch neither `to` nor `dirty`.
 fn copy_changes(to: &mut [u8], from: &[u8], dirty: &mut Option<Range<usize>>) {
-    let mut chunks = to.chunks(DIRTY_RUN).zip(from.chunks(DIRTY_RUN)).enumerate();
+    copy_changed_runs::<DIRTY_RUN>(to, from, dirty);
+}
+
+/// [`copy_changes`], comparing `RUN` bytes at once: the span starts at a
+/// run's start and ends at a run's end or the last byte.
+fn copy_changed_runs<const RUN: usize>(to: &mut [u8], from: &[u8], dirty: &mut Option<Range<usize>>) {
+    let mut chunks = to.chunks(RUN).zip(from.chunks(RUN)).enumerate();
     let Some((first_idx, (first_to, _))) = chunks.find(|(_, (a, b))| a != b) else {
         return;
     };
-    let start = first_idx * DIRTY_RUN;
+    let start = first_idx * RUN;
     let end = match chunks.rev().find(|(_, (a, b))| a != b) {
-        Some((last_idx, (last_to, _))) => last_idx * DIRTY_RUN + last_to.len(),
+        Some((last_idx, (last_to, _))) => last_idx * RUN + last_to.len(),
         None => start + first_to.len(),
     };
     to[start..end].copy_from_slice(&from[start..end]);
@@ -387,3 +393,7 @@ impl VertexBuffer {
         self.count
     }
 }
+
+#[cfg(kani)]
+#[path = "vertices_proof.rs"]
+mod proofs;

@@ -864,3 +864,7 @@ mod tests {
         assert_eq!(group_count(&groups, &["name"]), None);
     }
 }
+
+#[cfg(kani)]
+#[path = "filter_groups_proof.rs"]
+mod proofs;

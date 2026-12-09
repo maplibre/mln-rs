@@ -130,11 +130,11 @@ impl Entries {
 type SegmentGeometry = (usize, Owned<GeometryId>);
 
 /// The vertex that the geometry of a range from `base_vertex` starts its
-/// per-vertex buffers at, and the base vertex the range draws it at.
-fn segment_start(base_vertex: i32) -> Result<(usize, u16), GpuError> {
-    let start =
-        usize::try_from(base_vertex).map_err(|_| GpuError::Invalid(format!("a base vertex of {base_vertex}")))?;
-    Ok(u16::try_from(start).map_or((start, 0), |base_vertex| (0, base_vertex)))
+/// per-vertex buffers at, and the base vertex the range draws it at; `None`
+/// for a negative base vertex.
+fn segment_start(base_vertex: i32) -> Option<(usize, u16)> {
+    let start = usize::try_from(base_vertex).ok()?;
+    Some(u16::try_from(start).map_or((start, 0), |base_vertex| (0, base_vertex)))
 }
 
 /// The shader, vertex slots, and index buffer that [`segment_geometry`]
@@ -665,7 +665,8 @@ impl DrawObjects {
                 id
             };
             let line_width = if mode.primitive_type() == PrimitiveType::Line { mode.size } else { 1.0 };
-            let (start, base_vertex) = segment_start(range.base_vertex)?;
+            let (start, base_vertex) = segment_start(range.base_vertex)
+                .ok_or_else(|| GpuError::Invalid(format!("a base vertex of {}", range.base_vertex)))?;
             let geometry = if let Some((_, geometry)) = geometries.iter().find(|(at, _)| *at == start) {
                 geometry.id()
             } else {
@@ -1118,26 +1119,6 @@ fn vertex_slots(
     slots
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{GpuError, segment_start};
-
-    #[test]
-    fn a_base_vertex_within_u16_draws_from_the_shared_geometry() {
-        assert_eq!(segment_start(0).unwrap(), (0, 0));
-        assert_eq!(segment_start(4).unwrap(), (0, 4));
-        assert_eq!(segment_start(65_535).unwrap(), (0, u16::MAX));
-    }
-
-    #[test]
-    fn a_base_vertex_past_u16_starts_its_own_geometry() {
-        assert_eq!(segment_start(65_536).unwrap(), (65_536, 0));
-        assert_eq!(segment_start(i32::MAX).unwrap(), (i32::MAX as usize, 0));
-    }
-
-    #[test]
-    fn a_negative_base_vertex_is_invalid() {
-        assert!(matches!(segment_start(-1), Err(GpuError::Invalid(_))));
-        assert!(matches!(segment_start(i32::MIN), Err(GpuError::Invalid(_))));
-    }
-}
+#[cfg(kani)]
+#[path = "objects_proof.rs"]
+mod proofs;
