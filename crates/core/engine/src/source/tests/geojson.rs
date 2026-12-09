@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use geo_types::Point;
 use geojson::GeoJson;
 use mln_style::Source;
-use mln_style::feature::Feature;
+use mln_style::feature::{Feature, Value};
 use mln_style::geo::LatLng;
 use mln_style::layer::Layer;
 use mln_style::property::evaluation::PropertyEvaluationParameters;
@@ -23,8 +23,9 @@ use crate::map::MapMode;
 use crate::source::render_source::RenderSource;
 use crate::tests::types::geojson::{TestGeoJson, set_data};
 use crate::tests::{OneTile, map_settings};
-use crate::tile::OverscaledTileID;
+use crate::tile::{OverscaledTileID, TileData};
 use crate::tile_store::store::TileStore;
+use crate::tile_store::tile::Tile;
 use crate::worker::tile_workers::{PoolWorkers, TileWorkers};
 
 /// The GeoJSON of `text`, cut into tiles.
@@ -237,4 +238,71 @@ fn geojson_tiles_keep_their_layout_until_new_data_lays_out() {
         assert!(shows_layout(&mut tiles, &ids[0]), "on {on}");
     }
     thread_pool.wait();
+}
+
+/// The frame whose data the layout that `tile` shows was made from: the
+/// "frame" of its point.
+fn shown_frame(tile: &Tile) -> Option<u64> {
+    let data = tile.contents()?.geometry()?.result.feature_index.data()?;
+    let TileData::Features(features) = data else {
+        return None;
+    };
+    match features.first()?.properties.get("frame")? {
+        Value::Uint(frame) => Some(*frame),
+        _ => None,
+    }
+}
+
+/// A GeoJSON source whose data changes in every frame, faster than its
+/// tiles cut and lay out it, as a host that animates the data does on one
+/// thread that runs a task or two between frames: each tile shows the data
+/// it finishes, newer as the frames go on, and the latest data once the
+/// changes stop.
+#[test]
+fn geojson_tiles_show_data_that_changes_faster_than_they_finish() {
+    let test = SourceTest::new();
+    let pool = Pool::local();
+    let mut store = crate::tests::pool_store(&TaskGroup::new(&pool));
+    let layers = circle_layers();
+    let options = GeoJSONOptions::default();
+    let point = |frame: u64| {
+        data(
+            &format!(
+                r#"{{"type": "Feature", "properties": {{"frame": {frame}}}, "geometry": {{"type": "Point", "coordinates": [1.1, 1.1]}}}}"#
+            ),
+            &options,
+        )
+    };
+    let mut source =
+        edited(&geojson_source("source", GeoJSONOptions::default_options()), set_data("source", Some(point(0))));
+    let mut render_source = crate::tests::create_render_source(&source, &mut store);
+    let mut relayout = true;
+    let mut frame = |store: &mut TileStore, source: &Source, tasks: usize| {
+        let parameters = test.parameters(MapMode::Continuous, None);
+        render_source.update(store, source.clone(), &layers, true, std::mem::take(&mut relayout), &parameters);
+        crate::tests::update(store);
+        let mut ran = 0;
+        let _ = pool.run_until(|| {
+            ran += 1;
+            ran == tasks
+        });
+        let tiles = render_source.tiles().and_then(|key| store.source(key)).expect("the source's tiles");
+        tiles.cover().map(shown_frame).collect::<Vec<_>>()
+    };
+
+    let mut seen = std::collections::BTreeSet::new();
+    for next in 1..=30 {
+        seen.extend(frame(&mut store, &source, 2).into_iter().flatten());
+        source = edited(&source, set_data("source", Some(point(next))));
+    }
+    assert!(seen.len() > 1, "the tiles show the data as it changes, not only once: {seen:?}");
+
+    // Each frame now runs all the tasks there are: the tiles that still lay
+    // out older data take the latest once they finish.
+    let mut shown = Vec::new();
+    for _ in 0..5 {
+        shown = frame(&mut store, &source, usize::MAX);
+    }
+    assert_ne!(shown, [] as [std::option::Option<u64>; 0]);
+    assert!(shown.iter().all(|frame| *frame == Some(30)), "the tiles show the latest data: {shown:?}");
 }

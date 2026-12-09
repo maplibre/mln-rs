@@ -24,7 +24,7 @@ use mln_engine::exec::pool::TaskGroup;
 use mln_engine::query::FeatureExtensionValue;
 use mln_engine::source::{
     Cover, DataOrigin, Described, Fetch, GeometryTiles, Load, LoadContext, OfflineResources, OriginUpdate, Replier,
-    Respond, SourceType, Supply, WorldCopy,
+    Respond, SourceType, Supply, TileNecessity, WorldCopy,
 };
 use mln_engine::storage::Data;
 use mln_engine::tile::TileData;
@@ -97,7 +97,7 @@ impl SourceType for GeoJsonSource {
     }
 
     fn supply(_source: &Source) -> Supply<GeometryTiles> {
-        Supply::tiles(GeoJsonOrigin { data: None, synchronous: false, warned: None })
+        Supply::tiles(GeoJsonOrigin { data: None, version: 0, cuts: None, synchronous: false, warned: None })
     }
 
     /// The "supercluster" extension: a cluster feature's "children",
@@ -398,13 +398,25 @@ fn build_logged(
 /// A GeoJSON source's tiles: the data they were made from, and whether they
 /// were made with synchronous updates.
 struct GeoJsonOrigin {
-    /// The data, and where tiles of data that cuts them on demand are cut,
-    /// off the tiles' thread: a lane of its own, which takes turns with the
-    /// workers' other work.
-    data: Option<(Arc<dyn GeoJSONData>, TaskGroup)>,
+    data: Option<Arc<dyn GeoJSONData>>,
+    /// Counts the changes of `data`, so that a tile tells whether its load
+    /// is of the data the source has now.
+    version: u64,
+    /// Where tiles of data that cuts them on demand are cut, off the tiles'
+    /// thread: a lane of its own, which takes turns with the workers' other
+    /// work.
+    cuts: Option<TaskGroup>,
     synchronous: bool,
     /// The data tiled for another projection that the origin warned about.
     warned: Option<Weak<dyn GeoJSONData>>,
+}
+
+/// What a [`GeoJsonOrigin`] keeps of a tile: the version of the data its
+/// latest load is of, and whether that load's cut is still to answer.
+#[derive(Default)]
+struct TileLoad {
+    version: u64,
+    cutting: bool,
 }
 
 impl GeoJsonOrigin {
@@ -438,24 +450,42 @@ impl GeoJsonOrigin {
     /// Loads the tile from the source's data: cut on the pool unless the
     /// source updates synchronously. With `relayout`, the tile first drops
     /// its data and style.
-    fn load(&self, cx: &mut LoadContext<'_, '_, Self>, relayout: bool) {
-        let Some((data, cuts)) = &self.data else {
+    fn load(&self, tile: &mut TileLoad, cx: &mut LoadContext<'_, '_, Self>, relayout: bool) {
+        let Some(data) = &self.data else {
             return;
         };
         if relayout {
             cx.reset();
         }
         let replier = cx.begin_load();
-        let cuts = (!self.synchronous).then_some(cuts);
-        if let Some(features) = request_tile(data, cx.id().canonical, replier, cuts) {
-            cx.deliver(Some(features));
+        tile.version = self.version;
+        let cuts = self.cuts.as_ref().filter(|_| !self.synchronous);
+        match request_tile(data, cx.id().canonical, replier, cuts) {
+            Some(features) => {
+                tile.cutting = false;
+                cx.deliver(Some(features));
+            }
+            None => tile.cutting = true,
+        }
+    }
+
+    /// Loads the tile again if its load is of older data than the source
+    /// has, once the tile has cut and laid out what it was given. New data
+    /// would throw that work away: data that changes faster than a tile
+    /// finishes would never show, while waiting shows each data a tile
+    /// takes and folds the changes made meanwhile into the latest.
+    /// Synchronous tiles finish within the update, and take new data at once.
+    fn refresh(&self, tile: &mut TileLoad, cx: &mut LoadContext<'_, '_, Self>, relayout: bool) {
+        let busy = !self.synchronous && (tile.cutting || cx.is_pending());
+        if tile.version != self.version && !busy {
+            self.load(tile, cx, relayout);
         }
     }
 }
 
 impl DataOrigin for GeoJsonOrigin {
     type Data = GeometryTiles;
-    type Tile = ();
+    type Tile = TileLoad;
     type Reply = TileData;
 
     fn update(&mut self, update: &mut OriginUpdate<'_, Self>) -> Option<Cover> {
@@ -471,13 +501,17 @@ impl DataOrigin for GeoJsonOrigin {
         let described = source.description::<Arc<dyn GeoJSONData>>();
         let world = &update.map().world;
         let data = described.filter(|data| self.draws(id, &source.options, world, data));
-        let same = match (self.data.as_ref().map(|(data, _)| data), data) {
+        let same = match (&self.data, data) {
             (None, None) => true,
             (Some(a), Some(b)) => std::ptr::addr_eq(Arc::as_ptr(a), Arc::as_ptr(b)),
             _ => false,
         };
         if !same {
-            self.data = data.map(|data| (Arc::clone(data), TaskGroup::new(update.pool())));
+            self.data = data.cloned();
+            self.version += 1;
+            if data.is_some() && self.cuts.is_none() {
+                self.cuts = Some(TaskGroup::new(update.pool()));
+            }
             // Tiles of data tiled for another projection would draw in the
             // wrong place, unlike those of data that went.
             let tiled_elsewhere = data.is_none() && described.is_some();
@@ -489,7 +523,7 @@ impl DataOrigin for GeoJsonOrigin {
                 update.clear_cache();
                 let max_z = source.options.zoom_range().max;
                 let relayout = update.needs_relayout();
-                update.update_tiles(|id| id.canonical.z <= max_z, |(), cx| self.load(cx, relayout));
+                update.update_tiles(|id| id.canonical.z <= max_z, |tile, cx| self.refresh(tile, cx, relayout));
             }
         }
         data?;
@@ -504,12 +538,21 @@ impl DataOrigin for GeoJsonOrigin {
         })
     }
 
-    fn start(&mut self, cx: &mut LoadContext<'_, '_, Self>, _copy: Option<WorldCopy<'_, ()>>) {
-        self.load(cx, false);
+    fn start(&mut self, cx: &mut LoadContext<'_, '_, Self>, _copy: Option<WorldCopy<'_, TileLoad>>) -> TileLoad {
+        let mut tile = TileLoad::default();
+        self.load(&mut tile, cx, false);
+        tile
     }
 
-    fn receive(&mut self, (): &mut (), features: TileData, cx: &mut LoadContext<'_, '_, Self>) {
+    fn receive(&mut self, tile: &mut TileLoad, features: TileData, cx: &mut LoadContext<'_, '_, Self>) {
+        tile.cutting = false;
         cx.deliver(Some(features));
+    }
+
+    /// Each update's cover retains its tiles: a tile that waited to take
+    /// the source's new data takes it once it has finished.
+    fn set_necessity(&mut self, tile: &mut TileLoad, _previous: TileNecessity, cx: &mut LoadContext<'_, '_, Self>) {
+        self.refresh(tile, cx, false);
     }
 }
 

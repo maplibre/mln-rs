@@ -26,7 +26,7 @@ use crate::geo::projection::Projection;
 use crate::map::MapMode;
 use crate::source::{
     Cover, DataOrigin, Described, Fetch, GeometryTiles, Load, LoadContext, OfflineResources, OriginUpdate, Respond,
-    SourceType, Supply, WorldCopy,
+    SourceType, Supply, TileNecessity, WorldCopy,
 };
 use crate::storage::Data;
 use crate::tile::{GeoJsonFeature, TileData};
@@ -169,7 +169,7 @@ impl SourceType for TestGeoJsonSource {
     }
 
     fn supply(_source: &Source) -> Supply<GeometryTiles> {
-        Supply::tiles(TestGeoJsonOrigin { data: None, synchronous: false })
+        Supply::tiles(TestGeoJsonOrigin { data: None, version: 0, cuts: None, synchronous: false })
     }
 }
 
@@ -193,40 +193,64 @@ pub(crate) fn set_data(id: impl Into<String>, data: Option<Arc<TestGeoJson>>) ->
 /// A test GeoJSON source's tiles: the data they were made from, and whether
 /// they were made with synchronous updates.
 struct TestGeoJsonOrigin {
-    /// The data, and where its tiles are cut.
-    data: Option<(Arc<TestGeoJson>, TaskGroup)>,
+    data: Option<Arc<TestGeoJson>>,
+    /// Counts the changes of `data`.
+    version: u64,
+    /// Where tiles are cut.
+    cuts: Option<TaskGroup>,
     synchronous: bool,
+}
+
+/// The version of the data a tile's latest load is of, and whether its cut
+/// is still to answer.
+#[derive(Default)]
+struct TileLoad {
+    version: u64,
+    cutting: bool,
 }
 
 impl TestGeoJsonOrigin {
     /// Delivers the tile's features, after dropping its data and style for
     /// a `relayout`.
-    fn load(&self, cx: &mut LoadContext<'_, '_, Self>, relayout: bool) {
-        let Some((data, cuts)) = &self.data else {
+    fn load(&self, tile: &mut TileLoad, cx: &mut LoadContext<'_, '_, Self>, relayout: bool) {
+        let Some(data) = &self.data else {
             return;
         };
         if relayout {
             cx.reset();
         }
         let replier = cx.begin_load();
+        tile.version = self.version;
         let id = cx.id().canonical;
-        if self.synchronous || !data.cuts {
-            cx.deliver(Some(TileData::Features(data.tile(&id))));
-        } else {
+        if let Some(cuts) = self.cuts.as_ref().filter(|_| !self.synchronous && data.cuts) {
+            tile.cutting = true;
             let data = Arc::clone(data);
             cuts.spawn(move || replier.send(TileData::Features(data.tile(&id))));
+        } else {
+            tile.cutting = false;
+            cx.deliver(Some(TileData::Features(data.tile(&id))));
+        }
+    }
+
+    /// Loads the tile again if its load is of older data, once it has cut
+    /// and laid out what it was given; at once if it updates synchronously.
+    fn refresh(&self, tile: &mut TileLoad, cx: &mut LoadContext<'_, '_, Self>, relayout: bool) {
+        let busy = !self.synchronous && (tile.cutting || cx.is_pending());
+        if tile.version != self.version && !busy {
+            self.load(tile, cx, relayout);
         }
     }
 }
 
 impl DataOrigin for TestGeoJsonOrigin {
     type Data = GeometryTiles;
-    type Tile = ();
+    type Tile = TileLoad;
     type Reply = TileData;
 
     /// New data loads the tiles again: on a continuous map in place, keeping
-    /// what they show until it lays out, and otherwise as new tiles. A
-    /// change of the synchronous updates makes the tiles anew.
+    /// what they show until it lays out, once each has finished what it was
+    /// given, and otherwise as new tiles. A change of the synchronous updates
+    /// makes the tiles anew.
     fn update(&mut self, update: &mut OriginUpdate<'_, Self>) -> Option<Cover> {
         let source = SourceData::<GeoJsonSourceType>::recover(update.source())?;
         let synchronous = source.options.synchronous_update;
@@ -235,20 +259,24 @@ impl DataOrigin for TestGeoJsonOrigin {
             update.clear_tiles();
         }
         let data = source.description::<Arc<TestGeoJson>>();
-        let same = match (self.data.as_ref().map(|(data, _)| data), data) {
+        let same = match (&self.data, data) {
             (None, None) => true,
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             _ => false,
         };
         if !same {
-            self.data = data.map(|data| (Arc::clone(data), TaskGroup::new(update.pool())));
+            self.data = data.cloned();
+            self.version += 1;
+            if data.is_some() && self.cuts.is_none() {
+                self.cuts = Some(TaskGroup::new(update.pool()));
+            }
             if update.map().mode != MapMode::Continuous {
                 update.clear_tiles();
             } else if data.is_some() {
                 update.clear_cache();
                 let max_z = source.options.zoom_range().max;
                 let relayout = update.needs_relayout();
-                update.update_tiles(|id| id.canonical.z <= max_z, |(), cx| self.load(cx, relayout));
+                update.update_tiles(|id| id.canonical.z <= max_z, |tile, cx| self.refresh(tile, cx, relayout));
             }
         }
         data?;
@@ -263,11 +291,18 @@ impl DataOrigin for TestGeoJsonOrigin {
         })
     }
 
-    fn start(&mut self, cx: &mut LoadContext<'_, '_, Self>, _copy: Option<WorldCopy<'_, ()>>) {
-        self.load(cx, false);
+    fn start(&mut self, cx: &mut LoadContext<'_, '_, Self>, _copy: Option<WorldCopy<'_, TileLoad>>) -> TileLoad {
+        let mut tile = TileLoad::default();
+        self.load(&mut tile, cx, false);
+        tile
     }
 
-    fn receive(&mut self, (): &mut (), features: TileData, cx: &mut LoadContext<'_, '_, Self>) {
+    fn receive(&mut self, tile: &mut TileLoad, features: TileData, cx: &mut LoadContext<'_, '_, Self>) {
+        tile.cutting = false;
         cx.deliver(Some(features));
+    }
+
+    fn set_necessity(&mut self, tile: &mut TileLoad, _previous: TileNecessity, cx: &mut LoadContext<'_, '_, Self>) {
+        self.refresh(tile, cx, false);
     }
 }
