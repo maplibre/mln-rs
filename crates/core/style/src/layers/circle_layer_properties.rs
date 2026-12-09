@@ -33,7 +33,7 @@ pub struct CirclePaintProperties<S: Stage = Transitionable> {
     pub circle_stroke_opacity: S::Of<f32>,
     #[property(data_driven, default = 0.0_f32)]
     pub circle_stroke_width: S::Of<f32>,
-    #[property(default = [0.0_f32, 0.0_f32])]
+    #[property(data_driven, default = [0.0_f32, 0.0_f32])]
     pub circle_translate: S::Of<[f32; 2]>,
     #[property(default = TranslateAnchorType::Map)]
     pub circle_translate_anchor: S::Of<TranslateAnchorType>,

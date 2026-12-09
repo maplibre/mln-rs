@@ -34,7 +34,7 @@ use crate::source::erased::UpdateParts;
 use crate::source::{Cover, MapSettings};
 use crate::tile::tile_range::TileRange;
 use crate::tile::{OverscaledTileID, UnwrappedTileID};
-use crate::tile_store::contents::{Contents, RenderedFeatureQuery};
+use crate::tile_store::contents::{Contents, RenderedFeatureQuery, RepaintPlace};
 use crate::tile_store::store::{SourceInfo, StoreContext};
 use crate::tile_store::tile::{Tile, TileLoadOrder, TileNecessity};
 use crate::tile_store::tile_cover::{
@@ -817,7 +817,7 @@ impl SourceTiles {
         self.apply_cover_passes(update, &desired, relayout, fade, &mut scratch, ctx);
         self.reconcile_cache_and_stale_tiles(update, &desired, &mut scratch, relayout, ctx);
         self.scratch = scratch;
-        self.update_rendered_layers_and_masks(update.layers);
+        self.update_rendered_layers_and_masks(update, ctx);
     }
 
     fn release_cover_when_idle(&mut self, relayout: bool, ctx: &mut StoreContext) {
@@ -1119,20 +1119,40 @@ impl SourceTiles {
         }
     }
 
-    fn update_rendered_layers_and_masks(&mut self, layers: &[Arc<dyn ErasedEvaluatedLayer>]) {
-        let SourceTiles { tiles, rendered, .. } = self;
+    fn update_rendered_layers_and_masks(&mut self, update: &CoverUpdate<'_, '_>, ctx: &mut StoreContext) {
+        let layers = update.layers;
+        let parameters = update.parameters;
+        let world = parameters.view.world();
+        let mut relayout: Vec<OverscaledTileID> = Vec::new();
+        let SourceTiles { tiles, rendered, info, .. } = self;
+        let states = info.feature_state.current_states();
         for entry in rendered.values_mut() {
             entry.needs_rendering = false;
             let Some(Slot { tile, .. }) = tiles.get_mut(&entry.key) else {
                 continue;
             };
             debug_assert!(tile.is_renderable());
+            let place = RepaintPlace { tile: &entry.key, world, states };
             for layer_properties in layers {
                 if entry.is_held() && !layer_properties.entry().fades_tiles() {
                     continue;
                 }
-                let updated = tile.layer_properties_updated(layer_properties);
-                entry.needs_rendering |= updated;
+                let updated = tile.layer_properties_updated(layer_properties, Some(&place));
+                entry.needs_rendering |= updated.draws;
+                info.transitions_pending |= updated.repainted;
+                if updated.relayout {
+                    relayout.push(entry.key);
+                }
+            }
+        }
+        // A tile whose buckets couldn't write a layer's new values lays out
+        // with them.
+        if !relayout.is_empty() {
+            let style = self.source_style(layers, parameters);
+            for key in relayout {
+                self.update(&key, ctx, |tile| {
+                    tile.set_style(&style, parameters.pixel_ratio, parameters.subdivision_granularity);
+                });
             }
         }
 
@@ -1376,6 +1396,42 @@ impl SourceTiles {
             },
             changed,
         );
+    }
+
+    /// Whether a tile's buckets may still mix a transition.
+    pub(crate) fn transitions_pending(&self) -> bool {
+        self.info.transitions_pending
+    }
+
+    /// Mixes the transitions of the tiles' bucket values for each layer's
+    /// evaluated paint values this frame, in `paint` by layer id, and adds
+    /// the buckets whose values changed to `changed`, while any may still
+    /// mix one. Only the rendered tiles mix: one out of view mixes as it
+    /// comes back.
+    pub(crate) fn step_transitions(
+        &mut self,
+        paint: &crate::tile_store::contents::TransitionPaint<'_>,
+        changed: &mut ChangedBuckets,
+    ) {
+        if !self.info.transitions_pending {
+            return;
+        }
+        let SourceTiles { tiles, rendered, .. } = self;
+        for entry in rendered.values() {
+            let slot = tiles.get_mut(&entry.key);
+            if let Some(contents) = slot.and_then(|slot| slot.tile.shown.as_mut()?.contents.geometry_mut()) {
+                contents.step_transitions(paint, changed);
+            }
+        }
+        // A tile out of view mixes its transitions once it comes back into
+        // view, as far as they have come by then.
+        self.info.transitions_pending = self.tiles.values().any(|slot| {
+            slot.tile
+                .shown
+                .as_ref()
+                .and_then(|shown| shown.contents.geometry())
+                .is_some_and(|contents| contents.transitions_pending)
+        });
     }
 
     /// The features the source's rendered tiles draw in `query.screen`, screen

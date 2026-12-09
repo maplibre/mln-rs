@@ -7,6 +7,9 @@ use std::rc::Rc;
 use glam::dcamera::rh::proj::opengl::orthographic;
 use mln_engine::draw::ground::height_binding;
 use mln_engine::draw::projection::{TileTransform, globe_extrude_scale, tile_projection};
+use mln_engine::draw::rows::{
+    FEATURE_ROWS_DEFINE, FeatureRowVertex, NOT_IN_ROW, bind_rows, reads_row_buffer, row_offset, row_quads,
+};
 use mln_engine::draw::{
     Depth, Draw, Draws, Group, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Target, Texture, Textures, Uniforms,
     VertexBinding, VertexBuffer,
@@ -14,11 +17,11 @@ use mln_engine::draw::{
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
     EvaluateCx, Evaluation, Features, FrameTile, Layer, LayerValues, OnTerrain, PrepareCx, TileCx, TileData,
-    bucket_indexes, bucket_vertices, paint_vertices,
+    bucket_indexes, bucket_vertices,
 };
 use mln_engine::tile::OverscaledTileID;
 use mln_gfx::projection_variant::ProjectionVariant;
-use mln_gfx::shaders::bindings::TextureSlot;
+use mln_gfx::shaders::bindings::{TextureSlot, VerticesBinding};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureChannelDataType, TextureFilterType, TextureWrapType};
@@ -44,10 +47,97 @@ use crate::layers::segments::SegmentBase;
 /// The slots of the programs' textures that the draws bind.
 const COLOR_RAMP_SLOT: TextureSlot = programs::HEATMAP_TEXTURE.texture_slot("color_ramp");
 const IMAGE_SLOT: TextureSlot = programs::HEATMAP_TEXTURE.texture_slot("image");
+const FEATURE_ROWS_SLOT: TextureSlot = programs::HEATMAP.texture_slot("feature_rows");
+const _: () = assert!(programs::HEATMAP_GRID.texture_slot("feature_rows").index() == FEATURE_ROWS_SLOT.index());
+
+/// The id of the storage buffer of the rows, which the quads' and the
+/// grids' programs share.
+const FEATURE_ROWS_ID: VerticesBinding = programs::HEATMAP_ROW_BUFFER.vertices_binding("featureRows");
+const _: () =
+    assert!(programs::HEATMAP_GRID_ROW_BUFFER.vertices_binding("featureRows").index() == FEATURE_ROWS_ID.index());
 
 /// The pass the layer's draws draw in, onto the frame and into its render
 /// target.
 const RENDER_PASS: Pass = Pass::Translucent;
+
+/// The variant define of a key whose draw reads the values that vary by
+/// feature from its own row, in its block, rather than from each feature's.
+const ROW_INLINE_DEFINE: &str = "ROW_INLINE";
+
+/// A tile's draws of its kernels, and where it reads the values that vary by
+/// feature.
+pub(crate) struct HeatmapTile {
+    draw: PointDraw,
+    rows: HeatmapRows,
+}
+
+/// Where a heatmap draw reads the paint values that vary by feature.
+#[derive(Clone, Copy, PartialEq)]
+enum HeatmapRows {
+    /// None vary: it reads the layer's.
+    None,
+    /// From each feature's row of the bucket's rows.
+    Table,
+    /// From one row of its own, in its block, where every feature of the
+    /// tile has the same values: the row's one quad.
+    Inline([f32; 4]),
+}
+
+/// Where a draw over `binders` reads the values of `evaluated` that vary by
+/// feature now, and the defines that bake its row layout into its pipeline:
+/// `ROW_<NAME>`, where each such property's values are, as the shaders'
+/// `row_constants` name them, and of a table, `ROW_QUADS`, the quads of a
+/// row. A property without one takes the layer's value.
+///
+/// Where every one of them has the same values for every feature of the
+/// tile, the draw holds them itself, laid out anew in one quad.
+fn heatmap_rows(
+    binders: &HeatmapBinders,
+    evaluated: &HeatmapPaintProperties<PossiblyEvaluated>,
+) -> (HeatmapRows, Vec<String>) {
+    let rows = &binders.interleaved_vertex_buffer;
+    if rows.stride == 0 {
+        return (HeatmapRows::None, Vec::new());
+    }
+    // Each property's name, where its values are in the bucket's rows, and
+    // the values every feature of the tile has, if they all have the same.
+    let table = [
+        (
+            "WEIGHT",
+            row_offset(&binders.heatmap_weight, rows, evaluated.heatmap_weight.is_constant()),
+            binders.heatmap_weight.tile_value(),
+        ),
+        (
+            "RADIUS",
+            row_offset(&binders.heatmap_radius, rows, evaluated.heatmap_radius.is_constant()),
+            binders.heatmap_radius.tile_value(),
+        ),
+    ];
+    let varying: Vec<_> = table.into_iter().filter(|&(_, offset, _)| offset != NOT_IN_ROW).collect();
+    if varying.is_empty() {
+        return (HeatmapRows::None, Vec::new());
+    }
+    if let Some((row, layout)) = inline_row(&varying) {
+        return (HeatmapRows::Inline(row), layout);
+    }
+    let quads = std::iter::once(format!("ROW_QUADS={}u", row_quads(rows)));
+    let layout = varying.iter().map(|(name, offset, _)| format!("ROW_{name}={offset}u"));
+    (HeatmapRows::Table, quads.chain(layout).collect())
+}
+
+/// The draw's own row of the properties `varying`, each a name, its offset
+/// in the bucket's rows and its tile value, and the row's layout, where
+/// each has a tile value.
+fn inline_row(varying: &[(&str, u32, Option<[f32; 4]>)]) -> Option<([f32; 4], Vec<String>)> {
+    let mut row = [0.0f32; 4];
+    let mut layout = Vec::new();
+    for (index, &(name, _, value)) in varying.iter().enumerate() {
+        let at = index * 2;
+        row.get_mut(at..at + 2)?.copy_from_slice(&value?[..2]);
+        layout.push(format!("ROW_{name}={at}u"));
+    }
+    Some((row, layout))
+}
 
 pub(crate) struct RenderHeatmapLayer {
     color_ramp: Rc<PremultipliedImage>,
@@ -90,7 +180,7 @@ impl RenderHeatmapLayer {
 impl Layer for RenderHeatmapLayer {
     type Style = Heatmap;
     type Input = Features<HeatmapLayout>;
-    type Tile = PointDraw;
+    type Tile = HeatmapTile;
 
     const TERRAIN: OnTerrain = OnTerrain::Stands { hides_behind_ground: false };
 
@@ -121,8 +211,8 @@ impl Layer for RenderHeatmapLayer {
         cx: &mut TileCx<'_, '_, Self>,
         tile: FrameTile<'_, RenderHeatmapLayer>,
         _data: TileData<'_, RenderHeatmapLayer>,
-        _previous: Option<PointDraw>,
-    ) -> Option<PointDraw> {
+        _previous: Option<HeatmapTile>,
+    ) -> Option<HeatmapTile> {
         let render_data = tile.data_for_pass(RENDER_PASS)?;
         let bucket = render_data.bucket;
         let binders = bucket.paint_property_binders.get(&cx.base.style.base().id)?;
@@ -133,23 +223,50 @@ impl Layer for RenderHeatmapLayer {
         let (vertices, indexes) =
             (bucket_vertices(geometry, &bucket.vertices)?, bucket_indexes(geometry, &bucket.triangles)?);
         let res = &mut cx.res;
-        let buffer = &binders.interleaved_vertex_buffer;
-        let paint = paint_vertices(res, geometry, buffer, binders.depends_on_feature_state());
-        let paint = binders.paint(&cx.values.evaluated.paint, paint.as_ref());
-        let shader = res.shader_key(&programs::HEATMAP, paint.uniforms, cx.base.projection_variant);
+        let (rows, layout) = heatmap_rows(binders, &render_data.layer.paint);
+        let mut vertex_bindings = vec![VertexBinding::of::<HeatmapLayoutVertex>(&vertices)];
+        let program = if rows == HeatmapRows::Table && reads_row_buffer(res.caps()) {
+            &programs::HEATMAP_ROW_BUFFER
+        } else {
+            &programs::HEATMAP
+        };
+        let mut shader = res.shader_key(program, Uniforms::default(), cx.base.projection_variant);
+        match rows {
+            HeatmapRows::None => {}
+            HeatmapRows::Table => {
+                let feature_rows = bucket_vertices(geometry, &bucket.feature_rows)?;
+                vertex_bindings.push(VertexBinding::of::<FeatureRowVertex>(&feature_rows));
+                shader = shader.with_define(FEATURE_ROWS_DEFINE);
+            }
+            HeatmapRows::Inline(_) => shader = shader.with_define(ROW_INLINE_DEFINE),
+        }
+        for define in layout {
+            shader = shader.with_define(&define);
+        }
         let mesh = res.mesh(MeshDesc {
             shader,
             color_mode: ColorMode::additive(),
             cull_face_mode: CullFaceMode::disabled(),
             mode: DrawMode::Triangles(),
-            vertices: [VertexBinding::of::<HeatmapLayoutVertex>(&vertices)].into_iter().chain(paint.vertices).collect(),
+            vertices: vertex_bindings,
             vertex_count: if bucket.segments.is_empty() { 0 } else { bucket.vertices.len() },
             instances: None,
             indexes,
             ranges: bucket.segments.iter().map(SegmentBase::range).collect(),
             textures: Textures::default(),
         });
-        Some(PointDraw::new(mesh))
+        if rows == HeatmapRows::Table {
+            bind_rows(
+                res,
+                &mesh,
+                geometry,
+                &binders.interleaved_vertex_buffer,
+                binders.depends_on_feature_state(),
+                FEATURE_ROWS_ID,
+                FEATURE_ROWS_SLOT,
+            );
+        }
+        Some(HeatmapTile { draw: PointDraw::new(mesh), rows })
     }
 
     /// Pushes the tiles' draws into the layer's target, of half the
@@ -201,15 +318,21 @@ impl RenderHeatmapLayer {
             let Some(binders) = bucket.paint_property_binders.get(&base.style.base().id) else {
                 continue;
             };
-            let Some((changes, draw)) = tiles.take_changes(&tile_id) else {
+            let Some((changes, HeatmapTile { draw, rows })) = tiles.take_changes(&tile_id) else {
                 continue;
             };
-            if changes.paint {
-                let geometry = render_data.geometry();
-                let buffer = &binders.interleaved_vertex_buffer;
-                let paint = paint_vertices(res, geometry, buffer, binders.depends_on_feature_state());
-                if let Some(paint) = binders.paint(evaluated, paint.as_ref()).vertices {
-                    draw.set_paint(res, &paint, |_| per_quad(paint.clone()));
+            let rows = *rows;
+            if changes.paint && rows == HeatmapRows::Table {
+                for mesh in draw.meshes() {
+                    bind_rows(
+                        res,
+                        mesh,
+                        render_data.geometry(),
+                        &binders.interleaved_vertex_buffer,
+                        binders.depends_on_feature_state(),
+                        FEATURE_ROWS_ID,
+                        FEATURE_ROWS_SLOT,
+                    );
                 }
             }
             // Over terrain, the kernels stand on the frame's ground. They
@@ -217,7 +340,7 @@ impl RenderHeatmapLayer {
             let ground = frame.ground.as_deref();
             let centers = &bucket.centers;
             draw.stand(res, ground, tile_id.to_unwrapped(), "ground_height", centers);
-            let (drawable, projection) = Self::tile_uniforms(&tile_id, binders, frame);
+            let (drawable, projection) = Self::tile_uniforms(&tile_id, binders, rows, frame);
             let max_radius = binders.heatmap_radius.statistics.max().unwrap_or_else(|| {
                 evaluated.heatmap_radius.constant_or(&HeatmapPaintProperties::default_heatmap_radius())
             });
@@ -240,19 +363,33 @@ impl RenderHeatmapLayer {
             let mesh = draw.mesh(use_grid, |heights_buffer| {
                 let geometry = render_data.geometry();
                 let vertices = bucket_vertices(geometry, &bucket.vertices)?;
-                let buffer = &binders.interleaved_vertex_buffer;
-                let paint = paint_vertices(res, geometry, buffer, binders.depends_on_feature_state());
-                let paint = binders.paint(evaluated, paint.as_ref());
                 let template = grid_template.get_or_insert_with(|| PointGridTemplate::new(res));
                 let mut instances = vec![per_quad(VertexBinding::of::<HeatmapLayoutVertex>(&vertices))];
-                if let Some(paint) = paint.vertices {
-                    instances.push(per_quad(paint));
+                // The grid reads the values that vary by feature as the
+                // tile's quads do.
+                let (grid_rows, layout) = heatmap_rows(binders, &render_data.layer.paint);
+                let program = if grid_rows == HeatmapRows::Table && reads_row_buffer(res.caps()) {
+                    &programs::HEATMAP_GRID_ROW_BUFFER
+                } else {
+                    &programs::HEATMAP_GRID
+                };
+                let mut shader = res.shader_key(program, Uniforms::default(), projection_variant);
+                match grid_rows {
+                    HeatmapRows::None => {}
+                    HeatmapRows::Table => {
+                        let feature_rows = bucket_vertices(geometry, &bucket.feature_rows)?;
+                        instances.push(per_quad(VertexBinding::of::<FeatureRowVertex>(&feature_rows)));
+                        shader = shader.with_define(FEATURE_ROWS_DEFINE);
+                    }
+                    HeatmapRows::Inline(_) => shader = shader.with_define(ROW_INLINE_DEFINE),
+                }
+                for define in layout {
+                    shader = shader.with_define(&define);
                 }
                 if let Some(heights) = heights_buffer {
                     instances.push(per_quad(height_binding(heights, "ground_height")));
                 }
-                let shader = res.shader_key(&programs::HEATMAP_GRID, paint.uniforms, projection_variant);
-                Some(res.mesh(MeshDesc {
+                let mesh = res.mesh(MeshDesc {
                     shader,
                     color_mode: ColorMode::additive(),
                     cull_face_mode: CullFaceMode::disabled(),
@@ -263,7 +400,19 @@ impl RenderHeatmapLayer {
                     indexes: template.indexes(),
                     ranges: vec![PointGridTemplate::range(bucket.vertices.len() / 4)],
                     textures: Textures::default(),
-                }))
+                });
+                if grid_rows == HeatmapRows::Table {
+                    bind_rows(
+                        res,
+                        &mesh,
+                        geometry,
+                        &binders.interleaved_vertex_buffer,
+                        binders.depends_on_feature_state(),
+                        FEATURE_ROWS_ID,
+                        FEATURE_ROWS_SLOT,
+                    );
+                }
+                Some(mesh)
             });
             // The draws keep the order they're pushed in, the tiles'.
             let target_draw = Draw { depth: Depth::Off, ..Draw::DEFAULT };
@@ -274,10 +423,12 @@ impl RenderHeatmapLayer {
     }
 
     /// The block and the projection of the draw of `tile_id`, whose bucket's
-    /// binders are `binders`.
+    /// binders are `binders` and which reads the values that vary by feature
+    /// as `rows` says.
     fn tile_uniforms(
         tile_id: &OverscaledTileID,
         binders: &HeatmapBinders,
+        rows: HeatmapRows,
         frame: &LayerFrame<'_>,
     ) -> (HeatmapDrawableUBO, ProjectionUBO) {
         let zoom = frame.view.zoom() as f32;
@@ -289,6 +440,10 @@ impl RenderHeatmapLayer {
             weight_t: binders.heatmap_weight.interpolation_factor(zoom),
             radius_t: binders.heatmap_radius.interpolation_factor(zoom),
             globe_extrude_scale: globe_extrude_scale(frame.view, &tile_id),
+            inline_row: match rows {
+                HeatmapRows::Inline(row) => row,
+                HeatmapRows::None | HeatmapRows::Table => [0.0; 4],
+            },
         };
         (drawable, projection.ubo())
     }
@@ -297,8 +452,8 @@ impl RenderHeatmapLayer {
     /// layer of the paint values `evaluated`.
     fn tile_props(evaluated: &HeatmapPaintProperties<PossiblyEvaluated>) -> HeatmapEvaluatedPropsUBO {
         HeatmapEvaluatedPropsUBO {
-            weight: evaluated.heatmap_weight.constant_or(&HeatmapPaintProperties::default_heatmap_weight()),
-            radius: evaluated.heatmap_radius.constant_or(&HeatmapPaintProperties::default_heatmap_radius()),
+            weight: evaluated.heatmap_weight.uniform_or(&HeatmapPaintProperties::default_heatmap_weight()),
+            radius: evaluated.heatmap_radius.uniform_or(&HeatmapPaintProperties::default_heatmap_radius()),
             intensity: *evaluated.heatmap_intensity.uniform(),
             padding: 0.0,
         }

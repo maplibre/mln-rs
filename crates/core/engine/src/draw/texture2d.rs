@@ -18,13 +18,16 @@ pub(crate) enum TextureImage {
     Owned(Rc<PremultipliedImage>),
     /// A raster image, which the texture shares with its tile.
     Raster(RasterImage),
+    /// Texels of the texture's format, of the size.
+    Texels(Vec<u8>, Size),
 }
 
 impl TextureImage {
-    fn size(&self) -> mln_style::size::Size {
+    fn size(&self) -> Size {
         match self {
-            TextureImage::Owned(image) => image.size,
-            TextureImage::Raster(image) => image.size(),
+            TextureImage::Owned(image) => texture_size(image.size),
+            TextureImage::Raster(image) => texture_size(image.size()),
+            TextureImage::Texels(_, size) => *size,
         }
     }
 }
@@ -186,6 +189,15 @@ impl Texture2D {
             None => Ok(()),
             Some(TextureImage::Owned(image)) => self.upload_pixels(gpu, device, &image),
             Some(TextureImage::Raster(RasterImage::Pixels(image))) => self.upload_pixels(gpu, device, &image),
+            Some(TextureImage::Texels(texels, size)) => {
+                // The texels may be the only copy of what they hold, so a
+                // write that fails keeps them for the next.
+                let written = self.upload_data(gpu, device, &texels, size);
+                if written.is_err() {
+                    self.image = Some(TextureImage::Texels(texels, size));
+                }
+                written
+            }
             #[cfg(target_family = "wasm")]
             Some(TextureImage::Raster(RasterImage::Bitmap(bitmap))) => self.upload_bitmap(gpu, device, &bitmap),
         }
@@ -299,10 +311,17 @@ impl<'a> TextureMut<'a> {
     pub(crate) fn set_image(&mut self, image: Option<impl Into<TextureImage>>) {
         let image = image.map(Into::into);
         if let Some(image) = &image {
-            self.set_size(texture_size(image.size()));
+            self.set_size(image.size());
             self.set_format(TextureFormat::Rgba8Unorm);
         }
         self.texture.image = image;
+    }
+
+    /// Sets the texels, of the texture's format, that the next upload
+    /// writes, and the texture's size to `size`.
+    pub(crate) fn set_texels(&mut self, texels: Vec<u8>, size: Size) {
+        self.set_size(size);
+        self.texture.image = Some(TextureImage::Texels(texels, size));
     }
 }
 

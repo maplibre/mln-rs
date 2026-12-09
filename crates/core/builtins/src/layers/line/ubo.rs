@@ -19,7 +19,11 @@ uniform_block! {
         pub gapwidth_t: f32,
         pub offset_t: f32,
         pub width_t: f32,
-        pub pad1: f32,
+        pub translate_t: f32,
+
+        // The draw's row, where every feature of its tile has the same values
+        // (`ROW_INLINE`), which its key lays out (`ROW_<NAME>`).
+        pub inline_row: [[f32; 4]; 2],
     }
 }
 
@@ -40,7 +44,11 @@ uniform_block! {
         pub width_t: f32,
         /// The rows of the tile's color ramp.
         pub ramp_height: f32,
-        pub pad1: f32,
+        pub translate_t: f32,
+
+        // The draw's row, where every feature of its tile has the same values
+        // (`ROW_INLINE`), which its key lays out (`ROW_<NAME>`).
+        pub inline_row: [[f32; 4]; 2],
     }
 }
 
@@ -51,6 +59,11 @@ uniform_block! {
     /// The line pattern shader's per-drawable uniform block.
     pub struct LinePatternDrawableUBO {
         pub matrix: [f32; 4 * 4],
+        /// The tile's pattern, as `LinePatternTilePropsUBO`'s, which a
+        /// variant that reads feature rows reads in its vertex stage where
+        /// the pattern is the layer's.
+        pub pattern_from: [f32; 4],
+        pub pattern_to: [f32; 4],
         pub ratio: f32,
 
         // Interpolations
@@ -59,12 +72,8 @@ uniform_block! {
         pub gapwidth_t: f32,
         pub offset_t: f32,
         pub width_t: f32,
-        pub pattern_from_t: f32,
-        pub pattern_to_t: f32,
         pub floorwidth_t: f32,
-        pub pad1: f32,
-        pub pad2: f32,
-        pub pad3: f32,
+        pub translate_t: f32,
     }
 }
 
@@ -102,10 +111,14 @@ uniform_block! {
         pub width_t: f32,
         pub floorwidth_t: f32,
         /// The height of the bucket's dash atlas, where the dash array differs
-        /// by feature: the shaders then read the patterns from an attribute.
+        /// by feature: the shaders then read the patterns from the rows.
         pub atlas_height: f32,
         /// The rows of the tile's color ramp, under dashes over a gradient.
         pub ramp_height: f32,
+        pub translate_t: f32,
+        pub pad1: f32,
+        pub pad2: f32,
+        pub pad3: f32,
     }
 }
 
@@ -135,14 +148,18 @@ uniform_block! {
 }
 
 /// Any line per-drawable uniform block, as large as the largest,
-/// `LineSDFDrawableUBO`'s 128 bytes: the element of the buffer that the draws
-/// of a layer's programs write.
+/// `LineSDFDrawableUBO`'s 144 bytes: the element of the buffer that the
+/// draws of a layer's programs write.
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C, align(16))]
 pub struct LineDrawableUnionUBO {
-    bytes: [u8; 128],
+    bytes: [u8; 144],
 }
-const _: () = assert!(size_of::<LineDrawableUnionUBO>() == 8 * 16);
+const _: () = assert!(size_of::<LineDrawableUnionUBO>() == 9 * 16);
+const _: () = assert!(size_of::<LineSDFDrawableUBO>() == size_of::<LineDrawableUnionUBO>());
+const _: () = assert!(size_of::<LineDrawableUBO>() <= size_of::<LineDrawableUnionUBO>());
+const _: () = assert!(size_of::<LineGradientDrawableUBO>() <= size_of::<LineDrawableUnionUBO>());
+const _: () = assert!(size_of::<LinePatternDrawableUBO>() <= size_of::<LineDrawableUnionUBO>());
 
 /// Any line per-tile uniform block, as large as the largest,
 /// `LinePatternTilePropsUBO`'s 64 bytes: the element of the buffer that the

@@ -297,6 +297,35 @@ impl PaintBinders for DynamicPaintBinders {
     fn depends_on_feature_state(&self) -> bool {
         self.binders.iter().any(|(_, b)| b.as_base().depends_on_feature_state())
     }
+
+    /// Plugin layers' values don't transition between values that differ
+    /// by feature (`Evaluated::settled`).
+    fn step_transition(&mut self, _paint: &DynamicEvaluatedPaint) -> bool {
+        false
+    }
+
+    /// A change of a plugin layer's data-driven values lays it out again
+    /// (`layout_difference`): its binders write none anew.
+    fn repaint(
+        &mut self,
+        paint: &DynamicEvaluatedPaint,
+        _tile: &crate::layer::binders::RepaintTile<'_>,
+    ) -> crate::layer::binders::Repaint {
+        let holds = self.binders.iter().all(|(slot, binder)| {
+            paint.values.get(usize::from(*slot)).is_some_and(|value| {
+                let value: &dyn Any = match value {
+                    DynamicEvaluated::Float(v) => v,
+                    DynamicEvaluated::Color(v) => v,
+                    DynamicEvaluated::Vec2(v) => v,
+                    DynamicEvaluated::Rotation(v) => v,
+                    DynamicEvaluated::Bool(v) => v,
+                    _ => return false,
+                };
+                binder.as_base().holds(value)
+            })
+        });
+        if holds { crate::layer::binders::Repaint::Held } else { crate::layer::binders::Repaint::Unsupported }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2302,15 +2331,15 @@ mod tests {
         // Interleaved slots (`PaintPropertyBinder` reserves `2 * DIMENSIONS` floats per binder):
         // - offset (Vec2, 4 floats): [3.0, 4.0, 0.0, 0.0]
         // - heading (Rotation composite, 2 floats): shortest-arc [350.0, 370.0]
-        // - kind (Enum source, 1 float): [1.0] ("beta")
+        // - kind (Enum source, 2 floats, the first written): [1.0, 0.0] ("beta")
         // - highlighted (Bool source, 2 floats): [0.0, 0.0] (false)
         let before = read_floats(&binders);
-        assert_eq!(before.len(), 9);
+        assert_eq!(before.len(), 10);
         assert_eq!(&before[0..2], &[3.0, 4.0]);
         assert!((before[4] - 350.0).abs() < 1e-4, "expected min stop 350, got {}", before[4]);
         assert!((before[5] - 370.0).abs() < 1e-4, "expected shortest-arc max stop 370, got {}", before[5]);
         assert_eq!(before[6], 1.0);
-        assert_eq!(before[7], 0.0);
+        assert_eq!(before[8], 0.0);
 
         // Feature state update flips `kind` to "gamma" (2.0) and `highlighted` to true (1.0).
         let geo_feature = crate::tile::GeoJsonFeature {
@@ -2329,7 +2358,7 @@ mod tests {
 
         let after = read_floats(&binders);
         assert_eq!(after[6], 2.0);
-        assert_eq!(after[7], 1.0);
+        assert_eq!(after[8], 1.0);
 
         // Wire roundtrip preserves all 4 binder types.
         let mut w = Writer::new();

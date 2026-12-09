@@ -111,25 +111,25 @@ impl<V: StyleValue> TransitioningValue<V> {
         default: V::Type,
     ) -> Evaluated<V::Type>
     where
-        V::Type: Interpolate,
+        V::Type: Interpolate + PartialEq,
     {
         let final_value = self.value.evaluate(evaluation, parameters, default.clone());
         let stage = self.stage(parameters.now);
         let Some(prior) = self.prior.as_deref_mut() else {
             return final_value;
         };
-        if matches!(stage, Stage::Ended) || self.value.is_data_driven() {
-            // Transitions to data-driven properties are not supported: snap
-            // to the data-driven value, so that layout sees the expression
-            // and populates vertex buffers from it.
+        if matches!(stage, Stage::Ended) {
             self.prior = None;
             return final_value;
         }
+        // A value that differs by feature, on either side, transitions in
+        // the draws, which mix each feature's values (`Evaluated::Transition`).
         let prior_value = prior.value.evaluate(evaluation, parameters, default);
-        match stage {
-            Stage::Running(t) => prior_value.interpolate(&final_value, prior.easing.solve(t, 1e-6)),
-            Stage::Delayed | Stage::Ended => prior_value,
-        }
+        let t = match stage {
+            Stage::Running(t) => prior.easing.solve(t, 1e-6),
+            Stage::Delayed | Stage::Ended => 0.0,
+        };
+        prior_value.interpolate(&final_value, t)
     }
 
     pub fn has_transition(&self) -> bool {
@@ -164,7 +164,7 @@ impl<V: StyleValue> TransitioningValue<V> {
         previous: &Evaluated<V::Type>,
     ) -> Evaluated<V::Type>
     where
-        V::Type: Interpolate,
+        V::Type: Interpolate + PartialEq,
     {
         let dependencies = self.value.dependencies();
         let need_evaluate = parameters.layer_changed

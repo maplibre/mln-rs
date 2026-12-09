@@ -1,0 +1,155 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 96,
+      "height": 48,
+      "description": "Each square, and its outline with it, moves by its own fill-translate: up, not at all and down, left to right."
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 15,
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "offset": [
+                0,
+                -12
+              ]
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.0007499999999999999,
+                    -0.00015
+                  ],
+                  [
+                    -0.00045,
+                    -0.00015
+                  ],
+                  [
+                    -0.00045,
+                    0.00015
+                  ],
+                  [
+                    -0.0007499999999999999,
+                    0.00015
+                  ],
+                  [
+                    -0.0007499999999999999,
+                    -0.00015
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "offset": [
+                0,
+                0
+              ]
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.00015,
+                    -0.00015
+                  ],
+                  [
+                    0.00015,
+                    -0.00015
+                  ],
+                  [
+                    0.00015,
+                    0.00015
+                  ],
+                  [
+                    -0.00015,
+                    0.00015
+                  ],
+                  [
+                    -0.00015,
+                    -0.00015
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "offset": [
+                0,
+                12
+              ]
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0.00045,
+                    -0.00015
+                  ],
+                  [
+                    0.0007499999999999999,
+                    -0.00015
+                  ],
+                  [
+                    0.0007499999999999999,
+                    0.00015
+                  ],
+                  [
+                    0.00045,
+                    0.00015
+                  ],
+                  [
+                    0.00045,
+                    -0.00015
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "fills",
+      "type": "fill",
+      "source": "geojson",
+      "paint": {
+        "fill-color": "#00c000",
+        "fill-outline-color": "#000000",
+        "fill-translate": [
+          "get",
+          "offset"
+        ]
+      }
+    }
+  ]
+}

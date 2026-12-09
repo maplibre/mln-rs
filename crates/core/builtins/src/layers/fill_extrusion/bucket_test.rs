@@ -35,9 +35,39 @@ fn a_polygon_rounded_off_the_tile_adds_nothing() {
     let layout = FillExtrusionLayoutProperties::<PossiblyEvaluated> {
         fill_extrusion_rounded_corner_distance: Evaluated::Constant(100.0),
     };
-    let mut bucket = FillExtrusionBucket::new(layout, LayerBinders::default(), SubdivisionGranularitySetting::none());
-    bucket.add_geometry(&triangle, &CanonicalTileID::new(16, 32768, 32768), &mut Tessellator::default());
+    let mut bucket =
+        FillExtrusionBucket::new(layout, LayerBinders::default(), SubdivisionGranularitySetting::none(), false);
+    bucket.add_geometry(&triangle, &CanonicalTileID::new(16, 32768, 32768), &mut Tessellator::default(), 0);
     assert!(!bucket.has_data());
+}
+
+// A bucket of rows without a pattern holds each vertex's row in place of
+// its edge distance while the rows fit in 16 bits, and from the first row
+// past them on, in row vertices, which keep the rows of the vertices before.
+#[test]
+fn rows_past_16_bits_move_to_row_vertices() {
+    let mut bucket = FillExtrusionBucket::new(
+        FillExtrusionLayoutProperties::<PossiblyEvaluated>::default(),
+        LayerBinders::default(),
+        SubdivisionGranularitySetting::none(),
+        false,
+    );
+    (bucket.has_rows, bucket.edge_rows) = (true, true);
+    let tile = CanonicalTileID::new(16, 32768, 32768);
+    let mut tessellator = Tessellator::default();
+    let row_of = |vertices: &[[u16; 2]]| vertices.iter().map(|a2| a2[1]).collect::<Vec<_>>();
+
+    bucket.add_geometry(&square(0, 0, 10, 10), &tile, &mut tessellator, 65535);
+    let first = bucket.vertices.len();
+    assert!(first > 0 && !bucket.has_row_vertices());
+    let a2: Vec<[u16; 2]> = bucket.vertices.data().iter().map(|vertex| vertex.a2).collect();
+    assert_eq!(row_of(&a2), vec![65535; first]);
+
+    bucket.add_geometry(&square(20, 20, 30, 30), &tile, &mut tessellator, 65536);
+    assert!(bucket.vertices.is_empty() && bucket.has_row_vertices());
+    let rows: Vec<u32> = bucket.row_vertices.data().iter().map(|vertex| vertex.feature).collect();
+    assert_eq!(rows[..first], vec![65535; first]);
+    assert!(rows[first..].iter().all(|&row| row == 65536));
 }
 
 /// Extrudes `polygon` on the globe tile `tile`, and checks that every
@@ -48,8 +78,9 @@ fn extrude_on_the_globe(polygon: &GeometryCollection, tile: &CanonicalTileID) ->
         FillExtrusionLayoutProperties::<PossiblyEvaluated>::default(),
         LayerBinders::default(),
         SubdivisionGranularitySetting::globe(),
+        false,
     );
-    bucket.add_geometry(polygon, tile, &mut Tessellator::default());
+    bucket.add_geometry(polygon, tile, &mut Tessellator::default(), 0);
     let mut segments_end = 0;
     let triangles = bucket.triangles.data();
     for segment in &bucket.triangle_segments {

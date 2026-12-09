@@ -128,6 +128,7 @@ pub(crate) fn parameters(program: &Program, stage: Stage) -> String {
                 let word = match word {
                     VertexWord::Uint => "uint",
                     VertexWord::Float => "float",
+                    VertexWord::Float4 => "float4",
                 };
                 format!(", device const {word}* {name} [[buffer({id})]]\n")
             }
@@ -202,7 +203,7 @@ fn input_type(attribute: &Attribute, property: bool) -> &'static str {
 #[cfg(test)]
 mod tests {
     use mln_builtins::layers::circle::programs::CIRCLE;
-    use mln_builtins::layers::fill::programs::FILL_OUTLINE_INSTANCED;
+    use mln_builtins::layers::fill::programs::{FILL, FILL_OUTLINE_INSTANCED};
     use mln_builtins::layers::fill_extrusion::programs::FILL_EXTRUSION_PULLED;
 
     use super::*;
@@ -211,7 +212,7 @@ mod tests {
     fn a_union_stride_pads_the_block_to_it() {
         let blocks = blocks(&FILL_OUTLINE_INSTANCED).unwrap();
         assert!(
-            blocks.contains("    float corner_distance;\n    float4 union_pad0;\n    float4 union_pad1;\n"),
+            blocks.contains("    float translate_t;\n    float4 union_pad0;\n    float4 union_pad1;\n"),
             "{blocks}"
         );
         assert!(blocks.contains("static_assert(sizeof(FillOutlineDrawableUBO) == 112, \"wrong size\");\n"));
@@ -226,6 +227,9 @@ mod tests {
              , device const CircleDrawableUBO* drawableVector [[buffer(2)]]\n\
              , device const ProjectionUBO* projectionVector [[buffer(4)]]\n\
              , device const CircleEvaluatedPropsUBO& props [[buffer(5)]]\n\
+             #if defined(FEATURE_ROWS)\n\
+             , texture2d<float, access::read> feature_rows [[texture(0)]]\n\
+             #endif\n\
              #if defined(TERRAIN)\n\
              , texture2d<float, access::read> ground_depth [[texture(1)]]\n\
              #endif\n"
@@ -237,20 +241,21 @@ mod tests {
     }
 
     #[test]
-    fn a_variant_reads_a_property_per_vertex_where_it_has_no_uniform() {
+    fn a_variant_reads_an_attribute_of_its_variants_where_they_are_defined() {
         let input = vertex_input(&CIRCLE);
-        assert!(input.contains("    short2 pos [[attribute(0)]];\n"), "{input}");
-        assert!(input.contains("#if !defined(HAS_UNIFORM_u_color)\n    float4 color [[attribute(1)]];\n#endif\n"));
-        assert!(input.contains("#if defined(TERRAIN)\n    float ground_height [[attribute(8)]];\n#endif\n"));
+        assert!(input.contains("#if defined(FEATURE_ROWS)\n    uint feature [[attribute(1)]];\n#endif\n"), "{input}");
+        assert!(input.contains("#if defined(TERRAIN)\n    float ground_height [[attribute(2)]];\n#endif\n"));
+        let input = vertex_input(&FILL);
+        assert!(input.contains("    short2 pos [[attribute(0)]];\n#if"), "{input}");
+        assert!(input.contains("#if defined(ROUNDED_CORNERS)\n    short4 arc [[attribute(2)]];\n#endif\n"));
     }
 
     #[test]
     fn a_pulled_program_reads_its_vertices_as_words() {
         let vertex = parameters(&FILL_EXTRUSION_PULLED, Stage::Vertex);
         assert!(vertex.contains(", device const uint* wallVertices [[buffer(7)]]\n"), "{vertex}");
-        let paint = "#if !defined(HAS_UNIFORM_u_base) || !defined(HAS_UNIFORM_u_color) || !defined(HAS_UNIFORM_u_height) || !defined(HAS_UNIFORM_u_opacity)\n\
-                     , device const float* wallPaint [[buffer(8)]]\n#endif\n";
-        assert!(vertex.contains(paint), "{vertex}");
+        let rows = "#if defined(FEATURE_ROWS)\n, device const float4* featureRows [[buffer(8)]]\n#endif\n";
+        assert!(vertex.contains(rows), "{vertex}");
         assert_eq!(vertex_input(&FILL_EXTRUSION_PULLED), "");
     }
 }

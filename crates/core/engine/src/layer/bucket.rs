@@ -14,9 +14,10 @@ use mln_wire::{Wire, Writer};
 use crate::draw::context::Context;
 use crate::draw::identity::SimpleIdentity;
 use crate::draw::resources::Resources;
+use crate::draw::rows::reads_row_buffer;
 use crate::layer::bucket_geometry::{BucketGeometry, GeometryUpload, GeometryVec};
 use crate::layer::dynamic::DynamicBucket;
-use crate::layer::paint_property_binder::{LayerBinders, PaintBinders};
+use crate::layer::paint_property_binder::{LayerBinders, PaintBinders, Repaint, RepaintTile};
 use crate::tile::TileLayer;
 
 /// The state of each feature of a source layer, by the feature's id.
@@ -55,6 +56,22 @@ enum Kind<'a> {
     /// Rewrites the binders of the layer `layer_id` for `states`, the
     /// states of `layer`'s features, and records whether any read them.
     FeatureState { states: &'a FeatureStates, layer: &'a TileLayer<'a>, layer_id: &'a str, rewrote: bool },
+    /// Mixes the transitions of the binders of the layer `layer_id` for
+    /// `paint`, its evaluated paint values this frame, and records whether
+    /// any wrote values, and whether any hasn't ended.
+    Transition { layer_id: &'a str, paint: &'a dyn Any, mixed: bool, pending: bool },
+    /// Brings the binders of the layer `layer_id` to `paint`, its evaluated
+    /// paint values now, from `tile`'s data
+    /// ([`PaintBinders::repaint`]): records what they did, `None` where the
+    /// bucket has none of the layer's, and the keys of the values they
+    /// replaced.
+    Repaint {
+        layer_id: &'a str,
+        paint: &'a dyn Any,
+        tile: &'a RepaintTile<'a>,
+        outcome: Option<Repaint>,
+        replaced: Vec<SimpleIdentity>,
+    },
 }
 
 impl<'a> Upload<'a> {
@@ -79,7 +96,7 @@ impl Upload<'_> {
     pub fn caps(&self) -> Option<&Caps> {
         match &self.kind {
             Kind::Geometry(geometry) => Some(geometry.caps()),
-            Kind::FeatureState { .. } => None,
+            Kind::FeatureState { .. } | Kind::Transition { .. } | Kind::Repaint { .. } => None,
         }
     }
 
@@ -121,18 +138,58 @@ impl Upload<'_> {
         }
     }
 
+    /// Names `binders`, the layer `layer_id`'s, whose values are feature
+    /// rows ([`crate::draw::rows`]), as [`paint`](Self::paint) names them.
+    /// On a device that reads rows from a texture, the upload moves them
+    /// into one, which the bucket's draws share.
+    pub fn rows<P: PaintBinders>(&mut self, layer_id: &str, binders: &mut P) {
+        if let Kind::Geometry(geometry) = &mut self.kind
+            && !reads_row_buffer(geometry.caps())
+        {
+            let depends_on_feature_state = binders.depends_on_feature_state();
+            geometry.move_rows(binders.vertices_mut(), depends_on_feature_state);
+        } else {
+            self.paint(layer_id, binders);
+        }
+    }
+
     /// Names `binders`, the layer `layer_id`'s, as [`binders`](Self::binders)
     /// names each layer's, for a bucket that keeps a layer's binders its own
     /// way.
     pub fn paint<P: PaintBinders>(&mut self, layer_id: &str, binders: &mut P) {
-        let depends_on_feature_state = binders.depends_on_feature_state();
         match &mut self.kind {
-            Kind::Geometry(geometry) => geometry.move_paint(binders.vertices_mut(), depends_on_feature_state),
+            Kind::Geometry(geometry) => {
+                let depends_on_feature_state = binders.depends_on_feature_state();
+                geometry.move_paint(binders.vertices_mut(), depends_on_feature_state);
+            }
             Kind::FeatureState { states, layer, layer_id: changed, rewrote } => {
-                if layer_id == *changed && depends_on_feature_state {
+                if layer_id == *changed && binders.depends_on_feature_state() {
                     binders.feature_state(states, layer);
                     *rewrote = true;
                 }
+            }
+            Kind::Transition { layer_id: stepped, paint, mixed, pending } => {
+                if layer_id == *stepped
+                    && let Some(paint) = paint.downcast_ref::<P::Paint>()
+                {
+                    *mixed |= binders.step_transition(paint);
+                    *pending |= binders.transition_pending();
+                }
+            }
+            Kind::Repaint { layer_id: repainted, paint, tile, outcome, replaced } => {
+                if layer_id != *repainted {
+                    return;
+                }
+                let Some(paint) = paint.downcast_ref::<P::Paint>() else {
+                    *outcome = Some(Repaint::Unsupported);
+                    return;
+                };
+                let key = binders.vertices_mut().shared_vertex_vector.key();
+                let repaint = binders.repaint(paint, tile);
+                if repaint == Repaint::Wrote {
+                    replaced.push(key);
+                }
+                *outcome = Some(outcome.map_or(repaint, |outcome| outcome.and(repaint)));
             }
         }
     }
@@ -148,11 +205,14 @@ pub(crate) struct Stored<B> {
     pub(crate) bucket: B,
     id: SimpleIdentity,
     uploaded: bool,
+    /// The keys of the values a repaint replaced, which the next upload
+    /// lets go of in the tile's stores.
+    replaced: Vec<SimpleIdentity>,
 }
 
 impl<B> Stored<B> {
     pub(crate) fn new(bucket: B) -> Self {
-        Stored { bucket, id: SimpleIdentity::new(), uploaded: false }
+        Stored { bucket, id: SimpleIdentity::new(), uploaded: false, replaced: Vec::new() }
     }
 }
 
@@ -186,6 +246,18 @@ pub trait ErasedBucket: Any + Send {
     /// bucket has any.
     fn set_feature_state(&mut self, states: &FeatureStates, layer: &TileLayer<'_>, layer_id: &str) -> bool;
 
+    /// Mixes the transitions of the values of the layer `layer_id` for
+    /// `paint`, its evaluated paint values this frame
+    /// ([`PaintBinders::step_transition`](crate::layer::binders::PaintBinders::step_transition)).
+    /// Returns whether it wrote any, and whether any hasn't ended.
+    fn step_transition(&mut self, layer_id: &str, paint: &dyn Any) -> (bool, bool);
+
+    /// Brings the values of the layer `layer_id` to `paint`, its evaluated
+    /// paint values now, from `tile`'s data, without laying the tile out
+    /// again ([`PaintBinders::repaint`]). A bucket whose values changed is
+    /// another bucket to the draws, and uploads again.
+    fn repaint(&mut self, layer_id: &str, paint: &dyn Any, tile: &RepaintTile<'_>) -> Repaint;
+
     /// [`Bucket::max_elevation`].
     fn max_elevation(&self) -> f32;
 
@@ -207,7 +279,10 @@ impl<B: Bucket> ErasedBucket for Stored<B> {
     }
 
     fn upload(&mut self, geometry: &mut BucketGeometry, copies: &[&BucketGeometry], context: &mut Context) {
-        let geometry = GeometryUpload::new(geometry, copies, context);
+        let mut geometry = GeometryUpload::new(geometry, copies, context);
+        for key in self.replaced.drain(..) {
+            geometry.release(key);
+        }
         self.bucket.upload(&mut Upload { kind: Kind::Geometry(geometry) });
         self.uploaded = true;
     }
@@ -216,6 +291,32 @@ impl<B: Bucket> ErasedBucket for Stored<B> {
         let mut upload = Upload { kind: Kind::FeatureState { states, layer, layer_id, rewrote: false } };
         self.bucket.upload(&mut upload);
         matches!(upload.kind, Kind::FeatureState { rewrote: true, .. })
+    }
+
+    fn step_transition(&mut self, layer_id: &str, paint: &dyn Any) -> (bool, bool) {
+        let mut upload = Upload { kind: Kind::Transition { layer_id, paint, mixed: false, pending: false } };
+        self.bucket.upload(&mut upload);
+        match upload.kind {
+            Kind::Transition { mixed, pending, .. } => (mixed, pending),
+            _ => (false, false),
+        }
+    }
+
+    fn repaint(&mut self, layer_id: &str, paint: &dyn Any, tile: &RepaintTile<'_>) -> Repaint {
+        let kind = Kind::Repaint { layer_id, paint, tile, outcome: None, replaced: Vec::new() };
+        let mut upload = Upload { kind };
+        self.bucket.upload(&mut upload);
+        let Kind::Repaint { outcome, replaced, .. } = upload.kind else {
+            return Repaint::Held;
+        };
+        // A bucket without binders of the layer has no values to write.
+        let outcome = outcome.unwrap_or(Repaint::Held);
+        if outcome == Repaint::Wrote {
+            self.id = SimpleIdentity::new();
+            self.uploaded = false;
+            self.replaced.extend(replaced);
+        }
+        outcome
     }
 
     fn max_elevation(&self) -> f32 {

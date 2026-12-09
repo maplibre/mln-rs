@@ -3,8 +3,8 @@ use std::marker::PhantomData;
 use mln_style::color::Color;
 use mln_style::types::Rotation;
 
-/// The value types a binder keeps statistics for: only `f32` tracks a
-/// maximum.
+/// The value types a binder keeps statistics for: `f32` tracks the largest
+/// value, and `[f32; 2]` the longest, a translation's padding.
 pub trait StatisticValue {
     /// `Some(value)` for `f32`, `None` for the types whose statistics track
     /// nothing.
@@ -25,7 +25,7 @@ impl StatisticValue for Color {
 
 impl StatisticValue for [f32; 2] {
     fn statistic(&self) -> Option<f32> {
-        None
+        Some(self[0].hypot(self[1]))
     }
 }
 
@@ -55,8 +55,8 @@ impl<T> Default for PaintPropertyStatistics<T> {
 }
 
 impl<T: StatisticValue> PaintPropertyStatistics<T> {
-    /// The largest value added; always `None` for value types other than
-    /// `f32`.
+    /// The largest value added, by [`StatisticValue::statistic`]; always
+    /// `None` for the types that track nothing.
     #[must_use]
     pub fn max(&self) -> Option<f32> {
         self.max

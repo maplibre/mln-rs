@@ -1,8 +1,38 @@
 //! The MSL of the fills' programs.
+//!
+//! A draw passes the fragment stage, flat, each value that varies by
+//! feature in its row layout (`ROW_<NAME>`), and the fragment stage reads
+//! the others from the layer's block.
 
+use mln_engine::draw::rows::msl::feature_rows;
 use mln_gfx::shaders::source::MslSource;
 
 use crate::layers::pattern::msl::pattern_pos;
+
+/// The row's layout, which a draw bakes into its pipeline: how many quads a
+/// row has, and where each property that varies by feature has its values
+/// in it (`ROW_<NAME>`), defined only for those. The draw's key sets them
+/// (`layer::row_layout_defines`).
+macro_rules! row_constants {
+    () => {
+        r"
+#ifndef ROW_QUADS
+#define ROW_QUADS 1u
+#endif
+"
+    };
+}
+
+/// `row`, the row of the vertex's feature, where the draw reads rows.
+macro_rules! load_row {
+    () => {
+        r"
+#if defined(FEATURE_ROWS)
+    const Row row = load_row(FEATURE_ROWS_ARG, vertx.feature, ROW_QUADS);
+#endif
+"
+    };
+}
 
 /// `round_corner`, where a vertex of a fill with rounded corners is.
 macro_rules! round_corner {
@@ -13,6 +43,158 @@ macro_rules! round_corner {
 float2 round_corner(float2 pos, float4 arc, float distance) {
     return pos + arc.xy / 16384.0 * clamp(distance, arc.w, arc.z);
 }
+"
+    };
+}
+
+/// `translation`, the feature's own translation, in tile units, where the
+/// draw reads it from the row (`ROW_TRANSLATE`), along the axes of the
+/// layer's `fill-translate-anchor` (the projection's `translate_matrix`), and
+/// else none: the draw moves its vertices by it, and their pattern with them.
+macro_rules! translation {
+    () => {
+        r"
+#if defined(ROW_TRANSLATE)
+    // The feature's own translation, in pixels, to tile units.
+    const float4 translate = row_quad(FEATURE_ROWS_ARG, row, ROW_TRANSLATE);
+    const float4 translate_matrix = projectionVector[uboIndex].translate_matrix;
+    const float2 translation = float2x2(translate_matrix.xy, translate_matrix.zw) *
+                               mix(translate.xy, translate.zw, drawable.translate_t);
+#else
+    const float2 translation = float2(0.0);
+#endif
+"
+    };
+}
+
+/// The position of a fill's vertex, `position`, rounded where its corners
+/// are, and its `translation`, after its row.
+macro_rules! rounded_pos {
+    () => {
+        concat!(
+            r"
+#if defined(ROUNDED_CORNERS)
+    const float2 position = round_corner(float2(vertx.pos), float4(vertx.arc), drawable.corner_distance);
+#else
+    const float2 position = float2(vertx.pos);
+#endif
+",
+            translation!()
+        )
+    };
+}
+
+/// The ends of an instanced outline's segment, `start` and `end`, rounded
+/// where the fill's corners are, and its feature's `translation`, after its
+/// row.
+macro_rules! rounded_ends {
+    () => {
+        concat!(
+            r"
+#if defined(ROUNDED_CORNERS)
+    const float2 start = round_corner(float2(vertx.outline_pos), float4(vertx.outline_pos_arc), drawable.corner_distance);
+    const float2 end = round_corner(float2(vertx.outline_end), float4(vertx.outline_end_arc), drawable.corner_distance);
+#else
+    const float2 start = float2(vertx.outline_pos);
+    const float2 end = float2(vertx.outline_end);
+#endif
+",
+            translation!()
+        )
+    };
+}
+
+/// The pattern's place in the atlas at either zoom and its pixel ratios,
+/// the feature's where they vary by feature, with its color and opacity
+/// where those do.
+macro_rules! pattern_values {
+    () => {
+        concat!(
+            load_row!(),
+            r"
+    float4 pattern_from = tileProps.pattern_from;
+    float4 pattern_to = tileProps.pattern_to;
+    float pixel_ratio_a = tileProps.pixel_ratio_from;
+    float pixel_ratio_b = tileProps.pixel_ratio_to;
+#if defined(ROW_PATTERN)
+    // A feature's pattern is one image at either zoom.
+    pattern_from = row_quad(FEATURE_ROWS_ARG, row, ROW_PATTERN);
+    pattern_to = pattern_from;
+#endif
+#if defined(ROW_PATTERN_PIXEL_RATIO)
+    pixel_ratio_a = row_pair(FEATURE_ROWS_ARG, row, ROW_PATTERN_PIXEL_RATIO).x;
+    pixel_ratio_b = pixel_ratio_a;
+#endif
+#if defined(ROW_COLOR)
+    const float4 color = unpack_mix_color(row_quad(FEATURE_ROWS_ARG, row, ROW_COLOR), drawable.color_t);
+#endif
+#if defined(ROW_OPACITY)
+    const float opacity = unpack_mix_float(row_pair(FEATURE_ROWS_ARG, row, ROW_OPACITY), drawable.opacity_t);
+#endif
+"
+        )
+    };
+}
+
+/// The pattern stages' outputs of the feature's color, pattern and
+/// opacity, where each varies by feature: the same at each of its vertices.
+macro_rules! pattern_outputs {
+    () => {
+        r"
+#if defined(ROW_COLOR)
+    half4 color [[flat]];
+#endif
+#if defined(ROW_PATTERN)
+    float4 pattern_from [[flat]];
+    float4 pattern_to [[flat]];
+#endif
+#if defined(ROW_OPACITY)
+    half opacity [[flat]];
+#endif
+"
+    };
+}
+
+/// The pattern vertex stages' values of [`pattern_outputs`].
+macro_rules! pattern_output_values {
+    () => {
+        r"
+#if defined(ROW_COLOR)
+        .color          = half4(color),
+#endif
+#if defined(ROW_PATTERN)
+        .pattern_from   = pattern_from,
+        .pattern_to     = pattern_to,
+#endif
+#if defined(ROW_OPACITY)
+        .opacity        = half(opacity),
+#endif
+"
+    };
+}
+
+/// The values a pattern's fragment stage reads: the feature's where they
+/// vary by feature, else the layer's.
+macro_rules! pattern_inputs {
+    () => {
+        r"
+#if defined(ROW_PATTERN)
+    const auto pattern_from   = in.pattern_from;
+    const auto pattern_to     = in.pattern_to;
+#else
+    const auto pattern_from   = float4(tileProps.pattern_from);
+    const auto pattern_to     = float4(tileProps.pattern_to);
+#endif
+#if defined(ROW_OPACITY)
+    const auto opacity        = in.opacity;
+#else
+    const auto opacity        = props.opacity;
+#endif
+#if defined(ROW_COLOR)
+    const auto color          = in.color;
+#else
+    const auto color          = half4(props.color);
+#endif
 "
     };
 }
@@ -78,88 +260,55 @@ OutlineCorner outline_corner(float4 start, float4 end, short2 corner, float2 wor
     };
 }
 
-/// The pattern fill outline, drawn as an instance of a quad per segment.
-pub(crate) const FILL_OUTLINE_PATTERN_INSTANCED: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
-        pattern_pos!(),
-        round_corner!(),
-        r"
+/// The pattern fill outline, drawn as an instance of a quad per segment,
+/// which reads the rows as `$rows` does.
+macro_rules! fill_outline_pattern_instanced {
+    ($rows:tt) => {
+        MslSource {
+            vertex_main_function: r"vertexMain",
+            fragment_main_function: r"fragmentMain",
+            source: concat!(
+                pattern_pos!(),
+                round_corner!(),
+                feature_rows!($rows),
+                row_constants!(),
+                r"
 
 struct FragmentStage {
     float4 position [[position, invariant]];
     float2 v_pos_a;
     float2 v_pos_b;
     float2 v_pos;
-
-#if !defined(HAS_UNIFORM_u_color)
-    half4 color;
-#endif
-#if !defined(HAS_UNIFORM_u_pattern_from)
-    float4 pattern_from [[flat]];
-#endif
-#if !defined(HAS_UNIFORM_u_pattern_to)
-    float4 pattern_to [[flat]];
-#endif
-#if !defined(HAS_UNIFORM_u_opacity)
-    half opacity;
-#endif
+",
+                pattern_outputs!(),
+                r"
 };
 ",
-        outline_corner!(),
-        r"
+                outline_corner!(),
+                r"
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
 
     device const FillPatternDrawableUBO& drawable = drawableVector[uboIndex];
     device const FillPatternTilePropsUBO& tileProps = tilePropsVector[uboIndex];
-
-#if defined(HAS_UNIFORM_u_pattern_from)
-    const auto pattern_from = tileProps.pattern_from;
-#else
-    const auto pattern_from = float4(vertx.pattern_from);
-#endif
-
-#if defined(HAS_UNIFORM_u_pattern_to)
-    const auto pattern_to   = tileProps.pattern_to;
-#else
-    const auto pattern_to   = float4(vertx.pattern_to);
-#endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-    const auto opacity      = unpack_mix_float(vertx.opacity, drawable.opacity_t);
-#endif
-
+",
+                pattern_values!(),
+                r"
     const float2 pattern_tl_a = pattern_from.xy;
     const float2 pattern_br_a = pattern_from.zw;
     const float2 pattern_tl_b = pattern_to.xy;
     const float2 pattern_br_b = pattern_to.zw;
 
-#if defined(HAS_UNIFORM_u_pattern_pixel_ratio)
-    const float pixel_ratio_a = tileProps.pixel_ratio_from;
-    const float pixel_ratio_b = tileProps.pixel_ratio_to;
-#else
-    const float pixel_ratio_a = vertx.pattern_pixel_ratio.x;
-    const float pixel_ratio_b = vertx.pattern_pixel_ratio.x;
-#endif
     const float tileZoomRatio = drawable.tile_ratio;
     const float fromScale = props.from_scale;
     const float toScale = props.to_scale;
 
     const float2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
     const float2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
-#if defined(HAS_UNIFORM_u_outline_pos_arc)
-    const float2 start = float2(vertx.outline_pos);
-#else
-    const float2 start = round_corner(float2(vertx.outline_pos), float4(vertx.outline_pos_arc), drawable.corner_distance);
-#endif
-#if defined(HAS_UNIFORM_u_outline_end_arc)
-    const float2 end = float2(vertx.outline_end);
-#else
-    const float2 end = round_corner(float2(vertx.outline_end), float4(vertx.outline_end_arc), drawable.corner_distance);
-#endif
-    const OutlineCorner corner = outline_corner(projectTile(start, start, projectionVector[uboIndex]),
-                                                projectTile(end, end, projectionVector[uboIndex]),
+",
+                rounded_ends!(),
+                r"
+    const OutlineCorner corner = outline_corner(projectTile(start + translation, start, projectionVector[uboIndex]),
+                                                projectTile(end + translation, end, projectionVector[uboIndex]),
                                                 vertx.pos, paintParams.world_size);
     const float2 pos2 = mix(start, end, corner.t);
 
@@ -168,49 +317,17 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .v_pos_a        = get_pattern_pos(drawable.pixel_coord_upper, drawable.pixel_coord_lower, fromScale * display_size_a, tileZoomRatio, pos2),
         .v_pos_b        = get_pattern_pos(drawable.pixel_coord_upper, drawable.pixel_coord_lower, toScale * display_size_b, tileZoomRatio, pos2),
         .v_pos          = corner.pos,
-
-#if !defined(HAS_UNIFORM_u_color)
-        .color          = half4(unpack_mix_color(vertx.color, drawable.color_t)),
-#endif
-#if !defined(HAS_UNIFORM_u_pattern_from)
-        .pattern_from   = pattern_from,
-#endif
-#if !defined(HAS_UNIFORM_u_pattern_to)
-        .pattern_to     = pattern_to,
-#endif
-#if !defined(HAS_UNIFORM_u_opacity)
-        .opacity        = half(opacity),
-#endif
+",
+                pattern_output_values!(),
+                r"
     };
 }
 
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
     device const FillPatternTilePropsUBO& tileProps = tilePropsVector[uboIndex];
-
-#if defined(HAS_UNIFORM_u_pattern_from)
-    const auto pattern_from   = float4(tileProps.pattern_from);
-#else
-    const auto pattern_from   = float4(in.pattern_from);
-#endif
-
-#if defined(HAS_UNIFORM_u_pattern_to)
-    const auto pattern_to     = float4(tileProps.pattern_to);
-#else
-    const auto pattern_to     = float4(in.pattern_to);
-#endif
-
-#if defined(HAS_UNIFORM_u_opacity)
-    const auto opacity        = props.opacity;
-#else
-    const auto opacity        = in.opacity;
-#endif
-
-#if defined(HAS_UNIFORM_u_color)
-    const auto color          = half4(props.color);
-#else
-    const auto color          = in.color;
-#endif
-
+",
+                pattern_inputs!(),
+                r"
     const float2 pattern_tl_a = pattern_from.xy;
     const float2 pattern_br_a = pattern_from.zw;
     const float2 pattern_tl_b = pattern_to.xy;
@@ -246,13 +363,18 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     return half4(mix(color1, color2, props.fade) * alpha * opacity);
 }
 "
-    ),
-    fast_math: true,
-};
+            ),
+            fast_math: true,
+        }
+    };
+}
 
-/// The fill outline, drawn as an instance of a quad per segment.
-// The outlines' fragment stage, and the corner of a segment's quad
-// (`outline_corner`).
+pub(crate) const FILL_OUTLINE_PATTERN_INSTANCED: MslSource = fill_outline_pattern_instanced!(texture);
+
+pub(crate) const FILL_OUTLINE_PATTERN_INSTANCED_ROW_BUFFER: MslSource = fill_outline_pattern_instanced!(buffer);
+
+/// The outlines' fragment stage, and the corner of a segment's quad
+/// (`outline_corner`).
 macro_rules! outline_stages {
     () => {
         concat!(
@@ -260,11 +382,13 @@ macro_rules! outline_stages {
 struct FragmentStage {
     float4 position [[position, invariant]];
     float2 pos;
-#if !defined(HAS_UNIFORM_u_outline_color)
-    half4 outline_color;
+    // The outline's color and opacity, where each varies by feature: the
+    // same at each of its segment's vertices.
+#if defined(ROW_OUTLINE_COLOR)
+    half4 outline_color [[flat]];
 #endif
-#if !defined(HAS_UNIFORM_u_opacity)
-    half opacity;
+#if defined(ROW_OPACITY)
+    half opacity [[flat]];
 #endif
 };
 ",
@@ -275,18 +399,16 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     const float dist = length(in.pos - in.position.xy);
     const float alpha = 1.0 - smoothstep(0.0, 1.0, dist);
 
-#if defined(HAS_UNIFORM_u_outline_color)
-    const half4 color = half4(props.outline_color);
-#else
+#if defined(ROW_OUTLINE_COLOR)
     const half4 color = in.outline_color;
-#endif
-
-#if defined(HAS_UNIFORM_u_opacity)
-    const half opacity = props.opacity;
 #else
-    const half opacity = in.opacity;
+    const half4 color = half4(props.outline_color);
 #endif
-
+#if defined(ROW_OPACITY)
+    const half opacity = in.opacity;
+#else
+    const half opacity = props.opacity;
+#endif
     return half4(color * opacity * half(alpha));
 }
 "
@@ -294,217 +416,172 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     };
 }
 
+/// Returns the outline's stage at `corner`, with its color and opacity, of
+/// `row`, where each varies by feature.
+macro_rules! outline_return {
+    () => {
+        r"
+    return {
+        .position       = corner.position,
+        .pos            = corner.pos,
+#if defined(ROW_OUTLINE_COLOR)
+        .outline_color  = half4(unpack_mix_color(row_quad(FEATURE_ROWS_ARG, row, ROW_OUTLINE_COLOR), drawable.outline_color_t)),
+#endif
+#if defined(ROW_OPACITY)
+        .opacity        = half(unpack_mix_float(row_pair(FEATURE_ROWS_ARG, row, ROW_OPACITY), drawable.opacity_t)),
+#endif
+    };
+"
+    };
+}
+
+/// The fill outline, drawn as an instance of a quad per segment, which
+/// reads the rows as `$rows` does.
 // An instance of the outline shaders is a segment of an outline: a vertex
 // and the end of its segment, which the same vertices and a buffer of the
 // ends provide. The quad's corner is the vertex. Metal draws no lines wider
 // than 1 px, so it draws every outline with these.
-pub(crate) const FILL_OUTLINE_INSTANCED: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
-        r"
-
-",
-        outline_stages!(),
-        round_corner!(),
-        r"
+macro_rules! fill_outline_instanced {
+    ($rows:tt) => {
+        MslSource {
+            vertex_main_function: r"vertexMain",
+            fragment_main_function: r"fragmentMain",
+            source: concat!(
+                outline_stages!(),
+                round_corner!(),
+                feature_rows!($rows),
+                row_constants!(),
+                r"
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
 
     device const FillOutlineDrawableUBO& drawable = drawableVector[uboIndex];
-
-#if defined(HAS_UNIFORM_u_outline_pos_arc)
-    const float2 start = float2(vertx.outline_pos);
-#else
-    const float2 start = round_corner(float2(vertx.outline_pos), float4(vertx.outline_pos_arc), drawable.corner_distance);
-#endif
-#if defined(HAS_UNIFORM_u_outline_end_arc)
-    const float2 end = float2(vertx.outline_end);
-#else
-    const float2 end = round_corner(float2(vertx.outline_end), float4(vertx.outline_end_arc), drawable.corner_distance);
-#endif
-    const OutlineCorner corner = outline_corner(projectTile(start, start, projectionVector[uboIndex]),
-                                                projectTile(end, end, projectionVector[uboIndex]),
+",
+                load_row!(),
+                rounded_ends!(),
+                r"
+    const OutlineCorner corner = outline_corner(projectTile(start + translation, start, projectionVector[uboIndex]),
+                                                projectTile(end + translation, end, projectionVector[uboIndex]),
                                                 vertx.pos, paintParams.world_size);
-    return {
-        .position       = corner.position,
-        .pos            = corner.pos,
-#if !defined(HAS_UNIFORM_u_outline_color)
-        .outline_color  = half4(unpack_mix_color(vertx.outline_color, drawable.outline_color_t)),
-#endif
-#if !defined(HAS_UNIFORM_u_opacity)
-        .opacity        = half(unpack_mix_float(vertx.opacity, drawable.opacity_t)),
-#endif
+",
+                outline_return!(),
+                r"}
+"
+            ),
+            fast_math: true,
+        }
     };
 }
 
-"
-    ),
-    fast_math: true,
-};
+pub(crate) const FILL_OUTLINE_INSTANCED: MslSource = fill_outline_instanced!(texture);
 
-// The pulled outlines read the same vertices, ends and paint values by
-// vertex index, four vertices a segment, as storage buffers
-// (`FILL_OUTLINE_PULLED`'s `outlineVertices` and on).
+pub(crate) const FILL_OUTLINE_INSTANCED_ROW_BUFFER: MslSource = fill_outline_instanced!(buffer);
+
+// The pulled outlines read the same vertices, with their features' rows
+// where they have them, and ends by vertex index, four vertices a segment,
+// and the rows, as storage buffers (`FILL_OUTLINE_PULLED`'s
+// `outlineVertices` and on).
 pub(crate) const FILL_OUTLINE_PULLED: MslSource = MslSource {
     vertex_main_function: r"vertexMain",
     fragment_main_function: r"fragmentMain",
     source: concat!(
         outline_stages!(),
+        feature_rows!(buffer),
+        row_constants!(),
         r"
-FragmentStage vertex vertexMain(uint vertex_id [[vertex_id]], uint instance_id [[instance_id]] MLN_VERTEX_BINDINGS) {
+// The words of a vertex of the fill: its position, and where the bucket's
+// vertices have rows, the row of its feature.
+#if defined(FEATURE_WORD)
+constant uint VERTEX_WORDS = 2;
+#else
+constant uint VERTEX_WORDS = 1;
+#endif
 
-    device const FillOutlineDrawableUBO& drawable = drawableVector[uboIndex];
+FragmentStage vertex vertexMain(uint vertex_id [[vertex_id]], uint instance_id [[instance_id]] MLN_VERTEX_BINDINGS) {
 
     // Four vertices a segment, in the order of the instanced quad's corners:
     // a vertex of the fill and the end of the segment that starts there. The draw's
     // first segment is its instance index (`RenderStaticData::pulled_quads_segments`).
     const uint segment = instance_id + vertex_id / 4;
     const uint quad_corner = vertex_id % 4;
-    const float2 start = float2(as_type<short2>(outlineVertices[segment]));
+    const float2 start = float2(as_type<short2>(outlineVertices[VERTEX_WORDS * segment]));
     const float2 end = float2(as_type<short2>(outlineEnds[segment]));
-    const OutlineCorner corner = outline_corner(projectTile(start, start, projectionVector[uboIndex]),
-                                                projectTile(end, end, projectionVector[uboIndex]),
+#if defined(FEATURE_ROWS)
+    // The segment's paint values are its start's feature's.
+    device const FillOutlineDrawableUBO& drawable = drawableVector[uboIndex];
+    const Row row = load_row(FEATURE_ROWS_ARG, outlineVertices[VERTEX_WORDS * segment + 1], ROW_QUADS);
+#endif
+",
+        translation!(),
+        r"
+    const OutlineCorner corner = outline_corner(projectTile(start + translation, start, projectionVector[uboIndex]),
+                                                projectTile(end + translation, end, projectionVector[uboIndex]),
                                                 short2(quad_corner >> 1, quad_corner & 1), paintParams.world_size);
-
-    // The segment's paint values are its start's, where the drawable's
-    // `paint_layout` says: the floats a vertex takes, then the offsets of
-    // the outline color and the opacity, a byte each from the lowest.
-#if !defined(HAS_UNIFORM_u_opacity) || !defined(HAS_UNIFORM_u_outline_color)
-    const uint paint_layout = drawable.paint_layout;
-    device const float* paint = outlinePaint + segment * (paint_layout & 0xff);
-#endif
-    return {
-        .position       = corner.position,
-        .pos            = corner.pos,
-#if !defined(HAS_UNIFORM_u_outline_color)
-        .outline_color  = half4(unpack_mix_color(float4(*(device const packed_float4*)(paint + ((paint_layout >> 8) & 0xff))),
-                                                 drawable.outline_color_t)),
-#endif
-#if !defined(HAS_UNIFORM_u_opacity)
-        .opacity        = half(unpack_mix_float(float2(*(device const packed_float2*)(paint + ((paint_layout >> 16) & 0xff))),
-                                                drawable.opacity_t)),
-#endif
-    };
-}
+",
+        outline_return!(),
+        r"}
 "
     ),
     fast_math: true,
 };
 
-pub(crate) const FILL_PATTERN: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
-        pattern_pos!(),
-        round_corner!(),
-        r"
+/// The fill of a pattern, which reads the rows as `$rows` does.
+macro_rules! fill_pattern {
+    ($rows:tt) => {
+        MslSource {
+            vertex_main_function: r"vertexMain",
+            fragment_main_function: r"fragmentMain",
+            source: concat!(
+                pattern_pos!(),
+                round_corner!(),
+                feature_rows!($rows),
+                row_constants!(),
+                r"
 
 struct FragmentStage {
     float4 position [[position, invariant]];
     float2 v_pos_a;
     float2 v_pos_b;
-
-#if !defined(HAS_UNIFORM_u_color)
-    half4 color;
-#endif
-#if !defined(HAS_UNIFORM_u_pattern_from)
-    float4 pattern_from [[flat]];
-#endif
-#if !defined(HAS_UNIFORM_u_pattern_to)
-    float4 pattern_to [[flat]];
-#endif
-#if !defined(HAS_UNIFORM_u_opacity)
-    half opacity;
-#endif
+",
+                pattern_outputs!(),
+                r"
 };
 
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
 
     device const FillPatternDrawableUBO& drawable = drawableVector[uboIndex];
     device const FillPatternTilePropsUBO& tileProps = tilePropsVector[uboIndex];
-
-#if defined(HAS_UNIFORM_u_pattern_from)
-    const auto pattern_from = float4(tileProps.pattern_from);
-#else
-    const auto pattern_from = float4(vertx.pattern_from);
-#endif
-
-#if defined(HAS_UNIFORM_u_pattern_to)
-    const auto pattern_to   = float4(tileProps.pattern_to);
-#else
-    const auto pattern_to   = float4(vertx.pattern_to);
-#endif
-
+",
+                pattern_values!(),
+                r"
     const float2 pattern_tl_a = pattern_from.xy;
     const float2 pattern_br_a = pattern_from.zw;
     const float2 pattern_tl_b = pattern_to.xy;
     const float2 pattern_br_b = pattern_to.zw;
 
-#if defined(HAS_UNIFORM_u_pattern_pixel_ratio)
-    const float pixel_ratio_a = tileProps.pixel_ratio_from;
-    const float pixel_ratio_b = tileProps.pixel_ratio_to;
-#else
-    const float pixel_ratio_a = vertx.pattern_pixel_ratio.x;
-    const float pixel_ratio_b = vertx.pattern_pixel_ratio.x;
-#endif
     const float tileZoomRatio = drawable.tile_ratio;
     const float fromScale = props.from_scale;
     const float toScale = props.to_scale;
 
     const float2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
     const float2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
-#if defined(HAS_UNIFORM_u_arc)
-    const float2 postion = float2(vertx.pos);
-#else
-    const float2 postion = round_corner(float2(vertx.pos), float4(vertx.arc), drawable.corner_distance);
-#endif
-
+",
+                rounded_pos!(),
+                r"
     return {
-        .position       = projectTile(postion, postion, projectionVector[uboIndex]),
-        .v_pos_a        = get_pattern_pos(drawable.pixel_coord_upper, drawable.pixel_coord_lower, fromScale * display_size_a, tileZoomRatio, postion),
-        .v_pos_b        = get_pattern_pos(drawable.pixel_coord_upper, drawable.pixel_coord_lower, toScale * display_size_b, tileZoomRatio, postion),
-#if !defined(HAS_UNIFORM_u_color)
-        .color          = half4(unpack_mix_color(vertx.color, drawable.color_t)),
-#endif
-#if !defined(HAS_UNIFORM_u_pattern_from)
-        .pattern_from   = pattern_from,
-#endif
-#if !defined(HAS_UNIFORM_u_pattern_to)
-        .pattern_to     = pattern_to,
-#endif
-#if !defined(HAS_UNIFORM_u_opacity)
-        .opacity        = half(unpack_mix_float(vertx.opacity, drawable.opacity_t)),
-#endif
+        .position       = projectTile(position + translation, position, projectionVector[uboIndex]),
+        .v_pos_a        = get_pattern_pos(drawable.pixel_coord_upper, drawable.pixel_coord_lower, fromScale * display_size_a, tileZoomRatio, position),
+        .v_pos_b        = get_pattern_pos(drawable.pixel_coord_upper, drawable.pixel_coord_lower, toScale * display_size_b, tileZoomRatio, position),
+",
+                pattern_output_values!(),
+                r"
     };
 }
 
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
     device const FillPatternTilePropsUBO& tileProps = tilePropsVector[uboIndex];
-
-#if defined(HAS_UNIFORM_u_pattern_from)
-    const auto pattern_from   = float4(tileProps.pattern_from);
-#else
-    const auto pattern_from   = float4(in.pattern_from);
-#endif
-
-#if defined(HAS_UNIFORM_u_pattern_to)
-    const auto pattern_to     = float4(tileProps.pattern_to);
-#else
-    const auto pattern_to     = float4(in.pattern_to);
-#endif
-
-#if defined(HAS_UNIFORM_u_opacity)
-    const auto opacity        = props.opacity;
-#else
-    const auto opacity        = in.opacity;
-#endif
-
-#if defined(HAS_UNIFORM_u_color)
-    const auto color          = half4(props.color);
-#else
-    const auto color          = in.color;
-#endif
-
+",
+                pattern_inputs!(),
+                r"
     const float2 pattern_tl_a = pattern_from.xy;
     const float2 pattern_br_a = pattern_from.zw;
     const float2 pattern_tl_b = pattern_to.xy;
@@ -534,65 +611,79 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     }
     return half4(mix(color1, color2, props.fade) * opacity);
 }
-",
-    ),
-    fast_math: true,
-};
+"
+            ),
+            fast_math: true,
+        }
+    };
+}
 
-pub(crate) const FILL: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
-        round_corner!(),
-        r"
+pub(crate) const FILL_PATTERN: MslSource = fill_pattern!(texture);
+
+pub(crate) const FILL_PATTERN_ROW_BUFFER: MslSource = fill_pattern!(buffer);
+
+/// The fill, which reads the rows as `$rows` does.
+macro_rules! fill {
+    ($rows:tt) => {
+        MslSource {
+            vertex_main_function: r"vertexMain",
+            fragment_main_function: r"fragmentMain",
+            source: concat!(
+                round_corner!(),
+                feature_rows!($rows),
+                row_constants!(),
+                r"
 
 struct FragmentStage {
     float4 position [[position, invariant]];
-
-#if !defined(HAS_UNIFORM_u_color)
-    half4 color;
+    // The fill's color and opacity, where each varies by feature: the same
+    // at each of its vertices.
+#if defined(ROW_COLOR)
+    half4 color [[flat]];
 #endif
-#if !defined(HAS_UNIFORM_u_opacity)
-    half opacity;
+#if defined(ROW_OPACITY)
+    half opacity [[flat]];
 #endif
 };
 
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
 
     device const FillDrawableUBO& drawable = drawableVector[uboIndex];
-
-#if defined(HAS_UNIFORM_u_arc)
-    const float2 pos = float2(vertx.pos);
-#else
-    const float2 pos = round_corner(float2(vertx.pos), float4(vertx.arc), drawable.corner_distance);
-#endif
+",
+                load_row!(),
+                rounded_pos!(),
+                r"
     return {
-        .position = projectTile(pos, pos, projectionVector[uboIndex]),
-#if !defined(HAS_UNIFORM_u_color)
-        .color    = half4(unpack_mix_color(vertx.color, drawable.color_t)),
+        .position = projectTile(position + translation, position, projectionVector[uboIndex]),
+#if defined(ROW_COLOR)
+        .color    = half4(unpack_mix_color(row_quad(FEATURE_ROWS_ARG, row, ROW_COLOR), drawable.color_t)),
 #endif
-#if !defined(HAS_UNIFORM_u_opacity)
-        .opacity  = half(unpack_mix_float(vertx.opacity, drawable.opacity_t)),
+#if defined(ROW_OPACITY)
+        .opacity  = half(unpack_mix_float(row_pair(FEATURE_ROWS_ARG, row, ROW_OPACITY), drawable.opacity_t)),
 #endif
     };
 }
 
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
-#if defined(HAS_UNIFORM_u_color)
-    const half4 color = half4(props.color);
-#else
+#if defined(ROW_COLOR)
     const half4 color = in.color;
-#endif
-
-#if defined(HAS_UNIFORM_u_opacity)
-    const half opacity = props.opacity;
 #else
-    const half opacity = in.opacity;
+    const half4 color = half4(props.color);
 #endif
-
+#if defined(ROW_OPACITY)
+    const half opacity = in.opacity;
+#else
+    const half opacity = props.opacity;
+#endif
     return half4(color * opacity);
 }
 "
-    ),
-    fast_math: true,
-};
+            ),
+            fast_math: true,
+        }
+    };
+}
+
+pub(crate) const FILL: MslSource = fill!(texture);
+
+pub(crate) const FILL_ROW_BUFFER: MslSource = fill!(buffer);

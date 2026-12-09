@@ -22,7 +22,7 @@ use parking_lot::Mutex;
 use tracing_subscriber::layer::{Context, SubscriberExt as _};
 use tracing_subscriber::{Layer, Registry};
 
-use super::{FillBucket, FillLayoutVertex};
+use super::{FillBucket, FillRowVertex};
 use crate::layers::tessellator::Tessellator;
 use crate::layers::test_support::{TestFeature, collection, with_resources};
 
@@ -54,10 +54,10 @@ fn data_driven_fill_bucket(fill_color: &serde_json::Value) -> FillBucket {
     feature.properties.insert("c".to_owned(), Value::String("red".to_owned()));
     let canonical = CanonicalTileID::new(0, 0, 0);
     bucket.add_geometry(&polygon, &canonical, &mut Tessellator::default());
-    let length = bucket.vertices.len();
+    let rows = bucket.add_feature_row(0).expect("the feature's row");
     bucket.paint_property_binders.populate(
         &feature,
-        length,
+        rows,
         0,
         &ImagePositions::default(),
         None,
@@ -82,14 +82,16 @@ fn a_fill_bucket_frees_its_cpu_geometry_once_uploaded() {
 
     with_resources(|res| {
         // The bucket's upload moves its data to the context's stores, which
-        // hold it until a draw uploads it.
+        // hold it until a draw uploads it: the vertices with their rows, which
+        // the draws read in place of the vertices, which it frees.
         let mut geometry = BucketGeometry::default();
         upload(&mut bucket, &mut geometry, res);
-        let vertices = bucket_vertices(&geometry, &bucket.vertices).expect("moved");
-        assert!(bucket.vertices.data().is_empty());
+        let vertices = bucket_vertices(&geometry, &bucket.row_vertices).expect("moved");
+        assert!(bucket.vertices.data().is_empty() && bucket.row_vertices.data().is_empty());
         assert_eq!(bucket.vertices.len(), vertex_count);
+        assert_eq!(bucket.row_vertices.len(), vertex_count);
         let stored = res.test_vertex_bytes(&vertices).expect("stored");
-        assert_eq!(stored.len(), vertex_count * size_of::<FillLayoutVertex>());
+        assert_eq!(stored.len(), vertex_count * size_of::<FillRowVertex>());
 
         // A draw's upload writes them to buffers.
         let buffer = res.test_upload_vertices(&vertices).expect("a buffer");
@@ -107,7 +109,7 @@ fn a_fill_bucket_frees_its_cpu_geometry_once_uploaded() {
 
         // A second draw over the same bucket shares the vertices and the
         // buffer without reading the data.
-        let again = bucket_vertices(&geometry, &bucket.vertices).expect("moved");
+        let again = bucket_vertices(&geometry, &bucket.row_vertices).expect("moved");
         assert_eq!(vertices, again);
         let indexes = bucket_indexes(&geometry, &bucket.triangles).expect("moved");
         assert_eq!(indexes, triangles);
@@ -159,10 +161,10 @@ fn world_copies_share_their_buckets_stored_geometry() {
         let mut geometry = BucketGeometry::default();
         bucket.upload(&mut Upload::geometry(&mut geometry, &[&copy_geometry], res));
 
-        assert!(bucket.vertices.is_moved() && bucket.vertices.data().is_empty());
+        assert!(bucket.row_vertices.is_moved() && bucket.row_vertices.data().is_empty());
         assert!(bucket.triangles.is_moved() && bucket.triangles.data().is_empty());
-        let vertices = bucket_vertices(&geometry, &bucket.vertices);
-        assert!(vertices.is_some() && vertices == bucket_vertices(&copy_geometry, &copy.vertices));
+        let vertices = bucket_vertices(&geometry, &bucket.row_vertices);
+        assert!(vertices.is_some() && vertices == bucket_vertices(&copy_geometry, &copy.row_vertices));
         let indexes = bucket_indexes(&geometry, &bucket.triangles);
         assert!(indexes.is_some() && indexes == bucket_indexes(&copy_geometry, &copy.triangles));
         let mut paint = |bucket: &FillBucket, geometry: &BucketGeometry| {

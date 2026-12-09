@@ -26,6 +26,7 @@
 
 use std::fmt::Write as _;
 
+use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::shaders::block::{Block, Member, MemberType, UniformBlock};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 pub(crate) use mln_gfx::shaders::program::Stage;
@@ -231,8 +232,21 @@ fn declare_member(out: &mut String, declarations: &GlslEsDeclarations, block: &B
 }
 
 /// The GLSL type that reads `program`'s `attribute`: floats, as many as its
-/// format has, or two of a property of one.
+/// format has, or two of a property of one; or the integers of a 32-bit
+/// integer format.
 fn input_type(program: &Program, attribute: &Attribute) -> &'static str {
+    use AttributeDataType::{Int, Int2, Int3, Int4, UInt, UInt2, UInt3, UInt4};
+    match attribute.format {
+        Int => return "int",
+        Int2 => return "ivec2",
+        Int3 => return "ivec3",
+        Int4 => return "ivec4",
+        UInt => return "uint",
+        UInt2 => return "uvec2",
+        UInt3 => return "uvec3",
+        UInt4 => return "uvec4",
+        _ => {}
+    }
     let format = attribute_format(attribute.format);
     match format.components {
         1 if program.is_property(attribute) => "vec2",

@@ -291,7 +291,7 @@ impl RenderOrchestrator {
                 }
             }
         }
-        let constants_mask_changed = self.evaluate_layers(&layer_changes, render_layers_remade, &mut clock);
+        self.evaluate_layers(&layer_changes, render_layers_remade, &mut clock);
         self.apply_source_diff(&source_diff, update_parameters);
 
         // A still image fails at the first resource error, and nothing
@@ -321,14 +321,7 @@ impl RenderOrchestrator {
         let (store, render_sources) = (&self.tile_store, &self.render_sources);
         let dem = |id: &str| store.source(render_sources.get(id)?.tiles()?);
         frame.terrain = self.terrain.update(update_parameters, dem).is_some();
-        let will_render = self.update_sources(
-            update_parameters,
-            &layers,
-            &layer_changes,
-            &constants_mask_changed,
-            &clock,
-            &mut frame,
-        );
+        let will_render = self.update_sources(update_parameters, &layers, &layer_changes, &clock, &mut frame);
         if new_still {
             self.tile_store.retry_active_layer_resources();
         }

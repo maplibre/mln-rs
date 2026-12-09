@@ -121,6 +121,13 @@ pub trait ErasedEvaluatedLayer: Any + Send + Sync {
     /// paint properties still call to `refs`.
     fn collect_evaluated_host_function_refs(&self, _refs: &mut VecSet<String>) {}
 
+    /// The evaluated paint values, which a bucket's binders of the type's
+    /// downcast to mix their transitions
+    /// ([`PaintBinders::step_transition`](crate::layer::binders::PaintBinders::step_transition)).
+    fn paint(&self) -> &dyn Any {
+        &()
+    }
+
     /// Writes the values for their type's [`ErasedLayerType::read_evaluated`].
     fn write(&self, w: &mut Writer<'_>);
 }
@@ -140,6 +147,10 @@ impl<T: StyleLayerType> ErasedEvaluatedLayer for EvaluatedLayer<T> {
 
     fn constants_mask(&self) -> u64 {
         T::PaintProperties::constants_mask(&self.paint)
+    }
+
+    fn paint(&self) -> &dyn Any {
+        &self.paint
     }
 
     fn evaluated_dependencies(&self) -> Dependency {

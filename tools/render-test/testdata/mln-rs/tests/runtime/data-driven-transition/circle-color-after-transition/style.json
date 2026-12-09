@@ -1,0 +1,109 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 96,
+      "height": 48,
+      "operations": [
+        [
+          "wait"
+        ],
+        [
+          "setPaintProperty",
+          "circles",
+          "circle-color",
+          [
+            "get",
+            "color"
+          ]
+        ],
+        [
+          "wait",
+          1500
+        ]
+      ],
+      "description": "Circles show their own colors once the 1000 ms transition to them has ended."
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 15,
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "id": 1,
+            "properties": {
+              "color": "#0000ff",
+              "other": "#00ff00"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                -0.0006,
+                0
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "id": 2,
+            "properties": {
+              "color": "#00ff00",
+              "other": "#ffff00"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                0.0,
+                0
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "id": 3,
+            "properties": {
+              "color": "#ffff00",
+              "other": "#0000ff"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                0.0006,
+                0
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "circles",
+      "type": "circle",
+      "source": "geojson",
+      "paint": {
+        "circle-radius": 10,
+        "circle-color": "#ff0000",
+        "circle-color-transition": {
+          "duration": 1000
+        }
+      }
+    }
+  ]
+}

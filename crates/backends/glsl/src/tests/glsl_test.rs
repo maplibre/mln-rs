@@ -134,7 +134,11 @@ fn buffers(program: &Program) -> Vec<(Buffer, usize)> {
                 BufferKind::Storage { .. } => Buffer::LayerStorage(buffer.id),
                 BufferKind::Vertices(_) => Buffer::DrawableVertex(buffer.id),
             };
-            let size = buffer.stride().or(buffer.block().map(|block| block.size)).unwrap_or(size_of::<u32>());
+            let word = match buffer.kind {
+                BufferKind::Vertices(word) => word.size(),
+                _ => size_of::<u32>(),
+            };
+            let size = buffer.stride().or(buffer.block().map(|block| block.size)).unwrap_or(word);
             (at, size)
         })
         .collect()
@@ -351,7 +355,7 @@ fn every_stage_reads_what_it_declares() {
 // binds is declared by a stage.
 #[test]
 fn buffers_are_the_renderers() {
-    assert_eq!(size_of::<ProjectionUBO>(), 208);
+    assert_eq!(size_of::<ProjectionUBO>(), 224);
     assert_eq!(size_of::<GlobalPaintParamsUBO>(), 48);
 
     let mut failures = Vec::new();
@@ -404,6 +408,7 @@ fn input_type(data_type: AttributeDataType) -> (ScalarKind, u32) {
         AttributeDataType::Byte2 | AttributeDataType::Short2 => (ScalarKind::Sint, 2),
         AttributeDataType::Short4 => (ScalarKind::Sint, 4),
         AttributeDataType::UShort2 => (ScalarKind::Uint, 2),
+        AttributeDataType::UInt => (ScalarKind::Uint, 1),
         AttributeDataType::UByte4 | AttributeDataType::UShort4 => (ScalarKind::Uint, 4),
         AttributeDataType::Float => (ScalarKind::Float, 1),
         AttributeDataType::Float2 => (ScalarKind::Float, 2),
@@ -464,7 +469,8 @@ fn stage_outputs(module: &Module) -> BTreeMap<u32, Varying> {
 // attributes, at their locations (`Program::location`) and in the types
 // that read their formats, or, for a property's attribute, which may come as
 // one value instead of two, in types of as many components or more. With a
-// property as a uniform, the stage reads a subset of them.
+// property as a uniform, the stage reads a subset of them; an attribute of a
+// variant define, only with the define.
 #[test]
 fn vertex_inputs_are_the_programs_attributes() {
     let mut failures = Vec::new();
@@ -477,8 +483,11 @@ fn vertex_inputs_are_the_programs_attributes() {
         let locations: BTreeSet<u32> = program.locations().map(|(location, ..)| location as u32).collect();
         assert_eq!(locations.len(), program.locations().count(), "{}: attribute locations repeat", program.name);
         for variant in variants(program, projection_variants(program), true) {
-            let unread =
-                |attribute: &Attribute| attribute.variants == Variants::Standing && !variant.projection.stands();
+            let unread = |attribute: &Attribute| match attribute.variants {
+                Variants::Standing => !variant.projection.stands(),
+                Variants::Defined(define) => !variant.defines.contains(&format!("#define {define}\n")),
+                Variants::All | Variants::PerVertex => false,
+            };
             let table: BTreeMap<u32, &Attribute> = program
                 .locations()
                 .filter(|&(_, _, attribute)| !unread(attribute))
@@ -508,7 +517,7 @@ fn a_walls_next_outline_vertex_has_the_formats_of_its_outline_vertex() {
     let instanced: Vec<_> = programs()
         .filter(|(program, _)| program.name.starts_with("FillExtrusion") && !program.instance_attributes.is_empty())
         .collect();
-    assert_eq!(instanced.len(), 2);
+    assert_eq!(instanced.len(), 4);
     for (program, _) in instanced {
         let format = |name: &str| {
             let mut found = program.instance_attributes.iter().filter(|attr| attr.name == name);
@@ -619,15 +628,14 @@ fn bindings_follow_from_the_packed_ids() {
     // The pulled shaders' vertex buffers, from drawableUBOStartId + 5.
     assert_eq!(DRAWABLE_UNIFORM_COUNT, 5);
     assert_eq!(drawable_vertex_binding(FILL_EXTRUSION_PULLED.buffer_id("wallVertices")), Some(5));
-    assert_eq!(drawable_vertex_binding(FILL_EXTRUSION_PULLED.buffer_id("wallPaint")), Some(6));
+    assert_eq!(drawable_vertex_binding(FILL_EXTRUSION_PULLED.buffer_id("featureRows")), Some(6));
     assert_eq!(drawable_vertex_binding(FILL_OUTLINE_PULLED.buffer_id("outlineVertices")), Some(5));
     assert_eq!(drawable_vertex_binding(FILL_OUTLINE_PULLED.buffer_id("outlineEnds")), Some(6));
-    assert_eq!(drawable_vertex_binding(FILL_OUTLINE_PULLED.buffer_id("outlinePaint")), Some(7));
 
     // samplerBindingStartId.
-    assert_eq!(IMAGE_SAMPLER_START, 3);
+    assert_eq!(IMAGE_SAMPLER_START, 4);
     assert_eq!(image_texture_binding(TextureSlot::default()), 0);
-    assert_eq!(image_sampler_binding(TextureSlot::default()), 3);
+    assert_eq!(image_sampler_binding(TextureSlot::default()), 4);
 
     // Inverse (set, binding) -> Resource round-trip for every valid slot.
     for id in ids(0..GLOBAL_UNIFORM_COUNT) {
@@ -691,11 +699,17 @@ fn the_programs_fit_a_shader() {
         let instanced = matches!(
             program.name,
             "CircleGridShader"
+                | "CircleGridRowBufferShader"
                 | "HeatmapGridShader"
+                | "HeatmapGridRowBufferShader"
                 | "FillExtrusionInstancedShader"
+                | "FillExtrusionInstancedRowBufferShader"
                 | "FillExtrusionPatternInstancedShader"
+                | "FillExtrusionPatternInstancedRowBufferShader"
                 | "FillOutlineInstancedShader"
+                | "FillOutlineInstancedRowBufferShader"
                 | "FillOutlinePatternInstancedShader"
+                | "FillOutlinePatternInstancedRowBufferShader"
         );
         assert_eq!(!program.instance_attributes.is_empty(), instanced, "{}", program.name);
     }

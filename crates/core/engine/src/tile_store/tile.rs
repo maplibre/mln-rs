@@ -197,12 +197,17 @@ impl Tile {
         }
     }
 
-    /// Returns whether the tile draws the layer.
+    /// Gives the tile's contents a layer's new values, which its buckets
+    /// write again from its data at `place` where they changed
+    /// ([`Contents::layer_properties_updated`]).
     pub(crate) fn layer_properties_updated(
         &mut self,
         layer_properties: &Arc<dyn crate::layer::layer_type::ErasedEvaluatedLayer>,
-    ) -> bool {
-        self.shown.as_mut().is_some_and(|shown| shown.contents.layer_properties_updated(layer_properties))
+        place: Option<&crate::tile_store::contents::RepaintPlace<'_>>,
+    ) -> crate::tile_store::contents::LayerUpdate {
+        self.shown
+            .as_mut()
+            .map_or_else(Default::default, |shown| shown.contents.layer_properties_updated(layer_properties, place))
     }
 
     pub(crate) fn dump_debug_logs(&self, kind: SourceKind) {

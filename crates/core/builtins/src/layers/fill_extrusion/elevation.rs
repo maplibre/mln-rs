@@ -151,11 +151,11 @@ impl ElevationColors {
     }
 
     /// Adds the colors of `feature`, whose extrusion is `top` meters high,
-    /// for its vertices `vertices` of `buffer`, with `inputs`.
+    /// for its rows `rows` of `buffer`, with `inputs`.
     fn add_feature(
         &mut self,
         buffer: &mut InterleavedVertexBuffer,
-        vertices: Range<usize>,
+        rows: Range<usize>,
         feature: &dyn GeometryTileFeature,
         top: f32,
         inputs: &EvaluationContext<'_>,
@@ -193,7 +193,7 @@ impl ElevationColors {
             self.shared.insert(key, run);
         }
         let value = [run.start as f32, run.steps as f32];
-        buffer.fill(vertices, offset, bytemuck::cast_slice(&value));
+        buffer.fill(rows, offset, bytemuck::cast_slice(&value));
     }
 
     /// The texture of the runs, for draws of the variants that color by
@@ -294,9 +294,16 @@ pub(crate) enum FillExtrusionColorBinder {
 }
 
 impl FillExtrusionColorBinder {
-    /// The binder of `value`, of a tile at `zoom`.
+    /// The binder of `value`, of a tile at `zoom`. Colors by elevation
+    /// don't transition: they take the value a transition goes to.
     pub(crate) fn create(value: &Evaluated<Color>, zoom: f32) -> Self {
         match value {
+            Evaluated::Transition(transition)
+                if (transition.from.dependencies() | transition.to.dependencies())
+                    .intersects(Dependency::ELEVATION) =>
+            {
+                Self::create(&transition.to, zoom)
+            }
             Evaluated::PerFeature { expression, default } if expression.expression().has(Dependency::ELEVATION) => {
                 FillExtrusionColorBinder::Elevation(ElevationColors::new(expression.clone(), *default, zoom))
             }
@@ -328,11 +335,39 @@ impl FillExtrusionColorBinder {
 }
 
 impl PaintPropertyBinderBase for FillExtrusionColorBinder {
+    fn holds(&self, value: &dyn std::any::Any) -> bool {
+        let Some(value) = value.downcast_ref::<Evaluated<Color>>() else {
+            return false;
+        };
+        match self {
+            // A color that comes to read the elevation is laid out by it.
+            FillExtrusionColorBinder::Plain(binder) => {
+                !value.dependencies().intersects(Dependency::ELEVATION) && binder.holds_value(value)
+            }
+            FillExtrusionColorBinder::Elevation(colors) => {
+                let value = match value {
+                    Evaluated::Transition(transition) => &transition.to,
+                    value => value,
+                };
+                matches!(value, Evaluated::PerFeature { expression, .. } if *expression == colors.expression)
+            }
+        }
+    }
+
+    /// Colors by elevation are laid out up to each extrusion's height.
+    fn repopulates(&self) -> bool {
+        matches!(self, FillExtrusionColorBinder::Plain(_))
+    }
+
     fn set_interleaved(&mut self, buffer: &mut InterleavedVertexBuffer) {
         match self {
             FillExtrusionColorBinder::Plain(binder) => binder.set_interleaved(buffer),
             FillExtrusionColorBinder::Elevation(colors) => {
-                let offset = buffer.extend_vertex_format(2 * size_of::<f32>(), align_of::<f32>());
+                // A run in the first two of a color's four words, which
+                // start a texel of a row (`mln_engine::draw::rows`), so that
+                // the shaders read it as they read a color.
+                let size = 4 * size_of::<f32>();
+                let offset = buffer.extend_vertex_format(size, size);
                 if colors.vertex_data == InterleavedVertexData::Uninitialized {
                     colors.vertex_data = InterleavedVertexData::Interleaved { offset };
                 }
@@ -387,6 +422,66 @@ impl PaintPropertyBinderBase for FillExtrusionColorBinder {
         }
     }
 
+    fn is_transitioning(&self) -> bool {
+        matches!(self, FillExtrusionColorBinder::Plain(binder) if binder.is_transitioning())
+    }
+
+    fn has_prior_values(&self) -> bool {
+        matches!(self, FillExtrusionColorBinder::Plain(binder) if binder.has_prior_values())
+    }
+
+    fn has_earlier_values(&self) -> bool {
+        matches!(self, FillExtrusionColorBinder::Plain(binder) if binder.has_earlier_values())
+    }
+
+    fn populate_prior(
+        &mut self,
+        prior: &mut InterleavedVertexBuffer,
+        feature: &dyn GeometryTileFeature,
+        length: usize,
+        index: usize,
+        canonical: &CanonicalTileID,
+        world: &WorldMapping,
+        formatted_section: &Value,
+        earlier: bool,
+    ) {
+        if let FillExtrusionColorBinder::Plain(binder) = self {
+            binder.populate_prior(prior, feature, length, index, canonical, world, formatted_section, earlier);
+        }
+    }
+
+    fn update_prior_vectors(
+        &mut self,
+        prior: &mut InterleavedVertexBuffer,
+        states: &mln_engine::layer::bucket::FeatureStates,
+        layer: &TileLayer<'_>,
+        earlier: bool,
+    ) {
+        if let FillExtrusionColorBinder::Plain(binder) = self {
+            binder.update_prior_vectors(prior, states, layer, earlier);
+        }
+    }
+
+    fn mix_transition(
+        &self,
+        shown: &mut InterleavedVertexBuffer,
+        prior: Option<&InterleavedVertexBuffer>,
+        earlier: Option<&InterleavedVertexBuffer>,
+        target: &InterleavedVertexBuffer,
+        value: &dyn std::any::Any,
+    ) -> bool {
+        match self {
+            FillExtrusionColorBinder::Plain(binder) => binder.mix_transition(shown, prior, earlier, target, value),
+            FillExtrusionColorBinder::Elevation(_) => false,
+        }
+    }
+
+    fn end_transition(&mut self) {
+        if let FillExtrusionColorBinder::Plain(binder) = self {
+            binder.end_transition();
+        }
+    }
+
     fn binder_vertex_count(&self, buffer: &InterleavedVertexBuffer) -> usize {
         match self {
             FillExtrusionColorBinder::Plain(binder) => binder.binder_vertex_count(buffer),
@@ -400,7 +495,7 @@ impl PaintPropertyBinderBase for FillExtrusionColorBinder {
         }
     }
 
-    /// A plain binder's attribute, or the colors' run of each vertex: where
+    /// A plain binder's attribute, or the colors' run of each feature: where
     /// it starts and its steps.
     fn attribute(&self, buffer: &InterleavedVertexBuffer, index: usize) -> Option<(AttributeDataType, u32)> {
         match self {
@@ -412,14 +507,14 @@ impl PaintPropertyBinderBase for FillExtrusionColorBinder {
     }
 }
 
-/// Adds the colors by elevation of `feature`, whose extrusions are its
-/// bucket's vertices `vertices`, for each of the layers of `cx` whose color
-/// reads the elevation.
+/// Adds the colors by elevation of `feature`, whose values are its bucket's
+/// rows `rows`, for each of the layers of `cx` whose color reads the
+/// elevation.
 pub(crate) fn add_elevation_colors<'a>(
     binders: impl Iterator<Item = (&'a str, &'a mut super::bucket::FillExtrusionBinders)>,
     cx: &BuildCx<'_, FillExtrusion>,
     feature: &dyn GeometryTileFeature,
-    vertices: Range<usize>,
+    rows: Range<usize>,
 ) {
     let layers = cx.layers_by_id();
     let global_state = cx.global_state().map(|state| &**state);
@@ -431,6 +526,6 @@ pub(crate) fn add_elevation_colors<'a>(
         let FillExtrusionColorBinder::Elevation(colors) = &mut binders.fill_extrusion_color else { continue };
         let Some(layer) = layers.get(id) else { continue };
         let top = top(layer, feature, colors.zoom, &inputs);
-        colors.add_feature(&mut binders.interleaved_vertex_buffer, vertices.clone(), feature, top, &inputs);
+        colors.add_feature(&mut binders.interleaved_vertex_buffer, rows.clone(), feature, top, &inputs);
     }
 }

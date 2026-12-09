@@ -237,6 +237,8 @@ fn to_projection_ubo(u: &ProjectionUbo) -> ProjectionUBO {
         translate: u.translate,
         anchor: u.anchor,
         anchor_angles: u.anchor_angles,
+        // Plugin layers' features have no translation of their own.
+        translate_matrix: [0.0; 4],
     }
 }
 

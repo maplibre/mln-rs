@@ -1,7 +1,8 @@
 //! The GLSL (for Vulkan, D3D12, OpenGL, and OpenGL ES) of the circles'
-//! program.
+//! programs.
 
 use mln_engine::draw::ground::glsl::ground_visibility;
+use mln_engine::draw::rows::glsl::feature_rows;
 use mln_gfx::shaders::block::UniformBlock;
 use mln_gfx::shaders::source::Precision::{Low, Medium};
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
@@ -19,74 +20,152 @@ const CIRCLE_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
         (CircleEvaluatedPropsUBO::BLOCK, Medium, &["radius", "stroke_width"]),
         (CircleEvaluatedPropsUBO::BLOCK, Low, &["blur", "opacity", "stroke_opacity"]),
     ],
-    attributes: &[(Medium, &["radius", "stroke_width"]), (Low, &["blur", "opacity", "stroke_opacity"])],
-    highp_samplers: &["ground_depth"],
+    attributes: &[],
+    highp_samplers: &["ground_depth", "feature_rows"],
 };
 
-macro_rules! circle_vertex {
-    ($extrude:literal) => {
+/// The row's layout, which a draw bakes into its pipeline: how many quads a
+/// row has, and where each property's values are in it, the key's
+/// `ROW_<NAME>`, as `<NAME>_OFFSET`, or `NOT_IN_ROW` where the property takes
+/// the layer's value. The draw's key sets the `ROW_<NAME>` of its layout
+/// (`layer::circle_rows`), which the stages test for whether the
+/// property varies by feature.
+macro_rules! row_constants {
+    () => {
+        r"
+#ifndef ROW_QUADS
+#define ROW_QUADS 1u
+#endif
+#ifdef ROW_COLOR
+#define COLOR_OFFSET ROW_COLOR
+#else
+#define COLOR_OFFSET 0xffffffffu
+#endif
+#ifdef ROW_RADIUS
+#define RADIUS_OFFSET ROW_RADIUS
+#else
+#define RADIUS_OFFSET 0xffffffffu
+#endif
+#ifdef ROW_BLUR
+#define BLUR_OFFSET ROW_BLUR
+#else
+#define BLUR_OFFSET 0xffffffffu
+#endif
+#ifdef ROW_OPACITY
+#define OPACITY_OFFSET ROW_OPACITY
+#else
+#define OPACITY_OFFSET 0xffffffffu
+#endif
+#ifdef ROW_STROKE_COLOR
+#define STROKE_COLOR_OFFSET ROW_STROKE_COLOR
+#else
+#define STROKE_COLOR_OFFSET 0xffffffffu
+#endif
+#ifdef ROW_STROKE_WIDTH
+#define STROKE_WIDTH_OFFSET ROW_STROKE_WIDTH
+#else
+#define STROKE_WIDTH_OFFSET 0xffffffffu
+#endif
+#ifdef ROW_STROKE_OPACITY
+#define STROKE_OPACITY_OFFSET ROW_STROKE_OPACITY
+#else
+#define STROKE_OPACITY_OFFSET 0xffffffffu
+#endif
+"
+    };
+}
+
+/// The vertex stage, which reads the rows as `$rows` does and finds the
+/// corner's extrusion with `$extrude`.
+macro_rules! vertex {
+    ($rows:tt, $extrude:literal) => {
         concat!(
             ground_visibility!(),
-            r"
+            r#"
 
+// Where a stroke starts in a circle without one: farther out than any
+// fragment, so none is in it.
+#define STROKELESS 1e4
+
+"#,
+            feature_rows!($rows),
+            row_constants!(),
+            r#"
+
+// The corner's extrusion.
 MLN_LOC(0) out mediump vec2 v_extrude;
-MLN_LOC(1) out lowp float v_antialiasblur;
-
-#if !defined(HAS_UNIFORM_u_color)
-MLN_LOC(2) out highp vec4 v_color;
+// The values of the properties that vary by feature, the same at each of
+// the circle's corners: its color times its opacity, or only the opacity
+// where only it varies; likewise its stroke's; its blur, negated, or the
+// antialiasing's where that is more; and where its stroke starts, as a
+// fraction of its whole radius, or only the stroke's width where only it
+// varies.
+#if defined(ROW_COLOR)
+MLN_LOC(1) flat out highp vec4 v_color;
+#elif defined(ROW_OPACITY)
+MLN_LOC(1) flat out lowp float v_opacity;
 #endif
-
-#if !defined(HAS_UNIFORM_u_radius)
-MLN_LOC(3) out mediump float v_radius;
+#if defined(ROW_STROKE_COLOR)
+MLN_LOC(2) flat out highp vec4 v_stroke_color;
+#elif defined(ROW_STROKE_OPACITY)
+MLN_LOC(2) flat out lowp float v_stroke_opacity;
 #endif
-
-#if !defined(HAS_UNIFORM_u_blur)
-MLN_LOC(4) out lowp float v_blur;
+#ifdef ROW_BLUR
+MLN_LOC(3) flat out lowp float v_antialiased_blur;
+#else
+// A blur of about a pixel at least, which antialiases the circle's edge.
+MLN_LOC(3) out lowp float v_antialiasblur;
 #endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(5) out lowp float v_opacity;
-#endif
-
-#if !defined(HAS_UNIFORM_u_stroke_color)
-MLN_LOC(6) out highp vec4 v_stroke_color;
-#endif
-
-#if !defined(HAS_UNIFORM_u_stroke_width)
-MLN_LOC(7) out mediump float v_stroke_width;
-#endif
-
-#if !defined(HAS_UNIFORM_u_stroke_opacity)
-MLN_LOC(8) out lowp float v_stroke_opacity;
+#if defined(ROW_RADIUS)
+MLN_LOC(4) flat out mediump float v_stroke_start;
+#elif defined(ROW_STROKE_WIDTH)
+MLN_LOC(4) flat out mediump float v_stroke_width;
 #endif
 
 #ifdef TERRAIN
 // How much of the circle the ground in front of its center leaves.
-MLN_LOC(9) out highp float v_visibility;
+MLN_LOC(5) out highp float v_visibility;
 #endif
 
 void main() {
-#if defined(HAS_UNIFORM_u_radius)
-    mediump float radius = props.radius;
+#if defined(ROW_INLINE)
+    Row row = Row(0u, MLN_ELEM(drawableVector).inline_row[0], MLN_ELEM(drawableVector).inline_row[1]);
+#elif defined(FEATURE_ROWS)
+    Row row = load_row(a_feature, ROW_QUADS);
 #else
-    mediump float radius = unpack_mix_float(a_radius, MLN_ELEM(drawableVector).radius_t);
+    highp uint row = 0u;
 #endif
-
-#if defined(HAS_UNIFORM_u_stroke_width)
-    mediump float stroke_width = props.stroke_width;
-#else
-    mediump float stroke_width = unpack_mix_float(a_stroke_width, MLN_ELEM(drawableVector).stroke_width_t);
-#endif
+    highp vec4 color = paint_color(props.color, row, COLOR_OFFSET,
+                                   MLN_ELEM(drawableVector).color_t);
+    mediump float radius = paint_float(props.radius, row, RADIUS_OFFSET,
+                                       MLN_ELEM(drawableVector).radius_t);
+    lowp float blur = paint_float(props.blur, row, BLUR_OFFSET,
+                                  MLN_ELEM(drawableVector).blur_t);
+    lowp float opacity = paint_float(props.opacity, row, OPACITY_OFFSET,
+                                     MLN_ELEM(drawableVector).opacity_t);
+    highp vec4 stroke_color = paint_color(props.stroke_color, row, STROKE_COLOR_OFFSET,
+                                          MLN_ELEM(drawableVector).stroke_color_t);
+    mediump float stroke_width = paint_float(props.stroke_width, row, STROKE_WIDTH_OFFSET,
+                                             MLN_ELEM(drawableVector).stroke_width_t);
+    lowp float stroke_opacity = paint_float(props.stroke_opacity, row,
+                                            STROKE_OPACITY_OFFSET,
+                                            MLN_ELEM(drawableVector).stroke_opacity_t);
 
     vec2 pos = vec2(a_pos);
-",
+"#,
             $extrude,
-            r"
+            r#"
     vec2 scaled_extrude = extrude * MLN_ELEM(drawableVector).extrude_scale;
 
     // multiply a_pos by 0.5, since we had it * 2 in order to sneak in extrusion data
     vec2 circle_center = floor(pos * 0.5);
-
+#ifdef ROW_TRANSLATE
+    // The feature's own translation, in pixels, to tile units.
+    highp vec4 translate = paint_quad(vec4(0.0), row, ROW_TRANSLATE);
+    highp vec4 translate_matrix = MLN_PROJECTION.translate_matrix;
+    circle_center += mat2(translate_matrix.xy, translate_matrix.zw) *
+                     mix(translate.xy, translate.zw, MLN_ELEM(drawableVector).translate_t);
+#endif
     // Over terrain, the circle stands on the ground under its center.
 #ifdef TERRAIN
     highp float ele = a_ground_height;
@@ -156,124 +235,98 @@ void main() {
     // This is a minimum blur distance that serves as a faux-antialiasing for
     // the circle. since blur is a ratio of the circle's size and the intent is
     // to keep the blur at roughly 1px, the two are inversely related.
-    v_antialiasblur = 1.0 / DEVICE_PIXEL_RATIO / (radius + stroke_width);
+    lowp float antialiasblur = 1.0 / DEVICE_PIXEL_RATIO / (radius + stroke_width);
 
     v_extrude = extrude;
-
-#if !defined(HAS_UNIFORM_u_color)
-    v_color = unpack_mix_color(a_color, MLN_ELEM(drawableVector).color_t);
+#if defined(ROW_COLOR)
+    v_color = color * opacity;
+#elif defined(ROW_OPACITY)
+    v_opacity = opacity;
 #endif
-
-#if !defined(HAS_UNIFORM_u_radius)
-    v_radius = radius;
+#if defined(ROW_STROKE_COLOR)
+    v_stroke_color = stroke_color * stroke_opacity;
+#elif defined(ROW_STROKE_OPACITY)
+    v_stroke_opacity = stroke_opacity;
 #endif
-
-#if !defined(HAS_UNIFORM_u_blur)
-    v_blur = unpack_mix_float(a_blur, MLN_ELEM(drawableVector).blur_t);
+#ifdef ROW_BLUR
+    v_antialiased_blur = -max(blur, antialiasblur);
+#else
+    v_antialiasblur = antialiasblur;
 #endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-    v_opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
-#endif
-
-#if !defined(HAS_UNIFORM_u_stroke_color)
-    v_stroke_color = unpack_mix_color(a_stroke_color, MLN_ELEM(drawableVector).stroke_color_t);
-#endif
-
-#if !defined(HAS_UNIFORM_u_stroke_width)
+#if defined(ROW_RADIUS)
+    v_stroke_start = stroke_width < 0.01 ? STROKELESS : radius / (radius + stroke_width);
+#elif defined(ROW_STROKE_WIDTH)
     v_stroke_width = stroke_width;
 #endif
-
-#if !defined(HAS_UNIFORM_u_stroke_opacity)
-    v_stroke_opacity = unpack_mix_float(a_stroke_opacity, MLN_ELEM(drawableVector).stroke_opacity_t);
-#endif
 }
-",
+"#
         )
     };
 }
 
-const CIRCLE_FRAGMENT: &str = r"
+const FRAGMENT: &str = r"
+#define STROKELESS 1e4
 
 MLN_LOC(0) in mediump vec2 v_extrude;
-MLN_LOC(1) in lowp float v_antialiasblur;
-
-#if !defined(HAS_UNIFORM_u_color)
-MLN_LOC(2) in highp vec4 v_color;
+#if defined(ROW_COLOR)
+MLN_LOC(1) flat in highp vec4 v_color;
+#elif defined(ROW_OPACITY)
+MLN_LOC(1) flat in lowp float v_opacity;
 #endif
-
-#if !defined(HAS_UNIFORM_u_radius)
-MLN_LOC(3) in mediump float v_radius;
+#if defined(ROW_STROKE_COLOR)
+MLN_LOC(2) flat in highp vec4 v_stroke_color;
+#elif defined(ROW_STROKE_OPACITY)
+MLN_LOC(2) flat in lowp float v_stroke_opacity;
 #endif
-
-#if !defined(HAS_UNIFORM_u_blur)
-MLN_LOC(4) in lowp float v_blur;
+#ifdef ROW_BLUR
+MLN_LOC(3) flat in lowp float v_antialiased_blur;
+#else
+MLN_LOC(3) in lowp float v_antialiasblur;
 #endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(5) in lowp float v_opacity;
-#endif
-
-#if !defined(HAS_UNIFORM_u_stroke_color)
-MLN_LOC(6) in highp vec4 v_stroke_color;
-#endif
-
-#if !defined(HAS_UNIFORM_u_stroke_width)
-MLN_LOC(7) in mediump float v_stroke_width;
-#endif
-
-#if !defined(HAS_UNIFORM_u_stroke_opacity)
-MLN_LOC(8) in lowp float v_stroke_opacity;
+#if defined(ROW_RADIUS)
+MLN_LOC(4) flat in mediump float v_stroke_start;
+#elif defined(ROW_STROKE_WIDTH)
+MLN_LOC(4) flat in mediump float v_stroke_width;
 #endif
 
 #ifdef TERRAIN
-MLN_LOC(9) in highp float v_visibility;
+MLN_LOC(5) in highp float v_visibility;
 #endif
 
 void main() {
-#if defined(HAS_UNIFORM_u_color)
-    highp vec4 color = props.color;
-#else
+#if defined(ROW_COLOR)
     highp vec4 color = v_color;
-#endif
-#if defined(HAS_UNIFORM_u_radius)
-    mediump float radius = props.radius;
+#elif defined(ROW_OPACITY)
+    highp vec4 color = props.color * v_opacity;
 #else
-    mediump float radius = v_radius;
+    highp vec4 color = props.color * props.opacity;
 #endif
-#if defined(HAS_UNIFORM_u_blur)
-    lowp float blur = props.blur;
-#else
-    lowp float blur = v_blur;
-#endif
-#if defined(HAS_UNIFORM_u_opacity)
-    lowp float opacity = props.opacity;
-#else
-    lowp float opacity = v_opacity;
-#endif
-#if defined(HAS_UNIFORM_u_stroke_color)
-    highp vec4 stroke_color = props.stroke_color;
-#else
+#if defined(ROW_STROKE_COLOR)
     highp vec4 stroke_color = v_stroke_color;
-#endif
-#if defined(HAS_UNIFORM_u_stroke_width)
-    mediump float stroke_width = props.stroke_width;
+#elif defined(ROW_STROKE_OPACITY)
+    highp vec4 stroke_color = props.stroke_color * v_stroke_opacity;
 #else
-    mediump float stroke_width = v_stroke_width;
+    highp vec4 stroke_color = props.stroke_color * props.stroke_opacity;
 #endif
-#if defined(HAS_UNIFORM_u_stroke_opacity)
-    lowp float stroke_opacity = props.stroke_opacity;
+#ifdef ROW_BLUR
+    lowp float antialiased_blur = v_antialiased_blur;
 #else
-    lowp float stroke_opacity = v_stroke_opacity;
+    lowp float antialiased_blur = -max(props.blur, v_antialiasblur);
 #endif
-
+#if defined(ROW_RADIUS)
+    mediump float stroke_start = v_stroke_start;
+#elif defined(ROW_STROKE_WIDTH)
+    mediump float stroke_start =
+        v_stroke_width < 0.01 ? STROKELESS : props.radius / (props.radius + v_stroke_width);
+#else
+    mediump float stroke_start =
+        props.stroke_width < 0.01 ? STROKELESS : props.radius / (props.radius + props.stroke_width);
+#endif
     float extrude_length = length(v_extrude);
-    float antialiased_blur = -max(blur, v_antialiasblur);
     float opacity_t = smoothstep(0.0, antialiased_blur, extrude_length - 1.0);
-    float color_t = (stroke_width < 0.01) ? 0.0 :
-        smoothstep(antialiased_blur, 0.0, extrude_length - radius / (radius + stroke_width));
+    float color_t = smoothstep(antialiased_blur, 0.0, extrude_length - stroke_start);
 
-    fragColor = opacity_t * mix(color * opacity, stroke_color * stroke_opacity, color_t);
+    fragColor = opacity_t * mix(color, stroke_color, color_t);
 #ifdef TERRAIN
     fragColor *= v_visibility;
 #endif
@@ -281,11 +334,17 @@ void main() {
 ";
 
 pub(crate) const CIRCLE: GlslSource =
-    GlslSource { vertex: circle_vertex!("    vec2 extrude = mod(pos, 2.0) * 2.0 - 1.0;"), fragment: CIRCLE_FRAGMENT };
+    GlslSource { vertex: vertex!(texture, "    vec2 extrude = mod(pos, 2.0) * 2.0 - 1.0;"), fragment: FRAGMENT };
 
 pub(crate) const CIRCLE_ES: GlslEsSource = CIRCLE.es(&CIRCLE_DECLARATIONS);
 
+pub(crate) const CIRCLE_ROW_BUFFER: GlslSource =
+    GlslSource { vertex: vertex!(buffer, "    vec2 extrude = mod(pos, 2.0) * 2.0 - 1.0;"), fragment: FRAGMENT };
+
 pub(crate) const CIRCLE_GRID: GlslSource =
-    GlslSource { vertex: circle_vertex!("    vec2 extrude = a_extrude;"), fragment: CIRCLE_FRAGMENT };
+    GlslSource { vertex: vertex!(texture, "    vec2 extrude = a_extrude;"), fragment: FRAGMENT };
 
 pub(crate) const CIRCLE_GRID_ES: GlslEsSource = CIRCLE_GRID.es(&CIRCLE_DECLARATIONS);
+
+pub(crate) const CIRCLE_GRID_ROW_BUFFER: GlslSource =
+    GlslSource { vertex: vertex!(buffer, "    vec2 extrude = a_extrude;"), fragment: FRAGMENT };

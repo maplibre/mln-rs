@@ -24,10 +24,10 @@ inline float radians(float degrees) {
 // Unpack a pair of values that have been packed into a single float.
 // The packed values are assumed to be 8-bit unsigned integers, and are
 // packed like so: packedValue = floor(input[0]) * 256 + input[1],
+// The value is never negative, so its halves are its bits.
 float2 unpack_float(const float packedValue) {
-    const int packedIntValue = int(packedValue);
-    const int v0 = packedIntValue / 256;
-    return float2(v0, packedIntValue - v0 * 256);
+    const uint packedUintValue = uint(packedValue);
+    return float2(packedUintValue >> 8, packedUintValue & 255);
 }
 // To minimize the number of attributes needed, we encode a 4-component
 // color into a pair of floats (i.e. a vec2) as follows:

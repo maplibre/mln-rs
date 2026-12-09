@@ -48,6 +48,7 @@ pub mod projection;
 pub(crate) mod range;
 pub(crate) mod release;
 pub(crate) mod resources;
+pub mod rows;
 pub(crate) mod store;
 pub(crate) mod target;
 pub(crate) mod texture2d;

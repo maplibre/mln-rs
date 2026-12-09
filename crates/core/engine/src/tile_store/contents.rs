@@ -4,6 +4,7 @@
 //! tile data, the resolved glyphs and images, and the leases on their atlas
 //! bins), so queries and feature state read what is drawn.
 
+use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -22,6 +23,7 @@ use crate::draw::identity::SimpleIdentity;
 use crate::draw::tile_render_data::TileAtlasTextures;
 use crate::exec::pool::TaskGroup;
 use crate::image::image_store::ImageType;
+use crate::layer::binders::{Repaint, RepaintTile};
 use crate::layer::bucket::{ErasedBucket, LayerFeatureStates, dynamic_bucket, dynamic_bucket_mut};
 use crate::layer::bucket_geometry::BucketGeometry;
 use crate::layer::dynamic::{DynamicEvaluatedLayer, DynamicLayerType};
@@ -220,12 +222,6 @@ impl LayoutBuckets {
         self.buckets.iter_mut().map(|bucket| &mut **bucket)
     }
 
-    /// The values the layout laid the layer `layer_id` out with.
-    pub(crate) fn layer_mut(&mut self, layer_id: &str) -> Option<&mut Arc<dyn ErasedEvaluatedLayer>> {
-        let index = self.find(layer_id)?;
-        Some(&mut self.laid.get_mut(index)?.layer)
-    }
-
     /// A copy of the layers that `keep` keeps, and of their buckets.
     pub(crate) fn copy_where(&self, mut keep: impl FnMut(&Arc<dyn ErasedEvaluatedLayer>) -> bool) -> Self {
         let mut copy = LayoutBuckets::with_capacity(self.laid.len());
@@ -302,7 +298,32 @@ impl LayoutResult {
         }
         changed
     }
+
+    /// Mixes the transitions of the buckets' values for each layer's
+    /// evaluated paint values this frame, in `paint` by layer id. Adds the
+    /// ids of the buckets whose values changed to `changed`, and returns
+    /// whether any transition hasn't ended.
+    pub(crate) fn step_transitions(&mut self, paint: &TransitionPaint<'_>, changed: &mut Vec<SimpleIdentity>) -> bool {
+        let mut pending = false;
+        let LayoutBuckets { buckets, laid, layers: ids } = &mut self.layer_render_data;
+        for (layer_id, &index) in ids.iter() {
+            let Some(&paint) = paint.get(&**layer_id) else {
+                continue;
+            };
+            let bucket = &mut buckets[laid[index].bucket];
+            let (mixed, still) = bucket.step_transition(layer_id, paint);
+            if mixed {
+                changed.push(bucket.id());
+            }
+            pending |= still;
+        }
+        pending
+    }
 }
+
+/// Each layer's evaluated paint values this frame, by layer id, which the
+/// buckets that transition between values that differ by feature mix.
+pub(crate) type TransitionPaint<'a> = HashMap<&'a str, &'a dyn Any>;
 
 /// The atlas pages a layout draws its glyphs and images from. Dropping it
 /// gives their bins back.
@@ -453,6 +474,34 @@ pub struct GeometryContents {
     pub(crate) textures: TileAtlasTextures,
     /// The geometry the buckets' uploads moved into the context's stores.
     pub(crate) bucket_geometry: BucketGeometry,
+    /// Whether a layer's new values asked for a layout, which these
+    /// contents' buckets couldn't repaint to (`layer_properties_updated`):
+    /// it asks once.
+    pub(crate) relayout_asked: bool,
+    /// Whether a bucket may have a transition that hasn't ended, which the
+    /// draws mix while the tile is in view ([`step_transitions`](Self::step_transitions)).
+    pub(crate) transitions_pending: bool,
+}
+
+/// Where a tile's buckets write their values again, when a layer's values
+/// change ([`PaintBinders::repaint`](crate::layer::binders::PaintBinders::repaint)):
+/// the tile, the world square, and its source's feature states.
+pub(crate) struct RepaintPlace<'a> {
+    pub(crate) tile: &'a OverscaledTileID,
+    pub(crate) world: &'a WorldMapping,
+    pub(crate) states: &'a LayerFeatureStates,
+}
+
+/// What a layer's new values did to a tile's contents
+/// (`layer_properties_updated`).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LayerUpdate {
+    /// Whether the tile draws the layer.
+    pub(crate) draws: bool,
+    /// Whether its bucket wrote the layer's values again.
+    pub(crate) repainted: bool,
+    /// Whether the tile needs laying out again for them.
+    pub(crate) relayout: bool,
 }
 
 /// Shared camera, layer, ground, and option context for a rendered-feature query.
@@ -478,6 +527,8 @@ impl GeometryContents {
             deps: Rc::new(deps),
             textures,
             bucket_geometry: BucketGeometry::default(),
+            relayout_asked: false,
+            transitions_pending: true,
         }
     }
 
@@ -510,6 +561,22 @@ impl GeometryContents {
         for id in self.result.set_feature_state(states) {
             changed.mark(id, BucketChanges { paint: true, ..BucketChanges::default() });
         }
+    }
+
+    /// Mixes the transitions of the buckets' values for each layer's
+    /// evaluated paint values this frame, in `paint` by layer id, and adds
+    /// the buckets whose values changed to `changed`. Returns whether any
+    /// transition hasn't ended.
+    pub(crate) fn step_transitions(&mut self, paint: &TransitionPaint<'_>, changed: &mut ChangedBuckets) -> bool {
+        if !self.transitions_pending {
+            return false;
+        }
+        let mut ids = Vec::new();
+        self.transitions_pending = self.result.step_transitions(paint, &mut ids);
+        for id in ids {
+            changed.mark(id, BucketChanges { paint: true, ..BucketChanges::default() });
+        }
+        self.transitions_pending
     }
 
     /// The largest query radius of `layers`' buckets.
@@ -703,24 +770,97 @@ impl Contents {
 
     /// Whether a layer with `layer_properties` draws from these contents:
     /// for a geometry tile, whether its layout has the layer, whose render
-    /// data then takes the new properties if only their values changed.
-    pub(crate) fn layer_properties_updated(&mut self, layer_properties: &Arc<dyn ErasedEvaluatedLayer>) -> bool {
+    /// data then takes the new properties. Where their data-driven values
+    /// changed, its bucket writes them again from the tile's data at
+    /// `place` ([`GeometryContents::repaint`]), or the tile lays out again.
+    pub(crate) fn layer_properties_updated(
+        &mut self,
+        layer_properties: &Arc<dyn ErasedEvaluatedLayer>,
+        place: Option<&RepaintPlace<'_>>,
+    ) -> LayerUpdate {
         let Contents::Geometry(contents) = self else {
-            return !matches!(self, Contents::Empty);
+            return LayerUpdate { draws: !matches!(self, Contents::Empty), ..LayerUpdate::default() };
         };
+        contents.layer_properties_updated(layer_properties, place)
+    }
+}
+
+impl GeometryContents {
+    /// [`Contents::layer_properties_updated`] of a geometry tile.
+    fn layer_properties_updated(
+        &mut self,
+        layer_properties: &Arc<dyn ErasedEvaluatedLayer>,
+        place: Option<&RepaintPlace<'_>>,
+    ) -> LayerUpdate {
         let layer_impl = layer_properties.style();
-        let Some(layer) = contents.result.layer_render_data.layer_mut(&layer_impl.base().id) else {
-            return false;
+        let Some(index) = self.result.layer_render_data.find(&layer_impl.base().id) else {
+            return LayerUpdate::default();
         };
+        let laid = &self.result.layer_render_data.laid[index];
         // A layer that changed type meanwhile isn't laid out (see
         // `layer_bucket`).
-        if layer.style().info().name != layer_impl.info().name {
-            return false;
+        if laid.layer.style().info().name != layer_impl.info().name {
+            return LayerUpdate::default();
         }
-        if !Arc::ptr_eq(layer, layer_properties) && layer.constants_mask() == layer_properties.constants_mask() {
-            *layer = Arc::clone(layer_properties);
+        let mut update = LayerUpdate { draws: true, ..LayerUpdate::default() };
+        if Arc::ptr_eq(&laid.layer, layer_properties) {
+            return update;
         }
-        true
+        let same_style = std::ptr::addr_eq(laid.layer.style(), layer_impl);
+        let same_mask = laid.layer.constants_mask() == layer_properties.constants_mask();
+        // A change that lays the layer out again has its source lay the
+        // tile out: it keeps its values until then.
+        if !same_style && laid.layer.style().relayout_difference(layer_impl) {
+            if !same_mask {
+                return update;
+            }
+        } else if !same_style || !same_mask {
+            match place.map_or(Repaint::Unsupported, |place| self.repaint(index, layer_properties, place)) {
+                Repaint::Held => {}
+                Repaint::Wrote => {
+                    update.repainted = true;
+                    self.transitions_pending = true;
+                }
+                Repaint::Unsupported => {
+                    update.relayout = !std::mem::replace(&mut self.relayout_asked, true);
+                    // Its values stay those it was laid out with, until the
+                    // layout comes.
+                    if !same_mask {
+                        return update;
+                    }
+                }
+            }
+        }
+        self.result.layer_render_data.laid[index].layer = Arc::clone(layer_properties);
+        update
+    }
+
+    /// Brings the bucket of the laid layer `index` to the paint values of
+    /// `layer_properties`, from the tile's data, at `place`
+    /// ([`ErasedBucket::repaint`]).
+    fn repaint(
+        &mut self,
+        index: usize,
+        layer_properties: &Arc<dyn ErasedEvaluatedLayer>,
+        place: &RepaintPlace<'_>,
+    ) -> Repaint {
+        let Some(layers) = self.result.feature_index.data() else {
+            return Repaint::Unsupported;
+        };
+        let style = layer_properties.style();
+        let source_layer_id = &style.base().source_layer;
+        let Ok(Some(source_layer)) = layers.layer(source_layer_id) else {
+            return Repaint::Unsupported;
+        };
+        let tile = RepaintTile {
+            zoom: f32::from(place.tile.overscaled_z),
+            canonical: &place.tile.canonical,
+            world: place.world,
+            layer: &source_layer,
+            states: place.states.get(source_layer_id),
+        };
+        let LayoutBuckets { buckets, laid, .. } = &mut self.result.layer_render_data;
+        buckets[laid[index].bucket].repaint(&style.base().id, layer_properties.paint(), &tile)
     }
 }
 

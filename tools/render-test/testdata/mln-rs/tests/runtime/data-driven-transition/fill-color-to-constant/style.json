@@ -1,0 +1,162 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 96,
+      "height": 48,
+      "operations": [
+        [
+          "wait"
+        ],
+        [
+          "setPaintProperty",
+          "fills",
+          "fill-color",
+          "#ff0000"
+        ],
+        [
+          "wait",
+          500
+        ]
+      ],
+      "description": "Fills transition each from their own color to the layer's: halfway through the 1000 ms transition after 500 ms."
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 15,
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "color": "#0000ff"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.0008,
+                    -0.0002
+                  ],
+                  [
+                    -0.0004,
+                    -0.0002
+                  ],
+                  [
+                    -0.0004,
+                    0.0002
+                  ],
+                  [
+                    -0.0008,
+                    0.0002
+                  ],
+                  [
+                    -0.0008,
+                    -0.0002
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "color": "#00ff00"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.00025,
+                    -0.0002
+                  ],
+                  [
+                    0.00015000000000000001,
+                    -0.0002
+                  ],
+                  [
+                    0.00015000000000000001,
+                    0.0002
+                  ],
+                  [
+                    -0.00025,
+                    0.0002
+                  ],
+                  [
+                    -0.00025,
+                    -0.0002
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "color": "#ffff00"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0.00030000000000000003,
+                    -0.0002
+                  ],
+                  [
+                    0.0007000000000000001,
+                    -0.0002
+                  ],
+                  [
+                    0.0007000000000000001,
+                    0.0002
+                  ],
+                  [
+                    0.00030000000000000003,
+                    0.0002
+                  ],
+                  [
+                    0.00030000000000000003,
+                    -0.0002
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "fills",
+      "type": "fill",
+      "source": "geojson",
+      "paint": {
+        "fill-color": [
+          "get",
+          "color"
+        ],
+        "fill-color-transition": {
+          "duration": 1000
+        }
+      }
+    }
+  ]
+}

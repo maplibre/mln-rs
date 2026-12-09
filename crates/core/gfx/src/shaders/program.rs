@@ -131,6 +131,20 @@ pub enum VertexWord {
     Uint,
     /// `f32`s.
     Float,
+    /// Vectors of four `f32`s, 16 bytes each, which a buffer of a whole
+    /// number of them holds.
+    Float4,
+}
+
+impl VertexWord {
+    /// The bytes of a word.
+    #[must_use]
+    pub const fn size(self) -> usize {
+        match self {
+            VertexWord::Uint | VertexWord::Float => 4,
+            VertexWord::Float4 => 16,
+        }
+    }
 }
 
 /// A shader stage of a [`Program`].

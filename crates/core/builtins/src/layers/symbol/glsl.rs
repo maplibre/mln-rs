@@ -2,19 +2,42 @@
 //! programs.
 
 use mln_engine::draw::ground::glsl::ground_visibility;
-use mln_gfx::shaders::source::Precision::Low;
+use mln_engine::draw::rows::glsl::feature_rows;
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
-/// The precisions of the icons' values.
-const SYMBOL_ICON_DECLARATIONS: GlslEsDeclarations =
-    GlslEsDeclarations { members: &[], attributes: &[(Low, &["opacity"])], highp_samplers: &["ground_depth"] };
+/// The precisions of the symbols' values: every member of their blocks at
+/// `highp`, and the textures of the ground's depth and of the rows.
+const SYMBOL_DECLARATIONS: GlslEsDeclarations =
+    GlslEsDeclarations { members: &[], attributes: &[], highp_samplers: &["ground_depth", "feature_rows"] };
 
-/// The precisions of the text's values.
-const SYMBOL_SDF_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
-    members: &[],
-    attributes: &[(Low, &["halo_blur", "halo_width", "opacity"])],
-    highp_samplers: &["ground_depth"],
-};
+/// The row's layout, which a draw bakes into its pipeline: how many quads a
+/// row has, and where each property's values are in it (`ROW_<NAME>`), or
+/// `NOT_IN_ROW` where the property takes the layer's value. The draw's key
+/// sets those of its layout (`layer::SymbolType::row_layout_defines`).
+macro_rules! row_constants {
+    () => {
+        r"
+#ifndef ROW_QUADS
+#define ROW_QUADS 1u
+#endif
+#ifndef ROW_FILLCOLOR
+#define ROW_FILLCOLOR 0xffffffffu
+#endif
+#ifndef ROW_HALOCOLOR
+#define ROW_HALOCOLOR 0xffffffffu
+#endif
+#ifndef ROW_OPACITY
+#define ROW_OPACITY 0xffffffffu
+#endif
+#ifndef ROW_HALOWIDTH
+#define ROW_HALOWIDTH 0xffffffffu
+#endif
+#ifndef ROW_HALOBLUR
+#define ROW_HALOBLUR 0xffffffffu
+#endif
+"
+    };
+}
 
 /// `unpack_opacity`, a symbol's fade opacity from its packed attribute.
 macro_rules! unpack_opacity {
@@ -28,14 +51,19 @@ vec2 unpack_opacity(const float packedOpacity) {
     };
 }
 
-pub(crate) const SYMBOL_ICON: GlslSource = GlslSource {
-    vertex: concat!(
-        unpack_opacity!(),
-        ground_visibility!(),
-        r"
+/// The icons' vertex stage, which reads the rows as `$rows` does.
+macro_rules! icon_vertex {
+    ($rows:tt) => {
+        concat!(
+            unpack_opacity!(),
+            ground_visibility!(),
+            "\n",
+            feature_rows!($rows),
+            row_constants!(),
+            r"
 
 MLN_LOC(0) out highp vec2 v_tex;
-// The fade opacity, times the opacity when it's per vertex.
+// The fade opacity, times the opacity where the draw reads rows.
 MLN_LOC(1) out float v_fade_opacity;
 
 // The texture coordinate is relative to the quad's atlas origin, which
@@ -57,14 +85,9 @@ void main() {
     vec2 raw_fade_opacity = unpack_opacity(a_fade_opacity);
     float fade_change = raw_fade_opacity[1] > 0.5 ? paintParams.symbol_fade_change : -paintParams.symbol_fade_change;
     float fade_opacity = max(0.0, min(ground_visible, raw_fade_opacity[0] + fade_change));
-#if defined(HAS_UNIFORM_u_opacity)
-    float visibility = fade_opacity;
-#else
-    float visibility = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t) * fade_opacity;
-#endif
     // A quad that draws nothing goes to one point off screen, so it's never
     // rasterized. All four vertices of a quad share its fade and opacity.
-    if (visibility == 0.0) {
+    if (fade_opacity == 0.0) {
         gl_Position = vec4(-2.0, -2.0, -2.0, 1.0);
         return;
     }
@@ -115,6 +138,19 @@ void main() {
             return;
         }
     }
+    // The row is read only for a quad that the tests above keep.
+#ifdef FEATURE_ROWS
+    Row row = load_row(a_feature, ROW_QUADS);
+    lowp float layer_opacity = MLN_ELEM(drawableVector).is_text_prop != 0 ? props.text_opacity : props.icon_opacity;
+    float visibility = paint_float(layer_opacity, row, ROW_OPACITY,
+                                   MLN_ELEM(drawableVector).opacity_t) * fade_opacity;
+    if (visibility == 0.0) {
+        gl_Position = vec4(-2.0, -2.0, -2.0, 1.0);
+        return;
+    }
+#else
+    float visibility = fade_opacity;
+#endif
     highp float camera_to_anchor_distance = projectedPoint.w;
     // See comments in symbol_sdf.vertex
     highp float distance_ratio = pitch_with_map != 0 ?
@@ -182,8 +218,11 @@ void main() {
     v_fade_opacity = visibility;
 }
 "
-    ),
-    fragment: r"
+        )
+    };
+}
+
+const ICON_FRAGMENT: &str = r"
 
 MLN_LOC(0) in highp vec2 v_tex;
 MLN_LOC(1) in float v_fade_opacity;
@@ -193,29 +232,39 @@ MLN_LOC(1) in float v_fade_opacity;
 MLN_LOC(2) flat in highp vec2 v_tex_origin;
 
 void main() {
-#if defined(HAS_UNIFORM_u_opacity)
-    lowp float opacity = (MLN_ELEM(drawableVector).is_text_prop != 0 ? props.text_opacity : props.icon_opacity) * v_fade_opacity;
-#else
+#ifdef FEATURE_ROWS
     lowp float opacity = v_fade_opacity; // fade_opacity is baked in for this case
+#else
+    lowp float opacity = (MLN_ELEM(drawableVector).is_text_prop != 0 ? props.text_opacity : props.icon_opacity) * v_fade_opacity;
 #endif
 
     fragColor = texture(u_texture, atlas_pos(v_tex_origin, v_tex)) * opacity;
 }
-",
-};
+";
 
-pub(crate) const SYMBOL_ICON_ES: GlslEsSource = SYMBOL_ICON.es(&SYMBOL_ICON_DECLARATIONS);
+pub(crate) const SYMBOL_ICON: GlslSource = GlslSource { vertex: icon_vertex!(texture), fragment: ICON_FRAGMENT };
 
-pub(crate) const SYMBOL_SDF: GlslSource = GlslSource {
-    vertex: concat!(
-        unpack_opacity!(),
-        ground_visibility!(),
-        r"
+pub(crate) const SYMBOL_ICON_ES: GlslEsSource = SYMBOL_ICON.es(&SYMBOL_DECLARATIONS);
+
+pub(crate) const SYMBOL_ICON_ROW_BUFFER: GlslSource =
+    GlslSource { vertex: icon_vertex!(buffer), fragment: ICON_FRAGMENT };
+
+/// The vertex stage of text and SDF icons, which reads the rows as `$rows`
+/// does.
+macro_rules! sdf_vertex {
+    ($rows:tt) => {
+        concat!(
+            unpack_opacity!(),
+            ground_visibility!(),
+            "\n",
+            feature_rows!($rows),
+            row_constants!(),
+            r"
 
 #define SDF_PX 8.0
 
 MLN_LOC(0) out highp vec2 v_tex;
-// The fade opacity, times the opacity when it's per vertex.
+// The fade opacity, times the opacity where the draw reads rows.
 MLN_LOC(1) out float v_fade_opacity;
 // A glyph's edge's gamma, scaled by clip w, and the inner edge of its halo:
 // the same over a quad but for the clip w, which interpolates linearly.
@@ -225,12 +274,9 @@ MLN_LOC(3) out float v_halo_edge;
 // halos, and the fill's otherwise.
 MLN_LOC(7) flat out lowp int v_is_halo;
 
-#if !defined(HAS_UNIFORM_u_fill_color)
-MLN_LOC(4) out highp vec4 v_fill_color;
-#endif
-
-#if !defined(HAS_UNIFORM_u_halo_color)
-MLN_LOC(5) out highp vec4 v_halo_color;
+#ifdef PER_FEATURE_COLOR
+// The halo's color, or the fill's: the same at each corner of the quad.
+MLN_LOC(4) flat out highp vec4 v_color;
 #endif
 
 // The texture coordinate is relative to the quad's atlas origin, which
@@ -252,15 +298,9 @@ void main() {
     vec2 raw_fade_opacity = unpack_opacity(a_fade_opacity);
     float fade_change = raw_fade_opacity[1] > 0.5 ? paintParams.symbol_fade_change : -paintParams.symbol_fade_change;
     float fade_opacity = max(0.0, min(ground_visible, raw_fade_opacity[0] + fade_change));
-#if defined(HAS_UNIFORM_u_opacity)
-    float visibility = fade_opacity;
-#else
-    lowp float opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
-    float visibility = min(fade_opacity, opacity);
-#endif
     // A quad that draws nothing goes to one point off screen, so it's never
     // rasterized. All four vertices of a quad share its fade and opacity.
-    if (visibility == 0.0) {
+    if (fade_opacity == 0.0) {
         gl_Position = vec4(-2.0, -2.0, -2.0, 1.0);
         return;
     }
@@ -308,6 +348,18 @@ void main() {
             return;
         }
     }
+    // The row is read only for a quad that the tests above keep.
+#ifdef FEATURE_ROWS
+    Row row = load_row(a_feature, ROW_QUADS);
+    lowp float layer_opacity = MLN_ELEM(drawableVector).is_text_prop != 0 ? props.text_opacity : props.icon_opacity;
+    lowp float opacity = paint_float(layer_opacity, row, ROW_OPACITY, MLN_ELEM(drawableVector).opacity_t);
+    if (opacity == 0.0) {
+        gl_Position = vec4(-2.0, -2.0, -2.0, 1.0);
+        return;
+    }
+#else
+    highp uint row = 0u;
+#endif
     highp float camera_to_anchor_distance = projectedPoint.w;
     // If the label is pitched with the map, layout is done in pitched space,
     // which makes labels in the distance smaller relative to viewport space.
@@ -379,22 +431,16 @@ void main() {
     vec2 texsize = MLN_ELEM(drawableVector).texsize;
     v_tex = (a_tex - tex_origin) / texsize;
     v_tex_origin = tex_origin / texsize;
-#if defined(HAS_UNIFORM_u_opacity)
-    v_fade_opacity = fade_opacity;
-#else
+#ifdef FEATURE_ROWS
     v_fade_opacity = fade_opacity * opacity;
+#else
+    v_fade_opacity = fade_opacity;
 #endif
 
-#if defined(HAS_UNIFORM_u_halo_width)
-    lowp float halo_width = is_text_prop != 0 ? props.text_halo_width : props.icon_halo_width;
-#else
-    lowp float halo_width = unpack_mix_float(a_halo_width, MLN_ELEM(drawableVector).halo_width_t);
-#endif
-#if defined(HAS_UNIFORM_u_halo_blur)
-    lowp float halo_blur = is_text_prop != 0 ? props.text_halo_blur : props.icon_halo_blur;
-#else
-    lowp float halo_blur = unpack_mix_float(a_halo_blur, MLN_ELEM(drawableVector).halo_blur_t);
-#endif
+    lowp float halo_width = paint_float(is_text_prop != 0 ? props.text_halo_width : props.icon_halo_width, row,
+                                        ROW_HALOWIDTH, MLN_ELEM(drawableVector).halo_width_t);
+    lowp float halo_blur = paint_float(is_text_prop != 0 ? props.text_halo_blur : props.icon_halo_blur, row,
+                                       ROW_HALOBLUR, MLN_ELEM(drawableVector).halo_blur_t);
     float EDGE_GAMMA = 0.105 / DEVICE_PIXEL_RATIO;
 #ifdef MLN_GL
     uint instance = uint(gl_InstanceID);
@@ -406,16 +452,20 @@ void main() {
     v_gamma_scaled = (haloBlurGamma + EDGE_GAMMA) / (fontScale * MLN_ELEM(drawableVector).gamma_scale) * gl_Position.w;
     v_halo_edge = (6.0 - halo_width / fontScale) / SDF_PX;
 
-#if !defined(HAS_UNIFORM_u_fill_color)
-    v_fill_color = unpack_mix_color(a_fill_color, MLN_ELEM(drawableVector).fill_color_t);
-#endif
-#if !defined(HAS_UNIFORM_u_halo_color)
-    v_halo_color = unpack_mix_color(a_halo_color, MLN_ELEM(drawableVector).halo_color_t);
+#ifdef PER_FEATURE_COLOR
+    v_color = v_is_halo != 0
+        ? paint_color(is_text_prop != 0 ? props.text_halo_color : props.icon_halo_color, row,
+                      ROW_HALOCOLOR, MLN_ELEM(drawableVector).halo_color_t)
+        : paint_color(is_text_prop != 0 ? props.text_fill_color : props.icon_fill_color, row,
+                      ROW_FILLCOLOR, MLN_ELEM(drawableVector).fill_color_t);
 #endif
 }
 "
-    ),
-    fragment: r"
+        )
+    };
+}
+
+const SDF_FRAGMENT: &str = r"
 
 MLN_LOC(0) in highp vec2 v_tex;
 MLN_LOC(1) in float v_fade_opacity;
@@ -423,12 +473,8 @@ MLN_LOC(2) in float v_gamma_scaled;
 MLN_LOC(3) in float v_halo_edge;
 MLN_LOC(7) flat in lowp int v_is_halo;
 
-#if !defined(HAS_UNIFORM_u_fill_color)
-MLN_LOC(4) in highp vec4 v_fill_color;
-#endif
-
-#if !defined(HAS_UNIFORM_u_halo_color)
-MLN_LOC(5) in highp vec4 v_halo_color;
+#ifdef PER_FEATURE_COLOR
+MLN_LOC(4) flat in highp vec4 v_color;
 #endif
 
 // The texture coordinate is relative to the quad's atlas origin, which
@@ -439,20 +485,18 @@ void main() {
     int is_text = MLN_ELEM(drawableVector).is_text_prop;
     int is_halo = v_is_halo;
 
-#if defined(HAS_UNIFORM_u_fill_color)
+#ifdef PER_FEATURE_COLOR
+    // The vertex stage chose the halo's color or the fill's.
+    highp vec4 fill_color = v_color;
+    highp vec4 halo_color = v_color;
+#else
     highp vec4 fill_color = is_text != 0 ? props.text_fill_color : props.icon_fill_color;
-#else
-    highp vec4 fill_color = v_fill_color;
-#endif
-#if defined(HAS_UNIFORM_u_halo_color)
     highp vec4 halo_color = is_text != 0 ? props.text_halo_color : props.icon_halo_color;
-#else
-    highp vec4 halo_color = v_halo_color;
 #endif
-#if defined(HAS_UNIFORM_u_opacity)
-    lowp float opacity = (is_text != 0 ? props.text_opacity : props.icon_opacity) * v_fade_opacity;
-#else
+#ifdef FEATURE_ROWS
     lowp float opacity = v_fade_opacity;
+#else
+    lowp float opacity = (is_text != 0 ? props.text_opacity : props.icon_opacity) * v_fade_opacity;
 #endif
 
     float gammaScaled = v_gamma_scaled;
@@ -470,23 +514,32 @@ void main() {
 
     fragColor = color * (alpha * opacity);
 }
-",
-};
+";
 
-pub(crate) const SYMBOL_SDF_ES: GlslEsSource = SYMBOL_SDF.es(&SYMBOL_SDF_DECLARATIONS);
+pub(crate) const SYMBOL_SDF: GlslSource = GlslSource { vertex: sdf_vertex!(texture), fragment: SDF_FRAGMENT };
 
-pub(crate) const SYMBOL_TEXT_AND_ICON: GlslSource = GlslSource {
-    vertex: concat!(
-        unpack_opacity!(),
-        ground_visibility!(),
-        r"
+pub(crate) const SYMBOL_SDF_ES: GlslEsSource = SYMBOL_SDF.es(&SYMBOL_DECLARATIONS);
+
+pub(crate) const SYMBOL_SDF_ROW_BUFFER: GlslSource = GlslSource { vertex: sdf_vertex!(buffer), fragment: SDF_FRAGMENT };
+
+/// The vertex stage of text with icons, which reads the rows as `$rows`
+/// does.
+macro_rules! text_and_icon_vertex {
+    ($rows:tt) => {
+        concat!(
+            unpack_opacity!(),
+            ground_visibility!(),
+            "\n",
+            feature_rows!($rows),
+            row_constants!(),
+            r"
 
 #define SDF 1.0
 #define ICON 0.0
 #define SDF_PX 8.0
 
 MLN_LOC(0) out highp vec2 v_tex;
-// The fade opacity, times the opacity when it's per vertex.
+// The fade opacity, times the opacity where the draw reads rows.
 MLN_LOC(1) out float v_fade_opacity;
 // A glyph's edge's gamma, scaled by clip w, and the inner edge of its halo:
 // the same over a quad but for the clip w, which interpolates linearly.
@@ -496,12 +549,9 @@ MLN_LOC(3) out float v_halo_edge;
 // halos, and the fill's otherwise.
 MLN_LOC(7) flat out lowp int v_is_halo;
 
-#if !defined(HAS_UNIFORM_u_fill_color)
-MLN_LOC(4) out highp vec4 v_fill_color;
-#endif
-
-#if !defined(HAS_UNIFORM_u_halo_color)
-MLN_LOC(5) out highp vec4 v_halo_color;
+#ifdef PER_FEATURE_COLOR
+// The halo's color, or the fill's: the same at each corner of the quad.
+MLN_LOC(4) flat out highp vec4 v_color;
 #endif
 
 MLN_LOC(9) flat out lowp int v_is_icon;
@@ -525,15 +575,9 @@ void main() {
     vec2 raw_fade_opacity = unpack_opacity(a_fade_opacity);
     float fade_change = raw_fade_opacity[1] > 0.5 ? paintParams.symbol_fade_change : -paintParams.symbol_fade_change;
     float fade_opacity = max(0.0, min(ground_visible, raw_fade_opacity[0] + fade_change));
-#if defined(HAS_UNIFORM_u_opacity)
-    float visibility = fade_opacity;
-#else
-    lowp float opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
-    float visibility = min(fade_opacity, opacity);
-#endif
     // A quad that draws nothing goes to one point off screen, so it's never
     // rasterized. All four vertices of a quad share its fade and opacity.
-    if (visibility == 0.0) {
+    if (fade_opacity == 0.0) {
         gl_Position = vec4(-2.0, -2.0, -2.0, 1.0);
         return;
     }
@@ -581,6 +625,18 @@ void main() {
             return;
         }
     }
+    // The row is read only for a quad that the tests above keep.
+#ifdef FEATURE_ROWS
+    Row row = load_row(a_feature, ROW_QUADS);
+    lowp float layer_opacity = MLN_ELEM(drawableVector).is_text_prop != 0 ? props.text_opacity : props.icon_opacity;
+    lowp float opacity = paint_float(layer_opacity, row, ROW_OPACITY, MLN_ELEM(drawableVector).opacity_t);
+    if (opacity == 0.0) {
+        gl_Position = vec4(-2.0, -2.0, -2.0, 1.0);
+        return;
+    }
+#else
+    highp uint row = 0u;
+#endif
     highp float camera_to_anchor_distance = projectedPoint.w;
     // If the label is pitched with the map, layout is done in pitched space,
     // which makes labels in the distance smaller relative to viewport space.
@@ -654,23 +710,17 @@ void main() {
     vec2 tex_origin = vec2(a_tex_origin);
     v_tex = (a_tex - tex_origin) / texsize;
     v_tex_origin = tex_origin / texsize;
-#if defined(HAS_UNIFORM_u_opacity)
-    v_fade_opacity = fade_opacity;
-#else
+#ifdef FEATURE_ROWS
     v_fade_opacity = fade_opacity * opacity;
+#else
+    v_fade_opacity = fade_opacity;
 #endif
 
     int is_text_prop = MLN_ELEM(drawableVector).is_text_prop;
-#if defined(HAS_UNIFORM_u_halo_width)
-    lowp float halo_width = is_text_prop != 0 ? props.text_halo_width : props.icon_halo_width;
-#else
-    lowp float halo_width = unpack_mix_float(a_halo_width, MLN_ELEM(drawableVector).halo_width_t);
-#endif
-#if defined(HAS_UNIFORM_u_halo_blur)
-    lowp float halo_blur = is_text_prop != 0 ? props.text_halo_blur : props.icon_halo_blur;
-#else
-    lowp float halo_blur = unpack_mix_float(a_halo_blur, MLN_ELEM(drawableVector).halo_blur_t);
-#endif
+    lowp float halo_width = paint_float(is_text_prop != 0 ? props.text_halo_width : props.icon_halo_width, row,
+                                        ROW_HALOWIDTH, MLN_ELEM(drawableVector).halo_width_t);
+    lowp float halo_blur = paint_float(is_text_prop != 0 ? props.text_halo_blur : props.icon_halo_blur, row,
+                                       ROW_HALOBLUR, MLN_ELEM(drawableVector).halo_blur_t);
     float EDGE_GAMMA = 0.105 / DEVICE_PIXEL_RATIO;
 #ifdef MLN_GL
     uint instance = uint(gl_InstanceID);
@@ -682,16 +732,20 @@ void main() {
     v_gamma_scaled = (haloBlurGamma + EDGE_GAMMA) / (fontScale * MLN_ELEM(drawableVector).gamma_scale) * gl_Position.w;
     v_halo_edge = (6.0 - halo_width / fontScale) / SDF_PX;
 
-#if !defined(HAS_UNIFORM_u_fill_color)
-    v_fill_color = unpack_mix_color(a_fill_color, MLN_ELEM(drawableVector).fill_color_t);
-#endif
-#if !defined(HAS_UNIFORM_u_halo_color)
-    v_halo_color = unpack_mix_color(a_halo_color, MLN_ELEM(drawableVector).halo_color_t);
+#ifdef PER_FEATURE_COLOR
+    v_color = v_is_halo != 0
+        ? paint_color(is_text_prop != 0 ? props.text_halo_color : props.icon_halo_color, row,
+                      ROW_HALOCOLOR, MLN_ELEM(drawableVector).halo_color_t)
+        : paint_color(is_text_prop != 0 ? props.text_fill_color : props.icon_fill_color, row,
+                      ROW_FILLCOLOR, MLN_ELEM(drawableVector).fill_color_t);
 #endif
 }
 "
-    ),
-    fragment: r"
+        )
+    };
+}
+
+const TEXT_AND_ICON_FRAGMENT: &str = r"
 
 MLN_LOC(0) in highp vec2 v_tex;
 MLN_LOC(1) in float v_fade_opacity;
@@ -699,12 +753,8 @@ MLN_LOC(2) in float v_gamma_scaled;
 MLN_LOC(3) in float v_halo_edge;
 MLN_LOC(7) flat in lowp int v_is_halo;
 
-#if !defined(HAS_UNIFORM_u_fill_color)
-MLN_LOC(4) in highp vec4 v_fill_color;
-#endif
-
-#if !defined(HAS_UNIFORM_u_halo_color)
-MLN_LOC(5) in highp vec4 v_halo_color;
+#ifdef PER_FEATURE_COLOR
+MLN_LOC(4) flat in highp vec4 v_color;
 #endif
 
 MLN_LOC(9) flat in lowp int v_is_icon;
@@ -717,20 +767,18 @@ void main() {
     int is_text = MLN_ELEM(drawableVector).is_text_prop;
     int is_halo = v_is_halo;
 
-#if defined(HAS_UNIFORM_u_fill_color)
+#ifdef PER_FEATURE_COLOR
+    // The vertex stage chose the halo's color or the fill's.
+    highp vec4 fill_color = v_color;
+    highp vec4 halo_color = v_color;
+#else
     highp vec4 fill_color = is_text != 0 ? props.text_fill_color : props.icon_fill_color;
-#else
-    highp vec4 fill_color = v_fill_color;
-#endif
-#if defined(HAS_UNIFORM_u_halo_color)
     highp vec4 halo_color = is_text != 0 ? props.text_halo_color : props.icon_halo_color;
-#else
-    highp vec4 halo_color = v_halo_color;
 #endif
-#if defined(HAS_UNIFORM_u_opacity)
-    lowp float opacity = (is_text != 0 ? props.text_opacity : props.icon_opacity) * v_fade_opacity;
-#else
+#ifdef FEATURE_ROWS
     lowp float opacity = v_fade_opacity;
+#else
+    lowp float opacity = (is_text != 0 ? props.text_opacity : props.icon_opacity) * v_fade_opacity;
 #endif
 
     highp vec2 pos = atlas_pos(v_tex_origin, v_tex);
@@ -755,7 +803,12 @@ void main() {
 
     fragColor = color * (alpha * opacity);
 }
-",
-};
+";
 
-pub(crate) const SYMBOL_TEXT_AND_ICON_ES: GlslEsSource = SYMBOL_TEXT_AND_ICON.es(&SYMBOL_SDF_DECLARATIONS);
+pub(crate) const SYMBOL_TEXT_AND_ICON: GlslSource =
+    GlslSource { vertex: text_and_icon_vertex!(texture), fragment: TEXT_AND_ICON_FRAGMENT };
+
+pub(crate) const SYMBOL_TEXT_AND_ICON_ES: GlslEsSource = SYMBOL_TEXT_AND_ICON.es(&SYMBOL_DECLARATIONS);
+
+pub(crate) const SYMBOL_TEXT_AND_ICON_ROW_BUFFER: GlslSource =
+    GlslSource { vertex: text_and_icon_vertex!(buffer), fragment: TEXT_AND_ICON_FRAGMENT };

@@ -2,8 +2,8 @@
 
 use mln_engine::draw::POS;
 use mln_engine::draw::ground::GROUND_HEIGHT;
-use mln_gfx::gfx_types::AttributeDataType::Float2;
-use mln_gfx::shaders::program::{Attribute, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages};
+use mln_engine::draw::rows::{FEATURE, FEATURE_ROWS_TEXTURE, feature_rows_buffer};
+use mln_gfx::shaders::program::{Attribute, Program, ProgramBuffer, ProgramTexture, Projection, Stages};
 use mln_gfx::shaders::source::Sources;
 
 use super::ubo::{HeatmapDrawableUBO, HeatmapEvaluatedPropsUBO, HeatmapTexturePropsUBO};
@@ -11,47 +11,100 @@ use super::{glsl, msl, wgsl};
 use crate::layers::point_grid::EXTRUDE;
 use crate::shaders::IMAGE;
 
-const HEATMAP_BUFFERS: &[ProgramBuffer] = &[
-    ProgramBuffer::storage::<HeatmapDrawableUBO>("drawableVector", Stages::Vertex),
-    ProgramBuffer::uniform::<HeatmapEvaluatedPropsUBO>("props", 0, Stages::Both),
-];
+/// The attributes of the heatmaps' kernel programs: a vertex's position,
+/// and, where a draw reads rows, its feature's row.
+const ATTRIBUTES: &[Attribute] = &[POS, FEATURE, GROUND_HEIGHT];
 
-const HEATMAP_ATTRIBUTES: &[Attribute] =
-    &[POS, Attribute::new("weight", Float2), Attribute::new("radius", Float2), GROUND_HEIGHT];
-
-const HEATMAP_PROPERTIES: &[Property] = &[Property::new("weight"), Property::new("radius")];
-
+/// The heatmaps' kernel program, which draws each point's kernel into the
+/// layer's target. A draw reads each paint value from the layer's block,
+/// or, where it varies by feature, from the row of its vertex's feature, as
+/// its key's row layout says, or from its own row in its block, where every
+/// feature of its tile has the same values (`ROW_INLINE`). It reads the
+/// features' rows from a texture, of a texel per four words.
 pub static HEATMAP: Program = Program {
     name: "HeatmapShader",
-    buffers: HEATMAP_BUFFERS,
+    buffers: &[
+        ProgramBuffer::storage::<HeatmapDrawableUBO>("drawableVector", Stages::Vertex),
+        ProgramBuffer::uniform::<HeatmapEvaluatedPropsUBO>("props", 0, Stages::Both),
+    ],
     paint_params: None,
     projection: Projection::PerDraw,
     clip_layer_depth: false,
-    attributes: HEATMAP_ATTRIBUTES,
+    attributes: ATTRIBUTES,
     instance_attributes: &[],
-    textures: &[],
-    properties: HEATMAP_PROPERTIES,
+    textures: &[FEATURE_ROWS_TEXTURE],
+    properties: &[],
     sources: Sources::NONE.wgsl(&wgsl::HEATMAP).msl(&msl::HEATMAP).glsl(&glsl::HEATMAP).glsl_es(&glsl::HEATMAP_ES),
 };
 
-/// Draws each heatmap kernel as an instanced 3 by 3 grid whose per-vertex
-/// `extrude` coordinates curve over the globe, reading each point's position
-/// and paint attributes per instance from the bucket's quad buffers.
+/// [`HEATMAP`], reading the rows from a storage buffer, on a device that
+/// binds vertex buffers.
+pub static HEATMAP_ROW_BUFFER: Program = Program {
+    name: "HeatmapRowBufferShader",
+    buffers: &[
+        ProgramBuffer::storage::<HeatmapDrawableUBO>("drawableVector", Stages::Vertex),
+        ProgramBuffer::uniform::<HeatmapEvaluatedPropsUBO>("props", 0, Stages::Both),
+        feature_rows_buffer(0),
+    ],
+    paint_params: None,
+    projection: Projection::PerDraw,
+    clip_layer_depth: false,
+    attributes: ATTRIBUTES,
+    instance_attributes: &[],
+    textures: &[],
+    properties: &[],
+    // No GL ES, whose vertex stages read no storage buffers.
+    sources: Sources::NONE
+        .wgsl(&wgsl::HEATMAP_ROW_BUFFER)
+        .msl(&msl::HEATMAP_ROW_BUFFER)
+        .glsl(&glsl::HEATMAP_ROW_BUFFER),
+};
+
+/// [`HEATMAP`], drawing each kernel as an instanced 3 by 3 grid whose
+/// per-vertex `extrude` coordinates curve over the globe, reading each
+/// point's position, feature row and ground height per instance from the
+/// bucket's quad buffers.
 pub static HEATMAP_GRID: Program = Program {
     name: "HeatmapGridShader",
-    buffers: HEATMAP_BUFFERS,
+    buffers: &[
+        ProgramBuffer::storage::<HeatmapDrawableUBO>("drawableVector", Stages::Vertex),
+        ProgramBuffer::uniform::<HeatmapEvaluatedPropsUBO>("props", 0, Stages::Both),
+    ],
     paint_params: None,
     projection: Projection::PerDraw,
     clip_layer_depth: false,
     attributes: &[EXTRUDE],
-    instance_attributes: HEATMAP_ATTRIBUTES,
-    textures: &[],
-    properties: HEATMAP_PROPERTIES,
+    instance_attributes: ATTRIBUTES,
+    textures: &[FEATURE_ROWS_TEXTURE],
+    properties: &[],
     sources: Sources::NONE
         .wgsl(&wgsl::HEATMAP_GRID)
         .msl(&msl::HEATMAP_GRID)
         .glsl(&glsl::HEATMAP_GRID)
         .glsl_es(&glsl::HEATMAP_GRID_ES),
+};
+
+/// [`HEATMAP_GRID`], reading the rows from a storage buffer, on a device
+/// that binds vertex buffers.
+pub static HEATMAP_GRID_ROW_BUFFER: Program = Program {
+    name: "HeatmapGridRowBufferShader",
+    buffers: &[
+        ProgramBuffer::storage::<HeatmapDrawableUBO>("drawableVector", Stages::Vertex),
+        ProgramBuffer::uniform::<HeatmapEvaluatedPropsUBO>("props", 0, Stages::Both),
+        feature_rows_buffer(0),
+    ],
+    paint_params: None,
+    projection: Projection::PerDraw,
+    clip_layer_depth: false,
+    attributes: &[EXTRUDE],
+    instance_attributes: ATTRIBUTES,
+    textures: &[],
+    properties: &[],
+    // No GL ES, whose vertex stages read no storage buffers.
+    sources: Sources::NONE
+        .wgsl(&wgsl::HEATMAP_GRID_ROW_BUFFER)
+        .msl(&msl::HEATMAP_GRID_ROW_BUFFER)
+        .glsl(&glsl::HEATMAP_GRID_ROW_BUFFER),
 };
 
 pub static HEATMAP_TEXTURE: Program = Program {

@@ -26,7 +26,7 @@ pub struct FillExtrusionPaintProperties<S: Stage = Transitionable> {
     pub fill_extrusion_opacity: S::Of<f32>,
     #[property(cross_faded_data_driven, default = Image::default())]
     pub fill_extrusion_pattern: S::Of<Image>,
-    #[property(default = [0.0_f32, 0.0_f32])]
+    #[property(data_driven, default = [0.0_f32, 0.0_f32])]
     pub fill_extrusion_translate: S::Of<[f32; 2]>,
     #[property(default = TranslateAnchorType::Map)]
     pub fill_extrusion_translate_anchor: S::Of<TranslateAnchorType>,

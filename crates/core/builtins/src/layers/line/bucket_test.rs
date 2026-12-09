@@ -10,6 +10,7 @@ use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 
 use super::LineBucket;
+use crate::layers::line::mesh::LineLayoutVertex;
 use crate::layers::tessellator::Tessellator;
 use crate::layers::test_support::{TestFeature, collection, with_resources};
 
@@ -95,4 +96,29 @@ fn line_draws_build_from_the_counts_of_freed_indexes() {
         let indexes = bucket_indexes(&geometry, &bucket.triangles).expect("moved");
         assert_eq!(res.test_upload_indexes(&indexes).2, index_count);
     });
+}
+
+#[test]
+fn a_line_bucket_moves_its_rows_out_of_its_vertices_when_they_stop_fitting() {
+    let mut bucket = line_bucket(&[]);
+    bucket.has_rows = true;
+    // Each feature's two vertices, which take its row.
+    let add_feature = |bucket: &mut LineBucket| {
+        let first = bucket.vertices.len();
+        bucket.vertices.get_mut().extend([LineLayoutVertex::default(); 2]);
+        bucket.add_feature_row(first)
+    };
+    let fitting = usize::from(u16::MAX) + 1;
+    for _ in 0..fitting {
+        add_feature(&mut bucket);
+    }
+    assert!(bucket.feature_rows.is_empty());
+    let vertex_rows: Vec<usize> =
+        bucket.vertices.get_mut().iter().map(|vertex| usize::from(vertex.feature_row)).collect();
+    assert!(vertex_rows.iter().enumerate().all(|(vertex, &row)| row == vertex / 2));
+
+    assert_eq!(add_feature(&mut bucket), Some(fitting + 1));
+    let rows: Vec<usize> = bucket.feature_rows.get_mut().iter().map(|vertex| vertex.row as usize).collect();
+    assert_eq!(rows.len(), bucket.vertices.len());
+    assert!(rows.iter().enumerate().all(|(vertex, &row)| row == vertex / 2));
 }

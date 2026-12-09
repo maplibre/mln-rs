@@ -44,9 +44,10 @@ fn every_program_compiles_to_dxil() {
     });
 }
 
-// Only the pulled programs, and the symbols' SDF programs, which tell a
-// halo from a fill by its instance, read the vertex or instance index, and
-// so the base vertex and the first instance in naga's special constants.
+// Only the pulled programs, and the symbols' SDF programs and their twins
+// that read rows from a buffer, which tell a halo from a fill by its
+// instance, read the vertex or instance index, and so the base vertex and
+// the first instance in naga's special constants.
 #[test]
 fn only_the_pulled_and_sdf_symbol_programs_read_the_draw_offsets() {
     let compiler = compiler();
@@ -54,7 +55,13 @@ fn only_the_pulled_and_sdf_symbol_programs_read_the_draw_offsets() {
         for variant in variants(program, projection_variants(program), false) {
             let compiled = compiler.compile_source(program, source, &variant.defines).expect("the program");
             let reads = program.name.contains("Pulled")
-                || ["SymbolSDFShader", "SymbolTextAndIconShader"].contains(&program.name);
+                || [
+                    "SymbolSDFShader",
+                    "SymbolSDFRowBufferShader",
+                    "SymbolTextAndIconShader",
+                    "SymbolTextAndIconRowBufferShader",
+                ]
+                .contains(&program.name);
             assert_eq!(compiled.reads_draw_offsets, reads, "{} ({})", program.name, variant.name);
         }
     }

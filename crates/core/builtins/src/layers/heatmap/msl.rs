@@ -1,16 +1,50 @@
 //! The MSL of the heatmaps' programs.
 
+use mln_engine::draw::rows::msl::feature_rows;
 use mln_gfx::shaders::source::MslSource;
 
-macro_rules! heatmap_source {
-    ($extrude:literal) => {
-        concat!(
-            r#"
+/// The row's layout, which a draw bakes into its pipeline: how many quads a
+/// row has, and where each property's values are in it, the key's
+/// `ROW_<NAME>`, as `<NAME>_OFFSET`, or `NOT_IN_ROW` where the property takes
+/// the layer's value. The draw's key sets the `ROW_<NAME>` of its layout
+/// (`layer::heatmap_rows`), which the stages test for whether the
+/// property varies by feature.
+macro_rules! row_constants {
+    () => {
+        r"
+#ifndef ROW_QUADS
+#define ROW_QUADS 1u
+#endif
+#ifdef ROW_WEIGHT
+#define WEIGHT_OFFSET ROW_WEIGHT
+#else
+#define WEIGHT_OFFSET 0xffffffffu
+#endif
+#ifdef ROW_RADIUS
+#define RADIUS_OFFSET ROW_RADIUS
+#else
+#define RADIUS_OFFSET 0xffffffffu
+#endif
+"
+    };
+}
+
+/// The kernels' program's source, which reads the rows as `$rows` does.
+macro_rules! source {
+    ($rows:tt, $extrude:literal) => {
+        MslSource {
+            vertex_main_function: r"vertexMain",
+            fragment_main_function: r"fragmentMain",
+            source: concat!(
+                feature_rows!($rows),
+                row_constants!(),
+                r#"
 
 struct FragmentStage {
     float4 position [[position, invariant]];
-#if !defined(HAS_UNIFORM_u_weight)
-    float weight;
+#if defined(ROW_WEIGHT)
+    // The kernel's weight: the same at each of its corners.
+    float weight [[flat]];
 #endif
     float2 extrude;
 };
@@ -27,16 +61,15 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     device const HeatmapDrawableUBO& drawable = drawableVector[uboIndex];
 
-#if defined(HAS_UNIFORM_u_weight)
-    const auto weight = props.weight;
+#if defined(ROW_INLINE)
+    const Row row = { 0, drawable.inline_row, drawable.inline_row };
+#elif defined(FEATURE_ROWS)
+    const Row row = load_row(FEATURE_ROWS_ARG, vertx.feature, ROW_QUADS);
 #else
-    const auto weight = unpack_mix_float(vertx.weight, drawable.weight_t);
+    const uint row = 0;
 #endif
-#if defined(HAS_UNIFORM_u_radius)
-    const auto radius = props.radius;
-#else
-    const auto radius = unpack_mix_float(vertx.radius, drawable.radius_t);
-#endif
+    const float weight = paint_float(FEATURE_ROWS_ARG, props.weight, row, WEIGHT_OFFSET, drawable.weight_t);
+    const float radius = paint_float(FEATURE_ROWS_ARG, props.radius, row, RADIUS_OFFSET, drawable.radius_t);
 
 "#,
             $extrude,
@@ -84,7 +117,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     return {
         .position    = position,
-#if !defined(HAS_UNIFORM_u_weight)
+#if defined(ROW_WEIGHT)
         .weight      = weight,
 #endif
         .extrude     = extrude,
@@ -94,33 +127,32 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
     // Kernel density estimation with a Gaussian kernel of size 5x5
     const float d = -0.5 * 3.0 * 3.0 * dot(in.extrude, in.extrude);
-#if defined(HAS_UNIFORM_u_weight)
-    const float weight = props.weight;
-#else
+#if defined(ROW_WEIGHT)
     const float weight = in.weight;
+#else
+    const float weight = props.weight;
 #endif
     const float val = weight * props.intensity * GAUSS_COEF * exp(d);
 
     return half4(val, 1.0, 1.0, 1.0);
 }
-"#,
-        )
+"#
+            ),
+            fast_math: true,
+        }
     };
 }
 
-pub(crate) const HEATMAP: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: heatmap_source!("    const float2 unscaled_extrude = float2(glMod(float2(vertx.pos), 2.0) * 2.0 - 1.0);"),
-    fast_math: true,
-};
+pub(crate) const HEATMAP: MslSource =
+    source!(texture, "    const float2 unscaled_extrude = float2(glMod(float2(vertx.pos), 2.0) * 2.0 - 1.0);");
 
-pub(crate) const HEATMAP_GRID: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: heatmap_source!("    const float2 unscaled_extrude = vertx.extrude;"),
-    fast_math: true,
-};
+pub(crate) const HEATMAP_ROW_BUFFER: MslSource =
+    source!(buffer, "    const float2 unscaled_extrude = float2(glMod(float2(vertx.pos), 2.0) * 2.0 - 1.0);");
+
+pub(crate) const HEATMAP_GRID: MslSource = source!(texture, "    const float2 unscaled_extrude = vertx.extrude;");
+
+pub(crate) const HEATMAP_GRID_ROW_BUFFER: MslSource =
+    source!(buffer, "    const float2 unscaled_extrude = vertx.extrude;");
 
 pub(crate) const HEATMAP_TEXTURE: MslSource = MslSource {
     vertex_main_function: r"vertexMain",

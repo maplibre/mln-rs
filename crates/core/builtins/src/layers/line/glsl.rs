@@ -1,6 +1,7 @@
 //! The GLSL (for Vulkan, D3D12, OpenGL, and OpenGL ES) of the lines'
 //! programs.
 
+use mln_engine::draw::rows::glsl::feature_rows;
 use mln_gfx::shaders::block::{Block, UniformBlock};
 use mln_gfx::shaders::source::Precision::{self, Low, Medium};
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
@@ -16,6 +17,9 @@ const LINE_PROPS: [(&Block, Precision, &[&str]); 2] = [
     (LineEvaluatedPropsUBO::BLOCK, Low, &["blur", "opacity", "offset", "floorwidth"]),
 ];
 
+/// The textures the lines' programs sample at `highp`: their rows.
+const HIGHP_SAMPLERS: &[&str] = &["feature_rows"];
+
 /// The precisions of the plain lines' values.
 const LINE_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
     members: &[
@@ -24,8 +28,8 @@ const LINE_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
         LINE_PROPS[0],
         LINE_PROPS[1],
     ],
-    attributes: &[(Medium, &["gapwidth", "width"]), (Low, &["blur", "offset", "opacity"])],
-    ..GlslEsDeclarations::DEFAULT
+    attributes: &[],
+    highp_samplers: HIGHP_SAMPLERS,
 };
 
 /// The precisions of the gradient lines' values.
@@ -36,8 +40,8 @@ const LINE_GRADIENT_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
         LINE_PROPS[0],
         LINE_PROPS[1],
     ],
-    attributes: &[(Medium, &["gapwidth", "width"]), (Low, &["blur", "offset", "opacity"])],
-    ..GlslEsDeclarations::DEFAULT
+    attributes: &[],
+    highp_samplers: HIGHP_SAMPLERS,
 };
 
 /// The precisions of the pattern lines' values.
@@ -47,23 +51,14 @@ const LINE_PATTERN_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
         (
             LinePatternDrawableUBO::BLOCK,
             Low,
-            &[
-                "blur_t",
-                "opacity_t",
-                "gapwidth_t",
-                "offset_t",
-                "width_t",
-                "pattern_from_t",
-                "pattern_to_t",
-                "floorwidth_t",
-            ],
+            &["blur_t", "opacity_t", "gapwidth_t", "offset_t", "width_t", "floorwidth_t"],
         ),
         (LinePatternTilePropsUBO::BLOCK, Medium, &["scale"]),
         LINE_PROPS[0],
         LINE_PROPS[1],
     ],
-    attributes: &[(Medium, &["gapwidth", "width"]), (Low, &["blur", "offset", "opacity"])],
-    ..GlslEsDeclarations::DEFAULT
+    attributes: &[],
+    highp_samplers: HIGHP_SAMPLERS,
 };
 
 /// The precisions of the members of the dashed lines' draws.
@@ -79,15 +74,8 @@ const LINE_SDF_DRAWABLE: [(&Block, Precision, &[&str]); 2] = [
 /// The precisions of the dashed lines' values.
 const LINE_SDF_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
     members: &[LINE_SDF_DRAWABLE[0], LINE_SDF_DRAWABLE[1], LINE_PROPS[0], LINE_PROPS[1]],
-    attributes: &[(Medium, &["gapwidth", "width"]), (Low, &["blur", "floorwidth", "offset", "opacity"])],
-    ..GlslEsDeclarations::DEFAULT
-};
-
-/// The precisions of the dashed gradient lines' values.
-const LINE_GRADIENT_SDF_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
-    members: &[LINE_SDF_DRAWABLE[0], LINE_SDF_DRAWABLE[1], LINE_PROPS[0], LINE_PROPS[1]],
-    attributes: &[(Medium, &["gapwidth", "offset", "width"]), (Low, &["blur", "floorwidth", "opacity"])],
-    ..GlslEsDeclarations::DEFAULT
+    attributes: &[],
+    highp_samplers: HIGHP_SAMPLERS,
 };
 
 /// The line programs' `LINE_NORMAL_SCALE`.
@@ -98,29 +86,185 @@ macro_rules! line_constants {
 // in a byte (-128..127). We scale regular normals up to length 63, but there are also
 // "special" normals that have a bigger length (of up to 126 in this case).
 #define LINE_NORMAL_SCALE (1.0 / 63.0)
+
 "#
     };
 }
 
-pub(crate) const LINE: GlslSource = GlslSource {
-    vertex: concat!(
-        line_constants!(),
+/// The row's layout, which a draw bakes into its pipeline: how many quads a
+/// row has, and where each property's values are in it, as the paint
+/// functions take them (`<NAME>_IN_ROW`): the key's `ROW_<NAME>`, which a
+/// draw's key has only for the properties of its layout
+/// (`layer::line_rows`), or `NOT_IN_ROW`, where the property takes the
+/// layer's value. The stages test `ROW_<NAME>` to tell whether the property
+/// varies by feature in the draw.
+macro_rules! row_constants {
+    () => {
         r"
+#ifndef ROW_QUADS
+#define ROW_QUADS 1u
+#endif
+#ifdef ROW_COLOR
+#define COLOR_IN_ROW ROW_COLOR
+#else
+#define COLOR_IN_ROW 0xffffffffu
+#endif
+#ifdef ROW_BLUR
+#define BLUR_IN_ROW ROW_BLUR
+#else
+#define BLUR_IN_ROW 0xffffffffu
+#endif
+#ifdef ROW_OPACITY
+#define OPACITY_IN_ROW ROW_OPACITY
+#else
+#define OPACITY_IN_ROW 0xffffffffu
+#endif
+#ifdef ROW_GAPWIDTH
+#define GAPWIDTH_IN_ROW ROW_GAPWIDTH
+#else
+#define GAPWIDTH_IN_ROW 0xffffffffu
+#endif
+#ifdef ROW_OFFSET
+#define OFFSET_IN_ROW ROW_OFFSET
+#else
+#define OFFSET_IN_ROW 0xffffffffu
+#endif
+#ifdef ROW_WIDTH
+#define WIDTH_IN_ROW ROW_WIDTH
+#else
+#define WIDTH_IN_ROW 0xffffffffu
+#endif
+#ifdef ROW_FLOORWIDTH
+#define FLOORWIDTH_IN_ROW ROW_FLOORWIDTH
+#else
+#define FLOORWIDTH_IN_ROW 0xffffffffu
+#endif
+#ifdef ROW_PATTERN
+#define PATTERN_IN_ROW ROW_PATTERN
+#else
+#define PATTERN_IN_ROW 0xffffffffu
+#endif
+"
+    };
+}
+
+/// The row of the vertex's feature, `row`, in a variant that reads rows,
+/// and 0, which the paint functions ignore, in one that doesn't. A table's
+/// row number is in the high half of `a_feature`, which also holds the
+/// vertex's offset direction, unless the vertex has a stream of its own for
+/// it (`FEATURE_STREAM`).
+/// `feature_row!(inline)`, in a program whose block has an inline row,
+/// reads that row instead in a variant that has one (`ROW_INLINE`).
+macro_rules! feature_row {
+    () => {
+        r"
+#if defined(FEATURE_STREAM)
+    Row row = load_row(a_feature, ROW_QUADS);
+#elif defined(FEATURE_ROWS)
+    Row row = load_row(a_feature >> 16u, ROW_QUADS);
+#else
+    highp uint row = 0u;
+#endif
+"
+    };
+    (inline) => {
+        concat!(
+            r"
+#if defined(ROW_INLINE)
+    Row row = Row(0u, MLN_ELEM(drawableVector).inline_row[0], MLN_ELEM(drawableVector).inline_row[1]);
+#else
+",
+            feature_row!(),
+            "#endif\n"
+        )
+    };
+}
+
+/// `pos`, the vertex's position `tile_pos` moved by its feature's own
+/// translation, in tile units, where the draw reads it from the row
+/// (`ROW_TRANSLATE`), along the axes of the layer's `line-translate-anchor`
+/// (the projection's `translate_matrix`).
+macro_rules! translated_pos {
+    () => {
+        r"
+#ifdef ROW_TRANSLATE
+    // The feature's own translation, in pixels, to tile units.
+    highp vec4 translate = paint_quad(vec4(0.0), row, ROW_TRANSLATE);
+    highp vec4 translate_matrix = MLN_PROJECTION.translate_matrix;
+    vec2 pos = tile_pos + mat2(translate_matrix.xy, translate_matrix.zw) *
+                          mix(translate.xy, translate.zw, MLN_ELEM(drawableVector).translate_t);
+#else
+    vec2 pos = tile_pos;
+#endif
+"
+    };
+}
+
+/// Ends the vertex stage of a line that draws nothing, in a variant whose
+/// values vary by feature: one that is transparent, or has no width, which
+/// puts each of its vertices on the line itself (`outset` 0). Its vertices
+/// go to one point outside the clip volume.
+macro_rules! cull {
+    () => {
+        r"
+#ifdef PER_FEATURE
+    if (opacity <= 0.0 || outset == 0.0) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        return;
+    }
+#endif
+"
+    };
+}
+
+/// A dashed vertex stage's patterns: where the dash array differs by
+/// feature (`ROW_DASHARRAY`), the feature's pattern in the bucket's dash
+/// atlas, its middle row, row span and length (`v_dash_width`), from its
+/// row; otherwise the draw's.
+macro_rules! dash_patterns {
+    () => {
+        r"
+    highp vec2 patternscale_a = MLN_ELEM(drawableVector).patternscale_a;
+    highp vec2 patternscale_b = MLN_ELEM(drawableVector).patternscale_b;
+    highp float tex_y_a = MLN_ELEM(drawableVector).tex_y_a;
+    highp float tex_y_b = MLN_ELEM(drawableVector).tex_y_b;
+#ifdef ROW_DASHARRAY
+    highp vec4 dash = row_quad(row, ROW_DASHARRAY);
+    highp float atlas_height = MLN_ELEM(drawableVector).atlas_height;
+    patternscale_a = vec2(MLN_ELEM(drawableVector).patternscale_a.x / dash.z, -dash.y / 2.0 / atlas_height);
+    patternscale_b = vec2(MLN_ELEM(drawableVector).patternscale_b.x / dash.z, patternscale_a.y);
+    tex_y_a = (dash.x + 0.5) / atlas_height;
+    tex_y_b = tex_y_a;
+    v_dash_width = dash.z;
+#endif
+"
+    };
+}
+
+/// The vertex stage of the plain lines, which reads the rows as `$rows`
+/// does.
+macro_rules! line_vertex {
+    ($rows:tt) => {
+        concat!(
+            line_constants!(),
+            feature_rows!($rows),
+            row_constants!(),
+            r"
 
 MLN_LOC(0) out vec2 v_normal;
 MLN_LOC(1) out vec2 v_width2;
 MLN_LOC(2) out float v_gamma_scale;
 
-#if !defined(HAS_UNIFORM_u_color)
-MLN_LOC(3) out highp vec4 v_color;
+// The line's values that vary by feature in the draw: the same at each of
+// its vertices.
+#ifdef ROW_COLOR
+MLN_LOC(3) flat out highp vec4 v_color;
 #endif
-
-#if !defined(HAS_UNIFORM_u_blur)
-MLN_LOC(4) out lowp float v_blur;
+#ifdef ROW_BLUR
+MLN_LOC(4) flat out lowp float v_blur;
 #endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(5) out lowp float v_opacity;
+#ifdef ROW_OPACITY
+MLN_LOC(5) flat out lowp float v_opacity;
 #endif
 
 #ifdef PROJECTION_GLOBE
@@ -128,35 +272,16 @@ MLN_LOC(6) out highp float v_tile_x;
 #endif
 
 void main() {
-#ifndef HAS_UNIFORM_u_color
-    v_color = unpack_mix_color(a_color, MLN_ELEM(drawableVector).color_t);
-#endif
-
-#ifndef HAS_UNIFORM_u_blur
-    v_blur = unpack_mix_float(a_blur, MLN_ELEM(drawableVector).blur_t);
-#endif
-
-#ifndef HAS_UNIFORM_u_opacity
-    v_opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
-#endif
-
-#ifndef HAS_UNIFORM_u_gapwidth
-    mediump float gapwidth = unpack_mix_float(a_gapwidth, MLN_ELEM(drawableVector).gapwidth_t) / 2.0;
-#else
-    mediump float gapwidth = props.gapwidth / 2.0;
-#endif
-
-#ifndef HAS_UNIFORM_u_offset
-    lowp float offset = unpack_mix_float(a_offset, MLN_ELEM(drawableVector).offset_t) * -1.0;
-#else
-    lowp float offset = props.offset * -1.0;
-#endif
-
-#ifndef HAS_UNIFORM_u_width
-    mediump float width = unpack_mix_float(a_width, MLN_ELEM(drawableVector).width_t);
-#else
-    mediump float width = props.width;
-#endif
+",
+            feature_row!(inline),
+            r"
+    mediump float gapwidth = paint_float(props.gapwidth, row, GAPWIDTH_IN_ROW,
+                                         MLN_ELEM(drawableVector).gapwidth_t) / 2.0;
+    lowp float offset = paint_float(props.offset, row, OFFSET_IN_ROW,
+                                    MLN_ELEM(drawableVector).offset_t) * -1.0;
+    mediump float width = paint_float(props.width, row, WIDTH_IN_ROW,
+                                      MLN_ELEM(drawableVector).width_t);
+    float opacity = paint_float(props.opacity, row, OPACITY_IN_ROW, MLN_ELEM(drawableVector).opacity_t);
 
     // the distance over which the line edge fades out.
     // Retina devices need a smaller distance to avoid aliasing.
@@ -164,19 +289,33 @@ void main() {
 
     vec2 a_extrude = vec2(a_data.xy) - 128.0;
     vec2 pos_normal = vec2(a_pos_normal);
-    vec2 pos = floor(pos_normal * 0.5);
+    vec2 tile_pos = floor(pos_normal * 0.5);
 
     // x is 1 if it's a round cap, 0 otherwise
     // y is 1 if the normal points up, and -1 if it points down
     // We store these in the least significant bit of a_pos_normal
-    mediump vec2 normal = pos_normal - 2.0 * pos;
+    mediump vec2 normal = pos_normal - 2.0 * tile_pos;
     normal.y = normal.y * 2.0 - 1.0;
     v_normal = normal;
-
+",
+            translated_pos!(),
+            r"
     float halfwidth = width / 2.0;
 
     float inset = gapwidth + (gapwidth > 0.0 ? ANTIALIASING : 0.0);
     float outset = gapwidth + halfwidth * (gapwidth > 0.0 ? 2.0 : 1.0) + (halfwidth == 0.0 ? 0.0 : ANTIALIASING);
+",
+            cull!(),
+            r"
+#ifdef ROW_COLOR
+    v_color = paint_color(props.color, row, COLOR_IN_ROW, MLN_ELEM(drawableVector).color_t);
+#endif
+#ifdef ROW_BLUR
+    v_blur = paint_float(props.blur, row, BLUR_IN_ROW, MLN_ELEM(drawableVector).blur_t);
+#endif
+#ifdef ROW_OPACITY
+    v_opacity = opacity;
+#endif
 
     // Scale the extrusion vector down to a normal and then up by the line width
     // of this vertex.
@@ -207,23 +346,24 @@ void main() {
     v_width2 = vec2(outset, inset);
 }
 ",
-    ),
-    fragment: r"
+        )
+    };
+}
+
+const LINE_FRAGMENT: &str = r"
 
 MLN_LOC(0) in vec2 v_normal;
 MLN_LOC(1) in vec2 v_width2;
 MLN_LOC(2) in float v_gamma_scale;
 
-#if !defined(HAS_UNIFORM_u_color)
-MLN_LOC(3) in highp vec4 v_color;
+#ifdef ROW_COLOR
+MLN_LOC(3) flat in highp vec4 v_color;
 #endif
-
-#if !defined(HAS_UNIFORM_u_blur)
-MLN_LOC(4) in lowp float v_blur;
+#ifdef ROW_BLUR
+MLN_LOC(4) flat in lowp float v_blur;
 #endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(5) in lowp float v_opacity;
+#ifdef ROW_OPACITY
+MLN_LOC(5) flat in lowp float v_opacity;
 #endif
 
 #ifdef PROJECTION_GLOBE
@@ -237,22 +377,20 @@ void main() {
     }
 #endif
 
-#ifdef HAS_UNIFORM_u_color
-    highp vec4 color = props.color;
-#else
+#ifdef ROW_COLOR
     highp vec4 color = v_color;
-#endif
-
-#ifdef HAS_UNIFORM_u_blur
-    lowp float blur = props.blur;
 #else
+    highp vec4 color = props.color;
+#endif
+#ifdef ROW_BLUR
     lowp float blur = v_blur;
-#endif
-
-#ifdef HAS_UNIFORM_u_opacity
-    lowp float opacity = props.opacity;
 #else
+    lowp float blur = props.blur;
+#endif
+#ifdef ROW_OPACITY
     lowp float opacity = v_opacity;
+#else
+    lowp float opacity = props.opacity;
 #endif
 
     // Calculate the distance of the pixel from the line in pixels.
@@ -266,27 +404,36 @@ void main() {
 
     fragColor = color * (alpha * opacity);
 }
-",
-};
+";
+
+pub(crate) const LINE: GlslSource = GlslSource { vertex: line_vertex!(texture), fragment: LINE_FRAGMENT };
 
 pub(crate) const LINE_ES: GlslEsSource = LINE.es(&LINE_DECLARATIONS);
 
-pub(crate) const LINE_GRADIENT: GlslSource = GlslSource {
-    vertex: concat!(
-        line_constants!(),
-        r"
+pub(crate) const LINE_ROW_BUFFER: GlslSource = GlslSource { vertex: line_vertex!(buffer), fragment: LINE_FRAGMENT };
+
+/// The vertex stage of the gradient lines, which reads the rows as `$rows`
+/// does.
+macro_rules! gradient_vertex {
+    ($rows:tt) => {
+        concat!(
+            line_constants!(),
+            feature_rows!($rows),
+            row_constants!(),
+            r"
 
 MLN_LOC(0) out vec2 v_normal;
 MLN_LOC(1) out vec2 v_width2;
 MLN_LOC(2) out float v_gamma_scale;
 MLN_LOC(3) out highp vec2 v_uv;
 
-#if !defined(HAS_UNIFORM_u_blur)
-MLN_LOC(4) out lowp float v_blur;
+// The line's values that vary by feature in the draw: the same at each of
+// its vertices.
+#ifdef ROW_BLUR
+MLN_LOC(4) flat out lowp float v_blur;
 #endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(5) out lowp float v_opacity;
+#ifdef ROW_OPACITY
+MLN_LOC(5) flat out lowp float v_opacity;
 #endif
 
 #ifdef PROJECTION_GLOBE
@@ -294,31 +441,16 @@ MLN_LOC(6) out highp float v_tile_x;
 #endif
 
 void main() {
-#ifndef HAS_UNIFORM_u_blur
-    v_blur = unpack_mix_float(a_blur, MLN_ELEM(drawableVector).blur_t);
-#endif
-
-#ifndef HAS_UNIFORM_u_opacity
-    v_opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
-#endif
-
-#ifndef HAS_UNIFORM_u_gapwidth
-    mediump float gapwidth = unpack_mix_float(a_gapwidth, MLN_ELEM(drawableVector).gapwidth_t) / 2.0;
-#else
-    mediump float gapwidth = props.gapwidth / 2.0;
-#endif
-
-#ifndef HAS_UNIFORM_u_offset
-    lowp float offset = unpack_mix_float(a_offset, MLN_ELEM(drawableVector).offset_t) * -1.0;
-#else
-    lowp float offset = props.offset * -1.0;
-#endif
-
-#ifndef HAS_UNIFORM_u_width
-    mediump float width = unpack_mix_float(a_width, MLN_ELEM(drawableVector).width_t);
-#else
-    mediump float width = props.width;
-#endif
+",
+            feature_row!(inline),
+            r"
+    mediump float gapwidth = paint_float(props.gapwidth, row, GAPWIDTH_IN_ROW,
+                                         MLN_ELEM(drawableVector).gapwidth_t) / 2.0;
+    lowp float offset = paint_float(props.offset, row, OFFSET_IN_ROW,
+                                    MLN_ELEM(drawableVector).offset_t) * -1.0;
+    mediump float width = paint_float(props.width, row, WIDTH_IN_ROW,
+                                      MLN_ELEM(drawableVector).width_t);
+    float opacity = paint_float(props.opacity, row, OPACITY_IN_ROW, MLN_ELEM(drawableVector).opacity_t);
 
     // the distance over which the line edge fades out.
     // Retina devices need a smaller distance to avoid aliasing.
@@ -327,21 +459,32 @@ void main() {
     vec4 data = vec4(a_data);
     vec2 a_extrude = data.xy - 128.0;
     vec2 pos_normal = vec2(a_pos_normal);
-    vec2 pos = floor(pos_normal * 0.5);
+    vec2 tile_pos = floor(pos_normal * 0.5);
     // Along the row of the tile's color ramp that covers the clipped line.
     v_uv = vec2(a_progress.x, (a_progress.y + 0.5) / MLN_ELEM(drawableVector).ramp_height);
 
     // x is 1 if it's a round cap, 0 otherwise
     // y is 1 if the normal points up, and -1 if it points down
     // We store these in the least significant bit of a_pos_normal
-    mediump vec2 normal = pos_normal - 2.0 * pos;
+    mediump vec2 normal = pos_normal - 2.0 * tile_pos;
     normal.y = normal.y * 2.0 - 1.0;
     v_normal = normal;
-
+",
+            translated_pos!(),
+            r"
     float halfwidth = width / 2.0;
 
     float inset = gapwidth + (gapwidth > 0.0 ? ANTIALIASING : 0.0);
     float outset = gapwidth + halfwidth * (gapwidth > 0.0 ? 2.0 : 1.0) + (halfwidth == 0.0 ? 0.0 : ANTIALIASING);
+",
+            cull!(),
+            r"
+#ifdef ROW_BLUR
+    v_blur = paint_float(props.blur, row, BLUR_IN_ROW, MLN_ELEM(drawableVector).blur_t);
+#endif
+#ifdef ROW_OPACITY
+    v_opacity = opacity;
+#endif
 
     // Scale the extrusion vector down to a normal and then up by the line width
     // of this vertex.
@@ -372,20 +515,22 @@ void main() {
     v_width2 = vec2(outset, inset);
 }
 ",
-    ),
-    fragment: r"
+        )
+    };
+}
+
+const LINE_GRADIENT_FRAGMENT: &str = r"
 
 MLN_LOC(0) in vec2 v_normal;
 MLN_LOC(1) in vec2 v_width2;
 MLN_LOC(2) in float v_gamma_scale;
 MLN_LOC(3) in highp vec2 v_uv;
 
-#if !defined(HAS_UNIFORM_u_blur)
-MLN_LOC(4) in lowp float v_blur;
+#ifdef ROW_BLUR
+MLN_LOC(4) flat in lowp float v_blur;
 #endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(5) in lowp float v_opacity;
+#ifdef ROW_OPACITY
+MLN_LOC(5) flat in lowp float v_opacity;
 #endif
 
 #ifdef PROJECTION_GLOBE
@@ -399,16 +544,15 @@ void main() {
     }
 #endif
 
-#ifdef HAS_UNIFORM_u_blur
-    lowp float blur = props.blur;
-#else
+#ifdef ROW_BLUR
     lowp float blur = v_blur;
-#endif
-
-#ifdef HAS_UNIFORM_u_opacity
-    lowp float opacity = props.opacity;
 #else
+    lowp float blur = props.blur;
+#endif
+#ifdef ROW_OPACITY
     lowp float opacity = v_opacity;
+#else
+    lowp float opacity = props.opacity;
 #endif
 
     // Calculate the distance of the pixel from the line in pixels.
@@ -424,81 +568,62 @@ void main() {
 
     fragColor = color * (alpha * opacity);
 }
-",
-};
+";
+
+pub(crate) const LINE_GRADIENT: GlslSource =
+    GlslSource { vertex: gradient_vertex!(texture), fragment: LINE_GRADIENT_FRAGMENT };
 
 pub(crate) const LINE_GRADIENT_ES: GlslEsSource = LINE_GRADIENT.es(&LINE_GRADIENT_DECLARATIONS);
 
-pub(crate) const LINE_PATTERN: GlslSource = GlslSource {
-    vertex: concat!(
-        line_constants!(),
-        r"
+pub(crate) const LINE_GRADIENT_ROW_BUFFER: GlslSource =
+    GlslSource { vertex: gradient_vertex!(buffer), fragment: LINE_GRADIENT_FRAGMENT };
+
+/// The vertex stage of the pattern lines, which reads the rows as `$rows`
+/// does.
+macro_rules! pattern_vertex {
+    ($rows:tt) => {
+        concat!(
+            line_constants!(),
+            feature_rows!($rows),
+            row_constants!(),
+            r"
 
 MLN_LOC(0) out vec2 v_normal;
 MLN_LOC(1) out vec2 v_width2;
 MLN_LOC(2) out float v_gamma_scale;
 MLN_LOC(3) out float v_linesofar;
 
-#if !defined(HAS_UNIFORM_u_blur)
-MLN_LOC(4) out lowp float v_blur;
+// The line's values that vary by feature in the draw: the same at each of
+// its vertices. A pattern that varies by feature doesn't cross-fade, so it
+// is both the one faded from and the one faded to.
+#ifdef ROW_PATTERN
+MLN_LOC(4) flat out highp vec4 v_pattern;
 #endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(5) out lowp float v_opacity;
+#ifdef ROW_BLUR
+MLN_LOC(5) flat out lowp float v_blur;
 #endif
-
-#if !defined(HAS_UNIFORM_u_pattern_from)
-MLN_LOC(6) flat out highp vec4 v_pattern_from;
+#ifdef ROW_OPACITY
+MLN_LOC(6) flat out lowp float v_opacity;
 #endif
-
-#if !defined(HAS_UNIFORM_u_pattern_to)
-MLN_LOC(7) flat out highp vec4 v_pattern_to;
-#endif
-#if !defined(HAS_UNIFORM_u_width)
-MLN_LOC(8) out float v_floorwidth;
+#ifdef ROW_WIDTH
+MLN_LOC(7) flat out highp float v_floorwidth;
 #endif
 
 #ifdef PROJECTION_GLOBE
-MLN_LOC(9) out highp float v_tile_x;
+MLN_LOC(8) out highp float v_tile_x;
 #endif
 
 void main() {
-#ifndef HAS_UNIFORM_u_blur
-    v_blur = unpack_mix_float(a_blur, MLN_ELEM(drawableVector).blur_t);
-#endif
-
-#ifndef HAS_UNIFORM_u_opacity
-    v_opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
-#endif
-
-#ifndef HAS_UNIFORM_u_gapwidth
-    mediump float gapwidth = unpack_mix_float(a_gapwidth, MLN_ELEM(drawableVector).gapwidth_t) / 2.0;
-#else
-    mediump float gapwidth = props.gapwidth / 2.0;
-#endif
-
-#ifndef HAS_UNIFORM_u_offset
-    lowp float offset = unpack_mix_float(a_offset, MLN_ELEM(drawableVector).offset_t) * -1.0;
-#else
-    lowp float offset = props.offset * -1.0;
-#endif
-
-#ifndef HAS_UNIFORM_u_width
-    mediump float width = unpack_mix_float(a_width, MLN_ELEM(drawableVector).width_t);
-#else
-    mediump float width = props.width;
-#endif
-
-#ifndef HAS_UNIFORM_u_pattern_from
-    v_pattern_from = vec4(a_pattern_from);
-#endif
-
-#ifndef HAS_UNIFORM_u_pattern_to
-    v_pattern_to = vec4(a_pattern_to);
-#endif
-#ifndef HAS_UNIFORM_u_width
-    v_floorwidth = unpack_mix_float(a_width, MLN_ELEM(drawableVector).floorwidth_t);
-#endif
+",
+            feature_row!(),
+            r"
+    mediump float gapwidth = paint_float(props.gapwidth, row, GAPWIDTH_IN_ROW,
+                                         MLN_ELEM(drawableVector).gapwidth_t) / 2.0;
+    lowp float offset = paint_float(props.offset, row, OFFSET_IN_ROW,
+                                    MLN_ELEM(drawableVector).offset_t) * -1.0;
+    mediump float width = paint_float(props.width, row, WIDTH_IN_ROW,
+                                      MLN_ELEM(drawableVector).width_t);
+    float opacity = paint_float(props.opacity, row, OPACITY_IN_ROW, MLN_ELEM(drawableVector).opacity_t);
 
     // the distance over which the line edge fades out.
     // Retina devices need a smaller distance to avoid aliasing.
@@ -508,19 +633,37 @@ void main() {
     vec4 data = vec4(a_data);
     vec2 a_extrude = data.xy - 128.0;
     vec2 pos_normal = vec2(a_pos_normal);
-    vec2 pos = floor(pos_normal * 0.5);
+    vec2 tile_pos = floor(pos_normal * 0.5);
 
     // x is 1 if it's a round cap, 0 otherwise
     // y is 1 if the normal points up, and -1 if it points down
     // We store these in the least significant bit of a_pos_normal
-    mediump vec2 normal = pos_normal - 2.0 * pos;
+    mediump vec2 normal = pos_normal - 2.0 * tile_pos;
     normal.y = normal.y * 2.0 - 1.0;
     v_normal = normal;
-
+",
+            translated_pos!(),
+            r"
     float halfwidth = width / 2.0;
 
     float inset = gapwidth + (gapwidth > 0.0 ? ANTIALIASING : 0.0);
     float outset = gapwidth + halfwidth * (gapwidth > 0.0 ? 2.0 : 1.0) + (halfwidth == 0.0 ? 0.0 : ANTIALIASING);
+",
+            cull!(),
+            r"
+#ifdef ROW_PATTERN
+    v_pattern = paint_quad(MLN_ELEM(drawableVector).pattern_from, row, PATTERN_IN_ROW);
+#endif
+#ifdef ROW_BLUR
+    v_blur = paint_float(props.blur, row, BLUR_IN_ROW, MLN_ELEM(drawableVector).blur_t);
+#endif
+#ifdef ROW_OPACITY
+    v_opacity = opacity;
+#endif
+#ifdef ROW_WIDTH
+    // The floor width, from the width's values.
+    v_floorwidth = paint_float(props.floorwidth, row, WIDTH_IN_ROW, MLN_ELEM(drawableVector).floorwidth_t);
+#endif
 
     // Scale the extrusion vector down to a normal and then up by the line width
     // of this vertex.
@@ -552,8 +695,11 @@ void main() {
     v_linesofar = (floor(data.z / 4.0) + data.w * 64.0) * LINE_DISTANCE_SCALE;
 }
 ",
-    ),
-    fragment: r"#ifdef GL_ES
+        )
+    };
+}
+
+const LINE_PATTERN_FRAGMENT: &str = r"#ifdef GL_ES
 precision highp float;
 #endif
 
@@ -562,27 +708,21 @@ MLN_LOC(1) in vec2 v_width2;
 MLN_LOC(2) in float v_gamma_scale;
 MLN_LOC(3) in float v_linesofar;
 
-#if !defined(HAS_UNIFORM_u_blur)
-MLN_LOC(4) in lowp float v_blur;
+#ifdef ROW_PATTERN
+MLN_LOC(4) flat in highp vec4 v_pattern;
 #endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(5) in lowp float v_opacity;
+#ifdef ROW_BLUR
+MLN_LOC(5) flat in lowp float v_blur;
 #endif
-
-#if !defined(HAS_UNIFORM_u_pattern_from)
-MLN_LOC(6) flat in highp vec4 v_pattern_from;
+#ifdef ROW_OPACITY
+MLN_LOC(6) flat in lowp float v_opacity;
 #endif
-
-#if !defined(HAS_UNIFORM_u_pattern_to)
-MLN_LOC(7) flat in highp vec4 v_pattern_to;
-#endif
-#if !defined(HAS_UNIFORM_u_width)
-MLN_LOC(8) in float v_floorwidth;
+#ifdef ROW_WIDTH
+MLN_LOC(7) flat in highp float v_floorwidth;
 #endif
 
 #ifdef PROJECTION_GLOBE
-MLN_LOC(9) in highp float v_tile_x;
+MLN_LOC(8) in highp float v_tile_x;
 #endif
 
 void main() {
@@ -592,28 +732,27 @@ void main() {
     }
 #endif
 
-#ifdef HAS_UNIFORM_u_blur
-    lowp float blur = props.blur;
-#else
+#ifdef ROW_BLUR
     lowp float blur = v_blur;
-#endif
-
-#ifdef HAS_UNIFORM_u_opacity
-    lowp float opacity = props.opacity;
 #else
+    lowp float blur = props.blur;
+#endif
+#ifdef ROW_OPACITY
     lowp float opacity = v_opacity;
+#else
+    lowp float opacity = props.opacity;
 #endif
-
-#ifdef HAS_UNIFORM_u_pattern_from
+#ifdef ROW_PATTERN
+    highp vec4 pattern_from = v_pattern;
+    highp vec4 pattern_to = v_pattern;
+#else
     highp vec4 pattern_from = MLN_ELEM(tilePropsVector).pattern_from;
-#else
-    highp vec4 pattern_from = v_pattern_from;
-#endif
-
-#ifdef HAS_UNIFORM_u_pattern_to
     highp vec4 pattern_to = MLN_ELEM(tilePropsVector).pattern_to;
+#endif
+#ifdef ROW_WIDTH
+    float floorwidth = v_floorwidth;
 #else
-    highp vec4 pattern_to = v_pattern_to;
+    float floorwidth = props.floorwidth;
 #endif
 
     vec2 pattern_tl_a = pattern_from.xy;
@@ -633,11 +772,6 @@ void main() {
     vec2 pattern_size_a = vec2(display_size_a.x * fromScale / tileZoomRatio, display_size_a.y);
     vec2 pattern_size_b = vec2(display_size_b.x * toScale / tileZoomRatio, display_size_b.y);
 
-#if defined(HAS_UNIFORM_u_width)
-    float floorwidth = props.floorwidth;
-#else
-    float floorwidth = v_floorwidth;
-#endif
     float aspect_a = display_size_a.y / floorwidth;
     float aspect_b = display_size_b.y / floorwidth;
 
@@ -675,15 +809,25 @@ void main() {
 
     fragColor = color * (alpha * opacity);
 }
-",
-};
+";
+
+pub(crate) const LINE_PATTERN: GlslSource =
+    GlslSource { vertex: pattern_vertex!(texture), fragment: LINE_PATTERN_FRAGMENT };
 
 pub(crate) const LINE_PATTERN_ES: GlslEsSource = LINE_PATTERN.es(&LINE_PATTERN_DECLARATIONS);
 
-pub(crate) const LINE_SDF: GlslSource = GlslSource {
-    vertex: concat!(
-        line_constants!(),
-        r"
+pub(crate) const LINE_PATTERN_ROW_BUFFER: GlslSource =
+    GlslSource { vertex: pattern_vertex!(buffer), fragment: LINE_PATTERN_FRAGMENT };
+
+/// The vertex stage of the dashed lines, which reads the rows as `$rows`
+/// does.
+macro_rules! sdf_vertex {
+    ($rows:tt) => {
+        concat!(
+            line_constants!(),
+            feature_rows!($rows),
+            row_constants!(),
+            r"
 
 MLN_LOC(0) out vec2 v_normal;
 MLN_LOC(1) out vec2 v_width2;
@@ -691,67 +835,41 @@ MLN_LOC(2) out float v_gamma_scale;
 MLN_LOC(3) out highp vec2 v_tex_a;
 MLN_LOC(4) out highp vec2 v_tex_b;
 
-#if !defined(HAS_UNIFORM_u_color)
-MLN_LOC(5) out highp vec4 v_color;
+// The line's values that vary by feature in the draw, and its dash length
+// where its dash array does: the same at each of its vertices.
+#ifdef ROW_COLOR
+MLN_LOC(5) flat out highp vec4 v_color;
 #endif
-
-#if !defined(HAS_UNIFORM_u_blur)
-MLN_LOC(6) out lowp float v_blur;
+#ifdef ROW_BLUR
+MLN_LOC(6) flat out lowp float v_blur;
 #endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(7) out lowp float v_opacity;
+#ifdef ROW_OPACITY
+MLN_LOC(7) flat out lowp float v_opacity;
 #endif
-
-#if !defined(HAS_UNIFORM_u_floorwidth)
-MLN_LOC(8) out lowp float v_floorwidth;
+#ifdef ROW_FLOORWIDTH
+MLN_LOC(8) flat out lowp float v_floorwidth;
+#endif
+#ifdef ROW_DASHARRAY
+MLN_LOC(9) flat out highp float v_dash_width;
 #endif
 
 #ifdef PROJECTION_GLOBE
-MLN_LOC(9) out highp float v_tile_x;
-#endif
-
-#if !defined(HAS_UNIFORM_u_dasharray)
-MLN_LOC(10) flat out highp float v_dash_width;
+MLN_LOC(10) out highp float v_tile_x;
 #endif
 
 void main() {
-#ifndef HAS_UNIFORM_u_color
-    v_color = unpack_mix_color(a_color, MLN_ELEM(drawableVector).color_t);
-#endif
-
-#ifndef HAS_UNIFORM_u_blur
-    v_blur = unpack_mix_float(a_blur, MLN_ELEM(drawableVector).blur_t);
-#endif
-
-#ifndef HAS_UNIFORM_u_opacity
-    v_opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
-#endif
-
-#ifndef HAS_UNIFORM_u_floorwidth
-    lowp float floorwidth = unpack_mix_float(a_floorwidth, MLN_ELEM(drawableVector).floorwidth_t);
-    v_floorwidth = floorwidth;
-#else
-    lowp float floorwidth = props.floorwidth;
-#endif
-
-#ifndef HAS_UNIFORM_u_offset
-    lowp float offset = unpack_mix_float(a_offset, MLN_ELEM(drawableVector).offset_t) * -1.0;
-#else
-    lowp float offset = props.offset * -1.0;
-#endif
-
-#ifndef HAS_UNIFORM_u_width
-    mediump float width = unpack_mix_float(a_width, MLN_ELEM(drawableVector).width_t);
-#else
-    mediump float width = props.width;
-#endif
-
-#ifndef HAS_UNIFORM_u_gapwidth
-    mediump float gapwidth = unpack_mix_float(a_gapwidth, MLN_ELEM(drawableVector).gapwidth_t) / 2.0;
-#else
-    mediump float gapwidth = props.gapwidth / 2.0;
-#endif
+",
+            feature_row!(),
+            r"
+    lowp float floorwidth = paint_float(props.floorwidth, row, FLOORWIDTH_IN_ROW,
+                                        MLN_ELEM(drawableVector).floorwidth_t);
+    lowp float offset = paint_float(props.offset, row, OFFSET_IN_ROW,
+                                    MLN_ELEM(drawableVector).offset_t) * -1.0;
+    mediump float width = paint_float(props.width, row, WIDTH_IN_ROW,
+                                      MLN_ELEM(drawableVector).width_t);
+    mediump float gapwidth = paint_float(props.gapwidth, row, GAPWIDTH_IN_ROW,
+                                         MLN_ELEM(drawableVector).gapwidth_t) / 2.0;
+    float opacity = paint_float(props.opacity, row, OPACITY_IN_ROW, MLN_ELEM(drawableVector).opacity_t);
 
     // the distance over which the line edge fades out.
     // Retina devices need a smaller distance to avoid aliasing.
@@ -762,19 +880,36 @@ void main() {
     vec2 a_extrude = data.xy - 128.0;
     float linesofar = (floor(data.z / 4.0) + data.w * 64.0) * LINE_DISTANCE_SCALE;
     vec2 pos_normal = vec2(a_pos_normal);
-    vec2 pos = floor(pos_normal * 0.5);
+    vec2 tile_pos = floor(pos_normal * 0.5);
 
     // x is 1 if it's a round cap, 0 otherwise
     // y is 1 if the normal points up, and -1 if it points down
     // We store these in the least significant bit of a_pos_normal
-    mediump vec2 normal = pos_normal - 2.0 * pos;
+    mediump vec2 normal = pos_normal - 2.0 * tile_pos;
     normal.y = normal.y * 2.0 - 1.0;
     v_normal = normal;
-
+",
+            translated_pos!(),
+            r"
     float halfwidth = width / 2.0;
 
     float inset = gapwidth + (gapwidth > 0.0 ? ANTIALIASING : 0.0);
     float outset = gapwidth + halfwidth * (gapwidth > 0.0 ? 2.0 : 1.0) + (halfwidth == 0.0 ? 0.0 : ANTIALIASING);
+",
+            cull!(),
+            r"
+#ifdef ROW_COLOR
+    v_color = paint_color(props.color, row, COLOR_IN_ROW, MLN_ELEM(drawableVector).color_t);
+#endif
+#ifdef ROW_BLUR
+    v_blur = paint_float(props.blur, row, BLUR_IN_ROW, MLN_ELEM(drawableVector).blur_t);
+#endif
+#ifdef ROW_OPACITY
+    v_opacity = opacity;
+#endif
+#ifdef ROW_FLOORWIDTH
+    v_floorwidth = floorwidth;
+#endif
 
     // Scale the extrusion vector down to a normal and then up by the line width
     // of this vertex.
@@ -803,27 +938,18 @@ void main() {
     v_gamma_scale = extrude_length_without_perspective / extrude_length_with_perspective;
 
     v_width2 = vec2(outset, inset);
-
-#ifdef HAS_UNIFORM_u_dasharray
-    highp vec2 patternscale_a = MLN_ELEM(drawableVector).patternscale_a;
-    highp vec2 patternscale_b = MLN_ELEM(drawableVector).patternscale_b;
-    highp float tex_y_a = MLN_ELEM(drawableVector).tex_y_a;
-    highp float tex_y_b = MLN_ELEM(drawableVector).tex_y_b;
-#else
-    // The dash attribute: the pattern's middle row, row span and length.
-    highp float atlas_height = MLN_ELEM(drawableVector).atlas_height;
-    highp vec2 patternscale_a = vec2(MLN_ELEM(drawableVector).patternscale_a.x / a_dasharray.z, -a_dasharray.y / 2.0 / atlas_height);
-    highp vec2 patternscale_b = vec2(MLN_ELEM(drawableVector).patternscale_b.x / a_dasharray.z, patternscale_a.y);
-    highp float tex_y_a = (a_dasharray.x + 0.5) / atlas_height;
-    highp float tex_y_b = tex_y_a;
-    v_dash_width = a_dasharray.z;
-#endif
+",
+            dash_patterns!(),
+            r"
     v_tex_a = vec2(linesofar * patternscale_a.x / floorwidth, normal.y * patternscale_a.y + tex_y_a);
     v_tex_b = vec2(linesofar * patternscale_b.x / floorwidth, normal.y * patternscale_b.y + tex_y_b);
 }
 ",
-    ),
-    fragment: r"
+        )
+    };
+}
+
+const LINE_SDF_FRAGMENT: &str = r"
 
 MLN_LOC(0) in vec2 v_normal;
 MLN_LOC(1) in vec2 v_width2;
@@ -831,28 +957,24 @@ MLN_LOC(2) in float v_gamma_scale;
 MLN_LOC(3) in highp vec2 v_tex_a;
 MLN_LOC(4) in highp vec2 v_tex_b;
 
-#if !defined(HAS_UNIFORM_u_color)
-MLN_LOC(5) in highp vec4 v_color;
+#ifdef ROW_COLOR
+MLN_LOC(5) flat in highp vec4 v_color;
 #endif
-
-#if !defined(HAS_UNIFORM_u_blur)
-MLN_LOC(6) in lowp float v_blur;
+#ifdef ROW_BLUR
+MLN_LOC(6) flat in lowp float v_blur;
 #endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(7) in lowp float v_opacity;
+#ifdef ROW_OPACITY
+MLN_LOC(7) flat in lowp float v_opacity;
 #endif
-
-#if !defined(HAS_UNIFORM_u_floorwidth)
-MLN_LOC(8) in lowp float v_floorwidth;
+#ifdef ROW_FLOORWIDTH
+MLN_LOC(8) flat in lowp float v_floorwidth;
+#endif
+#ifdef ROW_DASHARRAY
+MLN_LOC(9) flat in highp float v_dash_width;
 #endif
 
 #ifdef PROJECTION_GLOBE
-MLN_LOC(9) in highp float v_tile_x;
-#endif
-
-#if !defined(HAS_UNIFORM_u_dasharray)
-MLN_LOC(10) flat in highp float v_dash_width;
+MLN_LOC(10) in highp float v_tile_x;
 #endif
 
 void main() {
@@ -862,28 +984,30 @@ void main() {
     }
 #endif
 
-#ifdef HAS_UNIFORM_u_color
-    highp vec4 color = props.color;
-#else
+#ifdef ROW_COLOR
     highp vec4 color = v_color;
-#endif
-
-#ifdef HAS_UNIFORM_u_blur
-    lowp float blur = props.blur;
 #else
+    highp vec4 color = props.color;
+#endif
+#ifdef ROW_BLUR
     lowp float blur = v_blur;
-#endif
-
-#ifdef HAS_UNIFORM_u_opacity
-    lowp float opacity = props.opacity;
 #else
+    lowp float blur = props.blur;
+#endif
+#ifdef ROW_OPACITY
     lowp float opacity = v_opacity;
-#endif
-
-#ifdef HAS_UNIFORM_u_floorwidth
-    lowp float floorwidth = props.floorwidth;
 #else
+    lowp float opacity = props.opacity;
+#endif
+#ifdef ROW_FLOORWIDTH
     lowp float floorwidth = v_floorwidth;
+#else
+    lowp float floorwidth = props.floorwidth;
+#endif
+#ifdef ROW_DASHARRAY
+    highp float sdfgamma = MLN_ELEM(tilePropsVector).sdfgamma / v_dash_width;
+#else
+    highp float sdfgamma = MLN_ELEM(tilePropsVector).sdfgamma;
 #endif
 
     // Calculate the distance of the pixel from the line in pixels.
@@ -896,25 +1020,29 @@ void main() {
     float sdfdist_a = texture(u_image, v_tex_a).a;
     float sdfdist_b = texture(u_image, v_tex_b).a;
     float sdfdist = mix(sdfdist_a, sdfdist_b, MLN_ELEM(tilePropsVector).mix);
-#ifdef HAS_UNIFORM_u_dasharray
-    highp float sdfgamma = MLN_ELEM(tilePropsVector).sdfgamma;
-#else
-    highp float sdfgamma = MLN_ELEM(tilePropsVector).sdfgamma / v_dash_width;
-#endif
     float alpha = clamp(min(dist - (v_width2.y - blur2), v_width2.x - dist) / blur2, 0.0, 1.0) *
                   smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
 
     fragColor = color * (alpha * opacity);
 }
-",
-};
+";
+
+pub(crate) const LINE_SDF: GlslSource = GlslSource { vertex: sdf_vertex!(texture), fragment: LINE_SDF_FRAGMENT };
 
 pub(crate) const LINE_SDF_ES: GlslEsSource = LINE_SDF.es(&LINE_SDF_DECLARATIONS);
 
-pub(crate) const LINE_GRADIENT_SDF: GlslSource = GlslSource {
-    vertex: concat!(
-        line_constants!(),
-        r"
+pub(crate) const LINE_SDF_ROW_BUFFER: GlslSource =
+    GlslSource { vertex: sdf_vertex!(buffer), fragment: LINE_SDF_FRAGMENT };
+
+/// The vertex stage of the dashed gradient lines, which reads the rows as
+/// `$rows` does.
+macro_rules! gradient_sdf_vertex {
+    ($rows:tt) => {
+        concat!(
+            line_constants!(),
+            feature_rows!($rows),
+            row_constants!(),
+            r"
 
 MLN_LOC(0) out vec2 v_normal;
 MLN_LOC(1) out vec2 v_width2;
@@ -923,59 +1051,42 @@ MLN_LOC(3) out highp vec2 v_tex_a;
 MLN_LOC(4) out highp vec2 v_tex_b;
 MLN_LOC(5) out highp vec2 v_uv;
 
-#if !defined(HAS_UNIFORM_u_blur)
-MLN_LOC(6) out lowp float v_blur;
+// The line's values that vary by feature in the draw, and its dash length
+// where its dash array does: the same at each of its vertices.
+#ifdef ROW_BLUR
+MLN_LOC(6) flat out lowp float v_blur;
 #endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(7) out lowp float v_opacity;
+#ifdef ROW_OPACITY
+MLN_LOC(7) flat out lowp float v_opacity;
 #endif
-
-#if !defined(HAS_UNIFORM_u_floorwidth)
-MLN_LOC(8) out lowp float v_floorwidth;
+#ifdef ROW_FLOORWIDTH
+MLN_LOC(8) flat out lowp float v_floorwidth;
+#endif
+#ifdef ROW_DASHARRAY
+MLN_LOC(9) flat out highp float v_dash_width;
 #endif
 
 #ifdef PROJECTION_GLOBE
-MLN_LOC(9) out highp float v_tile_x;
-#endif
-
-#if !defined(HAS_UNIFORM_u_dasharray)
-MLN_LOC(10) flat out highp float v_dash_width;
+MLN_LOC(10) out highp float v_tile_x;
 #endif
 
 void main() {
-#ifndef HAS_UNIFORM_u_blur
-    v_blur = unpack_mix_float(a_blur, MLN_ELEM(drawableVector).blur_t);
-#endif
-
-#ifndef HAS_UNIFORM_u_opacity
-    v_opacity = unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t);
-#endif
-
-#ifndef HAS_UNIFORM_u_floorwidth
-    lowp float floorwidth = unpack_mix_float(a_floorwidth, MLN_ELEM(drawableVector).floorwidth_t);
-    v_floorwidth = floorwidth;
-#else
-    lowp float floorwidth = props.floorwidth;
-#endif
-
-#ifndef HAS_UNIFORM_u_offset
-    mediump float offset = unpack_mix_float(a_offset, MLN_ELEM(drawableVector).offset_t) * -1.0;
+",
+            feature_row!(),
+            r"
+    lowp float floorwidth = paint_float(props.floorwidth, row, FLOORWIDTH_IN_ROW,
+                                        MLN_ELEM(drawableVector).floorwidth_t);
+#ifdef PER_FEATURE
+    mediump float offset = paint_float(props.offset, row, OFFSET_IN_ROW,
+                                       MLN_ELEM(drawableVector).offset_t) * -1.0;
 #else
     lowp float offset = props.offset * -1.0;
 #endif
-
-#ifndef HAS_UNIFORM_u_width
-    mediump float width = unpack_mix_float(a_width, MLN_ELEM(drawableVector).width_t);
-#else
-    mediump float width = props.width;
-#endif
-
-#ifndef HAS_UNIFORM_u_gapwidth
-    mediump float gapwidth = unpack_mix_float(a_gapwidth, MLN_ELEM(drawableVector).gapwidth_t) / 2.0;
-#else
-    mediump float gapwidth = props.gapwidth / 2.0;
-#endif
+    mediump float width = paint_float(props.width, row, WIDTH_IN_ROW,
+                                      MLN_ELEM(drawableVector).width_t);
+    mediump float gapwidth = paint_float(props.gapwidth, row, GAPWIDTH_IN_ROW,
+                                         MLN_ELEM(drawableVector).gapwidth_t) / 2.0;
+    float opacity = paint_float(props.opacity, row, OPACITY_IN_ROW, MLN_ELEM(drawableVector).opacity_t);
 
     // the distance over which the line edge fades out.
     // Retina devices need a smaller distance to avoid aliasing.
@@ -988,19 +1099,33 @@ void main() {
     // Along the row of the tile's color ramp that covers the clipped line.
     v_uv = vec2(a_progress.x, (a_progress.y + 0.5) / MLN_ELEM(drawableVector).ramp_height);
     vec2 pos_normal = vec2(a_pos_normal);
-    vec2 pos = floor(pos_normal * 0.5);
+    vec2 tile_pos = floor(pos_normal * 0.5);
 
     // x is 1 if it's a round cap, 0 otherwise
     // y is 1 if the normal points up, and -1 if it points down
     // We store these in the least significant bit of a_pos_normal
-    mediump vec2 normal = pos_normal - 2.0 * pos;
+    mediump vec2 normal = pos_normal - 2.0 * tile_pos;
     normal.y = normal.y * 2.0 - 1.0;
     v_normal = normal;
-
+",
+            translated_pos!(),
+            r"
     float halfwidth = width / 2.0;
 
     float inset = gapwidth + (gapwidth > 0.0 ? ANTIALIASING : 0.0);
     float outset = gapwidth + halfwidth * (gapwidth > 0.0 ? 2.0 : 1.0) + (halfwidth == 0.0 ? 0.0 : ANTIALIASING);
+",
+            cull!(),
+            r"
+#ifdef ROW_BLUR
+    v_blur = paint_float(props.blur, row, BLUR_IN_ROW, MLN_ELEM(drawableVector).blur_t);
+#endif
+#ifdef ROW_OPACITY
+    v_opacity = opacity;
+#endif
+#ifdef ROW_FLOORWIDTH
+    v_floorwidth = floorwidth;
+#endif
 
     // Scale the extrusion vector down to a normal and then up by the line width
     // of this vertex.
@@ -1029,27 +1154,18 @@ void main() {
     v_gamma_scale = extrude_length_without_perspective / extrude_length_with_perspective;
 
     v_width2 = vec2(outset, inset);
-
-#ifdef HAS_UNIFORM_u_dasharray
-    highp vec2 patternscale_a = MLN_ELEM(drawableVector).patternscale_a;
-    highp vec2 patternscale_b = MLN_ELEM(drawableVector).patternscale_b;
-    highp float tex_y_a = MLN_ELEM(drawableVector).tex_y_a;
-    highp float tex_y_b = MLN_ELEM(drawableVector).tex_y_b;
-#else
-    // The dash attribute: the pattern's middle row, row span and length.
-    highp float atlas_height = MLN_ELEM(drawableVector).atlas_height;
-    highp vec2 patternscale_a = vec2(MLN_ELEM(drawableVector).patternscale_a.x / a_dasharray.z, -a_dasharray.y / 2.0 / atlas_height);
-    highp vec2 patternscale_b = vec2(MLN_ELEM(drawableVector).patternscale_b.x / a_dasharray.z, patternscale_a.y);
-    highp float tex_y_a = (a_dasharray.x + 0.5) / atlas_height;
-    highp float tex_y_b = tex_y_a;
-    v_dash_width = a_dasharray.z;
-#endif
+",
+            dash_patterns!(),
+            r"
     v_tex_a = vec2(linesofar * patternscale_a.x / floorwidth, normal.y * patternscale_a.y + tex_y_a);
     v_tex_b = vec2(linesofar * patternscale_b.x / floorwidth, normal.y * patternscale_b.y + tex_y_b);
 }
 ",
-    ),
-    fragment: r"
+        )
+    };
+}
+
+const LINE_GRADIENT_SDF_FRAGMENT: &str = r"
 
 MLN_LOC(0) in vec2 v_normal;
 MLN_LOC(1) in vec2 v_width2;
@@ -1058,24 +1174,21 @@ MLN_LOC(3) in highp vec2 v_tex_a;
 MLN_LOC(4) in highp vec2 v_tex_b;
 MLN_LOC(5) in highp vec2 v_uv;
 
-#if !defined(HAS_UNIFORM_u_blur)
-MLN_LOC(6) in lowp float v_blur;
+#ifdef ROW_BLUR
+MLN_LOC(6) flat in lowp float v_blur;
 #endif
-
-#if !defined(HAS_UNIFORM_u_opacity)
-MLN_LOC(7) in lowp float v_opacity;
+#ifdef ROW_OPACITY
+MLN_LOC(7) flat in lowp float v_opacity;
 #endif
-
-#if !defined(HAS_UNIFORM_u_floorwidth)
-MLN_LOC(8) in lowp float v_floorwidth;
+#ifdef ROW_FLOORWIDTH
+MLN_LOC(8) flat in lowp float v_floorwidth;
+#endif
+#ifdef ROW_DASHARRAY
+MLN_LOC(9) flat in highp float v_dash_width;
 #endif
 
 #ifdef PROJECTION_GLOBE
-MLN_LOC(9) in highp float v_tile_x;
-#endif
-
-#if !defined(HAS_UNIFORM_u_dasharray)
-MLN_LOC(10) flat in highp float v_dash_width;
+MLN_LOC(10) in highp float v_tile_x;
 #endif
 
 void main() {
@@ -1085,22 +1198,25 @@ void main() {
     }
 #endif
 
-#ifdef HAS_UNIFORM_u_blur
-    lowp float blur = props.blur;
-#else
+#ifdef ROW_BLUR
     lowp float blur = v_blur;
-#endif
-
-#ifdef HAS_UNIFORM_u_opacity
-    lowp float opacity = props.opacity;
 #else
+    lowp float blur = props.blur;
+#endif
+#ifdef ROW_OPACITY
     lowp float opacity = v_opacity;
-#endif
-
-#ifdef HAS_UNIFORM_u_floorwidth
-    lowp float floorwidth = props.floorwidth;
 #else
+    lowp float opacity = props.opacity;
+#endif
+#ifdef ROW_FLOORWIDTH
     lowp float floorwidth = v_floorwidth;
+#else
+    lowp float floorwidth = props.floorwidth;
+#endif
+#ifdef ROW_DASHARRAY
+    highp float sdfgamma = MLN_ELEM(tilePropsVector).sdfgamma / v_dash_width;
+#else
+    highp float sdfgamma = MLN_ELEM(tilePropsVector).sdfgamma;
 #endif
 
     // Calculate the distance of the pixel from the line in pixels.
@@ -1113,11 +1229,6 @@ void main() {
     float sdfdist_a = texture(u_image_dash, v_tex_a).a;
     float sdfdist_b = texture(u_image_dash, v_tex_b).a;
     float sdfdist = mix(sdfdist_a, sdfdist_b, MLN_ELEM(tilePropsVector).mix);
-#ifdef HAS_UNIFORM_u_dasharray
-    highp float sdfgamma = MLN_ELEM(tilePropsVector).sdfgamma;
-#else
-    highp float sdfgamma = MLN_ELEM(tilePropsVector).sdfgamma / v_dash_width;
-#endif
     float alpha = clamp(min(dist - (v_width2.y - blur2), v_width2.x - dist) / blur2, 0.0, 1.0) *
                   smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
 
@@ -1125,7 +1236,12 @@ void main() {
 
     fragColor = color * (alpha * opacity);
 }
-",
-};
+";
 
-pub(crate) const LINE_GRADIENT_SDF_ES: GlslEsSource = LINE_GRADIENT_SDF.es(&LINE_GRADIENT_SDF_DECLARATIONS);
+pub(crate) const LINE_GRADIENT_SDF: GlslSource =
+    GlslSource { vertex: gradient_sdf_vertex!(texture), fragment: LINE_GRADIENT_SDF_FRAGMENT };
+
+pub(crate) const LINE_GRADIENT_SDF_ES: GlslEsSource = LINE_GRADIENT_SDF.es(&LINE_SDF_DECLARATIONS);
+
+pub(crate) const LINE_GRADIENT_SDF_ROW_BUFFER: GlslSource =
+    GlslSource { vertex: gradient_sdf_vertex!(buffer), fragment: LINE_GRADIENT_SDF_FRAGMENT };

@@ -6,9 +6,9 @@
 //! map-aligned points keep the single-quad fast path with no extra bucket
 //! memory. When a tile's map-aligned points on the globe are large enough that
 //! a single flat quad sags visibly under the sphere, the layer lazily creates a
-//! second mesh that instances a shared 3 by 3 grid over the same layout, paint,
-//! and terrain-height buffers at four times their stride, reading vertex 0 of
-//! each point's quad once per point.
+//! second mesh that instances a shared 3 by 3 grid over the same layout,
+//! feature-row and terrain-height buffers at four times their stride, reading
+//! vertex 0 of each point's quad once per point.
 
 use mln_engine::draw::ground::{FrameGround, GroundHeights, height_binding};
 use mln_engine::draw::{DrawRange, IndexBuffer, Mesh, Resources, VertexBinding, VertexBuffer};
@@ -127,37 +127,10 @@ fn grid_indexes() -> Vec<u16> {
     indexes
 }
 
-/// WebGL limits `vertexAttribPointer` strides to 255 bytes; instanced bindings
-/// whose `4 * stride` would exceed that use a compact per-point buffer instead.
-pub(crate) const MAX_INSTANCED_STRIDE: usize = 255;
-
-/// Whether stepping a quad buffer by four vertices per instance would exceed
-/// [`MAX_INSTANCED_STRIDE`].
-#[must_use]
-pub(crate) const fn needs_compact_quad_paint(stride: usize) -> bool {
-    stride * 4 > MAX_INSTANCED_STRIDE
-}
-
-/// Copies vertex 0 of every four-vertex quad from `data` (where each vertex is
-/// `stride` bytes) into a tightly packed per-point buffer.
-#[must_use]
-pub(crate) fn compact_quad_bytes(data: &[u8], stride: usize) -> Vec<u8> {
-    if stride == 0 {
-        return Vec::new();
-    }
-    let quad_bytes = stride * 4;
-    let mut out = Vec::with_capacity(data.len() / 4);
-    for quad in data.chunks_exact(quad_bytes) {
-        out.extend_from_slice(&quad[..stride]);
-    }
-    out
-}
-
 /// Steps `binding` by four vertices per instance, reading vertex 0 of each
 /// point's quad (`add_point_quads`) once per point.
 #[must_use]
 pub(crate) fn per_quad(binding: VertexBinding) -> VertexBinding {
-    debug_assert!(!needs_compact_quad_paint(binding.stride as usize));
     VertexBinding { stride: binding.stride * 4, ..binding }
 }
 
@@ -178,19 +151,9 @@ impl PointDraw {
         PointDraw { quad, grid: None, heights: GroundHeights::default(), heights_buffer: None }
     }
 
-    /// Updates paint attributes on the quad mesh and, if built, on the
-    /// instanced grid mesh using `grid_paint`.
-    pub(crate) fn set_paint(
-        &self,
-        res: &mut Resources<'_>,
-        quad_paint: &VertexBinding,
-        grid_paint: impl FnOnce(&mut Resources<'_>) -> VertexBinding,
-    ) {
-        self.quad.set_paint(res, quad_paint);
-        if let Some(grid) = &self.grid {
-            let binding = grid_paint(res);
-            grid.set_paint(res, &binding);
-        }
+    /// The quad mesh and, if built, the instanced grid mesh.
+    pub(crate) fn meshes(&self) -> impl Iterator<Item = &Mesh> {
+        std::iter::once(&self.quad).chain(self.grid.as_ref())
     }
 
     /// Over `ground`, samples the ground height under each point's center in
@@ -291,27 +254,5 @@ mod tests {
         for (name, transition, scale, radius, max_sag, expected) in cases {
             assert_eq!(needs_globe_grid(transition, scale, radius, max_sag), expected, "{name}");
         }
-    }
-
-    #[test]
-    fn compact_quad_bytes_keeps_vertex_zero_of_each_quad_when_stride_exceeds_webgl_limit() {
-        assert!(!needs_compact_quad_paint(60));
-        assert!(needs_compact_quad_paint(64));
-        assert!(needs_compact_quad_paint(72));
-        // Two 4-vertex quads with 4-byte vertices.
-        let data: Vec<u8> = [
-            [1, 2, 3, 4],
-            [1, 2, 3, 4],
-            [1, 2, 3, 4],
-            [1, 2, 3, 4],
-            [5, 6, 7, 8],
-            [5, 6, 7, 8],
-            [5, 6, 7, 8],
-            [5, 6, 7, 8],
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        assert_eq!(compact_quad_bytes(&data, 4), [1, 2, 3, 4, 5, 6, 7, 8]);
     }
 }

@@ -17,8 +17,12 @@ uniform_block! {
         pub stroke_width_t: f32,
         pub stroke_opacity_t: f32,
         pub globe_extrude_scale: f32,
-        pub pad2: f32,
-        pub pad3: f32,
+        pub translate_t: f32,
+
+        pub row_pad2: f32,
+        // The draw's row, where every feature of its tile has the same values
+        // (`ROW_INLINE`), which its key lays out (`ROW_<NAME>`).
+        pub inline_row: [[f32; 4]; 2],
     }
 }
 

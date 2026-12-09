@@ -30,10 +30,10 @@ fn radians(degrees: f32) -> f32 {
 }
 
 // Helper functions for unpacking data
+// The value is never negative, so its halves are its bits.
 fn unpack_float(packedValue: f32) -> vec2<f32> {
-    let packedIntValue = i32(packedValue);
-    let v0 = packedIntValue / 256;
-    return vec2<f32>(f32(v0), f32(packedIntValue - v0 * 256));
+    let packedUintValue = u32(packedValue);
+    return vec2<f32>(f32(packedUintValue >> 8u), f32(packedUintValue & 255u));
 }
 
 // Decode a color that has been packed into two floats

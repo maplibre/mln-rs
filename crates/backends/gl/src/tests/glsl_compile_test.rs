@@ -10,6 +10,7 @@
 use std::collections::BTreeSet;
 
 use mln_builtins::shaders::{every_program, projection_variants, stands};
+use mln_engine::draw::rows::FEATURE_ROWS_DEFINE;
 use mln_gfx::RendererBackend as _;
 use mln_gfx::gpu::{Gpu as _, ShaderKey};
 use mln_gfx::shaders::bindings::TextureSlot;
@@ -115,8 +116,94 @@ fn variants(program: &'static Program) -> Vec<Variant> {
                 flat: !variant.stands() && stands(program),
             });
         }
+        for (name, defines) in row_variants(program) {
+            variants.push(Variant {
+                what: format!("{} ({variant:?}, {name})", program.name),
+                key: ShaderKey::new(
+                    program,
+                    program.variant_key(&parameters, &[], variant).defines().iter().cloned().chain(defines),
+                ),
+                uniforms: false,
+                flat: !variant.stands() && stands(program),
+            });
+        }
     }
     variants
+}
+
+/// The defines that layers' draws that read rows set without a program
+/// variant of their own: values that vary by feature in the draw
+/// (`PER_FEATURE`, `PER_FEATURE_COLOR`), and rows past a vertex's 16 bits
+/// (`FEATURE_STREAM`, `FEATURE_WORD`).
+const ROW_DRAW_DEFINES: [&str; 4] = ["PER_FEATURE", "PER_FEATURE_COLOR", "FEATURE_STREAM", "FEATURE_WORD"];
+
+/// The variants of `program` that read paint values from rows, where its
+/// GLSL ES has them: with [`FEATURE_ROWS_DEFINE`] alone, with each other
+/// variant define and each of [`ROW_DRAW_DEFINES`] that it tests, and with
+/// all of those at once; and with `ROW_INLINE` where its uniform blocks
+/// have an `inline_row`. Each has every `ROW_<NAME>` of its GLSL ES, so
+/// that every property reads its row. A table's properties are a quad
+/// apart, so that some read past the quads `load_row` loads; an inline
+/// row's stay within its two quads.
+fn row_variants(program: &'static Program) -> Vec<(String, Vec<String>)> {
+    let Some(source) = program.sources.glsl_es else {
+        return Vec::new();
+    };
+    let names = row_names(source);
+    let tests = |define: &str| [source.vertex, source.fragment].iter().any(|glsl| mentions(glsl, define));
+    let draw_defines: Vec<&str> = ROW_DRAW_DEFINES.into_iter().filter(|define| tests(define)).collect();
+    let mut variants = Vec::new();
+    if program.variant_defines().contains(&FEATURE_ROWS_DEFINE) {
+        let table = |extra: &[&str]| {
+            let offsets = names.iter().enumerate().map(|(i, name)| format!("{name}={}u", 4 * i));
+            let quads = format!("ROW_QUADS={}u", names.len().max(1));
+            let extra = extra.iter().map(|&define| define.to_owned());
+            [FEATURE_ROWS_DEFINE.to_owned(), quads].into_iter().chain(extra).chain(offsets).collect()
+        };
+        variants.push(("rows".to_owned(), table(&[])));
+        let variant_defines = program.variant_defines().into_iter().filter(|&define| define != FEATURE_ROWS_DEFINE);
+        let mut extras: Vec<&str> = variant_defines.collect();
+        extras.extend(draw_defines.iter().filter(|define| !extras.contains(define)).collect::<Vec<_>>());
+        for &define in &extras {
+            variants.push((format!("rows, {define}"), table(&[define])));
+        }
+        if draw_defines.len() > 1 {
+            variants.push((format!("rows, {}", draw_defines.join(", ")), table(&draw_defines)));
+        }
+    }
+    if tests("inline_row") {
+        let offsets = names.iter().enumerate().map(|(i, name)| format!("{name}={}u", 4 * (i % 2)));
+        let defines = std::iter::once("ROW_INLINE").chain(draw_defines.iter().copied().filter(|&d| d == "PER_FEATURE"));
+        variants.push(("inline row".to_owned(), defines.map(str::to_owned).chain(offsets).collect()));
+    }
+    variants
+}
+
+/// Whether `glsl` names `identifier`, not only an identifier that starts
+/// with it.
+fn mentions(glsl: &str, identifier: &str) -> bool {
+    glsl.match_indices(identifier).any(|(start, _)| {
+        !glsl[start + identifier.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// The `ROW_<NAME>` defines that a shader's GLSL ES tests: where a property
+/// is in a draw's row.
+fn row_names(source: &GlslEsSource) -> BTreeSet<String> {
+    const NOT_PROPERTIES: [&str; 5] = ["ROW_QUADS", "ROW_INLINE", "ROW_ALIGNMENT", "ROW_TEXELS", "ROW_TEXELS_SHIFT"];
+    let mut names = BTreeSet::new();
+    for glsl in [source.vertex, source.fragment] {
+        for (start, _) in glsl.match_indices("ROW_") {
+            if glsl[..start].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_') {
+                continue;
+            }
+            let rest = &glsl[start..];
+            let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(rest.len());
+            names.insert(rest[..end].to_owned());
+        }
+    }
+    names.retain(|name| !NOT_PROPERTIES.contains(&name.as_str()));
+    names
 }
 
 /// The `GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT` that the tests without a
@@ -259,9 +346,12 @@ fn every_program_links_and_matches_its_tables(backend: &mut RendererBackend) {
             }
             // A variant that doesn't stand on terrain doesn't read the
             // ground's depth, whatever slot its program keeps for it, nor
-            // does one read a texture outside the texture's variants.
+            // does one read a texture outside the texture's variants, nor
+            // one without a row layout (`ROW_QUADS`) its rows.
+            let reads_rows = key.defines().iter().any(|define| define.starts_with("ROW_QUADS="));
             let textures = TextureSlot::all().zip(program.textures);
-            for (slot, texture) in textures.filter(|(_, texture)| !(flat && texture.name == "ground_depth")) {
+            let unread = |name: &str| (flat && name == "ground_depth") || (!reads_rows && name == "feature_rows");
+            for (slot, texture) in textures.filter(|(_, texture)| !unread(texture.name)) {
                 if !texture.is_unused() && key.includes(texture.variants) {
                     assert!(compiled.textures.contains(&slot), "{what}: no sampler u_{}", texture.name);
                 }

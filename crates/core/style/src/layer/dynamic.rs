@@ -861,29 +861,29 @@ impl DynamicTransitioning {
     ) -> DynamicEvaluated {
         match (self, default, previous) {
             (Self::Float(u), DynamicDefault::Float(d), DynamicEvaluated::Float(p)) => {
-                DynamicEvaluated::Float(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p))
+                DynamicEvaluated::Float(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p).settled())
             }
             (Self::Bool(u), DynamicDefault::Bool(d), DynamicEvaluated::Bool(p)) => {
-                DynamicEvaluated::Bool(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p))
+                DynamicEvaluated::Bool(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p).settled())
             }
             (Self::Color(u), DynamicDefault::Color(d), DynamicEvaluated::Color(p)) => {
-                DynamicEvaluated::Color(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p))
+                DynamicEvaluated::Color(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p).settled())
             }
             (Self::Vec2(u), DynamicDefault::Vec2(d), DynamicEvaluated::Vec2(p)) => {
-                DynamicEvaluated::Vec2(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p))
+                DynamicEvaluated::Vec2(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p).settled())
             }
             (Self::LatLng(u), DynamicDefault::LatLng(d), DynamicEvaluated::LatLng(p)) => {
-                DynamicEvaluated::LatLng(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p))
+                DynamicEvaluated::LatLng(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p).settled())
             }
             (Self::Rotation(u), DynamicDefault::Rotation(d), DynamicEvaluated::Rotation(p)) => {
-                DynamicEvaluated::Rotation(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p))
+                DynamicEvaluated::Rotation(u.evaluate_with_previous(Evaluated::plain, parameters, *d, p).settled())
             }
-            (Self::String(u), DynamicDefault::String(d), DynamicEvaluated::String(p)) => {
-                DynamicEvaluated::String(u.evaluate_with_previous(Evaluated::plain, parameters, (*d).to_owned(), p))
-            }
+            (Self::String(u), DynamicDefault::String(d), DynamicEvaluated::String(p)) => DynamicEvaluated::String(
+                u.evaluate_with_previous(Evaluated::plain, parameters, (*d).to_owned(), p).settled(),
+            ),
             (Self::Enum(u), DynamicDefault::Enum { variants, default: idx }, DynamicEvaluated::Enum(p)) => {
                 let def = variants.get(*idx as usize).copied().unwrap_or_default().to_owned();
-                let mut eval = u.evaluate_with_previous(Evaluated::plain, parameters, def.clone(), p);
+                let mut eval = u.evaluate_with_previous(Evaluated::plain, parameters, def.clone(), p).settled();
                 if let Evaluated::Constant(ref mut s) = eval
                     && !variants.contains(&s.as_str())
                 {

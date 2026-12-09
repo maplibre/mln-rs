@@ -110,12 +110,16 @@ pub(crate) fn texture_wrap(value: TextureWrapType) -> i32 {
     }
 }
 
-/// How `glVertexAttribPointer` reads an attribute of `value`.
+/// How `glVertexAttribPointer` reads an attribute of `value`, or, for
+/// `integer` ones, `glVertexAttribIPointer`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AttributeFormat {
     pub(crate) components: i32,
     pub(crate) kind: u32,
     pub(crate) normalized: bool,
+    /// Whether a shader reads it as integers, as it does the 32-bit
+    /// integer types; it reads the others as floats.
+    pub(crate) integer: bool,
 }
 
 #[must_use]
@@ -152,5 +156,6 @@ pub(crate) fn attribute_format(value: AttributeDataType) -> AttributeFormat {
         A::Float3 => (3, glow::FLOAT, false),
         A::Float4 => (4, glow::FLOAT, false),
     };
-    AttributeFormat { components, kind, normalized }
+    let integer = matches!(value, A::Int | A::Int2 | A::Int3 | A::Int4 | A::UInt | A::UInt2 | A::UInt3 | A::UInt4);
+    AttributeFormat { components, kind, normalized, integer }
 }

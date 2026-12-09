@@ -10,12 +10,13 @@ use mln_engine::draw::{
     Uniforms, VertexAttribute, VertexBinding,
 };
 use mln_engine::layer::dynamic::{DynamicPrepareCx, DynamicTileCx};
+use mln_engine::plugin::PLUGIN_MAX_TEXTURES;
 use mln_gfx::color_mode::ColorMode;
 use mln_gfx::cull_face_mode::CullFaceMode;
 use mln_gfx::draw_mode::DrawMode;
 use mln_gfx::gfx_types::DrawModeType;
 use mln_gfx::gpu::TextureFormat;
-use mln_gfx::shaders::bindings::{MAX_TEXTURES, TextureSlot};
+use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::program::Program;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{
@@ -454,9 +455,9 @@ pub(crate) fn create_mesh(owner: HandleOwner, handle: u64, req: &[u8]) -> Result
         })
         .collect();
 
-    if desc.texture_handles.len() > MAX_TEXTURES {
+    if desc.texture_handles.len() > PLUGIN_MAX_TEXTURES {
         return Err(Error::invalid_argument(format!(
-            "mesh_desc.texture_handles length ({}) exceeds maximum ({MAX_TEXTURES})",
+            "mesh_desc.texture_handles length ({}) exceeds maximum ({PLUGIN_MAX_TEXTURES})",
             desc.texture_handles.len()
         )));
     }

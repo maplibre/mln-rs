@@ -234,6 +234,6 @@ pub const FIRST_VERTICES_ID: VerticesBinding = VerticesBinding(BUFFER_IDS as u8)
 /// buffers, at the ids from [`FIRST_VERTICES_ID`].
 pub const VERTICES_SLOTS: usize = 3;
 /// How many textures a program can sample.
-pub const MAX_TEXTURES: usize = 3;
+pub const MAX_TEXTURES: usize = 4;
 /// How many vertex attributes a program can read.
 pub const MAX_ATTRIBUTES: usize = 12;

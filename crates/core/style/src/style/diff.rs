@@ -19,7 +19,8 @@ pub enum LayerChange {
     Removed,
     /// In both, as another type: a removal and an addition.
     Replaced,
-    /// In both, with other values that only need evaluating again.
+    /// In both, with other values that only need evaluating again, or
+    /// data-driven paint values that the tiles' buckets write anew.
     Restyled,
     /// In both, with other values that tiles are laid out with, so its
     /// source lays them out again.
@@ -89,7 +90,7 @@ impl LayerChanges {
             if Arc::ptr_eq(before, after) {
                 continue;
             }
-            let change = if before.layout_difference(&**after) { LayerChange::Relaid } else { LayerChange::Restyled };
+            let change = if before.relayout_difference(&**after) { LayerChange::Relaid } else { LayerChange::Restyled };
             changes.push((Arc::from(layer.id()), change));
         }
         for layer in old.iter() {

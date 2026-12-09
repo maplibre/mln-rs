@@ -30,6 +30,9 @@ pub struct ProjectionData {
     /// The sine and cosine of the anchor's longitude, then of its latitude,
     /// in the angles of [`VerticalPerspectiveProjection::tile_coordinates_to_sphere`].
     pub(crate) sphere_anchor_angles: DVec4,
+    /// The 2x2 matrix, by columns, that takes a feature's own translation in
+    /// pixels to tile units ([`tile_projection`](crate::draw::projection::tile_projection)).
+    pub translate_matrix: DVec4,
 }
 
 /// A tile point in clip space, as the vertex shaders would place it.

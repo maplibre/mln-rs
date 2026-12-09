@@ -1,15 +1,18 @@
 use mln_engine::draw::ground::{FrameGround, height_binding};
 use mln_engine::draw::projection::{TileTransform, globe_extrude_scale, tile_projection};
+use mln_engine::draw::rows::{
+    FEATURE_ROWS_DEFINE, FeatureRowVertex, NOT_IN_ROW, bind_rows, reads_row_buffer, row_offset, row_quads,
+};
 use mln_engine::draw::{
-    Draw, DrawRange, Draws, LayerFrame, Mesh, MeshDesc, Pass, RenderTile, Resources, Textures, VertexBinding,
+    Draw, DrawRange, Draws, LayerFrame, Mesh, MeshDesc, Pass, RenderTile, Textures, Uniforms, VertexBinding,
 };
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
-    QueryRegion, TileCx, TileData, bucket_indexes, bucket_vertices, paint_vertices,
+    QueryRegion, TileCx, TileData, bucket_indexes, bucket_vertices,
 };
 use mln_engine::tile::OverscaledTileID;
-use mln_gfx::shaders::bindings::TextureSlot;
+use mln_gfx::shaders::bindings::{TextureSlot, VerticesBinding};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::{ColorMode, CullFaceMode, DrawMode};
 use mln_style::color::Color;
@@ -17,21 +20,33 @@ use mln_style::expression::EvaluationContext;
 use mln_style::geometry::Point;
 use mln_style::layers::Circle;
 use mln_style::layers::circle_layer_properties::CirclePaintProperties;
+use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::types::{AlignmentType, CirclePitchScaleType};
 
-use crate::layers::circle::bucket::{CircleBinders, CircleBucket, CircleLayoutVertex};
+use crate::layers::circle::bucket::{CircleBinders, CircleLayoutVertex};
 use crate::layers::circle::layout::CircleLayout;
 use crate::layers::circle::programs;
 use crate::layers::circle::ubo::{CircleDrawableUBO, CircleEvaluatedPropsUBO};
 use crate::layers::compare_sort_keys;
 use crate::layers::point_grid::{
-    GRID_VERTICES, MAX_QUAD_SAG_PX, PointDraw, PointGridTemplate, compact_quad_bytes, needs_compact_quad_paint,
-    needs_globe_grid, per_quad,
+    GRID_VERTICES, MAX_QUAD_SAG_PX, PointDraw, PointGridTemplate, needs_globe_grid, per_quad,
 };
 use crate::layers::segments::SegmentBase;
 
 /// The slots of the programs' textures that the draws bind.
 const GROUND_DEPTH_SLOT: TextureSlot = programs::CIRCLE.texture_slot("ground_depth");
+const _: () = assert!(programs::CIRCLE_ROW_BUFFER.texture_slot("ground_depth").index() == GROUND_DEPTH_SLOT.index());
+const _: () = assert!(programs::CIRCLE_GRID.texture_slot("ground_depth").index() == GROUND_DEPTH_SLOT.index());
+const _: () =
+    assert!(programs::CIRCLE_GRID_ROW_BUFFER.texture_slot("ground_depth").index() == GROUND_DEPTH_SLOT.index());
+const FEATURE_ROWS_SLOT: TextureSlot = programs::CIRCLE.texture_slot("feature_rows");
+const _: () = assert!(programs::CIRCLE_GRID.texture_slot("feature_rows").index() == FEATURE_ROWS_SLOT.index());
+
+/// The id of the storage buffer of the rows, which the quads' and the
+/// grids' programs share.
+const FEATURE_ROWS_ID: VerticesBinding = programs::CIRCLE_ROW_BUFFER.vertices_binding("featureRows");
+const _: () =
+    assert!(programs::CIRCLE_GRID_ROW_BUFFER.vertices_binding("featureRows").index() == FEATURE_ROWS_ID.index());
 
 /// The pass the layer's draws draw in.
 const RENDER_PASS: Pass = Pass::Translucent;
@@ -54,29 +69,128 @@ fn viewport_geometry(
     screen.iter().map(|p| mln_style::feature::GeometryCoordinate::new(p.x as i16, (height - p.y) as i16)).collect()
 }
 
-/// Builds the per-instance paint binding for `CIRCLE_GRID`: reuses the quad
-/// paint buffer at `4 * stride` when within WebGL's 255-byte stride limit, or
-/// uploads a compact per-point buffer at `stride` when `4 * stride > 255`.
-fn grid_paint_binding(
-    res: &mut Resources<'_>,
-    bucket: &CircleBucket,
-    layer_id: &str,
+/// The variant define of a key whose draw reads the values that vary by
+/// feature from its own row, in its block, rather than from each feature's.
+const ROW_INLINE_DEFINE: &str = "ROW_INLINE";
+
+/// A tile's draws of its circles, and where it reads the values that vary by
+/// feature.
+pub(crate) struct CircleTile {
+    draw: PointDraw,
+    rows: CircleRows,
+    /// Whether the draw reads each feature's translation from its row
+    /// (`ROW_TRANSLATE`), rather than moving all of them by the layer's.
+    translate_in_row: bool,
+}
+
+/// Where a circle draw reads the paint values that vary by feature.
+#[derive(Clone, Copy, PartialEq)]
+enum CircleRows {
+    /// None vary: it reads the layer's.
+    None,
+    /// From each feature's row of the bucket's rows.
+    Table,
+    /// From one row of its own, in its block, where every feature of the
+    /// tile has the same values: the row's two quads.
+    Inline([[f32; 4]; 2]),
+}
+
+/// Where a draw over `binders` reads the values of `evaluated` that vary by
+/// feature now, and the defines that bake its row layout into its pipeline:
+/// `ROW_<NAME>`, where each such property's values are, as the shaders'
+/// `row_constants` name them, and of a table, `ROW_QUADS`, the quads of a
+/// row. A property without one takes the layer's value.
+///
+/// Where every one of them has the same values for every feature of the
+/// tile, and they fit in two quads, the draw holds them itself, laid out
+/// anew: colors first, each a quad, then numbers, two to a quad.
+fn circle_rows(
     binders: &CircleBinders,
-    paint: VertexBinding,
-) -> VertexBinding {
-    if !needs_compact_quad_paint(paint.stride as usize) {
-        return per_quad(paint);
+    evaluated: &CirclePaintProperties<PossiblyEvaluated>,
+) -> (CircleRows, Vec<String>) {
+    let rows = &binders.interleaved_vertex_buffer;
+    if rows.stride == 0 {
+        return (CircleRows::None, Vec::new());
     }
-    let stride = paint.stride as usize;
-    let compact = if binders.depends_on_feature_state() {
-        compact_quad_bytes(&binders.interleaved_vertex_buffer.shared_vertex_vector.data(), stride)
-    } else if let Some(bytes) = bucket.compact_paint.get(layer_id) {
-        bytes.clone()
-    } else {
-        return per_quad(paint);
-    };
-    let buffer = res.vertices(&compact);
-    paint.with_buffer(&buffer)
+    // Each property's name, the words of its values, where they are in the
+    // bucket's rows, and the values every feature of the tile has, if they
+    // all have the same; colors first.
+    let table = [
+        (
+            "COLOR",
+            4,
+            row_offset(&binders.circle_color, rows, evaluated.circle_color.is_constant()),
+            binders.circle_color.tile_value(),
+        ),
+        (
+            "STROKE_COLOR",
+            4,
+            row_offset(&binders.circle_stroke_color, rows, evaluated.circle_stroke_color.is_constant()),
+            binders.circle_stroke_color.tile_value(),
+        ),
+        (
+            "TRANSLATE",
+            4,
+            row_offset(&binders.circle_translate, rows, evaluated.circle_translate.is_constant()),
+            binders.circle_translate.tile_value(),
+        ),
+        (
+            "RADIUS",
+            2,
+            row_offset(&binders.circle_radius, rows, evaluated.circle_radius.is_constant()),
+            binders.circle_radius.tile_value(),
+        ),
+        (
+            "BLUR",
+            2,
+            row_offset(&binders.circle_blur, rows, evaluated.circle_blur.is_constant()),
+            binders.circle_blur.tile_value(),
+        ),
+        (
+            "OPACITY",
+            2,
+            row_offset(&binders.circle_opacity, rows, evaluated.circle_opacity.is_constant()),
+            binders.circle_opacity.tile_value(),
+        ),
+        (
+            "STROKE_WIDTH",
+            2,
+            row_offset(&binders.circle_stroke_width, rows, evaluated.circle_stroke_width.is_constant()),
+            binders.circle_stroke_width.tile_value(),
+        ),
+        (
+            "STROKE_OPACITY",
+            2,
+            row_offset(&binders.circle_stroke_opacity, rows, evaluated.circle_stroke_opacity.is_constant()),
+            binders.circle_stroke_opacity.tile_value(),
+        ),
+    ];
+    let varying: Vec<_> = table.into_iter().filter(|&(_, _, offset, _)| offset != NOT_IN_ROW).collect();
+    if varying.is_empty() {
+        return (CircleRows::None, Vec::new());
+    }
+    if let Some((row, layout)) = inline_row(&varying) {
+        return (CircleRows::Inline(row), layout);
+    }
+    let quads = std::iter::once(format!("ROW_QUADS={}u", row_quads(rows)));
+    let layout = varying.iter().map(|(name, _, offset, _)| format!("ROW_{name}={offset}u"));
+    (CircleRows::Table, quads.chain(layout).collect())
+}
+
+/// The draw's own row of the properties `varying`, each a name, the words
+/// of its values, its offset in the bucket's rows and its tile value, and
+/// the row's layout, where each has a tile value and they fit in two quads.
+fn inline_row(varying: &[(&str, usize, u32, Option<[f32; 4]>)]) -> Option<([[f32; 4]; 2], Vec<String>)> {
+    let mut words = [0.0f32; 8];
+    let mut layout = Vec::new();
+    let mut next = 0;
+    for &(name, size, _, value) in varying {
+        words.get_mut(next..next + size)?.copy_from_slice(&value?[..size]);
+        layout.push(format!("ROW_{name}={next}u"));
+        next += size;
+    }
+    let row = [[words[0], words[1], words[2], words[3]], [words[4], words[5], words[6], words[7]]];
+    Some((row, layout))
 }
 
 /// A tile's draw that [`prepare`](Layer::prepare) pushes as draws of runs
@@ -109,13 +223,17 @@ pub(crate) struct RenderCircleLayer {
 
 impl RenderCircleLayer {
     /// The block of the draw of `tile_id`, whose bucket's binders are
-    /// `binders`, with the layer's values `layer`: its matrix, the scales of
-    /// its circles' extrusion, and the interpolation of the layer's values;
-    /// and its projection.
+    /// `binders` and which reads the values that vary by feature as `rows`
+    /// says, and each feature's translation from its row where
+    /// `translate_in_row`, with the layer's values `layer`: its matrix, the
+    /// scales of its circles' extrusion, the interpolation of the layer's
+    /// values, and its own row; and its projection.
     fn uniforms(
         layer: &EvaluatedLayer<Circle>,
         tile_id: &OverscaledTileID,
         binders: &CircleBinders,
+        rows: CircleRows,
+        translate_in_row: bool,
         frame: &LayerFrame<'_>,
     ) -> (CircleDrawableUBO, ProjectionUBO) {
         let evaluated = &layer.paint;
@@ -125,7 +243,11 @@ impl RenderCircleLayer {
             &tile_id,
             frame,
             TileTransform {
-                translate: *evaluated.circle_translate.uniform(),
+                // A draw that reads each feature's translation moves its
+                // circles in the shaders. One laid out before the layer's
+                // came to differ by feature moves them by the value it came
+                // from (`Evaluated::uniform`).
+                translate: if translate_in_row { [0.0; 2] } else { *evaluated.circle_translate.uniform() },
                 anchor: *evaluated.circle_translate_anchor.uniform(),
                 ..TileTransform::NONE
             },
@@ -148,8 +270,12 @@ impl RenderCircleLayer {
             stroke_width_t: binders.circle_stroke_width.interpolation_factor(zoom),
             stroke_opacity_t: binders.circle_stroke_opacity.interpolation_factor(zoom),
             globe_extrude_scale: globe_extrude_scale(frame.view, &tile_id),
-            pad2: 0.0,
-            pad3: 0.0,
+            translate_t: binders.circle_translate.interpolation_factor(zoom),
+            row_pad2: 0.0,
+            inline_row: match rows {
+                CircleRows::Inline(row) => row,
+                CircleRows::None | CircleRows::Table => [[0.0; 4]; 2],
+            },
         };
         (draw_ubo, projection.ubo())
     }
@@ -179,7 +305,7 @@ impl Layer for RenderCircleLayer {
     fn query_radius(data: TileData<'_, RenderCircleLayer>, layer: &EvaluatedLayer<Circle>) -> f32 {
         data.bucket.query_radius(layer)
     }
-    type Tile = PointDraw;
+    type Tile = CircleTile;
 
     const TERRAIN: OnTerrain = OnTerrain::Stands { hides_behind_ground: true };
 
@@ -207,8 +333,8 @@ impl Layer for RenderCircleLayer {
         cx: &mut TileCx<'_, '_, Self>,
         tile: FrameTile<'_, RenderCircleLayer>,
         _data: TileData<'_, RenderCircleLayer>,
-        _previous: Option<PointDraw>,
-    ) -> Option<PointDraw> {
+        _previous: Option<CircleTile>,
+    ) -> Option<CircleTile> {
         let render_data = tile.data_for_pass(RENDER_PASS)?;
         let bucket = render_data.bucket;
         let binders = bucket.paint_property_binders.get(&cx.base.style.base().id)?;
@@ -219,24 +345,52 @@ impl Layer for RenderCircleLayer {
         let (vertices, indexes) =
             (bucket_vertices(geometry, &bucket.vertices)?, bucket_indexes(geometry, &bucket.triangles)?);
         let res = &mut cx.res;
-        let buffer = &binders.interleaved_vertex_buffer;
-        let paint = paint_vertices(res, geometry, buffer, binders.depends_on_feature_state());
-        let paint = binders.paint(&cx.values.evaluated.paint, paint.as_ref());
+        let (rows, layout) = circle_rows(binders, &render_data.layer.paint);
+        let translate_in_row = layout.iter().any(|define| define.starts_with("ROW_TRANSLATE="));
+        let mut vertex_bindings = vec![VertexBinding::of::<CircleLayoutVertex>(&vertices)];
+        let program = if rows == CircleRows::Table && reads_row_buffer(res.caps()) {
+            &programs::CIRCLE_ROW_BUFFER
+        } else {
+            &programs::CIRCLE
+        };
+        let mut shader = res.shader_key(program, Uniforms::default(), cx.base.projection_variant);
+        match rows {
+            CircleRows::None => {}
+            CircleRows::Table => {
+                let feature_rows = bucket_vertices(geometry, &bucket.feature_rows)?;
+                vertex_bindings.push(VertexBinding::of::<FeatureRowVertex>(&feature_rows));
+                shader = shader.with_define(FEATURE_ROWS_DEFINE);
+            }
+            CircleRows::Inline(_) => shader = shader.with_define(ROW_INLINE_DEFINE),
+        }
+        for define in layout {
+            shader = shader.with_define(&define);
+        }
         let vertex_count = if bucket.segments.is_empty() { 0 } else { bucket.vertices.len() };
-        let shader = res.shader_key(&programs::CIRCLE, paint.uniforms, cx.base.projection_variant);
         let mesh = res.mesh(MeshDesc {
             shader,
             color_mode: ColorMode::alpha_blended(),
             cull_face_mode: CullFaceMode::disabled(),
             mode: DrawMode::Triangles(),
-            vertices: [VertexBinding::of::<CircleLayoutVertex>(&vertices)].into_iter().chain(paint.vertices).collect(),
+            vertices: vertex_bindings,
             vertex_count,
             instances: None,
             indexes,
             ranges: bucket.segments.iter().map(SegmentBase::range).collect(),
             textures: Textures::default(),
         });
-        Some(PointDraw::new(mesh))
+        if rows == CircleRows::Table {
+            bind_rows(
+                res,
+                &mesh,
+                geometry,
+                &binders.interleaved_vertex_buffer,
+                binders.depends_on_feature_state(),
+                FEATURE_ROWS_ID,
+                FEATURE_ROWS_SLOT,
+            );
+        }
+        Some(CircleTile { draw: PointDraw::new(mesh), rows, translate_in_row })
     }
 
     /// Pushes the frame's draws of the layer: the segments of all its tiles'
@@ -267,22 +421,26 @@ impl Layer for RenderCircleLayer {
             let Some(binders) = bucket.paint_property_binders.get(layer_id) else {
                 continue;
             };
-            let Some((changes, draw)) = cx.tiles.take_changes(&tile_id) else {
+            let Some((changes, CircleTile { draw, rows, translate_in_row })) = cx.tiles.take_changes(&tile_id) else {
                 continue;
             };
+            let (rows, translate_in_row) = (*rows, *translate_in_row);
             let res = &mut cx.res;
-            if changes.paint {
-                let geometry = render_data.geometry();
-                let buffer = &binders.interleaved_vertex_buffer;
-                let paint = paint_vertices(res, geometry, buffer, binders.depends_on_feature_state());
-                if let Some(paint) = binders.paint(evaluated, paint.as_ref()).vertices {
-                    draw.set_paint(res, &paint, |res| {
-                        grid_paint_binding(res, bucket, layer_id, binders, paint.clone())
-                    });
+            if changes.paint && rows == CircleRows::Table {
+                for mesh in draw.meshes() {
+                    bind_rows(
+                        res,
+                        mesh,
+                        render_data.geometry(),
+                        &binders.interleaved_vertex_buffer,
+                        binders.depends_on_feature_state(),
+                        FEATURE_ROWS_ID,
+                        FEATURE_ROWS_SLOT,
+                    );
                 }
             }
             draw.stand(res, ground, tile_id.to_unwrapped(), "ground_height", &bucket.centers);
-            let (draw_ubo, projection) = Self::uniforms(layer, &tile_id, binders, cx.frame);
+            let (draw_ubo, projection) = Self::uniforms(layer, &tile_id, binders, rows, translate_in_row, cx.frame);
             let max_radius = binders.circle_radius.statistics.max().unwrap_or_else(|| {
                 evaluated.circle_radius.constant_or(&CirclePaintProperties::default_circle_radius())
             });
@@ -302,41 +460,65 @@ impl Layer for RenderCircleLayer {
             let mesh = draw.mesh(use_grid, |heights_buffer| {
                 let geometry = render_data.geometry();
                 let vertices = bucket_vertices(geometry, &bucket.vertices)?;
-                let buffer = &binders.interleaved_vertex_buffer;
-                let paint = paint_vertices(res, geometry, buffer, binders.depends_on_feature_state());
-                let paint = binders.paint(evaluated, paint.as_ref());
                 let template = grid_template.get_or_insert_with(|| PointGridTemplate::new(res));
                 let mut instances = vec![per_quad(VertexBinding::of::<CircleLayoutVertex>(&vertices))];
-                if let Some(paint) = paint.vertices {
-                    instances.push(grid_paint_binding(res, bucket, layer_id, binders, paint));
+                // The grid reads the values that vary by feature as the
+                // tile's quads do.
+                let (grid_rows, layout) = circle_rows(binders, &render_data.layer.paint);
+                let program = if grid_rows == CircleRows::Table && reads_row_buffer(res.caps()) {
+                    &programs::CIRCLE_GRID_ROW_BUFFER
+                } else {
+                    &programs::CIRCLE_GRID
+                };
+                let mut shader = res.shader_key(program, Uniforms::default(), projection_variant);
+                match grid_rows {
+                    CircleRows::None => {}
+                    CircleRows::Table => {
+                        let feature_rows = bucket_vertices(geometry, &bucket.feature_rows)?;
+                        instances.push(per_quad(VertexBinding::of::<FeatureRowVertex>(&feature_rows)));
+                        shader = shader.with_define(FEATURE_ROWS_DEFINE);
+                    }
+                    CircleRows::Inline(_) => shader = shader.with_define(ROW_INLINE_DEFINE),
+                }
+                for define in layout {
+                    shader = shader.with_define(&define);
                 }
                 if let Some(heights) = heights_buffer {
                     instances.push(per_quad(height_binding(heights, "ground_height")));
                 }
-                let shader = res.shader_key(&programs::CIRCLE_GRID, paint.uniforms, projection_variant);
-                Some(
-                    res.mesh(MeshDesc {
-                        shader,
-                        color_mode: ColorMode::alpha_blended(),
-                        cull_face_mode: CullFaceMode::disabled(),
-                        mode: DrawMode::Triangles(),
-                        vertices: vec![template.vertex_binding()],
-                        vertex_count: GRID_VERTICES,
-                        instances: Some(instances),
-                        indexes: template.indexes(),
-                        // A range of each segment, of its quads' instances, as
-                        // the quads' mesh has, so that the frame draws them apart.
-                        ranges: bucket
-                            .segments
-                            .iter()
-                            .map(|segment| DrawRange {
-                                first_instance: (segment.vertex_offset / 4) as u32,
-                                ..PointGridTemplate::range(segment.vertex_length / 4)
-                            })
-                            .collect(),
-                        textures: Textures::default(),
-                    }),
-                )
+                let mesh = res.mesh(MeshDesc {
+                    shader,
+                    color_mode: ColorMode::alpha_blended(),
+                    cull_face_mode: CullFaceMode::disabled(),
+                    mode: DrawMode::Triangles(),
+                    vertices: vec![template.vertex_binding()],
+                    vertex_count: GRID_VERTICES,
+                    instances: Some(instances),
+                    indexes: template.indexes(),
+                    // A range of each segment, of its quads' instances, as
+                    // the quads' mesh has, so that the frame draws them apart.
+                    ranges: bucket
+                        .segments
+                        .iter()
+                        .map(|segment| DrawRange {
+                            first_instance: (segment.vertex_offset / 4) as u32,
+                            ..PointGridTemplate::range(segment.vertex_length / 4)
+                        })
+                        .collect(),
+                    textures: Textures::default(),
+                });
+                if grid_rows == CircleRows::Table {
+                    bind_rows(
+                        res,
+                        &mesh,
+                        geometry,
+                        &binders.interleaved_vertex_buffer,
+                        binders.depends_on_feature_state(),
+                        FEATURE_ROWS_ID,
+                        FEATURE_ROWS_SLOT,
+                    );
+                }
+                Some(mesh)
             });
             mesh.set_texture(res, GROUND_DEPTH_SLOT, ground.and_then(FrameGround::depth));
             let index = tiles.len();
@@ -382,7 +564,12 @@ impl Layer for RenderCircleLayer {
             *region;
         let zoom = view.zoom();
         let evaluated = &values.evaluated.paint;
-        let translate = *evaluated.circle_translate.uniform();
+        // The feature's translation, which may be its own.
+        let translate = evaluated.circle_translate.evaluate_shown(&EvaluationContext::with_zoom_feature_state(
+            zoom,
+            Some(feature),
+            Some(feature_state),
+        ));
         let anchor = *evaluated.circle_translate_anchor.uniform();
         // Translate query geometry
         let translated = mln_engine::query::translate_query_geometry(
@@ -395,12 +582,12 @@ impl Layer for RenderCircleLayer {
         let translated_query_geometry = translated.as_ref().unwrap_or(query_geometry);
 
         // Evaluate functions
-        let radius = evaluated.circle_radius.evaluate(&EvaluationContext::with_zoom_feature_state(
+        let radius = evaluated.circle_radius.evaluate_shown(&EvaluationContext::with_zoom_feature_state(
             zoom,
             Some(feature),
             Some(feature_state),
         ));
-        let stroke = evaluated.circle_stroke_width.evaluate(&EvaluationContext::with_zoom_feature_state(
+        let stroke = evaluated.circle_stroke_width.evaluate_shown(&EvaluationContext::with_zoom_feature_state(
             zoom,
             Some(feature),
             Some(feature_state),

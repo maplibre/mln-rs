@@ -22,35 +22,59 @@ pub static PROGRAMS: &[&Program] = &[
     &background::programs::BACKGROUND_PATTERN,
     &circle::programs::CIRCLE,
     &circle::programs::CIRCLE_GRID,
+    &circle::programs::CIRCLE_ROW_BUFFER,
+    &circle::programs::CIRCLE_GRID_ROW_BUFFER,
     &fill::programs::FILL,
+    &fill::programs::FILL_ROW_BUFFER,
     &fill::programs::FILL_OUTLINE,
+    &fill::programs::FILL_OUTLINE_ROW_BUFFER,
     &fill::programs::FILL_PATTERN,
+    &fill::programs::FILL_PATTERN_ROW_BUFFER,
     &fill::programs::FILL_OUTLINE_PATTERN,
+    &fill::programs::FILL_OUTLINE_PATTERN_ROW_BUFFER,
     &fill::programs::FILL_OUTLINE_INSTANCED,
+    &fill::programs::FILL_OUTLINE_INSTANCED_ROW_BUFFER,
     &fill::programs::FILL_OUTLINE_PULLED,
     &fill::programs::FILL_OUTLINE_PATTERN_INSTANCED,
+    &fill::programs::FILL_OUTLINE_PATTERN_INSTANCED_ROW_BUFFER,
     &line::programs::LINE,
+    &line::programs::LINE_ROW_BUFFER,
     &line::programs::LINE_GRADIENT,
+    &line::programs::LINE_GRADIENT_ROW_BUFFER,
     &line::programs::LINE_PATTERN,
+    &line::programs::LINE_PATTERN_ROW_BUFFER,
     &line::programs::LINE_SDF,
+    &line::programs::LINE_SDF_ROW_BUFFER,
     &line::programs::LINE_GRADIENT_SDF,
+    &line::programs::LINE_GRADIENT_SDF_ROW_BUFFER,
     &raster::programs::RASTER,
     &fill_extrusion::programs::FILL_EXTRUSION,
+    &fill_extrusion::programs::FILL_EXTRUSION_ROW_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_INSTANCED,
+    &fill_extrusion::programs::FILL_EXTRUSION_INSTANCED_ROW_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_WALL,
+    &fill_extrusion::programs::FILL_EXTRUSION_WALL_ROW_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_PULLED,
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN,
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_ROW_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_INSTANCED,
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_INSTANCED_ROW_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_WALL,
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_WALL_ROW_BUFFER,
     &heatmap::programs::HEATMAP,
     &heatmap::programs::HEATMAP_GRID,
+    &heatmap::programs::HEATMAP_ROW_BUFFER,
+    &heatmap::programs::HEATMAP_GRID_ROW_BUFFER,
     &heatmap::programs::HEATMAP_TEXTURE,
     &hillshade::programs::HILLSHADE,
     &hillshade::programs::HILLSHADE_PREPARE,
     &color_relief::programs::COLOR_RELIEF,
     &symbol::programs::SYMBOL_ICON,
+    &symbol::programs::SYMBOL_ICON_ROW_BUFFER,
     &symbol::programs::SYMBOL_SDF,
+    &symbol::programs::SYMBOL_SDF_ROW_BUFFER,
     &symbol::programs::SYMBOL_TEXT_AND_ICON,
+    &symbol::programs::SYMBOL_TEXT_AND_ICON_ROW_BUFFER,
     #[cfg(feature = "gpu-conformance")]
     &crate::conformance::programs::VERTEX_TEXEL,
     #[cfg(feature = "gpu-conformance")]
@@ -64,18 +88,31 @@ const _: () = Program::assert_textures_fit(PROGRAMS);
 pub static STANDING: &[&Program] = &[
     &circle::programs::CIRCLE,
     &circle::programs::CIRCLE_GRID,
+    &circle::programs::CIRCLE_ROW_BUFFER,
+    &circle::programs::CIRCLE_GRID_ROW_BUFFER,
     &heatmap::programs::HEATMAP,
     &heatmap::programs::HEATMAP_GRID,
+    &heatmap::programs::HEATMAP_ROW_BUFFER,
+    &heatmap::programs::HEATMAP_GRID_ROW_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION,
+    &fill_extrusion::programs::FILL_EXTRUSION_ROW_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_INSTANCED,
+    &fill_extrusion::programs::FILL_EXTRUSION_INSTANCED_ROW_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_WALL,
+    &fill_extrusion::programs::FILL_EXTRUSION_WALL_ROW_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_PULLED,
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN,
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_ROW_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_INSTANCED,
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_INSTANCED_ROW_BUFFER,
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_WALL,
+    &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_WALL_ROW_BUFFER,
     &symbol::programs::SYMBOL_ICON,
+    &symbol::programs::SYMBOL_ICON_ROW_BUFFER,
     &symbol::programs::SYMBOL_SDF,
+    &symbol::programs::SYMBOL_SDF_ROW_BUFFER,
     &symbol::programs::SYMBOL_TEXT_AND_ICON,
+    &symbol::programs::SYMBOL_TEXT_AND_ICON_ROW_BUFFER,
 ];
 
 /// Every program a map of the built-ins draws with: the engine's
@@ -152,7 +189,9 @@ mod tests {
     }
 
     fn insert_define(defines: &mut BTreeSet<String>, ident: &str) {
-        if !BACKEND_INTERNAL_DEFINES.contains(&ident) {
+        // A row layout's constants (`ROW_<NAME>`) default by `#ifndef` in
+        // GLSL and MSL, and are pipeline overrides in WGSL.
+        if !BACKEND_INTERNAL_DEFINES.contains(&ident) && !ident.starts_with("ROW_") {
             defines.insert(ident.to_owned());
         }
     }
@@ -224,8 +263,11 @@ mod tests {
                 program.name,
             );
 
+            // Every program has WGSL and GLSL, and most MSL or GL ES too; a
+            // fill outline drawn as lines that reads its rows from a storage
+            // buffer has neither, since Metal draws its outlines as quads.
             let targets = target_defines(program);
-            assert!(targets.len() >= 3, "{} has fewer than 3 shader targets", program.name);
+            assert!(targets.len() >= 2, "{} has fewer than 2 shader targets", program.name);
             let (first_backend, first_defines) = &targets[0];
 
             let declared_properties: BTreeSet<String> =

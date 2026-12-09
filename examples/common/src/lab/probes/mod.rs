@@ -1,6 +1,7 @@
 //! Registered showcases, one self-contained module per scene.
 
 mod city_flights;
+mod data_driven;
 mod image_effects;
 mod landmarks;
 mod live_location;
@@ -21,6 +22,7 @@ pub(crate) fn all_probes() -> Vec<Box<dyn Probe>> {
         Box::new(weather::WeatherProbe::default()),
         Box::new(image_effects::ImageEffectsProbe::default()),
         Box::new(true_width::TrueWidthProbe::default()),
+        Box::new(data_driven::DataDrivenProbe::default()),
         Box::new(street_names::StreetNamesProbe::default()),
         Box::new(open_now::OpenNowProbe::default()),
         Box::new(city_flights::CityFlightsProbe::default()),
@@ -41,7 +43,7 @@ mod tests {
     fn every_showcase_has_a_unique_id_plain_copy_and_serializable_controls() {
         let lab = Lab::new();
         let snapshot = lab.snapshot();
-        assert_eq!(snapshot.showcases.len(), 9);
+        assert_eq!(snapshot.showcases.len(), 10);
 
         let forbidden = ["org.", "EPSG", "expression", "shader", "fragment", "GeoJSON", "HOST"];
         let mut ids = HashSet::default();
@@ -85,6 +87,14 @@ mod tests {
 
         let true_width = true_width::TrueWidthProbe::default();
         Style::from_json(style_reg, &true_width.build_style_json()).expect("true-width style parses");
+
+        let data_driven = data_driven::DataDrivenProbe {
+            roads: "class".to_owned(),
+            width: "class".to_owned(),
+            buildings: "colour".to_owned(),
+            duration_ms: 1000.0,
+        };
+        Style::from_json(style_reg, &data_driven.build_style_json()).expect("data-driven style parses");
 
         let street_names = street_names::StreetNamesProbe::default();
         Style::from_json(style_reg, &street_names.build_style_json()).expect("street-names style parses");

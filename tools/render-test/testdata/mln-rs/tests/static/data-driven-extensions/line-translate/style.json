@@ -1,0 +1,113 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 96,
+      "height": 48,
+      "description": "Each line moves by its own line-translate: up, not at all and down, left to right."
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 15,
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "offset": [
+                0,
+                -12
+              ]
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -0.0006,
+                  -0.0002
+                ],
+                [
+                  -0.0006,
+                  0.0002
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "offset": [
+                0,
+                0
+              ]
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  0.0,
+                  -0.0002
+                ],
+                [
+                  0.0,
+                  0.0002
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "offset": [
+                0,
+                12
+              ]
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  0.0006,
+                  -0.0002
+                ],
+                [
+                  0.0006,
+                  0.0002
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "lines",
+      "type": "line",
+      "source": "geojson",
+      "paint": {
+        "line-width": 4,
+        "line-color": "#0000ff",
+        "line-translate": [
+          "get",
+          "offset"
+        ]
+      }
+    }
+  ]
+}

@@ -1,8 +1,9 @@
 //! The GLSL (for Vulkan, D3D12, OpenGL, and OpenGL ES) of the heatmaps'
 //! programs.
 
+use mln_engine::draw::rows::glsl::feature_rows;
 use mln_gfx::shaders::block::UniformBlock;
-use mln_gfx::shaders::source::Precision::{Low, Medium};
+use mln_gfx::shaders::source::Precision::Low;
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
 use super::ubo::HeatmapDrawableUBO;
@@ -10,13 +11,42 @@ use super::ubo::HeatmapDrawableUBO;
 /// The precisions of the heatmaps' values.
 const HEATMAP_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
     members: &[(HeatmapDrawableUBO::BLOCK, Low, &["weight_t", "radius_t"])],
-    attributes: &[(Medium, &["radius"])],
-    ..GlslEsDeclarations::DEFAULT
+    attributes: &[],
+    highp_samplers: &["feature_rows"],
 };
 
-macro_rules! heatmap_vertex {
-    ($extrude:literal) => {
+/// The row's layout, which a draw bakes into its pipeline: how many quads a
+/// row has, and where each property's values are in it, the key's
+/// `ROW_<NAME>`, as `<NAME>_OFFSET`, or `NOT_IN_ROW` where the property takes
+/// the layer's value. The draw's key sets the `ROW_<NAME>` of its layout
+/// (`layer::heatmap_rows`), which the stages test for whether the
+/// property varies by feature.
+macro_rules! row_constants {
+    () => {
+        r"
+#ifndef ROW_QUADS
+#define ROW_QUADS 1u
+#endif
+#ifdef ROW_WEIGHT
+#define WEIGHT_OFFSET ROW_WEIGHT
+#else
+#define WEIGHT_OFFSET 0xffffffffu
+#endif
+#ifdef ROW_RADIUS
+#define RADIUS_OFFSET ROW_RADIUS
+#else
+#define RADIUS_OFFSET 0xffffffffu
+#endif
+"
+    };
+}
+
+/// The kernels' vertex stage, which reads the rows as `$rows` does.
+macro_rules! vertex {
+    ($rows:tt, $extrude:literal) => {
         concat!(
+            feature_rows!($rows),
+            row_constants!(),
             r#"
 
 // Effective "0" in the kernel density texture to adjust the kernel size to;
@@ -27,23 +57,24 @@ const highp float ZERO = 1.0 / 255.0 / 16.0;
 // Gaussian kernel coefficient: 1 / sqrt(2 * PI)
 #define GAUSS_COEF 0.3989422804014327
 
-#if !defined(HAS_UNIFORM_u_weight)
-MLN_LOC(0) out highp float v_weight;
+#ifdef ROW_WEIGHT
+// The kernel's weight: the same at each of its corners.
+MLN_LOC(0) flat out highp float v_weight;
 #endif
 MLN_LOC(1) out vec2 v_extrude;
 
 void main() {
-#if defined(HAS_UNIFORM_u_weight)
-    highp float weight = props.weight;
+#if defined(ROW_INLINE)
+    Row row = Row(0u, MLN_ELEM(drawableVector).inline_row, MLN_ELEM(drawableVector).inline_row);
+#elif defined(FEATURE_ROWS)
+    Row row = load_row(a_feature, ROW_QUADS);
 #else
-    highp float weight = unpack_mix_float(a_weight, MLN_ELEM(drawableVector).weight_t);
+    highp uint row = 0u;
 #endif
-
-#if defined(HAS_UNIFORM_u_radius)
-    mediump float radius = props.radius;
-#else
-    mediump float radius = unpack_mix_float(a_radius, MLN_ELEM(drawableVector).radius_t);
-#endif
+    highp float weight = paint_float(props.weight, row, WEIGHT_OFFSET,
+                                     MLN_ELEM(drawableVector).weight_t);
+    mediump float radius = paint_float(props.radius, row, RADIUS_OFFSET,
+                                       MLN_ELEM(drawableVector).radius_t);
 
 "#,
             $extrude,
@@ -88,33 +119,33 @@ void main() {
     gl_Position = MLN_ELEM(drawableVector).matrix * vec4(circle_center + scaled_extrude, ele, 1.0);
 #endif
 
-#if !defined(HAS_UNIFORM_u_weight)
+#ifdef ROW_WEIGHT
     v_weight = weight;
 #endif
     v_extrude = extrude;
 }
-"#,
+"#
         )
     };
 }
 
-const HEATMAP_FRAGMENT: &str = r"
+const FRAGMENT: &str = r"
 
 // Gaussian kernel coefficient: 1 / sqrt(2 * PI)
 #define GAUSS_COEF 0.3989422804014327
 
-#if !defined(HAS_UNIFORM_u_weight)
-MLN_LOC(0) in highp float v_weight;
+#ifdef ROW_WEIGHT
+MLN_LOC(0) flat in highp float v_weight;
 #endif
 MLN_LOC(1) in vec2 v_extrude;
 
 void main() {
     // Kernel density estimation with a Gaussian kernel of size 5x5
     float d = -0.5 * 3.0 * 3.0 * dot(v_extrude, v_extrude);
-#if defined(HAS_UNIFORM_u_weight)
-    highp float weight = props.weight;
-#else
+#ifdef ROW_WEIGHT
     highp float weight = v_weight;
+#else
+    highp float weight = props.weight;
 #endif
     float val = weight * props.intensity * GAUSS_COEF * exp(d);
 
@@ -123,16 +154,24 @@ void main() {
 ";
 
 pub(crate) const HEATMAP: GlslSource = GlslSource {
-    vertex: heatmap_vertex!("    vec2 unscaled_extrude = mod(vec2(a_pos), 2.0) * 2.0 - 1.0;"),
-    fragment: HEATMAP_FRAGMENT,
+    vertex: vertex!(texture, "    vec2 unscaled_extrude = mod(vec2(a_pos), 2.0) * 2.0 - 1.0;"),
+    fragment: FRAGMENT,
 };
 
 pub(crate) const HEATMAP_ES: GlslEsSource = HEATMAP.es(&HEATMAP_DECLARATIONS);
 
+pub(crate) const HEATMAP_ROW_BUFFER: GlslSource = GlslSource {
+    vertex: vertex!(buffer, "    vec2 unscaled_extrude = mod(vec2(a_pos), 2.0) * 2.0 - 1.0;"),
+    fragment: FRAGMENT,
+};
+
 pub(crate) const HEATMAP_GRID: GlslSource =
-    GlslSource { vertex: heatmap_vertex!("    vec2 unscaled_extrude = a_extrude;"), fragment: HEATMAP_FRAGMENT };
+    GlslSource { vertex: vertex!(texture, "    vec2 unscaled_extrude = a_extrude;"), fragment: FRAGMENT };
 
 pub(crate) const HEATMAP_GRID_ES: GlslEsSource = HEATMAP_GRID.es(&HEATMAP_DECLARATIONS);
+
+pub(crate) const HEATMAP_GRID_ROW_BUFFER: GlslSource =
+    GlslSource { vertex: vertex!(buffer, "    vec2 unscaled_extrude = a_extrude;"), fragment: FRAGMENT };
 
 pub(crate) const HEATMAP_TEXTURE: GlslSource = GlslSource {
     vertex: r"

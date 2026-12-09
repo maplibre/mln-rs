@@ -31,6 +31,8 @@ use crate::draw::context::Context;
 use crate::draw::identity::SimpleIdentity;
 use crate::draw::indexes::{IndexBuffer, Indexes};
 use crate::draw::resources::Resources;
+use crate::draw::rows::{ROW_SAMPLER, row_texels};
+use crate::draw::store::Texture;
 use crate::draw::vertices::VertexBuffer;
 use crate::layer::paint_property_binder::InterleavedVertexBuffer;
 
@@ -99,6 +101,12 @@ impl<T> GeometryVec<T> {
         self.len() == 0
     }
 
+    /// What `BucketGeometry` keeps the vector's stored geometry under.
+    #[must_use]
+    pub(crate) fn key(&self) -> SimpleIdentity {
+        self.key
+    }
+
     /// True once the data has moved to the context's store.
     #[must_use]
     pub fn is_moved(&self) -> bool {
@@ -129,6 +137,17 @@ impl<T: bytemuck::Pod> Data<T> {
             #[cfg(target_family = "wasm")]
             Data::Host(bytes) => Cow::Owned(bytes.to_pod_vec()),
             Data::Moved { .. } => Cow::Borrowed(&[]),
+        }
+    }
+
+    /// The data as a vector: a copy of the JS array's, or an empty one
+    /// where it moved out.
+    fn into_vec(self) -> Vec<T> {
+        match self {
+            Data::Vec(v) => v,
+            #[cfg(target_family = "wasm")]
+            Data::Host(bytes) => bytes.to_pod_vec(),
+            Data::Moved { .. } => Vec::new(),
         }
     }
 
@@ -218,6 +237,9 @@ pub struct BucketGeometry {
     indexes: Kept<IndexBuffer>,
     /// The vertices a layer made of a bucket's vector.
     derived: Kept<VertexBuffer>,
+    /// The textures of layers' feature rows, on a device that reads them
+    /// from one.
+    row_textures: Kept<Texture>,
 }
 
 impl BucketGeometry {
@@ -239,6 +261,7 @@ impl BucketGeometry {
         self.vertices.shrink();
         self.indexes.shrink();
         self.derived.shrink();
+        self.row_textures.shrink();
     }
 }
 
@@ -284,6 +307,12 @@ impl<T> Kept<T> {
         };
         self.insert(key, shared.clone());
         true
+    }
+
+    fn remove(&mut self, key: SimpleIdentity) {
+        if let Ok(at) = self.0.binary_search_by_key(&key, |(key, _)| *key) {
+            self.0.remove(at);
+        }
     }
 
     fn shrink(&mut self) {
@@ -359,6 +388,35 @@ impl<'a> GeometryUpload<'a> {
         }
     }
 
+    /// Moves `rows`, a layer's feature rows, into a texture of the store
+    /// ([`row_texture`]), unless they `depend_on_feature_state`: those stay
+    /// in the bucket, where feature state rewrites them.
+    pub(crate) fn move_rows(&mut self, rows: &mut InterleavedVertexBuffer, depends_on_feature_state: bool) {
+        let vec = &rows.shared_vertex_vector;
+        if depends_on_feature_state || vec.is_moved() || vec.is_empty() {
+            return;
+        }
+        let key = vec.key;
+        if self.geometry.row_textures.has_or_takes(key, self.copies.iter().map(|copy| &copy.row_textures)) {
+            rows.shared_vertex_vector.discard();
+        } else {
+            let (texels, size) = row_texels(rows.shared_vertex_vector.take().into_vec());
+            let texture = self.context.add_texture_with(|texture| {
+                texture.set_format(mln_gfx::gpu::TextureFormat::Rgba32Float);
+                texture.set_sampler(ROW_SAMPLER);
+                texture.set_texels(texels, size);
+            });
+            self.geometry.row_textures.insert(key, texture);
+        }
+    }
+
+    /// Lets go of what the store keeps of the vector `key`, paint values
+    /// that a repaint replaced.
+    pub(crate) fn release(&mut self, key: SimpleIdentity) {
+        self.geometry.vertices.remove(key);
+        self.geometry.row_textures.remove(key);
+    }
+
     /// Keeps the vertices that `make` makes of the data of `vec`, a
     /// bucket's, for [`derived_vertices`], unless it or a copy has some.
     /// Before the data moves.
@@ -401,6 +459,14 @@ pub fn bucket_indexes(geometry: &BucketGeometry, vec: &GeometryVec<u16>) -> Opti
     let indexes = geometry.indexes.get(vec.key);
     debug_assert!(indexes.is_some(), "indexes that the bucket's upload didn't move");
     indexes.cloned()
+}
+
+/// The texture that a bucket's upload moved `rows`, a layer's feature rows,
+/// into ([`GeometryUpload::move_rows`]), which its tile's `geometry` keeps
+/// and its draws share; none for rows that feature state rewrites.
+#[must_use]
+pub(crate) fn row_texture(geometry: &BucketGeometry, rows: &InterleavedVertexBuffer) -> Option<Texture> {
+    geometry.row_textures.get(rows.shared_vertex_vector.key).cloned()
 }
 
 /// The vertices of a layer's data-driven paint values: those that a

@@ -24,7 +24,9 @@ use mln_plugin::{
 };
 use mln_style::hash::{HashMap, HashSet};
 
-const _: () = assert!(mln_plugin::MAX_TEXTURES == MAX_TEXTURES);
+// A plugin's program samples fewer textures than the engine's can: the
+// engine's have room for the feature rows' texture.
+const _: () = assert!(mln_plugin::MAX_TEXTURES <= MAX_TEXTURES);
 
 #[derive(Debug)]
 pub(crate) struct EngineProgram {
@@ -470,11 +472,12 @@ pub(crate) fn create_program(desc: &ProgramDesc<'_>) -> Result<PluginProgram> {
     let attributes = validate_attributes(desc.attributes, desc.name, &mut seen_attrs)?;
     let instance_attributes = validate_attributes(desc.instance_attributes, desc.name, &mut seen_attrs)?;
 
-    if desc.textures.len() > MAX_TEXTURES {
+    if desc.textures.len() > mln_plugin::MAX_TEXTURES {
         return Err(Error::invalid_argument(format!(
-            "program '{}' declares {} textures, exceeding maximum ({MAX_TEXTURES})",
+            "program '{}' declares {} textures, exceeding maximum ({})",
             desc.name,
-            desc.textures.len()
+            desc.textures.len(),
+            mln_plugin::MAX_TEXTURES
         )));
     }
     let mut textures = Vec::with_capacity(desc.textures.len());

@@ -273,9 +273,12 @@ impl PatternLayoutSpec for FillLayoutSpec {
         patterns: &PatternLayerMap,
         tessellator: &mut Tessellator,
     ) {
+        let first = bucket.vertices.len();
         bucket.add_geometry(geometry, cx.canonical(), tessellator);
-        let length = bucket.vertices.len();
-        cx.populate(&mut bucket.paint_property_binders, index, feature, length, None, Some(patterns));
+        // A feature's values take a row, which its vertices read.
+        if let Some(rows) = bucket.add_feature_row(first) {
+            cx.populate(&mut bucket.paint_property_binders, index, feature, rows, None, Some(patterns));
+        }
     }
     fn has_data(bucket: &FillBucket) -> bool {
         bucket.has_data()
@@ -327,9 +330,12 @@ impl PatternLayoutSpec for LineLayoutSpec {
         patterns: &PatternLayerMap,
         tessellator: &mut Tessellator,
     ) {
+        let first = bucket.vertices.len();
         bucket.add_geometry(geometry, feature, cx.canonical(), cx.world(), tessellator);
-        let length = bucket.vertices.len();
-        cx.populate(&mut bucket.paint_property_binders, index, feature, length, None, Some(patterns));
+        // A feature's values take a row, which its vertices read.
+        if let Some(rows) = bucket.add_feature_row(first) {
+            cx.populate(&mut bucket.paint_property_binders, index, feature, rows, None, Some(patterns));
+        }
     }
     fn has_data(bucket: &LineBucket) -> bool {
         bucket.has_data()

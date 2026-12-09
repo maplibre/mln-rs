@@ -442,6 +442,9 @@ impl<'a> TileMut<'a> {
         if let Some(old) = std::mem::replace(&mut self.tile.shown, shown) {
             release(old.contents, &self.store.pool);
         }
+        // Its buckets may have been laid out in a transition, which the
+        // frames mix.
+        self.source.transitions_pending = true;
         self.tile.settled = true;
         // A parse nothing reported, such as of a raster tile without an
         // image, starts and ends at once.
@@ -705,6 +708,8 @@ impl<'a> CopyStart<'a> {
                     deps: Rc::clone(&contents.deps),
                     textures: contents.textures.clone(),
                     bucket_geometry: contents.bucket_geometry.clone(),
+                    relayout_asked: false,
+                    transitions_pending: true,
                 }))
             }
             Contents::Raster(raster) => Contents::Raster(RasterContents::new(raster.image.clone())),

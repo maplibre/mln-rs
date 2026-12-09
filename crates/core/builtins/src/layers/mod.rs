@@ -33,6 +33,7 @@ use mln_engine::tile::UnwrappedTileID;
 use mln_gfx::{ColorMode, DepthMaskType};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::expression::functions::RegisterError;
+use mln_style::property::evaluated::Evaluated;
 use mln_style::sort;
 use smallvec::SmallVec;
 
@@ -64,6 +65,33 @@ fn sort_by_sort_key<T>(features: &mut [T], sort_key: impl Fn(&T) -> f32) {
 /// first, and zeros of either sign equal.
 fn compare_sort_keys(a: f32, b: f32) -> Ordering {
     a.partial_cmp(&b).unwrap_or_else(|| b.is_nan().cmp(&a.is_nan()))
+}
+
+/// How far `translate`, a layer's `*-translate`, moves its features at
+/// most, in pixels, for the padding of a query: the translation's length,
+/// of one that differs by feature the longest, `longest`, which its
+/// binder's statistics track, and of a transition the longest of either
+/// end.
+fn translate_padding(translate: &Evaluated<[f32; 2]>, longest: Option<f32>) -> f32 {
+    // In `f32`.
+    let length = |translate: [f32; 2]| (translate[0] * translate[0] + translate[1] * translate[1]).sqrt();
+    match translate {
+        Evaluated::Transition(transition) => [&transition.from, &transition.to]
+            .into_iter()
+            .filter_map(|end| end.constant().map(length))
+            .chain(longest)
+            .fold(0.0, f32::max),
+        translate => match translate.constant() {
+            Some(translate) => length(translate),
+            None => longest.unwrap_or_default(),
+        },
+    }
+}
+
+/// Whether `translate`, a layer's `*-translate`, may move any of its
+/// features: it differs by feature or isn't 0.
+fn translates(translate: &Evaluated<[f32; 2]>) -> bool {
+    !translate.is_constant() || *translate.uniform() != [0.0, 0.0]
 }
 
 /// Whether every texel of `image` is opaque, so that a draw of it at full

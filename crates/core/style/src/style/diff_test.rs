@@ -33,8 +33,10 @@ fn layer_changes_name_each_layer_and_how_it_changed() {
     let (a, b) = (new_layer("line", "a", "s"), new_layer("line", "b", "s"));
     let a_again = new_layer("line", "a", "s");
     let a_fill = new_layer("fill", "a", "s");
-    let a_wider = changed(a.clone(), "line-width", r#"["get", "width"]"#);
+    let a_round = changed(a.clone(), "line-cap", r#""round""#);
     let a_red = changed(a.clone(), "line-color", r##""#ff0000""##);
+    // Buckets write data-driven values anew without a layout.
+    let a_wider = changed(a.clone(), "line-width", r#"["get", "width"]"#);
     let change = |id: &str, change| vec![(id.to_owned(), change)];
     for (name, old, new, expected) in [
         ("nothing", vec![], vec![], (vec![], false)),
@@ -46,8 +48,9 @@ fn layer_changes_name_each_layer_and_how_it_changed() {
         ("an equal layer", vec![&a], vec![&a_again], (change("a", LayerChange::Restyled), false)),
         ("a layer of another type", vec![&a], vec![&a_fill], (change("a", LayerChange::Replaced), true)),
         ("a restyled layer", vec![&a], vec![&a_red], (change("a", LayerChange::Restyled), false)),
-        ("a relaid layer", vec![&a], vec![&a_wider], (change("a", LayerChange::Relaid), false)),
-        ("a moved layer that changed", vec![&a, &b], vec![&b, &a_wider], (change("a", LayerChange::Relaid), true)),
+        ("a data-driven value", vec![&a], vec![&a_wider], (change("a", LayerChange::Restyled), false)),
+        ("a relaid layer", vec![&a], vec![&a_round], (change("a", LayerChange::Relaid), false)),
+        ("a moved layer that changed", vec![&a, &b], vec![&b, &a_round], (change("a", LayerChange::Relaid), true)),
     ] {
         assert_eq!(expected, changes(&old, &new), "{name}");
     }

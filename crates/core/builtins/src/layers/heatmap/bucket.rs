@@ -1,8 +1,12 @@
 // As in circle_bucket.rs, the vertices and indices are `GeometryVec`s, which
 // a worker fills and the bucket's upload moves into the context's stores,
 // which its draws read.
+//
+// The binders write one row of paint values per feature, which each vertex
+// names (`feature_rows`, `mln_engine::draw::rows`).
 
 use mln_engine::draw::ground::point_center;
+use mln_engine::draw::rows::{FeatureRowVertex, upload_rows};
 use mln_engine::layer::binders::{LayerBinders, PaintPropertyBinder};
 use mln_engine::layer::{Bucket, GeometryVec, Upload};
 use mln_style::constants::EXTENT;
@@ -38,6 +42,9 @@ pub(crate) struct HeatmapBucket {
     /// vertices move: where the heights of the ground under them are.
     #[wire(skip)]
     pub(crate) centers: Vec<[i16; 2]>,
+    /// The row of each vertex's feature in the binders' rows, where a layer
+    /// has a property whose value varies by feature; empty otherwise.
+    pub(crate) feature_rows: GeometryVec<FeatureRowVertex>,
     pub(crate) triangles: GeometryVec<u16>,
     pub(crate) segments: Vec<SegmentBase>,
     pub(crate) paint_property_binders: LayerBinders<HeatmapBinders>,
@@ -65,7 +72,8 @@ impl Bucket for HeatmapBucket {
             self.centers = self.vertices.data().iter().map(|vertex| point_center(vertex.a1)).collect();
         }
         up.vec(&mut self.vertices);
+        up.vec(&mut self.feature_rows);
         up.indexes(&mut self.triangles);
-        up.binders(&mut self.paint_property_binders);
+        upload_rows(up, &mut self.paint_property_binders);
     }
 }

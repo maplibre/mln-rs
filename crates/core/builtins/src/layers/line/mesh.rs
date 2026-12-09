@@ -3,6 +3,8 @@
 //! one mesh at any line width, gap width and offset.
 
 use glam::DVec2;
+use mln_engine::draw::rows::FEATURE;
+use mln_engine::draw::{Vertex, VertexAttribute};
 use mln_style::constants::{EXTENT, TILE_SIZE_D};
 use mln_style::geometry::Point;
 use mln_style::types::{LineCapType, LineJoinType};
@@ -37,15 +39,16 @@ impl From<VertexSide> for bool {
 
 /// A vertex of a line mesh: its position, doubled, with the round and up
 /// flags in the low bits, then its extrusion and distance along the line,
-/// and the direction `line-offset` moves it in. The last two bytes pad the
-/// vertex to the 4-byte stride that vertex buffers take.
+/// and the direction `line-offset` moves it in. The last two bytes, which
+/// pad the vertex to the 4-byte stride that vertex buffers take, hold the
+/// row of its feature where the bucket has rows, and fewer than 65536.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 pub(crate) struct LineLayoutVertex {
     pub(crate) a1: [i16; 2],
     pub(crate) a2: [u8; 4],
     pub(crate) a3: [i8; 2],
-    padding: [u8; 2],
+    pub(crate) feature_row: u16,
 }
 
 mln_engine::vertex_attributes!(LineLayoutVertex {
@@ -53,6 +56,20 @@ mln_engine::vertex_attributes!(LineLayoutVertex {
     a2 => "data": UByte4,
     a3 => "offset_normal": Byte2,
 });
+
+/// The attributes of [`LineLayoutVertex`] in a draw that reads its
+/// feature's row from it: `feature`, the word of its offset direction and
+/// row, whose high half is the row.
+pub(crate) const ATTRIBUTES_WITH_FEATURE_ROW: [VertexAttribute; 4] = {
+    let attributes = <LineLayoutVertex as Vertex>::ATTRIBUTES;
+    let offset = std::mem::offset_of!(LineLayoutVertex, a3) as u32;
+    [
+        attributes[0],
+        attributes[1],
+        attributes[2],
+        VertexAttribute { name: FEATURE.name, format: FEATURE.format, offset },
+    ]
+};
 
 impl LineLayoutVertex {
     /// The vertex at `at` that the shader moves by `extrude` times half the
@@ -73,7 +90,7 @@ impl LineLayoutVertex {
             // 8 bits.
             a2: [byte(extrude.x), byte(extrude.y), ((distance & 0x3F) << 2) as u8, (distance >> 6) as u8],
             a3: [scale(offset.x) as i8, scale(offset.y) as i8],
-            padding: [0; 2],
+            feature_row: 0,
         }
     }
 }

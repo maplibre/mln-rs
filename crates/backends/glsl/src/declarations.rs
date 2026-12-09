@@ -174,6 +174,7 @@ fn declare_buffer(out: &mut String, buffer: &ProgramBuffer, structs: &[&str]) ->
             let word = match word {
                 VertexWord::Uint => "uint",
                 VertexWord::Float => "float",
+                VertexWord::Float4 => "vec4",
             };
             let _ = writeln!(
                 out,

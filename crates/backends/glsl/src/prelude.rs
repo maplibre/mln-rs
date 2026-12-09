@@ -16,10 +16,10 @@ const float PI = 3.141592653589793;
 // The packed values are assumed to be 8-bit unsigned integers, and are
 // packed like so:
 // packedValue = floor(input[0]) * 256 + input[1],
+// The value is never negative, so its halves are its bits.
 vec2 unpack_float(const float packedValue) {
-    int packedIntValue = int(packedValue);
-    int v0 = packedIntValue / 256;
-    return vec2(v0, packedIntValue - v0 * 256);
+    highp uint packedUintValue = uint(packedValue);
+    return vec2(packedUintValue >> 8u, packedUintValue & 255u);
 }
 
 // To minimize the number of attributes needed, we encode a 4-component

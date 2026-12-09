@@ -538,6 +538,17 @@ fn store<V>(slot: &mut V, change: &mut Option<V>) {
 /// paint property while either value differs by feature, or, with
 /// `section_overrides`, an overridable paint property's constant.
 pub(crate) fn layout_properties_differ<S: Properties>(a: &S, b: &S, section_overrides: bool) -> bool {
+    properties_differ(a, b, section_overrides, true)
+}
+
+/// [`layout_properties_differ`], but for the data-driven paint properties
+/// that aren't cross-faded, whose new values a tile's buckets write without
+/// a layout.
+pub(crate) fn relayout_properties_differ<S: Properties>(a: &S, b: &S, section_overrides: bool) -> bool {
+    properties_differ(a, b, section_overrides, false)
+}
+
+fn properties_differ<S: Properties>(a: &S, b: &S, section_overrides: bool, data_driven_paint: bool) -> bool {
     /// Which differences of a property's values count.
     #[derive(Clone, Copy)]
     struct Checks {
@@ -578,7 +589,7 @@ pub(crate) fn layout_properties_differ<S: Properties>(a: &S, b: &S, section_over
     S::TABLE.iter().enumerate().any(|(slot, info)| {
         let checks = Checks {
             any: info.scope == PropertyScope::Layout || info.cross_faded,
-            data_driven: info.data_driven,
+            data_driven: info.data_driven && (data_driven_paint || info.scope != PropertyScope::Paint),
             constant: section_overrides && info.overridable,
         };
         (checks.any || checks.data_driven || checks.constant)

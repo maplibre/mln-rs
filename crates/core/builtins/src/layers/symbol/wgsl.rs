@@ -1,7 +1,25 @@
 //! The WGSL of the symbols' programs.
 
 use mln_engine::draw::ground::wgsl::ground_visibility;
+use mln_engine::draw::rows::wgsl::feature_rows;
 use mln_gfx::shaders::source::WgslSource;
+
+/// The row's layout, which a draw bakes into its pipeline: how many quads a
+/// row has, and where each property's values are in it (`ROW_<NAME>`), or
+/// `NOT_IN_ROW` where the property takes the layer's value. The draw's key
+/// sets those of its layout (`layer::SymbolType::row_layout_defines`).
+macro_rules! row_constants {
+    () => {
+        r"
+override ROW_QUADS: u32 = 1u;
+override ROW_FILLCOLOR: u32 = 0xffffffffu;
+override ROW_HALOCOLOR: u32 = 0xffffffffu;
+override ROW_OPACITY: u32 = 0xffffffffu;
+override ROW_HALOWIDTH: u32 = 0xffffffffu;
+override ROW_HALOBLUR: u32 = 0xffffffffu;
+"
+    };
+}
 
 /// `unpack_opacity`, a symbol's fade opacity from its packed attribute.
 macro_rules! unpack_opacity {
@@ -15,18 +33,21 @@ fn unpack_opacity(packedOpacity: f32) -> vec2<f32> {
     };
 }
 
-pub(crate) const SYMBOL_ICON: WgslSource = WgslSource {
-    vertex: Some(concat!(
-        unpack_opacity!(),
-        ground_visibility!(),
-        r"
+/// The icons' vertex stage, which reads the rows as `$rows` does.
+macro_rules! icon_vertex {
+    ($rows:tt) => {
+        concat!(
+            unpack_opacity!(),
+            ground_visibility!(),
+            "\n",
+            feature_rows!($rows),
+            row_constants!(),
+            r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) tex: vec2<f32>,
+    // The fade opacity, times the opacity where the draw reads rows.
     @location(1) fade_opacity: f32,
-#ifndef HAS_UNIFORM_u_opacity
-    @location(2) opacity: f32,
-#endif
     @location(3) @interpolate(flat) tex_origin: vec2<f32>,
 };
 
@@ -49,15 +70,8 @@ fn main(in: VertexInput) -> VertexOutput {
     let fade_change = select(-paintParams.symbol_fade_change, paintParams.symbol_fade_change, raw_fade_opacity.y > 0.5);
     let fade_opacity = max(0.0, min(ground_visible, raw_fade_opacity.x + fade_change));
 
-#ifdef HAS_UNIFORM_u_opacity
-    let final_opacity = fade_opacity;
-#else
-    let paint_opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
-    let final_opacity = paint_opacity * fade_opacity;
-#endif
-
     // Cull vertices with zero opacity
-    if (final_opacity == 0.0) {
+    if (fade_opacity == 0.0) {
         out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
                                  c_offscreen_degenerate_triangle_location,
                                  c_offscreen_degenerate_triangle_location, 1.0);
@@ -110,6 +124,21 @@ fn main(in: VertexInput) -> VertexOutput {
             return out;
         }
     }
+    // The row is read only for a quad that the tests above keep.
+#ifdef FEATURE_ROWS
+    let row = load_row(in.feature, ROW_QUADS);
+    let layer_opacity = select(props.icon_opacity, props.text_opacity, drawable.is_text_prop != 0);
+    let paint_opacity = paint_float(layer_opacity, row, ROW_OPACITY, drawable.opacity_t);
+    let final_opacity = paint_opacity * fade_opacity;
+    if (final_opacity == 0.0) {
+        out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
+                                 c_offscreen_degenerate_triangle_location,
+                                 c_offscreen_degenerate_triangle_location, 1.0);
+        return out;
+    }
+#else
+    let final_opacity = fade_opacity;
+#endif
     let camera_to_anchor_distance = projectedPoint.w;
     let pitch_with_map = drawable.pitch_with_map != 0;
     let distance_ratio = select(
@@ -168,52 +197,62 @@ fn main(in: VertexInput) -> VertexOutput {
     let tex_origin = vec2<f32>(f32(in.tex_origin.x), f32(in.tex_origin.y));
     out.tex = (a_tex - tex_origin) / drawable.texsize;
     out.tex_origin = tex_origin / drawable.texsize;
-    out.fade_opacity = fade_opacity;
-#ifndef HAS_UNIFORM_u_opacity
-    out.opacity = final_opacity;
-#endif
+    out.fade_opacity = final_opacity;
 
     return out;
 }
-",
-    )),
-    fragment: Some(
-        r"
+"
+        )
+    };
+}
+
+const ICON_FRAGMENT: &str = r"
 struct FragmentInput {
     @location(0) tex: vec2<f32>,
     @location(1) fade_opacity: f32,
-#ifndef HAS_UNIFORM_u_opacity
-    @location(2) opacity: f32,
-#endif
     @location(3) @interpolate(flat) tex_origin: vec2<f32>,
 };
 
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
+#ifdef FEATURE_ROWS
+    // The vertex stage multiplies the opacity in.
+    let opacity = in.fade_opacity;
+#else
     let drawable = drawableVector[globalIndex.value];
-#ifdef HAS_UNIFORM_u_opacity
     let base_opacity = select(props.icon_opacity, props.text_opacity, drawable.is_text_prop != 0);
     let opacity = base_opacity * in.fade_opacity;
-#else
-    // The vertex stage multiplies the fade opacity in.
-    let opacity = in.opacity;
 #endif
     return textureSample(texture, texture_sampler, atlas_pos(in.tex_origin, in.tex)) * opacity;
 }
-",
-    ),
-    prelude: Some(
-        r"
-const c_offscreen_degenerate_triangle_location: f32 = -2.0;
-",
-    ),
-};
+";
 
-pub(crate) const SYMBOL_SDF: WgslSource = WgslSource {
-    vertex: Some(concat!(
-        unpack_opacity!(),
-        ground_visibility!(),
-        r"
+const ICON_PRELUDE: &str = r"
+const c_offscreen_degenerate_triangle_location: f32 = -2.0;
+";
+
+const SDF_PRELUDE: &str = r"
+const c_offscreen_degenerate_triangle_location: f32 = -2.0;
+const SDF_PX: f32 = 8.0;
+";
+
+pub(crate) const SYMBOL_ICON: WgslSource =
+    WgslSource { vertex: Some(icon_vertex!(texture)), fragment: Some(ICON_FRAGMENT), prelude: Some(ICON_PRELUDE) };
+
+pub(crate) const SYMBOL_ICON_ROW_BUFFER: WgslSource =
+    WgslSource { vertex: Some(icon_vertex!(buffer)), fragment: Some(ICON_FRAGMENT), prelude: Some(ICON_PRELUDE) };
+
+/// The vertex stage of text and SDF icons, which reads the rows as `$rows`
+/// does.
+macro_rules! sdf_vertex {
+    ($rows:tt) => {
+        concat!(
+            unpack_opacity!(),
+            ground_visibility!(),
+            "\n",
+            feature_rows!($rows),
+            row_constants!(),
+            r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) tex: vec2<f32>,
@@ -223,11 +262,9 @@ struct VertexOutput {
     // Whether the quad is a halo's: the first instance's, where the draw
     // draws halos, and the fill's otherwise.
     @location(7) @interpolate(flat) is_halo: u32,
-#ifndef HAS_UNIFORM_u_fill_color
-    @location(4) fill_color: vec4<f32>,
-#endif
-#ifndef HAS_UNIFORM_u_halo_color
-    @location(5) halo_color: vec4<f32>,
+#ifdef PER_FEATURE_COLOR
+    // The halo's color, or the fill's: the same at each corner of the quad.
+    @location(4) @interpolate(flat) color: vec4<f32>,
 #endif
     @location(9) @interpolate(flat) tex_origin: vec2<f32>,
 };
@@ -251,15 +288,8 @@ fn main(in: VertexInput, @builtin(instance_index) instance_index: u32) -> Vertex
     let fade_change = select(-paintParams.symbol_fade_change, paintParams.symbol_fade_change, fade_opacity.y > 0.5);
     let fo = max(0.0, min(ground_visible, fade_opacity.x + fade_change));
 
-#ifdef HAS_UNIFORM_u_opacity
-    let visibility = fo;
-#else
-    let opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
-    let visibility = min(fo, opacity);
-#endif
-
     // Cull vertices with zero opacity
-    if (visibility == 0.0) {
+    if (fo == 0.0) {
         out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
                                  c_offscreen_degenerate_triangle_location,
                                  c_offscreen_degenerate_triangle_location, 1.0);
@@ -311,6 +341,20 @@ fn main(in: VertexInput, @builtin(instance_index) instance_index: u32) -> Vertex
             return out;
         }
     }
+    // The row is read only for a quad that the tests above keep.
+#ifdef FEATURE_ROWS
+    let row = load_row(in.feature, ROW_QUADS);
+    let layer_opacity = select(props.icon_opacity, props.text_opacity, drawable.is_text_prop != 0);
+    let opacity = paint_float(layer_opacity, row, ROW_OPACITY, drawable.opacity_t);
+    if (opacity == 0.0) {
+        out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
+                                 c_offscreen_degenerate_triangle_location,
+                                 c_offscreen_degenerate_triangle_location, 1.0);
+        return out;
+    }
+#else
+    let row = 0u;
+#endif
     let camera_to_anchor_distance = projectedPoint.w;
     let pitch_with_map = drawable.pitch_with_map != 0;
     let distance_ratio = select(
@@ -370,54 +414,50 @@ fn main(in: VertexInput, @builtin(instance_index) instance_index: u32) -> Vertex
     out.tex = (a_tex - tex_origin) / drawable.texsize;
     out.tex_origin = tex_origin / drawable.texsize;
     let gamma_scale = position.w;
-#ifdef HAS_UNIFORM_u_opacity
-    out.fade_opacity = fo;
-#else
+#ifdef FEATURE_ROWS
     out.fade_opacity = fo * opacity;
+#else
+    out.fade_opacity = fo;
 #endif
 
     // A glyph's edge's gamma, scaled by clip w, and the inner edge of its
     // halo: the same over a quad but for the clip w, which interpolates
     // linearly.
-#ifndef HAS_UNIFORM_u_halo_width
-    let halo_width = unpack_mix_float(in.halo_width, drawable.halo_width_t);
-#else
-    let halo_width = select(props.icon_halo_width, props.text_halo_width, drawable.is_text_prop != 0);
-#endif
-#ifndef HAS_UNIFORM_u_halo_blur
-    let halo_blur = unpack_mix_float(in.halo_blur, drawable.halo_blur_t);
-#else
-    let halo_blur = select(props.icon_halo_blur, props.text_halo_blur, drawable.is_text_prop != 0);
-#endif
+    let halo_width = paint_float(select(props.icon_halo_width, props.text_halo_width, is_text), row,
+                                 ROW_HALOWIDTH, drawable.halo_width_t);
+    let halo_blur = paint_float(select(props.icon_halo_blur, props.text_halo_blur, is_text), row,
+                                ROW_HALOBLUR, drawable.halo_blur_t);
     let EDGE_GAMMA = 0.105 / paintParams.pixel_ratio;
     out.is_halo = select(0u, 1u, drawable.draws_halo != 0 && instance_index == 0u);
     let halo_blur_gamma = select(0.0, halo_blur * 1.19 / SDF_PX, out.is_halo != 0u);
     out.gamma_scaled = (halo_blur_gamma + EDGE_GAMMA) / (fontScale * drawable.gamma_scale) * gamma_scale;
     out.halo_edge = (6.0 - halo_width / fontScale) / SDF_PX;
-#ifndef HAS_UNIFORM_u_fill_color
-    out.fill_color = unpack_mix_color(in.fill_color, drawable.fill_color_t);
-#endif
-#ifndef HAS_UNIFORM_u_halo_color
-    out.halo_color = unpack_mix_color(in.halo_color, drawable.halo_color_t);
+#ifdef PER_FEATURE_COLOR
+    if (out.is_halo != 0u) {
+        out.color = paint_color(select(props.icon_halo_color, props.text_halo_color, is_text), row,
+                                ROW_HALOCOLOR, drawable.halo_color_t);
+    } else {
+        out.color = paint_color(select(props.icon_fill_color, props.text_fill_color, is_text), row,
+                                ROW_FILLCOLOR, drawable.fill_color_t);
+    }
 #endif
 
     return out;
 }
-",
-    )),
-    fragment: Some(
-        r"
+"
+        )
+    };
+}
+
+const SDF_FRAGMENT: &str = r"
 struct FragmentInput {
     @location(0) tex: vec2<f32>,
     @location(1) fade_opacity: f32,
     @location(2) gamma_scaled: f32,
     @location(3) halo_edge: f32,
     @location(7) @interpolate(flat) is_halo: u32,
-#ifndef HAS_UNIFORM_u_fill_color
-    @location(4) fill_color: vec4<f32>,
-#endif
-#ifndef HAS_UNIFORM_u_halo_color
-    @location(5) halo_color: vec4<f32>,
+#ifdef PER_FEATURE_COLOR
+    @location(4) @interpolate(flat) color: vec4<f32>,
 #endif
     @location(9) @interpolate(flat) tex_origin: vec2<f32>,
 };
@@ -425,17 +465,15 @@ struct FragmentInput {
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let drawable = drawableVector[globalIndex.value];
-#ifndef HAS_UNIFORM_u_fill_color
-    let fill_color = in.fill_color;
+#ifdef PER_FEATURE_COLOR
+    // The vertex stage chose the halo's color or the fill's.
+    let fill_color = in.color;
+    let halo_color = in.color;
 #else
     let fill_color = select(props.icon_fill_color, props.text_fill_color, drawable.is_text_prop != 0);
-#endif
-#ifndef HAS_UNIFORM_u_halo_color
-    let halo_color = in.halo_color;
-#else
     let halo_color = select(props.icon_halo_color, props.text_halo_color, drawable.is_text_prop != 0);
 #endif
-#ifndef HAS_UNIFORM_u_opacity
+#ifdef FEATURE_ROWS
     let opacity = in.fade_opacity;
 #else
     let opacity = select(props.icon_opacity, props.text_opacity, drawable.is_text_prop != 0) * in.fade_opacity;
@@ -464,21 +502,25 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 
     return vec4<f32>(color.rgb * coverage, outAlpha);
 }
-",
-    ),
-    prelude: Some(
-        r"
-const c_offscreen_degenerate_triangle_location: f32 = -2.0;
-const SDF_PX: f32 = 8.0;
-",
-    ),
-};
+";
 
-pub(crate) const SYMBOL_TEXT_AND_ICON: WgslSource = WgslSource {
-    vertex: Some(concat!(
-        unpack_opacity!(),
-        ground_visibility!(),
-        r"
+pub(crate) const SYMBOL_SDF: WgslSource =
+    WgslSource { vertex: Some(sdf_vertex!(texture)), fragment: Some(SDF_FRAGMENT), prelude: Some(SDF_PRELUDE) };
+
+pub(crate) const SYMBOL_SDF_ROW_BUFFER: WgslSource =
+    WgslSource { vertex: Some(sdf_vertex!(buffer)), fragment: Some(SDF_FRAGMENT), prelude: Some(SDF_PRELUDE) };
+
+/// The vertex stage of text with icons, which reads the rows as `$rows`
+/// does.
+macro_rules! text_and_icon_vertex {
+    ($rows:tt) => {
+        concat!(
+            unpack_opacity!(),
+            ground_visibility!(),
+            "\n",
+            feature_rows!($rows),
+            row_constants!(),
+            r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) tex: vec2<f32>,
@@ -489,11 +531,9 @@ struct VertexOutput {
     // draws halos, and the fill's otherwise.
     @location(7) @interpolate(flat) is_halo: u32,
     @location(4) is_icon: f32,
-#ifndef HAS_UNIFORM_u_fill_color
-    @location(5) fill_color: vec4<f32>,
-#endif
-#ifndef HAS_UNIFORM_u_halo_color
-    @location(6) halo_color: vec4<f32>,
+#ifdef PER_FEATURE_COLOR
+    // The halo's color, or the fill's: the same at each corner of the quad.
+    @location(5) @interpolate(flat) color: vec4<f32>,
 #endif
     @location(10) @interpolate(flat) tex_origin: vec2<f32>,
 };
@@ -520,15 +560,8 @@ fn main(in: VertexInput, @builtin(instance_index) instance_index: u32) -> Vertex
     let fade_change = select(-paintParams.symbol_fade_change, paintParams.symbol_fade_change, fade_opacity.y > 0.5);
     let fo = max(0.0, min(ground_visible, fade_opacity.x + fade_change));
 
-#ifdef HAS_UNIFORM_u_opacity
-    let visibility = fo;
-#else
-    let opacity = unpack_mix_float(in.opacity, drawable.opacity_t);
-    let visibility = min(fo, opacity);
-#endif
-
     // Cull vertices with zero opacity
-    if (visibility == 0.0) {
+    if (fo == 0.0) {
         out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
                                  c_offscreen_degenerate_triangle_location,
                                  c_offscreen_degenerate_triangle_location, 1.0);
@@ -580,6 +613,20 @@ fn main(in: VertexInput, @builtin(instance_index) instance_index: u32) -> Vertex
             return out;
         }
     }
+    // The row is read only for a quad that the tests above keep.
+#ifdef FEATURE_ROWS
+    let row = load_row(in.feature, ROW_QUADS);
+    let layer_opacity = select(props.icon_opacity, props.text_opacity, drawable.is_text_prop != 0);
+    let opacity = paint_float(layer_opacity, row, ROW_OPACITY, drawable.opacity_t);
+    if (opacity == 0.0) {
+        out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
+                                 c_offscreen_degenerate_triangle_location,
+                                 c_offscreen_degenerate_triangle_location, 1.0);
+        return out;
+    }
+#else
+    let row = 0u;
+#endif
     let camera_to_anchor_distance = projectedPoint.w;
     let pitch_with_map = drawable.pitch_with_map != 0;
     let distance_ratio = select(
@@ -641,25 +688,20 @@ fn main(in: VertexInput, @builtin(instance_index) instance_index: u32) -> Vertex
     let tex_origin = vec2<f32>(f32(in.tex_origin.x), f32(in.tex_origin.y));
     out.tex = (a_tex - tex_origin) * inv_tex;
     out.tex_origin = tex_origin * inv_tex;
-#ifdef HAS_UNIFORM_u_opacity
-    out.fade_opacity = fo;
-#else
+#ifdef FEATURE_ROWS
     out.fade_opacity = fo * opacity;
+#else
+    out.fade_opacity = fo;
 #endif
 
     // A glyph's edge's gamma, scaled by clip w, and the inner edge of its
     // halo: the same over a quad but for the clip w, which interpolates
     // linearly.
-#ifndef HAS_UNIFORM_u_halo_width
-    let halo_width = unpack_mix_float(in.halo_width, drawable.halo_width_t);
-#else
-    let halo_width = select(props.icon_halo_width, props.text_halo_width, drawable.is_text_prop != 0);
-#endif
-#ifndef HAS_UNIFORM_u_halo_blur
-    let halo_blur = unpack_mix_float(in.halo_blur, drawable.halo_blur_t);
-#else
-    let halo_blur = select(props.icon_halo_blur, props.text_halo_blur, drawable.is_text_prop != 0);
-#endif
+    let is_text = drawable.is_text_prop != 0;
+    let halo_width = paint_float(select(props.icon_halo_width, props.text_halo_width, is_text), row,
+                                 ROW_HALOWIDTH, drawable.halo_width_t);
+    let halo_blur = paint_float(select(props.icon_halo_blur, props.text_halo_blur, is_text), row,
+                                ROW_HALOBLUR, drawable.halo_blur_t);
     let EDGE_GAMMA = 0.105 / paintParams.pixel_ratio;
     out.is_halo = select(0u, 1u, drawable.draws_halo != 0 && instance_index == 0u);
     let halo_blur_gamma = select(0.0, halo_blur * 1.19 / SDF_PX, out.is_halo != 0u);
@@ -667,19 +709,24 @@ fn main(in: VertexInput, @builtin(instance_index) instance_index: u32) -> Vertex
     out.halo_edge = (6.0 - halo_width / fontScale) / SDF_PX;
     out.is_icon = is_icon;
 
-#ifndef HAS_UNIFORM_u_fill_color
-    out.fill_color = unpack_mix_color(in.fill_color, drawable.fill_color_t);
-#endif
-#ifndef HAS_UNIFORM_u_halo_color
-    out.halo_color = unpack_mix_color(in.halo_color, drawable.halo_color_t);
+#ifdef PER_FEATURE_COLOR
+    if (out.is_halo != 0u) {
+        out.color = paint_color(select(props.icon_halo_color, props.text_halo_color, is_text), row,
+                                ROW_HALOCOLOR, drawable.halo_color_t);
+    } else {
+        out.color = paint_color(select(props.icon_fill_color, props.text_fill_color, is_text), row,
+                                ROW_FILLCOLOR, drawable.fill_color_t);
+    }
 #endif
 
     return out;
 }
-",
-    )),
-    fragment: Some(
-        r"
+"
+        )
+    };
+}
+
+const TEXT_AND_ICON_FRAGMENT: &str = r"
 struct FragmentInput {
     @location(0) tex: vec2<f32>,
     @location(1) fade_opacity: f32,
@@ -687,11 +734,8 @@ struct FragmentInput {
     @location(3) halo_edge: f32,
     @location(7) @interpolate(flat) is_halo: u32,
     @location(4) is_icon: f32,
-#ifndef HAS_UNIFORM_u_fill_color
-    @location(5) fill_color: vec4<f32>,
-#endif
-#ifndef HAS_UNIFORM_u_halo_color
-    @location(6) halo_color: vec4<f32>,
+#ifdef PER_FEATURE_COLOR
+    @location(5) @interpolate(flat) color: vec4<f32>,
 #endif
     @location(10) @interpolate(flat) tex_origin: vec2<f32>,
 };
@@ -699,17 +743,15 @@ struct FragmentInput {
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let drawable = drawableVector[globalIndex.value];
-#ifndef HAS_UNIFORM_u_fill_color
-    let fill_color = in.fill_color;
+#ifdef PER_FEATURE_COLOR
+    // The vertex stage chose the halo's color or the fill's.
+    let fill_color = in.color;
+    let halo_color = in.color;
 #else
     let fill_color = select(props.icon_fill_color, props.text_fill_color, drawable.is_text_prop != 0);
-#endif
-#ifndef HAS_UNIFORM_u_halo_color
-    let halo_color = in.halo_color;
-#else
     let halo_color = select(props.icon_halo_color, props.text_halo_color, drawable.is_text_prop != 0);
 #endif
-#ifndef HAS_UNIFORM_u_opacity
+#ifdef FEATURE_ROWS
     let opacity = in.fade_opacity;
 #else
     let opacity = select(props.icon_opacity, props.text_opacity, drawable.is_text_prop != 0) * in.fade_opacity;
@@ -744,12 +786,16 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 
     return vec4<f32>(color.rgb * coverage, outAlpha);
 }
-",
-    ),
-    prelude: Some(
-        r"
-const c_offscreen_degenerate_triangle_location: f32 = -2.0;
-const SDF_PX: f32 = 8.0;
-",
-    ),
+";
+
+pub(crate) const SYMBOL_TEXT_AND_ICON: WgslSource = WgslSource {
+    vertex: Some(text_and_icon_vertex!(texture)),
+    fragment: Some(TEXT_AND_ICON_FRAGMENT),
+    prelude: Some(SDF_PRELUDE),
+};
+
+pub(crate) const SYMBOL_TEXT_AND_ICON_ROW_BUFFER: WgslSource = WgslSource {
+    vertex: Some(text_and_icon_vertex!(buffer)),
+    fragment: Some(TEXT_AND_ICON_FRAGMENT),
+    prelude: Some(SDF_PRELUDE),
 };

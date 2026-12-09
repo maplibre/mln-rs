@@ -91,15 +91,48 @@ fn a_transition_eases_with_the_styles_curve() {
     }
 }
 
-/// A transition to a data-driven value shows the final value at once.
+/// A transition to a data-driven value mixes each feature's from the value
+/// before, which it holds through the delay; one to the same value isn't a
+/// transition.
 #[test]
-fn a_transition_to_a_data_driven_value_ends_at_once() {
+fn a_transition_to_a_data_driven_value_mixes_from_the_value_before() {
     let transition = PropertyTransition { delay: Some(ms(1000)), duration: Some(ms(1000)) };
     let zero = TransitioningValue::new(PropertyValue::Constant(0.0_f32));
     let expression = PropertyExpression::<f32>::from_expr(dsl::number(dsl::get_str("property_name"), None));
-    let mut property =
-        TransitioningValue::with_prior(PropertyValue::Expression(expression), zero, &transition, None, Some(start()));
-    assert!(!property.evaluate(Evaluated::plain, &parameters(Duration::ZERO, None), 0.0).is_constant());
+    let value = PropertyValue::Expression(expression);
+    let mut property = TransitioningValue::with_prior(value.clone(), zero, &transition, None, Some(start()));
+    let evaluated = property.evaluate(Evaluated::plain, &parameters(Duration::ZERO, None), 0.0);
+    assert_eq!(evaluated.transition_progress(), Some(0.0));
+
+    let same = TransitioningValue::new(value.clone());
+    let mut property = TransitioningValue::with_prior(value, same, &transition, None, Some(start()));
+    let evaluated = property.evaluate(Evaluated::plain, &parameters(ms(1500), None), 0.0);
+    assert!(evaluated.transition_progress().is_none() && !evaluated.is_constant());
+}
+
+/// A transition set while one to a data-driven value runs starts from where
+/// that one has come, which keeps running under it; a third keeps the
+/// second's start alone, where the first went.
+#[test]
+fn a_transition_set_midway_starts_from_the_running_one() {
+    let transition = PropertyTransition { duration: Some(ms(1000)), ..PropertyTransition::default() };
+    let get = |name: &str| {
+        PropertyValue::Expression(PropertyExpression::<f32>::from_expr(dsl::number(dsl::get_str(name), None)))
+    };
+    let at = |elapsed| Some(start() + ms(elapsed));
+    let first = TransitioningValue::with_prior(get("b"), TransitioningValue::new(get("a")), &transition, None, at(0));
+    let mut second = TransitioningValue::with_prior(get("c"), first, &transition, None, at(500));
+    let evaluated = second.evaluate(Evaluated::plain, &parameters(ms(750), None), 0.0);
+    let Evaluated::Transition(outer) = &evaluated else { panic!("{evaluated:?}") };
+    let Evaluated::Transition(running) = &outer.from else { panic!("{:?}", outer.from) };
+    assert!(running.progress > outer.progress, "{} {}", running.progress, outer.progress);
+    assert!(matches!(running.from, Evaluated::PerFeature { .. }) && matches!(running.to, Evaluated::PerFeature { .. }));
+
+    let mut third = TransitioningValue::with_prior(get("d"), second, &transition, None, at(750));
+    let evaluated = third.evaluate(Evaluated::plain, &parameters(ms(800), None), 0.0);
+    let Evaluated::Transition(outer) = &evaluated else { panic!("{evaluated:?}") };
+    let Evaluated::Transition(running) = &outer.from else { panic!("{:?}", outer.from) };
+    assert_eq!(running.from, Evaluated::plain(&get("b"), &parameters(ms(800), None), 0.0));
 }
 
 fn global_state_value<T: Converter + ValueConverter + Clone>(json: &str) -> PropertyValue<T> {

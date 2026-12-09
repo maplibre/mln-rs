@@ -87,7 +87,7 @@ impl InterleavedVertexBuffer {
 /// The value types of data-driven paint properties with a single attribute
 /// (`float` and `Color` in circle, fill and line): the attribute's value of
 /// a value ([`attribute_value`](Self::attribute_value)), and its type.
-pub trait BinderValue: Clone + Default + ValueConverter + StatisticValue + std::fmt::Debug {
+pub trait BinderValue: Clone + Default + ValueConverter + StatisticValue + std::fmt::Debug + 'static {
     /// The number of floats `attribute_value` uses.
     const DIMENSIONS: usize;
     /// The attribute's type for a value that doesn't change with the zoom.
@@ -106,6 +106,13 @@ pub trait BinderValue: Clone + Default + ValueConverter + StatisticValue + std::
         values[..Self::DIMENSIONS].copy_from_slice(&min.attribute_value()[..Self::DIMENSIONS]);
         values[Self::DIMENSIONS..2 * Self::DIMENSIONS].copy_from_slice(&max.attribute_value()[..Self::DIMENSIONS]);
         values
+    }
+
+    /// The words of both zooms' values `t` of the way from `from`'s to
+    /// `to`'s, as `zoom_stop_values` writes them: each float mixed.
+    #[must_use]
+    fn mix_words(from: [f32; 4], to: [f32; 4], t: f32) -> [f32; 4] {
+        std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t)
     }
 }
 
@@ -139,6 +146,40 @@ impl BinderValue for Color {
     fn attribute_value(&self) -> [f32; 2] {
         let [r, g, b, a] = self.to_premultiplied();
         [f32::from(pack_uint8_pair(255.0 * r, 255.0 * g)), f32::from(pack_uint8_pair(255.0 * b, 255.0 * a))]
+    }
+
+    /// Mixes each zoom's color as [`Color::interpolate`] does: its
+    /// components apart, not premultiplied.
+    fn mix_words(from: [f32; 4], to: [f32; 4], t: f32) -> [f32; 4] {
+        // The premultiplied components of a color's two floats, 0 to 255.
+        let unpack = |packed: [f32; 2]| {
+            let pair = |packed: f32| {
+                let high = (packed / 256.0).floor();
+                [high, packed - high * 256.0]
+            };
+            let ([r, g], [b, a]) = (pair(packed[0]), pair(packed[1]));
+            let straight = |c: f32| if a > 0.0 { c * 255.0 / a } else { 0.0 };
+            [straight(r), straight(g), straight(b), a]
+        };
+        let mix = |from: [f32; 2], to: [f32; 2]| {
+            let (mut from, mut to) = (unpack(from), unpack(to));
+            // A transparent color keeps no components but its alpha, so it
+            // fades with the other's, as a transparent version of it.
+            if from[3] == 0.0 {
+                from = [to[0], to[1], to[2], 0.0];
+            } else if to[3] == 0.0 {
+                to = [from[0], from[1], from[2], 0.0];
+            }
+            let [r, g, b, a] = std::array::from_fn::<f32, 4, _>(|i| from[i] + (to[i] - from[i]) * t);
+            let premultiplied = |c: f32| (c * a / 255.0).round();
+            [
+                f32::from(pack_uint8_pair(premultiplied(r), premultiplied(g))),
+                f32::from(pack_uint8_pair(premultiplied(b), a.round())),
+            ]
+        };
+        let [r0, g0] = mix([from[0], from[1]], [to[0], to[1]]);
+        let [r1, g1] = mix([from[2], from[3]], [to[2], to[3]]);
+        [r0, g0, r1, g1]
     }
 }
 
@@ -244,7 +285,113 @@ impl<T> PaintPropertyBinderKind<T> {
     }
 }
 
+impl<T> PaintPropertyBinderKind<T>
+where
+    PropertyExpression<T>: PartialEq,
+{
+    /// Whether the kind is of `value`, as [`of`](Self::of) makes it: any
+    /// constant, which a draw takes from the frame's values, or the
+    /// expression.
+    fn is_of(&self, value: &Evaluated<T>) -> bool {
+        match (self, value) {
+            (Self::Constant { .. }, Evaluated::Constant(_) | Evaluated::CrossFaded(_)) => true,
+            (
+                Self::SourceFunction { expression, .. } | Self::CompositeFunction { expression, .. },
+                Evaluated::PerFeature { expression: other, .. },
+            ) => expression == other,
+            _ => false,
+        }
+    }
+}
+
 impl<T: BinderValue> PaintPropertyBinderKind<T> {
+    /// The kind of `value`, a property evaluated for a tile at `zoom`; of a
+    /// transition, the kind of the value it goes to.
+    fn of(value: &Evaluated<T>, zoom: f32) -> Self {
+        match value {
+            Evaluated::Constant(constant) | Evaluated::CrossFaded(Faded { to: constant, .. }) => {
+                PaintPropertyBinderKind::Constant { constant: constant.clone() }
+            }
+            Evaluated::PerFeature { expression, default } => {
+                let default_value = default.clone();
+                if expression.is_zoom_constant() {
+                    PaintPropertyBinderKind::SourceFunction {
+                        expression: expression.clone(),
+                        default_value,
+                        feature_map: FeatureVertexRangeMap::default(),
+                        vertex_data: InterleavedVertexData::Uninitialized,
+                    }
+                } else {
+                    PaintPropertyBinderKind::CompositeFunction {
+                        expression: expression.clone(),
+                        default_value,
+                        zoom_range: Range::new(zoom, zoom + 1.0),
+                        feature_map: FeatureVertexRangeMap::default(),
+                        vertex_data: InterleavedVertexData::Uninitialized,
+                    }
+                }
+            }
+            Evaluated::Transition(transition) => Self::of(&transition.to, zoom),
+        }
+    }
+
+    /// The words of both zooms' values of the vertex `index` of `data`, the
+    /// vertices of a buffer of `stride`, at `offset`: a constant's value
+    /// twice, a source function's one value twice, or a composite
+    /// function's two.
+    fn words(&self, data: &[u8], stride: usize, offset: usize, index: usize) -> [f32; 4] {
+        let float = |i: usize| {
+            let start = stride * index + offset + 4 * i;
+            data.get(start..start + 4).map_or(0.0, bytemuck::pod_read_unaligned::<f32>)
+        };
+        let d = T::DIMENSIONS;
+        match self {
+            Self::Constant { constant } => zoom_stop_values(constant, constant),
+            Self::SourceFunction { .. } => std::array::from_fn(|i| if i < 2 * d { float(i % d) } else { 0.0 }),
+            Self::CompositeFunction { .. } => std::array::from_fn(|i| if i < 2 * d { float(i) } else { 0.0 }),
+        }
+    }
+
+    /// Writes the values of `feature` for the vertices `vertices` at `offset`
+    /// of `buffer`, adding them to `statistics`, and returns their words: a
+    /// source function's one value, a composite function's two; none for a
+    /// constant.
+    fn write(
+        &self,
+        statistics: &mut PaintPropertyStatistics<T>,
+        buffer: &mut InterleavedVertexBuffer,
+        offset: usize,
+        vertices: std::ops::Range<usize>,
+        feature: &dyn GeometryTileFeature,
+        inputs: &EvaluationContext<'_>,
+    ) -> Option<[f32; 4]> {
+        match self {
+            Self::Constant { .. } => None,
+            Self::SourceFunction { expression, default_value, .. } => {
+                let evaluated = expression
+                    .evaluate(&EvaluationContext { feature: Some(feature), ..*inputs }, default_value.clone());
+                statistics.add(&evaluated);
+                let value = evaluated.attribute_value();
+                // The base attribute only.
+                buffer.fill(vertices, offset, bytemuck::cast_slice(&value[..T::DIMENSIONS]));
+                let mut words = [0.0; 4];
+                words[..T::DIMENSIONS].copy_from_slice(&value[..T::DIMENSIONS]);
+                Some(words)
+            }
+            Self::CompositeFunction { expression, default_value, zoom_range, .. } => {
+                let at =
+                    |zoom: f32| EvaluationContext { zoom: Some(f64::from(zoom)), feature: Some(feature), ..*inputs };
+                let min = expression.evaluate(&at(zoom_range.min), default_value.clone());
+                let max = expression.evaluate(&at(zoom_range.max), default_value.clone());
+                statistics.add(&min);
+                statistics.add(&max);
+                let value = zoom_stop_values(&min, &max);
+                buffer.fill(vertices, offset, bytemuck::cast_slice(&value[..2 * T::DIMENSIONS]));
+                Some(value)
+            }
+        }
+    }
+
     fn update_vertex_vector(
         &self,
         statistics: &mut PaintPropertyStatistics<T>,
@@ -290,37 +437,213 @@ impl<T: BinderValue> PaintPropertyBinderKind<T> {
 #[derive(Clone, Debug, mln_wire::Wire)]
 pub struct PaintPropertyBinder<T> {
     pub(crate) kind: PaintPropertyBinderKind<T>,
+    /// The kind of the value a transition comes from, which the draws mix
+    /// with `kind`'s for each feature ([`RowsTransition`]), until it ends.
+    pub(crate) prior: Option<PaintPropertyBinderKind<T>>,
+    /// Of a transition that started from another, still running: the kind
+    /// of the value that one comes from. The draws mix it with `prior`'s
+    /// first, as far as that one has come.
+    pub(crate) earlier: Option<Box<PaintPropertyBinderKind<T>>>,
     pub statistics: PaintPropertyStatistics<T>,
+    /// Whether every feature of the tile wrote the same values.
+    pub(crate) tile: TileValue,
+}
+
+/// The values a binder wrote for the features of its tile: none yet, the
+/// same ones for every feature (its words, as a row holds them, both zooms'),
+/// or different ones.
+#[derive(Clone, Copy, Debug, Default, PartialEq, mln_wire::Wire)]
+pub(crate) enum TileValue {
+    #[default]
+    None,
+    Single([f32; 4]),
+    Varies,
+}
+
+impl TileValue {
+    /// Adds `value`, a feature's words, to the values of the tile.
+    fn add(&mut self, value: [f32; 4]) {
+        *self = match *self {
+            TileValue::None => TileValue::Single(value),
+            TileValue::Single(single) if single == value => TileValue::Single(single),
+            _ => TileValue::Varies,
+        };
+    }
 }
 
 impl<T: BinderValue> PaintPropertyBinder<T> {
     /// The binder of `value`, a property evaluated for a tile at `zoom`.
+    /// A transition's binder has the kinds of both its values, and no tile
+    /// value: its features' values change each frame.
     pub fn create(value: &Evaluated<T>, zoom: f32) -> Self {
-        let kind = match value {
-            Evaluated::Constant(constant) | Evaluated::CrossFaded(Faded { to: constant, .. }) => {
-                PaintPropertyBinderKind::Constant { constant: constant.clone() }
-            }
-            Evaluated::PerFeature { expression, default } => {
-                let default_value = default.clone();
-                if expression.is_zoom_constant() {
-                    PaintPropertyBinderKind::SourceFunction {
-                        expression: expression.clone(),
-                        default_value,
-                        feature_map: FeatureVertexRangeMap::default(),
-                        vertex_data: InterleavedVertexData::Uninitialized,
+        let (kind, prior, earlier) = match value {
+            Evaluated::Transition(transition) => {
+                let (from, earlier) = match &transition.from {
+                    Evaluated::Transition(running) => {
+                        (&running.to, Some(Box::new(PaintPropertyBinderKind::of(&running.from, zoom))))
                     }
-                } else {
-                    PaintPropertyBinderKind::CompositeFunction {
-                        expression: expression.clone(),
-                        default_value,
-                        zoom_range: Range::new(zoom, zoom + 1.0),
-                        feature_map: FeatureVertexRangeMap::default(),
-                        vertex_data: InterleavedVertexData::Uninitialized,
-                    }
-                }
+                    from => (from, None),
+                };
+                (
+                    PaintPropertyBinderKind::of(&transition.to, zoom),
+                    Some(PaintPropertyBinderKind::of(from, zoom)),
+                    earlier,
+                )
             }
+            value => (PaintPropertyBinderKind::of(value, zoom), None, None),
         };
-        PaintPropertyBinder { kind, statistics: PaintPropertyStatistics::default() }
+        let tile = if prior.is_some() { TileValue::Varies } else { TileValue::None };
+        PaintPropertyBinder { kind, prior, earlier, statistics: PaintPropertyStatistics::default(), tile }
+    }
+
+    /// Whether the binder holds the values of `value`: its kind is of it,
+    /// or of a transition, its kinds are of its ends, and of the ends of
+    /// the transition it started from while that one runs. A transition
+    /// that ended here holds the value it went to.
+    pub fn holds_value(&self, value: &Evaluated<T>) -> bool {
+        match (value, &self.prior) {
+            (Evaluated::Transition(transition), Some(prior)) => {
+                self.kind.is_of(&transition.to)
+                    && match &transition.from {
+                        Evaluated::Transition(running) => {
+                            prior.is_of(&running.to)
+                                && self.earlier.as_ref().is_some_and(|earlier| earlier.is_of(&running.from))
+                        }
+                        from => prior.is_of(from),
+                    }
+            }
+            (Evaluated::Transition(transition), None) => self.kind.is_of(&transition.to),
+            (value, _) => self.kind.is_of(value),
+        }
+    }
+
+    /// Where the binder's values are in a vertex: its kind's, or the prior
+    /// kind's of a transition from values that differ by feature to a
+    /// constant.
+    fn offset(&self) -> Option<usize> {
+        self.kind
+            .vertex_offset()
+            .or_else(|| self.prior.as_ref()?.vertex_offset())
+            .or_else(|| self.earlier.as_ref()?.vertex_offset())
+    }
+
+    /// Writes the values `feature` transitions from into `prior`, the
+    /// buffer of the values a transition comes from, as
+    /// [`populate_vertex_vector`](Self::populate_vertex_vector) writes the
+    /// values it goes to; or, if `earlier`, those of the transition it
+    /// started from.
+    fn populate_prior_vector(
+        &mut self,
+        prior: &mut InterleavedVertexBuffer,
+        feature: &dyn GeometryTileFeature,
+        length: usize,
+        index: usize,
+        inputs: &EvaluationContext<'_>,
+        earlier: bool,
+    ) {
+        let Some(kind) = (if earlier { self.earlier.as_deref_mut() } else { self.prior.as_mut() }) else { return };
+        let Some(offset) = kind.vertex_offset() else { return };
+        let elements = prior.vertex_count;
+        kind.write(&mut self.statistics, prior, offset, elements..length, feature, inputs);
+        kind.map_feature(feature, index, elements..length);
+    }
+
+    /// Rewrites the values a transition comes from that depend on feature
+    /// state, in `prior`, as
+    /// [`update_vertex_vectors`](Self::update_vertex_vectors) does those it
+    /// goes to; or, if `earlier`, those of the transition it started from.
+    fn update_prior_vectors(
+        &mut self,
+        prior: &mut InterleavedVertexBuffer,
+        states: &crate::layer::bucket::FeatureStates,
+        layer: &TileLayer<'_>,
+        earlier: bool,
+    ) {
+        if let Some(kind) = if earlier { self.earlier.as_deref() } else { self.prior.as_ref() } {
+            kind.update_vectors(&mut self.statistics, prior, states, layer);
+        }
+    }
+
+    /// Writes into `shown` the values the draws read for `value`, the
+    /// property's this frame: of a transition between the values the
+    /// binder was laid out for, the way from those of `prior` to those of
+    /// `target` that it has come, with constants as the frame has them;
+    /// else those of `target`. A transition that started from another
+    /// starts from the mix of `earlier`'s and `prior`'s as far as that one
+    /// has come. Returns whether it mixed.
+    fn mix_vectors(
+        &self,
+        shown: &mut InterleavedVertexBuffer,
+        prior: Option<&InterleavedVertexBuffer>,
+        earlier: Option<&InterleavedVertexBuffer>,
+        target: &InterleavedVertexBuffer,
+        value: &dyn std::any::Any,
+    ) -> bool {
+        let Some(offset) = self.offset() else { return false };
+        let value = value.downcast_ref::<Evaluated<T>>();
+        // A transition retargeted since the binder was made, to another
+        // value, shows the value the binder goes to, until its bucket
+        // writes the new one's values.
+        let transition = match (value, &self.prior) {
+            (Some(value @ Evaluated::Transition(transition)), Some(prior)) if self.holds_value(value) => {
+                Some((transition, prior))
+            }
+            _ => None,
+        };
+        let constant_words = |value: &Evaluated<T>| value.constant().map(|c| zoom_stop_values(&c, &c));
+        let words_of = |kind: &PaintPropertyBinderKind<T>, constant: Option<[f32; 4]>, data: &[u8], index| match (
+            kind, constant,
+        ) {
+            (PaintPropertyBinderKind::Constant { .. }, Some(words)) => words,
+            _ => kind.words(data, target.stride, offset, index),
+        };
+        let (stride, words) = (target.stride, 2 * T::DIMENSIONS);
+        let target_data = target.shared_vertex_vector.data();
+        let prior_data = prior.map(|prior| prior.shared_vertex_vector.data());
+        let earlier_data = earlier.map(|earlier| earlier.shared_vertex_vector.data());
+        // Where each end of the transition the values come from is, with
+        // its constant as the frame has it: the values come from the second
+        // end, or from the way to it from the first that a transition still
+        // running has come.
+        let from = transition.map(|(transition, prior)| {
+            let (first, second) = match (&transition.from, &self.earlier) {
+                (Evaluated::Transition(running), Some(earlier)) => (
+                    Some((earlier, constant_words(&running.from), running.progress)),
+                    (prior, constant_words(&running.to)),
+                ),
+                (Evaluated::Transition(running), None) => (None, (prior, constant_words(&running.to))),
+                (from, _) => (None, (prior, constant_words(from))),
+            };
+            (transition.progress, first, second)
+        });
+        // The constant the values go to, as the frame has it, also at the
+        // write that ends a transition.
+        let to_constant = match transition {
+            Some((transition, _)) => constant_words(&transition.to),
+            None => value.and_then(constant_words),
+        };
+        let data = shown.shared_vertex_vector.get_mut();
+        for index in 0..target.vertex_count {
+            let to = words_of(&self.kind, to_constant, &target_data, index);
+            let value = match from {
+                Some((progress, first, (kind, constant))) => {
+                    let prior = prior_data.as_deref().unwrap_or_default();
+                    let mut from = words_of(kind, constant, prior, index);
+                    if let Some((earlier_kind, earlier_constant, earlier_progress)) = first {
+                        let earlier = earlier_data.as_deref().unwrap_or_default();
+                        let start = words_of(earlier_kind, earlier_constant, earlier, index);
+                        from = T::mix_words(start, from, earlier_progress);
+                    }
+                    T::mix_words(from, to, progress)
+                }
+                None => to,
+            };
+            let start = stride * index + offset;
+            if let Some(slot) = data.get_mut(start..start + 4 * words) {
+                slot.copy_from_slice(bytemuck::cast_slice(&value[..words]));
+            }
+        }
+        from.is_some()
     }
 
     /// The size in bytes of the zoom-interpolated vertex: `2 * DIMENSIONS`
@@ -339,20 +662,32 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
     /// every property and mix them by the property's interpolation factor,
     /// which is 0 for a source function, so the unused floats must be there
     /// and finite.
+    /// A transition's two kinds share their place, which either that
+    /// differs by feature takes.
     pub(crate) fn set_interleaved_buffer(&mut self, buffer: &mut InterleavedVertexBuffer) {
-        let vertex_data = match &mut self.kind {
-            PaintPropertyBinderKind::Constant { .. } => return,
-            PaintPropertyBinderKind::SourceFunction { vertex_data, .. }
-            | PaintPropertyBinderKind::CompositeFunction { vertex_data, .. } => vertex_data,
-        };
-        let new_vertex_offset = buffer.extend_vertex_format(Self::zoom_interpolated_size(), align_of::<f32>());
-        if matches!(vertex_data, InterleavedVertexData::Uninitialized) {
-            *vertex_data = InterleavedVertexData::Interleaved { offset: new_vertex_offset };
+        let has_values = |kind: &PaintPropertyBinderKind<T>| !matches!(kind, PaintPropertyBinderKind::Constant { .. });
+        if !has_values(&self.kind)
+            && !self.prior.as_ref().is_some_and(has_values)
+            && !self.earlier.as_deref().is_some_and(has_values)
+        {
+            return;
+        }
+        // At a multiple of its size, so that a row reads it from one texel
+        // (`draw::rows`).
+        let size = Self::zoom_interpolated_size();
+        let new_vertex_offset = buffer.extend_vertex_format(size, size);
+        for kind in std::iter::once(&mut self.kind).chain(self.prior.as_mut()).chain(self.earlier.as_deref_mut()) {
+            if let PaintPropertyBinderKind::SourceFunction { vertex_data, .. }
+            | PaintPropertyBinderKind::CompositeFunction { vertex_data, .. } = kind
+                && matches!(vertex_data, InterleavedVertexData::Uninitialized)
+            {
+                *vertex_data = InterleavedVertexData::Interleaved { offset: new_vertex_offset };
+            }
         }
     }
 
     pub(crate) fn vertex_count(&self, buffer: &InterleavedVertexBuffer) -> usize {
-        if self.kind.vertex_offset().is_some() { buffer.vertex_count } else { 0 }
+        if self.offset().is_some() { buffer.vertex_count } else { 0 }
     }
 
     pub(crate) fn is_interpolated(&self) -> bool {
@@ -373,30 +708,35 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
     ) {
         let Some(vertex_offset) = self.kind.vertex_offset() else { return };
         let elements = self.vertex_count(buffer);
-        let (expression, feature_map) = match &mut self.kind {
+        if let Some(words) =
+            self.kind.write(&mut self.statistics, buffer, vertex_offset, elements..length, feature, inputs)
+        {
+            self.tile.add(words);
+        }
+        self.kind.map_feature(feature, index, elements..length);
+    }
+
+    /// Rewrites the values that depend on feature state for `states`, the
+    /// states of the features of `layer`, in `buffer`.
+    pub(crate) fn update_vertex_vectors(
+        &mut self,
+        buffer: &mut InterleavedVertexBuffer,
+        states: &crate::layer::bucket::FeatureStates,
+        layer: &TileLayer<'_>,
+    ) {
+        self.kind.update_vectors(&mut self.statistics, buffer, states, layer);
+    }
+}
+
+impl<T: BinderValue> PaintPropertyBinderKind<T> {
+    /// Notes the vertices `vertices` of `feature`, the feature at `index`,
+    /// where its values depend on feature state, which only then rewrites
+    /// them.
+    fn map_feature(&mut self, feature: &dyn GeometryTileFeature, index: usize, vertices: std::ops::Range<usize>) {
+        let (expression, feature_map) = match self {
             PaintPropertyBinderKind::Constant { .. } => return,
-            PaintPropertyBinderKind::SourceFunction { expression, default_value, feature_map, .. } => {
-                let evaluated = expression
-                    .evaluate(&EvaluationContext { feature: Some(feature), ..*inputs }, default_value.clone());
-                self.statistics.add(&evaluated);
-                let value = evaluated.attribute_value();
-                // The base attribute only.
-                buffer.fill(elements..length, vertex_offset, bytemuck::cast_slice(&value[..T::DIMENSIONS]));
-                (expression, feature_map)
-            }
-            PaintPropertyBinderKind::CompositeFunction {
-                expression, default_value, zoom_range, feature_map, ..
-            } => {
-                let at =
-                    |zoom: f32| EvaluationContext { zoom: Some(f64::from(zoom)), feature: Some(feature), ..*inputs };
-                let min = expression.evaluate(&at(zoom_range.min), default_value.clone());
-                let max = expression.evaluate(&at(zoom_range.max), default_value.clone());
-                self.statistics.add(&min);
-                self.statistics.add(&max);
-                let value = zoom_stop_values(&min, &max);
-                buffer.fill(elements..length, vertex_offset, bytemuck::cast_slice(&value[..2 * T::DIMENSIONS]));
-                (expression, feature_map)
-            }
+            PaintPropertyBinderKind::SourceFunction { expression, feature_map, .. }
+            | PaintPropertyBinderKind::CompositeFunction { expression, feature_map, .. } => (expression, feature_map),
         };
         // Only a feature state change rewrites the values, so only a binder
         // that depends on feature state needs to find a feature's vertices.
@@ -405,20 +745,23 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
         {
             feature_map.entry(id_str).or_default().push(FeatureVertexRange {
                 feature_index: index,
-                start: elements,
-                end: length,
+                start: vertices.start,
+                end: vertices.end,
             });
         }
     }
 
-    pub(crate) fn update_vertex_vectors(
-        &mut self,
+    /// Rewrites the values in `buffer` that depend on feature state for
+    /// `states`, the states of the features of `layer`, adding them to
+    /// `statistics`.
+    fn update_vectors(
+        &self,
+        statistics: &mut PaintPropertyStatistics<T>,
         buffer: &mut InterleavedVertexBuffer,
         states: &crate::layer::bucket::FeatureStates,
         layer: &TileLayer<'_>,
     ) {
-        let Self { kind, statistics } = self;
-        let (feature_map, vertex_data) = match &*kind {
+        let (feature_map, vertex_data) = match self {
             PaintPropertyBinderKind::Constant { .. } => return,
             PaintPropertyBinderKind::SourceFunction { feature_map, vertex_data, .. }
             | PaintPropertyBinderKind::CompositeFunction { feature_map, vertex_data, .. } => (feature_map, vertex_data),
@@ -436,15 +779,36 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
                 let Ok(feature) = layer.feature(pos.feature_index) else {
                     continue;
                 };
-                kind.update_vertex_vector(statistics, buffer, vertex_offset, pos, &feature, state);
+                self.update_vertex_vector(statistics, buffer, vertex_offset, pos, &feature, state);
             }
+        }
+    }
+}
+
+impl<T: BinderValue> PaintPropertyBinder<T> {
+    /// The words every feature of the tile wrote, both zooms', where they
+    /// all wrote the same ones and no feature state can change them: what a
+    /// draw can take once rather than from each feature's row.
+    #[must_use]
+    pub fn tile_value(&self) -> Option<[f32; 4]> {
+        match (&self.kind, self.tile) {
+            (
+                PaintPropertyBinderKind::SourceFunction { expression, .. }
+                | PaintPropertyBinderKind::CompositeFunction { expression, .. },
+                TileValue::Single(value),
+            ) if !expression.expression().has(Dependency::FEATURE_STATE) => Some(value),
+            _ => None,
         }
     }
 
     /// The factor that interpolates between the vertex's two zoom stops; 0
-    /// unless the binder is a composite function.
+    /// unless the binder is a composite function, or transitions from one.
     pub fn interpolation_factor(&self, current_zoom: f32) -> f32 {
-        match &self.kind {
+        let kind = match (&self.kind, &self.prior) {
+            (PaintPropertyBinderKind::CompositeFunction { .. }, _) | (_, None) => &self.kind,
+            (_, Some(prior)) => prior,
+        };
+        match kind {
             PaintPropertyBinderKind::Constant { .. } | PaintPropertyBinderKind::SourceFunction { .. } => 0.0,
             PaintPropertyBinderKind::CompositeFunction { expression, zoom_range, .. } => {
                 let possibly_rounded_zoom =
@@ -460,7 +824,7 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
     /// Where the property's attribute reads its values in `shared`, the
     /// vertices of `buffer`; `None` without values.
     pub(crate) fn apply_paint_property(&self, buffer: &InterleavedVertexBuffer) -> Option<(AttributeDataType, u32)> {
-        if let Some(vertex_offset) = self.kind.vertex_offset() {
+        if let Some(vertex_offset) = self.offset() {
             let data_type = if self.is_interpolated() { T::INTERPOLATED_DATA_TYPE } else { T::BASE_DATA_TYPE };
             Some((data_type, vertex_offset as u32))
         } else {
@@ -486,6 +850,7 @@ impl EnumPaintPropertyBinder {
     #[must_use]
     pub fn create(value: &Evaluated<String>, zoom: f32, variants: &[&str], default_index: u32) -> Self {
         let kind = match value {
+            Evaluated::Transition(transition) => return Self::create(&transition.to, zoom, variants, default_index),
             Evaluated::Constant(constant) | Evaluated::CrossFaded(Faded { to: constant, .. }) => {
                 PaintPropertyBinderKind::Constant { constant: constant.clone() }
             }
@@ -533,12 +898,15 @@ impl EnumPaintPropertyBinder {
 
 impl PaintPropertyBinderBase for EnumPaintPropertyBinder {
     fn set_interleaved(&mut self, buffer: &mut InterleavedVertexBuffer) {
-        let (size, vertex_data) = match &mut self.kind {
+        // Room for both zooms' values, as `PaintPropertyBinder` keeps, so
+        // that a row reads two words of either.
+        let vertex_data = match &mut self.kind {
             PaintPropertyBinderKind::Constant { .. } => return,
-            PaintPropertyBinderKind::SourceFunction { vertex_data, .. } => (size_of::<f32>(), vertex_data),
-            PaintPropertyBinderKind::CompositeFunction { vertex_data, .. } => (2 * size_of::<f32>(), vertex_data),
+            PaintPropertyBinderKind::SourceFunction { vertex_data, .. }
+            | PaintPropertyBinderKind::CompositeFunction { vertex_data, .. } => vertex_data,
         };
-        let new_vertex_offset = buffer.extend_vertex_format(size, align_of::<f32>());
+        let size = 2 * size_of::<f32>();
+        let new_vertex_offset = buffer.extend_vertex_format(size, size);
         if matches!(vertex_data, InterleavedVertexData::Uninitialized) {
             *vertex_data = InterleavedVertexData::Interleaved { offset: new_vertex_offset };
         }
@@ -663,6 +1031,17 @@ impl PaintPropertyBinderBase for EnumPaintPropertyBinder {
         }
     }
 
+    fn holds(&self, value: &dyn std::any::Any) -> bool {
+        let Some(mut value) = value.downcast_ref::<Evaluated<String>>() else {
+            return false;
+        };
+        // An enum takes the value a transition goes to.
+        if let Evaluated::Transition(transition) = value {
+            value = &transition.to;
+        }
+        self.kind.is_of(value)
+    }
+
     fn binder_vertex_count(&self, buffer: &InterleavedVertexBuffer) -> usize {
         if self.kind.vertex_offset().is_some() { buffer.vertex_count } else { 0 }
     }
@@ -710,7 +1089,7 @@ impl<T> CrossFadedPaintPropertyBinderKind<T> {
 }
 
 /// The binder of a `*-pattern` property. A feature's vertex holds its image's
-/// place in the atlas, four `u16`s that both the from and the to attributes
+/// place in the atlas, four `f32`s that both the from and the to attributes
 /// read, then the image's pixel ratio, an `f32`, which a third attribute reads
 /// where the layer's shaders size the pattern by it.
 #[derive(Clone, Debug, mln_wire::Wire)]
@@ -718,19 +1097,21 @@ pub struct CrossFadedPaintPropertyBinder<T> {
     pub(crate) kind: CrossFadedPaintPropertyBinderKind<T>,
 }
 
-/// The size of a pattern vertex: the image's four `u16`s, then its pixel
-/// ratio.
-const PATTERN_VERTEX_SIZE: usize = PATTERN_PIXEL_RATIO_OFFSET + size_of::<f32>();
+/// The size of a pattern vertex: the image's four `f32`s, then its pixel
+/// ratio, which the pair of words after them holds, so that a row reads it
+/// as it reads a number.
+const PATTERN_VERTEX_SIZE: usize = PATTERN_PIXEL_RATIO_OFFSET + 2 * size_of::<f32>();
 
 /// Where a pattern vertex holds its image's pixel ratio.
-const PATTERN_PIXEL_RATIO_OFFSET: usize = 4 * size_of::<u16>();
+const PATTERN_PIXEL_RATIO_OFFSET: usize = 4 * size_of::<f32>();
 
 /// A pattern vertex of `tlbr`, an image's place in its atlas, and its
 /// `pixel_ratio`.
 fn pattern_vertex(tlbr: [u16; 4], pixel_ratio: f32) -> [u8; PATTERN_VERTEX_SIZE] {
     let mut vertex = [0; PATTERN_VERTEX_SIZE];
+    let tlbr = tlbr.map(f32::from);
     vertex[..PATTERN_PIXEL_RATIO_OFFSET].copy_from_slice(bytemuck::cast_slice(&tlbr));
-    vertex[PATTERN_PIXEL_RATIO_OFFSET..].copy_from_slice(&pixel_ratio.to_ne_bytes());
+    vertex[PATTERN_PIXEL_RATIO_OFFSET..PATTERN_PIXEL_RATIO_OFFSET + 4].copy_from_slice(&pixel_ratio.to_ne_bytes());
     vertex
 }
 
@@ -740,6 +1121,7 @@ impl CrossFadedPaintPropertyBinder<Image> {
     #[must_use]
     pub fn create(value: &Evaluated<Image>, zoom: f32) -> Self {
         let kind = match value {
+            Evaluated::Transition(transition) => return Self::create(&transition.to, zoom),
             Evaluated::Constant(constant) => CrossFadedPaintPropertyBinderKind::Constant {
                 constant: Faded { from: constant.clone(), to: constant.clone() },
             },
@@ -763,7 +1145,8 @@ impl CrossFadedPaintPropertyBinder<Image> {
         let CrossFadedPaintPropertyBinderKind::Composite { vertex_data, .. } = &mut self.kind else {
             return;
         };
-        let new_vertex_offset = buffer.extend_vertex_format(PATTERN_VERTEX_SIZE, align_of::<f32>());
+        // The image's place starts a texel of a row (`draw::rows`).
+        let new_vertex_offset = buffer.extend_vertex_format(PATTERN_VERTEX_SIZE, 4 * size_of::<f32>());
         if matches!(vertex_data, InterleavedVertexData::Uninitialized) {
             *vertex_data = InterleavedVertexData::Interleaved { offset: new_vertex_offset };
         }
@@ -832,7 +1215,7 @@ impl CrossFadedPaintPropertyBinder<Image> {
     pub(crate) fn apply_paint_property(&self, index: usize) -> Option<(AttributeDataType, u32)> {
         let vertex_offset = self.kind.vertex_offset()?;
         Some(match index {
-            0 | 1 => (AttributeDataType::UShort4, vertex_offset as u32),
+            0 | 1 => (AttributeDataType::Float4, vertex_offset as u32),
             _ => (AttributeDataType::Float, (vertex_offset + PATTERN_PIXEL_RATIO_OFFSET) as u32),
         })
     }
@@ -873,6 +1256,78 @@ pub trait PaintPropertyBinderBase {
     /// True if a feature state change rewrites this binder's vertex data.
     fn depends_on_feature_state(&self) -> bool {
         false
+    }
+    /// Whether the binder's values are on their way from others
+    /// ([`RowsTransition`]).
+    fn is_transitioning(&self) -> bool {
+        false
+    }
+    /// Whether the values a transition comes from differ by feature, so
+    /// that the layout writes them into a buffer of their own.
+    fn has_prior_values(&self) -> bool {
+        false
+    }
+    /// Whether the values of the transition that a transition started
+    /// from comes from differ by feature, so that the layout writes them
+    /// into a buffer of their own too.
+    fn has_earlier_values(&self) -> bool {
+        false
+    }
+    /// Writes the values `feature` transitions from into `prior`, as
+    /// [`populate`](Self::populate) writes those it goes to; or, if
+    /// `earlier`, those that the transition it started from comes from.
+    #[expect(clippy::too_many_arguments, reason = "as `populate`'s")]
+    fn populate_prior(
+        &mut self,
+        _prior: &mut InterleavedVertexBuffer,
+        _feature: &dyn GeometryTileFeature,
+        _length: usize,
+        _index: usize,
+        _canonical: &CanonicalTileID,
+        _world: &WorldMapping,
+        _formatted_section: &Value,
+        _earlier: bool,
+    ) {
+    }
+    /// Rewrites the values a transition comes from that depend on feature
+    /// state, in `prior`, as [`update_vectors`](Self::update_vectors) does;
+    /// or, if `earlier`, those that the transition it started from comes
+    /// from.
+    fn update_prior_vectors(
+        &mut self,
+        _prior: &mut InterleavedVertexBuffer,
+        _states: &crate::layer::bucket::FeatureStates,
+        _layer: &TileLayer<'_>,
+        _earlier: bool,
+    ) {
+    }
+    /// Writes into `shown` the values the draws read for `value`, the
+    /// property's evaluated value this frame: those of `target`, or of a
+    /// transition, the way from those of `prior`, the values it comes from,
+    /// mixed with `earlier`'s for a transition that started from another,
+    /// to them that it has come. Returns whether it mixed.
+    fn mix_transition(
+        &self,
+        _shown: &mut InterleavedVertexBuffer,
+        _prior: Option<&InterleavedVertexBuffer>,
+        _earlier: Option<&InterleavedVertexBuffer>,
+        _target: &InterleavedVertexBuffer,
+        _value: &dyn std::any::Any,
+    ) -> bool {
+        false
+    }
+    /// Forgets the values a transition that ended came from.
+    fn end_transition(&mut self) {}
+    /// Whether the binder holds the values of `value`, the property's
+    /// evaluated value now, an `Evaluated` of the binder's type: whether its
+    /// bucket can keep them rather than write them again
+    /// ([`PaintBinders::repaint`]).
+    fn holds(&self, value: &dyn std::any::Any) -> bool;
+    /// Whether the binder writes a feature's values from the feature alone,
+    /// without what a layout found for it, such as its patterns' images, so
+    /// that its bucket can write them again ([`PaintBinders::repaint`]).
+    fn repopulates(&self) -> bool {
+        true
     }
     /// The number of vertices whose values `buffer` holds for the binder.
     fn binder_vertex_count(&self, buffer: &InterleavedVertexBuffer) -> usize;
@@ -923,6 +1378,58 @@ impl<T: BinderValue> PaintPropertyBinderBase for PaintPropertyBinder<T> {
             }
         }
     }
+    fn is_transitioning(&self) -> bool {
+        self.prior.is_some()
+    }
+    fn has_prior_values(&self) -> bool {
+        self.prior.as_ref().is_some_and(|kind| kind.vertex_offset().is_some())
+    }
+    fn has_earlier_values(&self) -> bool {
+        self.earlier.as_ref().is_some_and(|kind| kind.vertex_offset().is_some())
+    }
+    fn populate_prior(
+        &mut self,
+        prior: &mut InterleavedVertexBuffer,
+        feature: &dyn GeometryTileFeature,
+        length: usize,
+        index: usize,
+        canonical: &CanonicalTileID,
+        world: &WorldMapping,
+        formatted_section: &Value,
+        earlier: bool,
+    ) {
+        let inputs = EvaluationContext::default()
+            .with_formatted_section(Some(formatted_section))
+            .with_canonical_tile_id(Some(canonical))
+            .with_world(Some(world));
+        self.populate_prior_vector(prior, feature, length, index, &inputs, earlier);
+    }
+    fn update_prior_vectors(
+        &mut self,
+        prior: &mut InterleavedVertexBuffer,
+        states: &crate::layer::bucket::FeatureStates,
+        layer: &TileLayer<'_>,
+        earlier: bool,
+    ) {
+        PaintPropertyBinder::update_prior_vectors(self, prior, states, layer, earlier);
+    }
+    fn mix_transition(
+        &self,
+        shown: &mut InterleavedVertexBuffer,
+        prior: Option<&InterleavedVertexBuffer>,
+        earlier: Option<&InterleavedVertexBuffer>,
+        target: &InterleavedVertexBuffer,
+        value: &dyn std::any::Any,
+    ) -> bool {
+        self.mix_vectors(shown, prior, earlier, target, value)
+    }
+    fn end_transition(&mut self) {
+        self.prior = None;
+        self.earlier = None;
+    }
+    fn holds(&self, value: &dyn std::any::Any) -> bool {
+        value.downcast_ref::<Evaluated<T>>().is_some_and(|value| self.holds_value(value))
+    }
     fn binder_vertex_count(&self, buffer: &InterleavedVertexBuffer) -> usize {
         self.vertex_count(buffer)
     }
@@ -950,6 +1457,27 @@ impl PaintPropertyBinderBase for CrossFadedPaintPropertyBinder<Image> {
         _formatted_section: &Value,
     ) {
         self.populate_vertex_vector(buffer, length, pattern_positions, pattern_dependencies);
+    }
+    fn holds(&self, value: &dyn std::any::Any) -> bool {
+        let Some(mut value) = value.downcast_ref::<Evaluated<Image>>() else {
+            return false;
+        };
+        if let Evaluated::Transition(transition) = value {
+            value = &transition.to;
+        }
+        match (&self.kind, value) {
+            (CrossFadedPaintPropertyBinderKind::Constant { .. }, Evaluated::Constant(_) | Evaluated::CrossFaded(_)) => {
+                true
+            }
+            (
+                CrossFadedPaintPropertyBinderKind::Composite { expression, .. },
+                Evaluated::PerFeature { expression: other, .. },
+            ) => expression == other,
+            _ => false,
+        }
+    }
+    fn repopulates(&self) -> bool {
+        matches!(self.kind, CrossFadedPaintPropertyBinderKind::Constant { .. })
     }
     fn binder_vertex_count(&self, buffer: &InterleavedVertexBuffer) -> usize {
         self.vertex_count(buffer)
@@ -1012,6 +1540,97 @@ pub fn paint_attributes(
     PaintAttributes { vertices, uniforms }
 }
 
+/// Where some of a layer's binders transition between values at least one
+/// of which differs by feature (`Evaluated::Transition`): the draws mix
+/// each feature's values each frame, into the binders' buffer, which the
+/// draws read as they read values that feature state rewrites.
+#[derive(Clone, Debug, Default, mln_wire::Wire)]
+pub struct RowsTransition {
+    /// The values the transitions come from, where any differs by feature,
+    /// at the same places as those they go to.
+    pub prior: Option<InterleavedVertexBuffer>,
+    /// Of transitions that started from others still running, the values
+    /// those come from, where any differs by feature.
+    pub earlier: Option<InterleavedVertexBuffer>,
+    /// The values they go to, which feature state rewrites while the
+    /// binders' buffer holds the mix; taken from it at the first mix.
+    pub target: Option<InterleavedVertexBuffer>,
+    /// Whether the transitions ended, leaving the values they went to in the
+    /// binders' buffer, which stays with the bucket.
+    pub ended: bool,
+}
+
+/// The features whose values a layer's binders wrote, in the order of the
+/// layout's `populate` calls, which a repaint writes them from again
+/// ([`PaintBinders::repaint`]).
+#[derive(Clone, Debug, Default, mln_wire::Wire)]
+pub struct RowFeatures {
+    /// Each call's feature, its index in the tile's layer.
+    indexes: Vec<u32>,
+    /// The rows each call wrote up to.
+    lengths: Vec<u32>,
+    /// The calls that wrote a formatted section's values, and the sections.
+    section_calls: Vec<u32>,
+    sections: Vec<Value>,
+}
+
+impl RowFeatures {
+    /// Records a call that wrote the values of the feature at `index`, in
+    /// its text's `section`, up to the row `length`.
+    pub fn push(&mut self, index: usize, length: usize, section: &Value) {
+        if *section != Value::Null {
+            self.section_calls.push(self.indexes.len() as u32);
+            self.sections.push(section.clone());
+        }
+        self.indexes.push(index as u32);
+        self.lengths.push(length as u32);
+    }
+
+    /// Each call's feature index, rows and section.
+    pub fn calls(&self) -> impl Iterator<Item = (usize, usize, &Value)> + '_ {
+        let mut sections = self.section_calls.iter().zip(&self.sections).peekable();
+        self.indexes.iter().zip(&self.lengths).enumerate().map(move |(call, (&index, &length))| {
+            let section =
+                sections.next_if(|(at, _)| **at as usize == call).map_or(&Value::Null, |(_, section)| section);
+            (index as usize, length as usize, section)
+        })
+    }
+}
+
+/// What a repaint did with a layer's values ([`PaintBinders::repaint`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Repaint {
+    /// The binders held the new values already.
+    Held,
+    /// The binders wrote them.
+    Wrote,
+    /// The binders can't write them without laying the tile out again.
+    Unsupported,
+}
+
+impl Repaint {
+    /// What repainting both did: the worse of the two.
+    #[must_use]
+    pub fn and(self, other: Repaint) -> Repaint {
+        match (self, other) {
+            (Repaint::Unsupported, _) | (_, Repaint::Unsupported) => Repaint::Unsupported,
+            (Repaint::Wrote, _) | (_, Repaint::Wrote) => Repaint::Wrote,
+            (Repaint::Held, Repaint::Held) => Repaint::Held,
+        }
+    }
+}
+
+/// Where a tile's binders write their values again: the tile's zoom, id,
+/// world square, the layer of its data their features are in, and the
+/// features' states.
+pub struct RepaintTile<'a> {
+    pub zoom: f32,
+    pub canonical: &'a CanonicalTileID,
+    pub world: &'a WorldMapping,
+    pub layer: &'a TileLayer<'a>,
+    pub states: Option<&'a crate::layer::bucket::FeatureStates>,
+}
+
 /// A layer type's binders of its data-driven paint properties, one per
 /// property, sharing one [`InterleavedVertexBuffer`]: what
 /// `paint_property_binders!` declares.
@@ -1047,8 +1666,27 @@ pub trait PaintBinders: Clone + Send + mln_wire::Wire + 'static {
     /// of the features of `layer`.
     fn feature_state(&mut self, states: &crate::layer::bucket::FeatureStates, layer: &TileLayer<'_>);
 
-    /// Whether a feature state change rewrites the values.
+    /// Whether a feature state change rewrites the values, or a transition
+    /// mixes them: either keeps them with the bucket.
     fn depends_on_feature_state(&self) -> bool;
+
+    /// Mixes the values of the binders that transition, for `paint`, the
+    /// layer's values this frame ([`RowsTransition`]). Returns whether it
+    /// wrote any.
+    fn step_transition(&mut self, paint: &Self::Paint) -> bool;
+
+    /// Whether the binders have a transition that hasn't ended.
+    fn transition_pending(&self) -> bool {
+        false
+    }
+
+    /// Brings the values to `paint`, the layer's values now, without laying
+    /// the tile out again: keeps them where the binders hold them already,
+    /// or else writes them again for the features the layout wrote, from
+    /// `tile`'s data.
+    fn repaint(&mut self, _paint: &Self::Paint, _tile: &RepaintTile<'_>) -> Repaint {
+        Repaint::Unsupported
+    }
 }
 
 /// A set of binders `P` for each layer of a layout's group, which their
@@ -1151,6 +1789,10 @@ macro_rules! paint_property_binders {
         #[wire(crate = $crate::__private::mln_wire)]
         pub(crate) struct $name {
             pub interleaved_vertex_buffer: $crate::layer::binders::InterleavedVertexBuffer,
+            pub transition: Option<Box<$crate::layer::binders::RowsTransition>>,
+            /// The features the layout wrote the values of, which a repaint
+            /// writes them from again; `None` for binders without rows.
+            pub features: Option<$crate::layer::binders::RowFeatures>,
             $(pub $field: $binder,)+
         }
 
@@ -1158,12 +1800,27 @@ macro_rules! paint_property_binders {
             type Paint = $props;
 
             fn new(properties: &$props, z: f32) -> Self {
+                use $crate::layer::binders::PaintPropertyBinderBase as _;
                 let mut result = $name {
                     interleaved_vertex_buffer: Default::default(),
+                    transition: None,
+                    features: None,
                     $($field: <$binder>::create(&properties.$field, z),)+
                 };
-                $($crate::layer::binders::PaintPropertyBinderBase::set_interleaved(
-                    &mut result.$field, &mut result.interleaved_vertex_buffer);)+
+                $(result.$field.set_interleaved(&mut result.interleaved_vertex_buffer);)+
+                if false $(|| result.$field.is_transitioning())+ {
+                    let buffer = || $crate::layer::binders::InterleavedVertexBuffer {
+                        stride: result.interleaved_vertex_buffer.stride,
+                        ..Default::default()
+                    };
+                    let prior = (false $(|| result.$field.has_prior_values())+).then(buffer);
+                    let earlier = (false $(|| result.$field.has_earlier_values())+).then(buffer);
+                    result.transition = Some(Box::new($crate::layer::binders::RowsTransition {
+                        prior,
+                        earlier,
+                        ..Default::default()
+                    }));
+                }
                 result
             }
 
@@ -1182,6 +1839,7 @@ macro_rules! paint_property_binders {
                 world: &$crate::__private::mln_style::crs::WorldMapping,
                 formatted_section: &$crate::__private::mln_style::expression::Value,
             ) {
+                self.features.get_or_insert_with(Default::default).push(index, length, formatted_section);
                 let buffer = &mut self.interleaved_vertex_buffer;
                 let added = (length - buffer.vertex_count) * buffer.stride;
                 let data = buffer.shared_vertex_vector.get_mut();
@@ -1203,6 +1861,23 @@ macro_rules! paint_property_binders {
                 let buffer = &mut self.interleaved_vertex_buffer;
                 buffer.vertex_count += length - buffer.vertex_count;
                 // The render thread copies the vector when it builds draws.
+
+                if let Some(transition) = self.transition.as_deref_mut() {
+                    let $crate::layer::binders::RowsTransition { prior, earlier, .. } = transition;
+                    for (prior, earlier) in [(prior.as_mut(), false), (earlier.as_mut(), true)] {
+                        let Some(prior) = prior else { continue };
+                        // The rows' stride, which the layout padded since the
+                        // binders were made.
+                        prior.stride = self.interleaved_vertex_buffer.stride;
+                        let added = (length - prior.vertex_count) * prior.stride;
+                        let data = prior.shared_vertex_vector.get_mut();
+                        data.resize(data.len() + added, 0);
+                        $($crate::layer::binders::PaintPropertyBinderBase::populate_prior(
+                            &mut self.$field, prior, feature, length, index, canonical, world, formatted_section,
+                            earlier);)+
+                        prior.vertex_count = length;
+                    }
+                }
             }
 
             fn feature_state(
@@ -1215,13 +1890,107 @@ macro_rules! paint_property_binders {
                 if self.interleaved_vertex_buffer.shared_vertex_vector.is_moved() {
                     return;
                 }
+                // During a transition, the values it goes to, which the next
+                // mix reads, and those it comes from.
+                let (buffer, prior, earlier) = match self.transition.as_deref_mut() {
+                    Some($crate::layer::binders::RowsTransition { target: Some(target), prior, earlier, .. }) => {
+                        (target, prior.as_mut(), earlier.as_mut())
+                    }
+                    Some($crate::layer::binders::RowsTransition { prior, earlier, .. }) => {
+                        (&mut self.interleaved_vertex_buffer, prior.as_mut(), earlier.as_mut())
+                    }
+                    None => (&mut self.interleaved_vertex_buffer, None, None),
+                };
                 $($crate::layer::binders::PaintPropertyBinderBase::update_vectors(
-                    &mut self.$field, &mut self.interleaved_vertex_buffer, states, layer);)+
+                    &mut self.$field, buffer, states, layer);)+
+                for (prior, earlier) in [(prior, false), (earlier, true)] {
+                    if let Some(prior) = prior {
+                        $($crate::layer::binders::PaintPropertyBinderBase::update_prior_vectors(
+                            &mut self.$field, prior, states, layer, earlier);)+
+                    }
+                }
             }
 
             fn depends_on_feature_state(&self) -> bool {
-                false $(|| $crate::layer::binders::PaintPropertyBinderBase::depends_on_feature_state(
+                self.transition.is_some() $(|| $crate::layer::binders::PaintPropertyBinderBase::depends_on_feature_state(
                     &self.$field))+
+            }
+
+            fn transition_pending(&self) -> bool {
+                self.transition.as_ref().is_some_and(|transition| !transition.ended)
+            }
+
+            fn step_transition(&mut self, paint: &$props) -> bool {
+                use $crate::layer::binders::PaintPropertyBinderBase as _;
+                let $name { interleaved_vertex_buffer: shown, transition, $($field,)+ .. } = self;
+                let Some(transition) = transition.as_deref_mut() else {
+                    return false;
+                };
+                if transition.ended || shown.shared_vertex_vector.is_moved() {
+                    return false;
+                }
+                let target = transition.target.get_or_insert_with(|| {
+                    // In memory, not in the JS array a worker's buffer
+                    // arrived in, which each mix would copy.
+                    for prior in [&mut transition.prior, &mut transition.earlier].into_iter().flatten() {
+                        prior.shared_vertex_vector.get_mut();
+                    }
+                    let mut target = shown.clone();
+                    target.shared_vertex_vector.get_mut();
+                    target
+                });
+                let mut running = false;
+                $(
+                    running |= $field.mix_transition(
+                        shown,
+                        transition.prior.as_ref(),
+                        transition.earlier.as_ref(),
+                        target,
+                        &paint.$field,
+                    );
+                )+
+                if !running {
+                    $($field.end_transition();)+
+                    transition.prior = None;
+                    transition.earlier = None;
+                    transition.target = None;
+                    transition.ended = true;
+                }
+                true
+            }
+
+            fn repaint(
+                &mut self,
+                paint: &$props,
+                tile: &$crate::layer::binders::RepaintTile<'_>,
+            ) -> $crate::layer::binders::Repaint {
+                use $crate::layer::binders::{PaintPropertyBinderBase as _, Repaint};
+                if true $(&& self.$field.holds(&paint.$field))+ {
+                    return Repaint::Held;
+                }
+                // Without rows, the vertices don't say whose values they draw.
+                let Some(features) = &self.features else {
+                    return Repaint::Unsupported;
+                };
+                let mut next = Self::new(paint, tile.zoom);
+                if false $(|| !next.$field.repopulates())+ {
+                    return Repaint::Unsupported;
+                }
+                $crate::draw::rows::pad_rows(&mut next.interleaved_vertex_buffer);
+                let positions = $crate::text::atlas::ImagePositions::default();
+                for (index, length, section) in features.calls() {
+                    let Ok(feature) = tile.layer.feature(index) else {
+                        return Repaint::Unsupported;
+                    };
+                    next.populate(&feature, length, index, &positions, None, tile.canonical, tile.world, section);
+                }
+                if let Some(states) = tile.states
+                    && next.depends_on_feature_state()
+                {
+                    next.feature_state(states, tile.layer);
+                }
+                *self = next;
+                Repaint::Wrote
             }
         }
 

@@ -82,12 +82,13 @@ impl Declaration {
                     structs.add(block, Some(stride))?;
                     (BindingType::ReadOnlyStorageBuffer, "storage, read", format!("array<{}>", block.name), stride)
                 }
-                BufferKind::Vertices(word) => {
-                    let word = match word {
+                BufferKind::Vertices(kind) => {
+                    let word = match kind {
                         VertexWord::Uint => "u32",
                         VertexWord::Float => "f32",
+                        VertexWord::Float4 => "vec4<f32>",
                     };
-                    (BindingType::ReadOnlyStorageBuffer, "storage, read", format!("array<{word}>"), 4)
+                    (BindingType::ReadOnlyStorageBuffer, "storage, read", format!("array<{word}>"), kind.size())
                 }
             };
             let binding = buffer.id.index() as u32;
@@ -236,6 +237,7 @@ impl Structs {
 #[cfg(test)]
 mod tests {
     use mln_builtins::layers::circle::programs::CIRCLE;
+    use mln_builtins::layers::fill::programs::FILL;
     use mln_builtins::layers::fill::ubo::FillDrawableUBO;
     use mln_builtins::layers::fill_extrusion::programs::FILL_EXTRUSION_PULLED;
     use mln_engine::shaders::programs::CLIPPING_MASK;
@@ -260,7 +262,7 @@ mod tests {
         let mut structs = Structs::default();
         structs.add(FillDrawableUBO::BLOCK, Some(112)).unwrap();
         assert!(
-            structs.text.ends_with("    corner_distance: f32,\n    @size(36) pad2: f32,\n};\n"),
+            structs.text.ends_with("    corner_distance: f32,\n    @size(36) translate_t: f32,\n};\n"),
             "{}",
             structs.text
         );
@@ -292,24 +294,45 @@ mod tests {
                 "@group(1) @binding(1) var<uniform> globalIndex: GlobalIndexUBO;",
             ]
         );
-        assert!(plain.vertex_input.contains("    @location(1) color: vec4<f32>,\n"));
+        assert!(!plain.vertex_input.contains("feature"));
         assert!(!plain.vertex_input.contains("ground_height"));
 
-        // Over terrain, with its color from its uniform.
-        let standing = declaration(&CIRCLE, &[Property::new("color")], ProjectionVariant::Terrain);
-        assert!(!standing.vertex_input.contains(" color:"));
-        assert!(standing.vertex_input.contains("    @location(8) ground_height: f32,\n"));
+        // With its values from its features' rows.
+        let key = CIRCLE.variant_key(&ProgramParameters::new(1.0), &[], ProjectionVariant::Mercator);
+        let rows = Declaration::new(&key.with_define("FEATURE_ROWS")).unwrap();
+        assert!(rows.vertex_input.contains("    @location(1) feature: u32,\n"));
+        assert!(rows.declarations.contains("@group(1) @binding(1) var feature_rows: texture_2d<f32>;\n"));
+
+        // Over terrain.
+        let standing = declaration(&CIRCLE, &[], ProjectionVariant::Terrain);
+        assert!(!standing.vertex_input.contains("feature"));
+        assert!(standing.vertex_input.contains("    @location(2) ground_height: f32,\n"));
         assert!(standing.declarations.contains("@group(1) @binding(3) var ground_depth: texture_2d<f32>;\n"));
         assert!(!standing.declarations.contains("ground_depth_sampler"));
         assert_eq!(standing.index_group, Some(2));
     }
 
     #[test]
+    fn a_variant_reads_an_attribute_of_its_define_only_where_it_is_defined() {
+        let plain = declaration(&FILL, &[], ProjectionVariant::Mercator);
+        assert!(plain.vertex_input.contains("    @location(0) pos: vec2<i32>,\n"));
+        assert!(!plain.vertex_input.contains(" arc:"));
+        let key = FILL.variant_key(&ProgramParameters::new(1.0), &[], ProjectionVariant::Mercator);
+        let rounded = Declaration::new(&key.with_define("ROUNDED_CORNERS")).unwrap();
+        assert!(rounded.vertex_input.contains("    @location(2) arc: vec4<i32>,\n"));
+    }
+
+    #[test]
     fn a_pulled_program_reads_its_vertices_as_words() {
-        let declaration = declaration(&FILL_EXTRUSION_PULLED, &[], ProjectionVariant::Mercator);
+        let key = FILL_EXTRUSION_PULLED.variant_key(&ProgramParameters::new(1.0), &[], ProjectionVariant::Mercator);
+        let declaration = Declaration::new(&key.with_define("FEATURE_ROWS")).unwrap();
         let vertices = "@group(0) @binding(7) var<storage, read> wallVertices: array<u32>;\n";
         assert!(declaration.declarations.contains(vertices));
-        assert!(declaration.declarations.contains("var<storage, read> wallPaint: array<f32>;\n"));
+        assert!(
+            declaration
+                .declarations
+                .contains("@group(0) @binding(8) var<storage, read> featureRows: array<vec4<f32>>;\n")
+        );
         assert!(!declaration.declarations.contains("wallHeights"));
         assert_eq!(declaration.vertex_input, "");
     }

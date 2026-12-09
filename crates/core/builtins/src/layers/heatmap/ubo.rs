@@ -12,6 +12,10 @@ uniform_block! {
         pub weight_t: f32,
         pub radius_t: f32,
         pub globe_extrude_scale: f32,
+
+        // The draw's row, where every feature of its tile has the same values
+        // (`ROW_INLINE`), which its key lays out (`ROW_<NAME>`).
+        pub inline_row: [f32; 4],
     }
 }
 

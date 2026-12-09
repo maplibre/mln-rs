@@ -44,7 +44,7 @@ pub struct LinePaintProperties<S: Stage = Transitionable> {
     pub line_opacity: S::Of<f32>,
     #[property(cross_faded_data_driven, default = Image::default())]
     pub line_pattern: S::Of<Image>,
-    #[property(default = [0.0_f32, 0.0_f32])]
+    #[property(data_driven, default = [0.0_f32, 0.0_f32])]
     pub line_translate: S::Of<[f32; 2]>,
     #[property(default = TranslateAnchorType::Map)]
     pub line_translate_anchor: S::Of<TranslateAnchorType>,

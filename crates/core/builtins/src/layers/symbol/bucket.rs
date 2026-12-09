@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use glam::Vec2;
-use mln_engine::layer::binders::{PaintBinders as _, PaintPropertyBinder};
+use mln_engine::draw::rows::FeatureRowVertex;
+use mln_engine::layer::binders::{PaintBinders, PaintPropertyBinder};
 use mln_engine::layer::{Bucket, EvaluatedLayer, GeometryVec, Upload};
 use mln_style::collections::VecMap;
 use mln_style::color::Color;
@@ -31,11 +32,17 @@ use crate::layers::symbol::placement::PositionsStamp;
 use crate::layers::symbol::pool::PoolRange;
 use crate::layers::symbol::quads::SymbolQuad;
 
+// The binders write one row of paint values per symbol (per section of its
+// text, where the sections override them), which each vertex names
+// (`Buffer::feature_rows`, `mln_engine::draw::rows`). The colors come first,
+// so that each color's four words start a texel of the rows' texture, and
+// each number's two words share one.
+
 mln_engine::paint_property_binders!(
     pub struct SymbolIconBinders for SymbolPaintProperties<PossiblyEvaluated> {
-        icon_opacity: PaintPropertyBinder<f32> => ["opacity"],
         icon_color: PaintPropertyBinder<Color> => ["fill_color"],
         icon_halo_color: PaintPropertyBinder<Color> => ["halo_color"],
+        icon_opacity: PaintPropertyBinder<f32> => ["opacity"],
         icon_halo_width: PaintPropertyBinder<f32> => ["halo_width"],
         icon_halo_blur: PaintPropertyBinder<f32> => ["halo_blur"],
     }
@@ -43,9 +50,9 @@ mln_engine::paint_property_binders!(
 
 mln_engine::paint_property_binders!(
     pub struct SymbolTextBinders for SymbolPaintProperties<PossiblyEvaluated> {
-        text_opacity: PaintPropertyBinder<f32> => ["opacity"],
         text_color: PaintPropertyBinder<Color> => ["fill_color"],
         text_halo_color: PaintPropertyBinder<Color> => ["halo_color"],
+        text_opacity: PaintPropertyBinder<f32> => ["opacity"],
         text_halo_width: PaintPropertyBinder<f32> => ["halo_width"],
         text_halo_blur: PaintPropertyBinder<f32> => ["halo_blur"],
     }
@@ -347,6 +354,10 @@ pub(crate) struct PlacedSymbol {
 #[derive(Clone, Debug, Default, mln_wire::Wire)]
 pub(crate) struct Buffer {
     pub(crate) attribute_data: GeometryVec<SymbolLayoutVertex>,
+    /// The row of each vertex's symbol in its binders' rows, the text's or
+    /// the icons', where a layer of the bucket has a property whose value
+    /// varies by feature; empty otherwise.
+    pub(crate) feature_rows: GeometryVec<FeatureRowVertex>,
     #[wire(with = "pod")]
     pub(crate) dynamic_attribute_data: Vec<SymbolDynamicLayoutVertex>,
     /// Positions for each layer that shares the bucket at another
@@ -886,10 +897,11 @@ impl Bucket for SymbolBucket {
         let state = &mut self.state;
         for buffer in [&mut state.text, &mut state.icon, &mut state.sdf_icon] {
             up.vec(&mut buffer.attribute_data);
+            up.vec(&mut buffer.feature_rows);
         }
         for (layer_id, paint) in &mut self.paint_properties {
-            up.paint(layer_id, &mut paint.icon_binders);
-            up.paint(layer_id, &mut paint.text_binders);
+            up.rows(layer_id, &mut paint.icon_binders);
+            up.rows(layer_id, &mut paint.text_binders);
         }
     }
 

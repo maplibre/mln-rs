@@ -250,23 +250,22 @@ pub(crate) struct ShaderProgram {
     bindings_per_group: Vec<Vec<BindingInfo>>,
     /// The value of the `DEVICE_PIXEL_RATIO` override, for each stage that
     /// declares it.
-    vertex_constants: Vec<(&'static str, f64)>,
-    fragment_constants: Vec<(&'static str, f64)>,
+    vertex_constants: Vec<(String, f64)>,
+    fragment_constants: Vec<(String, f64)>,
 }
 
-/// The pipeline-overridable constant that holds the program's pixel ratio.
-/// WGSL reads no define's value, so a stage that needs the ratio declares
-/// it as `override DEVICE_PIXEL_RATIO: f32`.
-const PIXEL_RATIO_OVERRIDE: &str = "DEVICE_PIXEL_RATIO";
+/// The constants a stage of `source` overrides, of `values`, the numeric
+/// defines of the program's key: WGSL reads no define's value, so a stage
+/// that needs one declares it as `override NAME: <type>`, as the pixel ratio
+/// is `override DEVICE_PIXEL_RATIO: f32`. A pipeline may set only the
+/// constants its stage declares.
+fn constants(source: &str, values: &[(String, f64)]) -> Vec<(String, f64)> {
+    values.iter().filter(|(name, _)| source.contains(&format!("override {name}:"))).cloned().collect()
+}
 
-/// The constants a stage of `source` overrides, at `pixel_ratio`. A
-/// pipeline may set only the constants its stage declares.
-fn constants(source: &str, pixel_ratio: f32) -> Vec<(&'static str, f64)> {
-    if source.contains(&format!("override {PIXEL_RATIO_OVERRIDE}:")) {
-        vec![(PIXEL_RATIO_OVERRIDE, f64::from(pixel_ratio))]
-    } else {
-        Vec::new()
-    }
+/// `constants` as a pipeline takes them.
+fn constant_refs(constants: &[(String, f64)]) -> Vec<(&str, f64)> {
+    constants.iter().map(|(name, value)| (name.as_str(), *value)).collect()
 }
 
 impl ShaderProgram {
@@ -275,8 +274,7 @@ impl ShaderProgram {
     /// and `index_layout` for its index group (see
     /// [`index_group`](Self::index_group)).
     ///
-    /// Its pipelines set the stages' `DEVICE_PIXEL_RATIO` override to
-    /// `pixel_ratio`.
+    /// Its pipelines set the stages' overrides of `values` (`constants`).
     ///
     /// Fails if either source is empty or doesn't compile.
     pub(crate) fn new(
@@ -286,7 +284,7 @@ impl ShaderProgram {
         fragment_source: &str,
         program: &'static Program,
         declaration: Declaration,
-        pixel_ratio: f32,
+        values: &[(String, f64)],
     ) -> Result<Self, GpuError> {
         let name = program.name;
         let create_module = |stage: &str, source: &str| -> Result<wgpu::ShaderModule, GpuError> {
@@ -330,8 +328,8 @@ impl ShaderProgram {
             pipeline_layout,
             program,
             bindings_per_group: groups.bindings,
-            vertex_constants: constants(vertex_source, pixel_ratio),
-            fragment_constants: constants(fragment_source, pixel_ratio),
+            vertex_constants: constants(vertex_source, values),
+            fragment_constants: constants(fragment_source, values),
         })
     }
 
@@ -480,7 +478,7 @@ impl ShaderProgram {
                     module: &self.vertex_shader_module,
                     entry_point: Some("main"),
                     compilation_options: wgpu::PipelineCompilationOptions {
-                        constants: &self.vertex_constants,
+                        constants: &constant_refs(&self.vertex_constants),
                         ..Default::default()
                     },
                     buffers: &buffers,
@@ -492,7 +490,7 @@ impl ShaderProgram {
                     module: &self.fragment_shader_module,
                     entry_point: Some("main"),
                     compilation_options: wgpu::PipelineCompilationOptions {
-                        constants: &self.fragment_constants,
+                        constants: &constant_refs(&self.fragment_constants),
                         ..Default::default()
                     },
                     targets: &targets,
@@ -604,11 +602,10 @@ pub(crate) fn compile(
     let defines: HashMap<String, bool> = key.define_values().map(|(name, _)| (name.to_owned(), true)).collect();
     let vertex_source = preprocess_wgsl(&vertex, &defines);
     let fragment_source = preprocess_wgsl(&fragment, &defines);
-    let pixel_ratio = key
+    let values: Vec<(String, f64)> = key
         .define_values()
-        .find(|&(name, _)| name == PIXEL_RATIO_OVERRIDE)
-        .and_then(|(_, value)| value.parse().ok())
-        .unwrap_or(1.0);
+        .filter_map(|(name, value)| Some((name.to_owned(), value.trim_end_matches('u').parse::<f64>().ok()?)))
+        .collect();
 
-    ShaderProgram::new(device, index_layout, &vertex_source, &fragment_source, key.program(), declaration, pixel_ratio)
+    ShaderProgram::new(device, index_layout, &vertex_source, &fragment_source, key.program(), declaration, &values)
 }

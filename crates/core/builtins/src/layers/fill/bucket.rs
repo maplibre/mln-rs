@@ -1,3 +1,4 @@
+use mln_engine::draw::rows::{pad_layer_rows, upload_rows};
 use mln_engine::layer::binders::{CrossFadedPaintPropertyBinder, LayerBinders, PaintPropertyBinder};
 use mln_engine::layer::{Bucket, GeometryVec, Upload};
 use mln_style::color::Color;
@@ -19,10 +20,14 @@ use crate::log_target;
 
 mln_engine::paint_property_binders!(
     pub struct FillBinders for FillPaintProperties<PossiblyEvaluated> {
+        // The four-word values first, so that each starts a texel of the
+        // rows' texture, and the pattern's pixel ratio and the opacity, two
+        // words each, share one.
         fill_color: PaintPropertyBinder<Color> => ["color"],
-        fill_opacity: PaintPropertyBinder<f32> => ["opacity"],
         fill_outline_color: PaintPropertyBinder<Color> => ["outline_color"],
+        fill_translate: PaintPropertyBinder<[f32; 2]> => ["translate"],
         fill_pattern: CrossFadedPaintPropertyBinder<Image> => ["pattern_from", "pattern_to", "pattern_pixel_ratio"],
+        fill_opacity: PaintPropertyBinder<f32> => ["opacity"],
     }
 );
 
@@ -40,11 +45,27 @@ impl FillLayoutVertex {
     }
 }
 
+/// A [`FillLayoutVertex`] with the row of its feature in the binders' rows,
+/// the vertex a bucket's draws read where a layer has a property whose value
+/// varies by feature: in the vertex rather than in a buffer of its own, so
+/// that the pulled outlines, which read their vertices by index from the few
+/// buffers a program can read so, read it with the rest.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+pub(crate) struct FillRowVertex {
+    pub(crate) a1: [i16; 2],
+    pub(crate) feature: u32,
+}
+
+mln_engine::vertex_attributes!(FillRowVertex { a1 => "pos": Short2, feature => "feature": UInt });
+
 #[derive(Clone, mln_wire::Wire)]
 pub(crate) struct FillBucket {
     pub(crate) basic_lines: GeometryVec<u16>,
     pub(crate) basic_line_segments: Vec<SegmentBase>,
 
+    /// The vertices the layout lays the polygons out with, which the draws
+    /// read where no layer has rows.
     pub(crate) vertices: GeometryVec<FillLayoutVertex>,
     /// Where the outline segment that starts at each vertex ends, the
     /// vertex itself where none does: an instanced outline draws a segment
@@ -59,6 +80,15 @@ pub(crate) struct FillBucket {
     pub(crate) rounds_corners: bool,
     pub(crate) arcs: GeometryVec<FillArcVertex>,
     pub(crate) outline_end_arcs: GeometryVec<FillArcVertex>,
+    /// `vertices` with the rows of their features in the binders' rows,
+    /// which the draws read in their place where a layer has a property
+    /// whose value varies by feature; empty otherwise. An outline reads a
+    /// segment's row from its start's.
+    pub(crate) row_vertices: GeometryVec<FillRowVertex>,
+    /// The rows the layout has given features so far, where a layer has
+    /// rows: one a feature with vertices.
+    #[wire(skip)]
+    rows: Option<usize>,
 
     pub(crate) paint_property_binders: LayerBinders<FillBinders>,
 
@@ -74,10 +104,11 @@ impl FillBucket {
     /// rounds their corners if `rounds_corners`.
     #[must_use]
     pub(crate) fn new(
-        paint_property_binders: LayerBinders<FillBinders>,
+        mut paint_property_binders: LayerBinders<FillBinders>,
         subdivision_granularity: SubdivisionGranularitySetting,
         rounds_corners: bool,
     ) -> Self {
+        let has_rows = pad_layer_rows(&mut paint_property_binders);
         FillBucket {
             basic_lines: GeometryVec::default(),
             basic_line_segments: Vec::new(),
@@ -89,6 +120,8 @@ impl FillBucket {
             rounds_corners,
             arcs: GeometryVec::default(),
             outline_end_arcs: GeometryVec::default(),
+            row_vertices: GeometryVec::default(),
+            rows: has_rows.then_some(0),
             paint_property_binders,
             sdf_patterns: HashMap::default(),
             mixed_sdf_pattern_layers: HashSet::default(),
@@ -113,6 +146,24 @@ impl FillBucket {
         };
         let granularity = self.subdivision_granularity.fill.granularity_for_zoom_level(canonical.z);
         buffers.add_polygons(geometry, canonical, granularity, tessellator);
+    }
+
+    /// Gives the vertices from `first` on, those of the feature added last,
+    /// the feature's row, where the layers have rows and the feature
+    /// vertices: the number of rows then, up to which the binders take its
+    /// values.
+    pub(crate) fn add_feature_row(&mut self, first: usize) -> Option<usize> {
+        let rows = self.rows.as_mut()?;
+        let vertices = self.vertices.len();
+        if vertices <= first {
+            return None;
+        }
+        let feature = *rows as u32;
+        *rows += 1;
+        let row_vertices = self.row_vertices.get_mut();
+        let added = &self.vertices.get_mut()[row_vertices.len()..];
+        row_vertices.extend(added.iter().map(|vertex| FillRowVertex { a1: vertex.a1, feature }));
+        Some(*rows)
     }
 
     /// Whether the bucket has anything to draw.
@@ -149,7 +200,12 @@ impl FillBucket {
 
 impl Bucket for FillBucket {
     fn upload(&mut self, up: &mut Upload<'_>) {
-        up.vec(&mut self.vertices);
+        if self.row_vertices.is_empty() {
+            up.vec(&mut self.vertices);
+        } else {
+            up.vec(&mut self.row_vertices);
+            self.vertices.discard();
+        }
         up.indexes(&mut self.triangles);
         if self.rounds_corners {
             up.vec(&mut self.arcs);
@@ -167,7 +223,7 @@ impl Bucket for FillBucket {
                 self.outline_end_arcs.discard();
             }
         }
-        up.binders(&mut self.paint_property_binders);
+        upload_rows(up, &mut self.paint_property_binders);
     }
 }
 

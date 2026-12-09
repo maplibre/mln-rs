@@ -27,7 +27,7 @@ use super::{
 use crate::conformance::programs::VERTEX_TEXEL;
 use crate::layers::background::programs::BACKGROUND;
 use crate::layers::background::ubo::{BackgroundDrawableUnionUBO, BackgroundPropsUBO};
-use crate::layers::fill::programs::FILL;
+use crate::layers::fill::programs::{FILL, ROUNDED_CORNERS_DEFINE};
 use crate::layers::fill::ubo::{FillDrawableUBO, FillDrawableUnionUBO, FillEvaluatedPropsUBO};
 use crate::layers::fill_extrusion::programs::{
     FILL_EXTRUSION_INSTANCED, FILL_EXTRUSION_PATTERN, FILL_EXTRUSION_PULLED, FILL_EXTRUSION_WALL,
@@ -935,26 +935,25 @@ fn raster_draw(
 }
 
 /// Checks that a pipeline reads its attributes from whichever vertex
-/// buffer slots their layouts put them in: the fill shader's position,
-/// color and opacity, each in a slot of its own, and then the position and
-/// opacity interleaved in one slot and the color in another, with the arcs
-/// of corners that don't round in a slot of their own. Both cover the target
-/// in the color. Returns the error of a call that should
-/// succeed.
+/// buffer slots their layouts put them in: the position and the corners'
+/// arcs of the fill shader whose corners round, each in a slot of its own,
+/// and then interleaved in one slot, the arcs first. The arcs don't move
+/// the corners, and both cover the target in the layer's color. Returns the
+/// error of a call that should succeed.
 ///
 /// # Panics
 ///
 /// Where a check doesn't hold.
 pub fn vertex_layouts(gpu: &mut impl Gpu) -> Result<(), GpuError> {
     let frame = solid(gpu, TextureFormat::Rgba8Unorm, [0.0, 0.0, 0.0, 0.0])?;
-    let shader = gpu.create_shader(&ShaderKey::new(&FILL, []))?;
+    let shader = gpu.create_shader(&ShaderKey::new(&FILL, [ROUNDED_CORNERS_DEFINE.to_owned()]))?;
     let projection = [ProjectionUBO { matrix: tile_matrix(1.0), ..ProjectionUBO::default() }];
     // One element of the buffer of the layer's draws, as large as any of
     // its programs' blocks.
     let mut drawable = [0u8; size_of::<FillDrawableUnionUBO>()];
     let fill = FillDrawableUBO { matrix: tile_matrix(1.0), ..FillDrawableUBO::default() };
     drawable[..size_of::<FillDrawableUBO>()].copy_from_slice(bytemuck::bytes_of(&fill));
-    let props = FillEvaluatedPropsUBO { opacity: 1.0, ..FillEvaluatedPropsUBO::default() };
+    let props = FillEvaluatedPropsUBO { color: [1.0, 0.0, 0.0, 1.0], opacity: 1.0, ..FillEvaluatedPropsUBO::default() };
     let (projection, drawable) = (bytemuck::cast_slice(&projection), bytemuck::cast_slice(&drawable));
     let props = bytemuck::bytes_of(&props);
     let projection_buffer = buffer(gpu, BufferUsage::Storage, projection)?;
@@ -970,39 +969,35 @@ pub fn vertex_layouts(gpu: &mut impl Gpu) -> Result<(), GpuError> {
         ],
     })?;
 
-    // Opaque red twice, packed two channels a float, and full opacity
-    // twice, each pair mixed at t = 0.
-    let color = [65280.0f32, 255.0, 65280.0, 255.0];
-    let opacity = [1.0f32, 1.0];
+    // Arcs that hold each corner where it is: its limits on the corner
+    // distance, of 0, are 0.
+    let arc = [0i16; 4];
     let e = EXTENT as i16;
     let positions: [[i16; 2]; 4] = [[0, 0], [e, 0], [0, e], [e, e]];
-    let colors = buffer(gpu, BufferUsage::Vertex, bytemuck::cast_slice(&[color; 4]))?;
-    let opacities = buffer(gpu, BufferUsage::Vertex, bytemuck::cast_slice(&[opacity; 4]))?;
-    let arcs = buffer(gpu, BufferUsage::Vertex, bytemuck::cast_slice(&[[0i16; 4]; 4]))?;
+    let arcs = buffer(gpu, BufferUsage::Vertex, bytemuck::cast_slice(&[arc; 4]))?;
     let mut interleaved = Vec::with_capacity(4 * 12);
     for position in positions {
+        interleaved.extend_from_slice(bytemuck::cast_slice(&arc));
         interleaved.extend_from_slice(bytemuck::cast_slice(&position));
-        interleaved.extend_from_slice(bytemuck::cast_slice(&opacity));
     }
     let interleaved = buffer(gpu, BufferUsage::Vertex, &interleaved)?;
 
     let attribute = |name, format, offset| VertexAttribute { location: location(&FILL, name), format, offset };
     let layout = |stride, attributes| VertexBufferLayout { stride, step: VertexStep::Vertex, attributes };
-    let pos = attribute("pos", AttributeDataType::Short2, 0);
-    let color_layout = layout(16, vec![attribute("color", AttributeDataType::Float4, 0)]);
-    let arc_layout = layout(8, vec![attribute("arc", AttributeDataType::Short4, 0)]);
     let separate = (
         vec![
-            layout(4, vec![pos]),
-            layout(8, vec![attribute("opacity", AttributeDataType::Float2, 0)]),
-            color_layout.clone(),
-            arc_layout.clone(),
+            layout(4, vec![attribute("pos", AttributeDataType::Short2, 0)]),
+            layout(8, vec![attribute("arc", AttributeDataType::Short4, 0)]),
         ],
-        vec![frame.quad, opacities, colors, arcs],
+        vec![frame.quad, arcs],
     );
-    let opacity_at_4 = attribute("opacity", AttributeDataType::Float2, 4);
-    let interleaved =
-        (vec![layout(12, vec![pos, opacity_at_4]), color_layout, arc_layout], vec![interleaved, colors, arcs]);
+    let interleaved = (
+        vec![layout(
+            12,
+            vec![attribute("arc", AttributeDataType::Short4, 0), attribute("pos", AttributeDataType::Short2, 8)],
+        )],
+        vec![interleaved],
+    );
     for (layouts, buffers) in [separate, interleaved] {
         let pipeline =
             gpu.create_pipeline(&PipelineDesc { shader, vertex_buffers: &layouts, ..background(shader, RGBA8) })?;

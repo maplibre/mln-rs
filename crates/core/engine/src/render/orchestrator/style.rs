@@ -132,10 +132,20 @@ impl RenderOrchestrator {
             }
         }
 
+        // Each layer's evaluated paint values, which buckets that transition
+        // between values that differ by feature mix, once a source has any.
+        let layers = &self.layers;
+        let mut paint: Option<crate::tile_store::contents::TransitionPaint<'_>> = None;
         for (name, render_source) in &mut self.render_sources {
             if render_source.is_enabled() {
                 if let Some((tiles, _)) = render_source.tiles().and_then(|key| self.tile_store.source_mut(key)) {
                     tiles.coalesce_feature_state(changed_buckets);
+                    if tiles.transitions_pending() {
+                        let paint = paint.get_or_insert_with(|| {
+                            layers.iter().map(|layer| (layer.id(), layer.base().evaluated_properties.paint())).collect()
+                        });
+                        tiles.step_transitions(paint, changed_buckets);
+                    }
                 }
                 render_source.update_render_tiles(
                     &mut self.tile_store,
@@ -442,16 +452,16 @@ impl RenderOrchestrator {
     /// the added and changed ones, the ones whose values depend on a zoom or
     /// global state that changed, the ones still transitioning or crossfading,
     /// and the visible ones that asked for another frame or reached their
-    /// scheduled repaint time. Returns the ids of the layers whose evaluated
-    /// constants changed, which lays their sources out again.
+    /// scheduled repaint time. The tiles' buckets bring their data-driven
+    /// values to the new ones as their sources update
+    /// ([`Contents::layer_properties_updated`](crate::tile_store::contents::Contents::layer_properties_updated)).
     pub(super) fn evaluate_layers(
         &mut self,
         layer_changes: &LayerChanges,
         render_layers_remade: bool,
         clock: &mut FrameClock,
-    ) -> VecSet<String> {
+    ) {
         let zoom = self.zoom_history.last_zoom;
-        let mut constants_mask_changed: VecSet<String> = VecSet::new();
         for layer in &mut self.layers {
             let layer_added_or_changed = render_layers_remade
                 || layer_changes.get(layer.id()).is_some_and(|change| change != LayerChange::Removed);
@@ -494,14 +504,9 @@ impl RenderOrchestrator {
                 || layer.has_transition()
                 || repaint_due
             {
-                let previous_mask = layer.base().evaluated_properties.constants_mask();
                 layer.evaluate(&clock.evaluation);
-                if previous_mask != layer.base().evaluated_properties.constants_mask() {
-                    constants_mask_changed.insert(layer.id().to_owned());
-                }
             }
         }
-        constants_mask_changed
     }
 
     /// Makes and removes the render sources for the sources that changed,
@@ -546,7 +551,6 @@ impl RenderOrchestrator {
         update_parameters: &UpdateParameters,
         layers: &LayerList,
         layer_changes: &LayerChanges,
-        constants_mask_changed: &VecSet<String>,
         clock: &FrameClock,
         frame: &mut Frame,
     ) -> Vec<bool> {
@@ -672,7 +676,6 @@ impl RenderOrchestrator {
                     }
                 };
                 source_needs_relayout = source_needs_relayout
-                    || constants_mask_changed.contains(layer.id())
                     || layer_changes.get(layer.id()).is_some_and(LayerChange::relayouts)
                     || global_state_requires_relayout
                     || host_requires_relayout;

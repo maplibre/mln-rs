@@ -131,6 +131,7 @@ const SHOWN: ProjectionUBO = ProjectionUBO {
     translate: [0.0; 2],
     anchor: [0.0; 4],
     anchor_angles: [0.0; 4],
+    translate_matrix: [0.0; 4],
 };
 
 impl Background {

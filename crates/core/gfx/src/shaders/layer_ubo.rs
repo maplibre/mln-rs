@@ -37,5 +37,10 @@ uniform_block! {
         pub anchor: [f32; 4],
         /// The sine and cosine of the anchor's longitude, then of its latitude.
         pub anchor_angles: [f32; 4],
+        /// The 2x2 matrix, by columns, that takes a translation in pixels,
+        /// along the axes of the layer's `*-translate-anchor`, to tile units:
+        /// what the shaders add to a point whose feature has its own
+        /// `*-translate`.
+        pub translate_matrix: [f32; 4],
     }
 }

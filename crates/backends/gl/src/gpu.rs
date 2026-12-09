@@ -1176,14 +1176,24 @@ impl GlGpu {
             for pointer in &pointers {
                 gl.enable_vertex_attrib_array(pointer.location);
                 gl.bind_buffer(glow::ARRAY_BUFFER, Some(pointer.buffer));
-                gl.vertex_attrib_pointer_f32(
-                    pointer.location,
-                    pointer.format.components,
-                    pointer.format.kind,
-                    pointer.format.normalized,
-                    pointer.stride,
-                    pointer.offset,
-                );
+                if pointer.format.integer {
+                    gl.vertex_attrib_pointer_i32(
+                        pointer.location,
+                        pointer.format.components,
+                        pointer.format.kind,
+                        pointer.stride,
+                        pointer.offset,
+                    );
+                } else {
+                    gl.vertex_attrib_pointer_f32(
+                        pointer.location,
+                        pointer.format.components,
+                        pointer.format.kind,
+                        pointer.format.normalized,
+                        pointer.stride,
+                        pointer.offset,
+                    );
+                }
                 gl.vertex_attrib_divisor(pointer.location, pointer.divisor);
             }
         }

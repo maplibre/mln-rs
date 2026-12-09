@@ -1,0 +1,95 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 96,
+      "height": 48,
+      "description": "Each circle moves by its own circle-translate: up, not at all and down, left to right."
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 15,
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "offset": [
+                0,
+                -12
+              ]
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                -0.0006,
+                0
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "offset": [
+                0,
+                0
+              ]
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                0.0,
+                0
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "offset": [
+                0,
+                12
+              ]
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                0.0006,
+                0
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "circles",
+      "type": "circle",
+      "source": "geojson",
+      "paint": {
+        "circle-radius": 6,
+        "circle-color": "#ff0000",
+        "circle-translate": [
+          "get",
+          "offset"
+        ]
+      }
+    }
+  ]
+}

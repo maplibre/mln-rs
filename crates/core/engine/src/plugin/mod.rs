@@ -16,6 +16,10 @@ pub(crate) use extension::{build_member_plugin, build_router_plugin};
 pub use layer::build_layer_type;
 pub(crate) use projection::register_projection_plugin;
 
+/// How many textures a plugin's program can sample: fewer than the
+/// engine's programs, which have room for the feature rows' texture.
+pub const PLUGIN_MAX_TEXTURES: usize = mln_plugin::MAX_TEXTURES;
+
 /// Borrows an engine [`View`](crate::camera::View) as an [`mln_plugin::View`]
 /// for the duration of `f` (useful in plugin unit tests).
 pub fn with_view<R>(view: &crate::camera::View, f: impl FnOnce(mln_plugin::View<'_>) -> R) -> R {

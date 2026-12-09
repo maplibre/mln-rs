@@ -18,11 +18,7 @@ uniform_block! {
         pub opacity_t: f32,
         pub pattern_from_t: f32,
         pub pattern_to_t: f32,
-        /// Where `FillExtrusionPulledShader` finds a vertex's paint values in
-        /// the buffer it reads them from, in words, six bits each from the
-        /// lowest: how many a vertex takes, then the offset in them of its
-        /// base, its height, its color and its opacity.
-        pub paint_layout: u32,
+        pub translate_t: f32,
         pub pad1: f32,
         pub pad2: [f32; 2],
     }

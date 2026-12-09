@@ -228,6 +228,9 @@ pub(crate) struct SourceInfo {
     /// only the GPU reads (`RasterImage::Bitmap`).
     pub(crate) raster_pixels: bool,
     pub(crate) feature_state: SourceFeatureState,
+    /// Whether a tile showed contents since the frames found none of the
+    /// tiles' buckets still mixing a transition (`step_transitions`).
+    pub(crate) transitions_pending: bool,
 }
 
 impl SourceInfo {
@@ -244,6 +247,7 @@ impl SourceInfo {
             synchronous: false,
             raster_pixels: false,
             feature_state: SourceFeatureState::new(),
+            transitions_pending: false,
         }
     }
 

@@ -1,7 +1,37 @@
 //! The MSL of the symbols' programs.
 
 use mln_engine::draw::ground::msl::ground_visibility;
+use mln_engine::draw::rows::msl::feature_rows;
 use mln_gfx::shaders::source::MslSource;
+
+/// The row's layout, which a draw bakes into its pipeline: how many quads a
+/// row has, and where each property's values are in it (`ROW_<NAME>`), or
+/// `NOT_IN_ROW` where the property takes the layer's value. The draw's key
+/// sets those of its layout (`layer::SymbolType::row_layout_defines`).
+macro_rules! row_constants {
+    () => {
+        r"
+#ifndef ROW_QUADS
+#define ROW_QUADS 1u
+#endif
+#ifndef ROW_FILLCOLOR
+#define ROW_FILLCOLOR 0xffffffffu
+#endif
+#ifndef ROW_HALOCOLOR
+#define ROW_HALOCOLOR 0xffffffffu
+#endif
+#ifndef ROW_OPACITY
+#define ROW_OPACITY 0xffffffffu
+#endif
+#ifndef ROW_HALOWIDTH
+#define ROW_HALOWIDTH 0xffffffffu
+#endif
+#ifndef ROW_HALOBLUR
+#define ROW_HALOBLUR 0xffffffffu
+#endif
+"
+    };
+}
 
 /// `unpack_opacity`, a symbol's fade opacity from its packed attribute.
 macro_rules! unpack_opacity {
@@ -14,13 +44,19 @@ float2 unpack_opacity(const float packedOpacity) {
     };
 }
 
-pub(crate) const SYMBOL_ICON: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
-        unpack_opacity!(),
-        ground_visibility!(),
-        r"
+/// The icons' program's source, which reads the rows as `$rows` does.
+macro_rules! icon_source {
+    ($rows:tt) => {
+        MslSource {
+            vertex_main_function: r"vertexMain",
+            fragment_main_function: r"fragmentMain",
+            source: concat!(
+                unpack_opacity!(),
+                ground_visibility!(),
+                "\n",
+                feature_rows!($rows),
+                row_constants!(),
+                r"
 
 #define c_offscreen_degenerate_triangle_location -2.0
 
@@ -31,13 +67,8 @@ struct FragmentStage {
     float2 tex;
     float2 tex_origin [[flat]];
 
-#if defined(HAS_UNIFORM_u_opacity)
-    // We only need to pass `fade_opacity` separately if opacity is a
-    // uniform, otherwise it's multiplied into fragment opacity, below.
+    // The fade opacity, times the opacity where the draw reads rows.
     half fade_opacity;
-#else
-    half opacity;
-#endif
 };
 
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
@@ -57,15 +88,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const float fade_change = raw_fade_opacity[1] > 0.5 ? paintParams.symbol_fade_change : -paintParams.symbol_fade_change;
     const float fade_opacity = max(0.0, min(ground_visible, raw_fade_opacity[0] + fade_change));
 
-#if defined(HAS_UNIFORM_u_opacity)
-    const half fo = half(fade_opacity);
-#else
-    const half fo = half(unpack_mix_float(vertx.opacity, drawable.opacity_t) * fade_opacity);
-#endif
-
     // This will check to see if the opacity is zero and push the triangle offscreen if it is
     // so the GPU will cull the vertex and never send it to the fragment shader
-    if (fo == 0.0) {
+    if (half(fade_opacity) == 0.0) {
         return {
             .position     = float4(c_offscreen_degenerate_triangle_location,
                                    c_offscreen_degenerate_triangle_location,
@@ -110,6 +135,21 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
             };
         }
     }
+    // The row is read only for a quad that the tests above keep.
+#if defined(FEATURE_ROWS)
+    const Row row = load_row(FEATURE_ROWS_ARG, vertx.feature, ROW_QUADS);
+    const float layer_opacity = drawable.is_text_prop ? props.text_opacity : props.icon_opacity;
+    const half fo = half(paint_float(FEATURE_ROWS_ARG, layer_opacity, row, ROW_OPACITY, drawable.opacity_t) * fade_opacity);
+    if (fo == 0.0) {
+        return {
+            .position     = float4(c_offscreen_degenerate_triangle_location,
+                                   c_offscreen_degenerate_triangle_location,
+                                   c_offscreen_degenerate_triangle_location, 1.0),
+        };
+    }
+#else
+    const half fo = half(fade_opacity);
+#endif
     const float camera_to_anchor_distance = projectedPoint.w;
     // See comments in symbol_sdf.vertex
     const float distance_ratio = drawable.pitch_with_map ?
@@ -175,36 +215,45 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .position     = position,
         .tex          = (a_tex - tex_origin) / drawable.texsize,
         .tex_origin   = tex_origin / drawable.texsize,
-#if defined(HAS_UNIFORM_u_opacity)
         .fade_opacity = fo,
-#else
-        .opacity      = fo,
-#endif
     };
 }
 
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
-#if defined(HAS_UNIFORM_u_opacity)
+#if defined(FEATURE_ROWS)
+    const float opacity = in.fade_opacity; // fade_opacity is baked in for this case
+#else
     device const SymbolDrawableUBO& drawable = drawableVector[uboIndex];
     const float opacity = (drawable.is_text_prop ? props.text_opacity : props.icon_opacity) * in.fade_opacity;
-#else
-    const float opacity = in.opacity; // fade_opacity is baked in for this case
 #endif
 
     return half4(texture.sample(texture_sampler, atlas_pos(in.tex_origin, in.tex)) * opacity);
 }
 "
-    ),
-    fast_math: true,
-};
+            ),
+            fast_math: true,
+        }
+    };
+}
 
-pub(crate) const SYMBOL_SDF: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
-        unpack_opacity!(),
-        ground_visibility!(),
-        r"
+pub(crate) const SYMBOL_ICON: MslSource = icon_source!(texture);
+
+pub(crate) const SYMBOL_ICON_ROW_BUFFER: MslSource = icon_source!(buffer);
+
+/// The source of the program of text and SDF icons, which reads the rows
+/// as `$rows` does.
+macro_rules! sdf_source {
+    ($rows:tt) => {
+        MslSource {
+            vertex_main_function: r"vertexMain",
+            fragment_main_function: r"fragmentMain",
+            source: concat!(
+                unpack_opacity!(),
+                ground_visibility!(),
+                "\n",
+                feature_rows!($rows),
+                row_constants!(),
+                r"
 
 #define c_offscreen_degenerate_triangle_location -2.0
 
@@ -213,11 +262,9 @@ pub(crate) const SYMBOL_SDF: MslSource = MslSource {
 struct FragmentStage {
     float4 position [[position, invariant]];
 
-#if !defined(HAS_UNIFORM_u_fill_color)
-    half4 fill_color;
-#endif
-#if !defined(HAS_UNIFORM_u_halo_color)
-    half4 halo_color;
+#if defined(PER_FEATURE_COLOR)
+    // The halo's color, or the fill's: the same at each corner of the quad.
+    half4 color [[flat]];
 #endif
 
     // The texture coordinate relative to the quad's atlas origin, which
@@ -231,7 +278,7 @@ struct FragmentStage {
     // Whether the quad is a halo's: the first instance's, where the draw
     // draws halos, and the fill's otherwise.
     bool is_halo [[flat]];
-    // The fade opacity, times the opacity when it's per vertex.
+    // The fade opacity, times the opacity where the draw reads rows.
     half fade_opacity;
 
 };
@@ -252,16 +299,10 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uin
     const float2 fade_opacity = unpack_opacity(vertx.fade_opacity);
     const float fade_change = (fade_opacity[1] > 0.5) ? paintParams.symbol_fade_change : -paintParams.symbol_fade_change;
     const half fo = half(max(0.0, min(ground_visible, fade_opacity[0] + fade_change)));
-#if defined(HAS_UNIFORM_u_opacity)
-    const half visibility = fo;
-#else
-    const half opacity = half(unpack_mix_float(vertx.opacity, drawable.opacity_t));
-    const half visibility = min(fo, opacity);
-#endif
 
     // This will check to see if the opacity is zero and push the triangle offscreen if it is
     // so the GPU will cull the vertex and never send it to the fragment shader
-    if (visibility == 0.0) {
+    if (fo == 0.0) {
         return {
             .position     = float4(c_offscreen_degenerate_triangle_location,
                                    c_offscreen_degenerate_triangle_location,
@@ -305,6 +346,21 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uin
             };
         }
     }
+    // The row is read only for a quad that the tests above keep.
+#if defined(FEATURE_ROWS)
+    const Row row = load_row(FEATURE_ROWS_ARG, vertx.feature, ROW_QUADS);
+    const float layer_opacity = drawable.is_text_prop ? props.text_opacity : props.icon_opacity;
+    const half opacity = half(paint_float(FEATURE_ROWS_ARG, layer_opacity, row, ROW_OPACITY, drawable.opacity_t));
+    if (opacity == 0.0) {
+        return {
+            .position     = float4(c_offscreen_degenerate_triangle_location,
+                                   c_offscreen_degenerate_triangle_location,
+                                   c_offscreen_degenerate_triangle_location, 1.0),
+        };
+    }
+#else
+    const uint row = 0;
+#endif
     const float camera_to_anchor_distance = projectedPoint.w;
     // If the label is pitched with the map, layout is done in pitched space,
     // which makes labels in the distance smaller relative to viewport space.
@@ -376,34 +432,32 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uin
     // A glyph's edge's gamma, scaled by clip w, and the inner edge of its
     // halo: the same over a quad but for the clip w, which interpolates
     // linearly.
-#if defined(HAS_UNIFORM_u_halo_width)
-    const float halo_width = drawable.is_text_prop ? props.text_halo_width : props.icon_halo_width;
-#else
-    const float halo_width = unpack_mix_float(vertx.halo_width, drawable.halo_width_t);
-#endif
-#if defined(HAS_UNIFORM_u_halo_blur)
-    const float halo_blur = drawable.is_text_prop ? props.text_halo_blur : props.icon_halo_blur;
-#else
-    const float halo_blur = unpack_mix_float(vertx.halo_blur, drawable.halo_blur_t);
-#endif
+    const float halo_width = paint_float(FEATURE_ROWS_ARG, drawable.is_text_prop ? props.text_halo_width : props.icon_halo_width,
+                                         row, ROW_HALOWIDTH, drawable.halo_width_t);
+    const float halo_blur = paint_float(FEATURE_ROWS_ARG, drawable.is_text_prop ? props.text_halo_blur : props.icon_halo_blur,
+                                        row, ROW_HALOBLUR, drawable.halo_blur_t);
     const float EDGE_GAMMA = 0.105 / DEVICE_PIXEL_RATIO;
     const bool is_halo = drawable.draws_halo && instance_id == 0;
     const float haloBlurGamma = is_halo ? halo_blur * 1.19 / SDF_PX : 0.0;
     const float gamma_scaled = (haloBlurGamma + EDGE_GAMMA) / (fontScale * drawable.gamma_scale) * position.w;
     const float halo_edge = (6.0 - halo_width / fontScale) / SDF_PX;
-#if defined(HAS_UNIFORM_u_opacity)
-    const half visible_opacity = fo;
-#else
+#if defined(FEATURE_ROWS)
     const half visible_opacity = fo * opacity;
+#else
+    const half visible_opacity = fo;
+#endif
+#if defined(PER_FEATURE_COLOR)
+    const float4 color = is_halo
+        ? paint_color(FEATURE_ROWS_ARG, drawable.is_text_prop ? props.text_halo_color : props.icon_halo_color,
+                      row, ROW_HALOCOLOR, drawable.halo_color_t)
+        : paint_color(FEATURE_ROWS_ARG, drawable.is_text_prop ? props.text_fill_color : props.icon_fill_color,
+                      row, ROW_FILLCOLOR, drawable.fill_color_t);
 #endif
 
     return {
         .position     = position,
-#if !defined(HAS_UNIFORM_u_fill_color)
-        .fill_color   = half4(unpack_mix_color(vertx.fill_color, drawable.fill_color_t)),
-#endif
-#if !defined(HAS_UNIFORM_u_halo_color)
-        .halo_color   = half4(unpack_mix_color(vertx.halo_color, drawable.halo_color_t)),
+#if defined(PER_FEATURE_COLOR)
+        .color        = half4(color),
 #endif
         .tex          = (a_tex - tex_origin) / drawable.texsize,
         .tex_origin   = tex_origin / drawable.texsize,
@@ -417,20 +471,18 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uin
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
     device const SymbolDrawableUBO& drawable = drawableVector[uboIndex];
 
-#if defined(HAS_UNIFORM_u_fill_color)
+#if defined(PER_FEATURE_COLOR)
+    // The vertex stage chose the halo's color or the fill's.
+    const half4 fill_color = in.color;
+    const half4 halo_color = in.color;
+#else
     const half4 fill_color = half4(drawable.is_text_prop ? props.text_fill_color : props.icon_fill_color);
-#else
-    const half4 fill_color = in.fill_color;
-#endif
-#if defined(HAS_UNIFORM_u_halo_color)
     const half4 halo_color = half4(drawable.is_text_prop ? props.text_halo_color : props.icon_halo_color);
-#else
-    const half4 halo_color = in.halo_color;
 #endif
-#if defined(HAS_UNIFORM_u_opacity)
-    const float opacity = (drawable.is_text_prop ? props.text_opacity : props.icon_opacity) * in.fade_opacity;
-#else
+#if defined(FEATURE_ROWS)
     const float opacity = in.fade_opacity;
+#else
+    const float opacity = (drawable.is_text_prop ? props.text_opacity : props.icon_opacity) * in.fade_opacity;
 #endif
 
     const float gammaScaled = in.gamma_scaled;
@@ -450,17 +502,30 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     return half4(color * (alpha * opacity));
 }
 "
-    ),
-    fast_math: true,
-};
+            ),
+            fast_math: true,
+        }
+    };
+}
 
-pub(crate) const SYMBOL_TEXT_AND_ICON: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
-        unpack_opacity!(),
-        ground_visibility!(),
-        r"
+pub(crate) const SYMBOL_SDF: MslSource = sdf_source!(texture);
+
+pub(crate) const SYMBOL_SDF_ROW_BUFFER: MslSource = sdf_source!(buffer);
+
+/// The source of the program of text with icons, which reads the rows as
+/// `$rows` does.
+macro_rules! text_and_icon_source {
+    ($rows:tt) => {
+        MslSource {
+            vertex_main_function: r"vertexMain",
+            fragment_main_function: r"fragmentMain",
+            source: concat!(
+                unpack_opacity!(),
+                ground_visibility!(),
+                "\n",
+                feature_rows!($rows),
+                row_constants!(),
+                r"
 
 #define c_offscreen_degenerate_triangle_location -2.0
 
@@ -472,11 +537,9 @@ pub(crate) const SYMBOL_TEXT_AND_ICON: MslSource = MslSource {
 struct FragmentStage {
     float4 position [[position, invariant]];
 
-#if !defined(HAS_UNIFORM_u_fill_color)
-    half4 fill_color;
-#endif
-#if !defined(HAS_UNIFORM_u_halo_color)
-    half4 halo_color;
+#if defined(PER_FEATURE_COLOR)
+    // The halo's color, or the fill's: the same at each corner of the quad.
+    half4 color [[flat]];
 #endif
 
     // The texture coordinate relative to the quad's atlas origin, which
@@ -491,7 +554,7 @@ struct FragmentStage {
     // Whether the quad is a halo's: the first instance's, where the draw
     // draws halos, and the fill's otherwise.
     bool is_halo [[flat]];
-    // The fade opacity, times the opacity when it's per vertex.
+    // The fade opacity, times the opacity where the draw reads rows.
     half fade_opacity;
     bool is_icon;
 };
@@ -512,16 +575,10 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uin
     const float2 fade_opacity = unpack_opacity(vertx.fade_opacity);
     const float fade_change = (fade_opacity[1] > 0.5) ? paintParams.symbol_fade_change : -paintParams.symbol_fade_change;
     const half fo = half(max(0.0, min(ground_visible, fade_opacity[0] + fade_change)));
-#if defined(HAS_UNIFORM_u_opacity)
-    const half visibility = fo;
-#else
-    const half opacity = half(unpack_mix_float(vertx.opacity, drawable.opacity_t));
-    const half visibility = min(fo, opacity);
-#endif
 
     // This will check to see if the opacity is zero and push the triangle offscreen if it is
     // so the GPU will cull the vertex and never send it to the fragment shader
-    if (visibility == 0.0) {
+    if (fo == 0.0) {
         return {
             .position     = float4(c_offscreen_degenerate_triangle_location,
                                    c_offscreen_degenerate_triangle_location,
@@ -565,6 +622,21 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uin
             };
         }
     }
+    // The row is read only for a quad that the tests above keep.
+#if defined(FEATURE_ROWS)
+    const Row row = load_row(FEATURE_ROWS_ARG, vertx.feature, ROW_QUADS);
+    const float layer_opacity = drawable.is_text_prop ? props.text_opacity : props.icon_opacity;
+    const half opacity = half(paint_float(FEATURE_ROWS_ARG, layer_opacity, row, ROW_OPACITY, drawable.opacity_t));
+    if (opacity == 0.0) {
+        return {
+            .position     = float4(c_offscreen_degenerate_triangle_location,
+                                   c_offscreen_degenerate_triangle_location,
+                                   c_offscreen_degenerate_triangle_location, 1.0),
+        };
+    }
+#else
+    const uint row = 0;
+#endif
     const float camera_to_anchor_distance = projectedPoint.w;
     // If the label is pitched with the map, layout is done in pitched space,
     // which makes labels in the distance smaller relative to viewport space.
@@ -639,34 +711,32 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uin
     // A glyph's edge's gamma, scaled by clip w, and the inner edge of its
     // halo: the same over a quad but for the clip w, which interpolates
     // linearly.
-#if defined(HAS_UNIFORM_u_halo_width)
-    const float halo_width = drawable.is_text_prop ? props.text_halo_width : props.icon_halo_width;
-#else
-    const float halo_width = unpack_mix_float(vertx.halo_width, drawable.halo_width_t);
-#endif
-#if defined(HAS_UNIFORM_u_halo_blur)
-    const float halo_blur = drawable.is_text_prop ? props.text_halo_blur : props.icon_halo_blur;
-#else
-    const float halo_blur = unpack_mix_float(vertx.halo_blur, drawable.halo_blur_t);
-#endif
+    const float halo_width = paint_float(FEATURE_ROWS_ARG, drawable.is_text_prop ? props.text_halo_width : props.icon_halo_width,
+                                         row, ROW_HALOWIDTH, drawable.halo_width_t);
+    const float halo_blur = paint_float(FEATURE_ROWS_ARG, drawable.is_text_prop ? props.text_halo_blur : props.icon_halo_blur,
+                                        row, ROW_HALOBLUR, drawable.halo_blur_t);
     const float EDGE_GAMMA = 0.105 / DEVICE_PIXEL_RATIO;
     const bool is_halo = drawable.draws_halo && instance_id == 0;
     const float haloBlurGamma = is_halo ? halo_blur * 1.19 / SDF_PX : 0.0;
     const float gamma_scaled = (haloBlurGamma + EDGE_GAMMA) / (fontScale * drawable.gamma_scale) * position.w;
     const float halo_edge = (6.0 - halo_width / fontScale) / SDF_PX;
-#if defined(HAS_UNIFORM_u_opacity)
-    const half visible_opacity = fo;
-#else
+#if defined(FEATURE_ROWS)
     const half visible_opacity = fo * opacity;
+#else
+    const half visible_opacity = fo;
+#endif
+#if defined(PER_FEATURE_COLOR)
+    const float4 color = is_halo
+        ? paint_color(FEATURE_ROWS_ARG, drawable.is_text_prop ? props.text_halo_color : props.icon_halo_color,
+                      row, ROW_HALOCOLOR, drawable.halo_color_t)
+        : paint_color(FEATURE_ROWS_ARG, drawable.is_text_prop ? props.text_fill_color : props.icon_fill_color,
+                      row, ROW_FILLCOLOR, drawable.fill_color_t);
 #endif
 
     return {
         .position     = position,
-#if !defined(HAS_UNIFORM_u_fill_color)
-        .fill_color   = half4(unpack_mix_color(vertx.fill_color, drawable.fill_color_t)),
-#endif
-#if !defined(HAS_UNIFORM_u_halo_color)
-        .halo_color   = half4(unpack_mix_color(vertx.halo_color, drawable.halo_color_t)),
+#if defined(PER_FEATURE_COLOR)
+        .color        = half4(color),
 #endif
         .tex          = (a_tex - tex_origin) / texsize,
         .tex_origin   = tex_origin / texsize,
@@ -681,20 +751,18 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uin
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
     device const SymbolDrawableUBO& drawable = drawableVector[uboIndex];
 
-#if defined(HAS_UNIFORM_u_fill_color)
+#if defined(PER_FEATURE_COLOR)
+    // The vertex stage chose the halo's color or the fill's.
+    const half4 fill_color = in.color;
+    const half4 halo_color = in.color;
+#else
     const half4 fill_color = half4(drawable.is_text_prop ? props.text_fill_color : props.icon_fill_color);
-#else
-    const half4 fill_color = in.fill_color;
-#endif
-#if defined(HAS_UNIFORM_u_halo_color)
     const half4 halo_color = half4(drawable.is_text_prop ? props.text_halo_color : props.icon_halo_color);
-#else
-    const half4 halo_color = in.halo_color;
 #endif
-#if defined(HAS_UNIFORM_u_opacity)
-    const half opacity = half(drawable.is_text_prop ? props.text_opacity : props.icon_opacity) * in.fade_opacity;
-#else
+#if defined(FEATURE_ROWS)
     const half opacity = in.fade_opacity;
+#else
+    const half opacity = half(drawable.is_text_prop ? props.text_opacity : props.icon_opacity) * in.fade_opacity;
 #endif
 
     const float2 pos = atlas_pos(in.tex_origin, in.tex);
@@ -720,6 +788,12 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     return half4(color * (alpha * opacity));
 }
 "
-    ),
-    fast_math: true,
-};
+            ),
+            fast_math: true,
+        }
+    };
+}
+
+pub(crate) const SYMBOL_TEXT_AND_ICON: MslSource = text_and_icon_source!(texture);
+
+pub(crate) const SYMBOL_TEXT_AND_ICON_ROW_BUFFER: MslSource = text_and_icon_source!(buffer);

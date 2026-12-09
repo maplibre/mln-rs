@@ -12,9 +12,15 @@
 //!
 //! The pulled walls draw four vertices a wall without vertex attributes. A
 //! vertex's index picks its wall and its corner of the quad, and the wall's
-//! outline vertex, the next one and its paint values come from the buffers
-//! that hold them for the roofs, bound as storage buffers.
+//! outline vertex and the next one come from the buffer that holds them for
+//! the roofs, bound as a storage buffer.
+//!
+//! Each vertex stage reads its paint values from the layer's block or its
+//! feature's row ([`mln_engine::draw::rows`]), and passes the fragment
+//! stage, flat, the pattern's places in the atlas where they vary by
+//! feature.
 
+use mln_engine::draw::rows::wgsl::feature_rows;
 use mln_gfx::shaders::source::WgslSource;
 
 use crate::layers::pattern::wgsl::pattern_pos;
@@ -25,10 +31,10 @@ struct FragmentInput {
     @location(0) lighting: vec4<f32>,
     @location(1) pos_a: vec2<f32>,
     @location(2) pos_b: vec2<f32>,
-#ifndef HAS_UNIFORM_u_pattern_from
+#ifdef ROW_PATTERN_FROM
     @location(3) @interpolate(flat) pattern_from: vec4<f32>,
 #endif
-#ifndef HAS_UNIFORM_u_pattern_to
+#ifdef ROW_PATTERN_TO
     @location(4) @interpolate(flat) pattern_to: vec4<f32>,
 #endif
 };
@@ -37,16 +43,15 @@ struct FragmentInput {
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let tileProps = tilePropsVector[globalIndex.value];
 
-#ifdef HAS_UNIFORM_u_pattern_from
-    let pattern_from = tileProps.pattern_from;
-#else
+#ifdef ROW_PATTERN_FROM
     let pattern_from = in.pattern_from;
-#endif
-
-#ifdef HAS_UNIFORM_u_pattern_to
-    let pattern_to = tileProps.pattern_to;
 #else
+    let pattern_from = tileProps.pattern_from;
+#endif
+#ifdef ROW_PATTERN_TO
     let pattern_to = in.pattern_to;
+#else
+    let pattern_to = tileProps.pattern_to;
 #endif
 
     let pattern_tl_a = pattern_from.xy;
@@ -156,6 +161,26 @@ fn shade(in_color: vec4<f32>, light: vec2<f32>, opacity: f32) -> vec4<f32> {
 }
 ";
 
+/// The row's layout, which a draw bakes into its pipeline: how many quads a
+/// row has, and where each property's values are in it (`ROW_<NAME>`), or
+/// `NOT_IN_ROW` where the property takes the layer's value. The draw's key
+/// sets those of its layout (`layer::row_layout_defines`).
+macro_rules! row_constants {
+    () => {
+        r"
+override ROW_QUADS: u32 = 1u;
+override ROW_BASE: u32 = 0xffffffffu;
+override ROW_HEIGHT: u32 = 0xffffffffu;
+override ROW_COLOR: u32 = 0xffffffffu;
+override ROW_OPACITY: u32 = 0xffffffffu;
+override ROW_PATTERN_FROM: u32 = 0xffffffffu;
+override ROW_PATTERN_TO: u32 = 0xffffffffu;
+override ROW_PATTERN_PIXEL_RATIO: u32 = 0xffffffffu;
+override ROW_TRANSLATE: u32 = 0xffffffffu;
+"
+    };
+}
+
 /// `light_at`, the light on a surface at a point of the tile.
 macro_rules! light_at {
     () => {
@@ -242,10 +267,12 @@ struct VertexOutput {
     @location(0) lighting: vec4<f32>,
     @location(1) pos_a: vec2<f32>,
     @location(2) pos_b: vec2<f32>,
-#ifndef HAS_UNIFORM_u_pattern_from
+    // The pattern's places in the atlas, where they vary by feature: the
+    // same at each of the extrusion's vertices.
+#ifdef ROW_PATTERN_FROM
     @location(3) @interpolate(flat) pattern_from: vec4<f32>,
 #endif
-#ifndef HAS_UNIFORM_u_pattern_to
+#ifdef ROW_PATTERN_TO
     @location(4) @interpolate(flat) pattern_to: vec4<f32>,
 #endif
 };
@@ -274,16 +301,16 @@ fn lighting_of(normal: vec3<f32>, light: vec3<f32>, t: f32, baseValue: f32, heig
     return lighting * opacity;
 }
 
-// Sets the output's pattern positions and data-driven patterns for the point
-// `patternPos` of the pattern's plane, with the from and to images' pixel
-// ratios `pixelRatios`.
+// Sets the output's pattern positions, and the patterns' places where they
+// vary by feature, for the point `patternPos` of the pattern's plane, with
+// the from and to images' pixel ratios `pixelRatios`.
 fn set_pattern(out: ptr<function, VertexOutput>, drawable: FillExtrusionDrawableUBO,
                patternFrom: vec4<f32>, patternTo: vec4<f32>, pixelRatios: vec2<f32>,
                patternPos: vec2<f32>) {
-#ifndef HAS_UNIFORM_u_pattern_from
+#ifdef ROW_PATTERN_FROM
     (*out).pattern_from = patternFrom;
 #endif
-#ifndef HAS_UNIFORM_u_pattern_to
+#ifdef ROW_PATTERN_TO
     (*out).pattern_to = patternTo;
 #endif
 
@@ -306,39 +333,70 @@ fn set_pattern(out: ptr<function, VertexOutput>, drawable: FillExtrusionDrawable
     };
 }
 
-/// The paint values a vertex shader starts from: `baseValue` and
-/// `heightValue`, of the attributes or the props.
+/// The paint values a vertex shader starts from: `row`, its feature's row,
+/// and `baseValue` and `heightValue`, of the row or the props, and
+/// `translation`, the feature's own translation in tile units where the draw
+/// reads it from the row (`ROW_TRANSLATE`), along the axes of the layer's
+/// `fill-extrusion-translate-anchor` (the projection's `translate_matrix`),
+/// and else none, which moves the extrusion but not its pattern. The row of
+/// the vertex's feature is in a word of its own, `in.feature`, where its
+/// bucket's vertices have one, and else in place of its edge distance,
+/// which only the patterns read.
 macro_rules! base_and_height {
     () => {
         r#"
-#ifndef HAS_UNIFORM_u_base
-    let baseValue = max(unpack_mix_float(in.base, drawable.base_t), 0.0);
+#ifdef FEATURE_ROWS
+#ifdef FEATURE_WORD
+    let row = load_row(in.feature, ROW_QUADS);
 #else
-    let baseValue = max(props.base, 0.0);
+    let row = load_row(in.decimals_ed.y, ROW_QUADS);
 #endif
-
-#ifndef HAS_UNIFORM_u_height
-    let heightValue = max(unpack_mix_float(in.height, drawable.height_t), 0.0);
 #else
-    let heightValue = max(props.height, 0.0);
+    let row = 0u;
+#endif
+    let baseValue = max(paint_float(props.base, row, ROW_BASE, drawable.base_t), 0.0);
+    let heightValue = max(paint_float(props.height, row, ROW_HEIGHT, drawable.height_t), 0.0);
+#ifdef ROW_TRANSLATE
+    // The feature's own translation, in pixels, to tile units.
+    let translate = row_quad(row, ROW_TRANSLATE);
+    let translate_matrix = projectionVector[globalIndex.value].translate_matrix;
+    let translation = mat2x2<f32>(translate_matrix.xy, translate_matrix.zw) *
+                      mix(translate.xy, translate.zw, drawable.translate_t);
+#else
+    let translation = vec2<f32>(0.0);
 #endif
 "#
     };
 }
 
-/// `opacity`, the extrusion's opacity times the props', of the attributes or
-/// the props. Returns `out` for an extrusion at 0, which draws nothing, so
-/// that it hides nothing behind it.
+/// `opacity`, the extrusion's opacity times the props', of the row or the
+/// props. Returns `out` for an extrusion at 0, which draws nothing, so that
+/// it hides nothing behind it.
 macro_rules! opacity {
     () => {
         r#"
-#ifndef HAS_UNIFORM_u_opacity
-    let opacity = clamp(unpack_mix_float(in.opacity, drawable.opacity_t), 0.0, 1.0) * props.opacity;
+#ifdef FEATURE_ROWS
+    let opacity = clamp(paint_float(1.0, row, ROW_OPACITY, drawable.opacity_t), 0.0, 1.0) * props.opacity;
     if (opacity <= 0.0) {
         return out;
     }
 #else
     let opacity = props.opacity;
+#endif
+"#
+    };
+}
+
+/// `color`, the extrusion's color, of the row or the props, or in the
+/// variants that color by elevation, its run of colors in the first two of
+/// the color's words.
+macro_rules! color {
+    () => {
+        r#"
+#ifdef ELEVATION_COLOR
+    let color = paint_quad(props.color, row, ROW_COLOR);
+#else
+    let color = paint_color(props.color, row, ROW_COLOR, drawable.color_t);
 #endif
 "#
     };
@@ -366,28 +424,18 @@ macro_rules! stand {
 }
 
 /// The pattern positions in the atlas and the images' pixel ratios, of the
-/// attributes or the tile props.
+/// row or the tile props. A feature's pattern has one image, whose place
+/// both the from and the to positions read, and a pixel ratio in the first
+/// of its two words, which mixing at 0 reads alone.
 macro_rules! patterns {
     () => {
         r#"
-#ifdef HAS_UNIFORM_u_pattern_from
-    let patternFrom = tilePropsVector[globalIndex.value].pattern_from;
-#else
-    let patternFrom = vec4<f32>(in.pattern_from);
-#endif
-
-#ifdef HAS_UNIFORM_u_pattern_to
-    let patternTo = tilePropsVector[globalIndex.value].pattern_to;
-#else
-    let patternTo = vec4<f32>(in.pattern_to);
-#endif
-
-#ifdef HAS_UNIFORM_u_pattern_pixel_ratio
-    let patternPixelRatios = vec2<f32>(tilePropsVector[globalIndex.value].pixel_ratio_from,
-                                       tilePropsVector[globalIndex.value].pixel_ratio_to);
-#else
-    let patternPixelRatios = vec2<f32>(in.pattern_pixel_ratio.x);
-#endif
+    let tileProps = tilePropsVector[globalIndex.value];
+    let patternFrom = paint_quad(tileProps.pattern_from, row, ROW_PATTERN_FROM);
+    let patternTo = paint_quad(tileProps.pattern_to, row, ROW_PATTERN_TO);
+    let patternPixelRatios = vec2<f32>(
+        paint_float(tileProps.pixel_ratio_from, row, ROW_PATTERN_PIXEL_RATIO, 0.0),
+        paint_float(tileProps.pixel_ratio_to, row, ROW_PATTERN_PIXEL_RATIO, 0.0));
 "#
     };
 }
@@ -409,16 +457,23 @@ fn wall_normal(bits: u32, own: vec2<f32>) -> vec2<f32> {
     };
 }
 
-/// A wall instance's two outline vertices, `p1` and `p2`, the corner's
-/// outline vertex `at`, `normal`, `t` and `z`. Returns `out` for an instance
-/// that ends a ring.
-macro_rules! wall {
+/// Returns `out` for a wall instance whose outline vertex ends a ring, which
+/// draws no wall, before the stage reads its paint values.
+macro_rules! discarded {
     () => {
         r#"
     if (glMod(f32(in.decimals_ed.x), 2.0) > 0.0) {
         return out;
     }
+"#
+    };
+}
 
+/// A wall instance's two outline vertices, `p1` and `p2`, the corner's
+/// outline vertex `at`, `normal`, `t` and `z`.
+macro_rules! wall {
+    () => {
+        r#"
     let p1 = vec2<f32>(in.outline_pos);
     let p2 = vec2<f32>(in.next_outline_pos);
     let edge = normalize(p2 - p1);
@@ -428,7 +483,7 @@ macro_rules! wall {
         0.0,
     );
 
-    let at = select(p2, p1, in.pos.x == 0);
+    let at = select(p2, p1, in.pos.x == 0) + translation;
     let t = f32(in.pos.y);
     let z = select(baseZ, heightZ, t > 0.0);
 
@@ -437,80 +492,146 @@ macro_rules! wall {
     };
 }
 
-/// The fill extrusion roofs.
-pub(crate) const FILL_EXTRUSION: WgslSource = WgslSource {
-    vertex: Some(concat!(
-        r#"
-"#,
-        plain_declarations!(),
-        r#"
+/// The roofs' vertex stage, which reads the rows as `$rows` does.
+macro_rules! roofs {
+    ($rows:tt) => {
+        concat!(
+            feature_rows!($rows),
+            row_constants!(),
+            plain_declarations!(),
+            r#"
 @vertex
 fn main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     let drawable = drawableVector[globalIndex.value];
 "#,
-        base_and_height!(),
-        opacity!(),
-        stand!(),
-        r#"
-    out.position = projectTileFor3D(vec2<f32>(in.pos), heightZ, projectionVector[globalIndex.value]);
-
-#ifdef ELEVATION_COLOR
-    let color = in.color;
-#else
-#ifndef HAS_UNIFORM_u_color
-    let color = unpack_mix_color(in.color, drawable.color_t);
-#else
-    let color = props.color;
-#endif
-#endif
-    let light = light_at(vec2<f32>(in.pos), projectionVector[globalIndex.value]);
+            base_and_height!(),
+            opacity!(),
+            stand!(),
+            r#"
+    out.position = projectTileFor3D(vec2<f32>(in.pos) + translation, heightZ, projectionVector[globalIndex.value]);
+"#,
+            color!(),
+            r#"
+    let light = light_at(vec2<f32>(in.pos) + translation, projectionVector[globalIndex.value]);
     set_color(&out, color, vec3<f32>(0.0, 0.0, 1.0), light, 1.0, baseValue, heightValue, opacity, heightValue, drawable.color_t);
     return out;
 }
 "#
-    )),
-    fragment: Some(FILL_EXTRUSION_FRAGMENT),
-    prelude: Some(PLAIN_PRELUDE),
-};
+        )
+    };
+}
 
-/// The instanced fill extrusion walls.
-pub(crate) const FILL_EXTRUSION_INSTANCED: WgslSource = WgslSource {
-    vertex: Some(concat!(
-        r#"
-"#,
-        plain_declarations!(),
-        wall_normal!(),
-        r#"
+/// The walls' vertex stage, instanced or with every input per vertex, which
+/// reads the rows as `$rows` does.
+macro_rules! walls {
+    ($rows:tt) => {
+        concat!(
+            feature_rows!($rows),
+            row_constants!(),
+            plain_declarations!(),
+            wall_normal!(),
+            r#"
 @vertex
 fn main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     let drawable = drawableVector[globalIndex.value];
 "#,
-        base_and_height!(),
-        opacity!(),
-        stand!(),
-        wall!(),
-        r#"
-
-#ifdef ELEVATION_COLOR
-    let color = in.color;
-#else
-#ifndef HAS_UNIFORM_u_color
-    let color = unpack_mix_color(in.color, drawable.color_t);
-#else
-    let color = props.color;
-#endif
-#endif
+            discarded!(),
+            base_and_height!(),
+            opacity!(),
+            stand!(),
+            wall!(),
+            color!(),
+            r#"
     let light = light_at(at, projectionVector[globalIndex.value]);
     set_color(&out, color, normal, light, t, baseValue, heightValue, opacity, z - ele, drawable.color_t);
     return out;
 }
 "#
-    )),
-    fragment: Some(FILL_EXTRUSION_FRAGMENT),
-    prelude: Some(PLAIN_PRELUDE),
-};
+        )
+    };
+}
+
+/// The pattern roofs' vertex stage, which reads the rows as `$rows` does.
+macro_rules! pattern_roofs {
+    ($rows:tt) => {
+        concat!(
+            pattern_pos!(),
+            feature_rows!($rows),
+            row_constants!(),
+            pattern_declarations!(),
+            r#"
+@vertex
+fn main(in: VertexInput) -> VertexOutput {
+    var out: VertexOutput;
+    let drawable = drawableVector[globalIndex.value];
+"#,
+            base_and_height!(),
+            opacity!(),
+            patterns!(),
+            stand!(),
+            r#"
+    out.position = projectTileFor3D(vec2<f32>(in.pos) + translation, heightZ, projectionVector[globalIndex.value]);
+
+    let light = light_at(vec2<f32>(in.pos) + translation, projectionVector[globalIndex.value]);
+    out.lighting = lighting_of(vec3<f32>(0.0, 0.0, 1.0), light, 1.0, baseValue, heightValue, opacity);
+    set_pattern(&out, drawable, patternFrom, patternTo, patternPixelRatios, vec2<f32>(in.pos));
+    return out;
+}
+"#
+        )
+    };
+}
+
+/// The pattern walls' vertex stage, as [`walls`].
+macro_rules! pattern_walls {
+    ($rows:tt) => {
+        concat!(
+            pattern_pos!(),
+            feature_rows!($rows),
+            row_constants!(),
+            pattern_declarations!(),
+            wall_normal!(),
+            r#"
+@vertex
+fn main(in: VertexInput) -> VertexOutput {
+    var out: VertexOutput;
+    let drawable = drawableVector[globalIndex.value];
+"#,
+            discarded!(),
+            base_and_height!(),
+            opacity!(),
+            patterns!(),
+            stand!(),
+            wall!(),
+            r#"
+    // The pattern runs along the outline: p1's side is at the next vertex's
+    // edge distance.
+    let edgedistance = f32(select(in.decimals_ed.y, in.next_decimals_ed.y, in.pos.x == 0));
+
+    out.lighting = lighting_of(normal, light_at(at, projectionVector[globalIndex.value]), t, baseValue, heightValue, opacity);
+    set_pattern(&out, drawable, patternFrom, patternTo, patternPixelRatios, vec2<f32>(edgedistance, z * drawable.height_factor));
+    return out;
+}
+"#
+        )
+    };
+}
+
+/// The fill extrusion roofs.
+pub(crate) const FILL_EXTRUSION: WgslSource =
+    WgslSource { vertex: Some(roofs!(texture)), fragment: Some(FILL_EXTRUSION_FRAGMENT), prelude: Some(PLAIN_PRELUDE) };
+
+pub(crate) const FILL_EXTRUSION_ROW_BUFFER: WgslSource =
+    WgslSource { vertex: Some(roofs!(buffer)), fragment: Some(FILL_EXTRUSION_FRAGMENT), prelude: Some(PLAIN_PRELUDE) };
+
+/// The instanced fill extrusion walls.
+pub(crate) const FILL_EXTRUSION_INSTANCED: WgslSource =
+    WgslSource { vertex: Some(walls!(texture)), fragment: Some(FILL_EXTRUSION_FRAGMENT), prelude: Some(PLAIN_PRELUDE) };
+
+pub(crate) const FILL_EXTRUSION_INSTANCED_ROW_BUFFER: WgslSource =
+    WgslSource { vertex: Some(walls!(buffer)), fragment: Some(FILL_EXTRUSION_FRAGMENT), prelude: Some(PLAIN_PRELUDE) };
 
 /// The pulled fill extrusion walls.
 pub(crate) const FILL_EXTRUSION_PULLED: WgslSource = WgslSource {
@@ -523,30 +644,31 @@ struct VertexInput {
     decimals_ed: vec2<u32>,
     next_outline_pos: vec2<i32>,
     next_decimals_ed: vec2<u32>,
-#ifndef HAS_UNIFORM_u_color
-    color: vec4<f32>,
-#endif
-#ifndef HAS_UNIFORM_u_base
-    base: vec2<f32>,
-#endif
-#ifndef HAS_UNIFORM_u_height
-    height: vec2<f32>,
-#endif
-#ifndef HAS_UNIFORM_u_opacity
-    opacity: vec2<f32>,
+#ifdef FEATURE_WORD
+    feature: u32,
 #endif
 #ifdef TERRAIN
     ground_height: f32,
 #endif
 };
+
+#ifdef FEATURE_WORD
+const VERTEX_WORDS: u32 = 3u;
+#else
+const VERTEX_WORDS: u32 = 2u;
+#endif
 "#,
+        feature_rows!(buffer),
+        row_constants!(),
         plain_declarations!(),
         wall_normal!(),
         r#"
-// `wallVertices` holds the bucket's vertices, two words each: the
-// position's x and y in the halves of the first, `decimals_ed`'s in those
-// of the second. Over terrain, `wallHeights` holds the height of the ground
-// under each of the bucket's vertices' polygon's centroid.
+// `wallVertices` holds the bucket's vertices, `VERTEX_WORDS` words each:
+// the position's x and y in the halves of the first, `decimals_ed`'s in
+// those of the second, and where the vertices have words of their rows, the
+// row of its feature in the third. Over
+// terrain, `wallHeights` holds the height of the ground under each of the
+// bucket's vertices' polygon's centroid.
 @vertex
 fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) instance_index: u32) -> VertexOutput {
     var out: VertexOutput;
@@ -556,11 +678,11 @@ fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) insta
     // first wall is its instance index (`RenderStaticData::pulled_quads_segments`).
     let wall = instance_index + vertex_index / 4u;
     let corner = vertex_index % 4u;
-    let vertex = 2u * wall;
+    let vertex = VERTEX_WORDS * wall;
     let pos = wallVertices[vertex];
     let decimals_ed = wallVertices[vertex + 1u];
-    let next_pos = wallVertices[vertex + 2u];
-    let next_decimals_ed = wallVertices[vertex + 3u];
+    let next_pos = wallVertices[vertex + VERTEX_WORDS];
+    let next_decimals_ed = wallVertices[vertex + VERTEX_WORDS + 1u];
 
     var in: VertexInput;
     in.pos = vec2<i32>(i32(corner < 2u), i32(corner & 1u));
@@ -568,46 +690,21 @@ fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) insta
     in.decimals_ed = vec2<u32>(decimals_ed & 0xffffu, decimals_ed >> 16u);
     in.next_outline_pos = vec2<i32>(i32(next_pos << 16u) >> 16u, i32(next_pos) >> 16u);
     in.next_decimals_ed = vec2<u32>(next_decimals_ed & 0xffffu, next_decimals_ed >> 16u);
+#ifdef FEATURE_WORD
+    // The wall's paint values are its outline vertex's feature's.
+    in.feature = wallVertices[vertex + 2u];
+#endif
 #ifdef TERRAIN
     in.ground_height = wallHeights[wall];
 #endif
-
-    // The wall's paint values are its outline vertex's.
-    let paint_layout = drawable.paint_layout;
-    let paint = wall * (paint_layout & 0x3fu);
-#ifndef HAS_UNIFORM_u_base
-    let base_at = paint + ((paint_layout >> 6u) & 0x3fu);
-    in.base = vec2<f32>(wallPaint[base_at], wallPaint[base_at + 1u]);
-#endif
-#ifndef HAS_UNIFORM_u_height
-    let height_at = paint + ((paint_layout >> 12u) & 0x3fu);
-    in.height = vec2<f32>(wallPaint[height_at], wallPaint[height_at + 1u]);
-#endif
-#ifndef HAS_UNIFORM_u_color
-    let color_at = paint + ((paint_layout >> 18u) & 0x3fu);
-    in.color = vec4<f32>(wallPaint[color_at], wallPaint[color_at + 1u],
-                         wallPaint[color_at + 2u], wallPaint[color_at + 3u]);
-#endif
-#ifndef HAS_UNIFORM_u_opacity
-    let opacity_at = paint + ((paint_layout >> 24u) & 0x3fu);
-    in.opacity = vec2<f32>(wallPaint[opacity_at], wallPaint[opacity_at + 1u]);
-#endif
 "#,
+        discarded!(),
         base_and_height!(),
         opacity!(),
         stand!(),
         wall!(),
+        color!(),
         r#"
-
-#ifdef ELEVATION_COLOR
-    let color = in.color;
-#else
-#ifndef HAS_UNIFORM_u_color
-    let color = unpack_mix_color(in.color, drawable.color_t);
-#else
-    let color = props.color;
-#endif
-#endif
     let light = light_at(at, projectionVector[globalIndex.value]);
     set_color(&out, color, normal, light, t, baseValue, heightValue, opacity, z - ele, drawable.color_t);
     return out;
@@ -620,65 +717,20 @@ fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) insta
 
 /// The fill extrusion pattern roofs.
 pub(crate) const FILL_EXTRUSION_PATTERN: WgslSource = WgslSource {
-    vertex: Some(concat!(
-        pattern_pos!(),
-        r#"
-"#,
-        pattern_declarations!(),
-        r#"
-@vertex
-fn main(in: VertexInput) -> VertexOutput {
-    var out: VertexOutput;
-    let drawable = drawableVector[globalIndex.value];
-"#,
-        base_and_height!(),
-        opacity!(),
-        patterns!(),
-        stand!(),
-        r#"
-    out.position = projectTileFor3D(vec2<f32>(in.pos), heightZ, projectionVector[globalIndex.value]);
-
-    let light = light_at(vec2<f32>(in.pos), projectionVector[globalIndex.value]);
-    out.lighting = lighting_of(vec3<f32>(0.0, 0.0, 1.0), light, 1.0, baseValue, heightValue, opacity);
-    set_pattern(&out, drawable, patternFrom, patternTo, patternPixelRatios, vec2<f32>(in.pos));
-    return out;
-}
-"#
-    )),
+    vertex: Some(pattern_roofs!(texture)),
     fragment: Some(FILL_EXTRUSION_PATTERN_FRAGMENT),
     prelude: None,
 };
+
+pub(crate) const FILL_EXTRUSION_PATTERN_ROW_BUFFER: WgslSource =
+    WgslSource { vertex: Some(pattern_roofs!(buffer)), fragment: Some(FILL_EXTRUSION_PATTERN_FRAGMENT), prelude: None };
 
 /// The instanced fill extrusion pattern walls.
 pub(crate) const FILL_EXTRUSION_PATTERN_INSTANCED: WgslSource = WgslSource {
-    vertex: Some(concat!(
-        pattern_pos!(),
-        r#"
-"#,
-        pattern_declarations!(),
-        wall_normal!(),
-        r#"
-@vertex
-fn main(in: VertexInput) -> VertexOutput {
-    var out: VertexOutput;
-    let drawable = drawableVector[globalIndex.value];
-"#,
-        base_and_height!(),
-        opacity!(),
-        patterns!(),
-        stand!(),
-        wall!(),
-        r#"
-    // The pattern runs along the outline: p1's side is at the next vertex's
-    // edge distance.
-    let edgedistance = f32(select(in.decimals_ed.y, in.next_decimals_ed.y, in.pos.x == 0));
-
-    out.lighting = lighting_of(normal, light_at(at, projectionVector[globalIndex.value]), t, baseValue, heightValue, opacity);
-    set_pattern(&out, drawable, patternFrom, patternTo, patternPixelRatios, vec2<f32>(edgedistance, z * drawable.height_factor));
-    return out;
-}
-"#
-    )),
+    vertex: Some(pattern_walls!(texture)),
     fragment: Some(FILL_EXTRUSION_PATTERN_FRAGMENT),
     prelude: None,
 };
+
+pub(crate) const FILL_EXTRUSION_PATTERN_INSTANCED_ROW_BUFFER: WgslSource =
+    WgslSource { vertex: Some(pattern_walls!(buffer)), fragment: Some(FILL_EXTRUSION_PATTERN_FRAGMENT), prelude: None };

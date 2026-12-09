@@ -32,7 +32,7 @@ pub struct FillPaintProperties<S: Stage = Transitionable> {
     pub fill_pattern: S::Of<Image>,
     #[property(default = 0.0_f32)]
     pub fill_rounded_corner_distance: S::Of<f32>,
-    #[property(default = [0.0_f32, 0.0_f32])]
+    #[property(data_driven, default = [0.0_f32, 0.0_f32])]
     pub fill_translate: S::Of<[f32; 2]>,
     #[property(default = TranslateAnchorType::Map)]
     pub fill_translate_anchor: S::Of<TranslateAnchorType>,

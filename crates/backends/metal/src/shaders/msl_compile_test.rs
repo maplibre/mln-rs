@@ -160,6 +160,7 @@ fn vertex_format(data_type: AttributeDataType) -> (MTLVertexFormat, usize) {
         AttributeDataType::Short4 => (MTLVertexFormat::Short4, 8),
         AttributeDataType::UShort2 => (MTLVertexFormat::UShort2, 4),
         AttributeDataType::UShort4 => (MTLVertexFormat::UShort4, 8),
+        AttributeDataType::UInt => (MTLVertexFormat::UInt, 4),
         AttributeDataType::Float => (MTLVertexFormat::Float, 4),
         AttributeDataType::Float2 => (MTLVertexFormat::Float2, 8),
         AttributeDataType::Float3 => (MTLVertexFormat::Float3, 12),

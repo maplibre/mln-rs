@@ -5,24 +5,31 @@
 // `TileMap` collects), the draw update copies just those attributes
 // (opacity, dynamic positions, binders) once for the draws of each buffer,
 // and replaces the triangle indices of the tile's draws.
+//
+// A draw reads the data-driven paint values from the rows of its buffer's
+// binders (`mln_engine::draw::rows`), the text's or the icons', which the
+// draws of the buffer share, as they share its vertices.
 
 use glam::dcamera::rh::proj::opengl::orthographic;
 use glam::{DMat4, DVec3};
 use mln_engine::camera::{Projection, ProjectionData};
 use mln_engine::draw::ground::FrameGround;
 use mln_engine::draw::projection::{TileTransform, tile_projection};
-use mln_engine::draw::{
-    Draw, DrawRange, Draws, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Passes, RenderTile, Resources, Uniforms,
-    VertexAttribute, VertexBinding, VertexBuffer,
+use mln_engine::draw::rows::{
+    FEATURE_ROWS_DEFINE, FeatureRowVertex, NOT_IN_ROW, bind_rows, reads_row_buffer, row_offset, row_quads,
 };
-use mln_engine::layer::binders::{PaintAttributes, PaintBinders as _};
+use mln_engine::draw::{
+    Draw, DrawRange, Draws, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Passes, RenderTile, Resources, Texture,
+    Uniforms, VertexAttribute, VertexBinding, VertexBuffer,
+};
+use mln_engine::layer::binders::{InterleavedVertexBuffer, PaintBinders as _};
 use mln_engine::layer::{
     BucketChanges, BucketGeometry, EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Layer, LayerValues,
     OnTerrain, PrepareCx, TileOrder, bucket_vertices, paint_vertices,
 };
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_gfx::projection_variant::ProjectionVariant;
-use mln_gfx::shaders::bindings::TextureSlot;
+use mln_gfx::shaders::bindings::{TextureSlot, VerticesBinding};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DrawMode};
 use mln_style::StyleValue as _;
@@ -51,6 +58,18 @@ use crate::layers::symbol::ubo::{SymbolDrawableUBO, SymbolEvaluatedPropsUBO};
 const GROUND_DEPTH_SLOT: TextureSlot = programs::SYMBOL_SDF.texture_slot("ground_depth");
 const TEXTURE_SLOT: TextureSlot = programs::SYMBOL_SDF.texture_slot("texture");
 const TEXTURE_ICON_SLOT: TextureSlot = programs::SYMBOL_TEXT_AND_ICON.texture_slot("texture_icon");
+const FEATURE_ROWS_SLOT: TextureSlot = programs::SYMBOL_SDF.texture_slot("feature_rows");
+const _: () = assert!(
+    programs::SYMBOL_ICON.texture_slot("feature_rows").index() == FEATURE_ROWS_SLOT.index()
+        && programs::SYMBOL_TEXT_AND_ICON.texture_slot("feature_rows").index() == FEATURE_ROWS_SLOT.index()
+);
+
+/// The id of the storage buffer of the rows.
+const FEATURE_ROWS_ID: VerticesBinding = programs::SYMBOL_SDF_ROW_BUFFER.vertices_binding("featureRows");
+const _: () = assert!(
+    programs::SYMBOL_ICON_ROW_BUFFER.vertices_binding("featureRows").index() == FEATURE_ROWS_ID.index()
+        && programs::SYMBOL_TEXT_AND_ICON_ROW_BUFFER.vertices_binding("featureRows").index() == FEATURE_ROWS_ID.index()
+);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SymbolType {
@@ -68,7 +87,109 @@ impl SymbolType {
             SymbolType::IconSDF => &state.sdf_icon,
         }
     }
+
+    /// The rows of the symbols of this type of a layer whose binders are
+    /// `paint_props`, and whether their values depend on feature state.
+    fn rows(self, paint_props: &PaintProperties) -> (&InterleavedVertexBuffer, bool) {
+        match self {
+            SymbolType::Text => {
+                let binders = &paint_props.text_binders;
+                (&binders.interleaved_vertex_buffer, binders.depends_on_feature_state())
+            }
+            SymbolType::IconRGBA | SymbolType::IconSDF => {
+                let binders = &paint_props.icon_binders;
+                (&binders.interleaved_vertex_buffer, binders.depends_on_feature_state())
+            }
+        }
+    }
+
+    /// Whether the draws of the symbols of this type of a layer whose
+    /// binders are `paint_props` read rows: whether the binders of a
+    /// property that the draws' program reads have values.
+    fn reads_rows(self, paint_props: &PaintProperties) -> bool {
+        match self {
+            SymbolType::Text | SymbolType::IconSDF => self.rows(paint_props).0.stride > 0,
+            // The icons' program reads only their opacity.
+            SymbolType::IconRGBA => {
+                let binders = &paint_props.icon_binders;
+                row_offset(&binders.icon_opacity, &binders.interleaved_vertex_buffer, false) != NOT_IN_ROW
+            }
+        }
+    }
+
+    /// The layout of a row of the symbols of this type of a layer whose
+    /// binders are `paint_props` and whose values are `evaluated`: its quads,
+    /// and where the values of the color, halo color, opacity, halo width and
+    /// halo blur are in it, or [`NOT_IN_ROW`] where they take the layer's.
+    fn row_layout(
+        self,
+        paint_props: &PaintProperties,
+        evaluated: &SymbolPaintProperties<PossiblyEvaluated>,
+    ) -> (u32, [u32; 5]) {
+        if self == SymbolType::Text {
+            let b = &paint_props.text_binders;
+            let rows = &b.interleaved_vertex_buffer;
+            (
+                row_quads(rows),
+                [
+                    row_offset(&b.text_color, rows, evaluated.text_color.is_constant()),
+                    row_offset(&b.text_halo_color, rows, evaluated.text_halo_color.is_constant()),
+                    row_offset(&b.text_opacity, rows, evaluated.text_opacity.is_constant()),
+                    row_offset(&b.text_halo_width, rows, evaluated.text_halo_width.is_constant()),
+                    row_offset(&b.text_halo_blur, rows, evaluated.text_halo_blur.is_constant()),
+                ],
+            )
+        } else {
+            let b = &paint_props.icon_binders;
+            let rows = &b.interleaved_vertex_buffer;
+            (
+                row_quads(rows),
+                [
+                    row_offset(&b.icon_color, rows, evaluated.icon_color.is_constant()),
+                    row_offset(&b.icon_halo_color, rows, evaluated.icon_halo_color.is_constant()),
+                    row_offset(&b.icon_opacity, rows, evaluated.icon_opacity.is_constant()),
+                    row_offset(&b.icon_halo_width, rows, evaluated.icon_halo_width.is_constant()),
+                    row_offset(&b.icon_halo_blur, rows, evaluated.icon_halo_blur.is_constant()),
+                ],
+            )
+        }
+    }
+
+    /// The defines that bake the [`row_layout`](Self::row_layout) of the
+    /// draws of the symbols of this type into their pipeline: `ROW_QUADS`,
+    /// and `ROW_<NAME>` of each property that varies by feature and that
+    /// their program reads. A property without one takes the layer's value.
+    /// Where the color or the halo color varies, [`PER_FEATURE_COLOR_DEFINE`]
+    /// too.
+    fn row_layout_defines(
+        self,
+        paint_props: &PaintProperties,
+        evaluated: &SymbolPaintProperties<PossiblyEvaluated>,
+    ) -> Vec<String> {
+        let (quads, offsets) = self.row_layout(paint_props, evaluated);
+        let varying: Vec<(&str, u32)> = ROW_PROPERTIES
+            .into_iter()
+            .zip(offsets)
+            // The icons' program reads only their opacity.
+            .filter(|&(name, offset)| offset != NOT_IN_ROW && (self != SymbolType::IconRGBA || name == "OPACITY"))
+            .collect();
+        let color = varying.iter().any(|&(name, _)| name == "FILLCOLOR" || name == "HALOCOLOR");
+        std::iter::once(format!("ROW_QUADS={quads}u"))
+            .chain(varying.into_iter().map(|(name, offset)| format!("ROW_{name}={offset}u")))
+            .chain(color.then(|| PER_FEATURE_COLOR_DEFINE.to_owned()))
+            .collect()
+    }
 }
+
+/// The define of a draw whose color or halo color varies by feature, which
+/// its vertex stage passes the fragment stage, rather than the fragment stage
+/// reading the layer's. The WGSL preprocessor tests only one define at a
+/// time, so the key carries the pair's.
+const PER_FEATURE_COLOR_DEFINE: &str = "PER_FEATURE_COLOR";
+
+/// The names of the paint properties of [`SymbolType::row_layout`]'s
+/// offsets, as the shaders' `row_constants` name them (`ROW_<NAME>`).
+const ROW_PROPERTIES: [&str; 5] = ["FILLCOLOR", "HALOCOLOR", "OPACITY", "HALOWIDTH", "HALOBLUR"];
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SymbolPropertyValues {
@@ -172,13 +293,13 @@ const FADE_OPACITY: &[VertexAttribute] =
 /// The size of a layout vertex.
 const LAYOUT_SIZE: u32 = size_of::<crate::layers::symbol::bucket::SymbolLayoutVertex>() as u32;
 
-/// The vertices a draw of a tile reads: of the bucket's paint values and
-/// layout vertices, and those that placement lays out, of the symbols'
-/// positions along lines or at variable anchors, of their opacities and of
-/// their heights.
+/// The vertices a draw of a tile reads: the bucket's layout vertices and,
+/// where the draw reads rows, the rows of their symbols, and those that
+/// placement lays out, of the symbols' positions along lines or at variable
+/// anchors, of their opacities and of their heights.
 #[derive(Default)]
 struct SymbolVertices {
-    paint: Option<VertexBinding>,
+    feature: Option<VertexBinding>,
     layout: Option<VertexBinding>,
     /// The heights: the layout vertices', or `elevation`'s.
     height: Option<VertexBinding>,
@@ -190,19 +311,19 @@ struct SymbolVertices {
 
 impl SymbolVertices {
     /// The vertices of `buffer`'s symbols, of the layer `layer_id`, through
-    /// `res`, with the uniforms of the paint properties the program reads
-    /// from them.
+    /// `res`, with the rows of their symbols where the draws read rows
+    /// (`reads_rows`).
     fn new(
         res: &mut Resources<'_>,
         geometry: &BucketGeometry,
         buffer: &Buffer,
         layer_id: &str,
-        is_text: bool,
-        paint_props: &PaintProperties,
-        evaluated: &SymbolPaintProperties<PossiblyEvaluated>,
-    ) -> (SymbolVertices, Uniforms) {
-        let paint = binder_attributes(res, geometry, is_text, paint_props, evaluated);
-        let mut vertices = SymbolVertices { paint: paint.vertices, ..SymbolVertices::default() };
+        reads_rows: bool,
+    ) -> SymbolVertices {
+        let mut vertices = SymbolVertices::default();
+        if reads_rows && let Some(feature_rows) = bucket_vertices(geometry, &buffer.feature_rows) {
+            vertices.feature = Some(VertexBinding::of::<FeatureRowVertex>(&feature_rows));
+        }
         if let Some(layout_data) = bucket_vertices(geometry, &buffer.attribute_data) {
             vertices.layout = Some(VertexBinding::new(&layout_data, LAYOUT_SIZE, LAYOUT));
             vertices.height = Some(VertexBinding::new(&layout_data, LAYOUT_SIZE, HEIGHT_OFFSET));
@@ -210,12 +331,12 @@ impl SymbolVertices {
         vertices.set_projected_pos(res, buffer, layer_id);
         vertices.set_fade_opacity(res, buffer);
         vertices.set_elevation(res, geometry, buffer);
-        (vertices, paint.uniforms)
+        vertices
     }
 
     /// What the draws bind of the vertices.
     fn bindings(&self) -> impl Iterator<Item = &VertexBinding> {
-        [&self.paint, &self.layout, &self.height, &self.projected, &self.opacity].into_iter().flatten()
+        [&self.feature, &self.layout, &self.height, &self.projected, &self.opacity].into_iter().flatten()
     }
 
     /// Sets the symbols' heights to the heights placement gave them over the
@@ -266,11 +387,15 @@ impl SymbolVertices {
 
 /// What the draws of one of a tile's bucket's buffers share, however many
 /// segments they draw apart: the vertices they read, which a refresh copies
-/// what placement changed into once for all of them, the indices of their
-/// triangles, and the paint properties their program reads from uniforms.
+/// what placement changed into once for all of them, the rows of their
+/// symbols, and the indices of their triangles.
 struct SharedVertices {
     vertices: SymbolVertices,
-    uniforms: Uniforms,
+    /// Whether the draws read the rows of the buffer's binders.
+    reads_rows: bool,
+    /// The rows the draws read, once a draw has bound them since they last
+    /// changed.
+    rows: Option<SharedRows>,
     /// The indices of the triangles of the icons that don't turn with the
     /// map, or of the text, and of the icons that do, in the triangles'
     /// order since they last changed it, once a draw needs them.
@@ -282,14 +407,7 @@ struct SharedVertices {
 
 impl SharedVertices {
     /// Copies `changes` of the bucket's `buffer` into the vertices.
-    fn refresh(
-        &mut self,
-        res: &mut Resources<'_>,
-        cx: &RefreshCx<'_>,
-        buffer: &Buffer,
-        is_text: bool,
-        changes: BucketChanges,
-    ) {
+    fn refresh(&mut self, res: &mut Resources<'_>, cx: &RefreshCx<'_>, buffer: &Buffer, changes: BucketChanges) {
         let vertices = &mut self.vertices;
         let mut rebound = false;
         if changes.dynamic {
@@ -299,16 +417,50 @@ impl SharedVertices {
             rebound |= vertices.set_fade_opacity(res, buffer);
             rebound |= vertices.set_elevation(res, cx.geometry, buffer);
         }
-        if changes.paint
-            && let Some(paint_props) = cx.bucket.paint_properties.get(cx.layer_id)
-            && let Some(paint) = binder_attributes(res, cx.geometry, is_text, paint_props, cx.evaluated).vertices
-        {
-            vertices.paint = Some(paint);
+        // Each draw binds the rows again, as their values changed.
+        if changes.paint && self.reads_rows {
+            self.rows = None;
             rebound = true;
         }
         if rebound {
             self.revision = self.revision.wrapping_add(1);
         }
+    }
+
+    /// Makes the rows of the symbols of type `kind` of the layer whose
+    /// binders are `paint_props`, in a bucket of `geometry`, what `mesh`
+    /// reads: those that the draws share, or, where no draw has bound them
+    /// since they changed, the rows as they are now, which the draws then
+    /// share.
+    fn bind_rows(
+        &mut self,
+        res: &mut Resources<'_>,
+        mesh: &Mesh,
+        geometry: &BucketGeometry,
+        kind: SymbolType,
+        paint_props: &PaintProperties,
+    ) {
+        if !self.reads_rows {
+            return;
+        }
+        if let Some(rows) = &self.rows {
+            match rows {
+                SharedRows::Buffer(buffer) => mesh.read_as_storage(res, FEATURE_ROWS_ID, buffer.clone()),
+                SharedRows::Texture(texture) => mesh.set_texture(res, FEATURE_ROWS_SLOT, texture.as_ref()),
+            }
+            return;
+        }
+        let (rows, depends_on_feature_state) = kind.rows(paint_props);
+        self.rows = Some(if reads_row_buffer(res.caps()) {
+            let buffer = paint_vertices(res, geometry, rows, depends_on_feature_state);
+            mesh.read_as_storage(res, FEATURE_ROWS_ID, buffer.clone());
+            SharedRows::Buffer(buffer)
+        } else {
+            // The draws share the texture, which this writes again where
+            // `mesh` has it.
+            bind_rows(res, mesh, geometry, rows, depends_on_feature_state, FEATURE_ROWS_ID, FEATURE_ROWS_SLOT);
+            SharedRows::Texture(mesh.texture(res, FEATURE_ROWS_SLOT).cloned())
+        });
     }
 
     /// The indices of the triangles of `buffer` that turn with the map or
@@ -317,6 +469,13 @@ impl SharedVertices {
         let indexes = &mut self.indexes[usize::from(map_aligned)];
         indexes.get_or_insert_with(|| res.indexes(&buffer.triangles(map_aligned).indexes)).clone()
     }
+}
+
+/// The rows that the draws of one of a tile's bucket's buffers read: as a
+/// storage buffer, or a texture.
+enum SharedRows {
+    Buffer(Option<VertexBuffer>),
+    Texture(Option<Texture>),
 }
 
 /// Puts a copy of `vertices`, which placement updates, into `placed`, the
@@ -334,27 +493,6 @@ fn place<V: bytemuck::Pod>(
     let buffer = res.dynamic_vertices(vertices);
     *placed = Some(buffer.clone());
     Some(buffer)
-}
-
-/// The attributes of the data-driven paint properties.
-fn binder_attributes(
-    res: &mut Resources<'_>,
-    geometry: &BucketGeometry,
-    is_text: bool,
-    paint_props: &PaintProperties,
-    evaluated: &SymbolPaintProperties<PossiblyEvaluated>,
-) -> PaintAttributes {
-    if is_text {
-        let binders = &paint_props.text_binders;
-        let buffer = &binders.interleaved_vertex_buffer;
-        let shared = paint_vertices(res, geometry, buffer, binders.depends_on_feature_state());
-        binders.paint(evaluated, shared.as_ref())
-    } else {
-        let binders = &paint_props.icon_binders;
-        let buffer = &binders.interleaved_vertex_buffer;
-        let shared = paint_vertices(res, geometry, buffer, binders.depends_on_feature_state());
-        binders.paint(evaluated, shared.as_ref())
-    }
 }
 
 /// A draw the layer keeps of a tile: the halo or the fill of the text or the
@@ -394,12 +532,11 @@ fn texture_size(res: &Resources<'_>, mesh: &Mesh, slot: TextureSlot) -> [f32; 2]
     })
 }
 
-/// The tile bucket, layer paint values and dirty flags for refreshing draws.
+/// The tile bucket, layer and dirty flags for refreshing draws.
 struct RefreshCx<'a> {
     geometry: &'a BucketGeometry,
     bucket: &'a SymbolBucket,
     layer_id: &'a str,
-    evaluated: &'a SymbolPaintProperties<PossiblyEvaluated>,
     refresh: BucketChanges,
 }
 
@@ -447,7 +584,7 @@ impl SymbolTile {
             [SymbolType::Text, SymbolType::IconRGBA, SymbolType::IconSDF].into_iter().zip(&mut self.shared)
         {
             if let Some(shared) = shared.as_mut().filter(|_| changes[kind as usize].any()) {
-                shared.refresh(res, cx, kind.buffer(state), kind == SymbolType::Text, changes[kind as usize]);
+                shared.refresh(res, cx, kind.buffer(state), changes[kind as usize]);
             }
         }
 
@@ -459,6 +596,9 @@ impl SymbolTile {
             };
             if draw.bound != shared.revision {
                 draw.mesh.set_vertices(res, shared.vertices.bindings());
+                if let Some(paint_props) = cx.bucket.paint_properties.get(cx.layer_id) {
+                    shared.bind_rows(res, &draw.mesh, cx.geometry, kind, paint_props);
+                }
                 draw.bound = shared.revision;
             }
             let buffer = kind.buffer(state);
@@ -598,24 +738,25 @@ impl RenderSymbolLayer {
         let size_binder = if is_text { &bucket.text_size_binder } else { &bucket.icon_size_binder };
         let size = size_binder.evaluate_for_zoom(state.zoom());
 
-        let (fill_color_t, halo_color_t, opacity_t, halo_width_t, halo_blur_t) = if is_text {
+        // Each property's interpolation.
+        let [fill_color_t, halo_color_t, opacity_t, halo_width_t, halo_blur_t] = if is_text {
             let b = &paint_properties.text_binders;
-            (
+            [
                 b.text_color.interpolation_factor(zoom),
                 b.text_halo_color.interpolation_factor(zoom),
                 b.text_opacity.interpolation_factor(zoom),
                 b.text_halo_width.interpolation_factor(zoom),
                 b.text_halo_blur.interpolation_factor(zoom),
-            )
+            ]
         } else {
             let b = &paint_properties.icon_binders;
-            (
+            [
                 b.icon_color.interpolation_factor(zoom),
                 b.icon_halo_color.interpolation_factor(zoom),
                 b.icon_opacity.interpolation_factor(zoom),
                 b.icon_halo_width.interpolation_factor(zoom),
                 b.icon_halo_blur.interpolation_factor(zoom),
-            )
+            ]
         };
 
         let drawable = SymbolDrawableUBO {
@@ -830,11 +971,9 @@ impl Layer for RenderSymbolLayer {
                 continue;
             }
 
-            let evaluated = &render_data.layer.paint;
-
             // A tile the layer keeps draws of refreshes them.
             if let Some(cached) = entry.value.as_mut().filter(|cached| !cached.draws.is_empty()) {
-                let refresh_cx = RefreshCx { geometry: render_data.geometry(), bucket, layer_id, evaluated, refresh };
+                let refresh_cx = RefreshCx { geometry: render_data.geometry(), bucket, layer_id, refresh };
                 cached.refresh(&mut cx.res, &refresh_cx);
                 continue;
             }
@@ -964,14 +1103,22 @@ impl Layer for RenderSymbolLayer {
             let icon_fill = evaluated.icon_color.constant_or(&Color::black()).alpha() > 0.0;
 
             // The program, and whether it draws the halos and the fills.
+            let reads_rows = group.kind.reads_rows(bucket_paint_properties);
+            let row_buffer = reads_rows && reads_row_buffer(cx.res.caps());
             let (program, halo, fill) = if is_text {
-                let program =
-                    if bucket.icons_in_text { &programs::SYMBOL_TEXT_AND_ICON } else { &programs::SYMBOL_SDF };
+                let program = match (bucket.icons_in_text, row_buffer) {
+                    (true, true) => &programs::SYMBOL_TEXT_AND_ICON_ROW_BUFFER,
+                    (true, false) => &programs::SYMBOL_TEXT_AND_ICON,
+                    (false, true) => &programs::SYMBOL_SDF_ROW_BUFFER,
+                    (false, false) => &programs::SYMBOL_SDF,
+                };
                 (program, text_halo, text_fill)
             } else if sdf_icons {
-                (&programs::SYMBOL_SDF, icon_halo, icon_fill)
+                let program = if row_buffer { &programs::SYMBOL_SDF_ROW_BUFFER } else { &programs::SYMBOL_SDF };
+                (program, icon_halo, icon_fill)
             } else {
-                (&programs::SYMBOL_ICON, false, true)
+                let program = if row_buffer { &programs::SYMBOL_ICON_ROW_BUFFER } else { &programs::SYMBOL_ICON };
+                (program, false, true)
             };
             if !halo && !fill {
                 continue;
@@ -981,16 +1128,8 @@ impl Layer for RenderSymbolLayer {
             };
             let SymbolTile { draws, shared } = entry.value.get_or_insert_with(SymbolTile::default);
             let shared = shared[group.kind as usize].get_or_insert_with(|| {
-                let (vertices, uniforms) = SymbolVertices::new(
-                    &mut cx.res,
-                    render_data.geometry(),
-                    buffer,
-                    layer_id,
-                    is_text,
-                    bucket_paint_properties,
-                    evaluated,
-                );
-                SharedVertices { vertices, uniforms, indexes: [None, None], revision: 0 }
+                let vertices = SymbolVertices::new(&mut cx.res, render_data.geometry(), buffer, layer_id, reads_rows);
+                SharedVertices { vertices, reads_rows, rows: None, indexes: [None, None], revision: 0 }
             });
 
             // The draws of a tile share the atlases' textures.
@@ -1044,7 +1183,13 @@ impl Layer for RenderSymbolLayer {
                     segment: group.segment,
                 };
                 let res = &mut cx.res;
-                let shader = res.shader_key(program, shared.uniforms, symbol_projection_variant);
+                let mut shader = res.shader_key(program, Uniforms::default(), symbol_projection_variant);
+                if reads_rows {
+                    shader = shader.with_define(FEATURE_ROWS_DEFINE);
+                    for define in group.kind.row_layout_defines(bucket_paint_properties, evaluated) {
+                        shader = shader.with_define(&define);
+                    }
+                }
                 let textures = draw_atlases.textures(&shader);
                 let indexes = shared.indexes(res, buffer, group.map_aligned);
                 let mesh = res.mesh(MeshDesc {
@@ -1059,6 +1204,7 @@ impl Layer for RenderSymbolLayer {
                     ranges: data.ranges(segments),
                     textures,
                 });
+                shared.bind_rows(res, &mesh, render_data.geometry(), group.kind, bucket_paint_properties);
                 let atlases = draw_atlases.clone();
                 let bound = shared.revision;
                 draws.push(SymbolDraw { mesh, atlases, data, visible, bound, changes: BucketChanges::default() });

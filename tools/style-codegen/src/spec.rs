@@ -1,5 +1,11 @@
 use serde_json::{Map, Value, json};
 
+/// The paint properties that the spec keeps the same for every feature but
+/// mln-rs lets differ by feature, as an extension: each feature's values
+/// are a few more words of its row (`mln_engine::draw::rows`).
+pub(crate) const DATA_DRIVEN_EXTENSIONS: [&str; 4] =
+    ["circle-translate", "fill-extrusion-translate", "fill-translate", "line-translate"];
+
 /// One layout, paint, light or sky property: the spec entry plus its name.
 #[derive(Clone, Debug)]
 pub(crate) struct Property {
@@ -26,7 +32,11 @@ impl Property {
     }
 
     /// How the property is evaluated: `data-driven`, `cross-faded`, ....
+    /// The properties of [`DATA_DRIVEN_EXTENSIONS`] are `data-driven`.
     pub(crate) fn property_type(&self) -> Option<&str> {
+        if DATA_DRIVEN_EXTENSIONS.contains(&self.name.as_str()) {
+            return Some("data-driven");
+        }
         self.spec.get("property-type").and_then(Value::as_str)
     }
 

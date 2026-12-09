@@ -5,7 +5,7 @@
 //! ([`globe_extrude_scale`]), and the clip depth of 3D layers on OpenGL
 //! ([`zero_to_one_clip_z`]).
 
-use glam::{DMat4, DVec2, DVec3, Vec2};
+use glam::{DMat4, DVec2, DVec3, DVec4, Vec2};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_style::constants::EXTENT;
 use mln_style::hash::HashMap;
@@ -63,6 +63,7 @@ pub fn tile_projection(tile_id: &UnwrappedTileID, frame: &LayerFrame<'_>, transf
         let mut data = frame.view.projection_data_for_matrix(tile_id, &matrix);
         let translate = RenderTile::tile_unit_translation(tile_id, transform.translate, transform.anchor, frame.view);
         data.translate = DVec2::new(f64::from(translate[0]), f64::from(translate[1]));
+        data.translate_matrix = translate_matrix(tile_id, transform.anchor, frame.view);
         // A draw's depth range keeps the layers apart, so the shader's depth
         // offset stays 0.
         data
@@ -136,6 +137,7 @@ impl ProjectionData {
             translate: self.translate.as_vec2().to_array(),
             anchor: anchor.extend(anchor.dot(plane.truncate()) + plane.w).as_vec4().to_array(),
             anchor_angles: self.sphere_anchor_angles.as_vec4().to_array(),
+            translate_matrix: self.translate_matrix.as_vec4().to_array(),
         }
     }
 }
@@ -232,6 +234,16 @@ fn tile_matrix(
         0.0,
     );
     matrix * DMat4::from_translation(offset)
+}
+
+/// The 2x2 matrix, by columns, that takes a translation in pixels along the
+/// axes of `anchor` to the tile units of `tile_id` in `view`, as
+/// [`tile_matrix`] translates by a layer's.
+fn translate_matrix(tile_id: &UnwrappedTileID, anchor: TranslateAnchorType, view: &View) -> DVec4 {
+    let angle = if anchor == TranslateAnchorType::Viewport { -view.angle() } else { 0.0 };
+    let scale = f64::from(tile_id.pixels_to_tile_units(1.0, view.zoom() as f32));
+    let (sin, cos) = angle.sin_cos();
+    DVec4::new(cos, sin, -sin, cos) * scale
 }
 
 /// `m` as the column-major `f32`s that a block's matrix holds.

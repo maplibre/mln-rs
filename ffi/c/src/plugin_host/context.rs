@@ -379,6 +379,8 @@ pub(crate) fn projection_ubo_from_wire(ubo: WireProjectionUbo) -> ProjectionUBO 
         translate: ubo.translate,
         anchor: ubo.anchor,
         anchor_angles: ubo.anchor_angles,
+        // Plugin layers' features have no translation of their own.
+        translate_matrix: [0.0; 4],
     }
 }
 

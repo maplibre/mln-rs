@@ -1,8 +1,9 @@
 //! Shader program validation, creation, and lookup for the Plugin ABI.
 
+use mln_engine::plugin::PLUGIN_MAX_TEXTURES;
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::shaders::bindings::{
-    BlockBinding, BufferBinding, MAX_ATTRIBUTES, MAX_TEXTURES, UNIFORM_SLOTS, VERTICES_SLOTS, VerticesBinding,
+    BlockBinding, BufferBinding, MAX_ATTRIBUTES, UNIFORM_SLOTS, VERTICES_SLOTS, VerticesBinding,
 };
 use mln_gfx::shaders::block::{Block, Member, MemberType};
 use mln_gfx::shaders::program::{
@@ -484,9 +485,9 @@ fn validate_program(desc: ProgramDescJson) -> Result<ValidatedProgram, Error> {
     let attributes = validate_attributes(desc.attributes, &name, &mut seen_attrs)?;
     let instance_attributes = validate_attributes(desc.instance_attributes, &name, &mut seen_attrs)?;
 
-    if desc.textures.len() > MAX_TEXTURES {
+    if desc.textures.len() > PLUGIN_MAX_TEXTURES {
         return Err(Error::invalid_argument(format!(
-            "program '{name}' declares {} textures, exceeding maximum ({MAX_TEXTURES})",
+            "program '{name}' declares {} textures, exceeding maximum ({PLUGIN_MAX_TEXTURES})",
             desc.textures.len()
         )));
     }

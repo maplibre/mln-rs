@@ -1,15 +1,36 @@
 //! The WGSL of the heatmaps' programs.
 
+use mln_engine::draw::rows::wgsl::feature_rows;
 use mln_gfx::shaders::source::WgslSource;
 
-macro_rules! heatmap_vertex {
-    ($extrude:literal) => {
+/// The row's layout, which a draw bakes into its pipeline: how many quads a
+/// row has, and where each property's values are in it (`ROW_<NAME>`), or
+/// `NOT_IN_ROW` where the property takes the layer's value. The draw's key
+/// sets those of its layout (`layer::heatmap_rows`), which the stages
+/// test for whether the property varies by feature.
+macro_rules! row_constants {
+    () => {
+        r"
+override ROW_QUADS: u32 = 1u;
+override ROW_WEIGHT: u32 = 0xffffffffu;
+override ROW_RADIUS: u32 = 0xffffffffu;
+"
+    };
+}
+
+/// The kernels' vertex stage, which reads the rows as `$rows` does.
+macro_rules! vertex {
+    ($rows:tt, $extrude:literal) => {
         concat!(
+            feature_rows!($rows),
+            row_constants!(),
             r"
+
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
-#ifndef HAS_UNIFORM_u_weight
-    @location(0) weight: f32,
+#ifdef ROW_WEIGHT
+    // The kernel's weight: the same at each of its corners.
+    @location(0) @interpolate(flat) weight: f32,
 #endif
     @location(1) extrude: vec2<f32>,
 };
@@ -23,17 +44,17 @@ fn main(in: VertexInput) -> VertexOutput {
 
     let drawable = drawableVector[globalIndex.value];
 
-#ifdef HAS_UNIFORM_u_weight
-    let weight = props.weight;
+#ifdef ROW_INLINE
+    let row = Row(0u, drawable.inline_row, drawable.inline_row);
 #else
-    let weight = unpack_mix_float(in.weight, drawable.weight_t);
-#endif
-
-#ifdef HAS_UNIFORM_u_radius
-    let radius = props.radius;
+#ifdef FEATURE_ROWS
+    let row = load_row(in.feature, ROW_QUADS);
 #else
-    let radius = unpack_mix_float(in.radius, drawable.radius_t);
+    let row = 0u;
 #endif
+#endif
+    let weight = paint_float(props.weight, row, ROW_WEIGHT, drawable.weight_t);
+    let radius = paint_float(props.radius, row, ROW_RADIUS, drawable.radius_t);
 
     let pos = vec2<f32>(f32(in.pos.x), f32(in.pos.y));
 ",
@@ -61,22 +82,22 @@ fn main(in: VertexInput) -> VertexOutput {
 #else
     out.position = drawable.matrix * vec4<f32>(base + scaled_extrude, ele, 1.0);
 #endif
-#ifndef HAS_UNIFORM_u_weight
+#ifdef ROW_WEIGHT
     out.weight = weight;
 #endif
     out.extrude = extrude;
 
     return out;
 }
-",
+"
         )
     };
 }
 
-const HEATMAP_FRAGMENT: &str = r"
+const FRAGMENT: &str = r"
 struct FragmentInput {
-#ifndef HAS_UNIFORM_u_weight
-    @location(0) weight: f32,
+#ifdef ROW_WEIGHT
+    @location(0) @interpolate(flat) weight: f32,
 #endif
     @location(1) extrude: vec2<f32>,
 };
@@ -86,10 +107,10 @@ const GAUSS_COEF: f32 = 0.3989422804014327;
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let d = -0.5 * 3.0 * 3.0 * dot(in.extrude, in.extrude);
-#ifdef HAS_UNIFORM_u_weight
-    let weight = props.weight;
-#else
+#ifdef ROW_WEIGHT
     let weight = in.weight;
+#else
+    let weight = props.weight;
 #endif
     let val = weight * props.intensity * GAUSS_COEF * exp(d);
     return vec4<f32>(val, 1.0, 1.0, 1.0);
@@ -97,16 +118,32 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 ";
 
 pub(crate) const HEATMAP: WgslSource = WgslSource {
-    vertex: Some(heatmap_vertex!(
+    vertex: Some(vertex!(
+        texture,
         "    let unscaled_extrude = fma(vec2<f32>(f32(in.pos.x & 1), f32(in.pos.y & 1)), vec2<f32>(2.0, 2.0), vec2<f32>(-1.0, -1.0));"
     )),
-    fragment: Some(HEATMAP_FRAGMENT),
+    fragment: Some(FRAGMENT),
+    prelude: None,
+};
+
+pub(crate) const HEATMAP_ROW_BUFFER: WgslSource = WgslSource {
+    vertex: Some(vertex!(
+        buffer,
+        "    let unscaled_extrude = fma(vec2<f32>(f32(in.pos.x & 1), f32(in.pos.y & 1)), vec2<f32>(2.0, 2.0), vec2<f32>(-1.0, -1.0));"
+    )),
+    fragment: Some(FRAGMENT),
     prelude: None,
 };
 
 pub(crate) const HEATMAP_GRID: WgslSource = WgslSource {
-    vertex: Some(heatmap_vertex!("    let unscaled_extrude = in.extrude;")),
-    fragment: Some(HEATMAP_FRAGMENT),
+    vertex: Some(vertex!(texture, "    let unscaled_extrude = in.extrude;")),
+    fragment: Some(FRAGMENT),
+    prelude: None,
+};
+
+pub(crate) const HEATMAP_GRID_ROW_BUFFER: WgslSource = WgslSource {
+    vertex: Some(vertex!(buffer, "    let unscaled_extrude = in.extrude;")),
+    fragment: Some(FRAGMENT),
     prelude: None,
 };
 
