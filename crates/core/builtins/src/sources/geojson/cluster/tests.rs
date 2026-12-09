@@ -209,9 +209,11 @@ fn clusters_no_points() {
 #[test]
 fn abbreviates_counts_from_a_thousand() {
     assert_eq!(abbreviate(999), Value::Uint(999));
-    for (count, text) in [(1000, "1k"), (1249, "1.2k"), (1250, "1.3k"), (9999, "10k"), (12_345, "12k")] {
-        assert_eq!(abbreviate(count), Value::String(text.to_owned()));
-    }
+    assert_eq!(abbreviate(1000), Value::String("1k".to_owned()));
+    assert_eq!(abbreviate(1249), Value::String("1.2k".to_owned()));
+    assert_eq!(abbreviate(1250), Value::String("1.3k".to_owned()));
+    assert_eq!(abbreviate(9999), Value::String("10k".to_owned()));
+    assert_eq!(abbreviate(12_345), Value::String("12k".to_owned()));
 }
 
 #[test]

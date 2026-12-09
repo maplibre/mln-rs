@@ -277,9 +277,8 @@ mod tests {
         let wide = atlas.add_pattern(&image("wide", 100, 10, false)).expect("packed");
         assert!(u32::from(wide.br()[0]) < atlas.pixel_size().width);
         assert_eq!(atlas.pixel_size(), atlas.atlas_image().size);
-        for width in [40_000, 70_000] {
-            assert_eq!(atlas.add_pattern(&image("huge", width, 1, false)), None, "{width}");
-        }
+        assert_eq!(atlas.add_pattern(&image("huge", 40_000, 1, false)), None);
+        assert_eq!(atlas.add_pattern(&image("huge", 70_000, 1, false)), None);
         assert_eq!(atlas.pattern("wide"), Some(wide));
     }
 }

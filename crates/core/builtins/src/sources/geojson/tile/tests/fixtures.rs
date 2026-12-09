@@ -180,9 +180,10 @@ fn tiles_cut_on_several_threads_at_once_are_the_tiles_cut_on_one() {
 #[test]
 fn a_triangle_across_the_antimeridian_reaches_each_tile_of_zoom_1() {
     let index = TileIndex::new(&read("dateline-triangle.json"), Options::default());
-    for (x, y) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
-        assert_eq!(index.tile(1, x, y).unwrap().len(), 1, "1/{x}/{y}");
-    }
+    assert_eq!(index.tile(1, 0, 0).unwrap().len(), 1);
+    assert_eq!(index.tile(1, 0, 1).unwrap().len(), 1);
+    assert_eq!(index.tile(1, 1, 0).unwrap().len(), 1);
+    assert_eq!(index.tile(1, 1, 1).unwrap().len(), 1);
 }
 
 #[test]
