@@ -10,16 +10,13 @@ use mln_engine::tile::UnwrappedTileID;
 use mln_style::constants::{EXTENT, TILE_SIZE_D};
 use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
 use mln_style::property::stage::PossiblyEvaluated;
-use mln_style::types::{
-    AlignmentType, IconTextFitType, SymbolPlacementType, SymbolZOrderType, TextRotationAlignmentType,
-};
+use mln_style::types::{IconTextFitType, SymbolPlacementType, SymbolZOrderType};
 
 use super::camera_filter::CameraFilterPass;
 use super::collision::{CollisionBoundaries, PartCollision, icon_overlap, text_overlap};
 use super::{BucketPlacementData, PlacedTile, SymbolTranslate};
-use crate::layers::symbol::bucket::{
-    SymbolBucket, ZoomEvaluatedSize, icons_pitch_with_map, symbols_by_viewport_y_into,
-};
+use crate::layers::symbol::alignment::LabelAlignment;
+use crate::layers::symbol::bucket::{SymbolBucket, ZoomEvaluatedSize, symbols_by_viewport_y_into};
 use crate::layers::symbol::instance::IconPart;
 use crate::layers::symbol::projection::{LabelPlaneProjector, SymbolHeights};
 
@@ -73,8 +70,7 @@ pub(crate) struct PlacementContext<'a> {
     pub(crate) pixel_ratio: f32,
     /// The scale of the placement's zoom over the tile's.
     scale: f32,
-    pub(crate) rotate_text_with_map: bool,
-    pub(crate) pitch_text_with_map: bool,
+    pub(crate) text_alignment: LabelAlignment,
     keep_text_upright: bool,
     /// The tile's projection; screen-space symbols are drawn over the view,
     /// so the planet doesn't hide them.
@@ -132,8 +128,7 @@ impl<'a> PlacementContext<'a> {
         let pixel_ratio = (TILE_SIZE_D * f64::from(overscaled_id.overscale_factor()) / f64::from(EXTENT)) as f32;
 
         let layout = &*bucket.layout;
-        let rotate_text_with_map = *layout.text_rotation_alignment.uniform() == TextRotationAlignmentType::Map;
-        let pitch_text_with_map = *layout.text_pitch_alignment.uniform() == AlignmentType::Map;
+        let text_alignment = LabelAlignment::text(layout);
         let keep_text_upright = *layout.text_keep_upright.uniform();
         let screen_space = *layout.symbol_screen_space.uniform();
         let text_translation = translation(&tile.id, &data.text_translate, view, screen_space);
@@ -141,8 +136,8 @@ impl<'a> PlacementContext<'a> {
         let projection = if screen_space { without_horizon(tile.projection) } else { tile.projection };
         let tile_projector = TileProjector::with_data(view, &tile.id, projection);
         let heights = SymbolHeights::new(ground, tile.id, layout);
-        let plane = |pitch, rotate, translation| {
-            LabelPlaneProjector::new(&tile_projector, heights, pitch, rotate, pixels_to_tile_units, translation)
+        let plane = |alignment, translation| {
+            LabelPlaneProjector::new(&tile_projector, heights, alignment, pixels_to_tile_units, translation)
         };
 
         let text_overlap_mode = text_overlap(layout);
@@ -158,10 +153,9 @@ impl<'a> PlacementContext<'a> {
             bearing: view.angle() as f32,
             pixel_ratio,
             scale,
-            rotate_text_with_map,
-            pitch_text_with_map,
+            text_alignment,
             keep_text_upright,
-            text_plane: plane(pitch_text_with_map, rotate_text_with_map, text_translation),
+            text_plane: plane(text_alignment, text_translation),
             heights,
             tile_projector,
             text_translation,
@@ -198,11 +192,7 @@ impl<'a> PlacementContext<'a> {
 
     /// How `icon` collides: its box turns and pitches as the icon draws.
     pub(crate) fn icon_collision(&self, icon: &IconPart) -> PartCollision<'_> {
-        PartCollision {
-            rotate_with_map: icon.rotate_with_map,
-            pitch_with_map: icons_pitch_with_map(self.layout(), icon.rotate_with_map),
-            ..self.fitted_icon_collision()
-        }
+        PartCollision { alignment: LabelAlignment::icon(self.layout(), icon.rotation), ..self.fitted_icon_collision() }
     }
 
     /// How an icon fitted to its text collides where it follows the text to
@@ -227,8 +217,7 @@ impl<'a> PlacementContext<'a> {
             scale: self.scale,
             pitch_factor: self.pitch_factor,
             overlap_mode,
-            pitch_with_map: self.pitch_text_with_map,
-            rotate_with_map: self.rotate_text_with_map,
+            alignment: self.text_alignment,
             keep_upright: self.keep_text_upright,
             avoid_edges: self.avoid_edges.as_ref(),
             collision_group: self.collision_group,

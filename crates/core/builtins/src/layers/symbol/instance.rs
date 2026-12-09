@@ -10,6 +10,7 @@ use mln_style::feature::GeometryCoordinates;
 use mln_style::types::{SymbolAnchorType, TextJustifyType, TextWritingModeType, VariableAnchorOffsetCollection};
 use mln_wire::payload::pod;
 
+use crate::layers::symbol::alignment::Plane;
 use crate::layers::symbol::anchor::Anchor;
 use crate::layers::symbol::placement::collision_feature::{CollisionBox, CollisionFeature};
 use crate::layers::symbol::pool::PoolRange;
@@ -245,9 +246,10 @@ pub(crate) struct IconPart {
     pub(crate) collision: CollisionFeature,
     pub(crate) vertical_collision: Option<CollisionFeature>,
     pub(crate) sdf: bool,
-    /// Whether the icon turns with the map (`icon-rotation-alignment`), so
-    /// that its triangles are its buffer's `map_triangles`.
-    pub(crate) rotate_with_map: bool,
+    /// The plane the icon rotates in (`icon-rotation-alignment`); one that
+    /// rotates with the map has its triangles in its buffer's
+    /// `map_triangles`.
+    pub(crate) rotation: Plane,
 }
 
 impl IconPart {

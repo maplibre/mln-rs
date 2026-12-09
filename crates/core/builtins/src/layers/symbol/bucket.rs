@@ -22,10 +22,11 @@ use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::property::value::PropertyValue;
 use mln_style::range::Range;
 use mln_style::tile_id::CanonicalTileID;
-use mln_style::types::{AlignmentType, SymbolPlacementType, TextWritingModeType};
+use mln_style::types::TextWritingModeType;
 use mln_wire::payload::pod;
 
 use crate::layers::segments::SegmentBase;
+use crate::layers::symbol::alignment::Plane;
 use crate::layers::symbol::instance::{SymbolInstance, SymbolInstancePools, WritingMode};
 use crate::layers::symbol::placement::PositionsStamp;
 use crate::layers::symbol::pool::PoolRange;
@@ -748,7 +749,7 @@ impl SymbolBucket {
                 let buffer = if icon.sdf { &mut state.sdf_icon } else { &mut state.icon };
                 for (run, _) in icon.runs() {
                     let triangles =
-                        if icon.rotate_with_map { &mut buffer.map_triangles } else { &mut buffer.triangles };
+                        if icon.rotation == Plane::Map { &mut buffer.map_triangles } else { &mut buffer.triangles };
                     add_placed_symbol(&mut triangles.indexes, &buffer.placed_symbols[run]);
                 }
             }
@@ -814,30 +815,6 @@ impl SymbolBucket {
     #[must_use]
     pub(crate) fn opacity_attributes(placed: bool, opacity: f32) -> SymbolOpacityVertex {
         SymbolOpacityVertex { a1: [((u32::from((opacity * 127.0) as u8) << 1) | u32::from(placed)) as f32] }
-    }
-}
-
-/// Whether an icon whose `icon-rotation-alignment` is `alignment`, of a
-/// layer placed as `placement`, turns with the map: `auto` turns the icons
-/// that follow lines.
-#[must_use]
-pub(crate) fn icon_rotates_with_map(alignment: AlignmentType, placement: SymbolPlacementType) -> bool {
-    match alignment {
-        AlignmentType::Map => true,
-        AlignmentType::Viewport => false,
-        AlignmentType::Auto => placement != SymbolPlacementType::Point,
-    }
-}
-
-/// Whether the icons of `layout` that turn with the map, or don't
-/// (`rotate_with_map`), pitch with it: as `icon-pitch-alignment` says, or
-/// where that is `auto`, as they turn.
-#[must_use]
-pub(crate) fn icons_pitch_with_map(layout: &SymbolLayoutProperties<PossiblyEvaluated>, rotate_with_map: bool) -> bool {
-    match *layout.icon_pitch_alignment.uniform() {
-        AlignmentType::Map => true,
-        AlignmentType::Viewport => false,
-        AlignmentType::Auto => rotate_with_map,
     }
 }
 
@@ -907,6 +884,7 @@ mod tests {
     use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
     use mln_style::image::StyleImage;
     use mln_style::size::Size;
+    use mln_style::types::SymbolPlacementType;
     use mln_style::{Edit, Style};
 
     use super::*;

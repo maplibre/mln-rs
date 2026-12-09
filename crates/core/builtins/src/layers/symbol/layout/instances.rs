@@ -19,9 +19,10 @@ use mln_style::types::{
 
 use super::shaping::ShapedFeature;
 use super::{CutTransform, SymbolLayout, evaluate_size, feature_context};
+use crate::layers::symbol::alignment::{Plane, icon_rotation};
 use crate::layers::symbol::anchor::{Anchor, line_around, line_length, point_along};
 use crate::layers::symbol::anchors::{LineAnchor, LineLabel, center_anchor, line_anchors, line_anchors_where};
-use crate::layers::symbol::bucket::{SortKeyRange, icon_rotates_with_map};
+use crate::layers::symbol::bucket::SortKeyRange;
 use crate::layers::symbol::clip_lines::clip_lines;
 use crate::layers::symbol::feature::SymbolFeature;
 use crate::layers::symbol::instance::{
@@ -41,8 +42,7 @@ struct FeatureSymbols<'a> {
     values: &'a SymbolLayoutProperties<Values>,
     icons: &'a ImagePositions,
     text_placement: SymbolPlacementType,
-    /// Whether the feature's icon turns with the map.
-    rotate_icon_with_map: bool,
+    icon_rotation: Plane,
     has_icon_text_fit: bool,
     allow_vertical_placement: bool,
     overscaling: f32,
@@ -136,7 +136,7 @@ impl FeatureSymbols<'_> {
                 icon_feature(icon, self.values.icon_rotate + VERTICAL_ROTATION, &mut pools.collision_boxes)
             }),
             sdf: icon.image.sdf,
-            rotate_with_map: self.rotate_icon_with_map,
+            rotation: self.icon_rotation,
         });
         LaidOutSymbol {
             symbol: SymbolInstance {
@@ -224,7 +224,7 @@ impl SymbolLayout {
             values: &values,
             icons,
             text_placement,
-            rotate_icon_with_map: icon_rotates_with_map(values.icon_rotation_alignment, placement),
+            icon_rotation: icon_rotation(values.icon_rotation_alignment, placement),
             has_icon_text_fit,
             allow_vertical_placement: self.allow_vertical_placement,
             overscaling: self.overscaling,

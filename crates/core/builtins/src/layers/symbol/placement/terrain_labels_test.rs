@@ -18,6 +18,7 @@ use mln_style::size::Size;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::RasterEncoding;
 
+use crate::layers::symbol::alignment::{LabelAlignment, Plane};
 use crate::layers::symbol::bucket::{PlacedSymbol, PlacedSymbolPools, SymbolSizeBinder};
 use crate::layers::symbol::instance::WritingMode;
 use crate::layers::symbol::placement::collision::{self, LabelRun, PartCollision};
@@ -58,7 +59,7 @@ fn terrarium_ridges() -> PremultipliedImage {
 /// collides and a query finds it.
 #[test]
 fn a_pitched_line_label_draws_its_glyphs_where_its_circles_collide() {
-    assert_glyphs_draw_in_circles(terrarium_slope, true);
+    assert_glyphs_draw_in_circles(terrarium_slope, Plane::Map);
 }
 
 /// A label along a line, aligned with the viewport or pitched with the map,
@@ -67,15 +68,15 @@ fn a_pitched_line_label_draws_its_glyphs_where_its_circles_collide() {
 /// same path rather than on the ridges: every glyph draws inside a circle.
 #[test]
 fn a_line_label_over_ridges_draws_its_glyphs_where_its_circles_collide() {
-    assert_glyphs_draw_in_circles(terrarium_ridges, false);
-    assert_glyphs_draw_in_circles(terrarium_ridges, true);
+    assert_glyphs_draw_in_circles(terrarium_ridges, Plane::Viewport);
+    assert_glyphs_draw_in_circles(terrarium_ridges, Plane::Map);
 }
 
 /// Places a 480 px label along a line across a tile, over the ground of
 /// `dem` raised 100 times, aligned with the viewport or pitched with the map
-/// (`pitch_with_map`), and checks that each glyph draws inside one of its
+/// (`pitch`), and checks that each glyph draws inside one of its
 /// placed collision circles.
-fn assert_glyphs_draw_in_circles(dem: fn() -> PremultipliedImage, pitch_with_map: bool) {
+fn assert_glyphs_draw_in_circles(dem: fn() -> PremultipliedImage, pitch: Plane) {
     // A 1024 px view at zoom 10.5 over 45° N, 10° E, pitched 60°, and the
     // terrain tile under its center, which reads a quarter of its parent's
     // DEM tile.
@@ -126,7 +127,7 @@ fn assert_glyphs_draw_in_circles(dem: fn() -> PremultipliedImage, pitch_with_map
     };
 
     // The glyphs as they draw, in the viewport.
-    let alignment = LineLabelAlignment { pitch_with_map, rotate_with_map: true, keep_upright: false };
+    let alignment = LineLabelAlignment { planes: LabelAlignment { pitch, rotation: Plane::Map }, keep_upright: false };
     let size = SymbolSizeBinder::Constant {
         layout_size: 24.0,
         covering_ranges: None,
@@ -145,8 +146,7 @@ fn assert_glyphs_draw_in_circles(dem: fn() -> PremultipliedImage, pitch_with_map
         |_| true,
     );
     let pixels_to_tile_units = unwrapped.pixels_to_tile_units(1.0, zoom);
-    let label_plane =
-        LabelPlaneProjector::new(&projector, heights, pitch_with_map, true, pixels_to_tile_units, Vec2::ZERO);
+    let label_plane = LabelPlaneProjector::new(&projector, heights, alignment.planes, pixels_to_tile_units, Vec2::ZERO);
     let index = CollisionIndex::new(&view, MapMode::Static);
     let padding = index.viewport_padding();
     let viewport = Vec2::new(view.size().width as f32, view.size().height as f32);
@@ -188,8 +188,7 @@ fn assert_glyphs_draw_in_circles(dem: fn() -> PremultipliedImage, pitch_with_map
         scale: (f64::from(zoom) - f64::from(tile.overscaled_z)).exp2() as f32,
         pitch_factor: (view.pitch().cos() * view.camera_to_center_distance()) as f32,
         overlap_mode: Overlap::Always,
-        pitch_with_map,
-        rotate_with_map: true,
+        alignment: alignment.planes,
         keep_upright: false,
         avoid_edges: None,
         collision_group: CollisionGroup::ALL,
@@ -220,7 +219,7 @@ fn assert_glyphs_draw_in_circles(dem: fn() -> PremultipliedImage, pitch_with_map
         })
         .collect();
     assert!(placed.len() > 4, "the label's circles: {placed:?}");
-    let pitch = if pitch_with_map { "pitched with the map" } else { "aligned with the viewport" };
+    let pitch = if pitch == Plane::Map { "pitched with the map" } else { "aligned with the viewport" };
     for (i, glyph) in glyphs.iter().enumerate() {
         let nearest =
             placed.iter().map(|(center, radius)| center.distance(*glyph) - radius).fold(f32::INFINITY, f32::min);

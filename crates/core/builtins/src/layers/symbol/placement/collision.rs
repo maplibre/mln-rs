@@ -13,6 +13,7 @@ use mln_style::types::IconOverlapType;
 
 use super::collision_feature::{CollisionBox, CollisionFeature, LineCollision};
 use super::context::PlacementContext;
+use crate::layers::symbol::alignment::{LabelAlignment, Plane};
 use crate::layers::symbol::bucket::{PlacedSymbol, PlacedSymbolPools};
 use crate::layers::symbol::projection::{
     LabelPlaneProjector, LineLabel, LinePlacement, LinePlacer, LinePlacerScratch, LineUnplaced, PlacedGlyph,
@@ -106,8 +107,7 @@ pub(crate) struct PartCollision<'a> {
     /// distance to the center.
     pub(crate) pitch_factor: f32,
     pub(crate) overlap_mode: Overlap,
-    pub(crate) pitch_with_map: bool,
-    pub(crate) rotate_with_map: bool,
+    pub(crate) alignment: LabelAlignment,
     pub(crate) keep_upright: bool,
     /// The tile borders the symbols stay inside, in tile mode.
     pub(crate) avoid_edges: Option<&'a CollisionBoundaries>,
@@ -136,7 +136,7 @@ fn approximate_tile_distance(
     last_segment_angle: f32,
     pixels_to_tile_units: f32,
     camera_to_anchor_distance: f32,
-    pitch_with_map: bool,
+    pitch: Plane,
 ) -> f32 {
     // This is a quick and dirty solution for choosing which collision circles to
     // use (since collision circles are laid out in tile units). Ideally, I
@@ -153,7 +153,7 @@ fn approximate_tile_distance(
     // pitch + π/2, so sin(ground_angle) = cos(pitch), and the stretch is
     // 1 / sin(incidence_angle).
 
-    let incidence_stretch: f32 = if pitch_with_map { 1.0 } else { camera_to_anchor_distance / pitch_factor };
+    let incidence_stretch: f32 = if pitch == Plane::Map { 1.0 } else { camera_to_anchor_distance / pitch_factor };
     let last_segment_tile = tile_distance.last_segment_viewport_distance * pixels_to_tile_units;
     tile_distance.prev_tile_distance
         + last_segment_tile
@@ -261,16 +261,16 @@ pub(crate) fn place_feature(
     let behind_camera = projected_point.signed_distance_from_camera <= 0.0;
     let past_horizon =
         part.tile_projector.is_past_mercator_horizon(f64::from(projected_point.signed_distance_from_camera));
-    if (behind_camera || past_horizon) && !part.pitch_with_map {
+    if (behind_camera || past_horizon) && part.alignment.pitch == Plane::Viewport {
         return PlacedFeatureResult { placed: false, offscreen: false, occluded: true, stands_at: None };
     }
     let stands_at = Some((Point::new(f64::from(anchor.x), f64::from(anchor.y)), f64::from(elevation)));
     let mut occluded = projected_point.occluded;
-    let collision_boundaries = if part.pitch_with_map || part.rotate_with_map {
+    let collision_boundaries = if part.alignment.pitch == Plane::Map || part.alignment.rotation == Plane::Map {
         let tile_to_viewport = part.pixel_ratio * projected_point.perspective_ratio;
         let projected_box =
             project_collision_box(index, box_, tile_to_viewport, part, &projected_point, shift, elevation);
-        if part.pitch_with_map {
+        if part.alignment.pitch == Plane::Map {
             occluded = projected_box.all_points_occluded;
         }
         projected_box.boundaries
@@ -309,7 +309,7 @@ fn place_line_feature(
     // The shaders test the ground in front of the label's anchor, where it
     // draws, while sampling elevation at the untranslated anchor.
     let drawn = tile_unit_anchor_point + part.translation;
-    let viewport_clipped = !part.pitch_with_map && {
+    let viewport_clipped = part.alignment.pitch == Plane::Viewport && {
         let drawn_anchor = if part.translation == Vec2::ZERO {
             anchor
         } else {
@@ -319,7 +319,7 @@ fn place_line_feature(
             || drawn_anchor.signed_distance_from_camera <= 0.0
             || part.tile_projector.is_past_mercator_horizon(f64::from(drawn_anchor.signed_distance_from_camera))
     };
-    if (part.pitch_with_map && anchor.occluded) || viewport_clipped {
+    if (part.alignment.pitch == Plane::Map && anchor.occluded) || viewport_clipped {
         return PlacedFeatureResult { placed: false, offscreen: false, occluded: true, stands_at: None };
     }
     if anchor.perspective_ratio < PERSPECTIVE_RATIO_CUTOFF {
@@ -331,7 +331,7 @@ fn place_line_feature(
         return place_path_line_label(index, part, &label, projected_boxes, line_placer);
     }
 
-    let font_size = if part.pitch_with_map {
+    let font_size = if part.alignment.pitch == Plane::Map {
         run.font_size
             * part.tile_projector.map_aligned_scale_at(&Point::new(
                 f64::from(tile_unit_anchor_point.x),
@@ -358,7 +358,7 @@ fn place_line_feature(
                 glyph.angle,
                 pixels_to_tile_units,
                 anchor.signed_distance_from_camera,
-                part.pitch_with_map,
+                part.alignment.pitch,
             )
         };
         (reach(&first), reach(&last))
@@ -388,7 +388,7 @@ fn place_line_feature(
         let point = circle.anchor + part.translation;
         let projected =
             part.tile_projector.project(&Point::new(f64::from(point.x), f64::from(point.y)), f64::from(height));
-        if !part.pitch_with_map && part.tile_projector.is_behind_camera_or_horizon(&projected) {
+        if part.alignment.pitch == Plane::Viewport && part.tile_projector.is_behind_camera_or_horizon(&projected) {
             previous_center = None;
             continue;
         }
@@ -457,8 +457,8 @@ fn place_path_line_label(
     let symbol = run.symbol;
     let camera_to_center = index.view().camera_to_center_distance() as f32;
     let font_size =
-        drawn_font_size(run.font_size, part.pitch_with_map, anchor.signed_distance_from_camera, camera_to_center);
-    let font_size = if part.pitch_with_map {
+        drawn_font_size(run.font_size, part.alignment.pitch, anchor.signed_distance_from_camera, camera_to_center);
+    let font_size = if part.alignment.pitch == Plane::Map {
         let anchor_point = Point::new(f64::from(symbol.anchor_point.x), f64::from(symbol.anchor_point.y));
         font_size * part.tile_projector.map_aligned_scale_at(&anchor_point) as f32
     } else {
@@ -647,14 +647,14 @@ fn project_collision_box(
     shift: Option<Vec2>,
     elevation: f32,
 ) -> ProjectedBox {
-    let PartCollision { tile_projector, pitch_with_map, rotate_with_map, translation, scale, .. } = *part;
+    let PartCollision { tile_projector, alignment, translation, scale, .. } = *part;
     let anchor = box_.anchor + translation;
     // These vectors hold for screen-space texts aligned with the viewport
     // and for pitched texts aligned with the map.
     let mut vec_east = Vec2::new(1.0f32, 0.0);
     let mut vec_south = Vec2::new(0.0f32, 1.0);
 
-    if rotate_with_map && !pitch_with_map {
+    if alignment.rotation == Plane::Map && alignment.pitch == Plane::Viewport {
         // Screen-space texts that stay east-west aligned.
         let projected_east =
             project_and_get_perspective_ratio(index, tile_projector, Vec2::new(anchor.x + 1.0, anchor.y), elevation);
@@ -663,7 +663,7 @@ fn project_collision_box(
         let angle = (to_east_y / to_east_x).atan() + if to_east_x < 0.0 { std::f32::consts::PI } else { 0.0 };
         vec_east = Vec2::new(angle.cos(), angle.sin());
         vec_south = Vec2::new(-angle.sin(), angle.cos());
-    } else if !rotate_with_map && pitch_with_map {
+    } else if alignment.rotation == Plane::Viewport && alignment.pitch == Plane::Map {
         // Pitched texts that stay aligned with the viewport's X axis.
         let (east, south) = tile_skew_vectors(index.view());
         vec_east = east.as_vec2();
@@ -673,7 +673,7 @@ fn project_collision_box(
     let mut base_point = projected_point.point;
     let mut distance_multiplier = tile_to_viewport;
 
-    if pitch_with_map {
+    if alignment.pitch == Plane::Map {
         // Offsets are in tile units for pitched boxes.
         base_point = anchor;
         distance_multiplier = (1.0 / f64::from(scale)
@@ -716,11 +716,11 @@ fn project_collision_box(
         (x_min, y_half),
     ];
 
-    let mut any_point_visible = !pitch_with_map;
+    let mut any_point_visible = alignment.pitch == Plane::Viewport;
     let mut bounds: CollisionBoundaries = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
     for (offset_x, offset_y) in offsets {
         let mut point = base_point + vec_east * offset_x + vec_south * offset_y;
-        if pitch_with_map {
+        if alignment.pitch == Plane::Map {
             let projected = project_and_get_perspective_ratio(index, tile_projector, point, elevation);
             any_point_visible = any_point_visible || !projected.occluded;
             point = projected.point;
@@ -774,8 +774,7 @@ mod tests {
         let label_plane = LabelPlaneProjector::new(
             &tile_projector,
             SymbolHeights::default(),
-            false,
-            false,
+            LabelAlignment { pitch: Plane::Viewport, rotation: Plane::Viewport },
             pixels_to_tile_units,
             Vec2::ZERO,
         );
@@ -788,8 +787,7 @@ mod tests {
             scale: 1.0,
             pitch_factor: (view.pitch().cos() * view.camera_to_center_distance()) as f32,
             overlap_mode: Overlap::Always,
-            pitch_with_map: false,
-            rotate_with_map: false,
+            alignment: LabelAlignment { pitch: Plane::Viewport, rotation: Plane::Viewport },
             keep_upright: false,
             avoid_edges: None,
             collision_group: CollisionGroup::ALL,
@@ -927,8 +925,7 @@ mod tests {
         let label_plane = LabelPlaneProjector::new(
             &tile_projector,
             SymbolHeights::default(),
-            false,
-            true,
+            LabelAlignment { pitch: Plane::Viewport, rotation: Plane::Map },
             pixels_to_tile_units,
             Vec2::ZERO,
         );
@@ -941,8 +938,7 @@ mod tests {
             scale: 1.0,
             pitch_factor: (view.pitch().cos() * view.camera_to_center_distance()) as f32,
             overlap_mode: Overlap::Always,
-            pitch_with_map: false,
-            rotate_with_map: true,
+            alignment: LabelAlignment { pitch: Plane::Viewport, rotation: Plane::Map },
             keep_upright: true,
             avoid_edges: None,
             collision_group: CollisionGroup::ALL,

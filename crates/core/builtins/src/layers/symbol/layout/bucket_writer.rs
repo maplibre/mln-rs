@@ -14,6 +14,7 @@ use mln_style::tile_id::CanonicalTileID;
 
 use super::SymbolLayout;
 use crate::layers::segments::Indexed;
+use crate::layers::symbol::alignment::Plane;
 use crate::layers::symbol::anchor::Anchor;
 use crate::layers::symbol::bucket::{
     Buffer, PaintProperties, PlacedSymbol, QuadCorner, SymbolBucket, SymbolBucketState, SymbolBucketStyle,
@@ -111,7 +112,7 @@ impl BucketWriter<'_> {
         if let Some(icon) = &mut symbol.icon {
             let size = self.icon_size.vertex_size_data(feature, self.canonical);
             let buffer = if icon.sdf { &mut self.state.sdf_icon } else { &mut self.state.icon };
-            let map_aligned = icon.rotate_with_map;
+            let map_aligned = icon.rotation == Plane::Map;
             let mut add = |run_quads: &[SymbolQuad], writing_modes| {
                 let line = PoolRange::extend(&mut buffer.pools.lines, quads.line.iter().copied());
                 let info = run(size, icon_offset, writing_modes, line, PoolRange::default(), map_aligned);
