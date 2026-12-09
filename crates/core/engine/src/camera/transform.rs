@@ -29,7 +29,6 @@ use crate::camera::{
     NorthOrientation, ProjectionMode, TransformState, TransitionEnd, VerticalPerspectiveProjection, View,
     ViewProjection,
 };
-use crate::geo::constants::M2PI;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::log_target;
 
@@ -51,27 +50,14 @@ use crate::map::events::{CameraChange, CameraChangeSource, CameraParts};
 /// that draws sets a fresh one first.
 pub(crate) const STALE_FRAME_TIME: Duration = Duration::from_millis(100);
 
-/// Converts the given angle (in radians) to be numerically close to the
-/// anchor angle, allowing it to be interpolated properly without sudden
-/// jumps.
-fn normalize_angle(mut angle: f64, anchor_angle: f64) -> f64 {
+/// `angle`, in radians, moved by whole turns to within half a turn of
+/// `anchor_angle`, so that interpolating between them turns the short way.
+fn normalize_angle(angle: f64, anchor_angle: f64) -> f64 {
     if angle.is_nan() || anchor_angle.is_nan() {
         return 0.0;
     }
-
-    angle = mln_style::math::wrap(angle, -PI, PI);
-    if angle == -PI {
-        angle = PI;
-    }
-    let diff = (angle - anchor_angle).abs();
-    if (angle - M2PI - anchor_angle).abs() < diff {
-        angle -= M2PI;
-    }
-    if (angle + M2PI - anchor_angle).abs() < diff {
-        angle += M2PI;
-    }
-
-    angle
+    let delta = angle - anchor_angle;
+    if delta.abs() <= PI { angle } else { anchor_angle + mln_style::math::wrap(delta, -PI, PI) }
 }
 
 /// A `LatLng` from coordinates the transform state keeps valid, saturating
@@ -231,11 +217,9 @@ pub struct Transform {
     /// The parts of the camera that the gesture's commands being started
     /// move (see [`Self::with_parts`]).
     parts: CameraParts,
-    gesture: GestureState,
-    /// From a gesture's first change until it ends, its momentum included.
     /// Over terrain, a gesture holds the altitude, and comes to rest on the
     /// ground as it ends (see `terrain`).
-    gesture_in_progress: bool,
+    gesture: GestureState,
     /// The fields that the running commands move (`CENTER`, `ZOOM`,
     /// `BEARING`), as of the last frame.
     moving: u16,
@@ -295,7 +279,6 @@ impl Transform {
             source: CameraChangeSource::Command,
             parts: CameraParts::default(),
             gesture: GestureState::default(),
-            gesture_in_progress: false,
             moving: 0,
             frame_time: FrameClock::default(),
             projection_for_zoom: None,
@@ -675,8 +658,7 @@ impl Transform {
         // over ridges or across the horizon doesn't switch planes mid-drag.
         let (from, to, height) = if let Some(anchor) = anchor {
             let grabbed = ScreenCoordinate::new(anchor.x - offset.x, anchor.y - offset.y);
-            let plane = if self.gesture.active
-                && let Some((cursor, plane)) = self.gesture.pan_hold
+            let plane = if let Some((cursor, plane)) = self.gesture.pan_hold()
                 && (cursor.x - grabbed.x).hypot(cursor.y - grabbed.y) < 1e-3
             {
                 plane
@@ -696,15 +678,13 @@ impl Transform {
                     gesture::DragPlane::Height(center_alt)
                 }
             };
-            if self.gesture.active {
-                self.gesture.pan_hold = Some((anchor, plane));
-            }
+            self.gesture.set_pan_hold(Some((anchor, plane)));
             match plane {
                 gesture::DragPlane::Height(height) => (grabbed, anchor, self.clamp_anchor_height(height)),
                 gesture::DragPlane::Center => (point_on_screen, center, self.view().center_altitude()),
             }
         } else {
-            self.gesture.pan_hold = None;
+            self.gesture.set_pan_hold(None);
             (point_on_screen, center, self.view().center_altitude())
         };
         let center = self.center_panning_on_plane(&from, &to, height)?;
@@ -840,7 +820,7 @@ impl Transform {
     /// such frames for speed rather than crispness.
     #[must_use]
     pub(crate) fn is_camera_moving(&self) -> bool {
-        self.gesture_in_progress || self.moving & (CENTER | ZOOM | BEARING) != 0
+        self.gesture.in_progress() || self.moving & (CENTER | ZOOM | BEARING) != 0
     }
 
     // MARK: - Transform state

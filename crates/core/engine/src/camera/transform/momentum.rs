@@ -9,6 +9,7 @@ use mln_style::time::Instant;
 use mln_style::unitbezier::UnitBezier;
 
 use super::anchor::sees_plane;
+use super::gesture::GestureSerial;
 use super::transition::Transition;
 use super::{BEARING, CENTER, PITCH, Transform, TransformEvent, ZOOM, flip_y, nanos_from_secs};
 use crate::camera::vertical_perspective_projection::GlobeTurn;
@@ -299,7 +300,7 @@ impl Transform {
         &mut self,
         options: &CameraMomentum,
         animation: &AnimationOptions,
-        gesture: Option<u64>,
+        gesture: Option<GestureSerial>,
     ) {
         let momentum_change = |mode: CameraChangeMode, parts: CameraParts| CameraChange {
             mode,

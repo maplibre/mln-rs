@@ -188,6 +188,27 @@ fn only_the_parts_a_gesture_changed_settle() {
 }
 
 #[test]
+fn a_lone_end_glides_without_a_gesture_in_progress_and_settles_what_it_turned() {
+    let mut transform = sized(1000, 1000);
+    transform.jump_to(&CameraOptions {
+        center: Some(ll(0.0, 0.0)),
+        zoom: Some(8.0),
+        bearing: Some(3.0),
+        ..Default::default()
+    });
+    let mut momentum = panning(sc(2000.0, 0.0), MomentumDecay::PAN);
+    momentum.bearing.snap = Some(MomentumSnap::BEARING);
+    transform
+        .apply_camera_delta(&CameraDelta { bearing: Some(1.0), momentum: Some(momentum), ..delta(GesturePhase::End) })
+        .unwrap();
+    assert!(transform.in_transition());
+    assert!(!transform.is_gesture_in_progress());
+    transform.update_transitions(None);
+    assert!(!transform.in_transition());
+    assert_abs_diff_eq!(bearing_degrees(&transform), 0.0, epsilon = 1e-9);
+}
+
+#[test]
 fn an_animated_snap_settles_without_a_clock() {
     let mut transform = zoom_8();
     transform.jump_to(&CameraOptions { bearing: Some(3.0), ..Default::default() });

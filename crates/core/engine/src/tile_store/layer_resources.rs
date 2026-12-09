@@ -22,6 +22,7 @@ use std::sync::{Arc, Weak};
 use mln_style::collections::{VecMap, VecSet};
 use mln_style::error::Error;
 use mln_style::hash::HashMap;
+use mln_style::layer::dynamic::UrlOrigin;
 
 use crate::layer::dynamic::DynamicLayerType;
 use crate::layer::layer_resource::{
@@ -180,7 +181,7 @@ impl LayerResourceStore {
                 }
                 Arc::clone(existing)
             } else {
-                let entry = DrawResourceRef { kind: key.kind, url: key.url.clone(), from_tile_data: refused };
+                let entry = key.draw_resource_ref();
                 self.resource(layer_type, &entry, since, cx)
             };
             match resource.state() {
@@ -256,7 +257,7 @@ impl LayerResourceStore {
         since: u64,
         cx: &LoadCx<'_>,
     ) -> Arc<LayerResource> {
-        if entry.from_tile_data && reads_local_files(&entry.url) {
+        if entry.origin == UrlOrigin::TileData && reads_local_files(&entry.url) {
             let resource = Arc::new(LayerResource::new(layer_type, entry.kind, entry.url.clone()));
             self.fail(&resource, &Error::failed("a URL from tile data can't name a local file"), false);
             return resource;

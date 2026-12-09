@@ -94,6 +94,12 @@ fn an_unwrapped_id_wraps_x_into_its_world_and_clamps_y() {
         (2, 4, 3, 0, 3, 1),
         (1, -2, 1, 0, 1, -1),
         (1, -1, 0, 1, 0, -1),
+        // Past what a `u32` row and an `i16` wrap hold.
+        (1, 0, 4_294_967_296, 0, 1, 0),
+        (32, 0, i64::MAX, 0, u32::MAX, 0),
+        (0, i64::MIN, 0, 0, 0, i16::MIN),
+        (1, i64::MAX, 0, 1, 0, i16::MAX),
+        (0, 40_000, 0, 0, 0, i16::MAX),
     ];
     for (z, x, y, canonical_x, canonical_y, wrap) in cases {
         assert_eq!(u(z, x, y), uw(wrap, c(z, canonical_x, canonical_y)), "{z}/{x}/{y}");

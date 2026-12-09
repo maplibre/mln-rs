@@ -249,6 +249,9 @@ pub(crate) struct Device {
     pub(crate) queue: Rc<ReleaseQueue>,
     /// The last epoch a uniform buffer array took.
     uniform_epoch: u64,
+    /// Incremented whenever a failed submission may have dropped pending
+    /// uniform writes, so cached uniform bytes must be rewritten.
+    write_failure_epoch: u64,
     /// Why the first GPU failure since [`take_failure`](Self::take_failure)
     /// failed.
     failure: Option<String>,
@@ -277,6 +280,17 @@ impl Device {
     pub(crate) fn next_uniform_epoch(&mut self) -> u64 {
         self.uniform_epoch += 1;
         self.uniform_epoch
+    }
+
+    /// The current failure epoch for cached uniform buffer writes.
+    #[must_use]
+    pub(crate) fn write_failure_epoch(&self) -> u64 {
+        self.write_failure_epoch
+    }
+
+    /// Invalidates cached uniform buffer writes after a failed submission.
+    pub(crate) fn invalidate_uniform_writes(&mut self) {
+        self.write_failure_epoch = self.write_failure_epoch.wrapping_add(1);
     }
 
     /// A buffer of `gpu` of `usage` holding `data`.

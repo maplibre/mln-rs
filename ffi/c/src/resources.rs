@@ -308,16 +308,14 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_resource_provider(
         }
         // SAFETY: the caller's contract.
         let provider = unsafe { abi::read_sized(provider) }?;
-        let Some(callback) = provider.callback else {
-            return Err(Error::invalid_argument("provider requires a callback"));
-        };
-        let registration = Arc::new(Registration::new(
+        let (callback, registration) = Registration::new(
             "provider",
-            true,
+            provider.callback,
             provider.user_data,
             provider.release_user_data,
             provider.queue,
-        )?);
+        )?;
+        let registration = Arc::new(registration);
         // SAFETY: the caller's contract.
         let routes = unsafe { Routes::copy(provider.routes, provider.route_count) }?;
         // SAFETY: the caller's contract.
@@ -325,14 +323,16 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_resource_provider(
         // The runtime owns the user data from before the command goes out,
         // since it may replace the provider, and drop it, before this call
         // returns.
-        registration.accept();
+        let claim = registration.claim();
         let command = object.runtime.set_resource_provider(HostProvider {
             registration: Arc::clone(&registration),
             callback,
             routes,
         });
-        if command.is_err() {
-            registration.revoke();
+        if command.is_ok() {
+            claim.commit();
+        } else {
+            drop(claim);
         }
         runtime::complete_command(command, pending)
     })
@@ -538,16 +538,14 @@ pub(crate) unsafe extern "C" fn mln_resource_request_set_cancel_callback(
         if out_cancelled.is_null() {
             return Err(Error::invalid_argument("out_cancelled must not be null"));
         }
-        let Some(callback) = handler.callback else {
-            return Err(Error::invalid_argument("cancel handler requires a callback"));
-        };
-        let registration = Arc::new(Registration::new(
+        let (callback, registration) = Registration::new(
             "cancel handler",
-            true,
+            handler.callback,
             handler.user_data,
             handler.release_user_data,
             handler.queue,
-        )?);
+        )?;
+        let registration = Arc::new(registration);
         let object = REQUESTS.get(handle)?;
         if object.cancel_registered.swap(true, Ordering::AcqRel) {
             return Err(Error::invalid_state("the resource request has a cancel callback already"));

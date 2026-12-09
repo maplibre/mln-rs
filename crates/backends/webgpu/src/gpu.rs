@@ -68,8 +68,10 @@ struct Buffer {
 /// The kinds of pages that small buffers share.
 #[derive(Clone, Copy)]
 enum PageKind {
-    /// Uniform and storage buffers.
+    /// Uniform buffers (mostly static per-layer blocks).
     Uniform,
+    /// Storage buffers (per-draw blocks rewritten as the camera moves).
+    Storage,
     /// Vertex and index buffers.
     Geometry,
 }
@@ -415,8 +417,10 @@ pub struct WebGpu {
     caps: Caps,
     index_table: IndexTable,
     buffers: SlotMap<BufferId, Buffer>,
-    /// The pages that small uniform and storage buffers take slots of.
+    /// The pages that small uniform buffers take slots of.
     uniform_pages: Pages,
+    /// The pages that small storage buffers take slots of.
+    storage_pages: Pages,
     /// The pages that small vertex and index buffers take slots of.
     geometry_pages: Pages,
     /// The alignment of the offset a storage buffer binds at, which a small
@@ -465,7 +469,10 @@ impl WebGpu {
     /// How many pages small buffers share.
     #[cfg(test)]
     pub(crate) fn page_count(&self) -> usize {
-        [&self.uniform_pages, &self.geometry_pages].iter().map(|pages| pages.pages.iter().flatten().count()).sum()
+        [&self.uniform_pages, &self.storage_pages, &self.geometry_pages]
+            .iter()
+            .map(|pages| pages.pages.iter().flatten().count())
+            .sum()
     }
 
     #[must_use]
@@ -492,6 +499,10 @@ impl WebGpu {
             buffers: SlotMap::with_key(),
             uniform_pages: Pages::new(
                 "uniform page",
+                wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            ),
+            storage_pages: Pages::new(
+                "storage page",
                 wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             ),
             geometry_pages: Pages::new(
@@ -620,6 +631,7 @@ impl WebGpu {
         };
         self.writes.submitted();
         self.uniform_pages.release();
+        self.storage_pages.release();
         self.geometry_pages.release();
         #[cfg(feature = "bench")]
         if let Some(measured) = measured {
@@ -725,11 +737,18 @@ impl WebGpu {
         waited.map(drop).map_err(|error| GpuError::Invalid(format!("waiting for the GPU: {error}")))
     }
 
-    /// `size` bytes of a page that small uniform and storage buffers share:
+    /// `size` bytes of a page that small uniform buffers share:
     /// the page, and the slot, at a multiple of [`UNIFORM_ALIGNMENT`].
     fn allocate_uniform(&mut self, size: u64) -> Result<(wgpu::Buffer, Slot), GpuError> {
         let size = size.next_multiple_of(UNIFORM_ALIGNMENT);
         self.uniform_pages.allocate(self.device.device(), size, UNIFORM_ALIGNMENT)
+    }
+
+    /// `size` bytes of a page that small storage buffers share:
+    /// the page, and the slot, at a multiple of [`UNIFORM_ALIGNMENT`].
+    fn allocate_storage(&mut self, size: u64) -> Result<(wgpu::Buffer, Slot), GpuError> {
+        let size = size.next_multiple_of(UNIFORM_ALIGNMENT);
+        self.storage_pages.allocate(self.device.device(), size, UNIFORM_ALIGNMENT)
     }
 
     /// `size` bytes of a page that small vertex and index buffers share:
@@ -1197,8 +1216,11 @@ impl Gpu for WebGpu {
             BufferUsage::Index => wgpu::BufferUsages::INDEX,
             BufferUsage::Uniform | BufferUsage::Storage => {
                 let (buffer, offset, written, slot) = if size <= PAGE / 4 {
-                    let (page, slot) = self.allocate_uniform(size)?;
-                    (page, slot.range.start, Some(0), Some((PageKind::Uniform, slot)))
+                    let (kind, (page, slot)) = match desc.usage {
+                        BufferUsage::Uniform => (PageKind::Uniform, self.allocate_uniform(size)?),
+                        _ => (PageKind::Storage, self.allocate_storage(size)?),
+                    };
+                    (page, slot.range.start, Some(0), Some((kind, slot)))
                 } else {
                     (self.create_uniform_buffer(desc.label, size)?, 0, None, None)
                 };
@@ -1619,6 +1641,7 @@ impl Gpu for WebGpu {
                 if let Some(Buffer { slot: Some((kind, slot)), .. }) = self.buffers.remove(id) {
                     match kind {
                         PageKind::Uniform => self.uniform_pages.retired.push(slot),
+                        PageKind::Storage => self.storage_pages.retired.push(slot),
                         PageKind::Geometry => self.geometry_pages.retired.push(slot),
                     }
                 }
@@ -1754,6 +1777,7 @@ impl Gpu for WebGpu {
         if !wait && self.encoder.is_none() && self.writes.is_empty() {
             // The work that read the retired slots is all submitted.
             self.uniform_pages.release();
+            self.storage_pages.release();
             self.geometry_pages.release();
             return self.take_error();
         }
