@@ -309,6 +309,18 @@ fn a_command_inside_a_group_names_the_update_that_its_end_shows() {
 }
 
 #[test]
+fn a_sky_without_properties_reads_as_an_empty_object() {
+    let (_runtime, map) = styled_map();
+    assert_eq!(wait(map.style_root_property("sky")), None);
+    wait(map.set_style_json(r#"{"version":8,"sources":{},"layers":[],"sky":{}}"#));
+    assert_eq!(wait(map.style_root_property("sky")).as_deref(), Some("{}"));
+    wait(map.set_style_root_property("sky", "null"));
+    assert_eq!(wait(map.style_root_property("sky")), None);
+    wait(map.set_style_root_property("sky", "{}"));
+    assert_eq!(wait(map.style_root_property("sky")).as_deref(), Some("{}"));
+}
+
+#[test]
 fn root_properties_change_the_live_style_and_the_view() {
     let (_runtime, map) = styled_map();
     let snapshot = map.snapshot().unwrap();

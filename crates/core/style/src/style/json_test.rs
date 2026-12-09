@@ -362,6 +362,18 @@ fn the_sky_and_the_projection_change_and_reset() {
 }
 
 #[test]
+fn a_sky_without_properties_reads_as_an_empty_object() {
+    let mut style = loaded_style();
+    assert_eq!(root_property(&style, "sky"), None);
+    style.load_json(r#"{"version":8,"sources":{},"layers":[],"sky":{}}"#);
+    assert_eq!(root_property(&style, "sky").as_deref(), Some("{}"));
+    style.set_root_property_json("sky", "null").unwrap();
+    assert_eq!(root_property(&style, "sky"), None);
+    style.set_root_property_json("sky", "{}").unwrap();
+    assert_eq!(root_property(&style, "sky").as_deref(), Some("{}"));
+}
+
+#[test]
 fn a_registered_projection_reads_back_by_its_name() {
     let mut style = loaded_style();
     style.set_root_property_json("projection", r#"{"type":"EPSG:3413"}"#).unwrap();
