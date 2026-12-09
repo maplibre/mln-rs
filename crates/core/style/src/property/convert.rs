@@ -44,8 +44,7 @@ pub struct ParseOptions {
     pub allow_data_expressions: bool,
     /// Whether a string constant's `{token}`s become an expression.
     pub convert_tokens: bool,
-    /// Whether a legacy function for this property may interpolate between
-    /// stops.
+    /// Whether a legacy function for this property may interpolate between stops.
     pub interpolated: bool,
 }
 
