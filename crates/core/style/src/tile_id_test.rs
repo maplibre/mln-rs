@@ -60,3 +60,11 @@ fn children_are_the_four_tiles_one_zoom_down() {
 fn displays_as_z_x_y() {
     assert_eq!(c(4, 2, 3).to_string(), "4/2/3");
 }
+
+#[test]
+fn try_new_accepts_only_tiles_of_the_pyramid() {
+    let cases = [(0, 0, 0, true), (32, u32::MAX, 0, true), (33, 0, 0, false), (1, 2, 0, false), (1, 0, 2, false)];
+    for (z, x, y, ok) in cases {
+        assert_eq!(CanonicalTileID::try_new(z, x, y).is_ok(), ok, "{z}/{x}/{y}");
+    }
+}

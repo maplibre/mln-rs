@@ -1,5 +1,6 @@
 //! A handle to a map that lives on its runtime's thread.
 
+use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -12,7 +13,7 @@ use mln_engine::exec::event_queue::Waker;
 use mln_engine::exec::queue::TimedTask;
 use mln_engine::map::{FeatureState, FeatureStateSelector, MapEvent, MapMode, MapSnapshot};
 use mln_engine::target::RendererFactory;
-use mln_engine::{Registry, RendererEvent, UpdateReader};
+use mln_engine::{Registry, RendererEvent, StillImageId, UpdateReader};
 use mln_style::error::{Error, ErrorKind};
 use mln_style::expression::CubicBezierInterpolator;
 use mln_style::geo::LatLngBounds;
@@ -132,8 +133,8 @@ pub(crate) struct Published {
     /// the demands that ask meanwhile.
     sample_queued: AtomicBool,
     event_mask: AtomicU64,
-    /// The still image that waits for a frame, as the
-    /// `still_image_request_id` of the updates that ask for it, or 0.
+    /// The still image that waits for a frame, as the bits of its
+    /// [`StillImageId`], or 0.
     still_image: AtomicU64,
 }
 
@@ -164,11 +165,17 @@ impl Published {
         self.state.lock().as_ref().is_some_and(|state| state.snapshot.transition_in_progress)
     }
 
-    /// The still image that waits for a frame, as the
-    /// `still_image_request_id` of the updates that ask for it, or 0 when
-    /// none waits.
-    pub(crate) fn pending_still_image(&self) -> u64 {
-        self.still_image.load(Ordering::SeqCst)
+    /// The still image that waits for a frame, which the updates that ask
+    /// for it carry, or `None` when none waits.
+    pub(crate) fn pending_still_image(&self) -> Option<StillImageId> {
+        NonZeroU64::new(self.still_image.load(Ordering::SeqCst)).map(StillImageId::new)
+    }
+
+    /// Sets the still image that waits for a frame, and returns the one
+    /// that waited before.
+    fn swap_pending_still_image(&self, still_image: Option<StillImageId>) -> Option<StillImageId> {
+        let bits = still_image.map_or(0, |still_image| still_image.get().get());
+        NonZeroU64::new(self.still_image.swap(bits, Ordering::SeqCst)).map(StillImageId::new)
     }
 
     pub(crate) fn new(event_mask: EventMask) -> Self {
@@ -2216,8 +2223,8 @@ fn flush_inner(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox, notify_co
     let still = still_outcome.and_then(|outcome| Some((outcome, entry.pending_still.take()?.resolver)));
     // The session demands a frame for the image while it waits, and lets
     // the demand go once it doesn't.
-    let still_image = entry.pending_still.as_ref().and(entry.map.pending_still_image()).unwrap_or(0);
-    let still_changed = entry.published.still_image.swap(still_image, Ordering::SeqCst) != still_image;
+    let still_image = entry.pending_still.as_ref().and(entry.map.pending_still_image());
+    let still_changed = entry.published.swap_pending_still_image(still_image) != still_image;
     let update_gen = entry.map.update_generation();
     let update_changed = !holding && update_gen != entry.core_notified_update;
     if update_changed {

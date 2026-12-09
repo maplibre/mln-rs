@@ -25,6 +25,17 @@ impl OverscaledTileID {
         OverscaledTileID { overscaled_z, wrap, canonical }
     }
 
+    /// A tile whose `overscaled_z` is at least the canonical zoom.
+    pub fn try_new(overscaled_z: u8, wrap: i16, canonical: CanonicalTileID) -> Result<Self, mln_style::error::Error> {
+        if overscaled_z < canonical.z {
+            return Err(mln_style::error::Error::invalid_argument(format!(
+                "overscaled zoom {overscaled_z} must be at least canonical zoom {}",
+                canonical.z
+            )));
+        }
+        Ok(OverscaledTileID { overscaled_z, wrap, canonical })
+    }
+
     #[must_use]
     pub fn with_zxy(overscaled_z: u8, wrap: i16, z: u8, x: u32, y: u32) -> Self {
         Self::new(overscaled_z, wrap, CanonicalTileID::new(z, x, y))

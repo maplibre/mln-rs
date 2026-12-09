@@ -58,7 +58,7 @@ fn the_orchestrator_waits_for_what_it_drops_on_workers() {
 fn a_still_image_waits_for_deferred_drops_before_finishing() {
     use mln_style::size::Size;
 
-    use super::{TestRenderer, style_of, update_parameters};
+    use super::{TestRenderer, still, style_of, update_parameters};
     use crate::camera::ConstrainMode;
     use crate::camera::transform::Transform;
     use crate::map::MapMode;
@@ -75,8 +75,7 @@ fn a_still_image_waits_for_deferred_drops_before_finishing() {
     transform.resize(Size::new(64, 64)).unwrap();
     let style = Arc::new(style_of(r#"{"version":8,"sources":{},"layers":[]}"#));
     let params = UpdateParameters {
-        still_image_request: true,
-        still_image_request_id: 1,
+        still_image: Some(still(1)),
         ..update_parameters(style, transform.view().clone(), MapMode::Static)
     };
     renderer.frame(&Arc::new(params));

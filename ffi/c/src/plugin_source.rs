@@ -62,7 +62,7 @@ use crate::generated::types::{
     mln_plugin_tile_times, mln_registry_builder, mln_source_tile_selection, mln_status, mln_tile_request,
 };
 use crate::handles::{HandleKind, HandleTable};
-use crate::{log_target, map, registry, style};
+use crate::{geo, log_target, map, registry, style};
 
 // ---------------------------------------------------------------------------
 // GeoJSON tile cutting options & helper
@@ -1765,7 +1765,9 @@ pub(crate) unsafe extern "C" fn mln_map_invalidate_source_tiles(
         // caller's contract initializes.
         let selection = match tiles.kind {
             MLN_SOURCE_TILE_SELECTION_KIND_ALL => Ok(TileSelection::All),
-            MLN_SOURCE_TILE_SELECTION_KIND_TILE => style::tile_id(unsafe { tiles.data.tile }).map(TileSelection::Tile),
+            MLN_SOURCE_TILE_SELECTION_KIND_TILE => {
+                geo::canonical_tile_id(unsafe { tiles.data.tile }, "tile_id").map(TileSelection::Tile)
+            }
             MLN_SOURCE_TILE_SELECTION_KIND_REGION => {
                 style::bounds(unsafe { tiles.data.region }).map(TileSelection::Region)
             }

@@ -16,7 +16,7 @@ use mln_engine::layer::{BuildCx, EvaluatedLayer, Layout, LayoutCx, layers_by_id}
 use mln_engine::placement::Overlap;
 use mln_engine::text::glyph::{GlyphFont, GlyphID};
 use mln_engine::text::shaping::upright_characters;
-use mln_engine::text::tagged_string::SectionOptions;
+use mln_engine::text::tagged_string::{Section, SectionOptions};
 use mln_engine::text::{TaggedString, TextOrientation, shape_arabic};
 use mln_engine::tile::cut::{AncestorFeature, Uncut};
 use mln_style::collections::VecMap;
@@ -121,7 +121,7 @@ fn create_layout(
     let mut layout = unevaluated.evaluate(&evaluation_parameters);
 
     // Each icon resolves its own `icon-rotation-alignment`, and the
-    // `icon-pitch-alignment` that follows it (`icon_rotates_with_map`).
+    // `icon-pitch-alignment` that follows it (`LabelAlignment::icon`).
     let placement = layout.symbol_placement.clone();
     if *layout.text_rotation_alignment.uniform() == TextRotationAlignmentType::Auto {
         layout.text_rotation_alignment = Evaluated::Constant(if *placement.uniform() == SymbolPlacementType::Point {
@@ -490,11 +490,15 @@ impl SymbolLayout {
                     && formatted_text.allows_vertical_writing_mode()
                 {
                     let upright = upright_characters(formatted_text.text(), this.allow_vertical_placement, |i| {
-                        formatted_text.sections()[usize::from(formatted_text.section_index(i))].image_id.is_none()
+                        !matches!(
+                            formatted_text.sections()[usize::from(formatted_text.section_index(i))],
+                            Section::Image { .. }
+                        )
                     });
                     for (range, section_index, orientation) in shaping::vertical_runs(&formatted_text, &upright) {
-                        let section = &formatted_text.sections()[usize::from(section_index)];
-                        if section.font != GlyphFont::FontPBF && section.image_id.is_none() {
+                        if let Some(section) = formatted_text.sections()[usize::from(section_index)].options()
+                            && section.font != GlyphFont::FontPBF
+                        {
                             cx.glyphs()
                                 .shapes
                                 .entry(section.font_stack.clone())
@@ -520,10 +524,9 @@ impl SymbolLayout {
                 for run in styled.styles.chunk_by(|a, b| a == b) {
                     let chars = &styled.text[start..start + run.len()];
                     start += run.len();
-                    let section = &formatted_text.sections()[usize::from(run[0])];
-                    if section.image_id.is_some() {
+                    let Some(section) = formatted_text.sections()[usize::from(run[0])].options() else {
                         continue;
-                    }
+                    };
                     let dependencies = cx.glyphs().glyphs.get_or_insert_with(&section.font_stack, Default::default);
                     if section.font == GlyphFont::FontPBF {
                         // Glyph PBFs have no glyphs beyond the BMP.

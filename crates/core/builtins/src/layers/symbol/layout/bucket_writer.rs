@@ -3,7 +3,7 @@ use std::sync::Arc;
 use glam::Vec2;
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::text::atlas::ImagePositions;
-use mln_engine::text::tagged_string::SectionOptions;
+use mln_engine::text::tagged_string::Section;
 use mln_style::collections::VecMap;
 use mln_style::crs::WorldMapping;
 use mln_style::expression::Value;
@@ -14,6 +14,7 @@ use mln_style::tile_id::CanonicalTileID;
 
 use super::SymbolLayout;
 use crate::layers::segments::Indexed;
+use crate::layers::symbol::alignment::Alignment;
 use crate::layers::symbol::anchor::Anchor;
 use crate::layers::symbol::bucket::{
     Buffer, PaintProperties, PlacedSymbol, QuadCorner, SymbolBucket, SymbolBucketState, SymbolBucketStyle,
@@ -24,11 +25,11 @@ use crate::layers::symbol::instance::{Justification, LaidOutSymbol, SymbolInstan
 use crate::layers::symbol::pool::PoolRange;
 use crate::layers::symbol::quads::SymbolQuad;
 
-fn section_options_to_value(options: &SectionOptions) -> Value {
+fn section_options_to_value(section: &Section) -> Value {
     let mut result = mln_style::expression::value::ObjectType::new();
     // TODO: Data driven properties that can be overridden on per section
     // basis. TextOpacity TextHaloColor TextHaloWidth TextHaloBlur
-    if let Some(text_color) = options.text_color {
+    if let Some(text_color) = section.options().and_then(|options| options.text_color) {
         result.insert(K_FORMATTED_SECTION_TEXT_COLOR.to_owned(), Value::Color(text_color));
     }
     Value::Object(result)
@@ -111,7 +112,7 @@ impl BucketWriter<'_> {
         if let Some(icon) = &mut symbol.icon {
             let size = self.icon_size.vertex_size_data(feature, self.canonical);
             let buffer = if icon.sdf { &mut self.state.sdf_icon } else { &mut self.state.icon };
-            let map_aligned = icon.rotate_with_map;
+            let map_aligned = icon.rotation == Alignment::Map;
             let mut add = |run_quads: &[SymbolQuad], writing_modes| {
                 let line = PoolRange::extend(&mut buffer.pools.lines, quads.line.iter().copied());
                 let info = run(size, icon_offset, writing_modes, line, PoolRange::default(), map_aligned);
@@ -151,8 +152,8 @@ impl BucketWriter<'_> {
                 Some(VerticalText::Shaped(vertical)) => vertical.sections(),
                 _ => formatted_text.sections(),
             };
-            let mut section: Option<&SectionOptions> = None;
-            let mut populate_section = |section: Option<&SectionOptions>, length: usize| {
+            let mut section: Option<&Section> = None;
+            let mut populate_section = |section: Option<&Section>, length: usize| {
                 let section = section.map_or_else(
                     || Value::Object(mln_style::expression::value::ObjectType::new()),
                     section_options_to_value,
@@ -343,14 +344,10 @@ mod tests {
     #[test]
     fn tile_distances_measure_along_the_line_from_the_anchor() {
         let line = |ys: &[i16]| ys.iter().map(|&y| Point::new(1, y)).collect::<Vec<_>>();
-        for (line, anchor, expected) in [
-            (line(&[1]), Anchor::new(1.0, 1.0, 0.0, Some(0)), vec![0.0]),
-            (line(&[1, 2, 3, 4]), Anchor::new(1.0, 3.0, 0.0, Some(2)), vec![2.0, 1.0, 0.0, 1.0]),
-            (line(&[]), Anchor::new(1.0, 1.0, 0.0, None), vec![]),
-            // An anchor off the line's segments measures nothing.
-            (line(&[1, 2]), Anchor::new(1.0, 1.0, 0.0, Some(5)), vec![0.0, 0.0]),
-        ] {
-            assert_eq!(tile_distances(&line, &anchor), expected, "{anchor:?}");
-        }
+        assert_eq!(tile_distances(&line(&[1]), &Anchor::new(1.0, 1.0, 0.0, Some(0))), [0.0]);
+        assert_eq!(tile_distances(&line(&[1, 2, 3, 4]), &Anchor::new(1.0, 3.0, 0.0, Some(2))), [2.0, 1.0, 0.0, 1.0]);
+        assert_eq!(tile_distances(&line(&[]), &Anchor::new(1.0, 1.0, 0.0, None)), Vec::<f32>::new());
+        // An anchor off the line's segments measures nothing.
+        assert_eq!(tile_distances(&line(&[1, 2]), &Anchor::new(1.0, 1.0, 0.0, Some(5))), [0.0, 0.0]);
     }
 }

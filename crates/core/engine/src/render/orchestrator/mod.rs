@@ -28,14 +28,14 @@ use crate::layer::layer_drawing::ChangedBuckets;
 use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::layer::render_layer::{FrameSourceTiles, RenderLayer};
 use crate::placement::Placements;
-use crate::render::events::RendererEvent;
+use crate::render::events::{RendererEvent, Repaint};
 use crate::render::frame::Frame;
 use crate::render::globe::depth_pass::GlobeDepthPass;
 use crate::render::paint_parameters::DrawFrameEpochs;
 use crate::render::shared_targets::{Routing, SharedTargets};
 use crate::render::terrain::{DrapeStacks, RenderTerrain, TerrainElevation};
 use crate::render::tile::{FoundTile, TileContent};
-use crate::render::update_parameters::{HostExpressionEpochs, UpdateParameters};
+use crate::render::update_parameters::{HostExpressionEpochs, StillImageId, UpdateParameters};
 use crate::source::render_source::RenderSource;
 use crate::text::GlyphCache;
 use crate::text::glyph_store::GlyphStore;
@@ -76,7 +76,7 @@ pub(crate) struct RenderOrchestrator {
     /// How long the last update cross-fades for.
     cross_fade_duration: Duration,
     /// The still image request the last update was for.
-    still_image_request_id: u64,
+    still_image: Option<StillImageId>,
     view: View,
 
     /// The sources' tiles, with the glyph and image stores their layouts
@@ -201,7 +201,7 @@ impl RenderOrchestrator {
             events: Vec::new(),
             zoom_history: ZoomHistory::default(),
             cross_fade_duration: Duration::ZERO,
-            still_image_request_id: 0,
+            still_image: None,
             view: View::default(),
             tile_store,
             placements,
@@ -326,11 +326,11 @@ impl RenderOrchestrator {
         // requests a failed resource again on its own: each new still image
         // retries them instead of waiting on them or rendering without them.
         let new_still = !clock.continuous
-            && update_parameters.still_image_request
-            && update_parameters.still_image_request_id != self.still_image_request_id;
-        self.tile_store.set_still_mode(!clock.continuous && update_parameters.still_image_request, new_still);
+            && update_parameters.still_image.is_some()
+            && update_parameters.still_image != self.still_image;
+        self.tile_store.set_still_mode(!clock.continuous && update_parameters.still_image.is_some(), new_still);
         if new_still {
-            self.still_image_request_id = update_parameters.still_image_request_id;
+            self.still_image = update_parameters.still_image;
             // A tile laid out without the glyphs of a failed range lays out
             // again, which requests the range again.
             self.tile_store.retry_failed();
@@ -417,7 +417,7 @@ impl RenderOrchestrator {
         frame.symbols_started = Instant::now();
         let placed = self.place(update_parameters, &mut frame);
 
-        if !frame.needs_repaint && frame.loaded {
+        if frame.repaint != Repaint::Now && frame.loaded {
             // Ask the app to remove the unused images it added once the map
             // is fully loaded and there are no ongoing transitions.
             if self.tile_store.images().exceeds_cache_size_limit() {

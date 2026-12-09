@@ -767,17 +767,26 @@ pub enum DrawMode {
     Points(f32),
 }
 
+/// One of the depth steps a 2D layer owns; a lower one draws beneath a higher
+/// one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SubLayer {
+    L0,
+    L1,
+    L2,
+}
+
 /// Depth testing mode for a draw call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DepthMode {
-    Layer { sub_layer: u8, write: bool },
+    Layer { sub_layer: SubLayer, write: bool },
     Off,
     Volume { write: bool },
 }
 
 impl Default for DepthMode {
     fn default() -> Self {
-        Self::Layer { sub_layer: 0, write: false }
+        Self::Layer { sub_layer: SubLayer::L0, write: false }
     }
 }
 
@@ -792,7 +801,7 @@ pub struct DrawOptions {
 
 impl Default for DrawOptions {
     fn default() -> Self {
-        Self { order: 0, opaque: false, depth: DepthMode::Layer { sub_layer: 0, write: false }, clip: false }
+        Self { order: 0, opaque: false, depth: DepthMode::Layer { sub_layer: SubLayer::L0, write: false }, clip: false }
     }
 }
 

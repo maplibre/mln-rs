@@ -65,13 +65,9 @@ fn a_line_bucket_with_a_clipped_line_has_progress_for_every_vertex() {
 
 #[test]
 fn a_line_bucket_skips_lines_too_short_to_draw() {
-    for (kind, line) in [
-        (FeatureType::Point, &[(0, 0)][..]),
-        (FeatureType::LineString, &[(0, 0)]),
-        (FeatureType::Polygon, &[(0, 0), (1, 1)]),
-    ] {
-        assert!(!line_bucket(&[(kind, line)]).has_data(), "{kind:?} {line:?}");
-    }
+    assert!(!line_bucket(&[(FeatureType::Point, &[(0, 0)])]).has_data());
+    assert!(!line_bucket(&[(FeatureType::LineString, &[(0, 0)])]).has_data());
+    assert!(!line_bucket(&[(FeatureType::Polygon, &[(0, 0), (1, 1)])]).has_data());
     assert!(line_bucket(&[(FeatureType::LineString, &[(0, 0), (1, 1)])]).has_data());
 }
 

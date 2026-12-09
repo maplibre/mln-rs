@@ -613,7 +613,7 @@ impl Program {
 
     /// The key of the variant compiled with `parameters` that reads
     /// `uniforms`, properties of the program, from their uniforms, for
-    /// `variant`'s projection. It has the parameters' defines
+    /// `variant`'s projection. It has the parameters' define
     /// (`DEVICE_PIXEL_RATIO=<ratio>`), a `HAS_UNIFORM_u_<name>` define for
     /// each of `uniforms`, and the globe's and terrain's defines of its
     /// variant.
@@ -624,10 +624,7 @@ impl Program {
         uniforms: impl IntoIterator<Item = &'a Property>,
         variant: ProjectionVariant,
     ) -> ShaderKey {
-        let parameters = parameters
-            .defines()
-            .iter()
-            .map(|(name, value)| if value.is_empty() { name.clone() } else { format!("{name}={value}") });
+        let parameters = std::iter::once(format!("DEVICE_PIXEL_RATIO={}", parameters.pixel_ratio_literal()));
         let uniforms = uniforms.into_iter().map(|property| format!("HAS_UNIFORM_u_{}", property.name));
         let globe = variant.is_globe().then(|| GLOBE_DEFINE.to_owned());
         let terrain = variant.stands().then(|| TERRAIN_DEFINE.to_owned());

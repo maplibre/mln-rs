@@ -6,8 +6,8 @@ use core::ffi::c_void;
 use glam::Vec2;
 use mln_engine::draw::ground::{GroundHeights, height_binding};
 use mln_engine::draw::{
-    Composite, Depth, Draw, DrawRange, Draws, GpuEnd, LendAt, Mesh, MeshDesc, Resources, SendAfterGpu, Textures,
-    Uniforms, VertexAttribute, VertexBinding,
+    Composite, Depth, Draw, DrawRange, Draws, GpuEnd, LendAt, Mesh, MeshDesc, Resources, SendAfterGpu, SubLayer,
+    Textures, Uniforms, VertexAttribute, VertexBinding,
 };
 use mln_engine::layer::dynamic::{DynamicPrepareCx, DynamicTileCx};
 use mln_gfx::color_mode::ColorMode;
@@ -224,10 +224,16 @@ fn to_layer_blend(blend: WireLayerBlend) -> LayerBlendType {
     }
 }
 
-fn to_draw_options(opts: WireDrawOptions) -> Draw {
+fn to_draw_options(opts: WireDrawOptions) -> Result<Draw, Error> {
     let depth = match opts.depth {
         WireDepthMode::Layer { sub_layer, write } => {
             let mask = if write { DepthMaskType::ReadWrite } else { DepthMaskType::ReadOnly };
+            let sub_layer = match sub_layer {
+                0 => SubLayer::L0,
+                1 => SubLayer::L1,
+                2 => SubLayer::L2,
+                _ => return Err(Error::invalid_argument("depth sub_layer must be below 3")),
+            };
             Depth::Layer { sub_layer, mask }
         }
         WireDepthMode::Off => Depth::Off,
@@ -236,7 +242,7 @@ fn to_draw_options(opts: WireDrawOptions) -> Draw {
             Depth::Volume { mask }
         }
     };
-    Draw { order: opts.order, opaque: opts.opaque, depth, clip: opts.clip }
+    Ok(Draw { order: opts.order, opaque: opts.opaque, depth, clip: opts.clip })
 }
 
 fn convert_vertex_binding(
@@ -740,7 +746,7 @@ pub(crate) fn ground_heights_apply(
 pub(crate) fn draws_push(owner: HandleOwner, handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
     let draws = borrow_draws(handle)?;
     decode_draws_push_borrowed(req, payload, |target_handle, mesh_handle, tile, options, slices| {
-        let draw = to_draw_options(options);
+        let draw = to_draw_options(options)?;
         let target = match target_handle {
             Some(th) => Some(
                 with_render_handles(|tables| tables.targets.get(owner, th).cloned())
@@ -876,4 +882,29 @@ pub(crate) fn after_gpu_push(owner: HandleOwner, handle: u64, req: &[u8], payloa
         });
         Ok(())
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use mln_plugin_abi::wire::{WireDepthMode, WireDrawOptions};
+
+    use super::to_draw_options;
+    use crate::error::Error;
+
+    #[test]
+    fn draw_options_reject_a_sub_layer_beyond_the_layers_depth_steps() {
+        let options = |sub_layer| WireDrawOptions {
+            order: 0,
+            opaque: false,
+            depth: WireDepthMode::Layer { sub_layer, write: false },
+            clip: false,
+        };
+        for sub_layer in [3, 255] {
+            let error = to_draw_options(options(sub_layer)).map(|_| ()).unwrap_err();
+            assert_eq!(error, Error::invalid_argument("depth sub_layer must be below 3"), "sub_layer {sub_layer}");
+        }
+        for sub_layer in [0, 1, 2] {
+            assert!(to_draw_options(options(sub_layer)).is_ok(), "sub_layer {sub_layer}");
+        }
+    }
 }

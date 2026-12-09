@@ -15,7 +15,7 @@ use geo_types::{Coord, Geometry, Point};
 use mln_style::crs::WorldMapping;
 use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
 
-use crate::sources::geojson::TileFeatures;
+use crate::sources::geojson::{Page, TileFeatures};
 
 /// How points cluster.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -277,12 +277,11 @@ impl Clusters {
         Ok(self.child_nodes(ClusterId(cluster_id))?.into_iter().map(|node| self.geojson(node)).collect())
     }
 
-    /// Up to `limit` of the points in cluster `cluster_id`, after skipping
-    /// `offset` of them.
-    pub fn leaves(&self, cluster_id: u32, limit: usize, offset: usize) -> Result<Vec<Feature<f64>>, Error> {
+    /// The points in cluster `cluster_id` on `page`.
+    pub fn leaves(&self, cluster_id: u32, page: Page) -> Result<Vec<Feature<f64>>, Error> {
         let mut leaves = Vec::new();
-        let mut skip = offset;
-        self.append_leaves(ClusterId(cluster_id), limit, &mut skip, &mut leaves)?;
+        let mut skip = page.offset as usize;
+        self.append_leaves(ClusterId(cluster_id), page.limit as usize, &mut skip, &mut leaves)?;
         Ok(leaves)
     }
 

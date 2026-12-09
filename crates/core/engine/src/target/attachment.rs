@@ -23,7 +23,7 @@ use crate::text::GlyphCache;
 use crate::text::font_face_engine::FontFaceEngine;
 use crate::text::local_fonts::LocalGlyphs;
 use crate::tile::feature::Feature;
-use crate::{Registry, Renderer, RendererEvent, RendererEvents, Update};
+use crate::{Registry, Renderer, RendererEvent, RendererEvents, Repaint, Update};
 
 /// Converts logical `size` at `scale_factor` to physical pixels.
 pub fn physical_size(size: Size, scale_factor: f64) -> Result<Size, Error> {
@@ -452,7 +452,7 @@ pub enum StillOutcome {
     Dropped,
 }
 
-/// Zeroes `still_image_request_id` on frame-finished reports that must not
+/// Clears `still_image` on frame-finished reports that must not
 /// complete a pending still image: frames drawn for a host demand, or frames
 /// dropped by a surface without an error.
 #[doc(hidden)]
@@ -461,10 +461,10 @@ pub fn disown_still(events: &mut [RendererEvent], outcome: StillOutcome) {
         return;
     }
     for event in events {
-        if let RendererEvent::RenderFrameFinished { still_image_request_id, error, .. } = event
+        if let RendererEvent::RenderFrameFinished { still_image, error, .. } = event
             && (matches!(outcome, StillOutcome::ForDemand) || error.is_none())
         {
-            *still_image_request_id = 0;
+            *still_image = None;
         }
     }
 }
@@ -632,7 +632,7 @@ impl TargetAttachment {
             && !Arc::ptr_eq(&previous, sources)
             && let Some(renderer) = self.local.renderer()
         {
-            if step.still_owner && update.parameters.still_image_request {
+            if step.still_owner && update.parameters.still_image.is_some() {
                 drop(previous);
             } else {
                 renderer.drop_on_workers(previous);
@@ -641,9 +641,7 @@ impl TargetAttachment {
 
         self.rendered_update = update.generation;
         let report = events.iter().rev().find_map(|event| match event {
-            RendererEvent::RenderFrameFinished { mode, needs_repaint, repaint_at, .. } => {
-                Some((*mode, *needs_repaint || repaint_at.is_some()))
-            }
+            RendererEvent::RenderFrameFinished { mode, repaint, .. } => Some((*mode, *repaint != Repaint::Idle)),
             _ => None,
         });
 
@@ -869,27 +867,31 @@ impl TargetAttachment {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU64;
     use std::sync::Arc;
 
     use mln_style::error::Error;
 
     use super::{StillOutcome, disown_still};
-    use crate::{RenderMode, RendererEvent};
+    use crate::{RenderMode, RendererEvent, Repaint, StillImageId, UpdateId};
 
-    fn still_ended(failed: bool, outcome: StillOutcome) -> u64 {
+    fn still() -> StillImageId {
+        StillImageId::new(NonZeroU64::new(7).expect("7 isn't 0"))
+    }
+
+    fn still_ended(failed: bool, outcome: StillOutcome) -> Option<StillImageId> {
         let mut events = [RendererEvent::RenderFrameFinished {
             mode: RenderMode::Full,
-            needs_repaint: false,
-            repaint_at: None,
+            repaint: Repaint::Idle,
             placement_changed: false,
-            still_image_request_id: 7,
-            update_id: 0,
+            still_image: Some(still()),
+            update_id: UpdateId::default(),
             stats: Arc::default(),
             error: failed.then(|| Box::new(Error::failed("the device was reset"))),
         }];
         disown_still(&mut events, outcome);
-        let [RendererEvent::RenderFrameFinished { still_image_request_id, .. }] = events else { unreachable!() };
-        still_image_request_id
+        let [RendererEvent::RenderFrameFinished { still_image, .. }] = events else { unreachable!() };
+        still_image
     }
 
     #[test]
@@ -902,8 +904,7 @@ mod tests {
             (false, StillOutcome::ForDemand, false),
             (true, StillOutcome::ForDemand, false),
         ] {
-            let still = if ended { 7 } else { 0 };
-            assert_eq!(still, still_ended(failed, outcome), "failed {failed}, {outcome:?}");
+            assert_eq!(ended.then(still), still_ended(failed, outcome), "failed {failed}, {outcome:?}");
         }
     }
 }

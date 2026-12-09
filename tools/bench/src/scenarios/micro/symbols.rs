@@ -13,11 +13,11 @@
 use std::sync::Arc;
 
 use mln_builtins::bench::{SymbolIndex, SymbolView};
-use mln_engine::UpdateParameters;
 use mln_engine::bench::LaidOut;
 use mln_engine::camera::TransformState;
 use mln_engine::map::MapMode;
 use mln_engine::tile_store::TileLodMode;
+use mln_engine::{UpdateId, UpdateParameters};
 use mln_style::Style;
 use mln_style::size::Size;
 use mln_style::time::Instant;
@@ -163,9 +163,8 @@ fn update(style: &Style, state: &TransformState) -> UpdateParameters {
         host_expression_epochs: Arc::default(),
         file_source: None,
         prefetch_zoom_delta: 0,
-        still_image_request: false,
-        still_image_request_id: 0,
-        update_id: 0,
+        still_image: None,
+        update_id: UpdateId::default(),
         cross_source_collisions: true,
         fade_duration: None,
         fades: true,

@@ -118,3 +118,10 @@ fn ids_format_as_zoom_x_y_and_wrap_or_overscaled_zoom() {
     assert_eq!("4/2/3-1", uw(-1, c(4, 2, 3)).to_string());
     assert_eq!("4/2/3+0", uw(0, c(4, 2, 3)).to_string());
 }
+
+#[test]
+fn overscaled_try_new_rejects_a_zoom_below_the_canonical_zoom() {
+    for (overscaled_z, ok) in [(4, true), (6, true), (3, false)] {
+        assert_eq!(OverscaledTileID::try_new(overscaled_z, 0, c(4, 2, 3)).is_ok(), ok, "{overscaled_z}");
+    }
+}

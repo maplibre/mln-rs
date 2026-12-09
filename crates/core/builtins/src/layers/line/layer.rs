@@ -818,19 +818,12 @@ mod tests {
 
     #[test]
     fn a_step_ramp_is_as_wide_as_a_device_allows() {
-        // The longest clipped line's length, the overscaling and the most
-        // texels a device's texture has, then the ramp's width.
-        let cases = [
-            (0.0, 1, 16384, BLENDED_RAMP_WIDTH),
-            (f64::from(EXTENT), 1, 16384, 1024),
-            (f64::from(EXTENT), 4, 16384, 4096),
-            (f64::from(EXTENT), 1 << 20, 16384, 16384),
-            (f64::INFINITY, 1, 4096, 4096),
-            (f64::NAN, 1, 4096, BLENDED_RAMP_WIDTH),
-            (f64::from(EXTENT), 1, 100, 100),
-        ];
-        for (length, overscaling, max_texture_size, width) in cases {
-            assert_eq!(step_ramp_width(length, overscaling, max_texture_size), width, "{length} {overscaling}");
-        }
+        assert_eq!(step_ramp_width(0.0, 1, 16384), BLENDED_RAMP_WIDTH);
+        assert_eq!(step_ramp_width(f64::from(EXTENT), 1, 16384), 1024);
+        assert_eq!(step_ramp_width(f64::from(EXTENT), 4, 16384), 4096);
+        assert_eq!(step_ramp_width(f64::from(EXTENT), 1 << 20, 16384), 16384);
+        assert_eq!(step_ramp_width(f64::INFINITY, 1, 4096), 4096);
+        assert_eq!(step_ramp_width(f64::NAN, 1, 4096), BLENDED_RAMP_WIDTH);
+        assert_eq!(step_ramp_width(f64::from(EXTENT), 1, 100), 100);
     }
 }

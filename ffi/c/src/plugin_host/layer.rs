@@ -5,6 +5,7 @@ use std::any::Any;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use mln_engine::Repaint;
 use mln_engine::draw::{Draws, LendAt, Lent, Pass};
 use mln_engine::layer::dynamic::{
     DynamicBucket, DynamicBuildCx, DynamicEvaluateCx, DynamicEvaluatedLayer, DynamicFrameQuery, DynamicFrameTile,
@@ -313,8 +314,7 @@ impl DynamicLayerInstance for PluginLayerInstance {
             solid,
             drapes_by_bearing: out.drapes_by_bearing,
             drapes_by_zoom: out.drapes_by_zoom,
-            needs_repaint: out.needs_repaint,
-            repaint_at,
+            repaint: Repaint::from_plugin(out.needs_repaint, repaint_at),
             reads_collision_shapes: out.reads_collision_shapes,
             reads_backdrop: out.reads_backdrop,
             blends: out.blends,

@@ -1,7 +1,6 @@
 // GPU uploads, draw-list construction, shared targets, and render passes.
 
 use mln_gfx::gpu::{Gpu, Scissor};
-use mln_style::time::Instant;
 
 use super::{RenderOrchestrator, SourceContents, layer_source};
 use crate::draw::context::Context;
@@ -9,6 +8,7 @@ use crate::draw::draws::{ClipLayerDepth, DrawOrder, Group, depth_range_size};
 use crate::draw::resources::Resources;
 use crate::layer::render_layer::RenderLayer;
 use crate::map::MapMode;
+use crate::render::events::Repaint;
 use crate::render::frame::Frame;
 use crate::render::paint_parameters::PaintParameters;
 use crate::render::pass::Pass;
@@ -300,18 +300,17 @@ impl RenderOrchestrator {
     /// and those that stand on it stand on the frame's ground, whose depth
     /// draws first where a layer hides behind it.
     ///
-    /// Returns any repaint request raised by layers during draw preparation
-    /// (`needs_repaint`, earliest `repaint_at`) in continuous mode.
+    /// Returns the repaint request raised by layers during draw preparation
+    /// in continuous mode.
     pub(crate) fn update_layer_draws(
         &mut self,
         gpu: &mut dyn Gpu,
         update_parameters: &UpdateParameters,
         paint_parameters: &mut PaintParameters<'_>,
         frame: &Frame,
-    ) -> (bool, Option<Instant>) {
+    ) -> Repaint {
         let continuous = update_parameters.mode == MapMode::Continuous;
-        let mut prepare_needs_repaint = false;
-        let mut prepare_repaint_at: Option<Instant> = None;
+        let mut prepared = Repaint::Idle;
         let size = paint_parameters.renderable_size;
         let pixel_ratio = paint_parameters.pixel_ratio;
         self.shared.begin_frame(&mut Resources::new(gpu, paint_parameters.context), &self.routing, size, pixel_ratio);
@@ -364,11 +363,7 @@ impl RenderOrchestrator {
             render_layer.update_draws(gpu, paint_parameters, layer_source, &mut self.shared, self.tile_store.images());
             paint_parameters.shared_target_size = None;
             if continuous {
-                if render_layer.needs_repaint() {
-                    prepare_needs_repaint = true;
-                } else if let Some(at) = render_layer.repaint_at() {
-                    prepare_repaint_at = Some(prepare_repaint_at.map_or(at, |prev| prev.min(at)));
-                }
+                prepared = prepared.merge(render_layer.repaint());
             }
             if routes && !self.shared.end_layer(render_layer.id()) {
                 // The layer draws on the map as it would unrouted: over
@@ -430,7 +425,7 @@ impl RenderOrchestrator {
                     drapes.key_layer(stack, &*self.layers[*index as usize], layer_source, lit);
                 }
             }
-            let allow_defer = update_parameters.mode == MapMode::Continuous && !update_parameters.still_image_request;
+            let allow_defer = update_parameters.mode == MapMode::Continuous && update_parameters.still_image.is_none();
             drapes.choose(
                 paint_parameters,
                 update_parameters.style.global_state(),
@@ -459,13 +454,9 @@ impl RenderOrchestrator {
                         self.tile_store.images(),
                     );
                     if continuous {
-                        if render_layer.needs_repaint() {
-                            prepare_needs_repaint = true;
-                            drape_prepare_repaint = true;
-                        } else if let Some(at) = render_layer.repaint_at() {
-                            prepare_repaint_at = Some(prepare_repaint_at.map_or(at, |prev| prev.min(at)));
-                            drape_prepare_repaint = true;
-                        }
+                        let repaint = render_layer.repaint();
+                        prepared = prepared.merge(repaint);
+                        drape_prepare_repaint |= repaint != Repaint::Idle;
                     }
                 }
             }
@@ -490,7 +481,7 @@ impl RenderOrchestrator {
         let fog = crate::render::terrain::terrain_fog(frame.sky.as_ref(), paint_parameters.view);
         let ground = paint_parameters.ground.as_ref().is_some_and(|ground| ground.depth().is_some());
         self.terrain.update_draws(gpu, paint_parameters, &self.stacks, fog, (needs_depth && surface, ground));
-        (prepare_needs_repaint, prepare_repaint_at)
+        prepared
     }
 }
 

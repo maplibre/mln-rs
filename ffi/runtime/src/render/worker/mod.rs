@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use mln_engine::exec::event_queue::Waker;
 use mln_engine::exec::queue::Queue;
 use mln_engine::target::{DemandOrigin, FrameDisposition, FrameResult, LocalTarget, TargetAttachment};
-use mln_engine::{RendererEvent, RendererEvents, Update, UpdateReader};
+use mln_engine::{RendererEvent, RendererEvents, StillImageId, Update, UpdateReader};
 use mln_style::error::Error;
 
 use self::frames::{Behind, PendingDemand, StillDemand};
@@ -399,12 +399,12 @@ pub(crate) struct Worker {
     /// The demand of the map's still image, while the image waits for a
     /// frame.
     still: Option<StillDemand>,
-    /// The `still_image_request_id` of the last still image that the
-    /// session rendered.
-    still_rendered: u64,
-    /// The `still_image_request_id` of the still image that a resource error
-    /// on its way to the map fails. The session draws no frame for it.
-    still_failing: Cell<u64>,
+    /// The still image request of the last still image that the session
+    /// rendered.
+    still_rendered: Option<StillImageId>,
+    /// The still image request of the still image that a resource error on
+    /// its way to the map fails. The session draws no frame for it.
+    still_failing: Cell<Option<StillImageId>>,
     torn_down: bool,
     /// Whether the map refused to bind the session, which then never gets
     /// an update to render.
@@ -485,8 +485,8 @@ impl Worker {
             ring,
             rendered_generation: 0,
             still: None,
-            still_rendered: 0,
-            still_failing: Cell::new(0),
+            still_rendered: None,
+            still_failing: Cell::new(None),
             torn_down: false,
             unbound: false,
             finished: false,

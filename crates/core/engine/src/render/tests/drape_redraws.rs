@@ -20,12 +20,12 @@ use mln_style::types::{ProjectionDefinition, ProjectionType};
 use mln_style::{Edit, Style};
 use parking_lot::Mutex;
 
-use super::{TestRenderer, style_of, update_parameters};
+use super::{TestRenderer, still, style_of, update_parameters};
 use crate::camera::transform::Transform;
 use crate::camera::{CameraOptions, ConstrainMode, Elevation};
 use crate::map::{MapMode, TerrainOptions};
-use crate::render::events::{RenderMode, RendererEvent};
-use crate::render::update_parameters::UpdateParameters;
+use crate::render::events::{RenderMode, RendererEvent, Repaint};
+use crate::render::update_parameters::{StillImageId, UpdateParameters};
 use crate::storage::{FileSource, Resource, Responder, Response};
 use crate::tile::OverscaledTileID;
 use crate::tile_store::tile::TileOperation;
@@ -164,8 +164,8 @@ struct DrapedMap {
     terrain: TerrainOptions,
     /// Whether the updates report the camera as moving.
     camera_moving: bool,
-    /// Whether the updates request a still image.
-    still_image_request: bool,
+    /// The still image request that the updates carry, if any.
+    still_image: Option<StillImageId>,
     /// The held frame clock carried in updates, if any.
     time_point: Option<Instant>,
     work: TileWork,
@@ -197,7 +197,7 @@ impl DrapedMap {
             elevation: None,
             terrain: TerrainOptions::default(),
             camera_moving: false,
-            still_image_request: false,
+            still_image: None,
             time_point: None,
             work: TileWork::default(),
             pool,
@@ -215,7 +215,7 @@ impl DrapedMap {
             terrain: self.terrain,
             elevation: self.elevation.clone(),
             camera_moving: self.camera_moving,
-            still_image_request: self.still_image_request,
+            still_image: self.still_image,
             time_point: self.time_point,
             ..update_parameters(Arc::clone(&self.style), self.transform.view().clone(), MapMode::Continuous)
         };
@@ -224,11 +224,14 @@ impl DrapedMap {
         let mut repaint_at = None;
         for event in self.renderer.frame(&Arc::new(parameters)) {
             match event {
-                RendererEvent::RenderFrameFinished { mode, needs_repaint, repaint_at: at, error, .. } => {
+                RendererEvent::RenderFrameFinished { mode, repaint: requested, error, .. } => {
                     assert!(error.is_none(), "the frame failed: {error:?}");
                     full = mode == RenderMode::Full;
-                    repaint = needs_repaint;
-                    repaint_at = at;
+                    repaint = requested == Repaint::Now;
+                    repaint_at = match requested {
+                        Repaint::At(at) => Some(at),
+                        Repaint::Idle | Repaint::Now => None,
+                    };
                 }
                 RendererEvent::TerrainElevation(elevation) => self.elevation = elevation,
                 RendererEvent::TileAction { op, id, source_id } => self.work.record(op, (source_id, id)),
@@ -754,12 +757,12 @@ fn continuous_zoom_defers_drape_redraws_until_step_or_settle() {
     assert!(drawn.is_empty());
     assert!(repaint);
 
-    map.still_image_request = true;
+    map.still_image = Some(still(1));
     map.transform.jump_to(&CameraOptions { zoom: Some(2.50), ..Default::default() });
     let (_, repaint, drawn) = map.frame_status();
     assert_eq!(drapes, drawn, "still image request redraws immediately even while zooming");
     assert!(!repaint);
-    map.still_image_request = false;
+    map.still_image = None;
 
     // A held gesture whose zoom stops changing refines (2/frame) instead of looping.
     map.transform.jump_to(&CameraOptions { zoom: Some(2.45), ..Default::default() });
@@ -1011,7 +1014,7 @@ fn brand_new_drapes_without_stand_in_render_immediately_during_motion() {
     assert_eq!(4, drawn_zoom_out.len(), "all parent drapes draw immediately on zoom out: {drawn_zoom_out:?}");
     assert_eq!(4, map.textured().len(), "no parent tile left blank");
     assert!(!repaint_zoom_out);
-    assert_eq!(crate::render::terrain::DrapeRepaint::None, map.renderer.renderer.terrain().drapes().repaint());
+    assert_eq!(Repaint::Idle, map.renderer.renderer.terrain().drapes().repaint());
 
     // Fast pan at the same zoom onto unrelated tiles during active motion
     // (no retired ancestor): likewise all 4 draw immediately without flashing blank.
@@ -1023,7 +1026,7 @@ fn brand_new_drapes_without_stand_in_render_immediately_during_motion() {
     let (_, _, drawn_pan) = map.frame_status();
     assert_eq!(4, drawn_pan.len(), "all brand-new drapes draw immediately on pan: {drawn_pan:?}");
     assert_eq!(4, map.textured().len(), "no panned tile left blank");
-    assert_eq!(crate::render::terrain::DrapeRepaint::None, map.renderer.renderer.terrain().drapes().repaint());
+    assert_eq!(Repaint::Idle, map.renderer.renderer.terrain().drapes().repaint());
 }
 
 /// A standalone viewport-lit hillshade stack renders into a tile-size drape
@@ -1071,17 +1074,16 @@ fn pooled_drape_textures_are_counted_and_released_when_idle() {
         zoom: Some(3.0),
         ..Default::default()
     });
-    let (_, _, repaint_at, drawn_after_drop) = map.frame_info();
+    let (_, _, _, drawn_after_drop) = map.frame_info();
     assert!(drawn_after_drop.is_empty());
     let pooled_now = map.renderer.renderer.terrain().drapes().pooled_count();
     assert_eq!(3, pooled_now, "dropped tile textures enter the pool during motion");
     let expected_deadline = pause_at + Duration::from_millis(100);
     assert_eq!(
-        crate::render::terrain::DrapeRepaint::At(expected_deadline),
+        Repaint::At(expected_deadline),
         map.renderer.renderer.terrain().drapes().repaint(),
         "drapes schedule idle cleanup rather than immediate repaint"
     );
-    assert_eq!(Some(expected_deadline), repaint_at, "schedules idle cleanup for pooled textures");
     let stats_pooled = map.renderer.renderer.rendering_stats().terrain;
     assert_eq!(1, stats_pooled.drapes);
     assert_eq!(
@@ -1109,14 +1111,14 @@ fn pooled_drape_textures_are_counted_and_released_when_idle() {
         zoom: Some(3.0),
         ..Default::default()
     });
-    let (_, _, second_repaint_at, _) = map.frame_info();
+    map.frame_info();
     let second_deadline = second_pause + Duration::from_millis(100);
-    assert_eq!(Some(second_deadline), second_repaint_at);
+    assert_eq!(Repaint::At(second_deadline), map.renderer.renderer.terrain().drapes().repaint());
     assert_eq!(3, map.renderer.renderer.terrain().drapes().pooled_count());
 
     map.time_point = Some(second_deadline);
     let (_, _, repaint_at_done, _) = map.frame_info();
-    assert_eq!(crate::render::terrain::DrapeRepaint::None, map.renderer.renderer.terrain().drapes().repaint());
+    assert_eq!(Repaint::Idle, map.renderer.renderer.terrain().drapes().repaint());
     assert_eq!(None, repaint_at_done);
     assert_eq!(0, map.renderer.renderer.terrain().drapes().pooled_count(), "pool cleared at deadline");
 }

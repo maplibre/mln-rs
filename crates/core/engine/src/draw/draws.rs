@@ -155,6 +155,24 @@ impl LayerFrame<'_> {
     }
 }
 
+/// One of the depth steps a 2D layer owns; a lower one draws beneath a higher
+/// one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SubLayer {
+    L0,
+    L1,
+    L2,
+}
+
+impl SubLayer {
+    /// The number of depth steps a 2D layer owns.
+    pub(crate) const COUNT: u32 = Self::L2 as u32 + 1;
+
+    pub(crate) const fn step(self) -> u32 {
+        self as u32
+    }
+}
+
 /// How a draw tests and writes depth.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Depth {
@@ -162,7 +180,7 @@ pub enum Depth {
     Off,
     /// It tests the depth of a sub-layer of the layer's depth, and writes it
     /// as `mask` says.
-    Layer { sub_layer: u8, mask: DepthMaskType },
+    Layer { sub_layer: SubLayer, mask: DepthMaskType },
     /// It tests the depth range of 3D geometry, which the 3D draws of all
     /// layers share, and writes it as `mask` says.
     Volume { mask: DepthMaskType },
@@ -195,7 +213,7 @@ impl Draw {
     pub const DEFAULT: Draw = Draw {
         order: 0,
         opaque: false,
-        depth: Depth::Layer { sub_layer: 0, mask: DepthMaskType::ReadOnly },
+        depth: Depth::Layer { sub_layer: SubLayer::L0, mask: DepthMaskType::ReadOnly },
         clip: false,
     };
 
@@ -1421,7 +1439,11 @@ mod tests {
                 &opt_in,
                 tile,
                 &proj,
-                Draw { order: 0, depth: Depth::Layer { sub_layer: 2, mask: DepthMaskType::ReadOnly }, ..Draw::DEFAULT },
+                Draw {
+                    order: 0,
+                    depth: Depth::Layer { sub_layer: SubLayer::L2, mask: DepthMaskType::ReadOnly },
+                    ..Draw::DEFAULT
+                },
                 (),
             );
             // 1: ReadWrite on opt-in program -> keeps viewport depth range (avoids self-z-fighting).
@@ -1431,7 +1453,7 @@ mod tests {
                 &proj,
                 Draw {
                     order: 1,
-                    depth: Depth::Layer { sub_layer: 1, mask: DepthMaskType::ReadWrite },
+                    depth: Depth::Layer { sub_layer: SubLayer::L1, mask: DepthMaskType::ReadWrite },
                     ..Draw::DEFAULT
                 },
                 (),
@@ -1445,7 +1467,7 @@ mod tests {
                     &proj,
                     Draw {
                         order: 2,
-                        depth: Depth::Layer { sub_layer: 0, mask: DepthMaskType::ReadOnly },
+                        depth: Depth::Layer { sub_layer: SubLayer::L0, mask: DepthMaskType::ReadOnly },
                         ..Draw::DEFAULT
                     },
                     &[&per_draw],
@@ -1456,7 +1478,7 @@ mod tests {
             group.finish(gpu, context, None, []);
             group.upload(gpu, context, Some(depth));
 
-            let expected_z = PaintParameters::sublayer_depth(depth.depth_range_size, depth.current_layer, 2);
+            let expected_z = PaintParameters::sublayer_depth(depth.depth_range_size, depth.current_layer, SubLayer::L2);
             assert!(group.draws[0].clip_layer_depth);
             assert_eq!(group.projections[0].depth_offset, expected_z);
             assert!(!group.draws[1].clip_layer_depth);
@@ -1468,7 +1490,8 @@ mod tests {
             // re-patches depth_offset and resets it to 0 when disabled.
             let depth2 = ClipLayerDepth { depth_range_size: 0.9, current_layer: 7 };
             group.upload(gpu, context, Some(depth2));
-            let expected_z2 = PaintParameters::sublayer_depth(depth2.depth_range_size, depth2.current_layer, 2);
+            let expected_z2 =
+                PaintParameters::sublayer_depth(depth2.depth_range_size, depth2.current_layer, SubLayer::L2);
             assert!(group.draws[0].clip_layer_depth);
             assert_eq!(group.projections[0].depth_offset, expected_z2);
 
@@ -1481,7 +1504,11 @@ mod tests {
                 &opt_in,
                 tile,
                 &proj,
-                Draw { order: 0, depth: Depth::Layer { sub_layer: 0, mask: DepthMaskType::ReadOnly }, ..Draw::DEFAULT },
+                Draw {
+                    order: 0,
+                    depth: Depth::Layer { sub_layer: SubLayer::L0, mask: DepthMaskType::ReadOnly },
+                    ..Draw::DEFAULT
+                },
                 (),
             );
             group.finish(gpu, context, None, []);
@@ -1489,5 +1516,16 @@ mod tests {
             assert!(!group.draws[0].clip_layer_depth);
             assert_eq!(group.projections[0].depth_offset, 0.0);
         });
+    }
+
+    #[test]
+    fn sub_layers_of_a_layer_stay_below_the_next_layers() {
+        let range = 0.5;
+        for layer in 0..4 {
+            let depths = [SubLayer::L0, SubLayer::L1, SubLayer::L2]
+                .map(|sub_layer| PaintParameters::sublayer_depth(range, layer, sub_layer));
+            let next = PaintParameters::sublayer_depth(range, layer + 1, SubLayer::L0);
+            assert!(depths[0] < depths[1] && depths[1] < depths[2] && depths[2] < next, "layer {layer}: {depths:?}");
+        }
     }
 }

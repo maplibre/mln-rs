@@ -47,10 +47,10 @@ pub use map::{FeatureState, FeatureStateSelector, Map, MapOptions, MapTarget};
 pub use map_mode::MapMode;
 pub use registry::{Registry, RegistryBuilder, register_builtin_projections};
 pub use render::events::{
-    FontStack, GlyphRange, RenderMode, RendererEvent, RendererEvents, RenderingStats, TileOperation,
+    FontStack, GlyphRange, RenderMode, RendererEvent, RendererEvents, RenderingStats, Repaint, TileOperation,
 };
 pub use render::renderer::{DrawnFrame, RenderTimings, Renderer, UpdatedFrame};
-pub use render::update_parameters::UpdateParameters;
+pub use render::update_parameters::{StillImageId, UpdateId, UpdateParameters};
 pub use render::update_slot::{Update, UpdateReader, UpdateSlot};
 pub use target::{AcquiredFrame, DiscardFrameError, ReleaseFrameError, RingPlan};
 

@@ -11,10 +11,10 @@ use mln_plugin::{
     LightInfo, MapMode, MemberPlace, MetalEncoder, MetalPass, MslSource, OpenGlEncoder, OpenGlPass, OverlapMode,
     PlacementItemState, PlacementParams, PointI16, ProgramDesc, ProjectedPoint, ProjectionDesc, ProjectionMode,
     ProjectionUbo, ProjectionVariant, PropertyDefault, PropertyDesc, PropertyScope, RenderBackend, ResourceUse,
-    SamplerState, ScreenPoint, ShaderStages, SharedTargetInfo, Status, StyleImageInfo, TerrainMode, TextureChannelType,
-    TextureDesc, TextureFilter, TextureFormat, TextureRead, TextureWrap, TileId, TileMatrixSet, TileOrder,
-    TileTransform, Variants, Vec2, ViewInfo, VulkanContextDescriptor, VulkanEncoder, VulkanPass, WebGpuEncoder,
-    WgslSource,
+    SamplerState, ScreenPoint, ShaderStages, SharedTargetInfo, Status, StyleImageInfo, SubLayer, TerrainMode,
+    TextureChannelType, TextureDesc, TextureFilter, TextureFormat, TextureRead, TextureWrap, TileId, TileMatrixSet,
+    TileOrder, TileTransform, Variants, Vec2, ViewInfo, VulkanContextDescriptor, VulkanEncoder, VulkanPass,
+    WebGpuEncoder, WgslSource,
 };
 use mln_plugin_abi::json::{
     AttributeDescJson, AttributeFormatJson, BlockDescJson, BlockMemberJson, BlockMemberTypeJson, BufferDescJson,
@@ -439,7 +439,14 @@ pub(crate) const fn draw_mode_to_wire(m: DrawMode) -> WireDrawMode {
 #[must_use]
 pub(crate) const fn draw_options_to_wire(o: DrawOptions) -> WireDrawOptions {
     let depth = match o.depth {
-        DepthMode::Layer { sub_layer, write } => WireDepthMode::Layer { sub_layer, write },
+        DepthMode::Layer { sub_layer, write } => {
+            let sub_layer = match sub_layer {
+                SubLayer::L0 => 0,
+                SubLayer::L1 => 1,
+                SubLayer::L2 => 2,
+            };
+            WireDepthMode::Layer { sub_layer, write }
+        }
         DepthMode::Off => WireDepthMode::Off,
         DepthMode::Volume { write } => WireDepthMode::Volume { write },
     };

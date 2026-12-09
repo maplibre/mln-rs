@@ -44,12 +44,12 @@ use mln_plugin::{
     OverlapMode, PaintAttributes as PluginPaintAttributes, PlacementItemState, PlacementParams, PointI16, PrepareCx,
     ProjectedPoint, ProjectionUbo, ProjectionVariant, PropertyDefault, PropertyScope, RasterTileInfo, RenderPass,
     RenderPasses, ResourceBuilder, ResourceDecodeCx, ResourceId, Resources as PluginResources, Result as PluginResult,
-    SamplerState, ScreenPoint, SharedTargetInfo, Status, StyleImageInfo, Target as PluginTarget, TerrainMode,
-    Texture as PluginTexture, TextureChannelType, TextureFilter, TextureFormat, TextureSlot as PluginTextureSlot,
-    TextureWrap, Tile, TileBuildCx, TileChanges, TileCx, TileGeometry, TileGeometryBuilder, TileId,
-    TileOrder as PluginTileOrder, TileTransform as PluginTileTransform, UpdateCx, Vec2 as PluginVec2,
-    VertexBinding as PluginVertexBinding, VertexBuffer as PluginVertexBuffer, VertexStreamId, View as PluginView,
-    ViewInfo, WeakResource,
+    SamplerState, ScreenPoint, SharedTargetInfo, Status, StyleImageInfo, SubLayer as PluginSubLayer,
+    Target as PluginTarget, TerrainMode, Texture as PluginTexture, TextureChannelType, TextureFilter, TextureFormat,
+    TextureSlot as PluginTextureSlot, TextureWrap, Tile, TileBuildCx, TileChanges, TileCx, TileGeometry,
+    TileGeometryBuilder, TileId, TileOrder as PluginTileOrder, TileTransform as PluginTileTransform, UpdateCx,
+    Vec2 as PluginVec2, VertexBinding as PluginVertexBinding, VertexBuffer as PluginVertexBuffer, VertexStreamId,
+    View as PluginView, ViewInfo, WeakResource,
 };
 use mln_style::PropertyEvaluationParameters;
 use mln_style::color::Color;
@@ -76,7 +76,7 @@ use mln_style::types::{
 };
 
 use crate::camera::{TileProjector, View};
-use crate::draw::draws::{Draws, Group, LayerFrame};
+use crate::draw::draws::{Draws, Group, LayerFrame, SubLayer};
 use crate::draw::ground::{FrameGround, GroundHeights, height_binding};
 use crate::draw::projection::{
     TileTransform, apply_volume_depth, camera_relative_projection, globe_extrude_scale, tile_projection,
@@ -104,6 +104,7 @@ use crate::plugin::program::{
 };
 use crate::query::feature_index::{Hit, QueryRegion};
 use crate::query::translate_query_geometry;
+use crate::render::events::Repaint;
 use crate::render::pass::{Pass, Passes};
 use crate::render::shared_targets::SharedTargets;
 use crate::render::tile::RenderTile;
@@ -186,13 +187,17 @@ fn overscaled_tile_id(id: TileId) -> PluginResult<OverscaledTileID> {
     let oz = u8::try_from(id.overscaled_z).map_err(|_| PluginError::invalid_argument("overscaled_z out of range"))?;
     let wrap = i16::try_from(id.wrap).map_err(|_| PluginError::invalid_argument("tile wrap out of range"))?;
     let cz = u8::try_from(id.canonical_z).map_err(|_| PluginError::invalid_argument("canonical_z out of range"))?;
-    Ok(OverscaledTileID::new(oz, wrap, CanonicalTileID::new(cz, id.canonical_x, id.canonical_y)))
+    let canonical = CanonicalTileID::try_new(cz, id.canonical_x, id.canonical_y)
+        .map_err(|error| PluginError::invalid_argument(error.message))?;
+    OverscaledTileID::try_new(oz, wrap, canonical).map_err(|error| PluginError::invalid_argument(error.message))
 }
 
 fn unwrapped_tile_id(id: TileId) -> PluginResult<UnwrappedTileID> {
     let wrap = i16::try_from(id.wrap).map_err(|_| PluginError::invalid_argument("tile wrap out of range"))?;
     let cz = u8::try_from(id.canonical_z).map_err(|_| PluginError::invalid_argument("canonical_z out of range"))?;
-    Ok(UnwrappedTileID::with_wrap(wrap, CanonicalTileID::new(cz, id.canonical_x, id.canonical_y)))
+    let canonical = CanonicalTileID::try_new(cz, id.canonical_x, id.canonical_y)
+        .map_err(|error| PluginError::invalid_argument(error.message))?;
+    Ok(UnwrappedTileID::with_wrap(wrap, canonical))
 }
 
 fn from_projection_variant(v: GfxProjectionVariant) -> ProjectionVariant {
@@ -334,6 +339,11 @@ fn to_draw_mode(m: DrawMode) -> GfxDrawMode {
 fn to_draw_options(o: DrawOptions) -> Draw {
     let depth = match o.depth {
         DepthMode::Layer { sub_layer, write } => {
+            let sub_layer = match sub_layer {
+                PluginSubLayer::L0 => SubLayer::L0,
+                PluginSubLayer::L1 => SubLayer::L1,
+                PluginSubLayer::L2 => SubLayer::L2,
+            };
             Depth::Layer { sub_layer, mask: if write { DepthMaskType::ReadWrite } else { DepthMaskType::ReadOnly } }
         }
         DepthMode::Off => Depth::Off,
@@ -447,8 +457,7 @@ fn to_evaluation(ev: PluginEvaluation, time_point: Option<Instant>) -> Evaluatio
         solid,
         drapes_by_bearing: ev.drapes_by_bearing,
         drapes_by_zoom: ev.drapes_by_zoom,
-        needs_repaint: ev.needs_repaint,
-        repaint_at,
+        repaint: Repaint::from_plugin(ev.needs_repaint, repaint_at),
         reads_collision_shapes: ev.reads_collision_shapes,
         reads_backdrop: ev.reads_backdrop,
         blends: ev.blends,
@@ -1867,12 +1876,12 @@ impl PrepareCxMutBackend for EnginePrepareCxRw<'_, '_> {
     }
 
     fn request_repaint(&mut self) {
-        self.evaluation.needs_repaint = true;
+        self.evaluation.repaint = Repaint::Now;
     }
 
     fn request_repaint_after_ns(&mut self, delay_ns: u64) {
         if delay_ns == 0 {
-            self.evaluation.needs_repaint = true;
+            self.evaluation.repaint = Repaint::Now;
             return;
         }
         let Some(now) = self.time_point else {
@@ -1881,10 +1890,7 @@ impl PrepareCxMutBackend for EnginePrepareCxRw<'_, '_> {
         let Some(at) = now.checked_add(Duration::from_nanos(delay_ns)) else {
             return;
         };
-        self.evaluation.repaint_at = match self.evaluation.repaint_at {
-            Some(prev) => Some(prev.min(at)),
-            None => Some(at),
-        };
+        self.evaluation.repaint = self.evaluation.repaint.merge(Repaint::At(at));
     }
 }
 
@@ -3330,3 +3336,7 @@ pub fn build_layer_type<P: LayerPlugin>(mut plugin: P) -> PluginResult<&'static 
     let handler = Arc::new(PluginLayerHandler { name, plugin });
     Ok(DynamicLayerType::leak(config, handler))
 }
+
+#[cfg(test)]
+#[path = "layer_test.rs"]
+mod layer_test;
