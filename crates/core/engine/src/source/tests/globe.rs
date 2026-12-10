@@ -33,28 +33,42 @@ fn globe_far_side_falls_back_to_the_first_level() {
     }
 }
 
-/// The tiles past the antimeridian have another wrap than the zoom-0 tile,
-/// which stands in for them all the same, and is drawn once.
+/// On the full globe every tile lives at wrap 0, so the zoom-0 tile stands in
+/// for unloaded tiles past the antimeridian directly, and is drawn once.
 #[test]
 fn globe_fallback_crosses_the_antimeridian() {
     let mut frames = Frames::new("vertical-perspective", Size::new(512, 512), 0);
     frames.load(90.0, 2.0);
-    assert!(frames.pyramid().rendered().all(|rendered| rendered.id.canonical.z == 2));
+    assert!(frames.pyramid().rendered().all(|rendered| rendered.id.canonical.z == 2 && rendered.id.wrap == 0));
 
     frames.update(150.0, 2.0);
-    let wraps = |renderable: bool| -> Vec<i16> {
-        let mut wraps: Vec<i16> = frames
-            .pyramid()
-            .cover()
-            .filter(|tile| tile.id.canonical.z == 2 && tile.is_renderable() == renderable)
-            .map(|tile| tile.id.wrap)
-            .collect();
-        wraps.dedup();
-        wraps
-    };
-    assert_eq!((vec![0], vec![1]), (wraps(true), wraps(false)));
+    assert!(frames.pyramid().cover().all(|tile| tile.id.wrap == 0));
     assert_eq!(Vec::<OverscaledTileID>::new(), frames.bare_tiles());
     assert_eq!(1, frames.pyramid().rendered().filter(|rendered| rendered.id.canonical.z == 0).count());
+}
+
+/// Leaving and re-entering the full globe across a Mercator blend moves
+/// loaded tiles between wrap 0 and their world copies without reloading them.
+#[test]
+fn globe_blend_reuses_loaded_tiles_across_wrap_changes() {
+    let mut frames = Frames::new("vertical-perspective", Size::new(512, 512), 0);
+    frames.load(179.0, 2.0);
+    assert!(frames.pyramid().cover().all(|tile| tile.id.wrap == 0));
+    let before = frames.requests.load(Ordering::SeqCst);
+
+    frames
+        .test
+        .transform
+        .set_projection(ProjectionDefinition::between_names("vertical-perspective", "mercator", 0.5).into());
+    frames.update(179.0, 2.0);
+    assert!(frames.pyramid().cover().any(|tile| tile.id.wrap == 1));
+    assert_eq!(before, frames.requests.load(Ordering::SeqCst));
+
+    frames.test.transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+    frames.update(179.0, 2.0);
+    assert!(frames.pyramid().cover().all(|tile| tile.id.wrap == 0));
+    assert!(frames.pyramid().rendered().all(|rendered| rendered.id.wrap == 0));
+    assert_eq!(before, frames.requests.load(Ordering::SeqCst));
 }
 
 /// While the globe blends into Mercator, a tile's flat half is placed by its

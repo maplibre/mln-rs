@@ -738,7 +738,7 @@ fn a_globe_view_covers_the_tiles_it_shows() {
             at(-0.001, 179.99, 5.0),
             5,
             ZOOM_RANGE,
-            vec![os(5, 31, 16), os(5, 31, 15), osw(5, 1, 5, 0, 16), osw(5, 1, 5, 0, 15)],
+            vec![os(5, 31, 16), os(5, 31, 15), os(5, 0, 16), os(5, 0, 15)],
         ),
         (
             "west of the antimeridian",
@@ -746,7 +746,7 @@ fn a_globe_view_covers_the_tiles_it_shows() {
             at(0.001, -179.99, 5.0),
             5,
             ZOOM_RANGE,
-            vec![os(5, 0, 15), os(5, 0, 16), osw(5, -1, 5, 31, 15), osw(5, -1, 5, 31, 16)],
+            vec![os(5, 0, 15), os(5, 0, 16), os(5, 31, 15), os(5, 31, 16)],
         ),
         (
             "at the zoom it hands off to Mercator",
@@ -792,20 +792,37 @@ fn the_globe_cover_survives_crossing_the_antimeridian() {
     assert_eq!(east, cover(&transform));
 }
 
-/// A center spun into another world copy covers the same tiles, in the
-/// same order, moved into that copy.
+/// A center spun into another world copy stays at wrap 0 on the full globe,
+/// and moves into that copy while blending into Mercator.
 #[test]
 fn the_globe_cover_follows_the_center_into_other_world_copies() {
-    let mut transform = globe(512, &CameraOptions { pitch: Some(50.0), ..at(10.0, 20.0, 6.0) });
-    let home = tile_cover(&by_size(&transform), 6, ZOOM_RANGE, None);
+    let mut full = globe(512, &CameraOptions { pitch: Some(50.0), ..at(10.0, 20.0, 6.0) });
+    let home = tile_cover(&by_size(&full), 6, ZOOM_RANGE, None);
+    assert!(home.iter().all(|tile| tile.wrap == 0));
     for step in 1..=6 {
-        transform
+        full.jump_to(&CameraOptions { center: Some(ll(10.0, 20.0 + 120.0 * f64::from(step))), ..Default::default() });
+    }
+    assert_abs_diff_eq!(740.0, full.view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
+    assert_eq!(home, tile_cover(&by_size(&full), 6, ZOOM_RANGE, None));
+
+    let mut blending = globe(512, &CameraOptions { pitch: Some(50.0), ..at(10.0, 20.0, 6.0) });
+    blending.set_projection(ProjectionDefinition::between_names("vertical-perspective", "mercator", 0.5).into());
+    let home = tile_cover(&by_size(&blending), 6, ZOOM_RANGE, None);
+    for step in 1..=6 {
+        blending
             .jump_to(&CameraOptions { center: Some(ll(10.0, 20.0 + 120.0 * f64::from(step))), ..Default::default() });
     }
-    assert_abs_diff_eq!(740.0, transform.view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
-    let spun = tile_cover(&by_size(&transform), 6, ZOOM_RANGE, None);
+    assert_abs_diff_eq!(740.0, blending.view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
+    let spun = tile_cover(&by_size(&blending), 6, ZOOM_RANGE, None);
     let moved: Vec<_> = home.iter().map(|tile| OverscaledTileID { wrap: tile.wrap + 2, ..*tile }).collect();
     assert_eq!(moved, spun);
+
+    // While blending into Mercator, tiles past the antimeridian wrap into the
+    // neighboring world copy so their flat half stays beside the camera.
+    let mut antimeridian = globe(128, &at(-0.001, 179.99, 5.0));
+    antimeridian.set_projection(ProjectionDefinition::between_names("vertical-perspective", "mercator", 0.5).into());
+    let cover = tile_cover(&by_size(&antimeridian), 5, ZOOM_RANGE, None);
+    assert_eq!(vec![os(5, 31, 16), os(5, 31, 15), osw(5, 1, 5, 0, 16), osw(5, 1, 5, 0, 15)], cover);
 }
 
 /// On the globe, the level of detail falls off from the map's zoom and only

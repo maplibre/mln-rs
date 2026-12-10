@@ -630,7 +630,6 @@ mod globe {
             zoom: u8,
             x: u32,
             y: u32,
-            wrap: i16,
             fully_visible: bool,
         }
 
@@ -694,11 +693,14 @@ mod globe {
             * Projection::world_size(transform.scale());
         let center_coord = DVec3::new(center.x, center.y, center_altitude / meters_per_world);
         // The globe keeps its center on whichever world copy it has reached.
-        // Wraps, sort keys and tile distances are taken against the center
-        // brought back to the first copy, so that a cover is the same on
-        // every copy, and the wraps moved into the center's copy.
+        // Sort keys and tile distances are taken against the center brought
+        // back to the first copy, so that a cover is the same on every copy.
+        // Wraps follow the center only while blending into Mercator, whose
+        // flat projection places tiles by wrap; on the full globe every tile
+        // stays at wrap 0.
         let center_world = center_coord[0].floor();
         let first_copy_center_x = center_coord[0] - center_world;
+        let uses_wraps = transform.projection_transition() < 1.0;
         let camera_position = transform.free_camera_options().position;
         debug_assert!(camera_position.is_some());
         let Some(camera_position) = camera_position else {
@@ -734,7 +736,7 @@ mod globe {
 
         let mut stack: Vec<Node> = Vec::with_capacity(64);
         let mut result: Vec<ResultTile> = Vec::with_capacity(64);
-        stack.push(Node { zoom: 0, x: 0, y: 0, wrap: 0, fully_visible: false });
+        stack.push(Node { zoom: 0, x: 0, y: 0, fully_visible: false });
 
         while let Some(mut node) = stack.pop() {
             let tile = CanonicalTileID::new(node.zoom, node.x, node.y);
@@ -770,7 +772,11 @@ mod globe {
                 if node.zoom < min_zoom {
                     continue;
                 }
-                node.wrap = (f64::from(wrap_for(first_copy_center_x, &tile)) + center_world) as i16;
+                let wrap = if uses_wraps {
+                    (f64::from(wrap_for(first_copy_center_x, &tile)) + center_world) as i16
+                } else {
+                    0
+                };
                 // The sort key: the tile's own x/y against the center at the
                 // nominal zoom.
                 let dx = num_tiles * first_copy_center_x - 0.5 - f64::from(node.x);
@@ -778,7 +784,7 @@ mod globe {
                 result.push(ResultTile {
                     id: OverscaledTileID::with_zxy(
                         if node.zoom == max_zoom { overscaled_zoom } else { node.zoom },
-                        node.wrap,
+                        wrap,
                         node.zoom,
                         node.x,
                         node.y,
@@ -792,7 +798,6 @@ mod globe {
                     zoom: node.zoom + 1,
                     x: (node.x << 1) + (i % 2),
                     y: (node.y << 1) + (i >> 1),
-                    wrap: node.wrap,
                     fully_visible: node.fully_visible,
                 });
             }
@@ -818,6 +823,7 @@ mod globe {
         zoom_range: Range<u8>,
         overscaled_z: Option<u8>,
     ) -> Vec<OverscaledTileID> {
+        let uses_wraps = state.view.projection_transition() < 1.0;
         let center =
             Projection::project(&state.view.center(mln_style::geo::WrapMode::Unwrapped), 1.0 / constants::TILE_SIZE_D);
         let center_world = center.x.floor();
@@ -828,8 +834,11 @@ mod globe {
         let mut result = Vec::with_capacity((tiles_per_side * tiles_per_side) as usize);
         for y in 0..tiles_per_side {
             for x in 0..tiles_per_side {
-                let wrap =
-                    (f64::from(wrap_for(first_copy_center_x, &CanonicalTileID::new(z, x, y))) + center_world) as i16;
+                let wrap = if uses_wraps {
+                    (f64::from(wrap_for(first_copy_center_x, &CanonicalTileID::new(z, x, y))) + center_world) as i16
+                } else {
+                    0
+                };
                 result.push(OverscaledTileID::with_zxy(overscaled_zoom, wrap, z, x, y));
             }
         }

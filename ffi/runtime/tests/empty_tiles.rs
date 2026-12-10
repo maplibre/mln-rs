@@ -274,3 +274,72 @@ fn a_shared_ancestor_doesnt_paint_over_an_exhausted_sparse_region(#[case] raster
     assert_eq!(pixel(&image, 128, 8), GREEN, "far z11 region reaches z1 ancestor");
     assert_eq!(pixel(&image, 128, 224), RED, "near z12 region stops at z2 and stays empty");
 }
+
+/// Across the antimeridian on the full globe, an ancestor standing in for an
+/// absent sparse tile doesn't overwrite a loaded empty sibling's stencil mask
+/// (vector) or paint over it (raster). Looking at -179° E, 1/1/0 lies west of
+/// the antimeridian (left) and 1/0/0 east of it (right).
+#[test]
+fn globe_antimeridian_vector_stencil_clips_ancestor_under_empty_sibling() {
+    let tile: Data = Arc::new(full_tile());
+    let map = StillMap::still();
+    serve(&map.runtime, move |resource| {
+        let tile_data = resource.tile_data.as_ref().expect("tile data");
+        match (tile_data.z, tile_data.x, tile_data.y) {
+            (1, 1, 0) => Response { no_content: true, ..Response::default() },
+            (1, 0, 0) => Response::absent_tile(),
+            _ => Response { data: Some(Arc::clone(&tile)), ..Response::default() },
+        }
+    });
+    map.load_json(
+        r##"{
+  "version": 8,
+  "projection": { "type": "globe" },
+  "center": [-179, 0],
+  "zoom": 1.5,
+  "sources": { "tiles": { "type": "vector", "sparse": true, "tiles": ["{z}/{x}/{y}"] } },
+  "layers": [
+    { "id": "background", "type": "background", "paint": { "background-color": "#f00" } },
+    { "id": "layer", "source": "tiles", "type": "fill", "source-layer": "l",
+      "paint": { "fill-color": "#0f0", "fill-antialias": false } }
+  ]
+}"##,
+    );
+    let image = map.render();
+    assert_eq!(pixel(&image, 96, 96), RED, "empty tile 1/1/0 west of antimeridian");
+    assert_eq!(pixel(&image, 160, 96), GREEN, "absent tile 1/0/0 east of antimeridian draws z0");
+}
+
+#[test]
+fn globe_antimeridian_raster_mask_excludes_empty_sibling() {
+    let mut green = PremultipliedImage::new(Size::new(256, 256));
+    for pixel in green.data.as_chunks_mut::<4>().0 {
+        pixel.copy_from_slice(&GREEN);
+    }
+    let green: Data = Arc::new(encode_png(&green));
+    let map = StillMap::still();
+    serve(&map.runtime, move |resource| {
+        let tile_data = resource.tile_data.as_ref().expect("tile data");
+        match (tile_data.z, tile_data.x, tile_data.y) {
+            (1, 0, 0) => Response { no_content: true, ..Response::default() },
+            (1, 1, 0) => Response::absent_tile(),
+            _ => Response { data: Some(Arc::clone(&green)), ..Response::default() },
+        }
+    });
+    map.load_json(
+        r##"{
+  "version": 8,
+  "projection": { "type": "globe" },
+  "center": [179, 0],
+  "zoom": 1,
+  "sources": { "tiles": { "type": "raster", "sparse": true, "tileSize": 512, "tiles": ["{z}/{x}/{y}"] } },
+  "layers": [
+    { "id": "background", "type": "background", "paint": { "background-color": "#f00" } },
+    { "id": "layer", "source": "tiles", "type": "raster", "paint": { "raster-fade-duration": 0 } }
+  ]
+}"##,
+    );
+    let image = map.render();
+    assert_eq!(pixel(&image, 96, 96), GREEN, "absent tile 1/1/0 west of antimeridian draws z0");
+    assert_eq!(pixel(&image, 160, 96), RED, "empty tile 1/0/0 east of antimeridian");
+}

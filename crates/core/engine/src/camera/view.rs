@@ -468,11 +468,15 @@ impl View {
     }
 
     /// The center's longitude, unwrapped, which tiles follow into another
-    /// world copy as the center crosses the antimeridian; 0 in a world that
-    /// doesn't wrap, which has no copies.
+    /// world copy as the center crosses the antimeridian; 0 on the full globe
+    /// and in a world that doesn't wrap, which have no copies.
     #[must_use]
     pub fn world_copy_longitude(&self) -> f64 {
-        if self.params.projection.world().wraps() { self.center(WrapMode::Unwrapped).longitude() } else { 0.0 }
+        if self.params.projection.world().wraps() && self.projection_transition() < 1.0 {
+            self.center(WrapMode::Unwrapped).longitude()
+        } else {
+            0.0
+        }
     }
 
     /// The map's rotation, counterclockwise: the negated bearing.

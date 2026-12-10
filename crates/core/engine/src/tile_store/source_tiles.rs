@@ -302,12 +302,6 @@ struct CoverContext<'s, 'a, 'p> {
 }
 
 impl CoverContext<'_, '_, '_> {
-    /// Whether a tile lookup that misses looks under the neighbouring wraps:
-    /// on the full globe only, as a flat map places a tile by its wrap.
-    fn finds_tiles_across_wraps(&self) -> bool {
-        self.update.parameters.view.projection_transition() >= 1.0
-    }
-
     fn tile(&self, key: &OverscaledTileID) -> Option<&Tile> {
         self.source.tile(key)
     }
@@ -397,21 +391,7 @@ impl CoverContext<'_, '_, '_> {
 
 impl RenderablesContext for CoverContext<'_, '_, '_> {
     fn existing_tile(&mut self, id: &OverscaledTileID) -> Option<OverscaledTileID> {
-        if self.in_cover(id) {
-            return Some(*id);
-        }
-        // On the globe every wrap of a tile is the same piece of the sphere,
-        // and the cover gives the tiles either side of the antimeridian
-        // different wraps: a tile there finds its parent under the wrap of
-        // the tiles on the other side. The cover's wraps are at most two
-        // apart.
-        if self.finds_tiles_across_wraps() {
-            return [-1, 1, -2, 2]
-                .into_iter()
-                .map(|delta| id.unwrap_to(id.wrap.wrapping_add(delta)))
-                .find(|other| self.in_cover(other));
-        }
-        None
+        self.in_cover(id).then_some(*id)
     }
 
     fn create_tile(&mut self, id: &OverscaledTileID) -> Option<OverscaledTileID> {
@@ -488,8 +468,6 @@ impl RenderablesContext for CoverContext<'_, '_, '_> {
         if !self.render {
             return;
         }
-        // A globe tile found under another wrap is drawn once, under its own.
-        let id = if self.finds_tiles_across_wraps() { &key.to_unwrapped() } else { id };
         debug_assert!(self.tile(key).is_some_and(Tile::is_renderable));
         if self.source.rendered.contains_key(id) {
             return;
@@ -838,7 +816,11 @@ impl SourceTiles {
         self.cache_release_loading(ctx, |_| true);
 
         if parameters.view.is_globe() {
-            self.move_tiles_to_wanted_wraps(&desired.ideal, &desired.pan, ctx);
+            if parameters.view.projection_transition() >= 1.0 {
+                self.normalize_globe_wraps(ctx);
+            } else {
+                self.move_tiles_to_wanted_wraps(&desired.ideal, &desired.pan, ctx);
+            }
         }
 
         let mut scratch = std::mem::take(&mut self.scratch);
@@ -1706,12 +1688,33 @@ impl SourceTiles {
         Ok(result)
     }
 
-    /// On the globe every wrap of a tile is the same piece of the sphere, and
-    /// the cover gives tiles the wraps of the world copy the center has
-    /// reached. A tile the cover now wants under another wrap moves there
-    /// instead of loading again, which would leave its part of the globe bare
-    /// until it did: the whole globe at the zoom-0 tile, which changes wrap
-    /// whenever the center crosses the antimeridian.
+    /// On the full globe every tile lives at wrap 0. When a view returns from
+    /// the Mercator handover, move any cover tile left at another wrap back to
+    /// wrap 0 instead of loading it again.
+    fn normalize_globe_wraps(&mut self, ctx: &mut StoreContext) {
+        if !self.cover().any(|tile| tile.id.wrap != 0) {
+            return;
+        }
+        let non_zero: Vec<OverscaledTileID> = self.cover().map(|tile| tile.id).filter(|id| id.wrap != 0).collect();
+        for id in non_zero {
+            let target = id.unwrap_to(0);
+            if self.tiles.get(&target).is_some_and(|slot| !slot.place.is_cached()) {
+                continue;
+            }
+            let rendered_id = id.to_unwrapped();
+            self.rekey(&id, target, ctx);
+            if let Some(entry) = self.rendered.remove(&rendered_id) {
+                let fade =
+                    entry.fade.map(|fade| TileFade { parent: fade.parent.map(|parent| parent.unwrap_to(0)), ..fade });
+                self.rendered.entry(target.to_unwrapped()).or_insert(Rendered { key: target, fade, ..entry });
+            }
+        }
+    }
+
+    /// While the globe blends into Mercator, tiles follow the world copy the
+    /// center has reached. A tile the cover now wants under another wrap moves
+    /// there instead of loading again, which would leave its part of the globe
+    /// bare until it did.
     fn move_tiles_to_wanted_wraps(
         &mut self,
         ideal_tiles: &[OverscaledTileID],
