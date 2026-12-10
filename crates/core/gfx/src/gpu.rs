@@ -47,7 +47,7 @@ use crate::texture2d::SamplerState;
 use crate::types::{CompareFunction, DepthMaskType, StencilOpType};
 
 /// Why a [`Gpu`] call failed.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum GpuError {
     /// The call named a resource this backend doesn't have: one another
     /// backend made, or one already destroyed.
@@ -66,6 +66,10 @@ pub enum GpuError {
     /// reads, or a draw past its geometry.
     #[error("{0}")]
     Invalid(String),
+    /// The device ran out of memory for the call. The same call may succeed
+    /// once memory is freed.
+    #[error("out of memory: {0}")]
+    OutOfMemory(String),
 }
 
 /// What a backend's device allows, and how the renderer draws on it.

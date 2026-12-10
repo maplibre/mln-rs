@@ -56,11 +56,17 @@ pub struct Context {
     /// The keys whose compiles [`prepare_shaders`](Self::prepare_shaders)
     /// started, until [`release_shaders`](Self::release_shaders).
     prepared: HashSet<ShaderKey>,
+    /// Why the shader of each key that the backend refused to build failed,
+    /// until [`forget_failed_builds`](Self::forget_failed_builds).
+    failed_shaders: HashMap<ShaderKey, GpuError>,
     /// The pipeline of each key a draw used.
     pipelines: HashMap<PipelineKey, PipelineId>,
     /// The keys whose compiles [`prepare_pipeline`](Self::prepare_pipeline)
     /// started, until [`release_shaders`](Self::release_shaders).
     prepared_pipelines: HashSet<PipelineKey>,
+    /// Why the pipeline of each key that the backend refused to build
+    /// failed, until [`forget_failed_builds`](Self::forget_failed_builds).
+    failed_pipelines: HashMap<PipelineKey, GpuError>,
     /// The buffers of default attribute values, one per format, with the
     /// vertex count each covers.
     default_vertex_buffers: HashMap<AttributeDataType, (usize, Rc<Buffer>)>,
@@ -105,8 +111,10 @@ impl Context {
             shader_keys: HashMap::default(),
             shaders: HashMap::default(),
             prepared: HashSet::default(),
+            failed_shaders: HashMap::default(),
             pipelines: HashMap::default(),
             prepared_pipelines: HashSet::default(),
+            failed_pipelines: HashMap::default(),
             default_vertex_buffers: HashMap::default(),
             textures: Store::default(),
             indexes: Store::default(),
@@ -510,10 +518,11 @@ impl Context {
             .clone()
     }
 
-    /// Starts compiling the shaders of `keys` that no draw made yet and no
-    /// earlier call started, through `gpu`, which hands `spawn` the work it
-    /// does off this thread ([`Gpu::prepare_shader`]): the draws that make
-    /// them ([`shader`](Self::shader)) take what the work made.
+    /// Starts compiling the shaders of `keys` that no draw made or was
+    /// refused yet and no earlier call started, through `gpu`, which hands
+    /// `spawn` the work it does off this thread ([`Gpu::prepare_shader`]):
+    /// the draws that make them ([`shader`](Self::shader)) take what the
+    /// work made.
     pub(crate) fn prepare_shaders(
         &mut self,
         gpu: &mut dyn Gpu,
@@ -521,7 +530,8 @@ impl Context {
         spawn: &mut dyn FnMut(CompileJob),
     ) {
         for key in keys {
-            if self.shaders.contains_key(&key) || self.prepared.contains(&key) {
+            let known = self.shaders.contains_key(&key) || self.failed_shaders.contains_key(&key);
+            if known || self.prepared.contains(&key) {
                 continue;
             }
             if let Some(job) = gpu.prepare_shader(&key) {
@@ -531,10 +541,17 @@ impl Context {
         }
     }
 
-    /// The shader of `key`, made through `gpu` on first use.
+    /// The shader of `key`, made through `gpu` on first use. A shader that
+    /// the backend refuses to build fails the same way at each later use,
+    /// without another build, until
+    /// [`forget_failed_builds`](Self::forget_failed_builds); one that fails
+    /// for lack of memory is built again at the next use.
     pub(crate) fn shader(&mut self, gpu: &mut dyn Gpu, key: &ShaderKey) -> Result<ShaderId, GpuError> {
         if let Some(&shader) = self.shaders.get(key) {
             return Ok(shader);
+        }
+        if let Some(error) = self.failed_shaders.get(key) {
+            return Err(error.clone());
         }
         let was_prepared = self.prepared.remove(key);
         if gpu.prepares_shaders() && !was_prepared {
@@ -545,7 +562,11 @@ impl Context {
                 "A draw compiles a shader that no layer prepared"
             );
         }
-        let shader = gpu.create_shader(key)?;
+        let shader = gpu.create_shader(key).inspect_err(|error| {
+            if refused(error) {
+                self.failed_shaders.insert(key.clone(), error.clone());
+            }
+        })?;
         self.shaders.insert(key.clone(), shader);
         Ok(shader)
     }
@@ -573,10 +594,11 @@ impl Context {
         sampler(&mut self.samplers, gpu, state)
     }
 
-    /// Starts compiling the pipeline of `key`, unless a draw made it or an
-    /// earlier call started it, through `gpu`, which hands `spawn` the work
-    /// it does off this thread ([`Gpu::prepare_pipeline`]): the draw that
-    /// makes it ([`pipeline`](Self::pipeline)) takes what the work made.
+    /// Starts compiling the pipeline of `key`, unless a draw made it or was
+    /// refused it, or an earlier call started it, through `gpu`, which hands
+    /// `spawn` the work it does off this thread ([`Gpu::prepare_pipeline`]):
+    /// the draw that makes it ([`pipeline`](Self::pipeline)) takes what the
+    /// work made.
     /// Returns the pipeline id when a draw already made it.
     pub(crate) fn prepare_pipeline(
         &mut self,
@@ -587,7 +609,7 @@ impl Context {
         if let Some(&pipeline) = self.pipelines.get(&key) {
             return Some(pipeline);
         }
-        if self.prepared_pipelines.contains(&key) {
+        if self.prepared_pipelines.contains(&key) || self.failed_pipelines.contains_key(&key) {
             return None;
         }
         if let Some(job) = gpu.prepare_pipeline(&key.desc()) {
@@ -597,13 +619,24 @@ impl Context {
         None
     }
 
-    /// The pipeline of `key`, made through `gpu` on first use.
+    /// The pipeline of `key`, made through `gpu` on first use. A pipeline
+    /// that the backend refuses to build fails the same way at each later
+    /// use, without another build, until
+    /// [`forget_failed_builds`](Self::forget_failed_builds); one that fails
+    /// for lack of memory is built again at the next use.
     pub(crate) fn pipeline(&mut self, gpu: &mut dyn Gpu, key: &PipelineKey) -> Result<PipelineId, GpuError> {
         if let Some(&pipeline) = self.pipelines.get(key) {
             return Ok(pipeline);
         }
+        if let Some(error) = self.failed_pipelines.get(key) {
+            return Err(error.clone());
+        }
         self.prepared_pipelines.remove(key);
-        let pipeline = gpu.create_pipeline(&key.desc())?;
+        let pipeline = gpu.create_pipeline(&key.desc()).inspect_err(|error| {
+            if refused(error) {
+                self.failed_pipelines.insert(key.clone(), error.clone());
+            }
+        })?;
         self.pipelines.insert(key.clone(), pipeline);
         Ok(pipeline)
     }
@@ -634,6 +667,12 @@ impl Context {
         self.default_vertex_buffers.insert(format, (count, Rc::clone(&buffer)));
         Ok(buffer)
     }
+}
+
+/// Whether a build that failed with `error` fails again on the same device:
+/// any failure but running out of memory, which a later build may not.
+fn refused(error: &GpuError) -> bool {
+    !matches!(error, GpuError::OutOfMemory(_))
 }
 
 /// What a draw binds of the texture of `handle` in `textures`, through
@@ -679,11 +718,12 @@ fn sampler(
 impl Context {
     /// Lets go of the shaders and pipelines the draws made, which the next
     /// [`destroy_released`](Self::destroy_released) destroys after the
-    /// bindings and geometry released before it. Draws made later make new
-    /// ones.
+    /// bindings and geometry released before it, and forgets those that
+    /// the backend refused to build. Draws made later make new ones.
     pub(crate) fn release_shaders(&mut self) {
         self.prepared.clear();
         self.prepared_pipelines.clear();
+        self.forget_failed_builds();
         let queue = &self.device.queue;
         for (_, pipeline) in self.pipelines.drain() {
             queue.push(Release::Resource(pipeline.into()));
@@ -691,6 +731,15 @@ impl Context {
         for (_, shader) in self.shaders.drain() {
             queue.push(Release::Resource(shader.into()));
         }
+    }
+
+    /// Forgets the shaders and pipelines that the backend refused to build,
+    /// so that the draws that use them build them again: a backend that
+    /// can't tell running out of memory from a refusal, such as Metal, may
+    /// build them once memory is freed.
+    pub(crate) fn forget_failed_builds(&mut self) {
+        self.failed_shaders.clear();
+        self.failed_pipelines.clear();
     }
 
     /// Destroys what the context made and what the renderer released. What

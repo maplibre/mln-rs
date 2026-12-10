@@ -80,9 +80,6 @@ pub(crate) struct TerrainDraws {
     /// The draws of the ground's depth into its texture
     /// ([`TerrainDraws::render_ground`]).
     ground: Option<StackDraws>,
-    /// The surface's shader and the ground depth's, with the variant they
-    /// are of.
-    shaders: Option<(ProjectionVariant, [ShaderKey; 2])>,
     /// The grids the draws hold: on the globe, the tiles of the first and
     /// last rows draw grids with caps to the poles.
     meshes: Vec<SharedMesh>,
@@ -95,7 +92,8 @@ pub(crate) struct TerrainDraws {
     ground_frames: TileMap<[[f32; 4]; 4]>,
     /// The world `ground_frames` are of.
     frames_world: WorldMapping,
-    /// Whether the backend failed to make the surface's shader.
+    /// Whether the backend failed to make the surface's shader the last
+    /// time a frame asked for it.
     failed: bool,
 }
 
@@ -259,33 +257,30 @@ impl TerrainDraws {
         }
     }
 
-    /// Whether the backend failed to make the surface's shader, which then
-    /// draws nothing until the shaders are made again.
+    /// Whether the backend failed to make the surface's shader the last
+    /// time a frame asked for it, so that terrain draws nothing.
     pub(crate) fn failed(&self) -> bool {
         self.failed
     }
 
     /// The surface's shader and the ground depth's in `view`'s projection,
-    /// made on `gpu` in `context` the first time; `None`, logged once, where
-    /// the backend has either not.
+    /// made on `gpu` in `context` the first time; `None` where the backend
+    /// failed to make either, logged when it starts failing. The context
+    /// keeps what it made and what the backend refused
+    /// ([`Context::shader`]), so asking again costs no build.
     pub(crate) fn shaders(&mut self, gpu: &mut dyn Gpu, context: &mut Context, view: &View) -> Option<[ShaderKey; 2]> {
         let variant = variant(view);
-        if let Some((made_for, shaders)) = &self.shaders
-            && *made_for == variant
-        {
-            return Some(shaders.clone());
-        }
-        if self.failed {
-            return None;
-        }
         let shaders = [&programs::TERRAIN, &programs::TERRAIN_DEPTH]
             .map(|program| context.shader_key(program, Uniforms::default(), variant));
         if let Err(error) = shaders.iter().try_for_each(|shader| context.shader(gpu, shader).map(|_| ())) {
+            if !self.failed {
+                tracing::warn!(target: log_target::RENDER, error = %error, "Terrain draws nothing on this backend");
+            }
             self.failed = true;
-            tracing::warn!(target: log_target::RENDER, error = %error, "Terrain draws nothing on this backend");
             return None;
         }
-        Some(self.shaders.insert((variant, shaders)).1.clone())
+        self.failed = false;
+        Some(shaders)
     }
 
     /// Uploads the meshes of the frame's draws.
