@@ -45,7 +45,9 @@ pub(crate) struct BindingInfo {
 }
 
 /// Runs `create` inside error scopes for validation, out-of-memory, and
-/// internal errors and returns the first error caught. On a browser's WebGPU
+/// internal errors and returns the error caught, out of memory first: what
+/// a device fails to make for lack of memory, the calls after it that use
+/// it fail to validate. On a browser's WebGPU
 /// the scopes are skipped here: popping them waits for the browser, which in
 /// the middle of a frame expires the canvas texture. Errors there reach
 /// per-submit async scopes or the device's uncaptured-error callback instead.
@@ -68,7 +70,7 @@ pub(crate) fn validated<T>(device: &wgpu::Device, create: impl FnOnce() -> T) ->
         let validation = pollster::block_on(validation.pop());
         let internal = pollster::block_on(internal.pop());
         let oom = pollster::block_on(oom.pop());
-        match validation.or(internal).or(oom) {
+        match oom.or(validation).or(internal) {
             None => Ok(value),
             Some(error) => Err(error),
         }
@@ -292,18 +294,24 @@ impl ShaderProgram {
         let fragment_shader_module = create_module("fragment", fragment_source)?;
 
         let index_group = declaration.index_group;
-        let groups = BindGroups::new(device, declaration.bindings, index_group, index_layout);
-        // A group that holds no binding, below one that does, has no layout.
-        let mut layouts: Vec<Option<&wgpu::BindGroupLayout>> = Vec::new();
-        for (&group, layout) in groups.order.iter().zip(&groups.layouts) {
-            layouts.resize(group as usize, None);
-            layouts.push(Some(layout));
-        }
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some(name),
-            bind_group_layouts: &layouts,
-            immediate_size: 0,
-        });
+        // The layouts are device objects too, which a device out of memory
+        // fails to make.
+        let (groups, pipeline_layout) = validated(device, || {
+            let groups = BindGroups::new(device, declaration.bindings, index_group, index_layout);
+            // A group that holds no binding, below one that does, has no layout.
+            let mut layouts: Vec<Option<&wgpu::BindGroupLayout>> = Vec::new();
+            for (&group, layout) in groups.order.iter().zip(&groups.layouts) {
+                layouts.resize(group as usize, None);
+                layouts.push(Some(layout));
+            }
+            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(name),
+                bind_group_layouts: &layouts,
+                immediate_size: 0,
+            });
+            (groups, pipeline_layout)
+        })
+        .map_err(|error| wgpu_error(&format!("shader {name}'s layouts"), &error))?;
 
         Ok(ShaderProgram {
             shader_name: name.to_owned(),

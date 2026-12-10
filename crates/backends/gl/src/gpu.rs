@@ -939,6 +939,11 @@ impl GlGpu {
         let packed = self.packed_storage_windows;
         let flushes_after_link = self.flushes_after_link;
         let (gl, state) = self.context.parts();
+        // Errors recorded before the build belong to other calls: they're
+        // logged, so that a failed build's (`build_error`) are its own.
+        for error in take_errors(gl) {
+            tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %format_args!("{error:#x}"), "OpenGL error before a shader build");
+        }
         let shader = |stage, stage_defines| {
             let text =
                 compose(source, declared, stage, &[version, &defines, stage_defines].concat(), alignment, packed)
