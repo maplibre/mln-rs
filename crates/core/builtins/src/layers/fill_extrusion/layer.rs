@@ -427,6 +427,64 @@ fn extrusion_programs(has_pattern: bool, walls: Walls) -> (&'static Program, &'s
     }
 }
 
+/// What picks the shaders of a tile's roofs and walls. The keys the layer
+/// compiles ahead ([`Layer::shaders`]), from its values, and the keys of a
+/// tile's draws, from the tile's bucket, both come from one of these: a
+/// draw's key is one compiled ahead wherever the layer's values say what
+/// the bucket holds.
+#[derive(Clone, Copy)]
+struct ExtrusionShaders {
+    /// Whether the layer has a pattern, which draws over the colors.
+    has_pattern: bool,
+    /// How the walls draw.
+    walls: Walls,
+    /// Whether a roof of the tile isn't flat.
+    pitched: bool,
+    /// Whether the draws read the color by elevation.
+    by_elevation: bool,
+    /// Whether the walls darken near the ground.
+    wall_occlusion: bool,
+    projection: ProjectionVariant,
+}
+
+impl ExtrusionShaders {
+    /// The keys of the roofs' shader and of the walls', of the variants
+    /// that read `uniforms`, the layer's constant paint properties, from
+    /// uniforms.
+    fn keys(self, res: &mut Resources<'_>, uniforms: Uniforms) -> (ShaderKey, ShaderKey) {
+        let uniforms = PaintRead { has_pattern: self.has_pattern, pitched: self.pitched }.uniforms(uniforms);
+        let (roofs, walls) = extrusion_programs(self.has_pattern, self.walls);
+        let mut key = |program: &'static Program, wall_occlusion: bool| {
+            let mut key = res.shader_key(program, uniforms, self.projection);
+            if self.pitched {
+                key = key.with_define(PITCHED_ROOFS_DEFINE);
+            }
+            if self.by_elevation {
+                key = key.with_define(ELEVATION_COLOR_DEFINE);
+            }
+            if wall_occlusion {
+                key = key.with_define(WALL_OCCLUSION_DEFINE);
+            }
+            key
+        };
+        (key(roofs, false), key(walls, self.wall_occlusion))
+    }
+}
+
+/// The keys of the shaders of the ground's occlusion in `projection`, which
+/// read `uniforms`, the layer's constant paint properties, from uniforms:
+/// of the draw into the layer's target, and of the draw that resolves the
+/// target onto the frame or a drape.
+fn ground_occlusion_keys(
+    res: &mut Resources<'_>,
+    uniforms: Uniforms,
+    projection: ProjectionVariant,
+) -> (ShaderKey, ShaderKey) {
+    let occluded = res.shader_key(&programs::FILL_EXTRUSION_GROUND_OCCLUSION, uniforms, projection);
+    let resolve = occluded.with_define(OCCLUSION_RESOLVE_DEFINE);
+    (occluded, resolve)
+}
+
 /// Where the shader of the pulled walls finds a vertex's paint values in
 /// the vertices that `paint`, the paint attributes, reads
 /// (`FillExtrusionDrawableUBO::paint_layout`).
@@ -681,21 +739,17 @@ impl Layer for RenderFillExtrusionLayer {
         // A pattern draws over the color.
         let by_elevation = !has_pattern && reads_elevation(&cx.values.evaluated.paint.fill_extrusion_color);
         for pitched in roof_variants(cx.values) {
-            let uniforms = PaintRead { has_pattern, pitched }.uniforms(uniforms);
-            let (roofs, walls) = extrusion_programs(has_pattern, Walls::of(&cx.res, has_pattern, pitched));
-            for (program, roofs) in [(roofs, true), (walls, false)] {
-                let mut key = cx.res.shader_key(program, uniforms, cx.projection);
-                if pitched {
-                    key = key.with_define(PITCHED_ROOFS_DEFINE);
-                }
-                if by_elevation {
-                    key = key.with_define(ELEVATION_COLOR_DEFINE);
-                }
-                if !roofs && occludes.walls {
-                    key = key.with_define(WALL_OCCLUSION_DEFINE);
-                }
-                cx.add(key);
-            }
+            let shaders = ExtrusionShaders {
+                has_pattern,
+                walls: Walls::of(&cx.res, has_pattern, pitched),
+                pitched,
+                by_elevation,
+                wall_occlusion: occludes.walls,
+                projection: cx.projection,
+            };
+            let (roofs, walls) = shaders.keys(&mut cx.res, uniforms);
+            cx.add(roofs);
+            cx.add(walls);
         }
         // Where the frame's depth composites, as `composite` says.
         if translucent(&cx.values.evaluated) && !has_pattern && !occludes.ground {
@@ -706,9 +760,9 @@ impl Layer for RenderFillExtrusionLayer {
         let drapes = cx.projection.stands() && Occlusion::of(&cx.values.evaluated).darkens_ground();
         if occludes.ground || drapes {
             let projection = if drapes { ProjectionVariant::Mercator } else { cx.projection };
-            let key = cx.res.shader_key(&programs::FILL_EXTRUSION_GROUND_OCCLUSION, uniforms, projection);
-            cx.add(key.with_define(OCCLUSION_RESOLVE_DEFINE));
-            cx.add(key);
+            let (occluded, resolve) = ground_occlusion_keys(&mut cx.res, uniforms, projection);
+            cx.add(occluded);
+            cx.add(resolve);
         }
     }
 
@@ -724,7 +778,6 @@ impl Layer for RenderFillExtrusionLayer {
         let binders = render_data.bucket.paint_property_binders.get(cx.base.style.base().id.as_str())?;
         let has_pattern = !cx.values.transitioning.fill_extrusion_pattern.is_undefined();
         let walls = Walls::of(&cx.res, has_pattern, render_data.bucket.has_pitched_roofs());
-        let (program, wall_program) = extrusion_programs(has_pattern, walls);
 
         let layer = &*cx.values.evaluated;
         let occludes = Occludes::of(layer, cx.base.projection_variant.stands());
@@ -742,8 +795,6 @@ impl Layer for RenderFillExtrusionLayer {
             &*self.wall_indices.get_or_insert_with(|| res.quad_indexes())
         };
         let builder = TileBuilder {
-            program,
-            wall_program,
             projection_variant: cx.base.projection_variant,
             walls,
             static_vertices,
@@ -948,9 +999,6 @@ impl Layer for RenderFillExtrusionLayer {
 
 /// What building the draws of a tile reads of the layer.
 struct TileBuilder<'a> {
-    /// The programs of the roofs and of the walls.
-    program: &'static Program,
-    wall_program: &'static Program,
     projection_variant: ProjectionVariant,
     /// How the walls draw.
     walls: Walls,
@@ -1029,7 +1077,6 @@ impl TileBuilder<'_> {
         let paint = paint.as_ref();
         let paint_attributes = binders.paint(evaluated, paint);
         let read = PaintRead { has_pattern: self.has_pattern, pitched };
-        let uniforms = read.uniforms(paint_attributes.uniforms);
         let roof_paint = paint_attributes.vertices.as_ref().map(|paint| read.attributes(paint, true));
         let paint_binding = paint_attributes.vertices.as_ref().map(|paint| read.attributes(paint, false));
         let mut wall_vertices: Vec<VertexBinding> = Vec::new();
@@ -1055,24 +1102,20 @@ impl TileBuilder<'_> {
             (Some(instances), self.static_vertices.count(), ranges)
         };
 
-        let mut shader = res.shader_key(self.program, uniforms, self.projection_variant);
-        let mut wall_shader = res.shader_key(self.wall_program, uniforms, self.projection_variant);
-        if pitched {
-            shader = shader.with_define(PITCHED_ROOFS_DEFINE);
-            wall_shader = wall_shader.with_define(PITCHED_ROOFS_DEFINE);
-        }
-        if self.occludes.walls {
-            wall_shader = wall_shader.with_define(WALL_OCCLUSION_DEFINE);
-        }
         // A pattern draws over the color, and a bucket laid out for a color
         // by elevation draws the layer's one color once it has one.
-        let by_elevation = !self.has_pattern && !uniforms.contains("color");
+        let by_elevation = !self.has_pattern && !paint_attributes.uniforms.contains("color");
         let elevation_colors = binders.fill_extrusion_color.elevation().filter(|_| by_elevation);
-        let elevation_colors = elevation_colors.map(|colors| {
-            shader = shader.with_define(ELEVATION_COLOR_DEFINE);
-            wall_shader = wall_shader.with_define(ELEVATION_COLOR_DEFINE);
-            colors.texture(res)
-        });
+        let shaders = ExtrusionShaders {
+            has_pattern: self.has_pattern,
+            walls: self.walls,
+            pitched,
+            by_elevation: elevation_colors.is_some(),
+            wall_occlusion: self.occludes.walls,
+            projection: self.projection_variant,
+        };
+        let (shader, wall_shader) = shaders.keys(res, paint_attributes.uniforms);
+        let elevation_colors = elevation_colors.map(|colors| colors.texture(res));
         let color = Some(extrusion_color_mode(self.composites || self.opaque));
 
         let roof_vertices: Vec<VertexBinding> = roof_paint
@@ -1172,8 +1215,7 @@ impl GroundGeometry<'_> {
         let paint = binders.paint(evaluated, paint.as_ref());
         let (corners, outline) = read_wall_instances(self.corners, &vertices);
         let instances: Vec<VertexBinding> = paint.vertices.into_iter().chain(outline).collect();
-        let shader =
-            res.shader_key(&programs::FILL_EXTRUSION_GROUND_OCCLUSION, paint.uniforms, self.projection_variant);
+        let (occluded, resolve) = ground_occlusion_keys(res, paint.uniforms, self.projection_variant);
         let mut mesh = |shader: ShaderKey, color_mode: ColorMode, textures: Textures| {
             res.mesh(MeshDesc {
                 shader,
@@ -1193,8 +1235,8 @@ impl GroundGeometry<'_> {
         Some(GroundOcclusion {
             target: target.clone(),
             // A pixel keeps the darkest of the quads over it.
-            occluded: mesh(shader.clone(), ColorMode::max(), Textures::default()),
-            resolve: mesh(shader.with_define(OCCLUSION_RESOLVE_DEFINE), ColorMode::alpha_blended(), sampled),
+            occluded: mesh(occluded, ColorMode::max(), Textures::default()),
+            resolve: mesh(resolve, ColorMode::alpha_blended(), sampled),
         })
     }
 }
