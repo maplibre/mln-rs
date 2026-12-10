@@ -83,6 +83,7 @@ pub(crate) struct Shown<'a> {
     pub style_name: &'a str,
     pub projection: ProjectionOverride,
     pub camera: LiveCamera,
+    pub north_direction: mln_engine::camera::NorthDirection,
     /// The sources' attributions, as HTML.
     pub attributions: &'a [String],
     /// The backend the map renders with.
@@ -882,7 +883,16 @@ impl Controls {
                 actions.push(Action::ZoomOut);
             }
             hairline_width(ui, TOOL_BTN, palette.rule);
-            if compass_button(ui, shown.camera.bearing, palette).on_hover_text("Reset north").clicked() {
+            let compass_tip = match shown.north_direction {
+                mln_engine::camera::NorthDirection::Angle(_) => "Reset north",
+                mln_engine::camera::NorthDirection::AtPole(_) | mln_engine::camera::NorthDirection::Unavailable => {
+                    "Reset orientation"
+                }
+            };
+            if compass_button(ui, shown.north_direction, shown.camera.bearing, palette)
+                .on_hover_text(compass_tip)
+                .clicked()
+            {
                 actions.push(Action::ResetNorth);
             }
         });
@@ -1208,6 +1218,7 @@ mod tests {
             style_name: "Liberty",
             projection: ProjectionOverride::Style,
             camera: LiveCamera::default(),
+            north_direction: mln_engine::camera::NorthDirection::Angle(0.0),
             attributions: &attributions,
             backend: Kind::ALL[0],
             network: Network::Online,

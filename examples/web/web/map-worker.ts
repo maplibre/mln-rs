@@ -678,12 +678,19 @@ async function run({
       fov = 36.87,
     ] = map.camera_full();
     const full: CameraFull = [lat, lon, zoom, bearing, pitch, roll, fov];
-    const next = full.join();
+    const [ndKind = 0, ndVal = 0] = map.north_direction();
+    const northDirection =
+      ndKind === 1
+        ? ({ kind: "angle", degrees: ndVal } as const)
+        : ndKind === 2
+          ? ({ kind: "atPole", pole: ndVal === 0 ? "north" : "south" } as const)
+          : ({ kind: "unavailable" } as const);
+    const next = `${full.join()}|${ndKind},${ndVal}`;
     const camera: Camera = [lat, lon, zoom, bearing, pitch];
     if (next !== shownCamera) {
       shownCamera = next;
       stillFrames = 0;
-      post({ type: "camera", camera, full });
+      post({ type: "camera", camera, full, northDirection });
     } else {
       stillFrames++;
     }

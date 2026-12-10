@@ -124,7 +124,14 @@ export function App({ bridge }: { bridge: MapBridge }) {
     state.capDrapeMemory;
 
   const [, , , bearing, pitch] = state.camera;
-  const compassActive = Math.abs(bearing) > 0.5 || Math.abs(pitch) > 0.5;
+  const northDir = state.northDirection;
+  const compassAngle = northDir.kind === "angle" ? northDir.degrees : -bearing;
+  const compassActive =
+    Math.abs(compassAngle) > 0.5 ||
+    Math.abs(pitch) > 0.5 ||
+    northDir.kind === "atPole";
+  const compassLabel =
+    northDir.kind === "angle" ? "Reset north" : "Reset orientation";
 
   const selectShowcase = (id: string) => {
     bridge.actions.selectShowcase(id);
@@ -572,28 +579,51 @@ export function App({ bridge }: { bridge: MapBridge }) {
             <div className="h-px bg-rule" />
             <button
               type="button"
-              aria-label="Reset north"
+              aria-label={compassLabel}
+              title={compassLabel}
               onClick={() => bridge.actions.resetNorth()}
               className="flex size-10 items-center justify-center text-ink transition-colors hover:bg-hover"
             >
-              <svg
-                viewBox="0 0 24 24"
-                className="size-5 transition-transform duration-75"
-                style={{
-                  transform: `rotateX(${Math.min(pitch, 60) * 0.6}deg) rotate(${-bearing}deg)`,
-                  opacity: compassActive ? 1 : 0.72,
-                }}
-                aria-hidden="true"
-              >
-                <path
-                  d="M12 3.5 L15.2 12 L12 10.6 L8.8 12 Z"
-                  fill="var(--signal)"
-                />
-                <path
-                  d="M12 20.5 L15.2 12 L12 13.4 L8.8 12 Z"
-                  fill="var(--ink-muted)"
-                />
-              </svg>
+              {northDir.kind === "atPole" ? (
+                <svg viewBox="0 0 24 24" className="size-5" aria-hidden="true">
+                  <circle
+                    cx="12"
+                    cy="12"
+                    r="7"
+                    fill="none"
+                    stroke="var(--ink-muted)"
+                    strokeWidth="1.75"
+                  />
+                  <circle cx="12" cy="12" r="2.8" fill="var(--signal)" />
+                </svg>
+              ) : (
+                <svg
+                  viewBox="0 0 24 24"
+                  className="size-5 transition-transform duration-75"
+                  style={{
+                    transform: `rotateX(${Math.min(pitch, 60) * 0.6}deg) rotate(${compassAngle}deg)`,
+                    opacity: compassActive ? 1 : 0.72,
+                  }}
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M12 3.5 L15.2 12 L12 10.6 L8.8 12 Z"
+                    fill={
+                      northDir.kind === "angle"
+                        ? "var(--signal)"
+                        : "var(--ink-muted)"
+                    }
+                  />
+                  <path
+                    d="M12 20.5 L15.2 12 L12 13.4 L8.8 12 Z"
+                    fill={
+                      northDir.kind === "angle"
+                        ? "var(--ink-muted)"
+                        : "var(--rule)"
+                    }
+                  />
+                </svg>
+              )}
             </button>
           </div>
         </div>

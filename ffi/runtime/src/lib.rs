@@ -77,7 +77,7 @@ pub use event::{EventHandler, EventMask, EventSource, EventType, RuntimeEvent, R
 pub use map::{Applied, CameraQuery, CommandGroup, Map, MapId, MapOptions, MapSettings};
 pub use mln_engine::camera::{
     CameraFitArea, CameraFitOptions, CameraFitUpdate, CameraProjection, ClipDepthRange, FrameTransform, LogicalExtent,
-    TileOptions, ViewConverter, ViewportOptions,
+    NorthDirection, Pole, TileOptions, ViewConverter, ViewportOptions,
 };
 pub use mln_engine::map::{FeatureState, FeatureStateSelector, MapSnapshot};
 pub use mln_engine::query::{RenderedQueryOptions, SourceQueryOptions};

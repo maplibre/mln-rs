@@ -2048,6 +2048,7 @@ impl Map {
             },
             view: state.view().map_view(f64::from(self.pixel_ratio)),
             globe_rendering: state.view().is_globe(),
+            north_direction: state.view().north_direction(),
             host_transition: self.style.host_transition_settings(),
         }
     }

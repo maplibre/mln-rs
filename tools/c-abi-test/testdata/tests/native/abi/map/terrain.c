@@ -38,17 +38,22 @@ static const char level_terrain_style[] =
   "\"tiles\":[\"test://dem/{z}/{x}/{y}.png\"],\"maxzoom\":0}},"
   "\"layers\":[{\"id\":\"background\",\"type\":\"background\"}]}";
 
-static mln_view_converter_terrain_elevation_result elevation_at(
+static mln_view_location_info elevation_at(
   mln_view_converter converter, double latitude, double longitude
 ) {
-  mln_view_converter_terrain_elevation_result result = {
-    .size = sizeof(mln_view_converter_terrain_elevation_result)
+  const mln_lat_lng coordinate = {
+    .latitude = latitude, .longitude = longitude
   };
-  MLN_TEST_OK(mln_view_converter_get_terrain_elevation(
-    converter, (mln_lat_lng){.latitude = latitude, .longitude = longitude},
-    &result, NULL
+  mln_view_location_info result = {.size = sizeof(mln_view_location_info)};
+  MLN_TEST_OK(mln_view_converter_get_location_info(
+    converter, &coordinate, MLN_VIEW_LOCATION_INFO_TERRAIN_ELEVATION, &result,
+    NULL
   ));
   return result;
+}
+
+static bool has_elevation(mln_view_location_info info) {
+  return (info.fields & MLN_VIEW_LOCATION_INFO_TERRAIN_ELEVATION) != 0;
 }
 
 static mln_view_converter create_converter(
@@ -108,17 +113,16 @@ static void a_maps_projection_meets_and_reads_the_drawn_ground(void) {
   // A static map draws nothing until a still image asks, so there's no
   // ground to read yet, and the converter converts on the flat map.
   const mln_view_converter flat = create_converter(map, NULL);
-  TEST_ASSERT_FALSE(elevation_at(flat, 10.0, 20.0).has_elevation);
+  TEST_ASSERT_FALSE(has_elevation(elevation_at(flat, 10.0, 20.0)));
 
   MLN_TEST_OK(mln_test_render_still_image(&fixture, map));
   const mln_map_snapshot snapshot = read_snapshot(map);
   TEST_ASSERT_DOUBLE_WITHIN(1e-6, 0.0, snapshot.view.camera.center_altitude);
   const mln_view_converter converter = create_converter(map, NULL);
-  const mln_view_converter_terrain_elevation_result center =
-    elevation_at(converter, 10.0, 20.0);
-  TEST_ASSERT_TRUE(center.has_elevation);
+  const mln_view_location_info center = elevation_at(converter, 10.0, 20.0);
+  TEST_ASSERT_TRUE(has_elevation(center));
   TEST_ASSERT_DOUBLE_WITHIN(0.1, 1000.0, center.elevation_meters);
-  TEST_ASSERT_FALSE(elevation_at(converter, -60.0, -100.0).has_elevation);
+  TEST_ASSERT_FALSE(has_elevation(elevation_at(converter, -60.0, -100.0)));
 
   const mln_screen_point below = {.x = 32.0, .y = 56.0};
   mln_lat_lng on_ground = {0};
@@ -156,7 +160,7 @@ static void a_maps_projection_meets_and_reads_the_drawn_ground(void) {
   memcpy(identity_view.projection.from, "identity", sizeof("identity"));
   memcpy(identity_view.projection.to, "identity", sizeof("identity"));
   const mln_view_converter other_crs = create_converter(map, &identity_view);
-  TEST_ASSERT_FALSE(elevation_at(other_crs, 10.0, 20.0).has_elevation);
+  TEST_ASSERT_FALSE(has_elevation(elevation_at(other_crs, 10.0, 20.0)));
 
   mln_handle_dispose(other_crs, NULL);
   mln_handle_dispose(of_view, NULL);

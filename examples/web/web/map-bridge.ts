@@ -10,6 +10,7 @@ import type {
   FrameSample,
   LabControlValue,
   LabSnapshot,
+  NorthDirection,
   ProjectionType,
 } from "./protocol.ts";
 import type { Style } from "./styles.ts";
@@ -37,6 +38,7 @@ export interface BridgeState {
   projection: ProjectionType | null;
   camera: Camera;
   cameraFull: CameraFull;
+  northDirection: NorthDirection;
   mapSize: [number, number];
   ratio: number;
   lab: LabSnapshot | null;

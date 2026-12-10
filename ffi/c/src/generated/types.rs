@@ -1874,6 +1874,37 @@ pub struct mln_map_transition_settings {
     pub easing: mln_unit_bezier,
     pub enable_placement_transitions: bool,
 }
+pub const MLN_POLE_NORTH: mln_pole = 0;
+pub const MLN_POLE_SOUTH: mln_pole = 1;
+/// A geographic pole.
+pub type mln_pole = u32;
+/** The active projection has no geographic North (for example, a planar
+ projection), or the queried point is out of domain or occluded on the far
+ side of the globe.*/
+pub const MLN_NORTH_DIRECTION_UNAVAILABLE: mln_north_direction_kind = 0;
+/// True geographic North points along `data.angle_degrees`.
+pub const MLN_NORTH_DIRECTION_ANGLE: mln_north_direction_kind = 1;
+/** The queried point lies at a geographic pole (`data.pole`), where meridians
+ converge and North has no unique direction.*/
+pub const MLN_NORTH_DIRECTION_AT_POLE: mln_north_direction_kind = 2;
+/// Which value an mln_north_direction holds.
+pub type mln_north_direction_kind = u32;
+/// Payload for mln_north_direction, tagged by `kind`.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_north_direction_data {
+    /** Clockwise angle in degrees from screen-up to true geographic North, in
+ (-180, 180].*/
+    pub angle_degrees: f64,
+    pub pole: mln_pole,
+}
+/// Where true geographic North points on screen, ignoring pitch perspective.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_north_direction {
+    pub kind: mln_north_direction_kind,
+    pub data: mln_north_direction_data,
+}
 /// A map's state, as mln_map_get_snapshot() reads it.
 #[repr(C)]
 #[derive(Copy, Clone)]
@@ -1897,6 +1928,9 @@ pub struct mln_map_snapshot {
     /// Whether the map draws as a globe, alone or blending into Mercator.
     pub globe_rendering: bool,
     pub transitions: mln_map_transition_settings,
+    /** Where true geographic North points on screen at the camera's center,
+ ignoring pitch perspective.*/
+    pub north_direction: mln_north_direction,
 }
 /// A map's camera, with the snapshot generation that it matches.
 #[repr(C)]
@@ -5017,14 +5051,70 @@ pub struct mln_view_converter_camera_result {
     pub size: u32,
     pub camera: mln_camera,
 }
-/// The height of the ground at a coordinate.
+/** A point in a map projection's world square: (0, 0) is the top-left corner of
+ tile 0/0/0, (1, 1) is its bottom-right corner, and `y` grows down.
+
+ This is the horizontal coordinate space of mln_frame_transform.matrix and
+ mln_free_camera.position. In a wrapping projection such as Web Mercator, `x`
+ extends past [0, 1] into neighboring world copies.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_view_converter_terrain_elevation_result {
+pub struct mln_world_point {
+    pub x: f64,
+    pub y: f64,
+}
+/// Whether the globe hides the location from the camera.
+pub const MLN_VIEW_LOCATION_INFO_OCCLUDED: mln_view_location_info_field = 1;
+/** Height of the terrain that the map drew, in meters above sea level with
+ the terrain's exaggeration. Present in the result's `fields` only when
+ requested and the map drew terrain at the location.*/
+pub const MLN_VIEW_LOCATION_INFO_TERRAIN_ELEVATION: mln_view_location_info_field = 2;
+/// Horizontal ground meters per logical screen pixel at the zoom.
+pub const MLN_VIEW_LOCATION_INFO_METERS_PER_PIXEL: mln_view_location_info_field = 4;
+/// Where true geographic North points on screen, ignoring pitch.
+pub const MLN_VIEW_LOCATION_INFO_NORTH_DIRECTION: mln_view_location_info_field = 8;
+/// The fields that mln_view_converter_get_location_info() computes.
+pub type mln_view_location_info_field = u32;
+/// A set of mln_view_location_info_field bits.
+pub type mln_view_location_info_fields = u32;
+/** Properties of one location in a view, as
+ mln_view_converter_get_location_info() reads them.*/
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_view_location_info {
     pub size: u32,
-    /// Whether the map drew terrain at the coordinate.
-    pub has_elevation: bool,
-    /** Meters above sea level, with the terrain's exaggeration. 0 without
- `has_elevation`.*/
+    /// Which fields below hold values.
+    pub fields: mln_view_location_info_fields,
+    /** Whether the converter's projection represents geographic coordinates with
+ a meaningful North direction (true on Mercator, the globe, and spherical
+ registered projections; false on planar projections such as `identity` or
+ `org.maplibre.planar`). Always populated.*/
+    pub is_geographic: bool,
+    /** Whether the globe hides the location from the camera. False on planar
+ projections.*/
+    pub occluded: bool,
+    /** Height of the terrain that the map drew, in meters above sea level with
+ the terrain's exaggeration. Present in `fields` only when requested and
+ terrain was drawn at the location.*/
     pub elevation_meters: f64,
+    /** How many meters a screen pixel covers at the converter's zoom, ignoring
+ pitch. In a registered projection, where a pixel can cover more meters in
+ one direction than in another, it is the meters that a pixel covers from
+ left to right on screen.*/
+    pub meters_per_pixel: f64,
+    /// Where true geographic North points on screen, ignoring pitch perspective.
+    pub north_direction: mln_north_direction,
+}
+/** A bearing result, as mln_view_converter_get_bearing_for_heading() reports
+ it.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_view_converter_bearing_result {
+    pub size: u32,
+    /// Whether a bearing is defined at the queried coordinate.
+    pub has_bearing: bool,
+    /** Camera bearing in degrees clockwise in (-180, 180] that aligns the
+ requested geographic heading with the map's up axis. 0 without
+ `has_bearing`.*/
+    pub bearing: f64,
 }

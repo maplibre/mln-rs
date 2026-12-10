@@ -193,11 +193,11 @@ static void a_registered_projection_converts_and_releases_user_data(void) {
   TEST_ASSERT_DOUBLE_WITHIN(1e-4, target.longitude, back.longitude);
 
   // Planar world extent is 180 * 0.5 = 90 m across a 512 px zoom-0 tile.
-  double mpp = 0.0;
-  MLN_TEST_OK(
-    mln_view_converter_get_meters_per_pixel(converter, target, &mpp, NULL)
-  );
-  TEST_ASSERT_DOUBLE_WITHIN(1e-3, 90.0 / 512.0, mpp);
+  mln_view_location_info info = {.size = sizeof(mln_view_location_info)};
+  MLN_TEST_OK(mln_view_converter_get_location_info(
+    converter, &target, MLN_VIEW_LOCATION_INFO_METERS_PER_PIXEL, &info, NULL
+  ));
+  TEST_ASSERT_DOUBLE_WITHIN(1e-3, 90.0 / 512.0, info.meters_per_pixel);
 
   // A converter built from the saved view carries the registered projection by
   // name and agrees with the live map.
@@ -208,11 +208,14 @@ static void a_registered_projection_converts_and_releases_user_data(void) {
     ),
     mln_test_last_error()
   );
-  double view_mpp = 0.0;
-  MLN_TEST_OK(
-    mln_view_converter_get_meters_per_pixel(from_view, target, &view_mpp, NULL)
+  mln_view_location_info view_info = {.size = sizeof(mln_view_location_info)};
+  MLN_TEST_OK(mln_view_converter_get_location_info(
+    from_view, &target, MLN_VIEW_LOCATION_INFO_METERS_PER_PIXEL, &view_info,
+    NULL
+  ));
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-6, info.meters_per_pixel, view_info.meters_per_pixel
   );
-  TEST_ASSERT_DOUBLE_WITHIN(1e-6, mpp, view_mpp);
   mln_handle_dispose(from_view, NULL);
 
   // A map whose registry excludes built-ins draws in fallback Mercator and

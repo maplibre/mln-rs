@@ -681,27 +681,23 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::view_converter::mln_view_converter_create;
 const _: unsafe extern "C" fn(
     mln_view_converter,
+    *const mln_lat_lng,
+    f64,
+    *mut mln_view_converter_bearing_result,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_view_converter_get_bearing_for_heading;
+const _: unsafe extern "C" fn(
+    mln_view_converter,
     *mut mln_view_converter_camera_result,
     *mut mln_diagnostic,
 ) -> mln_status = crate::view_converter::mln_view_converter_get_camera;
 const _: unsafe extern "C" fn(
     mln_view_converter,
-    mln_lat_lng,
-    *mut f64,
+    *const mln_lat_lng,
+    mln_view_location_info_fields,
+    *mut mln_view_location_info,
     *mut mln_diagnostic,
-) -> mln_status = crate::view_converter::mln_view_converter_get_meters_per_pixel;
-const _: unsafe extern "C" fn(
-    mln_view_converter,
-    mln_lat_lng,
-    *mut mln_view_converter_terrain_elevation_result,
-    *mut mln_diagnostic,
-) -> mln_status = crate::view_converter::mln_view_converter_get_terrain_elevation;
-const _: unsafe extern "C" fn(
-    mln_view_converter,
-    mln_lat_lng,
-    *mut bool,
-    *mut mln_diagnostic,
-) -> mln_status = crate::view_converter::mln_view_converter_is_location_occluded;
+) -> mln_status = crate::view_converter::mln_view_converter_get_location_info;
 const _: unsafe extern "C" fn(
     mln_view_converter,
     *const mln_screen_point,
@@ -710,6 +706,14 @@ const _: unsafe extern "C" fn(
     *mut mln_lat_lng,
     *mut mln_diagnostic,
 ) -> mln_status = crate::view_converter::mln_view_converter_lat_lngs_for_pixels;
+const _: unsafe extern "C" fn(
+    mln_view_converter,
+    *const mln_world_point,
+    usize,
+    bool,
+    *mut mln_lat_lng,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_view_converter_lat_lngs_for_world_points;
 const _: unsafe extern "C" fn(
     mln_view_converter,
     *const mln_lat_lng,
@@ -722,6 +726,13 @@ const _: unsafe extern "C" fn(
     *const mln_camera_options,
     *mut mln_diagnostic,
 ) -> mln_status = crate::view_converter::mln_view_converter_set_camera;
+const _: unsafe extern "C" fn(
+    mln_view_converter,
+    *const mln_lat_lng,
+    usize,
+    *mut mln_world_point,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_view_converter_world_points_for_lat_lngs;
 const _: unsafe extern "C" fn(usize, usize) -> *mut ::core::ffi::c_void = crate::web::mln_web_alloc;
 const _: unsafe extern "C" fn(*mut ::core::ffi::c_void, usize, usize) = crate::web::mln_web_free;
 const _: unsafe extern "C" fn(mln_web_object) = crate::web::mln_web_object_release;

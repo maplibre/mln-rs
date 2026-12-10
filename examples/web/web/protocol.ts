@@ -355,6 +355,12 @@ export interface DebugStats {
   loadedMs: number | null;
 }
 
+/** Where true geographic North points on screen at the camera's center. */
+export type NorthDirection =
+  | { kind: "angle"; degrees: number }
+  | { kind: "atPole"; pole: "north" | "south" }
+  | { kind: "unavailable" };
+
 /** From the map's Web Worker to the page. */
 export type FromMap =
   | { type: "status"; text: string }
@@ -377,7 +383,12 @@ export type FromMap =
   | { type: "notch" }
   // A primary single-tap occurred on the map (never on drags or right-clicks).
   | { type: "mapTap" }
-  | { type: "camera"; camera: Camera; full: CameraFull }
+  | {
+      type: "camera";
+      camera: Camera;
+      full: CameraFull;
+      northDirection: NorthDirection;
+    }
   | { type: "attribution"; attribution: string[] }
   | { type: "styleName"; name: string }
   // While the page shows its debug overlay.

@@ -122,6 +122,10 @@ impl ProbeCx<'_> {
     pub(crate) fn remove_style_image(&mut self, id: &str) {
         log_err(self.map.remove_style_image(id));
     }
+
+    pub(crate) fn bearing_for_heading_at(&self, lat_lng: &mln_style::geo::LatLng, heading_deg: f64) -> Option<f64> {
+        self.map.view_converter().bearing_for_heading_at(lat_lng, heading_deg)
+    }
 }
 
 pub(super) fn log_err(result: Result<(), Error>) {

@@ -10,7 +10,7 @@ use std::f64::consts::PI;
 use std::fmt;
 
 pub use mapping::{BoxSamples, WorldBox};
-pub use world::{GroundFrame, MERCATOR, WorldMapping};
+pub use world::{GroundFrame, LocalGroundFrame, MERCATOR, WorldMapping};
 
 use crate::constants::EARTH_RADIUS_M;
 use crate::expression::functions::RegisterError;
@@ -20,6 +20,60 @@ use crate::types::{ProjectionName, is_namespaced_projection_name};
 
 /// The earth's mean radius in meters (IUGG), used by [`DistanceMetric::EARTH`].
 pub const MEAN_EARTH_RADIUS_M: f64 = 6_371_008.8;
+
+/// Latitude margin in degrees within which a point is treated as lying at a
+/// geographic pole (~1.1 m), where meridians converge and true North has no
+/// unique direction.
+pub const POLE_EPSILON_DEG: f64 = 1e-5;
+
+/// A geographic pole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Pole {
+    North,
+    South,
+}
+
+/// Where true geographic North points in a map view.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum NorthDirection {
+    /// Clockwise angle in degrees from screen-up to true geographic North, in
+    /// `(-180, 180]`.
+    Angle(f64),
+    /// The queried point lies at a geographic pole, where meridians converge
+    /// and North has no unique direction.
+    AtPole(Pole),
+    /// The active projection has no geographic North (for example, a planar
+    /// projection), or the queried point is out of domain or occluded on the
+    /// far side of the globe.
+    #[default]
+    Unavailable,
+}
+
+impl NorthDirection {
+    /// Returns the clockwise angle in degrees if [`NorthDirection::Angle`], or
+    /// `None` at a pole or when unavailable.
+    #[must_use]
+    pub const fn angle_degrees(self) -> Option<f64> {
+        match self {
+            Self::Angle(deg) => Some(deg),
+            Self::AtPole(_) | Self::Unavailable => None,
+        }
+    }
+}
+
+/// Wraps an angle in degrees to `(-180, 180]`, normalizing `-0.0` to `0.0` and
+/// `-180.0` to `180.0`.
+#[must_use]
+pub fn wrap_degrees_signed(degrees: f64) -> f64 {
+    let wrapped = (degrees + 180.0).rem_euclid(360.0) - 180.0;
+    if wrapped == 0.0 {
+        0.0
+    } else if wrapped <= -180.0 {
+        180.0
+    } else {
+        wrapped
+    }
+}
 
 /// A 2D point in a coordinate reference system's planar coordinates.
 #[repr(C)]

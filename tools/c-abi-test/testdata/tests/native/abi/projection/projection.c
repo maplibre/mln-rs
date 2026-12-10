@@ -121,30 +121,33 @@ static void a_converter_without_a_view_converts_for_the_maps_view(void) {
   }
 
   const mln_lat_lng origin = {.latitude = 0.0, .longitude = 0.0};
-  mln_view_converter_terrain_elevation_result elevation = {
-    .size = sizeof(mln_view_converter_terrain_elevation_result),
-    .has_elevation = true,
+  mln_view_location_info info = {
+    .size = sizeof(mln_view_location_info),
+    .fields = MLN_VIEW_LOCATION_INFO_TERRAIN_ELEVATION,
   };
-  MLN_TEST_OK(mln_view_converter_get_terrain_elevation(
-    converter, origin, &elevation, NULL
+  MLN_TEST_OK(mln_view_converter_get_location_info(
+    converter, &origin, MLN_VIEW_LOCATION_INFO_TERRAIN_ELEVATION, &info, NULL
   ));
-  TEST_ASSERT_FALSE(elevation.has_elevation);
-  mln_view_converter_terrain_elevation_result undersized = {
-    .size = sizeof(mln_view_converter_terrain_elevation_result) - 1,
-    .has_elevation = true,
+  TEST_ASSERT_EQUAL_UINT32(0, info.fields);
+  mln_view_location_info undersized = {
+    .size = sizeof(mln_view_location_info) - 1,
+    .fields = MLN_VIEW_LOCATION_INFO_TERRAIN_ELEVATION,
   };
-  MLN_TEST_INVALID(mln_view_converter_get_terrain_elevation(
-    converter, origin, &undersized, NULL
+  MLN_TEST_INVALID(mln_view_converter_get_location_info(
+    converter, &origin, MLN_VIEW_LOCATION_INFO_TERRAIN_ELEVATION, &undersized,
+    NULL
   ));
-  TEST_ASSERT_TRUE(undersized.has_elevation);
-  MLN_TEST_INVALID(
-    mln_view_converter_get_terrain_elevation(converter, origin, NULL, NULL)
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_VIEW_LOCATION_INFO_TERRAIN_ELEVATION, undersized.fields
   );
+  MLN_TEST_INVALID(mln_view_converter_get_location_info(
+    converter, &origin, MLN_VIEW_LOCATION_INFO_TERRAIN_ELEVATION, NULL, NULL
+  ));
 
   mln_handle_dispose(converter, NULL);
   mln_handle_dispose(from_view, NULL);
-  MLN_TEST_INVALID_STATE(mln_view_converter_get_terrain_elevation(
-    converter, origin, &elevation, NULL
+  MLN_TEST_INVALID_STATE(mln_view_converter_get_location_info(
+    converter, &origin, MLN_VIEW_LOCATION_INFO_TERRAIN_ELEVATION, &info, NULL
   ));
 }
 
@@ -421,15 +424,22 @@ static void a_globe_view_hides_the_far_side(void) {
       mln_view_converter_create(map, &call.view, &converter, NULL),
       views[index].label
     );
-    bool occluded = true;
-    MLN_TEST_OK(mln_view_converter_is_location_occluded(
-      converter, (mln_lat_lng){0.0, 0.0}, &occluded, NULL
+    const mln_lat_lng near_side = {0.0, 0.0};
+    const mln_lat_lng far_side = {0.0, 180.0};
+    mln_view_location_info info = {
+      .size = sizeof(mln_view_location_info),
+      .occluded = true,
+    };
+    MLN_TEST_OK(mln_view_converter_get_location_info(
+      converter, &near_side, MLN_VIEW_LOCATION_INFO_OCCLUDED, &info, NULL
     ));
-    TEST_ASSERT_FALSE_MESSAGE(occluded, views[index].label);
-    MLN_TEST_OK(mln_view_converter_is_location_occluded(
-      converter, (mln_lat_lng){0.0, 180.0}, &occluded, NULL
+    TEST_ASSERT_EQUAL_UINT32(MLN_VIEW_LOCATION_INFO_OCCLUDED, info.fields);
+    TEST_ASSERT_FALSE_MESSAGE(info.occluded, views[index].label);
+    MLN_TEST_OK(mln_view_converter_get_location_info(
+      converter, &far_side, MLN_VIEW_LOCATION_INFO_OCCLUDED, &info, NULL
     ));
-    TEST_ASSERT_TRUE_MESSAGE(occluded, views[index].label);
+    TEST_ASSERT_EQUAL_UINT32(MLN_VIEW_LOCATION_INFO_OCCLUDED, info.fields);
+    TEST_ASSERT_TRUE_MESSAGE(info.occluded, views[index].label);
     mln_handle_dispose(converter, NULL);
   }
   mln_test_destroy_map(map);
@@ -453,25 +463,34 @@ static void a_mercator_view_hides_no_location(void) {
   const mln_lat_lng locations[] = {{0.0, 0.0}, {0.0, 180.0}, {-80.0, 90.0}};
   for (size_t index = 0; index < sizeof(locations) / sizeof(locations[0]);
        index += 1) {
-    bool occluded = true;
-    MLN_TEST_OK(mln_view_converter_is_location_occluded(
-      converter, locations[index], &occluded, NULL
+    mln_view_location_info info = {
+      .size = sizeof(mln_view_location_info),
+      .occluded = true,
+    };
+    MLN_TEST_OK(mln_view_converter_get_location_info(
+      converter, &locations[index], MLN_VIEW_LOCATION_INFO_OCCLUDED, &info, NULL
     ));
-    TEST_ASSERT_FALSE(occluded);
+    TEST_ASSERT_EQUAL_UINT32(MLN_VIEW_LOCATION_INFO_OCCLUDED, info.fields);
+    TEST_ASSERT_FALSE(info.occluded);
   }
 
-  bool unchanged = true;
-  MLN_TEST_INVALID(mln_view_converter_is_location_occluded(
-    converter, (mln_lat_lng){91.0, 0.0}, &unchanged, NULL
+  const mln_lat_lng invalid_coord = {91.0, 0.0};
+  const mln_lat_lng origin = {0.0, 0.0};
+  mln_view_location_info unchanged = {
+    .size = sizeof(mln_view_location_info),
+    .occluded = true,
+  };
+  MLN_TEST_INVALID(mln_view_converter_get_location_info(
+    converter, &invalid_coord, MLN_VIEW_LOCATION_INFO_OCCLUDED, &unchanged, NULL
   ));
-  TEST_ASSERT_TRUE(unchanged);
-  MLN_TEST_INVALID(mln_view_converter_is_location_occluded(
-    converter, (mln_lat_lng){0.0, 0.0}, NULL, NULL
+  TEST_ASSERT_TRUE(unchanged.occluded);
+  MLN_TEST_INVALID(mln_view_converter_get_location_info(
+    converter, &origin, MLN_VIEW_LOCATION_INFO_OCCLUDED, NULL, NULL
   ));
-  MLN_TEST_INVALID(mln_view_converter_is_location_occluded(
-    MLN_HANDLE_NULL, (mln_lat_lng){0.0, 0.0}, &unchanged, NULL
+  MLN_TEST_INVALID(mln_view_converter_get_location_info(
+    MLN_HANDLE_NULL, &origin, MLN_VIEW_LOCATION_INFO_OCCLUDED, &unchanged, NULL
   ));
-  TEST_ASSERT_TRUE(unchanged);
+  TEST_ASSERT_TRUE(unchanged.occluded);
 
   mln_handle_dispose(converter, NULL);
   mln_test_destroy_map(map);
@@ -651,12 +670,13 @@ static void unwrapped_conversion_preserves_world_copies(void) {
 static double converter_meters_per_pixel(
   mln_view_converter converter, double latitude
 ) {
-  double meters = 0.0;
-  MLN_TEST_OK(mln_view_converter_get_meters_per_pixel(
-    converter, (mln_lat_lng){.latitude = latitude, .longitude = 0.0}, &meters,
-    NULL
+  const mln_lat_lng coordinate = {.latitude = latitude, .longitude = 0.0};
+  mln_view_location_info info = {.size = sizeof(mln_view_location_info)};
+  MLN_TEST_OK(mln_view_converter_get_location_info(
+    converter, &coordinate, MLN_VIEW_LOCATION_INFO_METERS_PER_PIXEL, &info, NULL
   ));
-  return meters;
+  TEST_ASSERT_EQUAL_UINT32(MLN_VIEW_LOCATION_INFO_METERS_PER_PIXEL, info.fields);
+  return info.meters_per_pixel;
 }
 
 static double snapshot_meters_per_pixel(mln_map map, double latitude) {
@@ -708,20 +728,25 @@ static void meters_per_pixel_follows_the_converter_camera(void) {
     converter_meters_per_pixel(converter, 45.0)
   );
 
-  double untouched = -1.0;
+  mln_view_location_info untouched = {
+    .size = sizeof(mln_view_location_info),
+    .meters_per_pixel = -1.0,
+  };
   const mln_lat_lng invalid[] = {
     {.latitude = 90.5, .longitude = 0.0},
     {.latitude = NAN, .longitude = 0.0},
     {.latitude = 0.0, .longitude = NAN},
   };
   for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
-    MLN_TEST_INVALID(mln_view_converter_get_meters_per_pixel(
-      converter, invalid[i], &untouched, NULL
+    MLN_TEST_INVALID(mln_view_converter_get_location_info(
+      converter, &invalid[i], MLN_VIEW_LOCATION_INFO_METERS_PER_PIXEL,
+      &untouched, NULL
     ));
   }
-  TEST_ASSERT_EQUAL_DOUBLE(-1.0, untouched);
-  MLN_TEST_INVALID(mln_view_converter_get_meters_per_pixel(
-    converter, (mln_lat_lng){0}, NULL, NULL
+  TEST_ASSERT_EQUAL_DOUBLE(-1.0, untouched.meters_per_pixel);
+  const mln_lat_lng origin = {0};
+  MLN_TEST_INVALID(mln_view_converter_get_location_info(
+    converter, &origin, MLN_VIEW_LOCATION_INFO_METERS_PER_PIXEL, NULL, NULL
   ));
 
   mln_handle_dispose(converter, NULL);
@@ -880,6 +905,133 @@ static void conversions_reject_invalid_inputs_without_writing_outputs(void) {
   mln_test_destroy_runtime(runtime);
 }
 
+static void north_direction_and_bearing_for_heading_follow_camera(void) {
+  mln_runtime runtime = mln_test_create_runtime();
+  mln_map map = mln_test_create_map(runtime);
+  mln_camera_update update = {
+    .size = sizeof(mln_camera_update),
+    .camera = {.size = sizeof(mln_camera_options)},
+  };
+  update.mode = MLN_CAMERA_UPDATE_MODE_JUMP;
+  update.camera.fields = MLN_CAMERA_OPTION_BEARING;
+  update.camera.bearing = 35.0;
+  MLN_TEST_AWAIT_OK(
+    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
+  );
+
+  mln_map_snapshot snapshot = {.size = sizeof(mln_map_snapshot)};
+  MLN_TEST_OK(mln_map_get_snapshot(map, &snapshot, NULL));
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_NORTH_DIRECTION_ANGLE, snapshot.north_direction.kind
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-6, -35.0, snapshot.north_direction.data.angle_degrees
+  );
+
+  mln_view_converter converter = mln_test_map_create_view_converter(map);
+  mln_view_location_info info = {.size = sizeof(info)};
+  MLN_TEST_OK(
+    mln_view_converter_get_location_info(converter, NULL, 0, &info, NULL)
+  );
+  TEST_ASSERT_TRUE(info.is_geographic);
+  TEST_ASSERT_EQUAL_UINT32(0, info.fields);
+
+  MLN_TEST_OK(mln_view_converter_get_location_info(
+    converter, NULL, MLN_VIEW_LOCATION_INFO_NORTH_DIRECTION, &info, NULL
+  ));
+  TEST_ASSERT_EQUAL_UINT32(MLN_VIEW_LOCATION_INFO_NORTH_DIRECTION, info.fields);
+  TEST_ASSERT_EQUAL_UINT32(MLN_NORTH_DIRECTION_ANGLE, info.north_direction.kind);
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-6, -35.0, info.north_direction.data.angle_degrees
+  );
+
+  const mln_lat_lng north_pole = {.latitude = 90.0, .longitude = 0.0};
+  mln_view_location_info at_pole = {.size = sizeof(at_pole)};
+  MLN_TEST_OK(mln_view_converter_get_location_info(
+    converter, &north_pole, MLN_VIEW_LOCATION_INFO_NORTH_DIRECTION, &at_pole,
+    NULL
+  ));
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_VIEW_LOCATION_INFO_NORTH_DIRECTION, at_pole.fields
+  );
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_NORTH_DIRECTION_AT_POLE, at_pole.north_direction.kind
+  );
+  TEST_ASSERT_EQUAL_UINT32(MLN_POLE_NORTH, at_pole.north_direction.data.pole);
+
+  MLN_TEST_INVALID(mln_view_converter_get_location_info(
+    converter, NULL, 1U << 31U, &info, NULL
+  ));
+
+  mln_view_converter_bearing_result heading = {.size = sizeof(heading)};
+  MLN_TEST_OK(mln_view_converter_get_bearing_for_heading(
+    converter, NULL, 0.0, &heading, NULL
+  ));
+  TEST_ASSERT_TRUE(heading.has_bearing);
+  TEST_ASSERT_DOUBLE_WITHIN(1e-6, 0.0, heading.bearing);
+
+  const mln_lat_lng nyc = {.latitude = 40.0, .longitude = -74.0};
+  MLN_TEST_OK(mln_view_converter_get_bearing_for_heading(
+    converter, &nyc, 90.0, &heading, NULL
+  ));
+  TEST_ASSERT_TRUE(heading.has_bearing);
+  TEST_ASSERT_DOUBLE_WITHIN(1e-6, 90.0, heading.bearing);
+
+  MLN_TEST_OK(mln_view_converter_get_bearing_for_heading(
+    converter, &north_pole, 0.0, &heading, NULL
+  ));
+  TEST_ASSERT_FALSE(heading.has_bearing);
+
+  MLN_TEST_INVALID(mln_view_converter_get_bearing_for_heading(
+    converter, NULL, NAN, &heading, NULL
+  ));
+
+  mln_handle_dispose(converter, NULL);
+  mln_test_destroy_map(map);
+  mln_test_destroy_runtime(runtime);
+}
+
+static void world_points_round_trip_and_reject_invalid_inputs(void) {
+  mln_runtime runtime = mln_test_create_runtime();
+  mln_map map = mln_test_create_map(runtime);
+  mln_view_converter converter = mln_test_map_create_view_converter(map);
+
+  const mln_lat_lng coords[] = {
+    {.latitude = 0.0, .longitude = 0.0},
+    {.latitude = 0.0, .longitude = 360.0},
+  };
+  mln_world_point world[2] = {0};
+  MLN_TEST_OK(mln_view_converter_world_points_for_lat_lngs(
+    converter, coords, 2, world, NULL
+  ));
+  TEST_ASSERT_DOUBLE_WITHIN(1e-12, 0.5, world[0].x);
+  TEST_ASSERT_DOUBLE_WITHIN(1e-12, 0.5, world[0].y);
+  TEST_ASSERT_DOUBLE_WITHIN(1e-12, 1.5, world[1].x);
+  TEST_ASSERT_DOUBLE_WITHIN(1e-12, 0.5, world[1].y);
+
+  mln_lat_lng wrapped[2] = {0};
+  mln_lat_lng unwrapped[2] = {0};
+  MLN_TEST_OK(mln_view_converter_lat_lngs_for_world_points(
+    converter, world, 2, true, wrapped, NULL
+  ));
+  MLN_TEST_OK(mln_view_converter_lat_lngs_for_world_points(
+    converter, world, 2, false, unwrapped, NULL
+  ));
+  TEST_ASSERT_DOUBLE_WITHIN(1e-12, 0.0, wrapped[1].longitude);
+  TEST_ASSERT_DOUBLE_WITHIN(1e-12, 360.0, unwrapped[1].longitude);
+
+  const mln_world_point bad = {.x = NAN, .y = 0.5};
+  mln_lat_lng untouched = {.latitude = -9.0, .longitude = -9.0};
+  MLN_TEST_INVALID(mln_view_converter_lat_lngs_for_world_points(
+    converter, &bad, 1, true, &untouched, NULL
+  ));
+  TEST_ASSERT_EQUAL_DOUBLE(-9.0, untouched.latitude);
+
+  mln_handle_dispose(converter, NULL);
+  mln_test_destroy_map(map);
+  mln_test_destroy_runtime(runtime);
+}
+
 MLN_TEST_GROUP {
   RUN_TEST(conversions_reject_invalid_inputs_without_writing_outputs);
   RUN_TEST(converter_outlives_its_source_map_and_runtime);
@@ -895,5 +1047,7 @@ MLN_TEST_GROUP {
   RUN_TEST(converter_setters_reject_invalid_values);
   RUN_TEST(unwrapped_conversion_preserves_world_copies);
   RUN_TEST(meters_per_pixel_follows_the_converter_camera);
+  RUN_TEST(north_direction_and_bearing_for_heading_follow_camera);
+  RUN_TEST(world_points_round_trip_and_reject_invalid_inputs);
   RUN_TEST(converter_handles_are_callable_from_foreign_threads);
 }

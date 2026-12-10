@@ -14,7 +14,7 @@ pub mod math;
 mod world_test;
 
 use mln_style::constants::TILE_SIZE_D;
-use mln_style::crs::{CrsLatLng, GroundFrame, WorldMapping};
+use mln_style::crs::{GroundFrame, LocalGroundFrame, WorldMapping};
 use mln_style::geo::LatLng;
 use mln_style::geometry::Point;
 use mln_style::size::Size;
@@ -170,32 +170,22 @@ pub fn hillshade_ground_frames(
     let tiles = 2f64.powi(i32::from(tile.z));
     let place = |[x, y]: [f64; 2]| [(f64::from(tile.x) + x) / tiles, (f64::from(tile.y) + y) / tiles];
     let places = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0], [0.5, 0.5]].map(place);
-    let mut frames = [None; 5];
-    world.ground_frames(&places, &mut frames);
-    // The places of the poles, where a polar projection's frame stands in
-    // with the square's axes. A corner closer to one than a millionth of the
-    // tile is on it.
-    let mut poles = [[f64::NAN; 2]; 2];
-    world.world_from_lat_lngs(&[CrsLatLng::new(90.0, 0.0), CrsLatLng::new(-90.0, 0.0)], &mut poles);
-    let near = 1e-6 / tiles;
+    let mut frames = [LocalGroundFrame::Unavailable; 5];
+    world.local_ground_frames(&places, &mut frames);
     let extent = world.world_extent_meters();
     let finite = |frame: [f64; 4]| {
         let frame = frame.map(|v| v as f32);
         (frame.iter().all(|v| v.is_finite()) && frame[2] > 0.0 && frame[3] > 0.0).then_some(frame)
     };
     let map_at = |i: usize| {
-        let GroundFrame { east: [ex, ey], north: [nx, ny] } = frames[i]?;
-        let [x, y] = places[i];
-        if poles.iter().any(|pole| (pole[0] - x).hypot(pole[1] - y) < near) {
-            return None;
-        }
+        let GroundFrame { east: [ex, ey], north: [nx, ny] } = frames[i].oriented_frame()?;
         let north = nx.hypot(ny);
         finite([nx / north, ny / north, ex.hypot(ey) * extent, north * extent])
     };
     // A frame maps a meter east and north to world units; its inverse maps a
     // step along x and y to meters on the ground.
     let viewport_at = |i: usize| {
-        let GroundFrame { east: [ex, ey], north: [nx, ny] } = frames[i]?;
+        let GroundFrame { east: [ex, ey], north: [nx, ny] } = frames[i].metric_frame()?;
         let area = (ex * ny - nx * ey).abs() * extent;
         finite([0.0, -1.0, area / ey.hypot(ny), area / ex.hypot(nx)])
     };
