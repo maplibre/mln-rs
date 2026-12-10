@@ -31,6 +31,7 @@ use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
 use mln_gfx::shaders::program::{BufferKind, Program, Projection};
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::types::{CompareFunction, DepthMaskType};
+use mln_style::collections::VecSet;
 use mln_style::error::Error;
 use mln_style::time::Instant;
 
@@ -522,6 +523,10 @@ pub struct Group {
     /// The tiles whose masks the stencil buffer holds when the draws draw:
     /// none where no draw clips.
     stencil_tiles: Vec<UnwrappedTileID>,
+    /// Where `stencil_tiles` are more than the stencil has values, the runs
+    /// of draws whose tiles the stencil masks at once, in the draws' order;
+    /// empty otherwise.
+    stencil_runs: Vec<StencilRun>,
     /// The draws pushed for the next frame, by the index they were pushed
     /// at, until [`finish`](Self::finish) makes them the frame's.
     pending: Vec<Option<GroupDraw>>,
@@ -543,6 +548,7 @@ impl Default for Group {
             meshes_dirty: false,
             composite: None,
             stencil_tiles: Vec::new(),
+            stencil_runs: Vec::new(),
             pending: Vec::new(),
             order: Vec::new(),
             pushes: Pushes::default(),
@@ -763,12 +769,16 @@ impl Group {
         } else {
             self.pushes.write(gpu, context, &self.order, paint_params, &mut self.buffers, &mut self.projections);
         }
-        let Group { draws, pending, order, stencil_tiles, .. } = self;
+        let Group { draws, pending, order, stencil_tiles, stencil_runs, .. } = self;
         draws.clear();
         draws.extend(order.iter().filter_map(|&(_, index)| pending[index].take()));
         stencil_tiles.clear();
+        stencil_runs.clear();
         if draws.iter().any(|draw| draw.clip) {
             stencil_tiles.extend(tiles);
+            if stencil_tiles.len() > PaintParameters::MAX_STENCIL_VALUE as usize {
+                *stencil_runs = StencilRun::of(draws);
+            }
         }
         self.projections_dirty = !self.projections.is_empty();
         self.uploaded_clip_depth = None;
@@ -922,11 +932,10 @@ impl Group {
     /// pass where they composite, and onto the frame otherwise. Where none
     /// of the pass's draws is 3D, this draws the masks of the tiles that
     /// those that clip clip to: all of them first, or, for more tiles than
-    /// the stencil has values, 255 at a time, each run before a draw of one
-    /// of its tiles; 3D draws that clip share one stencil value of their own.
-    /// Returns whether no draw failed.
+    /// the stencil has values, again before the first draw of each run
+    /// ([`StencilRun`]). 3D draws that clip share one stencil value of their
+    /// own. Returns whether no draw failed.
     pub(crate) fn render(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>) -> bool {
-        const RUN: usize = PaintParameters::MAX_STENCIL_VALUE as usize;
         if self.draws.is_empty() || parameters.pass_target().is_none() {
             return true;
         }
@@ -948,7 +957,7 @@ impl Group {
                 Depth::Volume { .. } => (true, clips || draw.clip),
                 _ => (volume, clips),
             });
-        let in_runs = !volume && self.stencil_tiles.len() > RUN;
+        let in_runs = !volume && !self.stencil_runs.is_empty();
         let mut volume_stencil = None;
         if volume {
             volume_stencil = volume_clips.then(|| parameters.stencil_mode_for_3d(gpu));
@@ -958,15 +967,15 @@ impl Group {
         let mut masked_run = None;
         let mut drawn = true;
         for (index, draw) in draws.iter().enumerate().filter(|(_, draw)| in_pass(draw)) {
-            let run = (draw.tile.filter(|_| in_runs && draw.clip))
-                .and_then(|tile| self.stencil_tiles.iter().position(|clip| *clip == tile.to_unwrapped()))
-                .map(|at| at / RUN);
-            if let Some(run) = run
-                && masked_run != Some(run)
-                && let Some(tiles) = self.stencil_tiles.chunks(RUN).nth(run)
-            {
-                parameters.render_tile_clipping_masks(gpu, tiles);
-                masked_run = Some(run);
+            if in_runs && draw.clip && draw.tile.is_some() {
+                let run = self.stencil_runs.partition_point(|run| run.first_draw <= index).checked_sub(1);
+                if let Some(at) = run
+                    && masked_run != run
+                    && let Some(run) = self.stencil_runs.get(at)
+                {
+                    parameters.render_tile_clipping_mask_run(gpu, &self.stencil_tiles, &run.tiles);
+                    masked_run = Some(at);
+                }
             }
             let tile_stencil = || match draw.tile.filter(|_| draw.clip) {
                 Some(tile) => parameters.stencil_mode_for_clipping(&tile.to_unwrapped()),
@@ -999,6 +1008,42 @@ impl Group {
             parameters.end_composited(gpu, composited);
         }
         drawn
+    }
+}
+
+/// Draws of a group that clips to more tiles than the stencil has values,
+/// which the stencil masks at once: those from `first_draw` to the next
+/// run's first draw, which clip to at most
+/// [`MAX_STENCIL_VALUE`](PaintParameters::MAX_STENCIL_VALUE) tiles.
+#[derive(Debug, PartialEq, Eq)]
+struct StencilRun {
+    first_draw: usize,
+    tiles: VecSet<UnwrappedTileID>,
+}
+
+impl StencilRun {
+    /// The fewest runs that `draws` split into in their order: each run
+    /// takes draws until the next would add a tile past the stencil's
+    /// values.
+    fn of(draws: &[GroupDraw]) -> Vec<StencilRun> {
+        let tiles = draws.iter().map(|draw| draw.tile.filter(|_| draw.clip).map(OverscaledTileID::to_unwrapped));
+        Self::of_tiles(tiles)
+    }
+
+    /// [`of`](Self::of) the draws that clip to `tiles`, by draw, `None` for
+    /// a draw that doesn't clip to a tile.
+    fn of_tiles(tiles: impl IntoIterator<Item = Option<UnwrappedTileID>>) -> Vec<StencilRun> {
+        let mut runs = Vec::new();
+        let mut run = StencilRun { first_draw: 0, tiles: VecSet::new() };
+        for (index, tile) in tiles.into_iter().enumerate() {
+            let Some(tile) = tile else { continue };
+            if run.tiles.len() == PaintParameters::MAX_STENCIL_VALUE as usize && !run.tiles.contains(&tile) {
+                runs.push(std::mem::replace(&mut run, StencilRun { first_draw: index, tiles: VecSet::new() }));
+            }
+            run.tiles.insert(tile);
+        }
+        runs.push(run);
+        runs
     }
 }
 
@@ -1585,5 +1630,35 @@ mod tests {
             let next = PaintParameters::sublayer_depth(range, layer + 1, SubLayer::L0);
             assert!(depths[0] < depths[1] && depths[1] < depths[2] && depths[2] < next, "layer {layer}: {depths:?}");
         }
+    }
+
+    /// The first draw and the number of tiles of each run of draws that
+    /// clip, one after another, to the tiles at `xs` on zoom 9's first row.
+    fn runs_of_tiles(xs: impl IntoIterator<Item = i64>) -> Vec<(usize, usize)> {
+        let tiles = xs.into_iter().map(|x| Some(UnwrappedTileID::new(9, x, 0)));
+        StencilRun::of_tiles(tiles).iter().map(|run| (run.first_draw, run.tiles.len())).collect()
+    }
+
+    #[test]
+    fn stencil_runs_split_only_where_a_tile_would_pass_the_stencils_values() {
+        assert_eq!(runs_of_tiles(0..255), [(0, 255)]);
+        assert_eq!(runs_of_tiles(0..362), [(0, 255), (255, 107)]);
+    }
+
+    #[test]
+    fn stencil_runs_keep_a_draw_in_the_run_that_masks_its_tile() {
+        // Fills of 300 tiles and then their outlines: three runs, where
+        // masks of 255 tiles at a time in the tiles' order would take four.
+        assert_eq!(runs_of_tiles((0..300).chain(0..300)), [(0, 255), (255, 255), (510, 90)]);
+        // Draws that alternate between tiles far apart in the tiles' order.
+        assert_eq!(runs_of_tiles((0..200).flat_map(|x| [x, x + 200])), [(0, 255), (255, 145)]);
+    }
+
+    #[test]
+    fn stencil_runs_skip_draws_that_dont_clip() {
+        let tiles = (0..300).map(|x| Some(UnwrappedTileID::new(9, x, 0)).filter(|_| x % 2 == 0));
+        let runs = StencilRun::of_tiles(tiles);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].tiles.len(), 150);
     }
 }

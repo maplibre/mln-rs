@@ -9,7 +9,7 @@ use mln_gfx::shaders::layer_ubo::GlobalPaintParamsUBO;
 use mln_gfx::stencil_mode::Test;
 use mln_gfx::types::{CompareFunction, StencilOpType};
 use mln_gfx::{DepthMaskType, DepthMode, Size, StencilMode};
-use mln_style::collections::VecMap;
+use mln_style::collections::{VecMap, VecSet};
 use mln_style::constants::EXTENT;
 use mln_style::time::Instant;
 
@@ -768,6 +768,43 @@ impl<'a> PaintParameters<'a> {
             self.next_stencil_id += 1;
         }
 
+        if !masks.is_empty() {
+            self.draw_clip_masks(gpu, &masks);
+            self.context.rendering_stats().stencil_updates += 1;
+        }
+    }
+
+    /// Clears the stencil and renders the masks of `tile_ids`, which may be
+    /// more than the stencil has values, as
+    /// [`render_tile_clipping_masks`](Self::render_tile_clipping_masks)
+    /// renders them, except that only the tiles of `run`, at most
+    /// [`MAX_STENCIL_VALUE`](Self::MAX_STENCIL_VALUE) of them, get values of
+    /// their own. The others write 0, which no tile's mask holds, so a draw
+    /// that clips to a tile of `run` still draws nowhere another tile's mask
+    /// covers.
+    pub(crate) fn render_tile_clipping_mask_run(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        tile_ids: &[UnwrappedTileID],
+        run: &VecSet<UnwrappedTileID>,
+    ) {
+        if self.pass_target().is_none() {
+            return;
+        }
+        self.clear_stencil(gpu);
+        let mut masks = Vec::with_capacity(tile_ids.len());
+        for tile_id in tile_ids {
+            if self.tile_clipping_mask_ids.contains_key(tile_id) {
+                continue;
+            }
+            if !run.contains(tile_id) {
+                masks.push((*tile_id, 0));
+            } else if self.next_stencil_id <= Self::MAX_STENCIL_VALUE {
+                self.tile_clipping_mask_ids.insert(*tile_id, self.next_stencil_id);
+                masks.push((*tile_id, self.next_stencil_id));
+                self.next_stencil_id += 1;
+            }
+        }
         if !masks.is_empty() {
             self.draw_clip_masks(gpu, &masks);
             self.context.rendering_stats().stencil_updates += 1;
