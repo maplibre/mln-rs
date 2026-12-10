@@ -306,7 +306,9 @@ mod tests {
     }
 
     /// The priorities of a display thread and of a normal thread that it
-    /// starts, each as the thread reads its own.
+    /// starts, each as the thread reads its own, on the platforms whose
+    /// priorities a test below reads.
+    #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android", windows))]
     fn display_then_normal<P: Send + 'static>(read: fn() -> P) -> (P, P) {
         spawn_with_priority("display", Priority::Display, move || {
             let normal = spawn("normal", read).unwrap().join().unwrap();
