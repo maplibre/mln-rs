@@ -150,13 +150,11 @@ impl LiveLocationProbe {
             return;
         }
         if let Ok(center) = LatLng::new(self.position[1], self.position[0]) {
+            let bearing = (self.follow == "heading")
+                .then(|| cx.bearing_for_heading_at(&center, self.bearing).unwrap_or(self.bearing));
             cx.camera(CameraUpdate {
                 mode: if ease { CameraUpdateMode::Ease } else { CameraUpdateMode::Jump },
-                camera: CameraOptions {
-                    center: Some(center),
-                    bearing: (self.follow == "heading").then_some(self.bearing),
-                    ..Default::default()
-                },
+                camera: CameraOptions { center: Some(center), bearing, ..Default::default() },
                 animation: if ease {
                     AnimationOptions::new(Duration::from_millis(RECENTER_EASE_MS as u64))
                 } else {

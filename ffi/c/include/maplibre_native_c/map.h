@@ -1298,6 +1298,48 @@ typedef struct mln_map_transition_settings {
   bool enable_placement_transitions;
 } mln_map_transition_settings;
 
+/** A geographic pole. */
+typedef enum mln_pole : uint32_t {
+  MLN_POLE_NORTH = 0,
+  MLN_POLE_SOUTH = 1,
+} mln_pole;
+
+/** Which value an mln_north_direction holds. */
+typedef enum mln_north_direction_kind : uint32_t {
+  /**
+   * The active projection has no geographic North (for example, a planar
+   * projection), or the queried point is out of domain or occluded on the far
+   * side of the globe.
+   */
+  MLN_NORTH_DIRECTION_UNAVAILABLE = 0,
+  /** True geographic North points along `data.angle_degrees`. */
+  MLN_NORTH_DIRECTION_ANGLE = 1,
+  /**
+   * The queried point lies at a geographic pole (`data.pole`), where meridians
+   * converge and North has no unique direction.
+   */
+  MLN_NORTH_DIRECTION_AT_POLE = 2,
+} mln_north_direction_kind;
+
+/** Payload for mln_north_direction, tagged by `kind`. */
+typedef union mln_north_direction_data {
+  /**
+   * Clockwise angle in degrees from screen-up to true geographic North, in
+   * (-180, 180].
+   */
+  double angle_degrees MLN_BINDING("variant=MLN_NORTH_DIRECTION_ANGLE");
+  mln_pole pole MLN_BINDING("variant=MLN_NORTH_DIRECTION_AT_POLE");
+} mln_north_direction_data;
+
+/**
+ * Where true geographic North points on screen, ignoring pitch perspective.
+ */
+typedef struct mln_north_direction {
+  mln_north_direction_kind kind;
+  mln_north_direction_data data
+    MLN_BINDING("tag=kind;empty_variant=MLN_NORTH_DIRECTION_UNAVAILABLE");
+} mln_north_direction;
+
 /** A map's state, as mln_map_get_snapshot() reads it. */
 typedef struct mln_map_snapshot {
   uint32_t size;
@@ -1321,6 +1363,11 @@ typedef struct mln_map_snapshot {
   /** Whether the map draws as a globe, alone or blending into Mercator. */
   bool globe_rendering;
   mln_map_transition_settings transitions;
+  /**
+   * Where true geographic North points on screen at the camera's center,
+   * ignoring pitch perspective.
+   */
+  mln_north_direction north_direction;
 } mln_map_snapshot;
 
 /** A map's camera, with the snapshot generation that it matches. */

@@ -6,9 +6,10 @@ use std::f64::consts::PI;
 use std::sync::Arc;
 
 use mln_wire::Wire;
+use smallvec::{SmallVec, smallvec};
 
 use super::mapping::{BoxSamples, CrsMapping, WorldBox};
-use super::{Crs, CrsLatLng, DistanceMetric, TileMatrixSet};
+use super::{Crs, CrsLatLng, DistanceMetric, POLE_EPSILON_DEG, Pole, TileMatrixSet, wrap_degrees_signed};
 use crate::constants::{DEGREES_MAX, EARTH_RADIUS_M, EXTENT, LATITUDE_MAX, TILE_SIZE_D};
 use crate::error::Error;
 use crate::geo::{LatLng, LatLngBounds, WrapMode};
@@ -48,31 +49,151 @@ impl GroundFrame {
     pub fn is_finite(self) -> bool {
         self.east[0].is_finite() && self.east[1].is_finite() && self.north[0].is_finite() && self.north[1].is_finite()
     }
+
+    /// Clockwise angle in degrees in `(-180, 180]` from world-up `(0, -1)` to
+    /// `self.north`.
+    #[must_use]
+    pub fn north_azimuth_deg(self) -> f64 {
+        wrap_degrees_signed(self.north[0].atan2(-self.north[1]).to_degrees())
+    }
+
+    /// Clockwise angle in degrees in `(-180, 180]` from world-up `(0, -1)` to
+    /// the pushforward of a geographic heading (`heading_deg` clockwise from
+    /// true North).
+    ///
+    /// On conformal projections this equals `north_azimuth_deg() + heading_deg`;
+    /// on non-conformal projections (such as `EPSG:4326` at high latitudes) it
+    /// follows the projected tangent of a path along `heading_deg`.
+    #[must_use]
+    pub fn grid_azimuth_deg(self, heading_deg: f64) -> f64 {
+        let (sin_h, cos_h) = heading_deg.to_radians().sin_cos();
+        let dx = self.east[0] * sin_h + self.north[0] * cos_h;
+        let dy = self.east[1] * sin_h + self.north[1] * cos_h;
+        wrap_degrees_signed(dx.atan2(-dy).to_degrees())
+    }
+}
+
+/// The local ground frame at one point of a [`WorldMapping`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LocalGroundFrame {
+    /// A geographic point where East and North are well-defined: the frame
+    /// maps one meter east and one meter north to world-square units.
+    Geographic(GroundFrame),
+    /// A point in a planar CRS ([`DistanceMetric::Planar`]): the frame maps
+    /// one CRS meter along the grid axes to world-square units, with no
+    /// geographic North.
+    Planar(GroundFrame),
+    /// A geographic pole, where meridians converge and true North has no
+    /// unique direction. `metric` holds a right-handed grid-aligned meter
+    /// scale where the projection is smooth at the pole (such as polar
+    /// stereographic), or `None` where the pole is singular (such as
+    /// cylindrical projections).
+    AtPole { pole: Pole, metric: Option<GroundFrame> },
+    /// Outside the projection's finite invertible domain, or degenerate.
+    Unavailable,
+}
+
+impl LocalGroundFrame {
+    /// A metric frame suitable for sizing meter-based geometry or slopes,
+    /// including a smooth pole's grid-aligned scale where available.
+    #[must_use]
+    pub const fn metric_frame(self) -> Option<GroundFrame> {
+        match self {
+            Self::Geographic(frame) | Self::Planar(frame) => Some(frame),
+            Self::AtPole { metric, .. } => metric,
+            Self::Unavailable => None,
+        }
+    }
+
+    /// A frame whose `north` axis is oriented (geographic North or a planar
+    /// CRS's `+y` axis), returning `None` at a pole or where unavailable.
+    #[must_use]
+    pub const fn oriented_frame(self) -> Option<GroundFrame> {
+        match self {
+            Self::Geographic(frame) | Self::Planar(frame) => Some(frame),
+            Self::AtPole { .. } | Self::Unavailable => None,
+        }
+    }
 }
 
 fn scale(v: [f64; 2], factor: f64) -> [f64; 2] {
     [v[0] * factor, v[1] * factor]
 }
 
+fn finite_world(p: [f64; 2]) -> bool {
+    p[0].is_finite() && p[1].is_finite()
+}
+
 /// The world-square vector per degree from `center` toward `ahead`, away from
 /// `behind`, a step of [`FRAME_STEP_DEGREES`] either side of it: across both
 /// where both have places, else across the half that does.
 fn world_per_degree(center: [f64; 2], ahead: [f64; 2], behind: [f64; 2]) -> Option<[f64; 2]> {
-    let finite = |p: [f64; 2]| p[0].is_finite() && p[1].is_finite();
-    let (from, to, steps) = match (finite(behind), finite(ahead)) {
+    let (from, to, steps) = match (finite_world(behind), finite_world(ahead)) {
         (true, true) => (behind, ahead, 2.0),
-        (false, true) if finite(center) => (center, ahead, 1.0),
-        (true, false) if finite(center) => (behind, center, 1.0),
+        (false, true) if finite_world(center) => (center, ahead, 1.0),
+        (true, false) if finite_world(center) => (behind, center, 1.0),
         _ => return None,
     };
     let d = scale([to[0] - from[0], to[1] - from[1]], 1.0 / (steps * FRAME_STEP_DEGREES));
     (d[0] != 0.0 || d[1] != 0.0).then_some(d)
 }
 
-/// Metric frame at an exact spherical pole, using grid `+x` and `-y` when the
+/// Builds the 5 finite-difference coordinate samples `[center, east, west,
+/// north, south]` around `coord`, marking steps past `±90°` as `INVALID`.
+fn frame_sample_coords(coord: CrsLatLng) -> [CrsLatLng; 5] {
+    let step = |latitude: f64, longitude: f64| {
+        let to = CrsLatLng::new(coord.latitude + latitude, coord.longitude + longitude);
+        if to.latitude.abs() <= 90.0 { to } else { CrsLatLng::INVALID }
+    };
+    [
+        coord,
+        step(0.0, FRAME_STEP_DEGREES),
+        step(0.0, -FRAME_STEP_DEGREES),
+        step(FRAME_STEP_DEGREES, 0.0),
+        step(-FRAME_STEP_DEGREES, 0.0),
+    ]
+}
+
+/// Converts the 5 projected world-square samples `[center, east, west, north,
+/// south]` into a [`LocalGroundFrame`] according to `metric`.
+fn frame_from_samples(
+    coord: CrsLatLng,
+    [center, east, west, north, south]: [[f64; 2]; 5],
+    metric: DistanceMetric,
+    extent_meters: f64,
+) -> LocalGroundFrame {
+    let (Some(along_east), Some(along_north)) =
+        (world_per_degree(center, east, west), world_per_degree(center, north, south))
+    else {
+        return LocalGroundFrame::Unavailable;
+    };
+    let (east, north) = match metric {
+        DistanceMetric::Spherical { radius_m } => {
+            let cos_lat = deg2rad(coord.latitude).cos();
+            let meridian_meters_per_degree = deg2rad(radius_m);
+            let parallel_meters_per_degree = meridian_meters_per_degree * cos_lat;
+            (scale(along_east, 1.0 / parallel_meters_per_degree), scale(along_north, 1.0 / meridian_meters_per_degree))
+        }
+        DistanceMetric::Planar => {
+            let unit = |v: [f64; 2]| scale(v, 1.0 / (v[0].hypot(v[1]) * extent_meters));
+            (unit(along_east), unit(along_north))
+        }
+    };
+    let candidate = GroundFrame { east, north };
+    if !candidate.is_finite() {
+        return LocalGroundFrame::Unavailable;
+    }
+    match metric {
+        DistanceMetric::Spherical { .. } => LocalGroundFrame::Geographic(candidate),
+        DistanceMetric::Planar => LocalGroundFrame::Planar(candidate),
+    }
+}
+
+/// Metric frame at a spherical pole, using grid `+x` and `-y` when the
 /// projection is smooth there (such as polar stereographic) and returning
 /// `None` where the pole is singular (such as cylindrical projections).
 fn pole_ground_frame(mapping: &CrsMapping, place: [f64; 2], coord: CrsLatLng, radius_m: f64) -> Option<GroundFrame> {
+    let exact_pole = coord.latitude.abs() >= 90.0;
     let probe = |axis: [f64; 2]| -> Option<(f64, f64)> {
         let mut step = 1e-6;
         for _ in 0..8 {
@@ -82,9 +203,14 @@ fn pole_ground_frame(mapping: &CrsMapping, place: [f64; 2], coord: CrsLatLng, ra
                 mapping.own_answers(&[candidate], &mut end);
                 let end = end[0];
                 if end.is_finite() && end.latitude.abs() <= 90.0 {
-                    // Great-circle distance from a pole depends only on latitude,
-                    // avoiding `cos(90°)` rounding noise along a cylindrical pole line.
-                    let dist_m = deg2rad((end.latitude - coord.latitude).abs()) * radius_m;
+                    // Great-circle distance from an exact pole depends only on
+                    // latitude, avoiding `cos(90°)` rounding noise along a
+                    // cylindrical pole line.
+                    let dist_m = if exact_pole {
+                        deg2rad((end.latitude - coord.latitude).abs()) * radius_m
+                    } else {
+                        ground_distance(coord, end, radius_m)
+                    };
                     return (dist_m > 0.0 && dist_m.is_finite()).then_some((step / dist_m, end.longitude));
                 }
             }
@@ -238,6 +364,15 @@ impl WorldMapping {
             Plane::Mercator => DistanceMetric::EARTH,
             Plane::Crs(mapping) => mapping.crs().distance_metric,
         }
+    }
+
+    /// Whether this projection represents geographic coordinates on a sphere
+    /// with a meaningful North direction (`true` for Mercator and spherical
+    /// CRSs, `false` for [`DistanceMetric::Planar`] planes such as `identity`
+    /// or `org.maplibre.planar`).
+    #[must_use]
+    pub fn is_geographic(&self) -> bool {
+        !matches!(self.distance_metric(), DistanceMetric::Planar)
     }
 
     /// Each geographic coordinate in `coords` to its place in the world
@@ -457,100 +592,142 @@ impl WorldMapping {
         }
     }
 
-    /// The [`GroundFrame`] at each place in the world square of `places`,
-    /// into `frames`, which is as long: `None` where the projection has no
-    /// location of its own, the metric is singular (as at a cylindrical
-    /// projection's poles), or the projection has no place a step east or
-    /// north of it.
+    /// The classified [`LocalGroundFrame`] at each place in the world square
+    /// of `places`, into `frames`, which is as long.
     ///
-    /// In a registered projection, east and north are the directions that
-    /// longitude and latitude grow in, measured by the projection's distance
-    /// metric: along the sphere's parallel and meridian with
-    /// [`DistanceMetric::Spherical`], or in CRS meters with
-    /// [`DistanceMetric::Planar`]. At an exact spherical pole where the
-    /// projection itself is smooth (such as polar stereographic), falls back
-    /// to a right-handed grid-aligned metric frame (`+x`, `-y`).
-    pub fn ground_frames(&self, places: &[[f64; 2]], frames: &mut [Option<GroundFrame>]) {
+    /// Distinguishes genuinely oriented geographic frames
+    /// ([`LocalGroundFrame::Geographic`]), planar CRS frames
+    /// ([`LocalGroundFrame::Planar`]), geographic poles
+    /// ([`LocalGroundFrame::AtPole`], carrying a smooth pole's grid-aligned
+    /// metric scale when available), and out-of-domain or degenerate points
+    /// ([`LocalGroundFrame::Unavailable`]).
+    pub fn local_ground_frames(&self, places: &[[f64; 2]], frames: &mut [LocalGroundFrame]) {
         let Plane::Crs(mapping) = &self.0 else {
             for (frame, place) in frames.iter_mut().zip(places) {
-                if !place[0].is_finite() || !place[1].is_finite() {
-                    *frame = None;
+                if !finite_world(*place) {
+                    *frame = LocalGroundFrame::Unavailable;
                     continue;
                 }
-                let per_meter = 1.0 / mercator_meters_per_world_unit(mercator_lat_lng(*place).latitude);
-                *frame =
-                    per_meter.is_finite().then_some(GroundFrame { east: [per_meter, 0.0], north: [0.0, -per_meter] });
+                let lat = mercator_lat_lng(*place).latitude;
+                if lat.abs() >= 90.0 - POLE_EPSILON_DEG {
+                    let pole = if lat >= 0.0 { Pole::North } else { Pole::South };
+                    *frame = LocalGroundFrame::AtPole { pole, metric: None };
+                    continue;
+                }
+                let per_meter = 1.0 / mercator_meters_per_world_unit(lat);
+                *frame = if per_meter.is_finite() {
+                    LocalGroundFrame::Geographic(GroundFrame { east: [per_meter, 0.0], north: [0.0, -per_meter] })
+                } else {
+                    LocalGroundFrame::Unavailable
+                };
             }
             return;
         };
-        let mut coords = vec![CrsLatLng::INVALID; places.len()];
+
+        let mut coords: SmallVec<[CrsLatLng; 8]> = smallvec![CrsLatLng::INVALID; places.len()];
         mapping.own_answers(places, &mut coords);
 
         // Each location and the four a step east, west, north and south of
-        // it, so that a projection converts all of them in one batch. A step
-        // past a pole has no location.
-        let step = |coord: CrsLatLng, latitude: f64, longitude: f64| {
-            let to = CrsLatLng::new(coord.latitude + latitude, coord.longitude + longitude);
-            if to.latitude.abs() <= 90.0 { to } else { CrsLatLng::INVALID }
-        };
-        let mut samples = Vec::with_capacity(places.len() * 5);
+        // it, so that a projection converts all of them in one batch.
+        let mut samples: SmallVec<[CrsLatLng; 25]> = SmallVec::with_capacity(places.len() * 5);
         for &coord in &coords {
             if coord.is_finite() && coord.latitude.abs() <= 90.0 {
-                samples.extend([
-                    coord,
-                    step(coord, 0.0, FRAME_STEP_DEGREES),
-                    step(coord, 0.0, -FRAME_STEP_DEGREES),
-                    step(coord, FRAME_STEP_DEGREES, 0.0),
-                    step(coord, -FRAME_STEP_DEGREES, 0.0),
-                ]);
+                samples.extend(frame_sample_coords(coord));
             } else {
                 samples.extend([CrsLatLng::INVALID; 5]);
             }
         }
-        let mut sampled = vec![NO_WORLD; samples.len()];
+        let mut sampled: SmallVec<[[f64; 2]; 25]> = smallvec![NO_WORLD; samples.len()];
         mapping.world_from_lat_lngs(&samples, &mut sampled);
 
         let extent_meters = self.world_extent_meters();
         let metric = mapping.crs().distance_metric;
-        for ((frame, (&place, &coord)), &[center, east, west, north, south]) in
+        for ((frame, (&place, &coord)), &window) in
             frames.iter_mut().zip(places.iter().zip(&coords)).zip(sampled.as_chunks::<5>().0)
         {
-            let cos_lat = match metric {
-                DistanceMetric::Spherical { radius_m } if coord.is_finite() => {
-                    let c = deg2rad(coord.latitude).cos();
-                    // `cos(90°)` is ~6.12e-17 in IEEE-754 rather than zero; handle
-                    // poles explicitly so smooth polar projections get a grid-aligned
-                    // metric frame while cylindrical pole lines return `None`.
-                    if coord.latitude.abs() >= 90.0 || c <= 1e-12 {
-                        *frame = pole_ground_frame(mapping, place, coord, radius_m);
-                        continue;
-                    }
-                    c
-                }
-                _ => 0.0,
-            };
-            let (Some(along_east), Some(along_north)) =
-                (world_per_degree(center, east, west), world_per_degree(center, north, south))
-            else {
-                *frame = None;
+            if !coord.is_finite() || coord.latitude.abs() > 90.0 {
+                *frame = LocalGroundFrame::Unavailable;
                 continue;
+            }
+            if let DistanceMetric::Spherical { radius_m } = metric
+                && coord.latitude.abs() >= 90.0 - POLE_EPSILON_DEG
+            {
+                let pole = if coord.latitude >= 0.0 { Pole::North } else { Pole::South };
+                *frame = LocalGroundFrame::AtPole { pole, metric: pole_ground_frame(mapping, place, coord, radius_m) };
+                continue;
+            }
+            *frame = frame_from_samples(coord, window, metric, extent_meters);
+        }
+    }
+
+    /// The classified [`LocalGroundFrame`] at a geographic coordinate `lat_lng`,
+    /// without heap allocations.
+    #[must_use]
+    pub fn local_ground_frame_at(&self, lat_lng: &LatLng) -> LocalGroundFrame {
+        let lat = lat_lng.latitude();
+        let lon = lat_lng.longitude();
+        if !lat.is_finite() || !lon.is_finite() || lat.abs() > 90.0 {
+            return LocalGroundFrame::Unavailable;
+        }
+        let Plane::Crs(mapping) = &self.0 else {
+            if lat.abs() >= 90.0 - POLE_EPSILON_DEG {
+                let pole = if lat >= 0.0 { Pole::North } else { Pole::South };
+                return LocalGroundFrame::AtPole { pole, metric: None };
+            }
+            let per_meter = 1.0 / mercator_meters_per_world_unit(lat);
+            return if per_meter.is_finite() && per_meter > 0.0 {
+                LocalGroundFrame::Geographic(GroundFrame { east: [per_meter, 0.0], north: [0.0, -per_meter] })
+            } else {
+                LocalGroundFrame::Unavailable
             };
-            let (east, north) = match metric {
-                DistanceMetric::Spherical { radius_m } => {
-                    let meridian_meters_per_degree = deg2rad(radius_m);
-                    let parallel_meters_per_degree = meridian_meters_per_degree * cos_lat;
-                    (
-                        scale(along_east, 1.0 / parallel_meters_per_degree),
-                        scale(along_north, 1.0 / meridian_meters_per_degree),
-                    )
-                }
-                DistanceMetric::Planar => {
-                    let unit = |v: [f64; 2]| scale(v, 1.0 / (v[0].hypot(v[1]) * extent_meters));
-                    (unit(along_east), unit(along_north))
-                }
-            };
-            let candidate = GroundFrame { east, north };
-            *frame = candidate.is_finite().then_some(candidate);
+        };
+
+        let coord = CrsLatLng::new(lat, lon);
+        let metric = mapping.crs().distance_metric;
+        let wraps = mapping.crs().wraps;
+        let valid = mapping.valid_world_box();
+
+        let in_valid = |place: [f64; 2]| {
+            finite_world(place)
+                && place[1] >= valid.min.y
+                && place[1] <= valid.max.y
+                && (wraps || (place[0] >= valid.min.x && place[0] <= valid.max.x))
+        };
+
+        if let DistanceMetric::Spherical { radius_m } = metric
+            && lat.abs() >= 90.0 - POLE_EPSILON_DEG
+        {
+            let mut place = [NO_WORLD];
+            mapping.world_from_lat_lngs(&[coord], &mut place);
+            if !in_valid(place[0]) || !mapping.has_lat_lng(place[0]) {
+                return LocalGroundFrame::Unavailable;
+            }
+            let pole = if lat >= 0.0 { Pole::North } else { Pole::South };
+            return LocalGroundFrame::AtPole { pole, metric: pole_ground_frame(mapping, place[0], coord, radius_m) };
+        }
+
+        let samples = frame_sample_coords(coord);
+        let mut sampled = [NO_WORLD; 5];
+        mapping.world_from_lat_lngs(&samples, &mut sampled);
+        if !in_valid(sampled[0]) {
+            return LocalGroundFrame::Unavailable;
+        }
+        frame_from_samples(coord, sampled, metric, self.world_extent_meters())
+    }
+
+    /// The metric [`GroundFrame`] at each place in the world square of
+    /// `places`, into `frames`, which is as long: `None` where the projection
+    /// has no location of its own, the metric is singular (as at a cylindrical
+    /// projection's poles), or the projection has no place a step east or
+    /// north of it.
+    ///
+    /// Equivalent to [`local_ground_frames`](Self::local_ground_frames) mapped
+    /// through [`LocalGroundFrame::metric_frame`].
+    pub fn ground_frames(&self, places: &[[f64; 2]], frames: &mut [Option<GroundFrame>]) {
+        let mut classified: SmallVec<[LocalGroundFrame; 8]> = smallvec![LocalGroundFrame::Unavailable; places.len()];
+        self.local_ground_frames(places, &mut classified);
+        for (out, item) in frames.iter_mut().zip(classified) {
+            *out = item.metric_frame();
         }
     }
 

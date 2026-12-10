@@ -125,7 +125,7 @@ pub fn context(options: &ContextOptions) -> Result<Context, Error> {
 pub use mln_d3d12;
 pub use mln_engine::camera::{
     CameraFitArea, CameraFitOptions, CameraFitUpdate, CameraProjection, ClipDepthRange, FrameTransform, LogicalExtent,
-    TileOptions, ViewConverter, ViewportOptions,
+    NorthDirection, Pole, TileOptions, ViewConverter, ViewportOptions,
 };
 pub use mln_engine::map::MapSnapshot;
 pub use mln_engine::query::{RenderedQueryGeometry, RenderedQueryOptions, SourceQueryOptions};

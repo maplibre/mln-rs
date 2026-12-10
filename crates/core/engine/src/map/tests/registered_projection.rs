@@ -602,3 +602,123 @@ fn wrapping_registered_bounds_respect_unwrapped_and_antimeridian() {
     assert_abs_diff_eq!(-40.0, unwrapped_copy.west(), epsilon = 1e-6);
     assert_abs_diff_eq!(50.0, unwrapped_copy.east(), epsilon = 1e-6);
 }
+
+#[test]
+fn north_direction_and_bearing_for_heading_follow_projection_and_camera() {
+    use crate::camera::{NorthDirection, NorthOrientation, Pole, ViewportOptions};
+
+    let run_loop = Queue::<()>::new();
+    let mut map = map(
+        512,
+        vec![crs::north_polar_stereographic("test:polar"), crs::equirectangular("test:eq4326"), crs::disc("test:disc")],
+        &run_loop,
+    );
+
+    // 1. Mercator: bearing, roll, north_orientation, and pole handling.
+    map.load_style_json(&style("mercator", [0.0, 20.0], 3.0));
+    map.jump_to(&CameraOptions { bearing: Some(35.0), roll: Some(15.0), ..CameraOptions::default() });
+    let conv = map.view_converter();
+    assert!(conv.is_geographic());
+    assert_abs_diff_eq!(-50.0, conv.north_direction().angle_degrees().unwrap(), epsilon = 1e-6);
+    assert_eq!(map.snapshot().north_direction, conv.north_direction());
+    assert_eq!(NorthDirection::AtPole(Pole::North), conv.north_direction_at(&ll(90.0, 0.0)));
+    assert_eq!(NorthDirection::AtPole(Pole::South), conv.north_direction_at(&ll(-90.0, 0.0)));
+    assert_abs_diff_eq!(90.0, conv.bearing_for_heading_at(&ll(20.0, 0.0), 90.0).unwrap(), epsilon = 1e-6);
+    assert_eq!(None, conv.bearing_for_heading_at(&ll(90.0, 0.0), 0.0));
+
+    map.set_viewport_options(&ViewportOptions {
+        north_orientation: Some(NorthOrientation::Rightwards),
+        ..Default::default()
+    });
+    assert_abs_diff_eq!(40.0, map.view_converter().north_direction().angle_degrees().unwrap(), epsilon = 1e-6);
+    map.set_viewport_options(&ViewportOptions {
+        north_orientation: Some(NorthOrientation::Upwards),
+        ..Default::default()
+    });
+    map.jump_to(&CameraOptions { bearing: Some(0.0), roll: Some(0.0), ..CameraOptions::default() });
+
+    // 2. Globe: convergence off-center, occlusion on far side, and poles.
+    map.load_style_json(&style("globe", [0.0, 0.0], 1.0));
+    map.jump_to(&CameraOptions {
+        center: Some(ll(0.0, 0.0)),
+        zoom: Some(1.0),
+        bearing: Some(25.0),
+        ..CameraOptions::default()
+    });
+    let globe = map.view_converter();
+    assert!(globe.is_geographic());
+    assert_abs_diff_eq!(-25.0, globe.north_direction().angle_degrees().unwrap(), epsilon = 1e-6);
+    assert_eq!(NorthDirection::Unavailable, globe.north_direction_at(&ll(0.0, 180.0)));
+    // Off-center in northern-eastern hemisphere tilts meridian toward the pole.
+    let ne = globe.north_direction_at(&ll(45.0, 45.0)).angle_degrees().unwrap();
+    assert!(ne < -25.0, "expected meridian convergence toward pole, got {ne}");
+
+    // 3. Polar stereographic: north points toward the pole, bearing_for_heading_at
+    //    resets true North to screen-up, and the pole reports AtPole(North).
+    map.load_style_json(&style("test:polar", [90.0, 70.0], 3.0));
+    map.jump_to(&CameraOptions {
+        center: Some(ll(70.0, 90.0)),
+        zoom: Some(3.0),
+        bearing: Some(0.0),
+        ..CameraOptions::default()
+    });
+    let polar = map.view_converter();
+    assert!(polar.is_geographic());
+    assert_abs_diff_eq!(-90.0, polar.north_direction().angle_degrees().unwrap(), epsilon = 1e-3);
+    assert_abs_diff_eq!(
+        -90.0,
+        polar.north_direction_at_pixel(&ScreenCoordinate::new(256.0, 256.0)).angle_degrees().unwrap(),
+        epsilon = 1e-3
+    );
+    let reset_bearing = polar.bearing_for_heading_at(&ll(70.0, 90.0), 0.0).unwrap();
+    assert_abs_diff_eq!(-90.0, reset_bearing, epsilon = 1e-3);
+    map.jump_to(&CameraOptions { bearing: Some(reset_bearing), ..CameraOptions::default() });
+    assert_abs_diff_eq!(0.0, map.snapshot().north_direction.angle_degrees().unwrap(), epsilon = 1e-3);
+    assert_eq!(NorthDirection::AtPole(Pole::North), map.view_converter().north_direction_at(&ll(90.0, 0.0)));
+    assert_eq!(None, map.view_converter().bearing_for_heading_at(&ll(90.0, 0.0), 0.0));
+
+    // 4. Non-conformal equirectangular at 60°N (cos 60° = 0.5):
+    //    a 45° geographic heading projects to atan2(2, 1) ≈ 63.4349°.
+    map.load_style_json(&style("test:eq4326", [0.0, 60.0], 3.0));
+    map.jump_to(&CameraOptions {
+        center: Some(ll(60.0, 0.0)),
+        zoom: Some(3.0),
+        bearing: Some(0.0),
+        ..CameraOptions::default()
+    });
+    let eq = map.view_converter();
+    assert!(eq.is_geographic());
+    assert_abs_diff_eq!(0.0, eq.north_direction().angle_degrees().unwrap(), epsilon = 1e-4);
+    assert_abs_diff_eq!(
+        2.0_f64.atan2(1.0).to_degrees(),
+        eq.bearing_for_heading_at(&ll(60.0, 0.0), 45.0).unwrap(),
+        epsilon = 1e-3
+    );
+
+    // 5. Out-of-domain pixel in a bounded disc projection reports Unavailable.
+    map.load_style_json(&style("test:disc", [0.0, 0.0], 0.0));
+    map.jump_to(&CameraOptions {
+        center: Some(ll(0.0, 0.0)),
+        zoom: Some(0.0),
+        bearing: Some(0.0),
+        ..CameraOptions::default()
+    });
+    assert_eq!(
+        NorthDirection::Unavailable,
+        map.view_converter().north_direction_at_pixel(&ScreenCoordinate::new(2.0, 2.0))
+    );
+
+    // 6. Planar projection (`identity`) is non-geographic.
+    map.load_style_json(&style("identity", [0.0, 0.0], 2.0));
+    map.jump_to(&CameraOptions {
+        center: Some(ll(0.0, 0.0)),
+        zoom: Some(2.0),
+        bearing: Some(0.0),
+        ..CameraOptions::default()
+    });
+    let id = map.view_converter();
+    assert!(!id.is_geographic());
+    assert_eq!(NorthDirection::Unavailable, id.north_direction());
+    assert_eq!(NorthDirection::Unavailable, map.snapshot().north_direction);
+    assert_eq!(None, id.bearing_for_heading_at(&ll(0.0, 0.0), 0.0));
+}

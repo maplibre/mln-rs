@@ -149,6 +149,93 @@ MLN_API mln_status mln_view_converter_get_meters_per_pixel(
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
+/**
+ * Reports whether the converter's projection represents geographic coordinates
+ * with a meaningful North direction (true on Mercator, the globe, and
+ * spherical registered projections; false on planar projections such as
+ * `identity` or `org.maplibre.planar`).
+ */
+MLN_API mln_status mln_view_converter_is_geographic(
+  mln_view_converter converter,
+  bool* out_is_geographic MLN_BINDING("direction=out"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * A North direction result, as mln_view_converter_get_north_direction() and
+ * mln_view_converter_get_north_direction_at*() report it.
+ */
+typedef struct mln_view_converter_north_direction_result {
+  uint32_t size;
+  mln_north_direction direction;
+} mln_view_converter_north_direction_result;
+
+/**
+ * Finds where true geographic North points on screen at the converter's camera
+ * center, ignoring pitch perspective.
+ */
+MLN_API mln_status mln_view_converter_get_north_direction(
+  mln_view_converter converter,
+  mln_view_converter_north_direction_result* out_result
+    MLN_BINDING("direction=out"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Finds where true geographic North points on screen at `coordinate`, ignoring
+ * pitch perspective.
+ */
+MLN_API mln_status mln_view_converter_get_north_direction_at(
+  mln_view_converter converter, mln_lat_lng coordinate,
+  mln_view_converter_north_direction_result* out_result
+    MLN_BINDING("direction=out"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Finds where true geographic North points on screen at `point`, ignoring
+ * pitch perspective.
+ */
+MLN_API mln_status mln_view_converter_get_north_direction_at_pixel(
+  mln_view_converter converter, mln_screen_point point,
+  mln_view_converter_north_direction_result* out_result
+    MLN_BINDING("direction=out"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * A bearing result, as mln_view_converter_get_bearing_for_heading() reports
+ * it.
+ */
+typedef struct mln_view_converter_bearing_result {
+  uint32_t size;
+  /** Whether a bearing is defined at the queried coordinate. */
+  bool has_bearing;
+  /**
+   * Camera bearing in degrees clockwise in (-180, 180] that aligns the
+   * requested geographic heading with the map's up axis. 0 without
+   * `has_bearing`.
+   */
+  double bearing;
+} mln_view_converter_bearing_result;
+
+/**
+ * Computes the camera `bearing` (degrees clockwise in (-180, 180]) that aligns
+ * geographic `heading_degrees` (degrees clockwise from true North) with the
+ * map's up axis at `coordinate` (when centered at `coordinate` on the globe,
+ * or anywhere on flat projections).
+ *
+ * Pass `0.0` to align true North with map-up (for example, when resetting a
+ * compass), or a course heading for heading-up navigation. Reports
+ * `has_bearing = false` on non-geographic projections, at either pole, or
+ * outside the projection's domain.
+ */
+MLN_API mln_status mln_view_converter_get_bearing_for_heading(
+  mln_view_converter converter, mln_lat_lng coordinate, double heading_degrees,
+  mln_view_converter_bearing_result* out_result MLN_BINDING("direction=out"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
 #ifdef __cplusplus
 }
 #endif

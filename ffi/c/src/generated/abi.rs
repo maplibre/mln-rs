@@ -293,10 +293,22 @@ unsafe impl crate::abi::Versioned for mln_style_source_options {
     const NAME: &'static str = "mln_style_source_options";
 }
 const _: () = assert!(
+    core::mem::offset_of!(mln_view_converter_bearing_result, size) == 0
+);
+unsafe impl crate::abi::Versioned for mln_view_converter_bearing_result {
+    const NAME: &'static str = "mln_view_converter_bearing_result";
+}
+const _: () = assert!(
     core::mem::offset_of!(mln_view_converter_camera_result, size) == 0
 );
 unsafe impl crate::abi::Versioned for mln_view_converter_camera_result {
     const NAME: &'static str = "mln_view_converter_camera_result";
+}
+const _: () = assert!(
+    core::mem::offset_of!(mln_view_converter_north_direction_result, size) == 0
+);
+unsafe impl crate::abi::Versioned for mln_view_converter_north_direction_result {
+    const NAME: &'static str = "mln_view_converter_north_direction_result";
 }
 const _: () = assert!(
     core::mem::offset_of!(mln_view_converter_terrain_elevation_result, size) == 0

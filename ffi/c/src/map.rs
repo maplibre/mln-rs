@@ -407,6 +407,7 @@ fn from_snapshot(snapshot: &MapSnapshot, event_mask: mln_runtime_event_flags) ->
             },
             enable_placement_transitions: snapshot.host_transition.placement_transitions,
         },
+        north_direction: view_converter::from_north_direction(snapshot.north_direction),
     }
 }
 

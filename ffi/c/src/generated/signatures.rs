@@ -681,6 +681,13 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::view_converter::mln_view_converter_create;
 const _: unsafe extern "C" fn(
     mln_view_converter,
+    mln_lat_lng,
+    f64,
+    *mut mln_view_converter_bearing_result,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_view_converter_get_bearing_for_heading;
+const _: unsafe extern "C" fn(
+    mln_view_converter,
     *mut mln_view_converter_camera_result,
     *mut mln_diagnostic,
 ) -> mln_status = crate::view_converter::mln_view_converter_get_camera;
@@ -692,10 +699,32 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::view_converter::mln_view_converter_get_meters_per_pixel;
 const _: unsafe extern "C" fn(
     mln_view_converter,
+    *mut mln_view_converter_north_direction_result,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_view_converter_get_north_direction;
+const _: unsafe extern "C" fn(
+    mln_view_converter,
+    mln_lat_lng,
+    *mut mln_view_converter_north_direction_result,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_view_converter_get_north_direction_at;
+const _: unsafe extern "C" fn(
+    mln_view_converter,
+    mln_screen_point,
+    *mut mln_view_converter_north_direction_result,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_view_converter_get_north_direction_at_pixel;
+const _: unsafe extern "C" fn(
+    mln_view_converter,
     mln_lat_lng,
     *mut mln_view_converter_terrain_elevation_result,
     *mut mln_diagnostic,
 ) -> mln_status = crate::view_converter::mln_view_converter_get_terrain_elevation;
+const _: unsafe extern "C" fn(
+    mln_view_converter,
+    *mut bool,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_view_converter_is_geographic;
 const _: unsafe extern "C" fn(
     mln_view_converter,
     mln_lat_lng,

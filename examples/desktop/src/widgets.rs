@@ -191,20 +191,46 @@ pub(crate) fn square_text_button(ui: &mut Ui, label: &str, palette: &Palette) ->
     resp
 }
 
-pub(crate) fn compass_button(ui: &mut Ui, bearing_deg: f64, palette: &Palette) -> Response {
+pub(crate) fn compass_button(
+    ui: &mut Ui,
+    north_direction: mln_engine::camera::NorthDirection,
+    bearing_deg: f64,
+    palette: &Palette,
+) -> Response {
+    use mln_engine::camera::NorthDirection;
+
     let (rect, resp) = ui.allocate_exact_size(vec2(TOOL_BTN, TOOL_BTN), Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     if resp.hovered() {
         ui.painter().rect_filled(rect, CornerRadius::same(8), palette.hover);
     }
     let c = rect.center();
-    let rad = (-bearing_deg).to_radians() as f32;
-    let rot =
-        |v: Vec2| -> Pos2 { pos2(c.x + v.x * rad.cos() - v.y * rad.sin(), c.y + v.x * rad.sin() + v.y * rad.cos()) };
-    let north = vec![rot(vec2(0.0, -9.0)), rot(vec2(3.6, 0.0)), rot(vec2(-3.6, 0.0))];
-    let south = vec![rot(vec2(0.0, 9.0)), rot(vec2(3.6, 0.0)), rot(vec2(-3.6, 0.0))];
-    ui.painter().add(Shape::convex_polygon(north, palette.signal, Stroke::NONE));
-    ui.painter().add(Shape::convex_polygon(south, palette.ink_muted, Stroke::NONE));
+    match north_direction {
+        NorthDirection::Angle(deg) => {
+            let rad = deg.to_radians() as f32;
+            let rot = |v: Vec2| -> Pos2 {
+                pos2(c.x + v.x * rad.cos() - v.y * rad.sin(), c.y + v.x * rad.sin() + v.y * rad.cos())
+            };
+            let north = vec![rot(vec2(0.0, -9.0)), rot(vec2(3.6, 0.0)), rot(vec2(-3.6, 0.0))];
+            let south = vec![rot(vec2(0.0, 9.0)), rot(vec2(3.6, 0.0)), rot(vec2(-3.6, 0.0))];
+            ui.painter().add(Shape::convex_polygon(north, palette.signal, Stroke::NONE));
+            ui.painter().add(Shape::convex_polygon(south, palette.ink_muted, Stroke::NONE));
+        }
+        NorthDirection::AtPole(_) => {
+            ui.painter().circle_stroke(c, 7.0, Stroke::new(1.5, palette.ink_muted));
+            ui.painter().circle_filled(c, 2.8, palette.signal);
+        }
+        NorthDirection::Unavailable => {
+            let rad = (-bearing_deg).to_radians() as f32;
+            let rot = |v: Vec2| -> Pos2 {
+                pos2(c.x + v.x * rad.cos() - v.y * rad.sin(), c.y + v.x * rad.sin() + v.y * rad.cos())
+            };
+            let up = vec![rot(vec2(0.0, -8.0)), rot(vec2(3.2, 0.0)), rot(vec2(-3.2, 0.0))];
+            let down = vec![rot(vec2(0.0, 8.0)), rot(vec2(3.2, 0.0)), rot(vec2(-3.2, 0.0))];
+            ui.painter().add(Shape::convex_polygon(up, palette.ink_muted, Stroke::NONE));
+            ui.painter().add(Shape::convex_polygon(down, palette.rule, Stroke::NONE));
+        }
+    }
     resp
 }
 

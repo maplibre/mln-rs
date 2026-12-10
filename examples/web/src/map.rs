@@ -325,12 +325,34 @@ impl WebMap {
         vec![cam.latitude, cam.longitude, cam.zoom, cam.bearing, cam.pitch, cam.roll, cam.fov]
     }
 
-    /// Eases the bearing and pitch back to zero, as a step of the page's
-    /// input.
+    /// Where true geographic North points on screen at the camera's center,
+    /// encoded as `[kind, value]`:
+    /// - `[0, 0]` = unavailable (planar projection or out of domain),
+    /// - `[1, angle_degrees]` = clockwise degrees from screen-up in `(-180, 180]`,
+    /// - `[2, 0]` = at North Pole, `[2, 1]` = at South Pole.
+    #[must_use]
+    pub fn north_direction(&self) -> Vec<f64> {
+        match self.gestures.camera().snapshot().north_direction {
+            mln_engine::camera::NorthDirection::Unavailable => vec![0.0, 0.0],
+            mln_engine::camera::NorthDirection::Angle(deg) => vec![1.0, deg],
+            mln_engine::camera::NorthDirection::AtPole(mln_engine::camera::Pole::North) => vec![2.0, 0.0],
+            mln_engine::camera::NorthDirection::AtPole(mln_engine::camera::Pole::South) => vec![2.0, 1.0],
+        }
+    }
+
+    /// Eases the camera back to true North (or grid-up at a pole or on a
+    /// planar projection) and resets pitch and roll to zero.
     pub fn reset_north(&mut self) {
+        let converter = self.gestures.camera().view_converter();
+        let target_bearing = converter.bearing_for_heading_at(&converter.camera().center, 0.0).unwrap_or(0.0);
         let update = CameraUpdate {
             mode: CameraUpdateMode::Ease,
-            camera: CameraOptions { bearing: Some(0.0), pitch: Some(0.0), ..Default::default() },
+            camera: CameraOptions {
+                bearing: Some(target_bearing),
+                pitch: Some(0.0),
+                roll: Some(0.0),
+                ..Default::default()
+            },
             animation: AnimationOptions::new(Duration::from_millis(500)),
             phase: GesturePhase::None,
         };

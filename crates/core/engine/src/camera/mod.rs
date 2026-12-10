@@ -50,6 +50,7 @@ mod vertical_perspective_projection;
 mod view;
 
 pub use camera::FreeCameraOptions;
+pub use mln_style::crs::{NorthDirection, Pole};
 pub use projection::{ProjectedTilePoint, Projection, ProjectionData};
 pub use tile_coordinate::TileCoordinate;
 pub use tile_projector::TileProjector;

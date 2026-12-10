@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use mln_style::crs::NorthDirection;
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, WrapMode};
 
@@ -86,6 +87,61 @@ impl ViewConverter {
     #[must_use]
     pub fn meters_per_pixel_at(&self, lat_lng: &LatLng) -> f64 {
         self.state.view().meters_per_pixel_at(lat_lng)
+    }
+
+    /// Whether the view's projection represents geographic coordinates with a
+    /// meaningful North direction ([`View::is_geographic`]).
+    #[must_use]
+    pub fn is_geographic(&self) -> bool {
+        self.state.view().is_geographic()
+    }
+
+    /// Where true geographic North points on screen at the camera's center,
+    /// ignoring pitch perspective ([`View::north_direction`]).
+    #[must_use]
+    pub fn north_direction(&self) -> NorthDirection {
+        self.state.view().north_direction()
+    }
+
+    /// Where true geographic North points on screen at `lat_lng`, ignoring
+    /// pitch perspective ([`View::north_direction_at`]).
+    #[must_use]
+    pub fn north_direction_at(&self, lat_lng: &LatLng) -> NorthDirection {
+        self.state.view().north_direction_at(lat_lng)
+    }
+
+    /// Where true geographic North points on screen at `pixel`, ignoring pitch
+    /// perspective. Returns [`NorthDirection::Unavailable`] when the pixel is
+    /// invalid, outside a registered projection's domain, or on a
+    /// non-geographic projection.
+    #[must_use]
+    pub fn north_direction_at_pixel(&self, pixel: &ScreenCoordinate) -> NorthDirection {
+        let view = self.state.view();
+        if !view.is_geographic() {
+            return NorthDirection::Unavailable;
+        }
+        if !view.is_globe() && !view.world().is_mercator() && self.ground.is_none() {
+            let flipped = flip_y(view, pixel);
+            if !flipped.x.is_finite() || !flipped.y.is_finite() {
+                return NorthDirection::Unavailable;
+            }
+            let world_pt = view.screen_coordinate_to_world_at(&flipped, 0.0);
+            if !view.world().has_lat_lng(&world_pt) {
+                return NorthDirection::Unavailable;
+            }
+        }
+        let Ok(lat_lng) = self.lat_lng_for_pixel(pixel, WrapMode::Unwrapped) else {
+            return NorthDirection::Unavailable;
+        };
+        view.north_direction_at(&lat_lng)
+    }
+
+    /// Returns the `CameraOptions::bearing` value in `(-180, 180]` that aligns
+    /// geographic `heading_deg` (clockwise from true North) with map-up at
+    /// `lat_lng` ([`View::bearing_for_heading_at`]).
+    #[must_use]
+    pub fn bearing_for_heading_at(&self, lat_lng: &LatLng, heading_deg: f64) -> Option<f64> {
+        self.state.view().bearing_for_heading_at(lat_lng, heading_deg)
     }
 
     /// Whether the globe hides `lat_lng` from the camera; a Mercator view

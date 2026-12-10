@@ -1874,6 +1874,37 @@ pub struct mln_map_transition_settings {
     pub easing: mln_unit_bezier,
     pub enable_placement_transitions: bool,
 }
+pub const MLN_POLE_NORTH: mln_pole = 0;
+pub const MLN_POLE_SOUTH: mln_pole = 1;
+/// A geographic pole.
+pub type mln_pole = u32;
+/** The active projection has no geographic North (for example, a planar
+ projection), or the queried point is out of domain or occluded on the far
+ side of the globe.*/
+pub const MLN_NORTH_DIRECTION_UNAVAILABLE: mln_north_direction_kind = 0;
+/// True geographic North points along `data.angle_degrees`.
+pub const MLN_NORTH_DIRECTION_ANGLE: mln_north_direction_kind = 1;
+/** The queried point lies at a geographic pole (`data.pole`), where meridians
+ converge and North has no unique direction.*/
+pub const MLN_NORTH_DIRECTION_AT_POLE: mln_north_direction_kind = 2;
+/// Which value an mln_north_direction holds.
+pub type mln_north_direction_kind = u32;
+/// Payload for mln_north_direction, tagged by `kind`.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_north_direction_data {
+    /** Clockwise angle in degrees from screen-up to true geographic North, in
+ (-180, 180].*/
+    pub angle_degrees: f64,
+    pub pole: mln_pole,
+}
+/// Where true geographic North points on screen, ignoring pitch perspective.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_north_direction {
+    pub kind: mln_north_direction_kind,
+    pub data: mln_north_direction_data,
+}
 /// A map's state, as mln_map_get_snapshot() reads it.
 #[repr(C)]
 #[derive(Copy, Clone)]
@@ -1897,6 +1928,9 @@ pub struct mln_map_snapshot {
     /// Whether the map draws as a globe, alone or blending into Mercator.
     pub globe_rendering: bool,
     pub transitions: mln_map_transition_settings,
+    /** Where true geographic North points on screen at the camera's center,
+ ignoring pitch perspective.*/
+    pub north_direction: mln_north_direction,
 }
 /// A map's camera, with the snapshot generation that it matches.
 #[repr(C)]
@@ -5027,4 +5061,25 @@ pub struct mln_view_converter_terrain_elevation_result {
     /** Meters above sea level, with the terrain's exaggeration. 0 without
  `has_elevation`.*/
     pub elevation_meters: f64,
+}
+/** A North direction result, as mln_view_converter_get_north_direction() and
+ mln_view_converter_get_north_direction_at*() report it.*/
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_view_converter_north_direction_result {
+    pub size: u32,
+    pub direction: mln_north_direction,
+}
+/** A bearing result, as mln_view_converter_get_bearing_for_heading() reports
+ it.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_view_converter_bearing_result {
+    pub size: u32,
+    /// Whether a bearing is defined at the queried coordinate.
+    pub has_bearing: bool,
+    /** Camera bearing in degrees clockwise in (-180, 180] that aligns the
+ requested geographic heading with the map's up axis. 0 without
+ `has_bearing`.*/
+    pub bearing: f64,
 }
