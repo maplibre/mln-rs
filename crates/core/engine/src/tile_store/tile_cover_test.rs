@@ -1,5 +1,6 @@
 use approx::assert_abs_diff_eq;
 use geo_types::{MultiLineString, MultiPoint, MultiPolygon};
+use mln_style::MapProjection;
 use mln_style::size::Size;
 
 use super::*;
@@ -813,7 +814,9 @@ fn the_globe_cover_follows_the_center_into_other_world_copies() {
     assert_eq!(home, tile_cover(&by_size(&full), 6, ZOOM_RANGE, None));
 
     let mut blending = globe(512, &CameraOptions { pitch: Some(50.0), ..at(10.0, 20.0, 6.0) });
-    blending.set_projection(ProjectionDefinition::between_names("vertical-perspective", "mercator", 0.5).into());
+    blending.set_projection(
+        ViewProjection::between(MapProjection::vertical_perspective(), MapProjection::mercator(), 0.5).unwrap(),
+    );
     let home = tile_cover(&by_size(&blending), 6, ZOOM_RANGE, None);
     for step in 1..=6 {
         blending
@@ -827,7 +830,9 @@ fn the_globe_cover_follows_the_center_into_other_world_copies() {
     // While blending into Mercator, tiles past the antimeridian wrap into the
     // neighboring world copy so their flat half stays beside the camera.
     let mut antimeridian = globe(128, &at(-0.001, 179.99, 5.0));
-    antimeridian.set_projection(ProjectionDefinition::between_names("vertical-perspective", "mercator", 0.5).into());
+    antimeridian.set_projection(
+        ViewProjection::between(MapProjection::vertical_perspective(), MapProjection::mercator(), 0.5).unwrap(),
+    );
     let cover = tile_cover(&by_size(&antimeridian), 5, ZOOM_RANGE, None);
     assert_eq!(vec![os(5, 31, 16), os(5, 31, 15), osw(5, 1, 5, 0, 16), osw(5, 1, 5, 0, 15)], cover);
 }

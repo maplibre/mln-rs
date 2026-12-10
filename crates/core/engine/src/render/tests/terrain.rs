@@ -1216,7 +1216,7 @@ fn the_ground_of_a_registered_projection_is_read_at_its_place_in_the_projections
 #[test]
 fn full_globe_terrain_surface_lookup_normalizes_world_copies() {
     let mut load = TerrainLoad::new((0, 14), 1.0);
-    load.transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+    load.transform.set_projection(ViewProjection::vertical_perspective());
     load.transform.jump_to(&CameraOptions {
         center: Some(LatLng::new(0.0, 179.0).unwrap()),
         zoom: Some(2.0),

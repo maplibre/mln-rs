@@ -6,10 +6,10 @@ use std::sync::Arc;
 use mln_style::geo::LatLng;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::PartialTileset;
-use mln_style::types::ProjectionDefinition;
 use rstest::rstest;
 
 use super::{SourceTest, Tiled, tiles_tileset};
+use crate::camera::ViewProjection;
 use crate::map::MapMode;
 use crate::storage::response::{Reason, ResourceError};
 use crate::storage::stub_file_source::{ResponseType, StubFileSource};
@@ -120,11 +120,11 @@ fn a_source_without_a_cover_is_loaded() {
 /// borders both in two copies of the world (Mercator) and at wrap 0 (full
 /// globe).
 #[rstest]
-#[case::mercator("mercator", 1)]
-#[case::globe("vertical-perspective", 0)]
-fn raster_dem_borders_across_a_world_wrap(#[case] projection: &str, #[case] expected_wrap_delta: i16) {
+#[case::mercator(ViewProjection::mercator(), 1)]
+#[case::globe(ViewProjection::vertical_perspective(), 0)]
+fn raster_dem_borders_across_a_world_wrap(#[case] projection: ViewProjection, #[case] expected_wrap_delta: i16) {
     let mut test = SourceTest::new();
-    test.transform.set_projection(ProjectionDefinition::from_name(projection).into());
+    test.transform.set_projection(projection);
     test.look_at(LatLng::new(0.0, 180.0).unwrap(), 2.0);
     let file_source = StubFileSource::on_queue(&test.run_loop, ResponseType::Asynchronous);
     file_source.set_response(Kind::Tile, |resource| {

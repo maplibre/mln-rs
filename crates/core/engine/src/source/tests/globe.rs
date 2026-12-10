@@ -57,15 +57,14 @@ fn globe_blend_reuses_loaded_tiles_across_wrap_changes() {
     assert!(frames.pyramid().cover().all(|tile| tile.id.wrap == 0));
     let before = frames.requests.load(Ordering::SeqCst);
 
-    frames
-        .test
-        .transform
-        .set_projection(ProjectionDefinition::between_names("vertical-perspective", "mercator", 0.5).into());
+    frames.test.transform.set_projection(
+        ViewProjection::between(MapProjection::vertical_perspective(), MapProjection::mercator(), 0.5).unwrap(),
+    );
     frames.update(179.0, 2.0);
     assert!(frames.pyramid().cover().any(|tile| tile.id.wrap == 1));
     assert_eq!(before, frames.requests.load(Ordering::SeqCst));
 
-    frames.test.transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+    frames.test.transform.set_projection(ViewProjection::vertical_perspective());
     frames.update(179.0, 2.0);
     assert!(frames.pyramid().cover().all(|tile| tile.id.wrap == 0));
     assert!(frames.pyramid().rendered().all(|rendered| rendered.id.wrap == 0));
