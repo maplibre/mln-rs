@@ -22,7 +22,7 @@ use mln_gfx::shaders::bindings::{BufferBinding, TextureSlot};
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::util_hash::{HashMap, HashSet};
 use mln_glsl::layout;
-use windows::Win32::Foundation::{HANDLE, RECT};
+use windows::Win32::Foundation::{E_OUTOFMEMORY, HANDLE, RECT};
 use windows::Win32::Graphics::Direct3D::{D3D_PRIMITIVE_TOPOLOGY, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST};
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_BOX, D3D12_CLEAR_FLAG_DEPTH, D3D12_CLEAR_FLAG_STENCIL, D3D12_CLEAR_VALUE, D3D12_CLEAR_VALUE_0,
@@ -1883,6 +1883,8 @@ fn create_pipeline_state(
     };
     // SAFETY: the description, its bytecode and its elements outlive
     // the call.
-    unsafe { device.device().CreateGraphicsPipelineState(&raw const pso_desc) }
-        .map_err(|error| GpuError::Invalid(format!("{}: CreateGraphicsPipelineState: {error}", program.name)))
+    unsafe { device.device().CreateGraphicsPipelineState(&raw const pso_desc) }.map_err(|error| {
+        let message = format!("{}: CreateGraphicsPipelineState: {error}", program.name);
+        if error.code() == E_OUTOFMEMORY { GpuError::OutOfMemory(message) } else { GpuError::Invalid(message) }
+    })
 }

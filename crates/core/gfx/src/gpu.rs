@@ -66,6 +66,10 @@ pub enum GpuError {
     /// reads, or a draw past its geometry.
     #[error("{0}")]
     Invalid(String),
+    /// The device ran out of memory for the call. The same call may succeed
+    /// once memory is freed.
+    #[error("out of memory: {0}")]
+    OutOfMemory(String),
 }
 
 /// What a backend's device allows, and how the renderer draws on it.

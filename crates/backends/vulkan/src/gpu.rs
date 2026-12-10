@@ -403,7 +403,12 @@ pub struct VulkanGpu {
 }
 
 fn vk_error(what: &str) -> impl FnOnce(vk::Result) -> GpuError + '_ {
-    move |error| GpuError::Invalid(format!("{what}: {error}"))
+    move |error| match error {
+        vk::Result::ERROR_OUT_OF_HOST_MEMORY | vk::Result::ERROR_OUT_OF_DEVICE_MEMORY => {
+            GpuError::OutOfMemory(format!("{what}: {error}"))
+        }
+        _ => GpuError::Invalid(format!("{what}: {error}")),
+    }
 }
 
 fn has_depth(format: TextureFormat) -> bool {
@@ -1916,7 +1921,7 @@ fn build_pipeline(
     // SAFETY: the create info points at live state, and the modules, the
     // layout and the render pass are the backend's, which outlive the call.
     let pipeline = unsafe { device.create_graphics_pipelines(cache, &[create_info], None) }
-        .map_err(|(_, error)| GpuError::Invalid(format!("{name} pipeline: {error}")))?[0];
+        .map_err(|(_, error)| vk_error(&format!("{name} pipeline"))(error))?[0];
     Ok(pipeline)
 }
 

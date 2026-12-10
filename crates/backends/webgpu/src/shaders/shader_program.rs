@@ -75,6 +75,14 @@ pub(crate) fn validated<T>(device: &wgpu::Device, create: impl FnOnce() -> T) ->
     }
 }
 
+/// The error of the call that `what` names, which failed with `error`.
+pub(crate) fn wgpu_error(what: &str, error: &wgpu::Error) -> GpuError {
+    match error {
+        wgpu::Error::OutOfMemory { .. } => GpuError::OutOfMemory(format!("{what}: {error}")),
+        _ => GpuError::Invalid(format!("{what}: {error}")),
+    }
+}
+
 /// `source` for wgpu: natively, the module naga parses it to. Parsing the
 /// WGSL is most of what creating a shader costs, and every renderer creates
 /// the same shaders, so the process parses each source once. A source that
@@ -278,7 +286,7 @@ impl ShaderProgram {
                     source: shader_source(source),
                 })
             })
-            .map_err(|error| GpuError::Invalid(format!("shader {name}'s {stage} stage: {error}")))
+            .map_err(|error| wgpu_error(&format!("shader {name}'s {stage} stage"), &error))
         };
         let vertex_shader_module = create_module("vertex", vertex_source)?;
         let fragment_shader_module = create_module("fragment", fragment_source)?;
@@ -471,7 +479,7 @@ impl ShaderProgram {
                 cache: None,
             })
         })
-        .map_err(|error| GpuError::Invalid(format!("{} pipeline: {error}", self.shader_name)))
+        .map_err(|error| wgpu_error(&format!("{} pipeline", self.shader_name), &error))
     }
 }
 

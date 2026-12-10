@@ -947,9 +947,11 @@ impl GlGpu {
                 Stage::Vertex => glow::VERTEX_SHADER,
                 Stage::Fragment => glow::FRAGMENT_SHADER,
             };
+            // GL makes no shader or program object only when it runs out of
+            // memory or loses its context, which a later build may not.
             // SAFETY: the shader is new, and deleted if it doesn't compile.
             unsafe {
-                let shader = gl.create_shader(stage).map_err(GpuError::Invalid)?;
+                let shader = gl.create_shader(stage).map_err(GpuError::OutOfMemory)?;
                 gl.shader_source(shader, &text);
                 gl.compile_shader(shader);
                 if gl.get_shader_compile_status(shader) {
@@ -957,7 +959,7 @@ impl GlGpu {
                 }
                 let log = gl.get_shader_info_log(shader);
                 gl.delete_shader(shader);
-                Err(GpuError::Invalid(format!("{name} doesn't compile: {log}")))
+                Err(build_error(gl, format!("{name} doesn't compile: {log}")))
             }
         };
         let vertex: ShaderID = shader(Stage::Vertex, "")?;
@@ -972,7 +974,7 @@ impl GlGpu {
         // SAFETY: the shaders are alive, and the program is new and deleted
         // if it doesn't link.
         let object = unsafe {
-            let linked = gl.create_program().map_err(GpuError::Invalid).and_then(|program| {
+            let linked = gl.create_program().map_err(GpuError::OutOfMemory).and_then(|program| {
                 gl.attach_shader(program, vertex);
                 gl.attach_shader(program, fragment);
                 gl.link_program(program);
@@ -984,7 +986,7 @@ impl GlGpu {
                 }
                 let log = gl.get_program_info_log(program);
                 gl.delete_program(program);
-                Err(GpuError::Invalid(format!("{name} doesn't link: {log}")))
+                Err(build_error(gl, format!("{name} doesn't link: {log}")))
             });
             gl.delete_shader(vertex);
             gl.delete_shader(fragment);
@@ -1367,6 +1369,16 @@ fn delete_vertex_arrays(gl: &Gl, state: &mut State, geometry: &Geometry) {
         state.forget_vertex_array(vertex_array);
         // SAFETY: the vertex array is alive, and only the geometry's.
         unsafe { gl.delete_vertex_array(vertex_array) };
+    }
+}
+
+/// The error of a shader that failed to compile or link, as `message` says:
+/// [`GpuError::OutOfMemory`] where GL recorded that it ran out of memory.
+fn build_error(gl: &Gl, message: String) -> GpuError {
+    if take_errors(gl).any(|error| error == glow::OUT_OF_MEMORY) {
+        GpuError::OutOfMemory(message)
+    } else {
+        GpuError::Invalid(message)
     }
 }
 

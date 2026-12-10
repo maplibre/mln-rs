@@ -1,9 +1,9 @@
 // Frames that fail on the GPU, through a GPU that fails a kind of pass, the
 // draws in one, or a shader, as a device out of memory or a backend that
-// rejects a shader would: a still image ends with the error, and the next
-// one draws once the device works; a continuous map whose draw always fails
-// reports it once, shows what did draw, and goes idle; and a terrain whose
-// shader fails draws flat.
+// refuses a shader would: a still image ends with the error, and the next
+// one draws once the device works, but fails again on a shader the backend
+// refused; a continuous map whose draw always fails reports it once, shows
+// what did draw, and goes idle; and a terrain whose shader fails draws flat.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -116,8 +116,11 @@ enum Fail {
     /// The draws in the passes of this label, which begin.
     DrawsIn(&'static str),
     /// Making the shaders whose program's name starts so, as a backend that
-    /// rejects them would: "Line" for the line layer's.
+    /// refuses them would: "Line" for the line layer's.
     Shaders(&'static str),
+    /// Making the shaders whose program's name starts so, as a device out
+    /// of memory would.
+    ShadersOutOfMemory(&'static str),
     /// Submitting the frame.
     Submits,
     /// Handing off the frame at `end_frame`.
@@ -161,6 +164,9 @@ impl Gpu for Failing<'_> {
     fn create_shader(&mut self, key: &ShaderKey) -> Result<ShaderId, GpuError> {
         match self.fail {
             Fail::Shaders(name) if key.program().name.starts_with(name) => failed(),
+            Fail::ShadersOutOfMemory(name) if key.program().name.starts_with(name) => {
+                Err(GpuError::OutOfMemory("failed on purpose".to_owned()))
+            }
             _ => self.gpu.create_shader(key),
         }
     }
@@ -180,7 +186,7 @@ impl Gpu for Failing<'_> {
         match self.fail {
             Fail::Passes(label) if desc.label == label => return failed(),
             Fail::DrawsIn(label) => self.failing_pass = desc.label == label,
-            Fail::Passes(_) | Fail::Shaders(_) | Fail::Submits | Fail::Handoff => {}
+            Fail::Passes(_) | Fail::Shaders(_) | Fail::ShadersOutOfMemory(_) | Fail::Submits | Fail::Handoff => {}
         }
         self.gpu.begin_pass(desc)
     }
@@ -308,13 +314,15 @@ impl FailingMap {
             } else {
                 self.renderer.render(gpu, &image, frame)
             };
-            // A frame fails through a shader only once it draws with it, and a
-            // handoff failure arrives after `render`.
+            // A frame fails through a shader only once it draws with it, and
+            // after the frames that fail it, through one the backend refused;
+            // a handoff failure arrives after `render`.
             let failed = drawn.error().is_some();
-            let shader = matches!(self.fail, Fail::Shaders(_));
+            let refused = matches!(self.fail, Fail::Shaders(_));
+            let shader = refused || matches!(self.fail, Fail::ShadersOutOfMemory(_));
             let handoff_fail = matches!(self.fail, Fail::Handoff);
             assert!(
-                failed == (failing && !handoff_fail) || (failing && shader),
+                failed == (failing && !handoff_fail) || (shader && (failing || refused)),
                 "{:?} failed: {:?}",
                 self.fail,
                 drawn.error()
@@ -398,7 +406,7 @@ const FAILURES: [Fail; 7] = [
     Fail::Passes("render target"),
     Fail::DrawsIn("main buffer"),
     Fail::DrawsIn("render target"),
-    Fail::Shaders("Line"),
+    Fail::ShadersOutOfMemory("Line"),
     Fail::Submits,
     Fail::Handoff,
 ];
@@ -423,6 +431,20 @@ fn a_still_whose_frame_fails_ends_with_the_error() {
         assert_eq!(2, map.frames(), "{fail:?}");
         assert!(new == image, "the next still after {fail:?} draws other pixels than a new map's");
     }
+}
+
+/// A still whose line's shader the backend refused ends with the error, and
+/// so does the next one, without a frame that fails through the GPU again.
+#[test]
+fn a_still_through_a_refused_shader_fails_again() {
+    let Some(mut map) = FailingMap::new(MapMode::Static, Fail::Shaders("Line")) else {
+        return;
+    };
+    map.failing = 1;
+    assert_failed(map.still(), map.fail);
+    assert_eq!((0, 1), (map.failing, map.frames()));
+    assert_failed(map.still(), map.fail);
+    assert_eq!(2, map.frames());
 }
 
 fn idle(events: &[MapEvent]) -> bool {

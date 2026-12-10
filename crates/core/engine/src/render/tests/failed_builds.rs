@@ -1,8 +1,10 @@
-//! A shader or pipeline that the backend fails to build fails each frame
-//! that draws with it, without being built again.
+//! A shader or pipeline that the backend refuses to build fails each frame
+//! that draws with it, without being built again; one that fails for lack
+//! of memory is built again.
 
 use std::sync::Arc;
 
+use mln_gfx::gpu::GpuError;
 use mln_style::size::Size;
 use rstest::rstest;
 
@@ -19,13 +21,27 @@ const STYLE: &str = r#"{"version": 8, "sources": {}, "layers": [{"id": "backgrou
 
 const FRAMES: usize = 3;
 
+fn refused() -> GpuError {
+    GpuError::Invalid("the driver refused it".to_owned())
+}
+
+fn out_of_memory() -> GpuError {
+    GpuError::OutOfMemory("the device ran out of memory".to_owned())
+}
+
 #[rstest]
-#[case::shader(Build::Shaders)]
-#[case::pipeline(Build::Pipelines)]
-fn a_failed_build_fails_each_frame_without_another_build(#[case] failing: Build) {
+#[case::refused_shader(Build::Shaders, refused(), false)]
+#[case::refused_pipeline(Build::Pipelines, refused(), false)]
+#[case::shader_out_of_memory(Build::Shaders, out_of_memory(), true)]
+#[case::pipeline_out_of_memory(Build::Pipelines, out_of_memory(), true)]
+fn a_failed_build_fails_each_frame_and_is_built_again_only_after_running_out_of_memory(
+    #[case] failing: Build,
+    #[case] error: GpuError,
+    #[case] built_again: bool,
+) {
     let style = Arc::new(style_of(STYLE));
     let mut renderer = TestRenderer::new(SIZE, &crate::tests::pool());
-    renderer.gpu.fail_builds(failing);
+    renderer.gpu.fail_builds(failing, error);
     let mut transform = Transform::new(ConstrainMode::HeightOnly);
     transform.resize(SIZE).unwrap();
     for frame in 0..FRAMES {
@@ -47,5 +63,5 @@ fn a_failed_build_fails_each_frame_without_another_build(#[case] failing: Build)
     let count = builds.len();
     builds.sort_by_key(|call| format!("{call:?}"));
     builds.dedup();
-    assert_eq!(builds.len(), count, "a build that failed was tried again: {calls:#?}");
+    assert_eq!(builds.len() < count, built_again, "{calls:#?}");
 }

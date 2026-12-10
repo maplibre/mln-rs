@@ -17,7 +17,7 @@
 //! ran, where a test asks for them ([`FakeGpu::send_jobs_to`]), and a job
 //! for each pipeline it prepares, which counts the jobs that ran by each
 //! pass's beginning. A test can make every shader or pipeline fail to build
-//! ([`FakeGpu::fail_builds`]).
+//! with an error ([`FakeGpu::fail_builds`]).
 
 use std::any::Any;
 use std::sync::Arc;
@@ -82,8 +82,8 @@ pub(crate) struct FakeGpu {
     prepares_no_pipelines: bool,
     /// How many of the prepared pipelines' jobs ran.
     pipeline_jobs_ran: Arc<AtomicUsize>,
-    /// What fails to build from now on.
-    failing: Option<Build>,
+    /// What fails to build from now on, and with what error.
+    failing: Option<(Build, GpuError)>,
     buffers: SlotMap<BufferId, BufferInfo>,
     /// The bytes written to each buffer, zeros where nothing was.
     buffer_bytes: HashMap<BufferId, Vec<u8>>,
@@ -145,10 +145,17 @@ impl FakeGpu {
         self.prepares_no_shaders = true;
     }
 
-    /// Makes every build of `what` fail from now on, as a driver that
-    /// rejects them.
-    pub(crate) fn fail_builds(&mut self, what: Build) {
-        self.failing = Some(what);
+    /// Makes every build of `what` fail with `error` from now on.
+    pub(crate) fn fail_builds(&mut self, what: Build, error: GpuError) {
+        self.failing = Some((what, error));
+    }
+
+    /// The error of a build of `what`, if it fails.
+    fn build_failure(&self, what: Build) -> Result<(), GpuError> {
+        match &self.failing {
+            Some((failing, error)) if *failing == what => Err(error.clone()),
+            _ => Ok(()),
+        }
     }
 
     /// Makes it prepare no pipelines from now on
@@ -264,9 +271,7 @@ impl Gpu for FakeGpu {
 
     fn create_shader(&mut self, key: &ShaderKey) -> Result<ShaderId, GpuError> {
         self.shader_calls.push(ShaderCall::Create(key.clone()));
-        if self.failing == Some(Build::Shaders) {
-            return Err(GpuError::Invalid("the driver rejected the shader".to_owned()));
-        }
+        self.build_failure(Build::Shaders)?;
         self.shaders_made += 1;
         Ok(self.shaders.insert(()))
     }
@@ -299,9 +304,7 @@ impl Gpu for FakeGpu {
     fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<PipelineId, GpuError> {
         self.shader(desc.shader)?;
         self.shader_calls.push(ShaderCall::CreatePipeline(desc.to_key()));
-        if self.failing == Some(Build::Pipelines) {
-            return Err(GpuError::Invalid("the driver rejected the pipeline".to_owned()));
-        }
+        self.build_failure(Build::Pipelines)?;
         self.piped_shaders.insert(desc.shader);
         Ok(self.dependents.insert_pipeline(&mut self.pipelines, desc.shader, ()))
     }

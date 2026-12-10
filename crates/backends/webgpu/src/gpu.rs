@@ -23,7 +23,7 @@ use crate::bundles::{self, BundleCache, BundleDraw, BundleFormats, MIN_BUNDLE_DR
 use crate::index_table::IndexTable;
 use crate::mipmaps::Mipmapper;
 use crate::shaders::declaration;
-use crate::shaders::shader_program::{self, BindingInfo, BindingType, ShaderProgram, validated};
+use crate::shaders::shader_program::{self, BindingInfo, BindingType, ShaderProgram, validated, wgpu_error};
 use crate::writes::Writes;
 use crate::{CustomLayerEncoder, CustomLayerPass, Device};
 
@@ -773,7 +773,7 @@ impl WebGpu {
     /// that `what` names.
     fn validated<T>(&self, what: &str, create: impl FnOnce(&wgpu::Device) -> T) -> Result<T, GpuError> {
         let device = self.device.device();
-        validated(device, || create(device)).map_err(|error| GpuError::Invalid(format!("{what}: {error}")))
+        validated(device, || create(device)).map_err(|error| wgpu_error(what, &error))
     }
 
     /// Encodes the buffered constant-dynamic-state run in `pending_draws` into
