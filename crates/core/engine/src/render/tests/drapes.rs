@@ -54,7 +54,7 @@ fn a_drape_draws_the_tiles_that_overlap_its_tile() {
             ids.iter().map(|id| RenderTile::of_tile_id(*id, id.overscale_to(id.canonical.z), false)).collect();
         let contents = vec![None; render_tiles.len()];
         let found: Vec<FoundTile> = (0..render_tiles.len()).map(|tile| FoundTile { tile, view: None }).collect();
-        let source = FrameSourceTiles::new(&render_tiles, &contents, &found);
+        let source = FrameSourceTiles::new(&render_tiles, &contents, &found, &[]);
         let drawn: Vec<UnwrappedTileID> = source
             .overlapping::<crate::tests::types::layers::TestRaster>(0..found.len(), "raster", drape, globe)
             .iter()

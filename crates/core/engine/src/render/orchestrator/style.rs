@@ -172,8 +172,14 @@ impl RenderOrchestrator {
                 images: self.tile_store.images(),
                 found: &mut self.found_tiles,
             });
-            let tiles =
-                source.map(|source| FrameSourceTiles::new(source.render_tiles(), source_contents, &self.found_tiles));
+            let tiles = source.map(|source| {
+                FrameSourceTiles::new(
+                    source.render_tiles(),
+                    source_contents,
+                    &self.found_tiles,
+                    source.clip_occluders(),
+                )
+            });
             self.placements.collect(index, &**render_layer, tiles, source.and_then(RenderSource::tiles));
         }
     }

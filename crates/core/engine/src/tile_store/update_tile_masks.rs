@@ -6,25 +6,21 @@ use crate::tile_store::tile_mask::TileMask;
 fn compute_tile_masks(
     root: &CanonicalTileID,
     ref_: &UnwrappedTileID,
-    renderables: &[(UnwrappedTileID, bool)],
+    occluders: &[UnwrappedTileID],
     mask: &mut TileMask,
 ) {
-    // If the reference or any of its children is found in the list, we need
-    // to recurse.
-    for (i, (id, needs_mask)) in renderables.iter().enumerate() {
-        if !needs_mask {
-            continue;
-        }
+    // If the reference or any of its children is occluded, we need to recurse.
+    for (i, id) in occluders.iter().enumerate() {
         if ref_ == id {
-            // The current tile is masked out, so we don't need to add them
-            // to the mask set.
+            // The current tile is masked out, so we don't need to add it to
+            // the mask set.
             return;
         }
         if id.is_child_of(ref_) {
             // There's at least one child tile that is masked out, so
             // recursively descend.
             for child in ref_.children() {
-                compute_tile_masks(root, &child, &renderables[i..], mask);
+                compute_tile_masks(root, &child, &occluders[i..], mask);
             }
             return;
         }
@@ -43,23 +39,24 @@ fn compute_tile_masks(
 
 /// The `TileMask`s of the renderable tiles, sorted by id, each with whether
 /// it needs one (`None` for those that don't). A tile's mask describes the
-/// regions of the tile that are *not* covered by other renderable tiles, as
-/// tile ids relative to the tile.
-pub(crate) fn update_tile_masks(renderables: &[(UnwrappedTileID, bool)]) -> Vec<Option<TileMask>> {
+/// regions of the tile that are *not* covered by stricter descendants in
+/// `occluders` (sorted by id: tiles that draw, plus empty and uncovered
+/// regions), as tile ids relative to the tile.
+pub(crate) fn update_tile_masks(
+    renderables: &[(UnwrappedTileID, bool)],
+    occluders: &[UnwrappedTileID],
+) -> Vec<Option<TileMask>> {
     let mut masks = Vec::with_capacity(renderables.len());
-    for (i, (id, needs_mask)) in renderables.iter().enumerate() {
+    for (id, needs_mask) in renderables {
         if !needs_mask {
             masks.push(None);
             continue;
         }
-        // Try to add all remaining ids as children. We sorted the tile list
-        // by z earlier, so all preceding items cannot be children of the
-        // current tile. We also compute the lower bound of the next wrap,
-        // because items of the next wrap can never be children of the
-        // current wrap.
-        let rest = &renderables[i + 1..];
-        let next_wrap = UnwrappedTileID::with_wrap(id.wrap.wrapping_add(1), CanonicalTileID::new(0, 0, 0));
-        let children_end = rest.partition_point(|(a, _)| *a < next_wrap);
+        // Only occluders strictly after `id` in the same wrap can be children
+        // of `id`, since `occluders` is sorted by `(wrap, z, x, y)`.
+        let start = occluders.partition_point(|occ| *occ <= *id);
+        let rest = &occluders[start..];
+        let children_end = rest.partition_point(|occ| occ.wrap == id.wrap);
         let mut mask = TileMask::new();
         compute_tile_masks(&id.canonical, id, &rest[..children_end], &mut mask);
         masks.push(Some(mask));
@@ -85,7 +82,8 @@ mod tests {
         let mut expected = expected;
         expected.sort_by_key(|a| a.0);
         let renderables: Vec<(UnwrappedTileID, bool)> = expected.iter().map(|(id, _)| (*id, true)).collect();
-        let masks = update_tile_masks(&renderables);
+        let occluders: Vec<UnwrappedTileID> = expected.iter().map(|(id, _)| *id).collect();
+        let masks = update_tile_masks(&renderables, &occluders);
         for ((id, mask), actual) in expected.iter().zip(masks) {
             let expected_mask: TileMask = mask.iter().copied().collect();
             assert_eq!(Some(expected_mask), actual, "mask of {id:?}");
@@ -164,5 +162,13 @@ mod tests {
             (u(14, 4114, 5824), vec![c(0, 0, 0)]),
             (u(14, 4114, 5825), vec![c(0, 0, 0)]),
         ]);
+    }
+
+    #[test]
+    fn empty_and_uncovered_occluders_carve_ancestors_without_needing_masks() {
+        let renderables = vec![(u(0, 0, 0), true), (u(1, 0, 0), false)];
+        let occluders = vec![u(0, 0, 0), u(1, 0, 0), u(1, 1, 1)];
+        let masks = update_tile_masks(&renderables, &occluders);
+        assert_eq!(vec![Some([c(1, 0, 1), c(1, 1, 0)].into_iter().collect()), None], masks,);
     }
 }

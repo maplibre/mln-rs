@@ -23,6 +23,7 @@ enum State {
 struct Tiles {
     tiles: BTreeMap<OverscaledTileID, State>,
     rendered: Vec<OverscaledTileID>,
+    occluded: Vec<UnwrappedTileID>,
     required: Vec<OverscaledTileID>,
     optional: Vec<OverscaledTileID>,
     created: Vec<OverscaledTileID>,
@@ -49,6 +50,10 @@ impl RenderablesContext for Tiles {
     fn render_tile(&mut self, id: &UnwrappedTileID, tile: &OverscaledTileID) {
         assert_eq!(*id, tile.to_unwrapped(), "a tile renders where it is");
         self.rendered.push(*tile);
+    }
+
+    fn occlude_tile(&mut self, id: &UnwrappedTileID) {
+        self.occluded.push(*id);
     }
 
     fn prefetched_tiles(&self) -> Vec<PrefetchedTile> {
@@ -463,4 +468,60 @@ fn renderables_stand_in_for_the_ideal_tiles_that_arent_ready() {
         assert_eq!(sorted(case.optional), tiles.optional, "{what}: optional");
         assert_eq!(sorted(case.created), tiles.created, "{what}: created");
     }
+}
+
+#[test]
+fn uncovered_ideal_tiles_emit_occluders_regardless_of_order() {
+    use State::*;
+
+    // Missing z6 tile capped at z4 shares z3 ancestor with a missing z5 tile
+    // capped at z2. Whether z6 or z5 runs first, z6 is occluded and z3 renders.
+    for ideal in [vec![t(6, 0, 0), t(5, 1, 0)], vec![t(5, 1, 0), t(6, 0, 0)]] {
+        let mut tiles = Tiles {
+            tiles: [
+                (t(6, 0, 0), Missing(4)),
+                (t(5, 0, 0), Loaded),
+                (t(4, 0, 0), Loaded),
+                (t(5, 1, 0), Missing(2)),
+                (t(3, 0, 0), Ready),
+            ]
+            .into_iter()
+            .collect(),
+            ..Tiles::default()
+        };
+        update_renderables(&mut tiles, &ideal, Range::new(0, 16), None);
+        assert_eq!(vec![t(3, 0, 0)], tiles.rendered, "ideal = {ideal:?}");
+        assert_eq!(vec![t(6, 0, 0).to_unwrapped()], tiles.occluded, "ideal = {ideal:?}");
+    }
+
+    // When the cached ancestor hit IS within the second tile's reach (z4 >= 4),
+    // the second tile is covered—not occluded—and doesn't fall back to
+    // prefetched children.
+    let mut tiles = Tiles {
+        tiles: [
+            (t(5, 1, 0), Missing(2)),
+            (t(6, 0, 0), Pending),
+            (t(5, 0, 0), Loaded),
+            (t(4, 0, 0), Ready),
+            (t(8, 0, 0), Ready),
+        ]
+        .into_iter()
+        .collect(),
+        ..Tiles::default()
+    };
+    update_renderables(&mut tiles, &[t(5, 1, 0), t(6, 0, 0)], Range::new(0, 16), Some(2));
+    assert_eq!(vec![t(4, 0, 0)], tiles.rendered);
+    assert_eq!(Vec::<UnwrappedTileID>::new(), tiles.occluded);
+
+    // Non-sparse max_parent_overscale_factor cap: z6 capped at z5 is occluded
+    // while z5 capped at z4 renders z4.
+    let mut tiles = Tiles {
+        tiles: [(t(6, 0, 0), Pending), (t(5, 0, 0), Pending), (t(5, 1, 0), Pending), (t(4, 0, 0), Ready)]
+            .into_iter()
+            .collect(),
+        ..Tiles::default()
+    };
+    update_renderables(&mut tiles, &[t(5, 1, 0), t(6, 0, 0)], Range::new(0, 16), Some(1));
+    assert_eq!(vec![t(4, 0, 0)], tiles.rendered);
+    assert_eq!(vec![t(6, 0, 0).to_unwrapped()], tiles.occluded);
 }

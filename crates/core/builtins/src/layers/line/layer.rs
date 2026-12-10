@@ -375,6 +375,7 @@ impl Layer for RenderLineLayer {
             && !cx.frame.is_drape()
             && !cx.frame.view.is_globe()
             && !cx.frame.terrain
+            && !cx.has_clip_occluders()
             && crate::layers::tiles_are_disjoint(render_tiles.iter().map(|tile| tile.draw_id().to_unwrapped()));
         for tile in render_tiles {
             let tile_id = tile.draw_id();

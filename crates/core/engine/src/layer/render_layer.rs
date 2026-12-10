@@ -72,6 +72,8 @@ pub struct FrameSourceTiles<'a> {
     /// What each of `tiles` shows, at its index.
     contents: &'a [Option<TileContent<'a>>],
     found: &'a [FoundTile],
+    /// Uncovered ideal regions overlapping a rendered ancestor, sorted by id.
+    occluders: &'a [UnwrappedTileID],
 }
 
 /// The tiles of a layer of the type `L` in a frame, each with what it shows
@@ -80,14 +82,37 @@ pub(crate) type FrameTiles<'a, L> = SmallVec<[FrameTile<'a, L>; 64]>;
 
 impl<'a> FrameSourceTiles<'a> {
     /// The render tiles `tiles`, which show `contents`, at their indexes,
-    /// and the tiles of them that the frame's layers found.
+    /// the tiles of them that the frame's layers found, and any uncovered
+    /// ideal regions overlapping a rendered ancestor.
     #[must_use]
     pub(crate) fn new(
         tiles: &'a [RenderTile],
         contents: &'a [Option<TileContent<'a>>],
         found: &'a [FoundTile],
+        occluders: &'a [UnwrappedTileID],
     ) -> Self {
-        FrameSourceTiles { tiles, contents, found }
+        FrameSourceTiles { tiles, contents, found, occluders }
+    }
+
+    /// Uncovered ideal regions overlapping a rendered ancestor, sorted by id.
+    #[must_use]
+    pub(crate) fn occluders(self) -> &'a [UnwrappedTileID] {
+        self.occluders
+    }
+
+    /// Uncovered ideal regions that overlap `tile`, each in the world copy
+    /// that overlaps it.
+    pub(crate) fn overlapping_occluders(
+        self,
+        tile: UnwrappedTileID,
+        globe: bool,
+    ) -> impl Iterator<Item = UnwrappedTileID> + 'a {
+        self.occluders.iter().copied().flat_map(move |occ| {
+            let wraps = if globe { tile.wrap - 1..=tile.wrap + 1 } else { occ.wrap..=occ.wrap };
+            wraps
+                .map(move |wrap| UnwrappedTileID::with_wrap(wrap, occ.canonical))
+                .filter(move |copy| overlaps(copy, TILE_BOUNDS, &tile))
+        })
     }
 
     /// What the tile at `index` shows.
@@ -181,14 +206,20 @@ impl<'a> FrameSourceTiles<'a> {
         globe: bool,
     ) -> impl Iterator<Item = TileStamp> {
         let found = self.found(found);
-        self.overlaps(found, tile, globe).map(move |(&FoundTile { tile: index, view }, render_tile, wrap)| {
-            let stamp = self.content(index).zip(view).and_then(|(content, place)| content.stamp(place));
-            TileStamp {
-                tile: OverscaledTileID { wrap, ..*render_tile.overscaled_tile_id() },
-                bucket: stamp.map(|(bucket, _)| bucket),
-                generations: stamp.map_or([0, 0], |(_, generations)| generations),
-            }
-        })
+        self.overlaps(found, tile, globe)
+            .map(move |(&FoundTile { tile: index, view }, render_tile, wrap)| {
+                let stamp = self.content(index).zip(view).and_then(|(content, place)| content.stamp(place));
+                TileStamp {
+                    tile: OverscaledTileID { wrap, ..*render_tile.overscaled_tile_id() },
+                    bucket: stamp.map(|(bucket, _)| bucket),
+                    generations: stamp.map_or([0, 0], |(_, generations)| generations),
+                }
+            })
+            .chain(self.overlapping_occluders(tile, globe).map(|occ| TileStamp {
+                tile: occ.overscale_to(occ.canonical.z),
+                bucket: None,
+                generations: [0, 0],
+            }))
     }
 
     /// The tiles of `found` that overlap `tile`, with their render tiles and
@@ -237,7 +268,10 @@ impl<'a> LayerUpdateParameters<'a> {
     #[must_use]
     pub(crate) fn tiles(&self, order: TileOrder) -> Option<(FrameSourceTiles<'a>, &'a [usize])> {
         let source = self.source?;
-        Some((FrameSourceTiles::new(source.render_tiles(), self.contents, &[]), source.tile_order(order)?))
+        Some((
+            FrameSourceTiles::new(source.render_tiles(), self.contents, &[], source.clip_occluders()),
+            source.tile_order(order)?,
+        ))
     }
 }
 
@@ -521,9 +555,21 @@ pub struct PrepareCx<'a, 'f, L: Layer> {
     pub frame: &'a LayerFrame<'f>,
     /// The frame's shared targets, in the map's frame.
     pub(crate) targets: Option<&'a mut SharedTargets>,
+    /// Whether uncovered ideal regions overlap a rendered ancestor of this
+    /// layer's source, so draws must clip against the stencil buffer rather
+    /// than using disjoint shader-side tile clipping.
+    has_clip_occluders: bool,
 }
 
 impl<L: Layer> PrepareCx<'_, '_, L> {
+    /// Whether uncovered ideal regions overlap a rendered ancestor of this
+    /// layer's source, so draws cannot assume rendered tiles are disjoint and
+    /// must clip against the stencil buffer.
+    #[must_use]
+    pub fn has_clip_occluders(&self) -> bool {
+        self.has_clip_occluders
+    }
+
     /// The texture of the frame's shared target `name`
     /// ([`Router`](crate::layer::Router)), which the layer's
     /// draws sample: its texel at `(x, y)` is what the layers routed into it
@@ -917,6 +963,8 @@ pub(crate) struct Hosted<L: Layer> {
     draws_dirty: bool,
     /// The relevant frame epochs that `draws` was last prepared against.
     prepared_epochs: Option<DrawFrameEpochs>,
+    /// The uncovered-region occluders last merged into `draws`'s stencil masks.
+    clip_occluders: Vec<UnwrappedTileID>,
     /// The projection whose shaders the layer added with its values
     /// ([`Layer::shaders`]), until a restyle.
     shaders_added: Option<ProjectionVariant>,
@@ -936,6 +984,7 @@ impl<L: Layer> Hosted<L> {
             draws: Draws::default(),
             draws_dirty: true,
             prepared_epochs: None,
+            clip_occluders: Vec::new(),
             shaders_added: None,
             layer,
         }
@@ -1061,6 +1110,7 @@ impl<L: Layer> Hosted<L> {
         gpu: &mut dyn Gpu,
         parameters: &mut PaintParameters<'_>,
         tiles: &[FrameTile<'_, L>],
+        occluders: &[UnwrappedTileID],
         into: DrawsFor<'_>,
     ) {
         let epochs = Self::relevant_epochs(parameters.draw_epochs);
@@ -1069,6 +1119,7 @@ impl<L: Layer> Hosted<L> {
             && matches!(into, DrawsFor::Map(ref targets) if !targets.is_active())
             && !self.draws_dirty
             && self.prepared_epochs == Some(epochs)
+            && self.clip_occluders.as_slice() == occluders
             && self.draws.is_started()
             && !self.draws.has_targets()
             && !self.draws.lends_any()
@@ -1082,6 +1133,7 @@ impl<L: Layer> Hosted<L> {
                         self.draws.begin();
                         self.draws_dirty = false;
                         self.prepared_epochs = Some(epochs);
+                        self.clip_occluders.clear();
                     }
                     DrawsFor::Drape(draws, _) => draws.begin(),
                 }
@@ -1100,15 +1152,38 @@ impl<L: Layer> Hosted<L> {
         };
         draws.begin();
         let res = Resources::new(&mut *gpu, &mut *parameters.context);
-        layer.prepare(&mut PrepareCx { base, values, tiles: map, picked, res, frame: &frame, targets }, tiles, draws);
+        layer.prepare(
+            &mut PrepareCx {
+                base,
+                values,
+                tiles: map,
+                picked,
+                res,
+                frame: &frame,
+                targets,
+                has_clip_occluders: !occluders.is_empty(),
+            },
+            tiles,
+            draws,
+        );
         let paint_params = parameters.own_paint_params();
-        let clip_tiles = tiles.iter().map(|tile| tile.draw_id().to_unwrapped());
-        draws.finish(gpu, parameters.context, paint_params.as_ref(), clip_tiles);
+        if occluders.is_empty() {
+            let clip_tiles = tiles.iter().map(|tile| tile.draw_id().to_unwrapped());
+            draws.finish(gpu, parameters.context, paint_params.as_ref(), clip_tiles);
+        } else {
+            let mut clip_tiles: SmallVec<[UnwrappedTileID; 64]> =
+                tiles.iter().map(|tile| tile.draw_id().to_unwrapped()).chain(occluders.iter().copied()).collect();
+            clip_tiles.sort_unstable();
+            clip_tiles.dedup();
+            draws.finish(gpu, parameters.context, paint_params.as_ref(), clip_tiles);
+        }
         if is_map {
             // Keep dirty while any tile is fading so the first frame after
             // expiry rebuilds with final opacity instead of reusing a partial fade.
             self.draws_dirty = has_fading_tile;
             self.prepared_epochs = Some(epochs);
+            self.clip_occluders.clear();
+            self.clip_occluders.extend_from_slice(occluders);
         }
     }
 }
@@ -1518,14 +1593,14 @@ impl<L: Layer> RenderLayer for Hosted<L> {
             if L::PICKS_TILES && self.tiles.is_empty() {
                 self.remove_all_draws();
             } else {
-                self.draw(gpu, parameters, &[], DrawsFor::Map(targets));
+                self.draw(gpu, parameters, &[], &[], DrawsFor::Map(targets));
             }
             return;
         }
         match source.map(|source| (source, source.found(self.base.found.clone()))) {
             Some((source, found)) if !found.is_empty() => {
                 let tiles = source.at::<L>(found, self.id());
-                self.draw(gpu, parameters, &tiles, DrawsFor::Map(targets));
+                self.draw(gpu, parameters, &tiles, source.occluders(), DrawsFor::Map(targets));
             }
             _ => self.remove_all_draws(),
         }
@@ -1600,19 +1675,26 @@ impl<L: Layer> RenderLayer for Hosted<L> {
             if L::PICKS_TILES {
                 self.tiles.set_tiles(drape.tiles.iter().copied());
             }
-            self.draw(gpu, parameters, &[], DrawsFor::Drape(draws, &drape.tile));
+            self.draw(gpu, parameters, &[], &[], DrawsFor::Drape(draws, &drape.tile));
             return;
         }
-        let tiles = match source {
+        let (tiles, occluders) = match source {
             Some(source) => {
-                source.overlapping::<L>(self.base.found.clone(), self.id(), drape.tile.to_unwrapped(), drape.globe)
+                let drape_id = drape.tile.to_unwrapped();
+                let tiles = source.overlapping::<L>(self.base.found.clone(), self.id(), drape_id, drape.globe);
+                let occluders: SmallVec<[UnwrappedTileID; 16]> = if source.occluders().is_empty() {
+                    SmallVec::new()
+                } else {
+                    source.overlapping_occluders(drape_id, drape.globe).collect()
+                };
+                (tiles, occluders)
             }
-            None => FrameTiles::new(),
+            None => (FrameTiles::new(), SmallVec::new()),
         };
         if tiles.is_empty() {
             draws.clear();
         } else {
-            self.draw(gpu, parameters, &tiles, DrawsFor::Drape(draws, &drape.tile));
+            self.draw(gpu, parameters, &tiles, &occluders, DrawsFor::Drape(draws, &drape.tile));
         }
     }
 
@@ -1636,6 +1718,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         if !renderable {
             self.tiles.clear_tiles();
             self.draws.clear();
+            self.clip_occluders.clear();
         }
     }
 
@@ -1644,12 +1727,14 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         self.draws.clear();
         self.draws_dirty = true;
         self.prepared_epochs = None;
+        self.clip_occluders.clear();
     }
 
     fn remove_frame_draws(&mut self) {
         self.draws.clear();
         self.draws_dirty = true;
         self.prepared_epochs = None;
+        self.clip_occluders.clear();
     }
 
     fn visit_draw_groups<'a>(&'a self, visit: &mut dyn FnMut(&'a Group)) {

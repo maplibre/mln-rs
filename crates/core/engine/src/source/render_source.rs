@@ -17,6 +17,7 @@ use crate::render::update_parameters::UpdateParameters;
 use crate::source::Supplied;
 use crate::source::render_image_source::RenderImageSource;
 use crate::source::render_tile_source::RenderTileSource;
+use crate::tile::UnwrappedTileID;
 use crate::tile_store::store::TileStore;
 use crate::tile_store::tile_parameters::TileParameters;
 use crate::worker::job::SourceKey;
@@ -84,6 +85,12 @@ pub(crate) trait RenderSource {
 
     /// The source's render tiles, as of the last `update_render_tiles`.
     fn render_tiles(&self) -> &[RenderTile] {
+        &[]
+    }
+
+    /// Uncovered ideal regions that overlap a rendered ancestor of a geometry
+    /// source, sorted by id, so clipped layers stencil them out.
+    fn clip_occluders(&self) -> &[UnwrappedTileID] {
         &[]
     }
 

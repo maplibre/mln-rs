@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use mln_engine::camera::TileOptions;
 use mln_engine::image::encode_png;
 use mln_engine::storage::response::{Reason, ResourceError};
 use mln_engine::storage::{Data, Response};
@@ -14,6 +15,7 @@ use mln_style::size::Size;
 use rstest::rstest;
 
 use crate::support::still::{StillMap, pixel, serve};
+use crate::support::wait;
 
 // protobuf encoding for a hand-made tile.
 fn varint(out: &mut Vec<u8>, mut value: u64) {
@@ -214,4 +216,61 @@ fn an_ancestor_doesnt_draw_over_an_empty_tile_of_a_sparse_raster_tileset() {
     for (x, y) in [(192, 64), (64, 192), (192, 192)] {
         assert_eq!(pixel(&image, x, y), GREEN, "the quarter at {x}, {y}");
     }
+}
+
+/// In a mixed-zoom cover (pitched Mercator with zero LOD tolerance), near
+/// tiles at z12 of a sparse tileset search only down to z2 and stay empty,
+/// while far tiles at z11 reach a shared z1 ancestor (`1/1/0`) and render it.
+/// The z1 ancestor must not paint over the near z12 region—for raster masks
+/// or vector stencil clipping.
+#[rstest]
+#[case::vector(false, 11.4)]
+#[case::raster(true, 11.1)]
+fn a_shared_ancestor_doesnt_paint_over_an_exhausted_sparse_region(#[case] raster: bool, #[case] zoom: f64) {
+    let payload: Data = if raster {
+        let mut green = PremultipliedImage::new(Size::new(256, 256));
+        for pixel in green.data.as_chunks_mut::<4>().0 {
+            pixel.copy_from_slice(&GREEN);
+        }
+        Arc::new(encode_png(&green))
+    } else {
+        Arc::new(full_tile())
+    };
+    let map = StillMap::still();
+    wait(map.map.set_tile_options(TileOptions { lod_zoom_tolerance: Some(0.0), ..TileOptions::default() }));
+    serve(&map.runtime, move |resource| {
+        let tile_data = resource.tile_data.as_ref().expect("tile data");
+        if tile_data.z == 1 {
+            Response { data: Some(Arc::clone(&payload)), ..Response::default() }
+        } else {
+            Response::absent_tile()
+        }
+    });
+    let (source, layer) = if raster {
+        (
+            r#"{ "type": "raster", "sparse": true, "tileSize": 512, "tiles": ["{z}/{x}/{y}"] }"#,
+            r#"{ "id": "layer", "source": "tiles", "type": "raster", "paint": { "raster-fade-duration": 0 } }"#,
+        )
+    } else {
+        (
+            r#"{ "type": "vector", "sparse": true, "tiles": ["{z}/{x}/{y}"] }"#,
+            r##"{ "id": "layer", "source": "tiles", "type": "fill", "source-layer": "l", "paint": { "fill-color": "#0f0", "fill-antialias": false } }"##,
+        )
+    };
+    map.load_json(&format!(
+        r##"{{
+  "version": 8,
+  "center": [45, 45],
+  "zoom": {zoom},
+  "pitch": 60,
+  "sources": {{ "tiles": {source} }},
+  "layers": [
+    {{ "id": "background", "type": "background", "paint": {{ "background-color": "#f00" }} }},
+    {layer}
+  ]
+}}"##,
+    ));
+    let image = map.render();
+    assert_eq!(pixel(&image, 128, 8), GREEN, "far z11 region reaches z1 ancestor");
+    assert_eq!(pixel(&image, 128, 224), RED, "near z12 region stops at z2 and stays empty");
 }

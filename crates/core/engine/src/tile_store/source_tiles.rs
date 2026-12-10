@@ -175,6 +175,13 @@ pub(crate) struct SourceTiles {
     cache_clock: u64,
     cache_size: usize,
     rendered: VecMap<UnwrappedTileID, Rendered>,
+    /// Ideal regions whose search for a stand-in stopped without finding one,
+    /// sorted by id, so coarser ancestors standing in for neighbors don't
+    /// paint over them.
+    occluders: Vec<UnwrappedTileID>,
+    /// The subset of `occluders` that overlap a rendered ancestor of a
+    /// geometry source, so clipped layers stencil them out.
+    clip_occluders: Vec<UnwrappedTileID>,
     /// The raster or raster-dem tiles the last frame drew masked, in order,
     /// whose quads go when they stop drawing, and the list before it, whose
     /// memory the next frame's takes.
@@ -370,14 +377,21 @@ impl CoverContext<'_, '_, '_> {
     }
 
     /// The nearest tile above `id` that the update renders, past those that
-    /// fade out, with its fade, if it has one.
+    /// fade out, with its fade, if it has one; `None` if an uncovered ideal
+    /// region sits between them.
     fn rendered_above(&self, id: &UnwrappedTileID) -> Option<(OverscaledTileID, TileFade)> {
-        let entry = (0..id.canonical.z)
-            .rev()
-            .map(|z| UnwrappedTileID::with_wrap(id.wrap, id.canonical.scaled_to(z)))
-            .filter_map(|above| self.source.rendered.get(&above))
-            .find(|entry| entry.fade.is_none_or(|fade| fade.fade_in))?;
-        Some((entry.key, entry.fade?))
+        for z in (0..id.canonical.z).rev() {
+            let above = UnwrappedTileID::with_wrap(id.wrap, id.canonical.scaled_to(z));
+            if self.source.occluders.binary_search(&above).is_ok() {
+                return None;
+            }
+            if let Some(entry) = self.source.rendered.get(&above)
+                && entry.fade.is_none_or(|fade| fade.fade_in)
+            {
+                return Some((entry.key, entry.fade?));
+            }
+        }
+        None
     }
 }
 
@@ -493,6 +507,13 @@ impl RenderablesContext for CoverContext<'_, '_, '_> {
         self.source.rendered.insert(*id, Rendered { fade, ..Rendered::ideal(*key) });
     }
 
+    fn occlude_tile(&mut self, id: &UnwrappedTileID) {
+        if !self.render {
+            return;
+        }
+        self.source.occluders.push(*id);
+    }
+
     fn prefetched_tiles(&self) -> Vec<PrefetchedTile> {
         if !self.render {
             // The pan pass prefetches none.
@@ -528,6 +549,8 @@ impl SourceTiles {
             cache_clock: 0,
             cache_size: 0,
             rendered: VecMap::default(),
+            occluders: Vec::new(),
+            clip_occluders: Vec::new(),
             masked: Vec::new(),
             masked_before: Vec::new(),
             prev_lng: 0.0,
@@ -844,6 +867,8 @@ impl SourceTiles {
         // So are the tiles that went on loading in the cache.
         self.cache_release_loading(ctx, |_| false);
         self.rendered.clear();
+        self.occluders.clear();
+        self.clip_occluders.clear();
         #[cfg(feature = "bench")]
         self.ideal.clear();
         if self.info.kind != SourceKind::Geometry {
@@ -985,6 +1010,7 @@ impl SourceTiles {
         let CoverScratch { retain, pass_tiles, previously_rendered, previously, .. } = scratch;
         retain.clear();
         previously_rendered.clear();
+        self.occluders.clear();
         std::mem::swap(&mut self.rendered, previously_rendered);
         let style = self.source_style(update.layers, parameters);
         pass_tiles.clear();
@@ -1020,6 +1046,8 @@ impl SourceTiles {
         cover.render = true;
         cover.pass_rank = 0;
         update_renderables(&mut cover, &desired.ideal, zoom_range, max_parent_tile_overscale_factor);
+        cover.source.occluders.sort_unstable();
+        cover.source.occluders.dedup();
 
         // An entry the view left stays, held, until enough placements
         // have committed since it left.
@@ -1130,25 +1158,43 @@ impl SourceTiles {
             }
         }
 
-        if self.info.kind != SourceKind::Geometry {
-            // A tile that is there with nothing in it covers its area as one
-            // that draws does, so that a tile below it doesn't draw there,
-            // unless it fades out to that tile or the view left it.
-            let renderables: Vec<(UnwrappedTileID, bool)> = self
-                .rendered
-                .iter()
-                .map(|(id, entry)| {
-                    let shown = !entry.is_held() && entry.fade.is_none_or(|fade| fade.fade_in);
-                    let empty = shown
-                        && self
-                            .tiles
-                            .get(&entry.key)
-                            .and_then(|slot| slot.tile.contents())
-                            .is_some_and(|contents| matches!(contents, Contents::Empty));
-                    (*id, entry.needs_rendering || empty)
-                })
-                .collect();
-            let masks = update_tile_masks(&renderables);
+        if self.info.kind == SourceKind::Geometry {
+            self.clip_occluders.clear();
+            if !self.occluders.is_empty() && !self.rendered.is_empty() {
+                for &occ in &self.occluders {
+                    let has_rendered_ancestor = (0..occ.canonical.z).any(|z| {
+                        self.rendered.contains_key(&UnwrappedTileID::with_wrap(occ.wrap, occ.canonical.scaled_to(z)))
+                    });
+                    if has_rendered_ancestor {
+                        self.clip_occluders.push(occ);
+                    }
+                }
+            }
+        } else {
+            // Every rendered tile that draws, every shown empty tile (204),
+            // and every ideal region whose stand-in search came up empty
+            // occludes coarser ancestors above it.
+            let mut renderables: Vec<(UnwrappedTileID, bool)> = Vec::with_capacity(self.rendered.len());
+            let mut occluders: Vec<UnwrappedTileID> = Vec::with_capacity(self.rendered.len() + self.occluders.len());
+            for (id, entry) in &self.rendered {
+                renderables.push((*id, entry.needs_rendering));
+                let shown = !entry.is_held() && entry.fade.is_none_or(|fade| fade.fade_in);
+                let empty = shown
+                    && self
+                        .tiles
+                        .get(&entry.key)
+                        .and_then(|slot| slot.tile.contents())
+                        .is_some_and(|contents| matches!(contents, Contents::Empty));
+                if entry.needs_rendering || empty {
+                    occluders.push(*id);
+                }
+            }
+            if !self.occluders.is_empty() {
+                occluders.extend_from_slice(&self.occluders);
+                occluders.sort_unstable();
+                occluders.dedup();
+            }
+            let masks = update_tile_masks(&renderables, &occluders);
             let SourceTiles { tiles, rendered, masked, masked_before, .. } = self;
             std::mem::swap(masked, masked_before);
             masked.clear();
@@ -1369,6 +1415,13 @@ impl SourceTiles {
     #[must_use]
     pub(crate) fn rendered_count(&self) -> usize {
         self.rendered.len()
+    }
+
+    /// Uncovered ideal regions of a geometry source that overlap a rendered
+    /// ancestor, sorted by id, so clipped layers stencil them out.
+    #[must_use]
+    pub(crate) fn clip_occluders(&self) -> &[UnwrappedTileID] {
+        &self.clip_occluders
     }
 
     /// Brings the rendered tiles' buckets up to date with the source's
@@ -1836,6 +1889,8 @@ impl SourceTiles {
         self.info.data_version += 1;
         self.max_content_elevation = 0.0;
         self.rendered.clear();
+        self.occluders.clear();
+        self.clip_occluders.clear();
         for (_, slot) in std::mem::take(&mut self.tiles) {
             retire(&self.info, slot.tile, ctx);
         }

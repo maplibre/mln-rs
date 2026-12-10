@@ -695,7 +695,12 @@ fn layer_source<'a, 'c>(
 ) -> Option<FrameSourceTiles<'c>> {
     let source = layer_source_id(layer).and_then(|id| render_sources.get_key_value(id));
     let (id, source) = source.map(|(id, source)| (id.as_str(), &**source))?;
-    Some(FrameSourceTiles::new(source.render_tiles(), contents.of(Some((id, source)), tile_store), found))
+    Some(FrameSourceTiles::new(
+        source.render_tiles(),
+        contents.of(Some((id, source)), tile_store),
+        found,
+        source.clip_occluders(),
+    ))
 }
 
 /// Drops `value` on `thread_pool`, the orchestrator's workers, instead of
