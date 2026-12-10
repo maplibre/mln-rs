@@ -30,7 +30,6 @@ use crate::layers::fill::programs;
 use crate::layers::fill::ubo::{
     FillDrawableUBO, FillEvaluatedPropsUBO, FillOutlineDrawableUBO, FillPatternDrawableUBO, FillPatternTilePropsUBO,
 };
-use crate::layers::fill_extrusion::bucket::tile_units_per_meter;
 use crate::layers::pattern::pattern_pixel_coord;
 use crate::layers::pattern_layout::{FillLayoutSpec, PatternLayout};
 use crate::layers::quads::{positions, pulled_quads_ranges};
@@ -554,10 +553,9 @@ impl FillTileUniforms<'_, '_> {
         let binders = self.binders;
         let zoom = frame.view.zoom() as f32;
         let tile_id = self.tile_id;
-        // The tile's units are of its own latitude's meters. An expression
-        // can evaluate below the property's minimum of 0.
+        // An expression can evaluate below the property's minimum of 0.
         let corner_distance = (f64::from(evaluated.fill_rounded_corner_distance.uniform().max(0.0))
-            * tile_units_per_meter(&tile_id.canonical)) as f32;
+            * self.bucket.bucket.units_per_meter) as f32;
 
         let projection = tile_projection_ubo(
             &tile_id,

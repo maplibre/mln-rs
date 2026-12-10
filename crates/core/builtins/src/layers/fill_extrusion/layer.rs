@@ -95,8 +95,7 @@ use mln_style::types::{FillExtrusionRoofShapeType, LayerBlendType, TranslateAnch
 use crate::layers::atlas_binding::AtlasBinding;
 use crate::layers::fill_extrusion::bucket::{
     FillExtrusionBinders, FillExtrusionBucket, FillExtrusionLayoutSpec, FillExtrusionLayoutVertex,
-    FillExtrusionRoofVertex, FillExtrusionStaticVertex, FillExtrusionWallVertex, RoofStyle,
-    tile_units_per_ground_meter, wall_quad_paint,
+    FillExtrusionRoofVertex, FillExtrusionStaticVertex, FillExtrusionWallVertex, RoofStyle, wall_quad_paint,
 };
 use crate::layers::fill_extrusion::elevation::{ELEVATION_COLOR_DEFINE, reads_elevation};
 use crate::layers::fill_extrusion::programs::{
@@ -867,8 +866,7 @@ impl Layer for RenderFillExtrusionLayer {
                 paint_layout: cached.paint_layout,
                 ground_occlusion: occlusion_target.as_ref().map(|_| {
                     let radius = occlusion.ground_radius;
-                    let reach =
-                        f64::from(radius) * tile_units_per_ground_meter(cx.frame.view.world(), &tile_id.canonical);
+                    let reach = f64::from(radius) * bucket.units_per_meter;
                     (occlusion.ground_intensity, [radius, reach as f32])
                 }),
             };

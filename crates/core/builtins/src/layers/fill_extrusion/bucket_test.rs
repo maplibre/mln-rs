@@ -1,5 +1,6 @@
 use mln_engine::layer::binders::LayerBinders;
 use mln_style::constants::EXTENT;
+use mln_style::crs::MERCATOR;
 use mln_style::feature::{GeometryCollection, GeometryCoordinates};
 use mln_style::geometry::Point;
 use mln_style::layers::fill_extrusion_layer_properties::FillExtrusionLayoutProperties;
@@ -9,7 +10,7 @@ use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::FillExtrusionRoofShapeType::{self, Dome, Flat};
 
-use super::{FillExtrusionBucket, RoofStyle, shared_wall_normals};
+use super::{FillExtrusionBucket, RoofStyle, shared_wall_normals, tile_units_per_ground_meter};
 use crate::layers::fill_extrusion::rings::is_boundary_edge;
 use crate::layers::segments::MAX_SEGMENT_VERTICES;
 use crate::layers::subdivision::subdivide_polygon;
@@ -37,13 +38,14 @@ fn a_polygon_rounded_off_the_tile_adds_nothing() {
         fill_extrusion_rounded_corner_distance: Evaluated::Constant(100.0),
         ..Default::default()
     };
-    let mut bucket = FillExtrusionBucket::new(layout, LayerBinders::default(), SubdivisionGranularitySetting::none());
-    bucket.add_geometry(
-        &triangle,
-        &CanonicalTileID::new(16, 32768, 32768),
-        &RoofStyle::FLAT,
-        &mut Tessellator::default(),
+    let tile = CanonicalTileID::new(16, 32768, 32768);
+    let mut bucket = FillExtrusionBucket::new(
+        layout,
+        LayerBinders::default(),
+        SubdivisionGranularitySetting::none(),
+        tile_units_per_ground_meter(&MERCATOR, &tile),
     );
+    bucket.add_geometry(&triangle, &tile, &RoofStyle::FLAT, &mut Tessellator::default());
     assert!(!bucket.has_data());
 }
 
@@ -55,6 +57,7 @@ fn extrude_on_the_globe(polygon: &GeometryCollection, tile: &CanonicalTileID) ->
         FillExtrusionLayoutProperties::<PossiblyEvaluated>::default(),
         LayerBinders::default(),
         SubdivisionGranularitySetting::globe(),
+        tile_units_per_ground_meter(&MERCATOR, tile),
     );
     bucket.add_geometry(polygon, tile, &RoofStyle::FLAT, &mut Tessellator::default());
     let mut segments_end = 0;
@@ -139,12 +142,13 @@ fn a_roof_beside_long_walls_keeps_its_granularity() {
 fn small_roofs_on_the_globe_share_a_segment() {
     // A dense block of buildings: each roof is a few dozen vertices after
     // its outline, so all of them fit in one segment, one draw.
+    let tile = CanonicalTileID::new(14, 4824, 6156);
     let mut bucket = FillExtrusionBucket::new(
         FillExtrusionLayoutProperties::<PossiblyEvaluated>::default(),
         LayerBinders::default(),
         SubdivisionGranularitySetting::globe(),
+        tile_units_per_ground_meter(&MERCATOR, &tile),
     );
-    let tile = CanonicalTileID::new(14, 4824, 6156);
     let mut tessellator = Tessellator::default();
     for i in 0..400 {
         let (x, y) = ((i % 20) * 200, (i / 20) * 200);
@@ -215,12 +219,13 @@ fn a_buckets_elevation_is_its_tallest_extrusions_height(#[case] height: serde_js
 
 /// A bucket of the polygons `polygons`, each under a roof of `shape`.
 fn roofed(polygons: &[GeometryCollection], shape: FillExtrusionRoofShapeType) -> FillExtrusionBucket {
+    let (tile, mut tessellator) = (CanonicalTileID::new(14, 4824, 6156), Tessellator::default());
     let mut bucket = FillExtrusionBucket::new(
         FillExtrusionLayoutProperties::<PossiblyEvaluated>::default(),
         LayerBinders::default(),
         SubdivisionGranularitySetting::none(),
+        tile_units_per_ground_meter(&MERCATOR, &tile),
     );
-    let (tile, mut tessellator) = (CanonicalTileID::new(14, 4824, 6156), Tessellator::default());
     for polygon in polygons {
         bucket.add_geometry(polygon, &tile, &RoofStyle { shape, ..RoofStyle::FLAT }, &mut tessellator);
     }

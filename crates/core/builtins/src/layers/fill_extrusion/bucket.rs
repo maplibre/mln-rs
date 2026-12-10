@@ -136,7 +136,7 @@ impl RoofStyle<'_> {
             return None;
         }
         // A meter east and a meter north at the polygon, in tile units.
-        let per_meter = tile_units_per_meter(canonical);
+        let per_meter = mercator_tile_units_per_meter(canonical);
         let (east, north) = self
             .world
             .tile_ground_frame(canonical, centroid.map(f64::from))
@@ -247,6 +247,10 @@ pub(crate) fn wall_quad_paint(paint: &[u8], stride: usize, walls: usize) -> Vec<
 #[derive(Clone, mln_wire::Wire)]
 pub(crate) struct FillExtrusionBucket {
     pub(crate) layout: FillExtrusionLayoutProperties<PossiblyEvaluated>,
+    /// The tile units in a meter on the ground at the tile's center
+    /// ([`tile_units_per_ground_meter`]), the scale that the layer's
+    /// distances in meters take across the tile.
+    pub(crate) units_per_meter: f64,
 
     pub(crate) vertices: GeometryVec<FillExtrusionLayoutVertex>,
     /// Where each of `vertices` is on its roof, in a bucket with a roof that
@@ -263,9 +267,8 @@ pub(crate) struct FillExtrusionBucket {
     pub(crate) paint_property_binders: LayerBinders<FillExtrusionBinders>,
 }
 
-/// The tile units in a meter at the center of `tile`, the scale that
-/// distances in meters on its features take.
-pub(crate) fn tile_units_per_meter(tile: &CanonicalTileID) -> f64 {
+/// The tile units in a meter at the center of `tile` on a Mercator map.
+fn mercator_tile_units_per_meter(tile: &CanonicalTileID) -> f64 {
     let tiles = 2f64.powi(i32::from(tile.z));
     let latitude = (PI * (1.0 - 2.0 * (f64::from(tile.y) + 0.5) / tiles)).sinh().atan();
     f64::from(EXTENT) * tiles / (latitude.cos() * M2PI * EARTH_RADIUS_M)
@@ -277,7 +280,7 @@ pub(crate) fn tile_units_per_meter(tile: &CanonicalTileID) -> f64 {
 pub(crate) fn tile_units_per_ground_meter(world: &WorldMapping, tile: &CanonicalTileID) -> f64 {
     let center = f64::from(EXTENT) / 2.0;
     world.tile_ground_frame(tile, [center, center]).map_or_else(
-        || tile_units_per_meter(tile),
+        || mercator_tile_units_per_meter(tile),
         |frame| (DVec2::from_array(frame.east).length() * DVec2::from_array(frame.north).length()).sqrt(),
     )
 }
@@ -347,14 +350,17 @@ impl FillExtrusionBucket {
     #[must_use]
     /// A bucket with no features of the layers of `paint_property_binders`,
     /// laid out as `layout` says and split as `subdivision_granularity`
-    /// says.
+    /// says, in a tile with `units_per_meter` tile units in a meter on the
+    /// ground ([`tile_units_per_ground_meter`]).
     pub(crate) fn new(
         layout: FillExtrusionLayoutProperties<PossiblyEvaluated>,
         paint_property_binders: LayerBinders<FillExtrusionBinders>,
         subdivision_granularity: SubdivisionGranularitySetting,
+        units_per_meter: f64,
     ) -> Self {
         FillExtrusionBucket {
             layout,
+            units_per_meter,
             vertices: GeometryVec::default(),
             roofs: GeometryVec::default(),
             centroids: Vec::new(),
@@ -535,7 +541,7 @@ impl FillExtrusionBucket {
             // Only a flat roof's corners are rounded.
             let rounded_corner_distance = f64::from(*self.layout.fill_extrusion_rounded_corner_distance.uniform());
             if rounded_corner_distance > 0.0 && flat {
-                polygon = round_polygon_corners(&polygon, rounded_corner_distance * tile_units_per_meter(canonical));
+                polygon = round_polygon_corners(&polygon, rounded_corner_distance * self.units_per_meter);
             }
 
             // The neighbouring tile draws a polygon that lies in this tile's
@@ -710,7 +716,8 @@ impl PatternLayoutSpec for FillExtrusionLayoutSpec {
     }
 
     fn create_bucket(layout: &Self::Layout, cx: &BuildCx<'_, FillExtrusion>) -> FillExtrusionBucket {
-        FillExtrusionBucket::new(layout.clone(), cx.binders(), cx.subdivision_granularity())
+        let units_per_meter = tile_units_per_ground_meter(cx.world(), cx.canonical());
+        FillExtrusionBucket::new(layout.clone(), cx.binders(), cx.subdivision_granularity(), units_per_meter)
     }
 
     fn add_feature(
