@@ -4,7 +4,7 @@
     "test": {
       "width": 256,
       "height": 256,
-      "description": "Over terrain, the walls darken toward the ground their extrusions stand on, over 48 m, and the ground isn't darkened."
+      "description": "Over terrain, the walls darken toward the ground their extrusions stand on, over 48 m, and the ground darkens around their outlines over 48 m, in the terrain's drapes, but not under the raised one."
     }
   },
   "sources": {

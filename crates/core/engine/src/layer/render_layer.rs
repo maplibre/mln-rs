@@ -391,6 +391,14 @@ pub struct Evaluation {
     /// paint properties (e.g. screen-space line widths, patterns, or
     /// translations).
     pub drapes_by_zoom: bool,
+    /// Whether a layer of a [`Layer`] type that stands on terrain
+    /// ([`OnTerrain::Stands`]) also draws onto the ground under it. Over
+    /// terrain, the engine then also prepares it for each drape of the
+    /// draped layers under it ([`LayerFrame::is_drape`]), where it draws
+    /// over them, flat, by its `drapes_by_bearing` and `drapes_by_zoom`.
+    ///
+    /// [`LayerFrame::is_drape`]: crate::draw::draws::LayerFrame::is_drape
+    pub draws_on_ground: bool,
     /// [`Repaint::Now`], or when the layer changes next on its own (in
     /// continuous mode): [`Repaint::At`], where the map schedules a repaint.
     pub repaint: Repaint,
@@ -417,6 +425,7 @@ impl Evaluation {
         solid: None,
         drapes_by_bearing: false,
         drapes_by_zoom: false,
+        draws_on_ground: false,
         repaint: Repaint::Idle,
         reads_collision_shapes: false,
         reads_backdrop: false,
@@ -1210,6 +1219,14 @@ pub trait RenderLayer {
     /// How the layer meets terrain ([`Layer::TERRAIN`]).
     fn terrain(&self) -> OnTerrain;
 
+    /// Whether the layer stands on terrain and, with its values of the
+    /// frame, draws onto the ground under it
+    /// ([`Evaluation::draws_on_ground`]): only a layer of a [`Layer`] type
+    /// does.
+    fn draws_on_ground(&self) -> bool {
+        false
+    }
+
     /// Whether the layer draws 3D geometry ([`Layer::VOLUME`]).
     fn volume(&self) -> bool;
 
@@ -1518,6 +1535,10 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         L::TERRAIN
     }
 
+    fn draws_on_ground(&self) -> bool {
+        L::TERRAIN.stands() && self.base.evaluation.draws_on_ground
+    }
+
     fn volume(&self) -> bool {
         L::VOLUME
     }
@@ -1566,13 +1587,15 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         draws: &mut Draws,
         _images: &ImageStore,
     ) {
-        // Only a layer that drapes builds the code of its draws in a drape.
-        if !L::TERRAIN.drapes() {
+        // Only a layer that drapes, or that draws onto the ground it stands
+        // on, builds the code of its draws in a drape.
+        if L::TERRAIN.drapes() {
+            // A drape is flat: the layer's draws are Mercator's.
+            self.use_projection_variant(ProjectionVariant::Mercator);
+        } else if !self.draws_on_ground() {
             debug_assert!(false, "a layer that doesn't drape in a drape");
             return;
         }
-        // A drape is flat: the layer's draws are Mercator's.
-        self.use_projection_variant(ProjectionVariant::Mercator);
         if !has_tiles::<L>() {
             if L::PICKS_TILES {
                 self.tiles.set_tiles(drape.tiles.iter().copied());

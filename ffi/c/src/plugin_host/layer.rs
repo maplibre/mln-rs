@@ -314,6 +314,7 @@ impl DynamicLayerInstance for PluginLayerInstance {
             solid,
             drapes_by_bearing: out.drapes_by_bearing,
             drapes_by_zoom: out.drapes_by_zoom,
+            draws_on_ground: false,
             repaint: Repaint::from_plugin(out.needs_repaint, repaint_at),
             reads_collision_shapes: out.reads_collision_shapes,
             reads_backdrop: out.reads_backdrop,

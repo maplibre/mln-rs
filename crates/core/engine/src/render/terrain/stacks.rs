@@ -1,5 +1,7 @@
 //! The stacks of draped layers: the runs of the frame's layers that drape,
-//! each drawn into its own drapes and shown by its own surface draw.
+//! each drawn into its own drapes and shown by its own surface draw. A layer
+//! that stands on terrain and draws onto the ground under it draws into the
+//! drapes of the run it ends.
 
 use smallvec::SmallVec;
 
@@ -18,10 +20,17 @@ pub(crate) enum Draped {
     /// hillshade lit from the viewport, whose drapes then hold its slopes,
     /// the same at every bearing.
     Lit(SurfaceLight),
+    /// It stands on terrain and draws onto the ground under it
+    /// ([`Evaluation::draws_on_ground`]): over the layers under it, in their
+    /// drapes, whose run it ends as any layer that stands does.
+    ///
+    /// [`Evaluation::draws_on_ground`]: crate::layer::render_layer::Evaluation::draws_on_ground
+    OnGround,
 }
 
 /// A frame's stacks of draped layers: each a run of consecutive frame layers
-/// that drape, ended by a frame layer that doesn't. A layer that the surface
+/// that drape, ended by a frame layer that doesn't, with that layer where it
+/// draws onto the ground ([`Draped::OnGround`]). A layer that the surface
 /// can light ([`Draped::Lit`]) has a stack to itself, which the surface lights,
 /// unless a layer above it in its run blends with what is under it, whose
 /// drapes then hold its colors. Stacks are numbered bottom up from 0.
@@ -43,6 +52,10 @@ impl DrapeStacks {
         let mut run: SmallVec<[(u32, Draped); 16]> = SmallVec::new();
         for (index, draped) in layers {
             match draped {
+                Some(Draped::OnGround) => {
+                    run.push((index, Draped::OnGround));
+                    stacks.end_run(&mut run);
+                }
                 Some(draped) => run.push((index, draped)),
                 None => stacks.end_run(&mut run),
             }
@@ -113,6 +126,7 @@ mod tests {
     const PLAIN: Option<Draped> = Some(Draped::Plain);
     const BLENDS: Option<Draped> = Some(Draped::Blends);
     const STANDS: Option<Draped> = None;
+    const ON_GROUND: Option<Draped> = Some(Draped::OnGround);
 
     /// The stacks of `layers`, each a list of style indexes, and whether the
     /// surface lights each.
@@ -147,6 +161,24 @@ mod tests {
             let (split, lit) = stacks_of(&layers);
             assert_eq!(expected, split, "{layers:?}");
             assert!(lit.iter().all(|lit| !lit), "{layers:?}");
+        }
+    }
+
+    /// A layer that stands and draws onto the ground is the last layer of
+    /// the stack it ends: of the layers under it, of its own without any,
+    /// or past a lit layer, whose stack holds slopes.
+    #[test]
+    fn a_layer_that_draws_onto_the_ground_ends_the_stack_it_draws_in() {
+        type Case = (Vec<(u32, Option<Draped>)>, &'static [&'static [u32]], &'static [bool]);
+        let lit = || Some(Draped::Lit(SurfaceLight::default()));
+        let cases: [Case; 4] = [
+            (vec![(0, PLAIN), (1, ON_GROUND), (2, PLAIN)], &[&[0, 1], &[2]], &[false, false]),
+            (vec![(0, ON_GROUND), (1, PLAIN)], &[&[0], &[1]], &[false, false]),
+            (vec![(0, PLAIN), (1, STANDS), (2, ON_GROUND), (3, ON_GROUND)], &[&[0], &[2], &[3]], &[false; 3]),
+            (vec![(0, lit()), (1, ON_GROUND)], &[&[0], &[1]], &[true, false]),
+        ];
+        for (layers, stacks, lit) in cases {
+            assert_eq!((stacks.iter().map(|stack| stack.to_vec()).collect(), lit.to_vec()), stacks_of(&layers));
         }
     }
 

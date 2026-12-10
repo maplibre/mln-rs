@@ -464,6 +464,7 @@ fn to_evaluation(ev: PluginEvaluation, time_point: Option<Instant>) -> Evaluatio
         solid,
         drapes_by_bearing: ev.drapes_by_bearing,
         drapes_by_zoom: ev.drapes_by_zoom,
+        draws_on_ground: false,
         repaint: Repaint::from_plugin(ev.needs_repaint, repaint_at),
         reads_collision_shapes: ev.reads_collision_shapes,
         reads_backdrop: ev.reads_backdrop,

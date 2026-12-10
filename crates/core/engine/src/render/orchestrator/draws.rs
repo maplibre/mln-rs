@@ -437,6 +437,9 @@ impl RenderOrchestrator {
                     );
                 }
             }
+            // The surface that shows what a layer draws onto the ground
+            // draws under it, where no stack started before.
+            surface = surface || (frame.terrain && !render_layer.is_routed() && render_layer.draws_on_ground());
             needs_depth = needs_depth || (render_layer.volume() && !surface);
         }
         if routes {
@@ -450,6 +453,9 @@ impl RenderOrchestrator {
                 // stack.
                 if layer.base().route.is_some() {
                     return None;
+                }
+                if layer.draws_on_ground() {
+                    return Some((index, Some(Draped::OnGround)));
                 }
                 let draped = layer.terrain().drapes().then(|| match layer.surface_light(paint_parameters) {
                     Some(light) => Draped::Lit(light),
