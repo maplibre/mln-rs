@@ -21,6 +21,12 @@ use crate::{PLANAR_HEIGHT_METERS, PLANAR_WIDTH_METERS};
 
 const BUILDINGS_LAYER: &str = "gallery-buildings";
 
+/// The deepest zoom with tiles of the pavilions. Its tiles are 12.5 m wide,
+/// and a tile holds a polygon whole that is under two tiles across: every
+/// pavilion, the widest being 20 m. A deeper tile would hold only a part of
+/// a pavilion, and the roof over a part isn't the roof over the whole.
+const BUILDINGS_MAX_ZOOM: u8 = 4;
+
 /// Ambient occlusion's wall and ground intensity while the switch is on.
 const AMBIENT_OCCLUSION_INTENSITY: f64 = 0.3;
 
@@ -450,7 +456,11 @@ impl RoofGalleryProbe {
                 },
                 "grid-minor": { "type": "geojson", "data": { "type": "FeatureCollection", "features": minor_grid } },
                 "grid-major": { "type": "geojson", "data": { "type": "FeatureCollection", "features": major_grid } },
-                "buildings": { "type": "geojson", "data": { "type": "FeatureCollection", "features": building_features } },
+                "buildings": {
+                    "type": "geojson",
+                    "maxzoom": BUILDINGS_MAX_ZOOM,
+                    "data": { "type": "FeatureCollection", "features": building_features }
+                },
                 "labels": { "type": "geojson", "data": { "type": "FeatureCollection", "features": label_features } }
             },
             "layers": [

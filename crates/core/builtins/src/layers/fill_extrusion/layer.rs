@@ -994,6 +994,8 @@ impl Layer for RenderFillExtrusionLayer {
             PropertyValue::Expression(direction) => direction.evaluate(&layout_context, NO_NUMBER),
         };
         let roof = RoofStyle { shape, direction, world: region.view.world() };
+        let whole = roof.footprints(feature);
+        let geometry = whole.as_deref().unwrap_or(geometry);
         super::query::hit(region, geometry, &super::query::Extrusion { base, height, roof, roof_height, offset })
     }
 }

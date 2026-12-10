@@ -786,7 +786,7 @@ fn encoded(data: &TileData) -> Option<&[u8]> {
     match data {
         TileData::Mvt(tile) => Some(tile.bytes().as_slice()),
         TileData::Mlt(tile) => Some(tile.bytes().as_slice()),
-        TileData::Features(_) | TileData::Cut(_) => None,
+        TileData::Features(_) | TileData::Parts(_) | TileData::Cut(_) => None,
     }
 }
 

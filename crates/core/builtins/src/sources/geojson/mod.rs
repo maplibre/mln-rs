@@ -27,7 +27,7 @@ use mln_engine::source::{
     Respond, SourceType, Supply, TileNecessity, WorldCopy,
 };
 use mln_engine::storage::Data;
-use mln_engine::tile::TileData;
+use mln_engine::tile::{FeatureParts, TileData};
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::{
@@ -116,8 +116,8 @@ impl SourceType for GeoJsonSource {
 
 /// The features of tile `id`. A tile past the maximum zoom or the last row
 /// is logged, and empty.
-fn tile_features(index: &tile::TileIndex, id: &CanonicalTileID) -> Arc<TileFeatures> {
-    index.tile(id.z, id.x, id.y).unwrap_or_else(|e| {
+fn tile_features(index: &tile::TileIndex, id: &CanonicalTileID) -> Arc<FeatureParts> {
+    index.parts(id.z, id.x, id.y).unwrap_or_else(|e| {
         tracing::error!(target: GENERAL, tile = %id, error = %e, "Failed to build GeoJSON tile data");
         Arc::default()
     })
@@ -138,7 +138,11 @@ impl std::fmt::Debug for IndexData {
 
 impl GeoJSONData for IndexData {
     fn tile(&self, id: &CanonicalTileID) -> Arc<TileFeatures> {
-        tile_features(&self.index, id)
+        Arc::clone(&tile_features(&self.index, id).features)
+    }
+
+    fn tile_data(&self, id: &CanonicalTileID) -> TileData {
+        TileData::Parts(tile_features(&self.index, id))
     }
 
     fn cuts_on_demand(&self) -> bool {
@@ -276,6 +280,13 @@ pub trait GeoJSONData: Send + Sync {
     /// The features of tile `id`, made on the calling thread. The data may
     /// keep them, and hand them out again.
     fn tile(&self, id: &CanonicalTileID) -> Arc<TileFeatures>;
+
+    /// Tile `id`'s data: its features ([`tile`](Self::tile)), with the
+    /// polygons whole that the data cut the tile through, if it keeps them
+    /// ([`FeatureParts`]).
+    fn tile_data(&self, id: &CanonicalTileID) -> TileData {
+        TileData::Features(self.tile(id))
+    }
 
     /// Whether [`tile`](Self::tile) cuts the tile from the features
     /// as it is asked, work worth taking off the caller's thread, rather
@@ -573,13 +584,13 @@ fn request_tile(
     cuts: Option<&TaskGroup>,
 ) -> Option<TileData> {
     let Some(cuts) = cuts.filter(|_| data.cuts_on_demand()) else {
-        return Some(TileData::Features(data.tile(&id)));
+        return Some(data.tile_data(&id));
     };
     let slot: Arc<Mutex<Answered>> = Arc::default();
     let task_slot = Arc::clone(&slot);
     let data_for_task = Arc::clone(data);
     cuts.spawn(move || {
-        let data = TileData::Features(data_for_task.tile(&id));
+        let data = data_for_task.tile_data(&id);
         let mut slot = task_slot.lock();
         if matches!(*slot, Answered::Later) {
             drop(slot);

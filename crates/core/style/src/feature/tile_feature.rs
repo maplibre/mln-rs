@@ -113,6 +113,18 @@ pub trait GeometryTileFeature {
     fn geometries(&self) -> Result<Cow<'_, GeometryCollection>, Error> {
         Ok(Cow::Borrowed(&EMPTY_GEOMETRIES))
     }
+
+    /// A polygon feature's geometries with each polygon whole, in the
+    /// tile's units and past the tile's buffer, where the tile was cut
+    /// through it from a larger area: what a layout lays out over a whole
+    /// polygon, such as a roof, then comes out the same in each tile that
+    /// holds a part of it. A polygon too large for a tile's coordinates is
+    /// the tile's part of it, as in [`geometries`](Self::geometries).
+    /// `None` by default: for a feature of another type, and for a tile
+    /// that holds its features as its source gave them.
+    fn whole_polygons(&self) -> Option<Cow<'_, GeometryCollection>> {
+        None
+    }
 }
 
 #[cfg(test)]

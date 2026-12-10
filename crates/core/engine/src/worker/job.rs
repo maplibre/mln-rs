@@ -36,7 +36,7 @@ use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::layer::tile_layout::{Dependencies, Discovered, LayoutInput, LayoutParams, Resolved, build, discover};
 use crate::text::glyph::FontFaces;
 use crate::tile::dem_data::DEMData;
-use crate::tile::{OverscaledTileID, TileData, TileLayers};
+use crate::tile::{GeoJsonFeature, OverscaledTileID, TileData, TileLayers};
 use crate::tile_store::contents::LayoutResult;
 use crate::tile_store::raster::RasterImage;
 use crate::worker::worker_codec::fields::{SharedAvailableImages, SharedSourceStyle};
@@ -622,13 +622,11 @@ fn data_bytes(data: &TileData) -> usize {
     match data {
         TileData::Mvt(tile) => tile.bytes().len(),
         TileData::Mlt(tile) => tile.bytes().len(),
-        TileData::Features(features) => features
-            .iter()
-            .map(|feature| {
-                let coordinates = feature.geometry.as_ref().map_or(0, coordinate_count);
-                size_of_val(feature) + coordinates * 4 + feature.properties.len() * 64
-            })
-            .sum(),
+        TileData::Features(features) => features_bytes(features),
+        TileData::Parts(parts) => {
+            let whole = parts.whole_polygons.iter().map(|whole| polygon_coordinate_count(&whole.polygon) * 4);
+            features_bytes(&parts.features) + whole.sum::<usize>()
+        }
         // The ancestor stays while the map side holds it, whatever the
         // cache keeps: a cut tile's own data is about its share of it.
         TileData::Cut(data) => {
@@ -637,11 +635,22 @@ fn data_bytes(data: &TileData) -> usize {
     }
 }
 
+/// About how many bytes `features` take: their structs and coordinates.
+fn features_bytes(features: &[GeoJsonFeature]) -> usize {
+    let bytes = |feature: &GeoJsonFeature| {
+        let coordinates = feature.geometry.as_ref().map_or(0, coordinate_count);
+        size_of_val(feature) + coordinates * 4 + feature.properties.len() * 64
+    };
+    features.iter().map(bytes).sum()
+}
+
+fn polygon_coordinate_count(polygon: &geo_types::Polygon<i16>) -> usize {
+    polygon.exterior().0.len() + polygon.interiors().iter().map(|ring| ring.0.len()).sum::<usize>()
+}
+
 fn coordinate_count(geometry: &geo_types::Geometry<i16>) -> usize {
     use geo_types::Geometry;
-    let polygon = |polygon: &geo_types::Polygon<i16>| {
-        polygon.exterior().0.len() + polygon.interiors().iter().map(|ring| ring.0.len()).sum::<usize>()
-    };
+    let polygon = polygon_coordinate_count;
     match geometry {
         Geometry::Point(_) => 1,
         Geometry::Line(_) => 2,

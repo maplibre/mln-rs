@@ -9,8 +9,11 @@
 //! with a vertex wherever their top bends.
 //!
 //! The roof is worked out from the polygon's own corner, so that the tiles
-//! that hold copies of a polygon build the same roof for it. A polygon that
-//! its tile clipped gets the roof of the part the tile has.
+//! that hold copies of a polygon build the same roof for it. Where a tile
+//! holds only a part of a polygon, the roof is that of the whole polygon if
+//! the tile holds that beside the part
+//! ([`whole_polygons`](mln_style::feature::GeometryTileFeature::whole_polygons)),
+//! and else that of the part.
 
 mod frame;
 mod planes;

@@ -1,6 +1,7 @@
 // The vertices and indices are `GeometryVec`s, which a worker fills and the
 // bucket's upload moves into the context's stores, which its draws read.
 
+use std::borrow::Cow;
 use std::f64::consts::PI;
 
 use glam::DVec2;
@@ -120,6 +121,18 @@ impl RoofStyle<'_> {
     /// A flat roof.
     pub(crate) const FLAT: RoofStyle<'static> =
         RoofStyle { shape: FillExtrusionRoofShapeType::Flat, direction: NO_NUMBER, world: &mln_style::crs::MERCATOR };
+
+    /// The polygons that the roofs of `feature` are laid out over, in place
+    /// of the tile's parts of them: whole, if the roofs aren't flat and the
+    /// tile holds them so. Each tile that holds a part of a polygon then
+    /// lays out the same roof over it, and draws all of its extrusion. A
+    /// flat roof is the same over each part.
+    pub(crate) fn footprints<'f>(&self, feature: &'f dyn GeometryTileFeature) -> Option<Cow<'f, GeometryCollection>> {
+        if self.shape == FillExtrusionRoofShapeType::Flat {
+            return None;
+        }
+        feature.whole_polygons()
+    }
 
     /// The roof over `polygon`, an outer ring and its holes whose centroid
     /// is `centroid`, in the tile `canonical`, built in `tessellator`'s
@@ -742,7 +755,8 @@ impl PatternLayoutSpec for FillExtrusionLayoutSpec {
     ) {
         let first = bucket.vertices.len();
         let roof = bucket.roof_style(cx, feature);
-        bucket.add_geometry(geometry, cx.canonical(), &roof, tessellator);
+        let whole = roof.footprints(feature);
+        bucket.add_geometry(whole.as_deref().unwrap_or(geometry), cx.canonical(), &roof, tessellator);
         let length = bucket.vertices.len();
         cx.populate(&mut bucket.paint_property_binders, index, feature, length, None, Some(patterns));
         let by_elevation = bucket.paint_property_binders.values().any(|b| b.fill_extrusion_color.elevation().is_some());

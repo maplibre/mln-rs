@@ -3,6 +3,7 @@
 
 use approx::assert_abs_diff_eq;
 use geo_types::{Coord, Geometry, LineString, MultiPoint, Point};
+use mln_engine::tile::{FeatureParts, WholePolygon};
 use mln_style::feature::{Feature, Value};
 
 use super::mercator::project_features;
@@ -142,6 +143,72 @@ fn a_world_without_wrap_has_no_tile_beside_it_and_copies_nothing_across_the_anti
     let index = TileIndex::new(&point, Options { wrap: false, ..Options::default() });
     assert!(index.tile(1, 0, 1).unwrap().is_empty());
     assert_eq!(index.tile(1, 1, 1).unwrap().len(), 1);
+}
+
+/// The least and greatest x and y of `polygon`.
+fn bounds(polygon: &geo_types::Polygon<i16>) -> [i16; 4] {
+    let ring = &polygon.exterior().0;
+    let (xs, ys) = (ring.iter().map(|p| p.x), ring.iter().map(|p| p.y));
+    [xs.clone().min().unwrap(), ys.clone().min().unwrap(), xs.max().unwrap(), ys.max().unwrap()]
+}
+
+/// The bounds of the one polygon that `tile` has.
+#[track_caller]
+fn part_bounds(tile: &FeatureParts) -> [i16; 4] {
+    let [Feature { geometry: Some(Geometry::Polygon(polygon)), .. }] = &tile.features[..] else { panic!("{tile:?}") };
+    bounds(polygon)
+}
+
+/// A rectangle in the world square, from `x1` to `x2`, a fifth of a tile
+/// of zoom 2 high, in the tiles at y = 1 there.
+fn rectangle(x1: f64, x2: f64) -> Vec<Feature<f64>> {
+    vec![Feature::new(geo_types::Rect::new((x1, 0.30), (x2, 0.35)).to_polygon())]
+}
+
+#[test]
+fn a_tile_holds_a_polygon_under_two_tiles_across_whole_beside_its_part_of_it() {
+    // 1.4 tiles of zoom 2 across, from the tile at x = 0 to the one at
+    // x = 2.
+    let index = TileIndex::new(&rectangle(0.20, 0.55), Options::default());
+    for (x, part, whole) in [
+        (0, [3277, 819, 4160, 1638], [3277, 819, 9011, 1638]),
+        (1, [-64, 819, 4160, 1638], [-819, 819, 4915, 1638]),
+        (2, [-64, 819, 819, 1638], [-4915, 819, 819, 1638]),
+    ] {
+        let tile = index.parts(2, x, 1).unwrap();
+        let [WholePolygon { feature: 0, part: 0, polygon }] = &tile.whole_polygons[..] else { panic!("{tile:?}") };
+        assert_eq!(part_bounds(&tile), part, "the part in the tile at x = {x}");
+        assert_eq!(bounds(polygon), whole, "the whole in the tile at x = {x}");
+    }
+}
+
+#[test]
+fn a_tile_holds_no_polygon_whole_that_it_holds_all_of_or_that_is_two_tiles_across() {
+    // 2.2 tiles of zoom 2 across, which a tile there holds its part of,
+    // and 1.1 tiles of zoom 1.
+    let index = TileIndex::new(&rectangle(0.20, 0.75), Options::default());
+    let tile = index.parts(2, 1, 1).unwrap();
+    assert_eq!(part_bounds(&tile), [-64, 819, 4160, 1638]);
+    assert!(tile.whole_polygons.is_empty(), "{tile:?}");
+    let tile = index.parts(1, 0, 0).unwrap();
+    assert_eq!(bounds(&tile.whole_polygons[0].polygon), [1638, 2458, 6144, 2867]);
+
+    // Within the one tile of zoom 0.
+    let tile = index.parts(0, 0, 0).unwrap();
+    assert!(tile.whole_polygons.is_empty(), "{tile:?}");
+}
+
+#[test]
+fn a_tile_holds_no_polygon_whole_that_has_more_points_than_a_buildings_footprint() {
+    // As wide as the rectangle that tiles hold whole, with 2000 points
+    // along its top.
+    let top = (0..2000).map(|i| (0.20 + 0.35 * f64::from(i) / 1999.0, 0.30));
+    let ring: Vec<(f64, f64)> = top.chain([(0.55, 0.35), (0.20, 0.35), (0.20, 0.30)]).collect();
+    let polygon = geo_types::Polygon::new(ring.into(), Vec::new());
+    let index = TileIndex::new(&[Feature::new(polygon)], Options::default());
+    let tile = index.parts(2, 1, 1).unwrap();
+    assert_eq!(part_bounds(&tile), [-64, 819, 4160, 1638]);
+    assert!(tile.whole_polygons.is_empty(), "{:?}", tile.whole_polygons);
 }
 
 #[test]

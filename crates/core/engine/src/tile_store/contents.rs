@@ -586,7 +586,7 @@ impl GeometryContents {
         let Some(data) = self.result.feature_index.data() else {
             return Ok(());
         };
-        if matches!(data, TileData::Features(_)) {
+        if matches!(data, TileData::Features(_) | TileData::Parts(_)) {
             // Ignore the source layer: there is only one.
             if let Some(layer) = data.layer("")? {
                 query_layer_source_features(&layer, result, options, global_state, id, world)?;
