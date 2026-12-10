@@ -65,18 +65,18 @@ interface PreviewEntry {
   map: WebMap;
   show: ImageBitmapRenderingContext | null;
   canvas: OffscreenCanvas;
-  camera: Camera;
   shownCamera: Camera;
-  visible: boolean;
 }
 
-const maps = new Map<string, PreviewEntry>();
-// Per-attachment generation tokens so an async WebMap.create() that resolves
-// after remove (or after a rapid remove+re-add) frees itself cleanly.
-let nextToken = 0;
-const activeToken = new Map<string, number>();
-const pendingCamera = new Map<string, Camera>();
-const pendingVisibility = new Map<string, boolean>();
+interface PreviewSlot {
+  camera: Camera;
+  visible: boolean;
+  entry?: PreviewEntry;
+}
+
+// Single source of truth per preview id; slot identity distinguishes rapid
+// remove + re-add while an async WebMap.create() is still in flight.
+const slots = new Map<string, PreviewSlot>();
 
 // With WebGL2, the canvas that every map draws into.
 const shared = webgl2 ? new OffscreenCanvas(1, 1) : null;
@@ -94,8 +94,9 @@ function fit(canvas: OffscreenCanvas) {
 const sameCamera = (a: Camera, b: Camera) =>
   a.every((value, i) => value === b[i]);
 
-let createPreview: ((preview: Preview, token: number) => Promise<void>) | null =
-  null;
+let createPreview:
+  | ((preview: Preview, slot: PreviewSlot) => Promise<void>)
+  | null = null;
 // Messages arriving before wasm initialization completes.
 let early: ToPreviews[] | null = [];
 
@@ -109,15 +110,13 @@ onmessage = ({ data }: MessageEvent<ToPreviews>) => {
   }
 };
 
-function removeEntry(id: string) {
-  activeToken.delete(id);
-  pendingCamera.delete(id);
-  pendingVisibility.delete(id);
-  const existing = maps.get(id);
-  if (existing) {
-    maps.delete(id);
+function removeSlot(id: string) {
+  const existing = slots.get(id);
+  if (!existing) return;
+  slots.delete(id);
+  if (existing.entry) {
     try {
-      existing.map.free();
+      existing.entry.map.free();
     } catch {
       // Ignore double-free or trapped instance teardown.
     }
@@ -128,54 +127,48 @@ function handle(data: ToPreviews) {
   switch (data.type) {
     case "add": {
       const { preview } = data;
-      removeEntry(preview.id);
-      const token = ++nextToken;
-      activeToken.set(preview.id, token);
+      removeSlot(preview.id);
+      const slot: PreviewSlot = { camera: preview.camera, visible: true };
+      slots.set(preview.id, slot);
       if (createPreview) {
-        void createPreview(preview, token).catch(fatal);
+        void createPreview(preview, slot).catch(fatal);
       }
       break;
     }
     case "remove":
-      removeEntry(data.id);
+      removeSlot(data.id);
       break;
     case "visibility": {
-      const entry = maps.get(data.id);
-      if (entry) {
-        entry.visible = data.visible;
-      } else if (activeToken.has(data.id)) {
-        pendingVisibility.set(data.id, data.visible);
-      }
+      const slot = slots.get(data.id);
+      if (slot) slot.visible = data.visible;
       break;
     }
     case "cameras":
       for (const [id, camera] of Object.entries(data.cameras)) {
-        const entry = maps.get(id);
-        if (entry) {
-          entry.camera = camera;
-        } else if (activeToken.has(id)) {
-          pendingCamera.set(id, camera);
-        }
+        const slot = slots.get(id);
+        if (slot) slot.camera = camera;
       }
       break;
     case "projection":
       currentProjection = data.projection;
-      for (const { map } of maps.values()) {
-        map.set_projection(data.projection ?? undefined);
+      for (const slot of slots.values()) {
+        slot.entry?.map.set_projection(data.projection ?? undefined);
       }
       break;
     case "resize":
       size = [data.width, data.height];
-      for (const entry of maps.values()) {
-        if (entry.show) fit(entry.canvas);
-        entry.map.resize(data.width, data.height);
+      for (const slot of slots.values()) {
+        if (!slot.entry) continue;
+        if (slot.entry.show) fit(slot.entry.canvas);
+        slot.entry.map.resize(data.width, data.height);
       }
       break;
     case "pixelRatio":
       ratio = data.ratio;
-      for (const entry of maps.values()) {
-        if (entry.show) fit(entry.canvas);
-        entry.map.set_pixel_ratio(data.ratio);
+      for (const slot of slots.values()) {
+        if (!slot.entry) continue;
+        if (slot.entry.show) fit(slot.entry.canvas);
+        slot.entry.map.set_pixel_ratio(data.ratio);
       }
       break;
     case "start":
@@ -221,7 +214,7 @@ async function run(start: StartPreviews) {
   fallbackFontFaces = start.fallbackFontFaces;
   localIdeographs = start.localIdeographs;
 
-  createPreview = async (preview: Preview, token: number) => {
+  createPreview = async (preview: Preview, slot: PreviewSlot) => {
     const { id, canvas, style, terrain } = preview;
     const show = shared ? canvas.getContext("bitmaprenderer") : null;
     if (show) fit(canvas);
@@ -238,12 +231,12 @@ async function run(start: StartPreviews) {
         localIdeographs,
       );
     } catch (error) {
-      if (stopped || activeToken.get(id) !== token) return;
-      activeToken.delete(id);
+      if (stopped || slots.get(id) !== slot) return;
+      slots.delete(id);
       throw error;
     }
 
-    if (stopped || activeToken.get(id) !== token) {
+    if (stopped || slots.get(id) !== slot) {
       try {
         map.free();
       } catch {
@@ -252,26 +245,19 @@ async function run(start: StartPreviews) {
       return;
     }
 
-    const camera = pendingCamera.get(id) ?? preview.camera;
-    pendingCamera.delete(id);
-    const visible = pendingVisibility.get(id) ?? true;
-    pendingVisibility.delete(id);
-
     guard(() => {
       const terrainJson =
         terrain === undefined ? undefined : JSON.stringify(terrain);
       if ("url" in style) map.set_style_url(style.url, terrainJson);
       else map.set_style_json(style.json, terrainJson);
       map.set_projection(currentProjection ?? undefined);
-      map.jump_to(...camera);
-      maps.set(id, {
+      map.jump_to(...slot.camera);
+      slot.entry = {
         map,
         show,
         canvas,
-        camera,
-        shownCamera: camera,
-        visible,
-      });
+        shownCamera: slot.camera,
+      };
     });
   };
 
@@ -279,11 +265,12 @@ async function run(start: StartPreviews) {
   function frame() {
     guard(() => {
       const now = performance.now();
-      for (const entry of maps.values()) {
-        if (!entry.visible) continue;
-        if (!sameCamera(entry.camera, entry.shownCamera)) {
-          entry.map.jump_to(...entry.camera);
-          entry.shownCamera = entry.camera;
+      for (const slot of slots.values()) {
+        const entry = slot.entry;
+        if (!entry || !slot.visible) continue;
+        if (!sameCamera(slot.camera, entry.shownCamera)) {
+          entry.map.jump_to(...slot.camera);
+          entry.shownCamera = slot.camera;
         }
         if (entry.map.frame(now) && shared && entry.show) {
           entry.show.transferFromImageBitmap(shared.transferToImageBitmap());

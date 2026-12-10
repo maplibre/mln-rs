@@ -173,36 +173,19 @@ export function parseUrl(search: string, hash: string): ParsedUrl {
   const lodRaw = params.get("lod");
   const zoomToleranceRaw = parseFiniteNumber(params, "zoom-tolerance");
   const zoomShiftRaw = parseFiniteNumber(params, "zoom-shift");
+  const zoomShift = zoomShiftRaw !== undefined ? clamp(zoomShiftRaw, -3, 3) : 0;
 
   let lod: UrlLodState;
   if (lodRaw !== null && isLodPreset(lodRaw)) {
-    lod = {
-      preset: lodRaw,
-      zoomTolerance: null,
-      zoomShift: zoomShiftRaw !== undefined ? clamp(zoomShiftRaw, -3, 3) : 0,
-    };
+    lod = { preset: lodRaw, zoomTolerance: null, zoomShift };
   } else if (zoomToleranceRaw !== undefined) {
     const clamped = clamp(zoomToleranceRaw, 0, 8);
     lod =
       Math.abs(clamped - DEFAULT_ZOOM_TOLERANCE) < 0.01
-        ? {
-            preset: "default",
-            zoomTolerance: null,
-            zoomShift:
-              zoomShiftRaw !== undefined ? clamp(zoomShiftRaw, -3, 3) : 0,
-          }
-        : {
-            preset: null,
-            zoomTolerance: clamped,
-            zoomShift:
-              zoomShiftRaw !== undefined ? clamp(zoomShiftRaw, -3, 3) : 0,
-          };
+        ? { preset: "default", zoomTolerance: null, zoomShift }
+        : { preset: null, zoomTolerance: clamped, zoomShift };
   } else {
-    lod = {
-      preset: "default",
-      zoomTolerance: null,
-      zoomShift: zoomShiftRaw !== undefined ? clamp(zoomShiftRaw, -3, 3) : 0,
-    };
+    lod = { preset: "default", zoomTolerance: null, zoomShift };
   }
 
   const rollRaw = parseFiniteNumber(params, "roll");
@@ -416,6 +399,15 @@ export class UrlStateController {
     }, 300);
   }
 
+  private buildUrl(hash: string): URL {
+    return applyViewStateToUrl(
+      new URL(location.href),
+      this.view,
+      this.defaultStyleKey,
+      hash,
+    );
+  }
+
   /** Flushes any pending camera hash and current query state immediately. */
   flush() {
     if (this.cameraTimer !== null) {
@@ -426,12 +418,7 @@ export class UrlStateController {
       ? hashFromCamera(this.latestCamera)
       : this.writtenHash;
     this.writtenHash = nextHash;
-    const url = applyViewStateToUrl(
-      new URL(location.href),
-      this.view,
-      this.defaultStyleKey,
-      nextHash,
-    );
+    const url = this.buildUrl(nextHash);
     if (url.href !== location.href) {
       history.replaceState(history.state, "", url);
     }
@@ -451,13 +438,7 @@ export class UrlStateController {
 
   /** Builds a full URL for hard reloads (e.g. backend switch or drape cap). */
   buildReloadUrl(mutate?: (url: URL) => void): URL {
-    const nextHash = hashFromCamera(this.latestCamera);
-    const url = applyViewStateToUrl(
-      new URL(location.href),
-      this.view,
-      this.defaultStyleKey,
-      nextHash,
-    );
+    const url = this.buildUrl(hashFromCamera(this.latestCamera));
     mutate?.(url);
     return url;
   }

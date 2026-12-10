@@ -456,7 +456,9 @@ async function run({
   clockMap = map;
   map.set_wake(requestFrame);
   let publishedLabRev = -1n;
+  let syncingLab = false;
   const syncLab = () => {
+    if (!syncingLab) return;
     const effectsJson = map.lab_take_host_effects_json();
     if (effectsJson !== undefined) {
       const effects = JSON.parse(effectsJson) as WebLabHostEffect[];
@@ -521,7 +523,6 @@ async function run({
     post({ type: "canvasSize", width, height, ratio: map.scale_factor() });
   };
   reportCanvasSize();
-  syncLab();
 
   if (panic) {
     if (!panic_for_check) {
@@ -845,6 +846,8 @@ async function run({
       }
     });
   for (const data of early.splice(0)) handle(data);
+  syncingLab = true;
+  guard(syncLab);
   return handle;
 }
 

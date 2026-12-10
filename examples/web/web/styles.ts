@@ -139,21 +139,29 @@ export function sameStyle(a: Style, b: Style): boolean {
 }
 
 /**
- * Resolves a custom URL into a `Style` (matching a catalog entry or saved
- * style when known), returning `null` if the input is not a valid http(s) URL.
+ * Resolves a user-entered URL or catalog key from the style picker form.
+ * Requires an explicit `http(s)://` scheme or path prefix (`/`, `./`, `../`)
+ * so typos aren't silently resolved as relative URLs.
  */
 export function customStyleFor(
   input: string,
   savedStyles: readonly SavedStyle[] = [],
   baseHref?: string,
-  allowBareRelative = false,
 ): Style | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
   const knownByKey = STYLES.find((style) => style.key === trimmed);
   if (knownByKey) return knownByKey;
+  if (!/^(https?:\/\/|\/|\.\.?\/)/i.test(trimmed)) return null;
+  return resolveStyleUrl(trimmed, savedStyles, baseHref);
+}
 
-  const normalized = normalizeStyleUrl(trimmed, baseHref, allowBareRelative);
+function resolveStyleUrl(
+  input: string,
+  savedStyles: readonly SavedStyle[],
+  baseHref?: string,
+): Style | null {
+  const normalized = normalizeStyleUrl(input, baseHref);
   if (!normalized) return null;
 
   const knownByUrl = STYLES.find(
@@ -181,6 +189,10 @@ export function styleFor(
   savedStyles: readonly SavedStyle[] = [],
 ): Style {
   if (param === null) return DEFAULT_STYLE;
+  const trimmed = param.trim();
+  if (!trimmed) return DEFAULT_STYLE;
+  const knownByKey = STYLES.find((style) => style.key === trimmed);
+  if (knownByKey) return knownByKey;
   const baseHref = typeof location !== "undefined" ? location.href : undefined;
-  return customStyleFor(param, savedStyles, baseHref, true) ?? DEFAULT_STYLE;
+  return resolveStyleUrl(trimmed, savedStyles, baseHref) ?? DEFAULT_STYLE;
 }

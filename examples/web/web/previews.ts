@@ -1,7 +1,7 @@
 // Live Web Worker map previews for the Styles tab. Starts when the Styles tab
-// mounts, attaches individual style cards lazily as they enter the viewport,
-// pauses off-screen cards, and terminates immediately on unmount so closed tabs
-// hold zero GPU or worker memory.
+// mounts, attaches visible style cards lazily via IntersectionObserver, pauses
+// off-screen cards, and terminates immediately on unmount so closed tabs hold
+// zero GPU or worker memory.
 
 import type {
   Backend,
@@ -59,8 +59,7 @@ function previewCameraFor(
     mapSize[1] / Math.max(1, height),
     1,
   );
-  const id = styleId(style);
-  const own = id === currentStyleId ? undefined : style.camera;
+  const own = styleId(style) === currentStyleId ? undefined : style.camera;
   const [centerLat, centerLon, centerZoom] = own
     ? [own.center[1], own.center[0], own.zoom]
     : [lat, lon, zoom];
@@ -73,26 +72,18 @@ function previewCameraFor(
   ];
 }
 
-interface AttachedPreview {
-  style: Style;
-  visible: boolean;
-  sent: boolean;
-  pendingCanvas?: HTMLCanvasElement;
-}
-
 export function startPreviewSession(
   options: PreviewSessionOptions,
 ): PreviewSession {
   const { backend, width, height } = options;
   let stopped = false;
-  let started = false;
   let ratio = options.ratio;
   let camera = options.camera;
   let currentStyleId = options.currentStyleId;
   let mapSize = options.mapSize;
   let projection = options.projection;
 
-  const attached = new Map<string, AttachedPreview>();
+  const attached = new Map<string, { style: Style; visible: boolean }>();
   const transferred = new WeakSet<HTMLCanvasElement>();
 
   const worker =
@@ -120,37 +111,8 @@ export function startPreviewSession(
     for (const tw of tileWorkers) tw.terminate();
   };
 
-  const sendAdd = (id: string, entry: AttachedPreview) => {
-    const canvas = entry.pendingCanvas;
-    if (!canvas || transferred.has(canvas)) return;
-    transferred.add(canvas);
-    entry.pendingCanvas = undefined;
-    entry.sent = true;
-    const offscreen = canvas.transferControlToOffscreen();
-    post(
-      {
-        type: "add",
-        preview: {
-          id,
-          canvas: offscreen,
-          style: entry.style.source,
-          terrain: entry.style.terrain,
-          camera: previewCameraFor(
-            entry.style,
-            camera,
-            currentStyleId,
-            mapSize,
-            width,
-            height,
-          ),
-        },
-      },
-      [offscreen],
-    );
-    if (!entry.visible) {
-      post({ type: "visibility", id, visible: false });
-    }
-  };
+  const cameraFor = (style: Style) =>
+    previewCameraFor(style, camera, currentStyleId, mapSize, width, height);
 
   worker.onmessage = ({ data }: MessageEvent<FromPreviews>) => {
     console.error(`style previews stopped: ${data.message}`);
@@ -175,10 +137,6 @@ export function startPreviewSession(
         },
         controls,
       );
-      started = true;
-      for (const [id, entry] of attached) {
-        if (!entry.sent) sendAdd(id, entry);
-      }
     },
     () => {},
   );
@@ -188,74 +146,54 @@ export function startPreviewSession(
       if (stopped) return;
       const id = styleId(style);
       if (attached.has(id) || transferred.has(canvas)) return;
-      const entry: AttachedPreview = {
-        style,
-        visible: true,
-        sent: false,
-        pendingCanvas: canvas,
-      };
-      attached.set(id, entry);
-      if (started) sendAdd(id, entry);
+      transferred.add(canvas);
+      attached.set(id, { style, visible: true });
+      const offscreen = canvas.transferControlToOffscreen();
+      post(
+        {
+          type: "add",
+          preview: {
+            id,
+            canvas: offscreen,
+            style: style.source,
+            terrain: style.terrain,
+            camera: cameraFor(style),
+          },
+        },
+        [offscreen],
+      );
     },
     setVisible(id, visible) {
       const entry = attached.get(id);
       if (!entry || entry.visible === visible) return;
       entry.visible = visible;
-      if (started && entry.sent) {
-        post({ type: "visibility", id, visible });
-        if (visible) {
-          post({
-            type: "cameras",
-            cameras: {
-              [id]: previewCameraFor(
-                entry.style,
-                camera,
-                currentStyleId,
-                mapSize,
-                width,
-                height,
-              ),
-            },
-          });
-        }
+      post({ type: "visibility", id, visible });
+      if (visible) {
+        post({ type: "cameras", cameras: { [id]: cameraFor(entry.style) } });
       }
     },
     detach(id) {
-      const entry = attached.get(id);
-      if (!entry) return;
-      attached.delete(id);
-      if (started && entry.sent) {
-        post({ type: "remove", id });
-      }
+      if (!attached.delete(id)) return;
+      post({ type: "remove", id });
     },
     setCamera(nextCamera, nextStyleId, nextMapSize) {
       camera = nextCamera;
       currentStyleId = nextStyleId;
       mapSize = nextMapSize;
-      if (!started || attached.size === 0) return;
+      if (attached.size === 0) return;
       const cameras: Record<string, Camera> = {};
       for (const [id, entry] of attached) {
-        if (!entry.sent) continue;
-        cameras[id] = previewCameraFor(
-          entry.style,
-          camera,
-          currentStyleId,
-          mapSize,
-          width,
-          height,
-        );
+        cameras[id] = cameraFor(entry.style);
       }
-      if (Object.keys(cameras).length > 0) {
-        post({ type: "cameras", cameras });
-      }
+      post({ type: "cameras", cameras });
     },
     setProjection(nextProjection) {
       projection = nextProjection;
-      if (started) post({ type: "projection", projection });
+      post({ type: "projection", projection });
     },
     setRatio(nextRatio) {
       ratio = nextRatio;
-      if (started) post({ type: "pixelRatio", ratio });
+      post({ type: "pixelRatio", ratio });
     },
     stop,
   };

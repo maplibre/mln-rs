@@ -406,7 +406,6 @@ let styleName = "";
 let styleSeq = 0;
 let probeOwnsStyle = false;
 let probeStyleDark: boolean | null = null;
-let labHydrated = false;
 
 const initialShowcaseId = parsedUrl.view.probe;
 
@@ -673,12 +672,10 @@ function setTelemetry(on: boolean) {
 function applyLabSnapshot(snapshot: LabSnapshot) {
   probeOwnsStyle = Boolean(snapshot.active?.owns_style);
   if (!probeOwnsStyle) probeStyleDark = null;
-  if (labHydrated) {
-    urlState.patch({
-      lod: extractLodFromControls(snapshot.lod),
-      tools: snapshot.tools,
-    });
-  }
+  urlState.patch({
+    lod: extractLodFromControls(snapshot.lod),
+    tools: snapshot.tools,
+  });
   bridge.update({ lab: snapshot });
   syncThemeAndStyle();
 }
@@ -1029,21 +1026,5 @@ if (Math.abs(parsedUrl.view.lod.zoomShift) >= 0.01) {
 if (initialShowcaseId) {
   toMap({ type: "labSelectProbe", id: initialShowcaseId });
 }
-// Wait until the worker has processed the queued initial URL commands before
-// mirroring subsequent Lab snapshots back to the URL, and flush the latest
-// applied snapshot once hydration completes.
-void window.mln.nextFrame().then(
-  () => {
-    labHydrated = true;
-    const snapshot = bridge.getSnapshot().lab;
-    if (snapshot) {
-      urlState.patch({
-        lod: extractLodFromControls(snapshot.lod),
-        tools: snapshot.tools,
-      });
-    }
-  },
-  () => {},
-);
 
 createRoot(uiRoot).render(<App bridge={bridge} />);

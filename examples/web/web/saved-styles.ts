@@ -19,28 +19,18 @@ export const SAVED_STYLES_KEY = "mln-saved-styles-v1";
 const MAX_SAVED_STYLES = 50;
 
 /**
- * Normalizes a user-entered or query-provided style URL.
- * Explicit relative paths (`/`, `./`, `../`) resolve against `baseHref`; bare
- * relative paths (e.g. `fixtures/style.json`) resolve only when
- * `allowBareRelative` is true (used for `?style=` links, not the form input).
- * Returns `null` when empty, invalid, or not `http:` / `https:`.
+ * Resolves and validates an `http:` / `https:` style URL (resolving relative
+ * paths against `baseHref` when provided). Returns `null` when empty, invalid,
+ * or using another scheme.
  */
 export function normalizeStyleUrl(
   input: string,
   baseHref?: string,
-  allowBareRelative = false,
 ): string | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
-  const isExplicitRelative =
-    trimmed.startsWith("/") ||
-    trimmed.startsWith("./") ||
-    trimmed.startsWith("../");
-  if (isExplicitRelative && !baseHref) return null;
-  const useBase =
-    baseHref !== undefined && (isExplicitRelative || allowBareRelative);
   try {
-    const parsed = useBase ? new URL(trimmed, baseHref) : new URL(trimmed);
+    const parsed = baseHref ? new URL(trimmed, baseHref) : new URL(trimmed);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       return null;
     }

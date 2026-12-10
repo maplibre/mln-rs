@@ -36,11 +36,7 @@ test("normalizeStyleUrl validates http(s) URLs and rejects unsafe or empty input
   assert.equal(normalizeStyleUrl("javascript:alert(1)"), null);
   assert.equal(normalizeStyleUrl("not a url"), null);
   assert.equal(
-    normalizeStyleUrl("not-a-valid-url", "https://demo.example/app/"),
-    null,
-  );
-  assert.equal(
-    normalizeStyleUrl("fixtures/style.json", "https://demo.example/app/", true),
+    normalizeStyleUrl("fixtures/style.json", "https://demo.example/app/"),
     "https://demo.example/app/fixtures/style.json",
   );
 });
