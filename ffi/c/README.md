@@ -270,7 +270,11 @@ void on_complete(void* user_data, const mln_completion_result* result) {
 }
 ```
 
-- Pass text as UTF-8 in an `mln_buffer_view`, not as a NUL-terminated string.
+- Pass borrowed text as UTF-8 in an `mln_buffer_view`, not as a NUL-terminated
+  string. Plain value records that callers copy and keep (such as
+  `mln_diagnostic` and `mln_projection_definition`) hold bounded UTF-8 text in
+  inline fixed-size NUL-terminated `char` arrays instead, since borrowed
+  pointers would not outlive the call.
 - A function that keeps an input copies it before it returns.
 - A synchronous function that returns data of a length the caller can't know
   writes it into a buffer the caller passes, and always reports the full length,
