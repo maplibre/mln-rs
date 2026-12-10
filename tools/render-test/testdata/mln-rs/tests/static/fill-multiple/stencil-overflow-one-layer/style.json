@@ -2,14 +2,13 @@
   "version": 8,
   "metadata": {
     "test": {
-      "description": "One half-opaque fill of a polygon over the world, seen at a steep pitch with the tile level of detail off, clips to more than 255 tiles: more than the stencil buffer has values. Each tile's polygon reaches into its neighbors by the source's buffer, so a tile that draws where another's mask is darkens the fill there.",
-      "width": 1536,
-      "height": 1536,
-      "maxPitch": 85,
+      "description": "One half-opaque fill of a polygon over the world, at a pitch of 60 with the tiles' level of detail shifted two zooms up, clips to 328 tiles: more than the stencil buffer has values. Each tile's polygon reaches into its neighbors by the source's buffer, so a tile that draws where another's mask is darkens the fill there.",
+      "width": 1024,
+      "height": 1024,
       "operations": [
         [
-          "setTileLodPitchThreshold",
-          1.5708
+          "setTileLodZoomShift",
+          2
         ]
       ]
     }
@@ -19,7 +18,7 @@
     0
   ],
   "zoom": 6,
-  "pitch": 75,
+  "pitch": 60,
   "sources": {
     "world": {
       "type": "geojson",
