@@ -11,6 +11,7 @@ use crate::storage::FileSource;
 use crate::text::glyph::FontFaces;
 
 /// What a source's update gives its tiles.
+#[derive(Clone)]
 pub(crate) struct TileParameters<'a> {
     pub(crate) pixel_ratio: f32,
     pub(crate) view: &'a View,
@@ -37,4 +38,13 @@ pub(crate) struct TileParameters<'a> {
     /// The terrain's cover while terrain draws, whose elevation ranges cull
     /// the sources' covers.
     pub(crate) terrain: Option<&'a TerrainCover>,
+}
+
+impl<'a> TileParameters<'a> {
+    pub(crate) fn with_view<'b>(&self, view: &'b View) -> TileParameters<'b>
+    where
+        'a: 'b,
+    {
+        TileParameters { view, ..self.clone() }
+    }
 }

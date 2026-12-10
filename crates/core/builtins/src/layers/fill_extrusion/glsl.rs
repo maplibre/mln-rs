@@ -242,7 +242,7 @@ vec2 light_of(vec3 normal, vec3 light, float t, float base, float height) {
     float gradient = 1.0;
     if (normal.z == 0.0) {
         float fMin = mix(0.7, 0.98, 1.0 - props.light_intensity);
-        float factor = clamp((t + base) * pow(height / 150.0, 0.5), fMin, 1.0);
+        float factor = clamp((t + max(base, 0.0)) * sqrt(max(height, 0.0) / 150.0), fMin, 1.0);
         gradient = (1.0 - props.vertical_gradient) + (props.vertical_gradient * factor);
     }
     return vec2(directionalFraction, gradient);
@@ -341,15 +341,15 @@ pub(crate) const FILL_EXTRUSION: GlslSource = GlslSource {
         r"
 void main() {
 #if defined(HAS_UNIFORM_u_base)
-    highp float base = max(props.base, 0.0);
+    highp float base = props.base;
 #else
-    highp float base = max(unpack_mix_float(a_base, MLN_ELEM(drawableVector).base_t), 0.0);
+    highp float base = unpack_mix_float(a_base, MLN_ELEM(drawableVector).base_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_height)
-    highp float height = max(props.height, 0.0);
+    highp float height = max(props.height, base);
 #else
-    highp float height = max(unpack_mix_float(a_height, MLN_ELEM(drawableVector).height_t), 0.0);
+    highp float height = max(unpack_mix_float(a_height, MLN_ELEM(drawableVector).height_t), base);
 #endif
 
 #if defined(HAS_UNIFORM_u_opacity)
@@ -429,15 +429,15 @@ macro_rules! fill_extrusion_wall_main {
     vec2 instanceDecimalsEd = vec2(a_decimals_ed);
 
 #if defined(HAS_UNIFORM_u_base)
-    highp float base = max(props.base, 0.0);
+    highp float base = props.base;
 #else
-    highp float base = max(unpack_mix_float(a_base, MLN_ELEM(drawableVector).base_t), 0.0);
+    highp float base = unpack_mix_float(a_base, MLN_ELEM(drawableVector).base_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_height)
-    highp float height = max(props.height, 0.0);
+    highp float height = max(props.height, base);
 #else
-    highp float height = max(unpack_mix_float(a_height, MLN_ELEM(drawableVector).height_t), 0.0);
+    highp float height = max(unpack_mix_float(a_height, MLN_ELEM(drawableVector).height_t), base);
 #endif
 
 #if defined(HAS_UNIFORM_u_opacity)
@@ -482,7 +482,7 @@ macro_rules! fill_extrusion_wall_main {
     // meets a slope.
 #ifdef TERRAIN
     float ele = a_ground_height;
-    float z = t > 0.0 ? top + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);
+    float z = t > 0.0 ? top + ele : base + ele - (base != 0.0 ? 0.0 : 10.0);
 #else
     float ele = 0.0;
     float z = t > 0.0 ? top : base;
@@ -657,15 +657,15 @@ MLN_LOC(4) flat out highp vec4 v_pattern_to;
         r"
 void main() {
 #if defined(HAS_UNIFORM_u_base)
-    highp float base = max(props.base, 0.0);
+    highp float base = props.base;
 #else
-    highp float base = max(unpack_mix_float(a_base, MLN_ELEM(drawableVector).base_t), 0.0);
+    highp float base = unpack_mix_float(a_base, MLN_ELEM(drawableVector).base_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_height)
-    highp float height = max(props.height, 0.0);
+    highp float height = max(props.height, base);
 #else
-    highp float height = max(unpack_mix_float(a_height, MLN_ELEM(drawableVector).height_t), 0.0);
+    highp float height = max(unpack_mix_float(a_height, MLN_ELEM(drawableVector).height_t), base);
 #endif
 
 #if defined(HAS_UNIFORM_u_opacity)
@@ -733,7 +733,7 @@ void main() {
 
     if (normal.z == 0.0) {
         float fMin = mix(0.7, 0.98, 1.0 - props.light_intensity);
-        float factor = clamp((t + base) * pow(height / 150.0, 0.5), fMin, 1.0);
+        float factor = clamp((t + max(base, 0.0)) * sqrt(max(height, 0.0) / 150.0), fMin, 1.0);
         directional *= (1.0 - props.vertical_gradient) + (props.vertical_gradient * factor);
     }
 
@@ -781,15 +781,15 @@ void main() {
     vec2 instanceDecimalsEd = vec2(a_decimals_ed);
 
 #if defined(HAS_UNIFORM_u_base)
-    highp float base = max(props.base, 0.0);
+    highp float base = props.base;
 #else
-    highp float base = max(unpack_mix_float(a_base, MLN_ELEM(drawableVector).base_t), 0.0);
+    highp float base = unpack_mix_float(a_base, MLN_ELEM(drawableVector).base_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_height)
-    highp float height = max(props.height, 0.0);
+    highp float height = max(props.height, base);
 #else
-    highp float height = max(unpack_mix_float(a_height, MLN_ELEM(drawableVector).height_t), 0.0);
+    highp float height = max(unpack_mix_float(a_height, MLN_ELEM(drawableVector).height_t), base);
 #endif
 
 #if defined(HAS_UNIFORM_u_opacity)
@@ -828,7 +828,7 @@ void main() {
     // meets a slope.
 #ifdef TERRAIN
     float ele = a_ground_height;
-    float z = t > 0.0 ? top + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);
+    float z = t > 0.0 ? top + ele : base + ele - (base != 0.0 ? 0.0 : 10.0);
 #else
     float ele = 0.0;
     float z = t > 0.0 ? top : base;
@@ -878,7 +878,7 @@ void main() {
 
     if (normal.z == 0.0) {
         float fMin = mix(0.7, 0.98, 1.0 - props.light_intensity);
-        float factor = clamp((t + base) * pow(height / 150.0, 0.5), fMin, 1.0);
+        float factor = clamp((t + max(base, 0.0)) * sqrt(max(height, 0.0) / 150.0), fMin, 1.0);
         directional *= (1.0 - props.vertical_gradient) + (props.vertical_gradient * factor);
     }
 

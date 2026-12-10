@@ -461,6 +461,20 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
         }
     }
 
+    /// The smallest value the binder evaluated for its data-driven features at
+    /// either zoom stop; `None` for constant binders (whose live value comes
+    /// from the layer's evaluation), value types without statistics, and
+    /// before any feature is added.
+    #[must_use]
+    pub fn data_min(&self) -> Option<f32> {
+        match &self.kind {
+            PaintPropertyBinderKind::Constant { .. } => None,
+            PaintPropertyBinderKind::SourceFunction { .. } | PaintPropertyBinderKind::CompositeFunction { .. } => {
+                self.statistics.min()
+            }
+        }
+    }
+
     /// The factor that interpolates between the vertex's two zoom stops; 0
     /// unless the binder is a composite function.
     pub fn interpolation_factor(&self, current_zoom: f32) -> f32 {

@@ -42,6 +42,12 @@ pub trait Bucket: Clone + Send + Wire + 'static {
     fn max_elevation(&self) -> f32 {
         0.0
     }
+
+    /// How far below the ground, in meters (0 or negative), the bucket's
+    /// lowest data-driven content reaches for `layer_id`.
+    fn min_elevation(&self, _layer_id: &str) -> f32 {
+        0.0
+    }
 }
 
 /// What a bucket names its data to, in its [`upload`](Bucket::upload).
@@ -189,6 +195,9 @@ pub trait ErasedBucket: Any + Send {
     /// [`Bucket::max_elevation`].
     fn max_elevation(&self) -> f32;
 
+    /// [`Bucket::min_elevation`].
+    fn min_elevation(&self, layer_id: &str) -> f32;
+
     /// A copy, for the tile in another world copy.
     fn clone_bucket(&self) -> Box<dyn ErasedBucket>;
 
@@ -220,6 +229,10 @@ impl<B: Bucket> ErasedBucket for Stored<B> {
 
     fn max_elevation(&self) -> f32 {
         self.bucket.max_elevation()
+    }
+
+    fn min_elevation(&self, layer_id: &str) -> f32 {
+        self.bucket.min_elevation(layer_id)
     }
 
     fn clone_bucket(&self) -> Box<dyn ErasedBucket> {

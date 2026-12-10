@@ -1552,19 +1552,34 @@ impl SourceTiles {
             }
         }
 
-        // What a 3D layer draws in a line of sight stands above the ground
-        // between where the line meets the ground and where the view starts
-        // drawing it, at the near plane: the query reaches there. On the
-        // globe, which draws no straight lines of sight to the ground, every
-        // feature of a rendered tile is a candidate.
+        // What a 3D layer draws in a line of sight stands between where the
+        // view starts drawing at the near plane and either ground level or,
+        // when content extends below ground, `min_content_elevation` along the
+        // ray. On the globe, which draws no straight lines of sight to the
+        // ground, every feature of a rendered tile is a candidate.
         if volume {
-            let near_ends: Option<Vec<mln_style::geometry::Point<f64>>> = geometry
-                .iter()
-                .map(|p| view.line_of_sight(&up(p)).map(|(near, _)| mln_style::geometry::Point::new(near.x, near.y)))
-                .collect();
-            match near_ends {
-                Some(near_ends) => query_geometry.extend(near_ends),
-                None => whole_tiles = true,
+            let min_z = view.params().min_content_elevation;
+            let mut endpoints = Vec::with_capacity(geometry.len() * (1 + usize::from(min_z < 0.0)));
+            let mut all_valid = true;
+            for p in geometry {
+                let Some((near, far)) = view.line_of_sight(&up(p)) else {
+                    all_valid = false;
+                    break;
+                };
+                endpoints.push(mln_style::geometry::Point::new(near.x, near.y));
+                if min_z < 0.0 {
+                    let below = if far.z < min_z && near.z != far.z {
+                        near.lerp(far, ((min_z - near.z) / (far.z - near.z)).clamp(0.0, 1.0))
+                    } else {
+                        far
+                    };
+                    endpoints.push(mln_style::geometry::Point::new(below.x, below.y));
+                }
+            }
+            if all_valid {
+                query_geometry.extend(endpoints);
+            } else {
+                whole_tiles = true;
             }
         }
 

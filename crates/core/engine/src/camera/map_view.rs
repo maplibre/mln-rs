@@ -345,6 +345,7 @@ impl MapView {
             fov: mln_style::math::deg2rad(camera.fov),
             center_wrap: WrapMode::Unwrapped,
             terrain_min_elevation: None,
+            min_content_elevation: 0.0,
         };
         Ok(TransformState::from_parts(params, CameraLimits::widest()))
     }

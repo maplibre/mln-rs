@@ -26,7 +26,7 @@ pub(crate) fn terrain_fog(sky: Option<&EvaluatedSky>, view: &View) -> TerrainFog
     TerrainFog {
         fog_color: linear(sky.fog_color.uniform(), opacity),
         horizon_color: linear(sky.horizon_color.uniform(), opacity),
-        depth_range: [view.camera_to_sea_level_distance() as f32, view.far_z() as f32],
+        depth_range: [view.camera_to_sea_level_distance() as f32, view.terrain_far_z() as f32],
         ground_blend: sky.fog_ground_blend.uniform().clamp(0.0, 1.0),
         horizon_blend: sky.horizon_fog_blend.uniform().clamp(0.0, 1.0),
     }

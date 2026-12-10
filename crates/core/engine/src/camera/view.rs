@@ -114,6 +114,9 @@ pub(crate) struct ViewParams {
     /// While terrain draws, the lowest ground near the center, in meters,
     /// exaggerated; the near and far planes then fit raised ground.
     pub(crate) terrain_min_elevation: Option<f64>,
+    /// The lowest content below ground (0 or negative), in meters, used to
+    /// extend the far plane without affecting `near_z`.
+    pub(crate) min_content_elevation: f64,
 }
 
 impl ViewParams {
@@ -138,6 +141,7 @@ impl ViewParams {
             fov: DEFAULT_FOV,
             center_wrap: WrapMode::Unwrapped,
             terrain_min_elevation: None,
+            min_content_elevation: 0.0,
         }
     }
 }
@@ -206,6 +210,20 @@ impl View {
 
     pub(crate) fn params(&self) -> &ViewParams {
         &self.params
+    }
+
+    /// This view with its far plane extended to cover content down to
+    /// `min_content_elevation` meters below ground (0 or lower).
+    #[must_use]
+    pub(crate) fn with_min_content_elevation(&self, min_content_elevation: f64) -> Self {
+        let min_content_elevation =
+            if min_content_elevation.is_finite() { min_content_elevation.min(0.0) } else { 0.0 };
+        if min_content_elevation == self.params.min_content_elevation {
+            return self.clone();
+        }
+        let mut params = self.params.clone();
+        params.min_content_elevation = min_content_elevation;
+        View::new(params)
     }
 
     /// The matrices, from the view's parameters alone.
@@ -750,12 +768,23 @@ impl View {
     /// Mercator's for a view of the same share of the world.
     #[must_use]
     pub(crate) fn far_z(&self) -> f64 {
+        self.far_z_with(self.params.min_content_elevation)
+    }
+
+    /// [`far_z`](Self::far_z) for the terrain surface alone, ignoring any
+    /// below-ground content extension (for fog depth normalization).
+    #[must_use]
+    pub(crate) fn terrain_far_z(&self) -> f64 {
+        self.far_z_with(0.0)
+    }
+
+    fn far_z_with(&self, min_content_elevation: f64) -> f64 {
         let params = &self.params;
         let camera_to_center_distance = self.camera_to_center_distance();
         let pixels_per_meter = 1.0 / self.meters_per_pixel();
 
         // Heights in pixels at the zoom.
-        let ground = params.terrain_min_elevation.unwrap_or(0.0) * pixels_per_meter;
+        let ground = (params.terrain_min_elevation.unwrap_or(0.0) + min_content_elevation.min(0.0)) * pixels_per_meter;
         let center_altitude = self.center_altitude_pixels();
         let limited_pitch = params.pitch.min(max_mercator_horizon_angle());
         let camera_to_sea_level_distance = self.camera_to_sea_level_distance();

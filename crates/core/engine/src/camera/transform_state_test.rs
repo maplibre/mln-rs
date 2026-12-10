@@ -1311,3 +1311,22 @@ fn padding_far_up_the_map_keeps_the_far_plane() {
         assert!(z < 1.0, "{min_elevation:?}: ground {depth} px away is past the far plane at {far}");
     }
 }
+
+#[test]
+fn far_plane_extends_for_negative_content_elevation_preserving_near_and_terrain_fog() {
+    for pitch in [0.0, 60.0] {
+        let state = MapView {
+            camera: Camera { zoom: 16.0, pitch, fov: mln_style::math::rad2deg(DEFAULT_FOV), ..Camera::default() },
+            extent: LogicalExtent::new(Size::new(512, 512), 1.0),
+            viewport: Viewport::default(),
+            projection: ViewProjection::mercator(),
+        }
+        .to_state()
+        .unwrap();
+        let base = state.view();
+        let extended = base.with_min_content_elevation(-30.0);
+        assert_eq!(extended.near_z(), base.near_z());
+        assert_eq!(extended.terrain_far_z(), base.far_z());
+        assert!(extended.far_z() > base.far_z(), "pitch {pitch}: far_z should grow for -30 m");
+    }
+}

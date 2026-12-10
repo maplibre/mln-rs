@@ -936,21 +936,22 @@ fn mercator_tile_cover(
     );
     let whole_zoom = |zoom: f64| if state.round_zoom { zoom.round() } else { zoom.floor() };
 
-    // A tile reaches from its ground to the content standing on it. Where
-    // its ground isn't known, near the horizon it reaches up to the
-    // tallest feature a tile might hold, so a building near the camera is
-    // kept while its roof is on screen.
+    // A tile reaches from its ground (extended down by any below-ground
+    // content) to the content standing on it. Where its ground isn't known,
+    // near the horizon it reaches up to the tallest feature a tile might hold,
+    // so a building near the camera is kept while its roof is on screen.
+    let min_content = transform.params().min_content_elevation.min(0.0);
     let culling_elevation = elevation_for_tile_culling(
         transform.pitch().to_degrees(),
         transform.fov().to_degrees(),
         transform.center_altitude(),
         state.max_content_elevation,
     );
-    let allowance = (f64::min(0.0, culling_elevation), f64::max(0.0, culling_elevation));
+    let allowance = (f64::min(min_content, culling_elevation), f64::max(0.0, culling_elevation));
     let elevations = |tile: CanonicalTileID| {
         ranges
             .and_then(|ranges| ranges.range(tile))
-            .map_or(allowance, |(lowest, highest)| (lowest, highest + state.max_content_elevation))
+            .map_or(allowance, |(lowest, highest)| (lowest + min_content, highest + state.max_content_elevation))
     };
 
     // A tile that touches the view's edge is in it when its content

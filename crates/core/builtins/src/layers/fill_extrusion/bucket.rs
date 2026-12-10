@@ -667,6 +667,17 @@ impl Bucket for FillExtrusionBucket {
         let heights = self.paint_property_binders.values().filter_map(|binders| binders.fill_extrusion_height.max());
         heights.fold(0.0, f32::max)
     }
+
+    /// The lowest data-driven base of `layer_id` in this bucket (0 or
+    /// negative), used to extend the far plane below ground. Because shaders
+    /// clamp `height >= base`, `base` is always the lowest drawn vertex.
+    fn min_elevation(&self, layer_id: &str) -> f32 {
+        self.paint_property_binders
+            .get(layer_id)
+            .and_then(|binders| binders.fill_extrusion_base.data_min())
+            .filter(|&value| value < 0.0)
+            .unwrap_or(0.0)
+    }
 }
 
 /// The pattern layout of fill-extrusion layers, which have no sort key.

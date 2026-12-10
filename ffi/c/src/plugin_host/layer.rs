@@ -320,6 +320,7 @@ impl DynamicLayerInstance for PluginLayerInstance {
             reads_backdrop: out.reads_backdrop,
             blends: out.blends,
             placement,
+            ..Evaluation::NONE
         }
     }
 

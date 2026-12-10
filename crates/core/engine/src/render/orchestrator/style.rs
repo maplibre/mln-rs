@@ -23,6 +23,7 @@ use crate::layer::render_layer::{FrameSourceTiles, LayerUpdateParameters, Render
 use crate::map::MapMode;
 use crate::render::events::Repaint;
 use crate::render::frame::Frame;
+use crate::render::paint_parameters::TransformParameters;
 use crate::render::update_parameters::{HostExpressionEpochs, UpdateParameters};
 use crate::source::render_source::{self, RenderSource, RenderTileParameters, TileOrder};
 use crate::tile_store::tile_parameters::TileParameters;
@@ -121,7 +122,36 @@ impl RenderOrchestrator {
     /// sources', recording the buckets it changes in `changed_buckets`, and
     /// computes their tiles' matrices for the frame. A source that a layer
     /// of the frame draws in [`TileOrder::ByY`] sorts its tiles so.
-    pub(super) fn update_render_tiles(&mut self, frame: &Frame, changed_buckets: &mut ChangedBuckets) {
+    /// Lowest content elevation in meters (0 or negative) across `frame`'s
+    /// visible layers and their active tiles' buckets, used to extend the far
+    /// plane below ground.
+    fn min_content_elevation(&self, frame: &Frame) -> f32 {
+        let mut min = 0.0_f32;
+        for &index in &frame.layers {
+            let layer = &*self.layers[index as usize];
+            let evaluation = layer.base().evaluation;
+            if evaluation.min_elevation < min {
+                min = evaluation.min_elevation;
+            }
+            if evaluation.min_elevation_from_buckets
+                && let Some(source) = layer_source_id(layer).and_then(|id| self.source_tiles(id))
+            {
+                let style = &*layer.base().style;
+                let layer_id = style.base().id.as_str();
+                for contents in source.cover().filter_map(|tile| tile.contents()) {
+                    if let Some(bucket) = contents.bucket(style) {
+                        let elevation = bucket.min_elevation(layer_id);
+                        if elevation < min {
+                            min = elevation;
+                        }
+                    }
+                }
+            }
+        }
+        min
+    }
+
+    pub(super) fn update_render_tiles(&mut self, frame: &mut Frame, changed_buckets: &mut ChangedBuckets) {
         let mut sorted_by_y: SmallVec<[&str; 4]> = SmallVec::new();
         for &index in &frame.layers {
             let layer = &*self.layers[index as usize];
@@ -133,11 +163,25 @@ impl RenderOrchestrator {
             }
         }
 
+        for render_source in self.render_sources.values() {
+            if render_source.is_enabled()
+                && let Some((tiles, _)) = render_source.tiles().and_then(|key| self.tile_store.source_mut(key))
+            {
+                tiles.coalesce_feature_state(changed_buckets);
+            }
+        }
+
+        let min_elevation = self.min_content_elevation(frame);
+        if min_elevation < 0.0 {
+            let tile_projections = std::mem::take(&mut frame.transform.tile_projections);
+            let view = frame.transform.view.with_min_content_elevation(f64::from(min_elevation));
+            frame.transform = TransformParameters::new(&view);
+            frame.transform.tile_projections = tile_projections;
+            self.view = view;
+        }
+
         for (name, render_source) in &mut self.render_sources {
             if render_source.is_enabled() {
-                if let Some((tiles, _)) = render_source.tiles().and_then(|key| self.tile_store.source_mut(key)) {
-                    tiles.coalesce_feature_state(changed_buckets);
-                }
                 render_source.update_render_tiles(
                     &mut self.tile_store,
                     &RenderTileParameters {
@@ -611,6 +655,8 @@ impl RenderOrchestrator {
             };
             let mut source_needs_rendering = false;
             let mut source_needs_relayout = false;
+            let mut source_min_elevation = 0.0_f32;
+            let source_tiles = source.tiles().and_then(|key| self.tile_store.source(key));
             for &index in indexes {
                 let layer = &self.layers[index];
                 let style = &layer.base().style;
@@ -663,17 +709,47 @@ impl RenderOrchestrator {
                     if zoom_fits_layer {
                         source_needs_rendering = true;
                         will_render[index] = true;
+                        let evaluation = layer.base().evaluation;
+                        if evaluation.min_elevation < source_min_elevation {
+                            source_min_elevation = evaluation.min_elevation;
+                        }
+                        if evaluation.min_elevation_from_buckets
+                            && let Some(tiles) = source_tiles
+                        {
+                            let layer_id = style.base().id.as_str();
+                            for contents in tiles.cover().filter_map(|tile| tile.contents()) {
+                                if let Some(bucket) = contents.bucket(&**style) {
+                                    let elevation = bucket.min_elevation(layer_id);
+                                    if elevation < source_min_elevation {
+                                        source_min_elevation = elevation;
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
-            source.update(
-                &mut self.tile_store,
-                style_source.clone(),
-                &self.filtered_layers_for_source,
-                source_needs_rendering,
-                source_needs_relayout,
-                &tile_parameters,
-            );
+            if source_min_elevation < 0.0 {
+                let extended = update_parameters.view.with_min_content_elevation(f64::from(source_min_elevation));
+                let params = tile_parameters.with_view(&extended);
+                source.update(
+                    &mut self.tile_store,
+                    style_source.clone(),
+                    &self.filtered_layers_for_source,
+                    source_needs_rendering,
+                    source_needs_relayout,
+                    &params,
+                );
+            } else {
+                source.update(
+                    &mut self.tile_store,
+                    style_source.clone(),
+                    &self.filtered_layers_for_source,
+                    source_needs_rendering,
+                    source_needs_relayout,
+                    &tile_parameters,
+                );
+            }
             self.filtered_layers_for_source.clear();
         }
         self.layers_by_source = layers_by_source;

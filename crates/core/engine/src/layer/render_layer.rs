@@ -449,6 +449,12 @@ pub struct Evaluation {
     /// Placement parameters for a placing dynamic layer (`None` skips
     /// placement for this frame).
     pub placement: Option<DynamicPlacementParams>,
+    /// The layer's lowest constant or zoom-evaluated elevation in meters (0 or
+    /// negative), used to extend the far plane below ground.
+    pub min_elevation: f32,
+    /// Whether the layer's tile buckets may hold data-driven elevations below
+    /// 0 m (`Bucket::min_elevation`).
+    pub min_elevation_from_buckets: bool,
 }
 
 impl Evaluation {
@@ -465,6 +471,8 @@ impl Evaluation {
         reads_backdrop: false,
         blends: false,
         placement: None,
+        min_elevation: 0.0,
+        min_elevation_from_buckets: false,
     };
     /// The layer draws, translucent.
     pub const TRANSLUCENT: Evaluation = Evaluation { draws: true, drapes_by_zoom: true, ..Evaluation::NONE };

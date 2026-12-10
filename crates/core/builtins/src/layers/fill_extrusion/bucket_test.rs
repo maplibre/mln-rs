@@ -213,6 +213,63 @@ fn a_buckets_elevation_is_its_tallest_extrusions_height(#[case] height: serde_js
     assert_eq!(laid_out.bucket::<FillExtrusionBucket>("extrusion").unwrap().max_elevation(), expected);
 }
 
+/// A bucket's minimum elevation tracks each layer's negative data-driven base
+/// and height, ignoring constants (which are read from live layer evaluation).
+#[test]
+fn a_buckets_min_elevation_tracks_negative_data_driven_values_per_layer() {
+    use std::sync::Arc;
+
+    use mln_engine::bench::TileLayout;
+    use mln_engine::layer::bucket::Bucket as _;
+    use mln_engine::tile::TileData;
+    use mln_style::Style;
+    use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
+
+    let style = serde_json::json!({
+        "version": 8,
+        "sources": {"source": {"type": "vector", "tiles": ["tiles"]}},
+        "layers": [
+            {
+                "id": "ground", "type": "fill-extrusion", "source": "source",
+                "paint": {"fill-extrusion-base": -50, "fill-extrusion-height": 10}
+            },
+            {
+                "id": "underground", "type": "fill-extrusion", "source": "source",
+                "paint": {
+                    "fill-extrusion-base": ["get", "base"],
+                    "fill-extrusion-height": ["get", "height"]
+                }
+            }
+        ],
+    });
+    let registry = crate::registry();
+    let style = Style::from_json(registry.style(), &style.to_string()).expect("the style");
+    let features = [(-10.0, -4.0), (-30.0, -20.0), (0.0, 12.0)]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (base, height))| {
+            let x = 1000 * i as i16;
+            Feature {
+                geometry: Some(geo_types::Geometry::Polygon(geo_types::Polygon::new(
+                    geo_types::LineString::from(vec![(x, 0), (x + 500, 0), (x + 500, 500), (x, 500), (x, 0)]),
+                    vec![],
+                ))),
+                properties: Arc::new(PropertyMap::from_iter([
+                    ("base".to_owned(), Value::Double(base)),
+                    ("height".to_owned(), Value::Double(height)),
+                ])),
+                id: Identifier::Null,
+            }
+        })
+        .collect();
+    let data = TileData::Features(Arc::new(features));
+    let layout = TileLayout::new(&registry, &style, "source", |_| true, (0, 0, 0), &data, |_| None).expect("a layout");
+    let laid_out = layout.run(data).expect("the layout's buckets");
+    let bucket = laid_out.bucket::<FillExtrusionBucket>("underground").unwrap();
+    assert_eq!(bucket.min_elevation("ground"), 0.0);
+    assert_eq!(bucket.min_elevation("underground"), -30.0);
+}
+
 /// A bucket of the polygons `polygons`, each under a roof of `shape`.
 fn roofed(polygons: &[GeometryCollection], shape: FillExtrusionRoofShapeType) -> FillExtrusionBucket {
     let mut bucket = FillExtrusionBucket::new(

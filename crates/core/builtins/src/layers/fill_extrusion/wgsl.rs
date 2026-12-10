@@ -284,7 +284,7 @@ fn light_of(normal: vec3<f32>, light: vec3<f32>, t: f32, baseValue: f32, heightV
     var gradient = 1.0;
     if (normal.z == 0.0) {
         let gradientMin = mix(0.7, 0.98, 1.0 - props.light_intensity);
-        let factor = clamp((t + baseValue) * pow(heightValue / 150.0, 0.5), gradientMin, 1.0);
+        let factor = clamp((t + max(baseValue, 0.0)) * sqrt(max(heightValue, 0.0) / 150.0), gradientMin, 1.0);
         gradient = (1.0 - props.vertical_gradient) + props.vertical_gradient * factor;
     }
     return vec2<f32>(directionalFraction, gradient);
@@ -348,7 +348,7 @@ fn lighting_of(normal: vec3<f32>, light: vec3<f32>, t: f32, baseValue: f32, heig
 
     if (normal.z == 0.0) {
         let gradientMin = mix(0.7, 0.98, 1.0 - props.light_intensity);
-        let factor = clamp((t + baseValue) * pow(heightValue / 150.0, 0.5), gradientMin, 1.0);
+        let factor = clamp((t + max(baseValue, 0.0)) * sqrt(max(heightValue, 0.0) / 150.0), gradientMin, 1.0);
         directional *= (1.0 - props.vertical_gradient) + props.vertical_gradient * factor;
     }
 
@@ -393,20 +393,21 @@ fn set_pattern(out: ptr<function, VertexOutput>, drawable: FillExtrusionDrawable
 }
 
 /// The paint values a vertex shader starts from: `baseValue` and
-/// `heightValue`, of the attributes or the props.
+/// `heightValue`, of the attributes or the props. Negative values extrude below
+/// ground level, with the top staying at or above the base.
 macro_rules! base_and_height {
     () => {
         r#"
 #ifndef HAS_UNIFORM_u_base
-    let baseValue = max(unpack_mix_float(in.base, drawable.base_t), 0.0);
+    let baseValue = unpack_mix_float(in.base, drawable.base_t);
 #else
-    let baseValue = max(props.base, 0.0);
+    let baseValue = props.base;
 #endif
 
 #ifndef HAS_UNIFORM_u_height
-    let heightValue = max(unpack_mix_float(in.height, drawable.height_t), 0.0);
+    let heightValue = max(unpack_mix_float(in.height, drawable.height_t), baseValue);
 #else
-    let heightValue = max(props.height, 0.0);
+    let heightValue = max(props.height, baseValue);
 #endif
 "#
     };
@@ -519,7 +520,7 @@ macro_rules! stand {
         r#"
 #ifdef TERRAIN
     let ele = in.ground_height;
-    let baseZ = baseValue + ele - select(10.0, 0.0, baseValue > 0.0);
+    let baseZ = baseValue + ele - select(10.0, 0.0, baseValue != 0.0);
     let heightZ = topValue + ele;
 #else
     let ele = 0.0;
@@ -910,12 +911,14 @@ fn main(in: VertexInput) -> VertexOutput {
         base_and_height!(),
         opacity!(),
         r#"
-    // What stands on the ground darkens it: a base in the air fades as the
-    // ground does away from a wall, and a wall lower than the radius darkens
-    // less.
+    // What stands on the ground darkens it: buried geometry casts no shadow on
+    // z = 0, a base in the air fades as the ground does away from a wall, and a
+    // wall lower than the radius darkens less.
+    let aboveBase = max(baseValue, 0.0);
+    let aboveHeight = max(heightValue, 0.0);
     let radius = drawable.ground_occlusion_radius.x;
-    let lifted = 1.0 - clamp(baseValue / radius, 0.0, 1.0);
-    let strength = drawable.ground_occlusion_intensity * opacity * lifted * sqrt(lifted) * clamp((heightValue - baseValue) / radius, 0.0, 1.0);
+    let lifted = 1.0 - clamp(aboveBase / radius, 0.0, 1.0);
+    let strength = drawable.ground_occlusion_intensity * opacity * lifted * sqrt(lifted) * clamp((aboveHeight - aboveBase) / radius, 0.0, 1.0);
     if (strength <= 0.0) {
         return out;
     }

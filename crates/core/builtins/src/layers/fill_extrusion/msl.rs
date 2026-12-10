@@ -174,7 +174,7 @@ float2 light_of(const float3 normal, const float3 light, const float t, const fl
     float gradient = 1.0;
     if (normal.z == 0.0) {
         const float fMin = mix(0.7, 0.98, 1.0 - props.light_intensity);
-        const float factor = clamp((t + base) * pow(height / 150.0, 0.5), fMin, 1.0);
+        const float factor = clamp((t + max(base, 0.0)) * sqrt(max(height, 0.0) / 150.0), fMin, 1.0);
         gradient = (1.0 - props.vertical_gradient) + (props.vertical_gradient * factor);
     }
     return float2(directionalFraction, gradient);
@@ -328,14 +328,14 @@ FragmentStage wall(thread const Vertex& vertx,
     }
 
 #if defined(HAS_UNIFORM_u_base)
-    const auto base   = max(props.base, 0.0);
+    const auto base   = props.base;
 #else
-    const auto base   = max(unpack_mix_float(vertx.base, drawable.base_t), 0.0);
+    const auto base   = unpack_mix_float(vertx.base, drawable.base_t);
 #endif
 #if defined(HAS_UNIFORM_u_height)
-    const auto height = max(props.height, 0.0);
+    const auto height = max(props.height, base);
 #else
-    const auto height = max(unpack_mix_float(vertx.height, drawable.height_t), 0.0);
+    const auto height = max(unpack_mix_float(vertx.height, drawable.height_t), base);
 #endif
 #if defined(HAS_UNIFORM_u_opacity)
     const float opacity = props.opacity;
@@ -358,7 +358,7 @@ FragmentStage wall(thread const Vertex& vertx,
     // meets a slope.
 #if defined(TERRAIN)
     const float ele = vertx.ground_height;
-    const float z = (t != 0.0) ? top + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);
+    const float z = (t != 0.0) ? top + ele : base + ele - (base != 0.0 ? 0.0 : 10.0);
 #else
     const float ele = 0.0;
     const float z = (t != 0.0) ? top : base;
@@ -550,14 +550,14 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     device const FillExtrusionTilePropsUBO& tileProps = tilePropsVector[uboIndex];
 
 #if defined(HAS_UNIFORM_u_base)
-    const auto base   = max(props.base, 0.0);
+    const auto base   = props.base;
 #else
-    const auto base   = max(unpack_mix_float(vertx.base, drawable.base_t), 0.0);
+    const auto base   = unpack_mix_float(vertx.base, drawable.base_t);
 #endif
 #if defined(HAS_UNIFORM_u_height)
-    const auto height = max(props.height, 0.0);
+    const auto height = max(props.height, base);
 #else
-    const auto height = max(unpack_mix_float(vertx.height, drawable.height_t), 0.0);
+    const auto height = max(unpack_mix_float(vertx.height, drawable.height_t), base);
 #endif
 #if defined(HAS_UNIFORM_u_opacity)
     const float opacity = props.opacity;
@@ -581,7 +581,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     // meets a slope.
 #if defined(TERRAIN)
     const float ele = vertx.ground_height;
-    const float z = (t != 0.0) ? top + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);
+    const float z = (t != 0.0) ? top + ele : base + ele - (base != 0.0 ? 0.0 : 10.0);
 #else
     const float ele = 0.0;
     const float z = (t != 0.0) ? top : base;
@@ -633,7 +633,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         // TODO: If we're optimizing to the level of avoiding branches, we should pre-compute
         //       the square root when height is a uniform.
         const float fMin = mix(0.7, 0.98, 1.0 - props.light_intensity);
-        const float factor = clamp((t + base) * pow(height / 150.0, 0.5), fMin, 1.0);
+        const float factor = clamp((t + max(base, 0.0)) * sqrt(max(height, 0.0) / 150.0), fMin, 1.0);
         directional *= (1.0 - props.vertical_gradient) + (props.vertical_gradient * factor);
     }
 
@@ -739,14 +739,14 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     device const FillExtrusionTilePropsUBO& tileProps = tilePropsVector[uboIndex];
 
 #if defined(HAS_UNIFORM_u_base)
-    const auto base   = max(props.base, 0.0);
+    const auto base   = props.base;
 #else
-    const auto base   = max(unpack_mix_float(vertx.base, drawable.base_t), 0.0);
+    const auto base   = unpack_mix_float(vertx.base, drawable.base_t);
 #endif
 #if defined(HAS_UNIFORM_u_height)
-    const auto height = max(props.height, 0.0);
+    const auto height = max(props.height, base);
 #else
-    const auto height = max(unpack_mix_float(vertx.height, drawable.height_t), 0.0);
+    const auto height = max(unpack_mix_float(vertx.height, drawable.height_t), base);
 #endif
 #if defined(HAS_UNIFORM_u_opacity)
     const float opacity = props.opacity;
@@ -810,7 +810,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         // TODO: If we're optimizing to the level of avoiding branches, we should pre-compute
         //       the square root when height is a uniform.
         const float fMin = mix(0.7, 0.98, 1.0 - props.light_intensity);
-        const float factor = clamp((t + base) * pow(height / 150.0, 0.5), fMin, 1.0);
+        const float factor = clamp((t + max(base, 0.0)) * sqrt(max(height, 0.0) / 150.0), fMin, 1.0);
         directional *= (1.0 - props.vertical_gradient) + (props.vertical_gradient * factor);
     }
 
@@ -889,14 +889,14 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     device const FillExtrusionDrawableUBO& drawable = drawableVector[uboIndex];
 
 #if defined(HAS_UNIFORM_u_base)
-    const auto base   = max(props.base, 0.0);
+    const auto base   = props.base;
 #else
-    const auto base   = max(unpack_mix_float(vertx.base, drawable.base_t), 0.0);
+    const auto base   = unpack_mix_float(vertx.base, drawable.base_t);
 #endif
 #if defined(HAS_UNIFORM_u_height)
-    const auto height = max(props.height, 0.0);
+    const auto height = max(props.height, base);
 #else
-    const auto height = max(unpack_mix_float(vertx.height, drawable.height_t), 0.0);
+    const auto height = max(unpack_mix_float(vertx.height, drawable.height_t), base);
 #endif
 #if defined(HAS_UNIFORM_u_opacity)
     const float opacity = props.opacity;

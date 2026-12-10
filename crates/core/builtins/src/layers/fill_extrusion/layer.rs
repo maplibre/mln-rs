@@ -706,6 +706,11 @@ impl Layer for RenderFillExtrusionLayer {
         } else {
             Evaluation::TRANSLUCENT
         };
+        let paint = &evaluated.paint;
+        let base_const = paint.fill_extrusion_base.constant();
+        let min_elevation = base_const.filter(|&value| value < 0.0).unwrap_or(0.0);
+        let min_elevation_from_buckets = base_const.is_none();
+        let evaluation = Evaluation { min_elevation, min_elevation_from_buckets, ..evaluation };
         if !Occlusion::of(evaluated).darkens_ground() {
             return evaluation;
         }
@@ -713,7 +718,6 @@ impl Layer for RenderFillExtrusionLayer {
         // quads of the walls, each as far from its tile's place as the
         // layer's translation, with the base, height and opacity of its
         // extrusion.
-        let paint = &evaluated.paint;
         let translated = *paint.fill_extrusion_translate.uniform() != [0.0, 0.0];
         let by_zoom = paint.fill_extrusion_base.dependencies()
             | paint.fill_extrusion_height.dependencies()
@@ -965,9 +969,8 @@ impl Layer for RenderFillExtrusionLayer {
             Some(feature),
             Some(feature_state),
         );
-        // The shaders draw no less than 0 m up.
-        let base = f64::from(evaluated.fill_extrusion_base.evaluate(&context)).max(0.0);
-        let height = f64::from(evaluated.fill_extrusion_height.evaluate(&context)).max(0.0);
+        let base = f64::from(evaluated.fill_extrusion_base.evaluate(&context));
+        let height = f64::from(evaluated.fill_extrusion_height.evaluate(&context)).max(base);
         let roof_height = f64::from(evaluated.fill_extrusion_roof_height.evaluate(&context));
         let mut offset = glam::Vec2::from(*evaluated.fill_extrusion_translate.uniform()) * region.pixels_to_tile_units;
         if *evaluated.fill_extrusion_translate_anchor.uniform() == TranslateAnchorType::Viewport {
