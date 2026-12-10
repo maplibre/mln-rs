@@ -1245,6 +1245,24 @@ fn the_globe_cover_keeps_mountains_past_the_horizon() {
     }
 }
 
+/// Over terrain, the globe's cover measures tile distance to the raised
+/// ground shell at `center_altitude` rather than sea level, so a high-zoom
+/// view over an elevated plateau keeps its nominal zoom.
+#[test]
+fn the_globe_cover_over_elevated_terrain_keeps_the_nominal_zoom() {
+    let options = Options { min_zoom: 0, max_zoom: 22, tile_size: 512, overscale: false };
+    let transform = globe_of(&Camera { elevation: 3000.0, ..Camera::new((512, 512), (0.0, 0.0), 18.0) });
+    let mut plateau = ElevationRanges::default();
+    plateau.insert(cn(0, 0, 0), 3000.0, 3000.0);
+    let (by_size, z, range, _) = source_cover(&transform, options);
+    let held = TileCoverParameters { zoom_tolerance: DEFAULT_ZOOM_TOLERANCE, ..by_size.clone() };
+    for parameters in [&by_size, &held] {
+        let cover = terrain_tile_cover(parameters, z, range, None, &plateau);
+        assert_ne!(Vec::<OverscaledTileID>::new(), cover);
+        assert!(cover.iter().all(|tile| tile.canonical.z == 18), "{cover:?}");
+    }
+}
+
 /// Without terrain, the globe's cover measures from sea level, where the
 /// ground is: a center raised 3,000 m covers no tile finer than the view
 /// shows.

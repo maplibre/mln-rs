@@ -804,7 +804,7 @@ mod globe {
             }
 
             let nearest = nearest_point_on_tile_sphere(&tile, camera_dir);
-            let to_camera = camera - nearest;
+            let to_camera = camera - nearest * center_radius;
             let dist_3d = to_camera.length();
             let cos_incidence =
                 if dist_3d > 0.0 { (nearest.dot(to_camera) / dist_3d).clamp(min_cos_incidence, 1.0) } else { 1.0 };
