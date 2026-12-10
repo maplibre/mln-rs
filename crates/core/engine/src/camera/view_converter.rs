@@ -121,15 +121,28 @@ impl ViewConverter {
         if !view.is_geographic() {
             return NorthDirection::Unavailable;
         }
-        if !view.is_globe() && !view.world().is_mercator() && self.ground.is_none() {
+        if !view.is_globe() && !view.world().is_mercator() {
+            if view.size().is_empty() {
+                return NorthDirection::Unavailable;
+            }
             let flipped = flip_y(view, pixel);
             if !flipped.x.is_finite() || !flipped.y.is_finite() {
                 return NorthDirection::Unavailable;
             }
-            let world_pt = view.screen_coordinate_to_world_at(&flipped, 0.0);
+            let world_pt = match self.ground.as_deref().and_then(|ground| view.ground_under(&flipped, ground)) {
+                Some(hit) => Point::new(hit.world.x, hit.world.y),
+                None => {
+                    let altitude = if self.ground.is_some() { view.center_altitude() } else { 0.0 };
+                    view.screen_coordinate_to_world_at(&flipped, altitude)
+                }
+            };
             if !view.world().has_lat_lng(&world_pt) {
                 return NorthDirection::Unavailable;
             }
+            let Ok(lat_lng) = view.world().lat_lng_from_world(&world_pt) else {
+                return NorthDirection::Unavailable;
+            };
+            return view.north_direction_at(&lat_lng);
         }
         let Ok(lat_lng) = self.lat_lng_for_pixel(pixel, WrapMode::Unwrapped) else {
             return NorthDirection::Unavailable;
