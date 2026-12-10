@@ -348,6 +348,20 @@ fn renderables_stand_in_for_the_ideal_tiles_that_arent_ready() {
             ..Case::default()
         },
         Case {
+            what: "a parent past another missing tile's lowest stand-in",
+            ideal: vec![t(6, 0, 0), t(5, 1, 0)],
+            stored: vec![
+                (t(6, 0, 0), Missing(4)),
+                (t(5, 0, 0), Loaded),
+                (t(4, 0, 0), Loaded),
+                (t(5, 1, 0), Missing(2)),
+                (t(3, 0, 0), Ready),
+            ],
+            rendered: vec![t(3, 0, 0)],
+            required: vec![t(6, 0, 0), t(5, 0, 0), t(4, 0, 0), t(5, 1, 0), t(4, 0, 0), t(3, 0, 0)],
+            ..Case::default()
+        },
+        Case {
             what: "an ideal tile that loaded without data",
             zoom_range: (0, 6),
             ideal: vec![t(6, 0, 0)],
