@@ -56,10 +56,15 @@ void main() {
     float lat_t = v_pos.y;
 #endif
     float scaleFactor = cos(radians((latrange.x - latrange.y) * lat_t + latrange.y));
+    // The ground's scale along each axis, across the tile from its left
+    // edge and, as the latitude, from its bottom edge.
+    vec4 top = MLN_ELEM(tilePropsVector).ground_scale_top;
+    vec4 bottom = MLN_ELEM(tilePropsVector).ground_scale_bottom;
+    vec2 ground = mix(mix(bottom.xy, bottom.zw, v_pos.x), mix(top.xy, top.zw, v_pos.x), lat_t);
 
     // The derivative is scaled back from [0, 1] texture range to world-space slope
     // Texture range [0, 1] corresponds to slope range [-4, 4]
-    vec2 deriv = ((pixel.rg - 128.0 / 255.0) * 8.0) / scaleFactor;
+    vec2 deriv = ((pixel.rg - 128.0 / 255.0) * 8.0) / (scaleFactor * ground);
     // A cap to a pole has no DEM of its own, so it shades as flat ground.
     if (v_cap > 0.0) {
         deriv = vec2(0.0);

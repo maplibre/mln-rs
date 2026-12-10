@@ -338,8 +338,9 @@ pub(crate) const TERRAIN: GlslSource = GlslSource {
 MLN_LOC(0) out vec2 v_drape_pos;
 // How far along the view, in pixels: the clip w.
 MLN_LOC(1) out highp float v_view_depth;
-// North-to-south position within the tile itself (0..1), for latitude.
-MLN_LOC(2) out float v_tile_y;
+// The position within the tile itself, 0 to 1 from its top left corner, for
+// the latitude and the ground's scale.
+MLN_LOC(2) out vec2 v_tile_pos;
 // Past 0 on a cap to a pole, whose vertex at the pole has 1.
 MLN_LOC(3) out float v_cap;
 
@@ -356,7 +357,7 @@ void main() {
     v_drape_pos = drape_pos;
 #endif
     v_view_depth = gl_Position.w;
-    v_tile_y = tile_pos.y;
+    v_tile_pos = tile_pos;
     v_cap = pos.y < GLOBE_POLE_NORTH_Y || pos.y > GLOBE_POLE_SOUTH_Y ? 1.0 : 0.0;
 }
 "
@@ -367,7 +368,7 @@ void main() {
 
 MLN_LOC(0) in vec2 v_drape_pos;
 MLN_LOC(1) in highp float v_view_depth;
-MLN_LOC(2) in float v_tile_y;
+MLN_LOC(2) in vec2 v_tile_pos;
 MLN_LOC(3) in float v_cap;
 
 ",
@@ -380,10 +381,13 @@ void main() {
         fragColor = fogged(color, v_view_depth);
         return;
     }
-    // The tile's latitudes run from its north edge, where the drape's rows
-    // start.
-    float latitude = mix(MLN_ELEM(lightVector).latrange.x, MLN_ELEM(lightVector).latrange.y, v_tile_y);
-    vec2 deriv = ((color.rg / color.a - 128.0 / 255.0) * 8.0) / cos(radians(latitude));
+    // The tile's latitudes and ground scales run from its north edge, where
+    // the drape's rows start.
+    float latitude = mix(MLN_ELEM(lightVector).latrange.x, MLN_ELEM(lightVector).latrange.y, v_tile_pos.y);
+    vec4 top = MLN_ELEM(lightVector).ground_scale_top;
+    vec4 bottom = MLN_ELEM(lightVector).ground_scale_bottom;
+    vec2 ground = mix(mix(top.xy, top.zw, v_tile_pos.x), mix(bottom.xy, bottom.zw, v_tile_pos.x), v_tile_pos.y);
+    vec2 deriv = ((color.rg / color.a - 128.0 / 255.0) * 8.0) / (cos(radians(latitude)) * ground);
     if (v_cap > 0.0) {
         deriv = vec2(0.0);
     }

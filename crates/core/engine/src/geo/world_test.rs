@@ -9,6 +9,7 @@ use mln_style::constants::{LATITUDE_MAX, TILE_SIZE_D};
 use mln_style::crs::{CrsBounds, CrsConverter, CrsLatLng, CrsPoint, DistanceMetric, GroundFrame, WorldMapping};
 use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::geometry::Point;
+use mln_style::tile_id::CanonicalTileID;
 
 use crate::geo::constants::EARTH_RADIUS_M;
 use crate::geo::projection::Projection;
@@ -20,6 +21,10 @@ fn ll(lat: f64, lng: f64) -> LatLng {
 
 fn lat_lng(world: &WorldMapping, x: f64, y: f64) -> LatLng {
     world.lat_lng_from_world(&Point::new(x, y)).unwrap()
+}
+
+fn equirectangular() -> WorldMapping {
+    mapping(crs::equirectangular("test:equirectangular"))
 }
 
 /// Locations near the poles, at the origin and in cities on several
@@ -116,12 +121,12 @@ fn mercator_measures_the_ground_in_closed_form() {
 }
 
 // In a registered projection, a world unit spans the ground distance across
-// a step over the step's length, which can change with the direction: the
-// identity's world unit is 180 degrees of latitude along y, and of longitude
-// along x, whose length shrinks with the latitude.
+// a step over the step's length, which can change with the direction: an
+// equirectangular world unit is 180 degrees of latitude along y, and of
+// longitude along x, whose length shrinks with the latitude.
 #[test]
-fn the_identity_measures_the_ground_across_a_step() {
-    let world = identity();
+fn an_equirectangular_projection_measures_the_ground_across_a_step() {
+    let world = equirectangular();
     let half_meridian = std::f64::consts::PI * 6_371_008.8;
     let step = 1e-4;
     let along_x = |latitude| world.ground_meters_per_world_unit(CrsLatLng::new(latitude, 0.0), [step, 0.0]);
@@ -606,6 +611,58 @@ fn a_tile_of_the_bottom_row_spans_to_the_worlds_south_edge() {
     assert_abs_diff_eq!(south[1], -max, epsilon = 1e-4);
 }
 
+// Hillshade's slopes take every world unit to span the world's width in
+// meters over its width in units: Mercator's latitude is the latitude range's
+// to correct, and a planar projection's ground is its own units.
+#[test]
+fn a_hillshade_on_mercator_or_planar_ground_keeps_its_slopes() {
+    let tile = CanonicalTileID::new(3, 2, 1);
+    assert_eq!([[1.0; 4]; 2], crate::geo::hillshade_ground_scale(&tile, &WorldMapping::default()));
+    let [top, bottom] = crate::geo::hillshade_ground_scale(&tile, &identity());
+    assert_abs_diff_eq!(&top[..], &[1.0; 4][..], epsilon = 1e-6);
+    assert_abs_diff_eq!(&bottom[..], &[1.0; 4][..], epsilon = 1e-6);
+}
+
+// The tile 3/2/1 of an equirectangular projection runs from 67.5° N down to
+// 45° N, where a step east spans the cosine of the latitude of what it spans
+// on the equator, and a step north as much.
+#[test]
+fn a_hillshade_in_an_equirectangular_projection_steepens_slopes_east_with_the_latitude() {
+    let [top, bottom] = crate::geo::hillshade_ground_scale(&CanonicalTileID::new(3, 2, 1), &equirectangular());
+    let (north, south) = (67.5f64.to_radians().cos() as f32, 45f64.to_radians().cos() as f32);
+    assert_relative_eq!(&top[..], &[north, 1.0, north, 1.0][..], max_relative = 1e-4);
+    assert_relative_eq!(&bottom[..], &[south, 1.0, south, 1.0][..], max_relative = 1e-4);
+}
+
+// The tile 1/0/0's top corners are on the pole, which has no ground frame on
+// a cylindrical projection: they take the tile's center's, at 45° N.
+#[test]
+fn a_hillshade_corner_on_a_cylindrical_pole_takes_the_tiles_center_scale() {
+    let [top, bottom] = crate::geo::hillshade_ground_scale(&CanonicalTileID::new(1, 0, 0), &equirectangular());
+    let center = 45f64.to_radians().cos() as f32;
+    assert_relative_eq!(&top[..], &[center, 1.0, center, 1.0][..], max_relative = 1e-4);
+    assert_relative_eq!(&bottom[..], &[1.0; 4][..], max_relative = 1e-4);
+}
+
+// A polar stereographic projection is conformal: a step spans as much ground
+// along either axis, the more the closer it is to the pole, as 1 + sin of
+// the latitude, which changes from corner to corner along both of the tile's
+// axes.
+#[test]
+fn a_hillshade_in_a_polar_projection_scales_each_corner_by_its_distance_from_the_pole() {
+    let world = mapping(crs::north_polar_stereographic("test:north-polar"));
+    let tile = CanonicalTileID::new(3, 2, 2);
+    let [top, bottom] = crate::geo::hillshade_ground_scale(&tile, &world);
+    let corners = [[top[0], top[1]], [top[2], top[3]], [bottom[0], bottom[1]], [bottom[2], bottom[3]]];
+    let places = [[0.25, 0.25], [0.375, 0.25], [0.25, 0.375], [0.375, 0.375]];
+    let stretch = |[x, y]: [f64; 2]| 1.0 + lat_lng(&world, x, y).latitude().to_radians().sin();
+    for ([x, y], place) in corners.into_iter().zip(places) {
+        assert_relative_eq!(x, y, max_relative = 1e-4);
+        let expected = stretch(place) / stretch(places[0]);
+        assert_relative_eq!(f64::from(x / corners[0][0]), expected, max_relative = 1e-4);
+    }
+}
+
 #[test]
 fn spherical_ground_scale_handles_narrow_invertible_band_and_isolated_points() {
     // Invertible only in y ∈ [0.0, 0.18] (world y ∈ [0.499, 0.500], 0.001 tall).
@@ -666,12 +723,12 @@ fn a_mercator_ground_frame_is_the_scale_at_the_latitude() {
 }
 
 // In a projection that stretches parallels, a meter east spans more of the
-// world than a meter north: the identity's parallel at 60° is half as long as
-// its meridian, on the sphere of its distance metric. Poles have no frame even
-// when they map to a line rather than a point.
+// world than a meter north: an equirectangular parallel at 60° is half as long
+// as its meridian, on the sphere of its distance metric. Poles have no frame
+// even when they map to a line rather than a point.
 #[test]
 fn an_equirectangular_ground_frame_stretches_east_with_the_latitude() {
-    let world = identity();
+    let world = equirectangular();
     let half_meridian = std::f64::consts::PI * 6_371_008.8;
     for (latitude, stretch) in [(0.0, 1.0), (60.0, 2.0)] {
         let frame = ground_frame(&world, latitude, 20.0).unwrap();
@@ -749,7 +806,7 @@ fn a_place_without_a_location_has_no_ground_frame() {
 #[test]
 fn tile_ground_frames_are_in_the_tiles_units() {
     let mercator = WorldMapping::default();
-    let tile = mln_style::tile_id::CanonicalTileID::new(3, 4, 2);
+    let tile = CanonicalTileID::new(3, 4, 2);
     let point = [4096i16, 2048];
     let place = [(4.0 + 0.5) / 8.0, (2.0 + 0.25) / 8.0];
     let mut world = [None];
@@ -764,6 +821,6 @@ fn tile_ground_frames_are_in_the_tiles_units() {
     assert_relative_eq!(tile_frame.north[1], single.north[1], max_relative = 1e-12);
 
     // High zoom levels do not shift-overflow.
-    let deep = mln_style::tile_id::CanonicalTileID::new(32, 0, 0);
+    let deep = CanonicalTileID::new(32, 0, 0);
     assert!(mercator.tile_ground_frame(&deep, [0.0, 0.0]).is_some());
 }

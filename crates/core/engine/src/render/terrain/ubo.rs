@@ -116,6 +116,9 @@ uniform_block! {
     /// The hillshade shader's per-tile uniform block, which
     /// [`HillshadeTilePropsUBO::new`] makes.
     pub struct HillshadeTilePropsUBO {
+        /// The latitudes of the tile's north and south edges on Mercator
+        /// ([`lat_range`](crate::geo::lat_range)), by whose cosine the shader
+        /// divides slopes.
         pub latrange: [f32; 2],
         pub exaggeration: f32,
         pub method: i32,
@@ -126,16 +129,41 @@ uniform_block! {
         pub curve_rate: f32,
         pub curve_scale: f32,
         pub pad0: f32,
+        /// What the shader divides slopes along the tile's x and y axes by,
+        /// at its top left corner and then its top right one
+        /// ([`hillshade_ground_scale`](crate::geo::hillshade_ground_scale)).
+        pub ground_scale_top: [f32; 4],
+        /// The same at the tile's bottom left and bottom right corners.
+        pub ground_scale_bottom: [f32; 4],
     }
 }
 
 impl HillshadeTilePropsUBO {
-    /// The block of a tile between the latitudes `latrange` of a hillshade
-    /// of `exaggeration`, shaded by `method` with `num_lights` lights.
+    /// The block of a tile between the latitudes `latrange`, whose ground
+    /// spans `ground_scale` times the meters its slopes are prepared for, of
+    /// a hillshade of `exaggeration`, shaded by `method` with `num_lights`
+    /// lights.
     #[must_use]
-    pub fn new(latrange: [f32; 2], exaggeration: f32, method: i32, num_lights: i32) -> HillshadeTilePropsUBO {
+    pub fn new(
+        latrange: [f32; 2],
+        ground_scale: [[f32; 4]; 2],
+        exaggeration: f32,
+        method: i32,
+        num_lights: i32,
+    ) -> HillshadeTilePropsUBO {
         let (curve_rate, curve_scale) = standard_slope_curve(exaggeration);
-        HillshadeTilePropsUBO { latrange, exaggeration, method, num_lights, curve_rate, curve_scale, pad0: 0.0 }
+        let [ground_scale_top, ground_scale_bottom] = ground_scale;
+        HillshadeTilePropsUBO {
+            latrange,
+            exaggeration,
+            method,
+            num_lights,
+            curve_rate,
+            curve_scale,
+            pad0: 0.0,
+            ground_scale_top,
+            ground_scale_bottom,
+        }
     }
 }
 
@@ -192,7 +220,7 @@ mod tests {
     #[test]
     fn standard_slope_curve_follows_the_exponential_scaling_through_a_base_of_one() {
         for exaggeration in [0.0, 0.25, 0.49, 0.4998, 0.499_999, 0.5, 0.500_001, 0.5003, 0.51, 0.75, 1.0_f32] {
-            let ubo = HillshadeTilePropsUBO::new([0.0; 2], exaggeration, 0, 1);
+            let ubo = HillshadeTilePropsUBO::new([0.0; 2], [[1.0; 4]; 2], exaggeration, 0, 1);
             for step in 0..=32 {
                 let slope = FRAC_PI_2 * f64::from(step) / 32.0;
                 let s = slope as f32;

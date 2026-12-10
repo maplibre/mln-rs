@@ -120,6 +120,8 @@ pub(crate) fn to_screen(view: View<'_>, tile: TileId, point: [f64; 2], height: f
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use approx::{assert_abs_diff_eq, assert_relative_eq};
     use mln_engine::camera::constants::MAX_ZOOM;
     use mln_engine::camera::{CameraLimits, TransformState, View as EngineView, ViewProjection};
@@ -127,6 +129,7 @@ mod tests {
     use mln_engine::geo::constants::{EARTH_RADIUS_M, M2PI};
     use mln_engine::plugin::with_view;
     use mln_style::MapProjection;
+    use mln_style::crs::{Crs, DistanceMetric};
     use mln_style::geo::LatLng as StyleLatLng;
     use mln_style::size::Size;
 
@@ -142,10 +145,13 @@ mod tests {
         state
     }
 
-    fn identity_camera(latitude: f64, longitude: f64, zoom: f64) -> TransformState {
+    /// A camera on the identity's coordinates measured on the Earth's
+    /// sphere, an equirectangular projection.
+    fn equirectangular_camera(latitude: f64, longitude: f64, zoom: f64) -> TransformState {
         let mut state = TransformState::default();
         state.set_size(Size::new(512, 256));
-        state.set_projection(ViewProjection::single(MapProjection::identity()));
+        let crs = Crs { distance_metric: DistanceMetric::EARTH, ..Crs::identity() };
+        state.set_projection(ViewProjection::single(MapProjection::from_crs(Arc::new(crs))));
         state.set_lat_lng_zoom(&StyleLatLng::new(latitude, longitude).unwrap(), zoom);
         state
     }
@@ -243,7 +249,7 @@ mod tests {
 
     #[test]
     fn in_a_registered_projection_a_position_anchors_once_where_the_projection_places_it() {
-        let state = identity_camera(20.0, 10.0, 2.0);
+        let state = equirectangular_camera(20.0, 10.0, 2.0);
         let view = state.view();
         let at = LatLng::new(22.5, 22.5);
         let anchors = flat(view, at);
@@ -266,7 +272,7 @@ mod tests {
 
     #[test]
     fn in_a_registered_projection_a_meter_spans_what_the_maps_meters_per_pixel_make_it() {
-        let state = identity_camera(20.0, 10.0, 2.0);
+        let state = equirectangular_camera(20.0, 10.0, 2.0);
         let anchors = flat(state.view(), LatLng::new(20.0, 10.0));
         assert_eq!(1, anchors.len());
         let half_meridian = std::f64::consts::PI * 6_371_008.8;
@@ -283,7 +289,7 @@ mod tests {
 
     #[test]
     fn in_a_registered_projection_a_meter_spans_finite_tile_units_at_the_highest_zoom() {
-        let mut state = identity_camera(60.0, 10.0, 2.0);
+        let mut state = equirectangular_camera(60.0, 10.0, 2.0);
         state.set_limits(CameraLimits { max_zoom: MAX_ZOOM, ..CameraLimits::default() }).unwrap();
         state.set_lat_lng_zoom(&StyleLatLng::new(60.0, 10.0).unwrap(), 25.0);
         let anchors = flat(state.view(), LatLng::new(60.0, 10.0));

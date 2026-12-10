@@ -298,15 +298,19 @@ impl Crs {
 
     /// The built-in identity projection (`"identity"`): longitude and latitude
     /// in degrees pass straight through onto a `180° × 180°` zoom-0 tile
-    /// square centered on `(0°, 0°)`.
+    /// square centered on `(0°, 0°)`, whose units count as meters on a plane,
+    /// so that its zoom 0 world is 180 m wide.
     #[must_use]
     pub fn identity() -> Crs {
-        Crs::new(
-            ProjectionName::IDENTITY.as_str(),
-            Box::new(IdentityConverter),
-            TileMatrixSet::new(CrsPoint::new(-90.0, 90.0), 180.0),
-            [-90.0, 90.0],
-        )
+        Crs {
+            distance_metric: DistanceMetric::Planar,
+            ..Crs::new(
+                ProjectionName::IDENTITY.as_str(),
+                Box::new(IdentityConverter),
+                TileMatrixSet::new(CrsPoint::new(-90.0, 90.0), 180.0),
+                [-90.0, 90.0],
+            )
+        }
     }
 }
 

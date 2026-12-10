@@ -14,6 +14,7 @@ pub mod projection;
 #[path = "world_test.rs"]
 mod world_test;
 
+use mln_style::crs::{GroundFrame, WorldMapping};
 use mln_style::geo::LatLng;
 use mln_style::geometry::Point;
 use mln_style::size::Size;
@@ -102,7 +103,7 @@ impl std::ops::Add for EdgeInsets {
 /// no correction, in a registered projection's `world`, which draws in its own
 /// units.
 #[must_use]
-pub fn lat_range(id: &crate::tile::UnwrappedTileID, world: &mln_style::crs::WorldMapping) -> [f32; 2] {
+pub fn lat_range(id: &crate::tile::UnwrappedTileID, world: &WorldMapping) -> [f32; 2] {
     if !world.is_mercator() {
         return [0.0, 0.0];
     }
@@ -112,4 +113,51 @@ pub fn lat_range(id: &crate::tile::UnwrappedTileID, world: &mln_style::crs::Worl
     // bottom row is past the last tile, at the world's south edge.
     let south = LatLng::from_unwrapped_tile(canonical.z, canonical.x, canonical.y + 1, id.wrap);
     [north.latitude() as f32, south.latitude() as f32]
+}
+
+/// How many times as many meters on the ground a step along each axis of
+/// `tile` spans as the hillshade's prepared slopes take it to, which divides
+/// the slopes along that axis: `[x, y]` at the tile's top left corner and its
+/// top right one, then at its bottom left and bottom right, for the shader to
+/// blend between across the tile.
+///
+/// The slopes are prepared as though each world unit spans
+/// [`WorldMapping::world_extent_meters`] along both axes. That holds on a
+/// planar projection's ground, and on Mercator's apart from the latitude that
+/// [`lat_range`] corrects, where this is 1. In a spherical projection the
+/// ground's scale changes across the map: in an equirectangular one a step
+/// east spans fewer meters the farther it is from the equator, and in a polar
+/// one a step's meters change with its distance from the pole, along both
+/// axes.
+/// Blending each axis's scale between the corners follows both, and is exact
+/// for a conformal projection, whose scale is the same along both axes,
+/// and for a cylindrical one, whose axes are east and north. A corner whose
+/// ground the projection has no frame for, such as a pole on a cylindrical
+/// projection, takes the tile's center's, and a tile with none takes 1.
+#[must_use]
+pub fn hillshade_ground_scale(tile: &mln_style::tile_id::CanonicalTileID, world: &WorldMapping) -> [[f32; 4]; 2] {
+    if world.is_mercator() {
+        return [[1.0; 4]; 2];
+    }
+    let tiles = 2f64.powi(i32::from(tile.z));
+    let place = |[x, y]: [f64; 2]| [(f64::from(tile.x) + x) / tiles, (f64::from(tile.y) + y) / tiles];
+    let places = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0], [0.5, 0.5]].map(place);
+    let mut frames = [None; 5];
+    world.ground_frames(&places, &mut frames);
+    let extent = world.world_extent_meters();
+    // A frame maps a meter east and north to world units; its inverse maps a
+    // world unit along x and y to meters on the ground.
+    let scale = |frame: Option<GroundFrame>| {
+        let GroundFrame { east: [ex, ey], north: [nx, ny] } = frame?;
+        let det = (ex * ny - nx * ey).abs();
+        let scale = [ey.hypot(ny) / det / extent, ex.hypot(nx) / det / extent];
+        scale.iter().all(|s| s.is_finite() && *s > 0.0).then_some(scale)
+    };
+    let center = scale(frames[4]).unwrap_or([1.0; 2]);
+    let [top_left, top_right, bottom_left, bottom_right] =
+        [frames[0], frames[1], frames[2], frames[3]].map(|frame| scale(frame).unwrap_or(center).map(|s| s as f32));
+    [
+        [top_left[0], top_left[1], top_right[0], top_right[1]],
+        [bottom_left[0], bottom_left[1], bottom_right[0], bottom_right[1]],
+    ]
 }

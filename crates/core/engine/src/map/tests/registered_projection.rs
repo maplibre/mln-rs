@@ -449,16 +449,16 @@ fn meters_per_pixel_are_the_projections() {
     assert_meters(meters, ViewConverter::new(&map).meters_per_pixel_at(&location));
 }
 
-/// In the identity projection, a degree of longitude spans less ground than
-/// a degree of latitude away from the equator. At bearing 0 the screen's x
+/// In an equirectangular projection, a degree of longitude spans less ground
+/// than a degree of latitude away from the equator. At bearing 0 the screen's x
 /// axis runs along the parallel at 20 N; at bearing 90 it runs south, and
 /// 100 pixels at zoom 2, where the square's 180 degrees are 2048 pixels,
 /// span that many degrees of a meridian, on the sphere of 6,371,008.8 m.
 #[test]
 fn meters_per_pixel_follow_the_screens_x_axis() {
     let run_loop = Queue::<()>::new();
-    let mut map = map(512, Vec::new(), &run_loop);
-    map.load_style_json(&style("identity", [10.0, 20.0], 2.0));
+    let mut map = map(512, vec![crs::equirectangular("test:equirectangular")], &run_loop);
+    map.load_style_json(&style("test:equirectangular", [10.0, 20.0], 2.0));
     let location = ll(20.0, 10.0);
     assert_abs_diff_eq!(9_182.565_332_549_524, ViewConverter::new(&map).meters_per_pixel_at(&location), epsilon = 1e-6);
 
@@ -468,15 +468,15 @@ fn meters_per_pixel_follow_the_screens_x_axis() {
     assert_abs_diff_eq!(along_the_meridian, ViewConverter::new(&map).meters_per_pixel_at(&location), epsilon = 1e-6);
 }
 
-/// At zoom 25, the 100 pixels that the identity's meters per pixel are
-/// measured across are 6 cm of the parallel at 60 N, which the spherical law
+/// At zoom 25, the 100 pixels that an equirectangular projection's meters per
+/// pixel are measured across are 6 cm of the parallel at 60 N, which the spherical law
 /// of cosines rounds to no distance at all: a pixel still spans its share of
 /// the parallel, whose length is half the earth's mean circumference there.
 #[test]
 fn meters_per_pixel_hold_at_the_highest_zoom() {
     let run_loop = Queue::<()>::new();
-    let mut map = map(512, Vec::new(), &run_loop);
-    map.load_style_json(&style("identity", [10.0, 60.0], 2.0));
+    let mut map = map(512, vec![crs::equirectangular("test:equirectangular")], &run_loop);
+    map.load_style_json(&style("test:equirectangular", [10.0, 60.0], 2.0));
     let mut view = map.snapshot().view;
     view.camera.zoom = 25.0;
     let projection = ViewConverter::from_view(&view).unwrap();

@@ -313,8 +313,9 @@ struct FragmentStage {
     float2 drape_pos;
     // How far along the view, in pixels: the clip w.
     float view_depth;
-    // North-to-south position within the tile itself (0..1), for latitude.
-    float tile_y;
+    // The position within the tile itself, 0 to 1 from its top left
+    // corner, for the latitude and the ground's scale.
+    float2 tile_pos;
     // Past 0 on a cap to a pole, whose vertex at the pole has 1.
     float cap;
 };
@@ -331,7 +332,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .position = position,
         .drape_pos = tile_pos * drawable.drape_coords.x + drawable.drape_coords.yz,
         .view_depth = position.w,
-        .tile_y = tile_pos.y,
+        .tile_pos = tile_pos,
         .cap = pos.y < GLOBE_POLE_NORTH_Y || pos.y > GLOBE_POLE_SOUTH_Y ? 1.0 : 0.0,
     };
 }
@@ -342,10 +343,13 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     if (light.num_lights == 0 || color.a == 0.0) {
         return half4(fogged(color, in.view_depth, terrain));
     }
-    // The tile's latitudes run from its north edge, where the drape's rows
-    // start.
-    const float latitude = mix(light.latrange.x, light.latrange.y, in.tile_y);
-    const float2 slope = ((color.rg / color.a - 128.0 / 255.0) * 8.0) / cos(radians(latitude));
+    // The tile's latitudes and ground scales run from its north edge, where
+    // the drape's rows start.
+    const float latitude = mix(light.latrange.x, light.latrange.y, in.tile_pos.y);
+    const float2 ground = mix(mix(light.ground_scale_top.xy, light.ground_scale_top.zw, in.tile_pos.x),
+                              mix(light.ground_scale_bottom.xy, light.ground_scale_bottom.zw, in.tile_pos.x),
+                              in.tile_pos.y);
+    const float2 slope = ((color.rg / color.a - 128.0 / 255.0) * 8.0) / (cos(radians(latitude)) * ground);
     const float2 deriv = in.cap > 0.0 ? float2(0.0) : slope;
     const float4 shaded = float4(hillshade_color(deriv, light, props)) * color.a;
     return half4(fogged(shaded, in.view_depth, terrain));

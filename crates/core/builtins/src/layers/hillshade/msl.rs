@@ -139,10 +139,15 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     // Scale the derivative based on the mercator distortion at this latitude
     float latitude = (tileProps.latrange.x - tileProps.latrange.y) * in.pos.y + tileProps.latrange.y;
     float scaleFactor = cos(radians(latitude));
+    // The ground's scale along each axis, across the tile from its left
+    // edge and, as the latitude, from its bottom edge.
+    float2 ground = mix(mix(tileProps.ground_scale_bottom.xy, tileProps.ground_scale_bottom.zw, in.pos.x),
+                        mix(tileProps.ground_scale_top.xy, tileProps.ground_scale_top.zw, in.pos.x),
+                        in.pos.y);
 
     // The derivative is scaled back from [0, 1] texture range to world-space slope
     // Texture range [0, 1] corresponds to slope range [-4, 4]
-    float2 deriv = ((pixel.rg - 128.0 / 255.0) * 8.0) / scaleFactor;
+    float2 deriv = ((pixel.rg - 128.0 / 255.0) * 8.0) / (scaleFactor * ground);
     // A cap to a pole has no DEM of its own, so it shades as flat ground.
     if (in.cap > 0.0) {
         deriv = float2(0.0);
