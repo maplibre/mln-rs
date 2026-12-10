@@ -695,7 +695,7 @@ fn north_direction_and_bearing_for_heading_follow_projection_and_camera() {
         epsilon = 1e-3
     );
 
-    // 5. Out-of-domain pixel in a bounded disc projection reports Unavailable.
+    // 5. Out-of-domain pixel and coordinate in a bounded disc projection report Unavailable / None.
     map.load_style_json(&style("test:disc", [0.0, 0.0], 0.0));
     map.jump_to(&CameraOptions {
         center: Some(ll(0.0, 0.0)),
@@ -703,10 +703,10 @@ fn north_direction_and_bearing_for_heading_follow_projection_and_camera() {
         bearing: Some(0.0),
         ..CameraOptions::default()
     });
-    assert_eq!(
-        NorthDirection::Unavailable,
-        map.view_converter().north_direction_at_pixel(&ScreenCoordinate::new(2.0, 2.0))
-    );
+    let disc = map.view_converter();
+    assert_eq!(NorthDirection::Unavailable, disc.north_direction_at_pixel(&ScreenCoordinate::new(2.0, 2.0)));
+    assert_eq!(NorthDirection::Unavailable, disc.north_direction_at(&ll(70.0, 70.0)));
+    assert_eq!(None, disc.bearing_for_heading_at(&ll(70.0, 70.0), 0.0));
 
     // 6. Planar projection (`identity`) is non-geographic.
     map.load_style_json(&style("identity", [0.0, 0.0], 2.0));

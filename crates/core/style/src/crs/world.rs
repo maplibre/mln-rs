@@ -709,7 +709,7 @@ impl WorldMapping {
         let samples = frame_sample_coords(coord);
         let mut sampled = [NO_WORLD; 5];
         mapping.world_from_lat_lngs(&samples, &mut sampled);
-        if !in_valid(sampled[0]) {
+        if !in_valid(sampled[0]) || !mapping.has_lat_lng(sampled[0]) {
             return LocalGroundFrame::Unavailable;
         }
         frame_from_samples(coord, sampled, metric, self.world_extent_meters())
