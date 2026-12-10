@@ -119,7 +119,21 @@ pub fn lat_range(id: &crate::tile::UnwrappedTileID, world: &WorldMapping) -> [f3
 /// [`hillshade_ground_frames`] gives them on Mercator.
 pub const HILLSHADE_SQUARE_AXES: [[f32; 4]; 4] = [[0.0, -1.0, 1.0, 1.0]; 4];
 
-/// The ground's frame at each corner of `tile`, in the units a hillshade's
+/// The ground's frames at the corners of a tile, which turn and scale a
+/// hillshade's prepared slopes into the ground's, facing east and south:
+/// [`hillshade_ground_frames`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HillshadeGroundFrames {
+    /// For a light anchored to the map, whose azimuths count from north.
+    pub map: [[f32; 4]; 4],
+    /// For a light anchored to the viewport, whose azimuths count from up the
+    /// tile and turn with the bearing: north up the square, and how long a
+    /// step along x and along y is on the ground, so that the slopes run along
+    /// the square's axes, measured on the ground.
+    pub viewport: [[f32; 4]; 4],
+}
+
+/// The ground's frames at each corner of `tile`, in the units a hillshade's
 /// slopes are prepared in: `[north x, north y, east, north]`, the direction
 /// north points to, a unit vector in the world square with y down, and how
 /// many times as long as the prepared slopes take them a step east and a step
@@ -134,15 +148,18 @@ pub const HILLSHADE_SQUARE_AXES: [[f32; 4]; 4] = [[0.0, -1.0, 1.0, 1.0]; 4];
 /// on Mercator's too, apart from the latitude that [`lat_range`] corrects. In
 /// a spherical projection the frame stretches and turns across the map: in an
 /// equirectangular one a step east is the longer the farther it is from the
-/// equator, and in a polar one north points at the pole. A frame takes east a
-/// quarter turn clockwise from north, as a conformal projection's is. A corner
-/// on a pole, where north has no direction, or whose ground the projection
-/// has no frame for, takes the tile's center's, and a tile with none the
-/// square's axes.
+/// equator, and in a polar one north points at the pole. A map frame takes
+/// east a quarter turn clockwise from north, as a conformal projection's is.
+/// A corner whose ground the projection has no frame for, and for the map's
+/// frames a corner on a pole, where north has no direction, takes the tile's
+/// center's, and a tile with none the square's axes.
 #[must_use]
-pub fn hillshade_ground_frames(tile: &mln_style::tile_id::CanonicalTileID, world: &WorldMapping) -> [[f32; 4]; 4] {
+pub fn hillshade_ground_frames(
+    tile: &mln_style::tile_id::CanonicalTileID,
+    world: &WorldMapping,
+) -> HillshadeGroundFrames {
     if world.is_mercator() {
-        return HILLSHADE_SQUARE_AXES;
+        return HillshadeGroundFrames { map: HILLSHADE_SQUARE_AXES, viewport: HILLSHADE_SQUARE_AXES };
     }
     let tiles = 2f64.powi(i32::from(tile.z));
     let place = |[x, y]: [f64; 2]| [(f64::from(tile.x) + x) / tiles, (f64::from(tile.y) + y) / tiles];
@@ -156,33 +173,29 @@ pub fn hillshade_ground_frames(tile: &mln_style::tile_id::CanonicalTileID, world
     world.world_from_lat_lngs(&[CrsLatLng::new(90.0, 0.0), CrsLatLng::new(-90.0, 0.0)], &mut poles);
     let near = 1e-6 / tiles;
     let extent = world.world_extent_meters();
-    let frame_at = |i: usize| {
+    let finite = |frame: [f64; 4]| {
+        let frame = frame.map(|v| v as f32);
+        (frame.iter().all(|v| v.is_finite()) && frame[2] > 0.0 && frame[3] > 0.0).then_some(frame)
+    };
+    let map_at = |i: usize| {
         let GroundFrame { east: [ex, ey], north: [nx, ny] } = frames[i]?;
         let [x, y] = places[i];
         if poles.iter().any(|pole| (pole[0] - x).hypot(pole[1] - y) < near) {
             return None;
         }
         let north = nx.hypot(ny);
-        let frame = [nx / north, ny / north, ex.hypot(ey) * extent, north * extent].map(|v| v as f32);
-        (frame.iter().all(|v| v.is_finite()) && frame[2] > 0.0 && frame[3] > 0.0).then_some(frame)
+        finite([nx / north, ny / north, ex.hypot(ey) * extent, north * extent])
     };
-    let center = frame_at(4).unwrap_or(HILLSHADE_SQUARE_AXES[0]);
-    [0, 1, 2, 3].map(|i| frame_at(i).unwrap_or(center))
-}
-
-/// `frames`, [`hillshade_ground_frames`], for a light anchored to the
-/// viewport, whose azimuths count from up the tile and turn with the bearing:
-/// at each corner, north up the square, and how long a step along x and along
-/// y is on the ground, so that the slopes run along the square's axes,
-/// measured on the ground.
-#[must_use]
-pub fn hillshade_viewport_frames(frames: &[[f32; 4]; 4]) -> [[f32; 4]; 4] {
-    frames.map(|[nx, ny, east, north]| {
-        // The frame's steps east and north along the square, with east a
-        // quarter turn clockwise from north, y down.
-        let [ex, ey] = [-ny * east, nx * east];
-        let [nx, ny] = [nx * north, ny * north];
-        let area = (ex * ny - nx * ey).abs();
-        [0.0, -1.0, area / ey.hypot(ny), area / ex.hypot(nx)]
-    })
+    // A frame maps a meter east and north to world units; its inverse maps a
+    // step along x and y to meters on the ground.
+    let viewport_at = |i: usize| {
+        let GroundFrame { east: [ex, ey], north: [nx, ny] } = frames[i]?;
+        let area = (ex * ny - nx * ey).abs() * extent;
+        finite([0.0, -1.0, area / ey.hypot(ny), area / ex.hypot(nx)])
+    };
+    let corners = |at: &dyn Fn(usize) -> Option<[f32; 4]>| {
+        let center = at(4).unwrap_or(HILLSHADE_SQUARE_AXES[0]);
+        [0, 1, 2, 3].map(|i| at(i).unwrap_or(center))
+    };
+    HillshadeGroundFrames { map: corners(&map_at), viewport: corners(&viewport_at) }
 }

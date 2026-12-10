@@ -17,7 +17,7 @@ use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
 use mln_engine::draw::{
     Draw, Draws, LayerFrame, Mesh, MeshDesc, Resources, Target, Texture, Textures, Uniforms, VertexBinding,
 };
-use mln_engine::geo::{HILLSHADE_SQUARE_AXES, hillshade_ground_frames, hillshade_viewport_frames};
+use mln_engine::geo::{HILLSHADE_SQUARE_AXES, HillshadeGroundFrames, hillshade_ground_frames};
 use mln_engine::layer::{
     DemContents, EvaluateCx, EvaluatedLayer, Evaluation, FrameTile, ImageId, Layer, LayerValues, OnTerrain, PrepareCx,
     RasterLayoutVertex, ShadersCx, SurfaceLight, TileCx, TileData, UpdateCx,
@@ -57,7 +57,7 @@ pub(crate) struct HillshadeTile {
     /// The world the tile's value is made for.
     world: WorldMapping,
     /// The ground's frame at the tile's corners ([`hillshade_ground_frames`]).
-    ground_frames: [[f32; 4]; 4],
+    ground_frames: HillshadeGroundFrames,
 }
 
 /// What the layer keeps of a tile's DEM: the target its slopes are
@@ -464,7 +464,7 @@ impl RenderHillshadeLayer {
     fn uniforms(
         evaluated: &HillshadePaintProperties<PossiblyEvaluated>,
         tile_id: &UnwrappedTileID,
-        ground_frames: &[[f32; 4]; 4],
+        ground_frames: &HillshadeGroundFrames,
         num_lights: usize,
         frame: &LayerFrame<'_>,
     ) -> ((HillshadeDrawableUBO, HillshadeTilePropsUBO), ProjectionUBO) {
@@ -478,8 +478,8 @@ impl RenderHillshadeLayer {
         // points; a viewport-anchored one's from up the tile, which they
         // already turn from by the bearing.
         let ground_frames = match *evaluated.hillshade_illumination_anchor.uniform() {
-            HillshadeIlluminationAnchorType::Map => *ground_frames,
-            HillshadeIlluminationAnchorType::Viewport => hillshade_viewport_frames(ground_frames),
+            HillshadeIlluminationAnchorType::Map => ground_frames.map,
+            HillshadeIlluminationAnchorType::Viewport => ground_frames.viewport,
         };
         let tile_props = HillshadeTilePropsUBO::new(
             mln_engine::geo::lat_range(tile_id, frame.view.world()),

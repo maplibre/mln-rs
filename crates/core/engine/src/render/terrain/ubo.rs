@@ -133,12 +133,11 @@ uniform_block! {
         /// and bottom right corners, `[north x, north y, east, north]`: the
         /// direction north points to and the lengths of a step east and
         /// north, which turn and scale the slopes into the ground's, facing
-        /// east and south, blended across the tile: the map's
-        /// ([`hillshade_ground_frames`](crate::geo::hillshade_ground_frames))
-        /// for a light anchored to the map, and the square's axes measured on
-        /// the ground ([`hillshade_viewport_frames`](crate::geo::hillshade_viewport_frames))
-        /// for one anchored to the viewport, whose azimuths already turn with
-        /// the bearing.
+        /// east and south, blended across the tile: one of the
+        /// [`HillshadeGroundFrames`](crate::geo::HillshadeGroundFrames), the
+        /// map's for a light anchored to the map, and the viewport's for one
+        /// anchored to the viewport, whose azimuths already turn with the
+        /// bearing.
         pub ground_frames: [[f32; 4]; 4],
     }
 }
