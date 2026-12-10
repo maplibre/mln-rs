@@ -348,7 +348,7 @@ fn flat_ground_under(transform: &Transform, point: ScreenCoordinate) -> LatLng {
 /// above sea level (y down).
 fn drawn_at(transform: &Transform, lat_lng: &LatLng, height: f64) -> ScreenCoordinate {
     let view = transform.view();
-    let point = Projection::project(lat_lng, view.scale());
+    let point = MERCATOR.project(lat_lng, view.scale());
     let clip = view.projection_matrix() * DVec4::new(point.x, point.y, height, 1.0);
     let size = view.size();
     sc(

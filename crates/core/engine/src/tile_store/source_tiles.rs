@@ -22,7 +22,7 @@ use smallvec::SmallVec;
 use crate::camera::VerticalPerspectiveProjection;
 use crate::draw::context::Context;
 use crate::draw::dynamic_texture_atlas::DynamicTextureAtlas;
-use crate::geo::projection::Projection;
+use crate::geo::world_size;
 use crate::layer::bucket_geometry::BucketGeometry;
 use crate::layer::layer_drawing::ChangedBuckets;
 use crate::layer::layer_type::ErasedEvaluatedLayer;
@@ -246,7 +246,7 @@ fn keeps_globe_base_level(
     }
     let size = state.size();
     let radius = VerticalPerspectiveProjection::globe_radius_pixels(
-        Projection::world_size(state.scale()),
+        world_size(state.scale()),
         state.center(WrapMode::Unwrapped).latitude(),
     );
     radius <= GLOBE_BASE_LEVEL_MAX_RADIUS * f64::from(std::cmp::max(size.width, size.height))

@@ -30,11 +30,11 @@ fn a_tile_coordinate_is_the_place_in_the_world_square_times_the_tiles_across() {
 
     for (lat, lng, (screen_x, screen_y), (x, y)) in cases {
         let position = LatLng::new(lat, lng).unwrap();
-        let at_zoom_0 = TileCoordinate::from_lat_lng(0.0, &position);
+        let at_zoom_0 = TileCoordinate::from_lat_lng(0.0, &position, transform.view().world());
         for zoom in [0, 1, 8, 16] {
             let tiles = f64::from(1u32 << zoom);
             let context = format!("{lat}, {lng} at zoom {zoom}");
-            let coordinate = TileCoordinate::from_lat_lng(f64::from(zoom), &position);
+            let coordinate = TileCoordinate::from_lat_lng(f64::from(zoom), &position, transform.view().world());
             assert_eq!(coordinate.z, f64::from(zoom), "{context}");
             assert_abs_diff_eq!(coordinate.p.x, x * tiles, epsilon = 1e-9);
             assert_abs_diff_eq!(coordinate.p.y, y * tiles, epsilon = 1e-7);

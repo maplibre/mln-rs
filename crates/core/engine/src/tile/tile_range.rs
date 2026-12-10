@@ -1,14 +1,14 @@
 use std::ops::RangeInclusive;
 
 use mln_style::constants;
-use mln_style::crs::{WorldBox, WorldMapping};
+use mln_style::crs::{MERCATOR, WorldBox, WorldMapping};
 use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::geometry::Point;
 use mln_style::math::{clamp_f64, wrap};
 use mln_style::range::Range;
 use mln_style::tile_id::CanonicalTileID;
 
-use crate::geo::projection::Projection;
+use crate::camera::TileCoordinate;
 
 /// Maps a finite interval `[min, max]` clipped to `[valid_min, valid_max]`
 /// onto inclusive tile indices at a level with `max_tile` tiles per axis.
@@ -74,8 +74,8 @@ impl TileRange {
                 zoom_range: Range::new(min_zoom, max_zoom),
             };
         };
-        let sw_proj = Projection::project_zoom(&sw, i32::from(max_zoom));
-        let ne_proj = Projection::project_zoom(&ne, i32::from(max_zoom));
+        let sw_proj = TileCoordinate::from_lat_lng(f64::from(max_zoom), &sw, &MERCATOR).p;
+        let ne_proj = TileCoordinate::from_lat_lng(f64::from(max_zoom), &ne, &MERCATOR).p;
 
         // An east edge at 180° ends in the last column. Uncapped, it would
         // name the column past the last, which wraps to column 0. A west edge

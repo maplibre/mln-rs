@@ -14,7 +14,7 @@ use mln_style::sort;
 use mln_style::tile_id::CanonicalTileID;
 use smallvec::SmallVec;
 
-use crate::camera::{Elevation, TileCoordinate, TileProjector, VerticalPerspectiveProjection, View};
+use crate::camera::{Elevation, TileProjector, VerticalPerspectiveProjection, View};
 use crate::geo::ScreenCoordinate;
 use crate::render::terrain::cover::{TerrainCover, dem_contents, place_in, world_copy};
 use crate::tile::dem::{self, DemCoords, DemUnpack};
@@ -366,7 +366,7 @@ impl TerrainElevation {
     /// order, give them, which the index must agree with.
     #[cfg(test)]
     pub(crate) fn scanned(&self, location: LatLng) -> (Option<f64>, Option<f64>) {
-        let world = TileCoordinate::from_lat_lng(0.0, &location).p;
+        let world = self.world.world_from_lat_lng(&location);
         let found = self.tiles.iter().find_map(|tile| {
             let [u, v] = place_in(tile.id.canonical, [world.x, world.y])?;
             Some((tile, [u as f32, v as f32]))
@@ -522,7 +522,7 @@ impl<'a> TileGround<'a> {
             let (radius, n) = (q.length(), q.normalize());
             let location =
                 LatLng::saturating(n.y.asin().to_degrees(), n.x.atan2(n.z).to_degrees(), WrapMode::Unwrapped);
-            let p = TileCoordinate::from_lat_lng(0.0, &location).p;
+            let p = view.world().world_from_lat_lng(&location);
             // In the world copy of the point.
             let x = p.x + (point_x - p.x).round();
             (to_tile(x, p.y), (radius - 1.0) * VerticalPerspectiveProjection::GLOBE_RADIUS_METERS)

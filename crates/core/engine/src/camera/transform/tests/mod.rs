@@ -11,6 +11,7 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use mln_style::crs::MERCATOR;
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::size::Size;
@@ -23,8 +24,7 @@ use crate::camera::{
     MomentumEasing, MomentumGlide, TransformState, TransitionEnd, TransitionOutcome, VerticalPerspectiveProjection,
     ViewProjection,
 };
-use crate::geo::projection::Projection;
-use crate::geo::{EdgeInsets, ScreenCoordinate};
+use crate::geo::{EdgeInsets, ScreenCoordinate, world_size};
 use crate::map::events::{CameraChange, CameraChangeMode, CameraChangeSource, CameraParts};
 
 mod commands;
@@ -136,7 +136,7 @@ fn globe_of(width: u32, height: u32, center: LatLng, zoom: f64, bearing: f64, pi
 /// The globe's radius in pixels for `state`'s camera.
 fn globe_radius(state: &TransformState) -> f64 {
     VerticalPerspectiveProjection::globe_radius_pixels(
-        Projection::world_size(state.view().scale()),
+        world_size(state.view().scale()),
         state.view().center(WrapMode::Unwrapped).latitude(),
     )
 }

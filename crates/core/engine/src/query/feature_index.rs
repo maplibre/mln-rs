@@ -130,7 +130,7 @@ impl QueryRegion<'_> {
                     // tiles are in.
                     let location =
                         self.view.screen_coordinate_to_lat_lng_at(&up, elevation, WrapMode::Unwrapped).ok()?;
-                    TileCoordinate::from_lat_lng(0.0, &location).p
+                    self.view.world().world_from_lat_lng(&location)
                 } else {
                     let world = self.view.screen_coordinate_to_world_at(&up, elevation);
                     if !world.x.is_finite() || !world.y.is_finite() {

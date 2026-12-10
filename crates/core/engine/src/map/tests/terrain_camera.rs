@@ -7,6 +7,7 @@ use std::time::Duration;
 use approx::assert_abs_diff_eq;
 use glam::{DVec2, DVec3, DVec4};
 use mln_style::constants::DEFAULT_TRANSITION_EASE;
+use mln_style::crs::MERCATOR;
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::size::Size;
 use mln_style::time::Instant;
@@ -16,8 +17,7 @@ use super::terrain_rest::picture_moved;
 use crate::camera::transform::{TerrainGround, Transform};
 use crate::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, ConstrainMode, Elevation, View};
 use crate::exec::queue::Queue;
-use crate::geo::ScreenCoordinate;
-use crate::geo::projection::Projection;
+use crate::geo::{ScreenCoordinate, world_size};
 use crate::map::Map;
 
 /// How long each command in these tests runs, and a frame's length.
@@ -92,7 +92,7 @@ pub(super) fn frames(map: &mut Map, clock: Instant, until: Duration, mut each: i
 /// Where a point `height` meters up at the Web Mercator point `world`
 /// draws, in pixels.
 pub(super) fn pixel(view: &View, world: DVec2, height: f64) -> DVec2 {
-    let world_size = Projection::world_size(view.scale());
+    let world_size = world_size(view.scale());
     let clip = view.projection_matrix() * DVec4::new(world.x * world_size, world.y * world_size, height, 1.0);
     let size = view.size();
     DVec2::new(
@@ -366,7 +366,7 @@ impl Hill {
 /// Meters along the ground in a unit of Web Mercator at zoom 0, at the
 /// start, on the sphere heights scale on.
 pub(super) fn meters() -> f64 {
-    Projection::meters_per_pixel_at_latitude(start().latitude(), 0.0) * 512.0
+    MERCATOR.height_meters_per_world_unit(&start())
 }
 
 impl Elevation for Hill {

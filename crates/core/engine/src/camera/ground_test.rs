@@ -1,24 +1,23 @@
 use approx::assert_abs_diff_eq;
 use glam::DVec2;
-use mln_style::crs::WorldMapping;
+use mln_style::crs::{MERCATOR, WorldMapping};
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::size::Size;
 
 use crate::camera::{Camera, Elevation, LogicalExtent, MapView, View, ViewProjection};
-use crate::geo::projection::Projection;
-use crate::geo::{EdgeInsets, ScreenCoordinate};
+use crate::geo::{EdgeInsets, ScreenCoordinate, world_size};
 
 const CENTER: (f64, f64) = (46.5, 7.9);
 
 /// The Web Mercator point at zoom 0 of `location`.
 fn world(location: &LatLng) -> DVec2 {
-    let point = Projection::project(location, 1.0 / mln_style::constants::TILE_SIZE_D);
+    let point = MERCATOR.world_from_lat_lng(location);
     DVec2::new(point.x, point.y)
 }
 
 /// The world's y at `px` pixels at zoom 13 south of [`CENTER`].
 fn south_of_center(px: f64) -> f64 {
-    world(&LatLng::new(CENTER.0, CENTER.1).unwrap()).y + px / Projection::world_size(zoom_scale(13.0))
+    world(&LatLng::new(CENTER.0, CENTER.1).unwrap()).y + px / world_size(zoom_scale(13.0))
 }
 
 fn zoom_scale(zoom: f64) -> f64 {
@@ -177,7 +176,7 @@ fn a_ray_that_starts_under_the_ground_finds_where_it_enters_next() {
     let hit = view.ground_under(&center, &plateau).expect("the ground past the plateau");
     assert_eq!(0.0, hit.height);
     assert_draws_at(&view, &hit, &center);
-    let off = (hit.world - world(&view.center(WrapMode::Unwrapped))).length() * Projection::world_size(view.scale());
+    let off = (hit.world - world(&view.center(WrapMode::Unwrapped))).length() * world_size(view.scale());
     assert!(off < 0.01, "{off} px from the center");
 }
 
@@ -210,7 +209,7 @@ fn a_ray_through_a_flat_tile_meets_it_at_sea_level() {
             let hit = view.ground_under(&pixel, &Flat).unwrap_or_else(|| panic!("ground under {pixel:?}"));
             assert_eq!(0.0, hit.height);
             let flat = world(&view.screen_coordinate_to_lat_lng(&pixel, WrapMode::Unwrapped).unwrap());
-            let off = (hit.world - flat).length() * Projection::world_size(view.scale());
+            let off = (hit.world - flat).length() * world_size(view.scale());
             assert!(off < 0.01, "pitch {pitch}: {off} px from the flat map's point under {pixel:?}");
         }
     }

@@ -12,7 +12,7 @@ use geo_types::{
     Coord, Geometry, GeometryCollection, LineString, MultiLineString, MultiPoint, MultiPolygon, Point, Polygon,
 };
 use geojson::GeoJson;
-use mln_style::crs::WorldMapping;
+use mln_style::crs::{MERCATOR, WorldMapping};
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::source::SourceData;
@@ -21,8 +21,8 @@ use mln_style::sources::geojson::{GeoJSONOptions, GeoJsonSourceOptions};
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::{Edit, Source, constants};
 
+use crate::camera::TileCoordinate;
 use crate::exec::pool::TaskGroup;
-use crate::geo::projection::Projection;
 use crate::map::MapMode;
 use crate::source::{
     Cover, DataOrigin, Described, Fetch, GeometryTiles, Load, LoadContext, OfflineResources, OriginUpdate, Respond,
@@ -83,8 +83,12 @@ fn cut(features: &[mln_style::feature::Feature<f64>], id: &CanonicalTileID, buff
             let (mut low, mut high) =
                 (Coord { x: f64::INFINITY, y: f64::INFINITY }, Coord { x: -f64::INFINITY, y: -f64::INFINITY });
             let geometry = map_coords(feature.geometry.as_ref()?, &mut |c| {
-                let world =
-                    Projection::project_zoom(&LatLng::saturating(c.y, c.x, WrapMode::Unwrapped), i32::from(id.z));
+                let world = TileCoordinate::from_lat_lng(
+                    f64::from(id.z),
+                    &LatLng::saturating(c.y, c.x, WrapMode::Unwrapped),
+                    &MERCATOR,
+                )
+                .p;
                 let p = Coord { x: (world.x - f64::from(id.x)) * extent, y: (world.y - f64::from(id.y)) * extent };
                 (low.x, low.y, high.x, high.y) = (low.x.min(p.x), low.y.min(p.y), high.x.max(p.x), high.y.max(p.y));
                 Coord { x: p.x.round() as i16, y: p.y.round() as i16 }

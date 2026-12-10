@@ -237,7 +237,7 @@ pub fn apply_volume_depth(data: &mut ProjectionData, frame: &LayerFrame<'_>, vol
 #[must_use]
 pub fn camera_relative_projection(frame: &LayerFrame<'_>, origin_world: [f64; 3], volume_depth: bool) -> [f32; 16] {
     let state = frame.view;
-    let world_size = crate::geo::projection::Projection::world_size(state.scale());
+    let world_size = crate::geo::world_size(state.scale());
     let proj_matrix = if frame.terrain {
         frame.transform_params.proj_matrix
     } else {

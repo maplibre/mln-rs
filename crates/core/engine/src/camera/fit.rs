@@ -10,8 +10,7 @@ use crate::camera::transform::{Transform, flip_y};
 use crate::camera::view::max_mercator_horizon_angle;
 use crate::camera::view_converter::lat_lng_for_pixel;
 use crate::camera::{CameraOptions, Elevation, VerticalPerspectiveProjection, View, scale_zoom, zoom_scale};
-use crate::geo::projection::Projection;
-use crate::geo::{EdgeInsets, ScreenCoordinate};
+use crate::geo::{EdgeInsets, ScreenCoordinate, world_size};
 use crate::log_target;
 
 /// The bounds of the area `transform` shows; when `unwrapped` is true, corners
@@ -62,7 +61,7 @@ pub(crate) fn camera_for_lat_lng_bounds(
     let samples = view.world().lng_lat_box_samples(bounds);
     let pixels: Vec<ScreenCoordinate> =
         samples.points.iter().map(|point| transform.world_to_screen_coordinate(point)).collect();
-    let bulge = samples.bulge * Projection::world_size(view.scale());
+    let bulge = samples.bulge * world_size(view.scale());
     camera_for_pixels(&pixels, bulge, transform, padding, margin, max_zoom)
 }
 
@@ -751,10 +750,8 @@ fn camera_for_box_globe(
     let d = 0.5 * f64::from(size.height) / (view.perspective_fov() / 2.0).tan();
     let view_center = view.center(WrapMode::Unwrapped);
     let view_center_vec = VerticalPerspectiveProjection::surface_vector(&view_center);
-    let radius_px = VerticalPerspectiveProjection::globe_radius_pixels(
-        Projection::world_size(view.scale()),
-        view_center.latitude(),
-    );
+    let radius_px =
+        VerticalPerspectiveProjection::globe_radius_pixels(world_size(view.scale()), view_center.latitude());
     let max_arc = (BOX_MAX_GROUND_REACH * d / radius_px).min(std::f64::consts::FRAC_PI_2);
 
     // Pull horizon-grazing points at high zoom inside `BOX_MAX_GROUND_REACH * d`.

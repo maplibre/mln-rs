@@ -23,8 +23,7 @@ use crate::camera::projection::{ProjectionData, mercator_tile_matrix};
 use crate::camera::tile_coordinate::TileCoordinate;
 use crate::camera::vertical_perspective_projection::VerticalPerspectiveProjection;
 pub use crate::geo::NorthOrientation;
-use crate::geo::projection::Projection;
-use crate::geo::{EdgeInsets, ScreenCoordinate};
+use crate::geo::{EdgeInsets, ScreenCoordinate, world_size};
 use crate::tile::UnwrappedTileID;
 
 /// The largest pitch the Mercator horizon is computed for, in radians. Past
@@ -241,7 +240,7 @@ impl View {
         let mut matrices = Matrices { projection, inv_projection, coord, inverted_from_center, ..Matrices::ZERO };
         if self.is_globe() {
             let globe_radius = VerticalPerspectiveProjection::globe_radius_pixels(
-                Projection::world_size(self.params.scale),
+                world_size(self.params.scale),
                 self.center(WrapMode::Unwrapped).latitude(),
             );
             let globe_view_projection = VerticalPerspectiveProjection::globe_view_projection_matrix(self, globe_radius);
@@ -352,7 +351,7 @@ impl View {
         // heights as zoom 0 does.
         let scale = 2.0f64.powf(mln_style::math::clamp_f64(self.zoom(), MIN_ZOOM, MAX_ZOOM));
         self.params.projection.world().height_meters_per_world_unit(&self.center(WrapMode::Unwrapped))
-            / Projection::world_size(scale)
+            / world_size(scale)
     }
 
     /// How many meters on the ground a world unit spans at `lat_lng`, whatever
@@ -375,7 +374,7 @@ impl View {
         let mut place = [[0.0; 2]];
         world.world_from_lat_lngs(&[coord], &mut place);
         let [dx, dy] = self.screen_x_axis_at(&Point::new(place[0][0], place[0][1]));
-        let span = SCALE_SPAN_PX / Projection::world_size(self.params.scale);
+        let span = SCALE_SPAN_PX / world_size(self.params.scale);
         world.ground_meters_per_world_unit(coord, [dx * span, dy * span])
     }
 
@@ -413,7 +412,7 @@ impl View {
     /// degrees.
     pub(crate) fn meters_per_pixel_at_lng_lat(&self, lng_lat: [f64; 2]) -> f64 {
         let scale = 2.0f64.powf(mln_style::math::clamp_f64(self.zoom(), MIN_ZOOM, MAX_ZOOM));
-        self.ground_meters_per_world_unit_at_lng_lat(lng_lat) / Projection::world_size(scale)
+        self.ground_meters_per_world_unit_at_lng_lat(lng_lat) / world_size(scale)
     }
 
     /// The direction in the world square of the screen's x axis at the place
@@ -476,7 +475,7 @@ impl View {
 
     /// The center's place in the world square.
     pub(crate) fn center_world(&self) -> Point<f64> {
-        let world_size = Projection::world_size(self.params.scale);
+        let world_size = world_size(self.params.scale);
         Point::new(0.5 - self.params.x / world_size, 0.5 - self.params.y / world_size)
     }
 
@@ -593,7 +592,7 @@ impl View {
         if !self.is_valid() {
             return CameraPose::default();
         }
-        let world_size = Projection::world_size(self.params.scale);
+        let world_size = world_size(self.params.scale);
         // x and y are the map's position, the camera's negated, from the
         // middle of the world.
         let center = DVec3::new(
@@ -629,7 +628,7 @@ impl View {
             return VerticalPerspectiveProjection::sphere_point_to_world(self, eye).unwrap_or(eye);
         }
         let position = self.camera_pose().position;
-        let world_size = Projection::world_size(self.params.scale);
+        let world_size = world_size(self.params.scale);
         DVec3::new(position.x, position.y, position.z * world_size * self.meters_per_pixel())
     }
 
@@ -657,7 +656,7 @@ impl View {
                 VerticalPerspectiveProjection::sphere_point_to_world(self, point).unwrap_or(eye)
             });
         }
-        let world_size = Projection::world_size(self.params.scale);
+        let world_size = world_size(self.params.scale);
         std::array::from_fn(|index| {
             let point = self.matrices.inv_projection.project_point3(clip(index));
             DVec3::new(point.x / world_size, point.y / world_size, point.z)
@@ -956,7 +955,7 @@ impl View {
         // with the shift turned by the bearing and kept within half a pixel,
         // so that rasters at right angles draw crisp.
         if aligned {
-            let world_size = Projection::world_size(params.scale);
+            let world_size = world_size(params.scale);
             let dx = params.x - 0.5 * world_size;
             let dy = params.y - 0.5 * world_size;
 
@@ -1016,7 +1015,7 @@ impl View {
     /// The center of the map in the units that `coord` takes: world pixels
     /// over the tile size, at the scale.
     fn center_coordinate(&self) -> DVec3 {
-        let world_size = Projection::world_size(self.params.scale);
+        let world_size = world_size(self.params.scale);
         DVec3::new(
             (0.5 * world_size - self.params.x) / TILE_SIZE_D,
             (0.5 * world_size - self.params.y) / TILE_SIZE_D,
@@ -1082,7 +1081,7 @@ impl View {
         if self.params.size.is_empty() {
             return ScreenCoordinate::new(0.0, 0.0);
         }
-        let world_size = Projection::world_size(self.params.scale);
+        let world_size = world_size(self.params.scale);
         let p = self.matrices.coord
             * DVec4::new(world.x * world_size / TILE_SIZE_D, world.y * world_size / TILE_SIZE_D, 0.0, 1.0);
         ScreenCoordinate::new(p.x / p.w, f64::from(self.params.size.height) - p.y / p.w)
@@ -1095,7 +1094,7 @@ impl View {
         if self.params.size.is_empty() {
             return false;
         }
-        let world_size = Projection::world_size(self.params.scale);
+        let world_size = world_size(self.params.scale);
         let p = self.matrices.coord
             * DVec4::new(world.x * world_size / TILE_SIZE_D, world.y * world_size / TILE_SIZE_D, 0.0, 1.0);
         let (width, height) = (f64::from(self.params.size.width), f64::from(self.params.size.height));
@@ -1127,7 +1126,7 @@ impl View {
                 0.0,
                 WrapMode::Unwrapped,
             ) {
-                Some(lat_lng) => TileCoordinate::from_lat_lng(f64::from(at_zoom), &lat_lng),
+                Some(lat_lng) => TileCoordinate::from_lat_lng(f64::from(at_zoom), &lat_lng, self.world()),
                 None => TileCoordinate { p: Point::new(0.0, 0.0), z: 0.0 },
             };
         }

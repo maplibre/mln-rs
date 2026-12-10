@@ -1058,7 +1058,7 @@ fn city_zoom_at_extreme_pitch_on_globe_bounds_horizon_zoom_and_twist() {
     let ground_moved_px = |before: &Transform, after: &Transform| {
         let view = before.view();
         VerticalPerspectiveProjection::surface_distance_pixels(
-            Projection::world_size(view.scale()),
+            world_size(view.scale()),
             view.center(WrapMode::Unwrapped).latitude(),
             &view.center(WrapMode::Unwrapped),
             &after.view().center(WrapMode::Unwrapped),

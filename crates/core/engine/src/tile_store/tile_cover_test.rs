@@ -5,7 +5,7 @@ use mln_style::size::Size;
 
 use super::*;
 use crate::camera::transform::Transform;
-use crate::camera::{CameraLimits, CameraOptions, ConstrainMode, TileCoordinate, ViewProjection};
+use crate::camera::{CameraLimits, CameraOptions, ConstrainMode, ViewProjection};
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 
 const ZOOM_RANGE: Range<u8> = Range::new(0, 14);
@@ -1135,7 +1135,7 @@ fn raised_tiles_stay_where_flat_ones_are_culled() {
     for tile in &flat {
         assert!(raised.contains(tile), "{tile}");
     }
-    let center_y = Projection::project(&ll(45.0, 10.0), 1.0 / constants::TILE_SIZE_D).y;
+    let center_y = MERCATOR.world_from_lat_lng(&ll(45.0, 10.0)).y;
     let added: Vec<_> = raised.iter().filter(|tile| !flat.contains(tile)).collect();
     assert_ne!(added, Vec::<&OverscaledTileID>::new());
     for tile in added {
@@ -1181,7 +1181,7 @@ fn the_globe_cover_keeps_tiles_its_ranges_raise() {
     for tile in &sea_level {
         assert!(raised.contains(tile), "{tile}");
     }
-    let center_y = Projection::project(&ll(45.16, 10.0), 1.0 / constants::TILE_SIZE_D).y;
+    let center_y = MERCATOR.world_from_lat_lng(&ll(45.16, 10.0)).y;
     let added: Vec<_> = raised.iter().filter(|tile| !sea_level.contains(tile)).collect();
     assert_ne!(added, Vec::<&OverscaledTileID>::new());
     for tile in added {
@@ -1235,7 +1235,7 @@ fn the_globe_cover_keeps_mountains_past_the_horizon() {
         .collect();
     assert_ne!(Vec::<LatLng>::new(), peaks);
     for peak in peaks {
-        let point = Projection::project(&peak, 1.0 / constants::TILE_SIZE_D);
+        let point = MERCATOR.world_from_lat_lng(&peak);
         let covered = cover.iter().any(|tile| {
             let tiles = f64::from(1u32 << tile.canonical.z);
             (point.x * tiles).floor() == f64::from(tile.canonical.x)

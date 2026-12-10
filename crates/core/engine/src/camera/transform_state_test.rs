@@ -1,13 +1,14 @@
 use approx::{assert_abs_diff_eq, assert_relative_eq};
 use glam::{DQuat, DVec2, DVec3, DVec4, Vec4Swizzles};
 use mln_style::constants::LATITUDE_MAX;
+use mln_style::crs::MERCATOR;
 use mln_style::geo::LatLng;
 use mln_style::size::Size;
 
 use super::TransformState;
 use crate::camera::constants::DEFAULT_FOV;
 use crate::camera::{Camera, CameraLimits, CameraProjection, LogicalExtent, MapView, ViewProjection, Viewport};
-use crate::geo::projection::Projection;
+use crate::geo::world_size;
 
 /// A 512 by 512 view at `pitch` degrees, looking north.
 fn pitched(pitch: f64) -> TransformState {
@@ -36,7 +37,7 @@ fn meridian(state: &TransformState) -> Vec<(f64, f64)> {
     (0..8500)
         .map(|step| {
             let lat_lng = LatLng::new(f64::from(step) / 100.0, -60.0).unwrap();
-            let point = Projection::project(&lat_lng, state.view().scale());
+            let point = MERCATOR.project(&lat_lng, state.view().scale());
             let clip = proj_matrix * DVec4::new(point.x, point.y, 0.0, 1.0);
             ((1.0 - clip.y / clip.w) / 2.0 * height, clip.z / clip.w)
         })
@@ -392,7 +393,7 @@ fn the_center_at_its_altitude_draws_at_the_center() {
             .to_state()
             .unwrap();
             let view = state.view();
-            let center = Projection::project(&view.center(mln_style::geo::WrapMode::Unwrapped), view.scale());
+            let center = MERCATOR.project(&view.center(mln_style::geo::WrapMode::Unwrapped), view.scale());
             let clip = view.projection_matrix() * DVec4::new(center.x, center.y, center_altitude, 1.0);
             assert_abs_diff_eq!(clip.xy() / clip.w, DVec2::ZERO, epsilon = 1e-9);
             if let CameraProjection::Oblique { height_offset } = camera_projection {
@@ -424,7 +425,7 @@ fn the_center_altitude_holds_in_meters_through_zoom_and_center_changes() {
     state.set_center_altitude(1200.0);
     let draws_at_center = |state: &TransformState| {
         let view = state.view();
-        let center = Projection::project(&view.center(WrapMode::Unwrapped), view.scale());
+        let center = MERCATOR.project(&view.center(WrapMode::Unwrapped), view.scale());
         let clip = view.projection_matrix() * DVec4::new(center.x, center.y, 1200.0, 1.0);
         assert_abs_diff_eq!(clip.xy() / clip.w, DVec2::ZERO, epsilon = 1e-9);
     };
@@ -452,7 +453,7 @@ fn the_center_altitude_holds_in_meters_through_zoom_and_center_changes() {
 /// Where `view`'s projection matrix draws `lat_lng`, `height` meters above
 /// sea level, measured from the bottom edge (y up).
 fn drawn_at(view: &crate::camera::View, lat_lng: &LatLng, height: f64) -> crate::geo::ScreenCoordinate {
-    let point = Projection::project(lat_lng, view.scale());
+    let point = MERCATOR.project(lat_lng, view.scale());
     let clip = view.projection_matrix() * DVec4::new(point.x, point.y, height, 1.0);
     let size = view.size();
     crate::geo::ScreenCoordinate::new(
@@ -534,7 +535,7 @@ fn the_line_of_sight_runs_from_the_near_plane_to_the_far_plane() {
     let view = state.view();
     let (near, far) = view.line_of_sight(&ScreenCoordinate::new(256.0, 256.0)).unwrap();
     assert!(far.z < near.z && far.z < 700.0 && 700.0 < near.z, "{near} {far}");
-    let center = Projection::project(&view.center(WrapMode::Unwrapped), 1.0 / mln_style::constants::TILE_SIZE_D);
+    let center = MERCATOR.world_from_lat_lng(&view.center(WrapMode::Unwrapped));
     let along = (700.0 - near.z) / (far.z - near.z);
     let at = near + (far - near) * along;
     assert_abs_diff_eq!(at.truncate(), DVec2::new(center.x, center.y), epsilon = 1e-12);
@@ -729,7 +730,7 @@ fn the_far_plane_reaches_sunken_ground() {
         (0..8500)
             .filter_map(|step| {
                 let lat_lng = LatLng::new(f64::from(step) / 10_000.0, -60.0).unwrap();
-                let point = Projection::project(&lat_lng, state.view().scale());
+                let point = MERCATOR.project(&lat_lng, state.view().scale());
                 let clip = proj_matrix * DVec4::new(point.x, point.y, -2000.0, 1.0);
                 (clip.w > 0.0 && clip.y / clip.w <= 1.0).then_some(clip.z / clip.w)
             })
@@ -769,7 +770,7 @@ fn the_terrain_far_plane_reaches_a_rolled_views_sides() {
     for row in -150..=150 {
         for column in -150..=150 {
             let lat_lng = LatLng::new(f64::from(row) / 1000.0, f64::from(column) / 1000.0).unwrap();
-            let point = Projection::project(&lat_lng, view.scale());
+            let point = MERCATOR.project(&lat_lng, view.scale());
             let clip = proj_matrix * DVec4::new(point.x, point.y, 0.0, 1.0);
             if clip.w > 0.0 && (clip.x / clip.w).abs() <= 1.0 && (clip.y / clip.w).abs() <= 1.0 {
                 seen += 1;
@@ -821,7 +822,7 @@ fn the_globe_draws_the_center_at_its_altitude_at_the_center() {
         let clip = view.globe_view_projection_matrix() * center.extend(1.0);
         assert_abs_diff_eq!(clip.xy() / clip.w, DVec2::ZERO, epsilon = 1e-9);
         let radius = VerticalPerspectiveProjection::globe_radius_pixels(
-            Projection::world_size(view.scale()),
+            world_size(view.scale()),
             view.center(WrapMode::Unwrapped).latitude(),
         );
         let distance = (view.globe_camera_position() - center).length() * radius;
@@ -943,7 +944,7 @@ fn raising_the_eye_keeps_its_place_and_the_center() {
     state.set_terrain_min_elevation(Some(800.0));
     let view = state.view().clone();
     let meters_per_pixel = view.meters_per_pixel();
-    let world_size = Projection::world_size(view.scale());
+    let world_size = world_size(view.scale());
     let eye = view.eye_position();
     let rise = mln_style::math::deg2rad(70.0).cos() * view.camera_to_center_distance() * meters_per_pixel;
     assert_abs_diff_eq!(eye.z, 1000.0 + rise, epsilon = 1e-6);
@@ -1003,7 +1004,7 @@ fn looking_at_a_rise() -> (TransformState, crate::camera::GroundHit) {
 
 /// Meters along the ground at latitude 45 in a unit of Web Mercator at zoom 0.
 fn meters_at_45() -> f64 {
-    Projection::meters_per_pixel_at_latitude(45.0, 0.0) * mln_style::constants::TILE_SIZE_D
+    MERCATOR.height_meters_per_world_unit(&LatLng::new(45.0, 0.0).unwrap())
 }
 
 /// Moving the center along the view onto a point of its line of sight keeps
@@ -1023,7 +1024,7 @@ fn recentering_keeps_the_eye_and_moves_the_center_along_the_view() {
     let moved = DVec3::new(moved.x * meters_at_45(), moved.y * meters_at_45(), moved.z);
     assert!(moved.length() < 1e-5, "the eye moved {moved} m");
     assert!(view.zoom() > before.zoom() + 0.1, "{}", view.zoom());
-    let center = Projection::project(&view.center(WrapMode::Unwrapped), 1.0 / mln_style::constants::TILE_SIZE_D);
+    let center = MERCATOR.world_from_lat_lng(&view.center(WrapMode::Unwrapped));
     let off = DVec3::new(
         (center.x - hit.world.x) * meters_at_45(),
         (center.y - hit.world.y) * meters_at_45(),
@@ -1097,7 +1098,7 @@ fn on_globe(pitch: f64, bearing: f64, center_altitude: f64) -> TransformState {
 /// The globe's radius in pixels at the view's zoom and center.
 fn globe_radius_px(view: &crate::camera::View) -> f64 {
     crate::camera::VerticalPerspectiveProjection::globe_radius_pixels(
-        Projection::world_size(view.scale()),
+        world_size(view.scale()),
         view.center(mln_style::geo::WrapMode::Unwrapped).latitude(),
     )
 }
@@ -1106,9 +1107,7 @@ fn globe_radius_px(view: &crate::camera::View) -> f64 {
 /// units: a Web Mercator point at zoom 0 and a height.
 fn on_sphere(point: DVec3) -> DVec3 {
     let world = mln_style::geometry::Point::new(point.x, point.y);
-    let location =
-        Projection::unproject(&world, 1.0 / mln_style::constants::TILE_SIZE_D, mln_style::geo::WrapMode::Unwrapped)
-            .unwrap();
+    let location = MERCATOR.lat_lng_from_world(&world).unwrap();
     crate::camera::VerticalPerspectiveProjection::surface_vector(&location) * (1.0 + point.z / GLOBE_RADIUS)
 }
 
@@ -1129,7 +1128,7 @@ fn the_globe_eye_and_near_plane_are_the_cameras() {
     let (south, up) = (pitch.sin() * distance, 1.0 + 1500.0 / GLOBE_RADIUS + pitch.cos() * distance);
     let center = view.center(mln_style::geo::WrapMode::Unwrapped);
     let under = LatLng::new(center.latitude() - mln_style::math::rad2deg(south.atan2(up)), center.longitude()).unwrap();
-    let expected = Projection::project(&under, 1.0 / mln_style::constants::TILE_SIZE_D);
+    let expected = MERCATOR.world_from_lat_lng(&under);
     let eye = view.eye_position();
     assert_abs_diff_eq!(eye.truncate(), DVec2::new(expected.x, expected.y), epsilon = 1e-12);
     let height = (south.hypot(up) - 1.0) * GLOBE_RADIUS;
@@ -1193,7 +1192,7 @@ fn recentering_on_the_globe_keeps_the_eye() {
     let t = -b - (b * b - eye.length_squared() + radius * radius).sqrt();
     let point = eye + forward * t;
     let location = crate::camera::VerticalPerspectiveProjection::surface_vector_to_lat_lng(point.normalize()).unwrap();
-    let world = Projection::project(&location, 1.0 / mln_style::constants::TILE_SIZE_D);
+    let world = MERCATOR.world_from_lat_lng(&location);
     let hit = crate::camera::GroundHit { world: DVec2::new(world.x, world.y), height: 1000.0 };
 
     assert!(state.recenter_on(&hit));
@@ -1250,7 +1249,7 @@ fn visible_sea_level(state: &TransformState) -> Vec<(f64, f64)> {
     for row in -250..=250 {
         for column in -250..=250 {
             let lat_lng = LatLng::new(f64::from(row) / 250.0, f64::from(column) / 250.0).unwrap();
-            let point = Projection::project(&lat_lng, view.scale());
+            let point = MERCATOR.project(&lat_lng, view.scale());
             let clip = proj_matrix * DVec4::new(point.x, point.y, 0.0, 1.0);
             let in_view = clip.w > 0.0 && (clip.x / clip.w).abs() <= 1.0 && (clip.y / clip.w).abs() <= 1.0;
             if in_view && clip.w < horizon_depth * 0.999 {

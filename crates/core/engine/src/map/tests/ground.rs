@@ -150,7 +150,7 @@ pub(super) fn pitchable(style: &str, run_loop: &Queue<()>) -> Map {
 
 /// Where `location` is in Web Mercator at zoom 0.
 pub(super) fn world(location: &LatLng) -> DVec2 {
-    let point = crate::geo::projection::Projection::project(location, 1.0 / mln_style::constants::TILE_SIZE_D);
+    let point = mln_style::crs::MERCATOR.world_from_lat_lng(location);
     DVec2::new(point.x, point.y)
 }
 

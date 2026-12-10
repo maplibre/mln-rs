@@ -2,15 +2,14 @@
 //! registry, and its views, conversions and camera helpers follow it.
 
 use approx::{assert_abs_diff_eq, assert_relative_eq};
-use mln_style::crs::WorldMapping;
+use mln_style::crs::{MERCATOR, WorldMapping};
 use mln_style::error::ErrorKind;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::size::Size;
 
 use crate::camera::{BoundOptions, CameraFitOptions, CameraOptions, ConstrainMode, ViewConverter, ViewProjection};
 use crate::exec::queue::Queue;
-use crate::geo::ScreenCoordinate;
-use crate::geo::projection::Projection;
+use crate::geo::{ScreenCoordinate, world_size};
 use crate::map::{Map, MapOptions};
 use crate::storage::stub_file_source::{ResponseType, StubFileSource};
 use crate::tests::log_capture::LogCapture;
@@ -419,7 +418,7 @@ fn meters_per_pixel_are_the_projections() {
     mercator.load_style_json(&style("mercator", [10.0, 40.0], 3.5));
     let mercator = ViewConverter::new(&mercator);
     for latitude in [0.0, 40.0, -70.0] {
-        let scale = Projection::meters_per_pixel_at_latitude(latitude, 3.5);
+        let scale = MERCATOR.height_meters_per_world_unit(&ll(latitude, 0.0)) / world_size(2.0f64.powf(3.5));
         assert_eq!(scale, mercator.meters_per_pixel_at(&ll(latitude, 20.0)));
     }
 
