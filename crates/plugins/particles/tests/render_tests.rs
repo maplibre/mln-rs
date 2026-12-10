@@ -10,6 +10,7 @@ use mln_style::bitmap::PremultipliedImage;
 use mln_style::image::StyleImage;
 use mln_style::size::Size;
 use mln_style::time::Instant;
+use rstest::rstest;
 
 #[test]
 fn render_tests() {
@@ -248,6 +249,37 @@ fn a_layer_added_later_animates_on_the_clock_earlier_layers_started() {
 
     assert_ne!(frozen_at_two.data, frozen_at_zero.data, "the overlay must move between 0 s and 2 s");
     assert_eq!(live.data, frozen_at_two.data, "a layer added at 2 s must draw as the simulation does at 2 s");
+}
+
+/// A change to the motion starts from where the particles are. Its transition
+/// starts at the old motion, so the next frame draws the particles one frame on
+/// at that motion, exactly as a layer that kept it does, rather than swept
+/// through all the time elapsed at a new one.
+#[rstest]
+#[case::speed("particle-speed", "15")]
+#[case::direction("particle-direction", "180")]
+#[case::elevation("particle-elevation", "60")]
+#[case::spread("particle-spread", "120")]
+fn a_motion_transition_starts_from_where_particles_are(#[case] property: &str, #[case] value: &str) {
+    let size = Size::new(128, 128);
+    let t0 = Instant::now();
+    let frame = Duration::from_millis(16);
+    let render = |change: Option<(&str, &str)>| {
+        let mut harness = OffscreenHarness::new(size, &animation_style(None), t0);
+        // Tilted, so that the direction changes the motion.
+        harness.set_layer_property("particles", "particle-elevation", "-45");
+        harness.render_at(Duration::ZERO);
+        harness.render_at(Duration::from_secs(600));
+        if let Some((property, value)) = change {
+            harness.set_layer_property("particles", property, value);
+        }
+        harness.render_at(Duration::from_secs(600) + frame);
+        harness.render_at(Duration::from_secs(600) + 2 * frame)
+    };
+
+    let kept = render(None);
+    let changed = render(Some((property, value)));
+    assert_eq!(changed.data, kept.data, "the first frame of a {property} transition must not sweep the particles");
 }
 
 fn blend_style(blend_mode: &str) -> String {

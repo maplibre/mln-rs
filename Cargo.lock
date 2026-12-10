@@ -3141,6 +3141,7 @@ dependencies = [
  "mln-rs-projections",
  "mln-rs-render-test",
  "mln-rs-style",
+ "rstest",
 ]
 
 [[package]]

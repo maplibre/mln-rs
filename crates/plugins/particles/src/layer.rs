@@ -16,6 +16,7 @@ use crate::schema::{
     overlay_has_motion, overlay_is_visible,
 };
 use crate::sprite::{QUAD_CORNERS, SpriteCache, UnitQuad};
+use crate::travel::{Rates, SimTime, Travel};
 
 /// The style layer type name for [`ParticleOverlayPlugin`].
 pub const LAYER_TYPE: &str = "org.maplibre.particle-overlay";
@@ -69,6 +70,7 @@ pub struct ParticleOverlayInstance {
     mesh: Option<(ProjectionVariant, u32, Mesh)>,
     sprites: SpriteCache,
     clock_origin_ns: Arc<OnceLock<i64>>,
+    travel: Travel,
 }
 
 impl ParticleOverlayInstance {
@@ -165,6 +167,7 @@ impl LayerPlugin for ParticleOverlayPlugin {
             mesh: None,
             sprites: SpriteCache::default(),
             clock_origin_ns,
+            travel: Travel::default(),
         })
     }
 }
@@ -206,7 +209,8 @@ impl LayerInstance for ParticleOverlayInstance {
             let origin = *self.clock_origin_ns.get_or_init(|| ns);
             ns.saturating_sub(origin)
         });
-        let props = OverlayProps::read(evaluated, elapsed_ns);
+        let props = OverlayProps::read(evaluated);
+        let rates = Rates::new(&props);
 
         let ratio = f64::from(finfo.pixel_ratio.max(1e-6));
         let viewport_w = f64::from(finfo.width) / ratio;
@@ -236,6 +240,8 @@ impl LayerInstance for ParticleOverlayInstance {
         let _ = mesh.set_texture(&mut res, self.slots.ground_depth, ground_depth.as_ref());
 
         let (basis, lattice) = overlay_camera_state(frame);
+        let totals =
+            self.travel.advance(rates, SimTime::new(props.fixed_time_s, elapsed_ns), f64::from(lattice.eye[3]));
         let Ok(projection) = frame.tile_projection(
             basis.center_tile,
             TileTransform { translate_anchor: Alignment::Map, ..TileTransform::default() },
@@ -248,7 +254,7 @@ impl LayerInstance for ParticleOverlayInstance {
             vinfo.camera_to_center_distance as f32,
             finfo.pixel_ratio,
         ];
-        let ubo = ParticleOverlayUbo::build(&basis, &lattice, screen, target_count, &props, sprite.mode, sprite.aspect);
+        let ubo = ParticleOverlayUbo::build(&basis, &lattice, screen, target_count, &props, &totals, &sprite);
 
         let mut main = draws.main();
         if props.layer_blend != LayerBlend::Normal {

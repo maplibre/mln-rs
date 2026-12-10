@@ -12,10 +12,8 @@
 //! map the soot barely changes anything and the embers glow as pure light.
 //!
 //! Every preset keeps its own layers in the style, and only the selected
-//! preset's are opaque. Switching effects crossfades their `particle-opacity`
-//! rather than transitioning one set of layers between presets: a particle's
-//! position is its velocity times the simulation time, so interpolating speed
-//! or direction would sweep every particle through all the time elapsed.
+//! preset's are opaque. Switching effects crossfades their `particle-opacity`,
+//! so one effect fades out as the next fades in rather than morphing into it.
 
 use mln_particles::LAYER_TYPE;
 use mln_style::bitmap::PremultipliedImage;
