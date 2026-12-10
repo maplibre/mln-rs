@@ -544,6 +544,7 @@ async function run({
   let reported = 0;
   let attribution = "";
   let styleName = "";
+  let styleSeq = 0;
   // Whether the page shows its debug overlay.
   let debug = false;
   // A report put off by `report`'s pace, for when its time comes.
@@ -575,17 +576,22 @@ async function run({
           : `, loaded in ${Math.round(loaded.loadedMs)} ms`),
     });
     // A source's attribution can come later than its style, with its
-    // TileJSON. They come from the last read, a report ago.
+    // TileJSON. They come from the last read, a report ago. Always publish
+    // attributions for the currently rendered style, and gate `styleName` on
+    // `style_document_loaded()` so an outgoing style's name isn't attached to a
+    // replacement URL while it loads or if it fails.
     map.read_style_info();
     const next = map.attributions();
     if (next.join("\n") !== attribution) {
       attribution = next.join("\n");
       post({ type: "attribution", attribution: next });
     }
-    const name = map.style_name();
-    if (name !== styleName) {
-      styleName = name;
-      post({ type: "styleName", name });
+    if (map.style_document_loaded()) {
+      const name = map.style_name();
+      if (name !== styleName) {
+        styleName = name;
+        post({ type: "styleName", seq: styleSeq, name });
+      }
     }
     if (debug) {
       const [drawCalls = 0, textures = 0, buffers = 0] = map.render_stats();
@@ -750,6 +756,7 @@ async function run({
           applyStyle(map, data.style, data.terrain);
           started = performance.now();
           loaded = null;
+          styleSeq = data.seq;
           // The page clears both for the new style, so they go again even
           // when the new style's are the same.
           attribution = "";

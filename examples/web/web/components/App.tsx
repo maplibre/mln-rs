@@ -32,6 +32,7 @@ import type { MapBridge } from "../map-bridge.ts";
 import type { ProjectionType } from "../protocol.ts";
 import { ShowcaseControl } from "../ui/Controls.tsx";
 import { ShowcaseIcon } from "../ui/icons.tsx";
+import { DEFAULT_FOV, extractLodFromControls } from "../url-state.ts";
 import { StyleGallery } from "./StyleGallery.tsx";
 import { TelemetryStrip } from "./TelemetryStrip.tsx";
 
@@ -124,6 +125,21 @@ export function App({ bridge }: { bridge: MapBridge }) {
     state.capDrapeMemory;
 
   const [, , , bearing, pitch] = state.camera;
+  const [, , , , , roll, fov] = state.cameraFull;
+  const freeBearingActive =
+    lab?.camera.some(
+      (c) => c.id === "free-bearing" && c.type === "switch" && c.value,
+    ) ?? false;
+  const anyCameraAdjusted =
+    Math.abs(roll) >= 0.05 ||
+    Math.abs(fov - DEFAULT_FOV) >= 0.05 ||
+    freeBearingActive;
+  const lodState = lab ? extractLodFromControls(lab.lod) : null;
+  const anyLodActive =
+    tools.tile_borders ||
+    tools.tile_colors ||
+    (lodState !== null &&
+      (lodState.preset !== "default" || Math.abs(lodState.zoomShift) >= 0.01));
   const northDir = state.northDirection;
   const compassAngle = northDir.kind === "angle" ? northDir.degrees : -bearing;
   const compassActive =
@@ -499,6 +515,7 @@ export function App({ bridge }: { bridge: MapBridge }) {
               <PopoverButton
                 label="Camera"
                 icon={<CameraIcon className="size-4" strokeWidth={1.75} />}
+                badge={anyCameraAdjusted}
               />
               <Popover.Portal>
                 <Popover.Content
@@ -529,7 +546,7 @@ export function App({ bridge }: { bridge: MapBridge }) {
               <PopoverButton
                 label="Level of detail"
                 icon={<Grid2x2 className="size-4" strokeWidth={1.75} />}
-                badge={tools.tile_borders || tools.tile_colors}
+                badge={anyLodActive}
               />
               <Popover.Portal>
                 <Popover.Content
