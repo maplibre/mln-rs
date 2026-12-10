@@ -381,13 +381,14 @@ void main() {
         fragColor = fogged(color, v_view_depth);
         return;
     }
-    // The tile's latitudes and ground scales run from its north edge, where
+    // The tile's latitudes and ground frames run from its north edge, where
     // the drape's rows start.
     float latitude = mix(MLN_ELEM(lightVector).latrange.x, MLN_ELEM(lightVector).latrange.y, v_tile_pos.y);
-    vec4 top = MLN_ELEM(lightVector).ground_scale_top;
-    vec4 bottom = MLN_ELEM(lightVector).ground_scale_bottom;
-    vec2 ground = mix(mix(top.xy, top.zw, v_tile_pos.x), mix(bottom.xy, bottom.zw, v_tile_pos.x), v_tile_pos.y);
-    vec2 deriv = ((color.rg / color.a - 128.0 / 255.0) * 8.0) / (cos(radians(latitude)) * ground);
+    vec4 frame = mix(mix(MLN_ELEM(lightVector).ground_frames[0], MLN_ELEM(lightVector).ground_frames[1], v_tile_pos.x),
+                     mix(MLN_ELEM(lightVector).ground_frames[2], MLN_ELEM(lightVector).ground_frames[3], v_tile_pos.x),
+                     v_tile_pos.y);
+    vec2 grid_slope = ((color.rg / color.a - 128.0 / 255.0) * 8.0) / cos(radians(latitude));
+    vec2 deriv = vec2(dot(grid_slope, frame.xy), -dot(grid_slope, frame.zw));
     if (v_cap > 0.0) {
         deriv = vec2(0.0);
     }

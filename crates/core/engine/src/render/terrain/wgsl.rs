@@ -291,15 +291,17 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     if (light.num_lights == 0 || color.a == 0.0) {
         return fogged(color, in.view_depth, terrain);
     }
-    // The tile's latitudes and ground scales run from its north edge, where
+    // The tile's latitudes and ground frames run from its north edge, where
     // the drape's rows start.
     let latitude = mix(light.latrange.x, light.latrange.y, in.tile_pos.y);
-    let ground = mix(
-        mix(light.ground_scale_top.xy, light.ground_scale_top.zw, in.tile_pos.x),
-        mix(light.ground_scale_bottom.xy, light.ground_scale_bottom.zw, in.tile_pos.x),
+    let frames = light.ground_frames;
+    let frame = mix(
+        mix(frames[0], frames[1], in.tile_pos.x),
+        mix(frames[2], frames[3], in.tile_pos.x),
         in.tile_pos.y,
     );
-    let slope = ((color.rg / color.a - vec2<f32>(128.0 / 255.0)) * 8.0) / (cos(radians(latitude)) * ground);
+    let grid_slope = ((color.rg / color.a - vec2<f32>(128.0 / 255.0)) * 8.0) / cos(radians(latitude));
+    let slope = vec2<f32>(dot(grid_slope, frame.xy), -dot(grid_slope, frame.zw));
     let deriv = select(slope, vec2<f32>(0.0), in.cap > 0.0);
     return fogged(hillshade_color(deriv, light) * color.a, in.view_depth, terrain);
 }

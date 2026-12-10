@@ -343,13 +343,14 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     if (light.num_lights == 0 || color.a == 0.0) {
         return half4(fogged(color, in.view_depth, terrain));
     }
-    // The tile's latitudes and ground scales run from its north edge, where
+    // The tile's latitudes and ground frames run from its north edge, where
     // the drape's rows start.
     const float latitude = mix(light.latrange.x, light.latrange.y, in.tile_pos.y);
-    const float2 ground = mix(mix(light.ground_scale_top.xy, light.ground_scale_top.zw, in.tile_pos.x),
-                              mix(light.ground_scale_bottom.xy, light.ground_scale_bottom.zw, in.tile_pos.x),
-                              in.tile_pos.y);
-    const float2 slope = ((color.rg / color.a - 128.0 / 255.0) * 8.0) / (cos(radians(latitude)) * ground);
+    const float4 frame = mix(mix(light.ground_frames[0], light.ground_frames[1], in.tile_pos.x),
+                             mix(light.ground_frames[2], light.ground_frames[3], in.tile_pos.x),
+                             in.tile_pos.y);
+    const float2 grid_slope = ((color.rg / color.a - 128.0 / 255.0) * 8.0) / cos(radians(latitude));
+    const float2 slope = float2(dot(grid_slope, frame.xy), -dot(grid_slope, frame.zw));
     const float2 deriv = in.cap > 0.0 ? float2(0.0) : slope;
     const float4 shaded = float4(hillshade_color(deriv, light, props)) * color.a;
     return half4(fogged(shaded, in.view_depth, terrain));

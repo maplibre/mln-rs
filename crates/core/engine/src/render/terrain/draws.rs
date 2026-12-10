@@ -27,7 +27,7 @@ use crate::draw::range::DrawRange;
 use crate::draw::store::IndexBuffer;
 use crate::draw::vertex_attribute::{SharedAttribute, Uniforms, VertexAttributeArray};
 use crate::draw::vertices::VertexBuffer;
-use crate::geo::{hillshade_ground_scale, lat_range};
+use crate::geo::{hillshade_ground_frames, hillshade_viewport_frames, lat_range};
 use crate::layer::layer_drawing::TileMap;
 use crate::log_target;
 use crate::render::paint_parameters::PaintParameters;
@@ -167,7 +167,7 @@ impl TerrainDraws {
             let latrange = lat_range(&tile.id.to_unwrapped(), view.world());
             // Only a stack with a light reads it, and a registered
             // projection's asks the projection.
-            let mut ground_scale = None;
+            let mut ground_frames = None;
             // The ground's depth is the surface's without the skirts, which
             // fill the cracks between tiles: a skirt that the camera sees
             // edge-on draws the depth of no ground, as a rasterizer makes it.
@@ -224,9 +224,11 @@ impl TerrainDraws {
                 // A stack without a light, and the surface depth's draws,
                 // draw their drapes' colors.
                 let light = set.stack().and_then(|stack| lights.light(stack)).map(|light| {
-                    let [ground_scale_top, ground_scale_bottom] =
-                        *ground_scale.get_or_insert_with(|| hillshade_ground_scale(&tile.id.canonical, view.world()));
-                    HillshadeTilePropsUBO { latrange, ground_scale_top, ground_scale_bottom, ..light.tile }
+                    // The surface shades only lights anchored to the viewport.
+                    let ground_frames = *ground_frames.get_or_insert_with(|| {
+                        hillshade_viewport_frames(&hillshade_ground_frames(&tile.id.canonical, view.world()))
+                    });
+                    HillshadeTilePropsUBO { latrange, ground_frames, ..light.tile }
                 });
                 if matches!(set, Set::Ground) {
                     draws.frame.push_at(draw, tile.id, &projection, frame_draw, drawable);
