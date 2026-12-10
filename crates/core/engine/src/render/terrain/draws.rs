@@ -13,6 +13,7 @@ use mln_gfx::gpu::{ClipDepthRange, Gpu, ShaderKey};
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::{AttributeDataType, DepthMaskType, DrawMode};
+use mln_style::crs::WorldMapping;
 use mln_style::tile_id::CanonicalTileID;
 
 use super::mesh::{TerrainMesh, TerrainVertex};
@@ -87,6 +88,13 @@ pub(crate) struct TerrainDraws {
     meshes: Vec<SharedMesh>,
     /// How the draws and the grids were made.
     built_for: Option<BuiltFor>,
+    /// Each tile's ground frames for a viewport-anchored hillshade light
+    /// ([`HillshadeGroundFrames::viewport`](crate::geo::HillshadeGroundFrames::viewport)),
+    /// in `frames_world`, from the first frame that shades the tile with one:
+    /// a registered projection asks the projection for them.
+    ground_frames: TileMap<[[f32; 4]; 4]>,
+    /// The world `ground_frames` are of.
+    frames_world: WorldMapping,
     /// Whether the backend failed to make the surface's shader.
     failed: bool,
 }
@@ -119,6 +127,7 @@ impl TerrainDraws {
             self.ground = None;
             self.meshes.clear();
             self.built_for = None;
+            self.ground_frames.clear_tiles();
             return;
         };
 
@@ -150,6 +159,11 @@ impl TerrainDraws {
         for stack in self.stacks.iter_mut().chain(&mut self.depth).chain(&mut self.ground) {
             stack.tiles.set_tiles(cover.tiles.iter().map(|tile| tile.id));
         }
+        if *view.world() != self.frames_world {
+            self.ground_frames.clear();
+            self.frames_world = view.world().clone();
+        }
+        self.ground_frames.set_tiles(cover.tiles.iter().map(|tile| tile.id));
         for (index, tile) in cover.tiles.iter().enumerate() {
             let bound = tile.dem.and_then(|(id, coords)| Some((dems.dem(&id)?, coords)));
             let (dem_texture, dem_coords) = match bound {
@@ -165,9 +179,8 @@ impl TerrainDraws {
             }
             let projection = projection.ubo();
             let latrange = lat_range(&tile.id.to_unwrapped(), view.world());
-            // Only a stack with a light reads it, and a registered
-            // projection's asks the projection.
-            let mut ground_frames = None;
+            // Only a stack with a light reads them.
+            let mut ground_frames = self.ground_frames.entry(&tile.id).map(|entry| entry.value);
             // The ground's depth is the surface's without the skirts, which
             // fill the cracks between tiles: a skirt that the camera sees
             // edge-on draws the depth of no ground, as a rasterizer makes it.
@@ -225,8 +238,11 @@ impl TerrainDraws {
                 // draw their drapes' colors.
                 let light = set.stack().and_then(|stack| lights.light(stack)).map(|light| {
                     // The surface shades only lights anchored to the viewport.
-                    let ground_frames = *ground_frames
-                        .get_or_insert_with(|| hillshade_ground_frames(&tile.id.canonical, view.world()).viewport);
+                    let frames = || hillshade_ground_frames(&tile.id.canonical, view.world()).viewport;
+                    let ground_frames = match &mut ground_frames {
+                        Some(kept) => *kept.get_or_insert_with(frames),
+                        None => frames(),
+                    };
                     HillshadeTilePropsUBO { latrange, ground_frames, ..light.tile }
                 });
                 if matches!(set, Set::Ground) {
