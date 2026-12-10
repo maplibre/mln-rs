@@ -15,16 +15,18 @@ use mln_style::types::{ProjectionDefinition, ProjectionName};
 use parking_lot::Mutex;
 
 use crate::error::Error;
+use crate::generated::abi::KNOWN_VIEW_LOCATION_INFO_FIELDS;
 use crate::generated::types::{
     MLN_CAMERA_PROJECTION_KIND_OBLIQUE, MLN_CAMERA_PROJECTION_KIND_PERSPECTIVE, MLN_CONSTRAIN_MODE_HEIGHT_ONLY,
     MLN_CONSTRAIN_MODE_NONE, MLN_CONSTRAIN_MODE_SCREEN, MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT, MLN_NORTH_DIRECTION_ANGLE,
     MLN_NORTH_DIRECTION_AT_POLE, MLN_NORTH_DIRECTION_UNAVAILABLE, MLN_NORTH_ORIENTATION_DOWN,
     MLN_NORTH_ORIENTATION_LEFT, MLN_NORTH_ORIENTATION_RIGHT, MLN_NORTH_ORIENTATION_UP, MLN_POLE_NORTH, MLN_POLE_SOUTH,
-    MLN_PROJECTION_NAME_CAPACITY, mln_camera, mln_camera_options, mln_camera_projection, mln_camera_projection_data,
-    mln_diagnostic, mln_lat_lng, mln_logical_extent, mln_map, mln_map_view, mln_map_viewport, mln_north_direction,
-    mln_north_direction_data, mln_oblique_projection, mln_projection_definition, mln_screen_point, mln_status,
-    mln_view_converter, mln_view_converter_bearing_result, mln_view_converter_camera_result,
-    mln_view_converter_north_direction_result, mln_view_converter_terrain_elevation_result,
+    MLN_PROJECTION_NAME_CAPACITY, MLN_VIEW_LOCATION_INFO_METERS_PER_PIXEL, MLN_VIEW_LOCATION_INFO_NORTH_DIRECTION,
+    MLN_VIEW_LOCATION_INFO_OCCLUDED, MLN_VIEW_LOCATION_INFO_TERRAIN_ELEVATION, mln_camera, mln_camera_options,
+    mln_camera_projection, mln_camera_projection_data, mln_diagnostic, mln_lat_lng, mln_logical_extent, mln_map,
+    mln_map_view, mln_map_viewport, mln_north_direction, mln_north_direction_data, mln_oblique_projection,
+    mln_projection_definition, mln_screen_point, mln_status, mln_view_converter, mln_view_converter_bearing_result,
+    mln_view_converter_camera_result, mln_view_location_info, mln_view_location_info_fields,
 };
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::{abi, camera, geo};
@@ -278,52 +280,6 @@ pub(crate) unsafe extern "C" fn mln_view_converter_set_camera(
     })
 }
 
-/// `mln_view_converter_is_location_occluded()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_view_converter_is_location_occluded(
-    converter: mln_view_converter,
-    coordinate: mln_lat_lng,
-    out_occluded: *mut bool,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, non_null(out_occluded), {
-        let coordinate = geo::lat_lng(coordinate)?;
-        let occluded = with_converter(converter, |converter| converter.is_location_occluded(&coordinate))?;
-        // SAFETY: non-null, and the caller's contract.
-        unsafe { out_occluded.write(occluded) };
-        Ok(())
-    })
-}
-
-/// `mln_view_converter_get_terrain_elevation()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_view_converter_get_terrain_elevation(
-    converter: mln_view_converter,
-    coordinate: mln_lat_lng,
-    out_result: *mut mln_view_converter_terrain_elevation_result,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, non_null(out_result), {
-        let coordinate = geo::lat_lng(coordinate)?;
-        let elevation = with_converter(converter, |converter| converter.elevation(&coordinate))?;
-        let result = mln_view_converter_terrain_elevation_result {
-            size: 0,
-            has_elevation: elevation.is_some(),
-            elevation_meters: elevation.unwrap_or(0.0),
-        };
-        // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_result, &result) }
-    })
-}
-
 /// Writes `items` to a caller's array of `items.len()`, which may be null only
 /// when it is empty. A batch converts every item before it writes any, so a
 /// failure leaves the array as it was.
@@ -405,27 +361,6 @@ pub(crate) unsafe extern "C" fn mln_view_converter_lat_lngs_for_pixels(
     })
 }
 
-/// `mln_view_converter_get_meters_per_pixel()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_view_converter_get_meters_per_pixel(
-    converter: mln_view_converter,
-    coordinate: mln_lat_lng,
-    out_meters_per_pixel: *mut f64,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, non_null(out_meters_per_pixel), {
-        let coordinate = geo::lat_lng(coordinate)?;
-        let meters = with_converter(converter, |converter| converter.meters_per_pixel_at(&coordinate))?;
-        // SAFETY: non-null, and the caller's contract.
-        unsafe { out_meters_per_pixel.write(meters) };
-        Ok(())
-    })
-}
-
 pub(crate) fn from_north_direction(direction: NorthDirection) -> mln_north_direction {
     match direction {
         NorthDirection::Unavailable => mln_north_direction {
@@ -448,81 +383,80 @@ pub(crate) fn from_north_direction(direction: NorthDirection) -> mln_north_direc
     }
 }
 
-/// `mln_view_converter_is_geographic()`.
+/// Reads an optional `mln_lat_lng` pointer, validating it when non-null.
 ///
 /// # Safety
 ///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_view_converter_is_geographic(
-    converter: mln_view_converter,
-    out_is_geographic: *mut bool,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, non_null(out_is_geographic), {
-        let is_geographic = with_converter(converter, |converter| converter.is_geographic())?;
+/// `coordinate` is null or points to a readable `mln_lat_lng`.
+unsafe fn optional_lat_lng(coordinate: *const mln_lat_lng) -> Result<Option<mln_style::geo::LatLng>, Error> {
+    if coordinate.is_null() {
+        Ok(None)
+    } else {
         // SAFETY: non-null, and the caller's contract.
-        unsafe { out_is_geographic.write(is_geographic) };
-        Ok(())
-    })
+        Ok(Some(geo::lat_lng(unsafe { coordinate.read() })?))
+    }
 }
 
-/// `mln_view_converter_get_north_direction()`.
+/// `mln_view_converter_get_location_info()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_view_converter_get_north_direction(
+pub(crate) unsafe extern "C" fn mln_view_converter_get_location_info(
     converter: mln_view_converter,
-    out_result: *mut mln_view_converter_north_direction_result,
+    coordinate: *const mln_lat_lng,
+    fields: mln_view_location_info_fields,
+    out_result: *mut mln_view_location_info,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, non_null(out_result), {
-        let direction = with_converter(converter, |converter| converter.north_direction())?;
-        let result = mln_view_converter_north_direction_result { size: 0, direction: from_north_direction(direction) };
+        if fields & !KNOWN_VIEW_LOCATION_INFO_FIELDS != 0 {
+            return Err(Error::invalid_argument(format!("unknown location info fields {fields:#x}")));
+        }
         // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_result, &result) }
-    })
-}
-
-/// `mln_view_converter_get_north_direction_at()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_view_converter_get_north_direction_at(
-    converter: mln_view_converter,
-    coordinate: mln_lat_lng,
-    out_result: *mut mln_view_converter_north_direction_result,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, non_null(out_result), {
-        let coordinate = geo::lat_lng(coordinate)?;
-        let direction = with_converter(converter, |converter| converter.north_direction_at(&coordinate))?;
-        let result = mln_view_converter_north_direction_result { size: 0, direction: from_north_direction(direction) };
-        // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_result, &result) }
-    })
-}
-
-/// `mln_view_converter_get_north_direction_at_pixel()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_view_converter_get_north_direction_at_pixel(
-    converter: mln_view_converter,
-    point: mln_screen_point,
-    out_result: *mut mln_view_converter_north_direction_result,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, non_null(out_result), {
-        let point = geo::screen_point(point)?;
-        let direction = with_converter(converter, |converter| converter.north_direction_at_pixel(&point))?;
-        let result = mln_view_converter_north_direction_result { size: 0, direction: from_north_direction(direction) };
+        let coordinate = unsafe { optional_lat_lng(coordinate) }?;
+        let result = with_converter(converter, |converter| {
+            let coord = coordinate.unwrap_or_else(|| converter.camera().center);
+            let mut present = 0;
+            let occluded = if fields & MLN_VIEW_LOCATION_INFO_OCCLUDED != 0 {
+                present |= MLN_VIEW_LOCATION_INFO_OCCLUDED;
+                converter.is_location_occluded(&coord)
+            } else {
+                false
+            };
+            let elevation_meters = if fields & MLN_VIEW_LOCATION_INFO_TERRAIN_ELEVATION != 0 {
+                if let Some(elevation) = converter.elevation(&coord) {
+                    present |= MLN_VIEW_LOCATION_INFO_TERRAIN_ELEVATION;
+                    elevation
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            };
+            let meters_per_pixel = if fields & MLN_VIEW_LOCATION_INFO_METERS_PER_PIXEL != 0 {
+                present |= MLN_VIEW_LOCATION_INFO_METERS_PER_PIXEL;
+                converter.meters_per_pixel_at(&coord)
+            } else {
+                0.0
+            };
+            let north_direction = if fields & MLN_VIEW_LOCATION_INFO_NORTH_DIRECTION != 0 {
+                present |= MLN_VIEW_LOCATION_INFO_NORTH_DIRECTION;
+                from_north_direction(converter.north_direction_at(&coord))
+            } else {
+                from_north_direction(NorthDirection::Unavailable)
+            };
+            mln_view_location_info {
+                size: 0,
+                fields: present,
+                is_geographic: converter.is_geographic(),
+                occluded,
+                elevation_meters,
+                meters_per_pixel,
+                north_direction,
+            }
+        })?;
         // SAFETY: the caller's contract.
         unsafe { abi::write_sized(out_result, &result) }
     })
@@ -536,7 +470,7 @@ pub(crate) unsafe extern "C" fn mln_view_converter_get_north_direction_at_pixel(
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn mln_view_converter_get_bearing_for_heading(
     converter: mln_view_converter,
-    coordinate: mln_lat_lng,
+    coordinate: *const mln_lat_lng,
     heading_degrees: f64,
     out_result: *mut mln_view_converter_bearing_result,
     out_diagnostic: *mut mln_diagnostic,
@@ -545,9 +479,12 @@ pub(crate) unsafe extern "C" fn mln_view_converter_get_bearing_for_heading(
         if !heading_degrees.is_finite() {
             return Err(Error::invalid_argument("heading_degrees must be finite"));
         }
-        let coordinate = geo::lat_lng(coordinate)?;
-        let bearing =
-            with_converter(converter, |converter| converter.bearing_for_heading_at(&coordinate, heading_degrees))?;
+        // SAFETY: the caller's contract.
+        let coordinate = unsafe { optional_lat_lng(coordinate) }?;
+        let bearing = with_converter(converter, |converter| {
+            let coord = coordinate.unwrap_or_else(|| converter.camera().center);
+            converter.bearing_for_heading_at(&coord, heading_degrees)
+        })?;
         let result = mln_view_converter_bearing_result {
             size: 0,
             has_bearing: bearing.is_some(),
@@ -658,7 +595,7 @@ mod tests {
     }
 
     #[test]
-    fn north_direction_and_bearing_for_heading_exports() {
+    fn location_info_and_bearing_for_heading_exports() {
         use crate::generated::types::{
             MLN_CAMERA_OPTION_BEARING, MLN_CAMERA_UPDATE_MODE_JUMP, MLN_STATUS_INVALID_ARGUMENT, mln_camera_update,
         };
@@ -696,58 +633,136 @@ mod tests {
             MLN_STATUS_OK
         );
 
-        let mut is_geo = false;
-        // SAFETY: locals.
-        assert_eq!(
-            unsafe { mln_view_converter_is_geographic(converter, &raw mut is_geo, NULL_DIAGNOSTIC) },
-            MLN_STATUS_OK
-        );
-        assert!(is_geo);
+        let new_info = || {
+            // SAFETY: zeros are a valid `mln_view_location_info`.
+            let mut info: mln_view_location_info = unsafe { core::mem::zeroed() };
+            info.size = size_of_val(&info) as u32;
+            info
+        };
 
-        // SAFETY: zeros are a valid result struct.
-        let mut north: mln_view_converter_north_direction_result = unsafe { core::mem::zeroed() };
-        north.size = size_of_val(&north) as u32;
-        // SAFETY: locals.
-        assert_eq!(
-            unsafe { mln_view_converter_get_north_direction(converter, &raw mut north, NULL_DIAGNOSTIC) },
-            MLN_STATUS_OK
-        );
-        assert_eq!(north.direction.kind, MLN_NORTH_DIRECTION_ANGLE);
-        // SAFETY: kind is `MLN_NORTH_DIRECTION_ANGLE`.
-        assert_relative_eq!(unsafe { north.direction.data.angle_degrees }, -35.0, epsilon = 1e-6);
-
+        // `fields == 0` reads only `is_geographic` without populating optional fields.
+        let mut info = new_info();
         // SAFETY: locals.
         assert_eq!(
             unsafe {
-                mln_view_converter_get_north_direction_at(
+                mln_view_converter_get_location_info(converter, core::ptr::null(), 0, &raw mut info, NULL_DIAGNOSTIC)
+            },
+            MLN_STATUS_OK
+        );
+        assert!(info.is_geographic);
+        assert_eq!(info.fields, 0);
+
+        // Requesting all fields at `NULL` (camera center) populates every defined field,
+        // and omits `TERRAIN_ELEVATION` when no terrain was drawn.
+        let mut info = new_info();
+        // SAFETY: locals.
+        assert_eq!(
+            unsafe {
+                mln_view_converter_get_location_info(
                     converter,
-                    mln_lat_lng { latitude: 90.0, longitude: 0.0 },
-                    &raw mut north,
+                    core::ptr::null(),
+                    KNOWN_VIEW_LOCATION_INFO_FIELDS,
+                    &raw mut info,
                     NULL_DIAGNOSTIC,
                 )
             },
             MLN_STATUS_OK
         );
-        assert_eq!(north.direction.kind, MLN_NORTH_DIRECTION_AT_POLE);
+        assert!(info.is_geographic);
+        assert_eq!(
+            info.fields,
+            MLN_VIEW_LOCATION_INFO_OCCLUDED
+                | MLN_VIEW_LOCATION_INFO_METERS_PER_PIXEL
+                | MLN_VIEW_LOCATION_INFO_NORTH_DIRECTION
+        );
+        assert!(!info.occluded);
+        assert!(info.meters_per_pixel > 0.0);
+        assert_eq!(info.north_direction.kind, MLN_NORTH_DIRECTION_ANGLE);
+        // SAFETY: kind is `MLN_NORTH_DIRECTION_ANGLE`.
+        assert_relative_eq!(unsafe { info.north_direction.data.angle_degrees }, -35.0, epsilon = 1e-6);
+
+        // Explicit coordinate at the North Pole reports `AtPole(North)` and only computes requested bits.
+        let north_pole = mln_lat_lng { latitude: 90.0, longitude: 0.0 };
+        let mut info = new_info();
+        // SAFETY: locals.
+        assert_eq!(
+            unsafe {
+                mln_view_converter_get_location_info(
+                    converter,
+                    &raw const north_pole,
+                    MLN_VIEW_LOCATION_INFO_NORTH_DIRECTION,
+                    &raw mut info,
+                    NULL_DIAGNOSTIC,
+                )
+            },
+            MLN_STATUS_OK
+        );
+        assert_eq!(info.fields, MLN_VIEW_LOCATION_INFO_NORTH_DIRECTION);
+        assert_eq!(info.north_direction.kind, MLN_NORTH_DIRECTION_AT_POLE);
         // SAFETY: kind is `MLN_NORTH_DIRECTION_AT_POLE`.
-        assert_eq!(unsafe { north.direction.data.pole }, MLN_POLE_NORTH);
+        assert_eq!(unsafe { info.north_direction.data.pole }, MLN_POLE_NORTH);
 
+        // Unknown field bits are rejected without modifying `out_result`.
+        let mut untouched = new_info();
+        untouched.meters_per_pixel = 42.0;
         // SAFETY: locals.
         assert_eq!(
             unsafe {
-                mln_view_converter_get_north_direction_at_pixel(
+                mln_view_converter_get_location_info(
                     converter,
-                    mln_screen_point { x: 128.0, y: 128.0 },
-                    &raw mut north,
+                    core::ptr::null(),
+                    1u32 << 31,
+                    &raw mut untouched,
+                    NULL_DIAGNOSTIC,
+                )
+            },
+            MLN_STATUS_INVALID_ARGUMENT
+        );
+        assert_eq!(untouched.meters_per_pixel, 42.0);
+
+        // Undersized result struct is rejected.
+        let mut small = new_info();
+        small.size = 1;
+        // SAFETY: locals.
+        assert_eq!(
+            unsafe {
+                mln_view_converter_get_location_info(converter, core::ptr::null(), 0, &raw mut small, NULL_DIAGNOSTIC)
+            },
+            MLN_STATUS_INVALID_ARGUMENT
+        );
+
+        // Non-geographic `identity` style reports `is_geographic == false` and `Unavailable` north.
+        let styled = Waiter::new();
+        let identity_style = r#"{"version":8,"projection":{"type":"identity"},"sources":{},"layers":[]}"#;
+        // SAFETY: local arguments.
+        unsafe { mln_map_set_style(map, &style_text(identity_style), &raw const styled.descriptor, NULL_DIAGNOSTIC) };
+        assert_eq!(styled.status(), MLN_STATUS_OK);
+        let mut identity_converter = handles::NULL;
+        // SAFETY: locals.
+        assert_eq!(
+            unsafe { mln_view_converter_create(map, core::ptr::null(), &raw mut identity_converter, NULL_DIAGNOSTIC) },
+            MLN_STATUS_OK
+        );
+        let mut info = new_info();
+        // SAFETY: locals.
+        assert_eq!(
+            unsafe {
+                mln_view_converter_get_location_info(
+                    identity_converter,
+                    core::ptr::null(),
+                    MLN_VIEW_LOCATION_INFO_NORTH_DIRECTION,
+                    &raw mut info,
                     NULL_DIAGNOSTIC,
                 )
             },
             MLN_STATUS_OK
         );
-        assert_eq!(north.direction.kind, MLN_NORTH_DIRECTION_ANGLE);
-        // SAFETY: kind is `MLN_NORTH_DIRECTION_ANGLE`.
-        assert_relative_eq!(unsafe { north.direction.data.angle_degrees }, -35.0, epsilon = 1e-6);
+        assert!(!info.is_geographic);
+        assert_eq!(info.fields, MLN_VIEW_LOCATION_INFO_NORTH_DIRECTION);
+        assert_eq!(info.north_direction.kind, MLN_NORTH_DIRECTION_UNAVAILABLE);
+        crate::base::tests::dispose(identity_converter);
 
+        // `get_bearing_for_heading`: NULL coordinate = center, explicit coord, pole, NaN heading.
         // SAFETY: zeros are a valid result struct.
         let mut bearing: mln_view_converter_bearing_result = unsafe { core::mem::zeroed() };
         bearing.size = size_of_val(&bearing) as u32;
@@ -756,7 +771,24 @@ mod tests {
             unsafe {
                 mln_view_converter_get_bearing_for_heading(
                     converter,
-                    mln_lat_lng { latitude: 40.0, longitude: -74.0 },
+                    core::ptr::null(),
+                    0.0,
+                    &raw mut bearing,
+                    NULL_DIAGNOSTIC,
+                )
+            },
+            MLN_STATUS_OK
+        );
+        assert!(bearing.has_bearing);
+        assert_relative_eq!(bearing.bearing, 0.0, epsilon = 1e-6);
+
+        let nyc = mln_lat_lng { latitude: 40.0, longitude: -74.0 };
+        // SAFETY: locals.
+        assert_eq!(
+            unsafe {
+                mln_view_converter_get_bearing_for_heading(
+                    converter,
+                    &raw const nyc,
                     90.0,
                     &raw mut bearing,
                     NULL_DIAGNOSTIC,
@@ -772,7 +804,7 @@ mod tests {
             unsafe {
                 mln_view_converter_get_bearing_for_heading(
                     converter,
-                    mln_lat_lng { latitude: 90.0, longitude: 0.0 },
+                    &raw const north_pole,
                     0.0,
                     &raw mut bearing,
                     NULL_DIAGNOSTIC,
@@ -787,7 +819,7 @@ mod tests {
             unsafe {
                 mln_view_converter_get_bearing_for_heading(
                     converter,
-                    mln_lat_lng { latitude: 0.0, longitude: 0.0 },
+                    core::ptr::null(),
                     f64::NAN,
                     &raw mut bearing,
                     NULL_DIAGNOSTIC,

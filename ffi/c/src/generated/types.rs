@@ -5051,24 +5051,47 @@ pub struct mln_view_converter_camera_result {
     pub size: u32,
     pub camera: mln_camera,
 }
-/// The height of the ground at a coordinate.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_view_converter_terrain_elevation_result {
-    pub size: u32,
-    /// Whether the map drew terrain at the coordinate.
-    pub has_elevation: bool,
-    /** Meters above sea level, with the terrain's exaggeration. 0 without
- `has_elevation`.*/
-    pub elevation_meters: f64,
-}
-/** A North direction result, as mln_view_converter_get_north_direction() and
- mln_view_converter_get_north_direction_at*() report it.*/
+/// Whether the globe hides the location from the camera.
+pub const MLN_VIEW_LOCATION_INFO_OCCLUDED: mln_view_location_info_field = 1;
+/** Height of the terrain that the map drew, in meters above sea level with
+ the terrain's exaggeration. Present in the result's `fields` only when
+ requested and the map drew terrain at the location.*/
+pub const MLN_VIEW_LOCATION_INFO_TERRAIN_ELEVATION: mln_view_location_info_field = 2;
+/// Horizontal ground meters per logical screen pixel at the zoom.
+pub const MLN_VIEW_LOCATION_INFO_METERS_PER_PIXEL: mln_view_location_info_field = 4;
+/// Where true geographic North points on screen, ignoring pitch.
+pub const MLN_VIEW_LOCATION_INFO_NORTH_DIRECTION: mln_view_location_info_field = 8;
+/// The fields that mln_view_converter_get_location_info() computes.
+pub type mln_view_location_info_field = u32;
+/// A set of mln_view_location_info_field bits.
+pub type mln_view_location_info_fields = u32;
+/** Properties of one location in a view, as
+ mln_view_converter_get_location_info() reads them.*/
 #[repr(C)]
 #[derive(Copy, Clone)]
-pub struct mln_view_converter_north_direction_result {
+pub struct mln_view_location_info {
     pub size: u32,
-    pub direction: mln_north_direction,
+    /// Which fields below hold values.
+    pub fields: mln_view_location_info_fields,
+    /** Whether the converter's projection represents geographic coordinates with
+ a meaningful North direction (true on Mercator, the globe, and spherical
+ registered projections; false on planar projections such as `identity` or
+ `org.maplibre.planar`). Always populated.*/
+    pub is_geographic: bool,
+    /** Whether the globe hides the location from the camera. False on planar
+ projections.*/
+    pub occluded: bool,
+    /** Height of the terrain that the map drew, in meters above sea level with
+ the terrain's exaggeration. Present in `fields` only when requested and
+ terrain was drawn at the location.*/
+    pub elevation_meters: f64,
+    /** How many meters a screen pixel covers at the converter's zoom, ignoring
+ pitch. In a registered projection, where a pixel can cover more meters in
+ one direction than in another, it is the meters that a pixel covers from
+ left to right on screen.*/
+    pub meters_per_pixel: f64,
+    /// Where true geographic North points on screen, ignoring pitch perspective.
+    pub north_direction: mln_north_direction,
 }
 /** A bearing result, as mln_view_converter_get_bearing_for_heading() reports
  it.*/

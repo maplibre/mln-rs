@@ -304,17 +304,9 @@ const _: () = assert!(
 unsafe impl crate::abi::Versioned for mln_view_converter_camera_result {
     const NAME: &'static str = "mln_view_converter_camera_result";
 }
-const _: () = assert!(
-    core::mem::offset_of!(mln_view_converter_north_direction_result, size) == 0
-);
-unsafe impl crate::abi::Versioned for mln_view_converter_north_direction_result {
-    const NAME: &'static str = "mln_view_converter_north_direction_result";
-}
-const _: () = assert!(
-    core::mem::offset_of!(mln_view_converter_terrain_elevation_result, size) == 0
-);
-unsafe impl crate::abi::Versioned for mln_view_converter_terrain_elevation_result {
-    const NAME: &'static str = "mln_view_converter_terrain_elevation_result";
+const _: () = assert!(core::mem::offset_of!(mln_view_location_info, size) == 0);
+unsafe impl crate::abi::Versioned for mln_view_location_info {
+    const NAME: &'static str = "mln_view_location_info";
 }
 pub const KNOWN_ANIMATION_OPTION_FIELDS: mln_animation_option_fields = MLN_ANIMATION_OPTION_DURATION
     | MLN_ANIMATION_OPTION_VELOCITY | MLN_ANIMATION_OPTION_MIN_ZOOM
@@ -503,3 +495,6 @@ pub const KNOWN_STYLE_IMAGE_OPTION_FIELDS: mln_style_image_option_fields = MLN_S
     | MLN_STYLE_IMAGE_OPTION_KEEP_UNUSED;
 pub const KNOWN_STYLE_SOURCE_OPTION_FIELDS: mln_style_source_option_fields = MLN_STYLE_SOURCE_OPTION_VOLATILE
     | MLN_STYLE_SOURCE_OPTION_SYNCHRONOUS_TILING;
+pub const KNOWN_VIEW_LOCATION_INFO_FIELDS: mln_view_location_info_fields = MLN_VIEW_LOCATION_INFO_OCCLUDED
+    | MLN_VIEW_LOCATION_INFO_TERRAIN_ELEVATION | MLN_VIEW_LOCATION_INFO_METERS_PER_PIXEL
+    | MLN_VIEW_LOCATION_INFO_NORTH_DIRECTION;

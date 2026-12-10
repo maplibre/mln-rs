@@ -67,23 +67,12 @@ MLN_API mln_status mln_view_converter_set_camera(
 ) MLN_NOEXCEPT;
 
 /**
- * Reports whether the globe hides a coordinate from the camera.
- *
- * Planar projections hide nothing, so this reports false unless the view's
- * map projection draws a globe.
- */
-MLN_API mln_status mln_view_converter_is_location_occluded(
-  mln_view_converter converter, mln_lat_lng coordinate,
-  bool* out_occluded MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
  * Finds the screen points of coordinates.
  *
  * Each point is in the copy of the world nearest the camera's center. On a
  * globe, a coordinate on the far side also gets a point;
- * mln_view_converter_is_location_occluded() says whether the globe hides it.
+ * mln_view_converter_get_location_info() with
+ * MLN_VIEW_LOCATION_INFO_OCCLUDED says whether the globe hides it.
  *
  * Lifetimes:
  * `out_points` must have room for `coordinate_count` points.
@@ -115,91 +104,82 @@ MLN_API mln_status mln_view_converter_lat_lngs_for_pixels(
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
-/** The height of the ground at a coordinate. */
-typedef struct mln_view_converter_terrain_elevation_result {
-  uint32_t size;
-  /** Whether the map drew terrain at the coordinate. */
-  bool has_elevation;
+/** The fields that mln_view_converter_get_location_info() computes. */
+typedef enum MLN_BINDING(
+  "kind=bitmask"
+) mln_view_location_info_field : uint32_t {
+  /** Whether the globe hides the location from the camera. */
+  MLN_VIEW_LOCATION_INFO_OCCLUDED = 1U << 0U,
   /**
-   * Meters above sea level, with the terrain's exaggeration. 0 without
-   * `has_elevation`.
+   * Height of the terrain that the map drew, in meters above sea level with
+   * the terrain's exaggeration. Present in the result's `fields` only when
+   * requested and the map drew terrain at the location.
    */
-  double elevation_meters;
-} mln_view_converter_terrain_elevation_result;
+  MLN_VIEW_LOCATION_INFO_TERRAIN_ELEVATION = 1U << 1U,
+  /** Horizontal ground meters per logical screen pixel at the zoom. */
+  MLN_VIEW_LOCATION_INFO_METERS_PER_PIXEL = 1U << 2U,
+  /** Where true geographic North points on screen, ignoring pitch. */
+  MLN_VIEW_LOCATION_INFO_NORTH_DIRECTION = 1U << 3U,
+} mln_view_location_info_field;
 
-/** Reads the height of the terrain that the map drew at a coordinate. */
-MLN_API mln_status mln_view_converter_get_terrain_elevation(
-  mln_view_converter converter, mln_lat_lng coordinate,
-  mln_view_converter_terrain_elevation_result* out_result
-    MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Reads how many meters a screen pixel covers at a coordinate, at the
- * converter's zoom.
- *
- * The result ignores the camera's pitch. In a registered projection, where a
- * pixel can cover more meters in one direction than in another, it is the
- * meters that a pixel covers from left to right on the screen.
- */
-MLN_API mln_status mln_view_converter_get_meters_per_pixel(
-  mln_view_converter converter, mln_lat_lng coordinate,
-  double* out_meters_per_pixel MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
+/** A set of mln_view_location_info_field bits. */
+typedef uint32_t mln_view_location_info_fields;
 
 /**
- * Reports whether the converter's projection represents geographic coordinates
- * with a meaningful North direction (true on Mercator, the globe, and
- * spherical registered projections; false on planar projections such as
- * `identity` or `org.maplibre.planar`).
+ * Properties of one location in a view, as
+ * mln_view_converter_get_location_info() reads them.
  */
-MLN_API mln_status mln_view_converter_is_geographic(
-  mln_view_converter converter,
-  bool* out_is_geographic MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * A North direction result, as mln_view_converter_get_north_direction() and
- * mln_view_converter_get_north_direction_at*() report it.
- */
-typedef struct mln_view_converter_north_direction_result {
+typedef struct mln_view_location_info {
   uint32_t size;
-  mln_north_direction direction;
-} mln_view_converter_north_direction_result;
+  /** Which fields below hold values. */
+  mln_view_location_info_fields fields;
+  /**
+   * Whether the converter's projection represents geographic coordinates with
+   * a meaningful North direction (true on Mercator, the globe, and spherical
+   * registered projections; false on planar projections such as `identity` or
+   * `org.maplibre.planar`). Always populated.
+   */
+  bool is_geographic;
+  /**
+   * Whether the globe hides the location from the camera. False on planar
+   * projections.
+   */
+  bool occluded MLN_BINDING("mask=fields;bit=MLN_VIEW_LOCATION_INFO_OCCLUDED");
+  /**
+   * Height of the terrain that the map drew, in meters above sea level with
+   * the terrain's exaggeration. Present in `fields` only when requested and
+   * terrain was drawn at the location.
+   */
+  double elevation_meters
+    MLN_BINDING("mask=fields;bit=MLN_VIEW_LOCATION_INFO_TERRAIN_ELEVATION");
+  /**
+   * How many meters a screen pixel covers at the converter's zoom, ignoring
+   * pitch. In a registered projection, where a pixel can cover more meters in
+   * one direction than in another, it is the meters that a pixel covers from
+   * left to right on screen.
+   */
+  double meters_per_pixel
+    MLN_BINDING("mask=fields;bit=MLN_VIEW_LOCATION_INFO_METERS_PER_PIXEL");
+  /**
+   * Where true geographic North points on screen, ignoring pitch perspective.
+   */
+  mln_north_direction north_direction
+    MLN_BINDING("mask=fields;bit=MLN_VIEW_LOCATION_INFO_NORTH_DIRECTION");
+} mln_view_location_info;
 
 /**
- * Finds where true geographic North points on screen at the converter's camera
- * center, ignoring pitch perspective.
+ * Reads properties of `coordinate` (or the converter's camera center when
+ * `coordinate` is null) in the view.
+ *
+ * Computes only the properties requested in `fields` (`0` reads only
+ * `is_geographic`). Fails with MLN_STATUS_INVALID_ARGUMENT if `fields` sets
+ * unknown bits or `coordinate` is invalid.
  */
-MLN_API mln_status mln_view_converter_get_north_direction(
+MLN_API mln_status mln_view_converter_get_location_info(
   mln_view_converter converter,
-  mln_view_converter_north_direction_result* out_result
-    MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Finds where true geographic North points on screen at `coordinate`, ignoring
- * pitch perspective.
- */
-MLN_API mln_status mln_view_converter_get_north_direction_at(
-  mln_view_converter converter, mln_lat_lng coordinate,
-  mln_view_converter_north_direction_result* out_result
-    MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Finds where true geographic North points on screen at `point`, ignoring
- * pitch perspective.
- */
-MLN_API mln_status mln_view_converter_get_north_direction_at_pixel(
-  mln_view_converter converter, mln_screen_point point,
-  mln_view_converter_north_direction_result* out_result
-    MLN_BINDING("direction=out"),
+  const mln_lat_lng* coordinate MLN_BINDING("nullable=true"),
+  mln_view_location_info_fields fields,
+  mln_view_location_info* out_result MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
@@ -222,8 +202,9 @@ typedef struct mln_view_converter_bearing_result {
 /**
  * Computes the camera `bearing` (degrees clockwise in (-180, 180]) that aligns
  * geographic `heading_degrees` (degrees clockwise from true North) with the
- * map's up axis at `coordinate` (when centered at `coordinate` on the globe,
- * or anywhere on flat projections).
+ * map's up axis at `coordinate` (or the converter's camera center when
+ * `coordinate` is null), when centered there on the globe or anywhere on flat
+ * projections.
  *
  * Pass `0.0` to align true North with map-up (for example, when resetting a
  * compass), or a course heading for heading-up navigation. Reports
@@ -231,7 +212,9 @@ typedef struct mln_view_converter_bearing_result {
  * outside the projection's domain.
  */
 MLN_API mln_status mln_view_converter_get_bearing_for_heading(
-  mln_view_converter converter, mln_lat_lng coordinate, double heading_degrees,
+  mln_view_converter converter,
+  const mln_lat_lng* coordinate MLN_BINDING("nullable=true"),
+  double heading_degrees,
   mln_view_converter_bearing_result* out_result MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
