@@ -27,20 +27,26 @@ size-optimized build GitHub Pages deploys.
 mice and trackpads in each browser yet.
 
 Serve dist/ over HTTP and open `index.html`. It takes these URL parameters
-(web/map-bridge.ts):
+(web/url-state.ts):
 
 | Parameter                                | Effect                                                                                                                            |
 | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | `style=<key or URL>`                     | a style from [examples/styles.json](../styles.json), or any style URL (default: OpenFreeMap Liberty)                              |
 | `probe=<id>`                             | open the Showcases sheet directly on a showcase (e.g. `live-location`, `image-effects`, `true-width`, `open-now`, `roof-gallery`) |
 | `lat`, `lon`, `zoom`, `bearing`, `pitch` | the starting camera, unless the URL hash has one (`#zoom/lat/lon[/bearing/pitch]`)                                                |
+| `roll`, `fov`                            | camera roll (`-45` to `45` degrees) and vertical field of view (`20` to `70` degrees)                                             |
 | `backend=webgpu` or `webgl2`             | the renderer (default: WebGPU where the browser has it)                                                                           |
 | `workers=<n>`                            | the number of tile workers (default: up to 4)                                                                                     |
 | `width`, `height`, `ratio`               | a fixed map size in CSS pixels, and pixel ratio                                                                                   |
 | `compare`                                | overlay MapLibre GL JS's map of the same style, right of a draggable divider                                                      |
 | `debug`                                  | the performance strip: frame rate, frame time by phase, draw calls, memory, requests                                              |
+| `drape-cap`                              | enable the optional terrain drape GPU memory cap                                                                                  |
 | `projection=flat` or `globe`             | Mercator or the globe (handing off to Mercator at zoom 11–12), over the style's                                                   |
 | `freeBearing`                            | free bearing on the globe                                                                                                         |
+| `label-boxes`, `inspect`                 | label collision boxes and tap-to-inspect feature popups                                                                           |
+| `tile-borders`, `tile-colors`            | tile boundary outlines and per-zoom tile color overlays                                                                           |
+| `lod=gl-js`, `by-size`, or `one-zoom`    | level-of-detail zoom tolerance preset                                                                                             |
+| `zoom-tolerance=<n>`, `zoom-shift=<n>`   | custom LOD zoom tolerance (`0`–`8`) and zoom shift (`-3`–`3`)                                                                     |
 | `localIdeographFontFamily=false`         | download CJK glyphs rather than draw them with the browser's fonts                                                                |
 | `fallbackFontFaces=<json>`               | font files that every font stack falls back to, as a style's `font-faces` entry, unnamed                                          |
 | `panic=map` or `panic=tile`              | make the map's or the first tile worker's wasm instance panic at startup, for the check (requires `web:build --gpu-check`)        |

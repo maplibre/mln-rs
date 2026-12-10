@@ -13,6 +13,7 @@ import type {
   NorthDirection,
   ProjectionType,
 } from "./protocol.ts";
+import type { SavedStyle } from "./saved-styles.ts";
 import type { Style } from "./styles.ts";
 
 export interface TelemetryState {
@@ -33,7 +34,13 @@ export interface BridgeState {
   backend: Backend;
   canSwitchBackend: boolean;
   styleKey: string | null;
+  /** Active custom style URL when `styleKey` is `null`, otherwise `null`. */
+  styleUrl: string | null;
   styleName: string;
+  /** User-saved custom styles persisted in localStorage. */
+  savedStyles: SavedStyle[];
+  /** Dark UI preference for the active custom style (even before saving). */
+  customStyleDark: boolean;
   attributions: string[];
   projection: ProjectionType | null;
   camera: Camera;
@@ -60,7 +67,13 @@ export interface BridgeActions {
   clearPopup(): void;
   setProjection(projection: ProjectionType | null): void;
   selectStyle(style: Style): void;
-  selectStyleUrl(url: string): void;
+  /** Loads a style from a URL or catalog key; returns `false` if invalid. */
+  selectStyleUrl(url: string): boolean;
+  saveCurrentCustomStyle(): void;
+  removeSavedStyle(url: string): void;
+  setCustomStyleDark(url: string, dark: boolean): void;
+  /** Returns a shareable URL reflecting the latest camera and view state. */
+  getShareUrl(): string;
   zoomBy(delta: number): void;
   resetNorth(): void;
   setCompare(on: boolean): void;

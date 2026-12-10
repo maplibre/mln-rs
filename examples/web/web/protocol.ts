@@ -282,7 +282,12 @@ export type ToMap =
   | { type: "nextFrame" }
   | { type: "resize"; width: number; height: number }
   | { type: "pixelRatio"; ratio: number }
-  | { type: "style"; style: StyleSource; terrain: Terrain | undefined }
+  | {
+      type: "style";
+      seq: number;
+      style: StyleSource;
+      terrain: Terrain | undefined;
+    }
   | { type: "jumpTo"; camera: Camera }
   | { type: "resetNorth" }
   // The projection the map draws with in place of the style's
@@ -390,7 +395,7 @@ export type FromMap =
       northDirection: NorthDirection;
     }
   | { type: "attribution"; attribution: string[] }
-  | { type: "styleName"; name: string }
+  | { type: "styleName"; seq: number; name: string }
   // While the page shows its debug overlay.
   | { type: "frame"; sample: FrameSample }
   | { type: "stats"; stats: DebugStats }
@@ -404,30 +409,30 @@ export type FromMap =
   // The map lost its device, as when the browser's GPU process restarts.
   | { type: "lost"; message: string };
 
-/** A style's preview in the style picker (picker.ts). */
+/** A style's preview in the style picker (previews.ts). */
 export interface Preview {
+  id: string;
   canvas: OffscreenCanvas;
   style: StyleSource;
   /** The terrain the map adds to the style (styles.ts). */
   terrain: Terrain | undefined;
+  /** Initial camera for this preview. */
+  camera: Camera;
 }
 
 /**
- * What starts the style picker's previews, a map each, in a Web Worker of
- * their own (preview-worker.ts).
+ * Starts the style picker's preview Web Worker (preview-worker.ts). Individual
+ * previews are attached lazily via `add` as cards enter the viewport.
  */
 export interface StartPreviews {
   type: "start";
   module: WebAssembly.Module;
   /** One per tile workers' Web Worker of the previews: its control port. */
   tileWorkers: MessagePort[];
-  previews: Preview[];
   /** Every preview's size, in CSS pixels. */
   width: number;
   height: number;
   ratio: number;
-  /** Each preview's camera, in `previews`'s order. */
-  cameras: Camera[];
   /** The projection in place of the styles' own, as ToMap's. */
   projection: ProjectionType | null;
   /** As Start's. */
@@ -438,8 +443,11 @@ export interface StartPreviews {
 /** From the page to the previews' Web Worker. */
 export type ToPreviews =
   | StartPreviews
-  // Each preview's camera, in `previews`'s order, from its next frame on.
-  | { type: "camera"; cameras: Camera[] }
+  | { type: "add"; preview: Preview }
+  | { type: "remove"; id: string }
+  | { type: "visibility"; id: string; visible: boolean }
+  // Updated cameras keyed by preview `id`, applied on the next visible frame.
+  | { type: "cameras"; cameras: Record<string, Camera> }
   | { type: "projection"; projection: ProjectionType | null }
   | { type: "resize"; width: number; height: number }
   | { type: "pixelRatio"; ratio: number };

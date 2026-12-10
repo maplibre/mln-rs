@@ -702,6 +702,13 @@ impl WebMap {
         std::mem::take(&mut self.map_tapped)
     }
 
+    /// Whether the active style document has parsed and no newer
+    /// [`set_style_url`](Self::set_style_url) call has started since.
+    #[must_use]
+    pub fn style_document_loaded(&self) -> bool {
+        self.gestures.camera().style_document_loaded()
+    }
+
     /// The canvas lost focus: its pointers and keys end here.
     pub fn blur(&mut self, time: f64) -> bool {
         self.gesture(Input::Modes(Modes::default()), time);

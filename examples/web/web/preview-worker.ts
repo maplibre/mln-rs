@@ -1,18 +1,7 @@
-// The style picker's previews (picker.ts), in a Web Worker of their own: an
-// instance of the page's module with a map per preview (WebMap), each on its
-// preview's canvas. Their work stays off the map's thread and the page's,
-// and the page ends it, and frees its memory, by terminating the worker when
-// the picker closes. The page gives the worker tile workers' Web Workers of
-// its own, which the previews share.
-//
-// The page sends the start, then the rest of ToPreviews (protocol.ts). Each
-// preview shows its camera that the page sent last, from its next animation
-// frame on.
-//
-// A panic in this instance or a tile worker's, or a browser whose API can't
-// draw a preview, stops them all: the worker says `fatal`, with the message
-// the panic hook left in `mlnPanic` (src/lib.rs), and nothing calls into the
-// instance after that.
+// The style picker's previews (previews.ts), in a Web Worker of their own:
+// lazily creates one WebMap per visible style card as it enters the viewport,
+// pauses off-screen cards, and frees maps when cards unmount. Terminating the
+// worker when the Styles tab closes frees all remaining GPU and worker memory.
 //
 // The page names this worker `webgl2` where the maps draw with WebGL2: it
 // then runs that build of the module (pkg/webgl). A browser gives a Web
@@ -27,6 +16,7 @@ import type {
   Camera,
   FromPreviews,
   Preview,
+  ProjectionType,
   StartPreviews,
   TileWorkerReport,
   ToPreviews,
@@ -71,38 +61,48 @@ function guard(f: () => void) {
 addEventListener("error", (event) => fatal(event.error ?? event.message));
 addEventListener("unhandledrejection", (event) => fatal(event.reason));
 
-// The previews' maps, by their index in `previews`, each from when it starts.
-const maps = new Map<
-  number,
-  { map: WebMap; show: ImageBitmapRenderingContext | null }
->();
-// With WebGL2, the canvas that every map draws into, and each preview's canvas
-// to resize alongside it. A preview's canvas is as large as the frames it
-// shows.
+interface PreviewEntry {
+  map: WebMap;
+  show: ImageBitmapRenderingContext | null;
+  canvas: OffscreenCanvas;
+  shownCamera: Camera;
+}
+
+interface PreviewSlot {
+  camera: Camera;
+  visible: boolean;
+  entry?: PreviewEntry;
+}
+
+// Single source of truth per preview id; slot identity distinguishes rapid
+// remove + re-add while an async WebMap.create() is still in flight.
+const slots = new Map<string, PreviewSlot>();
+
+// With WebGL2, the canvas that every map draws into.
 const shared = webgl2 ? new OffscreenCanvas(1, 1) : null;
-const shown: OffscreenCanvas[] = [];
 let size: [number, number] = [1, 1];
 let ratio = 1;
+let currentProjection: ProjectionType | null = null;
+let fallbackFontFaces: string | null = null;
+let localIdeographs = true;
+
 function fit(canvas: OffscreenCanvas) {
   canvas.width = Math.max(1, Math.floor(size[0] * ratio));
   canvas.height = Math.max(1, Math.floor(size[1] * ratio));
 }
-// The cameras the page sent last, whether a map has yet to show its, and the
-// camera each map shows.
-let cameras: Camera[] = [];
-let moved = false;
-const showing: Camera[] = [];
-const sameCamera = (a: Camera, b: Camera | undefined) =>
-  b !== undefined && a.every((value, i) => value === b[i]);
-// The messages that wait until every map has started.
+
+const sameCamera = (a: Camera, b: Camera) =>
+  a.every((value, i) => value === b[i]);
+
+let createPreview:
+  | ((preview: Preview, slot: PreviewSlot) => Promise<void>)
+  | null = null;
+// Messages arriving before wasm initialization completes.
 let early: ToPreviews[] | null = [];
 
 onmessage = ({ data }: MessageEvent<ToPreviews>) => {
   if (data.type === "start") {
     run(data).catch(fatal);
-  } else if (data.type === "camera") {
-    cameras = data.cameras;
-    moved = true;
   } else if (early) {
     early.push(data);
   } else {
@@ -110,24 +110,68 @@ onmessage = ({ data }: MessageEvent<ToPreviews>) => {
   }
 };
 
+function removeSlot(id: string) {
+  const existing = slots.get(id);
+  if (!existing) return;
+  slots.delete(id);
+  if (existing.entry) {
+    try {
+      existing.entry.map.free();
+    } catch {
+      // Ignore double-free or trapped instance teardown.
+    }
+  }
+}
+
 function handle(data: ToPreviews) {
   switch (data.type) {
+    case "add": {
+      const { preview } = data;
+      removeSlot(preview.id);
+      const slot: PreviewSlot = { camera: preview.camera, visible: true };
+      slots.set(preview.id, slot);
+      if (createPreview) {
+        void createPreview(preview, slot).catch(fatal);
+      }
+      break;
+    }
+    case "remove":
+      removeSlot(data.id);
+      break;
+    case "visibility": {
+      const slot = slots.get(data.id);
+      if (slot) slot.visible = data.visible;
+      break;
+    }
+    case "cameras":
+      for (const [id, camera] of Object.entries(data.cameras)) {
+        const slot = slots.get(id);
+        if (slot) slot.camera = camera;
+      }
+      break;
     case "projection":
-      for (const { map } of maps.values())
-        map.set_projection(data.projection ?? undefined);
+      currentProjection = data.projection;
+      for (const slot of slots.values()) {
+        slot.entry?.map.set_projection(data.projection ?? undefined);
+      }
       break;
     case "resize":
       size = [data.width, data.height];
-      for (const canvas of shown) fit(canvas);
-      for (const { map } of maps.values()) map.resize(data.width, data.height);
+      for (const slot of slots.values()) {
+        if (!slot.entry) continue;
+        if (slot.entry.show) fit(slot.entry.canvas);
+        slot.entry.map.resize(data.width, data.height);
+      }
       break;
     case "pixelRatio":
       ratio = data.ratio;
-      for (const canvas of shown) fit(canvas);
-      for (const { map } of maps.values()) map.set_pixel_ratio(data.ratio);
+      for (const slot of slots.values()) {
+        if (!slot.entry) continue;
+        if (slot.entry.show) fit(slot.entry.canvas);
+        slot.entry.map.set_pixel_ratio(data.ratio);
+      }
       break;
     case "start":
-    case "camera":
       break;
   }
 }
@@ -164,51 +208,72 @@ async function run(start: StartPreviews) {
     return shaper;
   };
 
-  cameras = start.cameras;
   size = [start.width, start.height];
   ratio = start.ratio;
-  const create = async ({ canvas, style, terrain }: Preview, index: number) => {
+  currentProjection = start.projection;
+  fallbackFontFaces = start.fallbackFontFaces;
+  localIdeographs = start.localIdeographs;
+
+  createPreview = async (preview: Preview, slot: PreviewSlot) => {
+    const { id, canvas, style, terrain } = preview;
     const show = shared ? canvas.getContext("bitmaprenderer") : null;
-    if (show) {
-      fit(canvas);
-      shown.push(canvas);
+    if (show) fit(canvas);
+
+    let map: WebMap;
+    try {
+      map = await WebMap.create(
+        shared ?? canvas,
+        size[0],
+        size[1],
+        ratio,
+        loadShaper,
+        fallbackFontFaces,
+        localIdeographs,
+      );
+    } catch (error) {
+      if (stopped || slots.get(id) !== slot) return;
+      slots.delete(id);
+      throw error;
     }
-    const map = await WebMap.create(
-      shared ?? canvas,
-      start.width,
-      start.height,
-      start.ratio,
-      loadShaper,
-      start.fallbackFontFaces,
-      start.localIdeographs,
-    );
+
+    if (stopped || slots.get(id) !== slot) {
+      try {
+        map.free();
+      } catch {
+        // Ignore teardown errors on already-stopped worker.
+      }
+      return;
+    }
+
     guard(() => {
       const terrainJson =
         terrain === undefined ? undefined : JSON.stringify(terrain);
       if ("url" in style) map.set_style_url(style.url, terrainJson);
       else map.set_style_json(style.json, terrainJson);
-      map.set_projection(start.projection ?? undefined);
-      const camera = cameras[index] ?? [0, 0, 0, 0, 0];
-      map.jump_to(...camera);
-      showing[index] = camera;
-      maps.set(index, { map, show });
+      map.set_projection(currentProjection ?? undefined);
+      map.jump_to(...slot.camera);
+      slot.entry = {
+        map,
+        show,
+        canvas,
+        shownCamera: slot.camera,
+      };
     });
   };
 
-  // Each preview draws from when its map starts.
+  // Only visible previews update cameras and render frames.
   function frame() {
     guard(() => {
       const now = performance.now();
-      const jump = moved;
-      moved = false;
-      for (const [index, { map, show }] of maps) {
-        const camera = cameras[index];
-        if (jump && camera && !sameCamera(camera, showing[index])) {
-          map.jump_to(...camera);
-          showing[index] = camera;
+      for (const slot of slots.values()) {
+        const entry = slot.entry;
+        if (!entry || !slot.visible) continue;
+        if (!sameCamera(slot.camera, entry.shownCamera)) {
+          entry.map.jump_to(...slot.camera);
+          entry.shownCamera = slot.camera;
         }
-        if (map.frame(now) && shared && show) {
-          show.transferFromImageBitmap(shared.transferToImageBitmap());
+        if (entry.map.frame(now) && shared && entry.show) {
+          entry.show.transferFromImageBitmap(shared.transferToImageBitmap());
         }
       }
     });
@@ -216,7 +281,6 @@ async function run(start: StartPreviews) {
   }
   requestAnimationFrame(frame);
 
-  await Promise.all(start.previews.map(create));
   const waiting = early ?? [];
   early = null;
   guard(() => {
