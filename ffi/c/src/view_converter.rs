@@ -9,6 +9,7 @@ use mln_engine::camera::{
 use mln_engine::geo::NorthOrientation;
 use mln_style::StyleRegistry;
 use mln_style::geo::WrapMode;
+use mln_style::geometry::Point;
 use mln_style::size::Size;
 use mln_style::types::{ProjectionDefinition, ProjectionName};
 use parking_lot::Mutex;
@@ -21,7 +22,7 @@ use crate::generated::types::{
     MLN_PROJECTION_NAME_CAPACITY, mln_camera, mln_camera_options, mln_camera_projection, mln_camera_projection_data,
     mln_diagnostic, mln_lat_lng, mln_logical_extent, mln_map, mln_map_view, mln_map_viewport, mln_oblique_projection,
     mln_projection_definition, mln_screen_point, mln_status, mln_view_converter, mln_view_converter_camera_result,
-    mln_view_converter_terrain_elevation_result,
+    mln_view_converter_terrain_elevation_result, mln_world_point,
 };
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::{abi, camera, geo};
@@ -402,6 +403,82 @@ pub(crate) unsafe extern "C" fn mln_view_converter_lat_lngs_for_pixels(
     })
 }
 
+/// `mln_view_converter_world_points_for_lat_lngs()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_view_converter_world_points_for_lat_lngs(
+    converter: mln_view_converter,
+    coordinates: *const mln_lat_lng,
+    coordinate_count: usize,
+    out_points: *mut mln_world_point,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        if coordinate_count != 0 && out_points.is_null() {
+            return Err(Error::invalid_argument("out_points must not be null when coordinate_count is nonzero"));
+        }
+        // SAFETY: the caller's contract.
+        let coordinates = unsafe { geo::lat_lngs(coordinates, coordinate_count) }?;
+        let points: Vec<mln_world_point> = with_converter(converter, |converter| {
+            converter
+                .world_points_for_lat_lngs(&coordinates)
+                .into_iter()
+                .map(|point| mln_world_point { x: point.x, y: point.y })
+                .collect()
+        })?;
+        // SAFETY: the caller's contract: `out_points` has room for as many
+        // points as there are coordinates.
+        unsafe { write_all(&points, out_points) };
+        Ok(())
+    })
+}
+
+/// `mln_view_converter_lat_lngs_for_world_points()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_view_converter_lat_lngs_for_world_points(
+    converter: mln_view_converter,
+    points: *const mln_world_point,
+    point_count: usize,
+    wrapped: bool,
+    out_coordinates: *mut mln_lat_lng,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        if point_count != 0 && points.is_null() {
+            return Err(Error::invalid_argument("points must not be null when point_count is nonzero"));
+        }
+        if point_count != 0 && out_coordinates.is_null() {
+            return Err(Error::invalid_argument("out_coordinates must not be null when point_count is nonzero"));
+        }
+        let wrap_mode = if wrapped { WrapMode::Wrapped } else { WrapMode::Unwrapped };
+        // SAFETY: non-null when `point_count != 0`, and the caller's contract.
+        let raw = if point_count == 0 { &[] } else { unsafe { core::slice::from_raw_parts(points, point_count) } };
+        let mut world_points = Vec::with_capacity(raw.len());
+        for point in raw {
+            if !point.x.is_finite() || !point.y.is_finite() {
+                return Err(Error::invalid_argument("world point coordinates must be finite"));
+            }
+            world_points.push(Point::new(point.x, point.y));
+        }
+        let coordinates: Vec<mln_lat_lng> = with_converter(converter, |converter| {
+            converter
+                .lat_lngs_for_world_points(&world_points, wrap_mode)
+                .map(|coords| coords.into_iter().map(geo::from_lat_lng).collect())
+        })??;
+        // SAFETY: the caller's contract: `out_coordinates` has room for as
+        // many coordinates as there are points.
+        unsafe { write_all(&coordinates, out_coordinates) };
+        Ok(())
+    })
+}
+
 /// `mln_view_converter_get_meters_per_pixel()`.
 ///
 /// # Safety
@@ -518,6 +595,147 @@ mod tests {
         crate::base::tests::dispose(on_the_globe);
         crate::base::tests::dispose(still_globe);
         crate::base::tests::dispose(still_identity);
+        release_map(map);
+        release(runtime);
+    }
+
+    #[test]
+    fn world_points_round_trip_for_mercator_and_registered_projections() {
+        use crate::generated::types::MLN_STATUS_INVALID_ARGUMENT;
+
+        let runtime = create();
+        let map = create_map(runtime, &options(1.0));
+
+        // 1. Mercator: (0°, 0°) -> (0.5, 0.5), world copy x=1.5 wraps to 0° or stays 360°.
+        let mut converter = handles::NULL;
+        // SAFETY: locals.
+        assert_eq!(
+            unsafe { mln_view_converter_create(map, core::ptr::null(), &raw mut converter, NULL_DIAGNOSTIC) },
+            MLN_STATUS_OK
+        );
+        let coords = [mln_lat_lng { latitude: 0.0, longitude: 0.0 }, mln_lat_lng { latitude: 0.0, longitude: 360.0 }];
+        let mut world = [mln_world_point { x: -1.0, y: -1.0 }; 2];
+        // SAFETY: locals.
+        assert_eq!(
+            unsafe {
+                mln_view_converter_world_points_for_lat_lngs(
+                    converter,
+                    coords.as_ptr(),
+                    coords.len(),
+                    world.as_mut_ptr(),
+                    NULL_DIAGNOSTIC,
+                )
+            },
+            MLN_STATUS_OK
+        );
+        assert_relative_eq!(world[0].x, 0.5, epsilon = 1e-12);
+        assert_relative_eq!(world[0].y, 0.5, epsilon = 1e-12);
+        assert_relative_eq!(world[1].x, 1.5, epsilon = 1e-12);
+        assert_relative_eq!(world[1].y, 0.5, epsilon = 1e-12);
+
+        let mut wrapped = [mln_lat_lng { latitude: 0.0, longitude: 0.0 }; 2];
+        let mut unwrapped = [mln_lat_lng { latitude: 0.0, longitude: 0.0 }; 2];
+        // SAFETY: locals.
+        assert_eq!(
+            unsafe {
+                mln_view_converter_lat_lngs_for_world_points(
+                    converter,
+                    world.as_ptr(),
+                    world.len(),
+                    true,
+                    wrapped.as_mut_ptr(),
+                    NULL_DIAGNOSTIC,
+                )
+            },
+            MLN_STATUS_OK
+        );
+        // SAFETY: locals.
+        assert_eq!(
+            unsafe {
+                mln_view_converter_lat_lngs_for_world_points(
+                    converter,
+                    world.as_ptr(),
+                    world.len(),
+                    false,
+                    unwrapped.as_mut_ptr(),
+                    NULL_DIAGNOSTIC,
+                )
+            },
+            MLN_STATUS_OK
+        );
+        assert_relative_eq!(wrapped[1].longitude, 0.0, epsilon = 1e-12);
+        assert_relative_eq!(unwrapped[1].longitude, 360.0, epsilon = 1e-12);
+
+        // Rejects non-finite world point without writing output.
+        let bad = [mln_world_point { x: f64::NAN, y: 0.5 }];
+        let mut untouched = [mln_lat_lng { latitude: -9.0, longitude: -9.0 }];
+        // SAFETY: locals.
+        assert_eq!(
+            unsafe {
+                mln_view_converter_lat_lngs_for_world_points(
+                    converter,
+                    bad.as_ptr(),
+                    bad.len(),
+                    true,
+                    untouched.as_mut_ptr(),
+                    NULL_DIAGNOSTIC,
+                )
+            },
+            MLN_STATUS_INVALID_ARGUMENT
+        );
+        assert_eq!(untouched[0].latitude, -9.0);
+        crate::base::tests::dispose(converter);
+
+        // 2. Registered projection (`identity`: [-90, 90] -> [0, 1]).
+        let styled = Waiter::new();
+        let style = r#"{"version":8,"projection":{"type":"identity"},"sources":{},"layers":[]}"#;
+        // SAFETY: locals.
+        unsafe { mln_map_set_style(map, &style_text(style), &raw const styled.descriptor, NULL_DIAGNOSTIC) };
+        assert_eq!(styled.status(), MLN_STATUS_OK);
+
+        let mut id_converter = handles::NULL;
+        // SAFETY: locals.
+        assert_eq!(
+            unsafe { mln_view_converter_create(map, core::ptr::null(), &raw mut id_converter, NULL_DIAGNOSTIC) },
+            MLN_STATUS_OK
+        );
+        let id_coord = mln_lat_lng { latitude: 45.0, longitude: 45.0 };
+        let mut id_world = mln_world_point { x: 0.0, y: 0.0 };
+        // SAFETY: locals.
+        assert_eq!(
+            unsafe {
+                mln_view_converter_world_points_for_lat_lngs(
+                    id_converter,
+                    &raw const id_coord,
+                    1,
+                    &raw mut id_world,
+                    NULL_DIAGNOSTIC,
+                )
+            },
+            MLN_STATUS_OK
+        );
+        assert_relative_eq!(id_world.x, 0.75, epsilon = 1e-12);
+        assert_relative_eq!(id_world.y, 0.25, epsilon = 1e-12);
+
+        let mut id_back = mln_lat_lng { latitude: 0.0, longitude: 0.0 };
+        // SAFETY: locals.
+        assert_eq!(
+            unsafe {
+                mln_view_converter_lat_lngs_for_world_points(
+                    id_converter,
+                    &raw const id_world,
+                    1,
+                    true,
+                    &raw mut id_back,
+                    NULL_DIAGNOSTIC,
+                )
+            },
+            MLN_STATUS_OK
+        );
+        assert_relative_eq!(id_back.latitude, 45.0, epsilon = 1e-12);
+        assert_relative_eq!(id_back.longitude, 45.0, epsilon = 1e-12);
+
+        crate::base::tests::dispose(id_converter);
         release_map(map);
         release(runtime);
     }

@@ -565,3 +565,30 @@ fn stale_terrain_report_from_previous_crs_is_ignored_after_switch() {
     let identity_converter = ViewConverter::from_view(&map.snapshot().view).unwrap().with_ground(Some(mercator_ground));
     assert!(identity_converter.elevation(&LatLng::new(10.0, 20.0).unwrap()).is_none());
 }
+
+#[test]
+fn view_converter_world_points_match_the_active_projection() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(512, vec![crs::north_polar_stereographic("test:polar")], &run_loop);
+    map.load_style_json(&style("test:polar", [45.0, 70.0], 3.0));
+
+    let conv = map.view_converter();
+    let samples = [ll(90.0, 0.0), ll(70.0, 45.0), ll(65.0, -120.0)];
+    let batched = conv.world_points_for_lat_lngs(&samples);
+    assert_abs_diff_eq!(0.5, batched[0].x, epsilon = 1e-12);
+    assert_abs_diff_eq!(0.5, batched[0].y, epsilon = 1e-12);
+    for (coord, world) in samples.iter().zip(&batched) {
+        assert_eq!(*world, conv.world_for_lat_lng(coord));
+        let back = conv.lat_lng_for_world(world, WrapMode::Unwrapped).unwrap();
+        assert_abs_diff_eq!(coord.latitude(), back.latitude(), epsilon = 1e-7);
+        if coord.latitude() < 90.0 {
+            assert_abs_diff_eq!(coord.longitude(), back.longitude(), epsilon = 1e-7);
+        }
+    }
+    let back_batch = conv.lat_lngs_for_world_points(&batched, WrapMode::Unwrapped).unwrap();
+    assert_eq!(back_batch.len(), samples.len());
+    assert_eq!(
+        ErrorKind::InvalidArgument,
+        conv.lat_lng_for_world(&mln_style::geometry::Point::new(f64::NAN, 0.5), WrapMode::Wrapped).unwrap_err().kind
+    );
+}

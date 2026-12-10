@@ -712,6 +712,14 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::view_converter::mln_view_converter_lat_lngs_for_pixels;
 const _: unsafe extern "C" fn(
     mln_view_converter,
+    *const mln_world_point,
+    usize,
+    bool,
+    *mut mln_lat_lng,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_view_converter_lat_lngs_for_world_points;
+const _: unsafe extern "C" fn(
+    mln_view_converter,
     *const mln_lat_lng,
     usize,
     *mut mln_screen_point,
@@ -722,6 +730,13 @@ const _: unsafe extern "C" fn(
     *const mln_camera_options,
     *mut mln_diagnostic,
 ) -> mln_status = crate::view_converter::mln_view_converter_set_camera;
+const _: unsafe extern "C" fn(
+    mln_view_converter,
+    *const mln_lat_lng,
+    usize,
+    *mut mln_world_point,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_view_converter_world_points_for_lat_lngs;
 const _: unsafe extern "C" fn(usize, usize) -> *mut ::core::ffi::c_void = crate::web::mln_web_alloc;
 const _: unsafe extern "C" fn(*mut ::core::ffi::c_void, usize, usize) = crate::web::mln_web_free;
 const _: unsafe extern "C" fn(mln_web_object) = crate::web::mln_web_object_release;
