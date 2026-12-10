@@ -57,7 +57,7 @@ pub struct Context {
     /// started, until [`release_shaders`](Self::release_shaders).
     prepared: HashSet<ShaderKey>,
     /// Why the shader of each key that the backend refused to build failed,
-    /// until [`release_shaders`](Self::release_shaders).
+    /// until [`forget_failed_builds`](Self::forget_failed_builds).
     failed_shaders: HashMap<ShaderKey, GpuError>,
     /// The pipeline of each key a draw used.
     pipelines: HashMap<PipelineKey, PipelineId>,
@@ -65,7 +65,7 @@ pub struct Context {
     /// started, until [`release_shaders`](Self::release_shaders).
     prepared_pipelines: HashSet<PipelineKey>,
     /// Why the pipeline of each key that the backend refused to build
-    /// failed, until [`release_shaders`](Self::release_shaders).
+    /// failed, until [`forget_failed_builds`](Self::forget_failed_builds).
     failed_pipelines: HashMap<PipelineKey, GpuError>,
     /// The buffers of default attribute values, one per format, with the
     /// vertex count each covers.
@@ -544,8 +544,8 @@ impl Context {
     /// The shader of `key`, made through `gpu` on first use. A shader that
     /// the backend refuses to build fails the same way at each later use,
     /// without another build, until
-    /// [`release_shaders`](Self::release_shaders); one that fails for lack
-    /// of memory is built again at the next use.
+    /// [`forget_failed_builds`](Self::forget_failed_builds); one that fails
+    /// for lack of memory is built again at the next use.
     pub(crate) fn shader(&mut self, gpu: &mut dyn Gpu, key: &ShaderKey) -> Result<ShaderId, GpuError> {
         if let Some(&shader) = self.shaders.get(key) {
             return Ok(shader);
@@ -622,8 +622,8 @@ impl Context {
     /// The pipeline of `key`, made through `gpu` on first use. A pipeline
     /// that the backend refuses to build fails the same way at each later
     /// use, without another build, until
-    /// [`release_shaders`](Self::release_shaders); one that fails for lack
-    /// of memory is built again at the next use.
+    /// [`forget_failed_builds`](Self::forget_failed_builds); one that fails
+    /// for lack of memory is built again at the next use.
     pub(crate) fn pipeline(&mut self, gpu: &mut dyn Gpu, key: &PipelineKey) -> Result<PipelineId, GpuError> {
         if let Some(&pipeline) = self.pipelines.get(key) {
             return Ok(pipeline);
@@ -723,8 +723,7 @@ impl Context {
     pub(crate) fn release_shaders(&mut self) {
         self.prepared.clear();
         self.prepared_pipelines.clear();
-        self.failed_shaders.clear();
-        self.failed_pipelines.clear();
+        self.forget_failed_builds();
         let queue = &self.device.queue;
         for (_, pipeline) in self.pipelines.drain() {
             queue.push(Release::Resource(pipeline.into()));
@@ -732,6 +731,15 @@ impl Context {
         for (_, shader) in self.shaders.drain() {
             queue.push(Release::Resource(shader.into()));
         }
+    }
+
+    /// Forgets the shaders and pipelines that the backend refused to build,
+    /// so that the draws that use them build them again: a backend that
+    /// can't tell running out of memory from a refusal, such as Metal, may
+    /// build them once memory is freed.
+    pub(crate) fn forget_failed_builds(&mut self) {
+        self.failed_shaders.clear();
+        self.failed_pipelines.clear();
     }
 
     /// Destroys what the context made and what the renderer released. What

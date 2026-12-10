@@ -519,10 +519,13 @@ impl Renderer {
 
     /// Lets go of what the orchestrator caches, destroys what it and the
     /// renderer released, and waits for `gpu`, so that its work finishes
-    /// before the app goes to the background.
+    /// before the app goes to the background. The shaders and pipelines
+    /// that failed to build are built again at their next use, which the
+    /// memory freed may let succeed.
     pub fn reduce_memory_use(&mut self, gpu: &mut dyn Gpu) {
         self.orchestrator.reduce_memory_use();
         self.encoder.context.destroy_released(gpu);
+        self.encoder.context.forget_failed_builds();
         if let Err(error) = gpu.flush(true) {
             tracing::error!(target: log_target::RENDER, error = %error, "Waiting for the GPU failed");
         }

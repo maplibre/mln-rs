@@ -1497,7 +1497,9 @@ MLN_API mln_status mln_map_render_barrier(
 ) MLN_NOEXCEPT;
 
 /**
- * Frees memory that the map's renderer can rebuild, such as caches.
+ * Frees memory that the map's renderer can rebuild, such as caches. Shaders
+ * that failed to build are built again when the map next draws them, which
+ * the freed memory may let succeed.
  *
  * Completes with:
  * - MLN_STATUS_TARGET_LOST when the map loses its target before the work runs.

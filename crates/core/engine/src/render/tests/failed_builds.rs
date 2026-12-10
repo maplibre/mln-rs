@@ -1,6 +1,6 @@
 //! A shader or pipeline that the backend refuses to build fails each frame
-//! that draws with it, without being built again; one that fails for lack
-//! of memory is built again.
+//! that draws with it, without being built again until the renderer reduces
+//! its memory use; one that fails for lack of memory is built again.
 
 use std::sync::Arc;
 
@@ -64,4 +64,26 @@ fn a_failed_build_fails_each_frame_and_is_built_again_only_after_running_out_of_
     builds.sort_by_key(|call| format!("{call:?}"));
     builds.dedup();
     assert_eq!(builds.len() < count, built_again, "{calls:#?}");
+}
+
+/// Reducing the renderer's memory use builds a refused shader again at its
+/// next use, as the memory freed may let a backend that can't tell running
+/// out of memory from a refusal build it.
+#[test]
+fn reducing_memory_use_builds_a_refused_shader_again() {
+    let style = Arc::new(style_of(STYLE));
+    let mut renderer = TestRenderer::new(SIZE, &crate::tests::pool());
+    renderer.gpu.fail_builds(Build::Shaders, refused());
+    let mut transform = Transform::new(ConstrainMode::HeightOnly);
+    transform.resize(SIZE).unwrap();
+    let frame = |renderer: &mut TestRenderer| {
+        let parameters = update_parameters(Arc::clone(&style), transform.view().clone(), MapMode::Continuous);
+        renderer.frame(&Arc::new(parameters));
+        renderer.gpu.shader_calls().iter().filter(|call| matches!(call, ShaderCall::Create(_))).count()
+    };
+    let built = frame(&mut renderer);
+    assert!(built > 0, "the frame built no shader");
+    assert_eq!(frame(&mut renderer), built, "a refused shader built again");
+    renderer.renderer.reduce_memory_use(&mut renderer.gpu);
+    assert_eq!(frame(&mut renderer), 2 * built, "the refused shaders weren't built again");
 }
