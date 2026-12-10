@@ -34,6 +34,18 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         run: fill_dense,
     },
     Scenario {
+        name: "micro/layout/fill-rounded/sparse",
+        kind: Kind::Micro,
+        question: "What does laying out a sparse tile's buildings as fills with rounded corners cost?",
+        run: fill_rounded_sparse,
+    },
+    Scenario {
+        name: "micro/layout/fill-rounded/dense",
+        kind: Kind::Micro,
+        question: "What does laying out a dense tile's buildings as fills with rounded corners cost?",
+        run: fill_rounded_dense,
+    },
+    Scenario {
         name: "micro/layout/line/sparse",
         kind: Kind::Micro,
         question: "What does laying out a sparse tile's line layers cost?",
@@ -104,6 +116,17 @@ fn fill_sparse(bench: &mut Bench) {
 /// [`fill_sparse`] for the dense tile ([`DENSE`]).
 fn fill_dense(bench: &mut Bench) {
     lay_out(bench, "fill", DENSE);
+}
+
+/// The sparse street tile laid out by a single fill layer over its buildings
+/// with rounded corners ([`rounded_buildings`]).
+fn fill_rounded_sparse(bench: &mut Bench) {
+    run_layout(bench, rounded_buildings, |_| true, SPARSE);
+}
+
+/// [`fill_rounded_sparse`] for the dense tile.
+fn fill_rounded_dense(bench: &mut Bench) {
+    run_layout(bench, rounded_buildings, |_| true, DENSE);
 }
 
 /// The sparse street tile laid out by Liberty's 67 line layers: roads by
@@ -179,6 +202,17 @@ fn liberty_with_points(fixtures: &Fixtures) -> Style {
         layers.push(json!({ "id": id, "type": kind, "source": "openmaptiles", "source-layer": "poi" }));
     }
     with_sprite(fixtures, Style::from_json(&registry(), &style.to_string()).expect("the style parses"))
+}
+
+/// The street tiles' sources with one fill layer of buildings whose corners
+/// round 3 m.
+fn rounded_buildings(fixtures: &Fixtures) -> Style {
+    let mut style = fixtures.style_value(Tiles::Street);
+    style["layers"] = json!([{
+        "id": "buildings", "type": "fill", "source": "openmaptiles", "source-layer": "building",
+        "paint": { "fill-color": "#d6c8bc", "fill-rounded-corner-distance": 3 },
+    }]);
+    Style::from_json(&registry(), &style.to_string()).expect("the style parses")
 }
 
 /// Liberty's sources and sprite with two layers over every point of

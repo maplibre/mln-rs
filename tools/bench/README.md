@@ -85,6 +85,8 @@ its sizes are the ones it uses.
 | `micro/text/shape/dense`                     | What does shaping a dense tile's labels into lines of glyphs cost?                                                                                      |
 | `micro/layout/fill/sparse`                   | What does laying out a sparse tile's fill layers cost?                                                                                                  |
 | `micro/layout/fill/dense`                    | What does laying out a dense tile's fill layers cost?                                                                                                   |
+| `micro/layout/fill-rounded/sparse`           | What does laying out a sparse tile's buildings as fills with rounded corners cost?                                                                      |
+| `micro/layout/fill-rounded/dense`            | What does laying out a dense tile's buildings as fills with rounded corners cost?                                                                       |
 | `micro/layout/line/sparse`                   | What does laying out a sparse tile's line layers cost?                                                                                                  |
 | `micro/layout/line/dense`                    | What does laying out a dense tile's line layers cost?                                                                                                   |
 | `micro/layout/fill-extrusion/sparse`         | What does laying out a sparse tile's extruded buildings cost?                                                                                           |
@@ -110,6 +112,7 @@ its sizes are the ones it uses.
 | `micro/draw/fill/constant`                   | What does drawing a city's buildings as fills of one colour cost?                                                                                       |
 | `micro/draw/fill/data-driven`                | What does drawing a city's buildings as fills coloured by their height cost?                                                                            |
 | `micro/draw/fill/pattern`                    | What does drawing a city's buildings as fills of a sprite's pattern cost?                                                                               |
+| `micro/draw/fill/rounded`                    | What does drawing a city's buildings as fills with rounded corners cost?                                                                                |
 | `micro/draw/line/constant`                   | What does drawing a city's roads as lines of one width and colour cost?                                                                                 |
 | `micro/draw/line/data-driven`                | What does drawing a city's roads as lines whose width and colour follow their class cost?                                                               |
 | `micro/draw/line/dash`                       | What does drawing a city's roads as dashed lines cost?                                                                                                  |

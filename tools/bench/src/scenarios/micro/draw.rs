@@ -38,6 +38,11 @@ scenarios! {
             "id": "layer", "type": "fill", "source": "openmaptiles", "source-layer": "building",
             "paint": { "fill-pattern": "wetland_bg_11" },
         }));
+    "micro/draw/fill/rounded", "What does drawing a city's buildings as fills with rounded corners cost?",
+        fill_rounded => Case::street(|_| json!({
+            "id": "layer", "type": "fill", "source": "openmaptiles", "source-layer": "building",
+            "paint": { "fill-color": "#d6c8bc", "fill-rounded-corner-distance": 3 },
+        }));
     "micro/draw/line/constant", "What does drawing a city's roads as lines of one width and colour cost?",
         line_constant => Case::street(|_| line(&json!({ "line-color": "#f2934a", "line-width": 3 })));
     "micro/draw/line/data-driven", "What does drawing a city's roads as lines whose width and colour follow their class cost?",
