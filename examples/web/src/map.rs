@@ -757,7 +757,15 @@ impl WebMap {
         }
     }
 
-    /// Toggles one of the developer tools (`tile-grid`, `label-boxes`, `inspect`).
+    /// Applies one change (JSON-encoded `ControlValue`) to a control of the Level of detail popover.
+    pub fn lab_set_lod_control(&mut self, id: &str, value_json: &str) {
+        if let Ok(value) = serde_json::from_str::<ControlValue>(value_json) {
+            let effects = self.lab.set_lod_control(id, &value, self.gestures.camera_mut());
+            self.run_lab_effects(effects);
+        }
+    }
+
+    /// Toggles one of the developer tools (`label-boxes`, `inspect`).
     pub fn lab_set_tool(&mut self, id: &str, on: bool) {
         let effects = self.lab.set_tool(id, on, self.gestures.camera_mut());
         self.run_lab_effects(effects);

@@ -113,7 +113,8 @@ export interface ActiveShowcase {
 }
 
 export interface ToolState {
-  tile_grid: boolean;
+  tile_borders: boolean;
+  tile_colors: boolean;
   label_boxes: boolean;
   inspect: boolean;
 }
@@ -131,6 +132,8 @@ export interface LabSnapshot {
   active: ActiveShowcase | null;
   /** The Camera popover's controls, independent of the active showcase. */
   camera: LabControl[];
+  /** The Level of detail popover's controls, as independent of it. */
+  lod: LabControl[];
   tools: ToolState;
   popup?: MapPopup;
 }
@@ -304,6 +307,7 @@ export type ToMap =
   | { type: "labDismissStyleProbe"; nextCamera?: Camera }
   | { type: "labControl"; id: string; value: LabControlValue }
   | { type: "labCameraControl"; id: string; value: LabControlValue }
+  | { type: "labLodControl"; id: string; value: LabControlValue }
   | { type: "labTool"; id: string; on: boolean }
   | { type: "labClearPopup" };
 

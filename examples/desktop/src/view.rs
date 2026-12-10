@@ -1086,6 +1086,11 @@ impl View {
                 self.run_lab_effects(effects);
                 self.ui_repaint_at = Some(Instant::now());
             }
+            Action::SetLodControl { id, value } => {
+                let effects = self.lab.set_lod_control(&id, &value, self.gestures.camera_mut());
+                self.run_lab_effects(effects);
+                self.ui_repaint_at = Some(Instant::now());
+            }
             Action::SetTool { id, on } => {
                 let effects = self.lab.set_tool(id, on, self.gestures.camera_mut());
                 self.run_lab_effects(effects);

@@ -5,6 +5,7 @@
 //! [`LabSnapshot`] generically and forward user actions back into [`Lab`].
 
 mod camera;
+mod lod;
 mod overlays;
 mod probes;
 mod schema;
@@ -180,6 +181,7 @@ pub struct Lab {
     probes: Vec<Box<dyn Probe>>,
     active: Option<usize>,
     tools: ToolState,
+    lod: lod::LodState,
     host: HostState,
     popup: Option<MapPopup>,
     last_tap: Option<TapEvent>,
@@ -205,6 +207,7 @@ impl Lab {
             probes: probes::all_probes(),
             active: None,
             tools: ToolState::default(),
+            lod: lod::LodState::default(),
             host: HostState::default(),
             popup: None,
             last_tap: None,
@@ -301,6 +304,7 @@ impl Lab {
             showcases,
             active,
             camera: camera::controls(&self.host),
+            lod: self.lod.controls(self.tools),
             tools: self.tools,
             popup: self.popup.clone(),
         }
@@ -425,11 +429,34 @@ impl Lab {
         camera::on_control(id, value).into_iter().collect()
     }
 
-    /// Toggles one of the developer tools (`tile-grid`, `label-boxes`, `inspect`).
+    /// Applies a change to one of the snapshot's level-of-detail controls.
+    pub fn set_lod_control(&mut self, id: &str, value: &ControlValue, map: &mut Map) -> Vec<LabEffect> {
+        match *value {
+            ControlValue::Bool(on) => {
+                if let Some(tool) = lod::tool(id) {
+                    return self.set_tool(tool, on, map);
+                }
+            }
+            ControlValue::Number(value) => {
+                if self.lod.set(id, value, map) {
+                    self.revision += 1;
+                }
+            }
+            ControlValue::String(_) | ControlValue::Trigger => {}
+        }
+        Vec::new()
+    }
+
+    /// Toggles one of the developer tools (`tile-borders`, `tile-colors`,
+    /// `label-boxes`, `inspect`).
     pub fn set_tool(&mut self, id: &str, on: bool, map: &mut Map) -> Vec<LabEffect> {
         let changed = match id {
-            "tile-grid" if self.tools.tile_grid != on => {
-                self.tools.tile_grid = on;
+            "tile-borders" if self.tools.tile_borders != on => {
+                self.tools.tile_borders = on;
+                true
+            }
+            "tile-colors" if self.tools.tile_colors != on => {
+                self.tools.tile_colors = on;
                 true
             }
             "label-boxes" if self.tools.label_boxes != on => {

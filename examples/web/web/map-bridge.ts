@@ -53,7 +53,8 @@ export interface BridgeActions {
   selectShowcase(id: string | null): void;
   setControl(id: string, value: LabControlValue): void;
   setCameraControl(id: string, value: LabControlValue): void;
-  setTool(id: "tile-grid" | "label-boxes" | "inspect", on: boolean): void;
+  setLodControl(id: string, value: LabControlValue): void;
+  setTool(id: "label-boxes" | "inspect", on: boolean): void;
   clearPopup(): void;
   setProjection(projection: ProjectionType | null): void;
   selectStyle(style: Style): void;
