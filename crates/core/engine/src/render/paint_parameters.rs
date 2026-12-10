@@ -84,11 +84,12 @@ impl TransformParameters {
     pub(crate) fn new(view: &View) -> Self {
         let state = view.clone();
         // Update the default matrices to the current viewport dimensions.
-        let proj_matrix = state.projection_matrix_with(state.near_z(), false);
+        let near_z = state.horizon_near_z();
+        let proj_matrix = state.projection_matrix_with(near_z, false);
 
         // Also compute a projection matrix that aligns with the current pixel
         // grid, taking into account odd viewport sizes.
-        let aligned_proj_matrix = state.projection_matrix_with(state.near_z(), true);
+        let aligned_proj_matrix = state.projection_matrix_with(near_z, true);
 
         // A second projection matrix for the layers that test depth as
         // space (fill-extrusion), with the near plane farther out for depth
@@ -245,7 +246,7 @@ pub struct PaintParameters<'a> {
     pub(crate) drape_lit: bool,
 
     pub(crate) current_layer: u32,
-    pub(crate) depth_range_size: f32,
+    pub(crate) depth_layout: LayerDepthLayout,
     /// Whether the frame draws terrain, under which 2D layers draw without
     /// depth.
     pub(crate) terrain: bool,
@@ -287,6 +288,57 @@ pub(crate) struct DrawFrameEpochs {
     pub(crate) ground: u64,
     /// Style images changed.
     pub(crate) images: u64,
+}
+
+/// How 2D layers and 3D volumes partition the `[0, 1]` depth range.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LayerDepthLayout {
+    /// Upper bound of the 3D volume depth range `[0.0, range_size]`.
+    pub(crate) range_size: f32,
+    /// Depth spacing between consecutive 2D sub-layers.
+    pub(crate) step: f32,
+    /// Non-zero viewport depth span `(d - span, d)` when a flat view shows
+    /// the horizon, so GPUs that clip against quantized window depth (Mali)
+    /// still cut 2D layers at the far plane. Zero otherwise.
+    pub(crate) span: f32,
+}
+
+impl Default for LayerDepthLayout {
+    fn default() -> Self {
+        Self { range_size: 1.0, step: PaintParameters::DEPTH_EPSILON, span: 0.0 }
+    }
+}
+
+impl LayerDepthLayout {
+    /// Maximum share of `[0, 1]` reserved for 2D layers on horizon frames,
+    /// leaving at least `[0.0, 0.75]` for 3D volumes.
+    const HORIZON_MAX_2D_SHARE: f32 = 0.25;
+    /// Target per-sublayer spacing on horizon frames (`span = 0.75 / 512 ≈ 0.00146`).
+    const HORIZON_TARGET_STEP: f32 = 1.0 / 512.0;
+
+    /// Depth layout for `groups` draw groups. When `horizon` is true (flat
+    /// Mercator with the horizon in view and no terrain), each 2D sub-layer
+    /// gets a non-zero viewport depth span disjoint from its neighbors.
+    #[must_use]
+    pub(crate) fn for_groups(groups: usize, horizon: bool) -> Self {
+        let slots = ((groups + 2) * PaintParameters::NUM_SUBLAYERS as usize) as f32;
+        if !horizon {
+            let step = PaintParameters::DEPTH_EPSILON;
+            return Self { range_size: 1.0 - slots * step, step, span: 0.0 };
+        }
+        let step =
+            (Self::HORIZON_MAX_2D_SHARE / slots).clamp(PaintParameters::DEPTH_EPSILON, Self::HORIZON_TARGET_STEP);
+        Self { range_size: 1.0 - slots * step, step, span: 0.75 * step }
+    }
+
+    #[must_use]
+    pub(crate) fn sublayer_depth(self, current_layer: u32, sub_layer: SubLayer) -> f32 {
+        // Wrapping unsigned arithmetic, then a float product.
+        let steps = (1u32.wrapping_add(current_layer))
+            .wrapping_mul(PaintParameters::NUM_SUBLAYERS as u32)
+            .wrapping_add(sub_layer.step());
+        self.range_size + steps as f32 * self.step
+    }
 }
 
 /// The render target's dimensions, pixel ratio, scissor, and depth-compositing capability.
@@ -340,7 +392,7 @@ impl<'a> PaintParameters<'a> {
             drape_lit: false,
             // The renderer sets these before use.
             current_layer: 0,
-            depth_range_size: 1.0,
+            depth_layout: LayerDepthLayout::default(),
             terrain: frame.terrain,
             ground: None,
             depth_test_cutoff: 0,
@@ -398,7 +450,7 @@ impl<'a> PaintParameters<'a> {
             shared_target_size: None,
             drape_lit: false,
             current_layer: 0,
-            depth_range_size: 1.0,
+            depth_layout: LayerDepthLayout::default(),
             terrain: false,
             ground: None,
             depth_test_cutoff: 0,
@@ -669,12 +721,17 @@ impl<'a> PaintParameters<'a> {
         self.current_layer >= self.depth_test_cutoff && !self.view.is_globe() && !self.terrain
     }
 
+    /// Whether flat 2D layers need a non-zero per-sublayer depth span to clip
+    /// cleanly at the horizon.
+    #[must_use]
+    pub(crate) fn needs_horizon_depth_span(&self) -> bool {
+        self.view.shows_horizon() && !self.view.is_globe() && !self.terrain
+    }
+
     #[must_use]
     pub(crate) fn sublayer_depth(depth_range_size: f32, current_layer: u32, sub_layer: SubLayer) -> f32 {
-        // Wrapping unsigned arithmetic, then a float product.
-        let steps =
-            (1u32.wrapping_add(current_layer)).wrapping_mul(Self::NUM_SUBLAYERS as u32).wrapping_add(sub_layer.step());
-        depth_range_size + steps as f32 * Self::DEPTH_EPSILON
+        LayerDepthLayout { range_size: depth_range_size, step: Self::DEPTH_EPSILON, span: 0.0 }
+            .sublayer_depth(current_layer, sub_layer)
     }
 
     #[must_use]
@@ -683,8 +740,9 @@ impl<'a> PaintParameters<'a> {
             return DepthMode::disabled();
         }
 
-        let depth = Self::sublayer_depth(self.depth_range_size, self.current_layer, sub_layer);
-        DepthMode { func: CompareFunction::LessEqual, mask, range: (depth, depth) }
+        let depth = self.depth_layout.sublayer_depth(self.current_layer, sub_layer).clamp(0.0, 1.0);
+        let lo = (depth - self.depth_layout.span).max(0.0);
+        DepthMode { func: CompareFunction::LessEqual, mask, range: (lo, depth) }
     }
 
     /// Depth state for a 2D sub-layer draw whose vertex shader writes its
@@ -703,13 +761,12 @@ impl<'a> PaintParameters<'a> {
     /// depth, whether or not the current layer does.
     #[must_use]
     pub(crate) fn layer_depth(&self) -> f32 {
-        let steps = (1u32.wrapping_add(self.current_layer)).wrapping_mul(Self::NUM_SUBLAYERS as u32);
-        self.depth_range_size + steps as f32 * Self::DEPTH_EPSILON
+        self.depth_layout.sublayer_depth(self.current_layer, SubLayer::L0)
     }
 
     #[must_use]
     pub(crate) fn depth_mode_for_3d(&self, mask: DepthMaskType) -> DepthMode {
-        DepthMode { func: CompareFunction::LessEqual, mask, range: (0.0, self.depth_range_size) }
+        DepthMode { func: CompareFunction::LessEqual, mask, range: (0.0, self.depth_layout.range_size) }
     }
 
     pub(crate) fn clear_stencil(&mut self, gpu: &mut dyn Gpu) {

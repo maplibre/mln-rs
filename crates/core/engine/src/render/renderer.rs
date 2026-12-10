@@ -724,11 +724,15 @@ impl Encoder {
         // size, which the draw groups' count sets, and the layers that the
         // frame lends its commands draw with the projection that the frame's
         // result reports.
-        let depth_range_size = draw_groups.depth_range_size();
+        let depth_layout = crate::render::paint_parameters::LayerDepthLayout::for_groups(
+            draw_groups.count,
+            parameters.needs_horizon_depth_span(),
+        );
         let clip_depth = parameters.context.caps().clip_depth;
-        let frame_transform = frame_transform::compute(&frame.transform, depth_range_size, clip_depth, frame.terrain);
+        let frame_transform =
+            frame_transform::compute(&frame.transform, depth_layout.range_size, clip_depth, frame.terrain);
         parameters.lent_transform = Some(frame_transform);
-        draw(orchestrator, gpu, &mut parameters, &frame, image, draw_groups.count, depth_range_size);
+        draw(orchestrator, gpu, &mut parameters, &frame, image, draw_groups.count, depth_layout);
         orchestrator.terrain().count(parameters.context);
         let start_rendering = Instant::now();
         let submitted = parameters.end_pass(gpu).and_then(|()| gpu.flush(false));
@@ -853,12 +857,12 @@ fn draw(
     frame: &Frame,
     image: &FrameImage,
     num_draw_groups: usize,
-    depth_range_size: f32,
+    depth_layout: crate::render::paint_parameters::LayerDepthLayout,
 ) {
     // The ground's depth, which the layers that stand on terrain hide
     // behind, in a pass of its own.
     parameters.pass = Pass::Translucent;
-    parameters.depth_range_size = depth_range_size;
+    parameters.depth_layout = depth_layout;
     orchestrator.terrain().render_ground(gpu, parameters);
 
     // The layers' targets and the shared targets, which the passes sample,
@@ -891,7 +895,7 @@ fn draw(
     // The sky.
     if let Some(sky) = orchestrator.sky() {
         parameters.pass = Pass::Translucent;
-        parameters.depth_range_size = depth_range_size;
+        parameters.depth_layout = depth_layout;
         parameters.current_layer = num_draw_groups as u32 + 1;
         sky.render(gpu, parameters);
     }
@@ -899,7 +903,7 @@ fn draw(
     // The opaque pass: front to back with the depth buffer, except on the
     // globe, where 2D layers carry no depth and are painted bottom to top.
     parameters.pass = Pass::Opaque;
-    parameters.depth_range_size = depth_range_size;
+    parameters.depth_layout = depth_layout;
     if frame.transform.view.is_globe() {
         parameters.current_layer = (num_draw_groups as u32).wrapping_sub(1);
         orchestrator.render_draw_groups(gpu, parameters, DrawOrder::BottomUp);
@@ -913,7 +917,7 @@ fn draw(
     // of draped layers draws its surface where its first layer draws, and
     // the surface's depth goes first where a 3D layer draws before that.
     parameters.pass = Pass::Translucent;
-    parameters.depth_range_size = depth_range_size;
+    parameters.depth_layout = depth_layout;
     orchestrator.globe_depth().render(gpu, parameters);
     orchestrator.terrain().render_depth(gpu, parameters);
     parameters.current_layer = (num_draw_groups as u32).wrapping_sub(1);
@@ -922,7 +926,7 @@ fn draw(
     // The atmosphere.
     if let Some(atmosphere) = orchestrator.atmosphere() {
         parameters.pass = Pass::Translucent;
-        parameters.depth_range_size = depth_range_size;
+        parameters.depth_layout = depth_layout;
         parameters.current_layer = num_draw_groups as u32 + 1;
         atmosphere.render(gpu, parameters);
     }

@@ -126,17 +126,18 @@ impl Target {
         let frame = (
             parameters.scissor_rect,
             parameters.pass,
-            parameters.depth_range_size,
+            parameters.depth_layout,
             parameters.current_layer,
             parameters.opaque_pass_cutoff,
         );
         parameters.scissor_rect = Scissor::whole(pass.size);
         parameters.opaque_pass_cutoff = 0;
-        let num_sublayers = PaintParameters::NUM_SUBLAYERS as usize;
+        let target_depth_layout =
+            crate::render::paint_parameters::LayerDepthLayout::for_groups(1, parameters.needs_horizon_depth_span());
         let mut drawn = true;
         for pass in [Pass::Opaque, Pass::Translucent] {
             parameters.pass = pass;
-            parameters.depth_range_size = 1.0 - (3 * num_sublayers) as f32 * PaintParameters::DEPTH_EPSILON;
+            parameters.depth_layout = target_depth_layout;
             parameters.current_layer = 0;
             drawn &= draw(gpu, parameters);
         }
@@ -147,7 +148,7 @@ impl Target {
         (
             parameters.scissor_rect,
             parameters.pass,
-            parameters.depth_range_size,
+            parameters.depth_layout,
             parameters.current_layer,
             parameters.opaque_pass_cutoff,
         ) = frame;

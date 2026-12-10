@@ -230,7 +230,7 @@ impl RenderOrchestrator {
         }
         let frame = (
             parameters.pass,
-            parameters.depth_range_size,
+            parameters.depth_layout,
             parameters.current_layer,
             parameters.depth_test_cutoff,
             parameters.opaque_pass_cutoff,
@@ -248,7 +248,10 @@ impl RenderOrchestrator {
             };
         }
         let stencil = parameters.begin_own_stencil();
-        parameters.depth_range_size = depth_range_size(groups as usize);
+        parameters.depth_layout = crate::render::paint_parameters::LayerDepthLayout::for_groups(
+            groups as usize,
+            parameters.needs_horizon_depth_span(),
+        );
         let cutoffs = pass_cutoffs_of(shared.writers(target).map(|index| (&*layers[index], true)));
         parameters.depth_test_cutoff = cutoffs.depth_test;
         parameters.opaque_pass_cutoff = cutoffs.opaque_pass;
@@ -272,7 +275,7 @@ impl RenderOrchestrator {
         parameters.end_own_stencil(stencil);
         (
             parameters.pass,
-            parameters.depth_range_size,
+            parameters.depth_layout,
             parameters.current_layer,
             parameters.depth_test_cutoff,
             parameters.opaque_pass_cutoff,

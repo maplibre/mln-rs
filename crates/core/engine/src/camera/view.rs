@@ -749,6 +749,37 @@ impl View {
         }
     }
 
+    /// A tighter near plane for flat 2D layers when the horizon is visible:
+    /// half the minimum eye-space depth of any point on the `z = 0` plane
+    /// inside the viewport, bounded between [`near_z`](Self::near_z) and the
+    /// 3D near-clipped plane (`height / 50`). Keeping `far_z / near_z` smaller
+    /// steepens the NDC depth gradient across the horizon so GPUs that clip
+    /// against quantized window depth still cut cleanly at the far plane.
+    #[must_use]
+    pub(crate) fn horizon_near_z(&self) -> f64 {
+        let base = self.near_z();
+        if self.is_globe() || !self.shows_horizon() || self.params.terrain_min_elevation.is_some() {
+            return base;
+        }
+        let params = &self.params;
+        let half_width = 0.5 * f64::from(params.size.width);
+        let half_height = 0.5 * f64::from(params.size.height);
+        if half_height <= 0.0 {
+            return base;
+        }
+        let camera_altitude = params.pitch.cos() * self.camera_to_center_distance() + self.center_altitude_pixels();
+        if camera_altitude <= 0.0 {
+            return base;
+        }
+        let offset = self.center_offset();
+        let max_dx = half_width + offset.x.abs();
+        let max_dy = half_height + offset.y.abs();
+        let tan_corner = (max_dx.hypot(max_dy) / half_height) * (self.perspective_fov() / 2.0).tan();
+        let cos_corner = 1.0 / (1.0 + tan_corner * tan_corner).sqrt();
+        let max_near = (f64::from(params.size.height) / 50.0).min(self.far_z() * 0.1).max(base);
+        (0.5 * camera_altitude * cos_corner).clamp(base, max_near)
+    }
+
     /// In pixels at the zoom, how far the camera is from sea level along the
     /// view, past the center by its altitude, at the pitch up to the horizon's
     /// limit, and at least half the distance to the center.

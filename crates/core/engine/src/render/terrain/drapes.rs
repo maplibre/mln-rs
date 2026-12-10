@@ -1340,7 +1340,8 @@ impl Drapes {
                 let mut drape_parameters = parameters.drape(transform, clip_masks, layer_composite, size, unwrapped);
                 drape_parameters.opaque_pass_cutoff = opaque_pass_cutoff.unwrap_or(0);
                 let drawn_pass = drape_parameters.begin_pass(gpu, pass).and_then(|()| {
-                    drape_parameters.depth_range_size = groups.depth_range_size();
+                    drape_parameters.depth_layout =
+                        crate::render::paint_parameters::LayerDepthLayout::for_groups(groups.count, false);
                     drape_parameters.pass = Pass::Opaque;
                     drape_parameters.current_layer = 0;
                     for layer in layers.iter_mut().rev() {

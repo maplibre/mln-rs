@@ -1386,13 +1386,6 @@ impl DrawGroups {
         groups.clip_tiles.dedup();
         groups
     }
-
-    /// The depth range of the passes' 3D draws, from 0, below the depths of
-    /// the groups' 2D draws.
-    #[must_use]
-    pub(crate) fn depth_range_size(&self) -> f32 {
-        depth_range_size(self.count)
-    }
 }
 
 /// The depth range of the 3D draws of passes of `groups` draw groups, from
@@ -1662,6 +1655,40 @@ mod tests {
                 .map(|sub_layer| PaintParameters::sublayer_depth(range, layer, sub_layer));
             let next = PaintParameters::sublayer_depth(range, layer + 1, SubLayer::L0);
             assert!(depths[0] < depths[1] && depths[1] < depths[2] && depths[2] < next, "layer {layer}: {depths:?}");
+        }
+    }
+
+    #[test]
+    fn horizon_depth_layout_keeps_sublayer_intervals_disjoint() {
+        use crate::render::paint_parameters::LayerDepthLayout;
+
+        for groups in [1usize, 8, 60, 300] {
+            let layout = LayerDepthLayout::for_groups(groups, true);
+            assert!(layout.range_size >= 0.74 && layout.range_size < 1.0, "groups={groups}: {layout:?}");
+            assert!(layout.span > 0.0 && layout.span < layout.step, "groups={groups}: {layout:?}");
+
+            // Topmost 2D sub-layer interval stays strictly behind 3D volumes `[0, range_size]`.
+            let top_hi = layout.sublayer_depth(0, SubLayer::L0);
+            assert!(top_hi - layout.span > layout.range_size, "groups={groups}");
+
+            // Every consecutive sub-layer interval `[d - span, d]` is strictly disjoint.
+            let mut prev_hi = layout.range_size;
+            for layer in 0..groups as u32 {
+                for sub_layer in [SubLayer::L0, SubLayer::L1, SubLayer::L2] {
+                    let hi = layout.sublayer_depth(layer, sub_layer);
+                    let lo = hi - layout.span;
+                    assert!(
+                        prev_hi < lo && lo < hi && hi < 1.0,
+                        "groups={groups} layer={layer}: {prev_hi}..{lo}..{hi}"
+                    );
+                    prev_hi = hi;
+                }
+            }
+
+            // Sky sits behind the bottommost map layer and clamps cleanly at 1.0.
+            let sky_hi = layout.sublayer_depth(groups as u32 + 1, SubLayer::L0);
+            assert!(sky_hi - layout.span > prev_hi, "groups={groups}");
+            assert!((sky_hi - 1.0).abs() <= 1e-6, "groups={groups} sky_hi={sky_hi}");
         }
     }
 
