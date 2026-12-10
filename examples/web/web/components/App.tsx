@@ -599,7 +599,7 @@ export function App({ bridge }: { bridge: MapBridge }) {
               ) : (
                 <svg
                   viewBox="0 0 24 24"
-                  className="size-5 transition-transform duration-75"
+                  className="size-5"
                   style={{
                     transform: `rotateX(${Math.min(pitch, 60) * 0.6}deg) rotate(${compassAngle}deg)`,
                     opacity: compassActive ? 1 : 0.72,
