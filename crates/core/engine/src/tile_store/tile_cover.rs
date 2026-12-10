@@ -309,7 +309,7 @@ mod globe {
     use std::cmp::Ordering;
     use std::f64::consts::PI;
 
-    use glam::{DVec3, DVec4, Vec4Swizzles};
+    use glam::{DVec3, DVec4, Vec3Swizzles, Vec4Swizzles};
     use mln_style::geometry::Point;
     use mln_style::range::Range;
     use mln_style::tile_id::CanonicalTileID;
@@ -321,7 +321,9 @@ mod globe {
     use crate::geo::projection::Projection;
     use crate::render::terrain::ElevationRanges;
     use crate::tile::{OverscaledTileID, UnwrappedTileID};
-    use crate::tile_store::tile_lod::{TileZoomFunction, elevation_for_tile_culling};
+    use crate::tile_store::tile_lod::{
+        MAX_MERCATOR_HORIZON_ANGLE_DEGREES, TileZoomFunction, elevation_for_tile_culling,
+    };
 
     /// A tile's bounding volume in unit-sphere space: a box at zoom 0 and 1,
     /// a wedge with up to eight corners after.
@@ -372,6 +374,33 @@ mod globe {
             }
         }
         IntersectionResult::Intersects
+    }
+
+    /// The edge-cross-edge separating axes that [`intersects_frustum`] skips,
+    /// matching [`Frustum::intersects_precise`] on Mercator.
+    fn intersects_frustum_edges(volume: &ConvexVolume, frustum: &Frustum) -> bool {
+        let p = frustum.points();
+        let frustum_edges = [p[2] - p[3], p[0] - p[3], p[4] - p[0], p[5] - p[1], p[6] - p[2], p[7] - p[3]];
+        let n_up = volume.planes[0].xyz();
+        let n_north = volume.planes[2].xyz();
+        let n_east = volume.planes[4].xyz();
+        let n_west = volume.planes[5].xyz();
+        let volume_edges =
+            [n_up.cross(n_north), n_up.cross(n_east), n_up.cross(n_west), n_north.cross(n_east), n_north.cross(n_west)];
+        for v_edge in &volume_edges {
+            for f_edge in &frustum_edges {
+                let axis = v_edge.cross(*f_edge);
+                if axis.length_squared() <= 1e-24 {
+                    continue;
+                }
+                let (v_min, v_max) = axis_min_max(axis, volume.points());
+                let (f_min, f_max) = axis_min_max(axis, p);
+                if f_max < v_min || f_min > v_max {
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     fn intersects_plane(volume: &ConvexVolume, plane: &DVec4) -> IntersectionResult {
@@ -563,36 +592,53 @@ mod globe {
         if delta < 0.0 { -delta } else { f64::max(0.0, delta - tile_size) }
     }
 
-    fn distance_to_tile_wrap_x(point_x: f64, point_y: f64, corner_x: f64, corner_y: f64, tile_size: f64) -> f64 {
-        let to_point_x = point_x - corner_x;
-        let distance_x = if to_point_x < 0.0 {
-            f64::min(-to_point_x, 1.0 + to_point_x - tile_size)
-        } else if to_point_x > tile_size {
-            f64::min(f64::max(to_point_x - tile_size, 0.0), 1.0 - to_point_x)
-        } else {
-            0.0
-        };
-        f64::max(distance_x, distance_to_tile_simple(point_y, corner_y, tile_size))
+    /// The cosine of the latitude closest to the equator inside `tile`, where
+    /// the Mercator tile spans the most arc on the unit sphere. Monotonically
+    /// non-increasing down the quadtree.
+    fn tile_max_cos_lat(tile: &CanonicalTileID) -> f64 {
+        let scale = 1.0 / f64::from(1u32 << tile.z);
+        let y_north = f64::from(tile.y) * scale;
+        let y_south = f64::from(tile.y + 1) * scale;
+        let y_eq = 0.5_f64.clamp(y_north, y_south);
+        1.0 / (PI * (1.0 - 2.0 * y_eq)).cosh()
     }
 
-    /// X wraps at the antimeridian; across a pole Y mirrors and X shifts by
-    /// half the world.
-    fn distance_to_tile_2d(point_x: f64, point_y: f64, tile: &CanonicalTileID) -> f64 {
-        let scale = f64::from(1u32 << tile.z);
-        let tile_size = 1.0 / scale;
-        let corner_x = f64::from(tile.x) / scale;
-        let corner_y = f64::from(tile.y) / scale;
-        let mut smallest = 2.0;
-        smallest = f64::min(smallest, distance_to_tile_wrap_x(point_x, point_y, corner_x, corner_y, tile_size));
-        smallest = f64::min(
-            smallest,
-            distance_to_tile_wrap_x(point_x, point_y, corner_x + 0.5, -corner_y - tile_size, tile_size),
-        );
-        smallest = f64::min(
-            smallest,
-            distance_to_tile_wrap_x(point_x, point_y, corner_x + 0.5, 2.0 - corner_y - tile_size, tile_size),
-        );
-        smallest
+    /// The point on `tile`'s unit-sphere patch nearest to the camera direction
+    /// `camera_dir` (a unit vector from the planet's center toward the camera).
+    fn nearest_point_on_tile_sphere(tile: &CanonicalTileID, camera_dir: DVec3) -> DVec3 {
+        let scale = 1.0 / f64::from(1u32 << tile.z);
+        let cam_lon = camera_dir.x.atan2(camera_dir.z);
+        let lon = if tile.z == 0 {
+            cam_lon
+        } else {
+            let lon_west = f64::from(tile.x) * scale * 2.0 * PI - PI;
+            let lon_half = scale * PI;
+            let lon_mid = lon_west + lon_half;
+            let mut delta = (cam_lon - lon_mid).rem_euclid(2.0 * PI);
+            if delta > PI {
+                delta -= 2.0 * PI;
+            }
+            lon_mid + delta.clamp(-lon_half, lon_half)
+        };
+
+        let y_north = f64::from(tile.y) * scale;
+        let y_south = f64::from(tile.y + 1) * scale;
+        let lat_north = (PI * (1.0 - 2.0 * y_north)).sinh().atan();
+        let lat_south = (PI * (1.0 - 2.0 * y_south)).sinh().atan();
+
+        let cam_sin_lat = camera_dir.y.clamp(-1.0, 1.0);
+        let cam_cos_lat = camera_dir.xz().length();
+        let cos_dlon = (lon - cam_lon).cos();
+        let lat = if cos_dlon > 0.0 {
+            cam_sin_lat.atan2(cam_cos_lat * cos_dlon).clamp(lat_south, lat_north)
+        } else {
+            let dot_south = lat_south.sin() * cam_sin_lat + lat_south.cos() * cam_cos_lat * cos_dlon;
+            let dot_north = lat_north.sin() * cam_sin_lat + lat_north.cos() * cam_cos_lat * cos_dlon;
+            if dot_north >= dot_south { lat_north } else { lat_south }
+        };
+        let (sin_lat, cos_lat) = lat.sin_cos();
+        let (sin_lon, cos_lon) = lon.sin_cos();
+        DVec3::new(sin_lon * cos_lat, sin_lat, cos_lon * cos_lat)
     }
 
     /// The wrap that keeps a tile loaded while the view crosses the
@@ -657,6 +703,11 @@ mod globe {
         // `elevation` meters both move back by as much.
         let normal_length = horizon.xyz().length();
         let camera = transform.globe_camera_position();
+        let camera_length = camera.length();
+        if !camera_length.is_finite() || camera_length <= 0.0 {
+            return Vec::new();
+        }
+        let camera_dir = camera / camera_length;
         let culling_limits = |elevation: f64| {
             if elevation <= 0.0 || normal_length <= 0.0 {
                 return (frustum.clone(), horizon);
@@ -669,55 +720,41 @@ mod globe {
         };
         let flat_limits = culling_limits(state.max_content_elevation);
 
-        // Tiles nearer the camera than the center may load finer than the
-        // nominal zoom, up to the source's maximum.
+        // Tiles nearer the camera or closer to the equator than the center
+        // may load finer than the nominal zoom, up to the source's maximum.
         let max_zoom = zoom_range.max;
         let min_zoom = zoom_range.min;
         let overscaled_zoom = std::cmp::max(overscaled_z.unwrap_or(z), max_zoom);
-        let num_tiles = 2.0f64.powf(f64::from(z));
         let transform_zoom = transform.zoom();
         let requested_center_zoom =
             state.requested_zoom.unwrap_or(transform_zoom + (f64::from(z) - transform_zoom.floor()));
         let whole_zoom = |zoom: f64| if state.round_zoom { zoom.round() } else { zoom.floor() };
-        // A globe this far out keeps every tile at the nominal zoom, at any
-        // tolerance.
-        let allow_variable_zoom = whole_zoom(requested_center_zoom) > 4.0;
 
         let center_lat_lng = transform.center(mln_style::geo::WrapMode::Unwrapped);
-        let center = Projection::project(&center_lat_lng, 1.0 / constants::TILE_SIZE_D);
+        let center_scale_log2 = VerticalPerspectiveProjection::planet_scale(center_lat_lng.latitude()).log2();
+        let center_unit = VerticalPerspectiveProjection::surface_vector(&center_lat_lng);
         // Over terrain, the center at its altitude, where the camera stands
         // it on the ground. Without terrain the ground is at sea level, as
         // Mercator's cover measures it.
         let center_altitude = if ranges.is_some() { transform.center_altitude() } else { 0.0 };
-        let meters_per_world = Projection::meters_per_pixel_at_latitude(center_lat_lng.latitude(), transform.zoom())
-            * Projection::world_size(transform.scale());
-        let center_coord = DVec3::new(center.x, center.y, center_altitude / meters_per_world);
-        // The globe keeps its center on whichever world copy it has reached.
-        // Sort keys and tile distances are taken against the center brought
-        // back to the first copy, so that a cover is the same on every copy.
+        let center_radius = 1.0 + center_altitude / VerticalPerspectiveProjection::GLOBE_RADIUS_METERS;
+        let center_to_camera = camera - center_unit * center_radius;
+        let distance_to_center_3d = center_to_camera.length();
+        let center_cos_pitch = if distance_to_center_3d > 0.0 {
+            (center_unit.dot(center_to_camera) / distance_to_center_3d).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let distance_z = distance_to_center_3d * center_cos_pitch;
+
         // Wraps follow the center only while blending into Mercator, whose
         // flat projection places tiles by wrap; on the full globe every tile
         // stays at wrap 0.
-        let center_world = center_coord[0].floor();
-        let first_copy_center_x = center_coord[0] - center_world;
         let uses_wraps = transform.projection_transition() < 1.0;
-        let camera_position = transform.free_camera_options().position;
-        debug_assert!(camera_position.is_some());
-        let Some(camera_position) = camera_position else {
-            return Vec::new();
-        };
-        // Past the Mercator range there are no tiles, so they are chosen
-        // around the center brought back to the edge of the range,
-        // and the camera moves with it.
-        let mut camera_coord = camera_position;
-        let latitude = transform.center(mln_style::geo::WrapMode::Unwrapped).latitude();
-        if latitude.abs() > constants::LATITUDE_MAX {
-            camera_coord[1] +=
-                center.y - (0.5 - mln_style::math::deg2rad(latitude).tan().asinh() / crate::geo::constants::M2PI);
-        }
-        let distance_to_center_2d = (center_coord[0] - camera_coord[0]).hypot(center_coord[1] - camera_coord[1]);
-        let distance_z = (center_coord[2] - camera_coord[2]).abs();
-        let distance_to_center_3d = distance_to_center_2d.hypot(distance_z);
+        let center_world_x = Projection::project(&center_lat_lng, 1.0 / constants::TILE_SIZE_D).x;
+        let center_world = center_world_x.floor();
+        let first_copy_center_x = center_world_x - center_world;
+
         let fov_degrees = transform.fov() * 180.0 / PI;
         let tile_zoom = TileZoomFunction::new(
             fov_degrees,
@@ -726,6 +763,7 @@ mod globe {
             distance_z,
             distance_to_center_3d,
         );
+        let min_cos_incidence = mln_style::math::deg2rad(MAX_MERCATOR_HORIZON_ANGLE_DEGREES).cos();
         let culling_elevation = elevation_for_tile_culling(
             transform.pitch() * 180.0 / PI,
             fov_degrees,
@@ -750,9 +788,13 @@ mod globe {
             });
             let volume = tile_bounding_volume(&tile, elevations);
 
+            let raised_limits = if node.fully_visible {
+                None
+            } else {
+                range.map(|(_, highest)| culling_limits(highest + state.max_content_elevation))
+            };
             if !node.fully_visible {
                 // The content stands on the ground, as high as that reaches.
-                let raised_limits = range.map(|(_, highest)| culling_limits(highest + state.max_content_elevation));
                 let (frustum, culling_horizon) = raised_limits.as_ref().unwrap_or(&flat_limits);
                 let intersection = is_tile_visible(frustum, &volume, culling_horizon);
                 if intersection == IntersectionResult::Separate {
@@ -761,26 +803,36 @@ mod globe {
                 node.fully_visible = intersection == IntersectionResult::Contains;
             }
 
-            let mut desired_z = f64::from(z);
-            if allow_variable_zoom {
-                let dist_to_tile_2d = distance_to_tile_2d(camera_coord[0] - center_world, camera_coord[1], &tile);
-                desired_z = whole_zoom(tile_zoom.zoom_for(dist_to_tile_2d));
-            }
+            let nearest = nearest_point_on_tile_sphere(&tile, camera_dir);
+            let to_camera = camera - nearest;
+            let dist_3d = to_camera.length();
+            let cos_incidence =
+                if dist_3d > 0.0 { (nearest.dot(to_camera) / dist_3d).clamp(min_cos_incidence, 1.0) } else { 1.0 };
+            let latitude_offset = tile_max_cos_lat(&tile).log2() - center_scale_log2;
+            let desired_z = whole_zoom(tile_zoom.zoom_for_sphere(dist_3d, cos_incidence, latitude_offset));
             let target_zoom = desired_z.clamp(0.0, f64::from(max_zoom)) as u8;
 
             if node.zoom >= target_zoom {
                 if node.zoom < min_zoom {
                     continue;
                 }
+                if !node.fully_visible {
+                    let (frustum, _) = raised_limits.as_ref().unwrap_or(&flat_limits);
+                    if !intersects_frustum_edges(&volume, frustum) {
+                        continue;
+                    }
+                }
                 let wrap = if uses_wraps {
                     (f64::from(wrap_for(first_copy_center_x, &tile)) + center_world) as i16
                 } else {
                     0
                 };
-                // The sort key: the tile's own x/y against the center at the
-                // nominal zoom.
-                let dx = num_tiles * first_copy_center_x - 0.5 - f64::from(node.x);
-                let dy = num_tiles * center_coord[1] - 0.5 - f64::from(node.y);
+                // Nearest the view's center on the sphere first: `1 - dot`
+                // equals half the squared chord distance and stays exact across
+                // a row around a pole, where `center_unit` is `(0, ±1, 0)`.
+                let extent = f64::from(constants::EXTENT);
+                let tile_center = to_sphere(extent / 2.0, extent / 2.0, &tile);
+                let sqr_dist = 1.0 - tile_center.dot(center_unit);
                 result.push(ResultTile {
                     id: OverscaledTileID::with_zxy(
                         if node.zoom == max_zoom { overscaled_zoom } else { node.zoom },
@@ -789,7 +841,7 @@ mod globe {
                         node.x,
                         node.y,
                     ),
-                    sqr_dist: dx * dx + dy * dy,
+                    sqr_dist,
                 });
                 continue;
             }

@@ -641,64 +641,6 @@ fn tiles_near_a_low_camera_load_finer_than_the_nominal_zoom_past_the_tolerance()
 /// isn't covered.
 #[test]
 fn a_globe_view_covers_the_tiles_it_shows() {
-    let south_pole_row = [
-        (16, 31),
-        (15, 31),
-        (17, 31),
-        (14, 31),
-        (18, 31),
-        (13, 31),
-        (18, 30),
-        (13, 30),
-        (19, 31),
-        (12, 31),
-        (19, 30),
-        (12, 30),
-        (19, 29),
-        (12, 29),
-        (20, 31),
-        (11, 31),
-        (20, 30),
-        (11, 30),
-        (20, 29),
-        (11, 29),
-        (21, 31),
-        (10, 31),
-        (21, 30),
-        (10, 30),
-        (22, 31),
-        (9, 31),
-        (23, 31),
-        (8, 31),
-        (24, 31),
-        (7, 31),
-        (25, 31),
-        (6, 31),
-        (26, 31),
-        (5, 31),
-        (26, 30),
-        (5, 30),
-        (27, 31),
-        (4, 31),
-        (27, 30),
-        (4, 30),
-        (27, 29),
-        (4, 29),
-        (28, 31),
-        (3, 31),
-        (28, 30),
-        (3, 30),
-        (28, 29),
-        (3, 29),
-        (29, 31),
-        (2, 31),
-        (29, 30),
-        (2, 30),
-        (30, 31),
-        (1, 31),
-        (31, 31),
-        (0, 31),
-    ];
     let pitched = |bearing| CameraOptions { pitch: Some(80.0), bearing: Some(bearing), ..at(0.001, -0.002, 8.0) };
     // (what, size, camera, cover's zoom, zoom range, tiles)
     let cases = [
@@ -720,7 +662,7 @@ fn a_globe_view_covers_the_tiles_it_shows() {
             pitched(0.0),
             8,
             ZOOM_RANGE,
-            ids(&[(6, 32, 31), (6, 31, 31), (10, 511, 512), (10, 512, 512), (10, 511, 513), (10, 512, 513)]),
+            ids(&[(10, 511, 512), (10, 512, 512), (10, 511, 513), (10, 512, 513), (6, 31, 31), (6, 32, 31)]),
         ),
         (
             "pitched and turned",
@@ -728,17 +670,7 @@ fn a_globe_view_covers_the_tiles_it_shows() {
             pitched(45.0),
             8,
             ZOOM_RANGE,
-            ids(&[(7, 64, 64), (7, 64, 63), (7, 63, 63), (10, 510, 512), (10, 511, 512), (10, 511, 513)]),
-        ),
-        // Past the Mercator square there are no tiles: they're chosen around
-        // the center brought back to the square's edge.
-        (
-            "over the south pole",
-            512,
-            at(-90.0, 0.0, 1.6),
-            5,
-            ZOOM_RANGE,
-            south_pole_row.iter().map(|&(x, y)| os(5, x, y)).collect(),
+            ids(&[(10, 511, 512), (7, 63, 63), (7, 64, 64), (6, 32, 31)]),
         ),
         (
             "east of the antimeridian",
@@ -769,6 +701,72 @@ fn a_globe_view_covers_the_tiles_it_shows() {
         let transform = globe(size, &camera);
         assert_eq!(tiles, tile_cover(&by_size(&transform), z, zoom_range, None), "{what}");
     }
+
+    // Over the south pole, the polar ring stays at the nominal zoom and
+    // tiles closer to the equator (wider on the sphere) load finer.
+    let south_pole = globe(512, &at(-90.0, 0.0, 1.6));
+    let cover = tile_cover(&by_size(&south_pole), 5, ZOOM_RANGE, None);
+    let polar_ring: Vec<_> = cover.iter().filter(|t| t.canonical.z == 5 && t.canonical.y == 31).collect();
+    assert_eq!(32, polar_ring.len(), "all 32 tiles of the south polar ring");
+    assert!(cover.iter().any(|t| t.canonical.z == 6), "wider lower-latitude tiles load finer: {cover:?}");
+}
+
+/// Panning north/south on the globe at a constant apparent planet size keeps
+/// consistent tile detail across latitudes instead of collapsing the whole
+/// visible hemisphere to zoom 0 near the poles, while keeping the polar ring
+/// bounded at higher zooms.
+#[test]
+fn the_globe_cover_keeps_consistent_detail_across_latitudes() {
+    use crate::camera::VerticalPerspectiveProjection;
+
+    // A globe at equatorial zoom 3.0 (radius ~652 px), panned from the
+    // equator to the north pole at constant apparent size.
+    let z_eq = 3.0;
+    let cover_at = |lat: f64, tolerance: f64| {
+        let zoom = z_eq + VerticalPerspectiveProjection::zoom_adjustment(0.0, lat);
+        let transform = globe(1024, &at(lat, 0.0, zoom));
+        let mut parameters = TileCoverParameters { zoom_tolerance: tolerance, ..params(&transform) };
+        parameters.requested_zoom = Some(zoom);
+        let nominal = covering_zoom_level(zoom, false, 512).max(0) as u8;
+        tile_cover(&parameters, nominal, ZOOM_RANGE, None)
+    };
+
+    for tolerance in [DEFAULT_ZOOM_TOLERANCE, 0.0] {
+        // Mid-latitude tile covering Europe/North Atlantic (40.98°–66.51° N, 0°–45° E).
+        let europe = CanonicalTileID::new(3, 4, 2);
+        let at_equator = cover_at(0.0, tolerance);
+        let at_60 = cover_at(60.0, tolerance);
+        let at_75 = cover_at(75.0, tolerance);
+        let at_pole = cover_at(85.0, tolerance);
+
+        // Even centered at 85° N (where view.zoom() is -0.53), the northern
+        // hemisphere does not collapse to zoom 0.
+        assert!(at_pole.iter().all(|t| t.canonical.z >= 1), "tol {tolerance}: {at_pole:?}");
+        assert!(at_pole.iter().any(|t| t.canonical.z >= 2), "tol {tolerance}: {at_pole:?}");
+
+        if tolerance == DEFAULT_ZOOM_TOLERANCE {
+            // At the default tolerance, Europe stays at zoom 3 whether the
+            // camera is centered at 0°, 60° N, 75° N, or 85° N.
+            for (lat, cover) in [(0.0, &at_equator), (60.0, &at_60), (75.0, &at_75), (85.0, &at_pole)] {
+                assert!(cover.iter().any(|t| t.canonical == europe), "expected {europe} at lat {lat}°, got {cover:?}");
+            }
+            // The polar row above 66.5° N stays at zoom 2 rather than
+            // crowding at zoom 3.
+            assert!(at_pole.iter().any(|t| t.canonical.z == 2 && t.canonical.y == 0), "{at_pole:?}");
+        }
+    }
+
+    // At higher equatorial zoom (z_eq = 8.0) over the north pole, the polar
+    // tiles stay coarse to match their physical size instead of exploding
+    // into 256 zoom-8 slivers.
+    let high_zoom = 8.0 + VerticalPerspectiveProjection::zoom_adjustment(0.0, 85.0);
+    let pole_high = globe(1024, &at(85.0, 0.0, high_zoom));
+    let mut pole_params = params(&pole_high);
+    pole_params.requested_zoom = Some(high_zoom);
+    let pole_cover =
+        tile_cover(&pole_params, covering_zoom_level(high_zoom, false, 512).max(0) as u8, ZOOM_RANGE, None);
+    assert!(pole_cover.len() < 80, "polar tile count should stay bounded, got {}", pole_cover.len());
+    assert!(pole_cover.iter().all(|t| t.canonical.z <= 6), "{pole_cover:?}");
 }
 
 #[test]
@@ -858,7 +856,7 @@ fn the_globe_cover_of_a_source_falls_off_from_the_maps_zoom() {
             tile_size: 512,
             max_zoom: 8,
             raster: false,
-            expected: vec![cn(8, 135, 113), cn(8, 134, 113), cn(8, 134, 112)],
+            expected: vec![cn(8, 135, 113), cn(8, 134, 113)],
         },
         Case {
             what: "overzoomed to the horizon",
@@ -884,20 +882,19 @@ fn the_globe_cover_of_a_source_falls_off_from_the_maps_zoom() {
                 cn(7, 68, 57),
                 cn(7, 66, 57),
                 cn(7, 67, 58),
+                cn(6, 33, 27),
                 cn(7, 69, 56),
                 cn(7, 68, 58),
-                cn(7, 66, 58),
                 cn(7, 65, 56),
-                cn(6, 35, 26),
+                cn(7, 66, 58),
                 cn(6, 34, 27),
-                cn(6, 34, 26),
-                cn(6, 33, 27),
-                cn(6, 33, 26),
                 cn(6, 32, 27),
+                cn(6, 33, 26),
+                cn(6, 34, 26),
                 cn(6, 32, 26),
-                cn(5, 18, 12),
-                cn(5, 17, 12),
+                cn(6, 35, 26),
                 cn(5, 16, 12),
+                cn(5, 17, 12),
                 cn(5, 15, 12),
             ],
         },
@@ -911,7 +908,10 @@ fn the_globe_cover_of_a_source_falls_off_from_the_maps_zoom() {
             expected: vec![
                 cn(6, 33, 28),
                 cn(6, 34, 28),
+                cn(7, 67, 58),
                 cn(6, 33, 27),
+                cn(7, 68, 58),
+                cn(7, 66, 58),
                 cn(6, 34, 27),
                 cn(6, 32, 28),
                 cn(6, 32, 27),
@@ -920,13 +920,9 @@ fn the_globe_cover_of_a_source_falls_off_from_the_maps_zoom() {
                 cn(6, 34, 26),
                 cn(6, 32, 26),
                 cn(6, 35, 26),
-                cn(5, 18, 12),
-                cn(5, 17, 12),
                 cn(5, 16, 12),
+                cn(5, 17, 12),
                 cn(5, 15, 12),
-                cn(7, 66, 58),
-                cn(7, 67, 58),
-                cn(7, 68, 58),
             ],
         },
     ];

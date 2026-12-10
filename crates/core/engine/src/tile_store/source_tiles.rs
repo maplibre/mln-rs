@@ -869,9 +869,18 @@ impl SourceTiles {
 
     fn compute_desired_covers(&mut self, update: &CoverUpdate<'_, '_>) -> DesiredCovers {
         let parameters = update.parameters;
+        let min_zoom = if parameters.view.is_globe() {
+            parameters.min_zoom
+                + VerticalPerspectiveProjection::zoom_adjustment(
+                    0.0,
+                    parameters.view.center(WrapMode::Unwrapped).latitude(),
+                )
+        } else {
+            parameters.min_zoom
+        };
         let zoom = mln_style::math::clamp_f64(
             parameters.view.zoom() + parameters.tile_lod_zoom_shift,
-            parameters.min_zoom,
+            min_zoom,
             parameters.max_zoom,
         );
 

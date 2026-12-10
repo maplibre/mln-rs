@@ -166,3 +166,21 @@ fn tile_mode_requests_one_tile_of_the_registered_projections_grid() {
     assert_eq!("identity", update.view.world().name());
     assert_eq!(vec![(1, 1, 0)], requested(&update, Tiled::Raster, tiles_tileset()));
 }
+
+/// On the globe near a pole, a zoomed-out view whose Mercator zoom is below
+/// `min_zoom` (0) keeps its negative zoom instead of clamping up to 0 and
+/// inflating equatorial detail.
+#[test]
+fn a_polar_globe_view_below_zoom_zero_does_not_inflate_equatorial_detail() {
+    let center = mln_style::geo::LatLng::new(85.0, 0.0).unwrap();
+    // Equatorial zoom ~0.5: at 85° N, view.zoom() is around -3.0.
+    let zoom = 0.5 + crate::camera::VerticalPerspectiveProjection::zoom_adjustment(0.0, 85.0);
+    let camera = CameraOptions { center: Some(center), zoom: Some(zoom), ..CameraOptions::default() };
+    let tile = |settings: &mut TileSettings| {
+        settings.prefetch_zoom_delta = 0;
+    };
+    let update = map_update(MapMode::Static, 512, "vertical-perspective", tile, &camera);
+    assert!(update.view.zoom() < -2.0, "expected negative polar zoom, got {}", update.view.zoom());
+    let tiles = requested(&update, Tiled::Vector, tiles_tileset());
+    assert_eq!(vec![(0, 0, 0)], tiles);
+}
