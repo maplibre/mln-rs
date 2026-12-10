@@ -22,7 +22,8 @@
 //! the mips of a texture drawn into, minified, and [`mipmapped_writes`]
 //! those of a texture written. The other cases draw one color
 //! over the whole target, as [`transparent_replace`] does to check that
-//! `Replace` doesn't blend. On wasm, `host_writes` checks writes from JS
+//! `Replace` doesn't blend, and [`max_blend`] twice, to check that `Max`
+//! keeps the greater. On wasm, `host_writes` checks writes from JS
 //! arrays, and `memory_growth` writes and a read while the instance's
 //! memory grows. [`terrain_heights`] reads back the heights that the terrain's
 //! height rule reads on the GPU, against the CPU's.
@@ -74,7 +75,7 @@ pub type Check<G> = fn(&mut G) -> Result<(), GpuError>;
 /// that rasterize on the CPU (`Caps::cpu_rasterizer`), which Metal never
 /// does, so it has no MSL; each other backend runs it as its own.
 #[must_use]
-pub fn checks<G: Gpu>() -> [(&'static str, Check<G>); 18] {
+pub fn checks<G: Gpu>() -> [(&'static str, Check<G>); 19] {
     [
         ("clip_mask_and_background", clip_mask_and_background),
         ("prepared_shaders", prepared_shaders),
@@ -82,6 +83,7 @@ pub fn checks<G: Gpu>() -> [(&'static str, Check<G>); 18] {
         ("stencil_cleared_in_pass", stencil_cleared_in_pass),
         ("invalid_calls", invalid_calls),
         ("transparent_replace", transparent_replace),
+        ("max_blend", max_blend),
         ("topologies", topologies),
         ("depth_only", depth_only),
         ("written_vertex_texels", written_vertex_texels),

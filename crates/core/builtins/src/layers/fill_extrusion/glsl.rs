@@ -1,5 +1,9 @@
 //! The GLSL (for Vulkan, D3D12, OpenGL, and OpenGL ES) of the fill extrusions'
 //! programs.
+//!
+//! The variants that darken the walls near the ground (`WALL_OCCLUSION`)
+//! pass each fragment its surface's height above the ground, which its color
+//! darkens by.
 
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
@@ -46,6 +50,54 @@ vec3 light_at(vec2 pos) {
 #endif
 }
 "
+    };
+}
+
+/// `wall_height`, which the vertex stages of the variants that darken the
+/// walls near the ground pass their fragment stages at `$location`.
+macro_rules! wall_height {
+    ($location:literal) => {
+        concat!(
+            r"
+#ifdef WALL_OCCLUSION
+MLN_LOC(",
+            $location,
+            r") out highp float v_wall_height;
+
+// The height the occlusion darkens a surface facing `normal` by,
+// `elevation` meters above the ground: a wall's own, and for any other
+// surface one above every radius.
+highp float wall_height(vec3 normal, highp float elevation) {
+    return normal.z == 0.0 ? elevation : 1.0e9;
+}
+#endif
+"
+        )
+    };
+}
+
+/// `wall_occlusion`, which the fragment stages of the variants that darken
+/// the walls near the ground read, with the height they read it at, from
+/// `$location`.
+macro_rules! wall_occlusion {
+    ($location:literal) => {
+        concat!(
+            r"
+#ifdef WALL_OCCLUSION
+MLN_LOC(",
+            $location,
+            r") in highp float v_wall_height;
+
+// How much of its color a wall keeps `height` meters above the ground: the
+// less the nearer the ground, and all of it from the wall occlusion's radius
+// up.
+highp float wall_occlusion(highp float height) {
+    highp float nearness = 1.0 - clamp(height / props.wall_occlusion_radius, 0.0, 1.0);
+    return 1.0 - props.wall_occlusion_intensity * nearness * sqrt(nearness);
+}
+#endif
+"
+        )
     };
 }
 
@@ -99,6 +151,7 @@ MLN_LOC(2) flat out highp vec3 v_run;
 MLN_LOC(3) out highp vec3 v_light;
 #endif
 ",
+            wall_height!("4"),
             plain_shading!(),
             light_at!(),
             r"
@@ -119,9 +172,12 @@ vec2 light_of(vec3 normal, vec3 light, float t, float base, float height) {
     return vec2(directionalFraction, gradient);
 }
 
-// Sets the outputs of a surface of `color` in the light `light`,
-// `elevation` meters above the ground, at `opacity`.
-void set_plain_color(vec4 color, vec2 light, float opacity, float elevation, float color_t) {
+// Sets the outputs of a surface of `color` facing `normal` in the light
+// `light`, `elevation` meters above the ground, at `opacity`.
+void set_plain_color(vec4 color, vec3 normal, vec2 light, float opacity, float elevation, float color_t) {
+#ifdef WALL_OCCLUSION
+    v_wall_height = wall_height(normal, elevation);
+#endif
 #ifdef ELEVATION_COLOR
     v_color = vec4(0.0);
     v_elevation = elevation;
@@ -181,13 +237,19 @@ highp vec4 elevation_color(highp float elevation, highp vec3 run) {
     return mix(at_min, at_max, run.z);
 }
 #endif
-
+",
+    wall_occlusion!("4"),
+    r"
 void main() {
 #ifdef ELEVATION_COLOR
-    fragColor = shade(elevation_color(v_elevation, v_run), v_light.xy, v_light.z);
+    highp vec4 color = shade(elevation_color(v_elevation, v_run), v_light.xy, v_light.z);
 #else
-    fragColor = v_color;
+    highp vec4 color = v_color;
 #endif
+#ifdef WALL_OCCLUSION
+    color.rgb *= wall_occlusion(v_wall_height);
+#endif
+    fragColor = color;
 }
 "
 );
@@ -242,7 +304,7 @@ void main() {
 #endif
     gl_Position = projectTileFor3D(vec2(a_pos), z);
 
-    set_plain_color(color, light_of(normal, light_at(vec2(a_pos)), t, base, height), opacity, z - ele, MLN_ELEM(drawableVector).color_t);
+    set_plain_color(color, normal, light_of(normal, light_at(vec2(a_pos)), t, base, height), opacity, z - ele, MLN_ELEM(drawableVector).color_t);
 }
 "
     ),
@@ -322,7 +384,7 @@ macro_rules! fill_extrusion_wall_main {
     vec2 at = pos_xy.x == 0.0 ? p1 : p2;
     gl_Position = projectTileFor3D(at, z);
 
-    set_plain_color(color, light_of(normal, light_at(at), t, base, height), opacity, z - ele, MLN_ELEM(drawableVector).color_t);
+    set_plain_color(color, normal, light_of(normal, light_at(at), t, base, height), opacity, z - ele, MLN_ELEM(drawableVector).color_t);
 "
     };
 }
@@ -404,7 +466,8 @@ void main() {
 };
 
 /// The patterned roofs' and walls' fragment stage.
-const PATTERN_FRAGMENT: &str = r"#ifdef GL_ES
+const PATTERN_FRAGMENT: &str = concat!(
+    r"#ifdef GL_ES
 precision highp float;
 #endif
 
@@ -419,7 +482,9 @@ MLN_LOC(3) flat in highp vec4 v_pattern_from;
 #if !defined(HAS_UNIFORM_u_pattern_to)
 MLN_LOC(4) flat in highp vec4 v_pattern_to;
 #endif
-
+",
+    wall_occlusion!("5"),
+    r"
 void main() {
 #if defined(HAS_UNIFORM_u_pattern_from)
     highp vec4 pattern_from = MLN_ELEM(tilePropsVector).pattern_from;
@@ -452,9 +517,14 @@ void main() {
         color2 = texture(u_image, pos2);
     }
 
-    fragColor = mix(color1, color2, props.fade) * v_lighting;
+    highp vec4 color = mix(color1, color2, props.fade) * v_lighting;
+#ifdef WALL_OCCLUSION
+    color.rgb *= wall_occlusion(v_wall_height);
+#endif
+    fragColor = color;
 }
-";
+"
+);
 
 pub(crate) const FILL_EXTRUSION_PATTERN: GlslSource = GlslSource {
     vertex: concat!(
@@ -474,6 +544,7 @@ MLN_LOC(3) flat out highp vec4 v_pattern_from;
 MLN_LOC(4) flat out highp vec4 v_pattern_to;
 #endif
 ",
+        wall_height!("5"),
         light_at!(),
         r"
 void main() {
@@ -509,6 +580,7 @@ void main() {
     float ele = a_ground_height;
     float z = t > 0.0 ? height + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);
 #else
+    float ele = 0.0;
     float z = t > 0.0 ? height : base;
 #endif
     gl_Position = projectTileFor3D(vec2(a_pos), z);
@@ -562,6 +634,9 @@ void main() {
     lighting *= opacity;
 
     v_lighting = lighting;
+#ifdef WALL_OCCLUSION
+    v_wall_height = wall_height(normal, z - ele);
+#endif
     v_pos_a = get_pattern_pos(MLN_ELEM(drawableVector).pixel_coord_upper, MLN_ELEM(drawableVector).pixel_coord_lower, fromScale * display_size_a, tileZoomRatio, pos);
     v_pos_b = get_pattern_pos(MLN_ELEM(drawableVector).pixel_coord_upper, MLN_ELEM(drawableVector).pixel_coord_lower, toScale * display_size_b, tileZoomRatio, pos);
 }
@@ -591,6 +666,7 @@ MLN_LOC(3) flat out highp vec4 v_pattern_from;
 MLN_LOC(4) flat out highp vec4 v_pattern_to;
 #endif
 ",
+        wall_height!("5"),
         light_at!(),
         r"
 void main() {
@@ -644,6 +720,7 @@ void main() {
     float ele = a_ground_height;
     float z = t > 0.0 ? height + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);
 #else
+    float ele = 0.0;
     float z = t > 0.0 ? height : base;
 #endif
 
@@ -699,6 +776,9 @@ void main() {
     lighting *= opacity;
 
     v_lighting = lighting;
+#ifdef WALL_OCCLUSION
+    v_wall_height = wall_height(normal, z - ele);
+#endif
     v_pos_a = get_pattern_pos(MLN_ELEM(drawableVector).pixel_coord_upper, MLN_ELEM(drawableVector).pixel_coord_lower, fromScale * display_size_a, tileZoomRatio, pos);
     v_pos_b = get_pattern_pos(MLN_ELEM(drawableVector).pixel_coord_upper, MLN_ELEM(drawableVector).pixel_coord_lower, toScale * display_size_b, tileZoomRatio, pos);
 }
@@ -709,3 +789,100 @@ void main() {
 
 pub(crate) const FILL_EXTRUSION_PATTERN_INSTANCED_ES: GlslEsSource =
     FILL_EXTRUSION_PATTERN_INSTANCED.es(&GlslEsDeclarations::DEFAULT);
+
+/// The ground's occlusion around the walls: an instance is a wall, as the
+/// instanced walls', and draws a quad that lies on the ground and reaches
+/// the ground occlusion's radius past the wall, on both sides and beyond
+/// both ends. A fragment is as dark as it is near the wall; the resolve
+/// variant (`OCCLUSION_RESOLVE`) draws the same quads onto the frame, which
+/// darkens by what the first drew into the layer's target at its pixel.
+pub(crate) const FILL_EXTRUSION_GROUND_OCCLUSION: GlslSource = GlslSource {
+    vertex: r"
+#ifndef OCCLUSION_RESOLVE
+MLN_LOC(0) out highp vec2 v_from_wall;
+MLN_LOC(1) flat out highp vec2 v_wall;
+#endif
+
+void main() {
+    gl_Position = vec4(0.0);
+#ifndef OCCLUSION_RESOLVE
+    v_from_wall = vec2(0.0);
+    v_wall = vec2(0.0);
+#endif
+
+    // An instance that ends a ring has no wall.
+    if (mod(float(a_decimals_ed.x), 2.0) > 0.0) {
+        return;
+    }
+
+#if defined(HAS_UNIFORM_u_base)
+    highp float base = max(props.base, 0.0);
+#else
+    highp float base = max(unpack_mix_float(a_base, MLN_ELEM(drawableVector).base_t), 0.0);
+#endif
+
+#if defined(HAS_UNIFORM_u_height)
+    highp float height = max(props.height, 0.0);
+#else
+    highp float height = max(unpack_mix_float(a_height, MLN_ELEM(drawableVector).height_t), 0.0);
+#endif
+
+#if defined(HAS_UNIFORM_u_opacity)
+    highp float opacity = props.opacity;
+#else
+    highp float opacity = clamp(unpack_mix_float(a_opacity, MLN_ELEM(drawableVector).opacity_t), 0.0, 1.0) * props.opacity;
+#endif
+
+    // What stands on the ground darkens it: a base in the air fades as the
+    // ground does away from a wall, and a wall lower than the radius darkens
+    // less.
+    highp float radius = MLN_ELEM(drawableVector).ground_occlusion_radius.x;
+    highp float lifted = 1.0 - clamp(base / radius, 0.0, 1.0);
+    highp float strength = MLN_ELEM(drawableVector).ground_occlusion_intensity * opacity * lifted * sqrt(lifted) * clamp((height - base) / radius, 0.0, 1.0);
+    if (strength <= 0.0) {
+        return;
+    }
+
+    // The quad's corner: x picks the wall's end, y the side of the wall.
+    highp vec2 p1 = vec2(a_outline_pos);
+    highp vec2 p2 = vec2(a_next_outline_pos);
+    highp float span = distance(p1, p2);
+    highp vec2 along = span > 0.0 ? (p2 - p1) / span : vec2(1.0, 0.0);
+    highp vec2 corner = vec2(a_pos);
+    highp float end = corner.x;
+    highp float side = 2.0 * corner.y - 1.0;
+    highp float reach = MLN_ELEM(drawableVector).ground_occlusion_radius.y;
+    highp vec2 at = mix(p1, p2, end) + (along * (2.0 * end - 1.0) + vec2(-along.y, along.x) * side) * reach;
+    gl_Position = projectTileFor3D(at, 0.0);
+
+#ifndef OCCLUSION_RESOLVE
+    // Along the wall from its first end and across it, in radii, then the
+    // wall's length in radii and how much it darkens the ground at it.
+    v_from_wall = vec2(mix(-1.0, span / reach + 1.0, end), side);
+    v_wall = vec2(span / reach, strength);
+#endif
+}
+",
+    fragment: r"
+#ifndef OCCLUSION_RESOLVE
+MLN_LOC(0) in highp vec2 v_from_wall;
+MLN_LOC(1) flat in highp vec2 v_wall;
+#endif
+
+void main() {
+#ifdef OCCLUSION_RESOLVE
+    // The target's texel at the fragment's pixel.
+    highp float occluded = texture(u_ground_occlusion, gl_FragCoord.xy / paintParams.world_size).r;
+    fragColor = vec4(0.0, 0.0, 0.0, occluded);
+#else
+    // The distance to the wall, in radii.
+    highp float beyond = max(max(-v_from_wall.x, v_from_wall.x - v_wall.x), 0.0);
+    highp float nearness = max(1.0 - length(vec2(beyond, v_from_wall.y)), 0.0);
+    fragColor = vec4(v_wall.y * nearness * sqrt(nearness));
+#endif
+}
+",
+};
+
+pub(crate) const FILL_EXTRUSION_GROUND_OCCLUSION_ES: GlslEsSource =
+    FILL_EXTRUSION_GROUND_OCCLUSION.es(&GlslEsDeclarations::DEFAULT);

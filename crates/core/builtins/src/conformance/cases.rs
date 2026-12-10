@@ -397,6 +397,29 @@ pub fn transparent_replace(gpu: &mut impl Gpu) -> Result<(), GpuError> {
     Ok(())
 }
 
+/// Checks that [`BlendFunction::Max`](mln_gfx::color_mode::BlendFunction)
+/// keeps, in each channel, the greater of what two draws drew and of the
+/// opaque black they drew over. Returns the error of a call that should
+/// succeed.
+///
+/// # Panics
+///
+/// Where a check doesn't hold.
+pub fn max_blend(gpu: &mut impl Gpu) -> Result<(), GpuError> {
+    let first = solid(gpu, TextureFormat::Rgba8Unorm, [0.2, 0.8, 0.0, 0.4])?;
+    let second = solid(gpu, TextureFormat::Rgba8Unorm, [0.6, 0.4, 0.0, 0.2])?;
+    let mut draws = Vec::new();
+    for frame in [&first, &second] {
+        let mut desc = background(frame.shader, RGBA8);
+        desc.state = fixed(ColorMode::max(), StencilState::from(&StencilMode::disabled()));
+        draws.push(frame.draw(gpu.create_pipeline(&desc)?));
+    }
+    first.frame(gpu, &draws)?;
+    let pixels = read(gpu, first.target)?;
+    assert_eq!(texel(&pixels, SIZE.width / 2, SIZE.height / 2), [153, 204, 0, 255], "the greatest of each channel");
+    Ok(())
+}
+
 /// Checks that a backend draws a triangle strip, a triangle fan and a line
 /// loop as they are, or fails to make the pipeline with
 /// [`GpuError::Unsupported`]: the fan covers the target, as the strip

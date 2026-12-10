@@ -1406,6 +1406,7 @@ fn blend_operation(equation: ColorBlendEquationType) -> MTLBlendOperation {
         ColorBlendEquationType::Add => MTLBlendOperation::Add,
         ColorBlendEquationType::Subtract => MTLBlendOperation::Subtract,
         ColorBlendEquationType::ReverseSubtract => MTLBlendOperation::ReverseSubtract,
+        ColorBlendEquationType::Max => MTLBlendOperation::Max,
     }
 }
 

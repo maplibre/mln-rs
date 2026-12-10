@@ -501,21 +501,27 @@ fn vertex_inputs_are_the_programs_attributes() {
 }
 
 // A fill extrusion wall reads its next outline vertex from the buffer of its
-// outline vertex, a vertex further on: the two have the same formats.
+// outline vertex, a vertex further on: the two have the same formats. The
+// ground occlusion reads the next vertex's position alone.
 #[test]
 fn a_walls_next_outline_vertex_has_the_formats_of_its_outline_vertex() {
     let instanced: Vec<_> = programs()
         .filter(|(program, _)| program.name.starts_with("FillExtrusion") && !program.instance_attributes.is_empty())
         .collect();
-    assert_eq!(instanced.len(), 2);
+    assert_eq!(instanced.len(), 3);
     for (program, _) in instanced {
         let format = |name: &str| {
             let mut found = program.instance_attributes.iter().filter(|attr| attr.name == name);
-            let attr = found.next().unwrap_or_else(|| panic!("{}: no instance attribute {name}", program.name));
+            let attr = found.next()?;
             assert!(found.next().is_none());
-            attr.format
+            Some(attr.format)
         };
+        let ground = program.name == "FillExtrusionGroundOcclusionShader";
         for (name, next) in [("outline_pos", "next_outline_pos"), ("decimals_ed", "next_decimals_ed")] {
+            if ground && next == "next_decimals_ed" {
+                continue;
+            }
+            assert!(format(name).is_some(), "{}: no instance attribute {name}", program.name);
             assert_eq!(format(name), format(next), "{}", program.name);
         }
     }
@@ -680,8 +686,8 @@ fn bindings_follow_from_the_packed_ids() {
 }
 
 // No program has more attributes and textures than a shader can have. Only
-// the fill extrusion walls, the instanced fill outlines, and the curved
-// globe point grids have instance attributes.
+// the fill extrusion walls, the ground occlusion around them, the instanced
+// fill outlines, and the curved globe point grids have instance attributes.
 #[test]
 fn the_programs_fit_a_shader() {
     for (program, _) in programs() {
@@ -691,6 +697,7 @@ fn the_programs_fit_a_shader() {
             program.name,
             "CircleGridShader"
                 | "HeatmapGridShader"
+                | "FillExtrusionGroundOcclusionShader"
                 | "FillExtrusionInstancedShader"
                 | "FillExtrusionPatternInstancedShader"
                 | "FillOutlineInstancedShader"

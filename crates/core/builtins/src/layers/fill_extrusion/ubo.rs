@@ -23,8 +23,12 @@ uniform_block! {
         /// lowest: how many a vertex takes, then the offset in them of its
         /// base, its height, its color and its opacity.
         pub paint_layout: u32,
-        pub pad1: f32,
-        pub pad2: [f32; 2],
+        /// How much `FillExtrusionGroundOcclusionShader` darkens the ground
+        /// at a wall, from 0 to 1.
+        pub ground_occlusion_intensity: f32,
+        /// How far from a wall it darkens the ground: in meters, then in
+        /// the tile's units.
+        pub ground_occlusion_radius: [f32; 2],
     }
 }
 
@@ -47,11 +51,14 @@ uniform_block! {
     /// opacity where it has one. `light_position` is the light in the map's
     /// frame, x east, y south and z up, and `globe_light_position` the same
     /// light in the unit sphere's frame, turned from the frame of the
-    /// sphere's surface at the map's center.
+    /// sphere's surface at the map's center. The variants that darken the
+    /// walls near the ground read how much, from 0 to 1
+    /// (`wall_occlusion_intensity`), and over how many meters up the walls
+    /// the darkening fades (`wall_occlusion_radius`).
     pub struct FillExtrusionPropsUBO {
         pub color: [f32; 4],
         pub light_color: [f32; 3],
-        pub pad1: f32,
+        pub wall_occlusion_intensity: f32,
         pub light_position: [f32; 3],
         pub base: f32,
         pub height: f32,
@@ -61,7 +68,7 @@ uniform_block! {
         pub fade: f32,
         pub from_scale: f32,
         pub to_scale: f32,
-        pub pad2: f32,
+        pub wall_occlusion_radius: f32,
         pub globe_light_position: [f32; 3],
         pub pad3: f32,
     }

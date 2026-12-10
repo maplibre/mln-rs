@@ -42,6 +42,7 @@ pub static PROGRAMS: &[&Program] = &[
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN,
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_INSTANCED,
     &fill_extrusion::programs::FILL_EXTRUSION_PATTERN_WALL,
+    &fill_extrusion::programs::FILL_EXTRUSION_GROUND_OCCLUSION,
     &heatmap::programs::HEATMAP,
     &heatmap::programs::HEATMAP_GRID,
     &heatmap::programs::HEATMAP_TEXTURE,

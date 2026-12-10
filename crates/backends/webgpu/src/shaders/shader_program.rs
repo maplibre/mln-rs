@@ -116,6 +116,7 @@ fn webgpu_blend_operation(equation: ColorBlendEquationType) -> wgpu::BlendOperat
         ColorBlendEquationType::Add => wgpu::BlendOperation::Add,
         ColorBlendEquationType::Subtract => wgpu::BlendOperation::Subtract,
         ColorBlendEquationType::ReverseSubtract => wgpu::BlendOperation::ReverseSubtract,
+        ColorBlendEquationType::Max => wgpu::BlendOperation::Max,
     }
 }
 

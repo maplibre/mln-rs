@@ -502,7 +502,8 @@ impl Program {
 
     /// The defines of the variants that read some of its buffers,
     /// attributes or textures only where a draw adds the define
-    /// ([`Variants::Defined`]), each once.
+    /// ([`Variants::Defined`]), and those its sources test
+    /// ([`Sources::defines`]), each once.
     #[must_use]
     pub fn variant_defines(&self) -> Vec<&'static str> {
         let buffers = self.buffers.iter().map(|buffer| buffer.variants);
@@ -515,6 +516,7 @@ impl Program {
                 Variants::Defined(define) => Some(define),
                 Variants::All | Variants::Standing | Variants::PerVertex => None,
             })
+            .chain(self.sources.defines.iter().copied())
             .collect();
         defines.sort_unstable();
         defines.dedup();
@@ -761,6 +763,25 @@ mod tests {
         properties: &[Property::new("opacity"), Property::new("elevation")],
         sources: Sources::NONE,
     };
+
+    #[test]
+    fn variant_defines_are_those_of_the_items_and_of_the_sources() {
+        assert_eq!(TEST_PROGRAM.variant_defines(), ["ELEVATION_COLOR"]);
+        let sources = Sources::NONE.defines(&["WALL_OCCLUSION", "ELEVATION_COLOR"]);
+        let program = Program {
+            name: "TestProgram",
+            buffers: &[],
+            paint_params: None,
+            projection: Projection::None,
+            clip_layer_depth: false,
+            attributes: TEST_PROGRAM.attributes,
+            instance_attributes: &[],
+            textures: &[],
+            properties: &[],
+            sources,
+        };
+        assert_eq!(program.variant_defines(), ["ELEVATION_COLOR", "WALL_OCCLUSION"]);
+    }
 
     #[test]
     fn stage_and_stages_membership_agree() {

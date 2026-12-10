@@ -22,6 +22,17 @@ const FILL_EXTRUSION_DRAWABLE: ProgramBuffer =
 
 const FILL_EXTRUSION_PROPS: ProgramBuffer = ProgramBuffer::uniform::<FillExtrusionPropsUBO>("props", 1, Stages::Both);
 
+/// The define of the roofs' and walls' variants that darken the walls near
+/// the ground, by the props' wall occlusion.
+pub(crate) const WALL_OCCLUSION_DEFINE: &str = "WALL_OCCLUSION";
+
+/// The defines that the roofs' and walls' text tests.
+const FILL_EXTRUSION_DEFINES: &[&str] = &[WALL_OCCLUSION_DEFINE];
+
+/// The define of the variant of [`FILL_EXTRUSION_GROUND_OCCLUSION`] that
+/// darkens the frame by what the other drew into the layer's target.
+pub(crate) const OCCLUSION_RESOLVE_DEFINE: &str = "OCCLUSION_RESOLVE";
+
 const FILL_EXTRUSION_BUFFERS: &[ProgramBuffer] = &[FILL_EXTRUSION_DRAWABLE, FILL_EXTRUSION_PROPS];
 
 const FILL_EXTRUSION_PATTERN_BUFFERS: &[ProgramBuffer] = &[
@@ -29,6 +40,16 @@ const FILL_EXTRUSION_PATTERN_BUFFERS: &[ProgramBuffer] = &[
     ProgramBuffer::storage::<FillExtrusionTilePropsUBO>("tilePropsVector", Stages::Both),
     FILL_EXTRUSION_PROPS,
 ];
+
+/// The ground occlusion's buffers: its vertex stage reads the base, height
+/// and opacity of the layer's values.
+const FILL_EXTRUSION_GROUND_OCCLUSION_BUFFERS: &[ProgramBuffer] =
+    &[FILL_EXTRUSION_DRAWABLE, ProgramBuffer::uniform::<FillExtrusionPropsUBO>("props", 1, Stages::Vertex)];
+
+/// What the ground occlusion's draws into the layer's target drew, which
+/// its resolve darkens the frame by.
+pub(crate) const GROUND_OCCLUSION: ProgramTexture =
+    ProgramTexture::new("ground_occlusion", Stages::Fragment).only_in(Variants::Defined(OCCLUSION_RESOLVE_DEFINE));
 
 /// The runs of colors by elevation ([`super::elevation`]), which the variants
 /// that color by elevation read.
@@ -94,7 +115,8 @@ pub static FILL_EXTRUSION: Program = Program {
         .wgsl(&wgsl::FILL_EXTRUSION)
         .msl(&msl::FILL_EXTRUSION)
         .glsl(&glsl::FILL_EXTRUSION)
-        .glsl_es(&glsl::FILL_EXTRUSION_ES),
+        .glsl_es(&glsl::FILL_EXTRUSION_ES)
+        .defines(FILL_EXTRUSION_DEFINES),
 };
 
 pub static FILL_EXTRUSION_INSTANCED: Program = Program {
@@ -121,7 +143,8 @@ pub static FILL_EXTRUSION_INSTANCED: Program = Program {
         .wgsl(&wgsl::FILL_EXTRUSION_INSTANCED)
         .msl(&msl::FILL_EXTRUSION_INSTANCED)
         .glsl(&glsl::FILL_EXTRUSION_INSTANCED)
-        .glsl_es(&glsl::FILL_EXTRUSION_INSTANCED_ES),
+        .glsl_es(&glsl::FILL_EXTRUSION_INSTANCED_ES)
+        .defines(FILL_EXTRUSION_DEFINES),
 };
 
 /// The walls of [`FILL_EXTRUSION_INSTANCED`] with every attribute per
@@ -152,7 +175,8 @@ pub static FILL_EXTRUSION_WALL: Program = Program {
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_EXTRUSION_INSTANCED)
         .glsl(&glsl::FILL_EXTRUSION_INSTANCED)
-        .glsl_es(&glsl::FILL_EXTRUSION_INSTANCED_ES),
+        .glsl_es(&glsl::FILL_EXTRUSION_INSTANCED_ES)
+        .defines(FILL_EXTRUSION_DEFINES),
 };
 
 /// The walls of [`FILL_EXTRUSION_INSTANCED`] as quads without vertex
@@ -178,7 +202,8 @@ pub static FILL_EXTRUSION_PULLED: Program = Program {
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_EXTRUSION_PULLED)
         .msl(&msl::FILL_EXTRUSION_PULLED)
-        .glsl(&glsl::FILL_EXTRUSION_PULLED),
+        .glsl(&glsl::FILL_EXTRUSION_PULLED)
+        .defines(FILL_EXTRUSION_DEFINES),
 };
 
 pub static FILL_EXTRUSION_PATTERN: Program = Program {
@@ -205,7 +230,8 @@ pub static FILL_EXTRUSION_PATTERN: Program = Program {
         .wgsl(&wgsl::FILL_EXTRUSION_PATTERN)
         .msl(&msl::FILL_EXTRUSION_PATTERN)
         .glsl(&glsl::FILL_EXTRUSION_PATTERN)
-        .glsl_es(&glsl::FILL_EXTRUSION_PATTERN_ES),
+        .glsl_es(&glsl::FILL_EXTRUSION_PATTERN_ES)
+        .defines(FILL_EXTRUSION_DEFINES),
 };
 
 pub static FILL_EXTRUSION_PATTERN_INSTANCED: Program = Program {
@@ -234,7 +260,8 @@ pub static FILL_EXTRUSION_PATTERN_INSTANCED: Program = Program {
         .wgsl(&wgsl::FILL_EXTRUSION_PATTERN_INSTANCED)
         .msl(&msl::FILL_EXTRUSION_PATTERN_INSTANCED)
         .glsl(&glsl::FILL_EXTRUSION_PATTERN_INSTANCED)
-        .glsl_es(&glsl::FILL_EXTRUSION_PATTERN_INSTANCED_ES),
+        .glsl_es(&glsl::FILL_EXTRUSION_PATTERN_INSTANCED_ES)
+        .defines(FILL_EXTRUSION_DEFINES),
 };
 
 /// [`FILL_EXTRUSION_WALL`] of the pattern walls.
@@ -265,5 +292,35 @@ pub static FILL_EXTRUSION_PATTERN_WALL: Program = Program {
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_EXTRUSION_PATTERN_INSTANCED)
         .glsl(&glsl::FILL_EXTRUSION_PATTERN_INSTANCED)
-        .glsl_es(&glsl::FILL_EXTRUSION_PATTERN_INSTANCED_ES),
+        .glsl_es(&glsl::FILL_EXTRUSION_PATTERN_INSTANCED_ES)
+        .defines(FILL_EXTRUSION_DEFINES),
+};
+
+/// The ground's occlusion around the walls of [`FILL_EXTRUSION_INSTANCED`]:
+/// an instance is a wall, and draws a quad on the ground around it. Its
+/// draws into the layer's target keep, at each pixel, the occlusion of the
+/// nearest wall, and those of its resolve variant (`OCCLUSION_RESOLVE`)
+/// darken the frame by what the target holds at their pixels.
+pub static FILL_EXTRUSION_GROUND_OCCLUSION: Program = Program {
+    name: "FillExtrusionGroundOcclusionShader",
+    buffers: FILL_EXTRUSION_GROUND_OCCLUSION_BUFFERS,
+    paint_params: Some(Stages::Fragment),
+    projection: Projection::PerDraw,
+    clip_layer_depth: false,
+    attributes: &[POS],
+    instance_attributes: &[
+        FILL_EXTRUSION_OUTLINE_POS,
+        FILL_EXTRUSION_DECIMALS_ED,
+        FILL_EXTRUSION_BASE,
+        FILL_EXTRUSION_HEIGHT,
+        FILL_EXTRUSION_OPACITY,
+        FILL_EXTRUSION_NEXT_OUTLINE_POS,
+    ],
+    textures: &[GROUND_OCCLUSION],
+    properties: &[Property::new("base"), Property::new("height"), Property::new("opacity")],
+    sources: Sources::NONE
+        .wgsl(&wgsl::FILL_EXTRUSION_GROUND_OCCLUSION)
+        .msl(&msl::FILL_EXTRUSION_GROUND_OCCLUSION)
+        .glsl(&glsl::FILL_EXTRUSION_GROUND_OCCLUSION)
+        .glsl_es(&glsl::FILL_EXTRUSION_GROUND_OCCLUSION_ES),
 };
