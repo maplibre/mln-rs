@@ -753,7 +753,7 @@ fn north_direction_and_bearing_for_heading_follow_projection_and_camera() {
 #[test]
 fn view_converter_world_points_match_the_active_projection() {
     let run_loop = Queue::<()>::new();
-    let mut map = map(512, vec![crs::north_polar_stereographic("test:polar")], &run_loop);
+    let mut map = map(512, vec![crs::north_polar_stereographic("test:polar"), crs::disc("test:disc")], &run_loop);
     map.load_style_json(&style("test:polar", [45.0, 70.0], 3.0));
 
     let conv = map.view_converter();
@@ -774,5 +774,15 @@ fn view_converter_world_points_match_the_active_projection() {
     assert_eq!(
         ErrorKind::InvalidArgument,
         conv.lat_lng_for_world(&mln_style::geometry::Point::new(f64::NAN, 0.5), WrapMode::Wrapped).unwrap_err().kind
+    );
+
+    // Out-of-domain world points on a bounded disc projection are rejected rather than clamped.
+    map.load_style_json(&style("test:disc", [0.0, 0.0], 0.0));
+    let disc = map.view_converter();
+    let outside = mln_style::geometry::Point::new(1.0, 1.0);
+    assert_eq!(ErrorKind::InvalidArgument, disc.lat_lng_for_world(&outside, WrapMode::Wrapped).unwrap_err().kind);
+    assert_eq!(
+        ErrorKind::InvalidArgument,
+        disc.lat_lngs_for_world_points(&[outside], WrapMode::Wrapped).unwrap_err().kind
     );
 }

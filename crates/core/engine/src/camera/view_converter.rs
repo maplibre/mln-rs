@@ -136,10 +136,12 @@ impl ViewConverter {
                     view.screen_coordinate_to_world_at(&flipped, altitude)
                 }
             };
-            if !view.world().has_lat_lng(&world_pt) {
+            let mut coords = [CrsLatLng::INVALID];
+            view.world().own_lat_lngs_from_world(&[[world_pt.x, world_pt.y]], &mut coords);
+            if !coords[0].is_finite() {
                 return NorthDirection::Unavailable;
             }
-            let Ok(lat_lng) = view.world().lat_lng_from_world(&world_pt) else {
+            let Ok(lat_lng) = LatLng::with_mode(coords[0].latitude, coords[0].longitude, WrapMode::Unwrapped) else {
                 return NorthDirection::Unavailable;
             };
             return view.north_direction_at(&lat_lng);
@@ -202,7 +204,17 @@ impl ViewConverter {
             return Err(Error::invalid_argument("world point coordinates must be finite"));
         }
         let world = self.state.view().world();
-        let lat_lng = world.lat_lng_from_world(point)?;
+        let mut coords = [CrsLatLng::INVALID];
+        world.own_lat_lngs_from_world(&[[point.x, point.y]], &mut coords);
+        if !coords[0].is_finite() {
+            return Err(Error::invalid_argument(format!(
+                "the projection \"{}\" has no location at the world position {}, {}",
+                world.name(),
+                point.x,
+                point.y
+            )));
+        }
+        let lat_lng = LatLng::with_mode(coords[0].latitude, coords[0].longitude, WrapMode::Unwrapped)?;
         Ok(if wrap_mode == WrapMode::Wrapped { world.wrap(lat_lng) } else { lat_lng })
     }
 
@@ -217,7 +229,7 @@ impl ViewConverter {
         }
         let world = self.state.view().world();
         let mut coords = vec![CrsLatLng::INVALID; raw.len()];
-        world.lat_lngs_from_world(&raw, &mut coords);
+        world.own_lat_lngs_from_world(&raw, &mut coords);
         coords
             .into_iter()
             .zip(points)

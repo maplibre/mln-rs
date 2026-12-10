@@ -427,6 +427,31 @@ impl WorldMapping {
         }
     }
 
+    /// Each place in the world square of `world` to its own geographic
+    /// coordinates in `coords`, which is as long, without substituting a
+    /// nearby fallback location where the projection has no inverse. Places
+    /// outside the projection's invertible domain or `[-90, 90]` latitude
+    /// receive `CrsLatLng::INVALID`.
+    pub fn own_lat_lngs_from_world(&self, world: &[[f64; 2]], coords: &mut [CrsLatLng]) {
+        match &self.0 {
+            Plane::Mercator => {
+                for (coord, point) in coords.iter_mut().zip(world) {
+                    let answer = mercator_lat_lng(*point);
+                    *coord =
+                        if answer.is_finite() && answer.latitude.abs() <= 90.0 { answer } else { CrsLatLng::INVALID };
+                }
+            }
+            Plane::Crs(mapping) => {
+                mapping.own_answers(world, coords);
+                for coord in coords {
+                    if !coord.is_finite() || coord.latitude.abs() > 90.0 {
+                        *coord = CrsLatLng::INVALID;
+                    }
+                }
+            }
+        }
+    }
+
     /// The place of `lat_lng` in the world square, NaN where the projection
     /// has none.
     #[must_use]
