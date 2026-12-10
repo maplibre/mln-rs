@@ -5051,6 +5051,18 @@ pub struct mln_view_converter_camera_result {
     pub size: u32,
     pub camera: mln_camera,
 }
+/** A point in a map projection's world square: (0, 0) is the top-left corner of
+ tile 0/0/0, (1, 1) is its bottom-right corner, and `y` grows down.
+
+ This is the horizontal coordinate space of mln_frame_transform.matrix and
+ mln_free_camera.position. In a wrapping projection such as Web Mercator, `x`
+ extends past [0, 1] into neighboring world copies.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_world_point {
+    pub x: f64,
+    pub y: f64,
+}
 /// Whether the globe hides the location from the camera.
 pub const MLN_VIEW_LOCATION_INFO_OCCLUDED: mln_view_location_info_field = 1;
 /** Height of the terrain that the map drew, in meters above sea level with

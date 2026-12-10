@@ -991,6 +991,47 @@ static void north_direction_and_bearing_for_heading_follow_camera(void) {
   mln_test_destroy_runtime(runtime);
 }
 
+static void world_points_round_trip_and_reject_invalid_inputs(void) {
+  mln_runtime runtime = mln_test_create_runtime();
+  mln_map map = mln_test_create_map(runtime);
+  mln_view_converter converter = mln_test_map_create_view_converter(map);
+
+  const mln_lat_lng coords[] = {
+    {.latitude = 0.0, .longitude = 0.0},
+    {.latitude = 0.0, .longitude = 360.0},
+  };
+  mln_world_point world[2] = {0};
+  MLN_TEST_OK(mln_view_converter_world_points_for_lat_lngs(
+    converter, coords, 2, world, NULL
+  ));
+  TEST_ASSERT_DOUBLE_WITHIN(1e-12, 0.5, world[0].x);
+  TEST_ASSERT_DOUBLE_WITHIN(1e-12, 0.5, world[0].y);
+  TEST_ASSERT_DOUBLE_WITHIN(1e-12, 1.5, world[1].x);
+  TEST_ASSERT_DOUBLE_WITHIN(1e-12, 0.5, world[1].y);
+
+  mln_lat_lng wrapped[2] = {0};
+  mln_lat_lng unwrapped[2] = {0};
+  MLN_TEST_OK(mln_view_converter_lat_lngs_for_world_points(
+    converter, world, 2, true, wrapped, NULL
+  ));
+  MLN_TEST_OK(mln_view_converter_lat_lngs_for_world_points(
+    converter, world, 2, false, unwrapped, NULL
+  ));
+  TEST_ASSERT_DOUBLE_WITHIN(1e-12, 0.0, wrapped[1].longitude);
+  TEST_ASSERT_DOUBLE_WITHIN(1e-12, 360.0, unwrapped[1].longitude);
+
+  const mln_world_point bad = {.x = NAN, .y = 0.5};
+  mln_lat_lng untouched = {.latitude = -9.0, .longitude = -9.0};
+  MLN_TEST_INVALID(mln_view_converter_lat_lngs_for_world_points(
+    converter, &bad, 1, true, &untouched, NULL
+  ));
+  TEST_ASSERT_EQUAL_DOUBLE(-9.0, untouched.latitude);
+
+  mln_handle_dispose(converter, NULL);
+  mln_test_destroy_map(map);
+  mln_test_destroy_runtime(runtime);
+}
+
 MLN_TEST_GROUP {
   RUN_TEST(conversions_reject_invalid_inputs_without_writing_outputs);
   RUN_TEST(converter_outlives_its_source_map_and_runtime);
@@ -1007,5 +1048,6 @@ MLN_TEST_GROUP {
   RUN_TEST(unwrapped_conversion_preserves_world_copies);
   RUN_TEST(meters_per_pixel_follows_the_converter_camera);
   RUN_TEST(north_direction_and_bearing_for_heading_follow_camera);
+  RUN_TEST(world_points_round_trip_and_reject_invalid_inputs);
   RUN_TEST(converter_handles_are_callable_from_foreign_threads);
 }

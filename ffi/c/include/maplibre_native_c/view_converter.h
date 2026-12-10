@@ -104,6 +104,54 @@ MLN_API mln_status mln_view_converter_lat_lngs_for_pixels(
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
+/**
+ * A point in a map projection's world square: (0, 0) is the top-left corner of
+ * tile 0/0/0, (1, 1) is its bottom-right corner, and `y` grows down.
+ *
+ * This is the horizontal coordinate space of mln_frame_transform.matrix and
+ * mln_free_camera.position. In a wrapping projection such as Web Mercator, `x`
+ * extends past [0, 1] into neighboring world copies.
+ */
+typedef struct mln_world_point {
+  double x;
+  double y;
+} mln_world_point;
+
+/**
+ * Finds the world-square points of coordinates in the converter's projection.
+ *
+ * Components are NaN where the projection has no place for a coordinate.
+ *
+ * Lifetimes:
+ * `out_points` must have room for `coordinate_count` points.
+ */
+MLN_API mln_status mln_view_converter_world_points_for_lat_lngs(
+  mln_view_converter converter,
+  const mln_lat_lng* coordinates MLN_BINDING("length=coordinate_count"),
+  size_t coordinate_count,
+  mln_world_point* out_points
+    MLN_BINDING("direction=out;length=coordinate_count"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Finds the coordinates of world-square points in the converter's projection.
+ *
+ * When `wrapped` is true and the projection wraps, each longitude stays
+ * between -180 and 180. When `wrapped` is false, a longitude can fall outside
+ * that range to show which copy of the world the point is in.
+ *
+ * Lifetimes:
+ * `out_coordinates` must have room for `point_count` coordinates.
+ */
+MLN_API mln_status mln_view_converter_lat_lngs_for_world_points(
+  mln_view_converter converter,
+  const mln_world_point* points MLN_BINDING("length=point_count"),
+  size_t point_count, bool wrapped,
+  mln_lat_lng* out_coordinates MLN_BINDING("direction=out;length=point_count"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
 /** The fields that mln_view_converter_get_location_info() computes. */
 typedef enum MLN_BINDING(
   "kind=bitmask"
