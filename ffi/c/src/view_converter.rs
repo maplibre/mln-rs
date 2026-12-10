@@ -101,7 +101,7 @@ fn read_projection_name(
     };
     let mut raw = [0u8; PROJECTION_NAME_CAPACITY];
     for (dst, &src) in raw[..len].iter_mut().zip(&bytes[..len]) {
-        *dst = src as u8;
+        *dst = src.to_ne_bytes()[0];
     }
     let name = core::str::from_utf8(&raw[..len])
         .map_err(|_| Error::invalid_argument(format!("{field} must be valid UTF-8")))?;
@@ -109,11 +109,11 @@ fn read_projection_name(
 }
 
 fn write_projection_name(name: &str) -> [core::ffi::c_char; PROJECTION_NAME_CAPACITY] {
-    let mut out = [0 as core::ffi::c_char; PROJECTION_NAME_CAPACITY];
+    let mut out = [0; PROJECTION_NAME_CAPACITY];
     let bytes = name.as_bytes();
     let len = bytes.len().min(PROJECTION_NAME_CAPACITY - 1);
     for (dst, &src) in out[..len].iter_mut().zip(&bytes[..len]) {
-        *dst = src as core::ffi::c_char;
+        *dst = core::ffi::c_char::from_ne_bytes([src]);
     }
     out
 }
