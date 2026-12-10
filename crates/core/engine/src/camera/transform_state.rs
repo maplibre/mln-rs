@@ -18,8 +18,7 @@ use crate::camera::vertical_perspective_projection::VerticalPerspectiveProjectio
 use crate::camera::view::{
     NorthOrientation, View, ViewParams, center_offset, max_mercator_horizon_angle, scale_zoom, zoom_scale,
 };
-use crate::geo::projection::Projection;
-use crate::geo::{EdgeInsets, ScreenCoordinate};
+use crate::geo::{EdgeInsets, ScreenCoordinate, world_size};
 
 /// Where a non-Mercator world keeps the center: `bounds` as a box in its world
 /// square, or the projection's valid world box without bounds (or for bounds
@@ -183,8 +182,8 @@ impl TransformState {
         if position.is_nan() {
             return None;
         }
-        let max_world_size = Projection::world_size(2.0f64.powf(self.limits.max_zoom));
-        let min_world_size = Projection::world_size(2.0f64.powf(self.min_zoom()));
+        let max_world_size = world_size(2.0f64.powf(self.limits.max_zoom));
+        let min_world_size = world_size(2.0f64.powf(self.min_zoom()));
         let dist_to_center = self.view.camera_to_center_distance();
         Some(DVec3::new(
             position.x,
@@ -454,7 +453,7 @@ impl TransformState {
         // x stays free to pan across world copies unless user bounds restrict it.
         if !self.view.world().is_mercator() {
             let world = self.view.world();
-            let world_size = Projection::world_size(scale);
+            let world_size = world_size(scale);
             let valid = world.valid_world_box();
             let WorldBox { min, max } = self.center_world_box;
             let x = if world.wraps() && self.limits.bounds.is_none() {
@@ -676,7 +675,7 @@ impl TransformState {
         if world.is_mercator() {
             return (world.project(&bounds.northeast(), scale), world.project(&bounds.southwest(), scale));
         }
-        let world_size = Projection::world_size(scale);
+        let world_size = world_size(scale);
         let valid = world.valid_world_box();
         let WorldBox { min, max } = self.center_world_box;
         (
@@ -1019,8 +1018,7 @@ impl TransformState {
         let length = point.length();
         let location = VerticalPerspectiveProjection::surface_vector_to_lat_lng(point / length)?;
         let location = view.lat_lng_near_center(&location);
-        let radius_at_zoom_0 =
-            VerticalPerspectiveProjection::globe_radius_pixels(Projection::world_size(1.0), location.latitude());
+        let radius_at_zoom_0 = VerticalPerspectiveProjection::globe_radius_pixels(world_size(1.0), location.latitude());
         let zoom = scale_zoom(view.camera_to_center_distance() / distance / radius_at_zoom_0);
         Some((location, (length - 1.0) * VerticalPerspectiveProjection::GLOBE_RADIUS_METERS, zoom))
     }
@@ -1032,7 +1030,7 @@ impl TransformState {
         if view.is_globe() {
             let latitude = view.center(WrapMode::Unwrapped).latitude();
             VerticalPerspectiveProjection::GLOBE_RADIUS_METERS
-                / VerticalPerspectiveProjection::globe_radius_pixels(Projection::world_size(view.scale()), latitude)
+                / VerticalPerspectiveProjection::globe_radius_pixels(world_size(view.scale()), latitude)
         } else {
             view.meters_per_pixel()
         }

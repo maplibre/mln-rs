@@ -446,7 +446,8 @@ fn tile_center(tile: &TileId) -> mln_style::geo::LatLng {
         (f64::from(tile.y) + 0.5) * mln_style::constants::TILE_SIZE_D,
     );
     let scale = f64::from(1u32 << tile.z);
-    mln_engine::geo::projection::Projection::unproject(&center, scale, mln_style::geo::WrapMode::Unwrapped)
+    mln_style::crs::MERCATOR
+        .unproject(&center, scale, mln_style::geo::WrapMode::Unwrapped)
         .expect("a tile's center is a valid coordinate")
 }
 

@@ -6,12 +6,13 @@ use std::iter::Peekable;
 
 use geo_types::{Coord, Geometry, Polygon};
 use mln_style::collections::VecMap;
+use mln_style::crs::MERCATOR;
 use mln_style::error::Error;
 use mln_style::geo::LatLng;
 use mln_style::geometry::{FeatureType, Point, to_feature_type};
 use mln_style::math::clamp_f64;
 
-use crate::geo::projection::Projection;
+use crate::camera::TileCoordinate;
 use crate::tile::UnwrappedTileID;
 
 pub(crate) type Bounds = Vec<Bound>;
@@ -565,7 +566,9 @@ impl ScanCover {
     /// The cover at zoom `z` of `geom` in longitudes and latitudes, or an
     /// error for a point that isn't a valid `LatLng`.
     pub(crate) fn new_projected(z: i32, geom: &Geometry<f64>) -> Result<ScanCover, Error> {
-        Self::build(z, geom, |p: Point<f64>| Ok(Projection::project_zoom(&LatLng::new(p.y, p.x)?, z)))
+        Self::build(z, geom, |p: Point<f64>| {
+            Ok(TileCoordinate::from_lat_lng(f64::from(z), &LatLng::new(p.y, p.x)?, &MERCATOR).p)
+        })
     }
 
     fn build<E>(

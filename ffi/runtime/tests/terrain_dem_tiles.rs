@@ -87,11 +87,7 @@ fn serve_far_dem(runtime: &Runtime) -> DemRequests {
         Arc::new(mln_engine::image::encode_png(&dem))
     };
     let (low, high) = (terrarium(0), terrarium(20_000));
-    let center_y = mln_engine::geo::projection::Projection::project(
-        &mln_style::geo::LatLng::new(45.0, 10.0).unwrap(),
-        1.0 / mln_style::constants::TILE_SIZE_D,
-    )
-    .y;
+    let center_y = mln_style::crs::MERCATOR.world_from_lat_lng(&mln_style::geo::LatLng::new(45.0, 10.0).unwrap()).y;
     let requests = DemRequests::default();
     let counts = requests.clone();
     serve(runtime, move |resource| {

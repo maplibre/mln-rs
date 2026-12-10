@@ -11,7 +11,7 @@
 use glam::{DMat4, DVec3};
 
 use crate::camera::{ClipDepthRange, FrameTransform};
-use crate::geo::projection::Projection;
+use crate::geo::world_size;
 use crate::render::paint_parameters::TransformParameters;
 
 /// The transform of a frame that drew with `transform`, its 3D layers into
@@ -27,7 +27,7 @@ pub(crate) fn compute(
     terrain: bool,
 ) -> FrameTransform {
     let state = &transform.view;
-    let world_size = Projection::world_size(state.scale());
+    let world_size = world_size(state.scale());
     let (proj_matrix, near) = if terrain {
         (transform.proj_matrix, state.near_z())
     } else {
@@ -98,9 +98,8 @@ mod tests {
     }
 
     fn mercator(lat_lng: &LatLng) -> [f64; 3] {
-        let point = Projection::project(lat_lng, 1.0);
-        let world = Projection::world_size(1.0);
-        [point.x / world, point.y / world, 0.0]
+        let point = mln_style::crs::MERCATOR.world_from_lat_lng(lat_lng);
+        [point.x, point.y, 0.0]
     }
 
     #[test]
@@ -136,7 +135,7 @@ mod tests {
         let far_depth = zero_to_one.far_depth;
         // A 3D layer's OpenGL matrix, as Metal, Vulkan, D3D12 and WebGPU draw
         // it, and as OpenGL does through `zero_to_one_clip_z`.
-        let world_size = Projection::world_size(transform.view.scale());
+        let world_size = world_size(transform.view.scale());
         let layer = transform.near_clipped_proj_matrix * DMat4::from_scale(DVec3::new(world_size, world_size, 1.0));
         let mut gl_layer = layer;
         zero_to_one_clip_z(&mut gl_layer);
@@ -218,9 +217,9 @@ mod tests {
         assert!(eye.z > 600.0, "{eye}");
         // The roof of a 500 m building 300 m north of the eye, which the
         // bottom of the view looks down on.
-        let meters_per_world = Projection::meters_per_pixel_at_latitude(0.0, 0.0) * Projection::world_size(1.0);
+        let meters_per_world = mln_style::crs::MERCATOR.world_extent_meters();
         let roof = [eye.x, eye.y - 300.0 / meters_per_world, 500.0];
-        let world_size = Projection::world_size(transform.view.scale());
+        let world_size = world_size(transform.view.scale());
         let layer = transform.near_clipped_proj_matrix * DMat4::from_scale(DVec3::new(world_size, world_size, 1.0));
         // In the lower half of the view, and past the plane where clip z is
         // 0, nearer than which the 3D layers drop what they draw.

@@ -11,6 +11,7 @@ use std::time::Duration;
 use approx::assert_abs_diff_eq;
 use glam::{DVec2, DVec3};
 use mln_style::constants::DEFAULT_TRANSITION_EASE;
+use mln_style::crs::MERCATOR;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::size::Size;
 use mln_style::time::Instant;
@@ -25,7 +26,6 @@ use crate::camera::{
 };
 use crate::exec::queue::Queue;
 use crate::geo::ScreenCoordinate;
-use crate::geo::projection::Projection;
 use crate::map::{CameraChangeSource, Map, MapEvent};
 
 /// An ease over a second, with an easing of its own so that it doesn't fly.
@@ -40,7 +40,7 @@ fn eased() -> AnimationOptions {
 /// The location `north` meters north of the start.
 fn north_of_start(north: f64) -> LatLng {
     let point = world(&start()) - DVec2::new(0.0, north / meters());
-    Projection::unproject(&mln_style::geometry::Point::new(point.x, point.y), 1.0 / 512.0, WrapMode::Unwrapped).unwrap()
+    MERCATOR.lat_lng_from_world(&mln_style::geometry::Point::new(point.x, point.y)).unwrap()
 }
 
 /// What a camera shows: its eye, and the ground drawn under three points of

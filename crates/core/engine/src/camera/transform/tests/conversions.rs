@@ -316,7 +316,7 @@ fn a_tiles_matrix_places_it_in_the_world() {
         ..Default::default()
     });
     let view = transform.view();
-    let world_size = Projection::world_size(view.scale());
+    let world_size = world_size(view.scale());
     for tile_id in [
         UnwrappedTileID::new(0, 0, 0),
         UnwrappedTileID::new(3, 5, 2),

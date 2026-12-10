@@ -424,7 +424,7 @@ fn a_missing_dem_tile_settles() {
 /// The terrain tile under the view's center, which the camera stands on.
 fn center_tile(load: &TerrainLoad) -> OverscaledTileID {
     let center = load.transform.view().center(WrapMode::Wrapped);
-    let world = crate::geo::projection::Projection::project(&center, 1.0 / mln_style::constants::TILE_SIZE_D);
+    let world = mln_style::crs::MERCATOR.world_from_lat_lng(&center);
     let cover = load.terrain.cover().expect("terrain draws");
     let holds = |id: &OverscaledTileID| {
         let tiles = f64::from(1u32 << id.canonical.z);
@@ -584,7 +584,7 @@ fn ranges_come_from_the_loaded_dem_tiles() {
     // Raised ground in front of the camera, below the bottom edge of the
     // view, rises into it.
     let center = LatLng::new(45.0, 10.0).unwrap();
-    let center_y = crate::geo::projection::Projection::project(&center, 1.0 / mln_style::constants::TILE_SIZE_D).y;
+    let center_y = mln_style::crs::MERCATOR.world_from_lat_lng(&center).y;
     let added: Vec<OverscaledTileID> = cover.tiles.iter().map(|tile| tile.id).filter(|id| !flat.contains(id)).collect();
     assert_ne!(Vec::<OverscaledTileID>::new(), added);
     for tile in added {
@@ -686,7 +686,7 @@ fn the_ground_the_map_stands_on_is_the_height_rule_on_the_drawn_dem() {
     let ground = load.ground_events().pop().flatten().expect("the ground");
 
     let center = LatLng::new(45.0, 10.0).unwrap();
-    let world = crate::geo::projection::Projection::project(&center, 1.0 / mln_style::constants::TILE_SIZE_D);
+    let world = mln_style::crs::MERCATOR.world_from_lat_lng(&center);
     let cover = load.terrain.cover().unwrap();
     let (tile, uv) = cover
         .tiles
@@ -719,7 +719,7 @@ fn the_ground_the_map_stands_on_is_the_height_rule_on_the_drawn_dem() {
     assert_eq!(None, ground.surface_at(DVec2::new(world.x - 2.0, world.y)));
     // Ground far from the view, where no tile drew.
     let far = LatLng::new(-45.0, -170.0).unwrap();
-    let far_world = crate::geo::projection::Projection::project(&far, 1.0 / mln_style::constants::TILE_SIZE_D);
+    let far_world = mln_style::crs::MERCATOR.world_from_lat_lng(&far);
     assert_eq!((None, None), (ground.at(far), ground.surface_at(DVec2::new(far_world.x, far_world.y))));
 
     load.seen = Some(ground);
@@ -748,7 +748,7 @@ fn an_update_is_grounded_when_it_carries_the_current_ground() {
     // The tiles draw flat while their DEM loads, and the center stands on
     // what they draw.
     let center = load.transform.view().center(WrapMode::Wrapped);
-    let world = crate::geo::projection::Projection::project(&center, 1.0 / mln_style::constants::TILE_SIZE_D);
+    let world = mln_style::crs::MERCATOR.world_from_lat_lng(&center);
     assert_eq!((Some(0.0), Some(0.0)), (loading.at(center), loading.surface_at(DVec2::new(world.x, world.y))));
     load.seen = Some(Arc::clone(&loading));
     load.frame();
@@ -799,7 +799,7 @@ fn a_camera_below_the_ground_stands_on_the_dem_under_its_center() {
     let center = LatLng::new(45.0, 10.0).unwrap();
     assert_eq!(Some(3_000_000.0), ground.at(center));
     // No surface drew there.
-    let world = crate::geo::projection::Projection::project(&center, 1.0 / mln_style::constants::TILE_SIZE_D);
+    let world = mln_style::crs::MERCATOR.world_from_lat_lng(&center);
     assert_eq!(None, ground.surface_at(DVec2::new(world.x, world.y)));
 }
 
@@ -814,8 +814,7 @@ fn snapshot(load: &TerrainLoad, exaggeration: f32) -> TerrainElevation {
 /// The location of `world`, a Web Mercator point at zoom 0.
 fn location_of(world: DVec2) -> LatLng {
     let point = mln_style::geometry::Point::new(world.x, world.y);
-    crate::geo::projection::Projection::unproject(&point, 1.0 / mln_style::constants::TILE_SIZE_D, WrapMode::Unwrapped)
-        .unwrap()
+    mln_style::crs::MERCATOR.lat_lng_from_world(&point).unwrap()
 }
 
 /// Points over the tiles of `load`'s cover and the tile under its center,

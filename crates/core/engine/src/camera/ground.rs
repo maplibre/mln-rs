@@ -9,8 +9,7 @@ use mln_style::geometry::Point;
 
 use crate::camera::vertical_perspective_projection::VerticalPerspectiveProjection;
 use crate::camera::{Elevation, View};
-use crate::geo::ScreenCoordinate;
-use crate::geo::projection::Projection;
+use crate::geo::{ScreenCoordinate, world_size};
 
 /// How far apart, in pixels at the zoom across the ground, a ray samples the
 /// ground, and the most samples it takes.
@@ -170,7 +169,7 @@ impl View {
         };
         // The ground the band spans, from the directions of its ends.
         let globe_radius = VerticalPerspectiveProjection::globe_radius_pixels(
-            Projection::world_size(self.scale()),
+            world_size(self.scale()),
             self.center(WrapMode::Unwrapped).latitude(),
         );
         let band_px = (point_at(start).normalize() - point_at(end).normalize()).length() * globe_radius;
@@ -209,7 +208,7 @@ impl View {
             let point = point_at(t);
             Some((point, ground.surface_at(point.truncate())?))
         };
-        let length_px = along.truncate().length() * Projection::world_size(self.scale());
+        let length_px = along.truncate().length() * world_size(self.scale());
         march(start, end, length_px * (end - start) / STEP_PX, BISECTION_PX / length_px, sample)
     }
 }

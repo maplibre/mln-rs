@@ -4,7 +4,7 @@
 
 use glam::{DMat4, DQuat, DVec3};
 
-use crate::geo::projection::Projection;
+use crate::geo::world_size;
 
 /// The rotation of a camera with these angles, in radians: it turns `bearing`
 /// clockwise about the up axis, tilts `pitch` toward the horizon, then rolls.
@@ -52,7 +52,7 @@ impl CameraPose {
     /// The matrix from world space, in pixels at `scale` with z in meters of
     /// `pixels_per_meter` pixels, to camera space, with y down.
     pub(crate) fn world_to_camera(&self, scale: f64, pixels_per_meter: f64) -> DMat4 {
-        let world_size = Projection::world_size(scale);
+        let world_size = world_size(scale);
         DMat4::from_scale(DVec3::new(1.0, -1.0, 1.0))
             * DMat4::from_quat(self.orientation.conjugate())
             * DMat4::from_translation(-self.position * world_size)

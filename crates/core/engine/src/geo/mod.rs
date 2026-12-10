@@ -1,25 +1,31 @@
 //! The map's geometry: the camera's screen coordinates, edge insets and
-//! orientation; spherical Mercator ([`projection`]); the camera's frustum
-//! and the bounding volumes it culls (`bounding_volumes`); intersection
-//! tests, point math, and the Earth's size ([`constants`]). How lng/lat maps
-//! to the world square is [`mln_style::crs::WorldMapping`].
+//! orientation; the camera's frustum and the bounding volumes it culls
+//! (`bounding_volumes`); intersection tests, point math, and the Earth's size
+//! ([`constants`]). How lng/lat maps to the world square is
+//! [`mln_style::crs::WorldMapping`].
 
 pub(crate) mod bounding_volumes;
 pub mod constants;
 pub mod intersection_tests;
 pub mod math;
-pub mod projection;
 
 #[cfg(test)]
 #[path = "world_test.rs"]
 mod world_test;
 
+use mln_style::constants::TILE_SIZE_D;
 use mln_style::crs::{CrsLatLng, GroundFrame, WorldMapping};
 use mln_style::geo::LatLng;
 use mln_style::geometry::Point;
 use mln_style::size::Size;
 
 pub type ScreenCoordinate = Point<f64>;
+
+/// Logical pixel width of tile `0/0/0`'s world square at `scale` (`2^zoom`).
+#[must_use]
+pub(crate) fn world_size(scale: f64) -> f64 {
+    scale * TILE_SIZE_D
+}
 
 /// The screen direction that north points to when the bearing is 0. In a
 /// registered projection, the direction that its y axis points to.

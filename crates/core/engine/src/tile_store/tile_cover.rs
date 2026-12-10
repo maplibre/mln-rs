@@ -1,6 +1,7 @@
 #[cfg(any(test, feature = "sqlite-cache"))]
 use geo_types::{Coord, Geometry, LineString, Polygon};
 use glam::DVec3;
+use mln_style::crs::MERCATOR;
 #[cfg(any(test, feature = "sqlite-cache"))]
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
@@ -10,9 +11,9 @@ use mln_style::range::Range;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::{constants, sort};
 
-use crate::camera::View;
+use crate::camera::{TileCoordinate, View};
 use crate::geo::bounding_volumes::{Aabb, Frustum, IntersectionResult};
-use crate::geo::projection::Projection;
+use crate::geo::world_size;
 use crate::render::terrain::ElevationRanges;
 use crate::tile::{OverscaledTileID, UnwrappedTileID};
 #[cfg(any(test, feature = "sqlite-cache"))]
@@ -181,10 +182,10 @@ impl TileCover {
             bounds = LatLngBounds::world();
         }
 
-        let sw = Projection::project_zoom(&bounds.southwest(), i32::from(z));
-        let ne = Projection::project_zoom(&bounds.northeast(), i32::from(z));
-        let se = Projection::project_zoom(&bounds.southeast(), i32::from(z));
-        let nw = Projection::project_zoom(&bounds.northwest(), i32::from(z));
+        let sw = TileCoordinate::from_lat_lng(f64::from(z), &bounds.southwest(), &MERCATOR).p;
+        let ne = TileCoordinate::from_lat_lng(f64::from(z), &bounds.northeast(), &MERCATOR).p;
+        let se = TileCoordinate::from_lat_lng(f64::from(z), &bounds.southeast(), &MERCATOR).p;
+        let nw = TileCoordinate::from_lat_lng(f64::from(z), &bounds.northwest(), &MERCATOR).p;
 
         let p = Polygon::new(LineString([sw, nw, ne, se, sw].map(Coord::from).to_vec()), Vec::new());
         TileCover { scan: ScanCover::new(i32::from(z), &Geometry::Polygon(p)) }
@@ -318,7 +319,6 @@ mod globe {
     use super::TileCoverParameters;
     use crate::camera::VerticalPerspectiveProjection;
     use crate::geo::bounding_volumes::{Frustum, IntersectionResult};
-    use crate::geo::projection::Projection;
     use crate::render::terrain::ElevationRanges;
     use crate::tile::{OverscaledTileID, UnwrappedTileID};
     use crate::tile_store::tile_lod::{
@@ -751,7 +751,7 @@ mod globe {
         // flat projection places tiles by wrap; on the full globe every tile
         // stays at wrap 0.
         let uses_wraps = transform.projection_transition() < 1.0;
-        let center_world_x = Projection::project(&center_lat_lng, 1.0 / constants::TILE_SIZE_D).x;
+        let center_world_x = transform.world().world_from_lat_lng(&center_lat_lng).x;
         let center_world = center_world_x.floor();
         let first_copy_center_x = center_world_x - center_world;
 
@@ -876,8 +876,7 @@ mod globe {
         overscaled_z: Option<u8>,
     ) -> Vec<OverscaledTileID> {
         let uses_wraps = state.view.projection_transition() < 1.0;
-        let center =
-            Projection::project(&state.view.center(mln_style::geo::WrapMode::Unwrapped), 1.0 / constants::TILE_SIZE_D);
+        let center = state.view.world().world_from_lat_lng(&state.view.center(mln_style::geo::WrapMode::Unwrapped));
         let center_world = center.x.floor();
         let first_copy_center_x = center.x - center_world;
         let overscaled_zoom =
@@ -971,7 +970,7 @@ fn mercator_tile_cover(
 
     let transform = &state.view;
     let num_tiles = 2.0f64.powi(i32::from(z));
-    let world_size = Projection::world_size(transform.scale());
+    let world_size = world_size(transform.scale());
     // The camera, in units of the world's width; it is above the center,
     // which over terrain is at its altitude.
     let Some(camera) = transform.free_camera_options().position else {
@@ -1119,13 +1118,13 @@ pub fn tile_cover_bounds(bounds_: &LatLngBounds, z: u8) -> Vec<UnwrappedTileID> 
         bounds_lat_lng(f64::min(bounds_.north(), constants::LATITUDE_MAX), bounds_.east()),
     );
 
-    let zoom = i32::from(z);
+    let zoom = f64::from(z);
     tile_cover_points(
-        &Projection::project_zoom(&bounds.northwest(), zoom),
-        &Projection::project_zoom(&bounds.northeast(), zoom),
-        &Projection::project_zoom(&bounds.southeast(), zoom),
-        &Projection::project_zoom(&bounds.southwest(), zoom),
-        &Projection::project_zoom(&bounds.center(), zoom),
+        &TileCoordinate::from_lat_lng(zoom, &bounds.northwest(), &MERCATOR).p,
+        &TileCoordinate::from_lat_lng(zoom, &bounds.northeast(), &MERCATOR).p,
+        &TileCoordinate::from_lat_lng(zoom, &bounds.southeast(), &MERCATOR).p,
+        &TileCoordinate::from_lat_lng(zoom, &bounds.southwest(), &MERCATOR).p,
+        &TileCoordinate::from_lat_lng(zoom, &bounds.center(), &MERCATOR).p,
         z,
     )
 }
@@ -1152,8 +1151,8 @@ pub(crate) fn tile_count_bounds(bounds: &LatLngBounds, zoom: u8) -> u64 {
     if zoom == 0 {
         return 1;
     }
-    let sw = Projection::project_zoom(&bounds.southwest(), i32::from(zoom));
-    let ne = Projection::project_zoom(&bounds.northeast(), i32::from(zoom));
+    let sw = TileCoordinate::from_lat_lng(f64::from(zoom), &bounds.southwest(), &MERCATOR).p;
+    let ne = TileCoordinate::from_lat_lng(f64::from(zoom), &bounds.northeast(), &MERCATOR).p;
     let max_tile = 2.0f64.powf(f64::from(zoom));
     let x1 = sw.x.floor();
     let x2 = ne.x.ceil() - 1.0;

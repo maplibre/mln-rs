@@ -254,12 +254,7 @@ fn a_projection_reads_the_height_of_its_ground() {
     let at = |pixels_south: f64| {
         let point = world(&center()) + DVec2::new(0.0, pixels_south * PIXEL);
         let point = mln_style::geometry::Point::new(point.x, point.y);
-        crate::geo::projection::Projection::unproject(
-            &point,
-            1.0 / mln_style::constants::TILE_SIZE_D,
-            WrapMode::Wrapped,
-        )
-        .unwrap()
+        mln_style::crs::MERCATOR.lat_lng_from_world(&point).unwrap().wrapped()
     };
     assert_abs_diff_eq!(Ridge::PEAK, from_map.elevation(&at(100.0)).unwrap(), epsilon = 1e-6);
     assert_abs_diff_eq!(Ridge::PEAK / 2.0, from_map.elevation(&at(130.0)).unwrap(), epsilon = 1e-6);

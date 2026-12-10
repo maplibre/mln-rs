@@ -13,8 +13,7 @@ use super::{
 use crate::camera::{
     AnimationOptions, CameraOptions, TransformState, TransitionOutcome, VerticalPerspectiveProjection,
 };
-use crate::geo::EdgeInsets;
-use crate::geo::projection::Projection;
+use crate::geo::{EdgeInsets, world_size};
 
 /// An animation frame's padding, `t` of the way from `start` to `end`; `None`
 /// when it has none (see [`frame_edge_insets`]). Insets that don't change are
@@ -430,7 +429,7 @@ impl Transform {
         // measured in pixels from the world image origin at the initial scale.
         let u1 = if globe {
             VerticalPerspectiveProjection::surface_distance_pixels(
-                Projection::world_size(self.state.view().scale()),
+                world_size(self.state.view().scale()),
                 start_lat_lng.latitude(),
                 &start_lat_lng,
                 &lat_lng_end,

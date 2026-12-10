@@ -18,8 +18,7 @@ use crate::camera::{
     MomentumDecayModel, MomentumEasing, MomentumGlide, MomentumSnap, TransformState, TransitionOutcome,
     VerticalPerspectiveProjection,
 };
-use crate::geo::ScreenCoordinate;
-use crate::geo::projection::Projection;
+use crate::geo::{ScreenCoordinate, world_size};
 use crate::log_target;
 use crate::map::events::{CameraChange, CameraChangeMode, CameraChangeSource, CameraParts};
 
@@ -642,7 +641,7 @@ impl Transform {
     /// The planet's radius on screen, in pixels.
     fn globe_radius_pixels(&self) -> f64 {
         VerticalPerspectiveProjection::globe_radius_pixels(
-            Projection::world_size(self.view().scale()),
+            world_size(self.view().scale()),
             self.view().center(WrapMode::Unwrapped).latitude(),
         )
     }

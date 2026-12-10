@@ -121,14 +121,14 @@ fn ease_with_an_easing_follows_it() {
         let to = ll(48.002, 11.003);
         transform.jump_to(&CameraOptions { center: Some(from), zoom: Some(15.5), ..Default::default() });
         let scale = transform.state().view().scale();
-        let (start_point, end_point) = (Projection::project(&from, scale), Projection::project(&to, scale));
+        let (start_point, end_point) = (MERCATOR.project(&from, scale), MERCATOR.project(&to, scale));
         let animation = AnimationOptions { easing: Some(easing), ..AnimationOptions::new(Duration::from_secs(4)) };
         let start = start_clock(&mut transform);
         transform.ease_to(&CameraOptions { center: Some(to), ..Default::default() }, &animation);
         for quarter in 1..4_u32 {
             let t = f64::from(quarter) / 4.0;
             transform.update_transitions(Some(start + Duration::from_millis(u64::from(quarter) * 1000)));
-            let point = Projection::project(&transform.view().center(WrapMode::Unwrapped), scale);
+            let point = MERCATOR.project(&transform.view().center(WrapMode::Unwrapped), scale);
             let expected = easing.solve(t, 0.001);
             assert_abs_diff_eq!((point.x - start_point.x) / (end_point.x - start_point.x), expected, epsilon = 1e-5);
             assert_abs_diff_eq!((point.y - start_point.y) / (end_point.y - start_point.y), expected, epsilon = 1e-5);

@@ -7,7 +7,7 @@ use std::rc::Rc;
 use approx::{assert_abs_diff_eq, assert_ulps_eq};
 use glam::DVec3;
 use mln_style::MapProjection;
-use mln_style::constants::{EXTENT, LATITUDE_MAX, TILE_SIZE_D};
+use mln_style::constants::{EXTENT, LATITUDE_MAX};
 use mln_style::geo::LatLngBounds;
 use mln_style::geometry::Point;
 use mln_style::math::deg2rad;
@@ -139,7 +139,7 @@ fn the_center_draws_at_the_middle_of_the_globe_view() {
     assert!(state.view().is_globe());
 
     let radius = VerticalPerspectiveProjection::globe_radius_pixels(
-        Projection::world_size(state.view().scale()),
+        world_size(state.view().scale()),
         state.view().center(WrapMode::Unwrapped).latitude(),
     );
     let m = VerticalPerspectiveProjection::globe_view_projection_matrix(state.view(), radius);
@@ -159,7 +159,7 @@ fn the_globes_matrices_follow_the_camera() {
     let mut transform = globe(ll(20.0, -40.0), 2.5, 35.0, 25.0);
     let check = |state: &TransformState| {
         let radius = VerticalPerspectiveProjection::globe_radius_pixels(
-            Projection::world_size(state.view().scale()),
+            world_size(state.view().scale()),
             state.view().center(WrapMode::Unwrapped).latitude(),
         );
         let expected = VerticalPerspectiveProjection::globe_view_projection_matrix(state.view(), radius);
@@ -608,7 +608,7 @@ fn globe_occludes_the_far_side_and_corrects_for_latitude() {
     assert_abs_diff_eq!(cos40, projector.map_aligned_scale(), epsilon = 1e-12);
     assert_abs_diff_eq!(1.0 / cos40, state.view().projection().pixel_scale(state.view()), epsilon = 1e-12);
     // Tile y of latitude 60 in tile 1/0/0.
-    let tile_y = Projection::project(&ll(60.0, 0.0), 2.0).y / TILE_SIZE_D * f64::from(EXTENT);
+    let tile_y = MERCATOR.world_from_lat_lng(&ll(60.0, 0.0)).y * 2.0 * f64::from(EXTENT);
     assert_abs_diff_eq!(
         cos40 / deg2rad(60.0).cos(),
         projector.map_aligned_scale_at(&Point::new(100.0, tile_y)),

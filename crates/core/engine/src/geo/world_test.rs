@@ -6,14 +6,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use approx::{assert_abs_diff_eq, assert_relative_eq};
 use mln_style::constants::{LATITUDE_MAX, TILE_SIZE_D};
-use mln_style::crs::{CrsBounds, CrsConverter, CrsLatLng, CrsPoint, DistanceMetric, GroundFrame, WorldMapping};
+use mln_style::crs::{
+    CrsBounds, CrsConverter, CrsLatLng, CrsPoint, DistanceMetric, GroundFrame, MERCATOR, WorldMapping,
+};
 use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::geometry::Point;
 use mln_style::tile_id::CanonicalTileID;
 
 use crate::geo::constants::EARTH_RADIUS_M;
-use crate::geo::projection::Projection;
-use crate::geo::{HILLSHADE_SQUARE_AXES, HillshadeGroundFrames, hillshade_ground_frames};
+use crate::geo::{HILLSHADE_SQUARE_AXES, HillshadeGroundFrames, hillshade_ground_frames, world_size};
 use crate::tests::crs::{self, crs, identity, mapping};
 
 fn ll(lat: f64, lng: f64) -> LatLng {
@@ -113,7 +114,7 @@ fn the_identity_takes_lng_lat_as_its_coordinates() {
 fn mercator_measures_the_ground_in_closed_form() {
     let mercator = WorldMapping::default();
     for latitude in [0.0, 45.0, -60.0, LATITUDE_MAX, 89.0] {
-        let expected = Projection::meters_per_pixel_at_latitude(latitude, 0.0) * TILE_SIZE_D;
+        let expected = MERCATOR.height_meters_per_world_unit(&ll(latitude, 0.0));
         for step in [[1e-3, 0.0], [0.0, 1e-3], [0.5, 0.5]] {
             let measured = mercator.ground_meters_per_world_unit(CrsLatLng::new(latitude, 10.0), step);
             assert_relative_eq!(expected, measured, max_relative = 1e-15);
@@ -502,7 +503,7 @@ fn mercator_converts_points_as_the_closed_forms_do() {
     for longitude in SWEEP_LONGITUDES {
         for latitude in sweep_latitudes() {
             let location = ll(latitude, longitude);
-            let expected = Projection::meters_per_pixel_at_latitude(latitude, 0.0) * TILE_SIZE_D;
+            let expected = MERCATOR.height_meters_per_world_unit(&ll(latitude, 0.0));
             assert_close(
                 expected,
                 mercator.height_meters_per_world_unit(&location),
@@ -572,7 +573,8 @@ fn a_mercator_view_keeps_its_center() {
                 let actual = view.center(WrapMode::Unwrapped);
                 assert_abs_diff_eq!(latitude, actual.latitude(), epsilon = 1e-12);
                 assert_abs_diff_eq!(longitude, actual.longitude(), epsilon = 1e-12);
-                let meters = Projection::meters_per_pixel_at_latitude(latitude, view.zoom());
+                let meters =
+                    MERCATOR.height_meters_per_world_unit(&ll(latitude, 0.0)) / world_size(2.0f64.powf(view.zoom()));
                 assert_close(meters, view.meters_per_pixel(), 0.0, "meters per pixel", at);
             }
         }
@@ -761,7 +763,7 @@ fn ground_frame(world: &WorldMapping, lat: f64, lng: f64) -> Option<GroundFrame>
 fn a_mercator_ground_frame_is_the_scale_at_the_latitude() {
     let mercator = WorldMapping::default();
     for latitude in [0.0, 45.0, -60.0] {
-        let per_meter = 1.0 / (Projection::meters_per_pixel_at_latitude(latitude, 0.0) * TILE_SIZE_D);
+        let per_meter = 1.0 / MERCATOR.height_meters_per_world_unit(&ll(latitude, 0.0));
         let frame = ground_frame(&mercator, latitude, 10.0).unwrap();
         assert_relative_eq!(per_meter, frame.east[0], max_relative = 1e-12);
         assert_relative_eq!(-per_meter, frame.north[1], max_relative = 1e-12);
