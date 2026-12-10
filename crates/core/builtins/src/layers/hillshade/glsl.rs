@@ -70,11 +70,13 @@ void main() {
     vec4 frame = top + (bottom - top) * (1.0 - lat_t);
     vec2 north = length(frame.xy) > 1e-6 ? normalize(frame.xy) : vec2(0.0, -1.0);
     vec2 east = vec2(-north.y, north.x);
+    // South as -north, not the slope north negated: flat ground's slope
+    // stays +0, whose aspect is the same on every GPU.
 
     // The derivative is scaled back from [0, 1] texture range to world-space slope
     // Texture range [0, 1] corresponds to slope range [-4, 4]
     vec2 grid_slope = ((pixel.rg - 128.0 / 255.0) * 8.0) / scaleFactor;
-    vec2 deriv = vec2(dot(grid_slope, east) * frame.z, -dot(grid_slope, north) * frame.w);
+    vec2 deriv = vec2(dot(grid_slope, east) * frame.z, dot(grid_slope, -north) * frame.w);
     // A cap to a pole has no DEM of its own, so it shades as flat ground.
     if (v_cap > 0.0) {
         deriv = vec2(0.0);

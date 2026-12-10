@@ -302,8 +302,10 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let frame = top + (bottom - top) * in.tile_pos.y;
     let north = select(vec2<f32>(0.0, -1.0), normalize(frame.xy), length(frame.xy) > 1e-6);
     let east = vec2<f32>(-north.y, north.x);
+    // South as -north, not the slope north negated: flat ground's slope
+    // stays +0, whose aspect is the same on every GPU.
     let grid_slope = ((color.rg / color.a - vec2<f32>(128.0 / 255.0)) * 8.0) / cos(radians(latitude));
-    let slope = vec2<f32>(dot(grid_slope, east) * frame.z, -dot(grid_slope, north) * frame.w);
+    let slope = vec2<f32>(dot(grid_slope, east) * frame.z, dot(grid_slope, -north) * frame.w);
     let deriv = select(slope, vec2<f32>(0.0), in.cap > 0.0);
     return fogged(hillshade_color(deriv, light) * color.a, in.view_depth, terrain);
 }
