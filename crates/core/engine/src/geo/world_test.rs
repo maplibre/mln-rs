@@ -690,6 +690,17 @@ fn a_hillshade_in_a_polar_projection_counts_its_light_from_the_pole_at_each_corn
     }
 }
 
+// North has no direction on the pole, which a polar projection's frame there
+// stands in for with the square's axes: a tile's corner on the pole takes the
+// tile's center's north, which points at the pole along the diagonal.
+#[test]
+fn a_hillshade_corner_on_a_polar_pole_takes_the_tiles_center_north() {
+    let world = mapping(crs::north_polar_stereographic("test:north-polar"));
+    let [_, bottom] = crate::geo::hillshade_north(&CanonicalTileID::new(8, 127, 127), &world);
+    let diagonal = std::f32::consts::FRAC_1_SQRT_2;
+    assert_relative_eq!(&bottom[2..], &[diagonal, diagonal][..], max_relative = 1e-4);
+}
+
 #[test]
 fn spherical_ground_scale_handles_narrow_invertible_band_and_isolated_points() {
     // Invertible only in y ∈ [0.0, 0.18] (world y ∈ [0.499, 0.500], 0.001 tall).

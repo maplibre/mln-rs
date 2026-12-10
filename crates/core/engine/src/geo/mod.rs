@@ -14,7 +14,7 @@ pub mod projection;
 #[path = "world_test.rs"]
 mod world_test;
 
-use mln_style::crs::{GroundFrame, WorldMapping};
+use mln_style::crs::{CrsLatLng, GroundFrame, WorldMapping};
 use mln_style::geo::LatLng;
 use mln_style::geometry::Point;
 use mln_style::size::Size;
@@ -142,7 +142,7 @@ pub fn hillshade_ground_scale(tile: &mln_style::tile_id::CanonicalTileID, world:
     let extent = world.world_extent_meters();
     // A frame maps a meter east and north to world units; its inverse maps a
     // world unit along x and y to meters on the ground.
-    corner_values(tile, world, [1.0; 2], |GroundFrame { east: [ex, ey], north: [nx, ny] }| {
+    corner_values(tile, world, [1.0; 2], |GroundFrame { east: [ex, ey], north: [nx, ny] }, _| {
         let det = (ex * ny - nx * ey).abs();
         let scale = [ey.hypot(ny) / det / extent, ex.hypot(nx) / det / extent];
         scale.iter().all(|s| s.is_finite() && *s > 0.0).then_some(scale)
@@ -157,38 +157,50 @@ pub fn hillshade_ground_scale(tile: &mln_style::tile_id::CanonicalTileID, world:
 /// On Mercator north is up the square, `[0, -1]`, everywhere. In a
 /// registered projection it is the direction latitude grows in, which in a
 /// polar projection points toward the pole and turns across the map. A corner
-/// whose ground the projection has no frame for, such as a pole, takes the
-/// tile's center's, and a tile with none takes up the square.
+/// on a pole, where north has no direction, or whose ground the projection
+/// has no frame for, takes the tile's center's, and a tile with none takes up
+/// the square.
 #[must_use]
 pub fn hillshade_north(tile: &mln_style::tile_id::CanonicalTileID, world: &WorldMapping) -> [[f32; 4]; 2] {
     const UP: [f64; 2] = [0.0, -1.0];
     if world.is_mercator() {
         return [[UP[0] as f32, UP[1] as f32, UP[0] as f32, UP[1] as f32]; 2];
     }
-    corner_values(tile, world, UP, |GroundFrame { north: [x, y], .. }| {
+    // The places of the poles, which a polar projection's frames stand in for
+    // with the square's axes. A corner closer to one than a millionth of the
+    // tile is on it.
+    let mut poles = [[f64::NAN; 2]; 2];
+    world.world_from_lat_lngs(&[CrsLatLng::new(90.0, 0.0), CrsLatLng::new(-90.0, 0.0)], &mut poles);
+    let near = 1e-6 / 2f64.powi(i32::from(tile.z));
+    let on_a_pole = |[x, y]: [f64; 2]| poles.iter().any(|pole| (pole[0] - x).hypot(pole[1] - y) < near);
+    corner_values(tile, world, UP, |GroundFrame { north: [x, y], .. }, place| {
         let length = x.hypot(y);
-        (length.is_finite() && length > 0.0).then(|| [x / length, y / length])
+        (length.is_finite() && length > 0.0 && !on_a_pole(place)).then(|| [x / length, y / length])
     })
 }
 
-/// `value` of the [`GroundFrame`] at each corner of `tile`, packed as
-/// [`hillshade_ground_scale`] packs its values: where a corner has no frame or
-/// `value` none of it, the tile's center's, and where that has none,
-/// `fallback`.
+/// `value` of the [`GroundFrame`] at each corner of `tile` and of the corner's
+/// place in the world square, packed as [`hillshade_ground_scale`] packs its
+/// values: where a corner has no frame or `value` none of it, the tile's
+/// center's, and where that has none, `fallback`.
 fn corner_values(
     tile: &mln_style::tile_id::CanonicalTileID,
     world: &WorldMapping,
     fallback: [f64; 2],
-    value: impl Fn(GroundFrame) -> Option<[f64; 2]>,
+    value: impl Fn(GroundFrame, [f64; 2]) -> Option<[f64; 2]>,
 ) -> [[f32; 4]; 2] {
     let tiles = 2f64.powi(i32::from(tile.z));
     let place = |[x, y]: [f64; 2]| [(f64::from(tile.x) + x) / tiles, (f64::from(tile.y) + y) / tiles];
     let places = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0], [0.5, 0.5]].map(place);
     let mut frames = [None; 5];
     world.ground_frames(&places, &mut frames);
-    let center = frames[4].and_then(&value).unwrap_or(fallback);
-    let [top_left, top_right, bottom_left, bottom_right] = [frames[0], frames[1], frames[2], frames[3]]
-        .map(|frame| frame.and_then(&value).unwrap_or(center).map(|v| v as f32));
+    let value_at = |i: usize| {
+        let frame = frames[i]?;
+        value(frame, places[i])
+    };
+    let center = value_at(4).unwrap_or(fallback);
+    let [top_left, top_right, bottom_left, bottom_right] =
+        [0, 1, 2, 3].map(|i| value_at(i).unwrap_or(center).map(|v| v as f32));
     [
         [top_left[0], top_left[1], top_right[0], top_right[1]],
         [bottom_left[0], bottom_left[1], bottom_right[0], bottom_right[1]],
