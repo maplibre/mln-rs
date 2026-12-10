@@ -6,6 +6,8 @@ use std::sync::Arc;
 use mln_style::geo::LatLng;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::PartialTileset;
+use mln_style::types::ProjectionDefinition;
+use rstest::rstest;
 
 use super::{SourceTest, Tiled, tiles_tileset};
 use crate::map::MapMode;
@@ -114,11 +116,15 @@ fn a_source_without_a_cover_is_loaded() {
     assert_eq!(take_errors(&mut store).0, []);
 }
 
-/// Raster-dem tiles that meet at the antimeridian, in two copies of the
-/// world, backfill each other's borders as neighbours in one copy do.
-#[test]
-fn raster_dem_borders_across_a_world_wrap() {
+/// Raster-dem tiles that meet at the antimeridian backfill each other's
+/// borders both in two copies of the world (Mercator) and at wrap 0 (full
+/// globe).
+#[rstest]
+#[case::mercator("mercator", 1)]
+#[case::globe("vertical-perspective", 0)]
+fn raster_dem_borders_across_a_world_wrap(#[case] projection: &str, #[case] expected_wrap_delta: i16) {
     let mut test = SourceTest::new();
+    test.transform.set_projection(ProjectionDefinition::from_name(projection).into());
     test.look_at(LatLng::new(0.0, 180.0).unwrap(), 2.0);
     let file_source = StubFileSource::on_queue(&test.run_loop, ResponseType::Asynchronous);
     file_source.set_response(Kind::Tile, |resource| {
@@ -156,7 +162,7 @@ fn raster_dem_borders_across_a_world_wrap() {
     // The east edge of a copy of the world, and the west edge of the copy
     // east of it.
     let ((east_wrap, east), (west_wrap, west)) = (tile(3), tile(0));
-    assert_eq!(west_wrap, east_wrap + 1);
+    assert_eq!(west_wrap, east_wrap + expected_wrap_delta);
     for y in 0..16 {
         assert_eq!(east.get(16, y), west.get(0, y), "row {y} of the east tile's border");
         assert_eq!(west.get(-1, y), east.get(15, y), "row {y} of the west tile's border");

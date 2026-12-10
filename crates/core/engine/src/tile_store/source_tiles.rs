@@ -188,6 +188,10 @@ pub(crate) struct SourceTiles {
     masked: Vec<OverscaledTileID>,
     masked_before: Vec<OverscaledTileID>,
     prev_lng: f32,
+    /// Whether the last cover update was on the full globe
+    /// (`projection_transition >= 1.0`), where every tile lives at wrap 0 and
+    /// DEM border neighbors across the antimeridian also live at wrap 0.
+    full_globe: bool,
     cache_enabled: bool,
     last_subdivision_granularity: SubdivisionGranularitySetting,
     /// The highest `symbol-height-offset` seen since the tiles were last
@@ -532,6 +536,7 @@ impl SourceTiles {
             masked: Vec::new(),
             masked_before: Vec::new(),
             prev_lng: 0.0,
+            full_globe: false,
             cache_enabled: true,
             last_subdivision_granularity: SubdivisionGranularitySetting::none(),
             max_content_elevation: 0.0,
@@ -759,6 +764,7 @@ impl SourceTiles {
             return;
         };
         for (offset, neighbor) in dem::neighbors(id) {
+            let neighbor = if self.full_globe { neighbor.unwrap_to(0) } else { neighbor };
             if let Some(border) = self.tiles.get_mut(&neighbor).and_then(|slot| slot.tile.shown.as_mut()) {
                 dem::backfill_pair(&mut shown.contents, &mut border.contents, offset);
             }
@@ -783,6 +789,7 @@ impl SourceTiles {
         let subdivision_granularity = parameters.subdivision_granularity;
         let relayout = update.needs_relayout || subdivision_granularity != self.last_subdivision_granularity;
         self.last_subdivision_granularity = subdivision_granularity;
+        self.full_globe = parameters.view.projection_transition() >= 1.0;
         self.info.synchronous = update.cover.synchronous;
 
         if relayout {
