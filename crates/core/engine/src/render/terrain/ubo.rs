@@ -130,9 +130,10 @@ uniform_block! {
         pub curve_scale: f32,
         pub pad0: f32,
         /// The ground's frame at the tile's top left, top right, bottom left
-        /// and bottom right corners, `[east x, east y, north x, north y]`,
-        /// which turns and scales the slopes into the ground's, facing east
-        /// and south, blended across the tile: the map's
+        /// and bottom right corners, `[north x, north y, east, north]`: the
+        /// direction north points to and the lengths of a step east and
+        /// north, which turn and scale the slopes into the ground's, facing
+        /// east and south, blended across the tile: the map's
         /// ([`hillshade_ground_frames`](crate::geo::hillshade_ground_frames))
         /// for a light anchored to the map, and the square's axes measured on
         /// the ground ([`hillshade_viewport_frames`](crate::geo::hillshade_viewport_frames))

@@ -134,15 +134,17 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let scaleFactor = cos(radians(latitude));
     // The ground's frame, blended across the tile from its corners, turns
     // and scales the slopes into the ground's, facing east and south.
+    // Blended as a + (b - a) t, which keeps a frame that is the same at every
+    // corner, as on Mercator, exactly. North turns around a pole, so only its
+    // direction is blended; the lengths blend apart.
     let frames = tileProps.ground_frames;
-    let below = 1.0 - in.tex_coord.y;
-    let frame = mix(
-        mix(frames[0], frames[1], in.tex_coord.x),
-        mix(frames[2], frames[3], in.tex_coord.x),
-        below,
-    );
+    let top = frames[0] + (frames[1] - frames[0]) * in.tex_coord.x;
+    let bottom = frames[2] + (frames[3] - frames[2]) * in.tex_coord.x;
+    let frame = top + (bottom - top) * (1.0 - in.tex_coord.y);
+    let north = select(vec2<f32>(0.0, -1.0), normalize(frame.xy), length(frame.xy) > 1e-6);
+    let east = vec2<f32>(-north.y, north.x);
     let grid_slope = ((pixel.rg - vec2<f32>(128.0 / 255.0)) * 8.0) / scaleFactor;
-    let slope = vec2<f32>(dot(grid_slope, frame.xy), -dot(grid_slope, frame.zw));
+    let slope = vec2<f32>(dot(grid_slope, east) * frame.z, -dot(grid_slope, north) * frame.w);
     // A cap to a pole has no DEM of its own, so it shades as flat ground.
     let deriv = select(slope, vec2<f32>(0.0), in.cap > 0.0);
     return hillshade_color(deriv, tileProps);

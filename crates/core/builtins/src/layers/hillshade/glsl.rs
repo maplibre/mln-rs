@@ -58,14 +58,23 @@ void main() {
     float scaleFactor = cos(radians((latrange.x - latrange.y) * lat_t + latrange.y));
     // The ground's frame, blended across the tile from its corners, turns
     // and scales the slopes into the ground's, facing east and south.
-    vec4 frame = mix(mix(MLN_ELEM(tilePropsVector).ground_frames[0], MLN_ELEM(tilePropsVector).ground_frames[1], v_pos.x),
-                     mix(MLN_ELEM(tilePropsVector).ground_frames[2], MLN_ELEM(tilePropsVector).ground_frames[3], v_pos.x),
-                     1.0 - lat_t);
+    // Blended as a + (b - a) t, which keeps a frame that is the same at every
+    // corner, as on Mercator, exactly. North turns around a pole, so only its
+    // direction is blended; the lengths blend apart.
+    vec4 frame0 = MLN_ELEM(tilePropsVector).ground_frames[0];
+    vec4 frame1 = MLN_ELEM(tilePropsVector).ground_frames[1];
+    vec4 frame2 = MLN_ELEM(tilePropsVector).ground_frames[2];
+    vec4 frame3 = MLN_ELEM(tilePropsVector).ground_frames[3];
+    vec4 top = frame0 + (frame1 - frame0) * v_pos.x;
+    vec4 bottom = frame2 + (frame3 - frame2) * v_pos.x;
+    vec4 frame = top + (bottom - top) * (1.0 - lat_t);
+    vec2 north = length(frame.xy) > 1e-6 ? normalize(frame.xy) : vec2(0.0, -1.0);
+    vec2 east = vec2(-north.y, north.x);
 
     // The derivative is scaled back from [0, 1] texture range to world-space slope
     // Texture range [0, 1] corresponds to slope range [-4, 4]
     vec2 grid_slope = ((pixel.rg - 128.0 / 255.0) * 8.0) / scaleFactor;
-    vec2 deriv = vec2(dot(grid_slope, frame.xy), -dot(grid_slope, frame.zw));
+    vec2 deriv = vec2(dot(grid_slope, east) * frame.z, -dot(grid_slope, north) * frame.w);
     // A cap to a pole has no DEM of its own, so it shades as flat ground.
     if (v_cap > 0.0) {
         deriv = vec2(0.0);

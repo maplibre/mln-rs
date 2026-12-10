@@ -141,14 +141,19 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     float scaleFactor = cos(radians(latitude));
     // The ground's frame, blended across the tile from its corners, turns
     // and scales the slopes into the ground's, facing east and south.
-    float4 frame = mix(mix(tileProps.ground_frames[0], tileProps.ground_frames[1], in.pos.x),
-                       mix(tileProps.ground_frames[2], tileProps.ground_frames[3], in.pos.x),
-                       1.0 - in.pos.y);
+    // Blended as a + (b - a) t, which keeps a frame that is the same at every
+    // corner, as on Mercator, exactly. North turns around a pole, so only its
+    // direction is blended; the lengths blend apart.
+    const float4 top = tileProps.ground_frames[0] + (tileProps.ground_frames[1] - tileProps.ground_frames[0]) * in.pos.x;
+    const float4 bottom = tileProps.ground_frames[2] + (tileProps.ground_frames[3] - tileProps.ground_frames[2]) * in.pos.x;
+    const float4 frame = top + (bottom - top) * (1.0 - in.pos.y);
+    const float2 north = length(frame.xy) > 1e-6 ? normalize(frame.xy) : float2(0.0, -1.0);
+    const float2 east = float2(-north.y, north.x);
 
     // The derivative is scaled back from [0, 1] texture range to world-space slope
     // Texture range [0, 1] corresponds to slope range [-4, 4]
     float2 grid_slope = ((pixel.rg - 128.0 / 255.0) * 8.0) / scaleFactor;
-    float2 deriv = float2(dot(grid_slope, frame.xy), -dot(grid_slope, frame.zw));
+    float2 deriv = float2(dot(grid_slope, east) * frame.z, -dot(grid_slope, north) * frame.w);
     // A cap to a pole has no DEM of its own, so it shades as flat ground.
     if (in.cap > 0.0) {
         deriv = float2(0.0);

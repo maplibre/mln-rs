@@ -615,7 +615,7 @@ fn a_tile_of_the_bottom_row_spans_to_the_worlds_south_edge() {
 // Hillshade's slopes take every world unit to span the world's width in
 // meters along both axes: Mercator's latitude is the latitude range's to
 // correct, and a planar projection's ground is its own units, so both frames
-// are the square's axes.
+// point north up the square and stretch nothing.
 #[test]
 fn a_hillshade_on_mercator_or_planar_ground_takes_the_squares_axes() {
     let tile = CanonicalTileID::new(3, 2, 1);
@@ -627,18 +627,15 @@ fn a_hillshade_on_mercator_or_planar_ground_takes_the_squares_axes() {
 
 // The tile 3/2/1 of an equirectangular projection runs from 67.5° N down to
 // 45° N, where a step east spans the cosine of the latitude of the ground it
-// spans on the equator, so a meter east spans its inverse of the square, and
-// a meter north as much as there.
+// spans on the equator, so a slope east is steeper by its inverse, and a
+// slope north as steep as there.
 #[test]
 fn a_hillshade_in_an_equirectangular_projection_stretches_east_with_the_latitude() {
     let [top_left, top_right, bottom_left, bottom_right] =
         hillshade_ground_frames(&CanonicalTileID::new(3, 2, 1), &equirectangular());
     let east = |latitude: f64| (1.0 / latitude.to_radians().cos()) as f32;
     for (frame, latitude) in [(top_left, 67.5), (top_right, 67.5), (bottom_left, 45.0), (bottom_right, 45.0)] {
-        assert_relative_eq!(frame[0], east(latitude), max_relative = 1e-4);
-        assert_relative_eq!(frame[3], -1.0, max_relative = 1e-4);
-        assert_abs_diff_eq!(frame[1], 0.0, epsilon = 1e-6);
-        assert_abs_diff_eq!(frame[2], 0.0, epsilon = 1e-6);
+        assert_relative_eq!(&frame[..], &[0.0, -1.0, east(latitude), 1.0][..], max_relative = 1e-4, epsilon = 1e-6);
     }
 }
 
@@ -648,17 +645,16 @@ fn a_hillshade_in_an_equirectangular_projection_stretches_east_with_the_latitude
 fn a_hillshade_corner_on_a_cylindrical_pole_takes_the_tiles_center_frame() {
     let [top_left, top_right, bottom_left, bottom_right] =
         hillshade_ground_frames(&CanonicalTileID::new(1, 0, 0), &equirectangular());
-    let center = (1.0 / 45f64.to_radians().cos()) as f32;
-    assert_relative_eq!(&top_left[..], &[center, 0.0, 0.0, -1.0][..], max_relative = 1e-4);
-    assert_relative_eq!(&top_right[..], &[center, 0.0, 0.0, -1.0][..], max_relative = 1e-4);
-    assert_relative_eq!(&bottom_left[..], &HILLSHADE_SQUARE_AXES[0][..], max_relative = 1e-4);
-    assert_relative_eq!(&bottom_right[..], &HILLSHADE_SQUARE_AXES[0][..], max_relative = 1e-4);
+    let center = [0.0, -1.0, (1.0 / 45f64.to_radians().cos()) as f32, 1.0];
+    assert_relative_eq!(&top_left[..], &center[..], max_relative = 1e-4, epsilon = 1e-6);
+    assert_relative_eq!(&top_right[..], &center[..], max_relative = 1e-4, epsilon = 1e-6);
+    assert_relative_eq!(&bottom_left[..], &HILLSHADE_SQUARE_AXES[0][..], max_relative = 1e-4, epsilon = 1e-6);
+    assert_relative_eq!(&bottom_right[..], &HILLSHADE_SQUARE_AXES[0][..], max_relative = 1e-4, epsilon = 1e-6);
 }
 
 // A polar stereographic projection is conformal: at each corner north points
-// at the pole, east a quarter turn clockwise from it, as long, and a meter
-// spans less of the square the closer it is to the pole, as 1 over 1 + sin of
-// the latitude.
+// at the pole, a step east is as long as a step north, and a step spans more
+// ground the closer it is to the pole, as 1 + sin of the latitude.
 #[test]
 fn a_hillshade_in_a_polar_projection_points_each_corner_at_the_pole() {
     let world = mapping(crs::north_polar_stereographic("test:north-polar"));
@@ -666,15 +662,13 @@ fn a_hillshade_in_a_polar_projection_points_each_corner_at_the_pole() {
     let places = [[0.25, 0.25], [0.375, 0.25], [0.25, 0.375], [0.375, 0.375]];
     let pole = world.world_from_lat_lng(&ll(90.0, 0.0));
     let stretch = |[x, y]: [f64; 2]| 1.0 + lat_lng(&world, x, y).latitude().to_radians().sin();
-    let length = |[x, y]: [f32; 2]| f64::from(x.hypot(y));
-    let first = length([frames[0][2], frames[0][3]]);
-    for ([ex, ey, nx, ny], place) in frames.into_iter().zip(places) {
+    for ([nx, ny, east, north], place) in frames.into_iter().zip(places) {
         let toward = [pole.x - place[0], pole.y - place[1]];
-        let north = length([nx, ny]);
-        assert_relative_eq!(f64::from(nx) / north, toward[0] / toward[0].hypot(toward[1]), max_relative = 1e-4);
-        assert_relative_eq!(f64::from(ny) / north, toward[1] / toward[0].hypot(toward[1]), max_relative = 1e-4);
-        assert_relative_eq!(&[ex, ey][..], &[-ny, nx][..], max_relative = 1e-4);
-        assert_relative_eq!(north / first, stretch(places[0]) / stretch(place), max_relative = 1e-4);
+        let length = toward[0].hypot(toward[1]);
+        assert_relative_eq!(f64::from(nx), toward[0] / length, max_relative = 1e-4);
+        assert_relative_eq!(f64::from(ny), toward[1] / length, max_relative = 1e-4);
+        assert_relative_eq!(east, north, max_relative = 1e-4);
+        assert_relative_eq!(f64::from(north / frames[0][3]), stretch(places[0]) / stretch(place), max_relative = 1e-4);
     }
 }
 
@@ -685,26 +679,20 @@ fn a_hillshade_in_a_polar_projection_points_each_corner_at_the_pole() {
 fn a_hillshade_corner_on_a_polar_pole_takes_the_tiles_center_frame() {
     let world = mapping(crs::north_polar_stereographic("test:north-polar"));
     let [.., bottom_right] = hillshade_ground_frames(&CanonicalTileID::new(8, 127, 127), &world);
-    let north = bottom_right[2].hypot(bottom_right[3]);
     let diagonal = std::f32::consts::FRAC_1_SQRT_2;
-    assert_relative_eq!(
-        &[bottom_right[2] / north, bottom_right[3] / north][..],
-        &[diagonal, diagonal][..],
-        max_relative = 1e-4
-    );
+    assert_relative_eq!(&bottom_right[..2], &[diagonal, diagonal][..], max_relative = 1e-4);
 }
 
-// A viewport-anchored light counts from up the tile, so its frames run along
-// the square's axes, each as long as a meter along it spans: in a conformal
-// projection, as long as the map's frame.
+// A viewport-anchored light counts from up the tile, so its frames point
+// north up the square, with the lengths of a step along x and y: in a
+// conformal projection, the map's frame's.
 #[test]
 fn a_viewport_lit_hillshade_frames_run_along_the_squares_axes() {
     assert_eq!(HILLSHADE_SQUARE_AXES, hillshade_viewport_frames(&HILLSHADE_SQUARE_AXES));
     let world = mapping(crs::north_polar_stereographic("test:north-polar"));
     let frames = hillshade_ground_frames(&CanonicalTileID::new(3, 2, 2), &world);
-    for (viewport, [ex, ey, ..]) in hillshade_viewport_frames(&frames).into_iter().zip(frames) {
-        let meter = ex.hypot(ey);
-        assert_relative_eq!(&viewport[..], &[meter, 0.0, 0.0, -meter][..], max_relative = 1e-4);
+    for (viewport, [.., east, north]) in hillshade_viewport_frames(&frames).into_iter().zip(frames) {
+        assert_relative_eq!(&viewport[..], &[0.0, -1.0, east, north][..], max_relative = 1e-4, epsilon = 1e-6);
     }
 }
 

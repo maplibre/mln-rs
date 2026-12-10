@@ -115,28 +115,30 @@ pub fn lat_range(id: &crate::tile::UnwrappedTileID, world: &WorldMapping) -> [f3
     [north.latitude() as f32, south.latitude() as f32]
 }
 
-/// The square's axes at every corner of a tile, as
+/// North up the square and no stretch at every corner of a tile, as
 /// [`hillshade_ground_frames`] gives them on Mercator.
-pub const HILLSHADE_SQUARE_AXES: [[f32; 4]; 4] = [[1.0, 0.0, 0.0, -1.0]; 4];
+pub const HILLSHADE_SQUARE_AXES: [[f32; 4]; 4] = [[0.0, -1.0, 1.0, 1.0]; 4];
 
 /// The ground's frame at each corner of `tile`, in the units a hillshade's
-/// slopes are prepared in: `[east x, east y, north x, north y]`, the world
-/// units, y down, that a step east and a step north of
-/// [`WorldMapping::world_extent_meters`] span there, at the tile's top left,
-/// top right, bottom left and bottom right corners. A prepared slope's dot
-/// product with the east vector is the slope east on the ground, and with the
-/// north vector the slope north, which the shader blends across the tile.
+/// slopes are prepared in: `[north x, north y, east, north]`, the direction
+/// north points to, a unit vector in the world square with y down, and how
+/// many times as long as the prepared slopes take them a step east and a step
+/// north are on the ground, at the tile's top left, top right, bottom left
+/// and bottom right corners. The shader blends the direction and the lengths
+/// apart across the tile, so that a frame turning around a pole keeps its
+/// length, and turns and scales the slopes by them to face east and south.
 ///
 /// The slopes are prepared as though each world unit spans
 /// [`WorldMapping::world_extent_meters`] along both axes, so that on a planar
-/// projection's ground the frame is the square's axes, and on Mercator's too,
-/// apart from the latitude that [`lat_range`] corrects. In a spherical
-/// projection the frame stretches and turns across the map: in an
-/// equirectangular one a step east spans more of the square the farther it is
-/// from the equator, and in a polar one north points at the pole. A corner on
-/// a pole, where north has no direction, or whose ground the projection has no
-/// frame for, takes the tile's center's, and a tile with none the square's
-/// axes.
+/// projection's ground the frame is north up the square and no stretch, and
+/// on Mercator's too, apart from the latitude that [`lat_range`] corrects. In
+/// a spherical projection the frame stretches and turns across the map: in an
+/// equirectangular one a step east is the longer the farther it is from the
+/// equator, and in a polar one north points at the pole. A frame takes east a
+/// quarter turn clockwise from north, as a conformal projection's is. A corner
+/// on a pole, where north has no direction, or whose ground the projection
+/// has no frame for, takes the tile's center's, and a tile with none the
+/// square's axes.
 #[must_use]
 pub fn hillshade_ground_frames(tile: &mln_style::tile_id::CanonicalTileID, world: &WorldMapping) -> [[f32; 4]; 4] {
     if world.is_mercator() {
@@ -160,8 +162,9 @@ pub fn hillshade_ground_frames(tile: &mln_style::tile_id::CanonicalTileID, world
         if poles.iter().any(|pole| (pole[0] - x).hypot(pole[1] - y) < near) {
             return None;
         }
-        let frame = [ex, ey, nx, ny].map(|v| (v * extent) as f32);
-        (frame.iter().all(|v| v.is_finite()) && ex * ny != nx * ey).then_some(frame)
+        let north = nx.hypot(ny);
+        let frame = [nx / north, ny / north, ex.hypot(ey) * extent, north * extent].map(|v| v as f32);
+        (frame.iter().all(|v| v.is_finite()) && frame[2] > 0.0 && frame[3] > 0.0).then_some(frame)
     };
     let center = frame_at(4).unwrap_or(HILLSHADE_SQUARE_AXES[0]);
     [0, 1, 2, 3].map(|i| frame_at(i).unwrap_or(center))
@@ -169,13 +172,17 @@ pub fn hillshade_ground_frames(tile: &mln_style::tile_id::CanonicalTileID, world
 
 /// `frames`, [`hillshade_ground_frames`], for a light anchored to the
 /// viewport, whose azimuths count from up the tile and turn with the bearing:
-/// at each corner, the square's axes, each as long as the step along it spans
-/// of the prepared slopes' meters, so that the slopes run along the square's
-/// axes, measured on the ground.
+/// at each corner, north up the square, and how long a step along x and along
+/// y is on the ground, so that the slopes run along the square's axes,
+/// measured on the ground.
 #[must_use]
 pub fn hillshade_viewport_frames(frames: &[[f32; 4]; 4]) -> [[f32; 4]; 4] {
-    frames.map(|[ex, ey, nx, ny]| {
+    frames.map(|[nx, ny, east, north]| {
+        // The frame's steps east and north along the square, with east a
+        // quarter turn clockwise from north, y down.
+        let [ex, ey] = [-ny * east, nx * east];
+        let [nx, ny] = [nx * north, ny * north];
         let area = (ex * ny - nx * ey).abs();
-        [area / ey.hypot(ny), 0.0, 0.0, -area / ex.hypot(nx)]
+        [0.0, -1.0, area / ey.hypot(ny), area / ex.hypot(nx)]
     })
 }
