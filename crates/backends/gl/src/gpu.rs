@@ -601,6 +601,16 @@ pub struct GlGpu {
     /// Whether storage buffers pack elements into 16 KiB `std140` UBO windows
     /// (WebGL2) instead of binding one element per uniform block (native GL/GLES).
     packed_storage_windows: bool,
+    /// Whether each program link is flushed before the program draws.
+    ///
+    /// Adreno 3xx drivers (seen on an Adreno 308, Android 11) can draw a
+    /// program's instances wrong for the rest of the context's life when
+    /// the program links and draws instanced in the same submission. On
+    /// some launches but not others, most of the fill-extrusion walls go
+    /// missing. Neither GL errors nor the readable state show it, and any
+    /// flush or finish in between prevents it. See
+    /// <https://github.com/maplibre/mln-rs/issues/1754>.
+    flushes_after_link: bool,
     /// The time queries of each pass, where the context has them.
     #[cfg(feature = "bench")]
     timer: Option<crate::bench::Timer>,
@@ -673,6 +683,7 @@ impl GlGpu {
         #[cfg(feature = "bench")]
         let timer = crate::bench::Timer::new(gl, caps.cpu_rasterizer);
         context.done_current();
+        let flushes_after_link = renderer.starts_with("Adreno (TM) 3");
         GlGpu {
             context,
             renderer,
@@ -697,6 +708,7 @@ impl GlGpu {
             pass: None,
             readbacks: SlotMap::with_key(),
             packed_storage_windows: cfg!(target_family = "wasm"),
+            flushes_after_link,
             #[cfg(feature = "bench")]
             timer,
         }
@@ -925,6 +937,7 @@ impl GlGpu {
         let fragment_defines = if highp_fragment { "#define HIGHP_FRAGMENT\n" } else { "" };
         let alignment = self.caps.buffer_offset_alignment as usize;
         let packed = self.packed_storage_windows;
+        let flushes_after_link = self.flushes_after_link;
         let (gl, state) = self.context.parts();
         let shader = |stage, stage_defines| {
             let text =
@@ -964,6 +977,9 @@ impl GlGpu {
                 gl.attach_shader(program, fragment);
                 gl.link_program(program);
                 if gl.get_program_link_status(program) {
+                    if flushes_after_link {
+                        gl.flush();
+                    }
                     return Ok(program);
                 }
                 let log = gl.get_program_info_log(program);
