@@ -73,7 +73,7 @@ impl DrapeStacks {
                 Draped::Lit(light) if at >= blended => {
                     self.end_stack(None);
                     self.layers.push(index);
-                    self.end_stack(Some(light));
+                    self.end_stack(Some(&light));
                 }
                 _ => self.layers.push(index),
             }
@@ -83,9 +83,9 @@ impl DrapeStacks {
 
     /// Ends the stack in progress, if it has layers, which the surface
     /// shades with `light`.
-    fn end_stack(&mut self, light: Option<SurfaceLight>) {
+    fn end_stack(&mut self, light: Option<&SurfaceLight>) {
         if self.ends.last().map_or(0, |&(end, _)| end) < self.layers.len() {
-            self.ends.push((self.layers.len(), light));
+            self.ends.push((self.layers.len(), light.copied()));
         }
     }
 
