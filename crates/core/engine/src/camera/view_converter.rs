@@ -129,13 +129,13 @@ impl ViewConverter {
             if !flipped.x.is_finite() || !flipped.y.is_finite() {
                 return NorthDirection::Unavailable;
             }
-            let world_pt = match self.ground.as_deref().and_then(|ground| view.ground_under(&flipped, ground)) {
-                Some(hit) => Point::new(hit.world.x, hit.world.y),
-                None => {
+            let world_pt =
+                if let Some(hit) = self.ground.as_deref().and_then(|ground| view.ground_under(&flipped, ground)) {
+                    Point::new(hit.world.x, hit.world.y)
+                } else {
                     let altitude = if self.ground.is_some() { view.center_altitude() } else { 0.0 };
                     view.screen_coordinate_to_world_at(&flipped, altitude)
-                }
-            };
+                };
             let mut coords = [CrsLatLng::INVALID];
             view.world().own_lat_lngs_from_world(&[[world_pt.x, world_pt.y]], &mut coords);
             if !coords[0].is_finite() {

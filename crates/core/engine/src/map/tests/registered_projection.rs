@@ -607,6 +607,26 @@ fn wrapping_registered_bounds_respect_unwrapped_and_antimeridian() {
 fn north_direction_and_bearing_for_heading_follow_projection_and_camera() {
     use crate::camera::{NorthDirection, NorthOrientation, Pole, ViewportOptions};
 
+    #[derive(Debug)]
+    struct EmptyGround(WorldMapping);
+    impl crate::camera::Elevation for EmptyGround {
+        fn at(&self, _: LatLng) -> Option<f64> {
+            None
+        }
+        fn min_at(&self, _: LatLng) -> Option<f64> {
+            None
+        }
+        fn surface_at(&self, _: glam::DVec2) -> Option<f64> {
+            None
+        }
+        fn range(&self) -> Option<(f64, f64)> {
+            None
+        }
+        fn world(&self) -> WorldMapping {
+            self.0.clone()
+        }
+    }
+
     let run_loop = Queue::<()>::new();
     let mut map = map(
         512,
@@ -709,25 +729,6 @@ fn north_direction_and_bearing_for_heading_follow_projection_and_camera() {
     assert_eq!(NorthDirection::Unavailable, disc.north_direction_at(&ll(70.0, 70.0)));
     assert_eq!(None, disc.bearing_for_heading_at(&ll(70.0, 70.0), 0.0));
 
-    #[derive(Debug)]
-    struct EmptyGround(WorldMapping);
-    impl crate::camera::Elevation for EmptyGround {
-        fn at(&self, _: LatLng) -> Option<f64> {
-            None
-        }
-        fn min_at(&self, _: LatLng) -> Option<f64> {
-            None
-        }
-        fn surface_at(&self, _: glam::DVec2) -> Option<f64> {
-            None
-        }
-        fn range(&self) -> Option<(f64, f64)> {
-            None
-        }
-        fn world(&self) -> WorldMapping {
-            self.0.clone()
-        }
-    }
     let disc_world = map.transform_state().view().world().clone();
     let disc_with_ground = disc.with_ground(Some(std::sync::Arc::new(EmptyGround(disc_world))));
     assert_eq!(
