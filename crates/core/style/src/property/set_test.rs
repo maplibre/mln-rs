@@ -5,6 +5,7 @@ use crate::collections::VecSet;
 use crate::conversion::{Converter, Convertible, Error};
 use crate::expression::{Functions, GlobalStateMap, Image, ValueConverter, dsl};
 use crate::feature::Value;
+use crate::interpolate::NO_NUMBER;
 use crate::light::LightProperties;
 use crate::property::convert::{ParseOptions, convert_property_value};
 use crate::property::evaluation::ZoomHistory;
@@ -62,6 +63,36 @@ fn a_constant_transitions_after_its_delay_easing_in_and_out() {
         let mut property = from_zero_to_one(options);
         assert_eq!(evaluate(&mut property, ms(elapsed)), value, "{options:?} after {elapsed} ms");
     }
+}
+
+/// A value set in place of none, for a property whose default is no value,
+/// shows at once, and a value set after it eases from it: before and after
+/// the first transition would have ended. Unsetting it shows none at once.
+#[test]
+fn a_transition_from_or_to_no_value_has_nothing_to_ease() {
+    let options = PropertyTransition { duration: Some(ms(300)), ..PropertyTransition::default() };
+    let at = |property: &mut TransitioningValue<PropertyValue<f32>>, elapsed: u64| {
+        *property.evaluate(Evaluated::plain, &parameters(ms(elapsed), None), NO_NUMBER).uniform()
+    };
+    let unset = TransitioningValue::<PropertyValue<f32>>::default();
+    let ten = TransitioningValue::with_prior(PropertyValue::Constant(10.0), unset, &options, None, Some(start()));
+    assert_eq!(at(&mut ten.clone(), 150), 10.0);
+
+    // Set again halfway through the first transition.
+    let mut twenty = TransitioningValue::with_prior(
+        PropertyValue::Constant(20.0),
+        ten.clone(),
+        &options,
+        None,
+        Some(start() + ms(150)),
+    );
+    assert_eq!(at(&mut twenty, 150), 10.0);
+    assert_eq!(at(&mut twenty, 300), 15.0);
+    assert_eq!(at(&mut twenty, 450), 20.0);
+
+    let mut unset_again =
+        TransitioningValue::with_prior(PropertyValue::Undefined, ten, &options, None, Some(start() + ms(300)));
+    assert_eq!(at(&mut unset_again, 450), NO_NUMBER);
 }
 
 /// Evaluating past its end drops the transition.

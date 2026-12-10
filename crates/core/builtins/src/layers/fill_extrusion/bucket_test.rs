@@ -7,8 +7,9 @@ use mln_style::property::evaluated::Evaluated;
 use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
+use mln_style::types::FillExtrusionRoofShapeType::{self, Dome, Flat};
 
-use super::{FillExtrusionBucket, shared_wall_normals};
+use super::{FillExtrusionBucket, RoofStyle, shared_wall_normals};
 use crate::layers::fill_extrusion::rings::is_boundary_edge;
 use crate::layers::segments::MAX_SEGMENT_VERTICES;
 use crate::layers::subdivision::subdivide_polygon;
@@ -37,7 +38,12 @@ fn a_polygon_rounded_off_the_tile_adds_nothing() {
         ..Default::default()
     };
     let mut bucket = FillExtrusionBucket::new(layout, LayerBinders::default(), SubdivisionGranularitySetting::none());
-    bucket.add_geometry(&triangle, &CanonicalTileID::new(16, 32768, 32768), &mut Tessellator::default());
+    bucket.add_geometry(
+        &triangle,
+        &CanonicalTileID::new(16, 32768, 32768),
+        &RoofStyle::FLAT,
+        &mut Tessellator::default(),
+    );
     assert!(!bucket.has_data());
 }
 
@@ -50,7 +56,7 @@ fn extrude_on_the_globe(polygon: &GeometryCollection, tile: &CanonicalTileID) ->
         LayerBinders::default(),
         SubdivisionGranularitySetting::globe(),
     );
-    bucket.add_geometry(polygon, tile, &mut Tessellator::default());
+    bucket.add_geometry(polygon, tile, &RoofStyle::FLAT, &mut Tessellator::default());
     let mut segments_end = 0;
     let triangles = bucket.triangles.data();
     for segment in &bucket.triangle_segments {
@@ -142,7 +148,7 @@ fn small_roofs_on_the_globe_share_a_segment() {
     let mut tessellator = Tessellator::default();
     for i in 0..400 {
         let (x, y) = ((i % 20) * 200, (i / 20) * 200);
-        bucket.add_geometry(&square(x, y, x + 150, y + 150), &tile, &mut tessellator);
+        bucket.add_geometry(&square(x, y, x + 150, y + 150), &tile, &RoofStyle::FLAT, &mut tessellator);
     }
     assert!(bucket.vertices.len() <= MAX_SEGMENT_VERTICES);
     assert_eq!(1, bucket.triangle_segments.len());
@@ -205,4 +211,46 @@ fn a_buckets_elevation_is_its_tallest_extrusions_height(#[case] height: serde_js
     let layout = TileLayout::new(&registry, &style, "source", |_| true, (0, 0, 0), &data, |_| None).expect("a layout");
     let laid_out = layout.run(data).expect("the layout's buckets");
     assert_eq!(laid_out.bucket::<FillExtrusionBucket>("extrusion").unwrap().max_elevation(), expected);
+}
+
+/// A bucket of the polygons `polygons`, each under a roof of `shape`.
+fn roofed(polygons: &[GeometryCollection], shape: FillExtrusionRoofShapeType) -> FillExtrusionBucket {
+    let mut bucket = FillExtrusionBucket::new(
+        FillExtrusionLayoutProperties::<PossiblyEvaluated>::default(),
+        LayerBinders::default(),
+        SubdivisionGranularitySetting::none(),
+    );
+    let (tile, mut tessellator) = (CanonicalTileID::new(14, 4824, 6156), Tessellator::default());
+    for polygon in polygons {
+        bucket.add_geometry(polygon, &tile, &RoofStyle { shape, ..RoofStyle::FLAT }, &mut tessellator);
+    }
+    bucket
+}
+
+// The draws of a bucket whose roofs are all flat read no roof vertices: it
+// is the bucket of a layer without roof shapes.
+#[test]
+fn a_bucket_of_flat_roofs_has_no_roof_vertices() {
+    let bucket = roofed(&[square(0, 0, 150, 150), square(200, 0, 350, 150)], Flat);
+    assert!(bucket.has_data());
+    assert!(!bucket.has_pitched_roofs());
+    assert!(bucket.roofs.is_empty());
+}
+
+// A roof with more vertices than a segment's indexes address is flat rather
+// than spread over several segments.
+#[test]
+fn a_roof_too_large_for_a_segment_is_flat() {
+    // A dome over a ring of 4,500 vertices rises in steps of as many each.
+    let ring: GeometryCoordinates = (0..4500)
+        .map(|i| {
+            let angle = std::f64::consts::TAU * f64::from(i) / 4500.0;
+            Point::new((4096.0 + 4000.0 * angle.cos()) as i16, (4096.0 + 4000.0 * angle.sin()) as i16)
+        })
+        .collect();
+    let mut ring = ring;
+    ring.push(ring[0]);
+    let bucket = roofed(&[GeometryCollection::from(vec![ring])], Dome);
+    assert!(bucket.has_data());
+    assert!(!bucket.has_pitched_roofs());
 }

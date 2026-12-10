@@ -102,7 +102,6 @@ enum_converters!(
     AlignmentType,
     CirclePitchScaleType,
     HillshadeIlluminationAnchorType,
-    FillExtrusionRoofShapeType,
     HillshadeMethodType,
     IconOverlapType,
     IconTextFitType,
@@ -122,6 +121,18 @@ enum_converters!(
     TranslateAnchorType,
     VisibilityType,
 );
+
+/// A roof shape that isn't one of the spec's is a flat roof, so that a style
+/// with a shape of a later spec still draws.
+impl Converter for FillExtrusionRoofShapeType {
+    fn convert(value: &Convertible<'_>, error: &mut Error) -> Option<FillExtrusionRoofShapeType> {
+        let Some(string) = value.to_string() else {
+            error.message = "value must be a string".to_owned();
+            return None;
+        };
+        Some(string.parse().unwrap_or(FillExtrusionRoofShapeType::Flat))
+    }
+}
 
 impl Converter for Vec<SymbolAnchorType> {
     fn convert(value: &Convertible<'_>, error: &mut Error) -> Option<Self> {

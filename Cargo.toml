@@ -50,7 +50,6 @@ categories = ["graphics", "science::geo"]
 
 [workspace.dependencies]
 # In-repo libraries. The exact version keeps a release's packages together.
-mln_building = { package = "mln-rs-building", path = "crates/plugins/building", version = "=0.0.25" }
 mln_builtins = { package = "mln-rs-builtins", path = "crates/core/builtins", version = "=0.0.25" }
 mln_camera_scale = { package = "mln-rs-camera-scale", path = "crates/plugins/camera-scale", version = "=0.0.25" }
 mln_color_expressions = { package = "mln-rs-color-expressions", path = "crates/plugins/color-expressions", version = "=0.0.25" }
@@ -140,8 +139,8 @@ memmap2 = { version = "0.9.12" }
 # Polygon triangulation (mln_builtins's fills and fill extrusions): earcut, the
 # triangulation GL JS uses.
 earcut = { version = "0.4.5" }
-# Straight skeletons of polygons with holes (mln_building's hipped and mansard
-# roofs, and inscribed-circle centers for radial roofs).
+# Straight skeletons of polygons with holes (mln_builtins's hipped and mansard
+# fill-extrusion roofs).
 geo-straight-skeleton = { version = "0.1.1" }
 # MLT decoding: the Rust implementation of the MapLibre Tile spec.
 mlt-core = { version = "0.26.0", default-features = false, features = [

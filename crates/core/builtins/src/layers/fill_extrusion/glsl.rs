@@ -29,6 +29,82 @@ vec2 wall_normal(highp uint bits, vec2 own) {
     };
 }
 
+/// `roof_height`, how high the extrusion's roof is, and `roof_pitch_height`,
+/// how high it is at its shape's pitch, which a negative height stands for:
+/// of a variant with roofs that aren't flat. No roof is higher than its
+/// extrusion, and a flat one, which has no pitch height, has no height.
+macro_rules! roof_height {
+    () => {
+        r"
+#if defined(HAS_UNIFORM_u_roof_height)
+    highp float roof_height = props.roof_height;
+#else
+    // The feature's heights at the zooms its height is mixed from: it has
+    // none where either is negative.
+    highp float roof_height_t = MLN_ELEM(drawableVector).roof_height_t;
+    highp float roof_height_low = roof_height_t >= 1.0 ? a_roof_height.y : a_roof_height.x;
+    highp float roof_height_high = roof_height_t <= 0.0 ? a_roof_height.x : a_roof_height.y;
+    highp float roof_height =
+        min(roof_height_low, roof_height_high) < 0.0 ? -1.0 : mix(roof_height_low, roof_height_high, roof_height_t);
+#endif
+    highp float roof_pitch_height = float(a_roof.y) / 16.0;
+    roof_height = min(roof_height < 0.0 ? roof_pitch_height : roof_height, roof_pitch_height == 0.0 ? 0.0 : max(height - base, 0.0));
+"
+    };
+}
+
+/// A roof vertex's `top`, how high it is, and `normal`, which way its
+/// surface faces: at the extrusion's height and up, or on a roof that isn't
+/// flat, as far down from there as the vertex is from the roof's top, on a
+/// surface with the vertex's slope. The normal leans the way the roof rises,
+/// into the extrusion, as the walls' normals point: the light's x and y
+/// point away from the light.
+macro_rules! roof_surface {
+    () => {
+        concat!(
+            r"
+    highp float top = height;
+    vec3 normal = vec3(0.0, 0.0, 1.0);
+#ifdef PITCHED_ROOFS
+",
+            roof_height!(),
+            r"
+    top -= roof_height * (1.0 - float(a_roof.x) / 65535.0);
+    normal = normalize(vec3((vec2(a_roof.zw) - 32768.0) * (roof_height / (1024.0 * max(roof_pitch_height, 0.0625))), 1.0));
+#endif
+"
+        )
+    };
+}
+
+/// `top`, how high the wall's top is at the vertex's end of it, which
+/// `pos_xy.x` picks: the extrusion's height, or under a roof that isn't
+/// flat, where the roof is over the outline vertex there.
+macro_rules! wall_top {
+    () => {
+        concat!(
+            r"
+    highp float top = height;
+#ifdef PITCHED_ROOFS
+",
+            roof_height!(),
+            r"
+    top -= roof_height * (1.0 - float(pos_xy.x == 0.0 ? a_roof.x : a_roof.z) / 65535.0);
+#endif
+"
+        )
+    };
+}
+
+/// [`wall_top`] of the walls that draw only under flat roofs.
+macro_rules! flat_wall_top {
+    () => {
+        r"
+    highp float top = height;
+"
+    };
+}
+
 /// `light_at`, the light on a surface at a point of the tile.
 macro_rules! light_at {
     () => {
@@ -194,7 +270,8 @@ void set_plain_color(vec4 color, vec3 normal, vec2 light, float opacity, float e
 
 /// The plain roofs' and walls' fragment stage. The variants that color by
 /// elevation read the color at the fragment's height above the ground from
-/// its extrusion's run of colors ([`super::elevation`]) and light it.
+/// its extrusion's run of colors ([`super::elevation`]) and light it, but
+/// for a roof with a color of its own.
 const PLAIN_FRAGMENT: &str = concat!(
     r"
 MLN_LOC(0) in vec4 v_color;
@@ -242,7 +319,11 @@ highp vec4 elevation_color(highp float elevation, highp vec3 run) {
     r"
 void main() {
 #ifdef ELEVATION_COLOR
-    highp vec4 color = shade(elevation_color(v_elevation, v_run), v_light.xy, v_light.z);
+    // A roof with a color of its own, which its vertices lit.
+    highp vec4 color = v_color;
+    if (color.a <= 0.0) {
+        color = shade(elevation_color(v_elevation, v_run), v_light.xy, v_light.z);
+    }
 #else
     highp vec4 color = v_color;
 #endif
@@ -282,6 +363,7 @@ void main() {
     }
 #endif
 
+    // The walls' color, which a roof without one of its own has.
 #if defined(ELEVATION_COLOR)
     highp vec4 color = a_color;
 #elif defined(HAS_UNIFORM_u_color)
@@ -289,22 +371,42 @@ void main() {
 #else
     highp vec4 color = unpack_mix_color(a_color, MLN_ELEM(drawableVector).color_t);
 #endif
-
-    vec3 normal = vec3(0.0, 0.0, 1.0);
+    // The roof's color: the layer's, or the feature's. It has one unless
+    // the values the color is of are negative.
+#if defined(HAS_UNIFORM_u_roof_color)
+    bool roofed = props.roof_color.x >= 0.0;
+    highp vec4 roof_color = props.roof_color;
+#else
+    highp float roof_color_t = MLN_ELEM(drawableVector).roof_color_t;
+    bool roofed = (roof_color_t >= 1.0 || a_roof_color.x >= 0.0) && (roof_color_t <= 0.0 || a_roof_color.z >= 0.0);
+    highp vec4 roof_color = unpack_mix_color(a_roof_color, roof_color_t);
+#endif
+#if !defined(ELEVATION_COLOR)
+    if (roofed) {
+        color = roof_color;
+    }
+#endif
+",
+        roof_surface!(),
+        r"
     float t = 1.0;
     // Over terrain, the extrusion stands on the ground under its polygon's
-    // centroid, its base 10 m lower where it is at the ground, so that it
-    // meets a slope.
+    // centroid.
 #ifdef TERRAIN
     float ele = a_ground_height;
-    float z = t > 0.0 ? height + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);
 #else
     float ele = 0.0;
-    float z = t > 0.0 ? height : base;
 #endif
+    float z = top + ele;
     gl_Position = projectTileFor3D(vec2(a_pos), z);
 
-    set_plain_color(color, normal, light_of(normal, light_at(vec2(a_pos)), t, base, height), opacity, z - ele, MLN_ELEM(drawableVector).color_t);
+    vec2 light = light_of(normal, light_at(vec2(a_pos)), t, base, height);
+    set_plain_color(color, normal, light, opacity, z - ele, MLN_ELEM(drawableVector).color_t);
+#if defined(ELEVATION_COLOR)
+    if (roofed) {
+        v_color = shade(roof_color, light, opacity);
+    }
+#endif
 }
 "
     ),
@@ -313,13 +415,15 @@ void main() {
 
 pub(crate) const FILL_EXTRUSION_ES: GlslEsSource = FILL_EXTRUSION.es(&GlslEsDeclarations::DEFAULT);
 
-/// The body of the fill extrusion walls' vertex stages, which reads its
+/// The body of the fill extrusion walls' vertex stages, with `$top`, the
+/// text that gives the wall's `top` ([`wall_top`]), which reads its
 /// wall's corner, outline vertices and paint values from `a_pos`,
 /// `a_outline_pos`, `a_decimals_ed`, `a_next_outline_pos`,
 /// `a_next_decimals_ed`, `a_color`, `a_base`, `a_height` and `a_opacity`.
 macro_rules! fill_extrusion_wall_main {
-    () => {
-        r"
+    ($top:expr) => {
+        concat!(
+            r"
 
     vec2 instancePos = vec2(a_outline_pos);
     vec2 instanceDecimalsEd = vec2(a_decimals_ed);
@@ -370,15 +474,18 @@ macro_rules! fill_extrusion_wall_main {
     vec2 pos_xy = vec2(a_pos);
     vec3 normal = vec3(pos_xy.x == 0.0 ? wall_normal(uint(a_decimals_ed.x), own) : wall_normal(uint(a_next_decimals_ed.x), own), 0.0);
     float t = pos_xy.y;
+",
+            $top,
+            r"
     // Over terrain, the extrusion stands on the ground under its polygon's
     // centroid, its base 10 m lower where it is at the ground, so that it
     // meets a slope.
 #ifdef TERRAIN
     float ele = a_ground_height;
-    float z = t > 0.0 ? height + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);
+    float z = t > 0.0 ? top + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);
 #else
     float ele = 0.0;
-    float z = t > 0.0 ? height : base;
+    float z = t > 0.0 ? top : base;
 #endif
 
     vec2 at = pos_xy.x == 0.0 ? p1 : p2;
@@ -386,6 +493,7 @@ macro_rules! fill_extrusion_wall_main {
 
     set_plain_color(color, normal, light_of(normal, light_at(at), t, base, height), opacity, z - ele, MLN_ELEM(drawableVector).color_t);
 "
+        )
     };
 }
 
@@ -396,7 +504,7 @@ pub(crate) const FILL_EXTRUSION_INSTANCED: GlslSource = GlslSource {
         r"
 void main() {
 ",
-        fill_extrusion_wall_main!(),
+        fill_extrusion_wall_main!(wall_top!()),
         r"}
 "
     ),
@@ -458,7 +566,7 @@ void main() {
     const vec2 a_opacity = vec2(wallPaint.words[opacity_at], wallPaint.words[opacity_at + 1u]);
 #endif
 ",
-        fill_extrusion_wall_main!(),
+        fill_extrusion_wall_main!(flat_wall_top!()),
         r"}
 "
     ),
@@ -570,19 +678,18 @@ void main() {
         return;
     }
 #endif
-
-    vec3 normal = vec3(0.0, 0.0, 1.0);
+",
+        roof_surface!(),
+        r"
     float t = 1.0;
     // Over terrain, the extrusion stands on the ground under its polygon's
-    // centroid, its base 10 m lower where it is at the ground, so that it
-    // meets a slope.
+    // centroid.
 #ifdef TERRAIN
     float ele = a_ground_height;
-    float z = t > 0.0 ? height + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);
 #else
     float ele = 0.0;
-    float z = t > 0.0 ? height : base;
 #endif
+    float z = top + ele;
     gl_Position = projectTileFor3D(vec2(a_pos), z);
 
 #if defined(HAS_UNIFORM_u_pattern_from)
@@ -713,15 +820,18 @@ void main() {
     vec3 normal = vec3(pos_xy.x == 0.0 ? wall_normal(uint(a_decimals_ed.x), own) : wall_normal(uint(a_next_decimals_ed.x), own), 0.0);
     float edgedistance = pos_xy.x == 0.0 ? nextInstanceDecimalsEd.y : instanceDecimalsEd.y;
     float t = pos_xy.y;
+",
+        wall_top!(),
+        r"
     // Over terrain, the extrusion stands on the ground under its polygon's
     // centroid, its base 10 m lower where it is at the ground, so that it
     // meets a slope.
 #ifdef TERRAIN
     float ele = a_ground_height;
-    float z = t > 0.0 ? height + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);
+    float z = t > 0.0 ? top + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);
 #else
     float ele = 0.0;
-    float z = t > 0.0 ? height : base;
+    float z = t > 0.0 ? top : base;
 #endif
 
     vec2 at = pos_xy.x == 0.0 ? p1 : p2;

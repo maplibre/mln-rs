@@ -337,6 +337,12 @@ fn channel_255(c: f32) -> f64 {
 }
 
 impl Color {
+    /// The default of a color property that has no color until a style gives
+    /// it one, where another color stands in for it, as the walls' does for
+    /// a roof's. No color a style gives is equal to it, and an expression
+    /// that gives a feature no color gives it this.
+    pub const NONE: Color = Color { r: f32::MIN, g: 0.0, b: 0.0, a: 0.0 };
+
     /// A straight extended-sRGB color with alpha in `0..=1`.
     #[must_use]
     pub const fn rgba(r: f32, g: f32, b: f32, a: f32) -> Self {

@@ -56,11 +56,27 @@ pub(crate) const GROUND_OCCLUSION: ProgramTexture =
 pub(crate) const ELEVATION_COLORS: ProgramTexture =
     ProgramTexture::texels("elevation_colors", Stages::Fragment).only_in(Variants::Defined(ELEVATION_COLOR_DEFINE));
 
+/// The define of the programs' variants that draw a bucket with roofs that
+/// aren't flat: they read where each vertex is on its roof.
+pub(crate) const PITCHED_ROOFS_DEFINE: &str = "PITCHED_ROOFS";
+
+const PITCHED_ROOFS: Variants = Variants::Defined(PITCHED_ROOFS_DEFINE);
+
+/// Where a vertex is on its roof ([`super::bucket::FillExtrusionRoofVertex`]);
+/// for a wall, its outline vertex.
+const FILL_EXTRUSION_ROOF: Attribute = Attribute::new("roof", UShort4).only_in(PITCHED_ROOFS);
+
+const FILL_EXTRUSION_ROOF_HEIGHT: Attribute = Attribute::new("roof_height", Float2).only_in(PITCHED_ROOFS);
+
 const FILL_EXTRUSION_DECIMALS_ED: Attribute = Attribute::new("decimals_ed", UShort2);
 
 const FILL_EXTRUSION_BASE: Attribute = Attribute::new("base", Float2);
 
 const FILL_EXTRUSION_COLOR: Attribute = Attribute::new("color", Float4);
+
+/// Each feature's roof color, which the roofs of a layer with one for each
+/// feature read besides `color`, the walls': a roof without one takes that.
+const FILL_EXTRUSION_ROOF_COLOR: Attribute = Attribute::new("roof_color", Float4);
 
 const FILL_EXTRUSION_HEIGHT: Attribute = Attribute::new("height", Float2);
 
@@ -81,7 +97,26 @@ const FILL_EXTRUSION_NEXT_OUTLINE_POS: Attribute = Attribute::new("next_outline_
 
 const FILL_EXTRUSION_NEXT_DECIMALS_ED: Attribute = Attribute::new("next_decimals_ed", UShort2);
 
-const FILL_EXTRUSION_PROPERTIES: &[Property] =
+const FILL_EXTRUSION_PROPERTIES: &[Property] = &[
+    Property::new("base"),
+    Property::new("color"),
+    Property::new("height"),
+    Property::new("opacity"),
+    Property::new("roof_height"),
+];
+
+/// The roofs' properties: the walls', and the roofs' color.
+const FILL_EXTRUSION_ROOF_PROPERTIES: &[Property] = &[
+    Property::new("base"),
+    Property::new("color"),
+    Property::new("height"),
+    Property::new("opacity"),
+    Property::new("roof_height"),
+    Property::new("roof_color"),
+];
+
+/// The properties of the pulled walls, which draw only under flat roofs.
+const FILL_EXTRUSION_PULLED_PROPERTIES: &[Property] =
     &[Property::new("base"), Property::new("color"), Property::new("height"), Property::new("opacity")];
 
 const FILL_EXTRUSION_PATTERN_PROPERTIES: &[Property] = &[
@@ -91,6 +126,7 @@ const FILL_EXTRUSION_PATTERN_PROPERTIES: &[Property] = &[
     Property::new("pattern_from"),
     Property::new("pattern_to"),
     Property::new("pattern_pixel_ratio"),
+    Property::new("roof_height"),
 ];
 
 pub static FILL_EXTRUSION: Program = Program {
@@ -107,10 +143,13 @@ pub static FILL_EXTRUSION: Program = Program {
         FILL_EXTRUSION_HEIGHT,
         FILL_EXTRUSION_OPACITY,
         GROUND_HEIGHT,
+        FILL_EXTRUSION_ROOF,
+        FILL_EXTRUSION_ROOF_HEIGHT,
+        FILL_EXTRUSION_ROOF_COLOR,
     ],
     instance_attributes: &[],
     textures: &[ELEVATION_COLORS],
-    properties: FILL_EXTRUSION_PROPERTIES,
+    properties: FILL_EXTRUSION_ROOF_PROPERTIES,
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_EXTRUSION)
         .msl(&msl::FILL_EXTRUSION)
@@ -136,6 +175,8 @@ pub static FILL_EXTRUSION_INSTANCED: Program = Program {
         FILL_EXTRUSION_NEXT_OUTLINE_POS,
         FILL_EXTRUSION_NEXT_DECIMALS_ED,
         GROUND_HEIGHT,
+        FILL_EXTRUSION_ROOF,
+        FILL_EXTRUSION_ROOF_HEIGHT,
     ],
     textures: &[ELEVATION_COLORS],
     properties: FILL_EXTRUSION_PROPERTIES,
@@ -166,6 +207,8 @@ pub static FILL_EXTRUSION_WALL: Program = Program {
         FILL_EXTRUSION_NEXT_OUTLINE_POS,
         FILL_EXTRUSION_NEXT_DECIMALS_ED,
         GROUND_HEIGHT,
+        FILL_EXTRUSION_ROOF,
+        FILL_EXTRUSION_ROOF_HEIGHT,
     ],
     instance_attributes: &[],
     textures: &[ELEVATION_COLORS],
@@ -181,7 +224,8 @@ pub static FILL_EXTRUSION_WALL: Program = Program {
 
 /// The walls of [`FILL_EXTRUSION_INSTANCED`] as quads without vertex
 /// attributes: a vertex reads its wall's outline vertices and paint values
-/// from storage buffers, by its index.
+/// from storage buffers, by its index. Only under flat roofs: a program has
+/// no slot left for the roofs' vertices.
 pub static FILL_EXTRUSION_PULLED: Program = Program {
     name: "FillExtrusionPulledShader",
     buffers: &[
@@ -197,7 +241,7 @@ pub static FILL_EXTRUSION_PULLED: Program = Program {
     attributes: &[],
     instance_attributes: &[],
     textures: &[ELEVATION_COLORS],
-    properties: FILL_EXTRUSION_PROPERTIES,
+    properties: FILL_EXTRUSION_PULLED_PROPERTIES,
     // No GL ES, whose vertex stages read no storage buffers.
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_EXTRUSION_PULLED)
@@ -222,6 +266,8 @@ pub static FILL_EXTRUSION_PATTERN: Program = Program {
         FILL_EXTRUSION_PATTERN_TO,
         FILL_EXTRUSION_PATTERN_PIXEL_RATIO,
         GROUND_HEIGHT,
+        FILL_EXTRUSION_ROOF,
+        FILL_EXTRUSION_ROOF_HEIGHT,
     ],
     instance_attributes: &[],
     textures: &[IMAGE],
@@ -253,6 +299,8 @@ pub static FILL_EXTRUSION_PATTERN_INSTANCED: Program = Program {
         FILL_EXTRUSION_NEXT_OUTLINE_POS,
         FILL_EXTRUSION_NEXT_DECIMALS_ED,
         GROUND_HEIGHT,
+        FILL_EXTRUSION_ROOF,
+        FILL_EXTRUSION_ROOF_HEIGHT,
     ],
     textures: &[IMAGE],
     properties: FILL_EXTRUSION_PATTERN_PROPERTIES,
@@ -284,6 +332,8 @@ pub static FILL_EXTRUSION_PATTERN_WALL: Program = Program {
         FILL_EXTRUSION_NEXT_OUTLINE_POS,
         FILL_EXTRUSION_NEXT_DECIMALS_ED,
         GROUND_HEIGHT,
+        FILL_EXTRUSION_ROOF,
+        FILL_EXTRUSION_ROOF_HEIGHT,
     ],
     instance_attributes: &[],
     textures: &[IMAGE],

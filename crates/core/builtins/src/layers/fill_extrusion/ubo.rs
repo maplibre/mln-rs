@@ -16,8 +16,8 @@ uniform_block! {
         pub height_t: f32,
         pub color_t: f32,
         pub opacity_t: f32,
-        pub pattern_from_t: f32,
-        pub pattern_to_t: f32,
+        pub roof_height_t: f32,
+        pub roof_color_t: f32,
         /// Where `FillExtrusionPulledShader` finds a vertex's paint values in
         /// the buffer it reads them from, in words, six bits each from the
         /// lowest: how many a vertex takes, then the offset in them of its
@@ -46,9 +46,12 @@ uniform_block! {
 
 uniform_block! {
     /// Evaluated properties that do not depend on the tile. `color`
-    /// is the premultiplied color as r, g, b, a floats. `opacity` is what
-    /// the draws multiply their color by, besides each extrusion's own
-    /// opacity where it has one. `light_position` is the light in the map's
+    /// is the premultiplied color as r, g, b, a floats, and `roof_color` that
+    /// of the roofs, negative where the layer has no one roof color.
+    /// `roof_height` is negative for roofs as high as their shape's pitch
+    /// makes them, which their vertices hold. `opacity` is what the
+    /// draws multiply their color by, besides each extrusion's own opacity
+    /// where it has one. `light_position` is the light in the map's
     /// frame, x east, y south and z up, and `globe_light_position` the same
     /// light in the unit sphere's frame, turned from the frame of the
     /// sphere's surface at the map's center. The variants that darken the
@@ -70,6 +73,7 @@ uniform_block! {
         pub to_scale: f32,
         pub wall_occlusion_radius: f32,
         pub globe_light_position: [f32; 3],
-        pub pad3: f32,
+        pub roof_height: f32,
+        pub roof_color: [f32; 4],
     }
 }

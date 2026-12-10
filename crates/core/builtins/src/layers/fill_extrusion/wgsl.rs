@@ -13,7 +13,12 @@
 //! The pulled walls draw four vertices a wall without vertex attributes. A
 //! vertex's index picks its wall and its corner of the quad, and the wall's
 //! outline vertex, the next one and its paint values come from the buffers
-//! that hold them for the roofs, bound as storage buffers.
+//! that hold them for the roofs, bound as storage buffers. They draw only
+//! under flat roofs.
+//!
+//! The variants of a bucket with roofs that aren't flat (`PITCHED_ROOFS`)
+//! read where each vertex is on its roof (`roof`): a roof's vertices are
+//! that far below the extrusion's height, and the walls' tops meet them.
 //!
 //! The variants that darken the walls near the ground (`WALL_OCCLUSION`)
 //! pass each fragment its surface's height above the ground, which its color
@@ -129,7 +134,8 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 /// The plain roofs' and walls' fragment stage. The variants that color by
 /// elevation read the color at the fragment's height above the ground from
 /// its extrusion's run of colors ([`super::elevation`]), whose steps are a
-/// quarter of a meter apart, and light it.
+/// quarter of a meter apart, and light it, but for a roof with a color of
+/// its own.
 const FILL_EXTRUSION_FRAGMENT: &str = concat!(
     r"
 struct FragmentInput {
@@ -183,7 +189,11 @@ fn elevation_color(elevation: f32, run: vec3<f32>) -> vec4<f32> {
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #ifdef ELEVATION_COLOR
-    let color = shade(elevation_color(in.elevation, in.run), in.light.xy, in.light.z);
+    // A roof with a color of its own, which its vertices lit.
+    var color = in.color;
+    if (color.a <= 0.0) {
+        color = shade(elevation_color(in.elevation, in.run), in.light.xy, in.light.z);
+    }
 #else
     let color = in.color;
 #endif
@@ -402,6 +412,85 @@ macro_rules! base_and_height {
     };
 }
 
+/// `roofHeight`, how high the extrusion's roof is, and `roofPitchHeight`, how
+/// high it is at its shape's pitch, which a negative `roof_height` stands
+/// for: of a variant with roofs that aren't flat. No roof is higher than its
+/// extrusion, and a flat one, which has no pitch height, has no height.
+macro_rules! roof_height {
+    () => {
+        r#"
+#ifndef HAS_UNIFORM_u_roof_height
+    // The feature's heights at the zooms its height is mixed from: it has
+    // none where either is negative.
+    let roofHeightLow = select(in.roof_height.x, in.roof_height.y, drawable.roof_height_t >= 1.0);
+    let roofHeightHigh = select(in.roof_height.y, in.roof_height.x, drawable.roof_height_t <= 0.0);
+    let roofHeightValue = select(mix(roofHeightLow, roofHeightHigh, drawable.roof_height_t), -1.0,
+                                 min(roofHeightLow, roofHeightHigh) < 0.0);
+#else
+    let roofHeightValue = props.roof_height;
+#endif
+    let roofPitchHeight = f32(in.roof.y) / 16.0;
+    let roofHeight = min(select(roofHeightValue, roofPitchHeight, roofHeightValue < 0.0),
+                         select(max(heightValue - baseValue, 0.0), 0.0, in.roof.y == 0u));
+"#
+    };
+}
+
+/// A roof vertex's `topValue`, how high it is, and `normal`, which way its
+/// surface faces: at the extrusion's height and up, or on a roof that isn't
+/// flat, as far down from there as the vertex is from the roof's top, on a
+/// surface with the vertex's slope. The normal leans the way the roof rises,
+/// into the extrusion, as the walls' normals point: the light's x and y
+/// point away from the light.
+macro_rules! roof_surface {
+    () => {
+        concat!(
+            r#"
+#ifdef PITCHED_ROOFS
+"#,
+            roof_height!(),
+            r#"
+    let topValue = heightValue - roofHeight * (1.0 - f32(in.roof.x) / 65535.0);
+    let roofSlope = (vec2<f32>(in.roof.zw) - 32768.0) * (roofHeight / (1024.0 * max(roofPitchHeight, 0.0625)));
+    let normal = normalize(vec3<f32>(roofSlope, 1.0));
+#else
+    let topValue = heightValue;
+    let normal = vec3<f32>(0.0, 0.0, 1.0);
+#endif
+"#
+        )
+    };
+}
+
+/// `topValue`, how high the wall's top is at the vertex's end of it: the
+/// extrusion's height, or under a roof that isn't flat, where the roof is
+/// over the outline vertex there.
+macro_rules! wall_top {
+    () => {
+        concat!(
+            r#"
+#ifdef PITCHED_ROOFS
+"#,
+            roof_height!(),
+            r#"
+    let topValue = heightValue - roofHeight * (1.0 - f32(select(in.roof.z, in.roof.x, in.pos.x == 0)) / 65535.0);
+#else
+    let topValue = heightValue;
+#endif
+"#
+        )
+    };
+}
+
+/// [`wall_top`] of the walls that draw only under flat roofs.
+macro_rules! flat_wall_top {
+    () => {
+        r#"
+    let topValue = heightValue;
+"#
+    };
+}
+
 /// `opacity`, the extrusion's opacity times the props', of the attributes or
 /// the props. Returns `out` for an extrusion at 0, which draws nothing, so
 /// that it hides nothing behind it.
@@ -420,22 +509,22 @@ macro_rules! opacity {
     };
 }
 
-/// The heights the extrusion's base and roof stand at, `baseZ` and
-/// `heightZ`, above `ele`: over terrain, raised by `in.ground_height`, the
-/// ground's under its polygon's centroid, and its base 10 m lower where it is
-/// at the ground, so that it meets a slope; else `baseValue` and
-/// `heightValue`.
+/// The heights the extrusion's base and the vertex's top stand at, `baseZ`
+/// and `heightZ`, above `ele`: over terrain, raised by `in.ground_height`,
+/// the ground's under its polygon's centroid, and its base 10 m lower where
+/// it is at the ground, so that it meets a slope; else `baseValue` and
+/// `topValue`.
 macro_rules! stand {
     () => {
         r#"
 #ifdef TERRAIN
     let ele = in.ground_height;
     let baseZ = baseValue + ele - select(10.0, 0.0, baseValue > 0.0);
-    let heightZ = heightValue + ele;
+    let heightZ = topValue + ele;
 #else
     let ele = 0.0;
     let baseZ = baseValue;
-    let heightZ = heightValue;
+    let heightZ = topValue;
 #endif
 "#
     };
@@ -527,21 +616,43 @@ fn main(in: VertexInput) -> VertexOutput {
 "#,
         base_and_height!(),
         opacity!(),
+        roof_surface!(),
         stand!(),
         r#"
     out.position = projectTileFor3D(vec2<f32>(in.pos), heightZ, projectionVector[globalIndex.value]);
 
+    // The walls' color, which a roof without one of its own has.
 #ifdef ELEVATION_COLOR
-    let color = in.color;
+    var color = in.color;
 #else
 #ifndef HAS_UNIFORM_u_color
-    let color = unpack_mix_color(in.color, drawable.color_t);
+    var color = unpack_mix_color(in.color, drawable.color_t);
 #else
-    let color = props.color;
+    var color = props.color;
 #endif
+#endif
+    // The roof's color: the layer's, or the feature's. It has one unless
+    // the values the color is of are negative.
+#ifdef HAS_UNIFORM_u_roof_color
+    let roofed = props.roof_color.x >= 0.0;
+    let roofColor = props.roof_color;
+#else
+    let roofed = (drawable.roof_color_t >= 1.0 || in.roof_color.x >= 0.0)
+        && (drawable.roof_color_t <= 0.0 || in.roof_color.z >= 0.0);
+    let roofColor = unpack_mix_color(in.roof_color, drawable.roof_color_t);
+#endif
+#ifndef ELEVATION_COLOR
+    if (roofed) {
+        color = roofColor;
+    }
 #endif
     let light = light_at(vec2<f32>(in.pos), projectionVector[globalIndex.value]);
-    set_color(&out, color, vec3<f32>(0.0, 0.0, 1.0), light, 1.0, baseValue, heightValue, opacity, heightValue, drawable.color_t);
+    set_color(&out, color, normal, light, 1.0, baseValue, heightValue, opacity, topValue, drawable.color_t);
+#ifdef ELEVATION_COLOR
+    if (roofed) {
+        out.color = shade(roofColor, light_of(normal, light, 1.0, baseValue, heightValue), opacity);
+    }
+#endif
     return out;
 }
 "#
@@ -565,6 +676,7 @@ fn main(in: VertexInput) -> VertexOutput {
 "#,
         base_and_height!(),
         opacity!(),
+        wall_top!(),
         stand!(),
         wall!(),
         r#"
@@ -671,6 +783,7 @@ fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) insta
 "#,
         base_and_height!(),
         opacity!(),
+        flat_wall_top!(),
         stand!(),
         wall!(),
         r#"
@@ -710,14 +823,15 @@ fn main(in: VertexInput) -> VertexOutput {
         base_and_height!(),
         opacity!(),
         patterns!(),
+        roof_surface!(),
         stand!(),
         r#"
     out.position = projectTileFor3D(vec2<f32>(in.pos), heightZ, projectionVector[globalIndex.value]);
 
     let light = light_at(vec2<f32>(in.pos), projectionVector[globalIndex.value]);
-    out.lighting = lighting_of(vec3<f32>(0.0, 0.0, 1.0), light, 1.0, baseValue, heightValue, opacity);
+    out.lighting = lighting_of(normal, light, 1.0, baseValue, heightValue, opacity);
 #ifdef WALL_OCCLUSION
-    out.wall_height = wall_height(vec3<f32>(0.0, 0.0, 1.0), heightZ - ele);
+    out.wall_height = wall_height(normal, heightZ - ele);
 #endif
     set_pattern(&out, drawable, patternFrom, patternTo, patternPixelRatios, vec2<f32>(in.pos));
     return out;
@@ -745,6 +859,7 @@ fn main(in: VertexInput) -> VertexOutput {
         base_and_height!(),
         opacity!(),
         patterns!(),
+        wall_top!(),
         stand!(),
         wall!(),
         r#"

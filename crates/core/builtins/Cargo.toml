@@ -30,6 +30,7 @@ bytemuck = { workspace = true, features = ["extern_crate_alloc"] }
 earcut.workspace = true
 etagere.workspace = true
 geo-index.workspace = true
+geo-straight-skeleton.workspace = true
 geo-types.workspace = true
 geojson.workspace = true
 glam.workspace = true

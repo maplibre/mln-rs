@@ -136,7 +136,14 @@ impl BinderValue for Color {
     /// another.
     ///
     /// Also note that colors come in as floats 0..1, so we scale by 255.
+    ///
+    /// The values of no color ([`Color::NONE`]) are negative, as no color's
+    /// are, for a layer whose shader colors a feature without one another
+    /// way.
     fn attribute_value(&self) -> [f32; 2] {
+        if *self == Color::NONE {
+            return [-1.0; 2];
+        }
         let [r, g, b, a] = self.to_premultiplied();
         [f32::from(pack_uint8_pair(255.0 * r, 255.0 * g)), f32::from(pack_uint8_pair(255.0 * b, 255.0 * a))]
     }

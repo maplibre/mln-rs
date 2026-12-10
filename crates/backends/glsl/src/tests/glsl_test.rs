@@ -476,8 +476,11 @@ fn vertex_inputs_are_the_programs_attributes() {
         let locations: BTreeSet<u32> = program.locations().map(|(location, ..)| location as u32).collect();
         assert_eq!(locations.len(), program.locations().count(), "{}: attribute locations repeat", program.name);
         for variant in variants(program, projection_variants(program), true) {
-            let unread =
-                |attribute: &Attribute| attribute.variants == Variants::Standing && !variant.projection.stands();
+            let unread = |attribute: &Attribute| match attribute.variants {
+                Variants::Standing => !variant.projection.stands(),
+                Variants::Defined(define) => !variant.defines.lines().any(|line| line == format!("#define {define}")),
+                Variants::All | Variants::PerVertex => false,
+            };
             let table: BTreeMap<u32, &Attribute> = program
                 .locations()
                 .filter(|&(_, _, attribute)| !unread(attribute))

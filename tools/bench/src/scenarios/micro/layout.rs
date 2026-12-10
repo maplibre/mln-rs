@@ -70,6 +70,12 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         run: fill_extrusion_dense,
     },
     Scenario {
+        name: "micro/layout/fill-extrusion/roofs",
+        kind: Kind::Micro,
+        question: "What does laying out a dense tile's extruded buildings under roofs of every shape cost?",
+        run: fill_extrusion_roofs,
+    },
+    Scenario {
         name: "micro/layout/symbol/sparse",
         kind: Kind::Micro,
         question: "What does laying out a sparse tile's labels and icons cost?",
@@ -149,6 +155,14 @@ fn fill_extrusion_sparse(bench: &mut Bench) {
 /// [`fill_extrusion_sparse`] for the dense tile.
 fn fill_extrusion_dense(bench: &mut Bench) {
     lay_out(bench, "fill-extrusion", DENSE);
+}
+
+/// The dense street tile's buildings laid out by a fill-extrusion layer
+/// that gives each a roof ([`roofed_buildings`]): the roofs' meshes, and
+/// the walls that rise to them, where [`fill_extrusion_dense`] lays out
+/// flat ones.
+fn fill_extrusion_roofs(bench: &mut Bench) {
+    run_layout(bench, roofed_buildings, |_| true, DENSE);
 }
 
 /// The sparse street tile laid out by Liberty's 25 symbol layers: the
@@ -237,6 +251,29 @@ fn ranked_pois(fixtures: &Fixtures) -> Style {
         },
     ]);
     with_sprite(fixtures, Style::from_json(&registry(), &style.to_string()).expect("the style parses"))
+}
+
+/// Liberty's sources with one layer, its buildings extruded as Liberty
+/// extrudes them, under roofs of the ten shapes that aren't flat: each
+/// building's by its height in whole meters, which spreads the shapes over
+/// a tile's buildings, since the tiles don't say what roofs they have.
+fn roofed_buildings(fixtures: &Fixtures) -> Style {
+    let mut style = fixtures.style_value(Tiles::Street);
+    let shapes =
+        ["skillion", "gabled", "hipped", "half_hipped", "pyramidal", "mansard", "gambrel", "saltbox", "round", "dome"];
+    let mut shape = vec![json!("match"), json!(["%", ["round", ["get", "render_height"]], shapes.len()])];
+    shape.extend(shapes.iter().enumerate().skip(1).flat_map(|(i, &name)| [json!(i), json!(name)]));
+    shape.push(json!(shapes[0]));
+    style["layers"] = json!([{
+        "id": "building-3d", "type": "fill-extrusion", "source": "openmaptiles", "source-layer": "building",
+        "layout": { "fill-extrusion-roof-shape": shape },
+        "paint": {
+            "fill-extrusion-height": ["get", "render_height"],
+            "fill-extrusion-base": ["get", "render_min_height"],
+            "fill-extrusion-color": "#d6c8bc",
+        },
+    }]);
+    Style::from_json(&registry(), &style.to_string()).expect("the style parses")
 }
 
 fn lay_out(bench: &mut Bench, layer_type: &str, tile: StreetTile) {

@@ -3,6 +3,7 @@
 
 use std::f64::consts::PI;
 
+use glam::DVec2;
 use mln_engine::camera::View;
 use mln_engine::geo::constants::{EARTH_RADIUS_M, M2PI};
 use mln_engine::layer::binders::{
@@ -11,21 +12,24 @@ use mln_engine::layer::binders::{
 use mln_engine::layer::{Bucket, BuildCx, EvaluatedLayer, GeometryVec, Upload};
 use mln_engine::tile::geometry_tile_data::limit_holes;
 use mln_style::PropertyEvaluationParameters;
+use mln_style::color::Color;
 use mln_style::constants::EXTENT;
 use mln_style::crs::WorldMapping;
-use mln_style::expression::Image;
+use mln_style::expression::{EvaluationContext, Image};
 use mln_style::feature::{GeometryCollection, GeometryCoordinates, GeometryTileFeature, classify_rings};
 use mln_style::geometry::{FeatureType, Point};
+use mln_style::interpolate::NO_NUMBER;
 use mln_style::layers::FillExtrusion;
 use mln_style::layers::fill_extrusion_layer_properties::{FillExtrusionLayoutProperties, FillExtrusionPaintProperties};
 use mln_style::property::evaluated::Evaluated;
 use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
-use mln_style::types::LightAnchorType;
+use mln_style::types::{FillExtrusionRoofShapeType, LightAnchorType};
 
 use super::elevation::{FillExtrusionColorBinder, add_elevation_colors};
 use super::rings::{is_boundary_edge, is_entirely_outside, round_polygon_corners};
+use super::roof;
 use crate::layers::fill_extrusion::layer::instanced_walls;
 use crate::layers::pattern_layout::PatternLayoutSpec;
 use crate::layers::segments::{Indexed, MAX_SEGMENT_VERTICES, SegmentBase};
@@ -39,6 +43,8 @@ mln_engine::paint_property_binders!(
         fill_extrusion_height: PaintPropertyBinder<f32> => ["height"],
         fill_extrusion_opacity: PaintPropertyBinder<f32> => ["opacity"],
         fill_extrusion_pattern: CrossFadedPaintPropertyBinder<Image> => ["pattern_from", "pattern_to", "pattern_pixel_ratio"],
+        fill_extrusion_roof_color: PaintPropertyBinder<Color> => ["roof_color"],
+        fill_extrusion_roof_height: PaintPropertyBinder<f32> => ["roof_height"],
     }
 );
 
@@ -52,6 +58,124 @@ pub(crate) struct FillExtrusionLayoutVertex {
 }
 
 mln_engine::vertex_attributes!(FillExtrusionLayoutVertex { a1 => "pos": Short2, a2 => "decimals_ed": UShort2 });
+
+/// What a vertex of a bucket with roofs that aren't flat has besides its
+/// [`FillExtrusionLayoutVertex`]: where it is on its polygon's roof.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+pub(crate) struct FillExtrusionRoofVertex {
+    /// How far up the roof the vertex is, in 65535ths, then how high the
+    /// roof is at its shape's pitch, in [`ROOF_HEIGHT_STEPS`] of a meter:
+    /// its height where the style sets none, and 0 for a flat roof, which
+    /// has no height. Then, of a vertex of the roof's surface, the slope
+    /// there at that height, east and south, in [`ROOF_SLOPE_STEPS`] from
+    /// [`ROOF_SLOPE_ZERO`]; of a vertex of the outline, how far up the roof
+    /// the next one is, where its wall ends.
+    pub(crate) a1: [u16; 4],
+}
+
+mln_engine::vertex_attributes!(FillExtrusionRoofVertex { a1 => "roof": UShort4 });
+
+/// The steps of a meter that a roof vertex holds its roof's height in, and
+/// those of a slope of 1 that it holds its slope in, from the value of no
+/// slope. The shaders read them so.
+const ROOF_HEIGHT_STEPS: f64 = 16.0;
+const ROOF_SLOPE_STEPS: f64 = 1024.0;
+const ROOF_SLOPE_ZERO: f64 = 32768.0;
+
+impl FillExtrusionRoofVertex {
+    /// `fraction` of the way up a roof, in 65535ths.
+    fn steps(fraction: f32) -> u16 {
+        (fraction.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16
+    }
+
+    /// A vertex of the surface of a roof that is `height` steps high at its
+    /// pitch, `fraction` of the way up it, where it slopes by `slope` at
+    /// that height.
+    fn surface(fraction: f32, height: u16, slope: DVec2) -> FillExtrusionRoofVertex {
+        let steps = |slope: f64| (slope * ROOF_SLOPE_STEPS + ROOF_SLOPE_ZERO).round().clamp(0.0, f64::from(u16::MAX));
+        FillExtrusionRoofVertex { a1: [Self::steps(fraction), height, steps(slope.x) as u16, steps(slope.y) as u16] }
+    }
+
+    /// A vertex of the outline of such a roof, whose wall rises `fraction`
+    /// of the way up it there and `next` at its other end.
+    fn outline(fraction: f32, height: u16, next: f32) -> FillExtrusionRoofVertex {
+        FillExtrusionRoofVertex { a1: [Self::steps(fraction), height, Self::steps(next), 0] }
+    }
+}
+
+/// How a feature's roofs are laid out.
+#[derive(Clone, Copy)]
+pub(crate) struct RoofStyle<'a> {
+    pub(crate) shape: FillExtrusionRoofShapeType,
+    /// The bearing that the main slope faces, in degrees clockwise from
+    /// north, or [`NO_NUMBER`] for the one the roof's frame gives it.
+    pub(crate) direction: f32,
+    /// The world the tile is of, which says where north is and how long a
+    /// meter is.
+    pub(crate) world: &'a WorldMapping,
+}
+
+impl RoofStyle<'_> {
+    /// A flat roof.
+    pub(crate) const FLAT: RoofStyle<'static> =
+        RoofStyle { shape: FillExtrusionRoofShapeType::Flat, direction: NO_NUMBER, world: &mln_style::crs::MERCATOR };
+
+    /// The roof over `polygon`, an outer ring and its holes whose centroid
+    /// is `centroid`, in the tile `canonical`, built in `tessellator`'s
+    /// scratch. `None` for a flat roof, and for a polygon that no other can
+    /// be laid out over, which is flat too.
+    pub(crate) fn lay_out<'t>(
+        &self,
+        polygon: &[GeometryCoordinates],
+        canonical: &CanonicalTileID,
+        centroid: [i16; 2],
+        tessellator: &'t mut Tessellator,
+    ) -> Option<LaidOutRoof<'t>> {
+        if self.shape == FillExtrusionRoofShapeType::Flat {
+            return None;
+        }
+        // A meter east and a meter north at the polygon, in tile units.
+        let per_meter = tile_units_per_meter(canonical);
+        let (east, north) = self
+            .world
+            .tile_ground_frame(canonical, centroid.map(f64::from))
+            .map_or((DVec2::X * per_meter, DVec2::NEG_Y * per_meter), |frame| {
+                (DVec2::from_array(frame.east), DVec2::from_array(frame.north))
+            });
+        let facing = (self.direction > NO_NUMBER).then(|| f64::from(self.direction).to_radians().sin_cos());
+        let facing = facing.and_then(|(sin, cos)| (east * sin + north * cos).try_normalize());
+        let roof = roof::build(polygon, self.shape, facing, tessellator)?;
+        // The roof's triangles index its outline's vertices and its own in
+        // one segment: a roof spread over several would draw from copies of
+        // them, and a copy of an outline vertex draws a wall.
+        if roof.vertex_count() > MAX_SEGMENT_VERTICES {
+            return None;
+        }
+        let units_per_meter = (east.length() * north.length()).sqrt();
+        let height = roof.run / units_per_meter * roof::default_pitch(self.shape).to_radians().tan();
+        let pitch_height_steps = (height * ROOF_HEIGHT_STEPS).round().clamp(1.0, f64::from(u16::MAX)) as u16;
+        Some(LaidOutRoof { roof, pitch_height_steps, units_per_meter })
+    }
+}
+
+/// A polygon's roof, laid out in its tile.
+pub(crate) struct LaidOutRoof<'t> {
+    pub(crate) roof: &'t roof::Roof,
+    /// How high the roof is at its shape's pitch, in [`ROOF_HEIGHT_STEPS`]
+    /// of a meter, as its vertices hold it: its height where the style sets
+    /// none.
+    pitch_height_steps: u16,
+    /// The tile units in a meter at the polygon.
+    units_per_meter: f64,
+}
+
+impl LaidOutRoof<'_> {
+    /// How high the roof is at its shape's pitch, in meters.
+    pub(crate) fn pitch_height(&self) -> f64 {
+        f64::from(self.pitch_height_steps) / ROOF_HEIGHT_STEPS
+    }
+}
 
 /// The point an extrusion of `polygon` stands on over terrain: the floored
 /// mean of the vertices of its rings, holes too, each ring's closing vertex
@@ -87,6 +211,12 @@ pub(crate) struct FillExtrusionWallVertex {
 
 pub(crate) use mln_engine::draw::EvaluatedLight;
 
+/// The roof vertices of the quads of [`wall_quad_vertices`]: each of `roofs`
+/// for each corner of its wall.
+pub(crate) fn wall_quad_roofs(roofs: &[FillExtrusionRoofVertex]) -> Vec<FillExtrusionRoofVertex> {
+    roofs.iter().flat_map(|&roof| [roof; 4]).collect()
+}
+
 /// The quads of the walls of `vertices`: each vertex with each corner of the
 /// static quad, in its order. The quad of the wall from a vertex is its four
 /// corners, and the next four are the next vertex's.
@@ -119,6 +249,9 @@ pub(crate) struct FillExtrusionBucket {
     pub(crate) layout: FillExtrusionLayoutProperties<PossiblyEvaluated>,
 
     pub(crate) vertices: GeometryVec<FillExtrusionLayoutVertex>,
+    /// Where each of `vertices` is on its roof, in a bucket with a roof that
+    /// isn't flat: empty in any other, whose draws are those of flat roofs.
+    pub(crate) roofs: GeometryVec<FillExtrusionRoofVertex>,
     /// Each polygon's centroid ([`polygon_centroid`]), which its extrusion
     /// stands on over terrain, with the number of `vertices` it laid out,
     /// in their order.
@@ -212,6 +345,7 @@ impl FillExtrusionBucket {
         FillExtrusionBucket {
             layout,
             vertices: GeometryVec::default(),
+            roofs: GeometryVec::default(),
             centroids: Vec::new(),
             triangles: GeometryVec::default(),
             triangle_segments: Vec::new(),
@@ -364,22 +498,32 @@ impl FillExtrusionBucket {
         !self.triangle_segments.is_empty()
     }
 
+    /// Whether a roof of the bucket isn't flat, which its draws then read
+    /// [`Self::roofs`] for.
+    #[must_use]
+    pub(crate) fn has_pitched_roofs(&self) -> bool {
+        !self.roofs.is_empty()
+    }
+
     /// Adds the extrusions of the polygons of `geometry`, a feature's in
-    /// the tile `canonical`.
+    /// the tile `canonical`, under the roofs of `style`.
     pub(crate) fn add_geometry(
         &mut self,
         geometry: &GeometryCollection,
         canonical: &CanonicalTileID,
+        style: &RoofStyle<'_>,
         tessellator: &mut Tessellator,
     ) {
+        let flat = style.shape == FillExtrusionRoofShapeType::Flat;
         for mut polygon in classify_rings(geometry) {
             // Optimize polygons with many interior rings for earcut
             // tessellation.
             limit_holes(&mut polygon, 500);
             let centroid = polygon_centroid(&polygon);
 
+            // Only a flat roof's corners are rounded.
             let rounded_corner_distance = f64::from(*self.layout.fill_extrusion_rounded_corner_distance.uniform());
-            if rounded_corner_distance > 0.0 {
+            if rounded_corner_distance > 0.0 && flat {
                 polygon = round_polygon_corners(&polygon, rounded_corner_distance * tile_units_per_meter(canonical));
             }
 
@@ -389,11 +533,14 @@ impl FillExtrusionBucket {
                 continue;
             }
 
-            // On the globe the walls follow subdivided rings and the roof is a
-            // subdivided mesh of its own.
             let granularity = self.subdivision_granularity.fill.granularity_for_zoom_level(canonical.z);
             let first = self.vertices.len();
-            if granularity >= 2 {
+            let pitched = !flat && self.add_pitched(&polygon, canonical, style, centroid, tessellator);
+            if pitched {
+                // Its vertices are in.
+            } else if granularity >= 2 {
+                // On the globe the walls follow subdivided rings and the roof
+                // is a subdivided mesh of its own.
                 let subdivided_rings: Vec<GeometryCoordinates> =
                     polygon.iter().map(|ring| subdivide_vertex_line(ring, granularity, true)).collect();
                 let roof = subdivide_polygon(&polygon, canonical, granularity, false, tessellator);
@@ -401,8 +548,77 @@ impl FillExtrusionBucket {
             } else {
                 self.add_polygon(&polygon[..], None, tessellator);
             }
+            // A flat roof's vertices in a bucket with roofs that aren't.
+            if self.has_pitched_roofs() {
+                self.roofs.get_mut().resize(self.vertices.len(), FillExtrusionRoofVertex::default());
+            }
             self.centroids.push((centroid, (self.vertices.len() - first) as u32));
         }
+    }
+
+    /// Adds the walls and the roof of `polygon`, an outer ring and its holes
+    /// whose centroid is `centroid`, under the roof of `style`, which isn't
+    /// flat. Adds nothing and returns `false` for a polygon that such a roof
+    /// can't be laid out over, which is flat. On the globe, the roof and the
+    /// walls under it aren't split on the tile's grid as a flat one's are:
+    /// a building is too small to bend with the globe.
+    fn add_pitched(
+        &mut self,
+        polygon: &GeometryCollection,
+        canonical: &CanonicalTileID,
+        style: &RoofStyle<'_>,
+        centroid: [i16; 2],
+        tessellator: &mut Tessellator,
+    ) -> bool {
+        let Some(laid_out) = style.lay_out(polygon, canonical, centroid, tessellator) else {
+            return false;
+        };
+        // A vertex holds its slope as the roof's rise over a tile unit at
+        // the height its pitch gives it.
+        let height = laid_out.pitch_height_steps;
+        let height_units = laid_out.pitch_height() * laid_out.units_per_meter;
+        let built = laid_out.roof;
+
+        let first = self.vertices.len();
+        // The vertices before this roof are those of flat roofs.
+        self.roofs.get_mut().resize(first, FillExtrusionRoofVertex::default());
+        self.add_outline(&built.outline);
+        let roofs = self.roofs.get_mut();
+        for (_, rises) in built.rings() {
+            roofs.extend(rises.iter().enumerate().map(|(i, &rise)| {
+                let next = rises.get(i + 1).copied().unwrap_or(rise);
+                FillExtrusionRoofVertex::outline(rise, height, next)
+            }));
+        }
+
+        let vertices = self.vertices.get_mut();
+        let surface_first = vertices.len();
+        vertices.extend(built.vertices.iter().map(|vertex| Self::layout_vertex(vertex.at, 0, true, None)));
+        roofs.extend(built.vertices.iter().map(|vertex| {
+            FillExtrusionRoofVertex::surface(vertex.fraction, height, vertex.gradient.as_dvec2() * height_units)
+        }));
+        let skip = (surface_first - first) as u32;
+        let mut triangles = Indexed { indexes: self.triangles.get_mut(), segments: &mut self.triangle_segments };
+        triangles.add(vertices, first, built.triangles.iter().map(|triangle| triangle.map(|i| i + skip)));
+        true
+    }
+
+    /// How the roofs of `feature` are laid out, as the bucket's layout says
+    /// for it in the tile of `cx`.
+    fn roof_style<'a>(&self, cx: &BuildCx<'a, FillExtrusion>, feature: &dyn GeometryTileFeature) -> RoofStyle<'a> {
+        // Every roof of most layers is flat.
+        if matches!(self.layout.fill_extrusion_roof_shape, Evaluated::Constant(FillExtrusionRoofShapeType::Flat)) {
+            return RoofStyle::FLAT;
+        }
+        let context = EvaluationContext::with_zoom_feature(f64::from(cx.tile().overscaled_z), Some(feature))
+            .with_canonical_tile_id(Some(cx.canonical()))
+            .with_world(Some(cx.world()));
+        let shape = self.layout.fill_extrusion_roof_shape.evaluate(&context);
+        if shape == FillExtrusionRoofShapeType::Flat {
+            return RoofStyle::FLAT;
+        }
+        let direction = self.layout.fill_extrusion_roof_direction.evaluate(&context);
+        RoofStyle { shape, direction, world: cx.world() }
     }
 }
 
@@ -414,8 +630,14 @@ impl Bucket for FillExtrusionBucket {
         let wall_quads = up.caps().is_some_and(|caps| !instanced_walls(caps));
         if wall_quads {
             up.derive(&self.vertices, wall_quad_vertices);
+            if self.has_pitched_roofs() {
+                up.derive(&self.roofs, wall_quad_roofs);
+            }
         }
         up.vec(&mut self.vertices);
+        if self.has_pitched_roofs() {
+            up.vec(&mut self.roofs);
+        }
         up.indexes(&mut self.triangles);
         if wall_quads {
             for binders in self.paint_property_binders.values() {
@@ -490,7 +712,8 @@ impl PatternLayoutSpec for FillExtrusionLayoutSpec {
         tessellator: &mut Tessellator,
     ) {
         let first = bucket.vertices.len();
-        bucket.add_geometry(geometry, cx.canonical(), tessellator);
+        let roof = bucket.roof_style(cx, feature);
+        bucket.add_geometry(geometry, cx.canonical(), &roof, tessellator);
         let length = bucket.vertices.len();
         cx.populate(&mut bucket.paint_property_binders, index, feature, length, None, Some(patterns));
         let by_elevation = bucket.paint_property_binders.values().any(|b| b.fill_extrusion_color.elevation().is_some());
