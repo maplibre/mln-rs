@@ -47,8 +47,10 @@ pub struct Program {
     pub paint_params: Option<Stages>,
     /// How its vertex stage reads the draw's projection.
     pub projection: Projection,
-    /// Whether the vertex stage applies `projection.depth_offset` as a
-    /// clip-space 2D layer depth on non-globe projections (`applyLayerDepth`).
+    /// Whether the vertex stage honors `projection.depth_offset` in
+    /// `applyLayerDepth` on non-globe projections (positive for a fixed `[0, 1]`
+    /// viewport sublayer depth, negative to flatten clip Z to `0.0` under a
+    /// per-layer viewport depth range).
     pub clip_layer_depth: bool,
     /// The attributes that step once a vertex.
     pub attributes: &'static [Attribute],

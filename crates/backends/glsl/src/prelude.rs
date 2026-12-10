@@ -243,11 +243,15 @@ vec4 applyLayerDepth(vec4 position, ProjectionUBO projection) {
 
 // On non-globe projections, `projection.depth_offset` carries a 2D read-only
 // layer's depth in (0, 1) when the draw uses a fixed [0, 1] viewport instead
-// of a per-layer depth range, and 0.0 when the projection matrix's own Z stays.
+// of a per-layer depth range, a negative sentinel when a 2D depth-writing
+// layer flattens clip Z to 0 with a per-layer viewport range, and 0.0 when
+// the projection matrix's own Z stays.
 vec4 applyLayerDepth(vec4 position, ProjectionUBO projection) {
 #ifdef CLIP_LAYER_DEPTH
     if (projection.depth_offset > 0.0) {
         position.z = projection.depth_offset * position.w;
+    } else if (projection.depth_offset < 0.0) {
+        position.z = 0.0;
     }
 #endif
     return position;

@@ -1,6 +1,6 @@
 {
+  "runtime/field-of-view/field-of-view-150": "On a Mali GPU (Pixel 8 and 9), on Vulkan and OpenGL ES alike, the map's ground reaches past the horizon: the far plane that ends it there doesn't cut a 2D layer, whose depth range is a single value",
   "runtime/high-pitch/pitch95-roll135": "On a Mali GPU (Pixel 8 and 9), on Vulkan and OpenGL ES alike, the map's ground reaches up to 7 pixels past the sky's horizon: the far plane that ends it there doesn't cut a 2D layer, whose depth range is a single value",
-  "static/image/pitched": "On a Mali GPU (Pixel 9), Vulkan draws nothing of the pitched image, through mln-rs's backend and wgpu alike; OpenGL ES draws it",
   "static/sky/basic": "On a Mali GPU (Pixel 8 and 9), on Vulkan and OpenGL ES alike, the map's ground reaches up to 7 pixels past the sky's horizon: the far plane that ends it there doesn't cut a 2D layer, whose depth range is a single value",
   "static/sky/none": "On a Mali GPU (Pixel 8 and 9), on Vulkan and OpenGL ES alike, the map's ground reaches up to 7 pixels past the sky's horizon: the far plane that ends it there doesn't cut a 2D layer, whose depth range is a single value",
   "static/sky/roll/roll-0": "On a Mali GPU (Pixel 8 and 9), on Vulkan and OpenGL ES alike, the map's ground reaches up to 7 pixels past the sky's horizon: the far plane that ends it there doesn't cut a 2D layer, whose depth range is a single value",

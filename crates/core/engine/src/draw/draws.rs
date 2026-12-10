@@ -230,12 +230,27 @@ impl Default for Draw {
     }
 }
 
-/// Parameters for writing a 2D read-only layer's depth into clip-space Z
+/// Parameters for patching 2D layer draws' clip-space Z
 /// (`ProjectionUBO::depth_offset`) during [`Group::upload`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ClipLayerDepth {
     pub(crate) depth_range_size: f32,
     pub(crate) current_layer: u32,
+}
+
+/// How [`Group::upload`] patched a draw's `ProjectionUBO::depth_offset` for
+/// non-globe 2D layer depth.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ClipDepthPatch {
+    /// `depth_offset` is untouched; the draw uses a per-layer viewport depth range.
+    #[default]
+    None,
+    /// `depth_offset > 0.0` carries the sublayer depth in clip-space Z with a
+    /// fixed `(0.0, 1.0)` viewport depth range.
+    FixedViewport,
+    /// `depth_offset < 0.0` flattens clip-space Z to 0 while keeping the
+    /// per-layer viewport depth range `(d, d)`.
+    FlatZero,
 }
 
 /// One of a group's draws as the engine draws it. Its uniform values are
@@ -249,9 +264,8 @@ struct GroupDraw {
     passes: Passes,
     depth: Depth,
     clip: bool,
-    /// Whether this draw's `ProjectionUBO::depth_offset` carries its clip-space
-    /// 2D layer depth, allowing a fixed `(0.0, 1.0)` viewport depth range.
-    clip_layer_depth: bool,
+    /// How `ProjectionUBO::depth_offset` was patched by [`Group::upload`].
+    clip_depth_patch: ClipDepthPatch,
 }
 
 /// Where a program's blocks of each draw are in the bytes a draw was pushed
@@ -620,7 +634,7 @@ impl Group {
             passes: draw.passes(),
             depth: draw.depth,
             clip: draw.clip,
-            clip_layer_depth: false,
+            clip_depth_patch: ClipDepthPatch::None,
         }));
         self
     }
@@ -714,7 +728,7 @@ impl Group {
             passes: draw.passes(),
             depth: draw.depth,
             clip: draw.clip,
-            clip_layer_depth: false,
+            clip_depth_patch: ClipDepthPatch::None,
         }));
         Ok(self)
     }
@@ -828,27 +842,39 @@ impl Group {
         if !self.projections.is_empty() && (self.projections_dirty || self.uploaded_clip_depth != clip_depth) {
             let mut changed = self.projections_dirty;
             for (draw, projection) in self.draws.iter_mut().zip(&mut self.projections) {
-                let use_clip = match (clip_depth, draw.depth) {
+                let (patch, target_offset) = match (clip_depth, draw.depth) {
                     (Some(depth), Depth::Layer { sub_layer, mask: DepthMaskType::ReadOnly })
                         if draw.mesh.program().clip_layer_depth =>
                     {
-                        let offset =
-                            PaintParameters::sublayer_depth(depth.depth_range_size, depth.current_layer, sub_layer);
-                        if projection.depth_offset != offset {
-                            projection.depth_offset = offset;
-                            changed = true;
-                        }
-                        true
+                        (
+                            ClipDepthPatch::FixedViewport,
+                            PaintParameters::sublayer_depth(depth.depth_range_size, depth.current_layer, sub_layer),
+                        )
                     }
-                    _ => {
-                        if draw.clip_layer_depth {
-                            projection.depth_offset = 0.0;
-                            changed = true;
-                        }
-                        false
+                    // A 2D depth-writing layer keeps its per-layer viewport
+                    // depth range `(d, d)` so overlapping geometry within the
+                    // layer never self-z-fights from perspective `z / w`
+                    // rounding, while flattening clip Z to 0 avoids both
+                    // far-plane clipping artifacts on oversized pitched quads
+                    // and Mali Vulkan's minimum viewport depth span (~3.8e-5)
+                    // pushing `z_ndc ≈ 1` draws past the next layer's depth.
+                    (Some(_), Depth::Layer { mask: DepthMaskType::ReadWrite, .. })
+                        if draw.mesh.program().clip_layer_depth =>
+                    {
+                        (ClipDepthPatch::FlatZero, -1.0)
                     }
+                    _ => (ClipDepthPatch::None, 0.0),
                 };
-                draw.clip_layer_depth = use_clip;
+                if patch != ClipDepthPatch::None {
+                    if projection.depth_offset != target_offset {
+                        projection.depth_offset = target_offset;
+                        changed = true;
+                    }
+                } else if draw.clip_depth_patch != ClipDepthPatch::None {
+                    projection.depth_offset = 0.0;
+                    changed = true;
+                }
+                draw.clip_depth_patch = patch;
             }
             if changed {
                 self.buffers.write_storage(
@@ -984,7 +1010,7 @@ impl Group {
             let (depth, stencil) = match draw.depth {
                 Depth::Off => (DepthMode::disabled(), tile_stencil()),
                 Depth::Layer { sub_layer, mask } => {
-                    let depth = if draw.clip_layer_depth {
+                    let depth = if draw.clip_depth_patch == ClipDepthPatch::FixedViewport {
                         parameters.depth_mode_for_clip_sublayer(mask)
                     } else {
                         parameters.depth_mode_for_sublayer(sub_layer, mask)
@@ -1528,7 +1554,7 @@ mod tests {
     };
 
     #[test]
-    fn clip_layer_depth_patches_only_eligible_readonly_draws() {
+    fn clip_layer_depth_patches_eligible_2d_draws() {
         with_context(|gpu, context| {
             let opt_in = test_mesh(context, &TEST_CLIP_DEPTH_PROGRAM);
             let opt_out = test_mesh(context, &TEST_RAW_PROGRAM);
@@ -1537,7 +1563,7 @@ mod tests {
             let depth = ClipLayerDepth { depth_range_size: 0.9, current_layer: 4 };
 
             let mut group = Group::default();
-            // 0: ReadOnly on opt-in program -> uses clip-space layer depth.
+            // 0: ReadOnly on opt-in program -> clip-space layer depth with fixed [0, 1] viewport.
             group.push_at(
                 &opt_in,
                 tile,
@@ -1549,7 +1575,8 @@ mod tests {
                 },
                 (),
             );
-            // 1: ReadWrite on opt-in program -> keeps viewport depth range (avoids self-z-fighting).
+            // 1: ReadWrite on opt-in program -> keeps viewport depth range (avoids self-z-fighting)
+            //    with negative depth_offset sentinel to flatten clip Z to 0.
             group.push_at(
                 &opt_in,
                 tile,
@@ -1561,7 +1588,7 @@ mod tests {
                 },
                 (),
             );
-            // 2: ReadOnly on non-opt-in program -> keeps viewport depth range.
+            // 2: ReadOnly on non-opt-in program -> untouched.
             let per_draw = vec![0u8; size_of::<LayerCompositeUBO>()];
             group
                 .push_at_raw(
@@ -1582,31 +1609,37 @@ mod tests {
             group.upload(gpu, context, Some(depth));
 
             let expected_z = PaintParameters::sublayer_depth(depth.depth_range_size, depth.current_layer, SubLayer::L2);
-            assert!(group.draws[0].clip_layer_depth);
+            assert_eq!(group.draws[0].clip_depth_patch, ClipDepthPatch::FixedViewport);
             assert_eq!(group.projections[0].depth_offset, expected_z);
-            assert!(!group.draws[1].clip_layer_depth);
-            assert_eq!(group.projections[1].depth_offset, 0.0);
-            assert!(!group.draws[2].clip_layer_depth);
+            assert_eq!(group.draws[1].clip_depth_patch, ClipDepthPatch::FlatZero);
+            assert_eq!(group.projections[1].depth_offset, -1.0);
+            assert_eq!(group.draws[2].clip_depth_patch, ClipDepthPatch::None);
             assert_eq!(group.projections[2].depth_offset, 0.0);
 
             // Retained group without a new finish(): changing clip_depth
-            // re-patches depth_offset and resets it to 0 when disabled.
+            // re-patches depth_offset and resets both ReadOnly and ReadWrite to 0 when disabled.
             let depth2 = ClipLayerDepth { depth_range_size: 0.9, current_layer: 7 };
             group.upload(gpu, context, Some(depth2));
             let expected_z2 =
                 PaintParameters::sublayer_depth(depth2.depth_range_size, depth2.current_layer, SubLayer::L2);
-            assert!(group.draws[0].clip_layer_depth);
+            assert_eq!(group.draws[0].clip_depth_patch, ClipDepthPatch::FixedViewport);
             assert_eq!(group.projections[0].depth_offset, expected_z2);
+            assert_eq!(group.draws[1].clip_depth_patch, ClipDepthPatch::FlatZero);
+            assert_eq!(group.projections[1].depth_offset, -1.0);
 
             group.upload(gpu, context, None);
-            assert!(!group.draws[0].clip_layer_depth);
+            assert_eq!(group.draws[0].clip_depth_patch, ClipDepthPatch::None);
             assert_eq!(group.projections[0].depth_offset, 0.0);
+            assert_eq!(group.draws[1].clip_depth_patch, ClipDepthPatch::None);
+            assert_eq!(group.projections[1].depth_offset, 0.0);
 
-            // Without ClipLayerDepth (e.g. globe, horizon, terrain), all draws fall back.
+            // Without ClipLayerDepth (e.g. globe, horizon, terrain), caller-supplied
+            // depth_offset (such as a globe layer offset) stays untouched.
+            let globe_proj = ProjectionUBO { depth_offset: 0.25, ..ProjectionUBO::default() };
             group.push_at(
                 &opt_in,
                 tile,
-                &proj,
+                &globe_proj,
                 Draw {
                     order: 0,
                     depth: Depth::Layer { sub_layer: SubLayer::L0, mask: DepthMaskType::ReadOnly },
@@ -1616,8 +1649,8 @@ mod tests {
             );
             group.finish(gpu, context, None, []);
             group.upload(gpu, context, None);
-            assert!(!group.draws[0].clip_layer_depth);
-            assert_eq!(group.projections[0].depth_offset, 0.0);
+            assert_eq!(group.draws[0].clip_depth_patch, ClipDepthPatch::None);
+            assert_eq!(group.projections[0].depth_offset, 0.25);
         });
     }
 
