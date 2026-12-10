@@ -254,6 +254,10 @@ pub(crate) struct TerrainCover {
     pub(crate) ranges: ElevationRanges,
     /// How the view's lng/lat maps to the world square the tiles are in.
     pub(crate) world: WorldMapping,
+    /// Whether the cover is on the full globe (`projection_transition >= 1`),
+    /// where every tile lives at wrap 0 and all world copies wrap onto the same
+    /// sphere.
+    pub(crate) full_globe: bool,
 }
 
 impl TerrainCover {
@@ -291,7 +295,8 @@ impl TerrainCover {
             .collect();
         let tile_size = terrain_tile_size(dem_tile_size);
         let world = view.world().clone();
-        TerrainCover { source_id: source_id.to_owned(), tile_size, tiles, center, dem_tiles, ranges, world }
+        let full_globe = view.projection_transition() >= 1.0;
+        TerrainCover { source_id: source_id.to_owned(), tile_size, tiles, center, dem_tiles, ranges, world, full_globe }
     }
 
     /// Binds each tile's DEM from the tiles of `dem`, the terrain's source.

@@ -1210,3 +1210,51 @@ fn the_ground_of_a_registered_projection_is_read_at_its_place_in_the_projections
     assert_eq!(None, ground.at(LatLng::new(50.0, 120.0).unwrap()));
     assert_eq!(None, ground.surface_at(DVec2::new(world.x - 1.0, world.y)));
 }
+
+/// On the full globe, every terrain tile lives at wrap 0, so surface and
+/// ray-cast ground lookups across the antimeridian or after spinning into
+/// another world copy still resolve against the drawn terrain.
+#[test]
+fn full_globe_terrain_surface_lookup_normalizes_world_copies() {
+    let mut load = TerrainLoad::new((0, 14), 1.0);
+    load.transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+    load.transform.jump_to(&CameraOptions {
+        center: Some(LatLng::new(0.0, 179.0).unwrap()),
+        zoom: Some(2.0),
+        ..Default::default()
+    });
+    load.frame();
+    load.answer(|_| Some(terrarium_png(500)));
+    let cover = load.terrain.cover().unwrap();
+    assert!(cover.full_globe);
+    assert!(cover.tiles.iter().all(|tile| tile.id.wrap == 0));
+
+    let ground = snapshot(&load, 1.0);
+    assert_eq!(Some(500.0), ground.surface_at(DVec2::new(1.01, 0.5)), "east across antimeridian (copy +1)");
+    assert_eq!(Some(500.0), ground.surface_at(DVec2::new(-0.01, 0.5)), "west across antimeridian (copy -1)");
+    assert_eq!(Some(500.0), ground.scanned_surface(DVec2::new(1.01, 0.5)));
+
+    let view = load.transform.view();
+    let across_seam = LatLng::new(0.0, -179.0).unwrap();
+    assert_eq!(Some(500.0), view.drawn_height_at(&across_seam, &ground), "drawn height across the antimeridian");
+    let east_screen = view.lat_lng_to_screen_coordinate_on(&across_seam, &ground);
+    let east_hit = view.ground_under(&east_screen, &ground).expect("ground hit east of antimeridian");
+    assert!(east_hit.world.x > 1.0, "expected world.x in copy +1 across antimeridian, got {}", east_hit.world.x);
+    assert!((east_hit.height - 500.0).abs() < 1.0, "expected 500m hit across antimeridian, got {}", east_hit.height);
+
+    // After spinning into another world copy, center and seam queries still resolve.
+    for step in 1..=3 {
+        load.transform.jump_to(&CameraOptions {
+            center: Some(LatLng::with_mode(0.0, 179.0 + 120.0 * f64::from(step), WrapMode::Unwrapped).unwrap()),
+            zoom: Some(2.0),
+            ..Default::default()
+        });
+    }
+    let spun_view = load.transform.view();
+    assert!(spun_view.center(WrapMode::Unwrapped).longitude() > 500.0);
+    assert_eq!(Some(500.0), spun_view.drawn_height_at(&across_seam, &ground), "drawn height after spinning to wrap +1");
+    let spun_center = crate::geo::ScreenCoordinate::new(512.0, 512.0);
+    let center_hit = spun_view.ground_under(&spun_center, &ground).expect("ground hit after spinning into wrap +1");
+    assert!(center_hit.world.x > 1.0, "expected world.x in copy +1 after spin, got {}", center_hit.world.x);
+    assert!((center_hit.height - 500.0).abs() < 1.0, "expected 500m hit after spin, got {}", center_hit.height);
+}
