@@ -13,6 +13,7 @@
   ],
   "zoom": 14,
   "pitch": 65,
+  "bearing": 15,
   "sources": {
     "dem": {
       "type": "raster-dem",
