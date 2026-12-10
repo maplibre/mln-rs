@@ -13,7 +13,6 @@ import {
   Layers,
   Map as MapIcon,
   Minus,
-  Orbit,
   Plus,
   SlidersHorizontal,
   SquareDashed,
@@ -42,12 +41,7 @@ const PROJECTIONS: {
   Icon: typeof MapIcon;
 }[] = [
   { value: "mercator", label: "Flat map", Icon: MapIcon },
-  { value: "vertical-perspective", label: "Globe", Icon: Globe },
-  {
-    value: "globe",
-    label: "Auto (globe zoomed out, flat zoomed in)",
-    Icon: Orbit,
-  },
+  { value: "globe", label: "Globe", Icon: Globe },
 ];
 
 export function App({ bridge }: { bridge: MapBridge }) {

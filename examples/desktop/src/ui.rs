@@ -818,14 +818,13 @@ impl Controls {
         ui.set_width(TOOL_BTN + 8.0);
         ui.spacing_mut().item_spacing.y = 8.0;
 
-        // 1-click Projection icons (Flat / Globe / Auto)
+        // 1-click Projection icons (Flat / Globe)
         palette.shell_frame().inner_margin(Margin::same(4)).show(ui, |ui| {
             ui.set_width(TOOL_BTN);
             ui.spacing_mut().item_spacing.y = 2.0;
             for (override_kind, tip, icon) in [
                 (ProjectionOverride::Flat, "Flat map", ProjIcon::Flat),
                 (ProjectionOverride::Globe, "Globe", ProjIcon::Globe),
-                (ProjectionOverride::Handoff, "Auto (globe zoomed out, flat zoomed in)", ProjIcon::Auto),
             ] {
                 let selected = shown.projection == override_kind;
                 if projection_button(ui, icon, selected, palette).on_hover_text(tip).clicked() {

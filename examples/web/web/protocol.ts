@@ -10,7 +10,7 @@
 import type { Terrain } from "./styles.ts";
 
 /** A projection type of the style spec. */
-export type ProjectionType = "mercator" | "vertical-perspective" | "globe";
+export type ProjectionType = "mercator" | "globe";
 
 /** One segment in a segmented control. */
 export interface SegmentOption {

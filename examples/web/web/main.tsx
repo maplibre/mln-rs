@@ -396,14 +396,12 @@ let probeStyleDark: boolean | null = null;
 const PROJECTION_PARAMS: Record<string, ProjectionType | null> = {
   style: null,
   flat: "mercator",
-  globe: "vertical-perspective",
-  handoff: "globe",
+  globe: "globe",
 };
 
 function projectionParamKey(projection: ProjectionType | null): string | null {
   if (projection === "mercator") return "flat";
-  if (projection === "vertical-perspective") return "globe";
-  if (projection === "globe") return "handoff";
+  if (projection === "globe") return "globe";
   return null;
 }
 
