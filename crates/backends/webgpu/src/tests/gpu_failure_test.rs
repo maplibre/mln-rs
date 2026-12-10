@@ -513,3 +513,22 @@ fn a_still_without_the_terrains_shader_draws_flat() {
     assert!(flat == image, "the still draws other pixels than a flat map's");
     assert_eq!(None, map.map.transform_state().view().terrain_min_elevation(), "the camera stands on ground");
 }
+
+/// A terrain whose shader the backend refused draws flat until the renderer
+/// reduces its memory use, which builds the shader again.
+#[test]
+fn a_terrain_whose_shader_was_refused_draws_after_reducing_memory_use() {
+    let style = style().replacen(r#""version": 8,"#, r#""version": 8, "terrain": {"source": "dem"},"#, 1);
+    let Some(mut map) = FailingMap::with_style(MapMode::Static, &style, Fail::Shaders("TerrainShader")) else {
+        return;
+    };
+    let grounded = |map: &FailingMap| map.map.transform_state().view().terrain_min_elevation().is_some();
+    map.failing = 1;
+    map.still().expect("the first still never ended").expect("the first still");
+    assert!(!grounded(&map), "the first still drew terrain");
+    map.still().expect("the second still never ended").expect("the second still");
+    assert!(!grounded(&map), "the refused shader was built again");
+    map.renderer.reduce_memory_use(map.backend.gpu());
+    map.still().expect("the third still never ended").expect("the third still");
+    assert!(grounded(&map), "the terrain didn't draw after reducing memory use");
+}
