@@ -64,7 +64,16 @@ void main() {
 
     // The derivative is scaled back from [0, 1] texture range to world-space slope
     // Texture range [0, 1] corresponds to slope range [-4, 4]
-    vec2 deriv = ((pixel.rg - 128.0 / 255.0) * 8.0) / (scaleFactor * ground);
+    vec2 grid_slope = ((pixel.rg - 128.0 / 255.0) * 8.0) / (scaleFactor * ground);
+    // The direction the lights' azimuths count from, blended across the tile
+    // as the ground's scale is: the slopes turn to run east and south of it,
+    // as the lights take them.
+    vec4 north_top = MLN_ELEM(tilePropsVector).north_top;
+    vec4 north_bottom = MLN_ELEM(tilePropsVector).north_bottom;
+    vec2 up = mix(mix(north_bottom.xy, north_bottom.zw, v_pos.x), mix(north_top.xy, north_top.zw, v_pos.x), lat_t);
+    vec2 north = length(up) > 1e-6 ? normalize(up) : vec2(0.0, -1.0);
+    vec2 east = vec2(-north.y, north.x);
+    vec2 deriv = vec2(dot(grid_slope, east), -dot(grid_slope, north));
     // A cap to a pole has no DEM of its own, so it shades as flat ground.
     if (v_cap > 0.0) {
         deriv = vec2(0.0);

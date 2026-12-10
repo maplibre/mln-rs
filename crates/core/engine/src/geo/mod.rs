@@ -139,23 +139,56 @@ pub fn hillshade_ground_scale(tile: &mln_style::tile_id::CanonicalTileID, world:
     if world.is_mercator() {
         return [[1.0; 4]; 2];
     }
+    let extent = world.world_extent_meters();
+    // A frame maps a meter east and north to world units; its inverse maps a
+    // world unit along x and y to meters on the ground.
+    corner_values(tile, world, [1.0; 2], |GroundFrame { east: [ex, ey], north: [nx, ny] }| {
+        let det = (ex * ny - nx * ey).abs();
+        let scale = [ey.hypot(ny) / det / extent, ex.hypot(nx) / det / extent];
+        scale.iter().all(|s| s.is_finite() && *s > 0.0).then_some(scale)
+    })
+}
+
+/// The direction that north points to in the world square, y down, at each
+/// corner of `tile`, a unit vector `[x, y]`: at its top left corner and its
+/// top right one, then at its bottom left and bottom right, for the shader to
+/// blend between across the tile and turn a map-anchored light's slopes by.
+///
+/// On Mercator north is up the square, `[0, -1]`, everywhere. In a
+/// registered projection it is the direction latitude grows in, which in a
+/// polar projection points toward the pole and turns across the map. A corner
+/// whose ground the projection has no frame for, such as a pole, takes the
+/// tile's center's, and a tile with none takes up the square.
+#[must_use]
+pub fn hillshade_north(tile: &mln_style::tile_id::CanonicalTileID, world: &WorldMapping) -> [[f32; 4]; 2] {
+    const UP: [f64; 2] = [0.0, -1.0];
+    if world.is_mercator() {
+        return [[UP[0] as f32, UP[1] as f32, UP[0] as f32, UP[1] as f32]; 2];
+    }
+    corner_values(tile, world, UP, |GroundFrame { north: [x, y], .. }| {
+        let length = x.hypot(y);
+        (length.is_finite() && length > 0.0).then(|| [x / length, y / length])
+    })
+}
+
+/// `value` of the [`GroundFrame`] at each corner of `tile`, packed as
+/// [`hillshade_ground_scale`] packs its values: where a corner has no frame or
+/// `value` none of it, the tile's center's, and where that has none,
+/// `fallback`.
+fn corner_values(
+    tile: &mln_style::tile_id::CanonicalTileID,
+    world: &WorldMapping,
+    fallback: [f64; 2],
+    value: impl Fn(GroundFrame) -> Option<[f64; 2]>,
+) -> [[f32; 4]; 2] {
     let tiles = 2f64.powi(i32::from(tile.z));
     let place = |[x, y]: [f64; 2]| [(f64::from(tile.x) + x) / tiles, (f64::from(tile.y) + y) / tiles];
     let places = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0], [0.5, 0.5]].map(place);
     let mut frames = [None; 5];
     world.ground_frames(&places, &mut frames);
-    let extent = world.world_extent_meters();
-    // A frame maps a meter east and north to world units; its inverse maps a
-    // world unit along x and y to meters on the ground.
-    let scale = |frame: Option<GroundFrame>| {
-        let GroundFrame { east: [ex, ey], north: [nx, ny] } = frame?;
-        let det = (ex * ny - nx * ey).abs();
-        let scale = [ey.hypot(ny) / det / extent, ex.hypot(nx) / det / extent];
-        scale.iter().all(|s| s.is_finite() && *s > 0.0).then_some(scale)
-    };
-    let center = scale(frames[4]).unwrap_or([1.0; 2]);
-    let [top_left, top_right, bottom_left, bottom_right] =
-        [frames[0], frames[1], frames[2], frames[3]].map(|frame| scale(frame).unwrap_or(center).map(|s| s as f32));
+    let center = frames[4].and_then(&value).unwrap_or(fallback);
+    let [top_left, top_right, bottom_left, bottom_right] = [frames[0], frames[1], frames[2], frames[3]]
+        .map(|frame| frame.and_then(&value).unwrap_or(center).map(|v| v as f32));
     [
         [top_left[0], top_left[1], top_right[0], top_right[1]],
         [bottom_left[0], bottom_left[1], bottom_right[0], bottom_right[1]],

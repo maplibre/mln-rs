@@ -135,8 +135,21 @@ uniform_block! {
         pub ground_scale_top: [f32; 4],
         /// The same at the tile's bottom left and bottom right corners.
         pub ground_scale_bottom: [f32; 4],
+        /// The direction that the lights' azimuths count from, a unit vector
+        /// in the tile, y down, at its top left corner and then its top right
+        /// one: north for a light anchored to the map
+        /// ([`hillshade_north`](crate::geo::hillshade_north)), and up the
+        /// tile, as [`HillshadeTilePropsUBO::new`] sets it, for one anchored
+        /// to the viewport, whose azimuths already turn with the bearing.
+        pub north_top: [f32; 4],
+        /// The same at the tile's bottom left and bottom right corners.
+        pub north_bottom: [f32; 4],
     }
 }
+
+/// Up the tile at two corners, as [`HillshadeTilePropsUBO::north_top`] holds
+/// it.
+const UP_THE_TILE: [f32; 4] = [0.0, -1.0, 0.0, -1.0];
 
 impl HillshadeTilePropsUBO {
     /// The block of a tile between the latitudes `latrange`, whose ground
@@ -163,6 +176,8 @@ impl HillshadeTilePropsUBO {
             pad0: 0.0,
             ground_scale_top,
             ground_scale_bottom,
+            north_top: UP_THE_TILE,
+            north_bottom: UP_THE_TILE,
         }
     }
 }

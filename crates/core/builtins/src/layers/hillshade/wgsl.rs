@@ -140,7 +140,18 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
         in.tex_coord.y,
     );
 
-    let slope = ((pixel.rg - vec2<f32>(128.0 / 255.0)) * 8.0) / (scaleFactor * ground);
+    let grid_slope = ((pixel.rg - vec2<f32>(128.0 / 255.0)) * 8.0) / (scaleFactor * ground);
+    // The direction the lights' azimuths count from, blended across the tile
+    // as the ground's scale is: the slopes turn to run east and south of it,
+    // as the lights take them.
+    let up = mix(
+        mix(tileProps.north_bottom.xy, tileProps.north_bottom.zw, in.tex_coord.x),
+        mix(tileProps.north_top.xy, tileProps.north_top.zw, in.tex_coord.x),
+        in.tex_coord.y,
+    );
+    let north = select(vec2<f32>(0.0, -1.0), normalize(up), length(up) > 1e-6);
+    let east = vec2<f32>(-north.y, north.x);
+    let slope = vec2<f32>(dot(grid_slope, east), -dot(grid_slope, north));
     // A cap to a pole has no DEM of its own, so it shades as flat ground.
     let deriv = select(slope, vec2<f32>(0.0), in.cap > 0.0);
     return hillshade_color(deriv, tileProps);

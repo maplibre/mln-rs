@@ -17,7 +17,7 @@ use mln_engine::draw::projection::{TileTransform, tile_projection_ubo};
 use mln_engine::draw::{
     Draw, Draws, LayerFrame, Mesh, MeshDesc, Resources, Target, Texture, Textures, Uniforms, VertexBinding,
 };
-use mln_engine::geo::hillshade_ground_scale;
+use mln_engine::geo::{hillshade_ground_scale, hillshade_north};
 use mln_engine::layer::{
     DemContents, EvaluateCx, EvaluatedLayer, Evaluation, FrameTile, ImageId, Layer, LayerValues, OnTerrain, PrepareCx,
     RasterLayoutVertex, ShadersCx, SurfaceLight, TileCx, TileData, UpdateCx,
@@ -59,6 +59,8 @@ pub(crate) struct HillshadeTile {
     /// How much more ground the tile spans than its slopes are prepared for
     /// ([`hillshade_ground_scale`]).
     ground_scale: [[f32; 4]; 2],
+    /// Where north points at the tile's corners ([`hillshade_north`]).
+    north: [[f32; 4]; 2],
 }
 
 /// What the layer keeps of a tile's DEM: the target its slopes are
@@ -325,7 +327,8 @@ impl Layer for RenderHillshadeLayer {
         let geometry = geometry.of_mask(res, projection, &tile_id.canonical, dem.masking.mask());
         let mesh = hillshade_mesh(res, hillshade_shader, ColorMode::alpha_blended(), geometry, target.target.texture());
         let ground_scale = hillshade_ground_scale(&tile_id.canonical, world);
-        Some(HillshadeTile { mesh, dem: target, world: world.clone(), ground_scale })
+        let north = hillshade_north(&tile_id.canonical, world);
+        Some(HillshadeTile { mesh, dem: target, world: world.clone(), ground_scale, north })
     }
 
     /// Pushes the draw that prepares the slopes into each target of the
@@ -356,7 +359,8 @@ impl Layer for RenderHillshadeLayer {
                 cx.tiles.drop_value(&tile.id());
                 continue;
             }
-            let Some(HillshadeTile { mesh: kept, dem: target, ground_scale, .. }) = cx.tiles.get_mut(&tile.id()) else {
+            let Some(HillshadeTile { mesh: kept, dem: target, ground_scale, north, .. }) = cx.tiles.get_mut(&tile.id())
+            else {
                 continue;
             };
             if !target.target.holds(&cx.res) {
@@ -378,6 +382,7 @@ impl Layer for RenderHillshadeLayer {
                 &cx.values.evaluated.paint,
                 &tile_id.to_unwrapped(),
                 *ground_scale,
+                *north,
                 num_lights,
                 cx.frame,
             );
@@ -459,12 +464,14 @@ impl DemTarget {
 
 impl RenderHillshadeLayer {
     /// The blocks and the projection of the draw of `tile_id`, whose ground
-    /// spans `ground_scale` times the meters its slopes are prepared for,
-    /// with the layer's values `evaluated`, lit by `num_lights` light sources.
+    /// spans `ground_scale` times the meters its slopes are prepared for and
+    /// whose north points along `north` at its corners, with the layer's
+    /// values `evaluated`, lit by `num_lights` light sources.
     fn uniforms(
         evaluated: &HillshadePaintProperties<PossiblyEvaluated>,
         tile_id: &UnwrappedTileID,
         ground_scale: [[f32; 4]; 2],
+        [north_top, north_bottom]: [[f32; 4]; 2],
         num_lights: usize,
         frame: &LayerFrame<'_>,
     ) -> ((HillshadeDrawableUBO, HillshadeTilePropsUBO), ProjectionUBO) {
@@ -474,13 +481,20 @@ impl RenderHillshadeLayer {
             TileTransform { pixel_aligned: !frame.camera_moving, ..TileTransform::NONE },
         );
         let drawable = HillshadeDrawableUBO { matrix: projection.fallback_matrix };
-        let tile_props = HillshadeTilePropsUBO::new(
+        let mut tile_props = HillshadeTilePropsUBO::new(
             mln_engine::geo::lat_range(tile_id, frame.view.world()),
             ground_scale,
             *evaluated.hillshade_exaggeration.uniform(),
             method_to_int(*evaluated.hillshade_method.uniform()),
             num_lights as i32,
         );
+        // A map-anchored light's azimuths count from north, wherever it
+        // points; a viewport-anchored one's from up the tile, which they
+        // already turn from by the bearing.
+        if *evaluated.hillshade_illumination_anchor.uniform() == HillshadeIlluminationAnchorType::Map {
+            tile_props.north_top = north_top;
+            tile_props.north_bottom = north_bottom;
+        }
         ((drawable, tile_props), projection)
     }
 

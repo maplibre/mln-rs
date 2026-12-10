@@ -663,6 +663,33 @@ fn a_hillshade_in_a_polar_projection_scales_each_corner_by_its_distance_from_the
     }
 }
 
+// On Mercator north is up the world square at every corner of every tile.
+#[test]
+fn a_hillshade_on_mercator_counts_its_light_from_up_the_square() {
+    let north = crate::geo::hillshade_north(&CanonicalTileID::new(3, 2, 1), &WorldMapping::default());
+    assert_eq!([[0.0, -1.0, 0.0, -1.0]; 2], north);
+}
+
+// In a polar projection north points at the pole from each corner of a tile,
+// a different direction from each.
+#[test]
+fn a_hillshade_in_a_polar_projection_counts_its_light_from_the_pole_at_each_corner() {
+    let world = mapping(crs::north_polar_stereographic("test:north-polar"));
+    let [top, bottom] = crate::geo::hillshade_north(&CanonicalTileID::new(3, 2, 2), &world);
+    let corners = [[top[0], top[1]], [top[2], top[3]], [bottom[0], bottom[1]], [bottom[2], bottom[3]]];
+    let places = [[0.25, 0.25], [0.375, 0.25], [0.25, 0.375], [0.375, 0.375]];
+    let pole = world.world_from_lat_lng(&ll(90.0, 0.0));
+    for (north, [x, y]) in corners.into_iter().zip(places) {
+        let toward = [pole.x - x, pole.y - y];
+        let length = toward[0].hypot(toward[1]);
+        assert_relative_eq!(
+            &north[..],
+            &[(toward[0] / length) as f32, (toward[1] / length) as f32][..],
+            max_relative = 1e-4
+        );
+    }
+}
+
 #[test]
 fn spherical_ground_scale_handles_narrow_invertible_band_and_isolated_points() {
     // Invertible only in y ∈ [0.0, 0.18] (world y ∈ [0.499, 0.500], 0.001 tall).

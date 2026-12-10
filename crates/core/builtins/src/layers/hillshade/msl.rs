@@ -147,7 +147,16 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 
     // The derivative is scaled back from [0, 1] texture range to world-space slope
     // Texture range [0, 1] corresponds to slope range [-4, 4]
-    float2 deriv = ((pixel.rg - 128.0 / 255.0) * 8.0) / (scaleFactor * ground);
+    float2 grid_slope = ((pixel.rg - 128.0 / 255.0) * 8.0) / (scaleFactor * ground);
+    // The direction the lights' azimuths count from, blended across the tile
+    // as the ground's scale is: the slopes turn to run east and south of it,
+    // as the lights take them.
+    float2 up = mix(mix(tileProps.north_bottom.xy, tileProps.north_bottom.zw, in.pos.x),
+                    mix(tileProps.north_top.xy, tileProps.north_top.zw, in.pos.x),
+                    in.pos.y);
+    float2 north = length(up) > 1e-6 ? normalize(up) : float2(0.0, -1.0);
+    float2 east = float2(-north.y, north.x);
+    float2 deriv = float2(dot(grid_slope, east), -dot(grid_slope, north));
     // A cap to a pole has no DEM of its own, so it shades as flat ground.
     if (in.cap > 0.0) {
         deriv = float2(0.0);
