@@ -271,6 +271,17 @@ pub(crate) fn tile_units_per_meter(tile: &CanonicalTileID) -> f64 {
     f64::from(EXTENT) * tiles / (latitude.cos() * M2PI * EARTH_RADIUS_M)
 }
 
+/// The tile units in a meter on the ground at the center of `tile` in
+/// `world`'s projection, or on a Mercator map where the projection gives no
+/// frame there.
+pub(crate) fn tile_units_per_ground_meter(world: &WorldMapping, tile: &CanonicalTileID) -> f64 {
+    let center = f64::from(EXTENT) / 2.0;
+    world.tile_ground_frame(tile, [center, center]).map_or_else(
+        || tile_units_per_meter(tile),
+        |frame| (DVec2::from_array(frame.east).length() * DVec2::from_array(frame.north).length()).sqrt(),
+    )
+}
+
 /// The direction of the normal each vertex of `ring` gives the walls on
 /// either side of it, for lighting that blends across a rounded corner. Where
 /// the ring turns by under 35°, the walls share a wall's own normal if it is
