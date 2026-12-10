@@ -1656,7 +1656,7 @@ mod tests {
 
     #[test]
     fn stencil_runs_skip_draws_that_dont_clip() {
-        let tiles = (0..300).map(|x| Some(UnwrappedTileID::new(9, x, 0)).filter(|_| x % 2 == 0));
+        let tiles = (0..300).map(|x| (x % 2 == 0).then_some(UnwrappedTileID::new(9, x, 0)));
         let runs = StencilRun::of_tiles(tiles);
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].tiles.len(), 150);
