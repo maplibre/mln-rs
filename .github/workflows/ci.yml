@@ -370,9 +370,12 @@ jobs:
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
 
       # Named so an infra retry workflow can tell a device boot failure apart
-      # from a build or test failure.
+      # from a build or test failure. A boot takes a few minutes at most, so
+      # its own timeout fails a hung boot here, where that workflow can retry
+      # it, instead of at the job's limit.
       - name: Boot ${{ matrix.device }}
         if: ${{ matrix.device_command != '' }}
+        timeout-minutes: 10
         env:
           DEVICE_COMMAND: ${{ matrix.device_command }}
         run: mise exec -- bash -euo pipefail -c "$DEVICE_COMMAND"
