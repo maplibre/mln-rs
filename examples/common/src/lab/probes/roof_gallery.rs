@@ -4,8 +4,8 @@
 //!
 //! Displays the eleven `fill-extrusion-roof-shape` values, on L-shaped,
 //! T-shaped, courtyard-holed, circular and square-base footprints too, with
-//! live roof-height scaling, sun azimuth, opacity, camera presets, and
-//! roof-aware tap inspection.
+//! live roof-height scaling, sun azimuth, opacity, ambient occlusion, camera
+//! presets, and roof-aware tap inspection.
 
 use core::f64::consts::TAU;
 
@@ -20,6 +20,9 @@ use crate::lab::{
 use crate::{PLANAR_HEIGHT_METERS, PLANAR_WIDTH_METERS};
 
 const BUILDINGS_LAYER: &str = "gallery-buildings";
+
+/// Ambient occlusion's wall and ground intensity while the switch is on.
+const AMBIENT_OCCLUSION_INTENSITY: f64 = 0.3;
 
 #[derive(Clone, Copy)]
 enum FootprintKind {
@@ -252,6 +255,7 @@ pub(crate) struct RoofGalleryProbe {
     roof_scale: f64,
     sun_azimuth: f64,
     opacity: f64,
+    ambient_occlusion: bool,
     view: String,
     planar: PlanarPlugin,
 }
@@ -262,6 +266,7 @@ impl Default for RoofGalleryProbe {
             roof_scale: 1.0,
             sun_azimuth: 215.0,
             opacity: 1.0,
+            ambient_occlusion: true,
             view: "iso".to_owned(),
             planar: PlanarPlugin::new(PLANAR_WIDTH_METERS, PLANAR_HEIGHT_METERS),
         }
@@ -352,6 +357,10 @@ impl RoofGalleryProbe {
 
     fn total_height_expr(&self) -> serde_json::Value {
         serde_json::json!(["+", ["get", "wall_height"], ["*", ["get", "roof_height"], self.roof_scale]])
+    }
+
+    fn ambient_occlusion_intensity(&self) -> f64 {
+        if self.ambient_occlusion { AMBIENT_OCCLUSION_INTENSITY } else { 0.0 }
     }
 
     fn light_json(&self) -> serde_json::Value {
@@ -480,7 +489,11 @@ impl RoofGalleryProbe {
                         "fill-extrusion-roof-height": self.roof_height_expr(),
                         "fill-extrusion-color": ["get", "wall_color"],
                         "fill-extrusion-roof-color": ["get", "roof_color"],
-                        "fill-extrusion-opacity": self.opacity
+                        "fill-extrusion-opacity": self.opacity,
+                        "fill-extrusion-ambient-occlusion-wall-intensity": self.ambient_occlusion_intensity(),
+                        "fill-extrusion-ambient-occlusion-wall-radius": 4.0,
+                        "fill-extrusion-ambient-occlusion-ground-intensity": self.ambient_occlusion_intensity(),
+                        "fill-extrusion-ambient-occlusion-ground-radius": 2.5
                     }
                 }
             ]
@@ -537,6 +550,7 @@ impl Probe for RoofGalleryProbe {
             Control::slider_display("roof_scale", "Roof height", self.roof_scale, 0.0, 2.0, 0.1, scale_display),
             Control::slider("sun_azimuth", "Sun angle", self.sun_azimuth, 0.0, 360.0, 5.0, "°"),
             Control::slider_display("opacity", "Opacity", self.opacity, 0.3, 1.0, 0.05, opacity_display),
+            Control::switch("ambient_occlusion", "Ambient occlusion", self.ambient_occlusion),
             Control::stat("hint", "200 × 100 m grid · Drag to orbit · Tap any roof to inspect"),
         ]
     }
@@ -569,6 +583,12 @@ impl Probe for RoofGalleryProbe {
             ("opacity", ControlValue::Number(v)) => {
                 self.opacity = v.clamp(0.3, 1.0);
                 cx.set_layer_property(BUILDINGS_LAYER, "fill-extrusion-opacity", &format!("{:.2}", self.opacity));
+            }
+            ("ambient_occlusion", ControlValue::Bool(on)) => {
+                self.ambient_occlusion = on;
+                let intensity = self.ambient_occlusion_intensity().to_string();
+                cx.set_layer_property(BUILDINGS_LAYER, "fill-extrusion-ambient-occlusion-wall-intensity", &intensity);
+                cx.set_layer_property(BUILDINGS_LAYER, "fill-extrusion-ambient-occlusion-ground-intensity", &intensity);
             }
             _ => {}
         }
