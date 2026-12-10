@@ -991,6 +991,7 @@ impl View {
 
         let live_camera = self.live_camera();
         self.lab.set_live_camera(live_camera);
+        self.lab.sync_lod(self.gestures.camera_mut());
         if self.lab_snapshot_rev != self.lab.revision() {
             self.lab_snapshot = self.lab.snapshot();
             self.lab_snapshot_rev = self.lab.revision();

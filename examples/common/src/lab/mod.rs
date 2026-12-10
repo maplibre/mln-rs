@@ -442,9 +442,22 @@ impl Lab {
                     self.revision += 1;
                 }
             }
-            ControlValue::String(_) | ControlValue::Trigger => {}
+            ControlValue::String(ref preset) => {
+                if id == "preset" && self.lod.set_preset(preset, map) {
+                    self.revision += 1;
+                }
+            }
+            ControlValue::Trigger => {}
         }
         Vec::new()
+    }
+
+    /// Keeps a level-of-detail preset that follows the view at what `map`
+    /// shows now. Hosts call it each frame.
+    pub fn sync_lod(&mut self, map: &mut Map) {
+        if self.lod.follow_view(map) {
+            self.revision += 1;
+        }
     }
 
     /// Toggles one of the developer tools (`tile-borders`, `tile-colors`,

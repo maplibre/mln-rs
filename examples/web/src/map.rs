@@ -446,6 +446,7 @@ impl WebMap {
         }
         let live_cam = self.live_camera();
         self.lab.set_live_camera(live_cam);
+        self.lab.sync_lod(self.gestures.camera_mut());
         if self.lab.needs_tick() {
             if let Some(prev) = self.last_lab_tick {
                 let dt_ms = (now - prev).clamp(0.0, 100.0);
