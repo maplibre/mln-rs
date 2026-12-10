@@ -564,3 +564,41 @@ fn stale_terrain_report_from_previous_crs_is_ignored_after_switch() {
     let identity_converter = ViewConverter::from_view(&map.snapshot().view).unwrap().with_ground(Some(mercator_ground));
     assert!(identity_converter.elevation(&LatLng::new(10.0, 20.0).unwrap()).is_none());
 }
+
+/// In a wrapping registered CRS, `lat_lng_bounds_for_camera` keeps longitudes
+/// wrapped to `[-180, 180]`, while `lat_lng_bounds_for_camera_unwrapped`
+/// stays continuous across the antimeridian and normalized to the center's
+/// wrapped world copy.
+#[test]
+fn wrapping_registered_bounds_respect_unwrapped_and_antimeridian() {
+    let mut world_crs = crs::crs("test:wrap4326", |p| p, |p| p, [-180.0, 180.0], 360.0);
+    world_crs.wraps = true;
+
+    let run_loop = Queue::<()>::new();
+    let mut map = map(512, vec![world_crs], &run_loop);
+    // At zoom 2, a 512px view spans 90° horizontally (±45° around center).
+    map.load_style_json(&style("test:wrap4326", [175.0, 0.0], 2.0));
+
+    let wrapped = map.lat_lng_bounds_for_camera(&CameraOptions::default()).unwrap();
+    assert_abs_diff_eq!(-180.0, wrapped.west(), epsilon = 1e-6);
+    assert_abs_diff_eq!(180.0, wrapped.east(), epsilon = 1e-6);
+    assert!(wrapped.contains(&LatLng::new(0.0, 179.0).unwrap()));
+    assert!(wrapped.contains(&LatLng::new(0.0, -179.0).unwrap()));
+
+    let unwrapped = map.lat_lng_bounds_for_camera_unwrapped(&CameraOptions::default()).unwrap();
+    assert_abs_diff_eq!(130.0, unwrapped.west(), epsilon = 1e-6);
+    assert_abs_diff_eq!(220.0, unwrapped.east(), epsilon = 1e-6);
+
+    // Panned one full world copy east (`365°` = `5°` in copy +1):
+    // both wrapped and unwrapped bounds normalize around `5°`.
+    let copy_east = CameraOptions {
+        center: Some(LatLng::with_mode(0.0, 365.0, WrapMode::Unwrapped).unwrap()),
+        ..Default::default()
+    };
+    let wrapped_copy = map.lat_lng_bounds_for_camera(&copy_east).unwrap();
+    let unwrapped_copy = map.lat_lng_bounds_for_camera_unwrapped(&copy_east).unwrap();
+    assert_abs_diff_eq!(-40.0, wrapped_copy.west(), epsilon = 1e-6);
+    assert_abs_diff_eq!(50.0, wrapped_copy.east(), epsilon = 1e-6);
+    assert_abs_diff_eq!(-40.0, unwrapped_copy.west(), epsilon = 1e-6);
+    assert_abs_diff_eq!(50.0, unwrapped_copy.east(), epsilon = 1e-6);
+}

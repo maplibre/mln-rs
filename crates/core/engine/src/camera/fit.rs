@@ -21,7 +21,7 @@ pub(crate) fn lat_lng_bounds_for_transform(transform: &Transform, unwrapped: boo
         return globe_bounds(transform);
     }
     if !transform.view().world().is_mercator() {
-        return registered_bounds(transform);
+        return registered_bounds(transform, unwrapped);
     }
     let (width, height) = (f64::from(size.width), f64::from(size.height));
     let at = |x, y| transform.screen_coordinate_to_lat_lng(&ScreenCoordinate::new(x, y), WrapMode::Wrapped);
@@ -322,11 +322,26 @@ fn camera_for_lat_lngs_on_globe(
 /// up, the view's north-west corner needn't be the area's, and a parallel
 /// can curve past an edge's ends. A pole inside the view where the
 /// projection's meridians meet widens them to the pole and every longitude.
-/// Fails as `Map::lat_lng_bounds_for_camera` does.
-fn registered_bounds(transform: &Transform) -> Result<LatLngBounds, Error> {
+/// In a world that wraps, longitudes stay continuous around the wrapped center
+/// when `unwrapped` is true; otherwise they stay in `[-180, 180]`, widening to
+/// `[-180, 180]` when the view crosses the antimeridian so visible locations
+/// near the seam stay inside the bounds. Fails as
+/// `Map::lat_lng_bounds_for_camera` does.
+fn registered_bounds(transform: &Transform, unwrapped: bool) -> Result<LatLngBounds, Error> {
     let view = transform.state().view();
     let (width, height) = (f64::from(view.size().width), f64::from(view.size().height));
-    let at = |x: f64, y: f64| transform.screen_coordinate_to_lat_lng(&ScreenCoordinate::new(x, y), WrapMode::Unwrapped);
+    let wraps = view.world().wraps();
+    let shift = if wraps {
+        let center = transform
+            .screen_coordinate_to_lat_lng(&ScreenCoordinate::new(width / 2.0, height / 2.0), WrapMode::Unwrapped)?;
+        (center.longitude() + 180.0).div_euclid(360.0) * 360.0
+    } else {
+        0.0
+    };
+    let at = |x: f64, y: f64| -> Result<LatLng, Error> {
+        let lat_lng = transform.screen_coordinate_to_lat_lng(&ScreenCoordinate::new(x, y), WrapMode::Unwrapped)?;
+        LatLng::with_mode(lat_lng.latitude(), lat_lng.longitude() - shift, WrapMode::Unwrapped)
+    };
     let mut bounds = LatLngBounds::hull(at(0.0, 0.0)?, at(width, height)?);
     for (x, y) in [
         (width, 0.0),
@@ -352,6 +367,9 @@ fn registered_bounds(transform: &Transform) -> Result<LatLngBounds, Error> {
             bounds.extend(&LatLng::new(latitude, -180.0)?);
             bounds.extend(&LatLng::new(latitude, 180.0)?);
         }
+    }
+    if wraps && !unwrapped && (bounds.west() < -180.0 || bounds.east() > 180.0) {
+        bounds = LatLngBounds::hull(LatLng::new(bounds.south(), -180.0)?, LatLng::new(bounds.north(), 180.0)?);
     }
     Ok(bounds)
 }
