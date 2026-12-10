@@ -12,7 +12,7 @@ use mln_engine::tile::feature::Feature;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
 
-use crate::cli::{Arguments, Command, parse_arguments};
+use crate::cli::{Arguments, Command, default_timeout, parse_arguments};
 use crate::manifest::{LevelOfDetail, load};
 use crate::operations::{Camera, FeatureSelector, Operation, parse_operations};
 use crate::options::{MapMode, Query, TestOptions, parse_options};
@@ -479,4 +479,13 @@ fn arguments_parse() {
     assert_eq!(parse(&["--jobs"]), Err("--jobs needs a value".to_owned()));
     assert_eq!(parse(&["--frobnicate"]), Err("unknown option \"--frobnicate\"".to_owned()));
     assert!(parse(&["--manifest", "m", "--output", "o", "--timeout", "1e300"]).is_err());
+}
+
+#[test]
+fn the_timeout_scale_multiplies_the_default_timeout() {
+    assert_eq!(default_timeout(None), Duration::from_secs(60));
+    assert_eq!(default_timeout(Some("3")), Duration::from_secs(180));
+    assert_eq!(default_timeout(Some("0")), Duration::from_secs(60));
+    assert_eq!(default_timeout(Some("101")), Duration::from_secs(60));
+    assert_eq!(default_timeout(Some("slow")), Duration::from_secs(60));
 }
