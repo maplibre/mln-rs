@@ -8,9 +8,11 @@
 use std::cell::Cell;
 
 use mln_gfx::frame::{FrameImage, FrameTarget, Handoff};
-use mln_gfx::{Error, Size};
+use mln_gfx::{Error, PowerPreference, Size};
 use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{HtmlCanvasElement, OffscreenCanvas, WebGl2RenderingContext, WebGlContextAttributes};
+use web_sys::{
+    HtmlCanvasElement, OffscreenCanvas, WebGl2RenderingContext, WebGlContextAttributes, WebGlPowerPreference,
+};
 
 use crate::frame_image::{FrameImports, default_framebuffer};
 use crate::gpu::GlGpu;
@@ -83,9 +85,18 @@ impl Drop for OffscreenCanvasContext {
 }
 
 /// Opens a WebGL2 context on `canvas` with premultiplied RGBA and depth/stencil
-/// support, and requests `EXT_color_buffer_float`.
-pub(crate) fn open_webgl2_context(canvas: &WebCanvas) -> Result<WebGl2RenderingContext, Error> {
+/// support, on the GPU that `power_preference` asks the browser for, and
+/// requests `EXT_color_buffer_float`.
+pub(crate) fn open_webgl2_context(
+    canvas: &WebCanvas,
+    power_preference: PowerPreference,
+) -> Result<WebGl2RenderingContext, Error> {
     let attributes = WebGlContextAttributes::new();
+    attributes.set_power_preference(match power_preference {
+        PowerPreference::Default => WebGlPowerPreference::Default,
+        PowerPreference::LowPower => WebGlPowerPreference::LowPower,
+        PowerPreference::HighPerformance => WebGlPowerPreference::HighPerformance,
+    });
     attributes.set_alpha(true);
     attributes.set_premultiplied_alpha(true);
     attributes.set_antialias(false);
@@ -104,9 +115,9 @@ pub(crate) fn open_webgl2_context(canvas: &WebCanvas) -> Result<WebGl2RenderingC
 
 /// Creates a headless WebGL2 backend backed by a 1x1 `OffscreenCanvas`, for
 /// offscreen FBO rendering and pixel readback.
-pub(crate) fn offscreen_webgl2_backend() -> Result<RendererBackend, Error> {
+pub(crate) fn offscreen_webgl2_backend(power_preference: PowerPreference) -> Result<RendererBackend, Error> {
     let canvas = OffscreenCanvas::new(1, 1).map_err(|error| Error::failed(format!("{error:?}")))?;
-    let webgl2 = open_webgl2_context(&WebCanvas::Offscreen(canvas.clone()))?;
+    let webgl2 = open_webgl2_context(&WebCanvas::Offscreen(canvas.clone()), power_preference)?;
     Ok(RendererBackend::from_parts(webgl2.clone(), Box::new(OffscreenCanvasContext { canvas, webgl2 })))
 }
 
@@ -187,15 +198,20 @@ impl CanvasTarget {
     /// its context, and each draws whole frames into it. The
     /// drawing buffer has a depth and a stencil buffer and no antialiasing,
     /// and its colors are premultiplied by their alpha, as the map draws
-    /// them.
+    /// them. A context that the canvas makes asks the browser for the GPU
+    /// that `power_preference` prefers.
     ///
     /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) when the
     /// browser makes no WebGL2 context, and with
     /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) when it throws.
-    pub fn with_backend(canvas: impl Into<WebCanvas>, size: Size) -> Result<(RendererBackend, CanvasTarget), Error> {
+    pub fn with_backend(
+        canvas: impl Into<WebCanvas>,
+        size: Size,
+        power_preference: PowerPreference,
+    ) -> Result<(RendererBackend, CanvasTarget), Error> {
         let canvas = canvas.into();
         canvas.set_size(size);
-        let webgl2 = open_webgl2_context(&canvas)?;
+        let webgl2 = open_webgl2_context(&canvas, power_preference)?;
         let keeps_depth = preserves_drawing_buffer(&webgl2);
         let platform = CanvasContext::new(webgl2.clone());
         let backend = RendererBackend::from_parts(webgl2, Box::new(platform));

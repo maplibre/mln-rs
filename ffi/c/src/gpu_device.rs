@@ -2,7 +2,9 @@
 
 use core::ffi::c_void;
 
-use ::mln_runtime::{Adapter, BackendType, Device, DeviceOptions, GlApi, SurfaceType, SyncKind, SyncKinds};
+use ::mln_runtime::{
+    Adapter, BackendType, Device, DeviceOptions, GlApi, PowerPreference, SurfaceType, SyncKind, SyncKinds,
+};
 use mln_style::error::ErrorKind;
 
 use crate::abi::{self, Fields};
@@ -15,8 +17,10 @@ use crate::generated::types::{
     MLN_GPU_DEVICE_KIND_D3D12, MLN_GPU_DEVICE_KIND_EGL, MLN_GPU_DEVICE_KIND_METAL, MLN_GPU_DEVICE_KIND_VULKAN,
     MLN_GPU_DEVICE_KIND_WEB_GL, MLN_GPU_DEVICE_KIND_WGL, MLN_GPU_DEVICE_OPTION_ADAPTER_INDEX,
     MLN_GPU_DEVICE_OPTION_ADAPTER_LUID, MLN_GPU_DEVICE_OPTION_ADAPTER_UUID, MLN_GPU_DEVICE_OPTION_BACKEND,
-    MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API, MLN_GPU_DEVICE_OPTION_OPEN_GL_SINGLE_CONTEXT, MLN_OPEN_GL_CLIENT_API_GL,
-    MLN_OPEN_GL_CLIENT_API_GLES, MLN_RENDER_BACKEND_OPEN_GL, MLN_RENDER_BACKEND_VULKAN, MLN_RENDER_BACKEND_WEB_GPU,
+    MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API, MLN_GPU_DEVICE_OPTION_OPEN_GL_SINGLE_CONTEXT,
+    MLN_GPU_DEVICE_OPTION_POWER_PREFERENCE, MLN_GPU_POWER_PREFERENCE_HIGH_PERFORMANCE,
+    MLN_GPU_POWER_PREFERENCE_LOW_POWER, MLN_OPEN_GL_CLIENT_API_GL, MLN_OPEN_GL_CLIENT_API_GLES,
+    MLN_RENDER_BACKEND_OPEN_GL, MLN_RENDER_BACKEND_VULKAN, MLN_RENDER_BACKEND_WEB_GPU,
     MLN_RENDER_TARGET_KIND_FLAG_METAL_LAYER, MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN,
     MLN_RENDER_TARGET_KIND_FLAG_WAYLAND_SURFACE, MLN_RENDER_TARGET_KIND_FLAG_WIN32_WINDOW,
     MLN_RENDER_TARGET_KIND_FLAG_XLIB_WINDOW, mln_d3d12_device_descriptor, mln_diagnostic, mln_egl_context_descriptor,
@@ -229,13 +233,19 @@ unsafe fn request(options: *const mln_gpu_device_options) -> Result<Request, Err
         }
     };
     let single_context = fields.get(MLN_GPU_DEVICE_OPTION_OPEN_GL_SINGLE_CONTEXT, options.open_gl_single_context);
+    let power_preference = match fields.get(MLN_GPU_DEVICE_OPTION_POWER_PREFERENCE, options.power_preference) {
+        None => PowerPreference::Default,
+        Some(MLN_GPU_POWER_PREFERENCE_LOW_POWER) => PowerPreference::LowPower,
+        Some(MLN_GPU_POWER_PREFERENCE_HIGH_PERFORMANCE) => PowerPreference::HighPerformance,
+        Some(_) => return Err(Error::invalid_argument("mln_gpu_device_options.power_preference is invalid")),
+    };
     Ok(Request {
         backend,
         options: DeviceOptions {
             adapter: adapters.pop(),
             gl_api,
             gl_single_context: single_context.unwrap_or(false),
-            ..DeviceOptions::default()
+            power_preference,
         },
         client_api,
         single_context,
@@ -855,6 +865,7 @@ mod tests {
         assert_eq!(invalid(twice), MLN_STATUS_INVALID_ARGUMENT);
         assert_eq!(invalid(options(MLN_GPU_DEVICE_OPTION_BACKEND)), MLN_STATUS_INVALID_ARGUMENT);
         assert_eq!(invalid(options(MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API)), MLN_STATUS_INVALID_ARGUMENT);
+        assert_eq!(invalid(options(MLN_GPU_DEVICE_OPTION_POWER_PREFERENCE)), MLN_STATUS_INVALID_ARGUMENT);
         assert_eq!(invalid(options(1 << 31)), MLN_STATUS_INVALID_ARGUMENT);
     }
 
@@ -881,6 +892,18 @@ mod tests {
         assert_eq!(request.options.gl_api, GlApi::Gl);
         assert!(request.options.gl_single_context);
         assert_eq!(checked(&options(0)).unwrap().options, DeviceOptions::default());
+    }
+
+    #[test]
+    fn a_power_preference_reaches_the_device_options() {
+        let preference = |value| {
+            let mut options = options(MLN_GPU_DEVICE_OPTION_POWER_PREFERENCE);
+            options.power_preference = value;
+            checked(&options).unwrap().options.power_preference
+        };
+        assert_eq!(preference(MLN_GPU_POWER_PREFERENCE_LOW_POWER), PowerPreference::LowPower);
+        assert_eq!(preference(MLN_GPU_POWER_PREFERENCE_HIGH_PERFORMANCE), PowerPreference::HighPerformance);
+        assert_eq!(checked(&options(0)).unwrap().options.power_preference, PowerPreference::Default);
     }
 
     #[test]

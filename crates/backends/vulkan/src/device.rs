@@ -17,7 +17,9 @@ use std::sync::{Arc, LazyLock, OnceLock, Weak};
 
 use ash::vk;
 use mln_gfx::util_hash::HashMap;
-use mln_gfx::{DepthStencilFormat, DepthStencilFormats, Error, ExportKinds, SyncKind, SyncKinds, SyncPlan};
+use mln_gfx::{
+    DepthStencilFormat, DepthStencilFormats, Error, ExportKinds, PowerPreference, SyncKind, SyncKinds, SyncPlan,
+};
 use parking_lot::Mutex;
 
 use crate::log_target;
@@ -238,10 +240,31 @@ pub enum AdapterId {
 /// Which GPU the library's device renders on.
 #[derive(Clone, Copy, Debug)]
 enum Selector {
-    /// The GPU at an index of `vkEnumeratePhysicalDevices`, or the first
-    /// that can render, discrete GPUs first.
-    Index(Option<usize>),
+    /// The GPU at an index of `vkEnumeratePhysicalDevices`.
+    Index(usize),
+    /// The first GPU that can render, in the order [`rank`] gives.
+    Preferred(PowerPreference),
     Id(AdapterId),
+}
+
+/// Where a GPU of `device_type` comes in the order that the library's
+/// device tries GPUs in, for `preference`: lowest first. Integrated GPUs
+/// come first for [`PowerPreference::LowPower`], and discrete ones
+/// otherwise; GPUs of other types, such as CPU rasterizers, come last.
+fn rank(device_type: vk::PhysicalDeviceType, preference: PowerPreference) -> u8 {
+    let (first, second) = match preference {
+        PowerPreference::LowPower => (vk::PhysicalDeviceType::INTEGRATED_GPU, vk::PhysicalDeviceType::DISCRETE_GPU),
+        PowerPreference::Default | PowerPreference::HighPerformance => {
+            (vk::PhysicalDeviceType::DISCRETE_GPU, vk::PhysicalDeviceType::INTEGRATED_GPU)
+        }
+    };
+    if device_type == first {
+        0
+    } else if device_type == second {
+        1
+    } else {
+        2
+    }
 }
 
 /// The raw handles of a device, for a host to make objects on it with.
@@ -689,7 +712,14 @@ impl Device {
     /// `adapter_index`, and with [`ErrorKind::Failed`](mln_gfx::ErrorKind)
     /// when a Vulkan call fails.
     pub fn new(adapter_index: Option<usize>) -> Result<Device, Error> {
-        Self::create(Selector::Index(adapter_index))
+        Self::create(adapter_index.map_or(Selector::Preferred(PowerPreference::Default), Selector::Index))
+    }
+
+    /// The library's device on the first GPU that can render, integrated
+    /// GPUs first for [`PowerPreference::LowPower`] and discrete ones
+    /// otherwise. Fails as [`new`](Self::new) does.
+    pub fn with_power_preference(preference: PowerPreference) -> Result<Device, Error> {
+        Self::create(Selector::Preferred(preference))
     }
 
     /// The library's device on the GPU that `id` names, by the IDs that
@@ -792,7 +822,7 @@ impl Device {
         }
         let required = [STORAGE_BUFFER_STORAGE_CLASS];
         let candidates: Vec<vk::PhysicalDevice> = match selector {
-            Selector::Index(Some(index)) => {
+            Selector::Index(index) => {
                 let count = gpus.len();
                 vec![
                     *gpus
@@ -800,13 +830,11 @@ impl Device {
                         .ok_or_else(|| Error::not_found(format!("adapter_index {index} is past the {count} GPUs")))?,
                 ]
             }
-            Selector::Index(None) => {
+            Selector::Preferred(preference) => {
                 let mut ranked = gpus;
                 // SAFETY: plain queries of the GPUs.
-                ranked.sort_by_key(|&gpu| match unsafe { instance.get_physical_device_properties(gpu) }.device_type {
-                    vk::PhysicalDeviceType::DISCRETE_GPU => 0,
-                    vk::PhysicalDeviceType::INTEGRATED_GPU => 1,
-                    _ => 2,
+                ranked.sort_by_key(|&gpu| {
+                    rank(unsafe { instance.get_physical_device_properties(gpu) }.device_type, preference)
                 });
                 ranked
             }
@@ -1599,4 +1627,34 @@ pub(crate) fn depth_vk_format(format: DepthStencilFormat) -> vk::Format {
 #[must_use]
 pub fn depth_stencil_format(format: vk::Format) -> Option<DepthStencilFormat> {
     DepthStencilFormat::BY_PREFERENCE.into_iter().find(|candidate| depth_vk_format(*candidate) == format)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The device types in the order that the library's device tries them
+    /// for `preference`.
+    fn tried(preference: PowerPreference) -> Vec<vk::PhysicalDeviceType> {
+        let mut types = vec![
+            vk::PhysicalDeviceType::CPU,
+            vk::PhysicalDeviceType::DISCRETE_GPU,
+            vk::PhysicalDeviceType::VIRTUAL_GPU,
+            vk::PhysicalDeviceType::INTEGRATED_GPU,
+        ];
+        types.sort_by_key(|&device_type| rank(device_type, preference));
+        types
+    }
+
+    #[test]
+    fn the_library_device_tries_gpus_in_the_order_its_power_preference_asks() {
+        use vk::PhysicalDeviceType as Type;
+        let discrete_first = [Type::DISCRETE_GPU, Type::INTEGRATED_GPU, Type::CPU, Type::VIRTUAL_GPU];
+        assert_eq!(tried(PowerPreference::Default), discrete_first);
+        assert_eq!(tried(PowerPreference::HighPerformance), discrete_first);
+        assert_eq!(
+            tried(PowerPreference::LowPower),
+            [Type::INTEGRATED_GPU, Type::DISCRETE_GPU, Type::CPU, Type::VIRTUAL_GPU]
+        );
+    }
 }

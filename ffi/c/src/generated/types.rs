@@ -3885,15 +3885,24 @@ pub const MLN_GPU_DEVICE_OPTION_ADAPTER_UUID: mln_gpu_device_option_field = 4;
 pub const MLN_GPU_DEVICE_OPTION_ADAPTER_LUID: mln_gpu_device_option_field = 8;
 pub const MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API: mln_gpu_device_option_field = 16;
 pub const MLN_GPU_DEVICE_OPTION_OPEN_GL_SINGLE_CONTEXT: mln_gpu_device_option_field = 32;
+pub const MLN_GPU_DEVICE_OPTION_POWER_PREFERENCE: mln_gpu_device_option_field = 64;
 /// The fields that mln_gpu_device_options sets.
 pub type mln_gpu_device_option_field = u32;
 /// A set of mln_gpu_device_option_field bits.
 pub type mln_gpu_device_option_fields = u32;
+/// The GPU that draws the least power, such as an integrated one.
+pub const MLN_GPU_POWER_PREFERENCE_LOW_POWER: mln_gpu_power_preference = 1;
+/// The fastest GPU, such as a discrete one.
+pub const MLN_GPU_POWER_PREFERENCE_HIGH_PERFORMANCE: mln_gpu_power_preference = 2;
+/// Which of several GPUs a device renders on.
+pub type mln_gpu_power_preference = u32;
 /** Options for mln_gpu_device_create().
 
  Name the GPU by at most one of `adapter_index`, `adapter_uuid`, and
- `adapter_luid`. Without one, the device prefers a discrete GPU. An OpenGL
- device takes none of them: it renders on the GPU that the platform picks.*/
+ `adapter_luid`. Without one, the device renders on the GPU that
+ `power_preference` prefers, or on the backend's usual GPU. An OpenGL device
+ takes none of them, and ignores `power_preference`: it renders on the GPU
+ that the platform picks.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_gpu_device_options {
@@ -3928,6 +3937,10 @@ pub struct mln_gpu_device_options {
  mln_gpu_device_get_native_context() reports. Only a Vulkan device takes
  one.*/
     pub queue_lock: mln_queue_lock,
+    /** Which GPU to render on when the options name none: for a host on a
+ battery, or one that would rather not run hot, the GPU that draws the
+ least power. Where only one GPU suits, the device renders on it.*/
+    pub power_preference: mln_gpu_power_preference,
 }
 /// What a GPU device can do.
 #[repr(C)]

@@ -27,6 +27,8 @@ use mln_style::bitmap::PremultipliedImage;
 use mln_style::error::Error;
 use mln_style::size::Size;
 
+#[cfg(has_webgl)]
+use super::device::PowerPreference;
 #[cfg(has_any_backend)]
 use super::device::RingKind;
 use super::device::{BorrowedRing, Device, DeviceOptions, FrameTexture, Surface, SurfaceKind, SurfaceOverlay};
@@ -567,7 +569,9 @@ fn new_gfx(device: &Device, init: FramesInit<'_>) -> Result<Box<dyn Gfx>, Error>
         #[cfg(has_native_gl)]
         Device::Gl(device) => backends::gl::new_gfx_native(device, init),
         #[cfg(has_webgl)]
-        Device::WebGl(device) => backends::gl::new_gfx_webgl(device.as_ref(), init),
+        Device::WebGl { wrapped, power_preference } => {
+            backends::gl::new_gfx_webgl(wrapped.as_ref(), *power_preference, init)
+        }
     }
 }
 
@@ -661,8 +665,8 @@ fn surface_backend(
             backends::gl::window_surface_gfx(window, overlay, size, cap_frame_rate)
         }
         #[cfg(has_webgl)]
-        (Device::WebGl(wrapped), SurfaceKind::WebCanvas { canvas, .. }) => {
-            backends::gl::web_canvas_gfx(wrapped.as_ref(), canvas, size)
+        (Device::WebGl { wrapped, power_preference }, SurfaceKind::WebCanvas { canvas, .. }) => {
+            backends::gl::web_canvas_gfx(wrapped.as_ref(), *power_preference, canvas, size)
         }
         (_, kind) => new_gfx(device, FramesInit::Surface(Surface { kind, cap_frame_rate }, overlay, size)),
     }
@@ -717,7 +721,7 @@ impl LocalTarget {
         let device = match device {
             Some(device) => device,
             #[cfg(has_webgl)]
-            None => Device::WebGl(None),
+            None => Device::WebGl { wrapped: None, power_preference: PowerPreference::Default },
             #[cfg(not(has_webgl))]
             None => Device::new(DeviceOptions::default())?,
         };
@@ -1050,7 +1054,9 @@ fn default_surface_device(surface: &Surface) -> Result<Device, Error> {
         }
         // A WebGPU build asked the browser for a device before the build.
         #[cfg(has_webgl)]
-        SurfaceKind::WebCanvas { .. } => Ok(Device::WebGl(None)),
+        SurfaceKind::WebCanvas { .. } => {
+            Ok(Device::WebGl { wrapped: None, power_preference: PowerPreference::Default })
+        }
         #[cfg(all(target_family = "wasm", not(feature = "gl")))]
         SurfaceKind::WebCanvas { .. } => Err(Error::invalid_state("the browser's WebGPU device isn't there yet")),
     }

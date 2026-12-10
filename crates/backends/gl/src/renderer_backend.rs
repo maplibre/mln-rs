@@ -188,10 +188,11 @@ impl RendererBackend {
     }
 
     /// A backend on a private `OffscreenCanvas`'s WebGL2 context, for
-    /// offscreen rendering and readback.
+    /// offscreen rendering and readback, on the GPU that `power_preference`
+    /// asks the browser for.
     #[cfg(target_arch = "wasm32")]
-    pub fn offscreen_web_gl() -> Result<Self, mln_gfx::Error> {
-        crate::canvas_target::offscreen_webgl2_backend()
+    pub fn offscreen_web_gl(power_preference: mln_gfx::PowerPreference) -> Result<Self, mln_gfx::Error> {
+        crate::canvas_target::offscreen_webgl2_backend(power_preference)
     }
 
     /// A backend on the host's wrapped WebGL2 context.

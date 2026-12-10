@@ -3,7 +3,7 @@
 use std::ffi::c_void;
 use std::sync::{Arc, OnceLock};
 
-use mln_gfx::{Error, ExportKinds};
+use mln_gfx::{Error, ExportKinds, PowerPreference};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice};
@@ -36,7 +36,7 @@ impl Device {
     /// when the device makes no command queue.
     pub fn new(adapter_index: Option<usize>) -> Result<Device, Error> {
         let device = match adapter_index {
-            None => MTLCreateSystemDefaultDevice().ok_or_else(|| Error::unsupported("No Metal device"))?,
+            None => return Self::with_power_preference(PowerPreference::Default),
             Some(index) => {
                 #[cfg(target_os = "macos")]
                 let devices = objc2_metal::MTLCopyAllDevices().to_vec();
@@ -49,6 +49,40 @@ impl Device {
                     .ok_or_else(|| Error::not_found(format!("adapter_index {index} is past the {count} GPUs")))?
             }
         };
+        Self::library(device)
+    }
+
+    /// The library's device. On macOS, it is on the first GPU in
+    /// `MTLCopyAllDevices` order that is low-power (`isLowPower`) for
+    /// [`PowerPreference::LowPower`], or that isn't for
+    /// [`PowerPreference::HighPerformance`]. Otherwise, and on other
+    /// platforms, it is on the system's default GPU. Fails as
+    /// [`new`](Self::new) does.
+    pub fn with_power_preference(preference: PowerPreference) -> Result<Device, Error> {
+        #[cfg(target_os = "macos")]
+        let preferred = match preference {
+            PowerPreference::Default => None,
+            PowerPreference::LowPower => {
+                objc2_metal::MTLCopyAllDevices().to_vec().into_iter().find(|device| device.isLowPower())
+            }
+            PowerPreference::HighPerformance => {
+                objc2_metal::MTLCopyAllDevices().to_vec().into_iter().find(|device| !device.isLowPower())
+            }
+        };
+        #[cfg(not(target_os = "macos"))]
+        let preferred = {
+            let _ = preference;
+            None
+        };
+        let device = match preferred {
+            Some(device) => device,
+            None => MTLCreateSystemDefaultDevice().ok_or_else(|| Error::unsupported("No Metal device"))?,
+        };
+        Self::library(device)
+    }
+
+    /// The library's device on `device`, with a command queue of its own.
+    fn library(device: Id<dyn MTLDevice>) -> Result<Device, Error> {
         let queue = device.newCommandQueue().ok_or_else(|| Error::failed("Failed to create a Metal command queue"))?;
         tracing::info!(target: log_target::RENDER, device = %device.name(), "graphics device uses a Metal device");
         Ok(Device { device, queue, host_queue: false, export_kinds: Arc::default(), lost: Arc::default() })
@@ -120,5 +154,24 @@ impl Device {
     #[must_use]
     pub fn name(&self) -> String {
         self.device.name().to_string()
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_power_preference_picks_a_gpu_of_its_kind_or_else_the_default_one() {
+        let all = objc2_metal::MTLCopyAllDevices().to_vec();
+        let default = MTLCreateSystemDefaultDevice().unwrap().registryID();
+        for (preference, low_power) in [(PowerPreference::LowPower, true), (PowerPreference::HighPerformance, false)] {
+            let picked = Device::with_power_preference(preference).unwrap().device;
+            if all.iter().any(|device| device.isLowPower() == low_power) {
+                assert_eq!(picked.isLowPower(), low_power, "{preference:?}");
+            } else {
+                assert_eq!(picked.registryID(), default, "{preference:?}");
+            }
+        }
     }
 }

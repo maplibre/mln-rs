@@ -47,6 +47,7 @@ pub mod types;
 pub mod util_hash;
 pub mod window;
 
+pub use backend::PowerPreference;
 pub use color_mode::{ColorMode, Rgba};
 /// The `tracing` targets of this crate's events (see the crate docs).
 mod log_target {

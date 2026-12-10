@@ -7,7 +7,7 @@ use objc2::rc::Retained;
 use super::adapter_index;
 use crate::target::device::{
     Adapter, BackendType, BorrowedRing, DepthStencilFormat, Device, FrameDepth, FrameTexture, FrameTextureKind,
-    NativeTexture, RingKind, Surface, SurfaceKind, SurfaceOverlay,
+    NativeTexture, PowerPreference, RingKind, Surface, SurfaceKind, SurfaceOverlay,
 };
 use crate::target::gfx_error;
 use crate::target::local::{
@@ -78,8 +78,16 @@ pub(in super::super) fn ring_texture(
     })
 }
 
-pub(in super::super) fn create_device(adapter: Option<Adapter>) -> Result<Device, Error> {
-    mln_mtl::Device::new(adapter_index(BackendType::Metal, adapter)?).map(Device::Metal).map_err(gfx_error)
+pub(in super::super) fn create_device(
+    adapter: Option<Adapter>,
+    power_preference: PowerPreference,
+) -> Result<Device, Error> {
+    match adapter_index(BackendType::Metal, adapter)? {
+        None => mln_mtl::Device::with_power_preference(power_preference),
+        index => mln_mtl::Device::new(index),
+    }
+    .map(Device::Metal)
+    .map_err(gfx_error)
 }
 
 pub(in super::super) fn borrowed_sync_kinds(

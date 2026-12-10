@@ -14,6 +14,8 @@ use mln_style::error::Error;
 use super::adapter_index;
 #[cfg(any(has_gl_device, has_webgl, has_gl_exported))]
 use crate::target::device::Device;
+#[cfg(has_webgl)]
+use crate::target::device::PowerPreference;
 #[cfg(has_gl_device)]
 use crate::target::device::{BackendType, DeviceOptions, GlApi};
 use crate::target::device::{BorrowedRing, FrameTexture, FrameTextureKind, RingKind};
@@ -50,7 +52,7 @@ impl Device {
     /// Whether this device wraps a host `WebGL2RenderingContext`.
     #[must_use]
     pub fn is_wrapped_web_gl(&self) -> bool {
-        matches!(self, Device::WebGl(Some(_)))
+        matches!(self, Device::WebGl { wrapped: Some(_), .. })
     }
 
     /// In the browser, a WebGL device for the host's
@@ -63,7 +65,10 @@ impl Device {
     pub fn web_gl(context: &wasm_bindgen::JsValue) -> Result<Device, Error> {
         let context = wasm_bindgen::JsCast::dyn_ref::<web_sys::WebGl2RenderingContext>(context)
             .ok_or_else(|| Error::invalid_argument("a WebGL device wraps a WebGL2RenderingContext"))?;
-        Ok(Device::WebGl(Some(mln_gl::WebGlDevice::new(context.clone()))))
+        Ok(Device::WebGl {
+            wrapped: Some(mln_gl::WebGlDevice::new(context.clone())),
+            power_preference: PowerPreference::Default,
+        })
     }
 }
 
@@ -189,12 +194,13 @@ pub(in super::super) fn new_gfx_native(device: &mln_gl::Device, init: FramesInit
 #[cfg(has_webgl)]
 pub(in super::super) fn new_gfx_webgl(
     device: Option<&mln_gl::WebGlDevice>,
+    power_preference: PowerPreference,
     init: FramesInit<'_>,
 ) -> Result<Box<dyn Gfx>, Error> {
     if let Some(device) = device {
         gfx(mln_gl::RendererBackend::from_web_gl(device), init)
     } else if matches!(init, FramesInit::Offscreen(_)) {
-        gfx(mln_gl::RendererBackend::offscreen_web_gl().map_err(gfx_error)?, init)
+        gfx(mln_gl::RendererBackend::offscreen_web_gl(power_preference).map_err(gfx_error)?, init)
     } else {
         drop(init);
         Err(Error::unsupported("WebGL2 renders into a canvas, or into borrowed textures on a wrapped WebGL2 context"))
@@ -235,6 +241,7 @@ pub(in super::super) fn window_surface_gfx(
 #[cfg(has_webgl)]
 pub(in super::super) fn web_canvas_gfx(
     wrapped: Option<&mln_gl::WebGlDevice>,
+    power_preference: PowerPreference,
     canvas: wasm_bindgen::JsValue,
     size: mln_gfx::Size,
 ) -> Result<Box<dyn Gfx>, Error> {
@@ -246,7 +253,7 @@ pub(in super::super) fn web_canvas_gfx(
     };
     let (backend, target) = match wrapped {
         Some(device) => mln_gl::CanvasTarget::with_wrapped(device, canvas, size),
-        None => mln_gl::CanvasTarget::with_backend(canvas, size),
+        None => mln_gl::CanvasTarget::with_backend(canvas, size, power_preference),
     }
     .map_err(gfx_error)?;
     Ok(presenting(backend, target))

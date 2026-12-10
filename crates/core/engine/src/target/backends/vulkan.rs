@@ -8,7 +8,7 @@ use mln_style::error::Error;
 
 use crate::target::device::{
     Adapter, BorrowedRing, DepthStencilFormat, Device, FrameDepth, FrameTexture, FrameTextureKind, NativeTexture,
-    RingKind, Surface, SurfaceKind, SurfaceOverlay, SurfaceType,
+    PowerPreference, RingKind, Surface, SurfaceKind, SurfaceOverlay, SurfaceType,
 };
 use crate::target::gfx_error;
 use crate::target::local::{
@@ -102,9 +102,12 @@ pub(in super::super) fn surface_extension(surface: SurfaceType) -> Option<&'stat
     }
 }
 
-pub(in super::super) fn create_device(adapter: Option<Adapter>) -> Result<Device, Error> {
+pub(in super::super) fn create_device(
+    adapter: Option<Adapter>,
+    power_preference: PowerPreference,
+) -> Result<Device, Error> {
     match adapter {
-        None => mln_vulkan::Device::new(None),
+        None => mln_vulkan::Device::with_power_preference(power_preference),
         Some(Adapter::Index(index)) => mln_vulkan::Device::new(Some(index)),
         Some(Adapter::Uuid(uuid)) => mln_vulkan::Device::with_adapter_id(mln_vulkan::AdapterId::Uuid(uuid)),
         Some(Adapter::Luid(luid)) => mln_vulkan::Device::with_adapter_id(mln_vulkan::AdapterId::Luid(luid)),

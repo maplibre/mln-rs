@@ -17,7 +17,8 @@ use mln_gfx::Window;
 pub use mln_gfx::backend::Type as BackendType;
 pub use mln_gfx::{
     ConsumerSync, DepthStencilFormat, DepthStencilFormats, DmaBufFormat, DmaBufPlane, ExportKind, ExportKinds,
-    ExportPlan, ExportedImage, ExportedRing, FrameDepth, GpuSync, NativeTexture, SyncKind, SyncKinds, SyncPlan,
+    ExportPlan, ExportedImage, ExportedRing, FrameDepth, GpuSync, NativeTexture, PowerPreference, SyncKind, SyncKinds,
+    SyncPlan,
 };
 use mln_style::error::Error;
 
@@ -274,7 +275,9 @@ impl BorrowedRing {
             #[cfg(has_native_gl)]
             (RingKind::Gl(textures), Device::Gl(_)) => backends::gl::ring_texture_native(textures, slot),
             #[cfg(has_webgl)]
-            (RingKind::Gl(textures), Device::WebGl(Some(_))) => backends::gl::ring_texture_webgl(textures, slot),
+            (RingKind::Gl(textures), Device::WebGl { wrapped: Some(_), .. }) => {
+                backends::gl::ring_texture_webgl(textures, slot)
+            }
             #[cfg(feature = "webgpu")]
             (RingKind::WebGpu(textures), Device::WebGpu(_)) => backends::webgpu::ring_texture(textures, slot),
             #[cfg(has_d3d12)]
@@ -586,11 +589,12 @@ pub enum Device {
     /// turns in.
     #[cfg(has_native_gl)]
     Gl(mln_gl::Device),
-    /// In the browser, WebGL2: each session renders with the context of its
-    /// canvas, or with the host's wrapped `WebGL2RenderingContext`
-    /// (`Device::web_gl`).
+    /// In the browser, WebGL2: each session renders with the host's
+    /// `wrapped` `WebGL2RenderingContext` (`Device::web_gl`), or else with
+    /// the context of its canvas, which asks the browser for the GPU that
+    /// `power_preference` prefers.
     #[cfg(has_webgl)]
-    WebGl(Option<mln_gl::WebGlDevice>),
+    WebGl { wrapped: Option<mln_gl::WebGlDevice>, power_preference: PowerPreference },
 }
 
 /// How to create a [`Device`].
@@ -605,22 +609,10 @@ pub struct DeviceOptions {
     /// Whether the sessions of an OpenGL device take turns in one context
     /// instead of having one each. Other backends ignore it.
     pub gl_single_context: bool,
-    /// Which GPU a WebGPU device asks for when `adapter` names none. Other
-    /// backends ignore it.
+    /// Which GPU the device renders on when `adapter` names none. A native
+    /// OpenGL device ignores it, and renders on the GPU that the platform
+    /// picks.
     pub power_preference: PowerPreference,
-}
-
-/// Which of several GPUs a device prefers.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum PowerPreference {
-    /// The platform's choice.
-    #[default]
-    Default,
-    /// The GPU that draws the least power, such as an integrated one: for a
-    /// host on a battery, or one that would rather not run hot.
-    LowPower,
-    /// The fastest GPU, such as a discrete one.
-    HighPerformance,
 }
 
 /// The OpenGL API that an OpenGL device renders with. By default the
@@ -823,7 +815,7 @@ impl Device {
             #[cfg(has_native_gl)]
             Device::Gl(_) => true,
             #[cfg(has_webgl)]
-            Device::WebGl(_) => true,
+            Device::WebGl { .. } => true,
         }
     }
 
@@ -875,15 +867,17 @@ impl Device {
             #[cfg(has_native_webgpu)]
             BackendType::WebGPU => backends::webgpu::create_device(options.adapter, options.power_preference),
             #[cfg(has_metal)]
-            BackendType::Metal => backends::metal::create_device(options.adapter),
+            BackendType::Metal => backends::metal::create_device(options.adapter, options.power_preference),
             #[cfg(has_vulkan)]
-            BackendType::Vulkan => backends::vulkan::create_device(options.adapter),
+            BackendType::Vulkan => backends::vulkan::create_device(options.adapter, options.power_preference),
             #[cfg(has_d3d12)]
-            BackendType::D3D12 => backends::d3d12::create_device(options.adapter),
+            BackendType::D3D12 => backends::d3d12::create_device(options.adapter, options.power_preference),
             #[cfg(has_gl_device)]
             BackendType::OpenGL => backends::gl::create_device(options),
             #[cfg(has_webgl)]
-            BackendType::OpenGL if options.adapter.is_none() => Ok(Device::WebGl(None)),
+            BackendType::OpenGL if options.adapter.is_none() => {
+                Ok(Device::WebGl { wrapped: None, power_preference: options.power_preference })
+            }
             _ => {
                 let _ = options;
                 Err(Error::unsupported(format!("this build has no {backend:?} backend")))
@@ -908,7 +902,9 @@ impl Device {
             #[cfg(has_native_gl)]
             (Device::Gl(device), RingKind::Gl(_)) => backends::gl::borrowed_sync_kinds_native(device),
             #[cfg(has_webgl)]
-            (Device::WebGl(device), RingKind::Gl(_)) => backends::gl::borrowed_sync_kinds_webgl(device.as_ref()),
+            (Device::WebGl { wrapped, .. }, RingKind::Gl(_)) => {
+                backends::gl::borrowed_sync_kinds_webgl(wrapped.as_ref())
+            }
             #[cfg(feature = "webgpu")]
             (Device::WebGpu(_), RingKind::WebGpu(textures)) => backends::webgpu::borrowed_sync_kinds(textures),
             #[cfg(has_d3d12)]
@@ -937,7 +933,7 @@ impl Device {
             #[cfg(has_native_gl)]
             Device::Gl(_) => mln_gl::BorrowedTextures::depth_stencil_formats(),
             #[cfg(has_webgl)]
-            Device::WebGl(Some(_)) => mln_gl::BorrowedTextures::depth_stencil_formats(),
+            Device::WebGl { wrapped: Some(_), .. } => mln_gl::BorrowedTextures::depth_stencil_formats(),
             #[cfg(feature = "webgpu")]
             Device::WebGpu(ref device) => mln_webgpu::BorrowedTextures::depth_stencil_formats(device.device()),
             #[cfg(target_family = "wasm")]
@@ -1109,7 +1105,7 @@ impl Device {
             #[cfg(has_native_gl)]
             Device::Gl(_) => BackendType::OpenGL,
             #[cfg(has_webgl)]
-            Device::WebGl(_) => BackendType::OpenGL,
+            Device::WebGl { .. } => BackendType::OpenGL,
         }
     }
 }

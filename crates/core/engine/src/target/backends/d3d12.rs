@@ -5,7 +5,7 @@ use mln_style::error::Error;
 
 use crate::target::device::{
     Adapter, BorrowedRing, DepthStencilFormat, Device, FrameDepth, FrameTexture, FrameTextureKind, NativeTexture,
-    RingKind, Surface, SurfaceKind, SurfaceOverlay,
+    PowerPreference, RingKind, Surface, SurfaceKind, SurfaceOverlay,
 };
 use crate::target::gfx_error;
 use crate::target::local::{
@@ -93,9 +93,12 @@ pub(in super::super) fn ring_texture(
     })
 }
 
-pub(in super::super) fn create_device(adapter: Option<Adapter>) -> Result<Device, Error> {
+pub(in super::super) fn create_device(
+    adapter: Option<Adapter>,
+    power_preference: PowerPreference,
+) -> Result<Device, Error> {
     match adapter {
-        None => mln_d3d12::Device::new(None),
+        None => mln_d3d12::Device::with_power_preference(power_preference),
         Some(Adapter::Index(index)) => mln_d3d12::Device::new(Some(index)),
         Some(Adapter::Luid(luid)) => mln_d3d12::Device::with_luid(luid),
         Some(Adapter::Uuid(_)) => Err(mln_gfx::Error::unsupported("D3D12 names no GPU by UUID")),

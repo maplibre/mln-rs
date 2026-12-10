@@ -54,6 +54,11 @@ static void create_rejects_malformed_options(void) {
   MLN_TEST_INVALID(
     mln_gpu_device_create(&options, &device, MLN_TEST_DIAGNOSTIC)
   );
+  options.fields = MLN_GPU_DEVICE_OPTION_POWER_PREFERENCE;
+  options.power_preference = (mln_gpu_power_preference)0;
+  MLN_TEST_INVALID(
+    mln_gpu_device_create(&options, &device, MLN_TEST_DIAGNOSTIC)
+  );
   MLN_TEST_INVALID(mln_gpu_device_create(NULL, NULL, MLN_TEST_DIAGNOSTIC));
   device = UINT64_C(1);
   MLN_TEST_INVALID(mln_gpu_device_create(NULL, &device, MLN_TEST_DIAGNOSTIC));
@@ -195,6 +200,49 @@ static void a_device_reports_its_backend_and_renders_offscreen(void) {
       TEST_ASSERT_EQUAL_INT(MLN_STATUS_UNSUPPORTED, got);
     }
     mln_handle_dispose(device, NULL);
+  }
+}
+
+// A power preference picks among the GPUs that a backend can render on, so
+// it never keeps a backend from making a device. An OpenGL device ignores it.
+static void each_power_preference_makes_a_device_on_each_backend(void) {
+  static const mln_gpu_power_preference preferences[] = {
+    MLN_GPU_POWER_PREFERENCE_LOW_POWER,
+    MLN_GPU_POWER_PREFERENCE_HIGH_PERFORMANCE,
+  };
+  const mln_render_backend_flags supported =
+    mln_test_library_capabilities().render_backends;
+  for (size_t index = 0; index < sizeof(all_backends) / sizeof(all_backends[0]);
+       index += 1) {
+    if ((supported & backend_flag(all_backends[index])) == 0) continue;
+    mln_gpu_device_options options = {.size = sizeof(options)};
+    options.fields = MLN_GPU_DEVICE_OPTION_BACKEND;
+    options.backend = all_backends[index];
+    mln_gpu_device device = MLN_HANDLE_NULL;
+    const mln_status created =
+      mln_gpu_device_create(&options, &device, MLN_TEST_DIAGNOSTIC);
+    // A backend of the build may have no GPU on this host.
+    if (
+      created == MLN_STATUS_NATIVE_ERROR || created == MLN_STATUS_UNSUPPORTED
+    ) {
+      continue;
+    }
+    MLN_TEST_OK(created);
+    mln_handle_dispose(device, NULL);
+    options.fields |= MLN_GPU_DEVICE_OPTION_POWER_PREFERENCE;
+    for (size_t preference = 0;
+         preference < sizeof(preferences) / sizeof(preferences[0]);
+         preference += 1) {
+      options.power_preference = preferences[preference];
+      device = MLN_HANDLE_NULL;
+      MLN_TEST_OK(
+        mln_gpu_device_create(&options, &device, MLN_TEST_DIAGNOSTIC)
+      );
+      TEST_ASSERT_EQUAL_UINT32(
+        all_backends[index], capabilities_of(device).backend
+      );
+      mln_handle_dispose(device, NULL);
+    }
   }
 }
 
@@ -489,6 +537,7 @@ MLN_TEST_GROUP {
   RUN_TEST(create_reports_each_backend_that_the_build_lacks);
   RUN_TEST(wrap_rejects_malformed_descriptors);
   RUN_TEST(a_device_reports_its_backend_and_renders_offscreen);
+  RUN_TEST(each_power_preference_makes_a_device_on_each_backend);
   RUN_TEST(create_reports_a_missing_adapter);
 #if !defined(MLN_FFI_TEST_OPENGL_EGL)
   RUN_TEST(create_reports_an_unusable_client_api);

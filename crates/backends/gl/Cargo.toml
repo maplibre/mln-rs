@@ -59,6 +59,7 @@ web-sys = { workspace = true, features = [
   "WebGl2RenderingContext",
   "WebGlContextAttributes",
   "WebGlFramebuffer",
+  "WebGlPowerPreference",
   "WebGlTexture",
 ] }
 
