@@ -4,6 +4,7 @@ use mln_style::geometry::Point;
 use mln_style::size::Size;
 use serde::Deserialize;
 
+use crate::manifest::LevelOfDetail;
 use crate::operations::{Operation, parse_operations};
 
 /// The fraction of a test's pixels that may differ from its expected image
@@ -108,6 +109,9 @@ pub struct TestOptions {
     pub report_size: Option<Size>,
     /// The query of a query test, or `None` for a render test.
     pub query: Option<Query>,
+    /// Whose level of detail the test's expected images show, as its
+    /// manifest says.
+    pub level_of_detail: LevelOfDetail,
     pub operations: Vec<Operation>,
     /// The pairs of sources whose swap the test renders the same as it
     /// is, each pair in turn.
@@ -220,6 +224,7 @@ pub(crate) fn parse_options(style: &serde_json::Value) -> Result<TestOptions, St
             )
         }),
         query,
+        level_of_detail: LevelOfDetail::default(),
         operations,
         source_replace: raw.source_replace.into_iter().map(|pair| (pair.replace, pair.with)).collect(),
     })

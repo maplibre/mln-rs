@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use mln_engine::camera::{
-    AnimationOptions, BoundOptions, CameraUpdate, CameraUpdateMode, LogicalExtent, ProjectionMode, TileOptions,
+    AnimationOptions, BoundOptions, CameraProjection, CameraUpdate, CameraUpdateMode, LogicalExtent, TileOptions,
     ViewportOptions,
 };
 use mln_engine::exec::pool::Pool;
@@ -25,7 +25,8 @@ use mln_style::geo::LatLng;
 use mln_style::time::Instant;
 
 use crate::file_source::{AssetFileSource, asset_path};
-use crate::operations::{Camera, FeatureSelector, Operation, StyleSource, TileLod};
+use crate::manifest::LevelOfDetail;
+use crate::operations::{Camera, FeatureSelector, Operation, StyleSource};
 use crate::options::{MapMode, Query, TerrainSkirtLength, TestOptions};
 use crate::padding::Padding;
 use crate::test_map::{MapConfig, MapError, MapFactory, TestMap, TileId};
@@ -125,6 +126,8 @@ struct EngineMap {
     /// The time a continuous map's frame clock holds, which only the test's
     /// timed waits move.
     clock: Option<Instant>,
+    /// Whose level of detail the test's expected images show.
+    level_of_detail: LevelOfDetail,
 }
 
 impl EngineMap {
@@ -210,6 +213,7 @@ impl EngineMap {
             pixel_ratio: config.pixel_ratio,
             style_error: None,
             clock,
+            level_of_detail: LevelOfDetail::default(),
         })
     }
 
@@ -397,19 +401,53 @@ fn selector(feature: &FeatureSelector, state_key: Option<String>) -> FeatureStat
     }
 }
 
+impl EngineMap {
+    /// Sets the map's zoom tolerance to the level of detail of GL JS, which
+    /// drew the expected images of a suite that shows GL JS's
+    /// ([`LevelOfDetail::GlJs`]). GL JS loads every tile at the zoom
+    /// its size on screen calls for (a tolerance of 0) over terrain, on the
+    /// globe, and on a flat map whose view reaches past 78.5 degrees from
+    /// straight down or is pitched past 60. Any other view it loads at one
+    /// zoom, which no tolerance is too large for.
+    fn match_expected_level_of_detail(&mut self) {
+        let camera = self.map.camera();
+        let terrain = self.map.style_root_property("terrain").is_ok_and(|terrain| terrain.is_some());
+        let one_zoom_pitch = (78.5 - camera.fov / 2.0).clamp(0.0, 60.0);
+        let by_size = terrain || self.map.snapshot().globe_rendering || camera.pitch > one_zoom_pitch;
+        let tolerance = if by_size { 0.0 } else { f64::INFINITY };
+        self.map.set_tile_options(&TileOptions { lod_zoom_tolerance: Some(tolerance), ..Default::default() });
+    }
+}
+
 impl TestMap for EngineMap {
     fn reset(&mut self, options: &TestOptions, style: &str) -> Result<(), MapError> {
         watchdog::doing(Some("while resetting the map for the test"));
         self.map.clear_data();
+        // A test that sets the level of detail leaves the map to the next one.
+        self.level_of_detail = options.level_of_detail;
+        self.map.set_tile_options(&TileOptions {
+            lod_zoom_tolerance: Some(mln_engine::tile_store::DEFAULT_ZOOM_TOLERANCE),
+            lod_zoom_shift: Some(0.0),
+            ..Default::default()
+        });
         let extent = LogicalExtent { size: options.size, scale_factor: f64::from(self.pixel_ratio) };
         self.map.resize(extent).map_err(map_error)?;
-        let mode = ProjectionMode::default()
-            .with_axonometric(options.axonometric)
-            .with_x_skew(options.x_skew)
-            .with_y_skew(options.y_skew);
-        self.map.set_projection_mode(&mode);
+        let camera_projection = if options.axonometric {
+            // Legacy suite metadata gives clip-space skews (`x_skew`, `y_skew`, y up);
+            // convert to screen pixels per pixel of height (x right, y down) at the
+            // default FOV and test viewport aspect ratio.
+            let half_tan = (mln_engine::camera::constants::DEFAULT_FOV * 0.5).tan();
+            let aspect = f64::from(options.size.width) / f64::from(options.size.height);
+            CameraProjection::oblique(options.x_skew * aspect * half_tan, -options.y_skew * half_tan)
+        } else {
+            CameraProjection::Perspective
+        };
         // A test that unclamps the center leaves the map to the next one.
-        self.map.set_viewport_options(&ViewportOptions { center_clamped_to_ground: Some(true), ..Default::default() });
+        self.map.set_viewport_options(&ViewportOptions {
+            center_clamped_to_ground: Some(true),
+            camera_projection: Some(camera_projection),
+            ..Default::default()
+        });
         watchdog::doing(Some("while loading the test's style"));
         let loaded = self.map.set_style_json(style);
         self.map.process_events();
@@ -548,24 +586,8 @@ impl TestMap for EngineMap {
             Operation::SetFeatureState { .. }
             | Operation::GetFeatureState(_)
             | Operation::RemoveFeatureState { .. } => self.feature_state(operation),
-            Operation::SetTileLod(lod) => {
-                let options = match *lod {
-                    TileLod::MinRadius(radius) => TileOptions { lod_min_radius: Some(radius), ..Default::default() },
-                    TileLod::Scale(scale) => TileOptions { lod_scale: Some(scale), ..Default::default() },
-                    TileLod::PitchThreshold(radians) => {
-                        TileOptions { lod_pitch_threshold: Some(radians.to_degrees()), ..Default::default() }
-                    }
-                    TileLod::ZoomShift(shift) => TileOptions { lod_zoom_shift: Some(shift), ..Default::default() },
-                    TileLod::DistanceMode(distance) => TileOptions {
-                        lod_mode: Some(if distance {
-                            mln_engine::tile_store::TileLodMode::Distance
-                        } else {
-                            mln_engine::tile_store::TileLodMode::Default
-                        }),
-                        ..Default::default()
-                    },
-                };
-                self.map.set_tile_options(&options);
+            Operation::SetTileLodZoomShift(shift) => {
+                self.map.set_tile_options(&TileOptions { lod_zoom_shift: Some(*shift), ..Default::default() });
                 Ok(())
             }
         }
@@ -574,6 +596,9 @@ impl TestMap for EngineMap {
     fn render(&mut self) -> Result<PremultipliedImage, MapError> {
         if let Some(error) = &self.style_error {
             return Err(MapError::Failed(error.clone()));
+        }
+        if self.level_of_detail == LevelOfDetail::GlJs {
+            self.match_expected_level_of_detail();
         }
         let drawn = if self.clock.is_some() {
             watchdog::doing(Some("while drawing frames until the view loaded"));

@@ -49,12 +49,12 @@ static mln_camera_query_result query_camera(mln_map map) {
 }
 
 static mln_lat_lng coordinate_at(mln_map map, mln_screen_point point) {
-  mln_map_projection projection = mln_test_map_create_projection(map);
+  mln_view_converter converter = mln_test_map_create_view_converter(map);
   mln_lat_lng coordinate = {0};
-  MLN_TEST_OK(mln_map_projection_lat_lngs_for_pixels(
-    projection, &point, 1, true, &coordinate, NULL
+  MLN_TEST_OK(mln_view_converter_lat_lngs_for_pixels(
+    converter, &point, 1, true, &coordinate, NULL
   ));
-  mln_handle_dispose(projection, NULL);
+  mln_handle_dispose(converter, NULL);
   return coordinate;
 }
 
@@ -507,11 +507,11 @@ static void every_camera_delta_field_follows_its_convention(void) {
 }
 
 static mln_screen_point projected_pixel(
-  mln_map_projection projection, mln_lat_lng coordinate
+  mln_view_converter converter, mln_lat_lng coordinate
 ) {
   mln_screen_point point = {0};
-  MLN_TEST_OK(mln_map_projection_pixels_for_lat_lngs(
-    projection, &coordinate, 1, &point, NULL
+  MLN_TEST_OK(mln_view_converter_pixels_for_lat_lngs(
+    converter, &coordinate, 1, &point, NULL
   ));
   return point;
 }
@@ -588,11 +588,11 @@ static void an_immediate_anchored_pan_keeps_the_dragged_coordinate(void) {
   TEST_ASSERT_DOUBLE_WITHIN(1e-9, 5.0, probe.snapshot.view.camera.zoom);
   TEST_ASSERT_DOUBLE_WITHIN(1e-9, 20.0, probe.snapshot.view.camera.bearing);
 
-  mln_map_projection projection = mln_test_map_create_projection(map);
-  const mln_screen_point kept = projected_pixel(projection, dragged);
+  mln_view_converter converter = mln_test_map_create_view_converter(map);
+  const mln_screen_point kept = projected_pixel(converter, dragged);
   TEST_ASSERT_DOUBLE_WITHIN(1e-6, anchor.x, kept.x);
   TEST_ASSERT_DOUBLE_WITHIN(1e-6, anchor.y, kept.y);
-  mln_handle_dispose(projection, NULL);
+  mln_handle_dispose(converter, NULL);
 
   MLN_TEST_OK(mln_test_map_fence(map));
   mln_map_snapshot snapshot = {.size = sizeof(mln_map_snapshot)};
@@ -963,7 +963,7 @@ static void a_fit_command_moves_the_camera_where_the_query_fits(void) {
 static void assert_region_framed(
   mln_map map, mln_edge_insets frame, uint32_t side, const char* label
 ) {
-  mln_map_projection projection = mln_test_map_create_projection(map);
+  mln_view_converter converter = mln_test_map_create_view_converter(map);
   const mln_lat_lng corners[] = {
     fit_region.southwest,
     {.latitude = fit_region.southwest.latitude,
@@ -979,8 +979,8 @@ static void assert_region_framed(
   bool touching = false;
   for (size_t index = 0; index < 4; index += 1) {
     mln_screen_point point = {0};
-    MLN_TEST_OK(mln_map_projection_pixels_for_lat_lngs(
-      projection, &corners[index], 1, &point, NULL
+    MLN_TEST_OK(mln_view_converter_pixels_for_lat_lngs(
+      converter, &corners[index], 1, &point, NULL
     ));
     TEST_ASSERT_TRUE_MESSAGE(point.x >= left - 1e-6, label);
     TEST_ASSERT_TRUE_MESSAGE(point.x <= right + 1e-6, label);
@@ -991,7 +991,7 @@ static void assert_region_framed(
                fabs(point.y - bottom) < 1e-6;
   }
   TEST_ASSERT_TRUE_MESSAGE(touching, label);
-  mln_handle_dispose(projection, NULL);
+  mln_handle_dispose(converter, NULL);
 }
 
 // A fit keeps the map's padding, such as a bottom sheet's, and fits the area

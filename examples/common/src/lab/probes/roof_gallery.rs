@@ -1,14 +1,14 @@
-//! Showcase: "Roof gallery" (`mln-rs-building` + `mln-rs-projections`:
-//! `org.maplibre.building` on a `200 × 100 m` `org.maplibre.planar` table).
+//! Showcase: "Roof gallery" (`fill-extrusion` roofs + `mln-rs-projections`:
+//! the style spec's roof shapes on a `200 × 100 m` `org.maplibre.planar`
+//! table).
 //!
-//! Displays all 13 OpenStreetMap Simple 3D Buildings roof shapes—including
-//! L-shaped, T-shaped, courtyard-holed, circular, and square-base footprints—
-//! with live GPU roof-height scaling, sun azimuth, opacity, camera presets,
-//! and 3D roof-aware tap inspection.
+//! Displays the eleven `fill-extrusion-roof-shape` values, on L-shaped,
+//! T-shaped, courtyard-holed, circular and square-base footprints too, with
+//! live roof-height scaling, sun azimuth, opacity, ambient occlusion, camera
+//! presets, and roof-aware tap inspection.
 
 use core::f64::consts::TAU;
 
-use mln_building::LAYER_TYPE as BUILDING_LAYER_TYPE;
 use mln_engine::camera::{CameraOptions, CameraUpdate, CameraUpdateMode};
 use mln_plugin::{CrsPoint, LatLng as PluginLatLng, ProjectionPlugin as _};
 use mln_projections::{PLANAR_NAME, PlanarPlugin};
@@ -20,6 +20,9 @@ use crate::lab::{
 use crate::{PLANAR_HEIGHT_METERS, PLANAR_WIDTH_METERS};
 
 const BUILDINGS_LAYER: &str = "gallery-buildings";
+
+/// Ambient occlusion's wall and ground intensity while the switch is on.
+const AMBIENT_OCCLUSION_INTENSITY: f64 = 0.3;
 
 #[derive(Clone, Copy)]
 enum FootprintKind {
@@ -41,8 +44,6 @@ struct Pavilion {
     footprint: FootprintKind,
     wall_height: f64,
     roof_height: f64,
-    orientation: &'static str,
-    direction: f64,
     wall_color: &'static str,
     roof_color: &'static str,
 }
@@ -59,8 +60,6 @@ const PAVILIONS: &[Pavilion] = &[
         footprint: FootprintKind::Rect { w: 17.0, d: 11.0 },
         wall_height: 7.0,
         roof_height: 5.5,
-        orientation: "along",
-        direction: -1.0,
         wall_color: "#e8e1d3",
         roof_color: "#b85a3a",
     },
@@ -74,23 +73,19 @@ const PAVILIONS: &[Pavilion] = &[
         footprint: FootprintKind::LShape { w: 17.0, d: 14.0, arm_w: 8.5, arm_d: 7.5 },
         wall_height: 7.0,
         roof_height: 5.0,
-        orientation: "along",
-        direction: -1.0,
         wall_color: "#ebe5d8",
         roof_color: "#52697d",
     },
     Pavilion {
         name: "Half-Hipped House",
         label: "Half-hipped",
-        shape: "half-hipped",
+        shape: "half_hipped",
         footprint_note: "17 × 11 m",
         cx: 100.0,
         cy: 79.0,
         footprint: FootprintKind::Rect { w: 17.0, d: 11.0 },
         wall_height: 7.0,
         roof_height: 5.5,
-        orientation: "along",
-        direction: -1.0,
         wall_color: "#e6d8be",
         roof_color: "#a84f37",
     },
@@ -104,8 +99,6 @@ const PAVILIONS: &[Pavilion] = &[
         footprint: FootprintKind::Rect { w: 17.0, d: 12.0 },
         wall_height: 7.0,
         roof_height: 6.5,
-        orientation: "along",
-        direction: -1.0,
         wall_color: "#ded6c8",
         roof_color: "#9d3b32",
     },
@@ -119,8 +112,6 @@ const PAVILIONS: &[Pavilion] = &[
         footprint: FootprintKind::Rect { w: 16.0, d: 12.0 },
         wall_height: 6.5,
         roof_height: 6.0,
-        orientation: "along",
-        direction: -1.0,
         wall_color: "#e9e4d9",
         roof_color: "#8b5a3c",
     },
@@ -135,8 +126,6 @@ const PAVILIONS: &[Pavilion] = &[
         footprint: FootprintKind::Courtyard { w: 20.0, d: 14.0, hole_w: 8.0, hole_d: 5.5 },
         wall_height: 8.0,
         roof_height: 5.0,
-        orientation: "along",
-        direction: -1.0,
         wall_color: "#e6dfd2",
         roof_color: "#4a5a6a",
     },
@@ -150,8 +139,6 @@ const PAVILIONS: &[Pavilion] = &[
         footprint: FootprintKind::Rect { w: 17.0, d: 11.0 },
         wall_height: 6.5,
         roof_height: 6.0,
-        orientation: "along",
-        direction: 105.0,
         wall_color: "#dcd9d2",
         roof_color: "#475569",
     },
@@ -165,8 +152,6 @@ const PAVILIONS: &[Pavilion] = &[
         footprint: FootprintKind::Rect { w: 19.0, d: 11.0 },
         wall_height: 7.0,
         roof_height: 6.0,
-        orientation: "along",
-        direction: -1.0,
         wall_color: "#e8e0d0",
         roof_color: "#467d70",
     },
@@ -180,8 +165,6 @@ const PAVILIONS: &[Pavilion] = &[
         footprint: FootprintKind::Rect { w: 13.0, d: 13.0 },
         wall_height: 7.0,
         roof_height: 7.5,
-        orientation: "along",
-        direction: -1.0,
         wall_color: "#e3d5bd",
         roof_color: "#c27d38",
     },
@@ -195,8 +178,6 @@ const PAVILIONS: &[Pavilion] = &[
         footprint: FootprintKind::TShape { w: 17.0, d: 13.0, stem_w: 7.5, bar_d: 6.0 },
         wall_height: 9.5,
         roof_height: 0.0,
-        orientation: "along",
-        direction: -1.0,
         wall_color: "#e2e0da",
         roof_color: "#8f98a3",
     },
@@ -211,38 +192,32 @@ const PAVILIONS: &[Pavilion] = &[
         footprint: FootprintKind::Circle { radius: 7.0, sides: 24 },
         wall_height: 7.5,
         roof_height: 7.5,
-        orientation: "along",
-        direction: -1.0,
         wall_color: "#ece8e0",
         roof_color: "#3e7c71",
     },
     Pavilion {
-        name: "Onion Spire",
-        label: "Onion",
-        shape: "onion",
-        footprint_note: "11 m diameter",
+        name: "Gabled Wing",
+        label: "Gabled (L-plan)",
+        shape: "gabled",
+        footprint_note: "15 × 13 m L-plan",
         cx: 63.0,
         cy: 21.0,
-        footprint: FootprintKind::Circle { radius: 5.5, sides: 24 },
-        wall_height: 8.0,
-        roof_height: 11.0,
-        orientation: "along",
-        direction: -1.0,
+        footprint: FootprintKind::LShape { w: 15.0, d: 13.0, arm_w: 7.0, arm_d: 6.5 },
+        wall_height: 7.0,
+        roof_height: 4.5,
         wall_color: "#ede6d8",
         roof_color: "#c89332",
     },
     Pavilion {
         name: "Conical Tower",
-        label: "Cone",
-        shape: "cone",
+        label: "Pyramidal (round)",
+        shape: "pyramidal",
         footprint_note: "11 m diameter",
         cx: 100.0,
         cy: 21.0,
         footprint: FootprintKind::Circle { radius: 5.5, sides: 24 },
         wall_height: 8.0,
         roof_height: 10.0,
-        orientation: "along",
-        direction: -1.0,
         wall_color: "#ddd6ca",
         roof_color: "#3b4d61",
     },
@@ -256,8 +231,6 @@ const PAVILIONS: &[Pavilion] = &[
         footprint: FootprintKind::TShape { w: 19.0, d: 14.0, stem_w: 8.0, bar_d: 7.0 },
         wall_height: 7.0,
         roof_height: 5.5,
-        orientation: "along",
-        direction: -1.0,
         wall_color: "#eadcd0",
         roof_color: "#b4533c",
     },
@@ -271,8 +244,6 @@ const PAVILIONS: &[Pavilion] = &[
         footprint: FootprintKind::Rect { w: 13.0, d: 13.0 },
         wall_height: 7.5,
         roof_height: 6.5,
-        orientation: "along",
-        direction: -1.0,
         wall_color: "#e4d8c5",
         roof_color: "#7c5c43",
     },
@@ -284,6 +255,7 @@ pub(crate) struct RoofGalleryProbe {
     roof_scale: f64,
     sun_azimuth: f64,
     opacity: f64,
+    ambient_occlusion: bool,
     view: String,
     planar: PlanarPlugin,
 }
@@ -294,6 +266,7 @@ impl Default for RoofGalleryProbe {
             roof_scale: 1.0,
             sun_azimuth: 215.0,
             opacity: 1.0,
+            ambient_occlusion: true,
             view: "iso".to_owned(),
             planar: PlanarPlugin::new(PLANAR_WIDTH_METERS, PLANAR_HEIGHT_METERS),
         }
@@ -386,6 +359,10 @@ impl RoofGalleryProbe {
         serde_json::json!(["+", ["get", "wall_height"], ["*", ["get", "roof_height"], self.roof_scale]])
     }
 
+    fn ambient_occlusion_intensity(&self) -> f64 {
+        if self.ambient_occlusion { AMBIENT_OCCLUSION_INTENSITY } else { 0.0 }
+    }
+
     fn light_json(&self) -> serde_json::Value {
         serde_json::json!({
             "anchor": "map",
@@ -410,8 +387,6 @@ impl RoofGalleryProbe {
                     "footprint": p.footprint_note,
                     "wall_height": p.wall_height,
                     "roof_height": p.roof_height,
-                    "orientation": p.orientation,
-                    "direction": p.direction,
                     "wall_color": p.wall_color,
                     "roof_color": p.roof_color,
                 }
@@ -504,21 +479,21 @@ impl RoofGalleryProbe {
                 },
                 {
                     "id": BUILDINGS_LAYER,
-                    "type": BUILDING_LAYER_TYPE,
+                    "type": "fill-extrusion",
                     "source": "buildings",
                     "layout": {
-                        "building-roof-shape": ["get", "shape"],
-                        "building-roof-orientation": ["get", "orientation"],
-                        "building-roof-direction": ["get", "direction"]
+                        "fill-extrusion-roof-shape": ["get", "shape"]
                     },
                     "paint": {
-                        "building-height": self.total_height_expr(),
-                        "building-base": 0.0,
-                        "building-roof-height": self.roof_height_expr(),
-                        "building-color": ["get", "wall_color"],
-                        "building-roof-color": ["get", "roof_color"],
-                        "building-opacity": self.opacity,
-                        "building-vertical-gradient": true
+                        "fill-extrusion-height": self.total_height_expr(),
+                        "fill-extrusion-roof-height": self.roof_height_expr(),
+                        "fill-extrusion-color": ["get", "wall_color"],
+                        "fill-extrusion-roof-color": ["get", "roof_color"],
+                        "fill-extrusion-opacity": self.opacity,
+                        "fill-extrusion-ambient-occlusion-wall-intensity": self.ambient_occlusion_intensity(),
+                        "fill-extrusion-ambient-occlusion-wall-radius": 4.0,
+                        "fill-extrusion-ambient-occlusion-ground-intensity": self.ambient_occlusion_intensity(),
+                        "fill-extrusion-ambient-occlusion-ground-radius": 2.5
                     }
                 }
             ]
@@ -555,7 +530,7 @@ impl Probe for RoofGalleryProbe {
             id: "roof-gallery",
             title: "Roof gallery",
             icon: "building-2",
-            description: "13 architectural roof shapes on a 200 × 100 m flat meter grid.",
+            description: "The style spec's roof shapes on a 200 × 100 m flat meter grid.",
             needs_tap: true,
             owns_style: true,
         }
@@ -575,6 +550,7 @@ impl Probe for RoofGalleryProbe {
             Control::slider_display("roof_scale", "Roof height", self.roof_scale, 0.0, 2.0, 0.1, scale_display),
             Control::slider("sun_azimuth", "Sun angle", self.sun_azimuth, 0.0, 360.0, 5.0, "°"),
             Control::slider_display("opacity", "Opacity", self.opacity, 0.3, 1.0, 0.05, opacity_display),
+            Control::switch("ambient_occlusion", "Ambient occlusion", self.ambient_occlusion),
             Control::stat("hint", "200 × 100 m grid · Drag to orbit · Tap any roof to inspect"),
         ]
     }
@@ -593,8 +569,12 @@ impl Probe for RoofGalleryProbe {
             }
             ("roof_scale", ControlValue::Number(v)) => {
                 self.roof_scale = v.clamp(0.0, 2.0);
-                cx.set_layer_property(BUILDINGS_LAYER, "building-roof-height", &self.roof_height_expr().to_string());
-                cx.set_layer_property(BUILDINGS_LAYER, "building-height", &self.total_height_expr().to_string());
+                cx.set_layer_property(
+                    BUILDINGS_LAYER,
+                    "fill-extrusion-roof-height",
+                    &self.roof_height_expr().to_string(),
+                );
+                cx.set_layer_property(BUILDINGS_LAYER, "fill-extrusion-height", &self.total_height_expr().to_string());
             }
             ("sun_azimuth", ControlValue::Number(v)) => {
                 self.sun_azimuth = v.rem_euclid(360.0);
@@ -602,7 +582,13 @@ impl Probe for RoofGalleryProbe {
             }
             ("opacity", ControlValue::Number(v)) => {
                 self.opacity = v.clamp(0.3, 1.0);
-                cx.set_layer_property(BUILDINGS_LAYER, "building-opacity", &format!("{:.2}", self.opacity));
+                cx.set_layer_property(BUILDINGS_LAYER, "fill-extrusion-opacity", &format!("{:.2}", self.opacity));
+            }
+            ("ambient_occlusion", ControlValue::Bool(on)) => {
+                self.ambient_occlusion = on;
+                let intensity = self.ambient_occlusion_intensity().to_string();
+                cx.set_layer_property(BUILDINGS_LAYER, "fill-extrusion-ambient-occlusion-wall-intensity", &intensity);
+                cx.set_layer_property(BUILDINGS_LAYER, "fill-extrusion-ambient-occlusion-ground-intensity", &intensity);
             }
             _ => {}
         }
@@ -673,22 +659,20 @@ mod tests {
     use super::PAVILIONS;
 
     #[test]
-    fn roof_gallery_covers_all_thirteen_s3db_roof_shapes() {
+    fn the_gallery_shows_every_roof_shape_of_the_style_spec() {
         let present: BTreeSet<&str> = PAVILIONS.iter().map(|p| p.shape).collect();
         let expected = BTreeSet::from([
             "flat",
+            "skillion",
             "gabled",
             "hipped",
-            "half-hipped",
+            "half_hipped",
             "pyramidal",
-            "skillion",
-            "gambrel",
             "mansard",
+            "gambrel",
+            "saltbox",
             "round",
             "dome",
-            "onion",
-            "saltbox",
-            "cone",
         ]);
         assert_eq!(present, expected);
     }

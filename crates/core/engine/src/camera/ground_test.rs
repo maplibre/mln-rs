@@ -3,9 +3,8 @@ use glam::DVec2;
 use mln_style::crs::WorldMapping;
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::size::Size;
-use mln_style::types::ProjectionDefinition;
 
-use crate::camera::{Camera, Elevation, LogicalExtent, MapView, ProjectionMode, View};
+use crate::camera::{Camera, Elevation, LogicalExtent, MapView, View, ViewProjection};
 use crate::geo::projection::Projection;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 
@@ -74,9 +73,8 @@ fn view(pitch: f64, center_altitude: f64, lowest: f64) -> View {
             ..Camera::default()
         },
         extent: LogicalExtent::new(Size::new(512, 512), 1.0),
-        projection_mode: ProjectionMode::default(),
         viewport: crate::camera::Viewport::default(),
-        projection: ProjectionDefinition::default().into(),
+        projection: ViewProjection::mercator(),
     }
     .to_state()
     .unwrap();
@@ -235,9 +233,8 @@ fn height_zero_matches_the_flat_conversions_bit_for_bit() {
                 fov: 37.0,
             },
             extent: LogicalExtent::new(Size::new(301, 200), 1.0),
-            projection_mode: ProjectionMode::default(),
             viewport: crate::camera::Viewport::default(),
-            projection: ProjectionDefinition::default().into(),
+            projection: ViewProjection::mercator(),
         }
         .to_view()
         .unwrap()
@@ -299,9 +296,8 @@ fn globe_view(pitch: f64, center_altitude: f64, lowest: f64) -> View {
             ..Camera::default()
         },
         extent: LogicalExtent::new(Size::new(512, 512), 1.0),
-        projection_mode: ProjectionMode::default(),
         viewport: crate::camera::Viewport::default(),
-        projection: ProjectionDefinition::new(mln_style::types::ProjectionType::VerticalPerspective).into(),
+        projection: ViewProjection::vertical_perspective(),
     }
     .to_state()
     .unwrap();
@@ -384,9 +380,8 @@ fn polar_view(pitch: f64, bearing: f64, center_altitude: f64) -> View {
             ..Camera::default()
         },
         extent: LogicalExtent::new(Size::new(512, 512), 1.0),
-        projection_mode: ProjectionMode::default(),
         viewport: crate::camera::Viewport::default(),
-        projection: ProjectionDefinition::new(mln_style::types::ProjectionType::VerticalPerspective).into(),
+        projection: ViewProjection::vertical_perspective(),
     }
     .to_state()
     .unwrap();

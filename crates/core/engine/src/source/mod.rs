@@ -686,14 +686,26 @@ impl<'a, 't, O: ?Sized> LoadContext<'a, 't, O> {
     /// [`deliver`](Self::deliver) for tiles of the kind `K`, which must be
     /// the [`Data`](DataOrigin::Data) of the tile's origin.
     pub fn deliver_of<K: TileKind>(&mut self, item: Option<K::Item>) {
-        self.tile.tile_mut().load.failed = false;
+        let load = &mut self.tile.tile_mut().load;
+        (load.failed, load.lowest_stand_in) = (false, None);
         K::deliver(self.tile, item);
     }
 
     /// A load found that the source has no tile here: a tile of another
     /// zoom level draws in its place.
     pub fn missing(&mut self) {
-        self.tile.tile_mut().load.failed = false;
+        self.missing_from(None);
+    }
+
+    /// As [`missing`](Self::missing), but only a parent from zoom level
+    /// `zoom` up stands in for the tile: without one there, nothing does.
+    pub fn missing_down_to(&mut self, zoom: u8) {
+        self.missing_from(Some(zoom));
+    }
+
+    fn missing_from(&mut self, lowest_stand_in: Option<u8>) {
+        let load = &mut self.tile.tile_mut().load;
+        (load.failed, load.lowest_stand_in) = (false, lowest_stand_in);
         self.tile.take_missing();
     }
 

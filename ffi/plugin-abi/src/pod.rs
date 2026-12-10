@@ -126,6 +126,46 @@ pub fn decode_u16_slice(bytes: &[u8]) -> Result<Vec<u16>, AbiError> {
     Ok(out)
 }
 
+/// Encodes packed 2D ground frames (`[east_x, east_y, north_x, north_y]` in
+/// little-endian `f32`, 16 bytes each), writing four NaNs for `None` or any
+/// entry with a non-finite component.
+#[must_use]
+pub fn encode_ground_frames(frames: &[Option<[f32; 4]>]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(frames.len() * 16);
+    for frame in frames {
+        let values = match frame {
+            Some(v) if v.iter().all(|c| c.is_finite()) => *v,
+            _ => [f32::NAN; 4],
+        };
+        for value in values {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    out
+}
+
+/// Decodes packed 2D ground frames (`[east_x, east_y, north_x, north_y]` in
+/// little-endian `f32`, 16 bytes each), treating four NaNs as `None` and
+/// rejecting partially non-finite entries.
+pub fn decode_ground_frames(bytes: &[u8]) -> Result<Vec<Option<[f32; 4]>>, AbiError> {
+    let (chunks, rem) = bytes.as_chunks::<16>();
+    if !rem.is_empty() {
+        return Err(AbiError::InvalidPayloadStride { stride: 16, actual: bytes.len() });
+    }
+    let mut out = Vec::with_capacity(chunks.len());
+    for chunk in chunks {
+        let values = [read_f32(chunk, 0), read_f32(chunk, 4), read_f32(chunk, 8), read_f32(chunk, 12)];
+        if values.iter().all(|c| c.is_finite()) {
+            out.push(Some(values));
+        } else if values.iter().all(|c| c.is_nan()) {
+            out.push(None);
+        } else {
+            return Err(AbiError::InvalidValue("ground frame has partially non-finite components"));
+        }
+    }
+    Ok(out)
+}
+
 // ---------------------------------------------------------------------------
 // Internal fixed-offset little-endian read/write helpers
 // ---------------------------------------------------------------------------

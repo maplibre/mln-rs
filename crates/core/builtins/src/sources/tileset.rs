@@ -636,10 +636,11 @@ fn same_file_source(a: Option<&Arc<dyn FileSource>>, b: Option<&Arc<dyn FileSour
 
 impl TilesetData {
     /// Delivers what response `res` to a request of `url` for one of the
-    /// `tiles` brought, from the network or only the cache. A 404, unlike
-    /// an empty response (204, or no tile in an archive), says the tileset
-    /// has no tile here: a vector tile is then empty, and a raster tile
-    /// missing. A sparse tileset's empty tiles are missing.
+    /// `tiles` brought, from the network or only the cache. A 404, or a
+    /// tile an archive leaves out, says the tileset has no tile here: a
+    /// sparse tileset's tile is then missing, drawn from an ancestor within
+    /// the tileset's reach, and any other tile is empty. A response without
+    /// content, such as a 204, is an empty tile.
     /// Returns the data at the tileset's last zoom that the tile holds for
     /// the tiles cut from it, if it delivered that data.
     fn deliver(
@@ -651,12 +652,15 @@ impl TilesetData {
         network: bool,
     ) -> Option<Arc<Ancestor>> {
         let not_found = res.tile_not_found || res.error.as_ref().is_some_and(|e| e.reason == Reason::NotFound);
-        let empty = res.no_content || not_found;
-        let vector = tiles == Tiles::Vector;
-        if empty && (self.tileset.sparse || (not_found && !vector)) {
-            cx.missing();
+        if not_found && self.tileset.sparse {
+            // The reach counts from the tile that isn't there, which a tile
+            // past the tileset's last zoom is cut from.
+            let absent = loaded_tile(&self.tileset, cx.id());
+            cx.missing_down_to(absent.z.saturating_sub(Tileset::SPARSE_REACH));
             return None;
         }
+        let empty = res.no_content || not_found;
+        let vector = tiles == Tiles::Vector;
         let data = if empty { None } else { res.data.clone() };
         let (item, held) = match data {
             Some(data) if vector => {

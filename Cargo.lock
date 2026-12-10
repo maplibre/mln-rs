@@ -2683,19 +2683,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mln-rs-building"
-version = "0.0.25"
-dependencies = [
- "approx",
- "bytemuck",
- "earcut",
- "geo-straight-skeleton",
- "glam",
- "mln-rs-plugin",
- "mln-rs-render-test",
-]
-
-[[package]]
 name = "mln-rs-builtins"
 version = "0.0.25"
 dependencies = [
@@ -2704,6 +2691,7 @@ dependencies = [
  "earcut",
  "etagere",
  "geo-index",
+ "geo-straight-skeleton",
  "geo-types",
  "geojson",
  "glam",
@@ -2910,6 +2898,7 @@ dependencies = [
  "pmtiles",
  "png 0.18.1",
  "proptest",
+ "rstest",
  "rusqlite",
  "rustls",
  "serde_json",
@@ -2940,7 +2929,6 @@ name = "mln-rs-example-common"
 version = "0.0.25"
 dependencies = [
  "geo-types",
- "mln-rs-building",
  "mln-rs-builtins",
  "mln-rs-camera-scale",
  "mln-rs-debug-overlays",
@@ -3039,6 +3027,7 @@ dependencies = [
  "mln-rs-gfx",
  "mln-rs-glsl",
  "mln-rs-plugin",
+ "mln-rs-projections",
  "mln-rs-render-test",
  "mln-rs-style",
  "serde_json",
@@ -3078,6 +3067,7 @@ dependencies = [
  "mln-rs-builtins",
  "mln-rs-engine",
  "mln-rs-plugin",
+ "mln-rs-projections",
  "mln-rs-render-test",
  "mln-rs-style",
  "serde_json",
@@ -3135,8 +3125,10 @@ dependencies = [
  "mln-rs-builtins",
  "mln-rs-engine",
  "mln-rs-plugin",
+ "mln-rs-projections",
  "mln-rs-render-test",
  "mln-rs-style",
+ "rstest",
 ]
 
 [[package]]
@@ -3182,6 +3174,7 @@ dependencies = [
  "approx",
  "mln-rs-engine",
  "mln-rs-plugin",
+ "mln-rs-render-test",
  "mln-rs-style",
 ]
 
@@ -3249,6 +3242,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "pollster",
+ "rstest",
  "serde_json",
  "tracing",
  "tracing-subscriber",

@@ -28,7 +28,7 @@ fn image_view(width: u32, zoom: f64, lng: f64) -> SourceTest {
 /// A view of zoom 0 in `world`, centered at lng/lat 0, 0.
 fn view_in(world: WorldMapping) -> SourceTest {
     let mut test = SourceTest::new();
-    test.transform.set_projection(ViewProjection::Registered(world));
+    test.transform.set_projection(ViewProjection::planar(world));
     test.look_at(LatLng::default(), 0.0);
     test
 }

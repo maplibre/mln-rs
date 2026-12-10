@@ -134,18 +134,6 @@ const _: () = assert!(core::mem::offset_of!(mln_map_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_map_options {
     const NAME: &'static str = "mln_map_options";
 }
-const _: () = assert!(
-    core::mem::offset_of!(mln_map_projection_camera_result, size) == 0
-);
-unsafe impl crate::abi::Versioned for mln_map_projection_camera_result {
-    const NAME: &'static str = "mln_map_projection_camera_result";
-}
-const _: () = assert!(
-    core::mem::offset_of!(mln_map_projection_terrain_elevation_result, size) == 0
-);
-unsafe impl crate::abi::Versioned for mln_map_projection_terrain_elevation_result {
-    const NAME: &'static str = "mln_map_projection_terrain_elevation_result";
-}
 const _: () = assert!(core::mem::offset_of!(mln_map_snapshot, size) == 0);
 unsafe impl crate::abi::Versioned for mln_map_snapshot {
     const NAME: &'static str = "mln_map_snapshot";
@@ -304,6 +292,18 @@ const _: () = assert!(core::mem::offset_of!(mln_style_source_options, size) == 0
 unsafe impl crate::abi::Versioned for mln_style_source_options {
     const NAME: &'static str = "mln_style_source_options";
 }
+const _: () = assert!(
+    core::mem::offset_of!(mln_view_converter_camera_result, size) == 0
+);
+unsafe impl crate::abi::Versioned for mln_view_converter_camera_result {
+    const NAME: &'static str = "mln_view_converter_camera_result";
+}
+const _: () = assert!(
+    core::mem::offset_of!(mln_view_converter_terrain_elevation_result, size) == 0
+);
+unsafe impl crate::abi::Versioned for mln_view_converter_terrain_elevation_result {
+    const NAME: &'static str = "mln_view_converter_terrain_elevation_result";
+}
 pub const KNOWN_ANIMATION_OPTION_FIELDS: mln_animation_option_fields = MLN_ANIMATION_OPTION_DURATION
     | MLN_ANIMATION_OPTION_VELOCITY | MLN_ANIMATION_OPTION_MIN_ZOOM
     | MLN_ANIMATION_OPTION_EASING | MLN_ANIMATION_OPTION_TRANSITION_ID
@@ -387,13 +387,12 @@ pub const KNOWN_MAP_CREATE_OPTION_FIELDS: mln_map_create_option_fields = MLN_MAP
 pub const KNOWN_MAP_OPTION_FIELDS: mln_map_option_fields = MLN_MAP_OPTION_NORTH_ORIENTATION
     | MLN_MAP_OPTION_CONSTRAIN_MODE | MLN_MAP_OPTION_FRUSTUM_OFFSET
     | MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND | MLN_MAP_OPTION_GLOBE_FREE_BEARING
-    | MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA | MLN_MAP_OPTION_LOD_MIN_RADIUS
-    | MLN_MAP_OPTION_LOD_SCALE | MLN_MAP_OPTION_LOD_PITCH_THRESHOLD
-    | MLN_MAP_OPTION_LOD_ZOOM_SHIFT | MLN_MAP_OPTION_LOD_MODE | MLN_MAP_OPTION_BOUNDS
-    | MLN_MAP_OPTION_UNBOUNDED | MLN_MAP_OPTION_MIN_ZOOM | MLN_MAP_OPTION_MAX_ZOOM
-    | MLN_MAP_OPTION_MIN_PITCH | MLN_MAP_OPTION_MAX_PITCH | MLN_MAP_OPTION_AXONOMETRIC
-    | MLN_MAP_OPTION_X_SKEW | MLN_MAP_OPTION_Y_SKEW | MLN_MAP_OPTION_EVENT_MASK
-    | MLN_MAP_OPTION_TRANSITION_EASING | MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS;
+    | MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA | MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE
+    | MLN_MAP_OPTION_LOD_ZOOM_SHIFT | MLN_MAP_OPTION_BOUNDS | MLN_MAP_OPTION_UNBOUNDED
+    | MLN_MAP_OPTION_MIN_ZOOM | MLN_MAP_OPTION_MAX_ZOOM | MLN_MAP_OPTION_MIN_PITCH
+    | MLN_MAP_OPTION_MAX_PITCH | MLN_MAP_OPTION_CAMERA_PROJECTION
+    | MLN_MAP_OPTION_EVENT_MASK | MLN_MAP_OPTION_TRANSITION_EASING
+    | MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS;
 pub const KNOWN_MOMENTUM_DECAY_FIELDS: mln_momentum_decay_fields = MLN_MOMENTUM_DECAY_MODEL
     | MLN_MOMENTUM_DECAY_HALF_LIFE_MS | MLN_MOMENTUM_DECAY_STOP_SPEED
     | MLN_MOMENTUM_DECAY_REFERENCE_SPEED | MLN_MOMENTUM_DECAY_DURATION_MS

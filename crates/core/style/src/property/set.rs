@@ -42,6 +42,9 @@ pub struct TransitioningValue<V> {
 struct Prior<V> {
     value: TransitioningValue<V>,
     easing: UnitBezier,
+    /// Whether an evaluation has looked for something to ease and kept the
+    /// transition, so that those after it don't look again.
+    eases: bool,
 }
 
 /// Where a transition stands at a time.
@@ -78,7 +81,7 @@ impl<V: StyleValue> TransitioningValue<V> {
                     },
                     |easing| easing.bezier,
                 );
-                Box::new(Prior { value: prior, easing })
+                Box::new(Prior { value: prior, easing, eases: false })
             }),
             start: now,
             delay: transition.delay.unwrap_or_default(),
@@ -98,8 +101,9 @@ impl<V: StyleValue> TransitioningValue<V> {
     }
 
     /// The value at `parameters.now`, as `evaluation` says, with `default`
-    /// for an undefined value. A transition that has ended, or that ends in
-    /// a data-driven value, drops the value it came from.
+    /// for an undefined value. A transition drops the value it came from
+    /// once it has ended, when it ends in a data-driven value, and when it
+    /// starts to run with nothing to ease.
     ///
     /// Not inlined: the property sets call these once
     /// per property, so inlining copies them into every call.
@@ -111,7 +115,7 @@ impl<V: StyleValue> TransitioningValue<V> {
         default: V::Type,
     ) -> Evaluated<V::Type>
     where
-        V::Type: Interpolate,
+        V::Type: Interpolate + PartialEq,
     {
         let final_value = self.value.evaluate(evaluation, parameters, default.clone());
         let stage = self.stage(parameters.now);
@@ -126,10 +130,25 @@ impl<V: StyleValue> TransitioningValue<V> {
             return final_value;
         }
         let prior_value = prior.value.evaluate(evaluation, parameters, default);
-        match stage {
-            Stage::Running(t) => prior_value.interpolate(&final_value, prior.easing.solve(t, 1e-6)),
-            Stage::Delayed | Stage::Ended => prior_value,
+        let Stage::Running(t) = stage else {
+            return prior_value;
+        };
+        if !prior.eases {
+            // Values that read nothing but the style evaluate the same for
+            // as long as the transition runs. Between two of them, a
+            // transition whose first step is its final value shows nothing
+            // else: they are equal, or one is no value, which nothing
+            // blends with.
+            let fixed = !prior.value.has_transition()
+                && prior.value.value.dependencies() == Dependency::NONE
+                && self.value.dependencies() == Dependency::NONE;
+            if fixed && prior_value.interpolate(&final_value, 0.0) == final_value {
+                self.prior = None;
+                return final_value;
+            }
+            prior.eases = true;
         }
+        prior_value.interpolate(&final_value, prior.easing.solve(t, 1e-6))
     }
 
     pub fn has_transition(&self) -> bool {
@@ -164,7 +183,7 @@ impl<V: StyleValue> TransitioningValue<V> {
         previous: &Evaluated<V::Type>,
     ) -> Evaluated<V::Type>
     where
-        V::Type: Interpolate,
+        V::Type: Interpolate + PartialEq,
     {
         let dependencies = self.value.dependencies();
         let need_evaluate = parameters.layer_changed
@@ -203,14 +222,17 @@ impl<V: StyleValue> TransitionableValue<V> {
     }
 
     /// The value, in transition from `prior` as `params` and the value's
-    /// own options say.
+    /// own options say. A value that `prior` already has, and that reads no
+    /// changed global state, has nothing to transition to: it stays as
+    /// `prior`, in the transition that is under way, if one is.
     #[inline(never)]
     pub fn transition(&self, params: &TransitionParameters, mut prior: TransitioningValue<V>) -> TransitioningValue<V> {
-        if let Some(change) = &params.global_state_change {
+        let (state_only, reads_changed_state) = params.global_state_change.as_ref().map_or((false, false), |change| {
             prior.retain_prior_global_state(change);
-            if change.state_only && !self.value.transitions_on_global_state_change(Some(&change.changed_keys)) {
-                return prior;
-            }
+            (change.state_only, self.value.transitions_on_global_state_change(Some(&change.changed_keys)))
+        });
+        if !reads_changed_state && (state_only || prior.value == self.value) {
+            return prior;
         }
         let transition = self.options.merged(&params.transition);
         TransitioningValue::with_prior(self.value.clone(), prior, &transition, params.easing, params.now)

@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 
 use mln_engine::target::{
@@ -56,6 +57,12 @@ pub(super) struct Behind {
     /// How many demands reached the session before the work.
     demands: u64,
     task: Task,
+}
+
+/// The first command after `applied` that a demand in `queue` waits for, or
+/// `u64::MAX` for none.
+fn first_awaited(queue: &VecDeque<PendingDemand>, applied: u64) -> u64 {
+    queue.iter().map(|pending| pending.sequence).filter(|sequence| *sequence > applied).min().unwrap_or(u64::MAX)
 }
 
 impl Worker {
@@ -177,6 +184,12 @@ impl Worker {
     pub(super) fn run_queued(&mut self, turn: &mut Turn<'_>) {
         if !matches!(self.channel, MapChannel::Caller(_)) {
             self.run_ready(turn);
+            // The map tells a core worker of the commands that the demands
+            // left wait for. It runs them on this thread, so none ran since.
+            if let Some(entry) = self.core_entry(turn) {
+                let awaited = first_awaited(&self.queue, entry.published().applied());
+                self.shared.awaited_command.store(awaited, Ordering::SeqCst);
+            }
             return;
         }
         // A sample that the map took before the session bound to it told no
@@ -189,13 +202,7 @@ impl Worker {
             let MapChannel::Caller(caller) = &mut self.channel else { return };
             // The map tells the session of the commands that the demands
             // left wait for. One may have run before it could.
-            let awaited = self
-                .queue
-                .iter()
-                .map(|pending| pending.sequence)
-                .filter(|sequence| *sequence > caller.map_applied)
-                .min()
-                .unwrap_or(u64::MAX);
+            let awaited = first_awaited(&self.queue, caller.map_applied);
             self.shared.awaited_command.store(awaited, Ordering::SeqCst);
             let applied = caller.map_published.applied();
             if awaited == u64::MAX || applied < awaited {

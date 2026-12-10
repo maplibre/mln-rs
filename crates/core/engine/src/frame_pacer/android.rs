@@ -429,6 +429,8 @@ pub(crate) mod choreographer {
     /// The shared looper thread's body.
     fn run(thread: &Arc<PacerThread>, ready: &mpsc::SyncSender<Result<(), Error>>) {
         let _ = thread.id.set(thread::current().id());
+        // A vsync that waits behind other work delays the frames it demands.
+        crate::exec::thread::set_current_priority(crate::exec::thread::Priority::Display);
 
         // SAFETY: prepares this thread's own looper.
         let looper = unsafe { ALooper_prepare(0) };

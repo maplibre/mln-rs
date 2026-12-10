@@ -71,7 +71,7 @@ use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::layer::render_layer::{DrapeTile, FrameSourceTiles, RenderLayer};
 use crate::render::clip_masks::ClipMasks;
 use crate::render::events::Repaint;
-use crate::render::layer_composite::LayerComposite;
+use crate::render::layer_composite::{FrameCopyFormats, LayerComposite};
 use crate::render::orchestrator::step_opaque_cutoff;
 use crate::render::paint_parameters::{OpenPass, PaintParameters, TransformParameters};
 use crate::render::pass::{Pass, Passes};
@@ -1279,7 +1279,8 @@ impl Drapes {
                 self.drapes.iter().flat_map(|drape| &drape.stacks).filter(|drape| redraws_at(drape, targets.side));
             let composited: Vec<_> = redrawn.flat_map(|drape| drape.groups.composited.iter().copied()).collect();
             let size = Size::new(targets.side, targets.side);
-            targets.layer_composite.update(gpu, parameters.context, size, Some(COLOR), &composited);
+            let formats = FrameCopyFormats { color: COLOR, depth_stencil: None };
+            targets.layer_composite.update(gpu, parameters.context, size, Some(formats), &composited);
         }
     }
 
@@ -1420,18 +1421,17 @@ fn drape_texture(context: &mut Context, side: u32) -> Texture {
 mod tests {
     use mln_style::geo::LatLng;
     use mln_style::tile_id::CanonicalTileID;
-    use mln_style::types::ProjectionDefinition;
 
     use super::*;
     use crate::camera::transform::Transform;
-    use crate::camera::{CameraOptions, ConstrainMode};
+    use crate::camera::{CameraOptions, ConstrainMode, ViewProjection};
     use crate::render::terrain::{ElevationRanges, TerrainTile};
 
     /// A view of the globe at `zoom` over 512 by 512 pixels.
     fn globe(center: LatLng, zoom: f64) -> View {
         let mut transform = Transform::new(ConstrainMode::HeightOnly);
         transform.resize(mln_style::size::Size::new(512, 512)).unwrap();
-        transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+        transform.set_projection(ViewProjection::vertical_perspective());
         transform.jump_to(&CameraOptions { center: Some(center), zoom: Some(zoom), ..Default::default() });
         assert!(transform.view().is_globe());
         transform.view().clone()
@@ -1452,6 +1452,7 @@ mod tests {
             dem_tiles: Vec::new(),
             ranges: ElevationRanges::default(),
             world: mln_style::crs::WorldMapping::default(),
+            full_globe: view.projection_transition() >= 1.0,
         };
         let mut drapes = Drapes::default();
         drapes.begin(&view, &cover, 1, (u64::MAX, 4096));
@@ -1621,6 +1622,7 @@ mod tests {
                 dem_tiles: Vec::new(),
                 ranges: ElevationRanges::default(),
                 world: mln_style::crs::WorldMapping::default(),
+                full_globe: view.projection_transition() >= 1.0,
             };
             let mut drapes = Drapes::default();
             drapes.begin(&view, &cover, 1, (u64::MAX, 4096));

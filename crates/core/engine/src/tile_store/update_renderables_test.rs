@@ -11,6 +11,9 @@ enum State {
     Tried,
     /// Nothing to show; loaded, so the network has nothing for it either.
     Loaded,
+    /// Loaded, and the source doesn't have it: only a parent from this zoom
+    /// level up stands in for it.
+    Missing(u8),
     /// Ready to render.
     Ready,
 }
@@ -20,6 +23,7 @@ enum State {
 struct Tiles {
     tiles: BTreeMap<OverscaledTileID, State>,
     rendered: Vec<OverscaledTileID>,
+    occluded: Vec<UnwrappedTileID>,
     required: Vec<OverscaledTileID>,
     optional: Vec<OverscaledTileID>,
     created: Vec<OverscaledTileID>,
@@ -48,6 +52,10 @@ impl RenderablesContext for Tiles {
         self.rendered.push(*tile);
     }
 
+    fn occlude_tile(&mut self, id: &UnwrappedTileID) {
+        self.occluded.push(*id);
+    }
+
     fn prefetched_tiles(&self) -> Vec<PrefetchedTile> {
         self.tiles.keys().map(|id| (*id, *id)).collect()
     }
@@ -61,7 +69,14 @@ impl RenderablesContext for Tiles {
     }
 
     fn is_loaded(&self, tile: &OverscaledTileID) -> bool {
-        matches!(self.tiles[tile], State::Loaded | State::Ready)
+        matches!(self.tiles[tile], State::Loaded | State::Missing(_) | State::Ready)
+    }
+
+    fn lowest_stand_in(&self, tile: &OverscaledTileID) -> Option<u8> {
+        match self.tiles[tile] {
+            State::Missing(zoom) => Some(zoom),
+            _ => None,
+        }
     }
 }
 
@@ -112,7 +127,8 @@ impl Default for Case {
 /// required, and what's ready of its children, or else of its nearest
 /// parent, renders in its place, retained as optional; a missing parent is
 /// created once the tile below it tried the cache, and is required once
-/// that tile loaded without data.
+/// that tile loaded without data. Only a parent stands in for a tile its
+/// source doesn't have, from the zoom level its source allows.
 #[test]
 fn renderables_stand_in_for_the_ideal_tiles_that_arent_ready() {
     use State::*;
@@ -300,6 +316,57 @@ fn renderables_stand_in_for_the_ideal_tiles_that_arent_ready() {
             ..Case::default()
         },
         Case {
+            what: "a missing tile's parents stop at its lowest stand-in",
+            ideal: vec![t(6, 0, 0)],
+            stored: vec![(t(6, 0, 0), Missing(4)), (t(5, 0, 0), Loaded), (t(4, 0, 0), Loaded), (t(3, 0, 0), Ready)],
+            required: vec![t(6, 0, 0), t(5, 0, 0), t(4, 0, 0)],
+            ..Case::default()
+        },
+        Case {
+            what: "a missing tile's parent rather than its children",
+            ideal: vec![t(6, 0, 0)],
+            stored: vec![
+                (t(6, 0, 0), Missing(4)),
+                (t(7, 0, 0), Ready),
+                (t(7, 1, 0), Ready),
+                (t(7, 0, 1), Ready),
+                (t(7, 1, 1), Ready),
+                (t(5, 0, 0), Ready),
+            ],
+            rendered: vec![t(5, 0, 0)],
+            required: vec![t(6, 0, 0), t(5, 0, 0)],
+            ..Case::default()
+        },
+        Case {
+            what: "no children of a missing tile without a parent in reach",
+            ideal: vec![t(6, 0, 0)],
+            stored: vec![(t(6, 0, 0), Missing(6)), (t(7, 0, 0), Ready)],
+            required: vec![t(6, 0, 0)],
+            ..Case::default()
+        },
+        Case {
+            what: "a missing tile's parent at its lowest stand-in",
+            ideal: vec![t(6, 0, 0)],
+            stored: vec![(t(6, 0, 0), Missing(3)), (t(5, 0, 0), Loaded), (t(4, 0, 0), Loaded), (t(3, 0, 0), Ready)],
+            rendered: vec![t(3, 0, 0)],
+            required: vec![t(6, 0, 0), t(5, 0, 0), t(4, 0, 0), t(3, 0, 0)],
+            ..Case::default()
+        },
+        Case {
+            what: "a parent past another missing tile's lowest stand-in",
+            ideal: vec![t(6, 0, 0), t(5, 1, 0)],
+            stored: vec![
+                (t(6, 0, 0), Missing(4)),
+                (t(5, 0, 0), Loaded),
+                (t(4, 0, 0), Loaded),
+                (t(5, 1, 0), Missing(2)),
+                (t(3, 0, 0), Ready),
+            ],
+            rendered: vec![t(3, 0, 0)],
+            required: vec![t(6, 0, 0), t(5, 0, 0), t(4, 0, 0), t(5, 1, 0), t(4, 0, 0), t(3, 0, 0)],
+            ..Case::default()
+        },
+        Case {
             what: "an ideal tile that loaded without data",
             zoom_range: (0, 6),
             ideal: vec![t(6, 0, 0)],
@@ -401,4 +468,60 @@ fn renderables_stand_in_for_the_ideal_tiles_that_arent_ready() {
         assert_eq!(sorted(case.optional), tiles.optional, "{what}: optional");
         assert_eq!(sorted(case.created), tiles.created, "{what}: created");
     }
+}
+
+#[test]
+fn uncovered_ideal_tiles_emit_occluders_regardless_of_order() {
+    use State::*;
+
+    // Missing z6 tile capped at z4 shares z3 ancestor with a missing z5 tile
+    // capped at z2. Whether z6 or z5 runs first, z6 is occluded and z3 renders.
+    for ideal in [vec![t(6, 0, 0), t(5, 1, 0)], vec![t(5, 1, 0), t(6, 0, 0)]] {
+        let mut tiles = Tiles {
+            tiles: [
+                (t(6, 0, 0), Missing(4)),
+                (t(5, 0, 0), Loaded),
+                (t(4, 0, 0), Loaded),
+                (t(5, 1, 0), Missing(2)),
+                (t(3, 0, 0), Ready),
+            ]
+            .into_iter()
+            .collect(),
+            ..Tiles::default()
+        };
+        update_renderables(&mut tiles, &ideal, Range::new(0, 16), None);
+        assert_eq!(vec![t(3, 0, 0)], tiles.rendered, "ideal = {ideal:?}");
+        assert_eq!(vec![t(6, 0, 0).to_unwrapped()], tiles.occluded, "ideal = {ideal:?}");
+    }
+
+    // When the cached ancestor hit IS within the second tile's reach (z4 >= 4),
+    // the second tile is covered—not occluded—and doesn't fall back to
+    // prefetched children.
+    let mut tiles = Tiles {
+        tiles: [
+            (t(5, 1, 0), Missing(2)),
+            (t(6, 0, 0), Pending),
+            (t(5, 0, 0), Loaded),
+            (t(4, 0, 0), Ready),
+            (t(8, 0, 0), Ready),
+        ]
+        .into_iter()
+        .collect(),
+        ..Tiles::default()
+    };
+    update_renderables(&mut tiles, &[t(5, 1, 0), t(6, 0, 0)], Range::new(0, 16), Some(2));
+    assert_eq!(vec![t(4, 0, 0)], tiles.rendered);
+    assert_eq!(Vec::<UnwrappedTileID>::new(), tiles.occluded);
+
+    // Non-sparse max_parent_overscale_factor cap: z6 capped at z5 is occluded
+    // while z5 capped at z4 renders z4.
+    let mut tiles = Tiles {
+        tiles: [(t(6, 0, 0), Pending), (t(5, 0, 0), Pending), (t(5, 1, 0), Pending), (t(4, 0, 0), Ready)]
+            .into_iter()
+            .collect(),
+        ..Tiles::default()
+    };
+    update_renderables(&mut tiles, &[t(5, 1, 0), t(6, 0, 0)], Range::new(0, 16), Some(1));
+    assert_eq!(vec![t(4, 0, 0)], tiles.rendered);
+    assert_eq!(vec![t(6, 0, 0).to_unwrapped()], tiles.occluded);
 }

@@ -24,16 +24,15 @@ use crate::generated::types::{
     MLN_MAP_CREATE_OPTION_SYSTEM_FONTS_ENABLED, MLN_MAP_CREATE_OPTION_TERRAIN_DRAPE_MEMORY_LIMIT,
     MLN_MAP_CREATE_OPTION_TERRAIN_SKIRT_LENGTH, MLN_MAP_CREATE_OPTION_TILE_CACHE_ENABLED, MLN_MAP_MODE_CONTINUOUS,
     MLN_MAP_MODE_STATIC, MLN_MAP_MODE_TILE, MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS, MLN_MAP_OPTION_EVENT_MASK,
-    MLN_MAP_OPTION_TRANSITION_EASING, MLN_TERRAIN_SKIRT_LENGTH_AUTO, MLN_TERRAIN_SKIRT_LENGTH_NONE,
-    MLN_TILE_LOD_MODE_DEFAULT, MLN_TILE_LOD_MODE_DISTANCE, mln_buffer_view, mln_camera_bounds, mln_completion,
-    mln_diagnostic, mln_feature_state_selector, mln_free_camera, mln_json_document, mln_lat_lng_bounds,
-    mln_logical_extent, mln_map, mln_map_create_options, mln_map_options, mln_map_snapshot, mln_map_tile_settings,
-    mln_map_transition_settings, mln_quaternion, mln_runtime, mln_runtime_event_flags, mln_status, mln_unit_bezier,
-    mln_vec3,
+    MLN_MAP_OPTION_TRANSITION_EASING, MLN_TERRAIN_SKIRT_LENGTH_AUTO, MLN_TERRAIN_SKIRT_LENGTH_NONE, mln_buffer_view,
+    mln_camera_bounds, mln_completion, mln_diagnostic, mln_feature_state_selector, mln_free_camera, mln_json_document,
+    mln_lat_lng_bounds, mln_logical_extent, mln_map, mln_map_create_options, mln_map_options, mln_map_snapshot,
+    mln_map_tile_settings, mln_map_transition_settings, mln_quaternion, mln_runtime, mln_runtime_event_flags,
+    mln_status, mln_unit_bezier, mln_vec3,
 };
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::runtime::{self, MapHandles};
-use crate::{abi, buffer, camera, geo, parse_thread, projection};
+use crate::{abi, buffer, camera, geo, parse_thread, view_converter};
 
 pub(crate) struct MapObject {
     pub(crate) map: ::mln_runtime::Map,
@@ -380,14 +379,8 @@ fn from_snapshot(snapshot: &MapSnapshot, event_mask: mln_runtime_event_flags) ->
         latest_render_update_generation: snapshot.update_generation,
         tile: mln_map_tile_settings {
             prefetch_zoom_delta: u32::from(tile.prefetch_zoom_delta),
-            lod_min_radius: tile.lod_min_radius,
-            lod_scale: tile.lod_scale,
-            lod_pitch_threshold: tile.lod_pitch_threshold,
+            lod_zoom_tolerance: tile.lod_zoom_tolerance,
             lod_zoom_shift: tile.lod_zoom_shift,
-            lod_mode: match tile.lod_mode {
-                ::mln_engine::tile_store::TileLodMode::Default => MLN_TILE_LOD_MODE_DEFAULT,
-                ::mln_engine::tile_store::TileLodMode::Distance => MLN_TILE_LOD_MODE_DISTANCE,
-            },
         },
         bounds: mln_camera_bounds {
             bounds: mln_lat_lng_bounds {
@@ -404,7 +397,7 @@ fn from_snapshot(snapshot: &MapSnapshot, event_mask: mln_runtime_event_flags) ->
             position: mln_vec3 { x, y, z },
             orientation: mln_quaternion { x: qx, y: qy, z: qz, w: qw },
         },
-        view: projection::from_map_view(&snapshot.view),
+        view: view_converter::from_map_view(&snapshot.view),
         globe_rendering: snapshot.globe_rendering,
         transitions: mln_map_transition_settings {
             easing: {
@@ -558,7 +551,6 @@ unsafe fn map_settings(options: *const mln_map_options) -> Result<MapSettings, E
             viewport: camera::viewport_options(fields, options)?,
             tiles: camera::tile_options(fields, options)?,
             bounds: camera::bound_options(fields, options)?,
-            projection_mode: camera::projection_mode(fields, options)?,
             event_mask,
             transition_easing,
             placement_transitions: fields
@@ -904,8 +896,9 @@ pub(crate) unsafe extern "C" fn mln_map_invalidate_expression_functions(
 pub(crate) mod tests {
     use super::*;
     use crate::generated::types::{
-        MLN_MAP_OPTION_NORTH_ORIENTATION, MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA, MLN_MAP_OPTION_X_SKEW,
-        MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, mln_json_document_data,
+        MLN_CAMERA_PROJECTION_KIND_OBLIQUE, MLN_MAP_OPTION_CAMERA_PROJECTION, MLN_MAP_OPTION_NORTH_ORIENTATION,
+        MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, mln_camera_projection,
+        mln_camera_projection_data, mln_json_document_data, mln_oblique_projection, mln_screen_point,
     };
     use crate::runtime::tests::Waiter;
 
@@ -1032,14 +1025,30 @@ pub(crate) mod tests {
         let mut unread = settings_options(0);
         unread.event_mask = u64::MAX;
         unread.transition_easing.x1 = 2.0;
-        unread.x_skew = f64::NAN;
+        unread.camera_projection = mln_camera_projection {
+            kind: MLN_CAMERA_PROJECTION_KIND_OBLIQUE,
+            data: mln_camera_projection_data {
+                oblique: mln_oblique_projection { height_offset: mln_screen_point { x: f64::NAN, y: 0.0 } },
+            },
+        };
         // SAFETY: a local struct whose members are all initialized.
         assert_eq!(unsafe { map_settings(&raw const unread) }.unwrap(), MapSettings::default());
 
         let cases: [(_, fn(&mut mln_map_options), _); 6] = [
             (MLN_MAP_OPTION_EVENT_MASK, |o| o.event_mask = 1 << 31, "event mask contains unknown bits"),
             (MLN_MAP_OPTION_TRANSITION_EASING, |o| o.transition_easing.x2 = 1.5, "transition_easing"),
-            (MLN_MAP_OPTION_X_SKEW, |o| o.x_skew = f64::NAN, "skew values must be finite"),
+            (
+                MLN_MAP_OPTION_CAMERA_PROJECTION,
+                |o| {
+                    o.camera_projection = mln_camera_projection {
+                        kind: MLN_CAMERA_PROJECTION_KIND_OBLIQUE,
+                        data: mln_camera_projection_data {
+                            oblique: mln_oblique_projection { height_offset: mln_screen_point { x: f64::NAN, y: 0.0 } },
+                        },
+                    };
+                },
+                "height_offset must be finite",
+            ),
             (MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA, |o| o.prefetch_zoom_delta = 256, "at most 255"),
             (MLN_MAP_OPTION_NORTH_ORIENTATION, |o| o.north_orientation = 9, "is invalid"),
             (1 << 31, |_| {}, "unknown bits"),

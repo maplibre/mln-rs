@@ -626,7 +626,7 @@ impl TargetAttachment {
             };
         }
 
-        let projection = self.local.renderer().and_then(Renderer::frame_projection);
+        let transform = self.local.renderer().and_then(Renderer::frame_transform);
         let sources = update.parameters.style.sources();
         if let Some(previous) = self.sources.replace(Arc::clone(sources))
             && !Arc::ptr_eq(&previous, sources)
@@ -657,7 +657,7 @@ impl TargetAttachment {
                     needs_repaint,
                     view: Some(update.parameters.view.map_view(step.scale_factor)),
                     mode,
-                    projection,
+                    transform,
                 }
             }
             None => FrameResult::unrendered(step.origin, FrameDisposition::NoUpdate, update.generation),

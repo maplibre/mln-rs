@@ -514,7 +514,7 @@ fn filters_cross_in_the_world_of_the_map() {
     let data = TileData::Features(Arc::new(vec![point]));
     let within = layers(&[r#"{"id": "within", "type": "circle", "source": "s", "filter": ["within",
         {"type": "Polygon", "coordinates": [[[44, 44], [46, 44], [46, 46], [44, 46], [44, 44]]]}]}"#]);
-    let identity = crate::tests::registry().style().projection("identity").cloned().expect("the identity");
+    let identity = crate::tests::registry().style().projection("identity").expect("the identity").world().clone();
 
     let style = style_in(&within, identity);
     let mut codec = ThroughCodec::new();

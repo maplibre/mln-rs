@@ -269,7 +269,11 @@ static void an_unobserved_animation_publishes_its_final_snapshot(void) {
   MLN_TEST_OK(mln_map_get_snapshot(map, &initial, NULL));
   TEST_ASSERT_TRUE(initial.transition_in_progress);
 
+  // Each frame samples the animation, and the map publishes the sample
+  // before the frame draws, so the snapshot after a frame tells whether
+  // another has anything to show.
   mln_render_frame_result result;
+  mln_map_snapshot snapshot = {.size = sizeof(snapshot)};
   do {
     mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
     demand.flags |= MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
@@ -280,10 +284,9 @@ static void an_unobserved_animation_publishes_its_final_snapshot(void) {
     result = mln_test_render_batch_result(batch, 0);
     mln_handle_dispose(batch, NULL);
     TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
-  } while (result.needs_repaint);
+    MLN_TEST_OK(mln_map_get_snapshot(map, &snapshot, NULL));
+  } while (snapshot.transition_in_progress);
 
-  mln_map_snapshot snapshot = {.size = sizeof(snapshot)};
-  MLN_TEST_OK(mln_map_get_snapshot(map, &snapshot, NULL));
   TEST_ASSERT_DOUBLE_WITHIN(1e-9, 5.0, snapshot.view.camera.zoom);
   TEST_ASSERT_FALSE(snapshot.transition_in_progress);
   TEST_ASSERT_GREATER_THAN_UINT64(started, snapshot.generation);

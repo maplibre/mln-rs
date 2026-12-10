@@ -60,11 +60,8 @@ fn requested(update: &UpdateParameters, kind: Tiled, tileset: PartialTileset) ->
         mode: update.mode,
         time: update.time_point,
         prefetch_zoom_delta: update.prefetch_zoom_delta,
-        tile_lod_min_radius: update.tile_lod_min_radius,
-        tile_lod_scale: update.tile_lod_scale,
-        tile_lod_pitch_threshold: update.tile_lod_pitch_threshold,
+        tile_lod_zoom_tolerance: update.tile_lod_zoom_tolerance,
         tile_lod_zoom_shift: update.tile_lod_zoom_shift,
-        tile_lod_mode: update.tile_lod_mode,
         subdivision_granularity: update.subdivision_granularity,
         global_state: None,
         font_faces: None,
@@ -81,54 +78,48 @@ fn requested(update: &UpdateParameters, kind: Tiled, tileset: PartialTileset) ->
 
 /// The level of detail options decide how many tiles a 256 pixel still
 /// image over the equator requests from a vector source of zooms 0 to 18:
-/// the zoom shift moves the cover's zoom, and past the pitch threshold, in
-/// degrees, the radius and scale decide how far from the camera the cover
-/// keeps its zoom.
+/// the zoom shift moves the cover's zoom, and the zoom tolerance decides how
+/// much of a pitched view keeps it.
 #[test]
 fn the_level_of_detail_options_pick_the_tiles_a_source_requests() {
-    struct Lod {
-        min_radius: f64,
-        scale: f64,
-        pitch_threshold: f64,
-        zoom_shift: f64,
-    }
-    const DEFAULT: Lod = Lod { min_radius: 3.0, scale: 1.0, pitch_threshold: 60.0, zoom_shift: 0.0 };
-    // A threshold below any pitch: the levels of detail apply to a view
-    // from straight above too.
-    const ANY_PITCH: f64 = -1.0;
+    const DEFAULT: f64 = crate::tile_store::DEFAULT_ZOOM_TOLERANCE;
     let cases = [
-        ("a threshold past any pitch", 10.0, 0.0, Lod { pitch_threshold: 180.0, ..DEFAULT }, 4),
-        ("a shift of four zooms in", 12.0, 0.0, Lod { zoom_shift: 4.0, ..DEFAULT }, 100),
-        ("a shift of four zooms out", 12.0, 0.0, Lod { zoom_shift: -4.0, ..DEFAULT }, 4),
-        (
-            "a pitch below the threshold",
-            10.0,
-            44.0,
-            Lod { min_radius: 1.0, scale: 1.0, pitch_threshold: 45.0, zoom_shift: 4.0 },
-            142,
-        ),
-        (
-            "a pitch past the threshold",
-            10.0,
-            46.0,
-            Lod { min_radius: 1.0, scale: 1.0, pitch_threshold: 45.0, zoom_shift: 4.0 },
-            40,
-        ),
-        ("a scale", 0.0, 0.0, Lod { min_radius: 1.0, scale: 0.4, pitch_threshold: ANY_PITCH, zoom_shift: 5.0 }, 132),
-        ("a radius", 0.0, 0.0, Lod { min_radius: 5.0, scale: 1.0, pitch_threshold: ANY_PITCH, zoom_shift: 5.0 }, 192),
+        ("a shift of four zooms in", 12.0, 0.0, DEFAULT, 4.0, 100),
+        ("a shift of four zooms out", 12.0, 0.0, DEFAULT, -4.0, 4),
+        ("a pitched view at the default tolerance", 10.0, 60.0, DEFAULT, 4.0, 328),
+        ("a pitched view at a tolerance of a level", 10.0, 60.0, 1.0, 4.0, 150),
+        ("a pitched view at no tolerance", 10.0, 60.0, 0.0, 4.0, 70),
     ];
-    for (name, zoom, pitch, lod, tiles) in cases {
+    for (name, zoom, pitch, tolerance, zoom_shift, tiles) in cases {
         let tile = |settings: &mut TileSettings| {
             settings.prefetch_zoom_delta = 0;
-            settings.lod_min_radius = lod.min_radius;
-            settings.lod_scale = lod.scale;
-            settings.lod_pitch_threshold = lod.pitch_threshold;
-            settings.lod_zoom_shift = lod.zoom_shift;
+            settings.lod_zoom_tolerance = tolerance;
+            settings.lod_zoom_shift = zoom_shift;
         };
         let camera = CameraOptions { zoom: Some(zoom), pitch: Some(pitch), ..CameraOptions::default() };
         let update = map_update(MapMode::Static, 256, "mercator", tile, &camera);
         let tileset = PartialTileset { max_zoom: Some(18), ..tiles_tileset() };
         assert_eq!(tiles, requested(&update, Tiled::Vector, tileset).len(), "{name}");
+    }
+}
+
+/// A view just below a source's lowest zoom requests the source's tiles
+/// where the camera magnifies them to that zoom, and none where it doesn't:
+/// on a flat map, pitched, with each tile at the zoom its size on screen
+/// calls for. At the default tolerance every tile keeps the view's zoom,
+/// which the source has no tiles of.
+#[test]
+fn a_view_below_a_sources_lowest_zoom_requests_the_tiles_it_magnifies() {
+    for (tolerance, zooms) in [(0.0, [14].as_slice()), (crate::tile_store::DEFAULT_ZOOM_TOLERANCE, &[])] {
+        let tile = |settings: &mut TileSettings| {
+            settings.prefetch_zoom_delta = 0;
+            settings.lod_zoom_tolerance = tolerance;
+        };
+        let camera = CameraOptions { zoom: Some(13.9), pitch: Some(60.0), ..CameraOptions::default() };
+        let update = map_update(MapMode::Static, 512, "mercator", tile, &camera);
+        let tileset = PartialTileset { min_zoom: Some(14), max_zoom: Some(18), ..tiles_tileset() };
+        let requested: BTreeSet<i8> = requested(&update, Tiled::Vector, tileset).iter().map(|&(z, ..)| z).collect();
+        assert_eq!(BTreeSet::from_iter(zooms.iter().copied()), requested, "tolerance {tolerance}");
     }
 }
 

@@ -8,17 +8,28 @@
 //! debug builds, as every backend's), and a pass, a draw or a flush out of
 //! order fails with [`GpuError::Invalid`], as does a pass that loads a depth
 //! or stencil that the last pass into its texture discarded, whose draws
-//! would test undefined values. A readback reads zeros. Buffers keep what
+//! would test undefined values, or that draws into a depth and stencil
+//! paired with another color ([`FakeGpu::pair_attachments`]). A readback
+//! reads zeros. Buffers keep what
 //! is written to them, for the tests to read ([`FakeGpu::buffer_bytes`]).
+//! It records the shaders it prepares and makes ([`FakeGpu::shader_calls`]),
+//! and hands out a compile job for each it prepares, which reports where it
+//! ran, where a test asks for them ([`FakeGpu::send_jobs_to`]), and a job
+//! for each pipeline it prepares, which counts the jobs that ran by each
+//! pass's beginning.
 
 use std::any::Any;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::Sender;
+use std::thread::ThreadId;
 
 use mln_gfx::gpu::validation::{self, BufferInfo, Dependents, TextureInfo};
 use mln_gfx::gpu::{
-    BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, Caps, ClipDepthRange, DepthStencilAttachment, Draw,
-    GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PipelineDesc, PipelineId, ReadbackId, ResourceId,
-    SamplerId, ShaderId, ShaderKey, SlotMap, StencilClearMethod, StoreOp, TextureDesc, TextureFormat, TextureId,
-    TextureRegion,
+    BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, Caps, ClipDepthRange, CompileJob,
+    DepthStencilAttachment, Draw, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PipelineDesc, PipelineId,
+    PipelineKey, ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StencilClearMethod, StoreOp,
+    TextureDesc, TextureFormat, TextureId, TextureRegion,
 };
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::util_hash::{HashMap, HashSet};
@@ -38,8 +49,31 @@ const CAPS: Caps = Caps {
     shader_tile_clip: false,
 };
 
+/// A shader call of a [`FakeGpu`], with the key it named.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ShaderCall {
+    Prepare(ShaderKey),
+    Create(ShaderKey),
+    PreparePipeline(PipelineKey),
+    CreatePipeline(PipelineKey),
+    /// A pass began, once this many of the prepared pipelines' jobs ran.
+    BeginPass(usize),
+}
+
 #[derive(Default)]
 pub(crate) struct FakeGpu {
+    /// The shader calls, in order.
+    shader_calls: Vec<ShaderCall>,
+    /// Where each prepared shader's job reports the thread it ran on.
+    jobs: Option<Sender<(ShaderKey, ThreadId)>>,
+    /// Whether it prepares no shaders, as a backend that compiles them only
+    /// as they're made.
+    prepares_no_shaders: bool,
+    /// Whether it prepares no pipelines, as a backend that compiles them only
+    /// as they're made.
+    prepares_no_pipelines: bool,
+    /// How many of the prepared pipelines' jobs ran.
+    pipeline_jobs_ran: Arc<AtomicUsize>,
     buffers: SlotMap<BufferId, BufferInfo>,
     /// The bytes written to each buffer, zeros where nothing was.
     buffer_bytes: HashMap<BufferId, Vec<u8>>,
@@ -48,6 +82,8 @@ pub(crate) struct FakeGpu {
     mip_generations: HashMap<TextureId, usize>,
     samplers: SlotMap<SamplerId, ()>,
     shaders: SlotMap<ShaderId, ()>,
+    /// How many shaders were made, destroyed ones too.
+    shaders_made: usize,
     pipelines: SlotMap<PipelineId, ()>,
     /// The shaders that a pipeline was made of.
     piped_shaders: HashSet<ShaderId>,
@@ -64,6 +100,9 @@ pub(crate) struct FakeGpu {
     /// Whether the last pass into each depth texture discarded its depth,
     /// and its stencil.
     discarded: HashMap<TextureId, (bool, bool)>,
+    /// The depth and stencil textures that passes draw into only with one
+    /// color texture, by that color.
+    paired: HashMap<TextureId, TextureId>,
 }
 
 impl FakeGpu {
@@ -80,6 +119,34 @@ impl FakeGpu {
             + self.readbacks.len()
     }
 
+    /// How many shaders were made, destroyed ones too.
+    pub(crate) fn shaders_made(&self) -> usize {
+        self.shaders_made
+    }
+
+    /// The shader calls made so far, in order.
+    pub(crate) fn shader_calls(&self) -> &[ShaderCall] {
+        &self.shader_calls
+    }
+
+    /// Makes it prepare no shaders from now on
+    /// ([`Gpu::prepares_shaders`]).
+    pub(crate) fn prepare_no_shaders(&mut self) {
+        self.prepares_no_shaders = true;
+    }
+
+    /// Makes it prepare no pipelines from now on
+    /// ([`Gpu::prepares_pipelines`]).
+    pub(crate) fn prepare_no_pipelines(&mut self) {
+        self.prepares_no_pipelines = true;
+    }
+
+    /// Hands out a job for each shader prepared from now on, which sends
+    /// its key and the thread it runs on to `jobs`.
+    pub(crate) fn send_jobs_to(&mut self, jobs: Sender<(ShaderKey, ThreadId)>) {
+        self.jobs = Some(jobs);
+    }
+
     /// The bytes of `buffer`, as its writes left them.
     pub(crate) fn buffer_bytes(&self, buffer: BufferId) -> Option<&[u8]> {
         self.buffer_bytes.get(&buffer).map(Vec::as_slice)
@@ -89,6 +156,12 @@ impl FakeGpu {
     /// was made before it, in the order they were made.
     pub(crate) fn bound(&self) -> &[(String, bool)] {
         &self.bound
+    }
+
+    /// Makes passes draw into `depth_stencil` only with `color`, as into
+    /// the attachments of a framebuffer made elsewhere, such as a window's.
+    pub(crate) fn pair_attachments(&mut self, color: TextureId, depth_stencil: TextureId) {
+        self.paired.insert(depth_stencil, color);
     }
 
     /// How many times the mips of `texture` were generated, `None` for a
@@ -173,12 +246,40 @@ impl Gpu for FakeGpu {
         Ok(self.samplers.insert(()))
     }
 
-    fn create_shader(&mut self, _key: &ShaderKey) -> Result<ShaderId, GpuError> {
+    fn create_shader(&mut self, key: &ShaderKey) -> Result<ShaderId, GpuError> {
+        self.shaders_made += 1;
+        self.shader_calls.push(ShaderCall::Create(key.clone()));
         Ok(self.shaders.insert(()))
+    }
+
+    fn prepares_shaders(&self) -> bool {
+        !self.prepares_no_shaders
+    }
+
+    fn prepares_pipelines(&self) -> bool {
+        !self.prepares_no_pipelines
+    }
+
+    fn prepare_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Option<CompileJob> {
+        self.shader_calls.push(ShaderCall::PreparePipeline(desc.to_key()));
+        let ran = Arc::clone(&self.pipeline_jobs_ran);
+        Some(Box::new(move || {
+            ran.fetch_add(1, Ordering::Relaxed);
+        }))
+    }
+
+    fn prepare_shader(&mut self, key: &ShaderKey) -> Option<CompileJob> {
+        self.shader_calls.push(ShaderCall::Prepare(key.clone()));
+        let jobs = self.jobs.clone()?;
+        let key = key.clone();
+        Some(Box::new(move || {
+            let _ = jobs.send((key, std::thread::current().id()));
+        }))
     }
 
     fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<PipelineId, GpuError> {
         self.shader(desc.shader)?;
+        self.shader_calls.push(ShaderCall::CreatePipeline(desc.to_key()));
         self.piped_shaders.insert(desc.shader);
         Ok(self.dependents.insert_pipeline(&mut self.pipelines, desc.shader, ()))
     }
@@ -231,10 +332,17 @@ impl Gpu for FakeGpu {
 
     fn begin_pass(&mut self, desc: &PassDesc<'_>) -> Result<(), GpuError> {
         self.outside_pass("begin_pass")?;
+        self.shader_calls.push(ShaderCall::BeginPass(self.pipeline_jobs_ran.load(Ordering::Relaxed)));
         let color = desc.color.map(|color| self.texture(color.texture)).transpose()?;
         let depth = desc.depth_stencil.map(|depth| self.texture(depth.texture)).transpose()?;
         if color.is_none() && depth.is_none() {
             return Err(GpuError::Invalid("a pass without attachments".to_owned()));
+        }
+        if let Some(attachment) = desc.depth_stencil
+            && let Some(&paired) = self.paired.get(&attachment.texture)
+            && desc.color.is_none_or(|color| color.texture != paired)
+        {
+            return Err(GpuError::Invalid(format!("{}: a depth and stencil with another color", desc.label)));
         }
         if let (Some(attachment), Some(info)) = (desc.depth_stencil, depth) {
             let (depth, stencil) = self.discarded.get(&attachment.texture).copied().unwrap_or_default();
@@ -250,6 +358,10 @@ impl Gpu for FakeGpu {
         self.in_pass = true;
         self.open_depth_stencil = desc.depth_stencil;
         Ok(())
+    }
+
+    fn attaches_with_any_color(&self, depth_stencil: TextureId) -> bool {
+        !self.paired.contains_key(&depth_stencil)
     }
 
     fn draw(&mut self, draw: &Draw) -> Result<(), GpuError> {

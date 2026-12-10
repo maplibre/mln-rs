@@ -5,8 +5,8 @@ use core::mem::offset_of;
 use bytemuck::{Pod, Zeroable};
 use mln_plugin::{
     AttributeDesc, AttributeFormat, BlockDesc, BlockMember, BlockMemberType, BufferDesc, BufferKind, GlslEsSource,
-    GlslSource, Host, MslSource, Program, ProgramDesc, ProjectionMode, Result, ShaderStages, TextureDesc, TextureRead,
-    Variants, WgslSource,
+    GlslSource, Host, MslSource, Program, ProgramDesc, ProjectionUniforms, Result, ShaderStages, TextureDesc,
+    TextureRead, Variants, WgslSource,
 };
 
 use crate::{glsl, msl, wgsl};
@@ -19,12 +19,9 @@ pub(crate) struct GltfDrawableUbo {
     pub(crate) base_color_factor: [f32; 4],
     /// `xyz` = linear emissive factor, `w` = alpha test cutoff for `ALPHA_MODE_MASK`.
     pub(crate) emissive_and_cutoff: [f32; 4],
-    /// `x` = `canonical_y / 2^z`, `y` = `1 / (8192 * 2^z)`,
-    /// `z` = `(8192 * 2^z) / (2 * pi * EARTH_RADIUS_M)`, `w` = `pixels_to_tile_units`.
-    pub(crate) tile_scale: [f32; 4],
     /// Binder zoom interpolation factors: `[heading_t, pitch_t, roll_t, scale_t]`.
     pub(crate) interp_a: [f32; 4],
-    /// `[altitude_t, color_t, globe_extrude_scale, 0.0]`.
+    /// `[altitude_t, color_t, globe_extrude_scale, height_tile_units_per_meter]`.
     pub(crate) interp_b: [f32; 4],
     /// `0` = OPAQUE, `1` = MASK, `2` = BLEND.
     pub(crate) alpha_mode: i32,
@@ -32,7 +29,8 @@ pub(crate) struct GltfDrawableUbo {
     pub(crate) unlit: i32,
     /// Non-zero when a base-color texture is bound.
     pub(crate) has_texture: i32,
-    pub(crate) pad: i32,
+    /// The tile units that a logical pixel spans at the tile's zoom.
+    pub(crate) pixels_to_tile_units: f32,
 }
 
 /// Layer-wide uniform block (`props`, shared by every draw of the layer in a frame).
@@ -59,7 +57,7 @@ pub(crate) struct GltfPropsUbo {
 }
 
 const _: () = {
-    assert!(size_of::<GltfDrawableUbo>() == 96);
+    assert!(size_of::<GltfDrawableUbo>() == 80);
     assert!(size_of::<GltfPropsUbo>() == 96);
 };
 
@@ -75,13 +73,16 @@ pub(crate) fn create_program(host: &Host<'_>) -> Result<Program> {
             BlockMemberType::Vec4,
             offset_of!(GltfDrawableUbo, emissive_and_cutoff) as u32,
         ),
-        BlockMember::new("tile_scale", BlockMemberType::Vec4, offset_of!(GltfDrawableUbo, tile_scale) as u32),
         BlockMember::new("interp_a", BlockMemberType::Vec4, offset_of!(GltfDrawableUbo, interp_a) as u32),
         BlockMember::new("interp_b", BlockMemberType::Vec4, offset_of!(GltfDrawableUbo, interp_b) as u32),
         BlockMember::new("alpha_mode", BlockMemberType::Int, offset_of!(GltfDrawableUbo, alpha_mode) as u32),
         BlockMember::new("unlit", BlockMemberType::Int, offset_of!(GltfDrawableUbo, unlit) as u32),
         BlockMember::new("has_texture", BlockMemberType::Int, offset_of!(GltfDrawableUbo, has_texture) as u32),
-        BlockMember::new("pad", BlockMemberType::Int, offset_of!(GltfDrawableUbo, pad) as u32),
+        BlockMember::new(
+            "pixels_to_tile_units",
+            BlockMemberType::Float,
+            offset_of!(GltfDrawableUbo, pixels_to_tile_units) as u32,
+        ),
     ];
 
     let props_members = [
@@ -129,14 +130,14 @@ pub(crate) fn create_program(host: &Host<'_>) -> Result<Program> {
     ];
 
     let attributes = [
-        AttributeDesc::new("pos", AttributeFormat::Float3),
-        AttributeDesc::new("normal", AttributeFormat::Float3),
-        AttributeDesc::new("texcoord", AttributeFormat::Float2),
+        AttributeDesc::new("pos_u", AttributeFormat::Float4),
+        AttributeDesc::new("normal_v", AttributeFormat::Float4),
         AttributeDesc::new("vertex_color", AttributeFormat::UByte4Normalized),
     ];
 
     let instance_attributes = [
         AttributeDesc::new("anchor", AttributeFormat::Short2),
+        AttributeDesc::new("ground_frame", AttributeFormat::Float4),
         AttributeDesc::new("heading", AttributeFormat::Float2),
         AttributeDesc::new("pitch", AttributeFormat::Float2),
         AttributeDesc::new("roll", AttributeFormat::Float2),
@@ -159,7 +160,7 @@ pub(crate) fn create_program(host: &Host<'_>) -> Result<Program> {
         name: "GltfShader",
         buffers: &buffers,
         paint_params: Some(ShaderStages::Vertex),
-        projection: ProjectionMode::PerDraw,
+        projection: ProjectionUniforms::PerDraw,
         attributes: &attributes,
         instance_attributes: &instance_attributes,
         textures: &textures,
@@ -214,13 +215,16 @@ mod tests {
                     ty: MemberType::Vec4,
                     offset: offset_of!(GltfDrawableUbo, emissive_and_cutoff),
                 },
-                Member { name: "tile_scale", ty: MemberType::Vec4, offset: offset_of!(GltfDrawableUbo, tile_scale) },
                 Member { name: "interp_a", ty: MemberType::Vec4, offset: offset_of!(GltfDrawableUbo, interp_a) },
                 Member { name: "interp_b", ty: MemberType::Vec4, offset: offset_of!(GltfDrawableUbo, interp_b) },
                 Member { name: "alpha_mode", ty: MemberType::Int, offset: offset_of!(GltfDrawableUbo, alpha_mode) },
                 Member { name: "unlit", ty: MemberType::Int, offset: offset_of!(GltfDrawableUbo, unlit) },
                 Member { name: "has_texture", ty: MemberType::Int, offset: offset_of!(GltfDrawableUbo, has_texture) },
-                Member { name: "pad", ty: MemberType::Int, offset: offset_of!(GltfDrawableUbo, pad) },
+                Member {
+                    name: "pixels_to_tile_units",
+                    ty: MemberType::Float,
+                    offset: offset_of!(GltfDrawableUbo, pixels_to_tile_units),
+                },
             ],
         };
         static PROPS_BLOCK: Block = Block {
@@ -268,13 +272,13 @@ mod tests {
             projection: Projection::PerDraw,
             clip_layer_depth: false,
             attributes: &[
-                Attribute::new("pos", AttributeDataType::Float3),
-                Attribute::new("normal", AttributeDataType::Float3),
-                Attribute::new("texcoord", AttributeDataType::Float2),
+                Attribute::new("pos_u", AttributeDataType::Float4),
+                Attribute::new("normal_v", AttributeDataType::Float4),
                 Attribute::new("vertex_color", AttributeDataType::UByte4Normalized),
             ],
             instance_attributes: &[
                 Attribute::new("anchor", AttributeDataType::Short2),
+                Attribute::new("ground_frame", AttributeDataType::Float4),
                 Attribute::new("heading", AttributeDataType::Float2),
                 Attribute::new("pitch", AttributeDataType::Float2),
                 Attribute::new("roll", AttributeDataType::Float2),

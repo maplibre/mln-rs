@@ -13,7 +13,6 @@ use crate::shaders::bindings::{
 };
 use crate::shaders::block::{Block, UniformBlock};
 use crate::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
-use crate::shaders::program_parameters::ProgramParameters;
 use crate::shaders::source::Sources;
 
 /// A program: the buffers, attributes, textures and paint properties its
@@ -59,6 +58,7 @@ pub struct Program {
     pub textures: &'static [ProgramTexture],
     /// The paint properties it reads: those whose `HAS_UNIFORM_u_<name>`
     /// its source tests, and no others, since a variant defines only these.
+    /// At most [`PropertySet::CAPACITY`].
     pub properties: &'static [Property],
     /// The text its shaders compile from, in each language it has.
     pub sources: Sources,
@@ -428,6 +428,34 @@ impl Property {
     }
 }
 
+/// The properties of a program that a variant reads from their uniforms,
+/// by their index in [`properties`](Program::properties).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PropertySet(u16);
+
+impl PropertySet {
+    /// The most properties a program has.
+    pub const CAPACITY: usize = u16::BITS as usize;
+
+    /// The properties of `program` that `read` picks.
+    #[must_use]
+    pub fn of(program: &Program, mut read: impl FnMut(&Property) -> bool) -> PropertySet {
+        let mut bits = 0;
+        for (index, property) in program.properties.iter().enumerate().take(PropertySet::CAPACITY) {
+            if read(property) {
+                bits |= 1 << index;
+            }
+        }
+        PropertySet(bits)
+    }
+
+    /// Whether it has the property at `index`.
+    #[must_use]
+    pub fn contains(self, index: usize) -> bool {
+        index < PropertySet::CAPACITY && self.0 & (1 << index) != 0
+    }
+}
+
 /// The define that compiles a program's globe variants.
 pub const GLOBE_DEFINE: &str = "PROJECTION_GLOBE";
 /// The define that compiles a program's variants that stand on terrain.
@@ -474,7 +502,8 @@ impl Program {
 
     /// The defines of the variants that read some of its buffers,
     /// attributes or textures only where a draw adds the define
-    /// ([`Variants::Defined`]), each once.
+    /// ([`Variants::Defined`]), and those its sources test
+    /// ([`Sources::defines`]), each once.
     #[must_use]
     pub fn variant_defines(&self) -> Vec<&'static str> {
         let buffers = self.buffers.iter().map(|buffer| buffer.variants);
@@ -487,6 +516,7 @@ impl Program {
                 Variants::Defined(define) => Some(define),
                 Variants::All | Variants::Standing | Variants::PerVertex => None,
             })
+            .chain(self.sources.defines.iter().copied())
             .collect();
         defines.sort_unstable();
         defines.dedup();
@@ -611,24 +641,22 @@ impl Program {
         }
     }
 
-    /// The key of the variant compiled with `parameters` that reads
-    /// `uniforms`, properties of the program, from their uniforms, for
-    /// `variant`'s projection. It has the parameters' define
-    /// (`DEVICE_PIXEL_RATIO=<ratio>`), a `HAS_UNIFORM_u_<name>` define for
-    /// each of `uniforms`, and the globe's and terrain's defines of its
-    /// variant.
+    /// The key of the variant that reads `uniforms`, properties of the
+    /// program, from their uniforms, for `variant`'s projection: a
+    /// `HAS_UNIFORM_u_<name>` define for each of `uniforms`, and the globe's
+    /// and terrain's defines of its variant. The pixel ratio isn't part of
+    /// it: shaders read it from the paint parameters, so one variant draws
+    /// at every ratio.
     #[must_use]
     pub fn variant_key<'a>(
         &'static self,
-        parameters: &ProgramParameters,
         uniforms: impl IntoIterator<Item = &'a Property>,
         variant: ProjectionVariant,
     ) -> ShaderKey {
-        let parameters = std::iter::once(format!("DEVICE_PIXEL_RATIO={}", parameters.pixel_ratio_literal()));
         let uniforms = uniforms.into_iter().map(|property| format!("HAS_UNIFORM_u_{}", property.name));
         let globe = variant.is_globe().then(|| GLOBE_DEFINE.to_owned());
         let terrain = variant.stands().then(|| TERRAIN_DEFINE.to_owned());
-        ShaderKey::new(self, parameters.chain(uniforms).chain(globe).chain(terrain))
+        ShaderKey::new(self, uniforms.chain(globe).chain(terrain))
     }
 }
 
@@ -735,6 +763,25 @@ mod tests {
         properties: &[Property::new("opacity"), Property::new("elevation")],
         sources: Sources::NONE,
     };
+
+    #[test]
+    fn variant_defines_are_those_of_the_items_and_of_the_sources() {
+        assert_eq!(TEST_PROGRAM.variant_defines(), ["ELEVATION_COLOR"]);
+        let sources = Sources::NONE.defines(&["WALL_OCCLUSION", "ELEVATION_COLOR"]);
+        let program = Program {
+            name: "TestProgram",
+            buffers: &[],
+            paint_params: None,
+            projection: Projection::None,
+            clip_layer_depth: false,
+            attributes: TEST_PROGRAM.attributes,
+            instance_attributes: &[],
+            textures: &[],
+            properties: &[],
+            sources,
+        };
+        assert_eq!(program.variant_defines(), ["ELEVATION_COLOR", "WALL_OCCLUSION"]);
+    }
 
     #[test]
     fn stage_and_stages_membership_agree() {

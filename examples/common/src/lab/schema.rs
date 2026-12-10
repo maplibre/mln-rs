@@ -288,11 +288,14 @@ pub enum ControlValue {
     Trigger,
 }
 
-/// Developer overlay toggles in the top-right Tools popover.
+/// Developer overlay toggles in the top-right Tools and Level of detail
+/// popovers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolState {
-    /// Draws tile borders (`org.maplibre.tile-boundaries`) and a faint tile tint.
-    pub tile_grid: bool,
+    /// Draws the borders of each source's tiles (`org.maplibre.tile-boundaries`).
+    pub tile_borders: bool,
+    /// Tints the map with a color for each tile (`org.maplibre.tile-debug-color`).
+    pub tile_colors: bool,
     /// Draws symbol placement collision boxes (`org.maplibre.collision-boxes`).
     pub label_boxes: bool,
     /// Tap anywhere on the map to inspect rendered features in an anchored popup.
@@ -337,6 +340,9 @@ pub struct LabSnapshot {
     pub active: Option<ActiveProbeSnapshot>,
     /// The Camera popover's controls, independent of the active showcase.
     pub camera: Vec<Control>,
+    /// The Level of detail popover's controls, independent of the active
+    /// showcase.
+    pub lod: Vec<Control>,
     pub tools: ToolState,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub popup: Option<MapPopup>,

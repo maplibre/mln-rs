@@ -33,19 +33,6 @@ pub struct FeatureSelector {
     pub id: Option<String>,
 }
 
-/// A tile level-of-detail setting.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum TileLod {
-    MinRadius(f64),
-    Scale(f64),
-    /// In radians.
-    PitchThreshold(f64),
-    ZoomShift(f64),
-    /// Whether the level of detail depends on the distance from the
-    /// camera.
-    DistanceMode(bool),
-}
-
 /// A style to load: a URL, or a style's JSON.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StyleSource {
@@ -127,7 +114,8 @@ pub enum Operation {
         feature: FeatureSelector,
         key: Option<String>,
     },
-    SetTileLod(TileLod),
+    /// Adds zoom levels to the map's zoom for picking the tiles' detail.
+    SetTileLodZoomShift(f64),
 }
 
 impl Operation {
@@ -256,15 +244,7 @@ fn parse_operation(operation: &Json) -> Result<Operation, String> {
             feature: args.feature(0)?,
             key: args.optional(1).map(|_| args.string(1)).transpose()?,
         }),
-        "setTileLodMinRadius" => Ok(Operation::SetTileLod(TileLod::MinRadius(args.number(0)?))),
-        "setTileLodScale" => Ok(Operation::SetTileLod(TileLod::Scale(args.number(0)?))),
-        "setTileLodPitchThreshold" => Ok(Operation::SetTileLod(TileLod::PitchThreshold(args.number(0)?))),
-        "setTileLodZoomShift" => Ok(Operation::SetTileLod(TileLod::ZoomShift(args.number(0)?))),
-        "setTileLodMode" => match args.string(0)?.as_str() {
-            "default" => Ok(Operation::SetTileLod(TileLod::DistanceMode(false))),
-            "distance" => Ok(Operation::SetTileLod(TileLod::DistanceMode(true))),
-            mode => Err(format!("setTileLodMode takes \"default\" or \"distance\", not {mode:?}")),
-        },
+        "setTileLodZoomShift" => Ok(Operation::SetTileLodZoomShift(args.number(0)?)),
         _ => Err(format!("Unsupported operation: {name}")),
     }
 }

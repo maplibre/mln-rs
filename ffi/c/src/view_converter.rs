@@ -1,0 +1,524 @@
+//! `view_converter.h`: conversions between geographic coordinates and screen
+//! points, for one view of a map.
+
+use std::sync::Arc;
+
+use mln_engine::camera::{
+    Camera, CameraProjection, ConstrainMode, LogicalExtent, MapView, ViewConverter, ViewProjection, Viewport,
+};
+use mln_engine::geo::NorthOrientation;
+use mln_style::StyleRegistry;
+use mln_style::geo::WrapMode;
+use mln_style::size::Size;
+use mln_style::types::{ProjectionDefinition, ProjectionName};
+use parking_lot::Mutex;
+
+use crate::error::Error;
+use crate::generated::types::{
+    MLN_CAMERA_PROJECTION_KIND_OBLIQUE, MLN_CAMERA_PROJECTION_KIND_PERSPECTIVE, MLN_CONSTRAIN_MODE_HEIGHT_ONLY,
+    MLN_CONSTRAIN_MODE_NONE, MLN_CONSTRAIN_MODE_SCREEN, MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT,
+    MLN_NORTH_ORIENTATION_DOWN, MLN_NORTH_ORIENTATION_LEFT, MLN_NORTH_ORIENTATION_RIGHT, MLN_NORTH_ORIENTATION_UP,
+    MLN_PROJECTION_NAME_CAPACITY, mln_camera, mln_camera_options, mln_camera_projection, mln_camera_projection_data,
+    mln_diagnostic, mln_lat_lng, mln_logical_extent, mln_map, mln_map_view, mln_map_viewport, mln_oblique_projection,
+    mln_projection_definition, mln_screen_point, mln_status, mln_view_converter, mln_view_converter_camera_result,
+    mln_view_converter_terrain_elevation_result,
+};
+use crate::handles::{self, HandleKind, HandleTable};
+use crate::{abi, camera, geo};
+
+const PROJECTION_NAME_CAPACITY: usize = MLN_PROJECTION_NAME_CAPACITY as usize;
+
+/// A converter's calls run one at a time, on whichever thread makes them.
+static CONVERTERS: HandleTable<Mutex<ViewConverter>> = HandleTable::new(HandleKind::ViewConverter);
+
+/// Runs `call` on the live converter that `converter` names.
+fn with_converter<R>(converter: mln_view_converter, call: impl FnOnce(&mut ViewConverter) -> R) -> Result<R, Error> {
+    let converter = CONVERTERS.get(converter)?;
+    let mut converter = converter.lock();
+    Ok(call(&mut converter))
+}
+
+fn north_orientation(value: u32) -> Result<NorthOrientation, Error> {
+    Ok(match value {
+        MLN_NORTH_ORIENTATION_UP => NorthOrientation::Upwards,
+        MLN_NORTH_ORIENTATION_RIGHT => NorthOrientation::Rightwards,
+        MLN_NORTH_ORIENTATION_DOWN => NorthOrientation::Downwards,
+        MLN_NORTH_ORIENTATION_LEFT => NorthOrientation::Leftwards,
+        _ => return Err(Error::invalid_argument(format!("north_orientation {value} is invalid"))),
+    })
+}
+
+fn constrain_mode(value: u32) -> Result<ConstrainMode, Error> {
+    Ok(match value {
+        MLN_CONSTRAIN_MODE_NONE => ConstrainMode::None,
+        MLN_CONSTRAIN_MODE_HEIGHT_ONLY => ConstrainMode::HeightOnly,
+        MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT => ConstrainMode::WidthAndHeight,
+        MLN_CONSTRAIN_MODE_SCREEN => ConstrainMode::Screen,
+        _ => return Err(Error::invalid_argument(format!("constrain_mode {value} is invalid"))),
+    })
+}
+
+pub(crate) fn camera_projection(projection: mln_camera_projection) -> Result<CameraProjection, Error> {
+    match projection.kind {
+        MLN_CAMERA_PROJECTION_KIND_PERSPECTIVE => Ok(CameraProjection::Perspective),
+        MLN_CAMERA_PROJECTION_KIND_OBLIQUE => {
+            // SAFETY: `kind` selects the `oblique` variant.
+            let oblique = unsafe { projection.data.oblique };
+            let offset = oblique.height_offset;
+            if !offset.x.is_finite() || !offset.y.is_finite() {
+                return Err(Error::invalid_argument("camera projection height_offset must be finite"));
+            }
+            Ok(CameraProjection::oblique(offset.x, offset.y))
+        }
+        other => Err(Error::invalid_argument(format!("camera_projection kind {other} is invalid"))),
+    }
+}
+
+pub(crate) fn from_camera_projection(projection: CameraProjection) -> mln_camera_projection {
+    match projection {
+        CameraProjection::Perspective => mln_camera_projection {
+            kind: MLN_CAMERA_PROJECTION_KIND_PERSPECTIVE,
+            // SAFETY: zeros are a valid `mln_camera_projection_data`.
+            data: unsafe { core::mem::zeroed() },
+        },
+        CameraProjection::Oblique { height_offset } => mln_camera_projection {
+            kind: MLN_CAMERA_PROJECTION_KIND_OBLIQUE,
+            data: mln_camera_projection_data {
+                oblique: mln_oblique_projection {
+                    height_offset: mln_screen_point { x: height_offset.x, y: height_offset.y },
+                },
+            },
+        },
+    }
+}
+
+fn read_projection_name(
+    bytes: &[core::ffi::c_char; PROJECTION_NAME_CAPACITY],
+    field: &str,
+) -> Result<ProjectionName, Error> {
+    let Some(len) = bytes.iter().position(|&b| b == 0) else {
+        return Err(Error::invalid_argument(format!("{field} must be NUL-terminated")));
+    };
+    let mut raw = [0u8; PROJECTION_NAME_CAPACITY];
+    for (dst, &src) in raw[..len].iter_mut().zip(&bytes[..len]) {
+        *dst = src.to_ne_bytes()[0];
+    }
+    let name = core::str::from_utf8(&raw[..len])
+        .map_err(|_| Error::invalid_argument(format!("{field} must be valid UTF-8")))?;
+    Ok(if name.is_empty() { ProjectionName::MERCATOR } else { ProjectionName::from(name) })
+}
+
+fn write_projection_name(name: &str) -> [core::ffi::c_char; PROJECTION_NAME_CAPACITY] {
+    let mut out = [0; PROJECTION_NAME_CAPACITY];
+    let bytes = name.as_bytes();
+    let len = bytes.len().min(PROJECTION_NAME_CAPACITY - 1);
+    for (dst, &src) in out[..len].iter_mut().zip(&bytes[..len]) {
+        *dst = core::ffi::c_char::from_ne_bytes([src]);
+    }
+    out
+}
+
+/// A caller's projection definition resolved against `registry` at `zoom`.
+/// Empty names mean Mercator, so a zeroed definition is Mercator.
+fn view_projection(
+    definition: &mln_projection_definition,
+    zoom: f64,
+    registry: &StyleRegistry,
+) -> Result<ViewProjection, Error> {
+    let from = read_projection_name(&definition.from, "view.projection.from")?;
+    let to = read_projection_name(&definition.to, "view.projection.to")?;
+    let def = ProjectionDefinition::between(from, to, definition.transition);
+    Ok(ViewProjection::from_definition(&def, zoom, registry)?)
+}
+
+/// The view that a caller's `mln_map_view` describes, resolving its
+/// projection against `registry`. [`MapView::to_state`] checks the ranges that
+/// only a whole view decides.
+fn map_view(view: &mln_map_view, registry: &StyleRegistry) -> Result<MapView, Error> {
+    let camera: &mln_camera = &view.camera;
+    let viewport = &view.viewport;
+    let projection = view_projection(&view.projection, camera.zoom, registry)?;
+    Ok(MapView {
+        camera: Camera {
+            center: geo::lat_lng(camera.center)?,
+            center_altitude: camera.center_altitude,
+            padding: geo::edge_insets(camera.padding, "view padding")?,
+            zoom: camera.zoom,
+            bearing: camera.bearing,
+            pitch: camera.pitch,
+            roll: camera.roll,
+            fov: camera.field_of_view,
+        },
+        extent: LogicalExtent {
+            size: Size { width: view.extent.width, height: view.extent.height },
+            scale_factor: view.extent.scale_factor,
+        },
+        viewport: Viewport {
+            north_orientation: north_orientation(viewport.north_orientation)?,
+            constrain_mode: constrain_mode(viewport.constrain_mode)?,
+            frustum_offset: geo::edge_insets(viewport.frustum_offset, "view frustum offset")?,
+            center_clamped_to_ground: viewport.center_clamped_to_ground,
+            globe_free_bearing: viewport.globe_free_bearing,
+            camera_projection: camera_projection(viewport.camera_projection)?,
+        },
+        projection,
+    })
+}
+
+/// The `mln_map_view` of a map's view.
+pub(crate) fn from_map_view(view: &MapView) -> mln_map_view {
+    let viewport = &view.viewport;
+    let definition = view.projection.definition();
+    mln_map_view {
+        size: size_of::<mln_map_view>() as u32,
+        camera: camera::from_camera(view.camera),
+        extent: mln_logical_extent {
+            width: view.extent.size.width,
+            height: view.extent.size.height,
+            scale_factor: view.extent.scale_factor,
+        },
+        viewport: mln_map_viewport {
+            north_orientation: match viewport.north_orientation {
+                NorthOrientation::Upwards => MLN_NORTH_ORIENTATION_UP,
+                NorthOrientation::Rightwards => MLN_NORTH_ORIENTATION_RIGHT,
+                NorthOrientation::Downwards => MLN_NORTH_ORIENTATION_DOWN,
+                NorthOrientation::Leftwards => MLN_NORTH_ORIENTATION_LEFT,
+            },
+            constrain_mode: match viewport.constrain_mode {
+                ConstrainMode::None => MLN_CONSTRAIN_MODE_NONE,
+                ConstrainMode::HeightOnly => MLN_CONSTRAIN_MODE_HEIGHT_ONLY,
+                ConstrainMode::WidthAndHeight => MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT,
+                ConstrainMode::Screen => MLN_CONSTRAIN_MODE_SCREEN,
+            },
+            frustum_offset: geo::from_edge_insets(viewport.frustum_offset),
+            center_clamped_to_ground: viewport.center_clamped_to_ground,
+            globe_free_bearing: viewport.globe_free_bearing,
+            camera_projection: from_camera_projection(viewport.camera_projection),
+        },
+        projection: mln_projection_definition {
+            from: write_projection_name(definition.from.as_str()),
+            to: write_projection_name(definition.to.as_str()),
+            transition: definition.transition,
+        },
+    }
+}
+
+/// `mln_view_converter_create()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_view_converter_create(
+    map: mln_map,
+    view: *const mln_map_view,
+    out_converter: *mut mln_view_converter,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let raw_view = if view.is_null() {
+            None
+        } else {
+            // SAFETY: non-null, and the caller's contract.
+            Some(unsafe { abi::read_sized(view) }?)
+        };
+        // SAFETY: the caller's contract.
+        let out_converter = unsafe { handles::out_handle(out_converter, "out_converter") }?;
+        let map = crate::map::resolve(map)?;
+        let view = raw_view.as_ref().map(|raw| map_view(raw, map.map.registry().style())).transpose()?;
+        let converter = map.map.view_converter(view.as_ref())?;
+        *out_converter = CONVERTERS.insert(Arc::new(Mutex::new(converter)))?;
+        Ok(())
+    })
+}
+
+/// Disposes of `converter`, as `mln_handle_dispose()` does.
+pub(crate) fn dispose(converter: mln_view_converter) -> Result<(), Error> {
+    // A call that is running finishes with its own reference.
+    CONVERTERS.retire(converter).map(drop)
+}
+
+/// `mln_view_converter_get_camera()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_view_converter_get_camera(
+    converter: mln_view_converter,
+    out_result: *mut mln_view_converter_camera_result,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, non_null(out_result), {
+        let camera = with_converter(converter, |converter| camera::from_camera(converter.camera()))?;
+        let result = mln_view_converter_camera_result { size: 0, camera };
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_result, &result) }
+    })
+}
+
+/// `mln_view_converter_set_camera()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_view_converter_set_camera(
+    converter: mln_view_converter,
+    camera: *const mln_camera_options,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let camera = unsafe { camera::read_camera_options(camera) }?;
+        with_converter(converter, |converter| converter.set_camera(&camera))
+    })
+}
+
+/// `mln_view_converter_is_location_occluded()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_view_converter_is_location_occluded(
+    converter: mln_view_converter,
+    coordinate: mln_lat_lng,
+    out_occluded: *mut bool,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, non_null(out_occluded), {
+        let coordinate = geo::lat_lng(coordinate)?;
+        let occluded = with_converter(converter, |converter| converter.is_location_occluded(&coordinate))?;
+        // SAFETY: non-null, and the caller's contract.
+        unsafe { out_occluded.write(occluded) };
+        Ok(())
+    })
+}
+
+/// `mln_view_converter_get_terrain_elevation()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_view_converter_get_terrain_elevation(
+    converter: mln_view_converter,
+    coordinate: mln_lat_lng,
+    out_result: *mut mln_view_converter_terrain_elevation_result,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, non_null(out_result), {
+        let coordinate = geo::lat_lng(coordinate)?;
+        let elevation = with_converter(converter, |converter| converter.elevation(&coordinate))?;
+        let result = mln_view_converter_terrain_elevation_result {
+            size: 0,
+            has_elevation: elevation.is_some(),
+            elevation_meters: elevation.unwrap_or(0.0),
+        };
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_result, &result) }
+    })
+}
+
+/// Writes `items` to a caller's array of `items.len()`, which may be null only
+/// when it is empty. A batch converts every item before it writes any, so a
+/// failure leaves the array as it was.
+///
+/// # Safety
+///
+/// `out` is null or points to `items.len()` writable items.
+unsafe fn write_all<T: Copy>(items: &[T], out: *mut T) {
+    if !items.is_empty() {
+        // SAFETY: the caller's contract, and `items` is ours, so they don't
+        // overlap.
+        unsafe { core::ptr::copy_nonoverlapping(items.as_ptr(), out, items.len()) };
+    }
+}
+
+/// `mln_view_converter_pixels_for_lat_lngs()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_view_converter_pixels_for_lat_lngs(
+    converter: mln_view_converter,
+    coordinates: *const mln_lat_lng,
+    coordinate_count: usize,
+    out_points: *mut mln_screen_point,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        if coordinate_count != 0 && out_points.is_null() {
+            return Err(Error::invalid_argument("out_points must not be null when coordinate_count is nonzero"));
+        }
+        // SAFETY: the caller's contract.
+        let coordinates = unsafe { geo::lat_lngs(coordinates, coordinate_count) }?;
+        let points: Vec<mln_screen_point> = with_converter(converter, |converter| {
+            coordinates
+                .iter()
+                .map(|coordinate| geo::from_screen_point(converter.pixel_for_lat_lng(coordinate)))
+                .collect()
+        })?;
+        // SAFETY: the caller's contract: `out_points` has room for as many
+        // points as there are coordinates.
+        unsafe { write_all(&points, out_points) };
+        Ok(())
+    })
+}
+
+/// `mln_view_converter_lat_lngs_for_pixels()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_view_converter_lat_lngs_for_pixels(
+    converter: mln_view_converter,
+    points: *const mln_screen_point,
+    point_count: usize,
+    wrapped: bool,
+    out_coordinates: *mut mln_lat_lng,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        if point_count != 0 && out_coordinates.is_null() {
+            return Err(Error::invalid_argument("out_coordinates must not be null when point_count is nonzero"));
+        }
+        let wrap_mode = if wrapped { WrapMode::Wrapped } else { WrapMode::Unwrapped };
+        // SAFETY: the caller's contract.
+        let points = unsafe { geo::screen_points(points, point_count) }?;
+        let coordinates = with_converter(converter, |converter| {
+            points
+                .iter()
+                .map(|point| converter.lat_lng_for_pixel(point, wrap_mode).map(geo::from_lat_lng))
+                .collect::<Result<Vec<_>, _>>()
+        })??;
+        // SAFETY: the caller's contract: `out_coordinates` has room for as
+        // many coordinates as there are points.
+        unsafe { write_all(&coordinates, out_coordinates) };
+        Ok(())
+    })
+}
+
+/// `mln_view_converter_get_meters_per_pixel()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_view_converter_get_meters_per_pixel(
+    converter: mln_view_converter,
+    coordinate: mln_lat_lng,
+    out_meters_per_pixel: *mut f64,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, non_null(out_meters_per_pixel), {
+        let coordinate = geo::lat_lng(coordinate)?;
+        let meters = with_converter(converter, |converter| converter.meters_per_pixel_at(&coordinate))?;
+        // SAFETY: non-null, and the caller's contract.
+        unsafe { out_meters_per_pixel.write(meters) };
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use approx::assert_relative_eq;
+
+    use super::*;
+    use crate::generated::types::MLN_STATUS_OK;
+    use crate::map::mln_map_set_style;
+    use crate::map::tests::{create_map, options, release_map, style_text};
+    use crate::runtime::tests::{Waiter, create, release};
+
+    const NULL_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
+
+    fn pixel(converter: mln_view_converter, latitude: f64, longitude: f64) -> mln_screen_point {
+        let mut point = mln_screen_point { x: -1.0, y: -1.0 };
+        let coordinate = mln_lat_lng { latitude, longitude };
+        // SAFETY: a local output and a null diagnostic.
+        let status = unsafe {
+            mln_view_converter_pixels_for_lat_lngs(converter, &raw const coordinate, 1, &raw mut point, NULL_DIAGNOSTIC)
+        };
+        assert_eq!(status, MLN_STATUS_OK);
+        point
+    }
+
+    /// A saved view keeps its own projection even after the map switches to
+    /// another projection: a globe view stays on the globe after the map
+    /// switches to `identity`, and an `identity` view stays flat in `identity`
+    /// after the map switches back to `globe`.
+    #[test]
+    fn saved_views_keep_their_own_projection_after_style_switches() {
+        let runtime = create();
+        let map = create_map(runtime, &options(1.0));
+        let set_style = |projection: &str| {
+            let styled = Waiter::new();
+            let style = format!(
+                r#"{{"version":8,"projection":{{"type":"{projection}"}},"center":[10,20],"zoom":2,"sources":{{}},"layers":[]}}"#
+            );
+            // SAFETY: local arguments.
+            unsafe { mln_map_set_style(map, &style_text(&style), &raw const styled.descriptor, NULL_DIAGNOSTIC) };
+            assert_eq!(styled.status(), MLN_STATUS_OK);
+        };
+        let get_snapshot = || {
+            // SAFETY: zeros are a valid snapshot to overwrite.
+            let mut snapshot: crate::generated::types::mln_map_snapshot = unsafe { core::mem::zeroed() };
+            snapshot.size = size_of_val(&snapshot) as u32;
+            // SAFETY: a local snapshot.
+            let status = unsafe { crate::map::mln_map_get_snapshot(map, &raw mut snapshot, NULL_DIAGNOSTIC) };
+            assert_eq!(status, MLN_STATUS_OK);
+            snapshot
+        };
+        let degree_of_latitude = |converter| pixel(converter, 21.0, 10.0).y - pixel(converter, 20.0, 10.0).y;
+
+        set_style("globe");
+        let globe_snapshot = get_snapshot();
+        assert_eq!(
+            read_projection_name(&globe_snapshot.view.projection.to, "to").unwrap().as_str(),
+            "vertical-perspective"
+        );
+        let mut on_the_globe = handles::NULL;
+        // SAFETY: locals, and a null diagnostic.
+        let status = unsafe {
+            mln_view_converter_create(map, &raw const globe_snapshot.view, &raw mut on_the_globe, NULL_DIAGNOSTIC)
+        };
+        assert_eq!(status, MLN_STATUS_OK);
+        let globe_deg = degree_of_latitude(on_the_globe).abs();
+        assert!(globe_deg < 7.0);
+
+        set_style("identity");
+        let identity_snapshot = get_snapshot();
+        assert_eq!(read_projection_name(&identity_snapshot.view.projection.from, "from").unwrap().as_str(), "identity");
+        assert_eq!(read_projection_name(&identity_snapshot.view.projection.to, "to").unwrap().as_str(), "identity");
+
+        // Passing the saved globe view still converts on the globe even though
+        // the map is now in `identity`.
+        let mut still_globe = handles::NULL;
+        // SAFETY: locals, and a null diagnostic.
+        let status = unsafe {
+            mln_view_converter_create(map, &raw const globe_snapshot.view, &raw mut still_globe, NULL_DIAGNOSTIC)
+        };
+        assert_eq!(status, MLN_STATUS_OK);
+        assert_relative_eq!(degree_of_latitude(still_globe).abs(), globe_deg, max_relative = 1e-9);
+
+        // Switching back to globe and passing the saved `identity` view still
+        // converts flat in `identity`.
+        set_style("globe");
+        let mut still_identity = handles::NULL;
+        // SAFETY: locals, and a null diagnostic.
+        let status = unsafe {
+            mln_view_converter_create(map, &raw const identity_snapshot.view, &raw mut still_identity, NULL_DIAGNOSTIC)
+        };
+        assert_eq!(status, MLN_STATUS_OK);
+        assert_relative_eq!(degree_of_latitude(still_identity).abs(), 2048.0 / 180.0, max_relative = 1e-6);
+
+        crate::base::tests::dispose(on_the_globe);
+        crate::base::tests::dispose(still_globe);
+        crate::base::tests::dispose(still_identity);
+        release_map(map);
+        release(runtime);
+    }
+}

@@ -11,7 +11,8 @@
 
 use crate::shaders::block::Block;
 
-/// A program's text in each language it has.
+/// A program's text in each language it has, and the defines of the
+/// variants that the text alone tells apart.
 ///
 /// It is built from [`NONE`](Sources::NONE) with a setter for each
 /// language, which keeps the text only where the language's feature is on.
@@ -23,11 +24,16 @@ pub struct Sources {
     pub msl: Option<&'static MslSource>,
     pub glsl: Option<&'static GlslSource>,
     pub glsl_es: Option<&'static GlslEsSource>,
+    /// The defines that the text tests and a draw adds to its key
+    /// ([`ShaderKey::with_define`](crate::gpu::ShaderKey::with_define)),
+    /// besides those of the program's items that only some variants read
+    /// ([`Variants::Defined`](crate::shaders::program::Variants::Defined)).
+    pub defines: &'static [&'static str],
 }
 
 impl Sources {
     /// No text in any language.
-    pub const NONE: Sources = Sources { wgsl: None, msl: None, glsl: None, glsl_es: None };
+    pub const NONE: Sources = Sources { wgsl: None, msl: None, glsl: None, glsl_es: None, defines: &[] };
 
     /// It, with `source` as its WGSL where the `wgsl` feature is on.
     #[must_use]
@@ -51,6 +57,12 @@ impl Sources {
     #[must_use]
     pub const fn glsl_es(self, source: &'static GlslEsSource) -> Sources {
         if cfg!(feature = "glsl-es") { Sources { glsl_es: Some(source), ..self } } else { self }
+    }
+
+    /// It, with `defines` as the defines its text tests.
+    #[must_use]
+    pub const fn defines(self, defines: &'static [&'static str]) -> Sources {
+        Sources { defines, ..self }
     }
 }
 

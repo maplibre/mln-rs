@@ -18,7 +18,7 @@ use mln_engine::draw::{
 };
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, FrameTile, ImageId, ImageQuad, Layer, LayerValues, OnTerrain, PrepareCx,
-    RasterLayoutVertex, RasterTile, TileCx, TileData, TileFade,
+    RasterLayoutVertex, RasterTile, ShadersCx, TileCx, TileData, TileFade,
 };
 use mln_engine::source::RasterTiles;
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
@@ -325,6 +325,15 @@ impl Layer for RenderRasterLayer {
         }
         let evaluation = if Self::draws_opaque(evaluated) { Evaluation::OPAQUE } else { Evaluation::TRANSLUCENT };
         Evaluation { drapes_by_zoom: false, ..evaluation }
+    }
+
+    /// The images' shader.
+    fn shaders(&self, cx: &mut ShadersCx<'_, '_, Self>) {
+        let key = cx.res.shader_key(&programs::RASTER, Uniforms::default(), cx.projection);
+        cx.add(key);
+        if Self::composite(&cx.values.evaluated).is_some() {
+            cx.add_composite();
+        }
     }
 
     /// The draw of a tile's image, with the texture of the tile's previous

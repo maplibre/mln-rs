@@ -24,6 +24,84 @@ float2 wall_normal(const uint bits, const float2 own) {
     };
 }
 
+/// `roof_height`, how high the extrusion's roof is, and `roof_pitch_height`,
+/// how high it is at its shape's pitch, which a negative height stands for:
+/// of a variant with roofs that aren't flat. No roof is higher than its
+/// extrusion, and a flat one, which has no pitch height, has no height.
+macro_rules! roof_height {
+    () => {
+        r"
+#if defined(HAS_UNIFORM_u_roof_height)
+    const float roof_height_value = props.roof_height;
+#else
+    // The feature's heights at the zooms its height is mixed from: it has
+    // none where either is negative.
+    const float roof_height_low = drawable.roof_height_t >= 1.0 ? vertx.roof_height.y : vertx.roof_height.x;
+    const float roof_height_high = drawable.roof_height_t <= 0.0 ? vertx.roof_height.x : vertx.roof_height.y;
+    const float roof_height_value = min(roof_height_low, roof_height_high) < 0.0
+        ? -1.0 : mix(roof_height_low, roof_height_high, drawable.roof_height_t);
+#endif
+    const float roof_pitch_height = float(vertx.roof.y) / 16.0;
+    const float roof_height = min(roof_height_value < 0.0 ? roof_pitch_height : roof_height_value,
+                                  vertx.roof.y == 0 ? 0.0 : max(height - base, 0.0));
+"
+    };
+}
+
+/// A roof vertex's `top`, how high it is, and `normal`, which way its
+/// surface faces: at the extrusion's height and up, or on a roof that isn't
+/// flat, as far down from there as the vertex is from the roof's top, on a
+/// surface with the vertex's slope. The normal leans the way the roof rises,
+/// into the extrusion, as the walls' normals point: the light's x and y
+/// point away from the light.
+macro_rules! roof_surface {
+    () => {
+        concat!(
+            r"
+#if defined(PITCHED_ROOFS)
+",
+            roof_height!(),
+            r"
+    const float top = height - roof_height * (1.0 - float(vertx.roof.x) / 65535.0);
+    const float3 normal = normalize(float3((float2(vertx.roof.zw) - 32768.0) * (roof_height / (1024.0 * max(roof_pitch_height, 0.0625))), 1.0));
+#else
+    const float top = height;
+    const float3 normal = float3(0.0, 0.0, 1.0);
+#endif
+"
+        )
+    };
+}
+
+/// `top`, how high the wall's top is at the vertex's end of it: the
+/// extrusion's height, or under a roof that isn't flat, where the roof is
+/// over the outline vertex there.
+macro_rules! wall_top {
+    () => {
+        concat!(
+            r"
+#if defined(PITCHED_ROOFS)
+",
+            roof_height!(),
+            r"
+    const float top = height - roof_height * (1.0 - float(vertx.pos.x == 0 ? vertx.roof.x : vertx.roof.z) / 65535.0);
+#else
+    const float top = height;
+#endif
+"
+        )
+    };
+}
+
+/// [`wall_top`] of the walls that draw only under flat roofs.
+macro_rules! flat_wall_top {
+    () => {
+        r"
+    const float top = height;
+"
+    };
+}
+
 /// `light_at`, the light on a surface at a point of the tile.
 macro_rules! light_at {
     () => {
@@ -48,6 +126,32 @@ float3 light_at(const float2 pos, device const ProjectionUBO& projection, device
     };
 }
 
+/// `wall_height`, which the vertex stages of the variants that darken the
+/// walls near the ground pass their fragment stages, and `wall_occlusion`,
+/// which those read.
+macro_rules! wall_occlusion {
+    () => {
+        r"
+#if defined(WALL_OCCLUSION)
+// The height the occlusion darkens a surface facing `normal` by,
+// `elevation` meters above the ground: a wall's own, and for any other
+// surface one above every radius.
+float wall_height(const float3 normal, const float elevation) {
+    return normal.z == 0.0 ? elevation : 1.0e9;
+}
+
+// How much of its color a wall keeps `height` meters above the ground: the
+// less the nearer the ground, and all of it from the wall occlusion's radius
+// up.
+float wall_occlusion(const float height, device const FillExtrusionPropsUBO& props) {
+    const float nearness = 1.0 - clamp(height / props.wall_occlusion_radius, 0.0, 1.0);
+    return 1.0 - props.wall_occlusion_intensity * nearness * sqrt(nearness);
+}
+#endif
+"
+    };
+}
+
 /// The plain roofs' and walls' lighting, their fragment stage and
 /// `plain_stage`, which sets a vertex's stage. The variants that color by
 /// elevation read the color at the fragment's height above the ground from
@@ -56,6 +160,7 @@ macro_rules! plain_stage {
     () => {
         concat!(
             light_at!(),
+            wall_occlusion!(),
             r"
 // The directional light `light` (`light_at`) of a surface facing `normal`,
 // at `t` (0 at the base, 1 at the top) of a wall: how much it faces the
@@ -109,6 +214,9 @@ struct FragmentStage {
     float3 run [[flat]];
     float3 light;
 #endif
+#if defined(WALL_OCCLUSION)
+    float wall_height;
+#endif
 };
 
 struct FragmentOutput {
@@ -116,14 +224,18 @@ struct FragmentOutput {
     //float depth [[depth(less)]]; // Write depth value if it's less than what's already there
 };
 
-// The stage of a vertex at `position` of a surface of `color` in the light
-// `light`, `elevation` meters above the ground, at `opacity`: lit, or in
-// the variants that color by elevation, what the fragment stage lights the
-// color of its run at its elevation with.
-FragmentStage plain_stage(const float4 position, const float4 color, const float2 light, const float opacity,
-                          const float elevation, const float color_t, device const FillExtrusionPropsUBO& props) {
+// The stage of a vertex at `position` of a surface of `color` facing
+// `normal` in the light `light`, `elevation` meters above the ground, at
+// `opacity`: lit, or in the variants that color by elevation, what the
+// fragment stage lights the color of its run at its elevation with.
+FragmentStage plain_stage(const float4 position, const float4 color, const float3 normal, const float2 light,
+                          const float opacity, const float elevation, const float color_t,
+                          device const FillExtrusionPropsUBO& props) {
     FragmentStage out;
     out.position = position;
+#if defined(WALL_OCCLUSION)
+    out.wall_height = wall_height(normal, elevation);
+#endif
 #if defined(ELEVATION_COLOR)
     out.color = half4(0.0);
     out.elevation = elevation;
@@ -172,10 +284,18 @@ float4 elevation_color(texture2d<float, access::read> colors, const float elevat
 
 fragment FragmentOutput fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
 #if defined(ELEVATION_COLOR)
-    return { half4(shade(elevation_color(elevation_colors, in.elevation, in.run), in.light.xy, in.light.z, props)) };
+    // A roof with a color of its own, which its vertices lit.
+    float4 color = float4(in.color);
+    if (color.a <= 0.0) {
+        color = shade(elevation_color(elevation_colors, in.elevation, in.run), in.light.xy, in.light.z, props);
+    }
 #else
-    return { in.color/*, in.position.z*/ };
+    float4 color = float4(in.color);
 #endif
+#if defined(WALL_OCCLUSION)
+    color.rgb *= wall_occlusion(in.wall_height, props);
+#endif
+    return { half4(color)/*, in.position.z*/ };
 }
 "
         )
@@ -183,9 +303,10 @@ fragment FragmentOutput fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_
 }
 
 // The walls' shared text, and `wall`, the vertex of a wall, which reads
-// the instanced walls' attributes as the fields of `vertx`.
+// the instanced walls' attributes as the fields of `vertx`, with `$top`, the
+// text that gives the wall's `top` (`wall_top`).
 macro_rules! extrusion_wall {
-    () => {
+    ($top:expr) => {
         concat!(
             r"
 ",
@@ -229,15 +350,18 @@ FragmentStage wall(thread const Vertex& vertx,
 
     const float3 normal = float3(vertx.pos.x == 0 ? wall_normal(vertx.decimals_ed.x, own) : wall_normal(vertx.next_decimals_ed.x, own), 0.0);
     const float t = float(vertx.pos.y);
+",
+            $top,
+            r"
     // Over terrain, the extrusion stands on the ground under its polygon's
     // centroid, its base 10 m lower where it is at the ground, so that it
     // meets a slope.
 #if defined(TERRAIN)
     const float ele = vertx.ground_height;
-    const float z = (t != 0.0) ? height + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);
+    const float z = (t != 0.0) ? top + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);
 #else
     const float ele = 0.0;
-    const float z = (t != 0.0) ? height : base;
+    const float z = (t != 0.0) ? top : base;
 #endif
 
     // An extrusion at 0 draws nothing, so it hides nothing behind it.
@@ -253,7 +377,7 @@ FragmentStage wall(thread const Vertex& vertx,
 #endif
 
     const float3 light = light_at(at, projection, props);
-    return plain_stage(position, color, light_of(normal, light, t, base, height, props), opacity, z - ele, drawable.color_t, props);
+    return plain_stage(position, color, normal, light_of(normal, light, t, base, height, props), opacity, z - ele, drawable.color_t, props);
 }
 "
         )
@@ -270,7 +394,7 @@ pub(crate) const FILL_EXTRUSION_INSTANCED: MslSource = MslSource {
         r"
 
 ",
-        extrusion_wall!(),
+        extrusion_wall!(wall_top!()),
         r"
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
     return wall(vertx, drawableVector[uboIndex], projectionVector[uboIndex], props);
@@ -321,7 +445,7 @@ struct WallVertex {
 #endif
 };
 ",
-        extrusion_wall!(),
+        extrusion_wall!(flat_wall_top!()),
         r"
 FragmentStage vertex vertexMain(uint vertex_id [[vertex_id]], uint instance_id [[instance_id]] MLN_VERTEX_BINDINGS) {
     device const FillExtrusionDrawableUBO& drawable = drawableVector[uboIndex];
@@ -377,6 +501,7 @@ pub(crate) const FILL_EXTRUSION_PATTERN_INSTANCED: MslSource = MslSource {
     source: concat!(
         pattern_pos!(),
         light_at!(),
+        wall_occlusion!(),
         wall_normal!(),
         r"
 
@@ -391,6 +516,9 @@ struct FragmentStage {
 #endif
 #if !defined(HAS_UNIFORM_u_pattern_to)
     float4 pattern_to [[flat]];
+#endif
+#if defined(WALL_OCCLUSION)
+    float wall_height;
 #endif
 };
 
@@ -445,14 +573,18 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const float3 normal = float3(vertx.pos.x == 0 ? wall_normal(vertx.decimals_ed.x, own) : wall_normal(vertx.next_decimals_ed.x, own), 0.0);
     const float edgedistance = vertx.pos.x == 0 ? vertx.next_decimals_ed.y : vertx.decimals_ed.y;
     const float t = float(vertx.pos.y);
+",
+        wall_top!(),
+        r"
     // Over terrain, the extrusion stands on the ground under its polygon's
     // centroid, its base 10 m lower where it is at the ground, so that it
     // meets a slope.
 #if defined(TERRAIN)
     const float ele = vertx.ground_height;
-    const float z = (t != 0.0) ? height + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);
+    const float z = (t != 0.0) ? top + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);
 #else
-    const float z = (t != 0.0) ? height : base;
+    const float ele = 0.0;
+    const float z = (t != 0.0) ? top : base;
 #endif
 
     // An extrusion at 0 draws nothing, so it hides nothing behind it.
@@ -520,6 +652,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #if !defined(HAS_UNIFORM_u_pattern_to)
         .pattern_to     = pattern_to,
 #endif
+#if defined(WALL_OCCLUSION)
+        .wall_height    = wall_height(normal, z - ele),
+#endif
     };
 }
 
@@ -556,7 +691,11 @@ fragment FragmentOutput fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_
         color2 = image.sample(image_sampler, pos2);
     }
 
-    return {half4(mix(color1, color2, props.fade) * in.lighting)/*, in.position.z*/};
+    float4 color = mix(color1, color2, props.fade) * in.lighting;
+#if defined(WALL_OCCLUSION)
+    color.rgb *= wall_occlusion(in.wall_height, props);
+#endif
+    return {half4(color)/*, in.position.z*/};
 }
 ",
     ),
@@ -569,6 +708,7 @@ pub(crate) const FILL_EXTRUSION_PATTERN: MslSource = MslSource {
     source: concat!(
         pattern_pos!(),
         light_at!(),
+        wall_occlusion!(),
         r"
 
 struct FragmentStage {
@@ -582,6 +722,9 @@ struct FragmentStage {
 #endif
 #if !defined(HAS_UNIFORM_u_pattern_to)
     float4 pattern_to [[flat]];
+#endif
+#if defined(WALL_OCCLUSION)
+    float wall_height;
 #endif
 };
 
@@ -610,18 +753,18 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #else
     const float opacity = clamp(unpack_mix_float(vertx.opacity, drawable.opacity_t), 0.0, 1.0) * props.opacity;
 #endif
-
-    const float3 normal = float3(0.0, 0.0, 1.0);
+",
+        roof_surface!(),
+        r"
     const float t = 1.0;
     // Over terrain, the extrusion stands on the ground under its polygon's
-    // centroid, its base 10 m lower where it is at the ground, so that it
-    // meets a slope.
+    // centroid.
 #if defined(TERRAIN)
     const float ele = vertx.ground_height;
-    const float z = (t != 0.0) ? height + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);
 #else
-    const float z = (t != 0.0) ? height : base;
+    const float ele = 0.0;
 #endif
+    const float z = top + ele;
     // An extrusion at 0 draws nothing, so it hides nothing behind it.
     const float4 position = opacity > 0.0 ? projectTileFor3D(float2(vertx.pos), z, projectionVector[uboIndex]) : float4(0.0);
 
@@ -685,6 +828,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #endif
         .pos_a          = get_pattern_pos(drawable.pixel_coord_upper, drawable.pixel_coord_lower, fromScale * display_size_a, tileZoomRatio, pos),
         .pos_b          = get_pattern_pos(drawable.pixel_coord_upper, drawable.pixel_coord_lower, toScale * display_size_b, tileZoomRatio, pos),
+#if defined(WALL_OCCLUSION)
+        .wall_height    = wall_height(normal, z - ele),
+#endif
     };
 }
 
@@ -721,7 +867,11 @@ fragment FragmentOutput fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_
         color2 = image.sample(image_sampler, pos2);
     }
 
-    return {half4(mix(color1, color2, props.fade) * in.lighting)/*, in.position.z*/};
+    float4 color = mix(color1, color2, props.fade) * in.lighting;
+#if defined(WALL_OCCLUSION)
+    color.rgb *= wall_occlusion(in.wall_height, props);
+#endif
+    return {half4(color)/*, in.position.z*/};
 }
 ",
     ),
@@ -753,34 +903,146 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #else
     const float opacity = clamp(unpack_mix_float(vertx.opacity, drawable.opacity_t), 0.0, 1.0) * props.opacity;
 #endif
-
-    const float3 normal = float3(0.0, 0.0, 1.0);
+",
+        roof_surface!(),
+        r"
     const float t = 1.0;
     // Over terrain, the extrusion stands on the ground under its polygon's
-    // centroid, its base 10 m lower where it is at the ground, so that it
-    // meets a slope.
+    // centroid.
 #if defined(TERRAIN)
     const float ele = vertx.ground_height;
-    const float z = (t != 0.0) ? height + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);
 #else
     const float ele = 0.0;
-    const float z = (t != 0.0) ? height : base;
 #endif
+    const float z = top + ele;
     // An extrusion at 0 draws nothing, so it hides nothing behind it.
     const float4 position = opacity > 0.0 ? projectTileFor3D(float2(vertx.pos), z, projectionVector[uboIndex]) : float4(0.0);
 
+    // The walls' color, which a roof without one of its own has.
 #if defined(ELEVATION_COLOR)
-    const float4 color = vertx.color;
+    float4 color = vertx.color;
 #elif defined(HAS_UNIFORM_u_color)
-    const float4 color = props.color;
+    float4 color = props.color;
 #else
-    const float4 color = unpack_mix_color(vertx.color, drawable.color_t);
+    float4 color = unpack_mix_color(vertx.color, drawable.color_t);
+#endif
+    // The roof's color: the layer's, or the feature's. It has one unless
+    // the values the color is of are negative.
+#if defined(HAS_UNIFORM_u_roof_color)
+    const bool roofed = props.roof_color.x >= 0.0;
+    const float4 roof_color = props.roof_color;
+#else
+    const bool roofed = (drawable.roof_color_t >= 1.0 || vertx.roof_color.x >= 0.0)
+        && (drawable.roof_color_t <= 0.0 || vertx.roof_color.z >= 0.0);
+    const float4 roof_color = unpack_mix_color(vertx.roof_color, drawable.roof_color_t);
+#endif
+#if !defined(ELEVATION_COLOR)
+    if (roofed) {
+        color = roof_color;
+    }
 #endif
 
-    const float3 light = light_at(float2(vertx.pos), projectionVector[uboIndex], props);
-    return plain_stage(position, color, light_of(normal, light, t, base, height, props), opacity, z - ele, drawable.color_t, props);
+    const float2 light = light_of(normal, light_at(float2(vertx.pos), projectionVector[uboIndex], props), t, base, height, props);
+    FragmentStage out = plain_stage(position, color, normal, light, opacity, z - ele, drawable.color_t, props);
+#if defined(ELEVATION_COLOR)
+    if (roofed) {
+        out.color = half4(shade(roof_color, light, opacity, props));
+    }
+#endif
+    return out;
 }
 ",
     ),
+    fast_math: true,
+};
+
+// An instance is a wall, as the instanced walls', and draws a quad on the
+// ground around it. The resolve variant draws the quads onto the frame,
+// which darkens by what the other drew into the layer's target.
+pub(crate) const FILL_EXTRUSION_GROUND_OCCLUSION: MslSource = MslSource {
+    vertex_main_function: r"vertexMain",
+    fragment_main_function: r"fragmentMain",
+    source: r"
+
+struct FragmentStage {
+    float4 position [[position]];
+#if !defined(OCCLUSION_RESOLVE)
+    float2 from_wall;
+    float2 wall [[flat]];
+#endif
+};
+
+FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
+    device const FillExtrusionDrawableUBO& drawable = drawableVector[uboIndex];
+    FragmentStage out;
+    out.position = float4(0.0);
+#if !defined(OCCLUSION_RESOLVE)
+    out.from_wall = float2(0.0);
+    out.wall = float2(0.0);
+#endif
+
+    // An instance that ends a ring has no wall.
+    if ((uint(vertx.decimals_ed.x) & 1u) != 0u) {
+        return out;
+    }
+
+#if defined(HAS_UNIFORM_u_base)
+    const float base = max(props.base, 0.0);
+#else
+    const float base = max(unpack_mix_float(vertx.base, drawable.base_t), 0.0);
+#endif
+#if defined(HAS_UNIFORM_u_height)
+    const float height = max(props.height, 0.0);
+#else
+    const float height = max(unpack_mix_float(vertx.height, drawable.height_t), 0.0);
+#endif
+#if defined(HAS_UNIFORM_u_opacity)
+    const float opacity = props.opacity;
+#else
+    const float opacity = clamp(unpack_mix_float(vertx.opacity, drawable.opacity_t), 0.0, 1.0) * props.opacity;
+#endif
+
+    // What stands on the ground darkens it: a base in the air fades as the
+    // ground does away from a wall, and a wall lower than the radius darkens
+    // less.
+    const float radius = drawable.ground_occlusion_radius.x;
+    const float lifted = 1.0 - clamp(base / radius, 0.0, 1.0);
+    const float strength = drawable.ground_occlusion_intensity * opacity * lifted * sqrt(lifted) * clamp((height - base) / radius, 0.0, 1.0);
+    if (strength <= 0.0) {
+        return out;
+    }
+
+    // The quad's corner: x picks the wall's end, y the side of the wall.
+    const float2 p1 = float2(vertx.outline_pos);
+    const float2 p2 = float2(vertx.next_outline_pos);
+    const float span = distance(p1, p2);
+    const float2 along = span > 0.0 ? (p2 - p1) / span : float2(1.0, 0.0);
+    const float end = float(vertx.pos.x);
+    const float side = 2.0 * float(vertx.pos.y) - 1.0;
+    const float reach = drawable.ground_occlusion_radius.y;
+    const float2 at = mix(p1, p2, end) + (along * (2.0 * end - 1.0) + float2(-along.y, along.x) * side) * reach;
+    out.position = projectTileFor3D(at, 0.0, projectionVector[uboIndex]);
+
+#if !defined(OCCLUSION_RESOLVE)
+    // Along the wall from its first end and across it, in radii, then the
+    // wall's length in radii and how much it darkens the ground at it.
+    out.from_wall = float2(mix(-1.0, span / reach + 1.0, end), side);
+    out.wall = float2(span / reach, strength);
+#endif
+    return out;
+}
+
+half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
+#if defined(OCCLUSION_RESOLVE)
+    const float occluded = ground_occlusion.sample(ground_occlusion_sampler, in.position.xy / paintParams.world_size).r;
+    return half4(0.0, 0.0, 0.0, occluded);
+#else
+    // The distance to the wall, in radii.
+    const float beyond = max(max(-in.from_wall.x, in.from_wall.x - in.wall.x), 0.0);
+    const float nearness = max(1.0 - length(float2(beyond, in.from_wall.y)), 0.0);
+    return half4(in.wall.y * nearness * sqrt(nearness));
+#endif
+}
+",
     fast_math: true,
 };

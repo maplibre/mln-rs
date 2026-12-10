@@ -1,6 +1,5 @@
 //! The `org.maplibre.gltf` layer plugin implementation.
 
-use core::f64::consts::TAU;
 use core::mem::offset_of;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -8,27 +7,24 @@ use std::collections::btree_map::Entry;
 use glam::{DVec3, Mat3, Vec2 as GlamVec2, Vec3};
 use mln_plugin::{
     AttributeFormat, Color, ColorMode, Composite, CullFaceMode, CullFaceSide, CullFaceWinding, DepthMode, DrawMode,
-    DrawOptions, DrawRange, Draws, Error, EvaluateCx, EvaluatedLayer, Evaluation, FeatureType, GroundHeights, Hit,
-    HitCx, Host, ImageAlpha, IndexBuffer, LayerBlend, LayerDesc, LayerInput, LayerInstance, LayerPlugin, LightAnchor,
-    LightInfo, LoadedResource, MapMode, Mesh, MeshDesc, PointI16, PrepareCx, Program, ProjectionVariant,
-    PropertyDefault, PropertyDesc, RenderPass, RenderPasses, ResourceBuilder, ResourceDecodeCx, ResourceId,
-    ResourceUse, Resources, Result, SamplerState, TILE_EXTENT, TerrainMode, Texture, TextureFormat, TextureSlot, Tile,
-    TileBuildCx, TileCx, TileGeometry, TileGeometryBuilder, TileOrder, TileTransform, VertexAttribute, VertexBinding,
-    VertexBuffer, VertexStreamId, ViewInfo, WeakResource,
+    DrawOptions, DrawRange, Draws, Error, EvaluateCx, EvaluatedLayer, Evaluation, FeatureType, GroundFrame,
+    GroundHeights, Hit, HitCx, Host, ImageAlpha, IndexBuffer, LayerBlend, LayerDesc, LayerInput, LayerInstance,
+    LayerPlugin, LightAnchor, LightInfo, LoadedResource, MapMode, Mesh, MeshDesc, PointI16, PrepareCx, Program,
+    ProjectionVariant, PropertyDefault, PropertyDesc, RenderPass, RenderPasses, ResourceBuilder, ResourceDecodeCx,
+    ResourceId, ResourceUse, Resources, Result, SamplerState, TILE_EXTENT, TerrainMode, Texture, TextureFormat,
+    TextureSlot, Tile, TileBuildCx, TileCx, TileGeometry, TileGeometryBuilder, TileOrder, TileTransform,
+    VertexAttribute, VertexBinding, VertexBuffer, VertexStreamId, ViewInfo, WeakResource,
 };
 
 use crate::glb;
 use crate::program::{GltfDrawableUbo, GltfPropsUbo, create_program};
 use crate::wire::{
-    ALPHA_MODE_BLEND, BUFFER_INDICES, BUFFER_PRIMITIVES, BUFFER_VERTICES, DecodedPrimitive, ModelVertex, ResourceGroup,
-    decode_indices, decode_primitives, decode_tile_metadata, encode_tile_metadata,
+    ALPHA_MODE_BLEND, BUFFER_INDICES, BUFFER_PRIMITIVES, BUFFER_VERTICES, DecodedPrimitive, ModelInstance, ModelVertex,
+    ResourceGroup, decode_indices, decode_primitives, decode_tile_metadata, encode_tile_metadata,
 };
 
 /// The style layer type name for [`GltfPlugin`].
 pub const LAYER_TYPE: &str = "org.maplibre.gltf";
-
-/// WGS84 equatorial radius in meters (matches Web Mercator tile scale).
-const EARTH_RADIUS_M: f64 = 6_378_137.0;
 
 /// Depth offset for the translucent depth pre-pass fallback (`16` steps of a
 /// 24-bit depth buffer, matching `fill-extrusion`).
@@ -216,19 +212,25 @@ impl GltfInstance {
         let white = self.ensure_white_texture(res)?;
 
         let vertex_attrs = [
-            VertexAttribute::new("pos", AttributeFormat::Float3, offset_of!(ModelVertex, pos) as u32),
-            VertexAttribute::new("normal", AttributeFormat::Float3, offset_of!(ModelVertex, normal) as u32),
-            VertexAttribute::new("texcoord", AttributeFormat::Float2, offset_of!(ModelVertex, texcoord) as u32),
+            VertexAttribute::new("pos_u", AttributeFormat::Float4, offset_of!(ModelVertex, pos_u) as u32),
+            VertexAttribute::new("normal_v", AttributeFormat::Float4, offset_of!(ModelVertex, normal_v) as u32),
             VertexAttribute::new(
                 "vertex_color",
                 AttributeFormat::UByte4Normalized,
                 offset_of!(ModelVertex, color) as u32,
             ),
         ];
-        let instance_attrs = [VertexAttribute::new("anchor", AttributeFormat::Short2, 0)];
+        let instance_attrs = [
+            VertexAttribute::new("anchor", AttributeFormat::Short2, offset_of!(ModelInstance, anchor) as u32),
+            VertexAttribute::new(
+                "ground_frame",
+                AttributeFormat::Float4,
+                offset_of!(ModelInstance, ground_frame) as u32,
+            ),
+        ];
         let instance_bindings = [VertexBinding {
             buffer: &tile_anchors,
-            stride: size_of::<PointI16>() as u32,
+            stride: size_of::<ModelInstance>() as u32,
             first_vertex: 0,
             attributes: &instance_attrs,
         }];
@@ -415,18 +417,40 @@ impl LayerPlugin for GltfPlugin {
             return Ok(());
         }
 
+        // The ground frame at every point, in one call: a point where the
+        // projection has none draws nothing, as its model has no size there.
+        let all_points: Vec<PointI16> = entries.iter().flat_map(|(_, _, points)| points.iter().copied()).collect();
+        let mut frames = cx.ground_frames(&all_points)?.into_iter();
+        let mut entries: Vec<(u32, usize, Vec<ModelInstance>)> = entries
+            .into_iter()
+            .map(|(resource_idx, feature_idx, points)| {
+                let placed = points
+                    .into_iter()
+                    .filter_map(|point| {
+                        let frame = frames.next().flatten()?;
+                        model_instance(point, frame)
+                    })
+                    .collect();
+                (resource_idx, feature_idx, placed)
+            })
+            .collect();
+        entries.retain(|(_, _, placed)| !placed.is_empty());
+        if entries.is_empty() {
+            return Ok(());
+        }
+
         entries.sort_by_key(|&(res_idx, feat_idx, _)| (res_idx, feat_idx));
 
-        // Pass 2: emit contiguous instance anchors and populate paint binders
-        // in the exact same order so each resource group draws in one instanced range.
-        let mut anchors: Vec<PointI16> = Vec::new();
+        // Pass 2: emit contiguous instances and populate paint binders in the
+        // exact same order so each resource group draws in one instanced range.
+        let mut instances: Vec<ModelInstance> = Vec::new();
         let mut groups: Vec<ResourceGroup> = Vec::new();
-        for (resource_idx, feature_idx, points) in entries {
+        for (resource_idx, feature_idx, placed) in entries {
             cx.load_feature(feature_idx)?;
-            let first_instance = anchors.len() as u32;
-            let count = points.len() as u32;
-            anchors.extend(points);
-            cx.populate_binders(anchors.len())?;
+            let first_instance = instances.len() as u32;
+            let count = placed.len() as u32;
+            instances.extend(placed);
+            cx.populate_binders(instances.len())?;
             cx.index_current_feature()?;
             if let Some(last) = groups.last_mut()
                 && last.resource_idx == resource_idx
@@ -437,12 +461,8 @@ impl LayerPlugin for GltfPlugin {
             }
         }
 
-        if anchors.is_empty() {
-            return Ok(());
-        }
-
-        let anchor_verts: Vec<[i16; 2]> = anchors.iter().map(|p| [p.x, p.y]).collect();
-        out.add_vertices(bytemuck::cast_slice(&anchor_verts), anchor_verts.len(), size_of::<[i16; 2]>() as u32)?;
+        out.add_vertices(bytemuck::cast_slice(&instances), instances.len(), size_of::<ModelInstance>() as u32)?;
+        let anchors: Vec<PointI16> = instances.iter().map(|i| PointI16::new(i.anchor[0], i.anchor[1])).collect();
         out.set_metadata(&encode_tile_metadata(&groups, &anchors))?;
 
         // Conservative upper bound on content elevation for high-pitch tile cover.
@@ -523,6 +543,7 @@ impl LayerInstance for GltfInstance {
         let frame_info = frame.info();
         let view = frame.view();
         let view_info = view.info();
+        let height_meters_per_world_unit = view.height_meters_per_world_unit().max(1e-6);
         let zoom = view_info.zoom as f32;
         let variant = cx.projection_variant();
         let render_mode = RenderMode::of(evaluated, frame_info.composites_with_frame_depth);
@@ -619,12 +640,10 @@ impl LayerInstance for GltfInstance {
                 None
             };
 
-            let num_tiles = 2.0f64.powi(draw_id.canonical_z as i32);
-            let tile_y0 = (f64::from(draw_id.canonical_y) / num_tiles) as f32;
-            let inv_world_tile_units = (1.0 / (f64::from(TILE_EXTENT) * num_tiles)) as f32;
-            let tile_units_per_equator_meter = (f64::from(TILE_EXTENT) * num_tiles / (TAU * EARTH_RADIUS_M)) as f32;
             let pixels_to_tile_units = draw_id.pixels_to_tile_units(1.0, zoom);
             let globe_extrude_scale = view.globe_extrude_scale(draw_id);
+            let height_tile_units_per_meter = (f64::from(TILE_EXTENT) * 2.0f64.powi(draw_id.canonical_z as i32)
+                / height_meters_per_world_unit) as f32;
 
             let interp_a = [
                 geometry.binder_interpolation_factor(layer_id, SLOT_HEADING, zoom),
@@ -636,9 +655,8 @@ impl LayerInstance for GltfInstance {
                 geometry.binder_interpolation_factor(layer_id, SLOT_ALTITUDE, zoom),
                 geometry.binder_interpolation_factor(layer_id, SLOT_COLOR, zoom),
                 globe_extrude_scale,
-                0.0,
+                height_tile_units_per_meter,
             ];
-            let tile_scale = [tile_y0, inv_world_tile_units, tile_units_per_equator_meter, pixels_to_tile_units];
 
             for d in &tile_res.draws {
                 let p = d.primitive;
@@ -650,13 +668,12 @@ impl LayerInstance for GltfInstance {
                         p.emissive_factor[2],
                         p.alpha_cutoff,
                     ],
-                    tile_scale,
                     interp_a,
                     interp_b,
                     alpha_mode: i32::from(p.alpha_mode),
                     unlit: i32::from(p.unlit),
                     has_texture: i32::from(p.has_texture()),
-                    pad: 0,
+                    pixels_to_tile_units,
                 };
                 let bytes = bytemuck::bytes_of(&ubo);
 
@@ -724,6 +741,16 @@ impl LayerInstance for GltfInstance {
         }
         Hit::Miss
     }
+}
+
+/// The instance of a model at `anchor`, standing in `frame`: `None` where east
+/// and north are parallel, which leaves the model no footprint to stand on.
+fn model_instance(anchor: PointI16, frame: GroundFrame) -> Option<ModelInstance> {
+    let GroundFrame { east, north } = frame;
+    let footprint = east.x * north.y - east.y * north.x;
+    let lengths = east.x.hypot(east.y) * north.x.hypot(north.y);
+    (footprint.abs() > lengths * 1e-6)
+        .then_some(ModelInstance { anchor: [anchor.x, anchor.y], ground_frame: [east.x, east.y, north.x, north.y] })
 }
 
 fn point_in_screen_box(query: &[GlamVec2], center: GlamVec2, pad: f32) -> bool {

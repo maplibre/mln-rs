@@ -23,16 +23,49 @@ pub(crate) const BUFFER_VERTICES: usize = 1;
 pub(crate) const BUFFER_INDICES: usize = 2;
 
 /// Baked per-vertex attributes of a decoded glTF model in glTF local space
-/// (right-handed, `+Y` up, `+Z` forward, meters).
+/// (right-handed, `+Y` up, `+Z` forward, meters). The texture coordinate
+/// shares the position's and normal's attributes, which keeps the program
+/// within the host's attribute limit.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct ModelVertex {
-    pub(crate) pos: [f32; 3],
-    pub(crate) normal: [f32; 3],
-    pub(crate) texcoord: [f32; 2],
+    /// `xyz` = position, `w` = texture coordinate u.
+    pub(crate) pos_u: [f32; 4],
+    /// `xyz` = normal, `w` = texture coordinate v.
+    pub(crate) normal_v: [f32; 4],
     /// Linear RGBA8 vertex color (`[255, 255, 255, 255]` when `COLOR_0` is absent).
     pub(crate) color: [u8; 4],
 }
+
+impl ModelVertex {
+    pub(crate) const fn new(pos: [f32; 3], normal: [f32; 3], [u, v]: [f32; 2], color: [u8; 4]) -> Self {
+        Self { pos_u: [pos[0], pos[1], pos[2], u], normal_v: [normal[0], normal[1], normal[2], v], color }
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn pos(&self) -> [f32; 3] {
+        [self.pos_u[0], self.pos_u[1], self.pos_u[2]]
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn normal(&self) -> [f32; 3] {
+        [self.normal_v[0], self.normal_v[1], self.normal_v[2]]
+    }
+}
+
+/// One model placed in a tile, as its instance buffer holds it: the anchor and
+/// the projection's 2D ground frame there.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(crate) struct ModelInstance {
+    /// Anchor position in tile units (`[0, 8192)`).
+    pub(crate) anchor: [i16; 2],
+    /// The tile-unit vectors that a meter east (`xy`) and a meter north (`zw`)
+    /// span at the anchor.
+    pub(crate) ground_frame: [f32; 4],
+}
+
+const _: () = assert!(size_of::<ModelInstance>() == 20);
 
 /// Metadata for one draw-ready primitive slice inside a decoded model's shared
 /// vertex and index buffers.

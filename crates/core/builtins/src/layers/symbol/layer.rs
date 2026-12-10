@@ -18,7 +18,7 @@ use mln_engine::draw::{
 use mln_engine::layer::binders::{PaintAttributes, PaintBinders as _};
 use mln_engine::layer::{
     BucketChanges, BucketGeometry, EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Layer, LayerValues,
-    OnTerrain, PrepareCx, TileOrder, bucket_vertices, paint_vertices,
+    OnTerrain, PrepareCx, ShadersCx, TileOrder, bucket_vertices, paint_vertices,
 };
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_gfx::projection_variant::ProjectionVariant;
@@ -40,7 +40,8 @@ use crate::layers::atlas_binding::AtlasBinding;
 use crate::layers::segments::SegmentBase;
 use crate::layers::symbol::alignment::{Alignment, LabelAlignment};
 use crate::layers::symbol::bucket::{
-    Buffer, PaintProperties, SymbolBucket, SymbolBucketState, SymbolDynamicLayoutVertex, SymbolOpacityVertex,
+    Buffer, PaintProperties, SymbolBucket, SymbolBucketState, SymbolDynamicLayoutVertex, SymbolIconBinders,
+    SymbolOpacityVertex, SymbolTextBinders,
 };
 use crate::layers::symbol::layout::SymbolLayout;
 use crate::layers::symbol::programs;
@@ -702,6 +703,20 @@ fn props(evaluated: &SymbolPaintProperties<PossiblyEvaluated>) -> SymbolEvaluate
     }
 }
 
+/// The projection that the symbols of a layer of `values` draw in, for a
+/// layer in `projection`: Mercator for screen-space symbols, which are drawn
+/// over the view, not projected onto the map.
+fn symbol_projection(values: &LayerValues<Symbol>, projection: ProjectionVariant) -> ProjectionVariant {
+    let is_screen_space = values
+        .style
+        .layout
+        .symbol_screen_space
+        .as_constant()
+        .copied()
+        .unwrap_or_else(SymbolLayoutProperties::default_symbol_screen_space);
+    if is_screen_space { ProjectionVariant::Mercator } else { projection }
+}
+
 impl Layer for RenderSymbolLayer {
     type Style = Symbol;
     type Input = Features<SymbolLayout>;
@@ -757,6 +772,32 @@ impl Layer for RenderSymbolLayer {
         }
     }
 
+    /// The text's shader and the icons', where the layer has them, of the
+    /// variants that read the constant paint values from uniforms; the
+    /// icons' of SDF icons too where the layer colors its icons. Not the
+    /// shader of text with icons in it, which a bucket's text tells.
+    fn shaders(&self, cx: &mut ShadersCx<'_, '_, Self>) {
+        let projection = symbol_projection(cx.values, cx.projection);
+        let has_text = !cx.values.style.layout.text_field.is_undefined();
+        let has_icon = !cx.values.style.layout.icon_image.is_undefined();
+        let sdf_icon = !cx.values.transitioning.icon_color.is_undefined()
+            || !cx.values.transitioning.icon_halo_color.is_undefined();
+        let text_uniforms = has_text.then(|| SymbolTextBinders::uniforms(&cx.values.evaluated.paint));
+        let icon_uniforms = has_icon.then(|| SymbolIconBinders::uniforms(&cx.values.evaluated.paint));
+        if let Some(uniforms) = text_uniforms {
+            let key = cx.res.shader_key(&programs::SYMBOL_SDF, uniforms, projection);
+            cx.add(key);
+        }
+        if let Some(uniforms) = icon_uniforms {
+            let key = cx.res.shader_key(&programs::SYMBOL_ICON, uniforms, projection);
+            cx.add(key);
+            if sdf_icon {
+                let key = cx.res.shader_key(&programs::SYMBOL_SDF, uniforms, projection);
+                cx.add(key);
+            }
+        }
+    }
+
     /// Pushes the frame's draws of the layer: those of each of its tiles,
     /// which it builds for a tile it keeps none of and refreshes where the
     /// tile's bucket changed. It builds them here rather than in
@@ -788,15 +829,7 @@ impl Layer for RenderSymbolLayer {
         let layout = &cx.values.style.layout;
         let sort_features_by_key = layout.symbol_sort_key.is_expression();
         let constant_sort_key = layout.symbol_sort_key.is_constant();
-        // Screen-space symbols are drawn over the view, not projected onto
-        // the map.
-        let screen_space_prop = &layout.symbol_screen_space;
-        let is_screen_space = screen_space_prop
-            .as_constant()
-            .copied()
-            .unwrap_or_else(SymbolLayoutProperties::default_symbol_screen_space);
-        let symbol_projection_variant =
-            if is_screen_space { ProjectionVariant::Mercator } else { cx.base.projection_variant };
+        let symbol_projection_variant = symbol_projection(cx.values, cx.base.projection_variant);
         let is_offset = !layout.icon_offset.is_undefined();
 
         let mut renderable_segments = std::mem::take(&mut self.renderable_segments);

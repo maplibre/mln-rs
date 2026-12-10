@@ -424,6 +424,11 @@ impl Device {
         &self.shared.root_signature
     }
 
+    /// Whether the device already has a pipeline state for `key`.
+    pub(crate) fn has_pipeline(&self, key: &PipelineKey) -> bool {
+        self.shared.pipelines.lock().contains_key(key)
+    }
+
     /// The pipeline state of `key` that a backend on the device made, or
     /// the one `create` makes.
     pub(crate) fn pipeline(

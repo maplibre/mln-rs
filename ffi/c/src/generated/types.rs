@@ -2,6 +2,7 @@
 
 pub const MLN_DIAGNOSTIC_MESSAGE_CAPACITY: u32 = 4096;
 pub const MLN_C_VERSION: u32 = 0;
+pub const MLN_PROJECTION_NAME_CAPACITY: u32 = 128;
 pub const MLN_GESTURE_RESULT_EVENT_CAPACITY: u32 = 4;
 pub const MLN_TEXTURE_RING_MAX_DEPTH: u32 = 8;
 pub const MLN_STATUS_OK: mln_status = 0;
@@ -104,8 +105,8 @@ pub type mln_style_expression = u64;
  context, such as images, before then. A device that wraps yours releases its
  queue lock then.*/
 pub type mln_gpu_device = u64;
-/// A camera view for converting between screen points and coordinates.
-pub type mln_map_projection = u64;
+/// A frozen map view for converting between screen points and coordinates.
+pub type mln_view_converter = u64;
 /** A resource load that a resource provider answers.
 
  Disposing of a request without an answer fails it with
@@ -1012,12 +1013,6 @@ pub const MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT: mln_constrain_mode = 2;
 pub const MLN_CONSTRAIN_MODE_SCREEN: mln_constrain_mode = 3;
 /// How the map keeps the camera within the world or within its bounds.
 pub type mln_constrain_mode = u32;
-/// Uses the most detail at the center of the screen.
-pub const MLN_TILE_LOD_MODE_DEFAULT: mln_tile_lod_mode = 0;
-/// Uses the most detail closest to the camera.
-pub const MLN_TILE_LOD_MODE_DISTANCE: mln_tile_lod_mode = 1;
-/// How the map picks the level of detail of its tiles.
-pub type mln_tile_lod_mode = u32;
 /// Renders whenever the map changes.
 pub const MLN_MAP_MODE_CONTINUOUS: mln_map_mode = 0;
 /// Renders only when mln_map_request_still_image() asks for an image.
@@ -1597,59 +1592,74 @@ pub struct mln_offline_region_update {
  events.*/
     pub observed_events: mln_runtime_event_flags,
 }
-/** A map's whole projection mode.
-
- Its members mean the same as those of mln_map_options.*/
+/// Standard perspective projection.
+pub const MLN_CAMERA_PROJECTION_KIND_PERSPECTIVE: mln_camera_projection_kind = 0;
+/// Oblique parallel height projection.
+pub const MLN_CAMERA_PROJECTION_KIND_OBLIQUE: mln_camera_projection_kind = 1;
+/// How the camera projects the 3D scene onto the screen.
+pub type mln_camera_projection_kind = u32;
+/// Parameters of an oblique camera projection.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_projection_mode {
-    pub axonometric: bool,
-    pub x_skew: f64,
-    pub y_skew: f64,
+pub struct mln_oblique_projection {
+    /** Screen pixels that a point shifts per pixel of its height at camera
+ center, with x right and y down (so (0, -1) draws heights straight up).
+ Applies to the planar part of the view; spherical globe rendering always
+ uses perspective.*/
+    pub height_offset: mln_screen_point,
+}
+/// Parameters of each kind of camera projection.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_camera_projection_data {
+    pub oblique: mln_oblique_projection,
+}
+/** How the camera projects the 3D scene onto the screen.
+
+ A zeroed value is perspective.*/
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_camera_projection {
+    pub kind: mln_camera_projection_kind,
+    pub data: mln_camera_projection_data,
 }
 /** A map's whole viewport.
 
  Its members mean the same as those of mln_map_options.*/
 #[repr(C)]
-#[derive(Debug, Copy, Clone)]
+#[derive(Copy, Clone)]
 pub struct mln_map_viewport {
     pub north_orientation: mln_north_orientation,
     pub constrain_mode: mln_constrain_mode,
     pub frustum_offset: mln_edge_insets,
     pub center_clamped_to_ground: bool,
     pub globe_free_bearing: bool,
+    pub camera_projection: mln_camera_projection,
 }
-pub const MLN_PROJECTION_TYPE_MERCATOR: mln_projection_type = 0;
-/// Draws the map as a globe.
-pub const MLN_PROJECTION_TYPE_VERTICAL_PERSPECTIVE: mln_projection_type = 1;
-/** Draws the map as a globe at low zooms, and hands over to Mercator between
- zoom 11 and 12.*/
-pub const MLN_PROJECTION_TYPE_GLOBE: mln_projection_type = 2;
-/** A projection that a style's
- [projection](https://maplibre.org/maplibre-style-spec/projection/) names.*/
-pub type mln_projection_type = u32;
-/** A style's projection at one zoom: `from` turning into `to`.
+/** A style's evaluated map projection at one zoom: `from` turning into `to`,
+ matching the style spec's `[from, to, transition]`.
 
- A zeroed definition is Mercator.*/
+ Each name is UTF-8 and NUL-terminated, such as `"mercator"`,
+ `"vertical-perspective"`, `"identity"`, or `"EPSG:3413"`. An empty name
+ means `"mercator"`, so a zeroed definition is Mercator.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_projection_definition {
-    pub from: mln_projection_type,
-    pub to: mln_projection_type,
+    pub from: [::core::ffi::c_char; 128usize],
+    pub to: [::core::ffi::c_char; 128usize],
     /** How far `from` has turned into `to`, from 0 to 1. Ignored when `from`
  equals `to`. A value outside that range holds at the nearer end.*/
     pub transition: f64,
 }
-/// One view of a map: its camera, size, and projection.
+/// One view of a map: its camera, size, viewport, and map projection.
 #[repr(C)]
-#[derive(Debug, Copy, Clone)]
+#[derive(Copy, Clone)]
 pub struct mln_map_view {
     pub size: u32,
     pub camera: mln_camera,
     pub extent: mln_logical_extent,
-    pub projection_mode: mln_projection_mode,
     pub viewport: mln_map_viewport,
-    /// The style's projection at the camera's zoom.
+    /// The style's evaluated projection at the camera's zoom.
     pub projection: mln_projection_definition,
 }
 /// A vector in four dimensions, such as a point in homogeneous coordinates.
@@ -1697,11 +1707,11 @@ pub type mln_clip_depth_range = u32;
 
  `matrix` takes a world point to the clip coordinates where the frame drew
  it, with the camera's padding, roll, field of view, and center altitude, and
- the map's viewport and projection mode. Clip y points up, as the map draws
- with OpenGL, Metal, and WebGPU. The map negates clip y with Vulkan, so negate
- it there too. At high zooms, single precision can't tell nearby world points
- apart: subtract an origin near your geometry from its coordinates in double
- precision, and fold the origin into the matrix, before you convert to float.
+ the map's viewport. Clip y points up, as the map draws with OpenGL, Metal,
+ and WebGPU. The map negates clip y with Vulkan, so negate it there too. At
+ high zooms, single precision can't tell nearby world points apart: subtract
+ an origin near your geometry from its coordinates in double precision, and
+ fold the origin into the matrix, before you convert to float.
 
  Clip z follows `clip_depth_range`, the convention of the device's graphics
  API. With the API's default depth range of 0 to 1, a fragment that you draw
@@ -1724,7 +1734,7 @@ pub type mln_clip_depth_range = u32;
  points on the globe.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_frame_projection {
+pub struct mln_frame_transform {
     pub matrix: mln_mat4,
     pub clip_depth_range: mln_clip_depth_range,
     /** The distance from the camera to the plane where the depth that you get
@@ -1747,12 +1757,8 @@ pub struct mln_frame_projection {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_map_tile_settings {
     pub prefetch_zoom_delta: u32,
-    pub lod_min_radius: f64,
-    pub lod_scale: f64,
-    /// The pitch, in degrees, above which the map lowers the detail.
-    pub lod_pitch_threshold: f64,
+    pub lod_zoom_tolerance: f64,
     pub lod_zoom_shift: f64,
-    pub lod_mode: mln_tile_lod_mode,
 }
 pub const MLN_MAP_OPTION_NORTH_ORIENTATION: mln_map_option_field = 1;
 pub const MLN_MAP_OPTION_CONSTRAIN_MODE: mln_map_option_field = 2;
@@ -1760,45 +1766,36 @@ pub const MLN_MAP_OPTION_FRUSTUM_OFFSET: mln_map_option_field = 4;
 pub const MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND: mln_map_option_field = 8;
 pub const MLN_MAP_OPTION_GLOBE_FREE_BEARING: mln_map_option_field = 16;
 pub const MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA: mln_map_option_field = 32;
-pub const MLN_MAP_OPTION_LOD_MIN_RADIUS: mln_map_option_field = 64;
-pub const MLN_MAP_OPTION_LOD_SCALE: mln_map_option_field = 128;
-pub const MLN_MAP_OPTION_LOD_PITCH_THRESHOLD: mln_map_option_field = 256;
-pub const MLN_MAP_OPTION_LOD_ZOOM_SHIFT: mln_map_option_field = 512;
-pub const MLN_MAP_OPTION_LOD_MODE: mln_map_option_field = 1024;
-pub const MLN_MAP_OPTION_BOUNDS: mln_map_option_field = 2048;
+pub const MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE: mln_map_option_field = 64;
+pub const MLN_MAP_OPTION_LOD_ZOOM_SHIFT: mln_map_option_field = 128;
+pub const MLN_MAP_OPTION_BOUNDS: mln_map_option_field = 256;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_UNBOUNDED: mln_map_option_field = 4096;
+pub const MLN_MAP_OPTION_UNBOUNDED: mln_map_option_field = 512;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_MIN_ZOOM: mln_map_option_field = 8192;
+pub const MLN_MAP_OPTION_MIN_ZOOM: mln_map_option_field = 1024;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_MAX_ZOOM: mln_map_option_field = 16384;
+pub const MLN_MAP_OPTION_MAX_ZOOM: mln_map_option_field = 2048;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_MIN_PITCH: mln_map_option_field = 32768;
+pub const MLN_MAP_OPTION_MIN_PITCH: mln_map_option_field = 4096;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_MAX_PITCH: mln_map_option_field = 65536;
+pub const MLN_MAP_OPTION_MAX_PITCH: mln_map_option_field = 8192;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_AXONOMETRIC: mln_map_option_field = 131072;
+pub const MLN_MAP_OPTION_CAMERA_PROJECTION: mln_map_option_field = 16384;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_X_SKEW: mln_map_option_field = 262144;
+pub const MLN_MAP_OPTION_EVENT_MASK: mln_map_option_field = 32768;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_Y_SKEW: mln_map_option_field = 524288;
+pub const MLN_MAP_OPTION_TRANSITION_EASING: mln_map_option_field = 65536;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_EVENT_MASK: mln_map_option_field = 1048576;
-/** Removes the area that limits the camera's center. It can't be combined
- with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_TRANSITION_EASING: mln_map_option_field = 2097152;
-/** Removes the area that limits the camera's center. It can't be combined
- with MLN_MAP_OPTION_BOUNDS.*/
-pub const MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS: mln_map_option_field = 4194304;
+pub const MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS: mln_map_option_field = 131072;
 /// The fields that mln_map_options sets.
 pub type mln_map_option_field = u32;
 /// A set of mln_map_option_field bits.
@@ -1807,10 +1804,13 @@ pub type mln_map_option_fields = u32;
  projects its view, which tiles it loads, which events it reports, and how
  its style's transitions run.
 
- The `lod_` members lower the level of detail away from the camera, so the
- map loads fewer tiles when the pitch is high.*/
+ The map loads each tile at a zoom of its own. A tile in the middle of the
+ view loads at the map's zoom. One that the view shows larger or smaller
+ than that, as a pitched view, a globe, and terrain do, can load at a finer
+ or a coarser zoom, which keeps the map sharp near the camera and loads fewer
+ tiles far from it. The `lod_` members set how readily the map does that.*/
 #[repr(C)]
-#[derive(Debug, Copy, Clone)]
+#[derive(Copy, Clone)]
 pub struct mln_map_options {
     pub size: u32,
     pub fields: mln_map_option_fields,
@@ -1827,16 +1827,24 @@ pub struct mln_map_options {
     /** How many zoom levels lower the map also loads tiles for, so it can show a
  coarse map while the current tiles load. 0 loads only the current tiles.*/
     pub prefetch_zoom_delta: u32,
-    /// The radius around the view point, in tiles, that keeps full detail.
-    pub lod_min_radius: f64,
-    /// Scales the distance to the view point. Above 1 lowers the detail.
-    pub lod_scale: f64,
-    /// The pitch, in degrees, above which the map lowers the detail.
-    pub lod_pitch_threshold: f64,
-    /// Zoom levels to add for picking the detail. Below 0 loads fewer tiles.
+    /** How many zoom levels a tile's zoom may be from the zoom its size in the
+ view calls for before the map loads the tile at another zoom. It isn't
+ negative, and is 2.5 by default, which keeps a view pitched up to 60
+ degrees at one zoom.
+
+ At 0, every tile loads at the zoom its size calls for, finer near the
+ camera and coarser far from it. A higher tolerance keeps more of the view
+ at the map's zoom, with every layer and feature that zoom shows, and loads
+ more tiles. A vector tile at a coarser zoom leaves out the layers whose
+ `minzoom` is above it, such as buildings far from the camera.
+
+ On a globe zoomed out until a source's tiles are at zoom 4 or below, the
+ tolerance has no effect on that source: the view's tiles are all at that
+ zoom.*/
+    pub lod_zoom_tolerance: f64,
+    /** Zoom levels to add to the map's zoom for picking every tile's zoom.
+ Below 0 loads fewer, coarser tiles.*/
     pub lod_zoom_shift: f64,
-    /// MLN_TILE_LOD_MODE_DISTANCE ignores `lod_min_radius`.
-    pub lod_mode: mln_tile_lod_mode,
     /// The area that the camera's center stays within.
     pub bounds: mln_lat_lng_bounds,
     pub min_zoom: f64,
@@ -1845,10 +1853,8 @@ pub struct mln_map_options {
     pub min_pitch: f64,
     /// The highest pitch, in degrees.
     pub max_pitch: f64,
-    /// Whether the map draws without perspective.
-    pub axonometric: bool,
-    pub x_skew: f64,
-    pub y_skew: f64,
+    /// How the camera projects the 3D scene onto the screen.
+    pub camera_projection: mln_camera_projection,
     /// The events that the map reports.
     pub event_mask: mln_runtime_event_flags,
     /** The share of a style transition's change that shows over the share of its
@@ -1870,7 +1876,7 @@ pub struct mln_map_transition_settings {
 }
 /// A map's state, as mln_map_get_snapshot() reads it.
 #[repr(C)]
-#[derive(Debug, Copy, Clone)]
+#[derive(Copy, Clone)]
 pub struct mln_map_snapshot {
     pub size: u32,
     /// Grows with each change to the map's state.
@@ -3150,7 +3156,7 @@ pub struct mln_render_attach_options {
     pub driver_work_wake: mln_wake,
     /** Whether an exported ring keeps the depth and stencil of each frame for
  you, so that you can draw into the frame depth-tested against the map, as
- mln_frame_projection says. The texture of the device's API, such as
+ mln_frame_transform says. The texture of the device's API, such as
  MLN_ACQUIRED_FRAME_TEXTURE_KIND_VULKAN, has a frame's depth texture on the
  device, and MLN_ACQUIRED_FRAME_TEXTURE_KIND_OPAQUE_FD shares it across APIs
  when mln_gpu_device_capabilities.depth_export_kinds has the ring's kind.
@@ -3401,7 +3407,7 @@ pub struct mln_open_gl_surface_target {
  MLN_TEXTURE_RING_MAX_DEPTH distinct textures.
 
  Give the ring `depth_textures` to draw into each frame depth-tested against
- the map, as mln_frame_projection says: one for each of `textures`, at the
+ the map, as mln_frame_transform says: one for each of `textures`, at the
  same index, or none. Each frame clears the one at its slot, renders the
  map's depth and stencil into it, and stores them. They must have the size of
  `textures`, one pixel format of
@@ -3452,7 +3458,7 @@ pub type mln_vulkan_image_owner = u32;
  MLN_TEXTURE_RING_MAX_DEPTH distinct images.
 
  Give the ring `depth_textures` to draw into each frame depth-tested against
- the map, as mln_frame_projection says: one for each of `textures`, at the
+ the map, as mln_frame_transform says: one for each of `textures`, at the
  same index, or none. Each frame clears the one at its slot, renders the
  map's depth and stencil into it, stores them, and leaves it in
  `depth_final_layout`, with `owner` as for the color image. They must have the
@@ -3489,7 +3495,7 @@ pub struct mln_vulkan_borrowed_textures_target {
  ring holds up to MLN_TEXTURE_RING_MAX_DEPTH distinct textures.
 
  Give the ring `depth_textures` to draw into each frame depth-tested against
- the map, as mln_frame_projection says: one for each of `textures`, at the
+ the map, as mln_frame_transform says: one for each of `textures`, at the
  same index, or none. Each frame clears the one at its slot, and renders the
  map's depth and stencil into it. They must be `GL_TEXTURE_2D` textures in the
  share group, with storage of the size of `textures` in a format of
@@ -3519,7 +3525,7 @@ pub struct mln_open_gl_borrowed_textures_target {
  textures.
 
  Give the ring `depth_textures` to draw into each frame depth-tested against
- the map, as mln_frame_projection says: one for each of `textures`, at the
+ the map, as mln_frame_transform says: one for each of `textures`, at the
  same index, or none. Each frame clears the one at its slot, and renders the
  map's depth and stencil into it. They must be distinct `GL_TEXTURE_2D`
  textures of your context, with storage of the size of `textures` in a format
@@ -3552,7 +3558,7 @@ pub struct mln_web_gl_borrowed_textures_target {
  there.
 
  Give the ring `depth_textures` to draw into each frame depth-tested against
- the map, as mln_frame_projection says: one for each of `textures`, at the
+ the map, as mln_frame_transform says: one for each of `textures`, at the
  same index, or none. Each frame clears the one at its slot, renders the
  map's depth and stencil into it, stores them, and leaves it in
  `depth_state`. They must have the size of `textures`, one format of
@@ -3783,7 +3789,7 @@ pub struct mln_frame_demand {
 }
 /// How one frame demand finished.
 #[repr(C)]
-#[derive(Debug, Copy, Clone)]
+#[derive(Copy, Clone)]
 pub struct mln_render_frame_result {
     pub size: u32,
     pub disposition: mln_render_result,
@@ -3802,7 +3808,7 @@ pub struct mln_render_frame_result {
     pub view: mln_map_view,
     /** Where a rendered frame drew the map, for drawing into its frame with
  depth. All zero for a demand that rendered nothing.*/
-    pub frame_projection: mln_frame_projection,
+    pub frame_transform: mln_frame_transform,
     pub mode: mln_render_mode,
 }
 /// The frame results that mln_map_drain_frame_results() took.
@@ -4177,39 +4183,6 @@ pub struct mln_log_handler {
  platform's log even when the handler's queue can't accept it.*/
     pub platform_severities: mln_log_severity_flags,
 }
-/// A 2D point in a coordinate reference system's planar coordinates.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_crs_point {
-    pub x: f64,
-    pub y: f64,
-}
-/** An axis-aligned rectangle in CRS coordinates (`min.x < max.x`,
- `min.y < max.y`, with `y` growing north/up).*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_crs_bounds {
-    pub min: mln_crs_point,
-    pub max: mln_crs_point,
-}
-/// A projection's camera, as mln_map_projection_get_camera() reports it.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_map_projection_camera_result {
-    pub size: u32,
-    pub camera: mln_camera,
-}
-/// The height of the ground at a coordinate.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_map_projection_terrain_elevation_result {
-    pub size: u32,
-    /// Whether the map drew terrain at the coordinate.
-    pub has_elevation: bool,
-    /** Meters above sea level, with the terrain's exaggeration. 0 without
- `has_elevation`.*/
-    pub elevation_meters: f64,
-}
 /** Opaque host dispatch table passed to a plugin's entry point.
 
  Include `maplibre_plugin_abi.h` for the full definition when authoring a
@@ -4288,6 +4261,21 @@ pub struct mln_plugin_module {
     pub size: u32,
     pub kind: mln_plugin_module_kind,
     pub data: mln_plugin_module_data,
+}
+/// A 2D point in a coordinate reference system's planar coordinates.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_crs_point {
+    pub x: f64,
+    pub y: f64,
+}
+/** An axis-aligned rectangle in CRS coordinates (`min.x < max.x`,
+ `min.y < max.y`, with `y` growing north/up).*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_crs_bounds {
+    pub min: mln_crs_point,
+    pub max: mln_crs_point,
 }
 pub const MLN_PLUGIN_SOURCE_KIND_GEOMETRY: mln_plugin_source_kind = 1;
 pub const MLN_PLUGIN_SOURCE_KIND_RASTER: mln_plugin_source_kind = 2;
@@ -5008,4 +4996,22 @@ pub struct mln_texture_readback_result {
  bottom.*/
     pub data: mln_buffer_view,
     pub info: mln_texture_image_info,
+}
+/// A converter's camera, as mln_view_converter_get_camera() reports it.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_view_converter_camera_result {
+    pub size: u32,
+    pub camera: mln_camera,
+}
+/// The height of the ground at a coordinate.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_view_converter_terrain_elevation_result {
+    pub size: u32,
+    /// Whether the map drew terrain at the coordinate.
+    pub has_elevation: bool,
+    /** Meters above sea level, with the terrain's exaggeration. 0 without
+ `has_elevation`.*/
+    pub elevation_meters: f64,
 }

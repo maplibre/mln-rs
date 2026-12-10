@@ -7,8 +7,9 @@ use mln_engine::layer::{Hit, QueryRegion};
 use mln_style::feature::{GeometryCollection, GeometryCoordinate, classify_rings};
 use mln_style::geometry::Point;
 
-use crate::layers::fill_extrusion::bucket::polygon_centroid;
+use crate::layers::fill_extrusion::bucket::{RoofStyle, polygon_centroid};
 use crate::layers::fill_extrusion::rings::is_boundary_edge;
+use crate::layers::tessellator::Tessellator;
 
 /// A point of an extrusion as the view shows it: in pixels from the view's
 /// bottom left, and how far from the camera.
@@ -18,20 +19,27 @@ struct Shown {
     distance: f64,
 }
 
+/// How a feature's extrusions stand.
+pub(crate) struct Extrusion<'a> {
+    /// The heights of the base and of the roof's top, in meters.
+    pub(crate) base: f64,
+    pub(crate) height: f64,
+    pub(crate) roof: RoofStyle<'a>,
+    /// The roof's height in meters, or one below 0 (`NO_NUMBER`) for a roof
+    /// as high as its shape's pitch makes it.
+    pub(crate) roof_height: f64,
+    /// How far the layer moves them, in tile units.
+    pub(crate) offset: Vec2,
+}
+
 /// Where `region`'s query meets the extrusions of the polygons of
-/// `geometry`, from `base` to `height` meters up and moved by `offset` tile
-/// units: at the distance from the camera of the nearest roof or wall it
-/// meets ([`distance`]). Over terrain, each polygon stands on the ground
-/// under its centroid, as the layer draws it, its base 10 m lower where it
-/// is at the ground. Like the layer, it has no walls along the lines the
-/// tile was clipped at.
-pub(crate) fn hit(
-    region: &QueryRegion<'_>,
-    geometry: &GeometryCollection,
-    base: f64,
-    height: f64,
-    offset: Vec2,
-) -> Hit {
+/// `geometry`, which stand as `extrusion` says: at the distance from the
+/// camera of the nearest roof or wall it meets ([`distance`]). Over terrain,
+/// each polygon stands on the ground under its centroid, as the layer draws
+/// it, its base 10 m lower where it is at the ground. Like the layer, it has
+/// no walls along the lines the tile was clipped at.
+pub(crate) fn hit(region: &QueryRegion<'_>, geometry: &GeometryCollection, extrusion: &Extrusion<'_>) -> Hit {
+    let Extrusion { base, height, offset, .. } = *extrusion;
     let size = region.view.size();
     let query: Vec<Vec2> =
         region.screen.iter().map(|p| Vec2::new(p.x as f32, size.height as f32 - p.y as f32)).collect();
@@ -51,6 +59,44 @@ pub(crate) fn hit(
         let [x, y] = polygon_centroid(&polygon);
         let ground = region.ground_height(GeometryCoordinate::new(x, y));
         let base = if region.ground.is_some() && base == 0.0 { -10.0 } else { base };
+        // A roof that isn't flat: the triangles of its surface, and the
+        // walls that rise to it.
+        let pitched = Tessellator::with_shared(|tessellator| {
+            let laid_out = extrusion.roof.lay_out(&polygon, &region.tile_id.canonical, [x, y], tessellator)?;
+            let roof_height = if extrusion.roof_height < 0.0 { laid_out.pitch_height() } else { extrusion.roof_height };
+            let roof_height = roof_height.min((height - extrusion.base).max(0.0));
+            let top = |p: &GeometryCoordinate, fraction: f32| {
+                show(p, ground + height - roof_height * (1.0 - f64::from(fraction)))
+            };
+            let roof = laid_out.roof;
+            let mut nearest = f64::INFINITY;
+            for triangle in &roof.triangles {
+                let face = triangle.map(|i| {
+                    let vertex = roof.vertices[i as usize];
+                    top(&vertex.at, vertex.fraction)
+                });
+                if polygons_intersect(&query, &face.map(|p| p.at)) {
+                    nearest = nearest.min(distance(&query, &face));
+                }
+            }
+            for (ring, rises) in roof.rings() {
+                for (edge, rise) in ring.windows(2).zip(rises.windows(2)) {
+                    let (a, b) = (edge[0], edge[1]);
+                    if a == b || is_boundary_edge(a, b) {
+                        continue;
+                    }
+                    let face = [top(&a, rise[0]), top(&b, rise[1]), show(&b, ground + base), show(&a, ground + base)];
+                    if polygons_intersect(&query, &face.map(|p| p.at)) {
+                        nearest = nearest.min(distance(&query, &face));
+                    }
+                }
+            }
+            Some(nearest)
+        });
+        if let Some(pitched) = pitched {
+            nearest = nearest.min(pitched);
+            continue;
+        }
         let rings: Vec<(Vec<Shown>, Vec<Shown>)> = polygon
             .iter()
             .map(|ring| {

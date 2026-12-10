@@ -6,8 +6,8 @@ use mln_gfx::shaders::bindings::{
 };
 use mln_gfx::shaders::block::{Block, Member, MemberType};
 use mln_gfx::shaders::program::{
-    Attribute, BufferKind, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, TextureRead, Variants,
-    VertexWord,
+    Attribute, BufferKind, Program, ProgramBuffer, ProgramTexture, Projection, Property, PropertySet, Stages,
+    TextureRead, Variants, VertexWord,
 };
 use mln_gfx::shaders::source::{
     GlslEsDeclarations, GlslEsSource, GlslSource, MslSource, Precision, Sources, WgslSource,
@@ -511,6 +511,12 @@ fn validate_program(desc: ProgramDescJson) -> Result<ValidatedProgram, Error> {
         textures.push(ValidatedTexture { name: t.name, read, stages, variants });
     }
 
+    if desc.properties.len() > PropertySet::CAPACITY {
+        return Err(Error::invalid_argument(format!(
+            "program '{name}' has more than {} properties",
+            PropertySet::CAPACITY
+        )));
+    }
     let mut properties = Vec::with_capacity(desc.properties.len());
     let mut seen_props = HashSet::default();
     for p_name in desc.properties {

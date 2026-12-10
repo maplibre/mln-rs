@@ -13,7 +13,7 @@ use mln_engine::draw::{
 };
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
-    EvaluateCx, Evaluation, Features, FrameTile, Layer, LayerValues, OnTerrain, PrepareCx, TileCx, TileData,
+    EvaluateCx, Evaluation, Features, FrameTile, Layer, LayerValues, OnTerrain, PrepareCx, ShadersCx, TileCx, TileData,
     bucket_indexes, bucket_vertices, paint_vertices,
 };
 use mln_engine::tile::OverscaledTileID;
@@ -113,6 +113,16 @@ impl Layer for RenderHeatmapLayer {
         }
         let evaluated = &*cx.evaluated;
         if *evaluated.paint.heatmap_opacity.uniform() > 0.0 { Evaluation::TRANSLUCENT } else { Evaluation::NONE }
+    }
+
+    /// The kernels' shader, of the variant that reads the constant paint
+    /// values from uniforms, and the shader that colors their heat.
+    fn shaders(&self, cx: &mut ShadersCx<'_, '_, Self>) {
+        let uniforms = HeatmapBinders::uniforms(&cx.values.evaluated.paint);
+        let kernels = cx.res.shader_key(&programs::HEATMAP, uniforms, cx.projection);
+        cx.add(kernels);
+        let texture = cx.res.shader_key(&programs::HEATMAP_TEXTURE, Uniforms::default(), ProjectionVariant::Mercator);
+        cx.add(texture);
     }
 
     /// The draw of a tile's kernels into the layer's target.

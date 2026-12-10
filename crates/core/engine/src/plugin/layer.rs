@@ -36,7 +36,7 @@ use mln_plugin::{
     Composite as PluginComposite, CullFaceMode, CullFaceSide, CullFaceWinding, DecodedImage as PluginDecodedImage,
     DepthMode, DrawGroup, DrawMode, DrawOptions, DrawRange as PluginDrawRange, Draws as PluginDraws,
     Error as PluginError, EvaluateCx, EvaluatedLayer, Evaluation as PluginEvaluation, FeatureId as PluginFeatureId,
-    FeatureType as PluginFeatureType, Frame as PluginFrame, FrameInfo, FrameQueryCx,
+    FeatureType as PluginFeatureType, Frame as PluginFrame, FrameInfo, FrameQueryCx, GroundFrame as PluginGroundFrame,
     GroundHeights as PluginGroundHeights, Hit as PluginHit, HitCx, HitInfo, Host, ImageAlpha,
     IndexBuffer as PluginIndexBuffer, IndexStreamId, LatLng as PluginLatLng, LayerBlend, LayerInput, LayerInstance,
     LayerPlugin, LayoutResource as PluginLayoutResource, LendAt as PluginLendAt, LightAnchor, LightInfo,
@@ -53,7 +53,7 @@ use mln_plugin::{
 };
 use mln_style::PropertyEvaluationParameters;
 use mln_style::color::Color;
-use mln_style::crs::WorldMapping;
+use mln_style::crs::{GroundFrame, WorldMapping};
 use mln_style::error::Error as StyleError;
 use mln_style::expression::{EvaluationContext, ValueConverter};
 use mln_style::feature::{FeatureState, GeometryCollection, GeometryCoordinate, GeometryTileFeature, Identifier};
@@ -111,7 +111,6 @@ use crate::render::tile::RenderTile;
 use crate::source::render_source::TileOrder;
 use crate::tile::feature::Feature;
 use crate::tile::{OverscaledTileID, TileLayer, UnwrappedTileID};
-use crate::tile_store::TileLodMode;
 use crate::tile_store::tile_cover::{TileCoverParameters, tile_cover};
 
 // ---------------------------------------------------------------------------
@@ -161,6 +160,13 @@ fn to_lat_lng(ll: PluginLatLng) -> PluginResult<LatLng> {
 
 fn from_lat_lng(ll: LatLng) -> PluginLatLng {
     PluginLatLng::new(ll.latitude(), ll.longitude())
+}
+
+fn to_ground_frame(frame: GroundFrame) -> Option<PluginGroundFrame> {
+    let [ex, ey] = [frame.east[0] as f32, frame.east[1] as f32];
+    let [nx, ny] = [frame.north[0] as f32, frame.north[1] as f32];
+    (ex.is_finite() && ey.is_finite() && nx.is_finite() && ny.is_finite())
+        .then_some(PluginGroundFrame { east: PluginVec2::new(ex, ey), north: PluginVec2::new(nx, ny) })
 }
 
 fn from_overscaled_tile_id(id: OverscaledTileID) -> TileId {
@@ -457,6 +463,7 @@ fn to_evaluation(ev: PluginEvaluation, time_point: Option<Instant>) -> Evaluatio
         solid,
         drapes_by_bearing: ev.drapes_by_bearing,
         drapes_by_zoom: ev.drapes_by_zoom,
+        draws_on_ground: false,
         repaint: Repaint::from_plugin(ev.needs_repaint, repaint_at),
         reads_collision_shapes: ev.reads_collision_shapes,
         reads_backdrop: ev.reads_backdrop,
@@ -1075,10 +1082,7 @@ impl ViewBackend for EngineView<'_> {
     fn world_copies(&self) -> PluginResult<Vec<i16>> {
         let parameters = TileCoverParameters {
             view: self.inner.clone(),
-            tile_lod_min_radius: 3.0,
-            tile_lod_scale: 1.0,
-            tile_lod_pitch_threshold: std::f64::consts::FRAC_PI_3,
-            tile_lod_mode: TileLodMode::Default,
+            zoom_tolerance: crate::tile_store::DEFAULT_ZOOM_TOLERANCE,
             requested_zoom: None,
             round_zoom: false,
             max_content_elevation: 0.0,
@@ -1128,6 +1132,16 @@ impl ViewBackend for EngineView<'_> {
             self.inner,
         );
         Ok(PluginVec2::new(tx, ty))
+    }
+
+    fn tile_ground_frame(&self, tile_id: TileId, x: f64, y: f64) -> PluginResult<Option<PluginGroundFrame>> {
+        let tile = unwrapped_tile_id(tile_id)?;
+        Ok(self.inner.world().tile_ground_frame(&tile.canonical, [x, y]).and_then(to_ground_frame))
+    }
+
+    fn height_meters_per_world_unit(&self) -> f64 {
+        let center = self.inner.center(WrapMode::Unwrapped);
+        self.inner.world().height_meters_per_world_unit(&center)
     }
 }
 
@@ -2342,6 +2356,16 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
 
     fn feature_ring(&self, ring_index: usize) -> Option<Cow<'_, [PointI16]>> {
         self.current.as_ref()?.rings.get(ring_index).map(|r| Cow::Borrowed(r.as_slice()))
+    }
+
+    fn ground_frames(&self, points: &[PointI16]) -> PluginResult<Vec<Option<PluginGroundFrame>>> {
+        let points: Vec<[i16; 2]> = points.iter().map(|p| [p.x, p.y]).collect();
+        Ok(self
+            .world
+            .tile_ground_frames(&self.canonical, &points)
+            .into_iter()
+            .map(|f| f.and_then(to_ground_frame))
+            .collect())
     }
 
     fn populate_binders(&mut self, vertex_count: usize) -> PluginResult<()> {

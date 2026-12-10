@@ -10,13 +10,13 @@ use std::f64::consts::PI;
 use std::fmt;
 
 pub use mapping::{BoxSamples, WorldBox};
-pub use world::{MERCATOR, WorldMapping};
+pub use world::{GroundFrame, MERCATOR, WorldMapping};
 
 use crate::constants::EARTH_RADIUS_M;
 use crate::expression::functions::RegisterError;
 use crate::geo::LatLng;
 use crate::geometry::Point;
-use crate::projection::is_namespaced_projection_name;
+use crate::types::{ProjectionName, is_namespaced_projection_name};
 
 /// The earth's mean radius in meters (IUGG), used by [`DistanceMetric::EARTH`].
 pub const MEAN_EARTH_RADIUS_M: f64 = 6_371_008.8;
@@ -122,7 +122,9 @@ impl Default for DistanceMetric {
 /// Converts positions between WGS84 geographic coordinates and a coordinate
 /// reference system's planar coordinates, a batch at a time. A position that
 /// has no answer comes out as [`CrsPoint::INVALID`] / [`CrsLatLng::INVALID`]
-/// (`NaN`). The map calls it concurrently from any thread.
+/// (`NaN`). Conversions must be orientation-preserving (right-handed with CRS
+/// `+y` up: rotated grids such as polar or south-west CRSs are supported,
+/// reflected grids are not). The map calls it concurrently from any thread.
 pub trait CrsConverter: Send + Sync {
     /// Converts each geographic coordinate in `coords` to CRS coordinates in
     /// `out`, which has the same length.
@@ -199,7 +201,8 @@ impl TileMatrixSet {
 /// A planar coordinate reference system and the tile grid over it, which a
 /// map draws in when its style's `projection.type` names it. Every tiled
 /// source of the map is taken to be cut in that grid, and its tiles draw as
-/// they are.
+/// they are. The CRS plane is right-handed (orientation-preserving with `+y`
+/// up; rotations are supported, reflections are not).
 pub struct Crs {
     /// The namespaced name that `projection.type` gives, such as `EPSG:2193`
     /// or `org.maplibre.planar`. Bare names without a colon or dot are
@@ -295,15 +298,19 @@ impl Crs {
 
     /// The built-in identity projection (`"identity"`): longitude and latitude
     /// in degrees pass straight through onto a `180° × 180°` zoom-0 tile
-    /// square centered on `(0°, 0°)`.
+    /// square centered on `(0°, 0°)`, whose units count as meters on a plane,
+    /// so that its zoom 0 world is 180 m wide.
     #[must_use]
     pub fn identity() -> Crs {
-        Crs::new(
-            crate::projection::IDENTITY_PROJECTION_NAME,
-            Box::new(IdentityConverter),
-            TileMatrixSet::new(CrsPoint::new(-90.0, 90.0), 180.0),
-            [-90.0, 90.0],
-        )
+        Crs {
+            distance_metric: DistanceMetric::Planar,
+            ..Crs::new(
+                ProjectionName::IDENTITY.as_str(),
+                Box::new(IdentityConverter),
+                TileMatrixSet::new(CrsPoint::new(-90.0, 90.0), 180.0),
+                [-90.0, 90.0],
+            )
+        }
     }
 }
 

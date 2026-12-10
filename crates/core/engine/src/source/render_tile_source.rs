@@ -12,7 +12,7 @@ use crate::render::update_parameters::UpdateParameters;
 use crate::source::MapSettings;
 use crate::source::erased::{ErasedOrigin, ErasedSourceType};
 use crate::source::render_source::{RenderSource, RenderSourceBase, RenderTileParameters, TileOrder};
-use crate::tile::OverscaledTileID;
+use crate::tile::{OverscaledTileID, UnwrappedTileID};
 use crate::tile_store::source_tiles::{CoverUpdate, SourceTiles};
 use crate::tile_store::store::TileStore;
 use crate::tile_store::tile_parameters::TileParameters;
@@ -40,6 +40,8 @@ pub(crate) struct RenderTileSource {
     /// [`RenderTileParameters::sort_by_y`] asked for them; empty
     /// otherwise.
     order_by_y: Vec<usize>,
+    /// Uncovered ideal regions overlapping a rendered ancestor, sorted by id.
+    clip_occluders: Vec<UnwrappedTileID>,
 }
 
 impl RenderTileSource {
@@ -76,6 +78,7 @@ impl RenderTileSource {
             render_tiles: Vec::new(),
             order_by_id: Vec::new(),
             order_by_y: Vec::new(),
+            clip_occluders: Vec::new(),
         }
     }
 }
@@ -158,8 +161,10 @@ impl RenderSource for RenderTileSource {
 
     fn update_render_tiles(&mut self, store: &mut TileStore, parameters: &RenderTileParameters<'_>) {
         self.render_tiles.clear();
+        self.clip_occluders.clear();
         if let Some(source) = store.source(self.key) {
             self.render_tiles.reserve(source.rendered_count());
+            self.clip_occluders.extend_from_slice(source.clip_occluders());
             let mut fades = Vec::new();
             for rendered in source.rendered() {
                 let mut render_tile =
@@ -189,6 +194,7 @@ impl RenderSource for RenderTileSource {
         self.render_tiles = Vec::new();
         self.order_by_id = Vec::new();
         self.order_by_y = Vec::new();
+        self.clip_occluders = Vec::new();
     }
 
     fn upload(&mut self, store: &mut TileStore, context: &mut Context) {
@@ -201,6 +207,10 @@ impl RenderSource for RenderTileSource {
 
     fn render_tiles(&self) -> &[RenderTile] {
         &self.render_tiles
+    }
+
+    fn clip_occluders(&self) -> &[UnwrappedTileID] {
+        &self.clip_occluders
     }
 
     fn tile_order(&self, order: TileOrder) -> Option<&[usize]> {

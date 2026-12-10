@@ -2,7 +2,8 @@
 // - top-left: compact Dock growing into a 2-tab floating Sheet (Showcases | Styles)
 // - top-right: 1-click Projection icons, Tools popover (overlays, telemetry,
 //   renderer, native network & cache), Camera popover (angles, free
-//   bearing), Zoom +/-, and Compass
+//   bearing), Level of detail popover (zoom tolerance and shift, tile
+//   overlays), Zoom +/-, and Compass
 // - bottom-left: Renderer badge + adaptive performance telemetry strip
 // - bottom-right: collapsible Attribution pill
 // - floating anchored MapPopup on tap inspect or showcase feature taps
@@ -50,7 +51,12 @@ pub(crate) enum Action {
         id: String,
         value: ControlValue,
     },
-    /// Toggle a developer tool (`tile-grid`, `label-boxes`, `inspect`).
+    /// Update one control of the Level of detail popover.
+    SetLodControl {
+        id: String,
+        value: ControlValue,
+    },
+    /// Toggle a developer tool (`label-boxes`, `inspect`).
     SetTool {
         id: &'static str,
         on: bool,
@@ -108,6 +114,7 @@ pub(crate) struct Controls {
     browsing_list: bool,
     tools_open: bool,
     camera_open: bool,
+    lod_open: bool,
     perf_open: bool,
     attribution_open: bool,
     /// Per-control local search buffers.
@@ -122,6 +129,7 @@ impl Default for Controls {
             browsing_list: false,
             tools_open: false,
             camera_open: false,
+            lod_open: false,
             perf_open: false,
             // OSM requires attribution to be visible initially without interaction;
             // users can collapse it after load.
@@ -151,6 +159,7 @@ impl Controls {
     pub(crate) fn dismiss_popovers(&mut self) {
         self.tools_open = false;
         self.camera_open = false;
+        self.lod_open = false;
     }
 }
 
@@ -162,6 +171,8 @@ enum ControlScope<'a> {
     Showcase(&'a str),
     /// The Camera popover.
     Camera,
+    /// The Level of detail popover.
+    Lod,
 }
 
 impl<'a> ControlScope<'a> {
@@ -170,6 +181,7 @@ impl<'a> ControlScope<'a> {
         match self {
             ControlScope::Showcase(_) => Action::SetProbeControl { id, value },
             ControlScope::Camera => Action::SetCameraControl { id, value },
+            ControlScope::Lod => Action::SetLodControl { id, value },
         }
     }
 
@@ -178,6 +190,7 @@ impl<'a> ControlScope<'a> {
         match self {
             ControlScope::Showcase(id) => id,
             ControlScope::Camera => "camera",
+            ControlScope::Lod => "lod",
         }
     }
 }
@@ -271,7 +284,8 @@ impl Controls {
             .constrain(true)
             .show(ctx, |ui| self.dock_and_sheet(ui, shown, &palette, &mut actions));
 
-        // Top-right: 1-click Projection icons + Tools + Camera + Zoom + Compass
+        // Top-right: 1-click Projection icons + Tools + Camera + Level of
+        // detail + Zoom + Compass
         let buttons = egui::Area::new(Id::unique("instruments"))
             .anchor(Align2::RIGHT_TOP, vec2(-GUTTER, GUTTER))
             .order(Order::Foreground)
@@ -279,7 +293,7 @@ impl Controls {
             .show(ctx, |ui| self.instruments(ui, shown, &palette, &mut actions))
             .inner;
 
-        // Tools and Camera popovers, just left of the button that opens each
+        // The popovers, each just left of the button that opens it
         if self.tools_open {
             egui::Area::new(Id::unique("tools_popover"))
                 .pivot(Align2::RIGHT_TOP)
@@ -295,6 +309,14 @@ impl Controls {
                 .order(Order::Tooltip)
                 .constrain(true)
                 .show(ctx, |ui| self.camera_popover(ui, shown, &palette, &mut actions));
+        }
+        if self.lod_open {
+            egui::Area::new(Id::unique("lod_popover"))
+                .pivot(Align2::RIGHT_TOP)
+                .fixed_pos(popover_corner(buttons.lod))
+                .order(Order::Tooltip)
+                .constrain(true)
+                .show(ctx, |ui| self.lod_popover(ui, shown, &palette, &mut actions));
         }
 
         // Bottom-left: Renderer badge + adaptive telemetry strip
@@ -321,7 +343,7 @@ impl Controls {
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             if shown.lab.popup.is_some() {
                 actions.push(Action::ClearPopup);
-            } else if self.tools_open || self.camera_open {
+            } else if self.tools_open || self.camera_open || self.lod_open {
                 self.dismiss_popovers();
             } else {
                 self.sheet_open = false;
@@ -796,14 +818,13 @@ impl Controls {
         ui.set_width(TOOL_BTN + 8.0);
         ui.spacing_mut().item_spacing.y = 8.0;
 
-        // 1-click Projection icons (Flat / Globe / Auto)
+        // 1-click Projection icons (Flat / Globe)
         palette.shell_frame().inner_margin(Margin::same(4)).show(ui, |ui| {
             ui.set_width(TOOL_BTN);
             ui.spacing_mut().item_spacing.y = 2.0;
             for (override_kind, tip, icon) in [
                 (ProjectionOverride::Flat, "Flat map", ProjIcon::Flat),
                 (ProjectionOverride::Globe, "Globe", ProjIcon::Globe),
-                (ProjectionOverride::Handoff, "Auto (globe zoomed out, flat zoomed in)", ProjIcon::Auto),
             ] {
                 let selected = shown.projection == override_kind;
                 if projection_button(ui, icon, selected, palette).on_hover_text(tip).clicked() {
@@ -813,10 +834,10 @@ impl Controls {
             }
         });
 
-        // Tools and Camera buttons (an accent dot when any tool is on)
+        // Tools, Camera and Level of detail buttons (an accent dot when any of
+        // the popover's tools is on)
         let tools = shown.lab.tools;
-        let any_active = tools.tile_grid
-            || tools.label_boxes
+        let any_active = tools.label_boxes
             || tools.inspect
             || self.perf_open
             || shown.network != Network::Online
@@ -830,15 +851,22 @@ impl Controls {
                 let tools = popover_button(ui, "Tools", self.tools_open, any_active, palette, paint_sliders_glyph);
                 if tools.clicked() {
                     self.tools_open = !self.tools_open;
-                    self.camera_open = false;
+                    (self.camera_open, self.lod_open) = (false, false);
                 }
                 hairline_width(ui, TOOL_BTN, palette.rule);
                 let camera = popover_button(ui, "Camera", self.camera_open, false, palette, paint_camera_glyph);
                 if camera.clicked() {
                     self.camera_open = !self.camera_open;
-                    self.tools_open = false;
+                    (self.tools_open, self.lod_open) = (false, false);
                 }
-                InstrumentButtons { tools: tools.rect, camera: camera.rect }
+                hairline_width(ui, TOOL_BTN, palette.rule);
+                let overlays = shown.lab.tools.tile_borders || shown.lab.tools.tile_colors;
+                let lod = popover_button(ui, "Level of detail", self.lod_open, overlays, palette, paint_tiles_glyph);
+                if lod.clicked() {
+                    self.lod_open = !self.lod_open;
+                    (self.tools_open, self.camera_open) = (false, false);
+                }
+                InstrumentButtons { tools: tools.rect, camera: camera.rect, lod: lod.rect }
             })
             .inner;
 
@@ -873,6 +901,18 @@ impl Controls {
         });
     }
 
+    fn lod_popover(&mut self, ui: &mut Ui, shown: &Shown<'_>, palette: &Palette, actions: &mut Vec<Action>) {
+        palette.shell_frame().inner_margin(Margin::same(12)).show(ui, |ui| {
+            ui.set_width(256.0);
+            for (idx, control) in shown.lab.lod.iter().enumerate() {
+                if idx > 0 {
+                    ui.add_space(12.0);
+                }
+                self.render_control(ui, ControlScope::Lod, control, shown.camera, palette, actions);
+            }
+        });
+    }
+
     fn tools_popover(&mut self, ui: &mut Ui, shown: &Shown<'_>, palette: &Palette, actions: &mut Vec<Action>) {
         let tools = shown.lab.tools;
         palette.shell_frame().inner_margin(Margin::same(12)).show(ui, |ui| {
@@ -880,18 +920,15 @@ impl Controls {
             ui.spacing_mut().item_spacing.y = 10.0;
 
             ui.columns(2, |cols| {
-                if tool_tile(&mut cols[0], "Tile grid", tools.tile_grid, palette).clicked() {
-                    actions.push(Action::SetTool { id: "tile-grid", on: !tools.tile_grid });
-                }
-                if tool_tile(&mut cols[1], "Label boxes", tools.label_boxes, palette).clicked() {
+                if tool_tile(&mut cols[0], "Label boxes", tools.label_boxes, palette).clicked() {
                     actions.push(Action::SetTool { id: "label-boxes", on: !tools.label_boxes });
+                }
+                if tool_tile(&mut cols[1], "Inspect", tools.inspect, palette).clicked() {
+                    actions.push(Action::SetTool { id: "inspect", on: !tools.inspect });
                 }
             });
             ui.columns(2, |cols| {
-                if tool_tile(&mut cols[0], "Inspect", tools.inspect, palette).clicked() {
-                    actions.push(Action::SetTool { id: "inspect", on: !tools.inspect });
-                }
-                if tool_tile(&mut cols[1], "Performance", self.perf_open, palette).clicked() {
+                if tool_tile(&mut cols[0], "Performance", self.perf_open, palette).clicked() {
                     self.perf_open = !self.perf_open;
                 }
             });
@@ -1003,6 +1040,7 @@ impl Controls {
 struct InstrumentButtons {
     tools: Rect,
     camera: Rect,
+    lod: Rect,
 }
 
 /// The top-right corner of a popover beside `button`, left of the column.
@@ -1056,6 +1094,19 @@ fn paint_camera_glyph(p: &egui::Painter, c: egui::Pos2, fg: Color32) {
     p.line_segment([pos2(c.x - 2.0, body.top() - 2.5), pos2(c.x + 2.0, body.top() - 2.5)], stroke);
     p.line_segment([pos2(c.x + 2.0, body.top() - 2.5), pos2(c.x + 3.5, body.top())], stroke);
     p.circle_stroke(body.center(), 3.0, stroke);
+}
+
+/// A tile split in four, with one quarter split again.
+fn paint_tiles_glyph(p: &egui::Painter, c: egui::Pos2, fg: Color32) {
+    let stroke = Stroke::new(1.5, fg);
+    let tile = Rect::from_center_size(c, vec2(15.0, 15.0));
+    p.rect_stroke(tile, CornerRadius::same(2), stroke, StrokeKind::Middle);
+    p.line_segment([pos2(c.x, tile.top()), pos2(c.x, tile.bottom())], stroke);
+    p.line_segment([pos2(tile.left(), c.y), pos2(tile.right(), c.y)], stroke);
+    let quarter = pos2(c.x + 3.75, c.y - 3.75);
+    let thin = Stroke::new(1.0, fg);
+    p.line_segment([pos2(quarter.x, tile.top()), pos2(quarter.x, c.y)], thin);
+    p.line_segment([pos2(c.x, quarter.y), pos2(tile.right(), quarter.y)], thin);
 }
 
 fn live_camera_field(field: CameraField, camera: LiveCamera) -> f64 {
@@ -1211,6 +1262,15 @@ mod tests {
         assert!(camera.right() <= instruments.left(), "camera popover should sit left of instruments");
         assert!(camera.height() > 200.0, "camera popover should show its sliders: {camera:?}");
         controls.camera_open = false;
+
+        // So does the Level of detail popover.
+        controls.lod_open = true;
+        run_frames(&ctx, &mut controls, &shown, 3);
+        let lod = ctx.memory(|m| m.area_rect(Id::unique("lod_popover"))).expect("lod_popover rect");
+        assert!(lod.width() <= 300.0, "level of detail popover width overflow: {lod:?}");
+        assert!(lod.right() <= instruments.left(), "level of detail popover should sit left of instruments");
+        assert!(lod.height() > 120.0, "level of detail popover should show its sliders and switches: {lod:?}");
+        controls.lod_open = false;
 
         // Switch to Styles tab and verify it also stays tall and bounded.
         controls.tab = SheetTab::Styles;

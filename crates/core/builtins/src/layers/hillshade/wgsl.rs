@@ -132,8 +132,15 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let latRange = tileProps.latrange;
     let latitude = (latRange.x - latRange.y) * in.tex_coord.y + latRange.y;
     let scaleFactor = cos(radians(latitude));
+    // The ground's scale along each axis, across the tile from its left
+    // edge and, as the latitude, from its bottom edge.
+    let ground = mix(
+        mix(tileProps.ground_scale_bottom.xy, tileProps.ground_scale_bottom.zw, in.tex_coord.x),
+        mix(tileProps.ground_scale_top.xy, tileProps.ground_scale_top.zw, in.tex_coord.x),
+        in.tex_coord.y,
+    );
 
-    let slope = ((pixel.rg - vec2<f32>(128.0 / 255.0)) * 8.0) / scaleFactor;
+    let slope = ((pixel.rg - vec2<f32>(128.0 / 255.0)) * 8.0) / (scaleFactor * ground);
     // A cap to a pole has no DEM of its own, so it shades as flat ground.
     let deriv = select(slope, vec2<f32>(0.0), in.cap > 0.0);
     return hillshade_color(deriv, tileProps);

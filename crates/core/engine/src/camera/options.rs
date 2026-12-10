@@ -7,11 +7,10 @@ use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::geometry::for_each_point;
 
 use crate::camera::{
-    AnimationOptions, CameraCommandId, CameraFitOptions, CameraOptions, CameraUpdate, CameraUpdateMode, ConstrainMode,
-    NorthOrientation,
+    AnimationOptions, CameraCommandId, CameraFitOptions, CameraOptions, CameraProjection, CameraUpdate,
+    CameraUpdateMode, ConstrainMode, NorthOrientation,
 };
 use crate::geo::EdgeInsets;
-use crate::tile_store::TileLodMode;
 
 /// An area for a camera to fit in the map's view.
 #[derive(Clone, Debug, PartialEq)]
@@ -44,6 +43,8 @@ pub struct ViewportOptions {
     pub center_clamped_to_ground: Option<bool>,
     /// As [`Viewport::globe_free_bearing`](crate::camera::Viewport::globe_free_bearing).
     pub globe_free_bearing: Option<bool>,
+    /// As [`Viewport::camera_projection`](crate::camera::Viewport::camera_projection).
+    pub camera_projection: Option<CameraProjection>,
 }
 
 /// How the map picks the tiles to load, as its snapshot's
@@ -52,12 +53,8 @@ pub struct ViewportOptions {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TileOptions {
     pub prefetch_zoom_delta: Option<u8>,
-    pub lod_min_radius: Option<f64>,
-    pub lod_scale: Option<f64>,
-    /// In degrees.
-    pub lod_pitch_threshold: Option<f64>,
+    pub lod_zoom_tolerance: Option<f64>,
     pub lod_zoom_shift: Option<f64>,
-    pub lod_mode: Option<TileLodMode>,
 }
 
 /// The camera that fits `area` in `map`'s view. Fails with
@@ -127,6 +124,7 @@ pub fn set_viewport(map: &mut crate::map::Map, options: &ViewportOptions) {
     viewport.frustum_offset = options.frustum_offset.unwrap_or(viewport.frustum_offset);
     viewport.center_clamped_to_ground = options.center_clamped_to_ground.unwrap_or(viewport.center_clamped_to_ground);
     viewport.globe_free_bearing = options.globe_free_bearing.unwrap_or(viewport.globe_free_bearing);
+    viewport.camera_projection = options.camera_projection.unwrap_or(viewport.camera_projection);
     map.set_viewport(&viewport);
 }
 
@@ -135,10 +133,7 @@ pub fn set_viewport(map: &mut crate::map::Map, options: &ViewportOptions) {
 pub fn set_tile_options(map: &mut crate::map::Map, options: &TileOptions) {
     let mut tile = map.snapshot().tile;
     tile.prefetch_zoom_delta = options.prefetch_zoom_delta.unwrap_or(tile.prefetch_zoom_delta);
-    tile.lod_min_radius = options.lod_min_radius.unwrap_or(tile.lod_min_radius);
-    tile.lod_scale = options.lod_scale.unwrap_or(tile.lod_scale);
-    tile.lod_pitch_threshold = options.lod_pitch_threshold.unwrap_or(tile.lod_pitch_threshold);
+    tile.lod_zoom_tolerance = options.lod_zoom_tolerance.unwrap_or(tile.lod_zoom_tolerance);
     tile.lod_zoom_shift = options.lod_zoom_shift.unwrap_or(tile.lod_zoom_shift);
-    tile.lod_mode = options.lod_mode.unwrap_or(tile.lod_mode);
     map.set_tile_settings(&tile);
 }

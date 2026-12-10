@@ -1,12 +1,12 @@
 use approx::assert_abs_diff_eq;
 use geo_types::{MultiLineString, MultiPoint, MultiPolygon};
+use mln_style::MapProjection;
 use mln_style::size::Size;
-use mln_style::types::ProjectionDefinition;
 
 use super::*;
 use crate::camera::transform::Transform;
-use crate::camera::{CameraLimits, CameraOptions, ConstrainMode};
-use crate::geo::EdgeInsets;
+use crate::camera::{CameraLimits, CameraOptions, ConstrainMode, TileCoordinate, ViewProjection};
+use crate::geo::{EdgeInsets, ScreenCoordinate};
 
 const ZOOM_RANGE: Range<u8> = Range::new(0, 14);
 
@@ -54,7 +54,7 @@ fn transform(width: u32, height: u32) -> Transform {
 /// A globe view `size` pixels square, pitched up to 80 degrees.
 fn globe(size: u32, camera: &CameraOptions) -> Transform {
     let mut transform = transform(size, size);
-    transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+    transform.set_projection(ViewProjection::vertical_perspective());
     transform
         .set_limits(CameraLimits { max_pitch: mln_style::math::deg2rad(80.0), ..*transform.state().limits() })
         .unwrap();
@@ -63,8 +63,16 @@ fn globe(size: u32, camera: &CameraOptions) -> Transform {
     transform
 }
 
+/// The parameters of a cover of `transform`'s view at the default zoom
+/// tolerance.
 fn params(transform: &Transform) -> TileCoverParameters {
     TileCoverParameters::new(transform.view().clone())
+}
+
+/// The parameters of a cover of `transform`'s view at a zoom tolerance of
+/// 0: each tile at the zoom its size on screen calls for.
+fn by_size(transform: &Transform) -> TileCoverParameters {
+    TileCoverParameters { zoom_tolerance: 0.0, ..params(transform) }
 }
 
 /// A camera over `(lat, lng)` at `zoom`.
@@ -319,8 +327,8 @@ fn sort_by_distance_keeps_ties_in_order() {
     assert_eq!(expected, tiles);
 }
 
-/// A Mercator view's cover, nearest the center first, or the camera for
-/// the distance level of detail.
+/// A Mercator view's cover, nearest the camera's center first, which padding
+/// moves off the middle of the view.
 #[test]
 fn a_mercator_view_covers_the_tiles_it_shows() {
     struct Case {
@@ -328,14 +336,10 @@ fn a_mercator_view_covers_the_tiles_it_shows() {
         size: (u32, u32),
         camera: CameraOptions,
         z: u8,
+        /// The zoom the tiles of a source whose finest zoom is `z` load
+        /// overscaled at.
         overscaled_z: Option<u8>,
-        /// Levels of detail at any pitch, with this many tiles of the
-        /// cover's zoom around the center.
-        lod_radius: Option<f64>,
-        default: Vec<OverscaledTileID>,
-        /// The cover with the distance level of detail, where it isn't the
-        /// default's.
-        distance: Option<Vec<OverscaledTileID>>,
+        tiles: Vec<OverscaledTileID>,
     }
     // Centers a hair off the tiles' corners, so the order doesn't hang on
     // precision.
@@ -346,9 +350,7 @@ fn a_mercator_view_covers_the_tiles_it_shows() {
             camera: CameraOptions { bearing: Some(5.0), pitch: Some(40.0), ..at(0.1, -0.1, 2.0) },
             z: 2,
             overscaled_z: None,
-            lod_radius: None,
-            default: ids(&[(2, 1, 1), (2, 2, 1), (2, 1, 2), (2, 2, 2)]),
-            distance: Some(ids(&[(2, 1, 2), (2, 2, 2), (2, 1, 1), (2, 2, 1)])),
+            tiles: ids(&[(2, 1, 1), (2, 2, 1), (2, 1, 2), (2, 2, 2)]),
         },
         Case {
             what: "pitched, turned and tall",
@@ -360,37 +362,7 @@ fn a_mercator_view_covers_the_tiles_it_shows() {
             },
             z: 2,
             overscaled_z: None,
-            lod_radius: None,
-            default: vec![os(2, 3, 1), os(2, 2, 1), os(2, 3, 0), os(2, 2, 0), osw(2, 1, 2, 0, 0), osw(2, 1, 2, 1, 0)],
-            distance: Some(vec![
-                os(2, 2, 1),
-                os(2, 3, 1),
-                os(2, 2, 0),
-                os(2, 3, 0),
-                osw(2, 1, 2, 0, 0),
-                osw(2, 1, 2, 1, 0),
-            ]),
-        },
-        Case {
-            what: "pitched with levels of detail",
-            size: (512, 512),
-            camera: CameraOptions { bearing: Some(5.0), pitch: Some(60.0), ..at(0.1, -0.1, 2.0) },
-            z: 2,
-            overscaled_z: None,
-            lod_radius: Some(1.0),
-            default: ids(&[(2, 1, 1), (2, 2, 1), (2, 1, 2), (2, 2, 2), (2, 1, 0), (2, 2, 0), (2, 3, 0)]),
-            distance: Some(ids(&[
-                (2, 1, 1),
-                (2, 2, 1),
-                (3, 3, 4),
-                (3, 3, 5),
-                (2, 1, 0),
-                (2, 2, 0),
-                (3, 4, 4),
-                (2, 3, 0),
-                (3, 4, 5),
-                (3, 5, 4),
-            ])),
+            tiles: vec![os(2, 3, 1), os(2, 2, 1), os(2, 3, 0), os(2, 2, 0), osw(2, 1, 2, 0, 0), osw(2, 1, 2, 1, 0)],
         },
         Case {
             what: "pitched with its center moved down by padding",
@@ -403,9 +375,7 @@ fn a_mercator_view_covers_the_tiles_it_shows() {
             },
             z: 3,
             overscaled_z: None,
-            lod_radius: None,
-            default: ids(&[(3, 4, 3), (3, 3, 3), (3, 4, 4), (3, 3, 4), (3, 4, 2), (3, 5, 3), (3, 5, 2)]),
-            distance: Some(ids(&[(3, 3, 4), (3, 3, 3), (3, 4, 4), (3, 4, 3), (3, 4, 2), (3, 5, 3), (3, 5, 2)])),
+            tiles: ids(&[(3, 3, 3), (3, 4, 3), (3, 3, 4), (3, 4, 4), (3, 4, 2), (3, 5, 3), (3, 5, 2)]),
         },
         Case {
             what: "across the antimeridian",
@@ -413,9 +383,7 @@ fn a_mercator_view_covers_the_tiles_it_shows() {
             camera: at(0.1, -180.1, 1.0),
             z: 1,
             overscaled_z: None,
-            lod_radius: None,
-            default: vec![osw(1, 0, 1, 1, 0), osw(1, 1, 1, 0, 0), osw(1, 0, 1, 1, 1), osw(1, 1, 1, 0, 1)],
-            distance: None,
+            tiles: vec![osw(1, 0, 1, 1, 0), osw(1, 1, 1, 0, 0), osw(1, 0, 1, 1, 1), osw(1, 1, 1, 0, 1)],
         },
         Case {
             what: "overscaled",
@@ -423,9 +391,7 @@ fn a_mercator_view_covers_the_tiles_it_shows() {
             camera: at(0.1, -0.1, 2.0),
             z: 2,
             overscaled_z: Some(3),
-            lod_radius: None,
-            default: vec![osw(3, 0, 2, 1, 1), osw(3, 0, 2, 2, 1), osw(3, 0, 2, 1, 2), osw(3, 0, 2, 2, 2)],
-            distance: None,
+            tiles: vec![osw(3, 0, 2, 1, 1), osw(3, 0, 2, 2, 1), osw(3, 0, 2, 1, 2), osw(3, 0, 2, 2, 2)],
         },
         Case {
             what: "overscaled and pitched",
@@ -433,8 +399,7 @@ fn a_mercator_view_covers_the_tiles_it_shows() {
             camera: CameraOptions { pitch: Some(61.0), ..at(30.0, -10.0, 3.5) },
             z: 3,
             overscaled_z: Some(5),
-            lod_radius: None,
-            default: vec![
+            tiles: vec![
                 osw(5, 0, 3, 3, 3),
                 osw(5, 0, 3, 4, 3),
                 osw(5, 0, 3, 3, 2),
@@ -443,7 +408,6 @@ fn a_mercator_view_covers_the_tiles_it_shows() {
                 osw(5, 0, 3, 4, 1),
                 osw(5, 0, 3, 2, 1),
             ],
-            distance: None,
         },
         Case {
             what: "overscaled across the antimeridian",
@@ -451,24 +415,16 @@ fn a_mercator_view_covers_the_tiles_it_shows() {
             camera: at(0.1, -180.1, 1.0),
             z: 1,
             overscaled_z: Some(2),
-            lod_radius: None,
-            default: vec![osw(2, 0, 1, 1, 0), osw(2, 1, 1, 0, 0), osw(2, 0, 1, 1, 1), osw(2, 1, 1, 0, 1)],
-            distance: None,
+            tiles: vec![osw(2, 0, 1, 1, 0), osw(2, 1, 1, 0, 0), osw(2, 0, 1, 1, 1), osw(2, 1, 1, 0, 1)],
         },
     ];
     for case in cases {
         let mut transform = transform(case.size.0, case.size.1);
         transform.jump_to(&case.camera);
-        let mut parameters = params(&transform);
-        if let Some(radius) = case.lod_radius {
-            parameters.tile_lod_pitch_threshold = 0.0;
-            parameters.tile_lod_min_radius = radius;
-        }
-        let what = case.what;
-        assert_eq!(case.default, tile_cover(&parameters, case.z, ZOOM_RANGE, case.overscaled_z), "{what}");
-        parameters.tile_lod_mode = TileLodMode::Distance;
-        let distance = case.distance.unwrap_or(case.default);
-        assert_eq!(distance, tile_cover(&parameters, case.z, ZOOM_RANGE, case.overscaled_z), "{what}, by distance");
+        // An overscaled source's finest zoom is the cover's.
+        let range = if case.overscaled_z.is_some() { Range::new(0, case.z) } else { ZOOM_RANGE };
+        let cover = tile_cover(&params(&transform), case.z, range, case.overscaled_z);
+        assert_eq!(case.tiles, cover, "{}", case.what);
     }
 }
 
@@ -507,8 +463,8 @@ fn a_cover_holds_the_tiles_that_touch_the_view_when_their_content_overflows() {
     }
 }
 
-/// A wide view pitched away from the center lists the tiles nearest the
-/// center first, on both sides of it.
+/// A wide view whose padding moves the camera's center down it lists the
+/// tiles nearest that center first, on both sides of it.
 #[test]
 fn a_wide_pitched_view_lists_the_nearest_tiles_first() {
     let mut transform = transform(1024, 768);
@@ -520,22 +476,22 @@ fn a_wide_pitched_view_lists_the_nearest_tiles_first() {
     });
     let cover = tile_cover(&params(&transform), 5, ZOOM_RANGE, None);
     let nearest = ids(&[
-        (5, 15, 16),
-        (5, 15, 17),
-        (5, 14, 16),
-        (5, 14, 17),
-        (5, 16, 16),
-        (5, 16, 17),
         (5, 15, 15),
-        (5, 14, 15),
-        (5, 15, 18),
-        (5, 14, 18),
         (5, 16, 15),
+        (5, 15, 16),
+        (5, 16, 16),
+        (5, 14, 15),
+        (5, 14, 16),
+        (5, 15, 17),
+        (5, 16, 17),
+        (5, 14, 17),
         (5, 13, 16),
-        (5, 13, 17),
+        (5, 15, 18),
         (5, 16, 18),
+        (5, 13, 17),
+        (5, 14, 18),
+        (5, 12, 16),
         (5, 13, 18),
-        (5, 15, 19),
     ]);
     assert_eq!(nearest, cover[..nearest.len()]);
 }
@@ -555,6 +511,129 @@ fn steep_pitch_keeps_the_tiles_whose_buildings_stand_in_view() {
     for tile in [os(14, 8191, 8193), os(14, 8192, 8193)] {
         assert!(cover.contains(&tile), "{tile:?} in {cover:?}");
     }
+}
+
+/// Tiles whose ground has left the bottom of a pitched view stay while the
+/// source's content, as tall as the view's buildings, still stands in it:
+/// on a map and a globe, on flat ground, and on terrain whose height is
+/// known, where the content stands on the ground.
+#[test]
+fn a_pitched_view_keeps_the_tiles_whose_content_rises_into_it() {
+    // The tile below the view comes into it with content about 25 m high.
+    // On terrain 20 m up, 20 m of content reaches it only from the ground.
+    let mut raised = ElevationRanges::default();
+    raised.insert(cn(0, 0, 0), 20.0, 20.0);
+    for projection in ["mercator", "vertical-perspective"] {
+        for (ranges, content) in [(None, 40.0), (Some(&raised), 20.0)] {
+            let mut transform = transform(1024, 768);
+            transform.set_projection(if projection == "vertical-perspective" {
+                ViewProjection::vertical_perspective()
+            } else {
+                ViewProjection::mercator()
+            });
+            transform.jump_to(&CameraOptions { pitch: Some(55.0), ..at(48.8545, 2.3468, 18.8) });
+            // Screen coordinates here count up from the bottom of the view.
+            let bottom =
+                TileCoordinate::from_screen_coordinate(transform.view(), 18, &ScreenCoordinate::new(512.0, 0.0)).p;
+            // The tile south of the one the bottom of the view meets.
+            let below = cn(18, bottom.x as u32, bottom.y as u32 + 1);
+
+            let mut parameters = params(&transform);
+            parameters.requested_zoom = Some(transform.view().zoom());
+            let covers_below = |parameters: &TileCoverParameters| {
+                let range = Range::new(0, 18);
+                let cover = match ranges {
+                    Some(ranges) => terrain_tile_cover(parameters, 18, range, None, ranges),
+                    None => tile_cover(parameters, 18, range, None),
+                };
+                cover.iter().any(|tile| tile.canonical == below)
+            };
+            let case = format!("{projection}, terrain: {}", ranges.is_some());
+            assert!(!covers_below(&parameters), "{case}, no content");
+            parameters.max_content_elevation = content;
+            assert!(covers_below(&parameters), "{case}, {content} m of content");
+        }
+    }
+}
+
+/// At the default zoom tolerance, a view pitched as far as 60 degrees, no
+/// wider than 16:9, shows every tile at one zoom, the nominal one: on a map
+/// and a globe, on flat ground and over terrain. Turning terrain or the
+/// globe on changes no tile's zoom.
+#[test]
+fn the_default_tolerance_keeps_a_view_pitched_60_degrees_at_one_zoom() {
+    let options = Options { min_zoom: 0, max_zoom: 22, tile_size: 512, overscale: false };
+    let mut sea_level = ElevationRanges::default();
+    sea_level.insert(cn(0, 0, 0), 0.0, 0.0);
+    for size in [(390, 844), (1024, 768), (2560, 1440), (800, 2400)] {
+        for zoom in [14.0, 14.3, 15.0, 15.9, 16.0] {
+            for projection in ["mercator", "vertical-perspective"] {
+                for ranges in [None, Some(&sea_level)] {
+                    let mut transform =
+                        Camera { pitch: 60.0, ..Camera::new(size, (-73.9855, 40.758), zoom) }.transform();
+                    transform.set_projection(if projection == "vertical-perspective" {
+                        ViewProjection::vertical_perspective()
+                    } else {
+                        ViewProjection::mercator()
+                    });
+                    let (by_size, z, range, _) = source_cover(&transform, options);
+                    let held = TileCoverParameters { zoom_tolerance: DEFAULT_ZOOM_TOLERANCE, ..by_size.clone() };
+                    let cover = |parameters: &TileCoverParameters| match ranges {
+                        Some(ranges) => terrain_tile_cover(parameters, z, range, None, ranges),
+                        None => tile_cover(parameters, z, range, None),
+                    };
+                    let case = format!("{size:?} at zoom {zoom}, {projection}, terrain: {}", ranges.is_some());
+                    let zooms =
+                        |tiles: &[OverscaledTileID]| tiles.iter().map(|tile| tile.canonical.z).collect::<Vec<_>>();
+                    assert!(zooms(&cover(&by_size)).iter().any(|&zoom| zoom < z), "{case}, by size");
+                    assert!(zooms(&cover(&held)).iter().all(|&zoom| zoom == z), "{case}: {:?}", zooms(&cover(&held)));
+                }
+            }
+        }
+    }
+}
+
+/// Past the pitch that the tolerance keeps at one zoom, the tiles far from
+/// the camera load coarser than the nominal zoom. The more tolerance, the
+/// more of the view keeps the nominal zoom and the finer its coarsest tile;
+/// with no limit on it, every tile loads at the nominal zoom.
+#[test]
+fn a_zoom_tolerance_keeps_more_of_a_steep_view_at_the_nominal_zoom() {
+    let options = Options { min_zoom: 0, max_zoom: 22, tile_size: 512, overscale: false };
+    let transform = Camera { pitch: 75.0, ..Camera::new((1024, 768), (-73.9855, 40.758), 15.5) }.transform();
+    let (by_size, z, range, _) = source_cover(&transform, options);
+    let zooms = |tolerance: f64| {
+        let parameters = TileCoverParameters { zoom_tolerance: tolerance, ..by_size.clone() };
+        tile_cover(&parameters, z, range, None).iter().map(|tile| tile.canonical.z).collect::<Vec<_>>()
+    };
+    let coarsest = |tolerance: f64| zooms(tolerance).into_iter().min();
+    let nominal = |tolerance: f64| zooms(tolerance).into_iter().filter(|&zoom| zoom == z).count();
+
+    assert_eq!(z, 15);
+    assert!(coarsest(0.0) <= Some(z - 3), "{:?}", coarsest(0.0));
+    assert!(coarsest(0.0) < coarsest(1.0) && coarsest(1.0) <= coarsest(3.0), "{:?}", [0.0, 1.0, 3.0].map(coarsest));
+    assert!(nominal(0.0) < nominal(1.0) && nominal(1.0) < nominal(3.0), "{:?}", [0.0, 1.0, 3.0].map(nominal));
+    assert!(zooms(f64::INFINITY).iter().all(|&zoom| zoom == z));
+}
+
+/// A tile that the camera magnifies loads finer than the nominal zoom, up
+/// to the source's finest, once its size on screen calls for a zoom more
+/// than the tolerance above it.
+#[test]
+fn tiles_near_a_low_camera_load_finer_than_the_nominal_zoom_past_the_tolerance() {
+    let options = Options { min_zoom: 0, max_zoom: 22, tile_size: 512, overscale: false };
+    let transform = Camera { pitch: 80.0, ..Camera::new((1024, 768), (-73.9855, 40.758), 15.9) }.transform();
+    let (by_size, z, range, _) = source_cover(&transform, options);
+    let finest = |tolerance: f64| {
+        let parameters = TileCoverParameters { zoom_tolerance: tolerance, ..by_size.clone() };
+        tile_cover(&parameters, z, range, None).iter().map(|tile| tile.canonical.z).max()
+    };
+    assert!(finest(0.0) > Some(z + 1), "{:?}", finest(0.0));
+    assert_eq!(finest(1.0), finest(0.0).map(|zoom| zoom - 1));
+    assert_eq!(finest(f64::INFINITY), Some(z));
+    // The source has nothing finer than its finest zoom.
+    let parameters = TileCoverParameters { zoom_tolerance: 0.0, ..by_size.clone() };
+    assert_eq!(tile_cover(&parameters, z, Range::new(0, z), None).iter().map(|tile| tile.canonical.z).max(), Some(z));
 }
 
 /// The globe's cover, nearest the center first: its level of detail falls
@@ -667,7 +746,7 @@ fn a_globe_view_covers_the_tiles_it_shows() {
             at(-0.001, 179.99, 5.0),
             5,
             ZOOM_RANGE,
-            vec![os(5, 31, 16), os(5, 31, 15), osw(5, 1, 5, 0, 16), osw(5, 1, 5, 0, 15)],
+            vec![os(5, 31, 16), os(5, 31, 15), os(5, 0, 16), os(5, 0, 15)],
         ),
         (
             "west of the antimeridian",
@@ -675,7 +754,7 @@ fn a_globe_view_covers_the_tiles_it_shows() {
             at(0.001, -179.99, 5.0),
             5,
             ZOOM_RANGE,
-            vec![os(5, 0, 15), os(5, 0, 16), osw(5, -1, 5, 31, 15), osw(5, -1, 5, 31, 16)],
+            vec![os(5, 0, 15), os(5, 0, 16), os(5, 31, 15), os(5, 31, 16)],
         ),
         (
             "at the zoom it hands off to Mercator",
@@ -688,14 +767,14 @@ fn a_globe_view_covers_the_tiles_it_shows() {
     ];
     for (what, size, camera, z, zoom_range, tiles) in cases {
         let transform = globe(size, &camera);
-        assert_eq!(tiles, tile_cover(&params(&transform), z, zoom_range, None), "{what}");
+        assert_eq!(tiles, tile_cover(&by_size(&transform), z, zoom_range, None), "{what}");
     }
 }
 
 #[test]
 fn the_globe_hides_its_far_side() {
     let transform = globe(512, &at(0.0, 0.0, 3.0));
-    let cover = tile_cover(&params(&transform), 3, ZOOM_RANGE, None);
+    let cover = tile_cover(&by_size(&transform), 3, ZOOM_RANGE, None);
     for tile in [os(3, 3, 3), os(3, 4, 4)] {
         assert!(cover.contains(&tile), "{tile:?}");
     }
@@ -721,20 +800,41 @@ fn the_globe_cover_survives_crossing_the_antimeridian() {
     assert_eq!(east, cover(&transform));
 }
 
-/// A center spun into another world copy covers the same tiles, in the
-/// same order, moved into that copy.
+/// A center spun into another world copy stays at wrap 0 on the full globe,
+/// and moves into that copy while blending into Mercator.
 #[test]
 fn the_globe_cover_follows_the_center_into_other_world_copies() {
-    let mut transform = globe(512, &CameraOptions { pitch: Some(50.0), ..at(10.0, 20.0, 6.0) });
-    let home = tile_cover(&params(&transform), 6, ZOOM_RANGE, None);
+    let mut full = globe(512, &CameraOptions { pitch: Some(50.0), ..at(10.0, 20.0, 6.0) });
+    let home = tile_cover(&by_size(&full), 6, ZOOM_RANGE, None);
+    assert!(home.iter().all(|tile| tile.wrap == 0));
     for step in 1..=6 {
-        transform
+        full.jump_to(&CameraOptions { center: Some(ll(10.0, 20.0 + 120.0 * f64::from(step))), ..Default::default() });
+    }
+    assert_abs_diff_eq!(740.0, full.view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
+    assert_eq!(home, tile_cover(&by_size(&full), 6, ZOOM_RANGE, None));
+
+    let mut blending = globe(512, &CameraOptions { pitch: Some(50.0), ..at(10.0, 20.0, 6.0) });
+    blending.set_projection(
+        ViewProjection::between(MapProjection::vertical_perspective(), MapProjection::mercator(), 0.5).unwrap(),
+    );
+    let home = tile_cover(&by_size(&blending), 6, ZOOM_RANGE, None);
+    for step in 1..=6 {
+        blending
             .jump_to(&CameraOptions { center: Some(ll(10.0, 20.0 + 120.0 * f64::from(step))), ..Default::default() });
     }
-    assert_abs_diff_eq!(740.0, transform.view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
-    let spun = tile_cover(&params(&transform), 6, ZOOM_RANGE, None);
+    assert_abs_diff_eq!(740.0, blending.view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
+    let spun = tile_cover(&by_size(&blending), 6, ZOOM_RANGE, None);
     let moved: Vec<_> = home.iter().map(|tile| OverscaledTileID { wrap: tile.wrap + 2, ..*tile }).collect();
     assert_eq!(moved, spun);
+
+    // While blending into Mercator, tiles past the antimeridian wrap into the
+    // neighboring world copy so their flat half stays beside the camera.
+    let mut antimeridian = globe(128, &at(-0.001, 179.99, 5.0));
+    antimeridian.set_projection(
+        ViewProjection::between(MapProjection::vertical_perspective(), MapProjection::mercator(), 0.5).unwrap(),
+    );
+    let cover = tile_cover(&by_size(&antimeridian), 5, ZOOM_RANGE, None);
+    assert_eq!(vec![os(5, 31, 16), os(5, 31, 15), osw(5, 1, 5, 0, 16), osw(5, 1, 5, 0, 15)], cover);
 }
 
 /// On the globe, the level of detail falls off from the map's zoom and only
@@ -835,7 +935,7 @@ fn the_globe_cover_of_a_source_falls_off_from_the_maps_zoom() {
         // As a source's tiles ask for them.
         let covering_zoom = covering_zoom_level(case.zoom, case.raster, case.tile_size);
         let ideal_zoom = std::cmp::min(i32::from(case.max_zoom), covering_zoom) as u8;
-        let mut parameters = params(&transform);
+        let mut parameters = by_size(&transform);
         parameters.requested_zoom = Some(case.zoom + (512.0 / f64::from(case.tile_size)).log2());
         parameters.round_zoom = case.raster;
         let tiles = tile_cover(
@@ -902,11 +1002,12 @@ impl Camera {
 
 /// The parameters, the nominal zoom, the zoom range and the overscaled zoom
 /// of the cover of the view of `transform` for a source with `options`, as
-/// a source's tiles ask for it.
+/// a source's tiles ask for it, at a zoom tolerance of 0: each tile at the
+/// zoom its size on screen calls for.
 fn source_cover(transform: &Transform, options: Options) -> (TileCoverParameters, u8, Range<u8>, Option<u8>) {
     let zoom = transform.view().zoom();
     let desired = covering_zoom_level(zoom, false, options.tile_size).max(0) as u8;
-    let mut parameters = params(transform);
+    let mut parameters = by_size(transform);
     parameters.requested_zoom = Some(zoom + (512.0 / f64::from(options.tile_size)).log2());
     let range = Range::new(options.min_zoom, options.max_zoom);
     (parameters, desired.min(options.max_zoom), range, options.overscale.then_some(desired))
@@ -1059,7 +1160,7 @@ fn raised_tiles_stay_where_flat_ones_are_culled() {
 /// A globe view of `camera`.
 fn globe_of(camera: &Camera) -> Transform {
     let mut transform = camera.transform();
-    transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+    transform.set_projection(ViewProjection::vertical_perspective());
     assert!(transform.view().is_globe());
     transform
 }
@@ -1092,7 +1193,7 @@ fn the_globe_cover_keeps_tiles_its_ranges_raise() {
         assert!(top > center_y, "{tile} is south of the center");
     }
     // Without terrain, the globe's flat allowance culls as before.
-    let mut parameters = params(&transform);
+    let mut parameters = by_size(&transform);
     parameters.requested_zoom = Some(transform.view().zoom());
     let z = covering_zoom_level(transform.view().zoom(), false, options.tile_size) as u8;
     let range = Range::new(options.min_zoom, options.max_zoom);
@@ -1165,7 +1266,7 @@ fn the_globe_cover_without_terrain_ignores_a_raised_center() {
             (10, 540, 367),
             (10, 539, 367),
         ]),
-        tile_cover(&params(&transform), 12, Range::new(0, 22), None)
+        tile_cover(&by_size(&transform), 12, Range::new(0, 22), None)
     );
 }
 

@@ -1,5 +1,5 @@
-//! Global developer tool overlays (`Tile grid` and `Label boxes`) layered on
-//! top of whichever style is currently loaded.
+//! Global developer tool overlays (`Tile borders`, `Tile colors` and
+//! `Label boxes`) layered on top of whichever style is currently loaded.
 
 use mln_debug_overlays::{COLLISION_BOXES_LAYER_TYPE, TILE_BOUNDARIES_LAYER_TYPE, TILE_DEBUG_COLOR_EXPRESSION};
 use mln_engine::Map;
@@ -20,9 +20,9 @@ pub(super) fn is_tool_overlay_layer(layer_id: &str) -> bool {
         || layer_id.starts_with(TOOL_TILE_BOUNDARIES_PREFIX)
 }
 
-/// Applies the developer tool overlays (`org.maplibre.tile-boundaries` +
-/// faint `org.maplibre.tile-debug-color` tint, and `org.maplibre.collision-boxes`)
-/// on top of the loaded style.
+/// Applies the developer tool overlays (`org.maplibre.tile-boundaries`, a
+/// faint `org.maplibre.tile-debug-color` tint, and
+/// `org.maplibre.collision-boxes`) on top of the loaded style.
 pub fn apply_tool_overlays(map: &mut Map, tools: ToolState) {
     let core = map;
     if !core.style_document_loaded() {
@@ -37,7 +37,7 @@ pub fn apply_tool_overlays(map: &mut Map, tools: ToolState) {
         })
         .collect();
     let has_tint_source = core.style().source(TOOL_TILE_TINT_SOURCE).is_some();
-    let sources: Vec<String> = if tools.tile_grid {
+    let sources: Vec<String> = if tools.tile_borders {
         core.style()
             .sources()
             .iter()
@@ -60,7 +60,7 @@ pub fn apply_tool_overlays(map: &mut Map, tools: ToolState) {
         }
         Ok(())
     });
-    if tools.tile_grid {
+    if tools.tile_colors {
         let world = serde_json::json!({
             "type": "geojson",
             "data": {
@@ -76,7 +76,7 @@ pub fn apply_tool_overlays(map: &mut Map, tools: ToolState) {
         let _ = core.add_source_json(TOOL_TILE_TINT_SOURCE, &world);
     }
     let _ = core.edit_loaded_style(|style| {
-        if tools.tile_grid {
+        if tools.tile_colors {
             let tint = serde_json::json!({
                 "id": TOOL_TILE_TINT_LAYER,
                 "type": "fill",
@@ -85,7 +85,8 @@ pub fn apply_tool_overlays(map: &mut Map, tools: ToolState) {
             })
             .to_string();
             let _ = style.add_layer_json(&tint, None);
-
+        }
+        if tools.tile_borders {
             for (index, source_id) in sources.iter().enumerate() {
                 let layer_id = format!("{TOOL_TILE_BOUNDARIES_PREFIX}{index}");
                 let json = serde_json::json!({

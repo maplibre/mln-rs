@@ -1,6 +1,6 @@
 // GPU uploads, draw-list construction, shared targets, and render passes.
 
-use mln_gfx::gpu::{Gpu, Scissor};
+use mln_gfx::gpu::{CompileJob, Gpu, Scissor, TargetFormats};
 
 use super::{RenderOrchestrator, SourceContents, layer_source};
 use crate::draw::context::Context;
@@ -8,13 +8,30 @@ use crate::draw::draws::{ClipLayerDepth, DrawOrder, Group, depth_range_size};
 use crate::draw::resources::Resources;
 use crate::layer::render_layer::RenderLayer;
 use crate::map::MapMode;
+use crate::render::clip_masks::ClipMasks;
 use crate::render::events::Repaint;
 use crate::render::frame::Frame;
+use crate::render::layer_composite::LayerComposite;
 use crate::render::paint_parameters::PaintParameters;
 use crate::render::pass::Pass;
 use crate::render::shared_targets::Run;
 use crate::render::terrain::{DrapeStacks, Draped};
 use crate::render::update_parameters::UpdateParameters;
+
+/// How the map's passes draw a frame's draw groups, as far as their
+/// pipelines tell.
+#[derive(Clone, Copy)]
+pub(crate) struct MapPasses {
+    /// The formats of the passes' attachments.
+    pub(crate) targets: TargetFormats,
+    pub(crate) draw_groups_count: usize,
+    /// The 2D draws of the groups at or above this test depth
+    /// (`PassCutoffs::depth_test`)...
+    pub(crate) depth_test_cutoff: u32,
+    /// ...where 2D layers test depth at all: not on the globe nor over
+    /// terrain.
+    pub(crate) layers_test_depth: bool,
+}
 
 impl RenderOrchestrator {
     /// Makes the GPU textures of the tiles' atlas, and uploads what it
@@ -27,6 +44,42 @@ impl RenderOrchestrator {
     pub(crate) fn visit_draw_groups<'a>(&'a self, mut visit: impl FnMut(&'a Group)) {
         for layer in &self.layers {
             layer.visit_draw_groups(&mut visit);
+        }
+    }
+
+    /// Starts compiling the pipelines that the draws of the frame's groups
+    /// draw with in the map's passes ([`Group::prepare_pipelines`]), of the
+    /// layers that draw there, as `passes` says the passes draw, with those
+    /// of the masks of the tiles they clip to.
+    pub(crate) fn prepare_pipelines(
+        &self,
+        gpu: &mut dyn Gpu,
+        context: &mut Context,
+        layer_composite: &mut LayerComposite,
+        clip_masks: &mut ClipMasks,
+        passes: MapPasses,
+        spawn: &mut dyn FnMut(CompileJob),
+    ) {
+        let mut current_layer = (passes.draw_groups_count as u32).wrapping_sub(1);
+        for layer in &self.layers {
+            let routed = layer.is_routed();
+            layer.visit_draw_groups(&mut |group| {
+                if !routed {
+                    let layer_depth_test = passes.layers_test_depth && current_layer >= passes.depth_test_cutoff;
+                    let targets =
+                        group.prepare_pipelines(gpu, context, layer_composite, passes.targets, layer_depth_test, spawn);
+                    // The masks draw before the draws of each pass: into the
+                    // frame in the opaque one, and where a composited group
+                    // draws in the translucent one.
+                    if group.stencil_tiles().is_some() {
+                        clip_masks.prepare_pipeline(gpu, context, passes.targets, spawn);
+                        if targets != passes.targets {
+                            clip_masks.prepare_pipeline(gpu, context, targets, spawn);
+                        }
+                    }
+                }
+                current_layer = current_layer.wrapping_sub(1);
+            });
         }
     }
 
@@ -384,6 +437,9 @@ impl RenderOrchestrator {
                     );
                 }
             }
+            // The surface that shows what a layer draws onto the ground
+            // draws under it, where no stack started before.
+            surface = surface || (frame.terrain && !render_layer.is_routed() && render_layer.draws_on_ground());
             needs_depth = needs_depth || (render_layer.volume() && !surface);
         }
         if routes {
@@ -397,6 +453,9 @@ impl RenderOrchestrator {
                 // stack.
                 if layer.base().route.is_some() {
                     return None;
+                }
+                if layer.draws_on_ground() {
+                    return Some((index, Some(Draped::OnGround)));
                 }
                 let draped = layer.terrain().drapes().then(|| match layer.surface_light(paint_parameters) {
                     Some(light) => Draped::Lit(light),

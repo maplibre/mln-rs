@@ -11,7 +11,7 @@ use std::thread::ThreadId;
 use ::mln_runtime::frame_pacer::{FramePacer, Limit};
 use ::mln_runtime::{
     AttachOptions, ClipDepthRange, DemandMode, DemandOrigin, Driver, DriverWork, FrameDemand, FrameDisposition,
-    FrameProjection, FrameResult, Map, RenderSessionState, RenderTarget, ServiceOutcome,
+    FrameResult, FrameTransform, Map, RenderSessionState, RenderTarget, ServiceOutcome,
 };
 use mln_style::error::ErrorKind;
 use mln_style::hash::HashMap;
@@ -32,13 +32,13 @@ use crate::generated::types::{
     MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_STATE_ABANDONED, MLN_RENDER_STATE_ATTACHED,
     MLN_RENDER_STATE_ATTACHING, MLN_RENDER_STATE_DETACHED, MLN_RENDER_STATE_DETACHING, MLN_RENDER_STATE_FAILED,
     MLN_STATUS_NATIVE_ERROR, MLN_STATUS_OK, MLN_STATUS_TARGET_LOST, mln_completion, mln_diagnostic, mln_frame_demand,
-    mln_frame_pacing_options, mln_frame_projection, mln_logical_extent, mln_map, mln_map_view, mln_mat4,
+    mln_frame_pacing_options, mln_frame_transform, mln_logical_extent, mln_map, mln_map_view, mln_mat4,
     mln_render_abandon_result, mln_render_attach_options, mln_render_capabilities, mln_render_frame_batch,
     mln_render_frame_batch_view, mln_render_frame_result, mln_render_snapshot, mln_status, mln_vec4,
 };
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::map::{self, MapObject};
-use crate::{acquired_frame, buffer, events, projection, render_target};
+use crate::{acquired_frame, buffer, events, render_target, view_converter};
 
 /// The queued wakes of the render target attached to a [`MapObject`].
 #[derive(Clone)]
@@ -469,7 +469,7 @@ fn demand_token(origin: DemandOrigin) -> u64 {
 pub(crate) fn frame_result(result: &FrameResult, initial_scale_factor: f64) -> mln_render_frame_result {
     let view = match &result.view {
         Some(view) => {
-            let mut view = projection::from_map_view(view);
+            let mut view = view_converter::from_map_view(view);
             view.extent.scale_factor = map::exact_scale_factor(initial_scale_factor, view.extent.scale_factor);
             view
         }
@@ -487,32 +487,32 @@ pub(crate) fn frame_result(result: &FrameResult, initial_scale_factor: f64) -> m
         needs_repaint: result.needs_repaint,
         view,
         mode: events::render_mode(result.mode),
-        frame_projection: result.projection.as_ref().map_or_else(
-            // SAFETY: zeros are a valid `mln_frame_projection`, as a result
+        frame_transform: result.transform.as_ref().map_or_else(
+            // SAFETY: zeros are a valid `mln_frame_transform`, as a result
             // that rendered nothing has.
-            || unsafe { core::mem::zeroed::<mln_frame_projection>() },
-            frame_projection,
+            || unsafe { core::mem::zeroed::<mln_frame_transform>() },
+            frame_transform,
         ),
     }
 }
 
-/// The `mln_frame_projection` of where a frame drew the map, which frame
+/// The `mln_frame_transform` of where a frame drew the map, which frame
 /// results and custom layers report.
-pub(crate) fn frame_projection(projection: &FrameProjection) -> mln_frame_projection {
+pub(crate) fn frame_transform(transform: &FrameTransform) -> mln_frame_transform {
     let column = |index: usize| {
-        let [x, y, z, w] = projection.matrix.col(index).to_array();
+        let [x, y, z, w] = transform.matrix.col(index).to_array();
         mln_vec4 { x, y, z, w }
     };
-    mln_frame_projection {
+    mln_frame_transform {
         matrix: mln_mat4 { x: column(0), y: column(1), z: column(2), w: column(3) },
-        clip_depth_range: match projection.clip_depth_range {
+        clip_depth_range: match transform.clip_depth_range {
             ClipDepthRange::ZeroToOne => MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE,
             ClipDepthRange::NegativeOneToOne => MLN_CLIP_DEPTH_RANGE_NEGATIVE_ONE_TO_ONE,
         },
-        near_distance: projection.near_distance,
-        far_distance: projection.far_distance,
-        far_depth: projection.far_depth,
-        globe: projection.globe,
+        near_distance: transform.near_distance,
+        far_distance: transform.far_distance,
+        far_depth: transform.far_depth,
+        globe: transform.globe,
     }
 }
 
@@ -1293,13 +1293,13 @@ pub(crate) mod tests {
             needs_repaint: false,
             view: None,
             mode: ::mln_engine::RenderMode::Partial,
-            projection: None,
+            transform: None,
         };
         let converted = frame_result(&result, 2.0);
         let fields = (converted.disposition, converted.token, converted.map_update_generation);
         assert_eq!(fields, (MLN_RENDER_RESULT_SUPERSEDED, 3, 4));
         assert_eq!(converted.view.size, 0);
-        assert_eq!(converted.frame_projection.clip_depth_range, 0);
+        assert_eq!(converted.frame_transform.clip_depth_range, 0);
     }
 
     #[test]
@@ -1320,7 +1320,7 @@ pub(crate) mod tests {
                 needs_repaint: false,
                 view: None,
                 mode: ::mln_engine::RenderMode::Partial,
-                projection: None,
+                transform: None,
             };
             assert_eq!(frame_result(&result, 1.0).token, token, "{origin:?}");
         }

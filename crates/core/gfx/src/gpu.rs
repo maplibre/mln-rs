@@ -340,7 +340,7 @@ pub struct ShaderKey {
 impl ShaderKey {
     /// `program` with `defines`, in any order and with repeats: names such
     /// as `PROJECTION_GLOBE` or `HAS_UNIFORM_u_color`, or `NAME=value` for
-    /// a define with a value, such as `DEVICE_PIXEL_RATIO=2.0`.
+    /// a define with a value.
     #[must_use]
     pub fn new(program: &'static Program, defines: impl IntoIterator<Item = String>) -> ShaderKey {
         let mut defines: Vec<String> = defines
@@ -485,6 +485,10 @@ pub struct TargetFormats {
     pub depth_stencil: Option<TextureFormat>,
 }
 
+/// The work of a compile that a backend hands its caller to run on another
+/// thread ([`Gpu::prepare_shader`], [`Gpu::prepare_pipeline`]).
+pub type CompileJob = Box<dyn FnOnce() + Send>;
+
 /// What [`Gpu::create_pipeline`] makes a pipeline of.
 #[derive(Clone, Copy, Debug)]
 pub struct PipelineDesc<'a> {
@@ -493,6 +497,19 @@ pub struct PipelineDesc<'a> {
     pub vertex_buffers: &'a [VertexBufferLayout],
     pub state: FixedState,
     pub targets: TargetFormats,
+}
+
+impl PipelineDesc<'_> {
+    /// An owned [`PipelineKey`] equal to this descriptor.
+    #[must_use]
+    pub fn to_key(self) -> PipelineKey {
+        PipelineKey {
+            shader: self.shader,
+            vertex_buffers: self.vertex_buffers.to_vec(),
+            state: self.state,
+            targets: self.targets,
+        }
+    }
 }
 
 /// A [`PipelineDesc`] that owns its layouts. Equal keys make
@@ -842,9 +859,46 @@ pub trait Gpu {
     /// Compiles the program of `key`. Fails with [`GpuError::Unsupported`]
     /// for a program the backend has no source for.
     fn create_shader(&mut self, key: &ShaderKey) -> Result<ShaderId, GpuError>;
+    /// Starts compiling the program of `key` ahead of a
+    /// [`create_shader`](Self::create_shader) of it, for a caller that
+    /// expects to draw with it: returns the part of the compile the backend
+    /// does off the calling thread, as a job for the caller to run on
+    /// another thread, or `None` where it has none, as by default. A later
+    /// `create_shader` of `key` takes what the job made, waiting for it only
+    /// while it runs, and compiles as it would have without it where the job
+    /// hasn't started or the caller dropped it. Either way it fails as it
+    /// would have without the job.
+    fn prepare_shader(&mut self, _key: &ShaderKey) -> Option<CompileJob> {
+        None
+    }
+    /// Whether [`prepare_shader`](Self::prepare_shader) returns jobs, which
+    /// a caller works out the keys of the shaders it expects to draw with
+    /// for: not by default.
+    fn prepares_shaders(&self) -> bool {
+        false
+    }
     /// Makes a pipeline of `desc`'s shader and state. Fails with
     /// [`GpuError::Unsupported`] for a primitive the backend doesn't draw.
     fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<PipelineId, GpuError>;
+    /// Starts compiling the pipeline of `desc` ahead of a
+    /// [`create_pipeline`](Self::create_pipeline) of an equal `desc`, as
+    /// [`prepare_shader`](Self::prepare_shader) starts a shader's: returns
+    /// the part of the compile the backend does off the calling thread, as a
+    /// job for the caller to run on another thread, or `None` where it has
+    /// none, as by default. The later `create_pipeline` takes what the job
+    /// made, and fails as it would have without the job; one that comes
+    /// while the job runs waits for it or compiles the pipeline itself, as
+    /// the backend does. The job may read `desc.shader`'s objects: the
+    /// caller runs or drops it before it destroys the shader.
+    fn prepare_pipeline(&mut self, _desc: &PipelineDesc<'_>) -> Option<CompileJob> {
+        None
+    }
+    /// Whether [`prepare_pipeline`](Self::prepare_pipeline) returns jobs,
+    /// which a caller works out the keys of its pipelines for: not by
+    /// default.
+    fn prepares_pipelines(&self) -> bool {
+        false
+    }
     /// Makes the bindings of `desc`'s entries that its shader reads. Fails
     /// as [`validation::check_bindings`] does: for an entry of a buffer of
     /// another usage than [`Uniform`](BufferUsage::Uniform) or

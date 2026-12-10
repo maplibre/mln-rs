@@ -418,7 +418,7 @@ fn a_bearing_held_drag_step_moves_the_center() {
     ];
     for (name, center, zoom, bearing, pitch, point, pan_delta, expected) in steps {
         let mut transform = sized(640, 480);
-        transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+        transform.set_projection(ViewProjection::vertical_perspective());
         transform.jump_to(&CameraOptions {
             center: Some(ll(center.0, center.1)),
             zoom: Some(zoom),
@@ -446,7 +446,7 @@ fn a_bearing_held_drag_step_moves_the_center() {
 #[test]
 fn drag_around_the_pole_holds_its_latitude() {
     let mut transform = sized(640, 480);
-    transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+    transform.set_projection(ViewProjection::vertical_perspective());
     transform.jump_to(&CameraOptions { center: Some(ll(LATITUDE_MAX, -100.0)), zoom: Some(1.0), ..Default::default() });
     for _ in 0..60 {
         transform.move_by_with_anchor(&sc(6.0, 0.0), Some(sc(380.0, 240.0)), &AnimationOptions::default()).unwrap();
@@ -468,7 +468,7 @@ fn drag_around_the_pole_holds_its_latitude() {
 #[test]
 fn drag_over_the_pole_stops_on_it() {
     let mut transform = sized(640, 480);
-    transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+    transform.set_projection(ViewProjection::vertical_perspective());
     transform.jump_to(&CameraOptions { center: Some(ll(70.0, -100.0)), zoom: Some(1.0), ..Default::default() });
     for _ in 0..40 {
         transform.move_by_with_anchor(&sc(0.0, 6.0), Some(sc(320.0, 300.0)), &AnimationOptions::default()).unwrap();
@@ -580,7 +580,7 @@ fn a_free_bearing_drag_step_moves_the_center_and_the_bearing() {
     ];
     for (name, center, zoom, bearing, pitch, anchor, pan_delta, expected, expected_bearing) in steps {
         let mut transform = sized(640, 480);
-        transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+        transform.set_projection(ViewProjection::vertical_perspective());
         transform.jump_to(&CameraOptions {
             center: Some(ll(center.0, center.1)),
             zoom: Some(zoom),

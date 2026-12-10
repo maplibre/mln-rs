@@ -258,8 +258,9 @@ pub trait StyleLayerType: Sized + Send + Sync + 'static {
         None
     }
 
-    /// The layout property that raises the layer's content above the
-    /// ground, if the type has one.
+    /// The property that raises the layer's content above the ground, in
+    /// meters, if the type has one, such as the height of extrusions. Tile
+    /// covers keep the tiles whose raised content stands in view.
     fn content_elevation(_style: &LayerStyle<Self>) -> Option<&PropertyValue<f32>> {
         None
     }

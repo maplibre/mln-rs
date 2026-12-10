@@ -45,10 +45,11 @@ fn an_archive_answers_with_its_tilejson() {
     assert_eq!("TileMill", tilejson["attribution"]);
 }
 
-/// A tile's data, or no content past the archive's tiles. Tiles stored
-/// uncompressed in an archive whose header says gzip pass through.
+/// A tile's data, or past the archive's tiles, an answer that the tileset
+/// doesn't have the tile. Tiles stored uncompressed in an archive whose
+/// header says gzip pass through.
 #[test]
-fn a_tile_answers_with_its_data_or_no_content() {
+fn a_tile_answers_with_its_data_or_as_not_found() {
     let fs = pmtiles_file_source();
     for (file_name, z, has_data) in [
         ("geography-class-png.pmtiles", 0, true),
@@ -57,7 +58,11 @@ fn a_tile_answers_with_its_data_or_no_content() {
     ] {
         let res = answer(&fs, &tile(file_name, z));
         assert_eq!(None, res.error, "{file_name} {z}");
-        assert_eq!((has_data, !has_data), (res.data.is_some(), res.no_content), "{file_name} {z}");
+        assert_eq!(
+            (has_data, !has_data, !has_data),
+            (res.data.is_some(), res.no_content, res.tile_not_found),
+            "{file_name} {z}"
+        );
     }
 }
 

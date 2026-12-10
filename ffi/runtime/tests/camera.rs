@@ -10,7 +10,6 @@ use mln_engine::camera::{
     AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, NorthOrientation, TransitionEnd, TransitionOutcome,
 };
 use mln_engine::geo::{EdgeInsets, ScreenCoordinate};
-use mln_engine::tile_store::TileLodMode;
 use mln_runtime::{
     CameraFitArea, CameraFitOptions, CameraFitUpdate, ErrorKind, EventMask, TileOptions, ViewportOptions,
 };
@@ -191,17 +190,17 @@ fn viewport_and_tile_options_keep_what_they_leave_out() {
 
     let set = wait(map.set_tile_options(TileOptions {
         prefetch_zoom_delta: Some(2),
-        lod_mode: Some(TileLodMode::Distance),
-        lod_pitch_threshold: Some(50.0),
+        lod_zoom_tolerance: Some(1.5),
         ..TileOptions::default()
     }));
     let tile = map.snapshot().unwrap().tile;
-    assert_eq!((tile.prefetch_zoom_delta, tile.lod_mode), (2, TileLodMode::Distance));
-    // Sending back the threshold that the snapshot reports changes nothing.
-    let again = wait(map.set_tile_options(TileOptions {
-        lod_pitch_threshold: Some(tile.lod_pitch_threshold),
-        ..TileOptions::default()
-    }));
+    assert_eq!((tile.prefetch_zoom_delta, tile.lod_zoom_tolerance), (2, 1.5));
+    // Sending back the tolerance that the snapshot reports changes nothing.
+    let again =
+        wait(map.set_tile_options(TileOptions {
+            lod_zoom_tolerance: Some(tile.lod_zoom_tolerance),
+            ..TileOptions::default()
+        }));
     assert_eq!(set.generation, again.generation);
     wait(map.release());
     wait(runtime.release());

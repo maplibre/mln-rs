@@ -1,7 +1,6 @@
 use mln_builtins::conformance::{assert_checks_pass, custom_layers, foreign_ids, imported_textures, wall_quads};
 use mln_builtins::shaders::{every_program, projection_variants};
 use mln_gfx::gpu::{Gpu as _, GpuError};
-use mln_gfx::shaders::program_parameters::ProgramParameters;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_UNKNOWN};
 
 use crate::{D3d12Gpu, Device};
@@ -55,11 +54,10 @@ fn imported_textures_draw_like_the_backends_own() {
 #[test]
 fn every_program_compiles_for_gpu() {
     let mut gpu = gpu();
-    let parameters = ProgramParameters::new(1.0);
     for program in every_program().filter(|program| program.sources.glsl.is_some()) {
         for &variant in projection_variants(program) {
             for uniforms in [&[][..], program.properties] {
-                let key = program.variant_key(&parameters, uniforms, variant);
+                let key = program.variant_key(uniforms, variant);
                 if let Err(error) = gpu.create_shader(&key) {
                     panic!("{key:?}: {error}");
                 }

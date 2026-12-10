@@ -9,7 +9,6 @@ use std::time::Duration;
 
 use geo_types::Geometry;
 use mln_style::conversion::Convertible;
-use mln_style::crs::MERCATOR;
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::geometry::for_each_point;
@@ -19,15 +18,15 @@ use mln_style::size::Size;
 use mln_style::source::convert_source;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::time::Instant;
-use mln_style::types::{ProjectionDefinition, ProjectionType};
-use mln_style::{Edit, HostTransitionSettings, Layer, Source, Style, StyleLoadError};
+use mln_style::types::ProjectionDefinition;
+use mln_style::{Edit, HostTransitionSettings, Layer, MapProjection, Source, Style, StyleLoadError, StyleRegistry};
 use parking_lot::Mutex;
 
 use crate::camera::transform::{CameraCommandId, CommandEnd, FrameClock, TerrainGround, Transform, TransformEvent};
 use crate::camera::{
     BoundOptions, Camera, CameraDelta, CameraError, CameraFitArea, CameraFitOptions, CameraFitUpdate, CameraLimits,
-    CameraOptions, CameraUpdate, Elevation, LogicalExtent, MapProjection, ProjectionMode, TileOptions, TransformState,
-    ViewProjection, Viewport, ViewportOptions, fit,
+    CameraOptions, CameraUpdate, Elevation, LogicalExtent, TileOptions, TransformState, ViewConverter, ViewProjection,
+    Viewport, ViewportOptions, fit,
 };
 use crate::context::Context;
 use crate::exec::event_queue::{EventQueue, Waker};
@@ -48,7 +47,6 @@ use crate::storage::FileSource;
 use crate::storage::{Loader, ResourceOptions};
 use crate::target::SurfaceOverlay;
 use crate::text::glyph::{FontFace, FontFaces};
-use crate::tile_store::TileLodMode;
 use crate::{
     Registry, RendererEvent, RendererEvents, RenderingStats, StillImageId, UpdateId, UpdateParameters, UpdateReader,
     UpdateSlot, log_target,
@@ -310,11 +308,8 @@ impl Map {
             camera_mutated: false,
             tile: TileSettings {
                 prefetch_zoom_delta: mln_style::constants::DEFAULT_PREFETCH_ZOOM_DELTA,
-                lod_min_radius: 3.0,
-                lod_scale: 1.0,
-                lod_pitch_threshold: 60.0,
+                lod_zoom_tolerance: crate::tile_store::DEFAULT_ZOOM_TOLERANCE,
                 lod_zoom_shift: 0.0,
-                lod_mode: TileLodMode::Default,
             },
             loading: false,
             renderer_fully_loaded: false,
@@ -707,6 +702,11 @@ impl Map {
             // The renderer tells it again of ground that an update in flight
             // already carries.
             RendererEvent::TerrainElevation(elevation) => {
+                if let Some(told) = &elevation
+                    && told.world() != *self.transform.view().world()
+                {
+                    return;
+                }
                 let held = match (&self.elevation, &elevation) {
                     (Some(held), Some(told)) => Arc::ptr_eq(held, told),
                     (held, told) => held.is_none() && told.is_none(),
@@ -895,11 +895,8 @@ impl Map {
             fades: self.idled,
             terrain: self.terrain,
             elevation: self.elevation.clone(),
-            tile_lod_min_radius: self.tile.lod_min_radius,
-            tile_lod_scale: self.tile.lod_scale,
-            tile_lod_pitch_threshold: mln_style::math::deg2rad(self.tile.lod_pitch_threshold),
+            tile_lod_zoom_tolerance: self.tile.lod_zoom_tolerance,
             tile_lod_zoom_shift: self.tile.lod_zoom_shift,
-            tile_lod_mode: self.tile.lod_mode,
             // Crossing to or from plain Mercator re-lays a source's tiles out.
             subdivision_granularity: if self.transform.state().view().is_globe() {
                 self.style.projection().subdivision_granularity()
@@ -927,37 +924,39 @@ impl Map {
         self.on_update();
     }
 
-    /// What the map draws in at the zoom: the style's registered projection,
-    /// in every map mode, or its built-in projection at the zoom, always
-    /// Mercator in tile mode.
+    /// What the map draws in at the zoom: resolves the style's projection
+    /// against its registry, falling back to Mercator for unregistered names
+    /// (and for spherical projections in tile mode).
     fn projection_at(&self, zoom: f64) -> ViewProjection {
-        let world = self.style.world();
-        if world != MERCATOR {
-            return ViewProjection::Registered(world);
-        }
-        if self.mode == MapMode::Tile {
-            return ProjectionDefinition::new(ProjectionType::Mercator).into();
-        }
-        self.style.projection().evaluate(zoom).into()
+        resolve_style_projection(
+            &self.style.projection().evaluate(zoom),
+            self.style.registry(),
+            self.mode == MapMode::Tile,
+        )
     }
 
     /// Gives the transform the style's current projection, which constrains
     /// the target of an animation it starts, and what it draws in. The style
     /// reports each change to its projection, and the map calls this then. A
-    /// registered name that the registry lacks draws Mercator, with a
-    /// warning.
+    /// name that the registry lacks draws Mercator, with a warning.
     fn share_projection_with_transform(&mut self) {
-        if let Some(name) = self.style.projection().registered_name()
+        if let Some(name) = self.style.projection().plain_name()
+            && name != "globe"
             && self.style.registry().projection(name).is_none()
         {
             tracing::warn!(target: log_target::GENERAL, name, "The style's projection isn't registered: the map draws in Mercator");
         }
-        let projection = (self.mode != MapMode::Tile).then(|| Arc::clone(self.style.projection()));
-        self.transform.set_projection_for_zoom(Some(Rc::new(move |zoom: f64| match &projection {
-            Some(projection) => projection.evaluate(zoom),
-            None => ProjectionDefinition::new(ProjectionType::Mercator),
+        let style_projection = Arc::clone(self.style.projection());
+        let registry = Arc::clone(self.style.registry());
+        let tile_mode = self.mode == MapMode::Tile;
+        self.transform.set_projection_for_zoom(Some(Rc::new(move |zoom: f64| {
+            resolve_style_projection(&style_projection.evaluate(zoom), &registry, tile_mode)
         })));
+        let before = self.transform.view().world().clone();
         let projection = self.projection_at(self.transform.view().zoom());
+        if *projection.world() != before {
+            self.elevation = None;
+        }
         self.transform.set_projection(projection);
     }
 
@@ -1458,11 +1457,11 @@ impl Map {
         crate::camera::set_tile_options(self, options);
     }
 
-    /// A standalone [`MapProjection`] for the map's current camera and terrain
+    /// A standalone [`ViewConverter`] for the map's current camera and terrain
     /// ground.
     #[must_use]
-    pub fn projection(&self) -> MapProjection {
-        MapProjection::new(self)
+    pub fn view_converter(&self) -> ViewConverter {
+        ViewConverter::new(self)
     }
 
     pub fn cancel_transitions(&mut self) {
@@ -1787,6 +1786,9 @@ impl Map {
         if viewport.globe_free_bearing != self.transform.is_globe_free_bearing() {
             self.transform.set_globe_free_bearing(viewport.globe_free_bearing);
         }
+        if viewport.camera_projection != self.transform.view().camera_projection() {
+            self.transform.set_camera_projection(viewport.camera_projection);
+        }
         self.on_update();
     }
 
@@ -1830,13 +1832,6 @@ impl Map {
         Ok(())
     }
 
-    // MARK: - Projection mode
-
-    pub fn set_projection_mode(&mut self, options: &ProjectionMode) {
-        self.transform.set_projection_mode(options);
-        self.on_update();
-    }
-
     // MARK: - Transitions
 
     /// Sets how the style's transitions run. The settings are the map's: a
@@ -1875,7 +1870,7 @@ impl Map {
     /// where its ground draws.
     #[must_use]
     pub fn pixel_for_lat_lng(&self, lat_lng: &LatLng) -> ScreenCoordinate {
-        crate::camera::map_projection::pixel_for_lat_lng(self.transform.view(), self.ground().as_deref(), lat_lng)
+        crate::camera::view_converter::pixel_for_lat_lng(self.transform.view(), self.ground().as_deref(), lat_lng)
     }
 
     /// The location that `pixel` shows on the ground the map draws: over
@@ -1888,7 +1883,7 @@ impl Map {
     /// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for a NaN or
     /// infinite pixel.
     pub fn lat_lng_for_pixel(&self, pixel: &ScreenCoordinate, wrap_mode: WrapMode) -> Result<LatLng, Error> {
-        crate::camera::map_projection::lat_lng_for_pixel(
+        crate::camera::view_converter::lat_lng_for_pixel(
             self.transform.view(),
             self.ground().as_deref(),
             pixel,
@@ -1914,7 +1909,7 @@ impl Map {
         let view = self.transform.view();
         screen_coords
             .iter()
-            .map(|pixel| crate::camera::map_projection::lat_lng_for_pixel(view, ground.as_deref(), pixel, wrap_mode))
+            .map(|pixel| crate::camera::view_converter::lat_lng_for_pixel(view, ground.as_deref(), pixel, wrap_mode))
             .collect()
     }
 
@@ -2109,4 +2104,21 @@ fn merged_limits(current: &CameraLimits, options: &BoundOptions) -> CameraLimits
         min_pitch: options.min_pitch.map_or(current.min_pitch, mln_style::math::deg2rad),
         max_pitch: options.max_pitch.map_or(current.max_pitch, mln_style::math::deg2rad),
     }
+}
+
+/// Resolves an evaluated style `definition` against `registry`, falling back
+/// to Mercator when a name isn't registered or when `tile_mode` asks for a
+/// spherical projection.
+fn resolve_style_projection(
+    definition: &ProjectionDefinition,
+    registry: &StyleRegistry,
+    tile_mode: bool,
+) -> ViewProjection {
+    let lookup = |name: &str| registry.projection(name).cloned().unwrap_or_else(MapProjection::mercator);
+    let from = lookup(definition.from.as_str());
+    let to = lookup(definition.to.as_str());
+    if tile_mode && (from.is_spherical() || to.is_spherical()) {
+        return ViewProjection::mercator();
+    }
+    ViewProjection::between(from, to, definition.transition).unwrap_or_else(|_| ViewProjection::mercator())
 }

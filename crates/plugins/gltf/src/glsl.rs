@@ -87,11 +87,11 @@ void main() {
     highp float base_elev = altitude_m;
 #endif
 
-    highp vec4 tile_scale = MLN_ELEM(drawableVector).tile_scale;
-    highp float mercator_y = tile_scale.x + anchor.y * tile_scale.y;
-    highp float exp_y = exp(GLTF_PI * (1.0 - 2.0 * mercator_y));
-    highp float cos_lat = max((2.0 * exp_y) / (exp_y * exp_y + 1.0), 1e-6);
-    highp float tile_units_per_meter = tile_scale.z / cos_lat;
+    // What a meter east and a meter north span in tile units at the anchor,
+    // and what a meter of height spans in the frame's projection matrix.
+    highp vec2 frame_east = a_ground_frame.xy;
+    highp vec2 frame_north = a_ground_frame.zw;
+    highp float ground_up = max(MLN_ELEM(drawableVector).interp_b.w, 1e-12);
 
 #ifdef PROJECTION_GLOBE
     highp vec3 anchor_offset = projectToSphere(anchor + MLN_PROJECTION.translate, anchor);
@@ -113,26 +113,35 @@ void main() {
     highp vec3 light_dir = props.light_dir.xyz;
 #endif
 
+    highp float h_rad = heading_deg * (GLTF_PI / 180.0);
+    highp float p_rad = pitch_deg * (GLTF_PI / 180.0);
+    highp float r_rad = roll_deg * (GLTF_PI / 180.0);
+
     highp float meters_per_unit = scale_val;
     if (props.scale_mode != 0) {
         highp float persp = max(anchor_clip.w, 1e-4) / max(paintParams.camera_to_center_distance, 1e-4);
-        highp float flat_m_per_px = tile_scale.w / tile_units_per_meter;
+        highp float flat_m_per_px = MLN_ELEM(drawableVector).pixels_to_tile_units / ground_up;
 #ifdef PROJECTION_GLOBE
         highp float globe_m_per_px = MLN_ELEM(drawableVector).interp_b.z * GLTF_GLOBE_RADIUS;
         meters_per_unit = scale_val * mix(flat_m_per_px, globe_m_per_px, MLN_PROJECTION.projection_transition) * persp;
 #else
         meters_per_unit = scale_val * flat_m_per_px * persp;
 #endif
+        // Project the geographic heading through the ground frame so a rigid
+        // viewport-sized model points along the same map direction as a
+        // meter-sized one without stretching its shape.
+        highp float sh = sin(h_rad);
+        highp float ch = cos(h_rad);
+        highp vec2 fwd_dir = normalize(frame_east * sh + frame_north * ch);
+        highp vec2 right_dir = vec2(-fwd_dir.y, fwd_dir.x);
+        frame_north = (ch * fwd_dir - sh * right_dir) * ground_up;
+        frame_east = (sh * fwd_dir + ch * right_dir) * ground_up;
     }
 
-    highp float h_rad = heading_deg * (GLTF_PI / 180.0);
-    highp float p_rad = pitch_deg * (GLTF_PI / 180.0);
-    highp float r_rad = roll_deg * (GLTF_PI / 180.0);
+    highp vec3 enu_m = gltf_rotate_to_enu(a_pos_u.xyz, h_rad, p_rad, r_rad) * meters_per_unit;
+    highp vec3 normal_enu = gltf_rotate_to_enu(a_normal_v.xyz, h_rad, p_rad, r_rad);
 
-    highp vec3 enu_m = gltf_rotate_to_enu(a_pos, h_rad, p_rad, r_rad) * meters_per_unit;
-    highp vec3 normal_enu = gltf_rotate_to_enu(a_normal, h_rad, p_rad, r_rad);
-
-    highp vec2 tile_pos = anchor + vec2(enu_m.x * tile_units_per_meter, -enu_m.y * tile_units_per_meter);
+    highp vec2 tile_pos = anchor + frame_east * enu_m.x + frame_north * enu_m.y;
     highp float elev_m = base_elev + enu_m.z;
 
 #ifdef PROJECTION_GLOBE
@@ -148,8 +157,23 @@ void main() {
     gl_Position = MLN_PROJECTION.matrix * vec4(tile_pos, elev_m, 1.0);
 #endif
 
-    v_normal_esu = vec3(normal_enu.x, -normal_enu.y, normal_enu.z);
-    v_uv = a_texcoord;
+    // Normals turn by the frame's inverse transpose, scaled by `ground_up` so
+    // the varying stays O(1) across zooms and projection extents.
+    highp vec2 e = frame_east / ground_up;
+    highp vec2 n = frame_north / ground_up;
+    highp float frame_det = e.x * n.y - e.y * n.x;
+    highp vec2 normal_tile = vec2(
+        n.y * normal_enu.x - e.y * normal_enu.y,
+        e.x * normal_enu.y - n.x * normal_enu.x
+    ) / frame_det;
+    highp vec3 flat_normal = vec3(normal_tile, normal_enu.z);
+#ifdef PROJECTION_GLOBE
+    highp vec3 globe_normal = vec3(normal_enu.x, -normal_enu.y, normal_enu.z);
+    v_normal_esu = mix(normalize(flat_normal), globe_normal, MLN_PROJECTION.projection_transition);
+#else
+    v_normal_esu = flat_normal;
+#endif
+    v_uv = vec2(a_pos_u.w, a_normal_v.w);
     highp vec3 tint_srgb = tint_premul.a > 0.0 ? clamp(tint_premul.rgb / tint_premul.a, vec3(0.0), vec3(1.0)) : vec3(1.0);
     highp vec3 tint_lin = gltf_srgb_to_linear(tint_srgb);
     v_color_lin = vec4(a_vertex_color.rgb * tint_lin, a_vertex_color.a * tint_premul.a);

@@ -66,8 +66,112 @@ pub fn builder(name: impl Into<String>) -> std::thread::Builder {
     std::thread::Builder::new().name(name.into()).stack_size(STACK_SIZE)
 }
 
-/// Starts a library thread named `name`, with a `STACK_SIZE` stack, that
-/// runs `work`.
+/// How soon the operating system runs a thread that is ready to run.
+///
+/// Every thread that mln-rs starts sets its own. On Android and Linux a
+/// thread starts with the nice value of the thread that started it, so one
+/// started from a display thread would otherwise keep the display's
+/// priority, and one that a host starts from its UI thread would take the
+/// UI's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Priority {
+    /// An app's default: nice 0 on Android and Linux, the default
+    /// quality-of-service class on Apple's platforms, and
+    /// `THREAD_PRIORITY_NORMAL` on Windows.
+    #[default]
+    Normal,
+    /// The priority of the threads that make a display's frames, ahead of
+    /// normal threads and on the fast cores of a processor that has slow
+    /// ones: nice -8 on Android (-4 if that's denied), nice -4 on Linux
+    /// where the process may raise its priority, the user-interactive
+    /// quality-of-service class on Apple's platforms, and
+    /// `THREAD_PRIORITY_ABOVE_NORMAL` on Windows.
+    Display,
+}
+
+/// Sets the current thread's priority as far as the operating system lets
+/// it, and leaves it as it is where it doesn't. Other systems, and the
+/// browser, keep their default.
+pub(crate) fn set_current_priority(priority: Priority) {
+    os::set_current_priority(priority);
+}
+
+// Linux's nice value is a thread's own: `PRIO_PROCESS` with id 0 is the
+// calling thread.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[expect(unsafe_code, reason = "setpriority is the FFI here")]
+mod os {
+    use super::Priority;
+
+    /// The nice values to try for a display thread, most urgent first:
+    /// Android's `ANDROID_PRIORITY_URGENT_DISPLAY` and
+    /// `ANDROID_PRIORITY_DISPLAY`.
+    #[cfg(target_os = "android")]
+    const DISPLAY: &[libc::c_int] = &[-8, -4];
+    /// Unprivileged desktops usually deny any nice below 0.
+    #[cfg(not(target_os = "android"))]
+    const DISPLAY: &[libc::c_int] = &[-4];
+
+    pub(super) fn set_current_priority(priority: Priority) {
+        let nices = match priority {
+            Priority::Normal => &[0],
+            Priority::Display => DISPLAY,
+        };
+        for &nice in nices {
+            // SAFETY: sets the calling thread's own nice value.
+            if unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, nice) } == 0 {
+                return;
+            }
+        }
+    }
+}
+
+#[cfg(target_vendor = "apple")]
+#[expect(unsafe_code, reason = "pthread's quality-of-service classes are the FFI here")]
+mod os {
+    use libc::qos_class_t::{QOS_CLASS_DEFAULT, QOS_CLASS_USER_INTERACTIVE};
+
+    use super::Priority;
+
+    pub(super) fn set_current_priority(priority: Priority) {
+        let class = match priority {
+            Priority::Normal => QOS_CLASS_DEFAULT,
+            Priority::Display => QOS_CLASS_USER_INTERACTIVE,
+        };
+        // SAFETY: sets the calling thread's own class.
+        let _ = unsafe { libc::pthread_set_qos_class_self_np(class, 0) };
+    }
+}
+
+#[cfg(windows)]
+#[expect(unsafe_code, reason = "the Win32 thread priorities are the FFI here")]
+mod os {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_NORMAL,
+    };
+
+    use super::Priority;
+
+    pub(super) fn set_current_priority(priority: Priority) {
+        let level = match priority {
+            Priority::Normal => THREAD_PRIORITY_NORMAL,
+            Priority::Display => THREAD_PRIORITY_ABOVE_NORMAL,
+        };
+        // SAFETY: the pseudo-handle names the calling thread and needs no
+        // closing.
+        let _ = unsafe { SetThreadPriority(GetCurrentThread(), level) };
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple", windows)))]
+mod os {
+    use super::Priority;
+
+    pub(super) fn set_current_priority(_: Priority) {}
+}
+
+/// Starts a library thread named `name`, with a `STACK_SIZE` stack and
+/// [`Priority::Normal`], that runs `work`.
 ///
 /// # Errors
 ///
@@ -76,9 +180,25 @@ pub fn spawn<T: Send + 'static>(
     name: impl Into<String>,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> std::io::Result<JoinHandle<T>> {
+    spawn_with_priority(name, Priority::Normal, work)
+}
+
+/// Starts a library thread named `name`, with a `STACK_SIZE` stack and
+/// `priority`, that runs `work`.
+///
+/// # Errors
+///
+/// Fails when the operating system can't start the thread. A priority that
+/// the operating system denies leaves the thread the one it started with.
+pub fn spawn_with_priority<T: Send + 'static>(
+    name: impl Into<String>,
+    priority: Priority,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> std::io::Result<JoinHandle<T>> {
     builder(name).spawn(move || {
         #[cfg(windows)]
         precommit_windows_stack(WINDOWS_INITIAL_STACK_COMMIT / WINDOWS_STACK_PROBE_STEP);
+        set_current_priority(priority);
         LIBRARY.with(|library| library.set(true));
         work()
     })
@@ -183,6 +303,68 @@ mod tests {
         joined.send(Joined::new(thread)).unwrap();
         // The thread ends, and nothing waits for it.
         drop(joined);
+    }
+
+    /// The priorities of a display thread and of a normal thread that it
+    /// starts, each as the thread reads its own, on the platforms whose
+    /// priorities a test below reads.
+    #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android", windows))]
+    fn display_then_normal<P: Send + 'static>(read: fn() -> P) -> (P, P) {
+        spawn_with_priority("display", Priority::Display, move || {
+            let normal = spawn("normal", read).unwrap().join().unwrap();
+            (read(), normal)
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+    }
+
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    #[expect(unsafe_code, reason = "pthread's quality-of-service classes are the FFI here")]
+    fn a_normal_thread_started_by_a_display_thread_has_the_default_class() {
+        use libc::qos_class_t::{QOS_CLASS_DEFAULT, QOS_CLASS_UNSPECIFIED, QOS_CLASS_USER_INTERACTIVE};
+        fn class() -> libc::qos_class_t {
+            let mut class = QOS_CLASS_UNSPECIFIED;
+            let mut relative = 0;
+            // SAFETY: reads the calling thread's own class into locals.
+            unsafe { libc::pthread_get_qos_class_np(libc::pthread_self(), &raw mut class, &raw mut relative) };
+            class
+        }
+        let (display, normal) = display_then_normal(class);
+        assert!(matches!(display, QOS_CLASS_USER_INTERACTIVE));
+        assert!(matches!(normal, QOS_CLASS_DEFAULT));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    #[expect(unsafe_code, reason = "getpriority is the FFI here")]
+    fn a_normal_thread_started_by_a_display_thread_drops_its_nice_value() {
+        fn nice() -> libc::c_int {
+            // SAFETY: reads the calling thread's own nice value.
+            unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) }
+        }
+        let (display, normal) = display_then_normal(nice);
+        // Unprivileged Linux denies a display thread its nice value, and
+        // then neither thread drops below the test's.
+        assert!(display <= 0);
+        assert!(normal >= 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[expect(unsafe_code, reason = "the Win32 thread priorities are the FFI here")]
+    fn a_normal_thread_started_by_a_display_thread_has_the_normal_priority() {
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentThread, GetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_NORMAL,
+        };
+        fn level() -> i32 {
+            // SAFETY: the pseudo-handle names the calling thread.
+            unsafe { GetThreadPriority(GetCurrentThread()) }
+        }
+        let (display, normal) = display_then_normal(level);
+        assert_eq!(display, THREAD_PRIORITY_ABOVE_NORMAL);
+        assert_eq!(normal, THREAD_PRIORITY_NORMAL);
     }
 
     #[test]

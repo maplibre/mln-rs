@@ -11,7 +11,7 @@ use mln_engine::camera::{CameraOptions, CameraUpdate};
 use mln_engine::geo::EdgeInsets;
 use mln_engine::map::MapMode;
 use mln_runtime::{
-    AcquiredFrame, AttachOptions, ClipDepthRange, Device, FrameDisposition, FrameProjection, FrameResult, Map,
+    AcquiredFrame, AttachOptions, ClipDepthRange, Device, FrameDisposition, FrameResult, FrameTransform, Map,
     MapOptions, RenderTarget, Runtime, SyncKind, SyncKinds,
 };
 use mln_style::geo::LatLng;
@@ -111,7 +111,7 @@ fn transform(matrix: &DMat4, point: [f64; 4]) -> [f64; 4] {
 }
 
 /// The depth that `projection` gives `point`, under the default depth range.
-fn depth_of(projection: &FrameProjection, point: Point) -> f64 {
+fn depth_of(projection: &FrameTransform, point: Point) -> f64 {
     let clip = transform(&projection.matrix, [point[0], point[1], point[2], 1.0]);
     let z = clip[2] / clip[3];
     match projection.clip_depth_range {
@@ -122,7 +122,7 @@ fn depth_of(projection: &FrameProjection, point: Point) -> f64 {
 
 /// Where the view ray through the center of pixel `(x, y)`, from the top
 /// left, meets the plane of altitude `z`.
-fn ray_at(projection: &FrameProjection, x: u32, y: u32, z: f64) -> Point {
+fn ray_at(projection: &FrameTransform, x: u32, y: u32, z: f64) -> Point {
     let inverse = projection.matrix.try_inverse().unwrap();
     let ndc_x = (f64::from(x) + 0.5) / f64::from(SIZE.width) * 2.0 - 1.0;
     let ndc_y = 1.0 - (f64::from(y) + 0.5) / f64::from(SIZE.height) * 2.0;
@@ -144,7 +144,7 @@ fn ray_at(projection: &FrameProjection, x: u32, y: u32, z: f64) -> Point {
 /// and a 2D layer's where it meets the ground east of the wall. Over terrain
 /// level at `terrain` meters, the extrusion stands on it, and the ground
 /// east of the wall has the depth that `projection` gives it.
-fn check_depth(backend: &str, projection: &FrameProjection, terrain: Option<f64>, depth_at: impl Fn(u32, u32) -> f64) {
+fn check_depth(backend: &str, projection: &FrameTransform, terrain: Option<f64>, depth_at: impl Fn(u32, u32) -> f64) {
     assert!(!projection.globe);
     assert!(projection.far_depth > 0.99 && projection.far_depth < 1.0, "{backend}: {projection:?}");
     let wall = (WALL + 180.0) / 360.0;
@@ -193,7 +193,7 @@ fn check_frame_depth(
     let map = map_of(&runtime, terrain.is_some());
     let session = attach(&map, target);
     let (frame, result) = loaded_frame(&session);
-    let projection = result.projection.expect("a rendered frame has its projection");
+    let projection = result.transform.expect("a rendered frame has its transform");
     assert_eq!(clip, projection.clip_depth_range, "{target_name}");
     let depth = read(&frame);
     check_depth(target_name, &projection, terrain, |x, y| depth[(y * SIZE.width + x) as usize]);

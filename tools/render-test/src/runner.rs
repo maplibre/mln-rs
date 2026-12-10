@@ -183,7 +183,7 @@ impl Runner {
         let text = std::fs::read_to_string(&file).map_err(|e| format!("Failed to read {}: {e}", file.display()))?;
         let mut style: serde_json::Value =
             serde_json::from_str(&text).map_err(|e| format!("Failed to parse {}: {e}", file.display()))?;
-        let options = parse_options(&style)?;
+        let options = TestOptions { level_of_detail: test.level_of_detail, ..parse_options(&style)? };
         let text = if options.tile_boundaries || options.collision_boxes {
             crate::overlays::add(&mut style, options.tile_boundaries, options.collision_boxes);
             style.to_string()

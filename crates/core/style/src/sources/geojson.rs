@@ -173,22 +173,17 @@ impl StyleSourceType for GeoJsonSourceType {
         crate::conversion::source::convert_geojson_source(value, functions, error)
     }
 
-    /// Writes every option, and as `data` the source's URL or the GeoJSON
-    /// its style JSON gave. Data set on the source later, which the source
-    /// doesn't keep as GeoJSON, becomes an empty feature collection, so the
-    /// object stays a source that the style spec accepts.
+    /// Writes every option, and as `data` the source's URL. A source without
+    /// a URL has no `data`, whether its GeoJSON came from its style JSON or
+    /// the API, so that reading a source never copies its GeoJSON; adding
+    /// the object back makes an empty source.
     fn serialize(source: &GeoJsonSourceOptions, out: &mut JsonObject) {
         let mut put = |name: &str, value: serde_json::Value| {
             out.insert(name.to_owned(), value);
         };
-        let inline = source.inline.as_deref().and_then(|inline| inline.as_ref().ok());
-        let data = match &source.url {
-            Some(url) => url.as_str().into(),
-            None => inline
-                .and_then(|geojson| serde_json::to_value(geojson).ok())
-                .unwrap_or_else(|| serde_json::json!({"type": "FeatureCollection", "features": []})),
-        };
-        put("data", data);
+        if let Some(url) = &source.url {
+            put("data", url.as_str().into());
+        }
         let options = &source.options;
         put("minzoom", options.minzoom.into());
         put("maxzoom", options.maxzoom.into());

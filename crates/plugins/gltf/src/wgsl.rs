@@ -114,10 +114,11 @@ fn main(in: VertexInput) -> VertexOutput {
     let base_elev = altitude_m;
 #endif
 
-    let mercator_y = drawable.tile_scale.x + anchor.y * drawable.tile_scale.y;
-    let exp_y = exp(GLTF_PI * (1.0 - 2.0 * mercator_y));
-    let cos_lat = max((2.0 * exp_y) / (exp_y * exp_y + 1.0), 1e-6);
-    let tile_units_per_meter = drawable.tile_scale.z / cos_lat;
+    // What a meter east and a meter north span in tile units at the anchor,
+    // and what a meter of height spans in the frame's projection matrix.
+    var frame_east = in.ground_frame.xy;
+    var frame_north = in.ground_frame.zw;
+    let ground_up = max(drawable.interp_b.w, 1e-12);
 
 #ifdef PROJECTION_GLOBE
     let anchor_offset = projectToSphere(anchor + projection.translate, anchor, projection);
@@ -136,26 +137,35 @@ fn main(in: VertexInput) -> VertexOutput {
     let light_dir = props.light_dir.xyz;
 #endif
 
+    let h_rad = heading_deg * (GLTF_PI / 180.0);
+    let p_rad = pitch_deg * (GLTF_PI / 180.0);
+    let r_rad = roll_deg * (GLTF_PI / 180.0);
+
     var meters_per_unit = scale_val;
     if (props.scale_mode != 0) {
         let persp = max(anchor_clip.w, 1e-4) / max(paintParams.camera_to_center_distance, 1e-4);
-        let flat_m_per_px = drawable.tile_scale.w / tile_units_per_meter;
+        let flat_m_per_px = drawable.pixels_to_tile_units / ground_up;
 #ifdef PROJECTION_GLOBE
         let globe_m_per_px = drawable.interp_b.z * GLTF_GLOBE_RADIUS;
         meters_per_unit = scale_val * mix(flat_m_per_px, globe_m_per_px, projection.projection_transition) * persp;
 #else
         meters_per_unit = scale_val * flat_m_per_px * persp;
 #endif
+        // Project the geographic heading through the ground frame so a rigid
+        // viewport-sized model points along the same map direction as a
+        // meter-sized one without stretching its shape.
+        let sh = sin(h_rad);
+        let ch = cos(h_rad);
+        let fwd_dir = normalize(frame_east * sh + frame_north * ch);
+        let right_dir = vec2<f32>(-fwd_dir.y, fwd_dir.x);
+        frame_north = (ch * fwd_dir - sh * right_dir) * ground_up;
+        frame_east = (sh * fwd_dir + ch * right_dir) * ground_up;
     }
 
-    let h_rad = heading_deg * (GLTF_PI / 180.0);
-    let p_rad = pitch_deg * (GLTF_PI / 180.0);
-    let r_rad = roll_deg * (GLTF_PI / 180.0);
+    let enu_m = gltf_rotate_to_enu(in.pos_u.xyz, h_rad, p_rad, r_rad) * meters_per_unit;
+    let normal_enu = gltf_rotate_to_enu(in.normal_v.xyz, h_rad, p_rad, r_rad);
 
-    let enu_m = gltf_rotate_to_enu(in.pos, h_rad, p_rad, r_rad) * meters_per_unit;
-    let normal_enu = gltf_rotate_to_enu(in.normal, h_rad, p_rad, r_rad);
-
-    let tile_pos = anchor + vec2<f32>(enu_m.x * tile_units_per_meter, -enu_m.y * tile_units_per_meter);
+    let tile_pos = anchor + frame_east * enu_m.x + frame_north * enu_m.y;
     let elev_m = base_elev + enu_m.z;
 
 #ifdef PROJECTION_GLOBE
@@ -171,9 +181,23 @@ fn main(in: VertexInput) -> VertexOutput {
     out.position = projection.matrix * vec4<f32>(tile_pos, elev_m, 1.0);
 #endif
 
-    // Convert ENU normal to (East, South, Up) matching `light_dir`.
-    out.normal_esu = vec3<f32>(normal_enu.x, -normal_enu.y, normal_enu.z);
-    out.uv = in.texcoord;
+    // Normals turn by the frame's inverse transpose, scaled by `ground_up` so
+    // the varying stays O(1) across zooms and projection extents.
+    let e = frame_east / ground_up;
+    let n = frame_north / ground_up;
+    let frame_det = e.x * n.y - e.y * n.x;
+    let normal_tile = vec2<f32>(
+        n.y * normal_enu.x - e.y * normal_enu.y,
+        e.x * normal_enu.y - n.x * normal_enu.x,
+    ) / frame_det;
+    let flat_normal = vec3<f32>(normal_tile, normal_enu.z);
+#ifdef PROJECTION_GLOBE
+    let globe_normal = vec3<f32>(normal_enu.x, -normal_enu.y, normal_enu.z);
+    out.normal_esu = mix(normalize(flat_normal), globe_normal, projection.projection_transition);
+#else
+    out.normal_esu = flat_normal;
+#endif
+    out.uv = vec2<f32>(in.pos_u.w, in.normal_v.w);
     let tint_srgb = select(vec3<f32>(1.0), clamp(tint_premul.rgb / tint_premul.a, vec3<f32>(0.0), vec3<f32>(1.0)), tint_premul.a > 0.0);
     let tint_lin = gltf_srgb_to_linear(tint_srgb);
     out.color_lin = vec4<f32>(in.vertex_color.rgb * tint_lin, in.vertex_color.a * tint_premul.a);

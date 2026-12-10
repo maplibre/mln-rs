@@ -1,7 +1,7 @@
 //! Frame demands and the results that they finish with.
 
 use crate::RenderMode;
-use crate::camera::{FrameProjection, MapView};
+use crate::camera::{FrameTransform, MapView};
 
 /// When a demand draws a frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -81,7 +81,7 @@ pub struct FrameResult {
     /// Whether everything that a rendered frame shows had loaded.
     pub mode: RenderMode,
     /// Where a rendered frame drew the map, and the depth that it wrote.
-    pub projection: Option<FrameProjection>,
+    pub transform: Option<FrameTransform>,
 }
 
 impl FrameResult {
@@ -97,7 +97,7 @@ impl FrameResult {
             needs_repaint: false,
             view: None,
             mode: RenderMode::Partial,
-            projection: None,
+            transform: None,
         }
     }
 }

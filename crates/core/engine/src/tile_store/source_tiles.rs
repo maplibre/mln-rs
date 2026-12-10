@@ -35,6 +35,7 @@ use crate::source::{Cover, MapSettings};
 use crate::tile::tile_range::TileRange;
 use crate::tile::{OverscaledTileID, UnwrappedTileID};
 use crate::tile_store::contents::{Contents, RenderedFeatureQuery};
+use crate::tile_store::dem;
 use crate::tile_store::store::{SourceInfo, StoreContext};
 use crate::tile_store::tile::{Tile, TileLoadOrder, TileNecessity};
 use crate::tile_store::tile_cover::{
@@ -44,7 +45,6 @@ use crate::tile_store::tile_mut::{CopyStart, TileMut, retire};
 use crate::tile_store::tile_parameters::TileParameters;
 use crate::tile_store::update_renderables::{PrefetchedTile, RenderablesContext, update_renderables};
 use crate::tile_store::update_tile_masks::update_tile_masks;
-use crate::tile_store::{TileLodMode, dem};
 use crate::worker::job::SourceStyle;
 
 /// How many times the tiles in view the cache keeps, at least.
@@ -175,12 +175,23 @@ pub(crate) struct SourceTiles {
     cache_clock: u64,
     cache_size: usize,
     rendered: VecMap<UnwrappedTileID, Rendered>,
+    /// Ideal regions whose search for a stand-in stopped without finding one,
+    /// sorted by id, so coarser ancestors standing in for neighbors don't
+    /// paint over them.
+    occluders: Vec<UnwrappedTileID>,
+    /// The subset of `occluders` that overlap a rendered ancestor of a
+    /// geometry source, so clipped layers stencil them out.
+    clip_occluders: Vec<UnwrappedTileID>,
     /// The raster or raster-dem tiles the last frame drew masked, in order,
     /// whose quads go when they stop drawing, and the list before it, whose
     /// memory the next frame's takes.
     masked: Vec<OverscaledTileID>,
     masked_before: Vec<OverscaledTileID>,
     prev_lng: f32,
+    /// Whether the last cover update was on the full globe
+    /// (`projection_transition >= 1.0`), where every tile lives at wrap 0 and
+    /// DEM border neighbors across the antimeridian also live at wrap 0.
+    full_globe: bool,
     cache_enabled: bool,
     last_subdivision_granularity: SubdivisionGranularitySetting,
     /// The highest `symbol-height-offset` seen since the tiles were last
@@ -295,12 +306,6 @@ struct CoverContext<'s, 'a, 'p> {
 }
 
 impl CoverContext<'_, '_, '_> {
-    /// Whether a tile lookup that misses looks under the neighbouring wraps:
-    /// on the full globe only, as a flat map places a tile by its wrap.
-    fn finds_tiles_across_wraps(&self) -> bool {
-        self.update.parameters.view.projection_transition() >= 1.0
-    }
-
     fn tile(&self, key: &OverscaledTileID) -> Option<&Tile> {
         self.source.tile(key)
     }
@@ -370,34 +375,27 @@ impl CoverContext<'_, '_, '_> {
     }
 
     /// The nearest tile above `id` that the update renders, past those that
-    /// fade out, with its fade, if it has one.
+    /// fade out, with its fade, if it has one; `None` if an uncovered ideal
+    /// region sits between them.
     fn rendered_above(&self, id: &UnwrappedTileID) -> Option<(OverscaledTileID, TileFade)> {
-        let entry = (0..id.canonical.z)
-            .rev()
-            .map(|z| UnwrappedTileID::with_wrap(id.wrap, id.canonical.scaled_to(z)))
-            .filter_map(|above| self.source.rendered.get(&above))
-            .find(|entry| entry.fade.is_none_or(|fade| fade.fade_in))?;
-        Some((entry.key, entry.fade?))
+        for z in (0..id.canonical.z).rev() {
+            let above = UnwrappedTileID::with_wrap(id.wrap, id.canonical.scaled_to(z));
+            if self.source.occluders.binary_search(&above).is_ok() {
+                return None;
+            }
+            if let Some(entry) = self.source.rendered.get(&above)
+                && entry.fade.is_none_or(|fade| fade.fade_in)
+            {
+                return Some((entry.key, entry.fade?));
+            }
+        }
+        None
     }
 }
 
 impl RenderablesContext for CoverContext<'_, '_, '_> {
     fn existing_tile(&mut self, id: &OverscaledTileID) -> Option<OverscaledTileID> {
-        if self.in_cover(id) {
-            return Some(*id);
-        }
-        // On the globe every wrap of a tile is the same piece of the sphere,
-        // and the cover gives the tiles either side of the antimeridian
-        // different wraps: a tile there finds its parent under the wrap of
-        // the tiles on the other side. The cover's wraps are at most two
-        // apart.
-        if self.finds_tiles_across_wraps() {
-            return [-1, 1, -2, 2]
-                .into_iter()
-                .map(|delta| id.unwrap_to(id.wrap.wrapping_add(delta)))
-                .find(|other| self.in_cover(other));
-        }
-        None
+        self.in_cover(id).then_some(*id)
     }
 
     fn create_tile(&mut self, id: &OverscaledTileID) -> Option<OverscaledTileID> {
@@ -474,8 +472,6 @@ impl RenderablesContext for CoverContext<'_, '_, '_> {
         if !self.render {
             return;
         }
-        // A globe tile found under another wrap is drawn once, under its own.
-        let id = if self.finds_tiles_across_wraps() { &key.to_unwrapped() } else { id };
         debug_assert!(self.tile(key).is_some_and(Tile::is_renderable));
         if self.source.rendered.contains_key(id) {
             return;
@@ -491,6 +487,13 @@ impl RenderablesContext for CoverContext<'_, '_, '_> {
         // A fade in keeps the image it started from.
         let fade = previous.and_then(|previous| previous.fade).filter(|fade| fade.fade_in);
         self.source.rendered.insert(*id, Rendered { fade, ..Rendered::ideal(*key) });
+    }
+
+    fn occlude_tile(&mut self, id: &UnwrappedTileID) {
+        if !self.render {
+            return;
+        }
+        self.source.occluders.push(*id);
     }
 
     fn prefetched_tiles(&self) -> Vec<PrefetchedTile> {
@@ -513,6 +516,11 @@ impl RenderablesContext for CoverContext<'_, '_, '_> {
     fn is_loaded(&self, key: &OverscaledTileID) -> bool {
         self.tile(key).is_some_and(Tile::is_settled)
     }
+
+    fn lowest_stand_in(&self, key: &OverscaledTileID) -> Option<u8> {
+        let tile = self.tile(key)?;
+        tile.load.lowest_stand_in
+    }
 }
 
 impl SourceTiles {
@@ -523,9 +531,12 @@ impl SourceTiles {
             cache_clock: 0,
             cache_size: 0,
             rendered: VecMap::default(),
+            occluders: Vec::new(),
+            clip_occluders: Vec::new(),
             masked: Vec::new(),
             masked_before: Vec::new(),
             prev_lng: 0.0,
+            full_globe: false,
             cache_enabled: true,
             last_subdivision_granularity: SubdivisionGranularitySetting::none(),
             max_content_elevation: 0.0,
@@ -753,6 +764,7 @@ impl SourceTiles {
             return;
         };
         for (offset, neighbor) in dem::neighbors(id) {
+            let neighbor = if self.full_globe { neighbor.unwrap_to(0) } else { neighbor };
             if let Some(border) = self.tiles.get_mut(&neighbor).and_then(|slot| slot.tile.shown.as_mut()) {
                 dem::backfill_pair(&mut shown.contents, &mut border.contents, offset);
             }
@@ -777,6 +789,7 @@ impl SourceTiles {
         let subdivision_granularity = parameters.subdivision_granularity;
         let relayout = update.needs_relayout || subdivision_granularity != self.last_subdivision_granularity;
         self.last_subdivision_granularity = subdivision_granularity;
+        self.full_globe = parameters.view.projection_transition() >= 1.0;
         self.info.synchronous = update.cover.synchronous;
 
         if relayout {
@@ -810,7 +823,11 @@ impl SourceTiles {
         self.cache_release_loading(ctx, |_| true);
 
         if parameters.view.is_globe() {
-            self.move_tiles_to_wanted_wraps(&desired.ideal, &desired.pan, ctx);
+            if parameters.view.projection_transition() >= 1.0 {
+                self.normalize_globe_wraps(ctx);
+            } else {
+                self.move_tiles_to_wanted_wraps(&desired.ideal, &desired.pan, ctx);
+            }
         }
 
         let mut scratch = std::mem::take(&mut self.scratch);
@@ -839,6 +856,8 @@ impl SourceTiles {
         // So are the tiles that went on loading in the cache.
         self.cache_release_loading(ctx, |_| false);
         self.rendered.clear();
+        self.occluders.clear();
+        self.clip_occluders.clear();
         #[cfg(feature = "bench")]
         self.ideal.clear();
         if self.info.kind != SourceKind::Geometry {
@@ -872,10 +891,7 @@ impl SourceTiles {
 
         let tile_cover_parameters = TileCoverParameters {
             view: parameters.view.clone(),
-            tile_lod_min_radius: parameters.tile_lod_min_radius,
-            tile_lod_scale: parameters.tile_lod_scale,
-            tile_lod_pitch_threshold: parameters.tile_lod_pitch_threshold,
-            tile_lod_mode: parameters.tile_lod_mode,
+            zoom_tolerance: parameters.tile_lod_zoom_tolerance,
             requested_zoom: Some(zoom + (constants::TILE_SIZE_D / f64::from(tile_size)).log2()),
             round_zoom: info.round_zoom,
             max_content_elevation: f64::from(self.update_max_content_elevation(update.layers)),
@@ -884,23 +900,22 @@ impl SourceTiles {
             content_overflows: self.info.kind == SourceKind::Geometry && parameters.mode != MapMode::Tile,
         };
 
-        // While terrain draws, every source covers the view as the terrain
-        // does, with the tiles under raised ground, and only a source that
-        // cuts overscaled tiles loads them at a deeper zoom.
-        let cover = |parameters: &TileCoverParameters, z: u8, overscaled_z: Option<u8>| match update.parameters.terrain
-        {
-            Some(terrain) => {
-                terrain_tile_cover(parameters, z, zoom_range, overscaled_z.filter(|_| info.overscale), &terrain.ranges)
+        // While terrain draws, every source's cover holds the tiles under
+        // raised ground, as the terrain's does. Only a source that cuts
+        // overscaled tiles loads them at a deeper zoom.
+        let cover = |parameters: &TileCoverParameters, z: u8, overscaled_z: Option<u8>| {
+            let overscaled_z = overscaled_z.filter(|_| info.overscale);
+            match update.parameters.terrain {
+                Some(terrain) => terrain_tile_cover(parameters, z, zoom_range, overscaled_z, &terrain.ranges),
+                None => tile_cover(parameters, z, zoom_range, overscaled_z),
             }
-            None => tile_cover(parameters, z, zoom_range, overscaled_z),
         };
 
         // A source that only the terrain reads covers nothing of the view.
-        // Under terrain, tiles near the camera can be finer than the nominal
-        // zoom, and the cover skips those below the source's lowest zoom one
-        // by one.
-        let covers_zoom = overscaled_zoom >= i32::from(zoom_range.min) || parameters.terrain.is_some();
-        if update.needs_rendering && covers_zoom {
+        // Tiles near the camera can be finer than the nominal zoom, so a
+        // view below the source's lowest zoom is covered too, and the cover
+        // skips the tiles below that zoom one by one.
+        if update.needs_rendering {
             let ideal_zoom: i32 = std::cmp::min(i32::from(zoom_range.max), tile_zoom);
 
             // Past the highest zoom level, draw that level's tiles larger.
@@ -954,21 +969,14 @@ impl SourceTiles {
             }
         }
 
-        // `update_renderables` creates tiles at the ideal zoom or lower, and
-        // only uses children from the cache. A cover that picks each tile's
-        // zoom by its distance from the camera, as the globe's does, asks for
-        // tiles finer than the nominal zoom, up to the source's maximum.
-        let tile_range = update.cover.bounds.as_ref().map(|bounds| {
-            let variable_zoom = parameters.tile_lod_mode == TileLodMode::Distance
-                || parameters.view.is_globe()
-                || parameters.terrain.is_some();
-            let max_zoom: i32 = if variable_zoom {
-                i32::from(zoom_range.max)
-            } else {
-                std::cmp::min(tile_zoom, i32::from(zoom_range.max))
-            };
-            self.tile_range(parameters.view.world(), bounds, zoom_range.min, max_zoom as u8)
-        });
+        // A cover gives a tile near the camera a zoom finer than the nominal
+        // one where its size on screen calls for it, up to the source's
+        // maximum.
+        let tile_range = update
+            .cover
+            .bounds
+            .as_ref()
+            .map(|bounds| self.tile_range(parameters.view.world(), bounds, zoom_range.min, zoom_range.max));
 
         DesiredCovers { ideal: ideal_tiles, pan: pan_tiles, tile_range }
     }
@@ -991,6 +999,7 @@ impl SourceTiles {
         let CoverScratch { retain, pass_tiles, previously_rendered, previously, .. } = scratch;
         retain.clear();
         previously_rendered.clear();
+        self.occluders.clear();
         std::mem::swap(&mut self.rendered, previously_rendered);
         let style = self.source_style(update.layers, parameters);
         pass_tiles.clear();
@@ -1026,6 +1035,8 @@ impl SourceTiles {
         cover.render = true;
         cover.pass_rank = 0;
         update_renderables(&mut cover, &desired.ideal, zoom_range, max_parent_tile_overscale_factor);
+        cover.source.occluders.sort_unstable();
+        cover.source.occluders.dedup();
 
         // An entry the view left stays, held, until enough placements
         // have committed since it left.
@@ -1136,10 +1147,43 @@ impl SourceTiles {
             }
         }
 
-        if self.info.kind != SourceKind::Geometry {
-            let renderables: Vec<(UnwrappedTileID, bool)> =
-                self.rendered.iter().map(|(id, entry)| (*id, entry.needs_rendering)).collect();
-            let masks = update_tile_masks(&renderables);
+        if self.info.kind == SourceKind::Geometry {
+            self.clip_occluders.clear();
+            if !self.occluders.is_empty() && !self.rendered.is_empty() {
+                for &occ in &self.occluders {
+                    let has_rendered_ancestor = (0..occ.canonical.z).any(|z| {
+                        self.rendered.contains_key(&UnwrappedTileID::with_wrap(occ.wrap, occ.canonical.scaled_to(z)))
+                    });
+                    if has_rendered_ancestor {
+                        self.clip_occluders.push(occ);
+                    }
+                }
+            }
+        } else {
+            // Every rendered tile that draws, every shown empty tile (204),
+            // and every ideal region whose stand-in search came up empty
+            // occludes coarser ancestors above it.
+            let mut renderables: Vec<(UnwrappedTileID, bool)> = Vec::with_capacity(self.rendered.len());
+            let mut occluders: Vec<UnwrappedTileID> = Vec::with_capacity(self.rendered.len() + self.occluders.len());
+            for (id, entry) in &self.rendered {
+                renderables.push((*id, entry.needs_rendering));
+                let shown = !entry.is_held() && entry.fade.is_none_or(|fade| fade.fade_in);
+                let empty = shown
+                    && self
+                        .tiles
+                        .get(&entry.key)
+                        .and_then(|slot| slot.tile.contents())
+                        .is_some_and(|contents| matches!(contents, Contents::Empty));
+                if entry.needs_rendering || empty {
+                    occluders.push(*id);
+                }
+            }
+            if !self.occluders.is_empty() {
+                occluders.extend_from_slice(&self.occluders);
+                occluders.sort_unstable();
+                occluders.dedup();
+            }
+            let masks = update_tile_masks(&renderables, &occluders);
             let SourceTiles { tiles, rendered, masked, masked_before, .. } = self;
             std::mem::swap(masked, masked_before);
             masked.clear();
@@ -1173,7 +1217,8 @@ impl SourceTiles {
     }
 
     /// Raises the high-water mark of the content elevation, such as
-    /// `symbol-height-offset`, to `layers`' and the cover's, and returns it.
+    /// `symbol-height-offset` or `fill-extrusion-height`, to `layers`' and the
+    /// cover's, and returns it.
     fn update_max_content_elevation(&mut self, layers: &[Arc<dyn ErasedEvaluatedLayer>]) -> f32 {
         let mut max = self.max_content_elevation;
         // Only the buckets know the heights of an expression.
@@ -1359,6 +1404,13 @@ impl SourceTiles {
     #[must_use]
     pub(crate) fn rendered_count(&self) -> usize {
         self.rendered.len()
+    }
+
+    /// Uncovered ideal regions of a geometry source that overlap a rendered
+    /// ancestor, sorted by id, so clipped layers stencil them out.
+    #[must_use]
+    pub(crate) fn clip_occluders(&self) -> &[UnwrappedTileID] {
+        &self.clip_occluders
     }
 
     /// Brings the rendered tiles' buckets up to date with the source's
@@ -1643,12 +1695,33 @@ impl SourceTiles {
         Ok(result)
     }
 
-    /// On the globe every wrap of a tile is the same piece of the sphere, and
-    /// the cover gives tiles the wraps of the world copy the center has
-    /// reached. A tile the cover now wants under another wrap moves there
-    /// instead of loading again, which would leave its part of the globe bare
-    /// until it did: the whole globe at the zoom-0 tile, which changes wrap
-    /// whenever the center crosses the antimeridian.
+    /// On the full globe every tile lives at wrap 0. When a view returns from
+    /// the Mercator handover, move any cover tile left at another wrap back to
+    /// wrap 0 instead of loading it again.
+    fn normalize_globe_wraps(&mut self, ctx: &mut StoreContext) {
+        if !self.cover().any(|tile| tile.id.wrap != 0) {
+            return;
+        }
+        let non_zero: Vec<OverscaledTileID> = self.cover().map(|tile| tile.id).filter(|id| id.wrap != 0).collect();
+        for id in non_zero {
+            let target = id.unwrap_to(0);
+            if self.tiles.get(&target).is_some_and(|slot| !slot.place.is_cached()) {
+                continue;
+            }
+            let rendered_id = id.to_unwrapped();
+            self.rekey(&id, target, ctx);
+            if let Some(entry) = self.rendered.remove(&rendered_id) {
+                let fade =
+                    entry.fade.map(|fade| TileFade { parent: fade.parent.map(|parent| parent.unwrap_to(0)), ..fade });
+                self.rendered.entry(target.to_unwrapped()).or_insert(Rendered { key: target, fade, ..entry });
+            }
+        }
+    }
+
+    /// While the globe blends into Mercator, tiles follow the world copy the
+    /// center has reached. A tile the cover now wants under another wrap moves
+    /// there instead of loading again, which would leave its part of the globe
+    /// bare until it did.
     fn move_tiles_to_wanted_wraps(
         &mut self,
         ideal_tiles: &[OverscaledTileID],
@@ -1826,6 +1899,8 @@ impl SourceTiles {
         self.info.data_version += 1;
         self.max_content_elevation = 0.0;
         self.rendered.clear();
+        self.occluders.clear();
+        self.clip_occluders.clear();
         for (_, slot) in std::mem::take(&mut self.tiles) {
             retire(&self.info, slot.tile, ctx);
         }

@@ -13,7 +13,7 @@ use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
 
 use crate::cli::{Arguments, Command, parse_arguments};
-use crate::manifest::load;
+use crate::manifest::{LevelOfDetail, load};
 use crate::operations::{Camera, FeatureSelector, Operation, parse_operations};
 use crate::options::{MapMode, Query, TestOptions, parse_options};
 use crate::padding::Padding;
@@ -210,6 +210,10 @@ fn a_manifest_lists_its_suites_tests() {
     let tests = load(&manifest).unwrap();
     let ids: Vec<&str> = tests.iter().map(|test| test.id.as_str()).collect();
     assert_eq!(ids, ["query/b/two", "static/a/one", "static/c/three"]);
+    assert!(tests.iter().all(|test| test.level_of_detail == LevelOfDetail::GlJs));
+    write_manifest(r#", "level_of_detail": "map""#);
+    assert!(load(&manifest).unwrap().iter().all(|test| test.level_of_detail == LevelOfDetail::Map));
+    write_manifest("");
     let one = &tests[1];
     assert_eq!(one.dir, suite.path("suite/tests/static/a/one"));
     assert_eq!(one.assets, [suite.path("suite/assets"), suite.path("shared")]);
@@ -288,7 +292,7 @@ fn operations_parse() {
         ["removeFeatureState", {"source": "a"}],
         ["setFeatureState", {"source": "a", "sourceLayer": "b", "id": 7}, {"hover": true}],
         ["setTerrain"],
-        ["setTileLodMode", "distance"],
+        ["setTileLodZoomShift", 2],
         ["setVerticalFieldOfView", 90]
     ]))
     .unwrap();

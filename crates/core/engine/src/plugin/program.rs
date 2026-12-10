@@ -10,8 +10,8 @@ use mln_gfx::shaders::bindings::{
 };
 use mln_gfx::shaders::block::{Block, Member, MemberType};
 use mln_gfx::shaders::program::{
-    Attribute, BufferKind, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, TextureRead, Variants,
-    VertexWord,
+    Attribute, BufferKind, Program, ProgramBuffer, ProgramTexture, Projection, Property, PropertySet, Stages,
+    TextureRead, Variants, VertexWord,
 };
 use mln_gfx::shaders::source::{
     GlslEsDeclarations, GlslEsSource, GlslSource, MslSource, Precision, Sources, WgslSource,
@@ -19,7 +19,7 @@ use mln_gfx::shaders::source::{
 use mln_plugin::backend::ProgramHandle;
 use mln_plugin::{
     AttributeDesc, AttributeFormat, BlockDesc, BlockMemberType, BufferKind as PluginBufferKind, Error, GlslPrecision,
-    Program as PluginProgram, ProgramDesc, ProjectionMode, Result, ShaderStages, TextureRead as PluginTextureRead,
+    Program as PluginProgram, ProgramDesc, ProjectionUniforms, Result, ShaderStages, TextureRead as PluginTextureRead,
     Variants as PluginVariants,
 };
 use mln_style::hash::{HashMap, HashSet};
@@ -127,11 +127,11 @@ fn to_stages(stages: ShaderStages) -> Stages {
     }
 }
 
-fn to_projection(mode: ProjectionMode) -> Projection {
+fn to_projection(mode: ProjectionUniforms) -> Projection {
     match mode {
-        ProjectionMode::None => Projection::None,
-        ProjectionMode::PerDraw => Projection::PerDraw,
-        ProjectionMode::Own => Projection::Own,
+        ProjectionUniforms::None => Projection::None,
+        ProjectionUniforms::PerDraw => Projection::PerDraw,
+        ProjectionUniforms::Own => Projection::Own,
     }
 }
 
@@ -494,6 +494,13 @@ pub(crate) fn create_program(desc: &ProgramDesc<'_>) -> Result<PluginProgram> {
         });
     }
 
+    if desc.properties.len() > PropertySet::CAPACITY {
+        return Err(Error::invalid_argument(format!(
+            "program '{}' has more than {} properties",
+            desc.name,
+            PropertySet::CAPACITY
+        )));
+    }
     let mut properties = Vec::with_capacity(desc.properties.len());
     let mut seen_props = HashSet::default();
     for &p in desc.properties {

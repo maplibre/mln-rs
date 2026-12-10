@@ -11,6 +11,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
+use mln_gfx::gpu::ShaderKey;
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::block::uniform_block;
 use mln_gfx::shaders::program::{Program, ProgramBuffer, Projection, Stages};
@@ -25,7 +26,7 @@ use mln_style::layers::{
     Background, Circle, ColorRelief, Fill, FillExtrusion, Heatmap, Hillshade, Line, Raster, Symbol,
 };
 use mln_style::range::Range;
-use mln_style::types::{HillshadeIlluminationAnchorType, TranslateAnchorType};
+use mln_style::types::{HillshadeIlluminationAnchorType, LayerBlendType, TranslateAnchorType};
 
 use crate::RegistryBuilder;
 use crate::draw::POS;
@@ -42,8 +43,11 @@ use crate::layer::bucket_geometry::{GeometryVec, bucket_indexes, bucket_vertices
 use crate::layer::layer_type::EvaluatedLayer;
 use crate::layer::layout::{BuildCx, Layout, LayoutCx};
 use crate::layer::paint_property_binder::{LayerBinders, PaintBinders};
-use crate::layer::render_layer::{EvaluateCx, Evaluation, Layer, LayerValues, OnTerrain, PrepareCx, TileCx, UpdateCx};
+use crate::layer::render_layer::{
+    EvaluateCx, Evaluation, Layer, LayerValues, OnTerrain, PrepareCx, RenderLayerBase, ShadersCx, TileCx, UpdateCx,
+};
 use crate::layer::tile_input::{Features, NoTiles, TileData};
+use crate::render::layer_composite::Composite;
 use crate::render::static_data::RenderStaticData;
 use crate::render::terrain::SurfaceLight;
 use crate::render::tile::FrameTile;
@@ -125,11 +129,16 @@ fn push_draws<L: Layer<Tile = Mesh>>(cx: &mut PrepareCx<'_, '_, L>, ids: &[Overs
     out.main().block(&TestPropsUBO { color: [0.0, 0.0, 1.0, 1.0] });
 }
 
-/// The square of a tile, of the test program.
+/// The square of a tile, of the test program in `projection_variant`.
 fn square(res: &mut Resources<'_>, projection_variant: ProjectionVariant) -> Mesh {
+    let shader = res.shader_key(&TEST, Uniforms::default(), projection_variant);
+    square_of(res, shader)
+}
+
+/// The square of a tile, of `shader`, a variant of the test program.
+fn square_of(res: &mut Resources<'_>, shader: ShaderKey) -> Mesh {
     let vertices = RenderStaticData::tile_vertices();
     let vertices: Vec<TestVertex> = vertices.into_iter().map(|pos| TestVertex { pos }).collect();
-    let shader = res.shader_key(&TEST, Uniforms::default(), projection_variant);
     let buffer = res.vertices(&vertices);
     let indexes = res.indexes(&RenderStaticData::quad_triangle_indices());
     res.mesh(MeshDesc {
@@ -171,6 +180,12 @@ pub(crate) trait TestGeometry: StyleLayerType + Sized {
         _paint: &<Self::PaintProperties as PaintSet>::PossiblyEvaluated,
     ) -> bool {
         true
+    }
+
+    /// How the layer composites onto the frame with `paint`, as a layer of
+    /// a layer opacity or blend does: `None` where it draws onto the frame.
+    fn composite(_paint: &<Self::PaintProperties as PaintSet>::PossiblyEvaluated) -> Option<Composite> {
+        None
     }
 
     /// Whether a layout of `group` may ask for glyphs or images.
@@ -259,6 +274,10 @@ impl TestGeometry for Fill {
                 | paint.fill_outline_color.dependencies()
                 | paint.fill_opacity.dependencies())
             .intersects(Dependency::ZOOM)
+    }
+
+    fn composite(paint: &<Self::PaintProperties as PaintSet>::PossiblyEvaluated) -> Option<Composite> {
+        Composite::of(*paint.fill_layer_opacity.uniform(), *paint.fill_layer_blend.uniform())
     }
 }
 
@@ -460,6 +479,7 @@ impl<S: TestGeometry> Layer for TestFeatures<S> {
         }
         let ids: Vec<_> = tiles.iter().map(|tile| tile.id()).collect();
         push_draws(cx, &ids, out);
+        out.main().composite(S::composite(&cx.values.evaluated.paint));
     }
 }
 
@@ -564,6 +584,14 @@ impl<S: TestDemStyle> Layer for TestDem<S> {
     }
 }
 
+/// The variant of the test program that a background layer of `base` draws
+/// with in `projection`: one of its own, named by a define of its id, so
+/// that a test tells the shaders of its layers apart.
+fn background_shader(res: &mut Resources<'_>, base: &RenderLayerBase, projection: ProjectionVariant) -> ShaderKey {
+    let key = res.shader_key(&TEST, Uniforms::default(), projection);
+    key.with_define(&format!("LAYER_{}", base.style.base().id))
+}
+
 /// The tests' render half of the background layer type: the tiles that
 /// cover the view.
 pub(crate) struct TestBackground;
@@ -595,10 +623,7 @@ impl Layer for TestBackground {
         let tiles = tile_cover(
             &TileCoverParameters {
                 view: view.clone(),
-                tile_lod_min_radius: update.tile_lod_min_radius,
-                tile_lod_scale: update.tile_lod_scale,
-                tile_lod_pitch_threshold: update.tile_lod_pitch_threshold,
-                tile_lod_mode: update.tile_lod_mode,
+                zoom_tolerance: update.tile_lod_zoom_tolerance,
                 requested_zoom: None,
                 round_zoom: false,
                 max_content_elevation: 0.0,
@@ -611,14 +636,23 @@ impl Layer for TestBackground {
         cx.pick_tiles(tiles);
     }
 
+    fn shaders(&self, cx: &mut ShadersCx<'_, '_, Self>) {
+        let key = background_shader(&mut cx.res, cx.base, cx.projection);
+        cx.add(key);
+    }
+
     fn prepare(&mut self, cx: &mut PrepareCx<'_, '_, Self>, _tiles: &[FrameTile<'_, Self>], out: &mut Draws) {
         let picked = cx.picked.to_vec();
         for &tile_id in &picked {
             let Some(entry) = cx.tiles.entry(&tile_id) else { continue };
             if entry.value.is_none() {
-                *entry.value = Some(square(&mut cx.res, cx.base.projection_variant));
+                let shader = background_shader(&mut cx.res, cx.base, cx.base.projection_variant);
+                *entry.value = Some(square_of(&mut cx.res, shader));
             }
         }
         push_draws(cx, &picked, out);
+        // Below full opacity, it composites, as a layer of a layer opacity does.
+        let opacity = *cx.values.evaluated.paint.background_opacity.uniform();
+        out.main().composite(Composite::of(opacity, LayerBlendType::Normal));
     }
 }

@@ -118,8 +118,7 @@ mod tests {
             (
                 json!({"type": "geojson", "data": {"type": "Point", "coordinates": [1.0, 2.0]}, "synchronousUpdate": true}),
                 json!({
-                    "type": "geojson", "data": {"type": "Point", "coordinates": [1.0, 2.0]}, "minzoom": 0,
-                    "maxzoom": 18, "buffer": 128, "tolerance": 0.375, "lineMetrics": false, "cluster": false,
+                    "type": "geojson", "minzoom": 0, "maxzoom": 18, "buffer": 128, "tolerance": 0.375, "lineMetrics": false, "cluster": false,
                     "clusterRadius": 50, "clusterMaxZoom": 17, "clusterMinPoints": 2, "generateId": false,
                     "synchronousUpdate": true
                 }),
@@ -130,6 +129,24 @@ mod tests {
             assert_eq!(serialized, expected, "{given}");
             assert_eq!(convert(&registry, &serialized).serialize(), expected, "{given}");
         }
+    }
+
+    /// A GeoJSON source's `data` is a URL or GeoJSON when it has one; one
+    /// without `data` starts empty.
+    #[test]
+    fn geojson_data_that_is_neither_a_url_nor_an_object_fails_the_source() {
+        let registry = StyleRegistry::with_builtins();
+        let fails = |data: serde_json::Value| {
+            let value = json!({"type": "geojson", "data": data});
+            let mut error = Error::default();
+            convert_source(&Convertible::from(&value), &mut error, "source", &registry).is_none()
+                && error.message == "GeoJSON data must be a URL or an object"
+        };
+        assert!(fails(json!(123)));
+        assert!(fails(json!(true)));
+        assert!(fails(json!(["https://example.test/points.geojson"])));
+        assert!(fails(serde_json::Value::Null));
+        assert_eq!(convert(&registry, &json!({"type": "geojson"})).serialize().get("data"), None);
     }
 
     #[test]

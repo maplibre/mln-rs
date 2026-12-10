@@ -292,11 +292,9 @@ fn cast_matrix(m: &DMat4) -> [f32; 16] {
 
 #[cfg(test)]
 mod tests {
-    use mln_style::types::{ProjectionDefinition, ProjectionType};
-
     use super::*;
     use crate::camera::transform::Transform;
-    use crate::camera::{CameraOptions, ConstrainMode};
+    use crate::camera::{CameraOptions, ConstrainMode, ViewProjection};
 
     #[test]
     fn tile_projection_ubo_matches_projection_data_and_canonicalizes_zero_translate() {
@@ -310,7 +308,7 @@ mod tests {
             ..Default::default()
         });
         let mercator = transform.view().clone();
-        transform.set_projection(ProjectionDefinition::new(ProjectionType::VerticalPerspective).into());
+        transform.set_projection(ViewProjection::vertical_perspective());
         transform.jump_to(&CameraOptions { zoom: Some(2.0), ..Default::default() });
         let globe = transform.view().clone();
 

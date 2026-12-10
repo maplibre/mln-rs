@@ -7,6 +7,7 @@ use mln_engine::map::MapEvent;
 use mln_runtime::{RuntimeEventKind, RuntimeOptions};
 use serde_json::json;
 
+use crate::display::Display;
 use crate::support::still::{StillMap, StillOptions, center_pixel, fixtures_root, ll};
 use crate::support::wait;
 
@@ -28,6 +29,28 @@ fn a_layer_updated_to_depend_on_the_zoom_follows_it() {
 
     map.jump(CameraOptions { zoom: Some(14.0), ..Default::default() });
     assert_eq!(center_pixel(&map.render()), [0, 255, 0, 255]);
+}
+
+/// A change with nothing to ease shows in one frame, and the map asks for
+/// none after it: a roof height where the style gave none shows at once,
+/// and the layer's opacity, which follows the zoom, stays as it was.
+#[test]
+fn a_paint_change_with_nothing_to_ease_asks_for_no_more_frames() {
+    let map = Display::new(StillOptions::default());
+    let opacity = json!(["interpolate", ["linear"], ["zoom"], 0, 0.5, 14, 1]);
+    let style = json!({
+        "version": 8,
+        "sources": {"buildings": {"type": "geojson", "data": {"type": "FeatureCollection", "features": []}}},
+        "layers": [{"id": "buildings", "type": "fill-extrusion", "source": "buildings",
+            "paint": {"fill-extrusion-opacity": opacity}}],
+    });
+    map.load_json(&style.to_string());
+    map.settle();
+
+    wait(map.map.set_style_layer_property("buildings", "fill-extrusion-roof-height", "5"));
+
+    let frames = map.settle();
+    assert_eq!(frames.iter().filter(|status| status.needs_repaint).count(), 0, "frames that asked for another");
 }
 
 /// A still map over the streets fixtures, around them: their water as a

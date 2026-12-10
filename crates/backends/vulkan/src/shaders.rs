@@ -1,7 +1,7 @@
 //! The Vulkan shaders: `mln_glsl`'s GLSL, which naga writes as SPIR-V when a
 //! program is first used.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use mln_gfx::shaders::program::Program;
 use mln_gfx::shaders::source::GlslSource;
@@ -40,20 +40,43 @@ pub(crate) struct Compiled {
 
 /// Compiles a `ShaderSource::compose`d stage, whose clip space is y-up, and
 /// finds the resources it uses, once a process: SPIR-V doesn't depend on
-/// the device, and every renderer compiles the same stages.
+/// the device, and every renderer compiles the same stages. A call for a
+/// stage that another thread is compiling waits for that compile; one that
+/// failed compiles again.
 pub(crate) fn compile_program(stage: Stage, source: &str) -> Result<Arc<Compiled>, String> {
     /// A stage's source, and whether the stage is the vertex stage.
     type Key = (bool, String);
-    static COMPILED: Mutex<Option<HashMap<Key, Arc<Compiled>>>> = Mutex::new(None);
+    type Slot = Arc<OnceLock<Result<Arc<Compiled>, String>>>;
+    static COMPILED: Mutex<Option<HashMap<Key, Slot>>> = Mutex::new(None);
     let key = (stage == Stage::Vertex, source.to_owned());
-    if let Some(compiled) = COMPILED.lock().get_or_insert_default().get(&key) {
-        return Ok(Arc::clone(compiled));
+    let slot = {
+        let mut stages = COMPILED.lock();
+        let stages = stages.get_or_insert_default();
+        if let Some(slot) = stages.get(&key) {
+            Arc::clone(slot)
+        } else {
+            let slot = Slot::default();
+            stages.insert(key.clone(), Arc::clone(&slot));
+            slot
+        }
+    };
+    let compiled = slot
+        .get_or_init(|| {
+            let module = Module::parse(stage, source)?;
+            let spirv = write(stage, &module, spv::WriterFlags::ADJUST_COORDINATE_SPACE)?;
+            Ok(Arc::new(Compiled { spirv, resources: module.resources()? }))
+        })
+        .clone();
+    if compiled.is_err() {
+        // A failure isn't kept: the next compile of the stage tries again.
+        let mut stages = COMPILED.lock();
+        if let Some(stages) = stages.as_mut()
+            && stages.get(&key).is_some_and(|kept| Arc::ptr_eq(kept, &slot))
+        {
+            stages.remove(&key);
+        }
     }
-    let module = Module::parse(stage, source)?;
-    let spirv = write(stage, &module, spv::WriterFlags::ADJUST_COORDINATE_SPACE)?;
-    let compiled = Arc::new(Compiled { spirv, resources: module.resources()? });
-    COMPILED.lock().get_or_insert_default().insert(key, Arc::clone(&compiled));
-    Ok(compiled)
+    compiled
 }
 
 fn write(stage: Stage, module: &Module, flags: spv::WriterFlags) -> Result<Vec<u32>, String> {
@@ -70,4 +93,21 @@ fn write(stage: Stage, module: &Module, flags: spv::WriterFlags) -> Result<Vec<u
         spv::PipelineOptions { shader_stage: mln_glsl::naga_stage(stage), entry_point: "main".to_owned() };
     spv::write_vec(&module.module, &module.info, &options, Some(&pipeline_options))
         .map_err(|error| format!("{error:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compile_program_caches_success_and_retries_failure() {
+        const VALID: &str = "#version 450\nvoid main() { gl_Position = vec4(0.0); }\n";
+        const INVALID: &str = "#version 450\nvoid main() { broken; }\n";
+        let first = compile_program(Stage::Vertex, VALID).unwrap();
+        let second = compile_program(Stage::Vertex, VALID).unwrap();
+        assert!(Arc::ptr_eq(&first, &second));
+
+        assert!(compile_program(Stage::Vertex, INVALID).is_err());
+        assert!(compile_program(Stage::Vertex, INVALID).is_err());
+    }
 }

@@ -4,11 +4,11 @@ use glam::{DMat4, DVec3};
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::geometry::Point;
-use mln_style::types::{ProjectionDefinition, ProjectionType};
 
-use crate::camera::map_projection::lat_lng_for_pixel;
+use crate::camera::map_view::ViewProjection;
 use crate::camera::transform::{Transform, flip_y};
 use crate::camera::view::max_mercator_horizon_angle;
+use crate::camera::view_converter::lat_lng_for_pixel;
 use crate::camera::{CameraOptions, Elevation, VerticalPerspectiveProjection, View, scale_zoom, zoom_scale};
 use crate::geo::projection::Projection;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
@@ -237,7 +237,7 @@ fn camera_for_lat_lngs_on_globe(
     max_zoom: f64,
 ) -> Result<CameraOptions, Error> {
     let mut flat = Transform::from_state(transform.state().clone());
-    flat.set_projection(ProjectionDefinition::new(ProjectionType::Mercator).into());
+    flat.set_projection(ViewProjection::mercator());
     flat.jump_to(&CameraOptions { pitch: Some(0.0), roll: Some(0.0), ..Default::default() });
     let fit = camera_for_lat_lngs_on_screen(lat_lngs, &flat, padding, margin, max_zoom)?;
     let (Some(fit_center), Some(fit_zoom)) = (fit.center, fit.zoom) else {
@@ -464,7 +464,7 @@ pub(crate) fn camera_for_box(
     }
 
     let (sin_p, cos_p) = view.pitch().sin_cos();
-    if view.params().axonometric || sin_p.abs() < 1e-9 {
+    if view.params().camera_projection.is_oblique() || sin_p.abs() < 1e-9 {
         let mid = ScreenCoordinate::new(f64::midpoint(x0, x1), f64::midpoint(y0, y1));
         if !view.has_lat_lng_at(&flip_y(view, &mid), view.center_altitude()) {
             return None;

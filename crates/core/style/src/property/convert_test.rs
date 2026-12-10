@@ -3,7 +3,7 @@ use crate::expression::dsl::{format, get, literal_str};
 use crate::expression::{EvaluationContext, Formatted};
 use crate::feature::Value;
 use crate::tests::util::{StubGeometryTileFeature, parse_json, property_map};
-use crate::types::{LineJoinType, VariableAnchorOffsetCollection};
+use crate::types::{FillExtrusionRoofShapeType, LineJoinType, VariableAnchorOffsetCollection};
 
 fn convert_json<T>(json: &str, allow_data_expressions: bool) -> Result<PropertyValue<T>, String>
 where
@@ -55,6 +55,26 @@ fn an_invalid_value_is_refused_with_a_reason() {
         assert_eq!(Err(error.to_owned()), convert_json::<f32>(json, false).map(|_| ()), "{json}");
     }
     assert!(convert_json::<f32>(r#"{"stops":[[-1,-1]]}"#, false).is_ok());
+}
+
+/// A roof shape that the spec doesn't have is a flat roof, as a constant and
+/// as what an expression gives a feature, rather than an error.
+#[test]
+fn a_roof_shape_the_spec_lacks_is_flat() {
+    let constant =
+        |json: &str| convert_json::<FillExtrusionRoofShapeType>(json, true).map(|v| v.as_constant().copied());
+    assert_eq!(constant(r#""gabled""#), Ok(Some(FillExtrusionRoofShapeType::Gabled)));
+    assert_eq!(constant(r#""onion""#), Ok(Some(FillExtrusionRoofShapeType::Flat)));
+    assert_eq!(constant("3"), Err("value must be a string".to_owned()));
+
+    let by_feature = convert_json::<FillExtrusionRoofShapeType>(r#"["get", "shape"]"#, true).unwrap();
+    let shape = |name: &str| {
+        let feature = StubGeometryTileFeature::new(property_map(&[("shape", Value::String(name.to_owned()))]));
+        let context = EvaluationContext::from_feature(Some(&feature));
+        by_feature.as_expression().unwrap().evaluate(&context, FillExtrusionRoofShapeType::Flat)
+    };
+    assert_eq!(shape("hipped"), FillExtrusionRoofShapeType::Hipped);
+    assert_eq!(shape("onion"), FillExtrusionRoofShapeType::Flat);
 }
 
 /// A formatted property's identity function formats the property it reads.

@@ -4,13 +4,14 @@ use mln_engine::draw::{
     Depth, Draw, DrawRange, Draws, LayerFrame, Mesh, MeshDesc, Pass, Passes, Resources, SubLayer, Textures, Uniforms,
 };
 use mln_engine::layer::{
-    EvaluateCx, Evaluation, FrameTile, Layer, LayerValues, NoTiles, OnTerrain, PrepareCx, UpdateCx,
+    EvaluateCx, Evaluation, FrameTile, Layer, LayerValues, NoTiles, OnTerrain, PrepareCx, ShadersCx, UpdateCx,
 };
 use mln_engine::tile::OverscaledTileID;
 use mln_engine::tile_store::tile_cover::{TileCoverParameters, tile_cover};
 use mln_gfx::gpu::ShaderKey;
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
+use mln_gfx::shaders::program::Program;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_gfx::{ColorMode, CullFaceMode, DepthMaskType, DrawMode};
@@ -114,6 +115,11 @@ impl RenderBackgroundLayer {
     }
 }
 
+/// The program of a layer with a pattern if `has_pattern`.
+fn background_program(has_pattern: bool) -> &'static Program {
+    if has_pattern { &programs::BACKGROUND_PATTERN } else { &programs::BACKGROUND }
+}
+
 impl Layer for RenderBackgroundLayer {
     type Style = Background;
     type Input = NoTiles;
@@ -136,6 +142,13 @@ impl Layer for RenderBackgroundLayer {
         tile.built_for == Self::built_for(values)
     }
 
+    /// The shader of the color, or of the pattern.
+    fn shaders(&self, cx: &mut ShadersCx<'_, '_, Self>) {
+        let (_, has_pattern) = Self::built_for(cx.values);
+        let key = cx.res.shader_key(background_program(has_pattern), Uniforms::default(), cx.projection);
+        cx.add(key);
+    }
+
     /// Pushes the frame's draws of the layer, one of each tile it picked:
     /// the tiles that cover the view, or a drape's tile. It builds the mesh
     /// of a tile it keeps none of.
@@ -152,8 +165,7 @@ impl Layer for RenderBackgroundLayer {
         let built_for = Self::built_for(values);
         let (draw_passes, has_pattern) = built_for;
 
-        let program = if has_pattern { &programs::BACKGROUND_PATTERN } else { &programs::BACKGROUND };
-        let shader = res.shader_key(program, Uniforms::default(), base.projection_variant);
+        let shader = res.shader_key(background_program(has_pattern), Uniforms::default(), base.projection_variant);
 
         let faded = evaluated.background_pattern.faded();
         let pattern_positions = if has_pattern {
@@ -279,10 +291,7 @@ impl Layer for RenderBackgroundLayer {
         let tiles = tile_cover(
             &TileCoverParameters {
                 view: state.clone(),
-                tile_lod_min_radius: update_parameters.tile_lod_min_radius,
-                tile_lod_scale: update_parameters.tile_lod_scale,
-                tile_lod_pitch_threshold: update_parameters.tile_lod_pitch_threshold,
-                tile_lod_mode: update_parameters.tile_lod_mode,
+                zoom_tolerance: update_parameters.tile_lod_zoom_tolerance,
                 requested_zoom: None,
                 round_zoom: false,
                 max_content_elevation: 0.0,

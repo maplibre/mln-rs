@@ -97,14 +97,6 @@ typedef enum mln_constrain_mode : uint32_t {
   MLN_CONSTRAIN_MODE_SCREEN = 3,
 } mln_constrain_mode;
 
-/** How the map picks the level of detail of its tiles. */
-typedef enum mln_tile_lod_mode : uint32_t {
-  /** Uses the most detail at the center of the screen. */
-  MLN_TILE_LOD_MODE_DEFAULT = 0,
-  /** Uses the most detail closest to the camera. */
-  MLN_TILE_LOD_MODE_DISTANCE = 1,
-} mln_tile_lod_mode;
-
 /** When a map renders. */
 typedef enum mln_map_mode : uint32_t {
   /** Renders whenever the map changes. */
@@ -986,16 +978,42 @@ MLN_API mln_status mln_runtime_delete_offline_region(
   const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
+/** How the camera projects the 3D scene onto the screen. */
+typedef enum mln_camera_projection_kind : uint32_t {
+  /** Standard perspective projection. */
+  MLN_CAMERA_PROJECTION_KIND_PERSPECTIVE = 0,
+  /** Oblique parallel height projection. */
+  MLN_CAMERA_PROJECTION_KIND_OBLIQUE = 1,
+} mln_camera_projection_kind;
+
+/** Parameters of an oblique camera projection. */
+typedef struct mln_oblique_projection {
+  /**
+   * Screen pixels that a point shifts per pixel of its height at camera
+   * center, with x right and y down (so (0, -1) draws heights straight up).
+   * Applies to the planar part of the view; spherical globe rendering always
+   * uses perspective.
+   */
+  mln_screen_point height_offset;
+} mln_oblique_projection;
+
+/** Parameters of each kind of camera projection. */
+typedef union mln_camera_projection_data {
+  mln_oblique_projection oblique
+    MLN_BINDING("variant=MLN_CAMERA_PROJECTION_KIND_OBLIQUE");
+} mln_camera_projection_data;
+
 /**
- * A map's whole projection mode.
+ * How the camera projects the 3D scene onto the screen.
  *
- * Its members mean the same as those of mln_map_options.
+ * A zeroed value is perspective.
  */
-typedef struct mln_projection_mode {
-  bool axonometric;
-  double x_skew;
-  double y_skew;
-} mln_projection_mode;
+typedef struct mln_camera_projection {
+  mln_camera_projection_kind kind;
+  mln_camera_projection_data data MLN_BINDING(
+    "tag=kind;empty_variant=MLN_CAMERA_PROJECTION_KIND_PERSPECTIVE"
+  );
+} mln_camera_projection;
 
 /**
  * A map's whole viewport.
@@ -1008,31 +1026,23 @@ typedef struct mln_map_viewport {
   mln_edge_insets frustum_offset;
   bool center_clamped_to_ground;
   bool globe_free_bearing;
+  mln_camera_projection camera_projection;
 } mln_map_viewport;
 
-/**
- * A projection that a style's
- * [projection](https://maplibre.org/maplibre-style-spec/projection/) names.
- */
-typedef enum mln_projection_type : uint32_t {
-  MLN_PROJECTION_TYPE_MERCATOR = 0,
-  /** Draws the map as a globe. */
-  MLN_PROJECTION_TYPE_VERTICAL_PERSPECTIVE = 1,
-  /**
-   * Draws the map as a globe at low zooms, and hands over to Mercator between
-   * zoom 11 and 12.
-   */
-  MLN_PROJECTION_TYPE_GLOBE = 2,
-} mln_projection_type;
+/** Maximum byte length of a projection name, including its NUL terminator. */
+#define MLN_PROJECTION_NAME_CAPACITY 128u
 
 /**
- * A style's projection at one zoom: `from` turning into `to`.
+ * A style's evaluated map projection at one zoom: `from` turning into `to`,
+ * matching the style spec's `[from, to, transition]`.
  *
- * A zeroed definition is Mercator.
+ * Each name is UTF-8 and NUL-terminated, such as `"mercator"`,
+ * `"vertical-perspective"`, `"identity"`, or `"EPSG:3413"`. An empty name
+ * means `"mercator"`, so a zeroed definition is Mercator.
  */
 typedef struct mln_projection_definition {
-  mln_projection_type from;
-  mln_projection_type to;
+  char from[MLN_PROJECTION_NAME_CAPACITY];
+  char to[MLN_PROJECTION_NAME_CAPACITY];
   /**
    * How far `from` has turned into `to`, from 0 to 1. Ignored when `from`
    * equals `to`. A value outside that range holds at the nearer end.
@@ -1040,14 +1050,13 @@ typedef struct mln_projection_definition {
   double transition;
 } mln_projection_definition;
 
-/** One view of a map: its camera, size, and projection. */
+/** One view of a map: its camera, size, viewport, and map projection. */
 typedef struct mln_map_view {
   uint32_t size;
   mln_camera camera;
   mln_logical_extent extent;
-  mln_projection_mode projection_mode;
   mln_map_viewport viewport;
-  /** The style's projection at the camera's zoom. */
+  /** The style's evaluated projection at the camera's zoom. */
   mln_projection_definition projection;
 } mln_map_view;
 
@@ -1101,11 +1110,11 @@ typedef enum mln_clip_depth_range : uint32_t {
  *
  * `matrix` takes a world point to the clip coordinates where the frame drew
  * it, with the camera's padding, roll, field of view, and center altitude, and
- * the map's viewport and projection mode. Clip y points up, as the map draws
- * with OpenGL, Metal, and WebGPU. The map negates clip y with Vulkan, so negate
- * it there too. At high zooms, single precision can't tell nearby world points
- * apart: subtract an origin near your geometry from its coordinates in double
- * precision, and fold the origin into the matrix, before you convert to float.
+ * the map's viewport. Clip y points up, as the map draws with OpenGL, Metal,
+ * and WebGPU. The map negates clip y with Vulkan, so negate it there too. At
+ * high zooms, single precision can't tell nearby world points apart: subtract
+ * an origin near your geometry from its coordinates in double precision, and
+ * fold the origin into the matrix, before you convert to float.
  *
  * Clip z follows `clip_depth_range`, the convention of the device's graphics
  * API. With the API's default depth range of 0 to 1, a fragment that you draw
@@ -1127,7 +1136,7 @@ typedef enum mln_clip_depth_range : uint32_t {
  * wrote no depth. `matrix` then is the map's Mercator one, which doesn't place
  * points on the globe.
  */
-typedef struct mln_frame_projection {
+typedef struct mln_frame_transform {
   mln_mat4 matrix;
   mln_clip_depth_range clip_depth_range;
   /**
@@ -1146,7 +1155,7 @@ typedef struct mln_frame_projection {
    * Mercator.
    */
   bool globe;
-} mln_frame_projection;
+} mln_frame_transform;
 
 /**
  * All the settings for how a map picks the tiles to load.
@@ -1155,12 +1164,8 @@ typedef struct mln_frame_projection {
  */
 typedef struct mln_map_tile_settings {
   uint32_t prefetch_zoom_delta;
-  double lod_min_radius;
-  double lod_scale;
-  /** The pitch, in degrees, above which the map lowers the detail. */
-  double lod_pitch_threshold;
+  double lod_zoom_tolerance;
   double lod_zoom_shift;
-  mln_tile_lod_mode lod_mode;
 } mln_map_tile_settings;
 
 /** The fields that mln_map_options sets. */
@@ -1171,27 +1176,22 @@ typedef enum MLN_BINDING("kind=bitmask") mln_map_option_field : uint32_t {
   MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND = 1U << 3U,
   MLN_MAP_OPTION_GLOBE_FREE_BEARING = 1U << 4U,
   MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA = 1U << 5U,
-  MLN_MAP_OPTION_LOD_MIN_RADIUS = 1U << 6U,
-  MLN_MAP_OPTION_LOD_SCALE = 1U << 7U,
-  MLN_MAP_OPTION_LOD_PITCH_THRESHOLD = 1U << 8U,
-  MLN_MAP_OPTION_LOD_ZOOM_SHIFT = 1U << 9U,
-  MLN_MAP_OPTION_LOD_MODE = 1U << 10U,
-  MLN_MAP_OPTION_BOUNDS = 1U << 11U,
+  MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE = 1U << 6U,
+  MLN_MAP_OPTION_LOD_ZOOM_SHIFT = 1U << 7U,
+  MLN_MAP_OPTION_BOUNDS = 1U << 8U,
   /**
    * Removes the area that limits the camera's center. It can't be combined
    * with MLN_MAP_OPTION_BOUNDS.
    */
-  MLN_MAP_OPTION_UNBOUNDED = 1U << 12U,
-  MLN_MAP_OPTION_MIN_ZOOM = 1U << 13U,
-  MLN_MAP_OPTION_MAX_ZOOM = 1U << 14U,
-  MLN_MAP_OPTION_MIN_PITCH = 1U << 15U,
-  MLN_MAP_OPTION_MAX_PITCH = 1U << 16U,
-  MLN_MAP_OPTION_AXONOMETRIC = 1U << 17U,
-  MLN_MAP_OPTION_X_SKEW = 1U << 18U,
-  MLN_MAP_OPTION_Y_SKEW = 1U << 19U,
-  MLN_MAP_OPTION_EVENT_MASK = 1U << 20U,
-  MLN_MAP_OPTION_TRANSITION_EASING = 1U << 21U,
-  MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS = 1U << 22U,
+  MLN_MAP_OPTION_UNBOUNDED = 1U << 9U,
+  MLN_MAP_OPTION_MIN_ZOOM = 1U << 10U,
+  MLN_MAP_OPTION_MAX_ZOOM = 1U << 11U,
+  MLN_MAP_OPTION_MIN_PITCH = 1U << 12U,
+  MLN_MAP_OPTION_MAX_PITCH = 1U << 13U,
+  MLN_MAP_OPTION_CAMERA_PROJECTION = 1U << 14U,
+  MLN_MAP_OPTION_EVENT_MASK = 1U << 15U,
+  MLN_MAP_OPTION_TRANSITION_EASING = 1U << 16U,
+  MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS = 1U << 17U,
 } mln_map_option_field;
 
 /** A set of mln_map_option_field bits. */
@@ -1202,8 +1202,11 @@ typedef uint32_t mln_map_option_fields;
  * projects its view, which tiles it loads, which events it reports, and how
  * its style's transitions run.
  *
- * The `lod_` members lower the level of detail away from the camera, so the
- * map loads fewer tiles when the pitch is high.
+ * The map loads each tile at a zoom of its own. A tile in the middle of the
+ * view loads at the map's zoom. One that the view shows larger or smaller
+ * than that, as a pitched view, a globe, and terrain do, can load at a finer
+ * or a coarser zoom, which keeps the map sharp near the camera and loads fewer
+ * tiles far from it. The `lod_` members set how readily the map does that.
  */
 typedef struct mln_map_options {
   uint32_t size;
@@ -1233,20 +1236,30 @@ typedef struct mln_map_options {
    */
   uint32_t prefetch_zoom_delta
     MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA");
-  /** The radius around the view point, in tiles, that keeps full detail. */
-  double lod_min_radius
-    MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_LOD_MIN_RADIUS");
-  /** Scales the distance to the view point. Above 1 lowers the detail. */
-  double lod_scale MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_LOD_SCALE");
-  /** The pitch, in degrees, above which the map lowers the detail. */
-  double lod_pitch_threshold
-    MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_LOD_PITCH_THRESHOLD");
-  /** Zoom levels to add for picking the detail. Below 0 loads fewer tiles. */
+  /**
+   * How many zoom levels a tile's zoom may be from the zoom its size in the
+   * view calls for before the map loads the tile at another zoom. It isn't
+   * negative, and is 2.5 by default, which keeps a view pitched up to 60
+   * degrees at one zoom.
+   *
+   * At 0, every tile loads at the zoom its size calls for, finer near the
+   * camera and coarser far from it. A higher tolerance keeps more of the view
+   * at the map's zoom, with every layer and feature that zoom shows, and loads
+   * more tiles. A vector tile at a coarser zoom leaves out the layers whose
+   * `minzoom` is above it, such as buildings far from the camera.
+   *
+   * On a globe zoomed out until a source's tiles are at zoom 4 or below, the
+   * tolerance has no effect on that source: the view's tiles are all at that
+   * zoom.
+   */
+  double lod_zoom_tolerance
+    MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE");
+  /**
+   * Zoom levels to add to the map's zoom for picking every tile's zoom.
+   * Below 0 loads fewer, coarser tiles.
+   */
   double lod_zoom_shift
     MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_LOD_ZOOM_SHIFT");
-  /** MLN_TILE_LOD_MODE_DISTANCE ignores `lod_min_radius`. */
-  mln_tile_lod_mode lod_mode
-    MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_LOD_MODE");
   /** The area that the camera's center stays within. */
   mln_lat_lng_bounds bounds
     MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_BOUNDS");
@@ -1256,10 +1269,9 @@ typedef struct mln_map_options {
   double min_pitch MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_MIN_PITCH");
   /** The highest pitch, in degrees. */
   double max_pitch MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_MAX_PITCH");
-  /** Whether the map draws without perspective. */
-  bool axonometric MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_AXONOMETRIC");
-  double x_skew MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_X_SKEW");
-  double y_skew MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_Y_SKEW");
+  /** How the camera projects the 3D scene onto the screen. */
+  mln_camera_projection camera_projection
+    MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_CAMERA_PROJECTION");
   /** The events that the map reports. */
   mln_runtime_event_flags event_mask
     MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_EVENT_MASK");

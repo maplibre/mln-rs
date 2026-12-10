@@ -10,7 +10,9 @@ fn render_tests() {
     {
         assert!(
             render_test::crate_tests_pass(built, tmp, name, tile_worker_codec, |builder| {
-                builder.add_layer_plugin(mln_location_puck::LocationPuckPlugin::new())
+                builder.add_layer_plugin(mln_location_puck::LocationPuckPlugin::new())?;
+                builder.add_projection_plugin(mln_projections::Epsg3413Plugin::new())?;
+                builder.add_projection_plugin(mln_projections::Epsg4326Plugin::new())
             }),
             "location-puck render tests failed (tile_worker_codec={tile_worker_codec})"
         );

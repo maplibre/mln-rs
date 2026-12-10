@@ -751,7 +751,7 @@ fn immediate_jumps_match_timed_ease_endpoints() {
         let setup = || {
             let mut transform = sized(1000, 1000);
             if globe {
-                transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+                transform.set_projection(ViewProjection::vertical_perspective());
             }
             transform.jump_to(&CameraOptions {
                 center: Some(ll(10.0, 20.0)),

@@ -136,7 +136,14 @@ impl BinderValue for Color {
     /// another.
     ///
     /// Also note that colors come in as floats 0..1, so we scale by 255.
+    ///
+    /// The values of no color ([`Color::NONE`]) are negative, as no color's
+    /// are, for a layer whose shader colors a feature without one another
+    /// way.
     fn attribute_value(&self) -> [f32; 2] {
+        if *self == Color::NONE {
+            return [-1.0; 2];
+        }
         let [r, g, b, a] = self.to_premultiplied();
         [f32::from(pack_uint8_pair(255.0 * r, 255.0 * g)), f32::from(pack_uint8_pair(255.0 * b, 255.0 * a))]
     }
@@ -437,6 +444,19 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
                     continue;
                 };
                 kind.update_vertex_vector(statistics, buffer, vertex_offset, pos, &feature, state);
+            }
+        }
+    }
+
+    /// The largest value the binder holds for its features: its constant,
+    /// or the largest it evaluated for them at either zoom stop. `None` for
+    /// value types without statistics, and before any feature is added.
+    #[must_use]
+    pub fn max(&self) -> Option<f32> {
+        match &self.kind {
+            PaintPropertyBinderKind::Constant { constant } => constant.statistic(),
+            PaintPropertyBinderKind::SourceFunction { .. } | PaintPropertyBinderKind::CompositeFunction { .. } => {
+                self.statistics.max()
             }
         }
     }
@@ -1226,6 +1246,19 @@ macro_rules! paint_property_binders {
         }
 
         impl $name {
+            /// The properties of `evaluated` that a program reads from
+            /// uniforms where every data-driven one has values per vertex,
+            /// as [`paint`](Self::paint) finds them of a bucket with
+            /// features: the constant ones. What a layer's shaders read,
+            /// as far as its values tell before it has tiles.
+            pub(crate) fn uniforms(evaluated: &$props) -> $crate::draw::Uniforms {
+                let mut uniforms = $crate::draw::Uniforms::default();
+                $(if evaluated.$field.is_constant() {
+                    $(uniforms.insert($attribute);)+
+                })+
+                uniforms
+            }
+
             /// How a program reads the values of `evaluated`'s data-driven
             /// properties in `vertices`, the vertices of the paint values,
             /// and which of the properties it reads from uniforms.

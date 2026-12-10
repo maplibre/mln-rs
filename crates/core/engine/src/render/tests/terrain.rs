@@ -15,7 +15,6 @@ use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::terrain::Terrain;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::{PartialTileset, RasterEncoding};
-use mln_style::types::ProjectionDefinition;
 use mln_style::{Edit, Source, Style};
 use parking_lot::Mutex;
 
@@ -31,7 +30,6 @@ use crate::storage::response::{Reason, ResourceError};
 use crate::storage::{FileSource, Resource, Responder, Response};
 use crate::tile::OverscaledTileID;
 use crate::tile::dem::{DemCoords, DemUnpack};
-use crate::tile_store::TileLodMode;
 use crate::tile_store::contents::Contents;
 use crate::tile_store::store::{StoreEvent, TileStore};
 use crate::tile_store::tile::Tile;
@@ -124,7 +122,7 @@ fn terrain_draws_from_a_raster_dem_source_whose_tileset_has_loaded() {
     // Tile mode draws it flat; the globe draws it.
     assert_eq!(None, terrain_zooms(style_with(ready.clone()), &transform, MapMode::Tile));
     let mut globe = self::transform();
-    globe.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+    globe.set_projection(ViewProjection::vertical_perspective());
     assert!(globe.view().is_globe());
     assert!(terrain_zooms(style_with(ready), &globe, MapMode::Static).is_some());
 }
@@ -317,11 +315,8 @@ impl TerrainLoad {
             mode: MapMode::Static,
             time: None,
             prefetch_zoom_delta: 0,
-            tile_lod_min_radius: 3.0,
-            tile_lod_scale: 1.0,
-            tile_lod_pitch_threshold: mln_style::math::deg2rad(60.0),
+            tile_lod_zoom_tolerance: crate::tile_store::DEFAULT_ZOOM_TOLERANCE,
             tile_lod_zoom_shift: 0.0,
-            tile_lod_mode: TileLodMode::Default,
             subdivision_granularity: SubdivisionGranularitySetting::none(),
             global_state: None,
             font_faces: None,
@@ -1143,7 +1138,7 @@ fn the_skirts_of_a_registered_projection_are_in_its_meters_per_world_unit() {
     let style = style_with(crate::tests::ready(raster_dem_source("dem", None, tileset, 256)));
     for (zoom, skirt) in [(0.0, 36.0), (1.0, 18.0)] {
         let mut transform = transform();
-        transform.set_projection(ViewProjection::Registered(crate::tests::crs::identity()));
+        transform.set_projection(ViewProjection::planar(crate::tests::crs::identity()));
         transform.jump_to(&CameraOptions { zoom: Some(zoom), ..Default::default() });
         let mut terrain = RenderTerrain::default();
         update_terrain(&mut terrain, &update_parameters(style.clone(), &transform, MapMode::Static)).expect("terrain");
@@ -1171,7 +1166,7 @@ fn terrarium_ramp() -> Response {
 #[test]
 fn the_ground_of_a_registered_projection_is_read_at_its_place_in_the_projections_world() {
     let mut load = TerrainLoad::new((0, 14), 1.0);
-    load.transform.set_projection(ViewProjection::Registered(crate::tests::crs::identity()));
+    load.transform.set_projection(ViewProjection::planar(crate::tests::crs::identity()));
     load.transform.jump_to(&CameraOptions {
         center: Some(LatLng::new(45.0, 45.0).unwrap()),
         zoom: Some(2.0),
@@ -1213,4 +1208,52 @@ fn the_ground_of_a_registered_projection_is_read_at_its_place_in_the_projections
     // Past the square's east edge, and in a copy of the square beside it.
     assert_eq!(None, ground.at(LatLng::new(50.0, 120.0).unwrap()));
     assert_eq!(None, ground.surface_at(DVec2::new(world.x - 1.0, world.y)));
+}
+
+/// On the full globe, every terrain tile lives at wrap 0, so surface and
+/// ray-cast ground lookups across the antimeridian or after spinning into
+/// another world copy still resolve against the drawn terrain.
+#[test]
+fn full_globe_terrain_surface_lookup_normalizes_world_copies() {
+    let mut load = TerrainLoad::new((0, 14), 1.0);
+    load.transform.set_projection(ViewProjection::vertical_perspective());
+    load.transform.jump_to(&CameraOptions {
+        center: Some(LatLng::new(0.0, 179.0).unwrap()),
+        zoom: Some(2.0),
+        ..Default::default()
+    });
+    load.frame();
+    load.answer(|_| Some(terrarium_png(500)));
+    let cover = load.terrain.cover().unwrap();
+    assert!(cover.full_globe);
+    assert!(cover.tiles.iter().all(|tile| tile.id.wrap == 0));
+
+    let ground = snapshot(&load, 1.0);
+    assert_eq!(Some(500.0), ground.surface_at(DVec2::new(1.01, 0.5)), "east across antimeridian (copy +1)");
+    assert_eq!(Some(500.0), ground.surface_at(DVec2::new(-0.01, 0.5)), "west across antimeridian (copy -1)");
+    assert_eq!(Some(500.0), ground.scanned_surface(DVec2::new(1.01, 0.5)));
+
+    let view = load.transform.view();
+    let across_seam = LatLng::new(0.0, -179.0).unwrap();
+    assert_eq!(Some(500.0), view.drawn_height_at(&across_seam, &ground), "drawn height across the antimeridian");
+    let east_screen = view.lat_lng_to_screen_coordinate_on(&across_seam, &ground);
+    let east_hit = view.ground_under(&east_screen, &ground).expect("ground hit east of antimeridian");
+    assert!(east_hit.world.x > 1.0, "expected world.x in copy +1 across antimeridian, got {}", east_hit.world.x);
+    assert!((east_hit.height - 500.0).abs() < 1.0, "expected 500m hit across antimeridian, got {}", east_hit.height);
+
+    // After spinning into another world copy, center and seam queries still resolve.
+    for step in 1..=3 {
+        load.transform.jump_to(&CameraOptions {
+            center: Some(LatLng::with_mode(0.0, 179.0 + 120.0 * f64::from(step), WrapMode::Unwrapped).unwrap()),
+            zoom: Some(2.0),
+            ..Default::default()
+        });
+    }
+    let spun_view = load.transform.view();
+    assert!(spun_view.center(WrapMode::Unwrapped).longitude() > 500.0);
+    assert_eq!(Some(500.0), spun_view.drawn_height_at(&across_seam, &ground), "drawn height after spinning to wrap +1");
+    let spun_center = crate::geo::ScreenCoordinate::new(512.0, 512.0);
+    let center_hit = spun_view.ground_under(&spun_center, &ground).expect("ground hit after spinning into wrap +1");
+    assert!(center_hit.world.x > 1.0, "expected world.x in copy +1 after spin, got {}", center_hit.world.x);
+    assert!((center_hit.height - 500.0).abs() < 1.0, "expected 500m hit after spin, got {}", center_hit.height);
 }

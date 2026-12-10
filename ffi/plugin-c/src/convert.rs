@@ -6,15 +6,15 @@ use mln_plugin::{
     CollisionItem, CollisionShape, CollisionShapeKind, Color, ColorMode, Composite, CrsBounds, CrsPoint, CullFaceMode,
     CullFaceSide, CullFaceWinding, D3d12Encoder, D3d12Pass, DepthMode, DistanceMetric, DrawMode, DrawOptions,
     DrawRange, Error, Evaluation, ExprCapabilities, ExprParams, ExprType, FeatureId, FeatureType, FrameInfo,
-    GlslEsAttributePrecision, GlslEsMemberPrecision, GlslEsSource, GlslPrecision, GlslSource, GpuEnd, ImageAlpha,
-    LatLng, LayerBlend, LayerDesc, LayerInput, LendAt, LendEncoder, LendFrame, LendPass, LendStage, LightAnchor,
-    LightInfo, MapMode, MemberPlace, MetalEncoder, MetalPass, MslSource, OpenGlEncoder, OpenGlPass, OverlapMode,
-    PlacementItemState, PlacementParams, PointI16, ProgramDesc, ProjectedPoint, ProjectionDesc, ProjectionMode,
-    ProjectionUbo, ProjectionVariant, PropertyDefault, PropertyDesc, PropertyScope, RenderBackend, ResourceUse,
-    SamplerState, ScreenPoint, ShaderStages, SharedTargetInfo, Status, StyleImageInfo, SubLayer, TerrainMode,
-    TextureChannelType, TextureDesc, TextureFilter, TextureFormat, TextureRead, TextureWrap, TileId, TileMatrixSet,
-    TileOrder, TileTransform, Variants, Vec2, ViewInfo, VulkanContextDescriptor, VulkanEncoder, VulkanPass,
-    WebGpuEncoder, WgslSource,
+    GlslEsAttributePrecision, GlslEsMemberPrecision, GlslEsSource, GlslPrecision, GlslSource, GpuEnd, GroundFrame,
+    ImageAlpha, LatLng, LayerBlend, LayerDesc, LayerInput, LendAt, LendEncoder, LendFrame, LendPass, LendStage,
+    LightAnchor, LightInfo, MapMode, MemberPlace, MetalEncoder, MetalPass, MslSource, OpenGlEncoder, OpenGlPass,
+    OverlapMode, PlacementItemState, PlacementParams, PointI16, ProgramDesc, ProjectedPoint, ProjectionDesc,
+    ProjectionUbo, ProjectionUniforms, ProjectionVariant, PropertyDefault, PropertyDesc, PropertyScope, RenderBackend,
+    ResourceUse, SamplerState, ScreenPoint, ShaderStages, SharedTargetInfo, Status, StyleImageInfo, SubLayer,
+    TerrainMode, TextureChannelType, TextureDesc, TextureFilter, TextureFormat, TextureRead, TextureWrap, TileId,
+    TileMatrixSet, TileOrder, TileTransform, Variants, Vec2, ViewInfo, VulkanContextDescriptor, VulkanEncoder,
+    VulkanPass, WebGpuEncoder, WgslSource,
 };
 use mln_plugin_abi::json::{
     AttributeDescJson, AttributeFormatJson, BlockDescJson, BlockMemberJson, BlockMemberTypeJson, BufferDescJson,
@@ -34,8 +34,8 @@ use mln_plugin_abi::raw;
 use mln_plugin_abi::wire::{
     WireAlignment, WireAttributeFormat, WireCollisionItem, WireCollisionShape, WireCollisionShapeKind, WireColor,
     WireColorMode, WireComposite, WireCullFaceMode, WireCullFaceSide, WireCullFaceWinding, WireDepthMode, WireDrawMode,
-    WireDrawOptions, WireDrawRange, WireFeatureId, WireFeatureType, WireFrameInfo, WireImageAlpha, WireLatLng,
-    WireLayerBlend, WireLightAnchor, WireLightInfo, WireMapMode, WirePlacementItemState, WirePointI16,
+    WireDrawOptions, WireDrawRange, WireFeatureId, WireFeatureType, WireFrameInfo, WireGroundFrame, WireImageAlpha,
+    WireLatLng, WireLayerBlend, WireLightAnchor, WireLightInfo, WireMapMode, WirePlacementItemState, WirePointI16,
     WireProjectedPoint, WireProjectionUbo, WireProjectionVariant, WireSamplerState, WireScreenPoint,
     WireSharedTargetInfo, WireStyleImageInfo, WireTextureChannelType, WireTextureFilter, WireTextureFormat,
     WireTextureWrap, WireTileId, WireTileTransform, WireVec2, WireViewInfo,
@@ -387,6 +387,11 @@ pub(crate) const fn view_info_from_wire(v: WireViewInfo) -> ViewInfo {
         roll_rad: v.roll_rad,
         fov_rad: v.fov_rad,
     }
+}
+
+#[must_use]
+pub(crate) const fn ground_frame_from_wire(f: WireGroundFrame) -> GroundFrame {
+    GroundFrame { east: vec2_from_wire(f.east), north: vec2_from_wire(f.north) }
 }
 
 #[must_use]
@@ -831,9 +836,9 @@ pub(crate) fn program_desc_to_json(desc: &ProgramDesc<'_>) -> ProgramDescJson {
         buffers: desc.buffers.iter().map(buffer_desc_to_json).collect(),
         paint_params: desc.paint_params.map(shader_stages_to_json),
         projection: match desc.projection {
-            ProjectionMode::None => ProjectionModeJson::None,
-            ProjectionMode::PerDraw => ProjectionModeJson::PerDraw,
-            ProjectionMode::Own => ProjectionModeJson::Own,
+            ProjectionUniforms::None => ProjectionModeJson::None,
+            ProjectionUniforms::PerDraw => ProjectionModeJson::PerDraw,
+            ProjectionUniforms::Own => ProjectionModeJson::Own,
         },
         attributes: desc.attributes.iter().map(attribute_desc_to_json).collect(),
         instance_attributes: desc.instance_attributes.iter().map(attribute_desc_to_json).collect(),

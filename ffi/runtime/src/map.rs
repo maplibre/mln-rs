@@ -6,8 +6,8 @@ use std::sync::{Arc, OnceLock};
 
 use mln_engine::camera::{
     BoundOptions, Camera, CameraCommandId, CameraDelta, CameraFitArea, CameraFitOptions, CameraFitUpdate,
-    CameraOptions, CameraUpdate, Elevation, FrameClock, FreeCameraOptions, LogicalExtent, MapProjection, MapView,
-    ProjectionMode, TileOptions, TransitionEnd, TransitionOutcome, ViewProjection, ViewportOptions,
+    CameraOptions, CameraUpdate, Elevation, FrameClock, FreeCameraOptions, LogicalExtent, MapView, TileOptions,
+    TransitionEnd, TransitionOutcome, ViewConverter, ViewProjection, ViewportOptions,
 };
 use mln_engine::exec::event_queue::Waker;
 use mln_engine::exec::queue::TimedTask;
@@ -20,7 +20,6 @@ use mln_style::geo::LatLngBounds;
 use mln_style::hash::HashMap;
 use mln_style::size::Size;
 use mln_style::time::Instant;
-use mln_style::types::ProjectionDefinition;
 use mln_style::{HostTransitionSettings, StyleLoadError};
 use parking_lot::Mutex;
 
@@ -756,17 +755,18 @@ impl Map {
         Ok((snapshot, event_mask))
     }
 
-    /// A projection of `view`, or of the map's view as of
+    /// A converter for `view`, or for the map's view as of
     /// [`snapshot`](Self::snapshot) for `None`, on the ground the map drew
     /// then (`mln_engine::map::Map::ground`): it converts as the map does, in
-    /// the view's projection, over terrain on the ground the renderer drew,
-    /// else on the flat map. It is the caller's, and doesn't follow the map.
+    /// the view's projection, over terrain on the ground the renderer drew
+    /// when `view` shares its coordinate system, else on the flat map. It is
+    /// the caller's, and doesn't follow the map.
     ///
     /// Fails as [`snapshot`](Self::snapshot) does, and for `view` as
     /// [`MapView::to_state`](mln_engine::camera::MapView::to_state).
-    pub fn projection(&self, view: Option<&MapView>) -> Result<MapProjection, Error> {
+    pub fn view_converter(&self, view: Option<&MapView>) -> Result<ViewConverter, Error> {
         let (snapshot_view, ground) = self.published(|state| (state.snapshot.view.clone(), state.ground.clone()))?;
-        Ok(MapProjection::from_view(view.unwrap_or(&snapshot_view))?.with_ground(ground))
+        Ok(ViewConverter::from_view(view.unwrap_or(&snapshot_view))?.with_ground(ground))
     }
 
     /// What `read` takes from the map's last flush. Fails with
@@ -1169,7 +1169,7 @@ impl Map {
             guard.disarm();
             let id = shared.id;
             build_core(core, &shared, outbox);
-            bind_core_on_queue(core, map_id, sequence, id, size, outbox);
+            bind_core_on_queue(core, map_id, sequence, id, Arc::clone(&shared.awaited_command), size, outbox);
         });
         sent.map(drop)
     }
@@ -1184,7 +1184,7 @@ impl Map {
             guard.disarm();
             let id = shared.id;
             core.core_sessions.insert(id, crate::render::CoreSession::Preparing(std::collections::VecDeque::new()));
-            bind_core_on_queue(core, map_id, sequence, id, size, outbox);
+            bind_core_on_queue(core, map_id, sequence, id, Arc::clone(&shared.awaited_command), size, outbox);
         });
         sent.map(drop)
     }
@@ -1632,13 +1632,6 @@ impl Map {
         })
     }
 
-    pub fn set_projection_mode(&self, mode: ProjectionMode) -> Result<Completion<Applied>, Error> {
-        self.command(move |map| {
-            map.set_projection_mode(&mode);
-            Ok(())
-        })
-    }
-
     /// Changes the settings that `settings` sets, in one command. When it
     /// sets bounds, the north orientation or the constrain mode, fails as
     /// [`set_bounds`](Self::set_bounds) does under the viewport that
@@ -1669,9 +1662,6 @@ impl Map {
                 if settings.tiles != TileOptions::default() {
                     map.set_tile_options(&settings.tiles);
                 }
-                if settings.projection_mode != ProjectionMode::default() {
-                    map.set_projection_mode(&settings.projection_mode);
-                }
                 if settings.transition_easing.is_some() || settings.placement_transitions.is_some() {
                     let current = map.style().host_transition_settings();
                     map.set_host_transition_settings(HostTransitionSettings {
@@ -1700,7 +1690,6 @@ pub struct MapSettings {
     pub viewport: ViewportOptions,
     pub tiles: TileOptions,
     pub bounds: BoundOptions,
-    pub projection_mode: ProjectionMode,
     /// The events that the map reports.
     pub event_mask: Option<EventMask>,
     /// The curve that eases the style's property transitions.
@@ -1761,6 +1750,7 @@ fn bind_core_on_queue(
     map_id: MapId,
     sequence: u64,
     id: SessionId,
+    awaited: Arc<AtomicU64>,
     size: Size,
     outbox: &mut Outbox,
 ) {
@@ -1783,7 +1773,7 @@ fn bind_core_on_queue(
         if resized.is_ok()
             && let Some(entry) = core.maps.get_mut(&map_id)
         {
-            entry.session = Some(SessionLink::Core { id, notify_queued: false });
+            entry.session = Some(SessionLink::Core { id, notify_queued: false, awaited });
             entry.core_notified_update = entry.map.update_generation();
         }
         run_core_in_task(
@@ -1809,8 +1799,9 @@ pub(crate) fn unbind(core: &mut RuntimeCore, map_id: MapId, id: SessionId) {
 }
 
 /// The render session bound to a map, as the runtime's thread knows it.
+/// `awaited` is the session's first command that its demands wait for.
 pub(crate) enum SessionLink {
-    Core { id: SessionId, notify_queued: bool },
+    Core { id: SessionId, notify_queued: bool, awaited: Arc<AtomicU64> },
     Caller { id: SessionId, queue: SessionQueue, awaited: Arc<AtomicU64> },
 }
 
@@ -1889,7 +1880,7 @@ impl MapEntry {
     }
 
     fn notify_core(&mut self, queue: &CoreQueue) {
-        if let Some(SessionLink::Core { id, notify_queued }) = &mut self.session
+        if let Some(SessionLink::Core { id, notify_queued, .. }) = &mut self.session
             && !*notify_queued
         {
             *notify_queued = true;
@@ -2008,23 +1999,28 @@ pub(crate) fn apply_command<T>(
     entry.applied = sequence;
     flush(core, id, outbox);
     let holding = core.holding_updates();
+    let queue = core.queue.clone();
     let Some(entry) = core.maps.get_mut(&id) else { return };
     after(entry, value, entry.applied(), outbox);
     if holding {
         entry.held_applied = Some(sequence);
     } else {
-        report_applied(entry, sequence);
+        report_applied(entry, sequence, &queue);
     }
 }
 
 /// Tells the map's session that the command `sequence` ran, once a frame can
 /// show it.
-fn report_applied(entry: &MapEntry, sequence: u64) {
+fn report_applied(entry: &mut MapEntry, sequence: u64, queue: &CoreQueue) {
     entry.published.applied.store(sequence, Ordering::SeqCst);
-    if let Some(SessionLink::Caller { queue, awaited, .. }) = &entry.session
-        && sequence >= awaited.load(Ordering::SeqCst)
-    {
-        post_caller(queue, move |worker, turn| worker.map_applied(sequence, turn));
+    match &entry.session {
+        Some(SessionLink::Caller { queue, awaited, .. }) if sequence >= awaited.load(Ordering::SeqCst) => {
+            post_caller(queue, move |worker, turn| worker.map_applied(sequence, turn));
+        }
+        Some(SessionLink::Core { awaited, .. }) if sequence >= awaited.load(Ordering::SeqCst) => {
+            entry.notify_core(queue);
+        }
+        _ => {}
     }
 }
 
@@ -2047,7 +2043,7 @@ pub(crate) fn report_held(entry: &mut MapEntry, queue: &CoreQueue) {
     let applied = entry.held_applied.take();
     let sampled = entry.held_sampled.take();
     if let Some(sequence) = applied {
-        report_applied(entry, sequence);
+        report_applied(entry, sequence, queue);
     }
     if let Some(sample) = sampled {
         report_sampled(entry, sample, queue);
@@ -2231,7 +2227,7 @@ fn flush_inner(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox, notify_co
         entry.core_notified_update = update_gen;
     }
     match &mut entry.session {
-        Some(SessionLink::Core { id, notify_queued }) => {
+        Some(SessionLink::Core { id, notify_queued, .. }) => {
             if notify_core && (update_changed || still_changed) && !*notify_queued {
                 *notify_queued = true;
                 let id = *id;
@@ -2287,7 +2283,7 @@ fn remove(core: &mut RuntimeCore, id: MapId, done: Option<Resolver<()>>, outbox:
         // registered projection alive.
         if let Some(state) = &mut *entry.published.state.lock() {
             state.ground = None;
-            state.snapshot.view.projection = ViewProjection::BuiltIn(ProjectionDefinition::default());
+            state.snapshot.view.projection = ViewProjection::mercator();
         }
         if let Some(pending) = entry.pending_style.take() {
             outbox.resolve(pending.resolver, Err(Error::cancelled("the map was released")));

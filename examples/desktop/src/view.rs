@@ -895,7 +895,7 @@ impl View {
             self.ui_repaint_at = Some(Instant::now());
         }
         for screen in taps {
-            let lng_lat = self.map().projection().lat_lng_for_pixel(&screen, WrapMode::Unwrapped).ok();
+            let lng_lat = self.map().view_converter().lat_lng_for_pixel(&screen, WrapMode::Unwrapped).ok();
             let effects = self.lab.on_tap(TapEvent { screen, lng_lat }, self.gestures.camera_mut());
             self.run_lab_effects(effects);
         }
@@ -991,6 +991,7 @@ impl View {
 
         let live_camera = self.live_camera();
         self.lab.set_live_camera(live_camera);
+        self.lab.sync_lod(self.gestures.camera_mut());
         if self.lab_snapshot_rev != self.lab.revision() {
             self.lab_snapshot = self.lab.snapshot();
             self.lab_snapshot_rev = self.lab.revision();
@@ -1083,6 +1084,11 @@ impl View {
             }
             Action::SetCameraControl { id, value } => {
                 let effects = Lab::camera_control_effects(&id, value);
+                self.run_lab_effects(effects);
+                self.ui_repaint_at = Some(Instant::now());
+            }
+            Action::SetLodControl { id, value } => {
+                let effects = self.lab.set_lod_control(&id, &value, self.gestures.camera_mut());
                 self.run_lab_effects(effects);
                 self.ui_repaint_at = Some(Instant::now());
             }

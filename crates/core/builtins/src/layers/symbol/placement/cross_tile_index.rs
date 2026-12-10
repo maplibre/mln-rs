@@ -469,12 +469,12 @@ fn key_of<'a>(keys: &'a [u8], symbol: &IndexedSymbol) -> &'a [u8] {
 
 #[cfg(test)]
 mod tests {
+    use mln_engine::camera::ViewProjection;
     use mln_style::geo::LatLng;
     use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
     use mln_style::property::stage::PossiblyEvaluated;
     use mln_style::property::value::PropertyValue;
     use mln_style::size::Size;
-    use mln_style::types::ProjectionDefinition;
 
     use super::*;
     use crate::layers::symbol::anchor::Anchor;
@@ -527,7 +527,7 @@ mod tests {
         let mut state = mln_engine::camera::TransformState::default();
         state.set_size(Size { width: 512, height: 512 });
         if globe {
-            state.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+            state.set_projection(ViewProjection::vertical_perspective());
         }
         state.set_lat_lng_zoom(&LatLng::new(lat, lon).expect("valid LatLng"), zoom);
         state.view().clone()
@@ -740,7 +740,7 @@ mod tests {
                 })
                 .unwrap();
             if globe {
-                state.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+                state.set_projection(ViewProjection::vertical_perspective());
             }
             let tile_id = OverscaledTileID::with_zxy(17, 0, 14, 8192, 8192);
             let n = std::f64::consts::PI * (1.0 - 2.0 * 8192.5 / 16384.0);

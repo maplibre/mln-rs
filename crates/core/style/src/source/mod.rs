@@ -286,8 +286,8 @@ impl Source {
     /// The source as a
     /// [source](https://maplibre.org/maplibre-style-spec/sources/) object of
     /// style JSON. Adding it back gives a source of the same options, except
-    /// for what the API gave the source rather than its JSON, such as
-    /// GeoJSON data or an image.
+    /// for data that the source holds rather than loads from a URL, such as
+    /// a GeoJSON source's GeoJSON or an image.
     #[must_use]
     pub fn serialize(&self) -> serde_json::Value {
         let mut out = JsonObject::new();

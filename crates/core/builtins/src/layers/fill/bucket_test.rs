@@ -47,7 +47,7 @@ fn data_driven_fill_bucket(fill_color: &serde_json::Value) -> FillBucket {
         crate::registry().layer_type("fill").expect("the fill layer type"),
     ));
     let mut bucket =
-        FillBucket::new(LayerBinders::new(&[properties], 5.0), SubdivisionGranularitySetting::none(), false);
+        FillBucket::new(LayerBinders::new(&[properties], 5.0), SubdivisionGranularitySetting::none(), false, 0.0);
 
     let polygon = collection(&[&[(0, 0), (0, 1), (1, 1)]]);
     let mut feature = TestFeature::new(FeatureType::Polygon, &polygon);
@@ -223,7 +223,7 @@ impl<S: tracing::Subscriber> Layer<S> for Warnings {
 fn a_bucket_warns_once_for_each_layer_that_mixes_sdf_and_rgba_patterns() {
     let warnings = Warnings::default();
     tracing::subscriber::with_default(Registry::default().with(warnings.clone()), || {
-        let mut first = FillBucket::new(LayerBinders::default(), SubdivisionGranularitySetting::none(), false);
+        let mut first = FillBucket::new(LayerBinders::default(), SubdivisionGranularitySetting::none(), false, 0.0);
         first.record_sdf_pattern("sdf", true);
         first.record_sdf_pattern("rgba", false);
         assert!(first.is_sdf_pattern("sdf"));
@@ -233,7 +233,7 @@ fn a_bucket_warns_once_for_each_layer_that_mixes_sdf_and_rgba_patterns() {
         first.record_sdf_pattern("mixed", true);
         first.record_sdf_pattern("mixed", false);
         first.record_sdf_pattern("mixed", false);
-        let mut second = FillBucket::new(LayerBinders::default(), SubdivisionGranularitySetting::none(), false);
+        let mut second = FillBucket::new(LayerBinders::default(), SubdivisionGranularitySetting::none(), false, 0.0);
         second.record_sdf_pattern("mixed", true);
         second.record_sdf_pattern("mixed", false);
     });

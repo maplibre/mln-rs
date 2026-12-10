@@ -329,55 +329,6 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::style::mln_map_move_style_layer;
 const _: unsafe extern "C" fn(
     mln_map,
-    *const mln_map_view,
-    *mut mln_map_projection,
-    *mut mln_diagnostic,
-) -> mln_status = crate::projection::mln_map_projection_create;
-const _: unsafe extern "C" fn(
-    mln_map_projection,
-    *mut mln_map_projection_camera_result,
-    *mut mln_diagnostic,
-) -> mln_status = crate::projection::mln_map_projection_get_camera;
-const _: unsafe extern "C" fn(
-    mln_map_projection,
-    mln_lat_lng,
-    *mut f64,
-    *mut mln_diagnostic,
-) -> mln_status = crate::projection::mln_map_projection_get_meters_per_pixel;
-const _: unsafe extern "C" fn(
-    mln_map_projection,
-    mln_lat_lng,
-    *mut mln_map_projection_terrain_elevation_result,
-    *mut mln_diagnostic,
-) -> mln_status = crate::projection::mln_map_projection_get_terrain_elevation;
-const _: unsafe extern "C" fn(
-    mln_map_projection,
-    mln_lat_lng,
-    *mut bool,
-    *mut mln_diagnostic,
-) -> mln_status = crate::projection::mln_map_projection_is_location_occluded;
-const _: unsafe extern "C" fn(
-    mln_map_projection,
-    *const mln_screen_point,
-    usize,
-    bool,
-    *mut mln_lat_lng,
-    *mut mln_diagnostic,
-) -> mln_status = crate::projection::mln_map_projection_lat_lngs_for_pixels;
-const _: unsafe extern "C" fn(
-    mln_map_projection,
-    *const mln_lat_lng,
-    usize,
-    *mut mln_screen_point,
-    *mut mln_diagnostic,
-) -> mln_status = crate::projection::mln_map_projection_pixels_for_lat_lngs;
-const _: unsafe extern "C" fn(
-    mln_map_projection,
-    *const mln_camera_options,
-    *mut mln_diagnostic,
-) -> mln_status = crate::projection::mln_map_projection_set_camera;
-const _: unsafe extern "C" fn(
-    mln_map,
     *const mln_rendered_query_geometry,
     *const mln_rendered_feature_query_options,
     *const mln_completion,
@@ -722,6 +673,55 @@ const _: unsafe extern "C" fn(
     *const mln_plugin_tile_response,
     *mut mln_diagnostic,
 ) -> mln_status = crate::plugin_source::mln_tile_request_deliver;
+const _: unsafe extern "C" fn(
+    mln_map,
+    *const mln_map_view,
+    *mut mln_view_converter,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_view_converter_create;
+const _: unsafe extern "C" fn(
+    mln_view_converter,
+    *mut mln_view_converter_camera_result,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_view_converter_get_camera;
+const _: unsafe extern "C" fn(
+    mln_view_converter,
+    mln_lat_lng,
+    *mut f64,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_view_converter_get_meters_per_pixel;
+const _: unsafe extern "C" fn(
+    mln_view_converter,
+    mln_lat_lng,
+    *mut mln_view_converter_terrain_elevation_result,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_view_converter_get_terrain_elevation;
+const _: unsafe extern "C" fn(
+    mln_view_converter,
+    mln_lat_lng,
+    *mut bool,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_view_converter_is_location_occluded;
+const _: unsafe extern "C" fn(
+    mln_view_converter,
+    *const mln_screen_point,
+    usize,
+    bool,
+    *mut mln_lat_lng,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_view_converter_lat_lngs_for_pixels;
+const _: unsafe extern "C" fn(
+    mln_view_converter,
+    *const mln_lat_lng,
+    usize,
+    *mut mln_screen_point,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_view_converter_pixels_for_lat_lngs;
+const _: unsafe extern "C" fn(
+    mln_view_converter,
+    *const mln_camera_options,
+    *mut mln_diagnostic,
+) -> mln_status = crate::view_converter::mln_view_converter_set_camera;
 const _: unsafe extern "C" fn(usize, usize) -> *mut ::core::ffi::c_void = crate::web::mln_web_alloc;
 const _: unsafe extern "C" fn(*mut ::core::ffi::c_void, usize, usize) = crate::web::mln_web_free;
 const _: unsafe extern "C" fn(mln_web_object) = crate::web::mln_web_object_release;

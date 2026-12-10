@@ -644,12 +644,7 @@ impl<'a> GltfDoc<'a, '_> {
                     } else {
                         Vec3::Y
                     };
-                    state.vertices.push(ModelVertex {
-                        pos: pos.to_array(),
-                        normal: n.to_array(),
-                        texcoord: uv_at(i),
-                        color: color_at(i),
-                    });
+                    state.vertices.push(ModelVertex::new(pos.to_array(), n.to_array(), uv_at(i), color_at(i)));
                 }
                 for [a, b, c] in triangles {
                     state.indices.push(a as u16);
@@ -706,12 +701,7 @@ impl<'a> GltfDoc<'a, '_> {
                             } else {
                                 Vec3::Y
                             };
-                            state.vertices.push(ModelVertex {
-                                pos: pos.to_array(),
-                                normal: n.to_array(),
-                                texcoord: uv_at(i),
-                                color: color_at(i),
-                            });
+                            state.vertices.push(ModelVertex::new(pos.to_array(), n.to_array(), uv_at(i), color_at(i)));
                             local
                         };
                         state.indices.push(local);
@@ -745,12 +735,7 @@ impl<'a> GltfDoc<'a, '_> {
                     let face_n = (pb - pa).cross(pc - pa).try_normalize().unwrap_or(Vec3::Y).to_array();
                     let base = (t_idx * 3) as u16;
                     for (offset, (i, p)) in [(ia, pa), (ib, pb), (ic, pc)].into_iter().enumerate() {
-                        state.vertices.push(ModelVertex {
-                            pos: p.to_array(),
-                            normal: face_n,
-                            texcoord: uv_at(i),
-                            color: color_at(i),
-                        });
+                        state.vertices.push(ModelVertex::new(p.to_array(), face_n, uv_at(i), color_at(i)));
                         state.indices.push(base + offset as u16);
                     }
                 }
@@ -1473,7 +1458,7 @@ mod tests {
         assert_eq!(decoded.vertices.len(), 3);
         assert_eq!(decoded.indices, vec![0, 1, 2]);
         for v in &decoded.vertices {
-            assert_abs_diff_eq!(Vec3::from(v.normal), Vec3::Z, epsilon = 1e-5);
+            assert_abs_diff_eq!(Vec3::from(v.normal()), Vec3::Z, epsilon = 1e-5);
             assert_eq!(v.color, [255, 255, 255, 255]);
         }
     }
@@ -1510,9 +1495,9 @@ mod tests {
         let decoded = parse_glb(&bytes).expect("mirrored GLB");
         // Negative determinant swaps indices 1 and 2 so CCW winding is preserved.
         assert_eq!(decoded.indices, vec![0, 2, 1]);
-        assert_abs_diff_eq!(Vec3::from(decoded.vertices[1].pos), Vec3::new(-1.0, 2.0, 0.0), epsilon = 1e-5);
+        assert_abs_diff_eq!(Vec3::from(decoded.vertices[1].pos()), Vec3::new(-1.0, 2.0, 0.0), epsilon = 1e-5);
         // Normal pointing +Z remains +Z under X-reflection (not inverted to -Z!).
-        assert_abs_diff_eq!(Vec3::from(decoded.vertices[0].normal), Vec3::Z, epsilon = 1e-5);
+        assert_abs_diff_eq!(Vec3::from(decoded.vertices[0].normal()), Vec3::Z, epsilon = 1e-5);
     }
 
     #[test]
@@ -1539,8 +1524,8 @@ mod tests {
         });
         let bytes = pack_glb(&root, bin);
         let decoded = parse_glb(&bytes).expect("quantized GLB");
-        assert_abs_diff_eq!(Vec3::from(decoded.vertices[1].pos), Vec3::X, epsilon = 1e-4);
-        assert_abs_diff_eq!(Vec3::from(decoded.vertices[2].pos), Vec3::Y, epsilon = 1e-4);
+        assert_abs_diff_eq!(Vec3::from(decoded.vertices[1].pos()), Vec3::X, epsilon = 1e-4);
+        assert_abs_diff_eq!(Vec3::from(decoded.vertices[2].pos()), Vec3::Y, epsilon = 1e-4);
     }
 
     #[test]
@@ -1788,6 +1773,6 @@ mod tests {
         assert_eq!(decoded.primitives[0].index_count, 6);
         assert_eq!(decoded.primitives[1].index_count, 6);
         assert_eq!(decoded.primitives[0].unlit, 1);
-        assert!(decoded.vertices.iter().any(|v| (v.pos[1] - 2.0).abs() < 1e-5));
+        assert!(decoded.vertices.iter().any(|v| (v.pos()[1] - 2.0).abs() < 1e-5));
     }
 }

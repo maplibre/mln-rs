@@ -1,14 +1,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu, LoadOp, Scissor, StoreOp, TargetFormats};
+use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu, LoadOp, Scissor, ShaderKey, StoreOp, TargetFormats};
 use mln_gfx::rendering_stats::{RenderingStats, TerrainStats};
 use mln_gfx::shaders::bindings::PAINT_PARAMS_ID;
 use mln_gfx::{FrameImage, Handoff, Rgba};
 use mln_style::error::Error;
 use mln_style::time::Instant;
 
-use crate::camera::FrameProjection;
+use crate::camera::FrameTransform;
 use crate::draw::context::Context;
 use crate::draw::draws::{DrawGroups, DrawOrder};
 use crate::exec::event_queue::Waker;
@@ -16,11 +16,12 @@ use crate::exec::pool::Pool;
 use crate::render::clip_masks::ClipMasks;
 use crate::render::events::{RenderMode, RendererEvent, RendererEvents, Repaint};
 use crate::render::frame::Frame;
-use crate::render::frame_projection;
-use crate::render::layer_composite::LayerComposite;
-use crate::render::orchestrator::RenderOrchestrator;
+use crate::render::frame_transform;
+use crate::render::layer_composite::{FrameCopyFormats, LayerComposite};
+use crate::render::orchestrator::{MapPasses, RenderOrchestrator};
 use crate::render::paint_parameters::{OpenPass, PaintParameters};
 use crate::render::pass::Pass;
+use crate::render::shader_compiles::ShaderCompiles;
 use crate::render::update_parameters::{StillImageId, UpdateId, UpdateParameters};
 use crate::text::GlyphCache;
 use crate::text::local_fonts::LocalGlyphs;
@@ -77,6 +78,10 @@ pub struct RenderTimings {
 /// when it drops, and runs the work after the GPU that its layers queued as
 /// lost ([`GpuEnd::Lost`](crate::draw::GpuEnd::Lost)).
 pub struct Renderer {
+    /// Where the shaders the layers are likely to draw with compile ahead.
+    /// First, so that the compiles that haven't started stop before the
+    /// rest of the renderer goes.
+    compiles: ShaderCompiles,
     orchestrator: RenderOrchestrator,
     encoder: Encoder,
     /// Where the renderer reports its events, once the host gives it one.
@@ -128,13 +133,12 @@ struct Encoder {
     /// What layers drawn as a whole draw into and composite with, between
     /// frames.
     layer_composite: LayerComposite,
-    /// Whether the context's shaders and pipelines are of an earlier pixel
-    /// ratio, which the next update's render layers no
-    /// longer draw with.
-    shaders_replaced: bool,
+    /// The keys of the shaders the layers are likely to draw with, kept
+    /// for their storage.
+    likely_shaders: Vec<ShaderKey>,
     render_state: RenderState,
     /// Where the last frame drew the map.
-    frame_projection: Option<FrameProjection>,
+    frame_transform: Option<FrameTransform>,
     timings: RenderTimings,
 }
 
@@ -210,6 +214,7 @@ impl Renderer {
         pool: &Pool,
     ) -> Self {
         Renderer {
+            compiles: ShaderCompiles::new(pool),
             orchestrator: RenderOrchestrator::new(
                 true,
                 local_glyphs,
@@ -220,13 +225,13 @@ impl Renderer {
                 pool,
             ),
             encoder: Encoder {
-                context: Context::new(*gpu.caps(), pixel_ratio),
+                context: Context::new(*gpu.caps()),
                 pixel_ratio,
                 clip_masks: ClipMasks::default(),
                 layer_composite: LayerComposite::default(),
-                shaders_replaced: false,
+                likely_shaders: Vec::new(),
                 render_state: RenderState::Never,
-                frame_projection: None,
+                frame_transform: None,
                 timings: RenderTimings::default(),
             },
             events: None,
@@ -236,29 +241,11 @@ impl Renderer {
 
     /// Draws at `pixel_ratio` device pixels per logical pixel from the next
     /// frame on, which should be the map's (`Map::set_pixel_ratio`). The
-    /// renderer makes its shaders and draws again, frees the ones they
-    /// replace, and keeps its tiles. The host sizes the backend's
-    /// framebuffer for the new ratio.
+    /// shaders read the ratio from the frame's paint parameters, so the
+    /// renderer keeps its shaders, pipelines and tiles. The host sizes the
+    /// backend's framebuffer for the new ratio.
     pub fn set_pixel_ratio(&mut self, pixel_ratio: f32) {
-        if pixel_ratio == self.encoder.pixel_ratio {
-            return;
-        }
-        // The shaders build the pixel ratio in on some backends, so a new
-        // ratio takes new shaders, and new draws that use them.
-        self.replace_shaders(pixel_ratio);
-    }
-
-    /// Compiles the shaders at `pixel_ratio` from the next update on. The render layers' draws go with
-    /// that update, which makes the layers again, and the old shaders after
-    /// it.
-    fn replace_shaders(&mut self, pixel_ratio: f32) {
-        let encoder = &mut self.encoder;
-        encoder.pixel_ratio = pixel_ratio;
-        encoder.context.set_program_parameters(pixel_ratio);
-        encoder.clip_masks = ClipMasks::default();
-        encoder.layer_composite = LayerComposite::default();
-        encoder.shaders_replaced = true;
-        self.orchestrator.release_shaders();
+        self.encoder.pixel_ratio = pixel_ratio;
     }
 
     /// Runs the tiles' jobs, and the raster tiles' workers, in
@@ -317,8 +304,11 @@ impl Renderer {
         report(orchestrator, self.events.as_ref(), &mut self.pending_events);
         let encoder = &mut self.encoder;
         encoder.context.after_gpu().finish(gpu);
-        if std::mem::take(&mut encoder.shaders_replaced) {
-            encoder.context.release_shaders();
+        // The cover that decides whether frames stand on terrain, which an
+        // update of a still image that isn't drawn yet makes too.
+        let terrain = orchestrator.terrain().cover().is_some();
+        if gpu.prepares_shaders() {
+            encoder.prepare_shaders(gpu, orchestrator, &self.compiles, update_parameters.view.is_globe(), terrain);
         }
         let frame = frame?;
         Some(UpdatedFrame { frame, parameters: Arc::clone(update_parameters), updated: Instant::now() })
@@ -345,6 +335,13 @@ impl Renderer {
         self.encoder.finish(gpu, self.events.as_ref(), &mut self.pending_events, frame, handoff);
     }
 
+    /// The buffer of the paint parameters that the frames' draws read.
+    #[cfg(test)]
+    pub(crate) fn paint_params_buffer(&self) -> Option<mln_gfx::gpu::BufferId> {
+        let buffers = self.encoder.context.global_uniform_buffers();
+        buffers.get(PAINT_PARAMS_ID).map(crate::draw::buffer::Buffer::id)
+    }
+
     /// The terrain of the frames it draws.
     #[cfg(test)]
     pub(crate) fn terrain(&mut self) -> &crate::render::terrain::RenderTerrain {
@@ -366,8 +363,8 @@ impl Renderer {
     /// Where the last frame that [`render`](Self::render) drew put the map,
     /// or `None` before the first.
     #[must_use]
-    pub fn frame_projection(&self) -> Option<FrameProjection> {
-        self.encoder.frame_projection
+    pub fn frame_transform(&self) -> Option<FrameTransform> {
+        self.encoder.frame_transform
     }
 
     /// The features drawn in `geometry`, a point or a polygon in screen
@@ -515,6 +512,7 @@ impl Renderer {
     /// the renderer goes, when its device or target went first: the
     /// renderer's other GPU objects stay those of the lost device.
     pub fn lose_context(&mut self) {
+        self.compiles.cancel_queued();
         self.orchestrator.leave_layers();
         self.encoder.context.after_gpu().lose();
     }
@@ -553,7 +551,8 @@ impl Renderer {
     /// the GPU once `gpu` finished. Returns its rendering stats as it leaves
     /// them, with all its resources released.
     pub fn tear_down(self, gpu: &mut dyn Gpu) -> RenderingStats {
-        let Renderer { mut orchestrator, mut encoder, .. } = self;
+        let Renderer { compiles, mut orchestrator, mut encoder, .. } = self;
+        drop(compiles);
         // The layers' GPU objects go to the context's queue, and their work
         // after the GPU to its queue.
         orchestrator.leave_layers();
@@ -567,6 +566,25 @@ impl Renderer {
 }
 
 impl Encoder {
+    /// Starts compiling, on `compiles`, the shaders that the layers the
+    /// update draws are likely to draw with in frames on the globe if
+    /// `globe`, over terrain if `terrain`, which they add once they have
+    /// values ([`RenderLayer::add_shaders`]), before their tiles arrive.
+    ///
+    /// [`RenderLayer::add_shaders`]: crate::layer::render_layer::RenderLayer::add_shaders
+    fn prepare_shaders(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        orchestrator: &mut RenderOrchestrator,
+        compiles: &ShaderCompiles,
+        globe: bool,
+        terrain: bool,
+    ) {
+        let Encoder { context, likely_shaders: keys, .. } = self;
+        orchestrator.add_shaders(gpu, context, globe, terrain, keys);
+        context.prepare_shaders(gpu, keys.drain(..), &mut |job| compiles.spawn(job));
+    }
+
     /// The second phase of a frame: builds and refreshes the GPU objects of
     /// the layers' draws of `frame` on `gpu`, draws them into `image` and
     /// submits them. It reads the style, the sources, the tiles each layer
@@ -664,13 +682,36 @@ impl Encoder {
             )
         });
         orchestrator.terrain().upload_drapes(gpu, &mut parameters);
-        parameters.layer_composite.update(
-            gpu,
-            parameters.context,
-            image.size,
-            image.targets.color,
-            &draw_groups.composited,
-        );
+        // A frame whose depth and stencil draw only with its target's color
+        // draws with the layer composite's own where it draws into the
+        // composite's texture, unless the host reads them after the frame:
+        // its layers that blend in the shader then blend as `normal`.
+        let frame_copy = match (image.targets.color, image.depth_stencil) {
+            (Some(color), Some(_)) if !composites_with_frame_depth => {
+                (!image.keeps_depth).then_some(FrameCopyFormats { color, depth_stencil: image.targets.depth_stencil })
+            }
+            (color, _) => color.map(|color| FrameCopyFormats { color, depth_stencil: None }),
+        };
+        parameters.layer_composite.update(gpu, parameters.context, image.size, frame_copy, &draw_groups.composited);
+        // The pipelines of the draws, whose vertex layouts the uploads made,
+        // and of the layer composite, which made its texture, compile
+        // together before the passes need them, on a backend that compiles
+        // pipelines off the thread that draws.
+        if gpu.prepares_pipelines() {
+            let layers_test_depth = !frame.transform.view.is_globe() && !frame.terrain;
+            let mut jobs = Vec::new();
+            let passes = MapPasses {
+                targets: image.targets,
+                draw_groups_count: draw_groups.count,
+                depth_test_cutoff: cutoffs.depth_test,
+                layers_test_depth,
+            };
+            let (context, layer_composite) = (&mut *parameters.context, &mut *parameters.layer_composite);
+            let spawn = &mut |job| jobs.push(job);
+            orchestrator.prepare_pipelines(gpu, context, layer_composite, parameters.clip_masks, passes, spawn);
+            layer_composite.prepare_copy_pipeline(gpu, context, spawn);
+            crate::render::shader_compiles::run_now(jobs);
+        }
         let global_paint_params_ubo = parameters.global_paint_params();
         parameters.context.write_global_uniform_buffer(gpu, PAINT_PARAMS_ID, &global_paint_params_ubo);
         // What the uploads replaced goes before the passes make what
@@ -685,8 +726,8 @@ impl Encoder {
         // result reports.
         let depth_range_size = draw_groups.depth_range_size();
         let clip_depth = parameters.context.caps().clip_depth;
-        let frame_projection = frame_projection::compute(&frame.transform, depth_range_size, clip_depth, frame.terrain);
-        parameters.lent_projection = Some(frame_projection);
+        let frame_transform = frame_transform::compute(&frame.transform, depth_range_size, clip_depth, frame.terrain);
+        parameters.lent_transform = Some(frame_transform);
         draw(orchestrator, gpu, &mut parameters, &frame, image, draw_groups.count, depth_range_size);
         orchestrator.terrain().count(parameters.context);
         let start_rendering = Instant::now();
@@ -710,7 +751,7 @@ impl Encoder {
 
         self.timings.layers = layers_updated - uploaded;
         self.timings.upload = (uploaded - start) + (layers_uploaded - layers_updated);
-        self.frame_projection = Some(frame_projection);
+        self.frame_transform = Some(frame_transform);
         let repaint = frame.repaint.merge(orchestrator.terrain().drape_repaint()).merge(prepare_repaint);
         let mode = if frame.loaded { RenderMode::Full } else { RenderMode::Partial };
         let (placement_changed, started, symbols_started) =
@@ -838,7 +879,8 @@ fn draw(
             texture: parameters.layer_composite.frame_texture().unwrap_or(image.color),
             load: LoadOp::Clear(color),
         }),
-        depth_stencil: image.depth_stencil.map(|texture| DepthStencilAttachment::cleared(texture, store)),
+        depth_stencil: (parameters.layer_composite.frame_depth_stencil().or(image.depth_stencil))
+            .map(|texture| DepthStencilAttachment::cleared(texture, store)),
         size: image.size,
         targets: image.targets,
     };

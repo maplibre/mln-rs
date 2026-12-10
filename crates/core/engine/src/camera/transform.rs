@@ -20,13 +20,12 @@ use mln_style::geo::{LatLng, WrapMode};
 use mln_style::geometry::Point;
 use mln_style::size::Size;
 use mln_style::time::Instant;
-use mln_style::types::ProjectionDefinition;
 use parking_lot::Mutex;
 
 use crate::camera::vertical_perspective_projection::TrackballHold;
 use crate::camera::{
-    AnimationOptions, CameraLimits, CameraOptions, CenterAndBearing, ConstrainMode, FreeCameraOptions,
-    NorthOrientation, ProjectionMode, TransformState, TransitionEnd, VerticalPerspectiveProjection, View,
+    AnimationOptions, CameraLimits, CameraOptions, CameraProjection, CenterAndBearing, ConstrainMode,
+    FreeCameraOptions, NorthOrientation, TransformState, TransitionEnd, VerticalPerspectiveProjection, View,
     ViewProjection,
 };
 use crate::geo::{EdgeInsets, ScreenCoordinate};
@@ -114,7 +113,7 @@ pub(crate) enum TransformEvent {
     CommandEnded(CommandEnd),
 }
 
-pub(crate) type ProjectionForZoomFn = Rc<dyn Fn(f64) -> ProjectionDefinition>;
+pub(crate) type ProjectionForZoomFn = Rc<dyn Fn(f64) -> ViewProjection>;
 
 // The camera fields that a command sets and owns, as bits.
 const CENTER: u16 = 1 << 0;
@@ -750,18 +749,10 @@ impl Transform {
         self.state.set_center_clamped_to_ground(clamped);
     }
 
-    // MARK: - Projection mode
+    // MARK: - Camera projection
 
-    pub(crate) fn set_projection_mode(&mut self, options: &ProjectionMode) {
-        if let Some(x_skew) = options.x_skew {
-            self.state.set_x_skew(x_skew);
-        }
-        if let Some(y_skew) = options.y_skew {
-            self.state.set_y_skew(y_skew);
-        }
-        if let Some(axonometric) = options.axonometric {
-            self.state.set_axonometric(axonometric.as_bool());
-        }
+    pub(crate) fn set_camera_projection(&mut self, projection: CameraProjection) {
+        self.state.set_camera_projection(projection);
     }
 
     // MARK: - Frame clock

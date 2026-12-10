@@ -13,14 +13,62 @@
 //! The pulled walls draw four vertices a wall without vertex attributes. A
 //! vertex's index picks its wall and its corner of the quad, and the wall's
 //! outline vertex, the next one and its paint values come from the buffers
-//! that hold them for the roofs, bound as storage buffers.
+//! that hold them for the roofs, bound as storage buffers. They draw only
+//! under flat roofs.
+//!
+//! The variants of a bucket with roofs that aren't flat (`PITCHED_ROOFS`)
+//! read where each vertex is on its roof (`roof`): a roof's vertices are
+//! that far below the extrusion's height, and the walls' tops meet them.
+//!
+//! The variants that darken the walls near the ground (`WALL_OCCLUSION`)
+//! pass each fragment its surface's height above the ground, which its color
+//! darkens by. The ground occlusion's instances are the walls': each draws a
+//! quad on the ground around its wall, whose fragments are as dark as they
+//! are near the wall, into the layer's target, where the darkest stays, and
+//! again onto the frame, which darkens by what the target holds there.
 
 use mln_gfx::shaders::source::WgslSource;
 
 use crate::layers::pattern::wgsl::pattern_pos;
 
+/// `wall_occlusion`, which the fragment stages of the variants that darken
+/// the walls near the ground read.
+macro_rules! wall_occlusion {
+    () => {
+        r"
+#ifdef WALL_OCCLUSION
+// How much of its color a wall keeps `height` meters above the ground: the
+// less the nearer the ground, and all of it from the wall occlusion's radius
+// up.
+fn wall_occlusion(height: f32) -> f32 {
+    let nearness = 1.0 - clamp(height / props.wall_occlusion_radius, 0.0, 1.0);
+    return 1.0 - props.wall_occlusion_intensity * nearness * sqrt(nearness);
+}
+#endif
+"
+    };
+}
+
+/// `wall_height`, which the vertex stages of the variants that darken the
+/// walls near the ground pass their fragment stages.
+macro_rules! wall_height {
+    () => {
+        r"
+#ifdef WALL_OCCLUSION
+// The height the occlusion darkens a surface facing `normal` by,
+// `elevation` meters above the ground: a wall's own, and for any other
+// surface one above every radius.
+fn wall_height(normal: vec3<f32>, elevation: f32) -> f32 {
+    return select(1.0e9, elevation, normal.z == 0.0);
+}
+#endif
+"
+    };
+}
+
 /// The pattern roofs' and walls' fragment stage.
-const FILL_EXTRUSION_PATTERN_FRAGMENT: &str = r"
+const FILL_EXTRUSION_PATTERN_FRAGMENT: &str = concat!(
+    r"
 struct FragmentInput {
     @location(0) lighting: vec4<f32>,
     @location(1) pos_a: vec2<f32>,
@@ -31,8 +79,13 @@ struct FragmentInput {
 #ifndef HAS_UNIFORM_u_pattern_to
     @location(4) @interpolate(flat) pattern_to: vec4<f32>,
 #endif
+#ifdef WALL_OCCLUSION
+    @location(5) wall_height: f32,
+#endif
 };
-
+",
+    wall_occlusion!(),
+    r"
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let tileProps = tilePropsVector[globalIndex.value];
@@ -68,16 +121,23 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
         color_b = textureSample(image, image_sampler, pos_b);
     }
 
-    let pattern_color = mix(color_a, color_b, props.fade);
-    return pattern_color * in.lighting;
+    let color = mix(color_a, color_b, props.fade) * in.lighting;
+#ifdef WALL_OCCLUSION
+    return vec4<f32>(color.rgb * wall_occlusion(in.wall_height), color.a);
+#else
+    return color;
+#endif
 }
-";
+"
+);
 
 /// The plain roofs' and walls' fragment stage. The variants that color by
 /// elevation read the color at the fragment's height above the ground from
 /// its extrusion's run of colors ([`super::elevation`]), whose steps are a
-/// quarter of a meter apart, and light it.
-const FILL_EXTRUSION_FRAGMENT: &str = r"
+/// quarter of a meter apart, and light it, but for a roof with a color of
+/// its own.
+const FILL_EXTRUSION_FRAGMENT: &str = concat!(
+    r"
 struct FragmentInput {
     @location(0) color: vec4<f32>,
 #ifdef ELEVATION_COLOR
@@ -85,8 +145,13 @@ struct FragmentInput {
     @location(2) @interpolate(flat) run: vec3<f32>,
     @location(3) light: vec3<f32>,
 #endif
+#ifdef WALL_OCCLUSION
+    @location(4) wall_height: f32,
+#endif
 };
-
+",
+    wall_occlusion!(),
+    r"
 #ifdef ELEVATION_COLOR
 // The texel `index` of the runs, whose rows follow on from each other.
 fn elevation_texel(index: u32) -> vec4<f32> {
@@ -124,12 +189,22 @@ fn elevation_color(elevation: f32, run: vec3<f32>) -> vec4<f32> {
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 #ifdef ELEVATION_COLOR
-    return shade(elevation_color(in.elevation, in.run), in.light.xy, in.light.z);
+    // A roof with a color of its own, which its vertices lit.
+    var color = in.color;
+    if (color.a <= 0.0) {
+        color = shade(elevation_color(in.elevation, in.run), in.light.xy, in.light.z);
+    }
 #else
-    return in.color;
+    let color = in.color;
+#endif
+#ifdef WALL_OCCLUSION
+    return vec4<f32>(color.rgb * wall_occlusion(in.wall_height), color.a);
+#else
+    return color;
 #endif
 }
-";
+"
+);
 
 /// The shading of the plain shaders, which the vertex stages and the
 /// fragment stages of the variants that color by elevation read.
@@ -193,9 +268,13 @@ struct VertexOutput {
     @location(2) @interpolate(flat) run: vec3<f32>,
     @location(3) light: vec3<f32>,
 #endif
+#ifdef WALL_OCCLUSION
+    @location(4) wall_height: f32,
+#endif
 };
 "#,
             light_at!(),
+            wall_height!(),
             r#"
 // The directional light `light` ([`light_at`]) of a surface facing
 // `normal`, at `t` (0 at the base, 1 at the top) of a wall: how much it
@@ -226,6 +305,9 @@ fn set_color(out: ptr<function, VertexOutput>, color: vec4<f32>, normal: vec3<f3
 #else
     (*out).color = shade(color, light, opacity);
 #endif
+#ifdef WALL_OCCLUSION
+    (*out).wall_height = wall_height(normal, elevation);
+#endif
 }
 "#
         )
@@ -248,9 +330,13 @@ struct VertexOutput {
 #ifndef HAS_UNIFORM_u_pattern_to
     @location(4) @interpolate(flat) pattern_to: vec4<f32>,
 #endif
+#ifdef WALL_OCCLUSION
+    @location(5) wall_height: f32,
+#endif
 };
 "#,
             light_at!(),
+            wall_height!(),
             r#"
 // The lighting of a surface facing `normal` in the light `light`
 // ([`light_at`]), at `t` (0 at the base, 1 at the top) of a wall, at
@@ -326,6 +412,85 @@ macro_rules! base_and_height {
     };
 }
 
+/// `roofHeight`, how high the extrusion's roof is, and `roofPitchHeight`, how
+/// high it is at its shape's pitch, which a negative `roof_height` stands
+/// for: of a variant with roofs that aren't flat. No roof is higher than its
+/// extrusion, and a flat one, which has no pitch height, has no height.
+macro_rules! roof_height {
+    () => {
+        r#"
+#ifndef HAS_UNIFORM_u_roof_height
+    // The feature's heights at the zooms its height is mixed from: it has
+    // none where either is negative.
+    let roofHeightLow = select(in.roof_height.x, in.roof_height.y, drawable.roof_height_t >= 1.0);
+    let roofHeightHigh = select(in.roof_height.y, in.roof_height.x, drawable.roof_height_t <= 0.0);
+    let roofHeightValue = select(mix(roofHeightLow, roofHeightHigh, drawable.roof_height_t), -1.0,
+                                 min(roofHeightLow, roofHeightHigh) < 0.0);
+#else
+    let roofHeightValue = props.roof_height;
+#endif
+    let roofPitchHeight = f32(in.roof.y) / 16.0;
+    let roofHeight = min(select(roofHeightValue, roofPitchHeight, roofHeightValue < 0.0),
+                         select(max(heightValue - baseValue, 0.0), 0.0, in.roof.y == 0u));
+"#
+    };
+}
+
+/// A roof vertex's `topValue`, how high it is, and `normal`, which way its
+/// surface faces: at the extrusion's height and up, or on a roof that isn't
+/// flat, as far down from there as the vertex is from the roof's top, on a
+/// surface with the vertex's slope. The normal leans the way the roof rises,
+/// into the extrusion, as the walls' normals point: the light's x and y
+/// point away from the light.
+macro_rules! roof_surface {
+    () => {
+        concat!(
+            r#"
+#ifdef PITCHED_ROOFS
+"#,
+            roof_height!(),
+            r#"
+    let topValue = heightValue - roofHeight * (1.0 - f32(in.roof.x) / 65535.0);
+    let roofSlope = (vec2<f32>(in.roof.zw) - 32768.0) * (roofHeight / (1024.0 * max(roofPitchHeight, 0.0625)));
+    let normal = normalize(vec3<f32>(roofSlope, 1.0));
+#else
+    let topValue = heightValue;
+    let normal = vec3<f32>(0.0, 0.0, 1.0);
+#endif
+"#
+        )
+    };
+}
+
+/// `topValue`, how high the wall's top is at the vertex's end of it: the
+/// extrusion's height, or under a roof that isn't flat, where the roof is
+/// over the outline vertex there.
+macro_rules! wall_top {
+    () => {
+        concat!(
+            r#"
+#ifdef PITCHED_ROOFS
+"#,
+            roof_height!(),
+            r#"
+    let topValue = heightValue - roofHeight * (1.0 - f32(select(in.roof.z, in.roof.x, in.pos.x == 0)) / 65535.0);
+#else
+    let topValue = heightValue;
+#endif
+"#
+        )
+    };
+}
+
+/// [`wall_top`] of the walls that draw only under flat roofs.
+macro_rules! flat_wall_top {
+    () => {
+        r#"
+    let topValue = heightValue;
+"#
+    };
+}
+
 /// `opacity`, the extrusion's opacity times the props', of the attributes or
 /// the props. Returns `out` for an extrusion at 0, which draws nothing, so
 /// that it hides nothing behind it.
@@ -344,22 +509,22 @@ macro_rules! opacity {
     };
 }
 
-/// The heights the extrusion's base and roof stand at, `baseZ` and
-/// `heightZ`, above `ele`: over terrain, raised by `in.ground_height`, the
-/// ground's under its polygon's centroid, and its base 10 m lower where it is
-/// at the ground, so that it meets a slope; else `baseValue` and
-/// `heightValue`.
+/// The heights the extrusion's base and the vertex's top stand at, `baseZ`
+/// and `heightZ`, above `ele`: over terrain, raised by `in.ground_height`,
+/// the ground's under its polygon's centroid, and its base 10 m lower where
+/// it is at the ground, so that it meets a slope; else `baseValue` and
+/// `topValue`.
 macro_rules! stand {
     () => {
         r#"
 #ifdef TERRAIN
     let ele = in.ground_height;
     let baseZ = baseValue + ele - select(10.0, 0.0, baseValue > 0.0);
-    let heightZ = heightValue + ele;
+    let heightZ = topValue + ele;
 #else
     let ele = 0.0;
     let baseZ = baseValue;
-    let heightZ = heightValue;
+    let heightZ = topValue;
 #endif
 "#
     };
@@ -451,21 +616,43 @@ fn main(in: VertexInput) -> VertexOutput {
 "#,
         base_and_height!(),
         opacity!(),
+        roof_surface!(),
         stand!(),
         r#"
     out.position = projectTileFor3D(vec2<f32>(in.pos), heightZ, projectionVector[globalIndex.value]);
 
+    // The walls' color, which a roof without one of its own has.
 #ifdef ELEVATION_COLOR
-    let color = in.color;
+    var color = in.color;
 #else
 #ifndef HAS_UNIFORM_u_color
-    let color = unpack_mix_color(in.color, drawable.color_t);
+    var color = unpack_mix_color(in.color, drawable.color_t);
 #else
-    let color = props.color;
+    var color = props.color;
 #endif
+#endif
+    // The roof's color: the layer's, or the feature's. It has one unless
+    // the values the color is of are negative.
+#ifdef HAS_UNIFORM_u_roof_color
+    let roofed = props.roof_color.x >= 0.0;
+    let roofColor = props.roof_color;
+#else
+    let roofed = (drawable.roof_color_t >= 1.0 || in.roof_color.x >= 0.0)
+        && (drawable.roof_color_t <= 0.0 || in.roof_color.z >= 0.0);
+    let roofColor = unpack_mix_color(in.roof_color, drawable.roof_color_t);
+#endif
+#ifndef ELEVATION_COLOR
+    if (roofed) {
+        color = roofColor;
+    }
 #endif
     let light = light_at(vec2<f32>(in.pos), projectionVector[globalIndex.value]);
-    set_color(&out, color, vec3<f32>(0.0, 0.0, 1.0), light, 1.0, baseValue, heightValue, opacity, heightValue, drawable.color_t);
+    set_color(&out, color, normal, light, 1.0, baseValue, heightValue, opacity, topValue, drawable.color_t);
+#ifdef ELEVATION_COLOR
+    if (roofed) {
+        out.color = shade(roofColor, light_of(normal, light, 1.0, baseValue, heightValue), opacity);
+    }
+#endif
     return out;
 }
 "#
@@ -489,6 +676,7 @@ fn main(in: VertexInput) -> VertexOutput {
 "#,
         base_and_height!(),
         opacity!(),
+        wall_top!(),
         stand!(),
         wall!(),
         r#"
@@ -595,6 +783,7 @@ fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) insta
 "#,
         base_and_height!(),
         opacity!(),
+        flat_wall_top!(),
         stand!(),
         wall!(),
         r#"
@@ -634,12 +823,16 @@ fn main(in: VertexInput) -> VertexOutput {
         base_and_height!(),
         opacity!(),
         patterns!(),
+        roof_surface!(),
         stand!(),
         r#"
     out.position = projectTileFor3D(vec2<f32>(in.pos), heightZ, projectionVector[globalIndex.value]);
 
     let light = light_at(vec2<f32>(in.pos), projectionVector[globalIndex.value]);
-    out.lighting = lighting_of(vec3<f32>(0.0, 0.0, 1.0), light, 1.0, baseValue, heightValue, opacity);
+    out.lighting = lighting_of(normal, light, 1.0, baseValue, heightValue, opacity);
+#ifdef WALL_OCCLUSION
+    out.wall_height = wall_height(normal, heightZ - ele);
+#endif
     set_pattern(&out, drawable, patternFrom, patternTo, patternPixelRatios, vec2<f32>(in.pos));
     return out;
 }
@@ -666,6 +859,7 @@ fn main(in: VertexInput) -> VertexOutput {
         base_and_height!(),
         opacity!(),
         patterns!(),
+        wall_top!(),
         stand!(),
         wall!(),
         r#"
@@ -674,11 +868,105 @@ fn main(in: VertexInput) -> VertexOutput {
     let edgedistance = f32(select(in.decimals_ed.y, in.next_decimals_ed.y, in.pos.x == 0));
 
     out.lighting = lighting_of(normal, light_at(at, projectionVector[globalIndex.value]), t, baseValue, heightValue, opacity);
+#ifdef WALL_OCCLUSION
+    out.wall_height = wall_height(normal, z - ele);
+#endif
     set_pattern(&out, drawable, patternFrom, patternTo, patternPixelRatios, vec2<f32>(edgedistance, z * drawable.height_factor));
     return out;
 }
 "#
     )),
     fragment: Some(FILL_EXTRUSION_PATTERN_FRAGMENT),
+    prelude: None,
+};
+
+/// The ground's occlusion around the walls: an instance is a wall, as the
+/// instanced walls', and draws a quad that lies on the ground and reaches
+/// the ground occlusion's radius past the wall, on both sides and beyond
+/// both ends. A fragment is as dark as it is near the wall; the resolve
+/// variant (`OCCLUSION_RESOLVE`) draws the same quads onto the frame, which
+/// darkens by what the first drew into the layer's target at its pixel.
+pub(crate) const FILL_EXTRUSION_GROUND_OCCLUSION: WgslSource = WgslSource {
+    vertex: Some(concat!(
+        r#"
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+#ifndef OCCLUSION_RESOLVE
+    @location(0) from_wall: vec2<f32>,
+    @location(1) @interpolate(flat) wall: vec2<f32>,
+#endif
+};
+
+@vertex
+fn main(in: VertexInput) -> VertexOutput {
+    var out: VertexOutput;
+    let drawable = drawableVector[globalIndex.value];
+
+    // An instance that ends a ring has no wall.
+    if ((in.decimals_ed.x & 1u) != 0u) {
+        return out;
+    }
+"#,
+        base_and_height!(),
+        opacity!(),
+        r#"
+    // What stands on the ground darkens it: a base in the air fades as the
+    // ground does away from a wall, and a wall lower than the radius darkens
+    // less.
+    let radius = drawable.ground_occlusion_radius.x;
+    let lifted = 1.0 - clamp(baseValue / radius, 0.0, 1.0);
+    let strength = drawable.ground_occlusion_intensity * opacity * lifted * sqrt(lifted) * clamp((heightValue - baseValue) / radius, 0.0, 1.0);
+    if (strength <= 0.0) {
+        return out;
+    }
+
+    // The quad's corner: x picks the wall's end, y the side of the wall.
+    let p1 = vec2<f32>(in.outline_pos);
+    let p2 = vec2<f32>(in.next_outline_pos);
+    let span = distance(p1, p2);
+    var along = vec2<f32>(1.0, 0.0);
+    if (span > 0.0) {
+        along = (p2 - p1) / span;
+    }
+    let end = f32(in.pos.x);
+    let side = 2.0 * f32(in.pos.y) - 1.0;
+    let reach = drawable.ground_occlusion_radius.y;
+    let at = mix(p1, p2, end) + (along * (2.0 * end - 1.0) + vec2<f32>(-along.y, along.x) * side) * reach;
+    out.position = projectTileFor3D(at, 0.0, projectionVector[globalIndex.value]);
+
+#ifndef OCCLUSION_RESOLVE
+    // Along the wall from its first end and across it, in radii, then the
+    // wall's length in radii and how much it darkens the ground at it.
+    out.from_wall = vec2<f32>(mix(-1.0, span / reach + 1.0, end), side);
+    out.wall = vec2<f32>(span / reach, strength);
+#endif
+    return out;
+}
+"#
+    )),
+    fragment: Some(
+        r"
+struct FragmentInput {
+    @builtin(position) position: vec4<f32>,
+#ifndef OCCLUSION_RESOLVE
+    @location(0) from_wall: vec2<f32>,
+    @location(1) @interpolate(flat) wall: vec2<f32>,
+#endif
+};
+
+@fragment
+fn main(in: FragmentInput) -> @location(0) vec4<f32> {
+#ifdef OCCLUSION_RESOLVE
+    let occluded = textureSample(ground_occlusion, ground_occlusion_sampler, in.position.xy / paintParams.world_size).r;
+    return vec4<f32>(0.0, 0.0, 0.0, occluded);
+#else
+    // The distance to the wall, in radii.
+    let beyond = max(max(-in.from_wall.x, in.from_wall.x - in.wall.x), 0.0);
+    let nearness = max(1.0 - length(vec2<f32>(beyond, in.from_wall.y)), 0.0);
+    return vec4<f32>(in.wall.y * nearness * sqrt(nearness));
+#endif
+}
+",
+    ),
     prelude: None,
 };

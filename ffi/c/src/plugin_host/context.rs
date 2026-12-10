@@ -25,7 +25,6 @@ use mln_engine::layer::layer_resource::{
 use mln_engine::layer::{GeometryVec, bucket_indexes, bucket_vertices, paint_vertices};
 use mln_engine::placement::Shape;
 use mln_engine::tile::{OverscaledTileID, TileLayer};
-use mln_engine::tile_store::TileLodMode;
 use mln_engine::tile_store::tile_cover::{TileCoverParameters, tile_cover};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_plugin_abi::wire::{
@@ -35,9 +34,9 @@ use mln_plugin_abi::wire::{
     TextureInfoReply, TileBuildCxInfoReply, TileBuildEvalLayoutReq, TileBuildResourceReq, TileGeometryInfoReply,
     TileInfoReply, TilePaintAttributesReq, TilePointF64Req, TileProjectionReq, TileUnitTranslationReq, U32Reply,
     U32Req, UpdateCxInfoReply, VertexStreamInfo, WireCollisionItem, WireCollisionShape, WireCollisionShapeKind,
-    WireDrawRange, WireFeatureId, WireFeatureType, WireFrameInfo, WireImageAlpha, WireLatLng, WireLightAnchor,
-    WireLightInfo, WireLoadedFeatureInfo, WirePlacementItemState, WireProjectedPoint, WireProjectionUbo,
-    WireStyleImageInfo, WireTileId, WireVec2, WireViewInfo, decode_binder_interp_req_borrowed,
+    WireDrawRange, WireFeatureId, WireFeatureType, WireFrameInfo, WireGroundFrame, WireImageAlpha, WireLatLng,
+    WireLightAnchor, WireLightInfo, WireLoadedFeatureInfo, WirePlacementItemState, WireProjectedPoint,
+    WireProjectionUbo, WireStyleImageInfo, WireTileId, WireVec2, WireViewInfo, decode_binder_interp_req_borrowed,
 };
 use mln_plugin_abi::{decode_wire, pod};
 use mln_style::PropertyEvaluationParameters;
@@ -555,10 +554,7 @@ pub(crate) fn view_world_copies(handle: u64) -> Result<HostReply, Error> {
     let v = borrow_view(handle)?;
     let parameters = TileCoverParameters {
         view: v.clone(),
-        tile_lod_min_radius: 3.0,
-        tile_lod_scale: 1.0,
-        tile_lod_pitch_threshold: core::f64::consts::FRAC_PI_3,
-        tile_lod_mode: TileLodMode::Default,
+        zoom_tolerance: mln_engine::tile_store::DEFAULT_ZOOM_TOLERANCE,
         requested_zoom: None,
         round_zoom: false,
         max_content_elevation: 0.0,
@@ -603,6 +599,24 @@ pub(crate) fn view_tile_unit_translation(handle: u64, req: &[u8]) -> Result<Host
     let anchor = to_translate_anchor_wire(anchor);
     let [tx, ty] = RenderTile::tile_unit_translation(&tile, [translate.x, translate.y], anchor, v);
     HostReply::wire(&WireVec2 { x: tx, y: ty })
+}
+
+pub(crate) fn view_tile_ground_frame(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
+    let v = borrow_view(handle)?;
+    let TilePointF64Req { tile_id, x, y } = decode_wire(req).map_err(abi_error)?;
+    let tile = unwrapped_tile_id(tile_id)?;
+    let frame = v.world().tile_ground_frame(&tile.canonical, [x, y]).and_then(|f| {
+        let [ex, ey, nx, ny] = [f.east[0] as f32, f.east[1] as f32, f.north[0] as f32, f.north[1] as f32];
+        (ex.is_finite() && ey.is_finite() && nx.is_finite() && ny.is_finite())
+            .then_some(WireGroundFrame { east: WireVec2 { x: ex, y: ey }, north: WireVec2 { x: nx, y: ny } })
+    });
+    HostReply::wire(&frame)
+}
+
+pub(crate) fn view_height_meters_per_world_unit(handle: u64) -> Result<HostReply, Error> {
+    let v = borrow_view(handle)?;
+    let center = v.center(WrapMode::Unwrapped);
+    HostReply::wire(&v.world().height_meters_per_world_unit(&center))
 }
 
 pub(crate) fn frame_info(handle: u64) -> Result<HostReply, Error> {
@@ -1350,6 +1364,21 @@ pub(crate) fn tile_build_cx_depend_on_image(handle: u64, req: &[u8]) -> Result<H
     // SAFETY: `cx.raw_cx` lives for the enclosing synchronous `build_tile_geometry` call.
     unsafe { (*cx.raw_cx).depend_on_image(&name) };
     Ok(HostReply::empty())
+}
+
+/// The ground frames at the tile points of `payload` (`[i16; 2]` each), as
+/// packed `[east_x, east_y, north_x, north_y]` (`f32`) per point: all NaN
+/// where the point has none.
+pub(crate) fn tile_build_cx_ground_frames(handle: u64, payload: &[u8]) -> Result<HostReply, Error> {
+    let cx = borrow_build_cx(handle)?;
+    let points = pod::decode_i16_pairs(payload).map_err(abi_error)?;
+    let frames: Vec<Option<[f32; 4]>> = cx
+        .world
+        .tile_ground_frames(&cx.canonical, &points)
+        .into_iter()
+        .map(|frame| frame.map(|f| [f.east[0] as f32, f.east[1] as f32, f.north[0] as f32, f.north[1] as f32]))
+        .collect();
+    Ok(HostReply::payload(pod::encode_ground_frames(&frames)))
 }
 
 pub(crate) fn tile_geom_builder_add_vertices(handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {

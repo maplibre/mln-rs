@@ -135,7 +135,6 @@ pub(crate) fn tool_tile(ui: &mut Ui, label: &str, active: bool, palette: &Palett
 pub(crate) enum ProjIcon {
     Flat,
     Globe,
-    Auto,
 }
 
 pub(crate) fn projection_button(ui: &mut Ui, icon: ProjIcon, selected: bool, palette: &Palette) -> Response {
@@ -177,21 +176,6 @@ pub(crate) fn projection_button(ui: &mut Ui, icon: ProjIcon, selected: bool, pal
                 .collect();
             p.add(Shape::line(meridian_l, Stroke::new(1.2, fg)));
             p.add(Shape::line(meridian_r, Stroke::new(1.2, fg)));
-        }
-        ProjIcon::Auto => {
-            // Orbiting planet: small center globe + tilted elliptical ring + satellite dot.
-            p.circle_stroke(c, 3.6, stroke);
-            let ring: Vec<Pos2> = (0..=20)
-                .map(|i| {
-                    let a = std::f32::consts::TAU * (i as f32 / 20.0);
-                    let rx = 8.4 * a.cos();
-                    let ry = 3.4 * a.sin();
-                    let tilt = -0.52_f32;
-                    pos2(c.x + rx * tilt.cos() - ry * tilt.sin(), c.y + rx * tilt.sin() + ry * tilt.cos())
-                })
-                .collect();
-            p.add(Shape::line(ring, Stroke::new(1.25, fg)));
-            p.circle_filled(pos2(c.x + 6.4, c.y - 4.2), 1.8, fg);
         }
     }
     resp

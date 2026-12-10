@@ -13,7 +13,6 @@ import {
   Layers,
   Map as MapIcon,
   Minus,
-  Orbit,
   Plus,
   SlidersHorizontal,
   SquareDashed,
@@ -42,12 +41,7 @@ const PROJECTIONS: {
   Icon: typeof MapIcon;
 }[] = [
   { value: "mercator", label: "Flat map", Icon: MapIcon },
-  { value: "vertical-perspective", label: "Globe", Icon: Globe },
-  {
-    value: "globe",
-    label: "Auto (globe zoomed out, flat zoomed in)",
-    Icon: Orbit,
-  },
+  { value: "globe", label: "Globe", Icon: Globe },
 ];
 
 export function App({ bridge }: { bridge: MapBridge }) {
@@ -60,16 +54,22 @@ export function App({ bridge }: { bridge: MapBridge }) {
   // OSM requires attribution to be visible initially without interaction;
   // users can collapse it after load.
   const [attrOpen, setAttrOpen] = useState(true);
-  const [toolsOpen, setToolsOpen] = useState(false);
-  const [cameraOpen, setCameraOpen] = useState(false);
+  // The instrument column's open popover; opening one closes the others.
+  const [popover, setPopover] = useState<"tools" | "camera" | "lod" | null>(
+    null,
+  );
+  const popoverProps = (which: NonNullable<typeof popover>) => ({
+    open: popover === which,
+    onOpenChange: (open: boolean) =>
+      setPopover((current) =>
+        open ? which : current === which ? null : current,
+      ),
+  });
 
   // Dismiss transient popovers only on a confirmed primary single-tap on the
   // map (never on panning, wheel zoom, or right-click rotate/tilt drags).
   useEffect(() => {
-    if (state.mapTapCount > 0) {
-      setToolsOpen(false);
-      setCameraOpen(false);
-    }
+    if (state.mapTapCount > 0) setPopover(null);
   }, [state.mapTapCount]);
 
   // Sync keyboard shortcuts: L toggles sheet, D toggles telemetry, Esc closes popovers/sheet.
@@ -92,9 +92,8 @@ export function App({ bridge }: { bridge: MapBridge }) {
       } else if (e.key === "Escape") {
         if (bridge.getSnapshot().lab?.popup) {
           bridge.actions.clearPopup();
-        } else if (toolsOpen || cameraOpen) {
-          setToolsOpen(false);
-          setCameraOpen(false);
+        } else if (popover !== null) {
+          setPopover(null);
         } else {
           setSheetOpen(false);
         }
@@ -102,7 +101,7 @@ export function App({ bridge }: { bridge: MapBridge }) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [bridge, toolsOpen, cameraOpen]);
+  }, [bridge, popover]);
 
   if (state.fixedViewport) {
     // Fixed-size headless render checks (?width=...&height=...) render bare canvas.
@@ -112,12 +111,12 @@ export function App({ bridge }: { bridge: MapBridge }) {
   const lab = state.lab;
   const active = lab?.active ?? null;
   const tools = lab?.tools ?? {
-    tile_grid: false,
+    tile_borders: false,
+    tile_colors: false,
     label_boxes: false,
     inspect: false,
   };
   const anyToolActive =
-    tools.tile_grid ||
     tools.label_boxes ||
     tools.inspect ||
     state.telemetry.enabled ||
@@ -341,7 +340,7 @@ export function App({ bridge }: { bridge: MapBridge }) {
           </div>
         </aside>
 
-        {/* Top-right Instrument Column: Projection icons + Tools and Camera popovers + Zoom + Compass */}
+        {/* Top-right Instrument Column: Projection icons + Tools, Camera and Level of detail popovers + Zoom + Compass */}
         <div className="pointer-events-none fixed top-2 right-2 z-30 flex flex-col items-end gap-2 sm:top-3 sm:right-3">
           {/* 1-click Projection icons */}
           <ToggleGroup.Root
@@ -387,15 +386,9 @@ export function App({ bridge }: { bridge: MapBridge }) {
             })}
           </ToggleGroup.Root>
 
-          {/* Tools and Camera popovers (each dismisses on primary map click, Escape, or its trigger; stays open on map drags) */}
+          {/* Tools, Camera and Level of detail popovers (each dismisses on primary map click, Escape, or its trigger; stays open on map drags) */}
           <div className="survey-surface pointer-events-auto flex flex-col gap-0.5 rounded-[12px] p-1">
-            <Popover.Root
-              open={toolsOpen}
-              onOpenChange={(open) => {
-                setToolsOpen(open);
-                if (open) setCameraOpen(false);
-              }}
-            >
+            <Popover.Root {...popoverProps("tools")}>
               <PopoverButton
                 label="Tools"
                 icon={
@@ -416,14 +409,6 @@ export function App({ bridge }: { bridge: MapBridge }) {
                   className="survey-surface pointer-events-auto z-50 w-[264px] space-y-3 rounded-[12px] p-3 text-ink"
                 >
                   <div className="grid grid-cols-2 gap-1.5">
-                    <ToolTile
-                      icon={<Grid2x2 className="size-3.5" />}
-                      label="Tile grid"
-                      active={tools.tile_grid}
-                      onClick={() =>
-                        bridge.actions.setTool("tile-grid", !tools.tile_grid)
-                      }
-                    />
                     <ToolTile
                       icon={<SquareDashed className="size-3.5" />}
                       label="Label boxes"
@@ -503,13 +488,7 @@ export function App({ bridge }: { bridge: MapBridge }) {
               </Popover.Portal>
             </Popover.Root>
 
-            <Popover.Root
-              open={cameraOpen}
-              onOpenChange={(open) => {
-                setCameraOpen(open);
-                if (open) setToolsOpen(false);
-              }}
-            >
+            <Popover.Root {...popoverProps("camera")}>
               <PopoverButton
                 label="Camera"
                 icon={<CameraIcon className="size-4" strokeWidth={1.75} />}
@@ -532,6 +511,37 @@ export function App({ bridge }: { bridge: MapBridge }) {
                       cameraFull={state.cameraFull}
                       onChange={(id, value) =>
                         bridge.actions.setCameraControl(id, value)
+                      }
+                    />
+                  ))}
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
+
+            <Popover.Root {...popoverProps("lod")}>
+              <PopoverButton
+                label="Level of detail"
+                icon={<Grid2x2 className="size-4" strokeWidth={1.75} />}
+                badge={tools.tile_borders || tools.tile_colors}
+              />
+              <Popover.Portal>
+                <Popover.Content
+                  side="left"
+                  align="start"
+                  sideOffset={10}
+                  onOpenAutoFocus={(e) => e.preventDefault()}
+                  onPointerDownOutside={(e) => e.preventDefault()}
+                  onFocusOutside={(e) => e.preventDefault()}
+                  onInteractOutside={(e) => e.preventDefault()}
+                  className="survey-surface pointer-events-auto z-50 w-[264px] space-y-4 rounded-[12px] p-3 text-ink"
+                >
+                  {(lab?.lod ?? []).map((control) => (
+                    <ShowcaseControl
+                      key={control.id}
+                      control={control}
+                      cameraFull={state.cameraFull}
+                      onChange={(id, value) =>
+                        bridge.actions.setLodControl(id, value)
                       }
                     />
                   ))}

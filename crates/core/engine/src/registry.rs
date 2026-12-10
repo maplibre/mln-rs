@@ -17,7 +17,7 @@ use mln_style::expression::functions::RegisterError;
 use mln_style::layer::{ErasedStyleLayerType, StyleLayerType};
 use mln_style::member::{ErasedMember, Member, Place};
 use mln_style::source::StyleSourceType;
-use mln_style::{Source, StyleRegistry};
+use mln_style::{MapProjection, Source, StyleRegistry};
 
 use crate::layer::dynamic::DynamicLayerType;
 use crate::layer::layer_type::{ErasedLayerType, entry};
@@ -54,7 +54,7 @@ pub struct RegistryBuilder {
     source_types: VecMap<&'static str, &'static dyn ErasedSourceType>,
     members: Vec<Arc<dyn ErasedMember>>,
     routers: Vec<Arc<dyn Router>>,
-    projections: VecMap<String, Arc<Crs>>,
+    projections: VecMap<String, MapProjection>,
 }
 
 impl std::fmt::Debug for RegistryBuilder {
@@ -270,14 +270,14 @@ impl RegistryBuilder {
     /// `meters_per_unit`, `wraps`, or `distance_metric`).
     pub fn add_projection(&mut self, crs: Crs) -> Result<(), RegisterError> {
         crs.validate()?;
-        self.insert_projection(crs)
+        self.insert_projection(MapProjection::from_crs(Arc::new(crs)))
     }
 
-    fn insert_projection(&mut self, crs: Crs) -> Result<(), RegisterError> {
-        if self.projections.contains_key(crs.name.as_str()) {
-            return Err(RegisterError::Duplicate(crs.name));
+    fn insert_projection(&mut self, projection: MapProjection) -> Result<(), RegisterError> {
+        if self.projections.contains_key(projection.name()) {
+            return Err(RegisterError::Duplicate(projection.name().to_owned()));
         }
-        self.projections.insert(crs.name.clone(), Arc::new(crs));
+        self.projections.insert(projection.name().to_owned(), projection);
         Ok(())
     }
 
@@ -285,7 +285,7 @@ impl RegistryBuilder {
     pub fn build(self) -> Arc<Registry> {
         let RegistryBuilder { functions, layer_types, placing_types, source_types, members, routers, projections } =
             self;
-        let projections = projections.into_iter().map(|(_, crs)| crs);
+        let projections = projections.into_iter().map(|(_, projection)| projection);
         Registry::new(Arc::new(functions), layer_types, placing_types, source_types, members, routers, projections)
     }
 }
@@ -305,10 +305,13 @@ impl mln_plugin::PluginRegistrar for RegistryBuilder {
     }
 }
 
-/// Adds the built-in projections, whose names have no colon: `identity`
-/// ([`Crs::identity`]). Fails when an earlier call added them.
+/// Adds the style specification's built-in projections: `mercator`,
+/// `vertical-perspective`, and `identity`. Fails when an earlier call added
+/// them.
 pub fn register_builtin_projections(builder: &mut RegistryBuilder) -> Result<(), RegisterError> {
-    builder.insert_projection(Crs::identity())
+    builder.insert_projection(MapProjection::mercator())?;
+    builder.insert_projection(MapProjection::vertical_perspective())?;
+    builder.insert_projection(MapProjection::identity())
 }
 
 fn style_half(layer_type: &'static dyn ErasedLayerType) -> &'static dyn ErasedStyleLayerType {
@@ -345,7 +348,7 @@ impl Registry {
         source_types: VecMap<&'static str, &'static dyn ErasedSourceType>,
         members: Vec<Arc<dyn ErasedMember>>,
         routers: Vec<Arc<dyn Router>>,
-        projections: impl IntoIterator<Item = Arc<Crs>>,
+        projections: impl IntoIterator<Item = MapProjection>,
     ) -> Arc<Registry> {
         let style_halves = layer_types.values().map(|&layer_type| style_half(layer_type));
         let style_source_halves = source_types.values().map(|&source_type| source_type.style());
@@ -492,12 +495,14 @@ mod tests {
     }
 
     #[test]
-    fn the_builtin_projections_are_identity() {
+    fn the_builtin_projections_are_mercator_vertical_perspective_and_identity() {
         let mut builder = RegistryBuilder::new();
         register_builtin_projections(&mut builder).unwrap();
-        assert_eq!(register_builtin_projections(&mut builder), Err(RegisterError::Duplicate("identity".to_owned())));
+        assert_eq!(register_builtin_projections(&mut builder), Err(RegisterError::Duplicate("mercator".to_owned())));
         let registry = builder.build();
-        let identity = registry.style().projection("identity").expect("identity");
+        assert!(registry.style().projection("mercator").expect("mercator").is_mercator());
+        assert!(registry.style().projection("vertical-perspective").expect("vertical-perspective").is_spherical());
+        let identity = registry.style().projection("identity").expect("identity").world();
         assert_eq!(identity.tile_matrix_set(), TileMatrixSet::new(CrsPoint::new(-90.0, 90.0), 180.0));
         // Its coordinates are lng/lat unchanged, from -90 to 90 across the
         // world square and from 90 to -90 down it.

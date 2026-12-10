@@ -21,9 +21,9 @@ use mln_gfx::depth_mode::DepthMode;
 use mln_gfx::draw_mode::DrawMode;
 use mln_gfx::gfx_types::{AttributeDataType, DrawModeType, PrimitiveType};
 use mln_gfx::gpu::{
-    BindGroupEntry, BindingsDesc, BindingsId, BufferId, BufferSlice, DepthState, Draw, DynamicState, FixedState,
-    GeometryDesc, GeometryId, Gpu, GpuError, PipelineId, PipelineKey, SamplerId, Scissor, ShaderId, ShaderKey,
-    StencilState, TargetFormats, TextureId, VertexAttribute as GpuVertexAttribute, VertexBufferBinding,
+    BindGroupEntry, BindingsDesc, BindingsId, BufferId, BufferSlice, CompileJob, DepthState, Draw, DynamicState,
+    FixedState, GeometryDesc, GeometryId, Gpu, GpuError, PipelineId, PipelineKey, SamplerId, Scissor, ShaderId,
+    ShaderKey, StencilState, TargetFormats, TextureId, VertexAttribute as GpuVertexAttribute, VertexBufferBinding,
     VertexBufferLayout, VertexStep,
 };
 use mln_gfx::shaders::bindings::{BUFFER_IDS, BlockBinding, MAX_TEXTURES, PerTexture, TextureSlot, VerticesBinding};
@@ -426,6 +426,14 @@ pub(crate) struct DrawObjects {
     geometry: Option<(BufferId, SmallVec<[SegmentGeometry; 1]>)>,
 }
 
+/// The pass state a draw's pipeline depends on besides its mesh's own.
+#[derive(Clone, Copy)]
+pub(crate) struct PipelinePass {
+    pub(crate) depth: DepthState,
+    pub(crate) stencil: StencilState,
+    pub(crate) targets: TargetFormats,
+}
+
 impl DrawObjects {
     /// The objects of `geometry`, drawn with `shader` in `color_mode` and
     /// `cull_face_mode`, binding `textures`.
@@ -582,6 +590,69 @@ impl DrawObjects {
         drawn.is_ok()
     }
 
+    /// The shader the objects draw with, made through `gpu` on first use.
+    fn shader_id(&mut self, gpu: &mut dyn Gpu, context: &mut Context) -> Result<ShaderId, GpuError> {
+        match self.shader_id {
+            Some(id) => Ok(id),
+            None => Ok(*self.shader_id.insert(context.shader(gpu, &self.shader)?)),
+        }
+    }
+
+    /// The pipeline the objects drew with in `variant`, or the key of the
+    /// one they draw with there, of the shader `shader_id`. Makes the vertex
+    /// slots of their bindings on first use; new buffers in the layouts of
+    /// the old ones keep the pipelines.
+    fn pipeline_key(&mut self, shader_id: ShaderId, variant: PipelineVariant) -> Result<PipelineId, PipelineKey> {
+        if self.vertex_slots.is_none() {
+            let slots = vertex_slots(self.shader.program(), &self.attribute_bindings, &self.instance_bindings);
+            let layouts = slots.iter().map(|slot| &slot.layout);
+            if !layouts.clone().eq(self.pipeline_layouts.iter()) {
+                self.pipeline_layouts = layouts.cloned().collect();
+                self.pipelines.clear();
+            }
+            self.vertex_slots = Some(slots);
+        }
+        if let Some(&(_, id)) = self.pipelines.iter().find(|(cached, _)| *cached == variant) {
+            return Ok(id);
+        }
+        Err(PipelineKey {
+            shader: shader_id,
+            vertex_buffers: self.pipeline_layouts.clone(),
+            state: fixed_state(variant, &self.color_mode, self.cull_face_mode),
+            targets: variant.targets,
+        })
+    }
+
+    /// Starts compiling, through `gpu`, the pipeline the objects would draw
+    /// with in `pass` for `ranges`, unless they have it
+    /// ([`Context::prepare_pipeline`]), as a draw of them makes it; a draw of
+    /// them takes what the compile made. Makes their shader.
+    pub(crate) fn prepare_pipeline(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        context: &mut Context,
+        pass: PipelinePass,
+        ranges: Option<&Range<usize>>,
+        spawn: &mut dyn FnMut(CompileJob),
+    ) -> Result<(), GpuError> {
+        if selected(&self.ranges, ranges).iter().all(|range| range.index_count == 0) {
+            return Ok(());
+        }
+        let shader_id = self.shader_id(gpu, context)?;
+        let variant = PipelineVariant {
+            primitive: self.mode.kind,
+            depth: pass.depth,
+            stencil: pass.stencil,
+            targets: pass.targets,
+        };
+        if let Err(key) = self.pipeline_key(shader_id, variant)
+            && let Some(id) = context.prepare_pipeline(gpu, key, spawn)
+        {
+            self.pipelines.push((variant, id));
+        }
+        Ok(())
+    }
+
     fn draw_in(
         &mut self,
         gpu: &mut dyn Gpu,
@@ -591,7 +662,7 @@ impl DrawObjects {
         stencil_mode: StencilMode,
         at: DrawAt,
     ) -> Result<(), GpuError> {
-        let DrawAt { global_index, ranges } = at;
+        let DrawAt { global_index, ranges: at_ranges } = at;
         let Some(DrawTarget { size, targets, scissor }) = parameters.draw_target() else {
             return Ok(());
         };
@@ -607,47 +678,28 @@ impl DrawObjects {
             return Err(GpuError::Invalid("its indexes aren't uploaded".to_owned()));
         };
 
-        let shader_id = match self.shader_id {
-            Some(id) => id,
-            None => *self.shader_id.insert(context.shader(gpu, &self.shader)?),
-        };
-        // A selection past the ranges draws none of them.
-        let ranges = match ranges {
-            Some(ranges) => self.ranges.get(ranges).unwrap_or_default(),
-            None => &self.ranges[..],
-        };
-        // Nor does one of no indexes, which makes no pipeline or bindings.
-        if ranges.iter().all(|range| range.index_count == 0) {
+        // Nor does a selection of no indexes, which makes no pipeline or
+        // bindings.
+        if selected(&self.ranges, at_ranges.as_ref()).iter().all(|range| range.index_count == 0) {
             return Ok(());
         }
-        if self.vertex_slots.is_none() {
-            let slots = vertex_slots(self.shader.program(), &self.attribute_bindings, &self.instance_bindings);
-            // New buffers in the layouts of the old ones keep the
-            // pipelines.
-            let layouts = slots.iter().map(|slot| &slot.layout);
-            if !layouts.clone().eq(self.pipeline_layouts.iter()) {
-                self.pipeline_layouts = layouts.cloned().collect();
-                self.pipelines.clear();
-            }
-            self.vertex_slots = Some(slots);
-        }
-        let depth = DepthState::from(&depth_mode);
-        let stencil = StencilState::from(&stencil_mode);
+        let shader_id = self.shader_id(gpu, context)?;
         let mode = self.mode;
-        let variant = PipelineVariant { primitive: mode.kind, depth, stencil, targets };
-        let pipeline = if let Some(&(_, id)) = self.pipelines.iter().find(|(cached, _)| *cached == variant) {
-            id
-        } else {
-            let key = PipelineKey {
-                shader: shader_id,
-                vertex_buffers: self.pipeline_layouts.clone(),
-                state: fixed_state(variant, &self.color_mode, self.cull_face_mode),
-                targets,
-            };
-            let id = context.pipeline(gpu, &key)?;
-            self.pipelines.push((variant, id));
-            id
+        let variant = PipelineVariant {
+            primitive: mode.kind,
+            depth: DepthState::from(&depth_mode),
+            stencil: StencilState::from(&stencil_mode),
+            targets,
         };
+        let pipeline = match self.pipeline_key(shader_id, variant) {
+            Ok(id) => id,
+            Err(key) => {
+                let id = context.pipeline(gpu, &key)?;
+                self.pipelines.push((variant, id));
+                id
+            }
+        };
+        let ranges = selected(&self.ranges, at_ranges.as_ref());
         // After the pipeline, as bindings can cost less after one
         // (`Gpu::create_bindings`).
         let bindings = frame.bindings(gpu, context, self, shader_id)?;
@@ -1055,6 +1107,15 @@ impl Mesh {
 /// The slots of the textures `program` samples.
 fn sampled_slots(program: &Program) -> impl Iterator<Item = TextureSlot> + use<> {
     TextureSlot::all().zip(program.textures).filter(|(_, texture)| !texture.is_unused()).map(|(slot, _)| slot)
+}
+
+/// The ranges of `ranges` that `selection` selects, all of them for none: a
+/// selection past the ranges selects none of them.
+fn selected<'a>(ranges: &'a [DrawRange], selection: Option<&Range<usize>>) -> &'a [DrawRange] {
+    match selection {
+        Some(selection) => ranges.get(selection.clone()).unwrap_or_default(),
+        None => ranges,
+    }
 }
 
 fn fixed_state(variant: PipelineVariant, color_mode: &ColorMode, cull: CullFaceMode) -> FixedState {

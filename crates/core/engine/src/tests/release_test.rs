@@ -132,9 +132,8 @@ fn a_frames_bindings_of_a_mesh_go_with_the_mesh_and_with_its_buffers() {
     });
 }
 
-// The shaders and pipelines that the context released, as for a new pixel
-// ratio, go with the next destroy, and the context makes new ones for their
-// keys.
+// The shaders and pipelines that the context released go with the next
+// destroy, and the context makes new ones for their keys.
 #[test]
 fn released_shaders_and_pipelines_go() {
     with_context(|gpu, context| {

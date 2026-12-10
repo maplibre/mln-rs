@@ -544,7 +544,7 @@ mod tests {
     use super::*;
 
     fn context() -> Context {
-        Context::new(*crate::tests::fake_gpu::FakeGpu::default().caps(), 1.0)
+        Context::new(*crate::tests::fake_gpu::FakeGpu::default().caps())
     }
 
     /// Shared targets of `names`, as a frame begins them.
@@ -665,7 +665,7 @@ mod tests {
     #[test]
     fn mixed_scale_targets_cache_depth_stencils_per_size_and_prune_stale_sizes() {
         let mut gpu = crate::tests::fake_gpu::FakeGpu::default();
-        let mut context = Context::new(*gpu.caps(), 1.0);
+        let mut context = Context::new(*gpu.caps());
         let mut shared = SharedTargets::default();
         let routing = Routing {
             targets: vec![

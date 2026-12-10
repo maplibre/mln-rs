@@ -100,14 +100,11 @@ mod tests {
         let puck = live_location::LiveLocationProbe::default();
         style.add_layer_json(&puck.puck_layer_json(), None).expect("location puck layer parses");
 
-        // `weather`: verifies all four presets parse against `org.maplibre.particle-overlay`.
-        let mut weather = weather::WeatherProbe::default();
-        for effect in ["rain", "snow", "embers", "leaves"] {
-            weather.effect = effect.to_owned();
-            let mut s = Style::from_json(style_reg, r#"{"version":8,"sources":{},"layers":[]}"#).expect("base style");
-            for json in weather.layers_json() {
-                s.add_layer_json(&json, None).unwrap_or_else(|e| panic!("weather '{effect}' parses: {e}"));
-            }
+        // `weather`: verifies every preset's layers parse against `org.maplibre.particle-overlay`
+        // and live together in one style.
+        let weather = weather::WeatherProbe::default();
+        for json in weather.layers_json() {
+            style.add_layer_json(&json, None).unwrap_or_else(|e| panic!("weather layer parses: {e}\n{json}"));
         }
     }
 

@@ -8,6 +8,7 @@ mod style;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use mln_gfx::gpu::{Gpu, ShaderKey};
 use mln_style::collections::VecSet;
 use mln_style::diff::{StyleDiff, sources_by_id};
 use mln_style::expression::GlobalStateMap;
@@ -17,10 +18,12 @@ use mln_style::property::evaluation::ZoomHistory;
 use mln_style::time::Instant;
 use mln_style::{Source, Style};
 
-pub(crate) use self::draws::step_opaque_cutoff;
+pub(crate) use self::draws::{MapPasses, step_opaque_cutoff};
 use crate::camera::View;
+use crate::draw::context::Context;
 use crate::draw::draws::SingleDraw;
 use crate::draw::projection::TileProjections;
+use crate::draw::resources::Resources;
 use crate::draw::store::TextureKey;
 use crate::exec::pool::{Pool, TaskGroup};
 use crate::image::image_store::ImageStore;
@@ -109,9 +112,6 @@ pub(crate) struct RenderOrchestrator {
     longitude: f32,
     tile_cache_enabled: bool,
 
-    /// Whether the next update makes the render layers again, for new
-    /// shaders.
-    remake_render_layers: bool,
     filtered_layers_for_source: Vec<Arc<dyn ErasedEvaluatedLayer>>,
     /// The indexes in `layers` of each source's layers, by the source's
     /// place in `sources_by_id`, as the last update sorted them out.
@@ -216,7 +216,6 @@ impl RenderOrchestrator {
             background_layer_as_color,
             longitude: 0.0,
             tile_cache_enabled: true,
-            remake_render_layers: false,
             filtered_layers_for_source: Vec::new(),
             layers_by_source: Vec::new(),
             tile_projections: TileProjections::default(),
@@ -308,9 +307,9 @@ impl RenderOrchestrator {
             self.draw_epochs.images = self.draw_epochs.images.wrapping_add(1);
         }
 
-        let render_layers_remade = self.apply_layer_changes(&layer_changes, &layers, &clock);
+        self.apply_layer_changes(&layer_changes, &layers, &clock);
         let routers = self.registry.routers();
-        if !routers.is_empty() && (style_changed || render_layers_remade) {
+        if !routers.is_empty() && style_changed {
             self.routing = Routing::of(routers, style, &self.layer_indexes);
             // The frame's draws route only while the routing has routes.
             if self.routing.is_empty() {
@@ -319,7 +318,7 @@ impl RenderOrchestrator {
                 }
             }
         }
-        let constants_mask_changed = self.evaluate_layers(&layer_changes, render_layers_remade, &mut clock);
+        let constants_mask_changed = self.evaluate_layers(&layer_changes, &mut clock);
         self.apply_source_diff(&source_diff, update_parameters);
 
         // A still image fails at the first resource error, and nothing
@@ -466,16 +465,23 @@ impl RenderOrchestrator {
         self.terrain.clear_data(&mut self.events);
     }
 
-    /// Drops what holds the renderer's shaders: the sky and globe depth
-    /// passes and the terrain's draws now, and the render layers in the next
-    /// update, which makes them again. The draws made after that use the
-    /// shaders the renderer has then. The sources keep their tiles, and the
-    /// tiles their layout.
-    pub(crate) fn release_shaders(&mut self) {
-        self.remake_render_layers = true;
-        self.sky_pass = crate::render::sky_pass::SkyPass::default();
-        self.globe_depth_pass = GlobeDepthPass::default();
-        self.terrain.release_shaders();
+    /// Adds to `keys` the keys of the shaders the render layers that the
+    /// last update draws are likely to draw with in frames on the globe if
+    /// `globe`, over terrain if `terrain`, of those that haven't added them
+    /// ([`RenderLayer::add_shaders`]). A layer outside its zoom range,
+    /// hidden, or that the frame clears to rather than draws, adds them
+    /// once an update draws it.
+    pub(crate) fn add_shaders(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        context: &mut Context,
+        globe: bool,
+        terrain: bool,
+        keys: &mut Vec<ShaderKey>,
+    ) {
+        for layer in self.layers.iter_mut().filter(|layer| layer.is_renderable()) {
+            layer.add_shaders(Resources::new(&mut *gpu, &mut *context), globe, terrain, keys);
+        }
     }
 
     /// Drops every render layer, and the shared targets.
@@ -689,7 +695,12 @@ fn layer_source<'a, 'c>(
 ) -> Option<FrameSourceTiles<'c>> {
     let source = layer_source_id(layer).and_then(|id| render_sources.get_key_value(id));
     let (id, source) = source.map(|(id, source)| (id.as_str(), &**source))?;
-    Some(FrameSourceTiles::new(source.render_tiles(), contents.of(Some((id, source)), tile_store), found))
+    Some(FrameSourceTiles::new(
+        source.render_tiles(),
+        contents.of(Some((id, source)), tile_store),
+        found,
+        source.clip_occluders(),
+    ))
 }
 
 /// Drops `value` on `thread_pool`, the orchestrator's workers, instead of

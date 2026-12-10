@@ -13,17 +13,16 @@ use std::rc::Rc;
 use mln_gfx::Size;
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::gpu::{
-    BufferId, BufferUsage, Caps, Gpu, GpuError, PipelineId, PipelineKey, ResourceId, SamplerId, ShaderId, ShaderKey,
-    TextureFormat, TextureId,
+    BufferId, BufferUsage, Caps, CompileJob, Gpu, GpuError, PipelineId, PipelineKey, ResourceId, SamplerId, ShaderId,
+    ShaderKey, TextureFormat, TextureId,
 };
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::rendering_stats::RenderingStats;
 use mln_gfx::shaders::bindings::BlockBinding;
-use mln_gfx::shaders::program::Program;
-use mln_gfx::shaders::program_parameters::ProgramParameters;
+use mln_gfx::shaders::program::{Program, PropertySet};
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::TextureChannelDataType;
-use mln_style::hash::HashMap;
+use mln_style::hash::{HashMap, HashSet};
 
 use crate::draw::after_gpu::AfterGpuQueue;
 use crate::draw::buffer::{self, Buffer};
@@ -49,15 +48,19 @@ pub struct Context {
     global_uniform_buffers: UniformBufferArray,
     /// The sampler of each state a texture is sampled with.
     samplers: HashMap<SamplerState, SamplerId>,
-    /// What the programs are compiled with: the pixel ratio's defines.
-    program_parameters: ProgramParameters,
     /// The key of each variant a draw used, by program, the properties of
-    /// the program it reads from uniforms, a bit by index, and projection.
-    shader_keys: HashMap<(&'static Program, u16, ProjectionVariant), ShaderKey>,
+    /// the program it reads from uniforms, and projection.
+    shader_keys: HashMap<(&'static Program, PropertySet, ProjectionVariant), ShaderKey>,
     /// The shader of each key a draw used.
     shaders: HashMap<ShaderKey, ShaderId>,
+    /// The keys whose compiles [`prepare_shaders`](Self::prepare_shaders)
+    /// started, until [`release_shaders`](Self::release_shaders).
+    prepared: HashSet<ShaderKey>,
     /// The pipeline of each key a draw used.
     pipelines: HashMap<PipelineKey, PipelineId>,
+    /// The keys whose compiles [`prepare_pipeline`](Self::prepare_pipeline)
+    /// started, until [`release_shaders`](Self::release_shaders).
+    prepared_pipelines: HashSet<PipelineKey>,
     /// The buffers of default attribute values, one per format, with the
     /// vertex count each covers.
     default_vertex_buffers: HashMap<AttributeDataType, (usize, Rc<Buffer>)>,
@@ -91,19 +94,19 @@ pub struct Context {
 }
 
 impl Context {
-    /// The renderer's state over a `Gpu` of `caps`, for draws at
-    /// `pixel_ratio` device pixels per logical pixel.
+    /// The renderer's state over a `Gpu` of `caps`.
     #[must_use]
-    pub(crate) fn new(caps: Caps, pixel_ratio: f32) -> Context {
+    pub(crate) fn new(caps: Caps) -> Context {
         Context {
             device: Device::default(),
             caps,
             global_uniform_buffers: UniformBufferArray::default(),
             samplers: HashMap::default(),
-            program_parameters: ProgramParameters::new(pixel_ratio),
             shader_keys: HashMap::default(),
             shaders: HashMap::default(),
+            prepared: HashSet::default(),
             pipelines: HashMap::default(),
+            prepared_pipelines: HashSet::default(),
             default_vertex_buffers: HashMap::default(),
             textures: Store::default(),
             indexes: Store::default(),
@@ -489,43 +492,58 @@ impl Context {
     }
 
     /// The key of the variant of `program` that reads its properties of
-    /// `uniforms` from their uniforms, for `projection`, at the context's
-    /// pixel ratio.
+    /// `uniforms` from their uniforms, for `projection`.
     pub(crate) fn shader_key(
         &mut self,
         program: &'static Program,
         uniforms: Uniforms,
         projection: ProjectionVariant,
     ) -> ShaderKey {
-        // Only the program's own properties tell its variants apart.
-        let mut read = 0u16;
-        for (index, property) in program.properties.iter().enumerate() {
-            if uniforms.contains(property.name) {
-                read |= 1 << index;
-            }
-        }
-        let parameters = &self.program_parameters;
+        let read = PropertySet::of(program, |property| uniforms.contains(property.name));
         self.shader_keys
             .entry((program, read, projection))
             .or_insert_with(|| {
                 let properties = program.properties.iter().enumerate();
-                let uniforms = properties.filter(|&(index, _)| read & (1 << index) != 0).map(|(_, property)| property);
-                program.variant_key(parameters, uniforms, projection)
+                let uniforms = properties.filter(|&(index, _)| read.contains(index)).map(|(_, property)| property);
+                program.variant_key(uniforms, projection)
             })
             .clone()
     }
 
-    /// Makes the keys of later variants at `pixel_ratio`. The shaders of
-    /// the earlier keys stay until [`release_shaders`](Self::release_shaders).
-    pub(crate) fn set_program_parameters(&mut self, pixel_ratio: f32) {
-        self.program_parameters = ProgramParameters::new(pixel_ratio);
-        self.shader_keys.clear();
+    /// Starts compiling the shaders of `keys` that no draw made yet and no
+    /// earlier call started, through `gpu`, which hands `spawn` the work it
+    /// does off this thread ([`Gpu::prepare_shader`]): the draws that make
+    /// them ([`shader`](Self::shader)) take what the work made.
+    pub(crate) fn prepare_shaders(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        keys: impl IntoIterator<Item = ShaderKey>,
+        spawn: &mut dyn FnMut(CompileJob),
+    ) {
+        for key in keys {
+            if self.shaders.contains_key(&key) || self.prepared.contains(&key) {
+                continue;
+            }
+            if let Some(job) = gpu.prepare_shader(&key) {
+                spawn(job);
+            }
+            self.prepared.insert(key);
+        }
     }
 
     /// The shader of `key`, made through `gpu` on first use.
     pub(crate) fn shader(&mut self, gpu: &mut dyn Gpu, key: &ShaderKey) -> Result<ShaderId, GpuError> {
         if let Some(&shader) = self.shaders.get(key) {
             return Ok(shader);
+        }
+        let was_prepared = self.prepared.remove(key);
+        if gpu.prepares_shaders() && !was_prepared {
+            tracing::debug!(
+                target: log_target::RENDER,
+                program = key.program().name,
+                defines = ?key.defines(),
+                "A draw compiles a shader that no layer prepared"
+            );
         }
         let shader = gpu.create_shader(key)?;
         self.shaders.insert(key.clone(), shader);
@@ -555,11 +573,36 @@ impl Context {
         sampler(&mut self.samplers, gpu, state)
     }
 
+    /// Starts compiling the pipeline of `key`, unless a draw made it or an
+    /// earlier call started it, through `gpu`, which hands `spawn` the work
+    /// it does off this thread ([`Gpu::prepare_pipeline`]): the draw that
+    /// makes it ([`pipeline`](Self::pipeline)) takes what the work made.
+    /// Returns the pipeline id when a draw already made it.
+    pub(crate) fn prepare_pipeline(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        key: PipelineKey,
+        spawn: &mut dyn FnMut(CompileJob),
+    ) -> Option<PipelineId> {
+        if let Some(&pipeline) = self.pipelines.get(&key) {
+            return Some(pipeline);
+        }
+        if self.prepared_pipelines.contains(&key) {
+            return None;
+        }
+        if let Some(job) = gpu.prepare_pipeline(&key.desc()) {
+            spawn(job);
+        }
+        self.prepared_pipelines.insert(key);
+        None
+    }
+
     /// The pipeline of `key`, made through `gpu` on first use.
     pub(crate) fn pipeline(&mut self, gpu: &mut dyn Gpu, key: &PipelineKey) -> Result<PipelineId, GpuError> {
         if let Some(&pipeline) = self.pipelines.get(key) {
             return Ok(pipeline);
         }
+        self.prepared_pipelines.remove(key);
         let pipeline = gpu.create_pipeline(&key.desc())?;
         self.pipelines.insert(key.clone(), pipeline);
         Ok(pipeline)
@@ -636,9 +679,11 @@ fn sampler(
 impl Context {
     /// Lets go of the shaders and pipelines the draws made, which the next
     /// [`destroy_released`](Self::destroy_released) destroys after the
-    /// bindings and geometry released before it: for a new pixel ratio,
-    /// once the draws made with them went. Draws made later make new ones.
+    /// bindings and geometry released before it. Draws made later make new
+    /// ones.
     pub(crate) fn release_shaders(&mut self) {
+        self.prepared.clear();
+        self.prepared_pipelines.clear();
         let queue = &self.device.queue;
         for (_, pipeline) in self.pipelines.drain() {
             queue.push(Release::Resource(pipeline.into()));

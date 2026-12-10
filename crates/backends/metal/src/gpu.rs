@@ -16,11 +16,12 @@ use mln_gfx::gpu::validation::{
 };
 use mln_gfx::gpu::{
     BindingsDesc, BindingsId, BufferDesc, BufferId, BufferRange, BufferUsage, BufferWindows, Caps, ClipDepthRange,
-    DepthState, Draw, DrawOffsets, FixedState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState,
-    PipelineDesc, PipelineId, ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StagingPages,
+    CompileJob, DepthState, Draw, DrawOffsets, FixedState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc,
+    PassState, PipelineDesc, PipelineId, ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StagingPages,
     StencilClearMethod, StencilState, StoreOp, TargetFormats, TextureDesc, TextureFormat, TextureId, TextureRegion,
     TextureUsage, VertexAttribute as GpuVertexAttribute, VertexBufferLayout, VertexStep, WindowRing,
 };
+use mln_gfx::prepared::Prepared;
 use mln_gfx::shaders::bindings::{BufferBinding, GLOBAL_INDEX_ID, TextureSlot};
 use mln_gfx::shaders::program::Program;
 use mln_gfx::stencil_mode::StencilMode;
@@ -465,6 +466,9 @@ pub struct MetalGpu {
     textures: SlotMap<TextureId, Texture>,
     samplers: SlotMap<SamplerId, Id<dyn MTLSamplerState>>,
     shaders: SlotMap<ShaderId, Shader>,
+    /// The functions of each key whose compile `prepare_shader` started,
+    /// until `create_shader` takes them.
+    prepared: HashMap<ShaderKey, Prepared<Result<Functions, GpuError>>>,
     layout_tags: LayoutTags,
     depth_stencil_states: HashMap<(DepthState, StencilState, Option<TextureFormat>), Id<dyn MTLDepthStencilState>>,
     pipelines: SlotMap<PipelineId, Pipeline>,
@@ -538,6 +542,7 @@ impl MetalGpu {
             textures: SlotMap::with_key(),
             samplers: SlotMap::with_key(),
             shaders: SlotMap::with_key(),
+            prepared: HashMap::default(),
             layout_tags: LayoutTags::default(),
             depth_stencil_states: HashMap::default(),
             pipelines: SlotMap::with_key(),
@@ -1293,6 +1298,26 @@ fn shader_bindings(
 /// A shader's vertex function, and its fragment function, if it has one.
 type Functions = (Id<dyn MTLFunction>, Option<Id<dyn MTLFunction>>);
 
+/// Compiles the MSL of `key`'s program with its defines, in an autorelease
+/// pool of its own. Fails with [`GpuError::Unsupported`] for a program
+/// without MSL.
+fn compile_shader(device: &ProtocolObject<dyn MTLDevice>, key: &ShaderKey) -> Result<Functions, GpuError> {
+    let program = key.program();
+    let source = program.sources.msl.ok_or_else(|| GpuError::Unsupported(format!("{} has no MSL", program.name)))?;
+    let text = compose(source, program)?;
+    autoreleasepool(|_| {
+        compile(
+            device,
+            program.name,
+            &text,
+            source.vertex_main_function,
+            source.fragment_main_function,
+            key.define_values(),
+            source.fast_math,
+        )
+    })
+}
+
 /// Compiles `source`, with `defines` as preprocessor macros and with fast
 /// math if `fast_math`, and finds its `vertex` function and its `fragment`
 /// one, if named.
@@ -1381,6 +1406,7 @@ fn blend_operation(equation: ColorBlendEquationType) -> MTLBlendOperation {
         ColorBlendEquationType::Add => MTLBlendOperation::Add,
         ColorBlendEquationType::Subtract => MTLBlendOperation::Subtract,
         ColorBlendEquationType::ReverseSubtract => MTLBlendOperation::ReverseSubtract,
+        ColorBlendEquationType::Max => MTLBlendOperation::Max,
     }
 }
 
@@ -1774,22 +1800,29 @@ impl Gpu for MetalGpu {
 
     fn create_shader(&mut self, key: &ShaderKey) -> Result<ShaderId, GpuError> {
         let program = key.program();
-        let source =
-            program.sources.msl.ok_or_else(|| GpuError::Unsupported(format!("{} has no MSL", program.name)))?;
-        let text = compose(source, program)?;
-        let (vertex, fragment) = autoreleasepool(|_| {
-            compile(
-                self.device.device(),
-                program.name,
-                &text,
-                source.vertex_main_function,
-                source.fragment_main_function,
-                key.define_values(),
-                source.fast_math,
-            )
-        })?;
+        let prepared = self.prepared.remove(key).and_then(Prepared::take);
+        let (vertex, fragment) = match prepared {
+            Some(functions) => functions?,
+            None => compile_shader(self.device.device(), key)?,
+        };
         let active_attributes = active_attributes(&vertex);
         Ok(self.shaders.insert(Shader { program, vertex, active_attributes, fragment, table: None }))
+    }
+
+    fn prepares_shaders(&self) -> bool {
+        true
+    }
+
+    /// Compiles the MSL of `key` on the job's thread: Metal's compiler
+    /// compiles libraries of several threads at once.
+    /// A compile of `key` that was prepared before and not taken gives way
+    /// to this one: one whose job was dropped would never finish.
+    fn prepare_shader(&mut self, key: &ShaderKey) -> Option<CompileJob> {
+        let device = self.device.device().clone();
+        let job_key = key.clone();
+        let (prepared, job) = Prepared::new(move || compile_shader(&device, &job_key));
+        self.prepared.insert(key.clone(), prepared);
+        Some(job)
     }
 
     fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<PipelineId, GpuError> {

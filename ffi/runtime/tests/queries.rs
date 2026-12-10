@@ -23,7 +23,7 @@ fn in_layers(ids: &[&str], filter: Option<mln_style::filter::Filter>) -> Rendere
 
 /// Where `map` draws `lat_lng` as of its last command.
 fn pixel(map: &StillMap, lat_lng: LatLng) -> ScreenCoordinate {
-    map.map.projection(None).unwrap().pixel_for_lat_lng(&lat_lng)
+    map.map.view_converter(None).unwrap().pixel_for_lat_lng(&lat_lng)
 }
 
 /// The alpha of `image` at `point`.

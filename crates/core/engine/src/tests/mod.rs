@@ -533,7 +533,7 @@ pub(crate) fn ready(source: mln_style::Source) -> mln_style::Source {
 pub(crate) fn with_context(f: impl FnOnce(&mut dyn mln_gfx::gpu::Gpu, &mut crate::draw::context::Context)) {
     use mln_gfx::gpu::Gpu as _;
     let mut gpu = fake_gpu::FakeGpu::default();
-    let mut context = crate::draw::context::Context::new(*gpu.caps(), 1.0);
+    let mut context = crate::draw::context::Context::new(*gpu.caps());
     f(&mut gpu, &mut context);
     context.tear_down(&mut gpu);
     assert_eq!(0, gpu.live(), "the context's teardown left resources live");

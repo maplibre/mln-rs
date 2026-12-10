@@ -611,9 +611,7 @@ impl State {
 
                 let z = i32::from(tile_data.z);
                 if z < i32::from(header.min_zoom) || z > i32::from(header.max_zoom) {
-                    let mut response = Response::new();
-                    response.no_content = true;
-                    answer(&r, method, response);
+                    answer(&r, method, Response::absent_tile());
                     return;
                 }
 
@@ -661,9 +659,7 @@ impl State {
                         }
 
                         if tile_address.0 == 0 && tile_address.1 == 0 {
-                            let mut response = Response::new();
-                            response.no_content = true;
-                            answer(&r, method, response);
+                            answer(&r, method, Response::absent_tile());
                             return;
                         }
 

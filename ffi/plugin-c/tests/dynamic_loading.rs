@@ -127,7 +127,7 @@ fn library_path_loads_dynamic_test_plugin_with_config_and_default() {
             Value::String("dyn-ok".into())
         );
 
-        let proj = engine_reg.style().projection("test:dynamic-planar").expect("test:dynamic-planar");
+        let proj = engine_reg.style().projection("test:dynamic-planar").expect("test:dynamic-planar").world();
         let world = proj.world_from_lat_lng(&StyleLatLng::new(45.0, 45.0).expect("latlng"));
         assert_relative_eq!(world.x, 0.75, epsilon = 1e-12);
         assert_relative_eq!(world.y, 0.25, epsilon = 1e-12);

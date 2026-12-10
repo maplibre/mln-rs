@@ -46,13 +46,13 @@ fn linear(color: &Color, opacity: f32) -> [f32; 4] {
 #[cfg(test)]
 mod tests {
     use approx::assert_abs_diff_eq;
+    use mln_style::MapProjection;
     use mln_style::geo::LatLng;
     use mln_style::property::evaluated::Evaluated;
     use mln_style::size::Size;
-    use mln_style::types::ProjectionDefinition;
 
     use super::*;
-    use crate::camera::TransformState;
+    use crate::camera::{TransformState, ViewProjection};
 
     /// A sky of a translucent orange fog that starts halfway through the
     /// depth, toward a blue horizon from 0.8.
@@ -81,20 +81,23 @@ mod tests {
     /// to the globe; there is none without a sky.
     #[test]
     fn the_fog_fades_in_with_the_pitch_and_out_toward_the_globe() {
-        let between = |transition| ProjectionDefinition::between_names("mercator", "vertical-perspective", transition);
+        let between = |transition| {
+            ViewProjection::between(MapProjection::mercator(), MapProjection::vertical_perspective(), transition)
+                .unwrap()
+        };
         let cases = [
-            (Some(sky()), 30.0, ProjectionDefinition::default(), None),
-            (Some(sky()), 60.0, ProjectionDefinition::default(), None),
-            (Some(sky()), 65.0, ProjectionDefinition::default(), Some(0.5)),
-            (Some(sky()), 70.0, ProjectionDefinition::default(), Some(1.0)),
-            (Some(sky()), 85.0, ProjectionDefinition::default(), Some(1.0)),
+            (Some(sky()), 30.0, ViewProjection::mercator(), None),
+            (Some(sky()), 60.0, ViewProjection::mercator(), None),
+            (Some(sky()), 65.0, ViewProjection::mercator(), Some(0.5)),
+            (Some(sky()), 70.0, ViewProjection::mercator(), Some(1.0)),
+            (Some(sky()), 85.0, ViewProjection::mercator(), Some(1.0)),
             (Some(sky()), 85.0, between(0.25), Some(0.75)),
-            (Some(sky()), 85.0, ProjectionDefinition::from_name("vertical-perspective"), None),
-            (None, 85.0, ProjectionDefinition::default(), None),
+            (Some(sky()), 85.0, ViewProjection::vertical_perspective(), None),
+            (None, 85.0, ViewProjection::mercator(), None),
         ];
         for (sky, pitch, projection, expected) in cases {
             let mut state = pitched(pitch);
-            state.set_projection(projection.into());
+            state.set_projection(projection.clone());
             let fog = terrain_fog(sky.as_ref(), state.view());
             match expected {
                 Some(opacity) => assert_abs_diff_eq!(fog.horizon_color[3], opacity, epsilon = 1e-6),

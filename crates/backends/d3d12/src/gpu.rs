@@ -13,10 +13,10 @@ use mln_gfx::gpu::validation::{
 };
 use mln_gfx::gpu::{
     BindingsDesc, BindingsId, BufferDesc, BufferId, BufferRange, BufferUsage, BufferWindows, Caps, ClipDepthRange,
-    Draw, DrawOffsets, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId,
-    ReadbackId, ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap, StagingPages, StencilClearMethod,
-    StoreOp, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexStep, WindowRing,
-    destroy_unused,
+    CompileJob, Draw, DrawOffsets, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc,
+    PipelineId, ReadbackId, ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap, StagingPages,
+    StencilClearMethod, StoreOp, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexStep,
+    WindowRing, destroy_unused,
 };
 use mln_gfx::shaders::bindings::{BufferBinding, TextureSlot};
 use mln_gfx::texture2d::SamplerState;
@@ -1172,6 +1172,16 @@ impl Gpu for D3d12Gpu {
         Ok(self.samplers.insert(slot))
     }
 
+    fn prepares_shaders(&self) -> bool {
+        true
+    }
+
+    /// Compiles the program to DXIL on the job's thread, into the
+    /// process's programs (`ShaderCompiler::compile`).
+    fn prepare_shader(&mut self, key: &ShaderKey) -> Option<CompileJob> {
+        self.compiler.prepare(key, key.program().sources.glsl?)
+    }
+
     fn create_shader(&mut self, key: &ShaderKey) -> Result<ShaderId, GpuError> {
         let declared = key.program();
         let source =
@@ -1219,6 +1229,29 @@ impl Gpu for D3d12Gpu {
             desc.shader,
             Pipeline { state, topology, reads_draw_offsets, tags },
         ))
+    }
+
+    fn prepares_pipelines(&self) -> bool {
+        true
+    }
+
+    /// Creates the pipeline state on the job's thread into the device's
+    /// (`Device::pipeline`), which the `create_pipeline` of an equal `desc`
+    /// takes.
+    fn prepare_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Option<CompileJob> {
+        let shader = self.shaders.get(desc.shader)?;
+        let (topology_type, _) = conv::topology(desc.state.primitive)?;
+        let key = (shader.key.clone(), desc.vertex_buffers.to_vec(), desc.state, desc.targets);
+        if self.device.has_pipeline(&key) {
+            return None;
+        }
+        let (device, program) = (self.device.clone(), Arc::clone(&shader.program));
+        let (id, state, targets) = (desc.shader, desc.state, desc.targets);
+        Some(Box::new(move || {
+            let desc = PipelineDesc { shader: id, vertex_buffers: &key.1, state, targets };
+            // A creation that fails here fails again in `create_pipeline`.
+            let _ = device.pipeline(key.clone(), || create_pipeline_state(&device, &program, &desc, topology_type));
+        }))
     }
 
     fn create_bindings(&mut self, desc: &BindingsDesc<'_>) -> Result<BindingsId, GpuError> {

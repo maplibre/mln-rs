@@ -63,7 +63,7 @@ const LINE_DASHARRAY: Attribute = Attribute::new("dasharray", Float4);
 pub static LINE: Program = Program {
     name: "LineShader",
     buffers: &[line_drawable::<LineDrawableUBO>(), LINE_PROPS],
-    paint_params: Some(Stages::Vertex),
+    paint_params: Some(Stages::Both),
     projection: Projection::PerDraw,
     clip_layer_depth: true,
     attributes: &[
@@ -93,7 +93,7 @@ pub static LINE: Program = Program {
 pub static LINE_GRADIENT: Program = Program {
     name: "LineGradientShader",
     buffers: &[line_drawable::<LineGradientDrawableUBO>(), LINE_PROPS],
-    paint_params: Some(Stages::Vertex),
+    paint_params: Some(Stages::Both),
     projection: Projection::PerDraw,
     clip_layer_depth: true,
     attributes: &[
@@ -126,7 +126,7 @@ pub static LINE_GRADIENT: Program = Program {
 pub static LINE_PATTERN: Program = Program {
     name: "LinePatternShader",
     buffers: &[line_drawable::<LinePatternDrawableUBO>(), line_tile_props::<LinePatternTilePropsUBO>(), LINE_PROPS],
-    paint_params: Some(Stages::Vertex),
+    paint_params: Some(Stages::Both),
     projection: Projection::PerDraw,
     clip_layer_depth: true,
     attributes: &[
@@ -162,7 +162,7 @@ pub static LINE_PATTERN: Program = Program {
 pub static LINE_SDF: Program = Program {
     name: "LineSDFShader",
     buffers: &[line_drawable::<LineSDFDrawableUBO>(), line_tile_props::<LineSDFTilePropsUBO>(), LINE_PROPS],
-    paint_params: Some(Stages::Vertex),
+    paint_params: Some(Stages::Both),
     projection: Projection::PerDraw,
     clip_layer_depth: true,
     attributes: &[
@@ -196,7 +196,7 @@ pub static LINE_SDF: Program = Program {
 pub static LINE_GRADIENT_SDF: Program = Program {
     name: "LineGradientSDFShader",
     buffers: &[line_drawable::<LineSDFDrawableUBO>(), line_tile_props::<LineSDFTilePropsUBO>(), LINE_PROPS],
-    paint_params: Some(Stages::Vertex),
+    paint_params: Some(Stages::Both),
     projection: Projection::PerDraw,
     clip_layer_depth: true,
     attributes: &[

@@ -76,7 +76,7 @@ mod tests {
     use crate::tile_store::dem::Offset;
 
     fn context() -> Context {
-        Context::new(*crate::tests::fake_gpu::FakeGpu::default().caps(), 1.0)
+        Context::new(*crate::tests::fake_gpu::FakeGpu::default().caps())
     }
 
     fn dem_filled(pixel: [u8; 4]) -> DemContents {

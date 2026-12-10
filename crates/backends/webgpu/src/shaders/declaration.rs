@@ -241,12 +241,11 @@ mod tests {
     use mln_engine::shaders::programs::CLIPPING_MASK;
     use mln_gfx::projection_variant::ProjectionVariant;
     use mln_gfx::shaders::program::{Program, Property};
-    use mln_gfx::shaders::program_parameters::ProgramParameters;
 
     use super::*;
 
     fn declaration(program: &'static Program, uniforms: &[Property], variant: ProjectionVariant) -> Declaration {
-        let key = program.variant_key(&ProgramParameters::new(1.0), uniforms, variant);
+        let key = program.variant_key(uniforms, variant);
         Declaration::new(&key).unwrap()
     }
 

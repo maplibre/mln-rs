@@ -1542,6 +1542,7 @@ impl DynamicHosted {
         gpu: &mut dyn Gpu,
         parameters: &mut PaintParameters<'_>,
         tiles: &[DynamicFrameTile<'_>],
+        occluders: &[UnwrappedTileID],
         into: DynamicDrawsFor<'_>,
         images: &ImageStore,
     ) {
@@ -1565,8 +1566,16 @@ impl DynamicHosted {
             DynamicPrepareCx { base, values, tiles: map, picked, res, frame: &frame, images, targets, paint_resources };
         instance.prepare(&mut cx, tiles, draws);
         let paint_params = parameters.own_paint_params();
-        let clip_tiles = tiles.iter().map(|tile| tile.draw_id().to_unwrapped());
-        draws.finish(gpu, parameters.context, paint_params.as_ref(), clip_tiles);
+        if occluders.is_empty() {
+            let clip_tiles = tiles.iter().map(|tile| tile.draw_id().to_unwrapped());
+            draws.finish(gpu, parameters.context, paint_params.as_ref(), clip_tiles);
+        } else {
+            let mut clip_tiles: SmallVec<[UnwrappedTileID; 64]> =
+                tiles.iter().map(|tile| tile.draw_id().to_unwrapped()).chain(occluders.iter().copied()).collect();
+            clip_tiles.sort_unstable();
+            clip_tiles.dedup();
+            draws.finish(gpu, parameters.context, paint_params.as_ref(), clip_tiles);
+        }
     }
 
     fn lend_commands(
@@ -1575,7 +1584,7 @@ impl DynamicHosted {
         parameters: &mut PaintParameters<'_>,
         at: LendAt,
     ) {
-        let Some(projection) = parameters.lent_projection else { return };
+        let Some(transform) = parameters.lent_transform else { return };
         let frame = parameters.frame();
         let layer_depth = match at {
             LendAt::BeforePasses => None,
@@ -1584,7 +1593,7 @@ impl DynamicHosted {
         };
         let after_gpu = parameters.context.after_gpu().handle();
         let lent = gpu.lend(&mut |raw| {
-            instance.lend(at, Lent { raw, frame: &frame, projection: &projection, layer_depth, after_gpu });
+            instance.lend(at, Lent { raw, frame: &frame, transform: &transform, layer_depth, after_gpu });
         });
         if let Err(error) = lent {
             parameters.context.fail(format!("Lending a dynamic layer the frame's commands failed: {error}"));
@@ -1685,7 +1694,7 @@ impl RenderLayer for DynamicHosted {
             if self.layer_type.config.picks_tiles && self.tiles.is_empty() {
                 self.remove_all_draws();
             } else {
-                self.draw(gpu, parameters, &[], DynamicDrawsFor::Map(targets), images);
+                self.draw(gpu, parameters, &[], &[], DynamicDrawsFor::Map(targets), images);
             }
             return;
         }
@@ -1705,7 +1714,7 @@ impl RenderLayer for DynamicHosted {
                         Some(DynamicFrameTile { tile: render_tile, wrap: render_tile.id.wrap, data })
                     })
                     .collect();
-                self.draw(gpu, parameters, &tiles, DynamicDrawsFor::Map(targets), images);
+                self.draw(gpu, parameters, &tiles, source.occluders(), DynamicDrawsFor::Map(targets), images);
             }
             _ => self.remove_all_draws(),
         }
@@ -1769,15 +1778,16 @@ impl RenderLayer for DynamicHosted {
             if self.layer_type.config.picks_tiles {
                 self.tiles.set_tiles(drape.tiles.iter().copied());
             }
-            self.draw(gpu, parameters, &[], DynamicDrawsFor::Drape(draws, &drape.tile), images);
+            self.draw(gpu, parameters, &[], &[], DynamicDrawsFor::Drape(draws, &drape.tile), images);
             return;
         }
         let layer_type = self.layer_type;
-        let tiles: SmallVec<[DynamicFrameTile<'_>; 64]> = match source {
+        let (tiles, occluders): (SmallVec<[DynamicFrameTile<'_>; 64]>, SmallVec<[UnwrappedTileID; 16]>) = match source {
             Some(source) => {
+                let drape_id = drape.tile.to_unwrapped();
                 let found = source.found(self.base.found());
-                source
-                    .overlaps(found, drape.tile.to_unwrapped(), drape.globe)
+                let tiles = source
+                    .overlaps(found, drape_id, drape.globe)
                     .map(|(&FoundTile { tile: index, view }, render_tile, wrap)| {
                         let data = source
                             .content(index)
@@ -1786,14 +1796,20 @@ impl RenderLayer for DynamicHosted {
                             .unwrap_or(DynamicTileData::None);
                         DynamicFrameTile { tile: render_tile, wrap, data }
                     })
-                    .collect()
+                    .collect();
+                let occluders = if source.occluders().is_empty() {
+                    SmallVec::new()
+                } else {
+                    source.overlapping_occluders(drape_id, drape.globe).collect()
+                };
+                (tiles, occluders)
             }
-            None => SmallVec::new(),
+            None => (SmallVec::new(), SmallVec::new()),
         };
         if tiles.is_empty() {
             draws.clear();
         } else {
-            self.draw(gpu, parameters, &tiles, DynamicDrawsFor::Drape(draws, &drape.tile), images);
+            self.draw(gpu, parameters, &tiles, &occluders, DynamicDrawsFor::Drape(draws, &drape.tile), images);
         }
     }
 

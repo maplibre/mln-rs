@@ -710,6 +710,23 @@ pub struct ViewInfo {
     pub fov_rad: f64,
 }
 
+/// How horizontal lengths on the ground map to a tile's units at a point of
+/// it, in the map's projection, with x right and y down: what a meter east and
+/// a meter north span there.
+///
+/// In a projection that doesn't keep shapes, east and north can differ in
+/// length and needn't be perpendicular; on Web Mercator they are both the
+/// scale at the point's latitude, pointing right and up. Orientation-preserving
+/// projections keep `east.x * north.y - east.y * north.x < 0` in y-down tile
+/// coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GroundFrame {
+    /// The tile-unit vector that a meter east spans.
+    pub east: Vec2,
+    /// The tile-unit vector that a meter north spans.
+    pub north: Vec2,
+}
+
 /// Result of projecting a tile point through the active projection.
 #[derive(Clone, Copy, Debug)]
 pub struct ProjectedPoint {

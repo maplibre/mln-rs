@@ -478,7 +478,11 @@ fn anchored_moves_on_a_raised_pitched_flat_map_hold_their_ground() {
 /// degrees, with its center `altitude` meters up.
 fn raised_at_zoom_13(projection: &str, altitude: f64) -> Transform {
     let mut transform = sized(800, 600);
-    transform.set_projection(ProjectionDefinition::from_name(projection).into());
+    transform.set_projection(if projection == "vertical-perspective" {
+        ViewProjection::vertical_perspective()
+    } else {
+        ViewProjection::mercator()
+    });
     transform.jump_to(&CameraOptions {
         center: Some(ll(45.0, 7.0)),
         zoom: Some(13.0),

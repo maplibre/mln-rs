@@ -281,7 +281,7 @@ fn projection_c_abi(bench: &mut Bench) {
 fn run_projection(bench: &mut Bench, plugin_reg: &PluginRegistry) {
     let fixtures = Fixtures::open(bench);
     let reg = plugin_reg.registry();
-    let mapping = reg.style().projection(EPSG_3413_NAME).expect("EPSG:3413 registered");
+    let mapping = reg.style().projection(EPSG_3413_NAME).expect("EPSG:3413 registered").world();
 
     let raw = fixtures.read("geojson/ne_10m_admin_0_countries.geojson");
     let value: Value = serde_json::from_slice(&raw).expect("countries GeoJSON parses");

@@ -1,7 +1,7 @@
 # mln-rs-c
 
-The MapLibre Native C API: the headers in `include/` define it, and this crate
-implements it as the C library `libmaplibre_native_c`.
+mln-rs's C API: the headers in `include/` define it, and this crate implements
+it as the C library `libmaplibre_native_c`.
 
 [maplibre-native-ffi](https://github.com/maplibre/maplibre-native-ffi) includes
 mln-rs as a submodule: it builds this crate, packages the library for each
@@ -243,7 +243,7 @@ options.expected_type.kind = MLN_STYLE_EXPRESSION_TYPE_NUMBER;
   for `mln_map_options`. A record is named for what it holds, without
   `_options`: `mln_camera` for `mln_camera_options`. A function that writes the
   record through a pointer wraps it in a struct that begins with `size`, as
-  `mln_map_projection_camera_result` wraps an `mln_camera`.
+  `mln_view_converter_camera_result` wraps an `mln_camera`.
 
 ### Data in and out
 
@@ -270,7 +270,11 @@ void on_complete(void* user_data, const mln_completion_result* result) {
 }
 ```
 
-- Pass text as UTF-8 in an `mln_buffer_view`, not as a NUL-terminated string.
+- Pass borrowed text as UTF-8 in an `mln_buffer_view`, not as a NUL-terminated
+  string. Plain value records that callers copy and keep (such as
+  `mln_diagnostic` and `mln_projection_definition`) hold bounded UTF-8 text in
+  inline fixed-size NUL-terminated `char` arrays instead, since borrowed
+  pointers would not outlive the call.
 - A function that keeps an input copies it before it returns.
 - A synchronous function that returns data of a length the caller can't know
   writes it into a buffer the caller passes, and always reports the full length,

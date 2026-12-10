@@ -51,6 +51,11 @@ pub(crate) struct Load {
     /// and nothing has begun or brought anything since. Such a tile isn't
     /// loading: the cache lets go of it rather than wait for it.
     pub(crate) failed: bool,
+    /// The lowest zoom level of a parent that may draw in place of the
+    /// tile, which the origin's last answer said the source doesn't have
+    /// ([`LoadContext::missing_down_to`](crate::source::LoadContext::missing_down_to)):
+    /// `None` while no answer limits it.
+    pub(crate) lowest_stand_in: Option<u8>,
     pub(crate) times: TileTimes,
     /// The origin's state of the tile: `None` until the origin starts the
     /// tile, and while one of its hooks has it.
@@ -69,6 +74,7 @@ impl Load {
             current: None,
             tried_optional: false,
             failed: false,
+            lowest_stand_in: None,
             times: TileTimes::default(),
             state: None,
         }

@@ -19,6 +19,7 @@ mod msl;
 mod program;
 mod schema;
 mod sprite;
+mod travel;
 #[rustfmt::skip]
 mod wgsl;
 

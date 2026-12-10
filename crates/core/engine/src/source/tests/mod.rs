@@ -22,7 +22,6 @@ use mln_style::sources::{raster_dem_source, raster_source, vector_source};
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::PartialTileset;
-use mln_style::types::ProjectionDefinition;
 use mln_style::{Edit, Source, Style};
 use parking_lot::Mutex;
 
@@ -36,7 +35,6 @@ use crate::source::render_source::RenderSource;
 use crate::storage::stub_file_source::{ResponseType, StubFileSource};
 use crate::storage::{FileSource, Kind, RequestOrder, Resource, Responder, Response};
 use crate::tile::OverscaledTileID;
-use crate::tile_store::TileLodMode;
 use crate::tile_store::source_tiles::SourceTiles;
 use crate::tile_store::store::TileStore;
 use crate::tile_store::tile_parameters::TileParameters;
@@ -66,11 +64,8 @@ fn tile_parameters(
         mode,
         time: None,
         prefetch_zoom_delta: 0,
-        tile_lod_min_radius: 3.0,
-        tile_lod_scale: 1.0,
-        tile_lod_pitch_threshold: (60.0 / 180.0) * std::f64::consts::PI,
+        tile_lod_zoom_tolerance: crate::tile_store::DEFAULT_ZOOM_TOLERANCE,
         tile_lod_zoom_shift: 0.0,
-        tile_lod_mode: TileLodMode::Default,
         subdivision_granularity: SubdivisionGranularitySetting::none(),
         global_state: None,
         font_faces: None,
@@ -250,7 +245,11 @@ impl Frames {
     fn of(kind: Tiled, projection: &str, size: Size, min_zoom: u8) -> Self {
         let mut test = SourceTest::new();
         test.transform.resize(size).unwrap();
-        test.transform.set_projection(ProjectionDefinition::from_name(projection).into());
+        test.transform.set_projection(if projection == "vertical-perspective" {
+            crate::camera::ViewProjection::vertical_perspective()
+        } else {
+            crate::camera::ViewProjection::mercator()
+        });
         let file_source = Arc::new(StubFileSource::new(ResponseType::Manual));
         let requests = Arc::new(AtomicUsize::new(0));
         {

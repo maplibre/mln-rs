@@ -10,7 +10,7 @@ use glam::DVec2;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 
 use super::ground::{STYLE, flat, ground_event, pitchable, report, world};
-use crate::camera::{CameraFitOptions, CameraOptions, Elevation, MapProjection, View};
+use crate::camera::{CameraFitOptions, CameraOptions, Elevation, View, ViewConverter};
 use crate::exec::queue::Queue;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::map::Map;
@@ -206,7 +206,7 @@ fn before_the_terrain_draws_the_map_converts_on_the_flat_map() {
     for pixel in lower_half() {
         let location = map.lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).unwrap();
         assert_eq!(on_plane(view, &pixel, 0.0), location);
-        assert_eq!(MapProjection::new(&map).lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).unwrap(), location);
+        assert_eq!(ViewConverter::new(&map).lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).unwrap(), location);
     }
 }
 
@@ -221,9 +221,9 @@ fn a_projection_converts_on_the_ground_it_is_given() {
     assert!(std::ptr::addr_eq(Arc::as_ptr(&map.ground().unwrap()), Arc::as_ptr(&ridge)));
 
     let view = map.snapshot().view;
-    let from_map = MapProjection::new(&map);
-    let flat = MapProjection::from_view(&view).unwrap();
-    let grounded = MapProjection::from_view(&view).unwrap().with_ground(map.ground());
+    let from_map = ViewConverter::new(&map);
+    let flat = ViewConverter::from_view(&view).unwrap();
+    let grounded = ViewConverter::from_view(&view).unwrap().with_ground(map.ground());
     let state_view = map.transform_state().view();
     let mut on_the_ridge = 0;
     for pixel in lower_half() {
@@ -248,8 +248,8 @@ fn a_projection_reads_the_height_of_its_ground() {
     let run_loop = Queue::<()>::new();
     let ridge = Ridge::drawn_from(world(&center()).y);
     let map = map_over(STYLE, Some(&ridge), true, pitched(60.0), &run_loop);
-    let from_map = MapProjection::new(&map);
-    let flat = MapProjection::from_view(&map.snapshot().view).unwrap();
+    let from_map = ViewConverter::new(&map);
+    let flat = ViewConverter::from_view(&map.snapshot().view).unwrap();
 
     let at = |pixels_south: f64| {
         let point = world(&center()) + DVec2::new(0.0, pixels_south * PIXEL);
@@ -297,7 +297,7 @@ fn a_projection_reads_no_height_of_ground_not_drawn() {
     let run_loop = Queue::<()>::new();
     let ground: Arc<dyn Elevation> = Arc::new(UndrawnUnderCenter);
     let map = map_over(STYLE, Some(&ground), true, pitched(60.0), &run_loop);
-    assert_eq!(MapProjection::new(&map).elevation(&center()), None);
+    assert_eq!(ViewConverter::new(&map).elevation(&center()), None);
 }
 
 /// A projection given the map's ground fits its view's planes to it as the
@@ -312,9 +312,9 @@ fn a_projection_sees_as_far_as_its_map() {
     let mut map = map_over(STYLE, Some(&sunken), false, camera, &run_loop);
     assert_eq!(Some(-1000.0), map.transform_state().view().terrain_min_elevation());
 
-    let mut projection = MapProjection::from_view(&map.snapshot().view).unwrap().with_ground(map.ground());
+    let mut projection = ViewConverter::from_view(&map.snapshot().view).unwrap().with_ground(map.ground());
     let rows = || (0..8).map(|row| ScreenCoordinate::new(256.0, 5.0 * f64::from(row)));
-    let check = |map: &Map, projection: &MapProjection, on_ground: bool| {
+    let check = |map: &Map, projection: &ViewConverter, on_ground: bool| {
         for pixel in rows() {
             let expected = map.lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).unwrap();
             let actual = projection.lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).unwrap();
@@ -343,7 +343,7 @@ fn a_projection_moves_around_an_anchor_on_its_ground() {
     let ridge = Ridge::drawn_from(0.0);
     let camera = CameraOptions { center_altitude: Some(0.0), ..pitched(60.0) };
     let mut map = map_over(STYLE, Some(&ridge), false, camera, &run_loop);
-    let mut projection = MapProjection::from_view(&map.snapshot().view).unwrap().with_ground(map.ground());
+    let mut projection = ViewConverter::from_view(&map.snapshot().view).unwrap().with_ground(map.ground());
 
     let anchor = lower_half()
         .find(|pixel| {
@@ -386,7 +386,7 @@ fn without_terrain_conversions_are_unchanged() {
         let map = map_over(FLAT_STYLE, None, true, camera, &run_loop);
         assert!(map.ground().is_none());
         let view = map.transform_state().view();
-        let from_map = MapProjection::new(&map);
+        let from_map = ViewConverter::new(&map);
         for pixel in lower_half().chain([ScreenCoordinate::new(0.0, 0.0), ScreenCoordinate::new(500.0, 120.0)]) {
             for wrap_mode in [WrapMode::Wrapped, WrapMode::Unwrapped] {
                 let expected = view.screen_coordinate_to_lat_lng(&flipped(view, &pixel), wrap_mode).unwrap();
@@ -413,8 +413,8 @@ fn a_globe_view_converts_on_its_ground() {
     let view = map.snapshot().view;
     assert!(map.snapshot().globe_rendering);
 
-    let flat_globe = MapProjection::from_view(&view).unwrap();
-    let globe = MapProjection::from_view(&view).unwrap().with_ground(Some(flat(Some(1000.0), 1000.0)));
+    let flat_globe = ViewConverter::from_view(&view).unwrap();
+    let globe = ViewConverter::from_view(&view).unwrap().with_ground(Some(flat(Some(1000.0), 1000.0)));
     for pixel in lower_half() {
         let on_ground = globe.lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).unwrap();
         let at_sea_level = flat_globe.lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).unwrap();
@@ -440,8 +440,8 @@ fn a_pixel_on_a_polar_cap_converts_on_sea_level() {
     map.jump_to(&CameraOptions { center_altitude: Some(1000.0), ..Default::default() });
     let view = map.snapshot().view;
     assert!(map.snapshot().globe_rendering);
-    let flat_globe = MapProjection::from_view(&view).unwrap();
-    let globe = MapProjection::from_view(&view).unwrap().with_ground(Some(flat(Some(1000.0), 1000.0)));
+    let flat_globe = ViewConverter::from_view(&view).unwrap();
+    let globe = ViewConverter::from_view(&view).unwrap().with_ground(Some(flat(Some(1000.0), 1000.0)));
 
     let mut on_the_cap = 0;
     for pixel in (0..16).flat_map(|row| {

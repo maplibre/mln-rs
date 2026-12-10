@@ -16,8 +16,7 @@ use mln_style::size::Size;
 use mln_style::sources::GeoJSONOptions;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::time::Instant;
-use mln_style::types::{ProjectionDefinition, ProjectionType};
-use mln_style::{Edit, Style};
+use mln_style::{Edit, MapProjection, Style};
 use parking_lot::Mutex;
 
 use super::{TestRenderer, still, style_of, update_parameters};
@@ -356,16 +355,19 @@ fn a_pan_keeps_the_drapes() {
 /// transition, draws the drapes again, once.
 #[test]
 fn a_change_of_the_globes_scale_draws_every_drape_again() {
-    let globe = |transition| ProjectionDefinition {
-        from: ProjectionType::Mercator,
-        to: ProjectionType::VerticalPerspective,
-        transition,
+    let globe = |transition| {
+        crate::camera::ViewProjection::between(
+            MapProjection::mercator(),
+            MapProjection::vertical_perspective(),
+            transition,
+        )
+        .unwrap()
     };
     let mut map = DrapedMap::new(Tiles::default());
-    map.transform.set_projection(globe(1.0).into());
+    map.transform.set_projection(globe(1.0));
     map.settle();
     let drapes = map.textured();
-    map.transform.set_projection(globe(0.5).into());
+    map.transform.set_projection(globe(0.5));
     let (_, drawn) = map.frame();
     assert_eq!(drapes, map.textured(), "the same drapes cover the view");
     assert_eq!(drapes, drawn);

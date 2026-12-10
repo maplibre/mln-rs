@@ -386,7 +386,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uin
 #else
     const float halo_blur = unpack_mix_float(vertx.halo_blur, drawable.halo_blur_t);
 #endif
-    const float EDGE_GAMMA = 0.105 / DEVICE_PIXEL_RATIO;
+    const float EDGE_GAMMA = 0.105 / paintParams.pixel_ratio;
     const bool is_halo = drawable.draws_halo && instance_id == 0;
     const float haloBlurGamma = is_halo ? halo_blur * 1.19 / SDF_PX : 0.0;
     const float gamma_scaled = (haloBlurGamma + EDGE_GAMMA) / (fontScale * drawable.gamma_scale) * position.w;
@@ -649,7 +649,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uin
 #else
     const float halo_blur = unpack_mix_float(vertx.halo_blur, drawable.halo_blur_t);
 #endif
-    const float EDGE_GAMMA = 0.105 / DEVICE_PIXEL_RATIO;
+    const float EDGE_GAMMA = 0.105 / paintParams.pixel_ratio;
     const bool is_halo = drawable.draws_halo && instance_id == 0;
     const float haloBlurGamma = is_halo ? halo_blur * 1.19 / SDF_PX : 0.0;
     const float gamma_scaled = (haloBlurGamma + EDGE_GAMMA) / (fontScale * drawable.gamma_scale) * position.w;

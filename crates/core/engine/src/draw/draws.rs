@@ -24,24 +24,24 @@ use std::rc::Rc;
 
 use mln_gfx::Size;
 use mln_gfx::depth_mode::DepthMode;
-use mln_gfx::gpu::Gpu;
+use mln_gfx::gpu::{CompileJob, DepthState, Gpu, StencilState, TargetFormats};
 use mln_gfx::shaders::bindings::{BufferBinding, PAINT_PARAMS_ID, PROJECTION_ID, PerBlock};
 use mln_gfx::shaders::block::{Block, DrawBlocks, UniformBlock};
 use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
 use mln_gfx::shaders::program::{BufferKind, Program, Projection};
 use mln_gfx::stencil_mode::StencilMode;
-use mln_gfx::types::DepthMaskType;
+use mln_gfx::types::{CompareFunction, DepthMaskType};
 use mln_style::error::Error;
 use mln_style::time::Instant;
 
-use crate::camera::{FrameProjection, View};
+use crate::camera::{FrameTransform, View};
 use crate::draw::after_gpu::AfterGpu;
 use crate::draw::context::Context;
 use crate::draw::identity::SimpleIdentity;
-use crate::draw::objects::{DrawAt, DrawBuffers, Mesh};
+use crate::draw::objects::{DrawAt, DrawBuffers, Mesh, PipelinePass};
 use crate::draw::target::Target;
 use crate::placement::TestedShape;
-use crate::render::layer_composite::Composite;
+use crate::render::layer_composite::{Composite, LayerComposite};
 use crate::render::light::EvaluatedLight;
 use crate::render::paint_parameters::{Composited, PaintParameters, TransformParameters};
 use crate::render::pass::{Pass, Passes};
@@ -859,6 +859,64 @@ impl Group {
         }
     }
 
+    /// Starts compiling, through `gpu`, the pipelines that the group's draws
+    /// draw with in the map's passes into `targets`, as
+    /// [`render`](Self::render) decides their depth and stencil, those of
+    /// 2D draws testing depth if `layer_depth_test`: the draws take what the
+    /// compiles made ([`DrawObjects::prepare_pipeline`]). A group that
+    /// composites draws into the layer composite's texture instead, and
+    /// composites it onto the pass ([`LayerComposite::prepare_pipeline`]).
+    /// Makes the draws' shaders, and returns the formats the draws draw
+    /// into, which the masks of the tiles they clip to draw into too.
+    ///
+    /// [`LayerComposite::prepare_pipeline`]: crate::render::layer_composite::LayerComposite::prepare_pipeline
+    ///
+    /// [`DrawObjects::prepare_pipeline`]: crate::draw::objects::DrawObjects::prepare_pipeline
+    pub(crate) fn prepare_pipelines(
+        &self,
+        gpu: &mut dyn Gpu,
+        context: &mut Context,
+        layer_composite: &mut LayerComposite,
+        targets: TargetFormats,
+        layer_depth_test: bool,
+        spawn: &mut dyn FnMut(CompileJob),
+    ) -> TargetFormats {
+        if self.draws.is_empty() {
+            return targets;
+        }
+        let targets = if self.composite.is_some() && layer_composite.composites(self.id) {
+            layer_composite.prepare_pipeline(gpu, context, self.id, targets, layer_depth_test, spawn);
+            layer_composite.group_targets(self.id, targets)
+        } else {
+            targets
+        };
+        let tests = |mask| DepthState::from(&DepthMode { func: CompareFunction::LessEqual, mask, range: (0.0, 1.0) });
+        let disabled = StencilState::from(&StencilMode::disabled());
+        for draw in &self.draws {
+            let tile_stencil = if draw.clip && draw.tile.is_some() {
+                StencilState::from(&PaintParameters::clipping_stencil(0))
+            } else {
+                disabled
+            };
+            let (depth, stencil) = match draw.depth {
+                Depth::Layer { mask, .. } if layer_depth_test => (tests(mask), tile_stencil),
+                Depth::Off | Depth::Layer { .. } => (DepthState::from(&DepthMode::disabled()), tile_stencil),
+                Depth::Volume { mask } => {
+                    let stencil =
+                        if draw.clip { StencilState::from(&PaintParameters::volume_stencil(0)) } else { disabled };
+                    (tests(mask), stencil)
+                }
+            };
+            let Some(mut objects) = context.take_mesh(&draw.mesh) else { continue };
+            // A compile that fails here fails again in the draw, which fails
+            // the frame.
+            let pass = PipelinePass { depth, stencil, targets };
+            let _ = objects.prepare_pipeline(gpu, context, pass, draw.ranges.as_ref(), spawn);
+            context.put_mesh(&draw.mesh, objects);
+        }
+        targets
+    }
+
     /// Draws the draws of `parameters`' pass into the open pass of `gpu`,
     /// the context's: into the layer composite's texture in the translucent
     /// pass where they composite, and onto the frame otherwise. Where none
@@ -968,7 +1026,7 @@ pub struct Lent<'a> {
     /// The frame.
     pub frame: &'a LayerFrame<'a>,
     /// Where the frame draws the map, and the depth it writes there.
-    pub projection: &'a FrameProjection,
+    pub transform: &'a FrameTransform,
     /// The depth that the frame's 2D layers write at the layer's place in
     /// the layers' order, in a pass; `None` before the passes.
     pub layer_depth: Option<f64>,
