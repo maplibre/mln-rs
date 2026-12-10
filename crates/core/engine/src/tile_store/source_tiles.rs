@@ -898,11 +898,10 @@ impl SourceTiles {
         };
 
         // A source that only the terrain reads covers nothing of the view.
-        // Under terrain, tiles near the camera can be finer than the nominal
-        // zoom, and the cover skips those below the source's lowest zoom one
-        // by one.
-        let covers_zoom = overscaled_zoom >= i32::from(zoom_range.min) || parameters.terrain.is_some();
-        if update.needs_rendering && covers_zoom {
+        // Tiles near the camera can be finer than the nominal zoom, so a
+        // view below the source's lowest zoom is covered too, and the cover
+        // skips the tiles below that zoom one by one.
+        if update.needs_rendering {
             let ideal_zoom: i32 = std::cmp::min(i32::from(zoom_range.max), tile_zoom);
 
             // Past the highest zoom level, draw that level's tiles larger.

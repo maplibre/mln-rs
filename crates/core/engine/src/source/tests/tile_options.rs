@@ -103,6 +103,26 @@ fn the_level_of_detail_options_pick_the_tiles_a_source_requests() {
     }
 }
 
+/// A view just below a source's lowest zoom requests the source's tiles
+/// where the camera magnifies them to that zoom, and none where it doesn't:
+/// on a flat map, pitched, with each tile at the zoom its size on screen
+/// calls for. At the default tolerance every tile keeps the view's zoom,
+/// which the source has no tiles of.
+#[test]
+fn a_view_below_a_sources_lowest_zoom_requests_the_tiles_it_magnifies() {
+    for (tolerance, zooms) in [(0.0, [14].as_slice()), (crate::tile_store::DEFAULT_ZOOM_TOLERANCE, &[])] {
+        let tile = |settings: &mut TileSettings| {
+            settings.prefetch_zoom_delta = 0;
+            settings.lod_zoom_tolerance = tolerance;
+        };
+        let camera = CameraOptions { zoom: Some(13.9), pitch: Some(60.0), ..CameraOptions::default() };
+        let update = map_update(MapMode::Static, 512, "mercator", tile, &camera);
+        let tileset = PartialTileset { min_zoom: Some(14), max_zoom: Some(18), ..tiles_tileset() };
+        let requested: BTreeSet<i8> = requested(&update, Tiled::Vector, tileset).iter().map(|&(z, ..)| z).collect();
+        assert_eq!(BTreeSet::from_iter(zooms.iter().copied()), requested, "tolerance {tolerance}");
+    }
+}
+
 /// A source requests the tiles of its view's zoom and, with a prefetch zoom
 /// delta, four by default, a tile that many zooms coarser, no coarser than
 /// its tileset's minzoom, on a flat map as on the globe.

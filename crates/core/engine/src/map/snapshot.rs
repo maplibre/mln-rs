@@ -46,7 +46,9 @@ pub struct TileSettings {
     /// shrinks more. At 0 every tile loads at the zoom its size on screen
     /// calls for; higher values keep more of a pitched view, a globe or
     /// terrain at the map's zoom, with the layers and the detail that zoom
-    /// shows.
+    /// shows. On a globe zoomed out until a source's tiles are at zoom 4 or
+    /// below, it has no effect on that source: the view's tiles are all at
+    /// that zoom.
     pub lod_zoom_tolerance: f64,
     /// Zoom levels to add for picking the detail. Below 0 loads fewer tiles.
     pub lod_zoom_shift: f64,

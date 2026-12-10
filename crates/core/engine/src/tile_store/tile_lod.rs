@@ -116,7 +116,10 @@ impl TileZoomFunction {
     pub(crate) fn zoom_for(&self, distance_to_tile_2d: f64) -> f64 {
         let called_for = self.called_for(distance_to_tile_2d);
         let off = called_for - self.requested_center_zoom;
-        called_for - off.max(-self.tolerance).min(self.tolerance)
+        // Not `called_for - off` within the tolerance: a level camera over
+        // the tile calls for an infinite zoom, which an infinite tolerance
+        // holds too.
+        if off.abs() <= self.tolerance { self.requested_center_zoom } else { called_for - self.tolerance.copysign(off) }
     }
 }
 
@@ -201,7 +204,12 @@ mod tests {
         // At pitch = 90°, camera_coord.z == center_coord.z (distance_z == 0.0)
         // on platforms whose trig leaves no residual, and the root tile contains
         // the camera (distance_to_tile_2d == 0.0).
-        let desired = TileZoomFunction::new(36.87, 0.0, 13.0, 0.0, 1e-4).called_for(0.0);
+        let zoom = |tolerance| TileZoomFunction::new(36.87, tolerance, 13.0, 0.0, 1e-4);
+        let desired = zoom(0.0).called_for(0.0);
         assert!(!desired.is_nan() && desired >= 13.0, "desired zoom: {desired}");
+        // The tile calls for an infinite zoom: any tolerance leaves it one,
+        // but an infinite tolerance, which keeps the center's.
+        assert!(zoom(2.5).zoom_for(0.0) >= 13.0);
+        assert_eq!(zoom(f64::INFINITY).zoom_for(0.0), 13.0);
     }
 }

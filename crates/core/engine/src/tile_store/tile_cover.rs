@@ -680,6 +680,8 @@ mod globe {
         let requested_center_zoom =
             state.requested_zoom.unwrap_or(transform_zoom + (f64::from(z) - transform_zoom.floor()));
         let whole_zoom = |zoom: f64| if state.round_zoom { zoom.round() } else { zoom.floor() };
+        // A globe this far out keeps every tile at the nominal zoom, at any
+        // tolerance.
         let allow_variable_zoom = whole_zoom(requested_center_zoom) > 4.0;
 
         let center_lat_lng = transform.center(mln_style::geo::WrapMode::Unwrapped);

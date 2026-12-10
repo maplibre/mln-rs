@@ -1826,7 +1826,11 @@ pub struct mln_map_options {
  camera and coarser far from it. A higher tolerance keeps more of the view
  at the map's zoom, with every layer and feature that zoom shows, and loads
  more tiles. A vector tile at a coarser zoom leaves out the layers whose
- `minzoom` is above it, such as buildings far from the camera.*/
+ `minzoom` is above it, such as buildings far from the camera.
+
+ On a globe zoomed out until a source's tiles are at zoom 4 or below, the
+ tolerance has no effect on that source: the view's tiles are all at that
+ zoom.*/
     pub lod_zoom_tolerance: f64,
     /** Zoom levels to add to the map's zoom for picking every tile's zoom.
  Below 0 loads fewer, coarser tiles.*/

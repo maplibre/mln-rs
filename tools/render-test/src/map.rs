@@ -25,6 +25,7 @@ use mln_style::geo::LatLng;
 use mln_style::time::Instant;
 
 use crate::file_source::{AssetFileSource, asset_path};
+use crate::manifest::LevelOfDetail;
 use crate::operations::{Camera, FeatureSelector, Operation, StyleSource};
 use crate::options::{MapMode, Query, TerrainSkirtLength, TestOptions};
 use crate::padding::Padding;
@@ -125,6 +126,8 @@ struct EngineMap {
     /// The time a continuous map's frame clock holds, which only the test's
     /// timed waits move.
     clock: Option<Instant>,
+    /// Whose level of detail the test's expected images show.
+    level_of_detail: LevelOfDetail,
 }
 
 impl EngineMap {
@@ -210,6 +213,7 @@ impl EngineMap {
             pixel_ratio: config.pixel_ratio,
             style_error: None,
             clock,
+            level_of_detail: LevelOfDetail::default(),
         })
     }
 
@@ -399,7 +403,8 @@ fn selector(feature: &FeatureSelector, state_key: Option<String>) -> FeatureStat
 
 impl EngineMap {
     /// Sets the map's zoom tolerance to the level of detail of GL JS, which
-    /// drew the suites' expected images. GL JS loads every tile at the zoom
+    /// drew the expected images of a suite that shows GL JS's
+    /// ([`LevelOfDetail::GlJs`]). GL JS loads every tile at the zoom
     /// its size on screen calls for (a tolerance of 0) over terrain, on the
     /// globe, and on a flat map whose view reaches past 78.5 degrees from
     /// straight down or is pitched past 60. Any other view it loads at one
@@ -418,6 +423,13 @@ impl TestMap for EngineMap {
     fn reset(&mut self, options: &TestOptions, style: &str) -> Result<(), MapError> {
         watchdog::doing(Some("while resetting the map for the test"));
         self.map.clear_data();
+        // A test that sets the level of detail leaves the map to the next one.
+        self.level_of_detail = options.level_of_detail;
+        self.map.set_tile_options(&TileOptions {
+            lod_zoom_tolerance: Some(mln_engine::tile_store::DEFAULT_ZOOM_TOLERANCE),
+            lod_zoom_shift: Some(0.0),
+            ..Default::default()
+        });
         let extent = LogicalExtent { size: options.size, scale_factor: f64::from(self.pixel_ratio) };
         self.map.resize(extent).map_err(map_error)?;
         let mode = ProjectionMode::default()
@@ -576,7 +588,9 @@ impl TestMap for EngineMap {
         if let Some(error) = &self.style_error {
             return Err(MapError::Failed(error.clone()));
         }
-        self.match_expected_level_of_detail();
+        if self.level_of_detail == LevelOfDetail::GlJs {
+            self.match_expected_level_of_detail();
+        }
         let drawn = if self.clock.is_some() {
             watchdog::doing(Some("while drawing frames until the view loaded"));
             self.draw_loaded_frame()

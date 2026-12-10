@@ -1232,6 +1232,10 @@ typedef struct mln_map_options {
    * at the map's zoom, with every layer and feature that zoom shows, and loads
    * more tiles. A vector tile at a coarser zoom leaves out the layers whose
    * `minzoom` is above it, such as buildings far from the camera.
+   *
+   * On a globe zoomed out until a source's tiles are at zoom 4 or below, the
+   * tolerance has no effect on that source: the view's tiles are all at that
+   * zoom.
    */
   double lod_zoom_tolerance
     MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE");
