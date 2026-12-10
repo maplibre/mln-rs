@@ -1,10 +1,12 @@
-//! The Camera popover's controls: the camera's angles and globe free bearing,
-//! available whatever showcase is active.
+//! The Camera popover's controls: camera angles and camera limits, available
+//! whatever showcase is active.
 
 use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
 
 use super::LabEffect;
-use super::schema::{CameraField, Control, ControlValue, HostState};
+use super::schema::{
+    BearingLimitPreset, CameraField, Control, ControlValue, HostState, PitchLimitPreset, SegmentOption,
+};
 
 /// The controls, with the sliders following the host's live camera.
 pub(super) fn controls(host: &HostState) -> Vec<Control> {
@@ -14,7 +16,32 @@ pub(super) fn controls(host: &HostState) -> Vec<Control> {
         Control::slider("bearing", "Bearing", cam.bearing, -180.0, 180.0, 1.0, "°").with_live(CameraField::Bearing),
         Control::slider("roll", "Roll", cam.roll, -45.0, 45.0, 1.0, "°").with_live(CameraField::Roll),
         Control::slider("fov", "Field of view", cam.fov, 20.0, 70.0, 1.0, "°").with_live(CameraField::Fov),
-        Control::switch("free-bearing", "Free bearing on globe", host.free_bearing),
+        Control::segmented_compact(
+            "pitch-limit",
+            "Pitch limit",
+            host.pitch_limit.as_str(),
+            vec![
+                SegmentOption::new("dynamic", "Dynamic"),
+                SegmentOption::new("fixed", "Fixed"),
+                SegmentOption::new("flat", "Flat"),
+            ],
+        ),
+        Control::segmented_compact(
+            "bearing-limit",
+            "Bearing limit",
+            host.bearing_limit.as_str(),
+            vec![
+                SegmentOption::new("auto", "Auto"),
+                SegmentOption::new("free", "Free"),
+                SegmentOption::new("locked", "North"),
+            ],
+        ),
+        Control::segmented_compact(
+            "globe-pan",
+            "Globe pan",
+            if host.globe_trackball { "trackball" } else { "turntable" },
+            vec![SegmentOption::new("turntable", "Turntable"), SegmentOption::new("trackball", "Trackball")],
+        ),
     ]
 }
 
@@ -25,7 +52,17 @@ pub(super) fn on_control(id: &str, value: ControlValue) -> Option<LabEffect> {
         ("bearing", ControlValue::Number(v)) => CameraOptions { bearing: Some(v), ..Default::default() },
         ("roll", ControlValue::Number(v)) => CameraOptions { roll: Some(v), ..Default::default() },
         ("fov", ControlValue::Number(v)) => CameraOptions { fov: Some(v), ..Default::default() },
-        ("free-bearing", ControlValue::Bool(on)) => return Some(LabEffect::SetFreeBearing(on)),
+        ("pitch-limit", ControlValue::String(preset)) => {
+            return PitchLimitPreset::parse(&preset).map(LabEffect::SetPitchLimit);
+        }
+        ("bearing-limit", ControlValue::String(preset)) => {
+            return BearingLimitPreset::parse(&preset).map(LabEffect::SetBearingLimit);
+        }
+        ("globe-pan", ControlValue::String(mode)) => match mode.as_str() {
+            "turntable" => return Some(LabEffect::SetGlobeTrackball(false)),
+            "trackball" => return Some(LabEffect::SetGlobeTrackball(true)),
+            _ => return None,
+        },
         _ => return None,
     };
     Some(LabEffect::Camera(Box::new(CameraUpdate {

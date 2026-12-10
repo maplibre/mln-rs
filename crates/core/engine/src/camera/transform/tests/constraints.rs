@@ -11,7 +11,7 @@ use crate::camera::constants::MAX_ZOOM;
 
 #[test]
 fn nan_camera_values_change_nothing() {
-    let mut transform = sized(1, 1);
+    let mut transform = fixed_sized(1, 1);
     transform.jump_to(&CameraOptions { zoom: Some(1.0), bearing: Some(2.0), pitch: Some(45.0), ..Default::default() });
     for camera in [
         CameraOptions { zoom: Some(f64::NAN), ..Default::default() },
@@ -71,7 +71,7 @@ fn pitch_lands_within_its_limits() {
         let mut transform = sized(1, 1);
         limit(&mut transform, |limits| {
             limits.min_pitch = deg2rad(min);
-            limits.max_pitch = deg2rad(max);
+            limits.max_pitch = crate::camera::PitchLimit::Fixed(deg2rad(max));
         })
         .unwrap();
         transform.jump_to(&CameraOptions { pitch: Some(requested), ..Default::default() });
@@ -80,11 +80,13 @@ fn pitch_lands_within_its_limits() {
 
     let mut transform = sized(1, 1);
     limit(&mut transform, |limits| limits.min_pitch = deg2rad(45.0)).unwrap();
-    assert!(limit(&mut transform, |limits| limits.max_pitch = deg2rad(10.0)).is_err());
-    limit(&mut transform, |limits| limits.max_pitch = deg2rad(45.0)).unwrap();
+    assert!(
+        limit(&mut transform, |limits| limits.max_pitch = crate::camera::PitchLimit::Fixed(deg2rad(10.0))).is_err()
+    );
+    limit(&mut transform, |limits| limits.max_pitch = crate::camera::PitchLimit::Fixed(deg2rad(45.0))).unwrap();
     assert!(limit(&mut transform, |limits| limits.min_pitch = deg2rad(60.0)).is_err());
     assert_ulps_eq!(deg2rad(45.0), transform.state().limits().min_pitch);
-    assert_ulps_eq!(deg2rad(45.0), transform.state().limits().max_pitch);
+    assert_ulps_eq!(deg2rad(45.0), transform.state().limits().max_pitch.max());
 }
 
 /// Padding and a resize leave the pitch at its minimum: padding that moves
@@ -237,8 +239,11 @@ fn a_wrapped_center_inside_bounds_across_the_antimeridian_stays() {
     for mode in [ConstrainMode::HeightOnly, ConstrainMode::Screen] {
         let start = || {
             let mut transform = sized(512, 512);
-            transform.set_constrain_mode(mode);
-            limit(&mut transform, |limits| limits.bounds = Some(bounds)).unwrap();
+            limit(&mut transform, |limits| {
+                limits.constrain_mode = mode;
+                limits.bounds = Some(bounds);
+            })
+            .unwrap();
             transform.jump_to(&CameraOptions { center: Some(ll(0.0, 185.0)), zoom: Some(4.0), ..Default::default() });
             transform
         };
@@ -301,7 +306,7 @@ fn screen_bounds_set_a_floor_under_the_zoom() {
     assert_eq!(None, transform.state().min_zoom_for_screen_bounds());
     limit(&mut transform, |limits| limits.bounds = Some(LatLngBounds::hull(ll(40.0, -10.0), ll(70.0, 40.0)))).unwrap();
     assert_eq!(None, transform.state().min_zoom_for_screen_bounds());
-    transform.set_constrain_mode(ConstrainMode::Screen);
+    limit(&mut transform, |limits| limits.constrain_mode = ConstrainMode::Screen).unwrap();
     for (size, floor) in [(Size::new(500, 500), 2.81378), (Size::new(500, 1000), 3.65750)] {
         transform.resize(size).unwrap();
         let min_zoom = transform.state().min_zoom_for_screen_bounds().unwrap();
@@ -330,7 +335,7 @@ fn screen_bounds_keep_the_view_inside_them() {
         let mut transform = sized(500, 500);
         limit(&mut transform, |limits| limits.bounds = Some(LatLngBounds::hull(ll(40.0, -10.0), ll(70.0, 40.0))))
             .unwrap();
-        transform.set_constrain_mode(ConstrainMode::Screen);
+        limit(&mut transform, |limits| limits.constrain_mode = ConstrainMode::Screen).unwrap();
         transform.jump_to(&CameraOptions { center: Some(ll(56.0, 11.0)), zoom: Some(4.0), ..Default::default() });
         transform.ease_to(
             &CameraOptions { center: Some(requested), anchor, zoom: Some(4.0), ..Default::default() },
@@ -370,7 +375,7 @@ fn a_resize_under_screen_bounds_stops_the_transition() {
     let mut transform = sized(1000, 500);
     transform.jump_to(&CameraOptions { zoom: Some(7.0), ..Default::default() });
     limit(&mut transform, |limits| limits.bounds = Some(LatLngBounds::hull(ll(40.0, -10.0), ll(70.0, 40.0)))).unwrap();
-    transform.set_constrain_mode(ConstrainMode::Screen);
+    limit(&mut transform, |limits| limits.constrain_mode = ConstrainMode::Screen).unwrap();
     let start = start_clock(&mut transform);
     transform.ease_to(
         &CameraOptions { center: Some(ll(56.0, 11.0)), zoom: Some(1.0), ..Default::default() },
@@ -389,4 +394,812 @@ fn a_resize_under_screen_bounds_stops_the_transition() {
             && (-10.0 - 1e-6..=40.0 + 1e-6).contains(&at.longitude());
         assert!(inside, "{corner:?} shows {at:?}");
     }
+}
+
+/// Dynamic pitch ceiling scales with apparent zoom on both Mercator and globe
+/// projections, and zooming out while pitched pulls pitch down smoothly along
+/// the curve.
+#[test]
+fn dynamic_pitch_curve_clamps_by_apparent_zoom() {
+    let mut transform = sized(512, 512);
+    // Orbital zoom clamps pitch to 0°, street zoom allows 60°, mid-zoom sits
+    // strictly in between.
+    transform.jump_to(&CameraOptions { zoom: Some(2.0), pitch: Some(50.0), ..Default::default() });
+    assert_abs_diff_eq!(pitch_degrees(&transform), 0.0, epsilon = 1e-9);
+
+    transform.jump_to(&CameraOptions { zoom: Some(16.0), pitch: Some(60.0), ..Default::default() });
+    assert_abs_diff_eq!(pitch_degrees(&transform), 60.0, epsilon = 1e-9);
+
+    // Zooming out from street zoom clamps pitch down to the ceiling at z=10.
+    let expected_z10 = crate::camera::PitchLimit::DEFAULT.at(10.0);
+    assert!(expected_z10 > 10.0 && expected_z10 < 55.0);
+    transform.jump_to(&CameraOptions { zoom: Some(10.0), ..Default::default() });
+    assert_abs_diff_eq!(pitch_degrees(&transform), expected_z10, epsilon = 1e-6);
+
+    // On the globe, apparent zoom is equator-normalized: at lat 60°, raw zoom
+    // 9.0 has apparent zoom 10.0 (+1.0 adjustment), so it gets the same pitch
+    // ceiling as zoom 10.0 at the equator.
+    transform.set_projection(ViewProjection::vertical_perspective());
+    transform.jump_to(&CameraOptions {
+        center: Some(ll(60.0, 0.0)),
+        zoom: Some(9.0),
+        pitch: Some(60.0),
+        ..Default::default()
+    });
+    let expected_globe =
+        crate::camera::PitchLimit::DEFAULT.at(9.0 + VerticalPerspectiveProjection::zoom_adjustment(60.0, 0.0));
+    assert_abs_diff_eq!(pitch_degrees(&transform), expected_globe, epsilon = 1e-6);
+}
+
+/// A cross-continent flight between two pitched, rotated street views dips its
+/// pitch and locks bearing to north at the low-zoom apex and restores both on
+/// descent.
+#[test]
+fn fly_to_dips_pitch_at_low_zoom_apex_and_restores_on_descent() {
+    let mut transform = sized(512, 512);
+    transform.jump_to(&CameraOptions {
+        center: Some(ll(37.7749, -122.4194)),
+        zoom: Some(16.0),
+        bearing: Some(45.0),
+        pitch: Some(55.0),
+        ..Default::default()
+    });
+    assert_abs_diff_eq!(pitch_degrees(&transform), 55.0, epsilon = 1e-9);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 45.0, epsilon = 1e-9);
+
+    let start = start_clock(&mut transform);
+    // Omit pitch and bearing so the destination inherits both while the arc
+    // climbs out to orbital zoom across the country.
+    transform.fly_to(
+        &CameraOptions { center: Some(ll(40.7128, -74.0060)), zoom: Some(16.0), ..Default::default() },
+        &AnimationOptions::new(Duration::from_secs(2)),
+        false,
+    );
+
+    let mut min_pitch_seen = f64::INFINITY;
+    let mut min_zoom_seen = f64::INFINITY;
+    let mut saw_apex_locked = false;
+    let mut saw_ascent_blend = false;
+    let mut saw_descent_blend = false;
+    let mut prev_bearing = bearing_degrees(&transform);
+    let mut max_bearing_step = 0.0f64;
+    for step in 1..120 {
+        let elapsed = f64::from(step) / 60.0;
+        run_to(&mut transform, start, elapsed);
+        let z = transform.view().zoom();
+        let p = pitch_degrees(&transform);
+        let b = bearing_degrees(&transform);
+        let ceiling = crate::camera::PitchLimit::DEFAULT.at(z);
+        assert!(p <= ceiling + 1e-6, "step {step} (z={z}): pitch {p} exceeded ceiling {ceiling}");
+        if z < crate::camera::BearingLimit::DEFAULT_LOCKED_BELOW_ZOOM {
+            assert_abs_diff_eq!(b, 0.0, epsilon = 1e-6);
+            saw_apex_locked = true;
+        } else if b > 1.0 && b < 44.0 {
+            if saw_apex_locked {
+                saw_descent_blend = true;
+            } else {
+                saw_ascent_blend = true;
+            }
+        }
+        max_bearing_step = max_bearing_step.max((b - prev_bearing).abs());
+        prev_bearing = b;
+        min_pitch_seen = min_pitch_seen.min(p);
+        min_zoom_seen = min_zoom_seen.min(z);
+    }
+    assert!(min_zoom_seen < 6.0, "flight should climb to low zoom, got {min_zoom_seen}");
+    assert!(min_pitch_seen < 10.0, "pitch should dip at apex, got {min_pitch_seen}");
+    assert!(saw_apex_locked, "flight apex should cross below bearing lock threshold");
+    assert!(saw_ascent_blend && saw_descent_blend, "flight should blend bearing smoothly on both sides of z=5.5");
+    assert!(
+        max_bearing_step < 25.0,
+        "bearing should ease smoothly across z=5.5 instead of jumping, max step={max_bearing_step}"
+    );
+
+    run_to(&mut transform, start, 2.0);
+    assert_abs_diff_eq!(transform.view().zoom(), 16.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(pitch_degrees(&transform), 55.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 45.0, epsilon = 1e-6);
+
+    // A straight flight staying above z=5.5 throughout (5.6 -> 6.2 at 45°)
+    // must keep 45° on every frame with no band dip.
+    let stay_start = start_clock(&mut transform);
+    transform.jump_to(&CameraOptions {
+        center: Some(ll(0.0, 0.0)),
+        zoom: Some(5.6),
+        bearing: Some(45.0),
+        ..Default::default()
+    });
+    transform.fly_to(
+        &CameraOptions { center: Some(ll(0.0, 0.0)), zoom: Some(6.2), bearing: Some(45.0), ..Default::default() },
+        &AnimationOptions::new(Duration::from_secs(1)),
+        false,
+    );
+    for step in 1..=10 {
+        run_to(&mut transform, stay_start, f64::from(step) * 0.1);
+        assert_abs_diff_eq!(bearing_degrees(&transform), 45.0, epsilon = 1e-6);
+    }
+
+    // Even if a concurrent bearing-only ease takes `BEARING` from an active
+    // flight, frames at an apex below the lock threshold still lock bearing.
+    transform.jump_to(&CameraOptions {
+        center: Some(ll(37.7749, -121.0)),
+        zoom: Some(16.0),
+        bearing: Some(45.0),
+        ..Default::default()
+    });
+    let start2 = start_clock(&mut transform);
+    transform.fly_to(
+        &CameraOptions { center: Some(ll(37.7749, -122.4194)), zoom: Some(16.0), ..Default::default() },
+        &AnimationOptions::new(Duration::from_secs(2)),
+        false,
+    );
+    transform.ease_to(
+        &CameraOptions { bearing: Some(30.0), ..Default::default() },
+        &AnimationOptions::new(Duration::from_secs(2)),
+    );
+    for step in 1..20 {
+        run_to(&mut transform, start2, f64::from(step) * 0.1);
+        if transform.view().zoom() < crate::camera::BearingLimit::DEFAULT_LOCKED_BELOW_ZOOM {
+            assert_abs_diff_eq!(bearing_degrees(&transform), 0.0, epsilon = 1e-6);
+        }
+    }
+    run_to(&mut transform, start2, 2.0);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 30.0, epsilon = 1e-6);
+}
+
+/// Bearing locks below `min_zoom` on commands, eases smoothly back to the
+/// locked bearing when interactive zoom crosses below `min_zoom`, and applies
+/// hysteresis before unlocking interactive rotation again.
+#[test]
+fn bearing_limit_locks_eases_back_and_applies_hysteresis() {
+    use crate::camera::{BearingLimit, CameraDelta, GesturePhase};
+
+    let mut transform = sized(512, 512);
+    // Command below default min_zoom (5.5) clamps bearing to 0°.
+    transform.jump_to(&CameraOptions { zoom: Some(4.0), bearing: Some(45.0), ..Default::default() });
+    assert_abs_diff_eq!(bearing_degrees(&transform), 0.0, epsilon = 1e-9);
+
+    // Command above min_zoom allows free bearing.
+    transform.jump_to(&CameraOptions { zoom: Some(7.0), bearing: Some(45.0), ..Default::default() });
+    assert_abs_diff_eq!(bearing_degrees(&transform), 45.0, epsilon = 1e-9);
+
+    // Interactive zoom-out below 5.5 triggers a smooth return ease toward 0°
+    // instead of snapping instantaneously.
+    let start = start_clock(&mut transform);
+    transform
+        .apply_camera_delta(&CameraDelta {
+            scale: Some(2.0f64.powf(-2.0)), // z 7.0 -> 5.0
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_abs_diff_eq!(transform.view().zoom(), 5.0, epsilon = 1e-6);
+    // Mid-ease (at 250ms of ~600ms): bearing is moving toward 0° but not snapped yet.
+    run_to(&mut transform, start, 0.25);
+    let mid_bearing = bearing_degrees(&transform);
+    assert!(mid_bearing > 1.0 && mid_bearing < 44.0, "expected smooth return ease, got {mid_bearing}");
+    run_to(&mut transform, start, 0.7);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 0.0, epsilon = 1e-6);
+
+    // Hysteresis: zooming interactively to 5.6 (above 5.5, below 5.5 + 0.25)
+    // keeps rotation locked.
+    transform
+        .apply_camera_delta(&CameraDelta {
+            scale: Some(2.0f64.powf(0.6)), // z 5.0 -> 5.6
+            bearing: Some(30.0),
+            phase: GesturePhase::Update,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_abs_diff_eq!(bearing_degrees(&transform), 0.0, epsilon = 1e-6);
+
+    // Zooming past the hysteresis band (5.6 -> 6.0 > 5.75) unlocks rotation.
+    transform
+        .apply_camera_delta(&CameraDelta {
+            scale: Some(2.0f64.powf(0.4)), // z 5.6 -> 6.0
+            bearing: Some(30.0),
+            phase: GesturePhase::End,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_abs_diff_eq!(bearing_degrees(&transform), 30.0, epsilon = 1e-6);
+
+    // Always-locked bearing holds at every zoom level.
+    limit(&mut transform, |limits| limits.bearing = BearingLimit::Locked { bearing: 90.0 }).unwrap();
+    transform.jump_to(&CameraOptions { zoom: Some(15.0), bearing: Some(15.0), ..Default::default() });
+    assert_abs_diff_eq!(bearing_degrees(&transform), 90.0, epsilon = 1e-9);
+
+    // Absolute gesture updates follow the same return-ease and hysteresis rules.
+    limit(&mut transform, |limits| limits.bearing = BearingLimit::DEFAULT).unwrap();
+    transform.jump_to(&CameraOptions { zoom: Some(7.0), bearing: Some(45.0), ..Default::default() });
+    let g_start = start_clock(&mut transform);
+    transform.update_camera(&crate::camera::CameraUpdate {
+        mode: crate::camera::CameraUpdateMode::Jump,
+        camera: CameraOptions { zoom: Some(5.0), ..Default::default() },
+        phase: GesturePhase::Update,
+        ..Default::default()
+    });
+    run_to(&mut transform, g_start, 0.7);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 0.0, epsilon = 1e-6);
+    // Rotation in the hysteresis band (5.6 < 5.75) is ignored on absolute gestures too.
+    transform.update_camera(&crate::camera::CameraUpdate {
+        mode: crate::camera::CameraUpdateMode::Jump,
+        camera: CameraOptions { zoom: Some(5.6), bearing: Some(25.0), ..Default::default() },
+        phase: GesturePhase::End,
+        ..Default::default()
+    });
+    assert_abs_diff_eq!(bearing_degrees(&transform), 0.0, epsilon = 1e-6);
+
+    // Installing a bearing limit while an earlier bearing ease is already in
+    // flight at low zoom keeps the composed frames locked to north.
+    limit(&mut transform, |limits| limits.bearing = BearingLimit::Free).unwrap();
+    transform.jump_to(&CameraOptions { zoom: Some(5.0), bearing: Some(0.0), ..Default::default() });
+    let s10_start = start_clock(&mut transform);
+    transform.ease_to(
+        &CameraOptions { bearing: Some(45.0), ..Default::default() },
+        &AnimationOptions::new(Duration::from_secs(1)),
+    );
+    limit(&mut transform, |limits| limits.bearing = BearingLimit::DEFAULT).unwrap();
+    run_to(&mut transform, s10_start, 0.5);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 0.0, epsilon = 1e-6);
+    run_to(&mut transform, s10_start, 1.0);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 0.0, epsilon = 1e-6);
+}
+
+/// A zoom momentum glide crossing below the bearing-lock threshold while an
+/// earlier bearing ease is running starts the return ease safely after all
+/// momentum write-backs complete, without corrupting transition indices.
+#[test]
+fn zoom_glide_crossing_bearing_lock_with_concurrent_bearing_ease_completes_cleanly() {
+    let mut transform = sized(512, 512);
+    transform.jump_to(&CameraOptions { zoom: Some(6.0), bearing: Some(40.0), ..Default::default() });
+    let start = start_clock(&mut transform);
+    // Earlier bearing ease sits at index 0.
+    transform.ease_to(
+        &CameraOptions { bearing: Some(80.0), ..Default::default() },
+        &AnimationOptions::new(Duration::from_secs(2)),
+    );
+    // Zoom-out momentum glide sits at index 1 and crosses below 5.5.
+    let mut momentum = CameraMomentum::default();
+    momentum.zoom.glide = Some(MomentumGlide {
+        velocity: -6.0,
+        decay: MomentumDecay {
+            model: MomentumDecayModel::Friction { half_life: Duration::from_millis(200), stop_speed: 0.05 },
+            max_distance: 3.0,
+            ..MomentumDecay::DEFAULT
+        },
+    });
+    transform.start_momentum(&momentum, &AnimationOptions::default());
+
+    for step in 1..=20 {
+        run_to(&mut transform, start, f64::from(step) * 0.1);
+    }
+    assert!(transform.view().zoom() < 5.5, "zoom glide should cross below 5.5, got {}", transform.view().zoom());
+    assert_abs_diff_eq!(bearing_degrees(&transform), 0.0, epsilon = 1e-6);
+}
+
+/// On the globe, `GlobePanMode::Trackball` turns the bearing only when
+/// `BearingLimit` allows free bearing at the current apparent zoom; otherwise
+/// it falls back to `Turntable`.
+#[test]
+fn globe_trackball_respects_bearing_limit() {
+    use crate::camera::{BearingLimit, GlobePanMode};
+
+    let drag_globe = |bearing_limit: BearingLimit| {
+        let mut transform = sized(512, 512);
+        transform.set_projection(ViewProjection::vertical_perspective());
+        limit(&mut transform, |limits| {
+            limits.globe_pan_mode = GlobePanMode::Trackball;
+            limits.bearing = bearing_limit;
+        })
+        .unwrap();
+        transform.jump_to(&CameraOptions { center: Some(ll(40.0, 0.0)), zoom: Some(1.5), ..Default::default() });
+        transform.move_by_with_anchor(&sc(60.0, 40.0), Some(sc(300.0, 220.0)), &AnimationOptions::default()).unwrap();
+        bearing_degrees(&transform)
+    };
+
+    assert_abs_diff_eq!(drag_globe(BearingLimit::DEFAULT), 0.0, epsilon = 1e-9);
+    assert!(drag_globe(BearingLimit::Free).abs() > 0.5, "trackball should turn bearing when bearing is free");
+}
+
+/// `set_free_camera_options` enforces the dynamic pitch ceiling and bearing
+/// limit at the landed zoom.
+#[test]
+fn free_camera_enforces_dynamic_pitch_and_bearing_limits() {
+    use glam::{DQuat, DVec3, dvec3};
+
+    let mut transform = sized(512, 512);
+    // High altitude (low zoom ~ 1.0) with 45° pitch and 30° bearing requested.
+    let orientation =
+        DQuat::from_axis_angle(DVec3::Z, deg2rad(-30.0)) * DQuat::from_axis_angle(DVec3::X, deg2rad(45.0));
+    transform.set_free_camera_options(&crate::camera::FreeCameraOptions {
+        position: Some(dvec3(0.5, 0.5, 0.5)),
+        orientation: Some(orientation),
+    });
+    assert!(transform.view().zoom() < 3.0);
+    assert_abs_diff_eq!(pitch_degrees(&transform), 0.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 0.0, epsilon = 1e-6);
+}
+
+/// An animated absolute gesture zooming across the bearing-lock threshold with
+/// bearing omitted starts the smooth 300 ms return ease on crossing instead of
+/// snapping north on the first frame below the threshold.
+#[test]
+fn animated_gesture_crossing_bearing_lock_eases_back_instead_of_snapping() {
+    use crate::camera::{CameraUpdate, CameraUpdateMode, GesturePhase};
+
+    let mut transform = sized(512, 512);
+    transform.jump_to(&CameraOptions { zoom: Some(7.0), bearing: Some(45.0), ..Default::default() });
+
+    let start = start_clock(&mut transform);
+    transform.update_camera(&CameraUpdate {
+        mode: CameraUpdateMode::Ease,
+        camera: CameraOptions { zoom: Some(5.0), ..Default::default() },
+        animation: AnimationOptions {
+            duration: Some(Duration::from_millis(400)),
+            easing: Some(UnitBezier::new(0.0, 0.0, 1.0, 1.0)),
+            ..Default::default()
+        },
+        phase: GesturePhase::Begin,
+    });
+
+    // At 320 ms (80% of 400 ms linear ease), zoom is 5.4 (< 5.5): bearing has
+    // NOT snapped to 0° on the crossing frame, and the return ease has started.
+    run_to(&mut transform, start, 0.32);
+    assert!(transform.view().zoom() < 5.5, "expected zoom < 5.5, got {}", transform.view().zoom());
+    assert_abs_diff_eq!(bearing_degrees(&transform), 45.0, epsilon = 1e-6);
+
+    // 250 ms later (at 570 ms), the return ease is partway toward 0°.
+    run_to(&mut transform, start, 0.57);
+    let mid = bearing_degrees(&transform);
+    assert!(mid > 1.0 && mid < 44.0, "expected smooth bearing return, got {mid}");
+
+    // After the ~600 ms return ease completes (at 950 ms), bearing rests at 0°.
+    run_to(&mut transform, start, 0.95);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 0.0, epsilon = 1e-6);
+}
+
+/// On the globe, an absolute gesture panning from high latitude to the equator
+/// with zoom omitted preserves apparent size by adjusting zoom upward; its
+/// bearing filter and timed ease/flight target clamping both evaluate against
+/// that resolved target zoom and latitude.
+#[test]
+fn absolute_globe_gesture_evaluates_bearing_lock_at_resolved_target_zoom() {
+    use crate::camera::{CameraUpdate, CameraUpdateMode, GesturePhase};
+
+    let mut transform = sized(512, 512);
+    transform.set_projection(ViewProjection::vertical_perspective());
+    // At 60° latitude, z=5.2 has apparent zoom 6.2 (> 5.5). Panning to the
+    // equator with zoom omitted adjusts target zoom to 6.2, so 45° bearing
+    // stays legal on Jump, timed Ease, and Fly alike.
+    for mode in [CameraUpdateMode::Jump, CameraUpdateMode::Ease, CameraUpdateMode::Fly] {
+        transform.jump_to(&CameraOptions {
+            center: Some(ll(60.0, 0.0)),
+            zoom: Some(5.2),
+            bearing: Some(0.0),
+            ..Default::default()
+        });
+        let start = start_clock(&mut transform);
+        transform.update_camera(&CameraUpdate {
+            mode,
+            camera: CameraOptions { center: Some(ll(0.0, 0.0)), bearing: Some(45.0), ..Default::default() },
+            animation: AnimationOptions::new(Duration::from_millis(400)),
+            phase: GesturePhase::Update,
+        });
+        run_to(&mut transform, start, 0.5);
+        assert_abs_diff_eq!(transform.view().zoom(), 6.2, epsilon = 1e-2);
+        assert_abs_diff_eq!(bearing_degrees(&transform), 45.0, epsilon = 1e-6);
+    }
+}
+
+/// A flight whose bearing passes opposite the locked bearing (±180° vs 0°)
+/// inside a blend band stays continuous without jumping across the ±π wrap cut.
+#[test]
+fn flight_bearing_blend_is_continuous_across_antipodal_angle() {
+    let mut transform = sized(512, 512);
+    transform.jump_to(&CameraOptions {
+        center: Some(ll(0.0, 0.0)),
+        zoom: Some(7.0),
+        bearing: Some(175.0),
+        ..Default::default()
+    });
+    let start = start_clock(&mut transform);
+    transform.fly_to(
+        &CameraOptions { center: Some(ll(0.0, 10.0)), zoom: Some(7.0), bearing: Some(-145.0), ..Default::default() },
+        &AnimationOptions::new(Duration::from_secs(2)),
+        false,
+    );
+    let mut prev = bearing_degrees(&transform);
+    let mut max_step = 0.0f64;
+    for step in 1..=1000 {
+        run_to(&mut transform, start, f64::from(step) * 0.002);
+        let curr = bearing_degrees(&transform);
+        let diff = mln_style::math::wrap(curr - prev, -180.0, 180.0).abs();
+        max_step = max_step.max(diff);
+        prev = curr;
+    }
+    assert!(max_step < 6.0, "bearing jumped across ±180° during flight blend: max_step={max_step}°");
+    assert_abs_diff_eq!(bearing_degrees(&transform), -145.0, epsilon = 1e-6);
+}
+
+/// Pan-only globe momentum toward the equator when `max_zoom` caps latitude
+/// compensation reduces apparent zoom and enforces the dynamic pitch ceiling.
+#[test]
+fn globe_pan_momentum_enforces_dynamic_pitch_limit() {
+    use crate::camera::{BearingLimit, PitchLimit};
+
+    let mut transform = sized(512, 512);
+    transform.set_projection(ViewProjection::vertical_perspective());
+    limit(&mut transform, |limits| {
+        limits.max_zoom = 5.0;
+        limits.bearing = BearingLimit::Free;
+        limits.max_pitch = PitchLimit::Curve {
+            low_zoom: 5.0,
+            high_zoom: 6.0,
+            low_pitch: 0.0,
+            high_pitch: 60.0,
+            curve: mln_style::expression::CubicBezierInterpolator::EASE_IN_OUT,
+        }
+        .to_radians();
+    })
+    .unwrap();
+    // At lat=60°, z=5.0 has apparent zoom 6.0, so 60° pitch is legal.
+    transform.jump_to(&CameraOptions {
+        center: Some(ll(60.0, 0.0)),
+        zoom: Some(5.0),
+        pitch: Some(60.0),
+        ..Default::default()
+    });
+    assert_abs_diff_eq!(pitch_degrees(&transform), 60.0, epsilon = 1e-6);
+
+    let start = start_clock(&mut transform);
+    let momentum = CameraMomentum {
+        // Pan southward toward the equator (negative screen dy moves center south).
+        pan: Some(MomentumGlide {
+            velocity: ScreenCoordinate::new(0.0, -3000.0),
+            decay: MomentumDecay {
+                model: MomentumDecayModel::Friction { half_life: Duration::from_millis(200), stop_speed: 1.0 },
+                max_distance: 3000.0,
+                ..MomentumDecay::DEFAULT
+            },
+        }),
+        ..Default::default()
+    };
+    transform.start_momentum(&momentum, &AnimationOptions::default());
+    for step in 1..=20 {
+        run_to(&mut transform, start, f64::from(step) * 0.1);
+    }
+    let lat = transform.view().center(WrapMode::Unwrapped).latitude();
+    assert!(lat < 55.0, "expected southward globe pan, got lat={lat}");
+    let max_pitch_deg = mln_style::math::rad2deg(transform.state().max_pitch_now());
+    assert!(max_pitch_deg < 59.0, "expected apparent zoom drop to tighten pitch ceiling, got {max_pitch_deg}");
+    assert!(
+        pitch_degrees(&transform) <= max_pitch_deg + 1e-6,
+        "pitch {} exceeded dynamic ceiling {max_pitch_deg} at lat={lat}",
+        pitch_degrees(&transform)
+    );
+}
+
+/// A short center-only flight whose arc never dips below the dynamic pitch
+/// ceiling leaves an independent running pitch animation alone.
+#[test]
+fn short_flight_above_pitch_ceiling_preserves_independent_pitch_ease() {
+    let mut transform = sized(512, 512);
+    transform.jump_to(&CameraOptions {
+        center: Some(ll(0.0, 0.0)),
+        zoom: Some(16.0),
+        pitch: Some(10.0),
+        ..Default::default()
+    });
+    let start = start_clock(&mut transform);
+    transform.ease_to(
+        &CameraOptions { pitch: Some(50.0), ..Default::default() },
+        &AnimationOptions::new(Duration::from_secs(1)),
+    );
+    run_to(&mut transform, start, 0.25);
+    let mid_pitch = pitch_degrees(&transform);
+    assert!(mid_pitch > 12.0 && mid_pitch < 48.0, "expected pitch ease mid-flight, got {mid_pitch}");
+
+    // Short center-only flight (~0.001° ≈ 15 px at z16): apex stays well above
+    // the z16 pitch ceiling, so the flight should not claim PITCH.
+    transform.fly_to(
+        &CameraOptions { center: Some(ll(0.0, 0.001)), ..Default::default() },
+        &AnimationOptions::new(Duration::from_millis(500)),
+        false,
+    );
+    run_to(&mut transform, start, 1.1);
+    assert_abs_diff_eq!(pitch_degrees(&transform), 50.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Unwrapped).longitude(), 0.001, epsilon = 1e-5);
+}
+
+/// A zero-duration `update_camera` switching from Mercator to globe syncs the
+/// destination projection before clamping pitch so high-latitude globe apparent
+/// zoom permits the requested pitch.
+#[test]
+fn immediate_update_camera_syncs_projection_before_clamping_pitch() {
+    use std::rc::Rc;
+
+    use crate::camera::{CameraUpdate, CameraUpdateMode, GesturePhase, PitchLimit};
+
+    let mut transform = sized(512, 512);
+    transform.set_projection_for_zoom(Some(Rc::new(|z| {
+        if z < 5.0 { ViewProjection::vertical_perspective() } else { ViewProjection::mercator() }
+    })));
+    limit(&mut transform, |limits| {
+        limits.max_pitch = PitchLimit::Curve {
+            low_zoom: 5.0,
+            high_zoom: 6.0,
+            low_pitch: 0.0,
+            high_pitch: 60.0,
+            curve: mln_style::expression::CubicBezierInterpolator::LINEAR,
+        }
+        .to_radians();
+    })
+    .unwrap();
+    transform.jump_to(&CameraOptions {
+        center: Some(ll(60.0, 0.0)),
+        zoom: Some(6.0),
+        pitch: Some(0.0),
+        ..Default::default()
+    });
+    assert!(!transform.view().is_globe());
+
+    // Jumping to z=4.9 at lat=60° switches to globe (apparent zoom ≈ 5.9,
+    // pitch ceiling ≈ 54°), so pitch=30° must be preserved.
+    transform.update_camera(&CameraUpdate {
+        mode: CameraUpdateMode::Jump,
+        camera: CameraOptions { center: Some(ll(60.0, 0.0)), zoom: Some(4.9), pitch: Some(30.0), ..Default::default() },
+        animation: AnimationOptions::default(),
+        phase: GesturePhase::None,
+    });
+    assert!(transform.view().is_globe());
+    assert_abs_diff_eq!(pitch_degrees(&transform), 30.0, epsilon = 1e-6);
+}
+
+/// Pinching out past `min_zoom` evaluates bearing lock against the clamped
+/// landing zoom so simultaneous rotation still works when `min_zoom` is above
+/// the bearing lock threshold.
+#[test]
+fn delta_zoom_below_min_zoom_preserves_rotation_when_clamped_zoom_is_free() {
+    use crate::camera::{CameraDelta, GesturePhase};
+
+    let mut transform = sized(512, 512);
+    limit(&mut transform, |limits| {
+        limits.min_zoom = 6.0;
+    })
+    .unwrap();
+    transform.jump_to(&CameraOptions {
+        center: Some(ll(0.0, 0.0)),
+        zoom: Some(6.0),
+        bearing: Some(0.0),
+        ..Default::default()
+    });
+
+    transform
+        .apply_camera_delta(&CameraDelta {
+            scale: Some(0.5),
+            bearing: Some(15.0),
+            phase: GesturePhase::Update,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_abs_diff_eq!(transform.view().zoom(), 6.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 15.0, epsilon = 1e-6);
+}
+
+/// On the globe with geographic bounds outside `ConstrainMode::Screen`, both
+/// immediate jumps and timed eases clamp pitch against the spatially
+/// constrained landing latitude rather than the requested latitude.
+#[test]
+fn bounded_globe_jump_and_ease_clamp_pitch_at_constrained_latitude() {
+    use mln_style::geo::LatLngBounds;
+
+    use crate::camera::{ConstrainMode, PitchLimit};
+
+    for animated in [false, true] {
+        let mut transform = sized(512, 512);
+        transform.set_projection(ViewProjection::vertical_perspective());
+        limit(&mut transform, |limits| {
+            limits.bounds = Some(LatLngBounds::hull(ll(-1.0, -10.0), ll(1.0, 10.0)));
+            limits.constrain_mode = ConstrainMode::HeightOnly;
+            limits.max_pitch = PitchLimit::Curve {
+                low_zoom: 5.0,
+                high_zoom: 6.0,
+                low_pitch: 0.0,
+                high_pitch: 60.0,
+                curve: mln_style::expression::CubicBezierInterpolator::LINEAR,
+            }
+            .to_radians();
+        })
+        .unwrap();
+
+        let target =
+            CameraOptions { center: Some(ll(60.0, 0.0)), zoom: Some(5.0), pitch: Some(60.0), ..Default::default() };
+        if animated {
+            let start = start_clock(&mut transform);
+            transform.ease_to(&target, &AnimationOptions::new(Duration::from_millis(300)));
+            run_to(&mut transform, start, 0.3);
+        } else {
+            transform.jump_to(&target);
+        }
+        let lat = transform.view().center(WrapMode::Unwrapped).latitude();
+        assert!(lat.abs() <= 1.0 + 1e-6, "expected constrained latitude, got {lat}");
+        let max_pitch_deg = mln_style::math::rad2deg(transform.state().max_pitch_now());
+        assert!(
+            pitch_degrees(&transform) <= max_pitch_deg + 1e-6,
+            "animated={animated}: pitch {} exceeded constrained ceiling {max_pitch_deg} at lat={lat}",
+            pitch_degrees(&transform)
+        );
+    }
+}
+
+/// Zoom momentum crossing from globe to Mercator reconstrains a high-latitude
+/// globe center into Mercator's valid viewport instead of leaving it outside
+/// the Mercator world.
+#[test]
+fn zoom_momentum_crossing_globe_to_mercator_reconstrains_high_latitude() {
+    use std::rc::Rc;
+
+    use crate::camera::AnchoredMomentum;
+
+    let mut transform = sized(512, 512);
+    transform.set_projection_for_zoom(Some(Rc::new(|z| {
+        if z < 2.0 { ViewProjection::vertical_perspective() } else { ViewProjection::mercator() }
+    })));
+    transform.set_projection(ViewProjection::vertical_perspective());
+    transform.jump_to(&CameraOptions { center: Some(ll(87.0, 0.0)), zoom: Some(1.9), ..Default::default() });
+    assert!(transform.view().is_globe());
+    assert!(transform.view().center(WrapMode::Unwrapped).latitude() > 85.0);
+
+    let start = start_clock(&mut transform);
+    let momentum = CameraMomentum {
+        zoom: AnchoredMomentum {
+            glide: Some(MomentumGlide {
+                velocity: 4.0,
+                decay: MomentumDecay {
+                    model: MomentumDecayModel::Friction { half_life: Duration::from_millis(200), stop_speed: 0.05 },
+                    max_distance: 2.0,
+                    ..MomentumDecay::DEFAULT
+                },
+            }),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    transform.start_momentum(&momentum, &AnimationOptions::default());
+    for step in 1..=20 {
+        run_to(&mut transform, start, f64::from(step) * 0.05);
+    }
+    assert!(!transform.view().is_globe(), "expected momentum to cross into Mercator");
+    let lat = transform.view().center(WrapMode::Unwrapped).latitude();
+    assert!(lat < 85.0, "expected Mercator HeightOnly constraint on latitude, got {lat}");
+}
+
+/// Anchored pitch and bearing momentum on the globe recheck dynamic limits
+/// after `hold_momentum_anchor` moves the center toward lower latitudes.
+#[test]
+fn anchored_pivot_momentum_enforces_dynamic_pitch_limit() {
+    use crate::camera::{AnchoredMomentum, BearingLimit, PitchLimit};
+
+    let mut transform = sized(512, 512);
+    transform.set_projection(ViewProjection::vertical_perspective());
+    limit(&mut transform, |limits| {
+        limits.max_zoom = 5.0;
+        limits.bearing = BearingLimit::Free;
+        limits.max_pitch = PitchLimit::Curve {
+            low_zoom: 5.5,
+            high_zoom: 6.0,
+            low_pitch: 0.0,
+            high_pitch: 60.0,
+            curve: mln_style::expression::CubicBezierInterpolator::LINEAR,
+        }
+        .to_radians();
+    })
+    .unwrap();
+    // At lat=60°, z=5.0 has apparent zoom 6.0 (ceiling 60°). Pivoting around a
+    // northern screen point pulls the center south, reducing apparent zoom.
+    transform.jump_to(&CameraOptions {
+        center: Some(ll(60.0, 0.0)),
+        zoom: Some(5.0),
+        pitch: Some(30.0),
+        ..Default::default()
+    });
+    let start = start_clock(&mut transform);
+    let momentum = CameraMomentum {
+        pitch: AnchoredMomentum {
+            anchor: Some(ScreenCoordinate::new(256.0, 120.0)),
+            glide: Some(MomentumGlide {
+                velocity: 120.0,
+                decay: MomentumDecay {
+                    model: MomentumDecayModel::Friction { half_life: Duration::from_millis(200), stop_speed: 1.0 },
+                    max_distance: 60.0,
+                    ..MomentumDecay::DEFAULT
+                },
+            }),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    transform.start_momentum(&momentum, &AnimationOptions::default());
+    for step in 1..=20 {
+        run_to(&mut transform, start, f64::from(step) * 0.05);
+        let max_pitch_deg = mln_style::math::rad2deg(transform.state().max_pitch_now());
+        assert!(
+            pitch_degrees(&transform) <= max_pitch_deg + 1e-6,
+            "step {step}: pitch {} exceeded dynamic ceiling {max_pitch_deg}",
+            pitch_degrees(&transform)
+        );
+    }
+}
+
+/// Zooming back into the unlocked band while the interactive return-to-north
+/// ease is still running cancels it instead of continuing to pull north.
+#[test]
+fn zooming_back_above_hysteresis_cancels_bearing_return_ease() {
+    use crate::camera::{CameraDelta, GesturePhase};
+
+    let mut transform = sized(512, 512);
+    transform.jump_to(&CameraOptions { zoom: Some(7.0), bearing: Some(90.0), ..Default::default() });
+    let start = start_clock(&mut transform);
+    transform
+        .apply_camera_delta(&CameraDelta {
+            scale: Some(2.0f64.powf(-2.0)), // z 7.0 -> 5.0
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+    // Advance partway through the ~700 ms return ease.
+    run_to(&mut transform, start, 0.25);
+    let mid = bearing_degrees(&transform);
+    assert!(mid > 20.0 && mid < 85.0, "expected bearing mid-return, got {mid}");
+
+    // Zoom back above 5.5 + 0.25: the return ease cancels and bearing stays put.
+    transform
+        .apply_camera_delta(&CameraDelta {
+            scale: Some(2.0f64.powf(1.0)), // z 5.0 -> 6.0
+            phase: GesturePhase::Update,
+            ..Default::default()
+        })
+        .unwrap();
+    run_to(&mut transform, start, 1.5);
+    assert_abs_diff_eq!(bearing_degrees(&transform), mid, epsilon = 1e-6);
+}
+
+/// On a bounded globe outside `ConstrainMode::Screen`, gesture bearing
+/// filtering evaluates against the spatially constrained landing latitude
+/// rather than the requested out-of-bounds latitude.
+#[test]
+fn bounded_globe_gesture_filters_bearing_at_constrained_latitude() {
+    use mln_style::geo::LatLngBounds;
+
+    use crate::camera::{CameraUpdate, CameraUpdateMode, ConstrainMode, GesturePhase};
+
+    let mut transform = sized(512, 512);
+    transform.set_projection(ViewProjection::vertical_perspective());
+    limit(&mut transform, |limits| {
+        limits.bounds = Some(LatLngBounds::hull(ll(59.0, -10.0), ll(61.0, 10.0)));
+        limits.constrain_mode = ConstrainMode::HeightOnly;
+    })
+    .unwrap();
+    transform.jump_to(&CameraOptions {
+        center: Some(ll(60.0, 0.0)),
+        zoom: Some(5.0),
+        bearing: Some(0.0),
+        ..Default::default()
+    });
+    // Requesting lat=0°, z=5.0, bearing=45° lands at lat=59° (apparent zoom
+    // ~5.96 > 5.5), so the 45° rotation must be preserved.
+    transform.update_camera(&CameraUpdate {
+        mode: CameraUpdateMode::Jump,
+        camera: CameraOptions {
+            center: Some(ll(0.0, 0.0)),
+            zoom: Some(5.0),
+            bearing: Some(45.0),
+            ..Default::default()
+        },
+        phase: GesturePhase::Update,
+        ..Default::default()
+    });
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Unwrapped).latitude(), 59.0, epsilon = 1e-4);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 45.0, epsilon = 1e-6);
 }

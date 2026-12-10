@@ -66,6 +66,10 @@ fn an_end_reports_the_snapshot_that_shows_it_before_its_completion() {
 fn a_fit_moves_the_camera_where_the_query_fits() {
     let runtime = runtime();
     let map = map(&runtime);
+    wait(map.set_bounds(&mln_engine::camera::BoundOptions {
+        bearing: Some(mln_runtime::BearingLimit::Free),
+        ..mln_engine::camera::BoundOptions::default()
+    }));
     let area = CameraFitArea::Bounds(LatLngBounds::hull(
         LatLng::new(35.0, -125.0).unwrap(),
         LatLng::new(39.0, -115.0).unwrap(),

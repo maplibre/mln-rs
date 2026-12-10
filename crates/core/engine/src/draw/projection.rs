@@ -299,6 +299,7 @@ mod tests {
     #[test]
     fn tile_projection_ubo_matches_projection_data_and_canonicalizes_zero_translate() {
         let mut transform = Transform::new(ConstrainMode::HeightOnly);
+        transform.set_limits(crate::camera::CameraLimits::fixed()).unwrap();
         transform.resize(mln_style::size::Size::new(512, 512)).unwrap();
         transform.jump_to(&CameraOptions {
             center: Some(mln_style::geo::LatLng::new(37.77, -122.42).unwrap()),

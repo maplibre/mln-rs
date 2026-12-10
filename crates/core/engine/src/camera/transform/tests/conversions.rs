@@ -392,6 +392,7 @@ fn mercator_answers() -> Vec<(String, f64)> {
     for (name, size, center_ll, zoom, bearing, pitch, padding) in cameras {
         let mut add = |label: &str, value: f64| answers.push((format!("{name} {label}"), value));
         let mut transform = new_transform();
+        transform.set_limits(CameraLimits::fixed()).unwrap();
         transform.resize(size).unwrap();
         let options = CameraOptions {
             center: Some(center_ll),

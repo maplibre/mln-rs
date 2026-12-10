@@ -757,7 +757,12 @@ mod tests {
         let tile = OverscaledTileID::new(17, 0, CanonicalTileID::new(14, 8192, 8192));
         let mut state = TransformState::default();
         state.set_size(Size::new(512, 512));
-        state.set_limits(CameraLimits { max_pitch: 85f64.to_radians(), ..CameraLimits::default() }).unwrap();
+        state
+            .set_limits(CameraLimits {
+                max_pitch: mln_engine::camera::PitchLimit::Fixed(85f64.to_radians()),
+                ..CameraLimits::default()
+            })
+            .unwrap();
         let n = std::f64::consts::PI * (1.0 - 2.0 * 8192.5 / 16384.0);
         let center = LatLng::new(n.sinh().atan().to_degrees(), 8192.5 / 16384.0 * 360.0 - 180.0).unwrap();
         state.set_lat_lng_zoom(&center, 17.5);

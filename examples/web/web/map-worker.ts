@@ -355,6 +355,7 @@ async function run({
   camera,
   localIdeographs,
   capDrapeMemory,
+  fixedLimits,
   panic,
 }: Start): Promise<Handle> {
   const {
@@ -532,6 +533,11 @@ async function run({
   }
   const checkMap: WebMap & CheckWebMap = map;
 
+  if (fixedLimits) {
+    map.set_pitch_limit("fixed", false);
+    map.set_bearing_limit("free", false);
+    syncLab();
+  }
   applyStyle(map, style, terrain);
   map.jump_to(...camera);
 

@@ -21,6 +21,8 @@ export function pageUrl({ server, workers, backend }, view) {
     backend,
     // The native runner downloads every glyph, as GL JS's render tests do.
     localIdeographFontFamily: "false",
+    // Match render-test's unconstrained camera limits (e.g. terrain/draped at z12, pitch 75°).
+    fixedLimits: "true",
   });
   return `${server.origin}/index.html?${params}`;
 }

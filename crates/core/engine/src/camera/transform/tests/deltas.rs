@@ -601,7 +601,7 @@ fn from_straight_above_at_sea_level_gestures_move_as_the_state_converts() {
 fn a_tilt_that_carries_its_anchor_into_the_sky_turns_around_the_center() {
     let flat_map = |pitch: f64| {
         let mut transform = new_transform();
-        limit(&mut transform, |limits| limits.max_pitch = deg2rad(85.0)).unwrap();
+        limit(&mut transform, |limits| limits.max_pitch = crate::camera::PitchLimit::Fixed(deg2rad(85.0))).unwrap();
         transform.resize(Size::new(800, 600)).unwrap();
         transform.jump_to(&CameraOptions {
             center: Some(ll(30.0, 20.0)),
@@ -664,7 +664,7 @@ fn a_tilt_that_carries_its_anchor_into_the_sky_turns_around_the_center() {
 fn a_turn_under_a_roll_holds_only_a_point_on_the_ground() {
     let rolled = || {
         let mut transform = new_transform();
-        limit(&mut transform, |limits| limits.max_pitch = deg2rad(85.0)).unwrap();
+        limit(&mut transform, |limits| limits.max_pitch = crate::camera::PitchLimit::Fixed(deg2rad(85.0))).unwrap();
         transform.resize(Size::new(512, 512)).unwrap();
         transform.jump_to(&CameraOptions {
             center: Some(ll(30.0, 20.0)),
@@ -709,7 +709,7 @@ fn a_turn_under_a_roll_holds_only_a_point_on_the_ground() {
 fn a_drag_back_from_the_sky_pans_on_the_center_plane() {
     let pan = |anchored: bool| {
         let mut transform = new_transform();
-        limit(&mut transform, |limits| limits.max_pitch = deg2rad(85.0)).unwrap();
+        limit(&mut transform, |limits| limits.max_pitch = crate::camera::PitchLimit::Fixed(deg2rad(85.0))).unwrap();
         transform.resize(Size::new(800, 600)).unwrap();
         transform.jump_to(&CameraOptions {
             center: Some(ll(30.0, 20.0)),
@@ -741,7 +741,7 @@ fn a_drag_back_from_the_sky_pans_on_the_center_plane() {
 fn a_drag_at_extreme_pitch_stays_bounded_and_continuous_across_the_horizon() {
     let setup = || {
         let mut transform = new_transform();
-        limit(&mut transform, |limits| limits.max_pitch = deg2rad(85.0)).unwrap();
+        limit(&mut transform, |limits| limits.max_pitch = crate::camera::PitchLimit::Fixed(deg2rad(85.0))).unwrap();
         transform.resize(Size::new(800, 600)).unwrap();
         transform.jump_to(&CameraOptions {
             center: Some(ll(30.0, 20.0)),
@@ -880,7 +880,7 @@ fn high_pitch_pan_respects_bearing_roll_padding_and_altitude() {
         (25.0, -30.0, EdgeInsets::new(60.0, 30.0, 10.0, 50.0), 600.0),
     ] {
         let mut transform = new_transform();
-        limit(&mut transform, |limits| limits.max_pitch = deg2rad(85.0)).unwrap();
+        limit(&mut transform, |limits| limits.max_pitch = crate::camera::PitchLimit::Fixed(deg2rad(85.0))).unwrap();
         transform.resize(Size::new(800, 600)).unwrap();
         transform.jump_to(&CameraOptions {
             center: Some(ll(30.0, 20.0)),
@@ -996,7 +996,7 @@ fn invalid_camera_deltas_are_refused() {
 fn anchored_zoom_at_extreme_pitch_is_bounded_continuous_and_reversible() {
     let setup = |pitch: f64| {
         let mut transform = new_transform();
-        limit(&mut transform, |limits| limits.max_pitch = deg2rad(89.0)).unwrap();
+        limit(&mut transform, |limits| limits.max_pitch = crate::camera::PitchLimit::Fixed(deg2rad(89.0))).unwrap();
         transform.resize(Size::new(800, 600)).unwrap();
         transform.jump_to(&CameraOptions {
             center: Some(ll(30.0, 20.0)),
@@ -1155,7 +1155,7 @@ fn anchored_zoom_at_extreme_pitch_is_bounded_continuous_and_reversible() {
 fn anchored_pivots_at_extreme_pitch_slide_smoothly_to_center() {
     let setup = || {
         let mut transform = new_transform();
-        limit(&mut transform, |limits| limits.max_pitch = deg2rad(85.0)).unwrap();
+        limit(&mut transform, |limits| limits.max_pitch = crate::camera::PitchLimit::Fixed(deg2rad(85.0))).unwrap();
         transform.resize(Size::new(800, 600)).unwrap();
         transform.jump_to(&CameraOptions {
             center: Some(ll(30.0, 20.0)),

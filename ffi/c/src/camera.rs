@@ -5,8 +5,9 @@ use core::ffi::c_void;
 use std::sync::Arc;
 
 use ::mln_engine::camera::{
-    AnimationOptions, BoundOptions, Camera, CameraDelta, CameraOptions, CameraUpdate, CameraUpdateMode, ConstrainMode,
-    FreeCameraOptions, GesturePhase, NorthOrientation, TransitionEnd, TransitionOutcome,
+    AnimationOptions, BearingLimit, BoundOptions, Camera, CameraDelta, CameraOptions, CameraUpdate, CameraUpdateMode,
+    ConstrainMode, FreeCameraOptions, GesturePhase, GlobePanMode, NorthOrientation, PitchLimit, TransitionEnd,
+    TransitionOutcome,
 };
 use mln_engine::geo::{EdgeInsets, ScreenCoordinate};
 use mln_runtime::{Applied, CameraFitArea, CameraFitOptions, CameraFitUpdate, TileOptions, ViewportOptions};
@@ -26,6 +27,7 @@ use crate::generated::abi::{
 use crate::generated::types::{
     MLN_ANIMATION_OPTION_DURATION, MLN_ANIMATION_OPTION_EASING, MLN_ANIMATION_OPTION_MAX_DURATION,
     MLN_ANIMATION_OPTION_MIN_ZOOM, MLN_ANIMATION_OPTION_TRANSITION_ID, MLN_ANIMATION_OPTION_VELOCITY,
+    MLN_BEARING_LIMIT_KIND_FREE, MLN_BEARING_LIMIT_KIND_LOCKED, MLN_BEARING_LIMIT_KIND_LOCKED_BELOW,
     MLN_CAMERA_DELTA_ANCHOR, MLN_CAMERA_DELTA_BEARING, MLN_CAMERA_DELTA_OFFSET, MLN_CAMERA_DELTA_PITCH,
     MLN_CAMERA_DELTA_SCALE, MLN_CAMERA_FIT_AREA_KIND_BOUNDS, MLN_CAMERA_FIT_AREA_KIND_COORDINATES,
     MLN_CAMERA_FIT_AREA_KIND_GEOMETRY_JSON, MLN_CAMERA_FIT_OPTION_BEARING, MLN_CAMERA_FIT_OPTION_MARGIN,
@@ -36,16 +38,19 @@ use crate::generated::types::{
     MLN_CAMERA_TRANSITION_OUTCOME_COMPLETED, MLN_CAMERA_TRANSITION_OUTCOME_REPLACED, MLN_CAMERA_UPDATE_MODE_EASE,
     MLN_CAMERA_UPDATE_MODE_FLY, MLN_CAMERA_UPDATE_MODE_JUMP, MLN_CONSTRAIN_MODE_HEIGHT_ONLY, MLN_CONSTRAIN_MODE_NONE,
     MLN_CONSTRAIN_MODE_SCREEN, MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT, MLN_FREE_CAMERA_OPTION_ORIENTATION,
-    MLN_FREE_CAMERA_OPTION_POSITION, MLN_MAP_OPTION_BOUNDS, MLN_MAP_OPTION_CAMERA_PROJECTION,
-    MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND, MLN_MAP_OPTION_CONSTRAIN_MODE, MLN_MAP_OPTION_FRUSTUM_OFFSET,
-    MLN_MAP_OPTION_GLOBE_FREE_BEARING, MLN_MAP_OPTION_LOD_ZOOM_SHIFT, MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE,
-    MLN_MAP_OPTION_MAX_PITCH, MLN_MAP_OPTION_MAX_ZOOM, MLN_MAP_OPTION_MIN_PITCH, MLN_MAP_OPTION_MIN_ZOOM,
-    MLN_MAP_OPTION_NORTH_ORIENTATION, MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA, MLN_MAP_OPTION_UNBOUNDED,
-    MLN_NORTH_ORIENTATION_DOWN, MLN_NORTH_ORIENTATION_LEFT, MLN_NORTH_ORIENTATION_RIGHT, MLN_NORTH_ORIENTATION_UP,
-    mln_animation_options, mln_camera, mln_camera_delta, mln_camera_fit_area, mln_camera_fit_options,
-    mln_camera_fit_update, mln_camera_options, mln_camera_query_result, mln_camera_transition_end,
-    mln_camera_transition_handler, mln_camera_update, mln_completion, mln_diagnostic, mln_edge_insets,
-    mln_free_camera_options, mln_lat_lng, mln_map, mln_map_options, mln_status,
+    MLN_FREE_CAMERA_OPTION_POSITION, MLN_GLOBE_PAN_MODE_TRACKBALL, MLN_GLOBE_PAN_MODE_TURNTABLE,
+    MLN_MAP_OPTION_BEARING_LIMIT, MLN_MAP_OPTION_BOUNDS, MLN_MAP_OPTION_BOUNDS_ANIMATION,
+    MLN_MAP_OPTION_CAMERA_PROJECTION, MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND, MLN_MAP_OPTION_CONSTRAIN_MODE,
+    MLN_MAP_OPTION_FRUSTUM_OFFSET, MLN_MAP_OPTION_GLOBE_PAN_MODE, MLN_MAP_OPTION_LOD_ZOOM_SHIFT,
+    MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE, MLN_MAP_OPTION_MAX_PITCH, MLN_MAP_OPTION_MAX_ZOOM, MLN_MAP_OPTION_MIN_PITCH,
+    MLN_MAP_OPTION_MIN_ZOOM, MLN_MAP_OPTION_NORTH_ORIENTATION, MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA,
+    MLN_MAP_OPTION_UNBOUNDED, MLN_NORTH_ORIENTATION_DOWN, MLN_NORTH_ORIENTATION_LEFT, MLN_NORTH_ORIENTATION_RIGHT,
+    MLN_NORTH_ORIENTATION_UP, MLN_PITCH_LIMIT_KIND_CURVE, MLN_PITCH_LIMIT_KIND_FIXED, mln_animation_options,
+    mln_bearing_limit, mln_bearing_limit_data, mln_bearing_limit_locked_below, mln_camera, mln_camera_delta,
+    mln_camera_fit_area, mln_camera_fit_options, mln_camera_fit_update, mln_camera_options, mln_camera_query_result,
+    mln_camera_transition_end, mln_camera_transition_handler, mln_camera_update, mln_completion, mln_diagnostic,
+    mln_edge_insets, mln_free_camera_options, mln_lat_lng, mln_map, mln_map_options, mln_pitch_limit,
+    mln_pitch_limit_curve, mln_pitch_limit_data, mln_status, mln_unit_bezier,
 };
 use crate::map::{command, query};
 use crate::{buffer, geo, handles};
@@ -334,20 +339,11 @@ pub(crate) unsafe fn viewport_options(
 ) -> Result<ViewportOptions, Error> {
     // SAFETY: the caller's contract; each member is read only when its bit is
     // set.
-    let (
-        north_orientation,
-        constrain_mode,
-        frustum_offset,
-        center_clamped_to_ground,
-        globe_free_bearing,
-        camera_projection,
-    ) = unsafe {
+    let (north_orientation, frustum_offset, center_clamped_to_ground, camera_projection) = unsafe {
         (
             fields.read(MLN_MAP_OPTION_NORTH_ORIENTATION, &raw const (*options).north_orientation),
-            fields.read(MLN_MAP_OPTION_CONSTRAIN_MODE, &raw const (*options).constrain_mode),
             fields.read(MLN_MAP_OPTION_FRUSTUM_OFFSET, &raw const (*options).frustum_offset),
             fields.read(MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND, &raw const (*options).center_clamped_to_ground),
-            fields.read(MLN_MAP_OPTION_GLOBE_FREE_BEARING, &raw const (*options).globe_free_bearing),
             fields.read(MLN_MAP_OPTION_CAMERA_PROJECTION, &raw const (*options).camera_projection),
         )
     };
@@ -360,24 +356,9 @@ pub(crate) unsafe fn viewport_options(
         Some(MLN_NORTH_ORIENTATION_LEFT) => Some(NorthOrientation::Leftwards),
         Some(_) => return Err(invalid("north_orientation")),
     };
-    let constrain_mode = match constrain_mode {
-        None => None,
-        Some(MLN_CONSTRAIN_MODE_NONE) => Some(ConstrainMode::None),
-        Some(MLN_CONSTRAIN_MODE_HEIGHT_ONLY) => Some(ConstrainMode::HeightOnly),
-        Some(MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT) => Some(ConstrainMode::WidthAndHeight),
-        Some(MLN_CONSTRAIN_MODE_SCREEN) => Some(ConstrainMode::Screen),
-        Some(_) => return Err(invalid("constrain_mode")),
-    };
     let frustum_offset = frustum_offset.map(self::frustum_offset).transpose()?;
     let camera_projection = camera_projection.map(crate::view_converter::camera_projection).transpose()?;
-    Ok(ViewportOptions {
-        north_orientation,
-        constrain_mode,
-        frustum_offset,
-        center_clamped_to_ground,
-        globe_free_bearing,
-        camera_projection,
-    })
+    Ok(ViewportOptions { north_orientation, frustum_offset, center_clamped_to_ground, camera_projection })
 }
 
 /// The tile settings of a caller's map options.
@@ -409,6 +390,123 @@ pub(crate) unsafe fn tile_options(fields: Fields, options: *const mln_map_option
     Ok(TileOptions { prefetch_zoom_delta, lod_zoom_tolerance, lod_zoom_shift })
 }
 
+pub(crate) fn pitch_limit(limit: mln_pitch_limit) -> Result<PitchLimit, Error> {
+    match limit.kind {
+        MLN_PITCH_LIMIT_KIND_FIXED => {
+            // SAFETY: `kind` selects `fixed`.
+            let pitch = unsafe { limit.data.fixed };
+            if !pitch.is_finite() {
+                return Err(Error::invalid_argument("max_pitch must be finite"));
+            }
+            Ok(PitchLimit::Fixed(pitch))
+        }
+        MLN_PITCH_LIMIT_KIND_CURVE => {
+            // SAFETY: `kind` selects `curve`.
+            let curve_data = unsafe { limit.data.curve };
+            if ![curve_data.low_zoom, curve_data.high_zoom, curve_data.low_pitch, curve_data.high_pitch]
+                .iter()
+                .all(|v| v.is_finite())
+            {
+                return Err(Error::invalid_argument("max_pitch curve values must be finite"));
+            }
+            if curve_data.low_zoom >= curve_data.high_zoom {
+                return Err(Error::invalid_argument("max_pitch curve low_zoom must be less than high_zoom"));
+            }
+            if curve_data.low_pitch > curve_data.high_pitch {
+                return Err(Error::invalid_argument("max_pitch curve low_pitch must be at most high_pitch"));
+            }
+            let curve = abi::unit_bezier(curve_data.curve, "max_pitch.curve")?;
+            Ok(PitchLimit::Curve {
+                low_zoom: curve_data.low_zoom,
+                high_zoom: curve_data.high_zoom,
+                low_pitch: curve_data.low_pitch,
+                high_pitch: curve_data.high_pitch,
+                curve,
+            })
+        }
+        other => Err(Error::invalid_argument(format!("max_pitch kind {other} is invalid"))),
+    }
+}
+
+pub(crate) fn from_pitch_limit(limit: PitchLimit) -> mln_pitch_limit {
+    match limit {
+        PitchLimit::Fixed(pitch) => {
+            mln_pitch_limit { kind: MLN_PITCH_LIMIT_KIND_FIXED, data: mln_pitch_limit_data { fixed: pitch } }
+        }
+        PitchLimit::Curve { low_zoom, high_zoom, low_pitch, high_pitch, curve } => {
+            let [x1, y1, x2, y2] = curve.control_points();
+            mln_pitch_limit {
+                kind: MLN_PITCH_LIMIT_KIND_CURVE,
+                data: mln_pitch_limit_data {
+                    curve: mln_pitch_limit_curve {
+                        low_zoom,
+                        high_zoom,
+                        low_pitch,
+                        high_pitch,
+                        curve: mln_unit_bezier { x1, y1, x2, y2 },
+                    },
+                },
+            }
+        }
+    }
+}
+
+pub(crate) fn bearing_limit(limit: mln_bearing_limit) -> Result<BearingLimit, Error> {
+    match limit.kind {
+        MLN_BEARING_LIMIT_KIND_FREE => Ok(BearingLimit::Free),
+        MLN_BEARING_LIMIT_KIND_LOCKED => {
+            // SAFETY: `kind` selects `locked`.
+            let bearing = unsafe { limit.data.locked };
+            if !bearing.is_finite() {
+                return Err(Error::invalid_argument("bearing_limit must be finite"));
+            }
+            Ok(BearingLimit::Locked { bearing })
+        }
+        MLN_BEARING_LIMIT_KIND_LOCKED_BELOW => {
+            // SAFETY: `kind` selects `locked_below`.
+            let locked = unsafe { limit.data.locked_below };
+            if !locked.min_zoom.is_finite() || !locked.bearing.is_finite() {
+                return Err(Error::invalid_argument("bearing_limit values must be finite"));
+            }
+            Ok(BearingLimit::LockedBelow { min_zoom: locked.min_zoom, bearing: locked.bearing })
+        }
+        other => Err(Error::invalid_argument(format!("bearing_limit kind {other} is invalid"))),
+    }
+}
+
+pub(crate) fn from_bearing_limit(limit: BearingLimit) -> mln_bearing_limit {
+    match limit {
+        BearingLimit::Free => mln_bearing_limit {
+            kind: MLN_BEARING_LIMIT_KIND_FREE,
+            // SAFETY: zeros are a valid `mln_bearing_limit_data`.
+            data: unsafe { core::mem::zeroed() },
+        },
+        BearingLimit::Locked { bearing } => {
+            mln_bearing_limit { kind: MLN_BEARING_LIMIT_KIND_LOCKED, data: mln_bearing_limit_data { locked: bearing } }
+        }
+        BearingLimit::LockedBelow { min_zoom, bearing } => mln_bearing_limit {
+            kind: MLN_BEARING_LIMIT_KIND_LOCKED_BELOW,
+            data: mln_bearing_limit_data { locked_below: mln_bearing_limit_locked_below { min_zoom, bearing } },
+        },
+    }
+}
+
+pub(crate) fn from_constrain_mode(mode: ConstrainMode) -> u32 {
+    match mode {
+        ConstrainMode::None => MLN_CONSTRAIN_MODE_NONE,
+        ConstrainMode::HeightOnly => MLN_CONSTRAIN_MODE_HEIGHT_ONLY,
+        ConstrainMode::WidthAndHeight => MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT,
+        ConstrainMode::Screen => MLN_CONSTRAIN_MODE_SCREEN,
+    }
+}
+
+pub(crate) fn from_globe_pan_mode(mode: GlobePanMode) -> u32 {
+    match mode {
+        GlobePanMode::Turntable => MLN_GLOBE_PAN_MODE_TURNTABLE,
+        GlobePanMode::Trackball => MLN_GLOBE_PAN_MODE_TRACKBALL,
+    }
+}
+
 /// The limits on the camera of a caller's map options.
 ///
 /// # Safety
@@ -417,13 +515,17 @@ pub(crate) unsafe fn tile_options(fields: Fields, options: *const mln_map_option
 pub(crate) unsafe fn bound_options(fields: Fields, options: *const mln_map_options) -> Result<BoundOptions, Error> {
     // SAFETY: the caller's contract; each member is read only when its bit is
     // set.
-    let (bounds, min_zoom, max_zoom, min_pitch, max_pitch) = unsafe {
+    let (bounds, constrain_mode, min_zoom, max_zoom, min_pitch, max_pitch, bearing, globe_pan_mode, animation) = unsafe {
         (
             fields.read(MLN_MAP_OPTION_BOUNDS, &raw const (*options).bounds),
+            fields.read(MLN_MAP_OPTION_CONSTRAIN_MODE, &raw const (*options).constrain_mode),
             fields.read(MLN_MAP_OPTION_MIN_ZOOM, &raw const (*options).min_zoom),
             fields.read(MLN_MAP_OPTION_MAX_ZOOM, &raw const (*options).max_zoom),
             fields.read(MLN_MAP_OPTION_MIN_PITCH, &raw const (*options).min_pitch),
             fields.read(MLN_MAP_OPTION_MAX_PITCH, &raw const (*options).max_pitch),
+            fields.read(MLN_MAP_OPTION_BEARING_LIMIT, &raw const (*options).bearing_limit),
+            fields.read(MLN_MAP_OPTION_GLOBE_PAN_MODE, &raw const (*options).globe_pan_mode),
+            fields.read(MLN_MAP_OPTION_BOUNDS_ANIMATION, &raw const (*options).bounds_animation),
         )
     };
     let unbounded = fields.get(MLN_MAP_OPTION_UNBOUNDED, LatLngBounds::infinite());
@@ -433,20 +535,55 @@ pub(crate) unsafe fn bound_options(fields: Fields, options: *const mln_map_optio
         ));
     }
     let bounds = bounds.map(geo::lat_lng_bounds).transpose()?.or(unbounded);
-    if ![min_zoom, max_zoom, min_pitch, max_pitch].iter().all(|value| value.is_none_or(f64::is_finite)) {
+    let constrain_mode = match constrain_mode {
+        None => None,
+        Some(MLN_CONSTRAIN_MODE_NONE) => Some(ConstrainMode::None),
+        Some(MLN_CONSTRAIN_MODE_HEIGHT_ONLY) => Some(ConstrainMode::HeightOnly),
+        Some(MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT) => Some(ConstrainMode::WidthAndHeight),
+        Some(MLN_CONSTRAIN_MODE_SCREEN) => Some(ConstrainMode::Screen),
+        Some(_) => return Err(Error::invalid_argument("constrain_mode is invalid")),
+    };
+    let globe_pan_mode = match globe_pan_mode {
+        None => None,
+        Some(MLN_GLOBE_PAN_MODE_TURNTABLE) => Some(GlobePanMode::Turntable),
+        Some(MLN_GLOBE_PAN_MODE_TRACKBALL) => Some(GlobePanMode::Trackball),
+        Some(_) => return Err(Error::invalid_argument("globe_pan_mode is invalid")),
+    };
+    if ![min_zoom, max_zoom, min_pitch].iter().all(|value| value.is_none_or(f64::is_finite)) {
         return Err(Error::invalid_argument("bound numeric fields must be finite"));
     }
+    let max_pitch = max_pitch.map(pitch_limit).transpose()?;
+    let bearing = bearing.map(bearing_limit).transpose()?;
+    let animation = animation
+        .as_ref()
+        .map(|anim| {
+            if anim.end_handler.callback.is_some() || anim.end_handler.release_user_data.is_some() {
+                return Err(Error::invalid_argument("bounds_animation does not support end_handler"));
+            }
+            Animation::new(anim).map(|parsed| parsed.options)
+        })
+        .transpose()?;
     if let (Some(min), Some(max)) = (min_zoom, max_zoom)
         && min > max
     {
         return Err(Error::invalid_argument("min_zoom must be less than or equal to max_zoom"));
     }
     if let (Some(min), Some(max)) = (min_pitch, max_pitch)
-        && min > max
+        && min > max.max()
     {
         return Err(Error::invalid_argument("min_pitch must be less than or equal to max_pitch"));
     }
-    Ok(BoundOptions { bounds, max_zoom, min_zoom, max_pitch, min_pitch })
+    Ok(BoundOptions {
+        bounds,
+        constrain_mode,
+        max_zoom,
+        min_zoom,
+        max_pitch,
+        min_pitch,
+        bearing,
+        globe_pan_mode,
+        animation,
+    })
 }
 
 // MARK: - Camera commands

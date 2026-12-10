@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use mln_engine::camera::{
-    AnimationOptions, BoundOptions, CameraProjection, CameraUpdate, CameraUpdateMode, LogicalExtent, TileOptions,
-    ViewportOptions,
+    AnimationOptions, BearingLimit, BoundOptions, CameraProjection, CameraUpdate, CameraUpdateMode, LogicalExtent,
+    PitchLimit, TileOptions, ViewportOptions,
 };
 use mln_engine::exec::pool::Pool;
 use mln_engine::map::MapEvent;
@@ -195,11 +195,16 @@ impl EngineMap {
         watchdog::doing(Some("while attaching the map's render target"));
         map.set_target(MapTarget::Offscreen { size: config.size, device: Some(device.clone()) })
             .map_err(|e| format!("a render target: {}", e.message))?;
-        if config.max_pitch.is_some() || config.max_zoom.is_some() {
-            watchdog::doing(Some("while setting the map's bounds"));
-            let bounds = BoundOptions { max_pitch: config.max_pitch, max_zoom: config.max_zoom, ..Default::default() };
-            map.set_bounds(&bounds).map_err(|e| e.message)?;
-        }
+        // Style-spec render tests expect unconstrained bearing and a fixed
+        // pitch ceiling (60° unless the test overrides it).
+        watchdog::doing(Some("while setting the map's bounds"));
+        let bounds = BoundOptions {
+            max_pitch: Some(PitchLimit::Fixed(config.max_pitch.unwrap_or(60.0))),
+            bearing: Some(BearingLimit::Free),
+            max_zoom: config.max_zoom,
+            ..Default::default()
+        };
+        map.set_bounds(&bounds).map_err(|e| e.message)?;
         watchdog::doing(None);
         let clock = continuous.then(Instant::now);
         if let Some(clock) = clock {

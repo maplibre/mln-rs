@@ -21,8 +21,9 @@ use mln_style::image::StyleImage;
 
 pub use self::overlays::apply_tool_overlays;
 pub use self::schema::{
-    ActiveProbeSnapshot, CameraField, Control, ControlKind, ControlValue, HostState, LabSnapshot, LiveCamera, MapPopup,
-    PlaceItem, ProbeListItem, ProbeMeta, QueryHit, SegmentOption, SegmentStyle, TapEvent, ToolState, popup_from_hits,
+    ActiveProbeSnapshot, BearingLimitPreset, CameraField, Control, ControlKind, ControlValue, HostState, LabSnapshot,
+    LiveCamera, MapPopup, PitchLimitPreset, PlaceItem, ProbeListItem, ProbeMeta, QueryHit, SegmentOption, SegmentStyle,
+    TapEvent, ToolState, popup_from_hits,
 };
 
 /// Host-level side effects emitted by [`Lab`] methods.
@@ -40,8 +41,12 @@ pub enum LabEffect {
     FitBounds { bounds: LatLngBounds, padding: EdgeInsets, mode: CameraUpdateMode, duration_ms: Option<u64> },
     /// Override the map projection (`None` reverts to the style's own).
     SetProjection(Option<String>),
-    /// Toggle globe free bearing.
-    SetFreeBearing(bool),
+    /// Switch the demo's pitch limit preset.
+    SetPitchLimit(PitchLimitPreset),
+    /// Switch the demo's bearing limit preset.
+    SetBearingLimit(BearingLimitPreset),
+    /// Toggle globe trackball panning (`false` = turntable, `true` = trackball).
+    SetGlobeTrackball(bool),
     /// Toggle center-anchored zoom/rotation gestures (used while following a live puck).
     SetCenterAnchoredZoom(bool),
     /// Sync `OpeningHoursClock` across map + tile workers and invalidate `org.maplibre.is-open-now`.
@@ -245,10 +250,26 @@ impl Lab {
         self.active.and_then(|idx| self.probes.get(idx)).is_some_and(|p| p.needs_tick())
     }
 
-    /// Updates host-mirrored state (`free_bearing`).
-    pub fn set_free_bearing(&mut self, free_bearing: bool) {
-        if self.host.free_bearing != free_bearing {
-            self.host.free_bearing = free_bearing;
+    /// Updates host-mirrored camera-limit state (`pitch_limit`).
+    pub fn set_pitch_limit(&mut self, pitch_limit: PitchLimitPreset) {
+        if self.host.pitch_limit != pitch_limit {
+            self.host.pitch_limit = pitch_limit;
+            self.revision += 1;
+        }
+    }
+
+    /// Updates host-mirrored camera-limit state (`bearing_limit`).
+    pub fn set_bearing_limit(&mut self, bearing_limit: BearingLimitPreset) {
+        if self.host.bearing_limit != bearing_limit {
+            self.host.bearing_limit = bearing_limit;
+            self.revision += 1;
+        }
+    }
+
+    /// Updates host-mirrored camera-limit state (`globe_trackball`).
+    pub fn set_globe_trackball(&mut self, globe_trackball: bool) {
+        if self.host.globe_trackball != globe_trackball {
+            self.host.globe_trackball = globe_trackball;
             self.revision += 1;
         }
     }

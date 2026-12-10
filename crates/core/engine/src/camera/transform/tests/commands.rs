@@ -226,7 +226,7 @@ fn a_flight_and_an_anchor_tie_the_center_to_their_other_properties() {
 
 #[test]
 fn commands_on_padding_pitch_and_field_of_view_compose() {
-    let mut transform = sized(1000, 1000);
+    let mut transform = fixed_sized(1000, 1000);
     transform.jump_to(&CameraOptions { zoom: Some(8.0), ..Default::default() });
     let animation = AnimationOptions { easing: Some(LINEAR), ..AnimationOptions::new(Duration::from_secs(4)) };
     let start = start_clock(&mut transform);
@@ -550,7 +550,7 @@ fn camera_changes_report_whether_a_command_or_a_momentum_made_them() {
 #[test]
 fn an_update_with_a_phase_reports_a_gesture_and_begin_cancels_animations() {
     use CameraChangeSource::Gesture;
-    let mut transform = sized(1000, 1000);
+    let mut transform = fixed_sized(1000, 1000);
     let (animation, ended) = record_end();
     transform.ease_to(
         &CameraOptions { zoom: Some(6.0), ..Default::default() },

@@ -38,6 +38,12 @@ fn map_update(
     let mut settings = map.snapshot().tile;
     tile(&mut settings);
     map.set_tile_settings(&settings);
+    map.set_bounds(&crate::camera::BoundOptions {
+        max_pitch: Some(crate::camera::PitchLimit::Fixed(60.0)),
+        bearing: Some(crate::camera::BearingLimit::Free),
+        ..Default::default()
+    })
+    .unwrap();
     map.jump_to(camera);
     if mode != MapMode::Continuous {
         map.request_still_image().expect("a still image");

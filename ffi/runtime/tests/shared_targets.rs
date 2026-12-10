@@ -254,6 +254,11 @@ impl Fixture {
         };
         let (map, created) = runtime.create_map(options).unwrap();
         result_of(created).unwrap();
+        wait(map.set_bounds(&mln_engine::camera::BoundOptions {
+            max_pitch: Some(mln_runtime::PitchLimit::Fixed(60.0)),
+            bearing: Some(mln_runtime::BearingLimit::Free),
+            ..mln_engine::camera::BoundOptions::default()
+        }));
         wait(map.set_style_json(style));
         let target = RenderTarget::Offscreen { size: SIZE, device: None };
         let attached = map.attach_target(target, AttachOptions::default()).unwrap();

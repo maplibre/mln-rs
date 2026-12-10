@@ -503,7 +503,10 @@ static void a_view_converter_ignores_the_maps_constraints(void) {
   mln_map_options bounds = {.size = sizeof(mln_map_options)};
   bounds.fields = MLN_MAP_OPTION_MAX_ZOOM | MLN_MAP_OPTION_MAX_PITCH;
   bounds.max_zoom = 4.0;
-  bounds.max_pitch = 10.0;
+  bounds.max_pitch = (mln_pitch_limit){
+    .kind = MLN_PITCH_LIMIT_KIND_FIXED,
+    .data.fixed = 10.0,
+  };
   MLN_TEST_AWAIT_OK(
     mln_map_set_options(map, &bounds, &completion.descriptor, NULL)
   );
@@ -913,7 +916,8 @@ static void north_direction_and_bearing_for_heading_follow_camera(void) {
     .camera = {.size = sizeof(mln_camera_options)},
   };
   update.mode = MLN_CAMERA_UPDATE_MODE_JUMP;
-  update.camera.fields = MLN_CAMERA_OPTION_BEARING;
+  update.camera.fields = MLN_CAMERA_OPTION_BEARING | MLN_CAMERA_OPTION_ZOOM;
+  update.camera.zoom = 10.0;
   update.camera.bearing = 35.0;
   MLN_TEST_AWAIT_OK(
     mln_map_update_camera(map, &update, &completion.descriptor, NULL)

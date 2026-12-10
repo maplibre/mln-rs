@@ -240,7 +240,7 @@ fn an_anchored_ease_on_a_steep_slope_ends_at_rest() {
     let mut transform = Transform::new(ConstrainMode::HeightOnly);
     transform.resize(Size::new(512, 512)).unwrap();
     let mut limits = *transform.state().limits();
-    limits.max_pitch = 85f64.to_radians();
+    limits.max_pitch = crate::camera::PitchLimit::Fixed(85f64.to_radians());
     transform.set_limits(limits).unwrap();
     transform.set_terrain(Some(TerrainGround { elevation: Some(Arc::clone(&ground)), clamped: true }));
     let clock = crate::tests::hold_clock(&transform.frame_clock());
@@ -451,4 +451,46 @@ fn an_overshooting_ease_climbs_onto_the_ground_without_a_jump() {
     });
     assert_abs_diff_eq!(target, self::ground(&map).0, epsilon = 1e-6);
     assert!(largest < 60.0, "{largest} m in one frame");
+}
+
+/// Removing terrain restores the saved camera clamped against the current
+/// limits, so a bearing limit tightened while terrain held the camera north
+/// cannot be bypassed when terrain turns off.
+#[test]
+fn removing_terrain_clamps_restored_pose_against_current_limits() {
+    let run_loop = Queue::<()>::new();
+    let high = flat(Some(5_000.0), 5_000.0);
+    let mut map = pitchable(STYLE, &run_loop);
+    map.set_center_clamped_to_ground(false);
+    map.set_bounds(&crate::camera::BoundOptions {
+        max_pitch: Some(crate::camera::PitchLimit::Fixed(60.0)),
+        bearing: Some(crate::camera::BearingLimit::LockedBelow { min_zoom: 13.9, bearing: 0.0 }),
+        ..Default::default()
+    })
+    .unwrap();
+    // Start just above the 13.9 bearing-lock threshold at 45° bearing; a 5 km
+    // terrain surface raises the eye (lowering zoom below 13.9), which locks
+    // the visible camera north while caching the requested 45° pose.
+    map.jump_to(&CameraOptions {
+        center: Some(start()),
+        zoom: Some(14.0),
+        bearing: Some(45.0),
+        pitch: Some(60.0),
+        ..Default::default()
+    });
+    assert_abs_diff_eq!(map.snapshot().view.camera.bearing, 45.0, epsilon = 1e-6);
+    report(&mut map, ground_event(&high));
+    assert!(map.snapshot().view.camera.zoom < 13.9, "terrain eye-raising should lower zoom below 13.9");
+    assert_abs_diff_eq!(map.snapshot().view.camera.bearing, 0.0, epsilon = 1e-6);
+
+    // Tighten bearing to always north-up while terrain is active, then remove
+    // terrain so `Asked::restore` runs.
+    map.set_bounds(&crate::camera::BoundOptions {
+        bearing: Some(crate::camera::BearingLimit::NORTH_UP),
+        ..Default::default()
+    })
+    .unwrap();
+    map.edit_style(|style| style.set_root_property_json("terrain", "null")).unwrap();
+    map.process_events();
+    assert_abs_diff_eq!(map.snapshot().view.camera.bearing, 0.0, epsilon = 1e-6);
 }

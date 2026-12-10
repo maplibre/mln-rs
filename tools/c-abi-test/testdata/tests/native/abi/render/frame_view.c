@@ -127,9 +127,16 @@ static void apply(mln_map map, const view_row* row) {
   mln_map_options bounds = {.size = sizeof(mln_map_options)};
   bounds.fields =
     MLN_MAP_OPTION_MAX_ZOOM | MLN_MAP_OPTION_MAX_PITCH |
+    MLN_MAP_OPTION_BEARING_LIMIT |
     (row->world_copy ? MLN_MAP_OPTION_BOUNDS : MLN_MAP_OPTION_UNBOUNDED);
   bounds.max_zoom = 25.0;
-  bounds.max_pitch = 85.0;
+  bounds.max_pitch = (mln_pitch_limit){
+    .kind = MLN_PITCH_LIMIT_KIND_FIXED,
+    .data.fixed = 85.0,
+  };
+  bounds.bearing_limit = (mln_bearing_limit){
+    .kind = MLN_BEARING_LIMIT_KIND_FREE,
+  };
   bounds.bounds = (mln_lat_lng_bounds){
     .southwest = {.latitude = -80.0, .longitude = -900.0},
     .northeast = {.latitude = 80.0, .longitude = 900.0},

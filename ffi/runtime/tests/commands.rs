@@ -363,12 +363,12 @@ fn reads_see_the_commands_sent_before_them() {
     let runtime = runtime();
     let map = map(&runtime);
     let moved = map.update_camera(CameraUpdate {
-        camera: CameraOptions { zoom: Some(5.0), bearing: Some(30.0), ..Default::default() },
+        camera: CameraOptions { zoom: Some(6.0), bearing: Some(30.0), ..Default::default() },
         ..CameraUpdate::default()
     });
     drop(map.resize(extent(128, 64)).unwrap());
     let camera = wait(map.camera());
-    assert_eq!(5.0, camera.camera.zoom);
+    assert_eq!(6.0, camera.camera.zoom);
     assert_abs_diff_eq!(camera.camera.bearing, 30.0, epsilon = 1e-9);
     assert!(camera.generation >= wait(moved).generation);
     let size = wait(map.with_core(|core| core.transform_state().view().size()));

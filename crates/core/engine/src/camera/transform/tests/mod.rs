@@ -49,6 +49,14 @@ fn sized(width: u32, height: u32) -> Transform {
     transform
 }
 
+/// A transform of `width` by `height` pixels with fixed pitch and free bearing
+/// limits, for tests of orthogonal mechanics at low zoom.
+fn fixed_sized(width: u32, height: u32) -> Transform {
+    let mut transform = sized(width, height);
+    transform.set_limits(CameraLimits::fixed()).unwrap();
+    transform
+}
+
 fn ll(lat: f64, lon: f64) -> LatLng {
     LatLng::new(lat, lon).unwrap()
 }
@@ -121,7 +129,7 @@ fn square_globe(center: LatLng, zoom: f64) -> Transform {
 }
 
 fn globe_of(width: u32, height: u32, center: LatLng, zoom: f64, bearing: f64, pitch: f64) -> Transform {
-    let mut transform = sized(width, height);
+    let mut transform = fixed_sized(width, height);
     transform.set_projection(ViewProjection::vertical_perspective());
     transform.jump_to(&CameraOptions {
         center: Some(center),

@@ -226,7 +226,7 @@ fn keep_smallest_scale(smallest: &mut f64, candidate: Option<f64>) {
 
 /// The camera that fits `lat_lngs` on the globe: fit the flat world first,
 /// then scale the globe until every corner and edge midpoint of their
-/// bounds is inside the padded viewport, with no pitch.
+/// bounds is inside the padded viewport at `transform`'s pitch and bearing.
 /// Fails as `Map::camera_for_lat_lngs` does.
 fn camera_for_lat_lngs_on_globe(
     lat_lngs: &[LatLng],
@@ -243,17 +243,14 @@ fn camera_for_lat_lngs_on_globe(
         return Ok(fit);
     };
 
-    // Solve with the padding the returned camera is shown with.
-    let mut globe = Transform::from_state(transform.state().clone());
-    globe.jump_to(&CameraOptions {
-        center: Some(fit_center),
-        zoom: Some(fit_zoom),
+    // Solve with the padding and pitch the returned camera is shown with.
+    let mut state = transform.state().clone();
+    state.place_camera(crate::camera::CameraPlacement {
         padding: Some(*padding),
-        pitch: Some(0.0),
         roll: Some(0.0),
-        ..Default::default()
+        lat_lng_zoom: Some((fit_center, fit_zoom)),
+        ..crate::camera::CameraPlacement::default()
     });
-    let state = globe.state();
     let matrix = state.view().globe_view_projection_matrix();
     let size = state.view().size();
     let width = f64::from(size.width);
@@ -309,7 +306,7 @@ fn camera_for_lat_lngs_on_globe(
     }
     Ok(CameraOptions {
         zoom: Some(mln_style::math::clamp_f64(
-            f64::min(globe.view().zoom() + scale_zoom(smallest), max_zoom),
+            f64::min(state.view().zoom() + scale_zoom(smallest), max_zoom),
             state.min_zoom(),
             state.limits().max_zoom,
         )),

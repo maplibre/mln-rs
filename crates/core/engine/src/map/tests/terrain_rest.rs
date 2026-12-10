@@ -150,7 +150,7 @@ fn transform_over(ground: &Arc<dyn Elevation>, pitch: f64) -> (Transform, Instan
     let mut transform = Transform::new(ConstrainMode::HeightOnly);
     transform.resize(Size::new(512, 512)).unwrap();
     let mut limits = *transform.state().limits();
-    limits.max_pitch = 85f64.to_radians();
+    limits.max_pitch = crate::camera::PitchLimit::Fixed(85f64.to_radians());
     transform.set_limits(limits).unwrap();
     transform.set_terrain(Some(TerrainGround { elevation: Some(Arc::clone(ground)), clamped: true }));
     let clock = crate::tests::hold_clock(&transform.frame_clock());

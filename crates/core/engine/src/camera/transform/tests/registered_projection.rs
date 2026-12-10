@@ -260,7 +260,9 @@ fn the_view_stays_inside_a_polar_cap_in_screen_mode() {
     let mut transform = transform_in(mapping(crs::north_polar_stereographic("test:polar-screen")), 512, 512);
     let cap = LatLngBounds::hull(ll(60.0, -180.0), ll(90.0, 180.0));
     bounded(&mut transform, cap);
-    transform.set_constrain_mode(ConstrainMode::Screen);
+    let mut limits = *transform.state().limits();
+    limits.constrain_mode = ConstrainMode::Screen;
+    transform.set_limits(limits).unwrap();
     transform.ease_to(&camera(61.0, 0.0, 3.0), &AnimationOptions::default());
 
     // At 61 N the bottom of the view would reach past the cap's world box, so
@@ -299,6 +301,7 @@ fn location_at(transform: &Transform, position: glam::DVec3) -> (LatLng, f64) {
 #[test]
 fn a_free_camera_in_a_registered_projection_is_in_its_world_square() {
     let mut transform = transform_in(mapping(crs::polar_stereographic("test:polar")), 256, 256);
+    transform.set_limits(CameraLimits::fixed()).unwrap();
     transform.jump_to(&CameraOptions { bearing: Some(30.0), pitch: Some(40.0), ..CameraOptions::default() });
     let placed = crate::camera::FreeCameraOptions {
         position: Some(world_position(&transform, ll(75.0, 20.0), 600_000.0)),

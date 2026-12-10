@@ -24,9 +24,9 @@ use parking_lot::Mutex;
 
 use crate::camera::vertical_perspective_projection::TrackballHold;
 use crate::camera::{
-    AnimationOptions, CameraLimits, CameraOptions, CameraProjection, CenterAndBearing, ConstrainMode,
-    FreeCameraOptions, NorthOrientation, TransformState, TransitionEnd, VerticalPerspectiveProjection, View,
-    ViewProjection,
+    AnimationOptions, BearingLimit, CameraLimits, CameraOptions, CameraProjection, CenterAndBearing, ConstrainMode,
+    FreeCameraOptions, GlobePanMode, NorthOrientation, TransformState, TransitionEnd, VerticalPerspectiveProjection,
+    View, ViewProjection,
 };
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::log_target;
@@ -48,6 +48,17 @@ use crate::map::events::{CameraChange, CameraChangeSource, CameraParts};
 /// `Transform::set_frame_time`): longer than a frame at 10 fps, so any host
 /// that draws sets a fresh one first.
 pub(crate) const STALE_FRAME_TIME: Duration = Duration::from_millis(100);
+
+/// Apparent-zoom hysteresis above [`BearingLimit::LockedBelow::min_zoom`]
+/// before an interactive bearing lock unlocks, preventing lock/unlock flicker
+/// when pinching right around the threshold.
+pub(super) const BEARING_LOCK_HYSTERESIS: f64 = 0.25;
+
+/// Duration range of the smooth ease back to the locked bearing after an
+/// interactive zoom crosses below a bearing-lock threshold, scaled by angular
+/// distance so small turns settle gently and large turns don't whip around.
+const BEARING_LOCK_RETURN_MIN_DURATION: Duration = Duration::from_millis(500);
+const BEARING_LOCK_RETURN_MAX_DURATION: Duration = Duration::from_millis(900);
 
 /// `angle`, in radians, moved by whole turns to within half a turn of
 /// `anchor_angle`, so that interpolating between them turns the short way.
@@ -235,6 +246,9 @@ pub struct Transform {
     /// The camera at rest whose eye the terrain raised, while nothing else
     /// moved it ([`Self::follow_terrain`]).
     raised_at_rest: Option<terrain::RaisedAtRest>,
+    /// Whether interactive bearing is currently locked by [`BearingLimit`],
+    /// including hysteresis above [`BearingLimit::LockedBelow::min_zoom`].
+    bearing_locked: bool,
 }
 
 /// What a drag on the globe holds under the cursor, from the step that
@@ -267,6 +281,7 @@ impl Transform {
     }
 
     pub(crate) fn from_state(state: TransformState) -> Self {
+        let bearing_locked = state.is_bearing_locked_now();
         Transform {
             state,
             transitions: Vec::new(),
@@ -285,6 +300,7 @@ impl Transform {
             terrain: None,
             last_frame: None,
             raised_at_rest: None,
+            bearing_locked,
         }
     }
 
@@ -436,7 +452,7 @@ impl Transform {
         }
         if globe
             && let Some(duration) = fling_duration
-            && self.state.view().globe_free_bearing()
+            && self.is_globe_trackball()
         {
             // A fling with the bearing free turns the planet on about the axis
             // the drag turned it about, so it carries on over a pole instead
@@ -475,7 +491,12 @@ impl Transform {
                 bearing: Some(end.bearing),
                 ..Default::default()
             };
-            self.start_transition(&fields, animation, frame, None, duration, false);
+            self.start_transition(
+                &fields,
+                animation,
+                frame,
+                transition::TransitionSpec { duration, ..transition::TransitionSpec::default() },
+            );
             return Ok(());
         }
 
@@ -521,7 +542,7 @@ impl Transform {
             // The location is on the sphere at the height of the ground the
             // drag grabbed, or else at the center's altitude, as the planes
             // of a drag on Mercator are.
-            let free_bearing = self.state.view().globe_free_bearing();
+            let free_bearing = self.is_globe_trackball();
             let from = anchor.map(|anchor| ScreenCoordinate::new(anchor.x - offset.x, anchor.y - offset.y));
             let held = self.globe_drag_hold.take().filter(|held| {
                 from.is_some_and(|from| (held.cursor.x - from.x).hypot(held.cursor.y - from.y) < 1e-3)
@@ -695,8 +716,136 @@ impl Transform {
 
     /// Sets the limits the camera moves within (see
     /// [`TransformState::set_limits`]).
+    #[cfg(test)]
     pub(crate) fn set_limits(&mut self, limits: CameraLimits) -> Result<(), Error> {
-        self.state.set_limits(limits)
+        self.state.set_limits(limits)?;
+        self.sync_bearing_lock();
+        Ok(())
+    }
+
+    /// Validates and stores `limits` without jumping the camera immediately
+    /// (see [`TransformState::set_limits_deferred`]).
+    pub(crate) fn set_limits_deferred(&mut self, limits: CameraLimits) -> Result<(bool, bool), Error> {
+        let changed = self.state.set_limits_deferred(limits)?;
+        self.sync_bearing_lock();
+        Ok(changed)
+    }
+
+    /// Synchronizes the interactive bearing lock state with the current
+    /// apparent zoom and limits.
+    pub(crate) fn sync_bearing_lock(&mut self) {
+        self.bearing_locked = self.state.is_bearing_locked_now();
+    }
+
+    /// Resolves the target zoom of `camera` before limit clamping, including
+    /// the globe's latitude zoom adjustment when moving center without an
+    /// explicit zoom so apparent globe size stays constant.
+    #[must_use]
+    pub(super) fn resolve_target_zoom(&self, camera: &CameraOptions) -> f64 {
+        let mut zoom = camera.zoom.unwrap_or_else(|| self.view().zoom());
+        if camera.zoom.is_none()
+            && let Some(center) = camera.center
+            && self.view().is_globe()
+        {
+            zoom += VerticalPerspectiveProjection::zoom_adjustment(
+                self.view().center(WrapMode::Wrapped).latitude(),
+                center.latitude(),
+            );
+        }
+        zoom
+    }
+
+    /// Evaluates the hysteresis-aware bearing lock state for a delta or gesture
+    /// targeting `(zoom, latitude, globe)`.
+    #[must_use]
+    pub(super) fn bearing_locked_at(&self, zoom: f64, latitude: f64, globe: bool) -> bool {
+        match self.state.limits().bearing {
+            BearingLimit::Free => false,
+            BearingLimit::Locked { .. } => true,
+            BearingLimit::LockedBelow { min_zoom, .. } => {
+                let z = TransformState::apparent_zoom_for(zoom, latitude, globe);
+                if self.bearing_locked { z < min_zoom + BEARING_LOCK_HYSTERESIS } else { z < min_zoom }
+            }
+        }
+    }
+
+    /// Whether `zoom` renders on the globe, consulting the style's projection
+    /// resolver when available.
+    #[must_use]
+    pub(super) fn is_globe_at_zoom(&self, zoom: f64) -> bool {
+        match &self.projection_for_zoom {
+            Some(projection_for_zoom) => projection_for_zoom(zoom).globe_transition() > 0.0,
+            None => self.view().is_globe(),
+        }
+    }
+
+    /// Whether globe pan, fling, and anchored zoom use trackball rotation
+    /// (free 3D rotation over poles). Falls back to turntable while bearing
+    /// is locked.
+    #[must_use]
+    pub(super) fn is_globe_trackball(&self) -> bool {
+        self.state.limits().globe_pan_mode == GlobePanMode::Trackball && !self.bearing_locked
+    }
+
+    /// Updates interactive bearing lock hysteresis from the current apparent
+    /// zoom without starting any transition, returning the locked bearing in
+    /// degrees if currently locked.
+    pub(super) fn latch_bearing_lock(&mut self) -> Option<f64> {
+        match self.state.limits().bearing {
+            BearingLimit::Free => {
+                self.bearing_locked = false;
+                None
+            }
+            BearingLimit::Locked { bearing } => {
+                self.bearing_locked = true;
+                Some(bearing)
+            }
+            BearingLimit::LockedBelow { min_zoom, bearing } => {
+                let z = self.state.apparent_zoom();
+                if !self.bearing_locked && z < min_zoom {
+                    self.bearing_locked = true;
+                } else if self.bearing_locked && z >= min_zoom + BEARING_LOCK_HYSTERESIS {
+                    self.bearing_locked = false;
+                }
+                self.bearing_locked.then_some(bearing)
+            }
+        }
+    }
+
+    /// Updates interactive bearing lock hysteresis from the current apparent
+    /// zoom and, when locked, smoothly eases bearing back to the locked angle.
+    pub(super) fn update_bearing_lock(&mut self) {
+        self.update_bearing_lock_at(None);
+    }
+
+    /// Like [`Self::update_bearing_lock`], anchoring a newly started return
+    /// ease at `start` when provided (e.g. the frame timestamp in
+    /// `update_transitions`).
+    pub(super) fn update_bearing_lock_at(&mut self, start: Option<Instant>) {
+        let Some(target_bearing) = self.latch_bearing_lock() else {
+            self.cancel_bearing_return();
+            return;
+        };
+        let target_angle = mln_style::math::deg2rad(-target_bearing);
+        let delta = mln_style::math::wrap(self.view().angle() - target_angle, -PI, PI).abs();
+        if delta <= 1e-6 {
+            return;
+        }
+        // Keep an already-running return-to-locked-bearing ease instead of
+        // restarting its timer on every gesture step.
+        if self.is_easing_bearing_to(target_angle) {
+            return;
+        }
+        let fraction = (delta / PI).clamp(0.0, 1.0);
+        let min_ms = BEARING_LOCK_RETURN_MIN_DURATION.as_secs_f64() * 1000.0;
+        let max_ms = BEARING_LOCK_RETURN_MAX_DURATION.as_secs_f64() * 1000.0;
+        let duration = Duration::from_millis((min_ms + (max_ms - min_ms) * fraction).round() as u64);
+        let prev_silent = self.silent;
+        self.silent = true;
+        self.with_source(CameraChangeSource::Command, |transform| {
+            transform.ease_bearing_return(target_bearing, duration, start);
+        });
+        self.silent = prev_silent;
     }
 
     pub(crate) fn set_frustum_offset(&mut self, frustum_offset: &EdgeInsets) {
@@ -707,7 +856,25 @@ impl Transform {
 
     /// Sets what the view draws in (see [`TransformState::set_projection`]).
     pub(crate) fn set_projection(&mut self, projection: ViewProjection) {
-        self.state.set_projection(projection);
+        if self.is_settling_limits() {
+            self.state.set_projection_raw(projection);
+        } else {
+            self.state.set_projection(projection);
+        }
+    }
+
+    /// Installs `projection` right before `jump_to`, keeping pitch and bearing
+    /// intact until `jump_to` clamps orientation at the destination pose.
+    pub(crate) fn set_projection_for_jump(&mut self, projection: ViewProjection) {
+        let pitch = self.state.view().pitch();
+        let angle = self.state.view().angle();
+        self.set_projection(projection);
+        self.state.set_pitch(pitch);
+        self.state.set_angle(angle);
+    }
+
+    pub(crate) fn clamp_orientation_now(&mut self, enforce_bearing: bool) {
+        self.state.clamp_orientation_now(enforce_bearing);
     }
 
     /// The projection the style gives at a zoom, which constrains an
@@ -716,12 +883,11 @@ impl Transform {
         self.projection_for_zoom = projection_for_zoom;
     }
 
-    pub(crate) fn set_globe_free_bearing(&mut self, free_bearing: bool) {
-        self.state.set_globe_free_bearing(free_bearing);
-    }
-
-    pub(crate) fn is_globe_free_bearing(&self) -> bool {
-        self.state.view().globe_free_bearing()
+    #[cfg(test)]
+    pub(crate) fn set_globe_pan_mode(&mut self, mode: GlobePanMode) {
+        let mut limits = *self.state.limits();
+        limits.globe_pan_mode = mode;
+        let _ = self.set_limits(limits);
     }
 
     #[cfg(test)]
@@ -733,13 +899,6 @@ impl Transform {
 
     pub(crate) fn set_north_orientation(&mut self, orientation: NorthOrientation) {
         self.state.set_north_orientation(orientation);
-        self.state.constrain_position(self.state.view().scale());
-    }
-
-    // MARK: - Constrain mode
-
-    pub(crate) fn set_constrain_mode(&mut self, mode: ConstrainMode) {
-        self.state.set_constrain_mode(mode);
         self.state.constrain_position(self.state.view().scale());
     }
 
@@ -888,6 +1047,7 @@ impl Transform {
     pub(crate) fn set_free_camera_options(&mut self, options: &FreeCameraOptions) {
         self.cancel_transitions();
         self.state.set_free_camera_options(options);
+        self.sync_bearing_lock();
     }
 }
 

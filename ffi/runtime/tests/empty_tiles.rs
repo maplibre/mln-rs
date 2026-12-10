@@ -237,6 +237,10 @@ fn a_shared_ancestor_doesnt_paint_over_an_exhausted_sparse_region(#[case] raster
         Arc::new(full_tile())
     };
     let map = StillMap::still();
+    wait(map.map.set_bounds(&mln_engine::camera::BoundOptions {
+        max_pitch: Some(mln_runtime::PitchLimit::Fixed(60.0)),
+        ..mln_engine::camera::BoundOptions::default()
+    }));
     wait(map.map.set_tile_options(TileOptions { lod_zoom_tolerance: Some(0.0), ..TileOptions::default() }));
     serve(&map.runtime, move |resource| {
         let tile_data = resource.tile_data.as_ref().expect("tile data");

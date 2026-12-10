@@ -79,17 +79,22 @@ struct Asked {
     center: LatLng,
     zoom: f64,
     pitch: f64,
+    angle: f64,
 }
 
 impl Asked {
     fn of(view: &View) -> Asked {
-        Asked { center: view.center(WrapMode::Unwrapped), zoom: view.zoom(), pitch: view.pitch() }
+        Asked { center: view.center(WrapMode::Unwrapped), zoom: view.zoom(), pitch: view.pitch(), angle: view.angle() }
     }
 
-    /// Puts `state`'s center, zoom and pitch back to these.
+    /// Puts `state`'s center, zoom, pitch, and bearing back to these, clamped
+    /// to `state`'s current limits so limit changes made while raised are
+    /// honored.
     fn restore(self, state: &mut TransformState) {
         state.set_pitch(self.pitch);
+        state.set_angle(self.angle);
         state.set_lat_lng_zoom(&self.center, self.zoom);
+        state.clamp_to_limits();
     }
 }
 

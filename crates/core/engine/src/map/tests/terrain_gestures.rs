@@ -287,7 +287,11 @@ fn a_drag_over_terrain_across_the_horizon_stays_smooth_and_bounded() {
         let run_loop = Queue::<()>::new();
         let ridge = Ridge::drawn();
         let (mut map, _) = map_over(Some(&ridge), &run_loop);
-        map.set_bounds(&crate::camera::BoundOptions { max_pitch: Some(85.0), ..Default::default() }).unwrap();
+        map.set_bounds(&crate::camera::BoundOptions {
+            max_pitch: Some(crate::camera::PitchLimit::Fixed(85.0)),
+            ..Default::default()
+        })
+        .unwrap();
         map.jump_to(&CameraOptions {
             center: Some(start()),
             zoom: Some(12.0),
@@ -337,7 +341,11 @@ fn a_drag_on_the_globe_holds_the_grabbed_plateau() {
         });
         let plateau: Arc<dyn Elevation> = Arc::new(Plateau { y: world(&start()).y + 300.0 / meters(), height: 2000.0 });
         report(&mut map, ground_event(&plateau));
-        map.set_globe_free_bearing(free_bearing);
+        map.set_globe_pan_mode(if free_bearing {
+            crate::camera::GlobePanMode::Trackball
+        } else {
+            crate::camera::GlobePanMode::Turntable
+        });
         assert!(map.transform_state().view().is_globe());
 
         let mut pointer = DVec2::new(200.0, 460.0);
@@ -660,7 +668,11 @@ fn anchored_zoom_over_terrain_at_extreme_pitch_is_bounded_near_horizon() {
     let run_loop = Queue::<()>::new();
     let ground = slope();
     let (mut map, _) = map_over(Some(&ground), &run_loop);
-    map.set_bounds(&crate::camera::BoundOptions { max_pitch: Some(85.0), ..Default::default() }).unwrap();
+    map.set_bounds(&crate::camera::BoundOptions {
+        max_pitch: Some(crate::camera::PitchLimit::Fixed(85.0)),
+        ..Default::default()
+    })
+    .unwrap();
     map.jump_to(&CameraOptions { center: Some(start()), zoom: Some(12.0), pitch: Some(85.0), ..Default::default() });
     map.trigger_repaint();
 

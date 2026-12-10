@@ -75,7 +75,8 @@ fn momentum_pans_its_distance_on_screen() {
 fn momentum_pan_at_extreme_pitch_caps_vertical_speed() {
     let glide_world_px = |velocity: ScreenCoordinate| {
         let mut transform = sized(800, 600);
-        limit(&mut transform, |limits| limits.max_pitch = 85.0_f64.to_radians()).unwrap();
+        limit(&mut transform, |limits| limits.max_pitch = crate::camera::PitchLimit::Fixed(85.0_f64.to_radians()))
+            .unwrap();
         transform.jump_to(&CameraOptions {
             center: Some(ll(30.0, 20.0)),
             zoom: Some(12.0),
@@ -171,7 +172,7 @@ fn momentum_follows_an_eased_glide() {
 
 #[test]
 fn momentum_keeps_its_anchor_in_place() {
-    let mut transform = sized(1000, 1000);
+    let mut transform = fixed_sized(1000, 1000);
     transform.jump_to(&CameraOptions {
         center: Some(ll(10.0, 20.0)),
         zoom: Some(8.0),
@@ -256,7 +257,7 @@ fn momentum_parts_give_way_to_commands() {
 
 #[test]
 fn momentum_settles_on_targets() {
-    let mut transform = sized(1000, 1000);
+    let mut transform = fixed_sized(1000, 1000);
     transform.jump_to(&CameraOptions { bearing: Some(84.0), ..Default::default() });
     let rate = friction_rate(Duration::from_millis(140));
     // Moves (v - 1) / k = 4 degrees, then settles on the nearest of every 90.
@@ -341,7 +342,7 @@ fn momentum_pitches_a_padded_map_to_the_limit() {
     transform.start_momentum(&momentum, &AnimationOptions::default());
     transform.update_transitions(Some(start + Duration::from_secs(3)));
     assert!(!transform.in_transition());
-    assert_abs_diff_eq!(transform.view().pitch(), transform.state().limits().max_pitch, epsilon = 1e-12);
+    assert_abs_diff_eq!(transform.view().pitch(), transform.state().max_pitch_now(), epsilon = 1e-12);
 }
 
 // A release too slow to glide, or a decay that can't, plans no glide; one

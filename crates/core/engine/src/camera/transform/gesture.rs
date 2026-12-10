@@ -1,5 +1,7 @@
 //! Gestures: camera deltas and updates relative to where the camera is.
 
+use mln_style::geo::WrapMode;
+
 use super::{BEARING, CameraCommandId, PITCH, Transform, TransformEvent, ZOOM};
 use crate::camera::{
     AnimationOptions, CameraDelta, CameraError, CameraMomentum, CameraOptions, CameraUpdate, CameraUpdateMode,
@@ -172,20 +174,27 @@ impl Transform {
             }
             if eases {
                 let current = transform.camera_options(None);
-                let target = CameraOptions {
+                let mut target = CameraOptions {
                     zoom: delta.scale.map(|scale| current.zoom.unwrap_or(0.0) + scale.log2()),
                     bearing: delta.bearing.map(|bearing| current.bearing.unwrap_or(0.0) + bearing),
                     pitch: delta.pitch.map(|pitch| current.pitch.unwrap_or(0.0) + pitch),
                     anchor: delta.anchor,
                     ..CameraOptions::default()
                 };
+                if transform.is_bearing_locked_for(&target) {
+                    target.bearing = None;
+                }
                 transform.with_parts(ease, |transform| transform.ease_to(&target, &parts));
             }
         });
         self.silent = false;
+        self.latch_bearing_lock();
         match delta.momentum {
             Some(mut momentum) => {
                 self.gesture.mask_snaps(&mut momentum);
+                if self.bearing_locked {
+                    momentum.bearing = crate::camera::AnchoredMomentum::default();
+                }
                 // The gesture ends as its momentum starts, rather than in
                 // `gesture_phase_after`, so that a momentum with nothing to
                 // move, which ends at once, ends it too.
@@ -199,6 +208,7 @@ impl Transform {
             None => {}
         }
         self.gesture_phase_after(delta.phase, delta.momentum.is_some());
+        self.update_bearing_lock();
     }
 
     /// Moves the camera to absolute values, as a command or a gesture
@@ -207,31 +217,58 @@ impl Transform {
         self.command(|transform| transform.update_camera_now(update))
     }
 
+    /// Whether interactive bearing changes are locked at the pose `camera`
+    /// resolves to after bounds and zoom clamping.
+    fn is_bearing_locked_for(&self, camera: &CameraOptions) -> bool {
+        let mut preview = *camera;
+        let mut target_zoom = self.resolve_target_zoom(&preview);
+        self.state.constrain_camera_and_zoom_to_bounds(&mut preview, &mut target_zoom);
+        let mut target_center = preview.center.unwrap_or_else(|| self.view().center(WrapMode::Unwrapped));
+        if let Some(bounds) = self.state.limits().bounds {
+            target_center = bounds.constrain(&target_center);
+        }
+        let mut target_globe = self.is_globe_at_zoom(target_zoom);
+        target_zoom = mln_style::math::clamp_f64(
+            target_zoom,
+            self.state.min_zoom_at_latitude_with(target_center.latitude(), target_globe),
+            self.state.limits().max_zoom,
+        );
+        target_globe = self.is_globe_at_zoom(target_zoom);
+        self.bearing_locked_at(target_zoom, target_center.latitude(), target_globe)
+    }
+
     fn update_camera_now(&mut self, update: &CameraUpdate) {
         self.gesture_phase_before(update.phase);
+        let mut camera = update.camera;
         let mut parts = CameraParts::default();
         if update.phase != GesturePhase::None {
+            if self.is_bearing_locked_for(&camera) {
+                camera.bearing = None;
+            }
             // A gesture's update can repeat a field it doesn't change.
             let current = self.camera_options(None);
             let changes = |value: Option<f64>, now: Option<f64>| value.is_some() && value != now;
             parts = CameraParts {
-                pan: update.camera.center.is_some() && update.camera.center != current.center,
-                zoom: changes(update.camera.zoom, current.zoom),
-                bearing: changes(update.camera.bearing, current.bearing),
-                pitch: changes(update.camera.pitch, current.pitch),
+                pan: camera.center.is_some() && camera.center != current.center,
+                zoom: changes(camera.zoom, current.zoom),
+                bearing: changes(camera.bearing, current.bearing),
+                pitch: changes(camera.pitch, current.pitch),
             };
             self.gesture.change(parts);
         }
         self.with_source(gesture_source(update.phase), |transform| {
             transform.with_parts(parts, |transform| match update.mode {
                 CameraUpdateMode::Jump => {
-                    transform.ease(&update.camera, &AnimationOptions { duration: None, ..update.animation });
+                    transform.ease(&camera, &AnimationOptions { duration: None, ..update.animation });
                 }
-                CameraUpdateMode::Ease => transform.ease(&update.camera, &update.animation),
-                CameraUpdateMode::Fly => transform.fly(&update.camera, &update.animation, false),
+                CameraUpdateMode::Ease => transform.ease(&camera, &update.animation),
+                CameraUpdateMode::Fly => transform.fly(&camera, &update.animation, false),
             });
         });
         self.gesture_phase_after(update.phase, false);
+        if update.phase != GesturePhase::None {
+            self.update_bearing_lock();
+        }
     }
 
     /// `Begin` cancels the running commands, and `Begin` and `Update` mark

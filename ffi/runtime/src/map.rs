@@ -1604,7 +1604,8 @@ impl Map {
     }
 
     /// Sets the limits on the camera.
-    pub fn set_bounds(&self, bounds: BoundOptions) -> Result<Completion<Applied>, Error> {
+    pub fn set_bounds(&self, bounds: &BoundOptions) -> Result<Completion<Applied>, Error> {
+        let bounds = *bounds;
         self.command(move |map| map.set_bounds(&bounds))
     }
 
@@ -1648,8 +1649,7 @@ impl Map {
                 // when a resize has left the limits short of the lowest zoom.
                 let sets_viewport = settings.viewport != ViewportOptions::default();
                 let sets_bounds = settings.bounds != BoundOptions::default();
-                let sets_lowest_zoom =
-                    settings.viewport.north_orientation.is_some() || settings.viewport.constrain_mode.is_some();
+                let sets_lowest_zoom = settings.viewport.north_orientation.is_some();
                 if sets_bounds || sets_lowest_zoom {
                     map.check_bounds_with_viewport(&settings.viewport, &settings.bounds)?;
                 }

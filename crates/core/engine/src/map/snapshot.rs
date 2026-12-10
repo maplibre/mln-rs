@@ -6,7 +6,7 @@ use mln_style::HostTransitionSettings;
 use mln_style::crs::NorthDirection;
 use mln_style::geo::LatLngBounds;
 
-use crate::camera::{BoundOptions, FreeCameraOptions, MapView};
+use crate::camera::{BearingLimit, BoundOptions, ConstrainMode, FreeCameraOptions, GlobePanMode, MapView, PitchLimit};
 
 /// A map's state at one moment.
 #[derive(Clone, Debug, PartialEq)]
@@ -64,12 +64,18 @@ pub struct CameraBounds {
     /// The area that the camera's center stays within, or `None` when no area
     /// limits it.
     pub bounds: Option<LatLngBounds>,
+    /// How the map constrains the camera to the world or `bounds`.
+    pub constrain_mode: ConstrainMode,
     pub min_zoom: f64,
     pub max_zoom: f64,
     /// The lowest pitch, in degrees.
     pub min_pitch: f64,
-    /// The highest pitch, in degrees.
-    pub max_pitch: f64,
+    /// The highest pitch ceiling, in degrees (fixed or zoom-curved).
+    pub max_pitch: PitchLimit,
+    /// Bearing constraint, in degrees.
+    pub bearing: BearingLimit,
+    /// How pan, fling, and anchored zoom move the camera on a globe.
+    pub globe_pan_mode: GlobePanMode,
 }
 
 impl From<CameraBounds> for BoundOptions {
@@ -77,10 +83,14 @@ impl From<CameraBounds> for BoundOptions {
     fn from(bounds: CameraBounds) -> Self {
         BoundOptions {
             bounds: Some(bounds.bounds.unwrap_or_else(LatLngBounds::infinite)),
+            constrain_mode: Some(bounds.constrain_mode),
             min_zoom: Some(bounds.min_zoom),
             max_zoom: Some(bounds.max_zoom),
             min_pitch: Some(bounds.min_pitch),
             max_pitch: Some(bounds.max_pitch),
+            bearing: Some(bounds.bearing),
+            globe_pan_mode: Some(bounds.globe_pan_mode),
+            animation: None,
         }
     }
 }

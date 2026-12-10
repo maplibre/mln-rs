@@ -33,6 +33,20 @@ pub(super) type FrameFn = Box<dyn Fn(&TransformState, f64) -> CameraOptions>;
 /// 1, as a share of the path, where that isn't the eased progress itself.
 pub(super) type AlongFn = Box<dyn Fn(f64) -> f64>;
 
+/// How a transition interacts with camera limits on intermediate frames (`t < 1`).
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum LimitSettle {
+    /// Normal command or gesture: every limit applies on every frame.
+    #[default]
+    None,
+    /// Animated `set_bounds` tightening: takes exclusive ownership of active
+    /// transitions and eases from the previous pose into the tightened limits.
+    Limits,
+    /// Interactive bearing-lock return ease: relaxes only bearing while
+    /// coexisting with interactive zoom or momentum.
+    BearingReturn,
+}
+
 /// One camera command.
 pub(super) struct Transition {
     /// Remaining property ownership; replacement removes fields from this
@@ -40,6 +54,13 @@ pub(super) struct Transition {
     pub(super) fields: u16,
     /// Replacing any coupled field relinquishes all coupled fields together.
     coupled_fields: u16,
+    /// Fields claimed implicitly because a zoom change clamped pitch/bearing
+    /// or dipped pitch along a flight arc. Relinquished whenever `ZOOM` is
+    /// replaced so a later zoom command replaces the whole transition cleanly.
+    implicit_zoom_fields: u16,
+    /// Whether intermediate frames (`t < 1`) are settling into newly tightened
+    /// limits or an interactive bearing return.
+    pub(super) settle: LimitSettle,
     /// Properties classified as moving at command start; intersected with
     /// `fields` when reporting movement, so replaced properties no longer
     /// contribute. A momentum adds the fields its settling moves.
@@ -90,6 +111,8 @@ impl Transition {
         Transition {
             fields,
             coupled_fields: 0,
+            implicit_zoom_fields: 0,
+            settle: LimitSettle::None,
             moving_fields,
             start,
             duration,
@@ -271,7 +294,13 @@ impl ImmediateTarget {
 ///
 /// The angles no command changed stay as they are, so that converting
 /// them to degrees and back doesn't move them.
-fn place(state: &mut TransformState, current: &CameraOptions, camera: &mut CameraOptions) {
+fn place(
+    state: &mut TransformState,
+    current: &CameraOptions,
+    camera: &mut CameraOptions,
+    settling_limits: bool,
+    settling_bearing: bool,
+) {
     let padding = camera.padding.unwrap_or_default();
     let fov = camera.fov.filter(|_| camera.fov != current.fov).map(mln_style::math::deg2rad);
     let angle =
@@ -281,20 +310,31 @@ fn place(state: &mut TransformState, current: &CameraOptions, camera: &mut Camer
         Some(pitch) => mln_style::math::deg2rad(pitch),
         None => state.view().pitch(),
     };
-    let pitch = f64::min(state.limits().max_pitch, pitch);
     let center_altitude = camera.center_altitude.unwrap_or_default();
     let mut zoom = camera.zoom.unwrap_or_default();
-    state.constrain_camera_and_zoom_to_bounds(camera, &mut zoom);
+    if !settling_limits {
+        state.constrain_camera_and_zoom_to_bounds(camera, &mut zoom);
+    }
     let center = camera.center.unwrap_or_default();
-    state.place_camera(CameraPlacement {
+    let placement = CameraPlacement {
         padding: Some(padding),
         fov,
         angle,
         roll,
-        pitch: Some(pitch),
+        pitch: Some(if settling_limits {
+            mln_style::math::clamp_f64(pitch, crate::camera::constants::PITCH_MIN, crate::camera::constants::PITCH_MAX)
+        } else {
+            pitch
+        }),
         center_altitude: Some(center_altitude),
         lat_lng_zoom: Some((center, zoom)),
-    });
+    };
+    if settling_limits {
+        state.place_camera_settling(placement);
+    } else {
+        state.place_camera(placement);
+        state.clamp_orientation_now(!settling_bearing);
+    }
 }
 
 /// Where an anchored command leaves the center over `ground`, in `camera`,
@@ -319,7 +359,7 @@ fn anchored_end(
     let mut state = state.clone();
     let current = state.camera_options(None);
     let altitude = current.center_altitude;
-    place(&mut state, &current, &mut CameraOptions { center_altitude: altitude, ..*camera });
+    place(&mut state, &current, &mut CameraOptions { center_altitude: altitude, ..*camera }, false, false);
     if state.view().is_globe() || !sees_plane(state.view(), anchor, height) {
         return state.view().center(WrapMode::Wrapped);
     }
@@ -348,6 +388,18 @@ pub(super) struct JointEnd {
     command: CameraCommandId,
     remaining: u32,
     outcome: TransitionOutcome,
+}
+
+/// Parameters of a new camera transition beyond its target camera, animation
+/// options, and frame function.
+#[derive(Default)]
+pub(super) struct TransitionSpec {
+    pub(super) start: Option<Instant>,
+    pub(super) along: Option<AlongFn>,
+    pub(super) duration: Duration,
+    pub(super) flight: bool,
+    pub(super) implicit_zoom_fields: u16,
+    pub(super) settle: LimitSettle,
 }
 
 impl Transform {
@@ -462,7 +514,7 @@ impl Transform {
         match globe_zoom_around {
             Some((location, zoom_before)) if !same_zoom(self.state.view().zoom(), zoom_before) => {
                 let zoom_delta = self.state.view().zoom() - zoom_before;
-                let free_bearing = self.state.view().globe_free_bearing();
+                let free_bearing = self.is_globe_trackball();
                 VerticalPerspectiveProjection::zoom_around_point(
                     &mut self.state,
                     &anchor,
@@ -539,7 +591,6 @@ impl Transform {
                 Some((anchor, transition.anchor_lat_lng, transition.anchor_height, Some(index)))
             })
         });
-        let globe_zoom_around = anchored.and_then(|(a, ll, h, _)| self.globe_anchor_zoom_start(a, ll, h));
 
         let before_center = self.state.view().center(WrapMode::Unwrapped);
         let mut center = if fields & CENTER != 0 { target.center } else { before_center };
@@ -548,10 +599,7 @@ impl Transform {
         let fov = (fields & FOV != 0).then_some(target.fov);
         let angle = (fields & BEARING != 0).then_some(target.angle);
         let roll = (fields & ROLL != 0).then_some(target.roll);
-        let pitch = f64::min(
-            self.state.limits().max_pitch,
-            if fields & PITCH != 0 { target.pitch } else { self.state.view().pitch() },
-        );
+        let raw_pitch = if fields & PITCH != 0 { target.pitch } else { self.state.view().pitch() };
         let mut center_altitude = (fields & ALTITUDE != 0).then_some(target.center_altitude);
 
         let mut lands = false;
@@ -583,6 +631,14 @@ impl Transform {
             }
         }
 
+        // Sync the style's projection for this immediate step's zoom before
+        // enforcing bounds and pitch limits so globe/Mercator switches use the
+        // destination projection.
+        if let Some(projection_for_zoom) = &self.projection_for_zoom {
+            self.state.set_projection_raw(projection_for_zoom(zoom));
+        }
+        let globe_zoom_around = anchored.and_then(|(a, ll, h, _)| self.globe_anchor_zoom_start(a, ll, h));
+
         if self.state.constrain_mode() == ConstrainMode::Screen && self.state.limits().bounds.is_some() {
             let mut bounded = CameraOptions { center: Some(center), ..Default::default() };
             self.state.constrain_camera_and_zoom_to_bounds(&mut bounded, &mut zoom);
@@ -607,6 +663,8 @@ impl Transform {
             if let Some(anchored) = anchored {
                 self.apply_anchor(anchored, globe_zoom_around, before_center);
             }
+            let pitch =
+                mln_style::math::clamp_f64(raw_pitch, self.state.limits().min_pitch, self.state.max_pitch_now());
             let pivot_center = self.state.view().center(WrapMode::Unwrapped);
             let pivot_anchor = self.resolve_conditioned_anchor(raw, false, changes_bearing, changes_pitch);
             self.state.place_camera(CameraPlacement {
@@ -627,15 +685,17 @@ impl Transform {
                 fov,
                 angle,
                 roll,
-                pitch: Some(pitch),
+                pitch: Some(raw_pitch),
                 center_altitude,
                 lat_lng_zoom: Some((center, zoom)),
             });
+            self.state.clamp_orientation_now(self.source == CameraChangeSource::Command);
 
             if let Some(anchored) = anchored {
                 self.apply_anchor(anchored, globe_zoom_around, before_center);
             }
         }
+        self.state.clamp_orientation_now(self.source == CameraChangeSource::Command);
         if lands {
             self.stand_on_ground();
         }
@@ -664,10 +724,9 @@ impl Transform {
         camera: &CameraOptions,
         animation: &AnimationOptions,
         frame: FrameFn,
-        along: Option<AlongFn>,
-        duration: Duration,
-        flight: bool,
+        spec: TransitionSpec,
     ) {
+        let TransitionSpec { start, along, duration, flight, implicit_zoom_fields, settle } = spec;
         let mut fields = camera_fields(camera);
         if self.clamped() {
             fields &= !ALTITUDE;
@@ -698,10 +757,12 @@ impl Transform {
             | (if scaling { ZOOM } else { 0 })
             | (if rotating { BEARING } else { 0 });
 
-        let start = self.now();
+        let start = start.unwrap_or_else(|| self.now());
         let duration = if fields != 0 { duration } else { Duration::ZERO };
         let transition = Transition {
             coupled_fields,
+            implicit_zoom_fields,
+            settle: if duration > Duration::ZERO { settle } else { LimitSettle::None },
             along,
             anchor,
             anchor_lat_lng,
@@ -712,7 +773,18 @@ impl Transform {
         };
         let mode = transition.mode();
 
-        let finished = self.release_fields(fields);
+        let finished = if transition.settle == LimitSettle::Limits {
+            // An animated limit tightening takes exclusive ownership of the
+            // camera so stale concurrent transitions can't run outside the new
+            // limits alongside it.
+            let mut cancelled = std::mem::take(&mut self.transitions);
+            for active in &mut cancelled {
+                active.ended_by(TransitionOutcome::Cancelled);
+            }
+            cancelled
+        } else {
+            self.release_fields(fields)
+        };
         self.transitions.push(transition);
         self.update_movement_flags();
         self.finish_transitions(finished);
@@ -745,7 +817,30 @@ impl Transform {
             let k = transition.eased_progress(now);
             compose(&mut camera, &(transition.frame)(&self.state, k), transition.fields);
         }
+        let settling_limits =
+            active.iter().any(|transition| transition.settle == LimitSettle::Limits && !transition.has_run_out(now));
+        // When an interactive zoom crosses below a zoom-gated bearing lock,
+        // hold the current bearing through placement so `update_bearing_lock`
+        // starts the smooth return ease instead of snapping on the crossing
+        // frame.
+        let interactive_bearing_crossing = !self.bearing_locked
+            && matches!(self.state.limits().bearing, crate::camera::BearingLimit::LockedBelow { .. })
+            && active.iter().any(|transition| transition.source != CameraChangeSource::Command)
+            && !active
+                .iter()
+                .any(|transition| transition.source == CameraChangeSource::Command && transition.fields & BEARING != 0);
+        let settling_bearing = active.iter().any(|transition| {
+            transition.settle != LimitSettle::None && transition.fields & BEARING != 0 && !transition.has_run_out(now)
+        }) || interactive_bearing_crossing;
         let lands = self.ease_altitude(&mut camera, now);
+
+        // Sync the style's projection for this frame's zoom before clamping
+        // pitch and bearing so globe/Mercator switches enforce limits on the
+        // exact projection the frame will publish.
+        if let Some(projection_for_zoom) = &self.projection_for_zoom {
+            let frame_zoom = camera.zoom.unwrap_or_else(|| self.state.view().zoom());
+            self.state.set_projection_raw(projection_for_zoom(frame_zoom));
+        }
 
         // An active anchor also applies to immediate changes of other
         // properties.
@@ -758,9 +853,12 @@ impl Transform {
 
         // The altitude is set before the anchor holds its location, so that it
         // holds at the frame's altitude (see `place`).
-        place(&mut self.state, &current, &mut camera);
+        place(&mut self.state, &current, &mut camera, settling_limits, settling_bearing);
         if let Some(anchored) = anchored {
             self.apply_anchor(anchored, globe_zoom_around, current.center.unwrap_or_default());
+            if !settling_limits {
+                self.state.clamp_orientation_now(!settling_bearing);
+            }
         }
         if lands {
             self.stand_on_ground();
@@ -811,6 +909,11 @@ impl Transform {
     /// camera on the ground once nothing moves it ([`Self::come_to_rest`]),
     /// and last their ends and changes, which report that move too.
     pub(super) fn finish_transitions(&mut self, finished: Vec<Transition>) {
+        let interrupted_settle = finished.iter().any(|t| t.settle != LimitSettle::None && t.stopped.is_some());
+        if interrupted_settle && !self.transitions.iter().any(|t| t.settle != LimitSettle::None) {
+            self.state.clamp_to_limits();
+            self.sync_bearing_lock();
+        }
         for transition in &finished {
             self.end_gesture_momentum(transition.gesture);
         }
@@ -826,10 +929,50 @@ impl Transform {
         }
     }
 
+    /// Whether a limit-tightening animation (`BoundOptions::animation`) is
+    /// currently running.
+    #[must_use]
+    pub(super) fn is_settling_limits(&self) -> bool {
+        self.transitions.iter().any(|t| t.settle == LimitSettle::Limits)
+    }
+
     /// Whether any camera command is still animating.
     #[must_use]
     pub(crate) fn in_transition(&self) -> bool {
         !self.transitions.is_empty()
+    }
+
+    /// Whether a running non-momentum transition currently owns `BEARING` and
+    /// ends at `target_angle` (radians).
+    #[must_use]
+    pub(super) fn is_easing_bearing_to(&self, target_angle: f64) -> bool {
+        self.transitions.iter().any(|transition| {
+            transition.momentum.is_none()
+                && transition.fields & BEARING != 0
+                && (transition.frame)(&self.state, 1.0).bearing.is_some_and(|b| {
+                    mln_style::math::wrap(
+                        mln_style::math::deg2rad(-b) - target_angle,
+                        -std::f64::consts::PI,
+                        std::f64::consts::PI,
+                    )
+                    .abs()
+                        <= 1e-6
+                })
+        })
+    }
+
+    /// Cancels any in-progress interactive bearing-lock return ease when the
+    /// camera zooms back into the unlocked band.
+    pub(super) fn cancel_bearing_return(&mut self) {
+        let mut finished: Vec<_> =
+            self.transitions.extract_if(.., |t| t.settle == LimitSettle::BearingReturn).collect();
+        if !finished.is_empty() {
+            for transition in &mut finished {
+                transition.ended_by(TransitionOutcome::Cancelled);
+            }
+            self.update_movement_flags();
+            self.finish_transitions(finished);
+        }
     }
 
     /// The padding that the camera's running commands head for, or the
@@ -841,6 +984,30 @@ impl Transform {
             .find(|transition| transition.fields & PADDING != 0)
             .and_then(|transition| (transition.frame)(&self.state, 1.0).padding)
             .unwrap_or_else(|| self.state.view().padding())
+    }
+
+    /// The zoom that the camera's running commands head for, or the current
+    /// zoom.
+    #[must_use]
+    pub(super) fn end_zoom(&self) -> f64 {
+        self.transitions
+            .iter()
+            .rev()
+            .find(|transition| transition.fields & ZOOM != 0)
+            .and_then(|transition| (transition.frame)(&self.state, 1.0).zoom)
+            .unwrap_or_else(|| self.state.view().zoom())
+    }
+
+    /// The center that the camera's running commands head for, or the current
+    /// center.
+    #[must_use]
+    pub(super) fn end_center(&self) -> LatLng {
+        self.transitions
+            .iter()
+            .rev()
+            .find(|transition| transition.fields & CENTER != 0)
+            .and_then(|transition| (transition.frame)(&self.state, 1.0).center)
+            .unwrap_or_else(|| self.state.view().center(WrapMode::Unwrapped))
     }
 
     /// Whether a command that sets the center stops the running change of
@@ -860,6 +1027,7 @@ impl Transform {
             return;
         }
 
+        let ran_interactive = self.transitions.iter().any(|t| t.source != CameraChangeSource::Command);
         if self.transitions.iter().any(|t| t.momentum.is_none()) {
             self.apply_transitions(None, now);
         }
@@ -877,6 +1045,9 @@ impl Transform {
         }
 
         self.finish_transitions(finished);
+        if ran_interactive {
+            self.update_bearing_lock_at(now);
+        }
     }
 
     /// Takes `fields` from the running commands, and returns the ones left
@@ -889,6 +1060,9 @@ impl Transform {
             let coupled = active.coupled_fields & active.fields;
             if coupled & replaced != 0 {
                 replaced |= coupled;
+            }
+            if replaced & ZOOM != 0 {
+                replaced |= active.implicit_zoom_fields;
             }
             active.fields &= !replaced;
             if let Some(momentum) = &mut active.momentum {

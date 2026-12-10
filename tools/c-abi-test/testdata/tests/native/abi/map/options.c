@@ -81,7 +81,7 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
     const uint32_t field = viewport_rows[index].field;
     const uint32_t committed = field == MLN_MAP_OPTION_NORTH_ORIENTATION
                                  ? snapshot.view.viewport.north_orientation
-                                 : snapshot.view.viewport.constrain_mode;
+                                 : snapshot.bounds.constrain_mode;
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(
       viewport_rows[index].value, committed, label
     );
@@ -97,33 +97,40 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
     &viewport.frustum_offset, &snapshot.view.viewport.frustum_offset,
     sizeof(viewport.frustum_offset)
   );
-  // The clamp is on and the free bearing off by default, so the first pass
-  // flips each. Each changes only with its bit, and the frustum offset stays.
+  // Ground clamping is on and globe pan mode is turntable by default, so the
+  // first pass flips each. Each changes only with its bit, and the frustum
+  // offset stays.
   TEST_ASSERT_TRUE(snapshot.view.viewport.center_clamped_to_ground);
-  TEST_ASSERT_FALSE(snapshot.view.viewport.globe_free_bearing);
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_GLOBE_PAN_MODE_TURNTABLE, snapshot.bounds.globe_pan_mode
+  );
   for (size_t pass = 0; pass < 2; pass += 1) {
     const bool clamped = pass != 0;
+    const mln_globe_pan_mode next_mode =
+      pass == 0 ? MLN_GLOBE_PAN_MODE_TRACKBALL : MLN_GLOBE_PAN_MODE_TURNTABLE;
+    const mln_globe_pan_mode prev_mode =
+      pass == 0 ? MLN_GLOBE_PAN_MODE_TURNTABLE : MLN_GLOBE_PAN_MODE_TRACKBALL;
     mln_map_options flags = {
       .size = sizeof(mln_map_options),
       .fields = MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND,
       .center_clamped_to_ground = clamped,
-      .globe_free_bearing = true,
+      .globe_pan_mode = MLN_GLOBE_PAN_MODE_TRACKBALL,
     };
     COMMIT(
       "center clamped to ground",
       mln_map_set_options(map, &flags, &completion.descriptor, NULL)
     );
     TEST_ASSERT_EQUAL(clamped, snapshot.view.viewport.center_clamped_to_ground);
-    TEST_ASSERT_EQUAL(pass != 0, snapshot.view.viewport.globe_free_bearing);
+    TEST_ASSERT_EQUAL_UINT32(prev_mode, snapshot.bounds.globe_pan_mode);
     // The map draws Mercator, so the setting changes only the snapshot.
-    flags.fields = MLN_MAP_OPTION_GLOBE_FREE_BEARING;
+    flags.fields = MLN_MAP_OPTION_GLOBE_PAN_MODE;
     flags.center_clamped_to_ground = !clamped;
-    flags.globe_free_bearing = pass == 0;
+    flags.globe_pan_mode = next_mode;
     COMMIT(
-      "globe free bearing",
+      "globe pan mode",
       mln_map_set_options(map, &flags, &completion.descriptor, NULL)
     );
-    TEST_ASSERT_EQUAL(pass == 0, snapshot.view.viewport.globe_free_bearing);
+    TEST_ASSERT_EQUAL_UINT32(next_mode, snapshot.bounds.globe_pan_mode);
     TEST_ASSERT_EQUAL(clamped, snapshot.view.viewport.center_clamped_to_ground);
     TEST_ASSERT_FALSE(snapshot.globe_rendering);
     TEST_ASSERT_EQUAL_MEMORY(
@@ -184,6 +191,16 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
     };
   }
 
+  // Free-camera orientation rotates freely once bearing is unconstrained.
+  mln_map_options free_bearing = {
+    .size = sizeof(mln_map_options),
+    .fields = MLN_MAP_OPTION_BEARING_LIMIT,
+    .bearing_limit = {.kind = MLN_BEARING_LIMIT_KIND_FREE},
+  };
+  COMMIT(
+    "free bearing before orientation",
+    mln_map_set_options(map, &free_bearing, &completion.descriptor, NULL)
+  );
   // MapLibre renormalizes the altitude of a free-camera position, so only the
   // ground position round-trips. The orientation is a quarter turn about the
   // vertical axis.
@@ -219,19 +236,99 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
 
   mln_map_options bounds = {.size = sizeof(mln_map_options)};
   bounds.fields = MLN_MAP_OPTION_MIN_ZOOM | MLN_MAP_OPTION_MAX_ZOOM |
-                  MLN_MAP_OPTION_MIN_PITCH | MLN_MAP_OPTION_MAX_PITCH;
+                  MLN_MAP_OPTION_MIN_PITCH | MLN_MAP_OPTION_MAX_PITCH |
+                  MLN_MAP_OPTION_BEARING_LIMIT;
   bounds.min_zoom = 2.0;
   bounds.max_zoom = 15.0;
   bounds.min_pitch = 10.0;
-  bounds.max_pitch = 45.0;
+  bounds.max_pitch = (mln_pitch_limit){
+    .kind = MLN_PITCH_LIMIT_KIND_FIXED,
+    .data.fixed = 45.0,
+  };
+  bounds.bearing_limit = (mln_bearing_limit){
+    .kind = MLN_BEARING_LIMIT_KIND_LOCKED_BELOW,
+    .data.locked_below = {.min_zoom = 6.0, .bearing = 15.0},
+  };
   COMMIT(
-    "zoom and pitch limits",
+    "zoom, pitch, and bearing limits",
     mln_map_set_options(map, &bounds, &completion.descriptor, NULL)
   );
   TEST_ASSERT_EQUAL_DOUBLE(2.0, snapshot.bounds.min_zoom);
   TEST_ASSERT_EQUAL_DOUBLE(15.0, snapshot.bounds.max_zoom);
   TEST_ASSERT_DOUBLE_WITHIN(1e-9, 10.0, snapshot.bounds.min_pitch);
-  TEST_ASSERT_DOUBLE_WITHIN(1e-9, 45.0, snapshot.bounds.max_pitch);
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_PITCH_LIMIT_KIND_FIXED, snapshot.bounds.max_pitch.kind
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(1e-9, 45.0, snapshot.bounds.max_pitch.data.fixed);
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_BEARING_LIMIT_KIND_LOCKED_BELOW, snapshot.bounds.bearing.kind
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-9, 6.0, snapshot.bounds.bearing.data.locked_below.min_zoom
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-9, 15.0, snapshot.bounds.bearing.data.locked_below.bearing
+  );
+  bounds.fields = MLN_MAP_OPTION_MAX_PITCH | MLN_MAP_OPTION_BEARING_LIMIT;
+  bounds.max_pitch = (mln_pitch_limit){
+    .kind = MLN_PITCH_LIMIT_KIND_CURVE,
+    .data.curve =
+      {.low_zoom = 4.0,
+       .high_zoom = 14.0,
+       .low_pitch = 10.0,
+       .high_pitch = 55.0,
+       .curve = {0.25, 0.1, 0.25, 1.0}},
+  };
+  bounds.bearing_limit = (mln_bearing_limit){
+    .kind = MLN_BEARING_LIMIT_KIND_LOCKED,
+    .data.locked = 90.0,
+  };
+  COMMIT(
+    "curved pitch and locked bearing",
+    mln_map_set_options(map, &bounds, &completion.descriptor, NULL)
+  );
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_PITCH_LIMIT_KIND_CURVE, snapshot.bounds.max_pitch.kind
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-9, 4.0, snapshot.bounds.max_pitch.data.curve.low_zoom
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-9, 14.0, snapshot.bounds.max_pitch.data.curve.high_zoom
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-9, 10.0, snapshot.bounds.max_pitch.data.curve.low_pitch
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-9, 55.0, snapshot.bounds.max_pitch.data.curve.high_pitch
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-9, 0.25, snapshot.bounds.max_pitch.data.curve.curve.x1
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-9, 0.1, snapshot.bounds.max_pitch.data.curve.curve.y1
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-9, 0.25, snapshot.bounds.max_pitch.data.curve.curve.x2
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-9, 1.0, snapshot.bounds.max_pitch.data.curve.curve.y2
+  );
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_BEARING_LIMIT_KIND_LOCKED, snapshot.bounds.bearing.kind
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(1e-9, 90.0, snapshot.bounds.bearing.data.locked);
+  bounds.fields = MLN_MAP_OPTION_BEARING_LIMIT;
+  bounds.bearing_limit = (mln_bearing_limit){
+    .kind = MLN_BEARING_LIMIT_KIND_FREE,
+  };
+  COMMIT(
+    "free bearing",
+    mln_map_set_options(map, &bounds, &completion.descriptor, NULL)
+  );
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_BEARING_LIMIT_KIND_FREE, snapshot.bounds.bearing.kind
+  );
   bounds.fields = MLN_MAP_OPTION_BOUNDS;
   bounds.bounds = (mln_lat_lng_bounds){{-45.0, -120.0}, {45.0, 120.0}};
   COMMIT(
@@ -349,6 +446,70 @@ static void options_easing_past_the_unit_square(void* descriptor) {
   options->fields = MLN_MAP_OPTION_TRANSITION_EASING;
   options->transition_easing = (mln_unit_bezier){1.5, 0.0, 0.5, 1.0};
 }
+static void options_unknown_pitch_limit_kind(void* descriptor) {
+  mln_map_options* options = descriptor;
+  options->fields = MLN_MAP_OPTION_MAX_PITCH;
+  options->max_pitch.kind = MLN_PITCH_LIMIT_KIND_CURVE + 1;
+}
+static void options_inverted_pitch_curve_zooms(void* descriptor) {
+  mln_map_options* options = descriptor;
+  options->fields = MLN_MAP_OPTION_MAX_PITCH;
+  options->max_pitch = (mln_pitch_limit){
+    .kind = MLN_PITCH_LIMIT_KIND_CURVE,
+    .data.curve =
+      {.low_zoom = 10.0,
+       .high_zoom = 10.0,
+       .low_pitch = 0.0,
+       .high_pitch = 60.0,
+       .curve = {0.42, 0.0, 0.58, 1.0}},
+  };
+}
+static void options_inverted_pitch_curve_pitches(void* descriptor) {
+  mln_map_options* options = descriptor;
+  options->fields = MLN_MAP_OPTION_MAX_PITCH;
+  options->max_pitch = (mln_pitch_limit){
+    .kind = MLN_PITCH_LIMIT_KIND_CURVE,
+    .data.curve =
+      {.low_zoom = 3.0,
+       .high_zoom = 16.0,
+       .low_pitch = 45.0,
+       .high_pitch = 30.0,
+       .curve = {0.42, 0.0, 0.58, 1.0}},
+  };
+}
+static void options_unknown_bearing_limit_kind(void* descriptor) {
+  mln_map_options* options = descriptor;
+  options->fields = MLN_MAP_OPTION_BEARING_LIMIT;
+  options->bearing_limit.kind = MLN_BEARING_LIMIT_KIND_LOCKED_BELOW + 1;
+}
+static void options_nan_bearing_limit(void* descriptor) {
+  mln_map_options* options = descriptor;
+  options->fields = MLN_MAP_OPTION_BEARING_LIMIT;
+  options->bearing_limit = (mln_bearing_limit){
+    .kind = MLN_BEARING_LIMIT_KIND_LOCKED,
+    .data.locked = NAN,
+  };
+}
+static void options_unknown_globe_pan_mode(void* descriptor) {
+  mln_map_options* options = descriptor;
+  options->fields = MLN_MAP_OPTION_GLOBE_PAN_MODE;
+  options->globe_pan_mode = MLN_GLOBE_PAN_MODE_TRACKBALL + 1;
+}
+static void dummy_transition_end(
+  void* user_data, const mln_camera_transition_end* end
+) {
+  (void)user_data;
+  (void)end;
+}
+static void options_bounds_animation_with_end_handler(void* descriptor) {
+  mln_map_options* options = descriptor;
+  options->fields = MLN_MAP_OPTION_BOUNDS_ANIMATION;
+  options->bounds_animation = (mln_animation_options){
+    .fields = MLN_ANIMATION_OPTION_DURATION,
+    .duration_ms = 200.0,
+    .end_handler = {.callback = dummy_transition_end},
+  };
+}
 
 static const mln_test_validation_case options_cases[] = {
   {"undersized", options_undersized, MLN_STATUS_INVALID_ARGUMENT,
@@ -377,6 +538,21 @@ static const mln_test_validation_case options_cases[] = {
    "unknown bits"},
   {"easing past the unit square", options_easing_past_the_unit_square,
    MLN_STATUS_INVALID_ARGUMENT, "transition_easing"},
+  {"unknown pitch limit kind", options_unknown_pitch_limit_kind,
+   MLN_STATUS_INVALID_ARGUMENT, "max_pitch kind"},
+  {"inverted pitch curve zooms", options_inverted_pitch_curve_zooms,
+   MLN_STATUS_INVALID_ARGUMENT, "low_zoom must be less than high_zoom"},
+  {"inverted pitch curve pitches", options_inverted_pitch_curve_pitches,
+   MLN_STATUS_INVALID_ARGUMENT, "low_pitch must be at most high_pitch"},
+  {"unknown bearing limit kind", options_unknown_bearing_limit_kind,
+   MLN_STATUS_INVALID_ARGUMENT, "bearing_limit kind"},
+  {"NaN bearing limit", options_nan_bearing_limit, MLN_STATUS_INVALID_ARGUMENT,
+   "must be finite"},
+  {"unknown globe pan mode", options_unknown_globe_pan_mode,
+   MLN_STATUS_INVALID_ARGUMENT, "globe_pan_mode is invalid"},
+  {"bounds animation with end handler",
+   options_bounds_animation_with_end_handler, MLN_STATUS_INVALID_ARGUMENT,
+   "does not support end_handler"},
 };
 
 static void option_descriptors_reject_what_they_cannot_express(void) {
@@ -523,7 +699,7 @@ static void limits_are_checked_against_the_viewport_their_command_sets(void) {
     const mln_map_snapshot after = read_snapshot(map);
     TEST_ASSERT_EQUAL_DOUBLE_MESSAGE(1.0, after.bounds.max_zoom, label);
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(
-      rows[index].expected_mode, after.view.viewport.constrain_mode, label
+      rows[index].expected_mode, after.bounds.constrain_mode, label
     );
     const bool offset_applied =
       (rows[index].fields & MLN_MAP_OPTION_FRUSTUM_OFFSET) != 0;

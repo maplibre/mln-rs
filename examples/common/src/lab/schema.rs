@@ -29,11 +29,79 @@ impl Default for LiveCamera {
     }
 }
 
+/// Pitch-limit preset shown in the Camera popover.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PitchLimitPreset {
+    /// Zoom-curved ceiling (`0°` at orbital zoom rising smoothly to the demo's max pitch).
+    #[default]
+    Dynamic,
+    /// Constant ceiling up to the demo's max pitch at every zoom.
+    Fixed,
+    /// Flat top-down map (`0°` max pitch).
+    Flat,
+}
+
+impl PitchLimitPreset {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Dynamic => "dynamic",
+            Self::Fixed => "fixed",
+            Self::Flat => "flat",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "dynamic" => Some(Self::Dynamic),
+            "fixed" => Some(Self::Fixed),
+            "flat" => Some(Self::Flat),
+            _ => None,
+        }
+    }
+}
+
+/// Bearing-limit preset shown in the Camera popover.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BearingLimitPreset {
+    /// North-up below zoom 5.5, free above (`BearingLimit::DEFAULT`).
+    #[default]
+    Auto,
+    /// Free rotation at every zoom (`BearingLimit::Free`).
+    Free,
+    /// Always locked north-up (`BearingLimit::Locked { bearing: 0.0 }`).
+    Locked,
+}
+
+impl BearingLimitPreset {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Free => "free",
+            Self::Locked => "locked",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "auto" => Some(Self::Auto),
+            "free" => Some(Self::Free),
+            "locked" => Some(Self::Locked),
+            _ => None,
+        }
+    }
+}
+
 /// Host-owned state mirrored into [`super::Lab`] so controls stay in sync with
 /// user gestures and host toggles.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct HostState {
-    pub free_bearing: bool,
+    pub pitch_limit: PitchLimitPreset,
+    pub bearing_limit: BearingLimitPreset,
+    pub globe_trackball: bool,
     pub camera: LiveCamera,
 }
 
