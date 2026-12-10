@@ -12,10 +12,11 @@
 //! triangles that move with it alone. The core's rings run through two points
 //! on the edges of each rounded corner, just past where its arc can meet
 //! them, and through a concave corner itself. A convex corner fills between
-//! those points with an ear to the middle of its arc and fans from each point
-//! to its half of the arc; a concave corner fans from itself to its arc. As
-//! each corner's triangles move with one corner only, they stay whole at
-//! every distance, and so do the pieces that the globe subdivides them into.
+//! those points with an ear to the middle vertex of its arc and fans from
+//! each point to its half of the arc; a concave corner fans from itself to
+//! its arc. As each corner's triangles move with one corner only, they stay
+//! whole at every distance, and so do the pieces that the globe subdivides
+//! them into.
 
 use glam::DVec2;
 use mln_style::geometry::Point;
@@ -44,8 +45,12 @@ const ARC_OFFSET_SCALE: f64 = 16384.0;
 /// point on the edge, so that the two never round to the same point.
 const EDGE_MARGIN: f64 = 2.0;
 
-/// The most an arc turns between two of its vertices, in degrees.
-const ARC_STEP_DEGREES: f64 = 10.0;
+/// How far, in tile units, an arc's chords may stray from its circle; a
+/// corner whose arc would stray no further from it stays sharp. At a tile's
+/// own zoom a tile unit is 1/16 of a pixel, so this is at most 1/8 of a
+/// pixel before the next zoom's tile takes over (and larger only when a
+/// tile draws overscaled past its last zoom).
+const ARC_TOLERANCE: f64 = 1.0;
 
 /// Sine of the smallest turn, 5°, that a corner rounds: a ring that runs on
 /// almost straight, or turns back almost onto itself, keeps the corner sharp.
@@ -140,8 +145,7 @@ pub(crate) struct RoundedPolygon {
 /// The arc that rounds a corner, at a distance of one tile unit.
 struct Arc {
     /// Each vertex's offset from the corner, from the edge before it to the
-    /// edge after it: an even number of steps, so that one vertex is the
-    /// arc's middle.
+    /// edge after it.
     offsets: Vec<DVec2>,
     max_cut: f64,
     /// Whether the polygon's interior lies inside the angle at the corner:
@@ -156,8 +160,8 @@ struct Arc {
 /// A corner stays sharp where either of its edges lies on a line the tile
 /// was clipped at, since the neighbouring tile draws the rest of the feature
 /// and the two have to meet; where the ring turns by under 5° or turns back
-/// within 5° of itself; and where the rest of the polygon comes too close to
-/// round it. A corner rounds over at most half its shorter edge, and no
+/// within 5° of itself; where the rest of the polygon comes too close to
+/// round it; and where its arc would stay within [`ARC_TOLERANCE`] of it. A corner rounds over at most half its shorter edge, and no
 /// further than the triangle it cuts or adds stays clear of the polygon's
 /// other edges.
 #[must_use]
@@ -223,7 +227,7 @@ fn ring_arcs(points: &[DVec2], ring_index: usize, edges: &EdgeIndex<'_>) -> Vec<
             if max_cut < 1.0 {
                 return None;
             }
-            let offsets = arc_offsets(towards_previous, towards_next);
+            let offsets = arc_offsets(towards_previous, towards_next, max_cut)?;
             Some(Arc { offsets, max_cut, convex: turn.signum() == interior_turn })
         })
         .collect()
@@ -344,23 +348,32 @@ fn cone_distance(corner: DVec2, u: DVec2, v: DVec2, a: DVec2, b: DVec2) -> f64 {
 /// The offsets from a corner of the vertices of its arc at a distance of
 /// one, where `towards_previous` and `towards_next` are the unit vectors
 /// along its edges: a circle's arc that meets each edge one unit from the
-/// corner, tangent to it, in steps of at most [`ARC_STEP_DEGREES`].
-fn arc_offsets(towards_previous: DVec2, towards_next: DVec2) -> Vec<DVec2> {
+/// corner, tangent to it, in as few steps as keep the arc within
+/// [`ARC_TOLERANCE`] of the circle at a distance of `max_cut`. `None` if
+/// that arc would stay within the tolerance of the corner itself.
+fn arc_offsets(towards_previous: DVec2, towards_next: DVec2, max_cut: f64) -> Option<Vec<DVec2>> {
     let cos = towards_previous.dot(towards_next);
     // The centre lies on the bisector, 1 / cos(θ/2) from the corner.
     let bisector = (towards_previous + towards_next).normalize();
     let center = bisector / f64::midpoint(1.0, cos).sqrt();
     let (from, to) = (towards_previous - center, towards_next - center);
     let sweep = from.perp_dot(to).atan2(from.dot(to));
+    let radius = from.length() * max_cut;
+    // The arc's middle lies radius·(1 / cos(sweep/2) - 1) from the corner.
+    if radius * ((0.5 * sweep).cos().recip() - 1.0) <= ARC_TOLERANCE {
+        return None;
+    }
+    // A chord that turns by `step` strays radius·(1 - cos(step/2)) from
+    // the circle.
+    let step = if ARC_TOLERANCE < radius { 2.0 * (1.0 - ARC_TOLERANCE / radius).acos() } else { std::f64::consts::PI };
     // The epsilon keeps rounding error from adding a step at a multiple of
     // the step.
-    let steps = (sweep.abs() / ARC_STEP_DEGREES.to_radians() - 1e-6).ceil().max(2.0) as usize;
-    let steps = steps + steps % 2;
+    let steps = (sweep.abs() / step - 1e-6).ceil().max(1.0) as usize;
     let mut offsets: Vec<DVec2> =
         (0..=steps).map(|step| center + DVec2::from_angle(sweep * step as f64 / steps as f64).rotate(from)).collect();
     offsets[0] = towards_previous;
     offsets[steps] = towards_next;
-    offsets
+    Some(offsets)
 }
 
 /// Adds the ring `points`, with the `arcs` of its corners, to `rounded`,
@@ -454,6 +467,18 @@ mod tests {
         triangles.iter().map(|t| (at(t[1]) - at(t[0])).perp_dot(at(t[2]) - at(t[0])).abs()).sum()
     }
 
+    /// Twice the area that `polygon`'s outlines enclose at `cut` tile units
+    /// of distance: its outer ring's less its holes'.
+    fn outlined_area_at(polygon: &RoundedPolygon, cut: f64) -> f64 {
+        let ring_area = |outline: &[u32]| {
+            let at = |i: u32| polygon.vertices[i as usize].at(cut);
+            let n = outline.len();
+            (0..n).map(|k| at(outline[k]).perp_dot(at(outline[(k + 1) % n]))).sum::<f64>().abs()
+        };
+        let (outer, holes) = polygon.outlines.split_first().expect("an outer ring");
+        ring_area(outer) - holes.iter().map(|hole| ring_area(hole)).sum::<f64>()
+    }
+
     fn core_triangles(polygon: &RoundedPolygon) -> Vec<[u32; 3]> {
         let rings: Vec<Vec<Point<f64>>> = polygon
             .core
@@ -501,6 +526,44 @@ mod tests {
     }
 
     #[test]
+    fn an_arc_strays_from_its_circle_by_at_most_a_tile_unit() {
+        for (side, single_step) in [(12, true), (20, false), (200, false), (2000, false), (8000, false)] {
+            let square = ring(&[(0, 0), (side, 0), (side, side), (0, side)]);
+            let polygon = round_polygon(&[square]).expect("rounds");
+            // The first corner's arc, from the edge before it to the one
+            // after, at its largest: a quarter circle about (cut, cut).
+            let arc: Vec<&Moving> = polygon.vertices.iter().filter(|v| v.corner == Some(0)).collect();
+            if single_step {
+                assert_eq!(arc.len(), 2, "{side}: expected a single step");
+            }
+            let cut = arc[0].max_cut;
+            let center = DVec2::splat(cut);
+            for pair in arc.windows(2) {
+                let (a, b) = (pair[0].at_max(), pair[1].at_max());
+                assert!(((a - center).length() - cut).abs() < 1e-6, "{side}: {a} is off the circle");
+                let stray = cut - (a.midpoint(b) - center).length();
+                assert!(stray <= ARC_TOLERANCE + 1e-9, "{side}: a chord strays {stray}");
+            }
+            let triangles = triangles(&polygon);
+            let mesh = area_at(&polygon, &triangles, cut);
+            let outlined = outlined_area_at(&polygon, cut);
+            assert!((mesh - outlined).abs() < 1e-6 * outlined, "{side}: {mesh} vs {outlined}");
+        }
+        // A sharp corner (~11°) whose arc's radius is under ARC_TOLERANCE
+        // still rounds (its corner lies more than a unit from the arc) in a
+        // single step.
+        let spike = ring(&[(100, 100), (120, 104), (120, 100)]);
+        let polygon = round_polygon(&[spike]).expect("rounds");
+        let arc: Vec<&Moving> = polygon.vertices.iter().filter(|v| v.corner == Some(0)).collect();
+        assert_eq!(arc.len(), 2);
+        let cut = arc[0].max_cut;
+        let triangles = triangles(&polygon);
+        let mesh = area_at(&polygon, &triangles, cut);
+        let outlined = outlined_area_at(&polygon, cut);
+        assert!((mesh - outlined).abs() < 1e-6 * outlined, "spike: {mesh} vs {outlined}");
+    }
+
+    #[test]
     fn a_corner_rounds_only_as_far_as_the_rest_of_the_polygon_allows() {
         let square = ring(&[(100, 100), (1100, 100), (1100, 1100), (100, 1100)]);
         // A hole 20 units in from the square's first corner, and a slot
@@ -521,13 +584,13 @@ mod tests {
             let rounded = round_polygon(&polygon).expect("rounds");
             let triangles = triangles(&rounded);
             // With no distance the mesh covers the polygon once, and at any
-            // distance its triangles still don't overlap.
-            for cut in [0.0, 10.0, 30.0, 1000.0] {
+            // distance it covers what its outlines enclose once: its
+            // triangles don't overlap.
+            assert!((area_at(&rounded, &triangles, 0.0) - 2.0 * area).abs() < 1e-6, "{name}");
+            for cut in [10.0, 30.0, 1000.0] {
                 let mesh = area_at(&rounded, &triangles, cut);
-                assert!(
-                    mesh <= 2.0 * area + 1e-6 && (cut > 0.0 || mesh >= 2.0 * area - 1e-6),
-                    "{name} at {cut}: {mesh}"
-                );
+                let outlined = outlined_area_at(&rounded, cut);
+                assert!((mesh - outlined).abs() < 1e-6 * outlined, "{name} at {cut}: {mesh} vs {outlined}");
             }
         }
     }
@@ -593,6 +656,9 @@ mod tests {
             // its buffer.
             ("on the border", ring(&[(0, 0), (1000, 0), (1000, 1000), (0, 1000)]), 4),
             ("too short", ring(&[(100, 100), (105, 100), (105, 105), (100, 105)]), 0),
+            // Each corner could round 2 units along its edges, which strays
+            // under a unit from it.
+            ("within a unit of its arc", ring(&[(100, 100), (108, 100), (108, 108), (100, 108)]), 0),
             // The ring runs on almost straight at (500, 101).
             ("nearly straight", ring(&[(100, 100), (500, 101), (1000, 100), (1000, 1000), (100, 1000)]), 4),
         ];
