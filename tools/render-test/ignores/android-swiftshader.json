@@ -3,6 +3,7 @@
   "placement/terrain/symbol-height-anchor-absolute": "On Android's emulator (SwiftShader through ANGLE), which has no anisotropic filtering, terrain drapes' edges filter differently, past the test's allowance",
   "placement/terrain/symbol-height-anchor-ground": "On Android's emulator (SwiftShader through ANGLE), which has no anisotropic filtering, terrain drapes' edges filter differently, past the test's allowance",
   "placement/terrain/symbol-line": "On Android's emulator (SwiftShader through ANGLE), which has no anisotropic filtering, terrain drapes' edges filter differently, past the test's allowance",
+  "runtime/field-of-view/field-of-view-150": "On Android's emulator (SwiftShader through ANGLE), which has no anisotropic filtering, the pitched raster tiles' far texels blur past the test's allowance",
   "runtime/terrain/fog-sky-blend-globe": "On Android's emulator (SwiftShader through ANGLE), which has no anisotropic filtering, terrain drapes' edges filter differently, past the test's allowance",
   "static/projection/globe/terrain/atmosphere/ligth-position-viewport": "On Android's emulator (SwiftShader through ANGLE), which has no anisotropic filtering, terrain drapes' edges filter differently, past the test's allowance",
   "static/projection/globe/terrain/fill-planet-pitched": "On Android's emulator (SwiftShader through ANGLE), which has no anisotropic filtering, terrain drapes' edges filter differently, past the test's allowance",
