@@ -1,10 +1,10 @@
 /**
- * @file maplibre_native_c/projection.h
- * Convert between coordinates and screen points.
+ * @file maplibre_native_c/view_converter.h
+ * Convert between geographic coordinates and screen points for one map view.
  */
 
-#ifndef MAPLIBRE_NATIVE_C_PROJECTION_H
-#define MAPLIBRE_NATIVE_C_PROJECTION_H
+#ifndef MAPLIBRE_NATIVE_C_VIEW_CONVERTER_H
+#define MAPLIBRE_NATIVE_C_VIEW_CONVERTER_H
 
 #ifndef __cplusplus
 #include <stdbool.h>
@@ -20,75 +20,60 @@
 extern "C" {
 #endif
 
-/** A 2D point in a coordinate reference system's planar coordinates. */
-typedef struct mln_crs_point {
-  double x;
-  double y;
-} mln_crs_point;
-
 /**
- * An axis-aligned rectangle in CRS coordinates (`min.x < max.x`,
- * `min.y < max.y`, with `y` growing north/up).
- */
-typedef struct mln_crs_bounds {
-  mln_crs_point min;
-  mln_crs_point max;
-} mln_crs_bounds;
-
-/**
- * Creates a projection that converts coordinates as a map does, for one view
- * of it.
+ * Creates a converter between coordinates and screen points for one view of
+ * `map`.
  *
- * `view` is the view to convert for, such as a frame result's, or null for the
- * map's current view. A view records only a built-in projection, so while the
- * map draws in a registered projection, the projection converts in that one
- * instead of in `view->projection`. Over terrain, coordinates convert on the
- * ground that the map drew. The projection doesn't follow the map, so create a
- * new one after the map's view or terrain changes.
+ * `view` is the view to convert for, such as a frame result's or snapshot's,
+ * or null for the map's current view. Any projection named in
+ * `view->projection` is resolved against `map`'s registry. Over terrain,
+ * coordinates convert on the ground that the map drew when `view` shares its
+ * coordinate system. The converter doesn't follow the map, so create a new
+ * one after the map's view or terrain changes.
  *
  * Returns:
  * - MLN_STATUS_INVALID_STATE until mln_runtime_create_map() completes with
  *   MLN_STATUS_OK.
  */
 MLN_BINDING("execution=snapshot")
-MLN_API mln_status mln_map_projection_create(
+MLN_API mln_status mln_view_converter_create(
   mln_map map, const mln_map_view* view MLN_BINDING("nullable=true"),
-  mln_map_projection* out_projection MLN_BINDING("direction=out"),
+  mln_view_converter* out_converter MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
-/** A projection's camera, as mln_map_projection_get_camera() reports it. */
-typedef struct mln_map_projection_camera_result {
+/** A converter's camera, as mln_view_converter_get_camera() reports it. */
+typedef struct mln_view_converter_camera_result {
   uint32_t size;
   mln_camera camera;
-} mln_map_projection_camera_result;
+} mln_view_converter_camera_result;
 
-/** Reads the projection's camera. */
-MLN_API mln_status mln_map_projection_get_camera(
-  mln_map_projection projection,
-  mln_map_projection_camera_result* out_result MLN_BINDING("direction=out"),
+/** Reads the converter's camera. */
+MLN_API mln_status mln_view_converter_get_camera(
+  mln_view_converter converter,
+  mln_view_converter_camera_result* out_result MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /**
- * Moves the projection's camera, without changing the map.
+ * Moves the converter's camera, without changing the map.
  *
- * Camera fields that `camera` doesn't set keep their values. The style
+ * Camera fields that `camera` doesn't set keep their values. The map
  * projection stays as the view had it, even at another zoom.
  */
-MLN_API mln_status mln_map_projection_set_camera(
-  mln_map_projection projection, const mln_camera_options* camera,
+MLN_API mln_status mln_view_converter_set_camera(
+  mln_view_converter converter, const mln_camera_options* camera,
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /**
  * Reports whether the globe hides a coordinate from the camera.
  *
- * Mercator hides nothing, so this reports false unless the view's style
- * projection draws a globe.
+ * Planar projections hide nothing, so this reports false unless the view's
+ * map projection draws a globe.
  */
-MLN_API mln_status mln_map_projection_is_location_occluded(
-  mln_map_projection projection, mln_lat_lng coordinate,
+MLN_API mln_status mln_view_converter_is_location_occluded(
+  mln_view_converter converter, mln_lat_lng coordinate,
   bool* out_occluded MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
@@ -98,13 +83,13 @@ MLN_API mln_status mln_map_projection_is_location_occluded(
  *
  * Each point is in the copy of the world nearest the camera's center. On a
  * globe, a coordinate on the far side also gets a point;
- * mln_map_projection_is_location_occluded() says whether the globe hides it.
+ * mln_view_converter_is_location_occluded() says whether the globe hides it.
  *
  * Lifetimes:
  * `out_points` must have room for `coordinate_count` points.
  */
-MLN_API mln_status mln_map_projection_pixels_for_lat_lngs(
-  mln_map_projection projection,
+MLN_API mln_status mln_view_converter_pixels_for_lat_lngs(
+  mln_view_converter converter,
   const mln_lat_lng* coordinates MLN_BINDING("length=coordinate_count"),
   size_t coordinate_count,
   mln_screen_point* out_points
@@ -122,8 +107,8 @@ MLN_API mln_status mln_map_projection_pixels_for_lat_lngs(
  * Lifetimes:
  * `out_coordinates` must have room for `point_count` coordinates.
  */
-MLN_API mln_status mln_map_projection_lat_lngs_for_pixels(
-  mln_map_projection projection,
+MLN_API mln_status mln_view_converter_lat_lngs_for_pixels(
+  mln_view_converter converter,
   const mln_screen_point* points MLN_BINDING("length=point_count"),
   size_t point_count, bool wrapped,
   mln_lat_lng* out_coordinates MLN_BINDING("direction=out;length=point_count"),
@@ -131,7 +116,7 @@ MLN_API mln_status mln_map_projection_lat_lngs_for_pixels(
 ) MLN_NOEXCEPT;
 
 /** The height of the ground at a coordinate. */
-typedef struct mln_map_projection_terrain_elevation_result {
+typedef struct mln_view_converter_terrain_elevation_result {
   uint32_t size;
   /** Whether the map drew terrain at the coordinate. */
   bool has_elevation;
@@ -140,26 +125,26 @@ typedef struct mln_map_projection_terrain_elevation_result {
    * `has_elevation`.
    */
   double elevation_meters;
-} mln_map_projection_terrain_elevation_result;
+} mln_view_converter_terrain_elevation_result;
 
 /** Reads the height of the terrain that the map drew at a coordinate. */
-MLN_API mln_status mln_map_projection_get_terrain_elevation(
-  mln_map_projection projection, mln_lat_lng coordinate,
-  mln_map_projection_terrain_elevation_result* out_result
+MLN_API mln_status mln_view_converter_get_terrain_elevation(
+  mln_view_converter converter, mln_lat_lng coordinate,
+  mln_view_converter_terrain_elevation_result* out_result
     MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /**
  * Reads how many meters a screen pixel covers at a coordinate, at the
- * projection's zoom.
+ * converter's zoom.
  *
  * The result ignores the camera's pitch. In a registered projection, where a
  * pixel can cover more meters in one direction than in another, it is the
  * meters that a pixel covers from left to right on the screen.
  */
-MLN_API mln_status mln_map_projection_get_meters_per_pixel(
-  mln_map_projection projection, mln_lat_lng coordinate,
+MLN_API mln_status mln_view_converter_get_meters_per_pixel(
+  mln_view_converter converter, mln_lat_lng coordinate,
   double* out_meters_per_pixel MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
@@ -168,4 +153,4 @@ MLN_API mln_status mln_map_projection_get_meters_per_pixel(
 }
 #endif
 
-#endif  // MAPLIBRE_NATIVE_C_PROJECTION_H
+#endif  // MAPLIBRE_NATIVE_C_VIEW_CONVERTER_H

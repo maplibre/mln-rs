@@ -415,7 +415,7 @@ impl DynamicLayerInstance for PluginLayerInstance {
             self.warn_unsupported_lend();
             return;
         }
-        let Lent { raw, frame, projection: frame_projection, layer_depth, after_gpu } = lent;
+        let Lent { raw, frame, transform, layer_depth, after_gpu } = lent;
         let mut web_objects = native::WebObjectGuard::default();
         let stage = match at {
             LendAt::BeforePasses => {
@@ -435,10 +435,10 @@ impl DynamicLayerInstance for PluginLayerInstance {
         };
         let view = frame.view().map_view(f64::from(frame.pixel_ratio()));
         let projection_matrix = [
-            frame_projection.matrix.col(0).to_array(),
-            frame_projection.matrix.col(1).to_array(),
-            frame_projection.matrix.col(2).to_array(),
-            frame_projection.matrix.col(3).to_array(),
+            transform.matrix.col(0).to_array(),
+            transform.matrix.col(1).to_array(),
+            transform.matrix.col(2).to_array(),
+            transform.matrix.col(3).to_array(),
         ];
         let lend_frame = LendFramePod {
             center_latitude: view.camera.center.latitude(),
@@ -447,13 +447,13 @@ impl DynamicLayerInstance for PluginLayerInstance {
             bearing_deg: view.camera.bearing,
             pitch_deg: view.camera.pitch,
             projection_matrix,
-            near_distance: frame_projection.near_distance,
-            far_distance: frame_projection.far_distance,
-            far_depth: frame_projection.far_depth,
+            near_distance: transform.near_distance,
+            far_distance: transform.far_distance,
+            far_depth: transform.far_depth,
             width: frame.size().width,
             height: frame.size().height,
-            clip_depth_zero_to_one: matches!(frame_projection.clip_depth_range, ClipDepthRange::ZeroToOne),
-            globe: frame_projection.globe,
+            clip_depth_zero_to_one: matches!(transform.clip_depth_range, ClipDepthRange::ZeroToOne),
+            globe: transform.globe,
         };
         let scope = CallScope::enter();
         let after_gpu_handle = scope.register(BorrowedEntry::AfterGpu(core::ptr::from_ref(after_gpu)));

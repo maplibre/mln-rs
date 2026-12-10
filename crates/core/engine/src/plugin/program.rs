@@ -19,7 +19,7 @@ use mln_gfx::shaders::source::{
 use mln_plugin::backend::ProgramHandle;
 use mln_plugin::{
     AttributeDesc, AttributeFormat, BlockDesc, BlockMemberType, BufferKind as PluginBufferKind, Error, GlslPrecision,
-    Program as PluginProgram, ProgramDesc, ProjectionMode, Result, ShaderStages, TextureRead as PluginTextureRead,
+    Program as PluginProgram, ProgramDesc, ProjectionUniforms, Result, ShaderStages, TextureRead as PluginTextureRead,
     Variants as PluginVariants,
 };
 use mln_style::hash::{HashMap, HashSet};
@@ -127,11 +127,11 @@ fn to_stages(stages: ShaderStages) -> Stages {
     }
 }
 
-fn to_projection(mode: ProjectionMode) -> Projection {
+fn to_projection(mode: ProjectionUniforms) -> Projection {
     match mode {
-        ProjectionMode::None => Projection::None,
-        ProjectionMode::PerDraw => Projection::PerDraw,
-        ProjectionMode::Own => Projection::Own,
+        ProjectionUniforms::None => Projection::None,
+        ProjectionUniforms::PerDraw => Projection::PerDraw,
+        ProjectionUniforms::Own => Projection::Own,
     }
 }
 

@@ -103,6 +103,7 @@ pub mod unitbezier;
 pub mod wire;
 
 pub use layer::{Layer, LayerList, LayerTypeInfo};
+pub use projection::{MapProjection, ProjectionSurface};
 pub use property::evaluation::{CrossfadeParameters, PropertyEvaluationParameters};
 pub use property::transition::{GlobalStateChange, HostTransitionSettings, PropertyTransition, TransitionParameters};
 pub use property::value::{PropertyValue, StyleValue};

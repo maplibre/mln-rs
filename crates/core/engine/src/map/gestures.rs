@@ -26,11 +26,11 @@ impl GestureCamera for Map {
     }
 
     fn lat_lng_for_pixel(&self, pixel: ScreenCoordinate) -> Option<LatLng> {
-        self.projection().lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).ok()
+        self.view_converter().lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).ok()
     }
 
     fn camera_for_box(&self, a: ScreenCoordinate, b: ScreenCoordinate) -> Option<(LatLng, f64)> {
-        self.projection().camera_for_box(a, b)
+        self.view_converter().camera_for_box(a, b)
     }
 
     fn apply_camera_delta(&mut self, delta: &CameraDelta) {

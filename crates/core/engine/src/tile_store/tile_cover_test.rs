@@ -1,11 +1,10 @@
 use approx::assert_abs_diff_eq;
 use geo_types::{MultiLineString, MultiPoint, MultiPolygon};
 use mln_style::size::Size;
-use mln_style::types::ProjectionDefinition;
 
 use super::*;
 use crate::camera::transform::Transform;
-use crate::camera::{CameraLimits, CameraOptions, ConstrainMode, TileCoordinate};
+use crate::camera::{CameraLimits, CameraOptions, ConstrainMode, TileCoordinate, ViewProjection};
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 
 const ZOOM_RANGE: Range<u8> = Range::new(0, 14);
@@ -54,7 +53,7 @@ fn transform(width: u32, height: u32) -> Transform {
 /// A globe view `size` pixels square, pitched up to 80 degrees.
 fn globe(size: u32, camera: &CameraOptions) -> Transform {
     let mut transform = transform(size, size);
-    transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+    transform.set_projection(ViewProjection::vertical_perspective());
     transform
         .set_limits(CameraLimits { max_pitch: mln_style::math::deg2rad(80.0), ..*transform.state().limits() })
         .unwrap();
@@ -526,7 +525,11 @@ fn a_pitched_view_keeps_the_tiles_whose_content_rises_into_it() {
     for projection in ["mercator", "vertical-perspective"] {
         for (ranges, content) in [(None, 40.0), (Some(&raised), 20.0)] {
             let mut transform = transform(1024, 768);
-            transform.set_projection(ProjectionDefinition::from_name(projection).into());
+            transform.set_projection(if projection == "vertical-perspective" {
+                ViewProjection::vertical_perspective()
+            } else {
+                ViewProjection::mercator()
+            });
             transform.jump_to(&CameraOptions { pitch: Some(55.0), ..at(48.8545, 2.3468, 18.8) });
             // Screen coordinates here count up from the bottom of the view.
             let bottom =
@@ -567,7 +570,11 @@ fn the_default_tolerance_keeps_a_view_pitched_60_degrees_at_one_zoom() {
                 for ranges in [None, Some(&sea_level)] {
                     let mut transform =
                         Camera { pitch: 60.0, ..Camera::new(size, (-73.9855, 40.758), zoom) }.transform();
-                    transform.set_projection(ProjectionDefinition::from_name(projection).into());
+                    transform.set_projection(if projection == "vertical-perspective" {
+                        ViewProjection::vertical_perspective()
+                    } else {
+                        ViewProjection::mercator()
+                    });
                     let (by_size, z, range, _) = source_cover(&transform, options);
                     let held = TileCoverParameters { zoom_tolerance: DEFAULT_ZOOM_TOLERANCE, ..by_size.clone() };
                     let cover = |parameters: &TileCoverParameters| match ranges {
@@ -1131,7 +1138,7 @@ fn raised_tiles_stay_where_flat_ones_are_culled() {
 /// A globe view of `camera`.
 fn globe_of(camera: &Camera) -> Transform {
     let mut transform = camera.transform();
-    transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+    transform.set_projection(ViewProjection::vertical_perspective());
     assert!(transform.view().is_globe());
     transform
 }

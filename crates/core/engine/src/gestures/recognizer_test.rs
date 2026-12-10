@@ -11,7 +11,6 @@ use mln_style::hash::HashMap;
 use mln_style::range::Range;
 use mln_style::size::Size;
 use mln_style::time::Instant;
-use mln_style::types::ProjectionDefinition;
 
 use super::*;
 use crate::camera::transform::{CameraCommandId, Transform, TransformEvent};
@@ -80,7 +79,7 @@ impl GestureCamera for TestCamera {
     }
 
     fn camera_for_box(&self, a: ScreenCoordinate, b: ScreenCoordinate) -> Option<(LatLng, f64)> {
-        crate::camera::MapProjection::from_state(self.transform.state().clone()).camera_for_box(a, b)
+        crate::camera::ViewConverter::from_state(self.transform.state().clone()).camera_for_box(a, b)
     }
 
     fn apply_camera_delta(&mut self, delta: &CameraDelta) {
@@ -805,7 +804,7 @@ fn notches_past_a_zoom_limit_dont_hold_the_zoom_there() {
 #[test]
 fn notches_on_the_globe_zoom_out_to_the_floor_at_the_center_latitude() {
     let mut rig = Rig::new();
-    rig.input.camera.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+    rig.input.camera.set_projection(ViewProjection::vertical_perspective());
     rig.input.camera.jump_to(&CameraOptions {
         center: Some(LatLng::new(60.0, 20.0).unwrap()),
         zoom: Some(1.0),
@@ -1405,7 +1404,7 @@ fn a_command_through_the_recognizer_stops_its_eases() {
 #[test]
 fn a_drag_on_the_globe_turns_it_around_the_cursor() {
     let globe = |transform: &mut Transform| {
-        transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+        transform.set_projection(ViewProjection::vertical_perspective());
         transform.jump_to(&CameraOptions {
             center: Some(LatLng::new(30.0, 20.0).unwrap()),
             zoom: Some(1.0),
@@ -1512,7 +1511,7 @@ fn a_release_carries_where_its_pan_was_held() {
 /// A rig on the globe, centered at `latitude`.
 fn globe_rig(latitude: f64, zoom: f64, pitch: f64) -> Rig {
     let mut rig = Rig::new();
-    rig.input.camera.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+    rig.input.camera.set_projection(ViewProjection::vertical_perspective());
     rig.input.camera.jump_to(&CameraOptions {
         center: Some(LatLng::new(latitude, 20.0).unwrap()),
         zoom: Some(zoom),
@@ -1991,7 +1990,7 @@ fn the_next_tick_is_every_frame_only_while_something_moves() {
 fn north_of_the_identity_square() -> Rig {
     let mut rig = Rig::new();
     let camera = &mut rig.input.camera;
-    camera.set_projection(ViewProjection::Registered(crate::tests::crs::identity()));
+    camera.set_projection(ViewProjection::planar(crate::tests::crs::identity()));
     camera.resize(Size::new(256, 256)).unwrap();
     camera.jump_to(&CameraOptions {
         center: Some(LatLng::new(90.0, 0.0).unwrap()),

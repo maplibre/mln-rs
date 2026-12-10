@@ -3,11 +3,12 @@
 
 use std::sync::atomic::Ordering;
 
+use mln_style::MapProjection;
 use mln_style::size::Size;
 use mln_style::tile_id::CanonicalTileID;
-use mln_style::types::ProjectionDefinition;
 
 use super::Frames;
+use crate::camera::ViewProjection;
 use crate::tile::OverscaledTileID;
 
 /// A globe turned to its far side before any tile there has loaded draws the
@@ -63,10 +64,9 @@ fn globe_fallback_crosses_the_antimeridian() {
 #[test]
 fn globe_fallback_keeps_to_its_wrap_while_blending_into_mercator() {
     let mut frames = Frames::new("vertical-perspective", Size::new(512, 512), 0);
-    frames
-        .test
-        .transform
-        .set_projection(ProjectionDefinition::between_names("vertical-perspective", "mercator", 0.5).into());
+    frames.test.transform.set_projection(
+        ViewProjection::between(MapProjection::vertical_perspective(), MapProjection::mercator(), 0.5).unwrap(),
+    );
     frames.load(90.0, 2.0);
     assert_eq!(1, frames.tiles_at(0).len());
 
@@ -108,7 +108,7 @@ fn globe_first_level_is_released() {
 
     frames.update(60.0, 3.0);
     assert_eq!(4, frames.tiles_at(1).len());
-    frames.test.transform.set_projection(ProjectionDefinition::from_name("mercator").into());
+    frames.test.transform.set_projection(ViewProjection::mercator());
     frames.update(60.0, 3.0);
     assert_eq!(Vec::<CanonicalTileID>::new(), frames.tiles_at(1));
 }

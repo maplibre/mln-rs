@@ -10,8 +10,8 @@ use mln_style::size::Size;
 
 use super::{Map, MapOptions};
 use crate::camera::{
-    BoundOptions, CameraFitArea, CameraFitOptions, CameraFitUpdate, CameraOptions, CameraUpdate, LogicalExtent,
-    ProjectionMode, TileOptions, ViewportOptions,
+    BoundOptions, CameraFitArea, CameraFitOptions, CameraFitUpdate, CameraOptions, CameraProjection, CameraUpdate,
+    LogicalExtent, TileOptions, ViewportOptions,
 };
 use crate::context::{Context, ContextOptions};
 use crate::geo::ScreenCoordinate;
@@ -177,7 +177,7 @@ fn headless_map_style_camera_projection_feature_state_and_target_not_ready() {
     assert!((map.camera().zoom - 10.0).abs() < 1e-6);
     assert!((map.camera().center.latitude() - 37.7749).abs() < 1e-4);
 
-    let proj = map.projection();
+    let proj = map.view_converter();
     let px = proj.pixel_for_lat_lng(&ll(37.7749, -122.4194));
     assert!((px.x - 128.0).abs() < 1.0 && (px.y - 128.0).abs() < 1.0);
 
@@ -198,9 +198,12 @@ fn headless_map_style_camera_projection_feature_state_and_target_not_ready() {
 
     map.set_bounds(&BoundOptions { min_zoom: Some(1.0), max_zoom: Some(18.0), ..BoundOptions::default() })
         .expect("set bounds");
-    map.set_viewport_options(&ViewportOptions { center_clamped_to_ground: Some(true), ..ViewportOptions::default() });
+    map.set_viewport_options(&ViewportOptions {
+        center_clamped_to_ground: Some(true),
+        camera_projection: Some(CameraProjection::Perspective),
+        ..ViewportOptions::default()
+    });
     map.set_tile_options(&TileOptions { prefetch_zoom_delta: Some(2), ..TileOptions::default() });
-    map.set_projection_mode(&ProjectionMode::default());
     map.cancel_transitions();
     map.resize(LogicalExtent::new(Size::new(300, 200), 2.0)).expect("resize");
     assert_eq!(map.scale_factor(), 2.0);

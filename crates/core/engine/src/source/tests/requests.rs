@@ -204,7 +204,7 @@ fn bounds_pick_tiles_in_the_grid_of_the_maps_projection() {
     // and 3 in Mercator.
     let requested_in = |world: mln_style::crs::WorldMapping| {
         let mut test = SourceTest::new();
-        test.transform.set_projection(ViewProjection::Registered(world));
+        test.transform.set_projection(ViewProjection::planar(world));
         test.look_at(LatLng::new(45.0, 22.5).unwrap(), 3.0);
         let file_source = Arc::new(PendingTileSource::default());
         let requested = Arc::clone(&file_source.requested);

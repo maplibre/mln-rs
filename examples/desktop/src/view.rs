@@ -895,7 +895,7 @@ impl View {
             self.ui_repaint_at = Some(Instant::now());
         }
         for screen in taps {
-            let lng_lat = self.map().projection().lat_lng_for_pixel(&screen, WrapMode::Unwrapped).ok();
+            let lng_lat = self.map().view_converter().lat_lng_for_pixel(&screen, WrapMode::Unwrapped).ok();
             let effects = self.lab.on_tap(TapEvent { screen, lng_lat }, self.gestures.camera_mut());
             self.run_lab_effects(effects);
         }

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use mln_engine::camera::{
-    AnimationOptions, BoundOptions, CameraUpdate, CameraUpdateMode, LogicalExtent, ProjectionMode, TileOptions,
+    AnimationOptions, BoundOptions, CameraProjection, CameraUpdate, CameraUpdateMode, LogicalExtent, TileOptions,
     ViewportOptions,
 };
 use mln_engine::exec::pool::Pool;
@@ -432,13 +432,22 @@ impl TestMap for EngineMap {
         });
         let extent = LogicalExtent { size: options.size, scale_factor: f64::from(self.pixel_ratio) };
         self.map.resize(extent).map_err(map_error)?;
-        let mode = ProjectionMode::default()
-            .with_axonometric(options.axonometric)
-            .with_x_skew(options.x_skew)
-            .with_y_skew(options.y_skew);
-        self.map.set_projection_mode(&mode);
+        let camera_projection = if options.axonometric {
+            // Legacy suite metadata gives clip-space skews (`x_skew`, `y_skew`, y up);
+            // convert to screen pixels per pixel of height (x right, y down) at the
+            // default FOV and test viewport aspect ratio.
+            let half_tan = (mln_engine::camera::constants::DEFAULT_FOV * 0.5).tan();
+            let aspect = f64::from(options.size.width) / f64::from(options.size.height);
+            CameraProjection::oblique(options.x_skew * aspect * half_tan, -options.y_skew * half_tan)
+        } else {
+            CameraProjection::Perspective
+        };
         // A test that unclamps the center leaves the map to the next one.
-        self.map.set_viewport_options(&ViewportOptions { center_clamped_to_ground: Some(true), ..Default::default() });
+        self.map.set_viewport_options(&ViewportOptions {
+            center_clamped_to_ground: Some(true),
+            camera_projection: Some(camera_projection),
+            ..Default::default()
+        });
         watchdog::doing(Some("while loading the test's style"));
         let loaded = self.map.set_style_json(style);
         self.map.process_events();

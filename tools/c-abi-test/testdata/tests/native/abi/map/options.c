@@ -156,26 +156,32 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
     tile.lod_zoom_tolerance = 0.0;
   }
 
-  mln_map_options mode = {.size = sizeof(mln_map_options)};
-  mode.fields =
-    MLN_MAP_OPTION_AXONOMETRIC | MLN_MAP_OPTION_X_SKEW | MLN_MAP_OPTION_Y_SKEW;
-  mode.axonometric = true;
-  mode.x_skew = 0.25;
-  mode.y_skew = -0.125;
+  mln_map_options camera_projection = {.size = sizeof(mln_map_options)};
+  camera_projection.fields = MLN_MAP_OPTION_CAMERA_PROJECTION;
+  camera_projection.camera_projection = (mln_camera_projection){
+    .kind = MLN_CAMERA_PROJECTION_KIND_OBLIQUE,
+    .data.oblique = {.height_offset = {.x = 0.25, .y = -0.125}},
+  };
   for (size_t pass = 0; pass < 2; pass += 1) {
     COMMIT(
-      "projection mode",
-      mln_map_set_options(map, &mode, &completion.descriptor, NULL)
+      "camera projection",
+      mln_map_set_options(map, &camera_projection, &completion.descriptor, NULL)
     );
-    TEST_ASSERT_EQUAL(
-      mode.axonometric, snapshot.view.projection_mode.axonometric
+    TEST_ASSERT_EQUAL_UINT32(
+      camera_projection.camera_projection.kind,
+      snapshot.view.viewport.camera_projection.kind
     );
     if (pass == 0) {
-      TEST_ASSERT_EQUAL_DOUBLE(0.25, snapshot.view.projection_mode.x_skew);
-      TEST_ASSERT_EQUAL_DOUBLE(-0.125, snapshot.view.projection_mode.y_skew);
+      TEST_ASSERT_EQUAL_DOUBLE(
+        0.25, snapshot.view.viewport.camera_projection.data.oblique.height_offset.x
+      );
+      TEST_ASSERT_EQUAL_DOUBLE(
+        -0.125, snapshot.view.viewport.camera_projection.data.oblique.height_offset.y
+      );
     }
-    mode.fields = MLN_MAP_OPTION_AXONOMETRIC;
-    mode.axonometric = false;
+    camera_projection.camera_projection = (mln_camera_projection){
+      .kind = MLN_CAMERA_PROJECTION_KIND_PERSPECTIVE,
+    };
   }
 
   // MapLibre renormalizes the altitude of a free-camera position, so only the
@@ -320,10 +326,18 @@ static void options_bounds_and_unbounded(void* descriptor) {
   options->fields = MLN_MAP_OPTION_BOUNDS | MLN_MAP_OPTION_UNBOUNDED;
   options->bounds = (mln_lat_lng_bounds){{-1.0, -1.0}, {1.0, 1.0}};
 }
-static void options_nan_x_skew(void* descriptor) {
+static void options_nan_oblique_offset(void* descriptor) {
   mln_map_options* options = descriptor;
-  options->fields = MLN_MAP_OPTION_X_SKEW;
-  options->x_skew = NAN;
+  options->fields = MLN_MAP_OPTION_CAMERA_PROJECTION;
+  options->camera_projection = (mln_camera_projection){
+    .kind = MLN_CAMERA_PROJECTION_KIND_OBLIQUE,
+    .data.oblique = {.height_offset = {.x = NAN, .y = 0.0}},
+  };
+}
+static void options_unknown_camera_projection(void* descriptor) {
+  mln_map_options* options = descriptor;
+  options->fields = MLN_MAP_OPTION_CAMERA_PROJECTION;
+  options->camera_projection.kind = MLN_CAMERA_PROJECTION_KIND_OBLIQUE + 1;
 }
 static void options_unknown_event(void* descriptor) {
   mln_map_options* options = descriptor;
@@ -355,8 +369,10 @@ static const mln_test_validation_case options_cases[] = {
    MLN_STATUS_INVALID_ARGUMENT, "not negative"},
   {"bounds and unbounded", options_bounds_and_unbounded,
    MLN_STATUS_INVALID_ARGUMENT, "mutually exclusive"},
-  {"NaN x skew", options_nan_x_skew, MLN_STATUS_INVALID_ARGUMENT,
-   "must be finite"},
+  {"NaN oblique height offset", options_nan_oblique_offset,
+   MLN_STATUS_INVALID_ARGUMENT, "must be finite"},
+  {"unknown camera projection", options_unknown_camera_projection,
+   MLN_STATUS_INVALID_ARGUMENT, "is invalid"},
   {"unknown event", options_unknown_event, MLN_STATUS_INVALID_ARGUMENT,
    "unknown bits"},
   {"easing past the unit square", options_easing_past_the_unit_square,

@@ -92,7 +92,7 @@ fn a_box_zoom_over_terrain_centers_on_the_boxed_ground() {
     assert!(!near(ground, sea_level, 1e-3), "{ground:?} {sea_level:?}");
     let under = GestureCamera::lat_lng_for_pixel(&map, middle).unwrap();
     assert!(near(under, ground, 1e-6), "{under:?}, not {ground:?}");
-    let projected = map.projection(None).unwrap().lat_lng_for_pixel(&middle, WrapMode::Unwrapped).unwrap();
+    let projected = map.view_converter(None).unwrap().lat_lng_for_pixel(&middle, WrapMode::Unwrapped).unwrap();
     assert_eq!(under, projected);
 
     let corners = [at(78.0, 150.0), at(178.0, 150.0), at(178.0, 250.0), at(78.0, 250.0)];
@@ -155,7 +155,7 @@ fn the_recognizer_reads_a_runtime_map_in_its_registered_projection() {
     let under = GestureCamera::lat_lng_for_pixel(&map, at(192.0, 64.0)).unwrap();
     assert_abs_diff_eq!(56.25, under.latitude(), epsilon = 1e-6);
     assert_abs_diff_eq!(56.25, under.longitude(), epsilon = 1e-6);
-    let projected = map.projection(None).unwrap().pixel_for_lat_lng(&LatLng::new(56.25, 56.25).unwrap());
+    let projected = map.view_converter(None).unwrap().pixel_for_lat_lng(&LatLng::new(56.25, 56.25).unwrap());
     assert_abs_diff_eq!(192.0, projected.x, epsilon = 1e-6);
     assert_abs_diff_eq!(64.0, projected.y, epsilon = 1e-6);
     let range = GestureCamera::zoom_range(&map);

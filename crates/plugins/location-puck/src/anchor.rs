@@ -120,18 +120,15 @@ pub(crate) fn to_screen(view: View<'_>, tile: TileId, point: [f64; 2], height: f
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use approx::{assert_abs_diff_eq, assert_relative_eq};
     use mln_engine::camera::constants::MAX_ZOOM;
-    use mln_engine::camera::{CameraLimits, TransformState, View as EngineView};
+    use mln_engine::camera::{CameraLimits, TransformState, View as EngineView, ViewProjection};
     use mln_engine::geo::ScreenCoordinate;
     use mln_engine::geo::constants::{EARTH_RADIUS_M, M2PI};
     use mln_engine::plugin::with_view;
-    use mln_style::crs::{Crs, WorldMapping};
+    use mln_style::MapProjection;
     use mln_style::geo::LatLng as StyleLatLng;
     use mln_style::size::Size;
-    use mln_style::types::{ProjectionDefinition, ProjectionType};
 
     use super::*;
 
@@ -139,7 +136,7 @@ mod tests {
         let mut state = TransformState::default();
         state.set_size(Size::new(512, 256));
         if globe {
-            state.set_projection(ProjectionDefinition::new(ProjectionType::Globe).into());
+            state.set_projection(ViewProjection::vertical_perspective());
         }
         state.set_lat_lng_zoom(&StyleLatLng::new(latitude, longitude).unwrap(), zoom);
         state
@@ -148,9 +145,7 @@ mod tests {
     fn identity_camera(latitude: f64, longitude: f64, zoom: f64) -> TransformState {
         let mut state = TransformState::default();
         state.set_size(Size::new(512, 256));
-        state.set_projection(mln_engine::camera::ViewProjection::Registered(WorldMapping::new(Arc::new(
-            Crs::identity(),
-        ))));
+        state.set_projection(ViewProjection::single(MapProjection::identity()));
         state.set_lat_lng_zoom(&StyleLatLng::new(latitude, longitude).unwrap(), zoom);
         state
     }

@@ -390,7 +390,7 @@ mod tests {
                 needs_repaint: false,
                 view: None,
                 mode: crate::RenderMode::Full,
-                projection: None,
+                transform: None,
             },
             sync: GpuSync::of(SyncKind::QueueOrder),
             texture: None,

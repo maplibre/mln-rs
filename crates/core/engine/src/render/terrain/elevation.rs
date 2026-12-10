@@ -553,6 +553,10 @@ impl<'a> TileGround<'a> {
 }
 
 impl Elevation for TerrainElevation {
+    fn world(&self) -> WorldMapping {
+        self.world.clone()
+    }
+
     fn at(&self, location: LatLng) -> Option<f64> {
         let (tile, uv) = self.tile_at_location(location)?;
         Some(self.height_of(tile, uv))

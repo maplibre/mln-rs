@@ -21,7 +21,7 @@ correctness, not another renderer's code.
 
 ## The C API
 
-`ffi/c` holds the MapLibre Native C API's headers and implements them.
+`ffi/c` holds mln-rs's C API: its headers, and the crate that implements them.
 maplibre-native-ffi builds that crate and generates its language bindings from
 the headers. Read `ffi/c/README.md` before you design, change or review the C
 API.

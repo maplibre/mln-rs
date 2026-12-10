@@ -15,10 +15,9 @@ use mln_gfx::stencil_mode::Test;
 use mln_gfx::types::StencilOpType;
 use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DepthMode, DrawModeType, StencilMode};
 use mln_style::geo::LatLng;
-use mln_style::types::ProjectionDefinition;
 
 use crate::camera::transform::Transform;
-use crate::camera::{CameraOptions, ConstrainMode};
+use crate::camera::{CameraOptions, ConstrainMode, ViewProjection};
 use crate::draw::context::Context;
 use crate::draw::vertex_attribute::Uniforms;
 use crate::render::clip_masks::ClipMasks;
@@ -65,7 +64,7 @@ fn clearing_the_stencil_zeroes_every_pixel_on_the_globe() {
 fn cleared_and_probed(gpu: &mut dyn Gpu, context: &mut Context) -> Result<Vec<u8>, GpuError> {
     let mut transform = Transform::new(ConstrainMode::HeightOnly);
     transform.resize(mln_style::size::Size::new(SIZE.width, SIZE.height)).unwrap();
-    transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+    transform.set_projection(ViewProjection::vertical_perspective());
     transform.jump_to(&CameraOptions {
         // The middle of a cell of the zoom 0 tile's mesh.
         center: Some(LatLng::new(44.0876, 1.40625).unwrap()),

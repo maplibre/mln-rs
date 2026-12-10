@@ -1421,18 +1421,17 @@ fn drape_texture(context: &mut Context, side: u32) -> Texture {
 mod tests {
     use mln_style::geo::LatLng;
     use mln_style::tile_id::CanonicalTileID;
-    use mln_style::types::ProjectionDefinition;
 
     use super::*;
     use crate::camera::transform::Transform;
-    use crate::camera::{CameraOptions, ConstrainMode};
+    use crate::camera::{CameraOptions, ConstrainMode, ViewProjection};
     use crate::render::terrain::{ElevationRanges, TerrainTile};
 
     /// A view of the globe at `zoom` over 512 by 512 pixels.
     fn globe(center: LatLng, zoom: f64) -> View {
         let mut transform = Transform::new(ConstrainMode::HeightOnly);
         transform.resize(mln_style::size::Size::new(512, 512)).unwrap();
-        transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+        transform.set_projection(ViewProjection::vertical_perspective());
         transform.jump_to(&CameraOptions { center: Some(center), zoom: Some(zoom), ..Default::default() });
         assert!(transform.view().is_globe());
         transform.view().clone()

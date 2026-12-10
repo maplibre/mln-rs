@@ -297,12 +297,12 @@ mln_library_capabilities mln_test_library_capabilities(void) {
   return capabilities;
 }
 
-mln_map_projection mln_test_map_create_projection(mln_map map) {
-  mln_map_projection projection = MLN_HANDLE_NULL;
+mln_view_converter mln_test_map_create_view_converter(mln_map map) {
+  mln_view_converter converter = MLN_HANDLE_NULL;
   MLN_TEST_OK(
-    mln_map_projection_create(map, NULL, &projection, MLN_TEST_DIAGNOSTIC)
+    mln_view_converter_create(map, NULL, &converter, MLN_TEST_DIAGNOSTIC)
   );
-  return projection;
+  return converter;
 }
 
 mln_status mln_test_map_request_repaint(mln_map map) {

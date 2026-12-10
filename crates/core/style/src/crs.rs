@@ -16,7 +16,7 @@ use crate::constants::EARTH_RADIUS_M;
 use crate::expression::functions::RegisterError;
 use crate::geo::LatLng;
 use crate::geometry::Point;
-use crate::projection::is_namespaced_projection_name;
+use crate::types::{ProjectionName, is_namespaced_projection_name};
 
 /// The earth's mean radius in meters (IUGG), used by [`DistanceMetric::EARTH`].
 pub const MEAN_EARTH_RADIUS_M: f64 = 6_371_008.8;
@@ -302,7 +302,7 @@ impl Crs {
     #[must_use]
     pub fn identity() -> Crs {
         Crs::new(
-            crate::projection::IDENTITY_PROJECTION_NAME,
+            ProjectionName::IDENTITY.as_str(),
             Box::new(IdentityConverter),
             TileMatrixSet::new(CrsPoint::new(-90.0, 90.0), 180.0),
             [-90.0, 90.0],

@@ -15,7 +15,7 @@ pub enum ShaderStages {
 
 /// How a shader program receives its tile/frame projection uniforms.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ProjectionMode {
+pub enum ProjectionUniforms {
     #[default]
     None,
     PerDraw,
@@ -233,7 +233,7 @@ pub struct ProgramDesc<'a> {
     pub name: &'a str,
     pub buffers: &'a [BufferDesc<'a>],
     pub paint_params: Option<ShaderStages>,
-    pub projection: ProjectionMode,
+    pub projection: ProjectionUniforms,
     pub attributes: &'a [AttributeDesc<'a>],
     pub instance_attributes: &'a [AttributeDesc<'a>],
     pub textures: &'a [TextureDesc<'a>],

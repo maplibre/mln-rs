@@ -8,22 +8,22 @@ use crate::camera::{Camera, CameraOptions, Elevation, MapView, TransformState, V
 use crate::geo::ScreenCoordinate;
 use crate::map::map::Map;
 
-/// Converts coordinates for one camera and size, without a map: on the
-/// ground a renderer drew of a terrain ([`with_ground`](Self::with_ground)),
-/// or else on the flat map. It holds only a transform state and the ground,
-/// so it can move to another thread.
-pub struct MapProjection {
+/// Converts between geographic coordinates and screen points for one camera and
+/// size, without a map: on the ground a renderer drew of a terrain
+/// ([`with_ground`](Self::with_ground)), or else on the flat map. It holds only
+/// a transform state and the ground, so it can move to another thread.
+pub struct ViewConverter {
     state: TransformState,
     ground: Option<Arc<dyn Elevation>>,
 }
 
 const _: () = {
     const fn sendable<T: Send>() {}
-    sendable::<MapProjection>();
+    sendable::<ViewConverter>();
 };
 
-impl MapProjection {
-    /// A projection for the map's camera, on the ground it draws
+impl ViewConverter {
+    /// A converter for the map's camera, on the ground it draws
     /// ([`Map::ground`]), as the map converts.
     #[must_use]
     pub fn new(map: &Map) -> Self {
@@ -31,10 +31,10 @@ impl MapProjection {
     }
 
     pub(crate) fn from_state(state: TransformState) -> Self {
-        MapProjection { state, ground: None }
+        ViewConverter { state, ground: None }
     }
 
-    /// A projection for one view of a map, from a [`MapSnapshot`] or a
+    /// A converter for one view of a map, from a [`MapSnapshot`] or a
     /// rendered frame, on the flat map. `Err`: as [`MapView::to_state`].
     ///
     /// [`MapSnapshot`]: crate::map::MapSnapshot
@@ -42,13 +42,14 @@ impl MapProjection {
         Ok(Self::from_state(view.to_state()?))
     }
 
-    /// The projection on `ground`, the ground a renderer drew of a terrain
-    /// ([`Map::ground`]), or on the flat map for `None`. The view's near and
-    /// far planes fit that ground as the map's do, which the line of sight
-    /// to the ground lies between.
+    /// The converter on `ground`, the ground a renderer drew of a terrain
+    /// ([`Map::ground`]), or on the flat map for `None` or when `ground` was
+    /// drawn in a different world mapping. The view's near and far planes fit
+    /// that ground as the map's do, which the line of sight to the ground lies
+    /// between.
     #[must_use]
     pub fn with_ground(mut self, ground: Option<Arc<dyn Elevation>>) -> Self {
-        self.ground = ground;
+        self.ground = ground.filter(|ground| ground.world() == *self.state.view().world());
         self.fit_planes();
         self
     }

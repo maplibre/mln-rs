@@ -15,7 +15,6 @@ use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::terrain::Terrain;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::{PartialTileset, RasterEncoding};
-use mln_style::types::ProjectionDefinition;
 use mln_style::{Edit, Source, Style};
 use parking_lot::Mutex;
 
@@ -123,7 +122,7 @@ fn terrain_draws_from_a_raster_dem_source_whose_tileset_has_loaded() {
     // Tile mode draws it flat; the globe draws it.
     assert_eq!(None, terrain_zooms(style_with(ready.clone()), &transform, MapMode::Tile));
     let mut globe = self::transform();
-    globe.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+    globe.set_projection(ViewProjection::vertical_perspective());
     assert!(globe.view().is_globe());
     assert!(terrain_zooms(style_with(ready), &globe, MapMode::Static).is_some());
 }
@@ -1139,7 +1138,7 @@ fn the_skirts_of_a_registered_projection_are_in_its_meters_per_world_unit() {
     let style = style_with(crate::tests::ready(raster_dem_source("dem", None, tileset, 256)));
     for (zoom, skirt) in [(0.0, 36.0), (1.0, 18.0)] {
         let mut transform = transform();
-        transform.set_projection(ViewProjection::Registered(crate::tests::crs::identity()));
+        transform.set_projection(ViewProjection::planar(crate::tests::crs::identity()));
         transform.jump_to(&CameraOptions { zoom: Some(zoom), ..Default::default() });
         let mut terrain = RenderTerrain::default();
         update_terrain(&mut terrain, &update_parameters(style.clone(), &transform, MapMode::Static)).expect("terrain");
@@ -1167,7 +1166,7 @@ fn terrarium_ramp() -> Response {
 #[test]
 fn the_ground_of_a_registered_projection_is_read_at_its_place_in_the_projections_world() {
     let mut load = TerrainLoad::new((0, 14), 1.0);
-    load.transform.set_projection(ViewProjection::Registered(crate::tests::crs::identity()));
+    load.transform.set_projection(ViewProjection::planar(crate::tests::crs::identity()));
     load.transform.jump_to(&CameraOptions {
         center: Some(LatLng::new(45.0, 45.0).unwrap()),
         zoom: Some(2.0),

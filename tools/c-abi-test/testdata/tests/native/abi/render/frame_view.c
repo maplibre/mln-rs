@@ -63,16 +63,16 @@ static mln_render_frame_result render_update(
 static mln_screen_point pixel_for(
   mln_map map, const mln_map_view* view, mln_lat_lng coordinate
 ) {
-  mln_map_projection projection = MLN_HANDLE_NULL;
+  mln_view_converter converter = MLN_HANDLE_NULL;
   MLN_TEST_OK_MESSAGE(
-    mln_map_projection_create(map, view, &projection, MLN_TEST_DIAGNOSTIC),
+    mln_view_converter_create(map, view, &converter, MLN_TEST_DIAGNOSTIC),
     mln_test_last_error()
   );
   mln_screen_point point = {0};
-  MLN_TEST_OK(mln_map_projection_pixels_for_lat_lngs(
-    projection, &coordinate, 1, &point, NULL
+  MLN_TEST_OK(mln_view_converter_pixels_for_lat_lngs(
+    converter, &coordinate, 1, &point, NULL
   ));
-  mln_handle_dispose(projection, NULL);
+  mln_handle_dispose(converter, NULL);
   return point;
 }
 
@@ -115,9 +115,8 @@ typedef struct view_row {
   double pitch;
   mln_edge_insets padding;
   uint32_t north_orientation;
-  bool axonometric;
-  double x_skew;
-  double y_skew;
+  bool oblique;
+  mln_screen_point height_offset;
   // Bounds that let the center stay in another world copy, which the map
   // otherwise wraps into the first.
   bool world_copy;
@@ -139,19 +138,16 @@ static void apply(mln_map map, const view_row* row) {
     mln_map_set_options(map, &bounds, &completion.descriptor, NULL)
   );
   mln_map_options viewport = {.size = sizeof(mln_map_options)};
-  viewport.fields = MLN_MAP_OPTION_NORTH_ORIENTATION;
+  viewport.fields =
+    MLN_MAP_OPTION_NORTH_ORIENTATION | MLN_MAP_OPTION_CAMERA_PROJECTION;
   viewport.north_orientation = row->north_orientation;
+  viewport.camera_projection = (mln_camera_projection){
+    .kind = row->oblique ? MLN_CAMERA_PROJECTION_KIND_OBLIQUE
+                         : MLN_CAMERA_PROJECTION_KIND_PERSPECTIVE,
+    .data.oblique = {.height_offset = row->height_offset},
+  };
   MLN_TEST_AWAIT_OK(
     mln_map_set_options(map, &viewport, &completion.descriptor, NULL)
-  );
-  mln_map_options mode = {.size = sizeof(mln_map_options)};
-  mode.fields =
-    MLN_MAP_OPTION_AXONOMETRIC | MLN_MAP_OPTION_X_SKEW | MLN_MAP_OPTION_Y_SKEW;
-  mode.axonometric = row->axonometric;
-  mode.x_skew = row->x_skew;
-  mode.y_skew = row->y_skew;
-  MLN_TEST_AWAIT_OK(
-    mln_map_set_options(map, &mode, &completion.descriptor, NULL)
   );
   mln_camera_update update = {
     .size = sizeof(mln_camera_update),
@@ -199,13 +195,13 @@ static void expect_matches(
   TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(
     1.0, drawn.y, unwrapped_projected.y, row->label
   );
-  mln_map_projection projection = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_map_projection_create(map, view, &projection, NULL));
+  mln_view_converter converter = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_view_converter_create(map, view, &converter, NULL));
   mln_lat_lng unwrapped = {0};
-  MLN_TEST_OK(mln_map_projection_lat_lngs_for_pixels(
-    projection, &drawn, 1, false, &unwrapped, NULL
+  MLN_TEST_OK(mln_view_converter_lat_lngs_for_pixels(
+    converter, &drawn, 1, false, &unwrapped, NULL
   ));
-  mln_handle_dispose(projection, NULL);
+  mln_handle_dispose(converter, NULL);
   const double pixel = degrees(1.0, row->zoom);
   TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(
     pixel, visible_dot.longitude, unwrapped.longitude, row->label
@@ -239,16 +235,16 @@ static const view_row rows[] = {
    .longitude_offset = -0.01,
    .zoom = 9.0,
    .north_orientation = MLN_NORTH_ORIENTATION_LEFT},
-  // Axonometric mode ignores padding, which moves the dot only in perspective.
-  {.label = "axonometric skew",
+  // Oblique camera projection ignores padding, which moves the dot only in
+  // perspective.
+  {.label = "oblique camera projection",
    .latitude_offset = 0.01,
    .longitude_offset = -0.015,
    .zoom = 9.0,
    .pitch = 40.0,
    .padding = {.top = 24.0, .left = 16.0},
-   .axonometric = true,
-   .x_skew = 0.3,
-   .y_skew = 0.8},
+   .oblique = true,
+   .height_offset = {.x = 0.3, .y = -0.8}},
   {.label = "another world copy",
    .latitude_offset = -0.01,
    .longitude_offset = 360.015,

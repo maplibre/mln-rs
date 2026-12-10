@@ -23,7 +23,7 @@ use crate::tile_store::tile_cover::{TileCoverParameters, terrain_tile_cover, til
 fn transform_in(world: WorldMapping, width: u32, height: u32) -> Transform {
     let mut transform = Transform::new(ConstrainMode::HeightOnly);
     transform.resize(Size::new(width, height)).unwrap();
-    transform.set_projection(ViewProjection::Registered(world));
+    transform.set_projection(ViewProjection::planar(world));
     transform
 }
 
@@ -84,12 +84,12 @@ fn the_identity_keeps_the_center_in_its_square_and_the_zoom_as_asked() {
 fn the_center_stays_across_a_projection_change() {
     let mut transform = transform_in(WorldMapping::default(), 512, 512);
     transform.jump_to(&camera(30.0, 40.0, 3.0));
-    transform.set_projection(ViewProjection::Registered(identity()));
+    transform.set_projection(ViewProjection::planar(identity()));
 
     assert_abs_diff_eq!(30.0, center(&transform).latitude(), epsilon = 1e-9);
     assert_abs_diff_eq!(40.0, center(&transform).longitude(), epsilon = 1e-9);
 
-    transform.set_projection(ViewProjection::Registered(WorldMapping::default()));
+    transform.set_projection(ViewProjection::planar(WorldMapping::default()));
     assert_abs_diff_eq!(30.0, center(&transform).latitude(), epsilon = 1e-9);
     assert_abs_diff_eq!(40.0, center(&transform).longitude(), epsilon = 1e-9);
 }

@@ -6,11 +6,10 @@ use std::sync::{Arc, mpsc};
 
 use mln_gfx::gpu::{PipelineKey, ShaderKey};
 use mln_style::size::Size;
-use mln_style::types::ProjectionDefinition;
 
 use super::{TestRenderer, style_of, update_parameters};
 use crate::camera::transform::Transform;
-use crate::camera::{CameraOptions, ConstrainMode};
+use crate::camera::{CameraOptions, ConstrainMode, ViewProjection};
 use crate::exec::pool::Pool;
 use crate::map::MapMode;
 use crate::tests::fake_gpu::ShaderCall;
@@ -24,7 +23,7 @@ fn transform(globe: bool) -> Transform {
     let mut transform = Transform::new(ConstrainMode::HeightOnly);
     transform.resize(SIZE).unwrap();
     if globe {
-        transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+        transform.set_projection(ViewProjection::vertical_perspective());
         assert!(transform.view().is_globe());
     }
     transform

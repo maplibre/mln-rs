@@ -34,7 +34,7 @@ use mln_gfx::types::{CompareFunction, DepthMaskType};
 use mln_style::error::Error;
 use mln_style::time::Instant;
 
-use crate::camera::{FrameProjection, View};
+use crate::camera::{FrameTransform, View};
 use crate::draw::after_gpu::AfterGpu;
 use crate::draw::context::Context;
 use crate::draw::identity::SimpleIdentity;
@@ -1011,7 +1011,7 @@ pub struct Lent<'a> {
     /// The frame.
     pub frame: &'a LayerFrame<'a>,
     /// Where the frame draws the map, and the depth it writes there.
-    pub projection: &'a FrameProjection,
+    pub transform: &'a FrameTransform,
     /// The depth that the frame's 2D layers write at the layer's place in
     /// the layers' order, in a pass; `None` before the passes.
     pub layer_depth: Option<f64>,

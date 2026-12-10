@@ -22,7 +22,6 @@ use mln_style::sources::{raster_dem_source, raster_source, vector_source};
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::PartialTileset;
-use mln_style::types::ProjectionDefinition;
 use mln_style::{Edit, Source, Style};
 use parking_lot::Mutex;
 
@@ -246,7 +245,11 @@ impl Frames {
     fn of(kind: Tiled, projection: &str, size: Size, min_zoom: u8) -> Self {
         let mut test = SourceTest::new();
         test.transform.resize(size).unwrap();
-        test.transform.set_projection(ProjectionDefinition::from_name(projection).into());
+        test.transform.set_projection(if projection == "vertical-perspective" {
+            crate::camera::ViewProjection::vertical_perspective()
+        } else {
+            crate::camera::ViewProjection::mercator()
+        });
         let file_source = Arc::new(StubFileSource::new(ResponseType::Manual));
         let requests = Arc::new(AtomicUsize::new(0));
         {

@@ -47,10 +47,10 @@ static mln_screen_point drawn_dot(const mln_test_render_fixture* fixture) {
   return (mln_screen_point){.x = x / (double)count, .y = y / (double)count};
 }
 
-// `coordinate` through the projection's matrix: its pixel from the top-left
+// `coordinate` through the transform's matrix: its pixel from the top-left
 // corner of a frame of `side` pixels.
 static mln_screen_point projected(
-  const mln_frame_projection* projection, mln_lat_lng coordinate
+  const mln_frame_transform* transform, mln_lat_lng coordinate
 ) {
   const double pi = 3.14159265358979323846;
   const double latitude = coordinate.latitude * pi / 180.0;
@@ -58,7 +58,7 @@ static mln_screen_point projected(
     (coordinate.longitude + 180.0) / 360.0,
     (1.0 - log(tan(pi / 4.0 + latitude / 2.0)) / pi) / 2.0, 0.0, 1.0
   };
-  const mln_mat4* matrix = &projection->matrix;
+  const mln_mat4* matrix = &transform->matrix;
   const mln_vec4* columns[4] = {&matrix->x, &matrix->y, &matrix->z, &matrix->w};
   double clip[4] = {0};
   for (int column = 0; column < 4; column += 1) {
@@ -73,7 +73,7 @@ static mln_screen_point projected(
   };
 }
 
-static void a_frame_projection_places_points_where_the_frame_drew_them(void) {
+static void a_frame_transform_places_points_where_the_frame_drew_them(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   mln_test_load_style_and_wait(map, MLN_BUFFER_LITERAL(circle_style));
@@ -108,23 +108,23 @@ static void a_frame_projection_places_points_where_the_frame_drew_them(void) {
   const mln_render_frame_result frame = mln_test_render_batch_result(batch, 0);
   mln_handle_dispose(batch, NULL);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, frame.disposition);
-  const mln_frame_projection* projection = &frame.frame_projection;
+  const mln_frame_transform* transform = &frame.frame_transform;
   // A session without a device renders with the platform's own backend,
-  // whatever the build tests, so the projection names its convention.
+  // whatever the build tests, so the transform names its convention.
   TEST_ASSERT_TRUE(
-    projection->clip_depth_range == MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE ||
-    projection->clip_depth_range == MLN_CLIP_DEPTH_RANGE_NEGATIVE_ONE_TO_ONE
+    transform->clip_depth_range == MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE ||
+    transform->clip_depth_range == MLN_CLIP_DEPTH_RANGE_NEGATIVE_ONE_TO_ONE
   );
-  TEST_ASSERT_TRUE(projection->far_depth > 0.9 && projection->far_depth < 1.0);
-  TEST_ASSERT_TRUE(projection->near_distance > 0.0);
-  TEST_ASSERT_TRUE(projection->near_distance < projection->far_distance);
-  TEST_ASSERT_FALSE(projection->globe);
+  TEST_ASSERT_TRUE(transform->far_depth > 0.9 && transform->far_depth < 1.0);
+  TEST_ASSERT_TRUE(transform->near_distance > 0.0);
+  TEST_ASSERT_TRUE(transform->near_distance < transform->far_distance);
+  TEST_ASSERT_FALSE(transform->globe);
   const mln_screen_point drawn = drawn_dot(&fixture);
-  const mln_screen_point point = projected(projection, dot);
+  const mln_screen_point point = projected(transform, dot);
   TEST_ASSERT_DOUBLE_WITHIN(1.0, drawn.x, point.x);
   TEST_ASSERT_DOUBLE_WITHIN(1.0, drawn.y, point.y);
 
-  // A frame that draws nothing has no projection. The forced frame may have
+  // A frame that draws nothing has no transform. The forced frame may have
   // left an update to draw, such as a placement's, so demand until one doesn't
   // render.
   const mln_test_deadline deadline = mln_test_deadline_default();
@@ -142,8 +142,8 @@ static void a_frame_projection_places_points_where_the_frame_drew_them(void) {
     mln_handle_dispose(batch, NULL);
   } while (unchanged.disposition == MLN_RENDER_RESULT_RENDERED);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_NO_UPDATE, unchanged.disposition);
-  TEST_ASSERT_EQUAL_UINT32(0, unchanged.frame_projection.clip_depth_range);
-  TEST_ASSERT_EQUAL_DOUBLE(0.0, unchanged.frame_projection.matrix.w.w);
+  TEST_ASSERT_EQUAL_UINT32(0, unchanged.frame_transform.clip_depth_range);
+  TEST_ASSERT_EQUAL_DOUBLE(0.0, unchanged.frame_transform.matrix.w.w);
 
   mln_test_render_fixture_destroy(&fixture);
   mln_test_destroy_map(map);
@@ -203,7 +203,7 @@ static void only_an_exported_ring_keeps_depth(void) {
 }
 
 MLN_TEST_GROUP {
-  RUN_TEST(a_frame_projection_places_points_where_the_frame_drew_them);
+  RUN_TEST(a_frame_transform_places_points_where_the_frame_drew_them);
   RUN_TEST(a_device_reports_the_depth_that_its_rings_keep);
   RUN_TEST(only_an_exported_ring_keeps_depth);
 }

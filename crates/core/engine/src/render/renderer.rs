@@ -8,7 +8,7 @@ use mln_gfx::{FrameImage, Handoff, Rgba};
 use mln_style::error::Error;
 use mln_style::time::Instant;
 
-use crate::camera::FrameProjection;
+use crate::camera::FrameTransform;
 use crate::draw::context::Context;
 use crate::draw::draws::{DrawGroups, DrawOrder};
 use crate::exec::event_queue::Waker;
@@ -16,7 +16,7 @@ use crate::exec::pool::Pool;
 use crate::render::clip_masks::ClipMasks;
 use crate::render::events::{RenderMode, RendererEvent, RendererEvents, Repaint};
 use crate::render::frame::Frame;
-use crate::render::frame_projection;
+use crate::render::frame_transform;
 use crate::render::layer_composite::{FrameCopyFormats, LayerComposite};
 use crate::render::orchestrator::{MapPasses, RenderOrchestrator};
 use crate::render::paint_parameters::{OpenPass, PaintParameters};
@@ -138,7 +138,7 @@ struct Encoder {
     likely_shaders: Vec<ShaderKey>,
     render_state: RenderState,
     /// Where the last frame drew the map.
-    frame_projection: Option<FrameProjection>,
+    frame_transform: Option<FrameTransform>,
     timings: RenderTimings,
 }
 
@@ -231,7 +231,7 @@ impl Renderer {
                 layer_composite: LayerComposite::default(),
                 likely_shaders: Vec::new(),
                 render_state: RenderState::Never,
-                frame_projection: None,
+                frame_transform: None,
                 timings: RenderTimings::default(),
             },
             events: None,
@@ -363,8 +363,8 @@ impl Renderer {
     /// Where the last frame that [`render`](Self::render) drew put the map,
     /// or `None` before the first.
     #[must_use]
-    pub fn frame_projection(&self) -> Option<FrameProjection> {
-        self.encoder.frame_projection
+    pub fn frame_transform(&self) -> Option<FrameTransform> {
+        self.encoder.frame_transform
     }
 
     /// The features drawn in `geometry`, a point or a polygon in screen
@@ -726,8 +726,8 @@ impl Encoder {
         // result reports.
         let depth_range_size = draw_groups.depth_range_size();
         let clip_depth = parameters.context.caps().clip_depth;
-        let frame_projection = frame_projection::compute(&frame.transform, depth_range_size, clip_depth, frame.terrain);
-        parameters.lent_projection = Some(frame_projection);
+        let frame_transform = frame_transform::compute(&frame.transform, depth_range_size, clip_depth, frame.terrain);
+        parameters.lent_transform = Some(frame_transform);
         draw(orchestrator, gpu, &mut parameters, &frame, image, draw_groups.count, depth_range_size);
         orchestrator.terrain().count(parameters.context);
         let start_rendering = Instant::now();
@@ -751,7 +751,7 @@ impl Encoder {
 
         self.timings.layers = layers_updated - uploaded;
         self.timings.upload = (uploaded - start) + (layers_uploaded - layers_updated);
-        self.frame_projection = Some(frame_projection);
+        self.frame_transform = Some(frame_transform);
         let repaint = frame.repaint.merge(orchestrator.terrain().drape_repaint()).merge(prepare_repaint);
         let mode = if frame.loaded { RenderMode::Full } else { RenderMode::Partial };
         let (placement_changed, started, symbols_started) =

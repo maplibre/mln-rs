@@ -26,10 +26,10 @@ static const char block_style[] =
   "\"fill-extrusion-height\":30}}],"
   "\"transition\":{\"duration\":0,\"delay\":0}}";
 
-// The depth that `projection` gives the point of the camera's center at
+// The depth that `transform` gives the point of the camera's center at
 // `altitude` meters.
 static double depth_at_center(
-  const mln_frame_projection* projection, mln_lat_lng center, double altitude
+  const mln_frame_transform* transform, mln_lat_lng center, double altitude
 ) {
   const double pi = 3.14159265358979323846;
   const double latitude = center.latitude * pi / 180.0;
@@ -37,7 +37,7 @@ static double depth_at_center(
     (center.longitude + 180.0) / 360.0,
     (1.0 - log(tan(pi / 4.0 + latitude / 2.0)) / pi) / 2.0, altitude, 1.0
   };
-  const mln_mat4* matrix = &projection->matrix;
+  const mln_mat4* matrix = &transform->matrix;
   const mln_vec4* columns[4] = {&matrix->x, &matrix->y, &matrix->z, &matrix->w};
   double clip[4] = {0};
   for (int column = 0; column < 4; column += 1) {
@@ -108,12 +108,12 @@ static void a_rings_depth_images_hold_the_frames_depth(void) {
     mln_test_graphics_depth_texture_read(depth, depths, side * side),
     mln_test_graphics_last_error()
   );
-  const mln_frame_projection* projection = &result.frame_projection;
+  const mln_frame_transform* transform = &result.frame_transform;
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE, projection->clip_depth_range
+    MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE, transform->clip_depth_range
   );
-  const double roof = depth_at_center(projection, center, height);
-  TEST_ASSERT_TRUE(roof > 0.0 && roof < projection->far_depth);
+  const double roof = depth_at_center(transform, center, height);
+  TEST_ASSERT_TRUE(roof > 0.0 && roof < transform->far_depth);
   for (size_t index = 0; index < side * side; index += 1) {
     TEST_ASSERT_DOUBLE_WITHIN(1e-4, roof, depths[index]);
   }

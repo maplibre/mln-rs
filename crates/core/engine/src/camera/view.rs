@@ -12,15 +12,14 @@ use mln_style::expression::CameraContext;
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::geometry::Point;
 use mln_style::size::Size;
-use mln_style::types::ProjectionDefinition;
 
 use crate::camera::camera::FreeCameraOptions;
 use crate::camera::camera_pose::CameraPose;
+use crate::camera::camera_projection::CameraProjection;
 use crate::camera::constants::{DEFAULT_FOV, MAX_ZOOM, MIN_ZOOM};
 use crate::camera::map_view::{Camera, LogicalExtent, MapView, ViewProjection, Viewport};
 use crate::camera::mode::ConstrainMode;
 use crate::camera::projection::{ProjectionData, mercator_tile_matrix};
-use crate::camera::projection_mode::{AxonometricMode, ProjectionMode};
 use crate::camera::tile_coordinate::TileCoordinate;
 use crate::camera::vertical_perspective_projection::VerticalPerspectiveProjection;
 pub use crate::geo::NorthOrientation;
@@ -91,8 +90,9 @@ pub(crate) struct ViewParams {
     /// Whether drags and zooms on the globe of the map the view comes from
     /// turn the bearing, which [`View::map_view`] reports.
     pub(crate) globe_free_bearing: bool,
-    /// What the view draws in: the style's built-in projection as it was
-    /// last set, or a registered projection.
+    /// How the camera projects the 3D scene onto the screen.
+    pub(crate) camera_projection: CameraProjection,
+    /// What the view draws in: the resolved map projection at the camera's zoom.
     pub(crate) projection: ViewProjection,
     pub(crate) padding: EdgeInsets,
     /// The map's offset from the world's center, in pixels at `scale`: the
@@ -109,9 +109,6 @@ pub(crate) struct ViewParams {
     pub(crate) pitch: f64,
     pub(crate) roll: f64,
     pub(crate) fov: f64,
-    pub(crate) x_skew: f64,
-    pub(crate) y_skew: f64,
-    pub(crate) axonometric: bool,
     /// How [`View::camera`] reports the center.
     pub(crate) center_wrap: WrapMode,
     /// While terrain draws, the lowest ground near the center, in meters,
@@ -128,7 +125,8 @@ impl ViewParams {
             constrain_mode,
             center_clamped_to_ground: true,
             globe_free_bearing: false,
-            projection: ViewProjection::BuiltIn(ProjectionDefinition::default()),
+            camera_projection: CameraProjection::Perspective,
+            projection: ViewProjection::mercator(),
             padding: EdgeInsets::default(),
             x: 0.0,
             y: 0.0,
@@ -138,9 +136,6 @@ impl ViewParams {
             pitch: 0.0,
             roll: 0.0,
             fov: DEFAULT_FOV,
-            x_skew: 0.0,
-            y_skew: 1.0,
-            axonometric: false,
             center_wrap: WrapMode::Unwrapped,
             terrain_min_elevation: None,
         }
@@ -526,12 +521,8 @@ impl View {
     }
 
     #[must_use]
-    pub(crate) fn projection_mode(&self) -> ProjectionMode {
-        ProjectionMode {
-            axonometric: Some(AxonometricMode::from(self.params.axonometric)),
-            x_skew: Some(self.params.x_skew),
-            y_skew: Some(self.params.y_skew),
-        }
+    pub(crate) fn camera_projection(&self) -> CameraProjection {
+        self.params.camera_projection
     }
 
     /// The camera, in degrees, as the map reports it.
@@ -556,13 +547,13 @@ impl View {
         MapView {
             camera: self.camera(),
             extent: LogicalExtent { size: self.params.size, scale_factor },
-            projection_mode: self.projection_mode(),
             viewport: Viewport {
                 north_orientation: self.params.north_orientation,
                 constrain_mode: self.params.constrain_mode,
                 center_clamped_to_ground: self.params.center_clamped_to_ground,
                 globe_free_bearing: self.params.globe_free_bearing,
                 frustum_offset: self.params.frustum_offset,
+                camera_projection: self.params.camera_projection,
             },
             projection: self.params.projection.clone(),
         }
@@ -653,17 +644,17 @@ impl View {
 
     // MARK: - Projection
 
-    /// 0 is Mercator, 1 is the globe, in between is the transition.
+    /// 0 is flat, 1 is the globe, in between is the transition.
     #[must_use]
     pub(crate) fn projection_transition(&self) -> f64 {
-        self.params.projection.transition()
+        self.params.projection.globe_transition()
     }
 
     /// Whether the view draws the globe, also while it hands over to or from
     /// Mercator.
     #[must_use]
     pub fn is_globe(&self) -> bool {
-        self.params.projection.transition() > 0.0
+        self.params.projection.globe_transition() > 0.0
     }
 
     /// The globe while [`is_globe`](Self::is_globe), Mercator otherwise.
@@ -683,10 +674,7 @@ impl View {
         if !self.is_globe() {
             return self.clone();
         }
-        View::new(ViewParams {
-            projection: ViewProjection::BuiltIn(ProjectionDefinition::default()),
-            ..self.params.clone()
-        })
+        View::new(ViewParams { projection: ViewProjection::mercator(), ..self.params.clone() })
     }
 
     /// The tile-to-world matrix of a tile at the view's scale.
@@ -867,8 +855,9 @@ impl View {
         let mut camera_to_clip = perspective(self.perspective_fov(), width / height, near_z, self.far_z());
 
         // The vanishing point moves to the center of the padded view, from -1
-        // to 1 across it. An axonometric view has none.
-        if !params.axonometric {
+        // to 1 across it. An oblique view has no perspective vanishing point
+        // for heights.
+        if !params.camera_projection.is_oblique() {
             camera_to_clip.z_axis.x = -offset.x * 2.0 / width;
             camera_to_clip.z_axis.y = offset.y * 2.0 / height;
         }
@@ -879,11 +868,23 @@ impl View {
 
         let mut proj_matrix = camera_to_clip * world_to_camera;
 
-        if params.axonometric {
-            // Without perspective, z skews x and y instead.
-            proj_matrix.z_axis.w = 0.0;
-            proj_matrix.z_axis.x = params.x_skew * pixels_per_meter;
-            proj_matrix.z_axis.y = params.y_skew * pixels_per_meter;
+        if let CameraProjection::Oblique { height_offset } = params.camera_projection {
+            // Without perspective on height, z shifts x and y by `height_offset`
+            // screen pixels (x right, y down) per pixel of height at camera
+            // center. Apply the shear relative to `center_altitude` so the
+            // camera center at its altitude stays centered with w = center_distance.
+            let center_distance = self.camera_to_center_distance();
+            let old_z = proj_matrix.z_axis;
+            let new_z = DVec4::new(
+                height_offset.x * pixels_per_meter * center_distance * 2.0 / width,
+                -height_offset.y * pixels_per_meter * center_distance * 2.0 / height,
+                old_z.z,
+                0.0,
+            );
+            proj_matrix.z_axis = new_z;
+            if params.center_altitude != 0.0 {
+                proj_matrix.w_axis += (old_z - new_z) * params.center_altitude;
+            }
         }
 
         // The pixel-aligned matrix, for raster tiles: the center moves to a

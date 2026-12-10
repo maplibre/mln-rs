@@ -24,8 +24,8 @@ use mln_plugin::{
     DrawRange, Draws, Error, EvaluateCx, EvaluatedLayer, Evaluation, ExprArg, ExprEvalCx, ExprOverloadDesc, ExprParams,
     ExprType, ExprValue, ExpressionPlugin, GlslEsSource, GlslSource, Host, IndexStreamId, LatLng, LayerDesc,
     LayerInput, LayerInstance, LayerPlugin, Mesh, MeshDesc, MslSource, PrepareCx, Program, ProgramDesc, ProjectionDesc,
-    ProjectionMode, ProjectionPlugin, RenderPasses, Result, TileBuildCx, TileCx, TileGeometryBuilder, TileMatrixSet,
-    VertexAttribute, VertexBinding, VertexStreamId, WgslSource,
+    ProjectionPlugin, ProjectionUniforms, RenderPasses, Result, TileBuildCx, TileCx, TileGeometryBuilder,
+    TileMatrixSet, VertexAttribute, VertexBinding, VertexStreamId, WgslSource,
 };
 use mln_plugin_c::PluginRegistrar;
 
@@ -136,7 +136,7 @@ impl LayerPlugin for DynamicLayerPlugin {
             name: "test.dynamic-layer.program",
             buffers: &[],
             paint_params: None,
-            projection: ProjectionMode::None,
+            projection: ProjectionUniforms::None,
             attributes: &attributes,
             instance_attributes: &[],
             textures: &[],

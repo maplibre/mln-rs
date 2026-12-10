@@ -1,6 +1,6 @@
 //! Where a frame drew the map, for a host that draws into the frame
 //! depth-tested against it. The renderer computes it
-//! (`crate::render::frame_projection`); it lives here so that layers that a
+//! (`crate::render::frame_transform`); it lives here so that layers that a
 //! frame lends its commands to, which get it with them, can name it.
 
 use glam::DMat4;
@@ -8,7 +8,7 @@ pub use mln_gfx::gpu::ClipDepthRange;
 
 /// Where a frame drew the map, and the depth its 3D layers wrote there.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FrameProjection {
+pub struct FrameTransform {
     /// Takes points of the map's world square, Web Mercator's or a
     /// registered projection's, x and y from 0 to 1 and z in meters, to
     /// clip coordinates in `clip_depth_range`'s convention, whose depth

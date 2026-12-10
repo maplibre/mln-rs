@@ -1575,7 +1575,7 @@ impl DynamicHosted {
         parameters: &mut PaintParameters<'_>,
         at: LendAt,
     ) {
-        let Some(projection) = parameters.lent_projection else { return };
+        let Some(transform) = parameters.lent_transform else { return };
         let frame = parameters.frame();
         let layer_depth = match at {
             LendAt::BeforePasses => None,
@@ -1584,7 +1584,7 @@ impl DynamicHosted {
         };
         let after_gpu = parameters.context.after_gpu().handle();
         let lent = gpu.lend(&mut |raw| {
-            instance.lend(at, Lent { raw, frame: &frame, projection: &projection, layer_depth, after_gpu });
+            instance.lend(at, Lent { raw, frame: &frame, transform: &transform, layer_depth, after_gpu });
         });
         if let Err(error) = lent {
             parameters.context.fail(format!("Lending a dynamic layer the frame's commands failed: {error}"));

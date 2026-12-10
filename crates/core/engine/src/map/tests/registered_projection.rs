@@ -7,7 +7,7 @@ use mln_style::error::ErrorKind;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::size::Size;
 
-use crate::camera::{BoundOptions, CameraFitOptions, CameraOptions, ConstrainMode, MapProjection, ViewProjection};
+use crate::camera::{BoundOptions, CameraFitOptions, CameraOptions, ConstrainMode, ViewConverter, ViewProjection};
 use crate::exec::queue::Queue;
 use crate::geo::ScreenCoordinate;
 use crate::geo::projection::Projection;
@@ -54,9 +54,9 @@ fn a_projection_from_a_view_converts_in_its_registered_projection() {
     map.jump_to(&CameraOptions { bearing: Some(20.0), pitch: Some(30.0), ..CameraOptions::default() });
 
     let view = map.snapshot().view;
-    assert_eq!(ViewProjection::Registered(map.transform_state().view().world().clone()), view.projection);
-    let projection = MapProjection::from_view(&view).unwrap();
-    let from_map = MapProjection::new(&map);
+    assert_eq!(ViewProjection::planar(map.transform_state().view().world().clone()), view.projection);
+    let projection = ViewConverter::from_view(&view).unwrap();
+    let from_map = ViewConverter::new(&map);
     for lat_lng in [ll(70.0, 45.0), ll(75.0, 10.0), ll(66.0, 80.0)] {
         let expected = from_map.pixel_for_lat_lng(&lat_lng);
         let actual = projection.pixel_for_lat_lng(&lat_lng);
@@ -79,22 +79,22 @@ fn a_projection_from_a_view_converts_in_its_registered_projection() {
 fn a_kept_globe_view_draws_the_globe_and_the_maps_new_views_draw_flat() {
     let run_loop = Queue::<()>::new();
     let mut map = map(512, Vec::new(), &run_loop);
-    let degree_of_latitude = |projection: &MapProjection| {
+    let degree_of_latitude = |projection: &ViewConverter| {
         projection.pixel_for_lat_lng(&ll(21.0, 10.0)).y - projection.pixel_for_lat_lng(&ll(20.0, 10.0)).y
     };
     map.load_style_json(&style("globe", [10.0, 20.0], 2.0));
     let kept = map.snapshot().view;
-    assert!(matches!(kept.projection, ViewProjection::BuiltIn(_)), "{:?}", kept.projection);
-    let on_the_globe = degree_of_latitude(&MapProjection::from_view(&kept).unwrap()).abs();
+    assert!(kept.projection.from().is_spherical(), "{:?}", kept.projection);
+    let on_the_globe = degree_of_latitude(&ViewConverter::from_view(&kept).unwrap()).abs();
     assert!(on_the_globe < 7.0, "{on_the_globe}");
 
     map.load_style_json(&style("identity", [10.0, 20.0], 2.0));
     let flat = map.snapshot().view;
-    assert!(matches!(flat.projection, ViewProjection::Registered(_)), "{:?}", flat.projection);
-    assert_eq!(on_the_globe, degree_of_latitude(&MapProjection::from_view(&kept).unwrap()).abs());
+    assert_eq!(flat.projection.from().name(), "identity", "{:?}", flat.projection);
+    assert_eq!(on_the_globe, degree_of_latitude(&ViewConverter::from_view(&kept).unwrap()).abs());
     let kept_camera_flat = crate::camera::MapView { projection: flat.projection.clone(), ..kept };
     for view in [flat, kept_camera_flat] {
-        let projection = MapProjection::from_view(&view).unwrap();
+        let projection = ViewConverter::from_view(&view).unwrap();
         assert_relative_eq!(degree_of_latitude(&projection).abs(), 2048.0 / 180.0, max_relative = 1e-6);
     }
 }
@@ -112,7 +112,7 @@ fn a_style_draws_in_the_registered_projection_it_names() {
     assert_eq!("identity", view.world().name());
     assert_eq!(ll(45.0, 45.0), view.center(WrapMode::Unwrapped));
 
-    let projection = MapProjection::from_view(&map.snapshot().view).unwrap();
+    let projection = ViewConverter::from_view(&map.snapshot().view).unwrap();
     let middle = projection.pixel_for_lat_lng(&ll(45.0, 45.0));
     assert_abs_diff_eq!(256.0, middle.x, epsilon = 1e-9);
     assert_abs_diff_eq!(256.0, middle.y, epsilon = 1e-9);
@@ -188,9 +188,9 @@ fn a_view_whose_center_the_projection_has_no_place_for_is_refused() {
     let map = map(256, Vec::new(), &run_loop);
     let mut view = map.snapshot().view;
     view.camera.center = ll(-10.0, 0.0);
-    view.projection = ViewProjection::Registered(crs::mapping(northern));
+    view.projection = ViewProjection::planar(crs::mapping(northern));
 
-    let error = MapProjection::from_view(&view).err().map(|error| error.kind);
+    let error = ViewConverter::from_view(&view).err().map(|error| error.kind);
     assert_eq!(Some(ErrorKind::InvalidArgument), error);
 }
 
@@ -417,7 +417,7 @@ fn meters_per_pixel_are_the_projections() {
     let run_loop = Queue::<()>::new();
     let mut mercator = map(512, Vec::new(), &run_loop);
     mercator.load_style_json(&style("mercator", [10.0, 40.0], 3.5));
-    let mercator = MapProjection::new(&mercator);
+    let mercator = ViewConverter::new(&mercator);
     for latitude in [0.0, 40.0, -70.0] {
         let scale = Projection::meters_per_pixel_at_latitude(latitude, 3.5);
         assert_eq!(scale, mercator.meters_per_pixel_at(&ll(latitude, 20.0)));
@@ -442,11 +442,11 @@ fn meters_per_pixel_are_the_projections() {
     ];
     for (center, zoom, location, meters) in cameras {
         map.jump_to(&camera(center, zoom, 0.0, 0.0));
-        assert_meters(meters, MapProjection::new(&map).meters_per_pixel_at(&location));
+        assert_meters(meters, ViewConverter::new(&map).meters_per_pixel_at(&location));
     }
     let (center, zoom, location, meters) = cameras[0];
     map.jump_to(&camera(center, zoom, 0.0, 45.0));
-    assert_meters(meters, MapProjection::new(&map).meters_per_pixel_at(&location));
+    assert_meters(meters, ViewConverter::new(&map).meters_per_pixel_at(&location));
 }
 
 /// In the identity projection, a degree of longitude spans less ground than
@@ -460,12 +460,12 @@ fn meters_per_pixel_follow_the_screens_x_axis() {
     let mut map = map(512, Vec::new(), &run_loop);
     map.load_style_json(&style("identity", [10.0, 20.0], 2.0));
     let location = ll(20.0, 10.0);
-    assert_abs_diff_eq!(9_182.565_332_549_524, MapProjection::new(&map).meters_per_pixel_at(&location), epsilon = 1e-6);
+    assert_abs_diff_eq!(9_182.565_332_549_524, ViewConverter::new(&map).meters_per_pixel_at(&location), epsilon = 1e-6);
 
     map.jump_to(&CameraOptions { bearing: Some(90.0), ..CameraOptions::default() });
     let degrees = 100.0 * 180.0 / 2048.0;
     let along_the_meridian = 6_371_008.8 * f64::to_radians(degrees) / 100.0;
-    assert_abs_diff_eq!(along_the_meridian, MapProjection::new(&map).meters_per_pixel_at(&location), epsilon = 1e-6);
+    assert_abs_diff_eq!(along_the_meridian, ViewConverter::new(&map).meters_per_pixel_at(&location), epsilon = 1e-6);
 }
 
 /// At zoom 25, the 100 pixels that the identity's meters per pixel are
@@ -479,7 +479,7 @@ fn meters_per_pixel_hold_at_the_highest_zoom() {
     map.load_style_json(&style("identity", [10.0, 60.0], 2.0));
     let mut view = map.snapshot().view;
     view.camera.zoom = 25.0;
-    let projection = MapProjection::from_view(&view).unwrap();
+    let projection = ViewConverter::from_view(&view).unwrap();
     let half_parallel = std::f64::consts::PI * 6_371_008.8 * 60f64.to_radians().cos();
     let expected = half_parallel / (512.0 * 2f64.powi(25));
     assert_relative_eq!(expected, projection.meters_per_pixel_at(&ll(60.0, 10.0)), max_relative = 1e-6);
@@ -495,12 +495,12 @@ fn a_registered_projection_set_from_rust_draws_the_map_in_it() {
     assert!(map.transform_state().view().world().wraps());
 
     let mut projection = mln_style::projection::Projection::new();
-    projection.set_registered_name("test:polar").unwrap();
+    projection.set_name("test:polar").unwrap();
     map.edit_style(|style| style.apply(mln_style::Edit::SetProjection(projection))).unwrap();
 
     let view = map.transform_state().view();
     assert_eq!("test:polar", view.world().name());
-    assert_eq!(Some("test:polar"), map.style().projection().registered_name());
+    assert_eq!(Some("test:polar"), map.style().projection().plain_name());
     assert_abs_diff_eq!(70.0, view.center(WrapMode::Unwrapped).latitude(), epsilon = 1e-9);
     assert_abs_diff_eq!(45.0, view.center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
 }
@@ -535,4 +535,33 @@ fn ground_hits_are_located_through_the_registered_projection() {
         assert_abs_diff_eq!(x, back.x, epsilon = 1e-4);
         assert_abs_diff_eq!(y, back.y, epsilon = 1e-4);
     }
+}
+
+/// A queued terrain elevation report from a previous coordinate system is
+/// ignored after the style switches to another CRS, and a `ViewConverter`
+/// never attaches ground drawn in another world mapping.
+#[test]
+fn stale_terrain_report_from_previous_crs_is_ignored_after_switch() {
+    let terrain_style = |projection: &str| {
+        format!(
+            r#"{{"version":8,"projection":{{"type":"{projection}"}},"terrain":{{"source":"dem"}},"sources":{{"dem":{{"type":"raster-dem","tiles":["https://example.invalid/{{z}}/{{x}}/{{y}}.png"]}}}},"layers":[]}}"#
+        )
+    };
+    let run_loop = Queue::<()>::new();
+    let mut map = map(256, Vec::new(), &run_loop);
+    map.load_style_json(&terrain_style("mercator"));
+    let mercator_ground = super::ground::flat(Some(1000.0), 1000.0);
+    super::ground::report(&mut map, super::ground::ground_event(&mercator_ground));
+    assert!(map.ground().is_some());
+
+    // Switching to `identity` drops Mercator terrain, and a queued Mercator
+    // terrain report arriving afterward is rejected rather than restoring it.
+    map.load_style_json(&terrain_style("identity"));
+    assert!(map.ground().is_none());
+    super::ground::report(&mut map, super::ground::ground_event(&mercator_ground));
+    assert!(map.ground().is_none());
+
+    // Direct `ViewConverter::with_ground` also ignores ground from another CRS.
+    let identity_converter = ViewConverter::from_view(&map.snapshot().view).unwrap().with_ground(Some(mercator_ground));
+    assert!(identity_converter.elevation(&LatLng::new(10.0, 20.0).unwrap()).is_none());
 }

@@ -630,7 +630,11 @@ impl Wire for WorldMapping {
         let name = mln_wire::read_str(r)?;
         let world = match r.context::<crate::StyleRegistry>() {
             None => Err("a projection without a registry to resolve it against"),
-            Some(registry) => registry.projection(name).cloned().ok_or("unknown projection"),
+            Some(registry) => registry
+                .projection(name)
+                .filter(|projection| !projection.is_spherical())
+                .map(|projection| projection.world().clone())
+                .ok_or("unknown projection"),
         };
         match world {
             Ok(world) => Some(world),

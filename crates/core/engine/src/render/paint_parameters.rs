@@ -269,7 +269,7 @@ pub struct PaintParameters<'a> {
     /// Where the frame draws the map as it lends layers the backend's
     /// commands ([`Lent::projection`](crate::draw::draws::Lent::projection)),
     /// set before the first lend.
-    pub(crate) lent_projection: Option<crate::camera::FrameProjection>,
+    pub(crate) lent_transform: Option<crate::camera::FrameTransform>,
 }
 
 /// Monotonic epochs for the frame-wide inputs that layers read during
@@ -348,7 +348,7 @@ impl<'a> PaintParameters<'a> {
             symbol_fade_change: frame.symbol_fade_change,
             scissor_rect: target.scissor_rect,
             draw_epochs: DrawFrameEpochs::default(),
-            lent_projection: None,
+            lent_transform: None,
         }
     }
 
@@ -407,7 +407,7 @@ impl<'a> PaintParameters<'a> {
             symbol_fade_change: 1.0,
             scissor_rect: Scissor::whole(size),
             draw_epochs: self.draw_epochs,
-            lent_projection: None,
+            lent_transform: None,
         }
     }
 

@@ -219,7 +219,7 @@ fn camera_for_box_handles_extreme_tilt_sky_and_globe() {
     // At 85° pitch on 800×600 (`d = 900`), the horizon sits around `y ≈ 221`.
     // A box drawn entirely in the sky produces no move instead of jumping to
     // the near plane behind the view center.
-    let proj = map.projection();
+    let proj = map.view_converter();
     assert_eq!(proj.camera_for_box(ScreenCoordinate::new(200.0, 20.0), ScreenCoordinate::new(600.0, 150.0)), None);
 
     // A box straddling the horizon clips to visible ground ahead of center
@@ -249,7 +249,7 @@ fn camera_for_box_handles_extreme_tilt_sky_and_globe() {
         proj.lat_lng_for_pixel(&ScreenCoordinate::new(fg_box.0.x, fg_box.1.y), WrapMode::Unwrapped).unwrap(),
     ];
     map.jump_to(&CameraOptions { center: Some(fg_center), zoom: Some(fg_zoom), ..Default::default() });
-    let after = map.projection();
+    let after = map.view_converter();
     for corner in fg_corners {
         let px = after.pixel_for_lat_lng(&corner);
         assert!(px.x >= -1.0 && px.x <= 801.0 && px.y >= -1.0 && px.y <= 601.0, "corner {px:?} outside viewport");
@@ -263,7 +263,7 @@ fn camera_for_box_handles_extreme_tilt_sky_and_globe() {
         roll: Some(90.0),
         ..Default::default()
     });
-    let rolled = map.projection();
+    let rolled = map.view_converter();
     let left_box = (ScreenCoordinate::new(10.0, 200.0), ScreenCoordinate::new(120.0, 400.0));
     let right_box = (ScreenCoordinate::new(680.0, 200.0), ScreenCoordinate::new(790.0, 400.0));
     let left_res = rolled.camera_for_box(left_box.0, left_box.1);
@@ -285,7 +285,7 @@ fn camera_for_box_handles_extreme_tilt_sky_and_globe() {
         ..Default::default()
     });
     assert_eq!(
-        map.projection().camera_for_box(ScreenCoordinate::new(5.0, 5.0), ScreenCoordinate::new(60.0, 60.0)),
+        map.view_converter().camera_for_box(ScreenCoordinate::new(5.0, 5.0), ScreenCoordinate::new(60.0, 60.0)),
         None
     );
 
@@ -295,7 +295,7 @@ fn camera_for_box_handles_extreme_tilt_sky_and_globe() {
         pitch: Some(85.0),
         ..Default::default()
     });
-    let globe_proj = map.projection();
+    let globe_proj = map.view_converter();
     assert_eq!(
         globe_proj.camera_for_box(ScreenCoordinate::new(200.0, 20.0), ScreenCoordinate::new(600.0, 140.0)),
         None
@@ -317,7 +317,7 @@ fn camera_for_box_handles_extreme_tilt_sky_and_globe() {
         roll: Some(45.0),
         ..Default::default()
     });
-    let diag_proj = map.projection();
+    let diag_proj = map.view_converter();
     let diag_box = (ScreenCoordinate::new(350.0, 250.0), ScreenCoordinate::new(450.0, 350.0));
     let diag_corners = [
         diag_proj.lat_lng_for_pixel(&diag_box.0, WrapMode::Unwrapped).unwrap(),
@@ -327,7 +327,7 @@ fn camera_for_box_handles_extreme_tilt_sky_and_globe() {
     ];
     let (diag_center, diag_zoom) = diag_proj.camera_for_box(diag_box.0, diag_box.1).unwrap();
     map.jump_to(&CameraOptions { center: Some(diag_center), zoom: Some(diag_zoom), ..Default::default() });
-    let after_diag = map.projection();
+    let after_diag = map.view_converter();
     for corner in diag_corners {
         let px = after_diag.pixel_for_lat_lng(&corner);
         assert!(px.x >= -1.0 && px.x <= 801.0 && px.y >= -1.0 && px.y <= 601.0, "rolled corner {px:?} outside");
@@ -345,7 +345,7 @@ fn camera_for_box_handles_extreme_tilt_sky_and_globe() {
         ..Default::default()
     });
     let (disk_center, disk_zoom) = map
-        .projection()
+        .view_converter()
         .camera_for_box(ScreenCoordinate::new(300.0, 200.0), ScreenCoordinate::new(600.0, 500.0))
         .unwrap();
     assert!(disk_center.latitude().abs() < 5.0 && disk_center.longitude().abs() < 5.0, "center={disk_center:?}");
@@ -361,7 +361,7 @@ fn camera_for_box_handles_extreme_tilt_sky_and_globe() {
             roll: Some(roll),
             ..Default::default()
         });
-        let tilted_proj = map.projection();
+        let tilted_proj = map.view_converter();
         let box_min = ScreenCoordinate::new(300.0, 300.0);
         let box_max = ScreenCoordinate::new(500.0, 500.0);
         let box_corners = [
@@ -372,7 +372,7 @@ fn camera_for_box_handles_extreme_tilt_sky_and_globe() {
         ];
         let (tilted_center, tilted_zoom) = tilted_proj.camera_for_box(box_min, box_max).unwrap();
         map.jump_to(&CameraOptions { center: Some(tilted_center), zoom: Some(tilted_zoom), ..Default::default() });
-        let after_tilted = map.projection();
+        let after_tilted = map.view_converter();
         for corner in box_corners {
             let px = after_tilted.pixel_for_lat_lng(&corner);
             assert!(
@@ -391,7 +391,7 @@ fn camera_for_box_handles_extreme_tilt_sky_and_globe() {
         ..Default::default()
     });
     let (_, z24_zoom) = map
-        .projection()
+        .view_converter()
         .camera_for_box(ScreenCoordinate::new(390.0, 290.0), ScreenCoordinate::new(410.0, 310.0))
         .unwrap();
     assert!(z24_zoom > 24.5, "z24_zoom={z24_zoom}");

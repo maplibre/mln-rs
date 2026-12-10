@@ -542,16 +542,11 @@ fn mercator_converts_points_as_the_closed_forms_do() {
 fn a_mercator_view_keeps_its_center() {
     use mln_style::geo::WrapMode;
     use mln_style::size::Size;
-    use mln_style::types::{ProjectionDefinition, ProjectionType};
 
-    use crate::camera::{Camera, LogicalExtent, MapView, ProjectionMode, Viewport, zoom_scale};
+    use crate::camera::{Camera, LogicalExtent, MapView, ViewProjection, Viewport, zoom_scale};
 
-    for (projection, zoom) in [
-        (ProjectionType::Mercator, 1.7),
-        (ProjectionType::Mercator, 12.5),
-        (ProjectionType::VerticalPerspective, 3.5),
-        (ProjectionType::VerticalPerspective, 10.0),
-    ] {
+    for (globe, zoom) in [(false, 1.7), (false, 12.5), (true, 3.5), (true, 10.0)] {
+        let projection = if globe { ViewProjection::vertical_perspective() } else { ViewProjection::mercator() };
         for latitude in [-79.5, -33.8688, 0.0, 10.0, 37.7749, 79.5] {
             for longitude in [-200.0, -122.4194, 151.2093] {
                 let at = [latitude, longitude, zoom];
@@ -559,13 +554,12 @@ fn a_mercator_view_keeps_its_center() {
                 let view = MapView {
                     camera: Camera { center, zoom, fov: 36.87, ..Camera::default() },
                     extent: LogicalExtent::new(Size::new(512, 512), 1.0),
-                    projection_mode: ProjectionMode::default(),
                     viewport: Viewport::default(),
-                    projection: ProjectionDefinition::new(projection).into(),
+                    projection: projection.clone(),
                 }
                 .to_view()
                 .unwrap();
-                assert_eq!(projection == ProjectionType::VerticalPerspective, view.is_globe());
+                assert_eq!(globe, view.is_globe());
                 let (x, y) = formulas::center_offset(&center, zoom_scale(zoom));
                 assert_close(x, view.x(), zoom_scale(zoom) * TILE_SIZE_D, "x", at);
                 assert_close(y, view.y(), zoom_scale(zoom) * TILE_SIZE_D, "y", at);

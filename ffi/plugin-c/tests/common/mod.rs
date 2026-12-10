@@ -36,7 +36,7 @@ use mln_plugin_c::abi::raw::{
 #[expect(
     non_camel_case_types,
     unreachable_pub,
-    reason = "matches MapLibre Native C headers inside private test helper module"
+    reason = "matches the C API's headers inside private test helper module"
 )]
 mod c_abi {
     use super::*;

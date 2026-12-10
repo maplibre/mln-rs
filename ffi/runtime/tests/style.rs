@@ -12,7 +12,6 @@ use mln_runtime::{ErrorKind, ImageSourceContent, Map, ResourceRequest, SourceOpt
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::geo::LatLng;
 use mln_style::size::Size;
-use mln_style::types::{ProjectionDefinition, ProjectionType};
 use serde_json::{Value, json};
 
 use crate::support::{EMPTY_STYLE, TestRuntime, map, runtime, wait, wait_err};
@@ -342,14 +341,13 @@ fn root_properties_change_the_live_style_and_the_view() {
     let (_runtime, map) = styled_map();
     let snapshot = map.snapshot().unwrap();
     assert!(!snapshot.globe_rendering && !snapshot.view.viewport.globe_free_bearing);
-    assert_eq!(snapshot.view.projection, ViewProjection::BuiltIn(ProjectionDefinition::new(ProjectionType::Mercator)));
+    assert_eq!(snapshot.view.projection, ViewProjection::mercator());
 
     wait(map.set_style_root_property("projection", r#"{"type":"globe"}"#));
     assert_eq!(wait(map.style_root_property("projection")).as_deref(), Some(r#"{"type":"globe"}"#));
     let snapshot = map.snapshot().unwrap();
     assert!(snapshot.globe_rendering);
-    let vertical_perspective = ProjectionDefinition::new(ProjectionType::VerticalPerspective);
-    assert_eq!(snapshot.view.projection, ViewProjection::BuiltIn(vertical_perspective));
+    assert_eq!(snapshot.view.projection, ViewProjection::vertical_perspective());
 
     wait(map.set_viewport_options(ViewportOptions { globe_free_bearing: Some(true), ..Default::default() }));
     assert!(map.snapshot().unwrap().view.viewport.globe_free_bearing);

@@ -7,16 +7,16 @@ mod bound_options;
 mod camera;
 mod camera_limits;
 mod camera_momentum;
+mod camera_projection;
 mod elevation;
 pub(crate) mod fit;
-mod frame_projection;
+mod frame_transform;
 mod ground;
-pub(crate) mod map_projection;
 mod map_view;
 mod mode;
 mod options;
 mod projection;
-mod projection_mode;
+pub(crate) mod view_converter;
 
 pub use bound_options::BoundOptions;
 pub use camera::{
@@ -28,18 +28,18 @@ pub use camera_momentum::{
     AnchoredMomentum, CameraMomentum, InvalidMomentum, MomentumDecay, MomentumDecayModel, MomentumEasing,
     MomentumGlide, MomentumSnap,
 };
+pub use camera_projection::CameraProjection;
 pub use elevation::Elevation;
-pub use frame_projection::{ClipDepthRange, FrameProjection};
+pub use frame_transform::{ClipDepthRange, FrameTransform};
 #[cfg(test)]
 pub(crate) use ground::GroundHit;
-pub use map_projection::MapProjection;
 pub use map_view::{Camera, LogicalExtent, MapView, ViewProjection, Viewport};
 pub use mode::ConstrainMode;
 pub(crate) use options::fit_camera_on;
 pub use options::{CameraFitArea, CameraFitUpdate, TileOptions, ViewportOptions, camera_for};
 #[doc(hidden)]
 pub use options::{set_tile_options, set_viewport};
-pub use projection_mode::{AxonometricMode, ProjectionMode};
+pub use view_converter::ViewConverter;
 mod camera_pose;
 pub mod constants;
 pub(crate) mod tile_coordinate;

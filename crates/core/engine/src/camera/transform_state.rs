@@ -10,6 +10,7 @@ use mln_style::size::Size;
 use crate::camera::camera::{CameraOptions, FreeCameraOptions};
 use crate::camera::camera_limits::CameraLimits;
 use crate::camera::camera_pose::CameraPose;
+use crate::camera::camera_projection::CameraProjection;
 use crate::camera::ground::GroundHit;
 use crate::camera::map_view::ViewProjection;
 use crate::camera::mode::ConstrainMode;
@@ -97,7 +98,7 @@ impl TransformState {
     fn update(&mut self, change: impl FnOnce(&mut ViewParams)) {
         let mut params = self.view.params().clone();
         change(&mut params);
-        params.center_wrap = if params.projection.transition() > 0.0 && self.limits.bounds.is_none() {
+        params.center_wrap = if params.projection.globe_transition() > 0.0 && self.limits.bounds.is_none() {
             WrapMode::Wrapped
         } else {
             WrapMode::Unwrapped
@@ -398,20 +399,10 @@ impl TransformState {
         }
     }
 
-    pub(crate) fn set_x_skew(&mut self, skew: f64) {
-        if skew.is_finite() {
-            self.update(|p| p.x_skew = skew);
+    pub fn set_camera_projection(&mut self, projection: CameraProjection) {
+        if projection.is_finite() {
+            self.update(|p| p.camera_projection = projection);
         }
-    }
-
-    pub(crate) fn set_y_skew(&mut self, skew: f64) {
-        if skew.is_finite() {
-            self.update(|p| p.y_skew = skew);
-        }
-    }
-
-    pub(crate) fn set_axonometric(&mut self, axonometric: bool) {
-        self.update(|p| p.axonometric = axonometric);
     }
 
     // MARK: - Validity

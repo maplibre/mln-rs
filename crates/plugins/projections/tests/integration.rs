@@ -27,7 +27,7 @@ fn epsg4326_wraps_horizontally_and_uses_top_half_valid_bounds() {
     let mut builder = RegistryBuilder::new();
     builder.add_projection_plugin(Epsg4326Plugin::new()).expect("EPSG:4326");
     let registry = builder.build();
-    let world = registry.style().projection(EPSG_4326_NAME).expect("registered");
+    let world = registry.style().projection(EPSG_4326_NAME).expect("registered").world();
 
     assert!(world.wraps());
     assert!(!world.is_mercator());
@@ -66,7 +66,7 @@ fn planar_plugin_uses_euclidean_distance_and_meters_per_unit() {
     let mut builder = RegistryBuilder::new();
     builder.add_projection_plugin(planar).expect("register planar");
     let registry = builder.build();
-    let world = registry.style().projection("acme:floor-plan").expect("registered");
+    let world = registry.style().projection("acme:floor-plan").expect("registered").world();
 
     assert!(!world.wraps());
     assert!(!world.is_mercator());

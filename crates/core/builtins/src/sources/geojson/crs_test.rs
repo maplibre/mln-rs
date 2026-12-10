@@ -28,7 +28,7 @@ const IDENTITY_45: Point<i16> = Point(geo_types::Coord { x: 6144, y: 2048 });
 const MERCATOR_45: Point<i16> = Point(geo_types::Coord { x: 5120, y: 2947 });
 
 fn identity() -> WorldMapping {
-    registry().style().projection("identity").expect("identity").clone()
+    registry().style().projection("identity").expect("identity").world().clone()
 }
 
 fn geojson(json: &str) -> GeoJson {

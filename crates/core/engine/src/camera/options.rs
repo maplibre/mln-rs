@@ -7,8 +7,8 @@ use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::geometry::for_each_point;
 
 use crate::camera::{
-    AnimationOptions, CameraCommandId, CameraFitOptions, CameraOptions, CameraUpdate, CameraUpdateMode, ConstrainMode,
-    NorthOrientation,
+    AnimationOptions, CameraCommandId, CameraFitOptions, CameraOptions, CameraProjection, CameraUpdate,
+    CameraUpdateMode, ConstrainMode, NorthOrientation,
 };
 use crate::geo::EdgeInsets;
 
@@ -43,6 +43,8 @@ pub struct ViewportOptions {
     pub center_clamped_to_ground: Option<bool>,
     /// As [`Viewport::globe_free_bearing`](crate::camera::Viewport::globe_free_bearing).
     pub globe_free_bearing: Option<bool>,
+    /// As [`Viewport::camera_projection`](crate::camera::Viewport::camera_projection).
+    pub camera_projection: Option<CameraProjection>,
 }
 
 /// How the map picks the tiles to load, as its snapshot's
@@ -122,6 +124,7 @@ pub fn set_viewport(map: &mut crate::map::Map, options: &ViewportOptions) {
     viewport.frustum_offset = options.frustum_offset.unwrap_or(viewport.frustum_offset);
     viewport.center_clamped_to_ground = options.center_clamped_to_ground.unwrap_or(viewport.center_clamped_to_ground);
     viewport.globe_free_bearing = options.globe_free_bearing.unwrap_or(viewport.globe_free_bearing);
+    viewport.camera_projection = options.camera_projection.unwrap_or(viewport.camera_projection);
     map.set_viewport(&viewport);
 }
 

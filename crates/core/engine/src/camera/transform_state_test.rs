@@ -3,11 +3,10 @@ use glam::{DQuat, DVec2, DVec3, DVec4, Vec4Swizzles};
 use mln_style::constants::LATITUDE_MAX;
 use mln_style::geo::LatLng;
 use mln_style::size::Size;
-use mln_style::types::ProjectionDefinition;
 
 use super::TransformState;
 use crate::camera::constants::DEFAULT_FOV;
-use crate::camera::{Camera, CameraLimits, LogicalExtent, MapView, ProjectionMode, Viewport};
+use crate::camera::{Camera, CameraLimits, CameraProjection, LogicalExtent, MapView, ViewProjection, Viewport};
 use crate::geo::projection::Projection;
 
 /// A 512 by 512 view at `pitch` degrees, looking north.
@@ -21,9 +20,8 @@ fn pitched(pitch: f64) -> TransformState {
             ..Camera::default()
         },
         extent: LogicalExtent::new(Size::new(512, 512), 1.0),
-        projection_mode: ProjectionMode::default(),
         viewport: Viewport::default(),
-        projection: ProjectionDefinition::default().into(),
+        projection: ViewProjection::mercator(),
     }
     .to_state()
     .unwrap()
@@ -140,7 +138,6 @@ fn a_center_too_far_to_place_leaves_the_camera_unchanged() {
 #[test]
 fn numbers_out_of_range_do_not_panic() {
     use mln_style::geo::WrapMode;
-    use mln_style::types::ProjectionType;
 
     use crate::camera::FreeCameraOptions;
     use crate::geo::{EdgeInsets, ScreenCoordinate};
@@ -154,13 +151,11 @@ fn numbers_out_of_range_do_not_panic() {
         ("field of view", |s, v| s.set_fov(v)),
         ("roll", |s, v| s.set_roll(v)),
         ("pitch", |s, v| s.set_pitch(v)),
-        ("x skew", |s, v| {
-            s.set_axonometric(true);
-            s.set_x_skew(v);
+        ("oblique x", |s, v| {
+            s.set_camera_projection(CameraProjection::Oblique { height_offset: DVec2::new(v, -1.0) });
         }),
-        ("y skew", |s, v| {
-            s.set_axonometric(true);
-            s.set_y_skew(v);
+        ("oblique y", |s, v| {
+            s.set_camera_projection(CameraProjection::Oblique { height_offset: DVec2::new(0.0, v) });
         }),
         ("min zoom", |s, v| {
             let _ = s.set_limits(CameraLimits { min_zoom: v, ..*s.limits() });
@@ -209,7 +204,7 @@ fn numbers_out_of_range_do_not_panic() {
             for &value in &values {
                 let mut state = pitched(30.0);
                 if globe {
-                    state.set_projection(ProjectionDefinition::new(ProjectionType::Globe).into());
+                    state.set_projection(ViewProjection::vertical_perspective());
                 }
                 let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
                     set(&mut state, value);
@@ -292,9 +287,8 @@ fn alpine(pitched: bool) -> TransformState {
             fov: 37.0,
         },
         extent: LogicalExtent::new(Size::new(301, 200), 1.0),
-        projection_mode: ProjectionMode::default(),
         viewport: Viewport::default(),
-        projection: ProjectionDefinition::default().into(),
+        projection: ViewProjection::mercator(),
     }
     .to_state()
     .unwrap()
@@ -379,28 +373,40 @@ fn matrices_without_terrain_are_unchanged() {
 /// camera is far from the center, over another latitude.
 #[test]
 fn the_center_at_its_altitude_draws_at_the_center() {
-    for (zoom, center_altitude) in [(0.0, 9000.0), (3.0, -4000.0), (14.0, 1200.0)] {
-        let state = MapView {
-            camera: Camera {
-                center: LatLng::new(20.0, 10.0).unwrap(),
-                center_altitude,
-                zoom,
-                pitch: 60.0,
-                bearing: 45.0,
-                fov: mln_style::math::rad2deg(DEFAULT_FOV),
-                ..Camera::default()
-            },
-            extent: LogicalExtent::new(Size::new(512, 512), 1.0),
-            projection_mode: ProjectionMode::default(),
-            viewport: Viewport::default(),
-            projection: ProjectionDefinition::default().into(),
+    for camera_projection in [CameraProjection::Perspective, CameraProjection::oblique(0.4, -0.75)] {
+        for (zoom, center_altitude) in [(0.0, 9000.0), (3.0, -4000.0), (14.0, 1200.0)] {
+            let state = MapView {
+                camera: Camera {
+                    center: LatLng::new(20.0, 10.0).unwrap(),
+                    center_altitude,
+                    zoom,
+                    pitch: 60.0,
+                    bearing: 45.0,
+                    fov: mln_style::math::rad2deg(DEFAULT_FOV),
+                    ..Camera::default()
+                },
+                extent: LogicalExtent::new(Size::new(512, 512), 1.0),
+                viewport: Viewport { camera_projection, ..Viewport::default() },
+                projection: ViewProjection::mercator(),
+            }
+            .to_state()
+            .unwrap();
+            let view = state.view();
+            let center = Projection::project(&view.center(mln_style::geo::WrapMode::Unwrapped), view.scale());
+            let clip = view.projection_matrix() * DVec4::new(center.x, center.y, center_altitude, 1.0);
+            assert_abs_diff_eq!(clip.xy() / clip.w, DVec2::ZERO, epsilon = 1e-9);
+            if let CameraProjection::Oblique { height_offset } = camera_projection {
+                // One logical pixel of height above the center altitude shifts
+                // by `height_offset` screen pixels (x right, y down).
+                let dh_meters = view.meters_per_pixel();
+                let raised =
+                    view.projection_matrix() * DVec4::new(center.x, center.y, center_altitude + dh_meters, 1.0);
+                let ndc = raised.xy() / raised.w;
+                let screen_delta = DVec2::new(ndc.x * 256.0, -ndc.y * 256.0);
+                assert_abs_diff_eq!(screen_delta.x, height_offset.x, epsilon = 1e-9);
+                assert_abs_diff_eq!(screen_delta.y, height_offset.y, epsilon = 1e-9);
+            }
         }
-        .to_state()
-        .unwrap();
-        let view = state.view();
-        let center = Projection::project(&view.center(mln_style::geo::WrapMode::Unwrapped), view.scale());
-        let clip = view.projection_matrix() * DVec4::new(center.x, center.y, center_altitude, 1.0);
-        assert_abs_diff_eq!(clip.xy() / clip.w, DVec2::ZERO, epsilon = 1e-9);
     }
 }
 
@@ -589,9 +595,8 @@ fn terrain_near_and_far_planes_reach_the_lowest_ground() {
                 ..Camera::default()
             },
             extent: LogicalExtent::new(case.size, 1.0),
-            projection_mode: ProjectionMode::default(),
             viewport: Viewport::default(),
-            projection: ProjectionDefinition::default().into(),
+            projection: ViewProjection::mercator(),
         }
         .to_state()
         .unwrap();
@@ -629,9 +634,8 @@ fn a_flat_maps_far_plane_reaches_sea_level() {
                 ..Camera::default()
             },
             extent: LogicalExtent::new(size, 1.0),
-            projection_mode: ProjectionMode::default(),
             viewport: Viewport::default(),
-            projection: ProjectionDefinition::default().into(),
+            projection: ViewProjection::mercator(),
         }
         .to_state()
         .unwrap();
@@ -666,7 +670,6 @@ fn a_registered_projections_far_plane_is_mercators_for_the_same_share_of_the_wor
                 ..Camera::default()
             },
             extent: LogicalExtent::new(Size::new(512, 512), 1.0),
-            projection_mode: ProjectionMode::default(),
             viewport: Viewport::default(),
             projection,
         }
@@ -677,8 +680,8 @@ fn a_registered_projections_far_plane_is_mercators_for_the_same_share_of_the_wor
         // Mercator's camera is hundreds of meters up at zoom 14, and a few at
         // zoom 21.
         for (zoom, pitch) in [(14.0, 60.0), (14.0, 77.0), (21.0, 85.0)] {
-            let mercator = state(ProjectionDefinition::default().into(), zoom, pitch).view().far_z();
-            let registered = state(ViewProjection::Registered(world.clone()), zoom, pitch).view().far_z();
+            let mercator = state(ViewProjection::mercator(), zoom, pitch).view().far_z();
+            let registered = state(ViewProjection::planar(world.clone()), zoom, pitch).view().far_z();
             assert_relative_eq!(mercator, registered, max_relative = 1e-9);
         }
     }
@@ -754,9 +757,8 @@ fn the_terrain_far_plane_reaches_a_rolled_views_sides() {
             ..Camera::default()
         },
         extent: LogicalExtent::new(Size::new(250, 500), 1.0),
-        projection_mode: ProjectionMode::default(),
         viewport: Viewport::default(),
-        projection: ProjectionDefinition::default().into(),
+        projection: ViewProjection::mercator(),
     }
     .to_state()
     .unwrap();
@@ -781,7 +783,7 @@ fn the_terrain_far_plane_reaches_a_rolled_views_sides() {
 /// A 512 by 512 view of latitude 52.5, longitude 13.4 at `zoom`, pitched
 /// 60 degrees and turned 20, its center `center_altitude` meters up, under
 /// `projection`.
-fn raised(projection: ProjectionDefinition, zoom: f64, center_altitude: f64) -> TransformState {
+fn raised(projection: ViewProjection, zoom: f64, center_altitude: f64) -> TransformState {
     MapView {
         camera: Camera {
             center: LatLng::new(52.5, 13.4).unwrap(),
@@ -793,9 +795,8 @@ fn raised(projection: ProjectionDefinition, zoom: f64, center_altitude: f64) -> 
             ..Camera::default()
         },
         extent: LogicalExtent::new(Size::new(512, 512), 1.0),
-        projection_mode: ProjectionMode::default(),
         viewport: Viewport::default(),
-        projection: projection.into(),
+        projection,
     }
     .to_state()
     .unwrap()
@@ -807,14 +808,13 @@ fn raised(projection: ProjectionDefinition, zoom: f64, center_altitude: f64) -> 
 #[test]
 fn the_globe_draws_the_center_at_its_altitude_at_the_center() {
     use mln_style::geo::WrapMode;
-    use mln_style::types::ProjectionType;
 
     use crate::camera::VerticalPerspectiveProjection;
 
     const GLOBE_RADIUS: f64 = 6_371_008.8;
-    let globe = ProjectionDefinition::new(ProjectionType::VerticalPerspective);
+    let globe = ViewProjection::vertical_perspective();
     for (zoom, center_altitude) in [(3.0, 9000.0), (8.0, -400.0), (14.0, 3000.0)] {
-        let state = raised(globe, zoom, center_altitude);
+        let state = raised(globe.clone(), zoom, center_altitude);
         let view = state.view();
         let center = VerticalPerspectiveProjection::surface_vector(&view.center(WrapMode::Unwrapped))
             * (1.0 + center_altitude / GLOBE_RADIUS);
@@ -836,11 +836,10 @@ fn the_globe_draws_the_center_at_its_altitude_at_the_center() {
 #[test]
 fn globe_conversions_at_a_height_undo_each_other() {
     use mln_style::geo::WrapMode;
-    use mln_style::types::ProjectionType;
 
     use crate::geo::ScreenCoordinate;
 
-    let state = raised(ProjectionDefinition::new(ProjectionType::VerticalPerspective), 14.0, 1000.0);
+    let state = raised(ViewProjection::vertical_perspective(), 14.0, 1000.0);
     let view = state.view();
     for row in 0..=8 {
         for column in 0..=8 {
@@ -869,12 +868,11 @@ fn globe_conversions_at_a_height_undo_each_other() {
 #[test]
 fn moving_a_location_on_a_sphere_puts_it_at_the_point() {
     use mln_style::geo::WrapMode;
-    use mln_style::types::ProjectionType;
 
     use crate::camera::VerticalPerspectiveProjection;
     use crate::geo::ScreenCoordinate;
 
-    let state = raised(ProjectionDefinition::new(ProjectionType::VerticalPerspective), 14.0, 400.0);
+    let state = raised(ViewProjection::vertical_perspective(), 14.0, 400.0);
     let (from, to) = (ScreenCoordinate::new(140.0, 120.0), ScreenCoordinate::new(380.0, 200.0));
     for height in [0.0, 400.0, 1500.0] {
         let mut moved = state.clone();
@@ -900,14 +898,12 @@ fn moving_a_location_on_a_sphere_puts_it_at_the_point() {
 /// center's altitude.
 #[test]
 fn the_globe_hands_over_to_mercator_with_the_center_raised() {
-    use mln_style::types::ProjectionType;
-
     use crate::geo::ScreenCoordinate;
 
-    let globe = ProjectionDefinition::new(ProjectionType::VerticalPerspective);
+    let globe = ViewProjection::vertical_perspective();
     let farthest_apart = |center_altitude: f64| {
-        let mercator = raised(ProjectionDefinition::default(), 12.0, center_altitude);
-        let globe = raised(globe, 12.0, center_altitude);
+        let mercator = raised(ViewProjection::mercator(), 12.0, center_altitude);
+        let globe = raised(globe.clone(), 12.0, center_altitude);
         let mut farthest: f64 = 0.0;
         for row in 0..=8 {
             for column in 0..=8 {
@@ -1088,9 +1084,8 @@ fn on_globe(pitch: f64, bearing: f64, center_altitude: f64) -> TransformState {
             ..Camera::default()
         },
         extent: LogicalExtent::new(Size::new(512, 512), 1.0),
-        projection_mode: ProjectionMode::default(),
         viewport: Viewport::default(),
-        projection: ProjectionDefinition::new(mln_style::types::ProjectionType::VerticalPerspective).into(),
+        projection: ViewProjection::vertical_perspective(),
     }
     .to_state()
     .unwrap();
@@ -1230,9 +1225,8 @@ fn rolled(width: u32, height: u32, pitch: f64, roll: f64, padding: crate::geo::E
             ..Camera::default()
         },
         extent: LogicalExtent::new(Size::new(width, height), 1.0),
-        projection_mode: ProjectionMode::default(),
         viewport: Viewport::default(),
-        projection: ProjectionDefinition::default().into(),
+        projection: ViewProjection::mercator(),
     }
     .to_state()
     .unwrap();

@@ -10,13 +10,13 @@
 
 use glam::{DMat4, DVec3};
 
-use crate::camera::{ClipDepthRange, FrameProjection};
+use crate::camera::{ClipDepthRange, FrameTransform};
 use crate::geo::projection::Projection;
 use crate::render::paint_parameters::TransformParameters;
 
-/// The projection of a frame that drew with `transform`, its 3D layers into
+/// The transform of a frame that drew with `transform`, its 3D layers into
 /// the depth range from 0 to `depth_range_size`, on a backend whose API's
-/// clip depth is `clip_depth_range`: the projection that writes the frame's
+/// clip depth is `clip_depth_range`: the transform that writes the frame's
 /// depth. Over `terrain`, that's the 3D projection, which the surface and
 /// the layers standing on it draw with, and the near-clipped one elsewhere.
 #[must_use]
@@ -25,7 +25,7 @@ pub(crate) fn compute(
     depth_range_size: f32,
     clip_depth_range: ClipDepthRange,
     terrain: bool,
-) -> FrameProjection {
+) -> FrameTransform {
     let state = &transform.view;
     let world_size = Projection::world_size(state.scale());
     let (proj_matrix, near) = if terrain {
@@ -46,7 +46,7 @@ pub(crate) fn compute(
         },
     );
     let far = state.far_z();
-    FrameProjection {
+    FrameTransform {
         matrix: world_to_clip,
         clip_depth_range,
         // Where OpenGL's clip z, from -w at `near` to w at `far`, is 0.
@@ -62,10 +62,9 @@ mod tests {
     use approx::assert_abs_diff_eq;
     use mln_style::geo::LatLng;
     use mln_style::size::Size;
-    use mln_style::types::ProjectionDefinition;
 
     use super::*;
-    use crate::camera::{Camera, LogicalExtent, MapView, ProjectionMode, Viewport};
+    use crate::camera::{Camera, LogicalExtent, MapView, ViewProjection, Viewport};
     use crate::draw::projection::zero_to_one_clip_z;
     use crate::geo::EdgeInsets;
 
@@ -85,9 +84,8 @@ mod tests {
                 fov: 40.0,
             },
             extent: LogicalExtent::new(SIZE, 1.0),
-            projection_mode: ProjectionMode::default(),
             viewport: Viewport::default(),
-            projection: ProjectionDefinition::default().into(),
+            projection: ViewProjection::mercator(),
         };
         TransformParameters::new(&view.to_view().unwrap())
     }
@@ -175,9 +173,8 @@ mod tests {
                 ..Camera::default()
             },
             extent: LogicalExtent::new(SIZE, 1.0),
-            projection_mode: ProjectionMode::default(),
             viewport: Viewport::default(),
-            projection: ProjectionDefinition::default().into(),
+            projection: ViewProjection::mercator(),
         };
         let transform = TransformParameters::new(&view.to_view().unwrap());
         let projection = compute(&transform, 1.0, ClipDepthRange::ZeroToOne, false);
@@ -213,9 +210,8 @@ mod tests {
                 fov: 36.87,
             },
             extent: LogicalExtent::new(Size::new(512, 512), 1.0),
-            projection_mode: ProjectionMode::default(),
             viewport: Viewport::default(),
-            projection: ProjectionDefinition::default().into(),
+            projection: ViewProjection::mercator(),
         };
         let transform = TransformParameters::new(&view.to_view().unwrap());
         let eye = transform.view.eye_position();

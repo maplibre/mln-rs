@@ -5,7 +5,7 @@
 pub(crate) mod clip_masks;
 pub(crate) mod events;
 pub(crate) mod frame;
-pub(crate) mod frame_projection;
+pub(crate) mod frame_transform;
 pub(crate) mod globe;
 pub(crate) mod layer_composite;
 pub(crate) mod light;

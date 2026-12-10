@@ -65,7 +65,7 @@ impl Calls {
         // Every prerender of a frame comes before its renders.
         assert_eq!(self.prerenders.load(Ordering::Relaxed), self.renders.load(Ordering::Relaxed) + 1);
         let frame = parameters.frame;
-        *self.frame.lock() = Some((frame.width, frame.height, frame.projection.far_depth, parameters.layer_depth));
+        *self.frame.lock() = Some((frame.width, frame.height, frame.transform.far_depth, parameters.layer_depth));
         self.renders.fetch_add(1, Ordering::Relaxed);
     }
 }

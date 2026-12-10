@@ -61,11 +61,11 @@ impl GestureCamera for Map {
     /// On the ground the map draws, so that a box zoom over terrain centers
     /// on the ground it boxed, and in the projection it draws in.
     fn lat_lng_for_pixel(&self, pixel: ScreenCoordinate) -> Option<LatLng> {
-        self.projection(None).ok()?.lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).ok()
+        self.view_converter(None).ok()?.lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).ok()
     }
 
     fn camera_for_box(&self, a: ScreenCoordinate, b: ScreenCoordinate) -> Option<(LatLng, f64)> {
-        self.projection(None).ok()?.camera_for_box(a, b)
+        self.view_converter(None).ok()?.camera_for_box(a, b)
     }
 
     fn apply_camera_delta(&mut self, delta: &CameraDelta) {

@@ -1,13 +1,12 @@
 //! `camera.h`: the camera's commands, queries and fits, and the viewport,
-//! tile, limit and projection-mode settings of `mln_map_options`.
+//! tile and limit settings of `mln_map_options`.
 
 use core::ffi::c_void;
 use std::sync::Arc;
 
 use ::mln_engine::camera::{
-    AnimationOptions, AxonometricMode, BoundOptions, Camera, CameraDelta, CameraOptions, CameraUpdate,
-    CameraUpdateMode, ConstrainMode, FreeCameraOptions, GesturePhase, NorthOrientation, ProjectionMode, TransitionEnd,
-    TransitionOutcome,
+    AnimationOptions, BoundOptions, Camera, CameraDelta, CameraOptions, CameraUpdate, CameraUpdateMode, ConstrainMode,
+    FreeCameraOptions, GesturePhase, NorthOrientation, TransitionEnd, TransitionOutcome,
 };
 use mln_engine::geo::{EdgeInsets, ScreenCoordinate};
 use mln_runtime::{Applied, CameraFitArea, CameraFitOptions, CameraFitUpdate, TileOptions, ViewportOptions};
@@ -37,16 +36,16 @@ use crate::generated::types::{
     MLN_CAMERA_TRANSITION_OUTCOME_COMPLETED, MLN_CAMERA_TRANSITION_OUTCOME_REPLACED, MLN_CAMERA_UPDATE_MODE_EASE,
     MLN_CAMERA_UPDATE_MODE_FLY, MLN_CAMERA_UPDATE_MODE_JUMP, MLN_CONSTRAIN_MODE_HEIGHT_ONLY, MLN_CONSTRAIN_MODE_NONE,
     MLN_CONSTRAIN_MODE_SCREEN, MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT, MLN_FREE_CAMERA_OPTION_ORIENTATION,
-    MLN_FREE_CAMERA_OPTION_POSITION, MLN_MAP_OPTION_AXONOMETRIC, MLN_MAP_OPTION_BOUNDS,
+    MLN_FREE_CAMERA_OPTION_POSITION, MLN_MAP_OPTION_BOUNDS, MLN_MAP_OPTION_CAMERA_PROJECTION,
     MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND, MLN_MAP_OPTION_CONSTRAIN_MODE, MLN_MAP_OPTION_FRUSTUM_OFFSET,
     MLN_MAP_OPTION_GLOBE_FREE_BEARING, MLN_MAP_OPTION_LOD_ZOOM_SHIFT, MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE,
     MLN_MAP_OPTION_MAX_PITCH, MLN_MAP_OPTION_MAX_ZOOM, MLN_MAP_OPTION_MIN_PITCH, MLN_MAP_OPTION_MIN_ZOOM,
     MLN_MAP_OPTION_NORTH_ORIENTATION, MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA, MLN_MAP_OPTION_UNBOUNDED,
-    MLN_MAP_OPTION_X_SKEW, MLN_MAP_OPTION_Y_SKEW, MLN_NORTH_ORIENTATION_DOWN, MLN_NORTH_ORIENTATION_LEFT,
-    MLN_NORTH_ORIENTATION_RIGHT, MLN_NORTH_ORIENTATION_UP, mln_animation_options, mln_camera, mln_camera_delta,
-    mln_camera_fit_area, mln_camera_fit_options, mln_camera_fit_update, mln_camera_options, mln_camera_query_result,
-    mln_camera_transition_end, mln_camera_transition_handler, mln_camera_update, mln_completion, mln_diagnostic,
-    mln_edge_insets, mln_free_camera_options, mln_lat_lng, mln_map, mln_map_options, mln_status,
+    MLN_NORTH_ORIENTATION_DOWN, MLN_NORTH_ORIENTATION_LEFT, MLN_NORTH_ORIENTATION_RIGHT, MLN_NORTH_ORIENTATION_UP,
+    mln_animation_options, mln_camera, mln_camera_delta, mln_camera_fit_area, mln_camera_fit_options,
+    mln_camera_fit_update, mln_camera_options, mln_camera_query_result, mln_camera_transition_end,
+    mln_camera_transition_handler, mln_camera_update, mln_completion, mln_diagnostic, mln_edge_insets,
+    mln_free_camera_options, mln_lat_lng, mln_map, mln_map_options, mln_status,
 };
 use crate::map::{command, query};
 use crate::{buffer, geo, handles};
@@ -335,13 +334,21 @@ pub(crate) unsafe fn viewport_options(
 ) -> Result<ViewportOptions, Error> {
     // SAFETY: the caller's contract; each member is read only when its bit is
     // set.
-    let (north_orientation, constrain_mode, frustum_offset, center_clamped_to_ground, globe_free_bearing) = unsafe {
+    let (
+        north_orientation,
+        constrain_mode,
+        frustum_offset,
+        center_clamped_to_ground,
+        globe_free_bearing,
+        camera_projection,
+    ) = unsafe {
         (
             fields.read(MLN_MAP_OPTION_NORTH_ORIENTATION, &raw const (*options).north_orientation),
             fields.read(MLN_MAP_OPTION_CONSTRAIN_MODE, &raw const (*options).constrain_mode),
             fields.read(MLN_MAP_OPTION_FRUSTUM_OFFSET, &raw const (*options).frustum_offset),
             fields.read(MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND, &raw const (*options).center_clamped_to_ground),
             fields.read(MLN_MAP_OPTION_GLOBE_FREE_BEARING, &raw const (*options).globe_free_bearing),
+            fields.read(MLN_MAP_OPTION_CAMERA_PROJECTION, &raw const (*options).camera_projection),
         )
     };
     let invalid = |name: &str| Error::invalid_argument(format!("{name} is invalid"));
@@ -362,12 +369,14 @@ pub(crate) unsafe fn viewport_options(
         Some(_) => return Err(invalid("constrain_mode")),
     };
     let frustum_offset = frustum_offset.map(self::frustum_offset).transpose()?;
+    let camera_projection = camera_projection.map(crate::view_converter::camera_projection).transpose()?;
     Ok(ViewportOptions {
         north_orientation,
         constrain_mode,
         frustum_offset,
         center_clamped_to_ground,
         globe_free_bearing,
+        camera_projection,
     })
 }
 
@@ -438,27 +447,6 @@ pub(crate) unsafe fn bound_options(fields: Fields, options: *const mln_map_optio
         return Err(Error::invalid_argument("min_pitch must be less than or equal to max_pitch"));
     }
     Ok(BoundOptions { bounds, max_zoom, min_zoom, max_pitch, min_pitch })
-}
-
-/// The projection mode of a caller's map options.
-///
-/// # Safety
-///
-/// As [`viewport_options`].
-pub(crate) unsafe fn projection_mode(fields: Fields, options: *const mln_map_options) -> Result<ProjectionMode, Error> {
-    // SAFETY: the caller's contract; each member is read only when its bit is
-    // set.
-    let (axonometric, x_skew, y_skew) = unsafe {
-        (
-            fields.read(MLN_MAP_OPTION_AXONOMETRIC, &raw const (*options).axonometric),
-            fields.read(MLN_MAP_OPTION_X_SKEW, &raw const (*options).x_skew),
-            fields.read(MLN_MAP_OPTION_Y_SKEW, &raw const (*options).y_skew),
-        )
-    };
-    if !x_skew.is_none_or(f64::is_finite) || !y_skew.is_none_or(f64::is_finite) {
-        return Err(Error::invalid_argument("projection skew values must be finite"));
-    }
-    Ok(ProjectionMode { axonometric: axonometric.map(AxonometricMode::from), x_skew, y_skew })
 }
 
 // MARK: - Camera commands

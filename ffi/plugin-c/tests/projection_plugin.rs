@@ -105,7 +105,7 @@ fn projection_plugins_round_trip_panic_safely_and_drop_cleanly_over_c_plugin_abi
         let style_reg = engine_reg.style();
 
         // EPSG:3413 converts Nuuk as expected.
-        let polar = style_reg.projection(EPSG_3413_NAME).expect("EPSG:3413");
+        let polar = style_reg.projection(EPSG_3413_NAME).expect("EPSG:3413").world();
         let nuuk = StyleLatLng::new(64.18, -51.72).expect("nuuk");
         let world_pt = polar.world_from_lat_lng(&nuuk);
         let back = polar.lat_lng_from_world(&world_pt).expect("inverse");
@@ -113,13 +113,13 @@ fn projection_plugins_round_trip_panic_safely_and_drop_cleanly_over_c_plugin_abi
         assert_relative_eq!(back.longitude(), nuuk.longitude(), epsilon = 1e-6);
 
         // EPSG:4326 wraps horizontally with top-half valid_bounds.
-        let wgs84 = style_reg.projection(EPSG_4326_NAME).expect("EPSG:4326");
+        let wgs84 = style_reg.projection(EPSG_4326_NAME).expect("EPSG:4326").world();
         assert!(wgs84.wraps());
         assert!(!wgs84.is_mercator());
         assert_relative_eq!(wgs84.valid_world_box().max.y, 0.5, epsilon = 1e-12);
 
         // Planar uses DistanceMetric::Planar and meters_per_unit.
-        let planar = style_reg.projection(PLANAR_NAME).expect("planar");
+        let planar = style_reg.projection(PLANAR_NAME).expect("planar").world();
         let expected_m = 200.0 * 0.3048;
         assert_relative_eq!(
             planar.ground_meters_per_world_unit(CrsLatLng::new(0.0, 0.0), [1.0, 0.0]),
@@ -128,13 +128,13 @@ fn projection_plugins_round_trip_panic_safely_and_drop_cleanly_over_c_plugin_abi
         );
 
         // Tracked identity converts cleanly.
-        let tracked = style_reg.projection("acme:tracked-identity").expect("tracked");
+        let tracked = style_reg.projection("acme:tracked-identity").expect("tracked").world();
         let pt = tracked.world_from_lat_lng(&StyleLatLng::new(45.0, 45.0).expect("ll"));
         assert_relative_eq!(pt.x, 0.75, epsilon = 1e-12);
         assert_relative_eq!(pt.y, 0.25, epsilon = 1e-12);
 
         // Panicking projection does not unwind across FFI; batch forward writes NaN.
-        let panicking = style_reg.projection("acme:panic").expect("panic");
+        let panicking = style_reg.projection("acme:panic").expect("panic").world();
         let mut out = [[0.0; 2]];
         panicking.world_from_lat_lngs(&[CrsLatLng::new(0.0, 0.0)], &mut out);
         assert!(out[0][0].is_nan() && out[0][1].is_nan());

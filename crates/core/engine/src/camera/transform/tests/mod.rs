@@ -15,13 +15,13 @@ use mln_style::error::Error;
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::size::Size;
 use mln_style::time::Instant;
-use mln_style::types::ProjectionDefinition;
 use mln_style::unitbezier::UnitBezier;
 
 use super::{Transform, TransformEvent};
 use crate::camera::{
     AnimationOptions, CameraLimits, CameraMomentum, CameraOptions, ConstrainMode, MomentumDecay, MomentumDecayModel,
     MomentumEasing, MomentumGlide, TransformState, TransitionEnd, TransitionOutcome, VerticalPerspectiveProjection,
+    ViewProjection,
 };
 use crate::geo::projection::Projection;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
@@ -122,7 +122,7 @@ fn square_globe(center: LatLng, zoom: f64) -> Transform {
 
 fn globe_of(width: u32, height: u32, center: LatLng, zoom: f64, bearing: f64, pitch: f64) -> Transform {
     let mut transform = sized(width, height);
-    transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+    transform.set_projection(ViewProjection::vertical_perspective());
     transform.jump_to(&CameraOptions {
         center: Some(center),
         zoom: Some(zoom),

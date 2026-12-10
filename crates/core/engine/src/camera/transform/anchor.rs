@@ -219,7 +219,7 @@ impl Transform {
             || !to.x.is_finite()
             || !to.y.is_finite()
             || size.is_empty()
-            || view.params().axonometric
+            || view.params().camera_projection.is_oblique()
             || view.is_globe()
         {
             return self.center_moving_on_plane(from, to, height);
@@ -323,7 +323,7 @@ impl Transform {
         if !anchor.x.is_finite()
             || !anchor.y.is_finite()
             || size.is_empty()
-            || view.params().axonometric
+            || view.params().camera_projection.is_oblique()
             || view.is_globe()
         {
             return Some((anchor_yup, height));
@@ -441,7 +441,7 @@ impl Transform {
         if !anchor.x.is_finite()
             || !anchor.y.is_finite()
             || size.is_empty()
-            || view.params().axonometric
+            || view.params().camera_projection.is_oblique()
             || view.is_globe()
         {
             return Some(anchor_yup);
