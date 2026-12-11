@@ -444,7 +444,10 @@ pub(crate) fn create_mesh(owner: HandleOwner, handle: u64, req: &[u8]) -> Result
     let mut shader = res.with_result(|r| Ok(r.shader_key(program, uniforms, variant)))?;
     for define in &desc.extra_defines {
         if !define.is_empty() {
-            shader = shader.with_define(define);
+            let (name, value) = define.split_once('=').unwrap_or((define, ""));
+            shader = shader
+                .with_named_define(name, value)
+                .map_err(|error| Error::invalid_argument(format!("mesh_desc.extra_defines: {error}")))?;
         }
     }
 
