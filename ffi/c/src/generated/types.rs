@@ -3479,9 +3479,13 @@ pub struct mln_ohos_window_target {
  has one. For an OpenGL device that wraps your WebGL2 context, the canvas must
  be the context's own.
 
- When the browser loses a WebGPU session's device, the session fails with
- MLN_STATUS_TARGET_LOST, and once you release it, you can attach a new session
- to the canvas. After Chromium's GPU process restarts, though, an
+ When the browser loses a session's WebGPU device or WebGL2 context, the
+ session fails with MLN_STATUS_TARGET_LOST, and once you release it, you can
+ attach a new session to the canvas. A new session on a canvas whose WebGL2
+ context is still lost attaches once the browser restores the context. An
+ OpenGL device that wraps your WebGL2 context leaves restoring it to you: the
+ browser restores a lost context only when a `webglcontextlost` listener
+ calls `preventDefault()`. After Chromium's GPU process restarts, though, an
  `OffscreenCanvas` in a Web Worker shows no new frames, and the worker gets no
  more animation frames: the page has to load again.
 

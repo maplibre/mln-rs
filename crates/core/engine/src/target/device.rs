@@ -420,9 +420,12 @@ impl Surface {
     /// A WebGPU target configures the canvas with `format`, or else with a
     /// format that its device's adapter prefers. Other backends ignore it.
     ///
-    /// When the browser loses a WebGPU target's device, the session fails
-    /// with [`ErrorKind::TargetLost`](mln_style::error::ErrorKind), and once it is
-    /// released, a new session can attach to the canvas. After Chromium's GPU
+    /// When the browser loses a target's WebGPU device or WebGL2 context, the
+    /// session fails with [`ErrorKind::TargetLost`](mln_style::error::ErrorKind),
+    /// and once it is released, a new session can attach to the canvas. A new
+    /// session on a canvas whose WebGL2 context is still lost attaches once
+    /// the browser restores the context. A device that wraps the host's
+    /// WebGL2 context leaves restoring it to the host. After Chromium's GPU
     /// process restarts, though, an `OffscreenCanvas` in a Web Worker shows no
     /// new frames, and the worker gets no more animation frames: the page has
     /// to load again.
@@ -556,6 +559,16 @@ impl Surface {
     #[must_use]
     pub(crate) fn presents_with_web_gpu(&self) -> bool {
         matches!(self.kind, SurfaceKind::WebCanvas { .. })
+    }
+
+    /// In the browser, the canvas of a canvas surface.
+    #[cfg(has_webgl)]
+    #[must_use]
+    pub(crate) fn canvas(&self) -> Option<wasm_bindgen::JsValue> {
+        match &self.kind {
+            SurfaceKind::WebCanvas { canvas, .. } => Some(canvas.clone()),
+            _ => None,
+        }
     }
 }
 

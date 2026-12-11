@@ -542,6 +542,9 @@ impl SessionShared {
     /// The state is locked, and the session usable or failed.
     pub(super) fn start_detach(self: &Arc<Self>, state: &mut SessionState) {
         state.lifecycle = RenderSessionState::Detaching;
+        // A session still waiting to build doesn't wait on for its teardown.
+        #[cfg(target_family = "wasm")]
+        worker::cancel_preparing(self.id);
         match &self.sink {
             SessionSink::Core { queue, id } => {
                 let id = *id;
@@ -751,6 +754,8 @@ impl SessionShared {
             let kept = if state.keep_graphics { state.graphics_objects } else { 0 };
             (state.take_waiters(), state.map.take(), state.take_wakes(), kept)
         };
+        #[cfg(target_family = "wasm")]
+        worker::cancel_preparing(self.id);
         let torn_down = match &self.sink {
             SessionSink::Core { queue, id } => {
                 let id = *id;

@@ -192,4 +192,13 @@ impl SentSurface {
     pub(crate) fn presents_with_web_gpu(&self) -> bool {
         matches!(self, SentSurface::WebCanvas { .. }) && cfg!(feature = "webgpu")
     }
+
+    /// In the browser, the canvas of a canvas surface.
+    #[cfg(all(target_family = "wasm", feature = "gl"))]
+    pub(crate) fn canvas(&self) -> Option<wasm_bindgen::JsValue> {
+        match self {
+            SentSurface::WebCanvas { canvas, .. } => canvas.get(),
+            SentSurface::Window(_) => None,
+        }
+    }
 }

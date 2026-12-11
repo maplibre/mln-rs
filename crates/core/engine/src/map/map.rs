@@ -195,7 +195,7 @@ impl Drop for Map {
         self.close_camera();
         self.resolve_gesture_ends();
         if let Some(attached) = self.attached.take() {
-            if attached.attachment.local().device().lost().is_some() {
+            if attached.attachment.local().lost().is_some() {
                 let keep = attached.attachment.local().device().abandon_keeps_graphics();
                 attached.attachment.abandon(keep);
             } else {

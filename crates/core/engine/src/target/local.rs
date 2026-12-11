@@ -792,6 +792,24 @@ impl LocalTarget {
         &self.device
     }
 
+    /// Why the target can't render again, once its device or, in the
+    /// browser, its WebGL2 context is lost: the failure of its session. A
+    /// new target on a new device, or on the canvas once the browser
+    /// restores its context, renders again.
+    #[must_use]
+    pub fn lost(&self) -> Option<Error> {
+        if let Some(error) = self.device.lost() {
+            return Some(error);
+        }
+        #[cfg(has_webgl)]
+        if let BackendRef::Gl(backend) = self.backend()
+            && backend.context_lost()
+        {
+            return Some(Error::target_lost("the browser lost the WebGL2 context"));
+        }
+        None
+    }
+
     /// The backend the target and its renderer draw with.
     #[must_use]
     pub fn backend(&self) -> BackendRef<'_> {
