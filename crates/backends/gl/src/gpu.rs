@@ -1,30 +1,35 @@
 //! The [`Gpu`] interface on OpenGL.
 
+mod elements;
+mod helpers;
+
 use std::any::Any;
-use std::ops::{Deref, DerefMut, Range, RangeInclusive};
+use std::ops::{Deref, DerefMut, RangeInclusive};
 use std::sync::{Arc, Once};
 
 use glow::HasContext;
 use mln_gfx::Size;
-use mln_gfx::color_mode::ColorMode;
-use mln_gfx::depth_mode::DepthMode;
 use mln_gfx::gpu::validation::{
     self, BindingsTags, BufferInfo, GeometryTags, LayoutTags, Lookup, PipelineTags, ShaderBinding, TextureInfo,
     no_pass, open_pass,
 };
 use mln_gfx::gpu::{
-    BindingsDesc, BindingsId, BufferDesc, BufferId, BufferRange, BufferUsage, Caps, ClipDepthRange, DepthState,
-    DepthStencilAttachment, Draw, DrawOffsets, DynamicState, FixedState, GeometryDesc, GeometryId, Gpu, GpuError, Id,
-    IdData, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId, ReadbackId, ResourceId, SamplerId, ShaderId,
-    ShaderKey, SlotMap, StencilClearMethod, StencilState, StoreOp, TextureDesc, TextureFormat, TextureId,
-    TextureRegion, TextureUsage, VertexBufferLayout, VertexStep,
+    BindingsDesc, BindingsId, BufferDesc, BufferId, BufferRange, BufferUsage, Caps, ClipDepthRange, Draw, DrawOffsets,
+    FixedState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId,
+    ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StencilClearMethod, TextureDesc, TextureFormat,
+    TextureId, TextureRegion, TextureUsage, VertexBufferLayout, VertexStep,
 };
 use mln_gfx::shaders::bindings::{BlockBinding, TextureSlot};
-use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::texture2d::{MAX_ACTIVE_TEXTURE_UNITS, SamplerState};
-use mln_gfx::types::{DepthMaskType, TextureFilterType};
+use mln_gfx::types::TextureFilterType;
 use mln_gfx::util_hash::HashMap;
 
+use self::elements::{Buffer, BufferObject, Elements, ElementsId};
+use self::helpers::{
+    ALPHA_SWIZZLE, attribute_pointers, buffer_target, build_error, delete_buffer, delete_program, delete_vertex_arrays,
+    discarded_attachments, set_state, take_errors, texture_format,
+};
+pub(crate) use self::helpers::{mesa_version, read_pixels};
 use crate::bytes::Bytes;
 use crate::custom_layer::{CustomLayerEncoder, CustomLayerPass, lend_context};
 use crate::enums::{self, AttributeFormat};
@@ -43,177 +48,6 @@ use crate::types::{
 const TEXTURE_MAX_ANISOTROPY: u32 = 0x84FE;
 /// `GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT` (`EXT_texture_filter_anisotropic`).
 const MAX_TEXTURE_MAX_ANISOTROPY: u32 = 0x84FF;
-
-/// A storage buffer's bytes. OpenGL ES 3.0 has no storage buffers, so a
-/// draw binds a window of the elements around the one at its global index
-/// as a uniform block of an array of them ([`ElementArray`]), which the
-/// shader indexes. The element size and the windows are those of the block
-/// that reads the buffer, so the GL buffer is made by the first draw that
-/// reads it.
-struct Elements {
-    /// The GL buffer, made by the first draw that reads the elements.
-    object: Option<BufferID>,
-    data: Vec<u8>,
-    /// The bytes of `data` written since its upload, which the next one
-    /// uploads: empty where none were.
-    dirty: Range<usize>,
-    /// The element size and the windows the GL buffer holds the elements
-    /// for; `None` before the first upload.
-    layout: Option<(usize, ElementArray)>,
-    /// The bytes the GL buffer holds.
-    capacity: usize,
-}
-
-impl Elements {
-    /// Notes that `data` is to be written at `offset`: false where the bytes
-    /// there are `data` already.
-    fn write(&mut self, offset: usize, data: &[u8]) -> bool {
-        let end = offset + data.len();
-        if self.data[offset..end] == *data {
-            return false;
-        }
-        self.data[offset..end].copy_from_slice(data);
-        self.dirty =
-            if self.dirty.is_empty() { offset..end } else { self.dirty.start.min(offset)..self.dirty.end.max(end) };
-        true
-    }
-
-    /// The GL buffer that holds the elements, of `element_size` bytes, in
-    /// `windows`, uploaded where they changed. `gl`'s context is current,
-    /// `state` is its state, and `uploads` hands it the bytes. `spaced` is
-    /// scratch for the elements spaced out, where the windows space them,
-    /// which grows to the largest upload.
-    fn upload(
-        &mut self,
-        (gl, state, uploads): (&Gl, &mut State, Bytes<'_>),
-        spaced: &mut Vec<u8>,
-        element_size: usize,
-        windows: ElementArray,
-    ) -> Result<BufferID, GpuError> {
-        let layout = Some((element_size, windows));
-        if let Some(object) = self.object
-            && self.layout == layout
-            && self.dirty.is_empty()
-        {
-            return Ok(object);
-        }
-        let count = self.data.len() / element_size;
-        let unsupported = || GpuError::Unsupported(format!("a GL buffer of {count} elements of {element_size} bytes"));
-        let size = windows.buffer_size(count).ok_or_else(unsupported)?;
-        let gl_size = i32::try_from(size).map_err(|_| unsupported())?;
-        let allocate = self.object.is_none() || self.capacity < size;
-        // Bytes past the last whole element are no element's. New storage
-        // starts undefined on OpenGL ES, and writes of the bytes `data`
-        // holds already mark nothing, so new storage and a new layout take
-        // every element; otherwise only the bytes written since the last
-        // upload change.
-        let whole = count * element_size;
-        let range = if allocate || self.layout != layout {
-            0..whole
-        } else {
-            self.dirty.start.min(whole)..self.dirty.end.min(whole)
-        };
-        let object = match self.object {
-            Some(object) => object,
-            // SAFETY: the context is current.
-            None => unsafe { gl.create_buffer() }.map_err(GpuError::Invalid)?,
-        };
-        // The written elements, at the windows' stride.
-        let (offset, bytes): (usize, &[u8]) = if windows.stride == element_size {
-            (range.start, &self.data[range])
-        } else {
-            let first = range.start / element_size;
-            let elements = &self.data[first * element_size..range.end.next_multiple_of(element_size).min(whole)];
-            let len = elements.len() / element_size * windows.stride;
-            if spaced.len() < len {
-                spaced.resize(len, 0);
-            }
-            // The bytes between elements are never read.
-            let spaced = &mut spaced[..len];
-            for (target, source) in spaced.chunks_exact_mut(windows.stride).zip(elements.chunks_exact(element_size)) {
-                target[..element_size].copy_from_slice(source);
-            }
-            (first * windows.stride, spaced)
-        };
-        // SAFETY: the buffer is alive, or new, and holds the bytes written,
-        // whose offset fits the size. Where its storage is replaced, the
-        // cached bindings of it are forgotten.
-        unsafe {
-            gl.bind_buffer(glow::UNIFORM_BUFFER, Some(object));
-            if allocate {
-                state.forget_uniform_buffer(object);
-                gl.buffer_data_size(glow::UNIFORM_BUFFER, gl_size, glow::DYNAMIC_DRAW);
-                self.capacity = size;
-            }
-            if !bytes.is_empty() {
-                uploads.buffer_sub_data(glow::UNIFORM_BUFFER, offset as i32, bytes);
-            }
-        }
-        self.object = Some(object);
-        self.dirty = 0..0;
-        self.layout = layout;
-        Ok(object)
-    }
-}
-
-/// The key of a storage buffer's [`Elements`] in [`GlGpu::elements`].
-#[derive(Clone, Copy)]
-struct ElementsId(IdData);
-
-impl Id for ElementsId {
-    const KIND: &'static str = "buffer";
-
-    fn from_data(data: IdData) -> ElementsId {
-        ElementsId(data)
-    }
-
-    fn data(self) -> IdData {
-        self.0
-    }
-}
-
-/// What a buffer is to GL.
-#[derive(Clone, Copy)]
-enum BufferObject {
-    /// A GL buffer.
-    Buffer(BufferID),
-    /// A storage buffer's elements in [`GlGpu::elements`], which draws
-    /// upload.
-    Elements(ElementsId),
-}
-
-struct Buffer {
-    object: BufferObject,
-    usage: BufferUsage,
-    size: u64,
-    /// A uniform buffer's bytes that GL holds, of `uploaded`, so that a
-    /// write of the bytes it holds already skips the upload.
-    contents: Vec<u8>,
-    /// The bytes of `contents` that were uploaded, empty for another
-    /// buffer.
-    uploaded: Range<usize>,
-}
-
-impl Buffer {
-    /// Notes that `data` is to be written at `offset` of a uniform buffer:
-    /// false where GL holds those bytes there already.
-    fn write_uniform(&mut self, offset: usize, data: &[u8]) -> bool {
-        let end = offset + data.len();
-        let uploaded = &self.uploaded;
-        if uploaded.start <= offset && end <= uploaded.end && self.contents[offset..end] == *data {
-            return false;
-        }
-        self.contents[offset..end].copy_from_slice(data);
-        // The bytes known stay one range: the write's, joined to those it
-        // touches.
-        self.uploaded = if uploaded.is_empty() || end < uploaded.start || uploaded.end < offset {
-            offset..end
-        } else {
-            uploaded.start.min(offset)..uploaded.end.max(end)
-        };
-        true
-    }
-}
 
 /// What a texture is to GL.
 enum Object {
@@ -480,57 +314,6 @@ struct OpenPass {
     /// framebuffers, and GL textures if the backend made them, go when it
     /// ends: deleting an attachment of the bound framebuffer detaches it.
     destroyed: Vec<(TextureId, Option<TextureID>)>,
-}
-
-/// The internal format, format and type of a texture of `format` on a
-/// `desktop` context or an OpenGL ES one, or `None` for a format OpenGL ES
-/// 3.0 lacks. Desktop OpenGL has no alpha textures: its `A8Unorm` texture is
-/// a red one that [`ALPHA_SWIZZLE`] reads as alpha.
-fn texture_format(format: TextureFormat, desktop: bool) -> Option<(u32, u32, u32)> {
-    Some(match format {
-        TextureFormat::R8Unorm => (glow::R8, glow::RED, glow::UNSIGNED_BYTE),
-        TextureFormat::A8Unorm if desktop => (glow::R8, glow::RED, glow::UNSIGNED_BYTE),
-        TextureFormat::A8Unorm => (glow::ALPHA, glow::ALPHA, glow::UNSIGNED_BYTE),
-        TextureFormat::R16Float => (glow::R16F, glow::RED, glow::HALF_FLOAT),
-        TextureFormat::R32Float => (glow::R32F, glow::RED, glow::FLOAT),
-        TextureFormat::Rgba8Unorm => (glow::RGBA8, glow::RGBA, glow::UNSIGNED_BYTE),
-        TextureFormat::Rgba8UnormSrgb => (glow::SRGB8_ALPHA8, glow::RGBA, glow::UNSIGNED_BYTE),
-        TextureFormat::Rgb10a2Unorm => (glow::RGB10_A2, glow::RGBA, glow::UNSIGNED_INT_2_10_10_10_REV),
-        TextureFormat::Rgba16Float => (glow::RGBA16F, glow::RGBA, glow::HALF_FLOAT),
-        TextureFormat::Rgba32Float => (glow::RGBA32F, glow::RGBA, glow::FLOAT),
-        TextureFormat::Depth32Float => (glow::DEPTH_COMPONENT32F, glow::DEPTH_COMPONENT, glow::FLOAT),
-        TextureFormat::Depth24PlusStencil8 => (glow::DEPTH24_STENCIL8, glow::DEPTH_STENCIL, glow::UNSIGNED_INT_24_8),
-        TextureFormat::Depth32FloatStencil8 => {
-            (glow::DEPTH32F_STENCIL8, glow::DEPTH_STENCIL, glow::FLOAT_32_UNSIGNED_INT_24_8_REV)
-        }
-        TextureFormat::Bgra8Unorm | TextureFormat::Bgra8UnormSrgb => return None,
-    })
-}
-
-/// The `GL_TEXTURE_SWIZZLE_R`, `_G`, `_B` and `_A` of a desktop OpenGL
-/// `A8Unorm` texture.
-const ALPHA_SWIZZLE: [(u32, u32); 4] = [
-    (glow::TEXTURE_SWIZZLE_R, glow::ZERO),
-    (glow::TEXTURE_SWIZZLE_G, glow::ZERO),
-    (glow::TEXTURE_SWIZZLE_B, glow::ZERO),
-    (glow::TEXTURE_SWIZZLE_A, glow::RED),
-];
-
-/// The GL buffer target a buffer of `usage` binds to.
-fn buffer_target(usage: BufferUsage) -> u32 {
-    match usage {
-        BufferUsage::Vertex => glow::ARRAY_BUFFER,
-        BufferUsage::Index => glow::ELEMENT_ARRAY_BUFFER,
-        BufferUsage::Uniform | BufferUsage::Storage => glow::UNIFORM_BUFFER,
-    }
-}
-
-/// The major and minor version of the Mesa that `vendor_info`, what
-/// `GL_VERSION` says after its version number, names, as in
-/// `(Core Profile) Mesa 25.1.0`.
-pub(crate) fn mesa_version(vendor_info: &str) -> Option<(u32, u32)> {
-    let mut numbers = vendor_info.split_once("Mesa ")?.1.split(|c: char| !c.is_ascii_digit());
-    Some((numbers.next()?.parse().ok()?, numbers.next()?.parse().ok()?))
 }
 
 /// Logs `renderer`, the GPU that a `GlGpu` renders on, once per process. A
@@ -1245,85 +1028,6 @@ impl GlGpu {
     }
 }
 
-/// The attachments of `framebuffer`, the default framebuffer where `None`,
-/// that `attachment`, of a format with stencil where `has_stencil`,
-/// discards when its pass ends.
-fn discarded_attachments(
-    framebuffer: Option<FramebufferID>,
-    attachment: DepthStencilAttachment,
-    has_stencil: bool,
-) -> Vec<u32> {
-    let (depth, stencil) = match framebuffer {
-        Some(_) => (glow::DEPTH_ATTACHMENT, glow::STENCIL_ATTACHMENT),
-        None => (glow::DEPTH, glow::STENCIL),
-    };
-    let depth = (attachment.depth_store == StoreOp::Discard).then_some(depth);
-    let stencil = (has_stencil && attachment.stencil_store == StoreOp::Discard).then_some(stencil);
-    depth.into_iter().chain(stencil).collect()
-}
-
-/// Sets, on `gl`'s context of the state `state`, the state of a draw in
-/// `open` with `pipeline`, which is another than the last draw's where
-/// `changed`, and `dynamic`, where it differs from the last draw's. Leaves
-/// alone the attachments that the pass doesn't name. Lines are drawn at
-/// widths in `line_widths`.
-fn set_state(
-    (gl, state): (&Gl, &mut State),
-    open: &OpenPass,
-    pipeline: &Pipeline,
-    changed: bool,
-    dynamic: &DynamicState,
-    line_widths: &RangeInclusive<f32>,
-) {
-    let (color, depth_stencil) = open.attachments;
-    let changes = open.state.diff_dynamic(*dynamic, changed);
-    let fixed = &pipeline.state;
-    // An imported framebuffer keeps the attachment that a pass leaves
-    // out bound, which the draw leaves alone.
-    if let Some(range) = changes.depth_range {
-        let depth = if depth_stencil { fixed.depth } else { DepthState::from(&DepthMode::disabled()) };
-        let mask = if depth.write { DepthMaskType::ReadWrite } else { DepthMaskType::ReadOnly };
-        state.set_depth_mode(gl, &DepthMode { func: depth.compare, mask, range });
-    }
-    if let Some(reference) = changes.stencil_reference {
-        let stencil = if depth_stencil { fixed.stencil } else { StencilState::from(&StencilMode::disabled()) };
-        state.set_stencil_mode(
-            gl,
-            &StencilMode {
-                test: stencil.test,
-                ref_: reference as i32,
-                mask: stencil.write_mask,
-                fail: stencil.fail,
-                depth_fail: stencil.depth_fail,
-                pass: stencil.pass,
-            },
-        );
-    }
-    if let Some(blend_color) = changes.blend_constant {
-        let mask = if color { fixed.color_mask } else { ColorMode::disabled().mask };
-        let color_mode = ColorMode { blend_function: fixed.blend, blend_color, mask };
-        state.set_color_mode(gl, &color_mode);
-    }
-    if let Some(width) = changes.line_width {
-        state.set_line_width(gl, width.clamp(*line_widths.start(), *line_widths.end()));
-    }
-    if let Some(scissor) = changes.scissor {
-        // A rectangle counted from the top, from the bottom as GL counts it.
-        let height = open.state.target.size.height as i32;
-        let rect = (
-            scissor.x as i32,
-            height - scissor.y as i32 - scissor.height as i32,
-            scissor.width as i32,
-            scissor.height as i32,
-        );
-        state.set_scissor(gl, Some(rect));
-    }
-    if changed {
-        state.set_cull_face_mode(gl, fixed.cull);
-        state.use_program(gl, Some(pipeline.program));
-    }
-}
-
 impl GlGpu {
     /// What the checks read of the buffers and textures.
     fn lookup(&self) -> (impl Fn(BufferId) -> Option<BufferInfo> + '_, impl Fn(TextureId) -> Option<TextureInfo> + '_) {
@@ -1338,109 +1042,6 @@ impl GlGpu {
         };
         (buffer, texture)
     }
-}
-
-/// The vertex attributes of `geometry` that `program` reads, from `bases`,
-/// its base vertex and first instance.
-fn attribute_pointers(
-    geometry: &Geometry,
-    program: &Program,
-    DrawOffsets { base_vertex, first_instance }: DrawOffsets,
-) -> Result<Vec<AttributePointer>, GpuError> {
-    let mut pointers = Vec::new();
-    for (&(object, offset), layout) in geometry.vertex_buffers.iter().zip(&geometry.layouts) {
-        let (first, divisor) = match layout.step {
-            VertexStep::Vertex => (i64::from(base_vertex), 0),
-            VertexStep::Instance => (i64::from(first_instance), 1),
-        };
-        for attribute in &layout.attributes {
-            // The program reads no such attribute, or optimized it out.
-            let Some(location) = program.location(layout.step, attribute.location) else {
-                continue;
-            };
-            let format = enums::attribute_format(attribute.format);
-            let start = offset as i64 + i64::from(attribute.offset) + i64::from(layout.stride) * first;
-            let start = i32::try_from(start)
-                .map_err(|_| GpuError::Invalid(format!("vertex attribute {} at offset {start}", attribute.location)))?;
-            pointers.push(AttributePointer {
-                location,
-                buffer: object,
-                format,
-                stride: layout.stride as i32,
-                offset: start,
-                divisor,
-            });
-        }
-    }
-    Ok(pointers)
-}
-
-/// Deletes `buffer`, with the context current.
-fn delete_buffer(gl: &Gl, state: &mut State, buffer: BufferID) {
-    state.forget_uniform_buffer(buffer);
-    // SAFETY: the buffer is alive, and only the backend's.
-    unsafe { gl.delete_buffer(buffer) };
-}
-
-/// Deletes `program`, with the context current.
-fn delete_program(gl: &Gl, state: &mut State, program: ProgramID) {
-    state.forget_program(program);
-    // SAFETY: the program is alive, and only the backend's.
-    unsafe { gl.delete_program(program) };
-}
-
-/// Deletes the vertex arrays of `geometry`, with the context current.
-fn delete_vertex_arrays(gl: &Gl, state: &mut State, geometry: &Geometry) {
-    for &(_, vertex_array) in &geometry.vertex_arrays {
-        state.forget_vertex_array(vertex_array);
-        // SAFETY: the vertex array is alive, and only the geometry's.
-        unsafe { gl.delete_vertex_array(vertex_array) };
-    }
-}
-
-/// The error of a shader that failed to compile or link, as `message` says:
-/// [`GpuError::OutOfMemory`] where GL recorded that it ran out of memory.
-fn build_error(gl: &Gl, message: String) -> GpuError {
-    if take_errors(gl).any(|error| error == glow::OUT_OF_MEMORY) {
-        GpuError::OutOfMemory(message)
-    } else {
-        GpuError::Invalid(message)
-    }
-}
-
-/// Takes the errors GL recorded, which waits for GL to run every call so far.
-/// GL keeps one flag per kind of error, so there are only a few; a lost
-/// context can report one on every call, so this stops after a handful.
-fn take_errors(gl: &Gl) -> impl Iterator<Item = u32> + '_ {
-    // SAFETY: no preconditions.
-    core::iter::from_fn(|| Some(unsafe { gl.get_error() }).filter(|&error| error != glow::NO_ERROR)).take(8)
-}
-
-/// Reads `region` of the bound framebuffer, `height` pixels tall, as RGBA
-/// texels in rows from the top: GL's rows start at the bottom.
-pub(crate) fn read_pixels(
-    (gl, state, bytes): (&Gl, &mut State, Bytes<'_>),
-    height: u32,
-    region: TextureRegion,
-) -> Vec<u8> {
-    let row = region.size.width as usize * 4;
-    let mut pixels = vec![0u8; row * region.size.height as usize];
-    if pixels.is_empty() {
-        return pixels;
-    }
-    // Packed tightly into `pixels`.
-    state.set_pixel_store_pack_alignment(gl, 1);
-    let bottom = height - region.y - region.size.height;
-    let rect = [region.x as i32, bottom as i32, region.size.width as i32, region.size.height as i32];
-    // SAFETY: `pixels` holds the region's RGBA texels.
-    unsafe { bytes.read_pixels(rect, &mut pixels) };
-    // GL's rows start at the bottom: copied out from the last, whole rows
-    // at a time.
-    let mut flipped = Vec::with_capacity(pixels.len());
-    for texels in pixels.chunks_exact(row).rev() {
-        flipped.extend_from_slice(texels);
-    }
-    flipped
 }
 
 impl Gpu for GlGpu {

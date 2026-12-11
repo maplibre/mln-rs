@@ -61,7 +61,7 @@ use crate::layer::layer_type::{ErasedEvaluatedLayer, ErasedLayerType, ErasedLayo
 use crate::layer::layout::{LayoutParameters, source_layer};
 use crate::layer::paint_property_binder::{
     EnumPaintPropertyBinder, InterleavedVertexBuffer, LayerBinders, PaintAttributes, PaintBinders, PaintPropertyBinder,
-    PaintPropertyBinderBase, PatternDependency, bind_paint_property, paint_attributes,
+    PaintPropertyBinderBase, bind_paint_property, paint_attributes,
 };
 use crate::layer::render_layer::{
     DrapeTile, Evaluation, FrameSourceTiles, LayerUpdateParameters, OnTerrain, RenderLayer, RenderLayerBase,
@@ -253,37 +253,17 @@ impl PaintBinders for DynamicPaintBinders {
         &mut self.interleaved_vertex_buffer
     }
 
-    fn populate(
-        &mut self,
-        feature: &dyn GeometryTileFeature,
-        length: usize,
-        index: usize,
-        positions: &ImagePositions,
-        pattern: Option<&PatternDependency>,
-        canonical: &CanonicalTileID,
-        world: &WorldMapping,
-        section: &Value,
-    ) {
+    fn populate(&mut self, cx: &crate::layer::binders::PopulateContext<'_>) {
         let buffer = &mut self.interleaved_vertex_buffer;
-        if length > buffer.vertex_count {
-            let added = (length - buffer.vertex_count) * buffer.stride;
+        if cx.length > buffer.vertex_count {
+            let added = (cx.length - buffer.vertex_count) * buffer.stride;
             let data = buffer.shared_vertex_vector.get_mut();
             data.resize(data.len() + added, 0);
         }
         for (_, binder) in &mut self.binders {
-            binder.as_base_mut().populate(
-                &mut self.interleaved_vertex_buffer,
-                feature,
-                length,
-                index,
-                positions,
-                pattern,
-                canonical,
-                world,
-                section,
-            );
+            binder.as_base_mut().populate(&mut self.interleaved_vertex_buffer, cx);
         }
-        self.interleaved_vertex_buffer.vertex_count = self.interleaved_vertex_buffer.vertex_count.max(length);
+        self.interleaved_vertex_buffer.vertex_count = self.interleaved_vertex_buffer.vertex_count.max(cx.length);
     }
 
     fn feature_state(&mut self, states: &FeatureStates, layer: &TileLayer<'_>) {
@@ -937,14 +917,17 @@ impl<'a> DynamicBuildCx<'a> {
         static NO_SECTION: Value = Value::Null;
         let positions = ImagePositions::default();
         self.binders.populate(
-            feature,
-            vertex_count,
-            feature_index,
-            &positions,
+            crate::layer::binders::PopulateContext {
+                feature,
+                length: vertex_count,
+                index: feature_index,
+                pattern_positions: &positions,
+                pattern_dependencies: None,
+                canonical: &self.parameters.tile_id.canonical,
+                world: &self.parameters.world,
+                formatted_section: &NO_SECTION,
+            },
             None,
-            &self.parameters.tile_id.canonical,
-            &self.parameters.world,
-            &NO_SECTION,
         );
     }
 
@@ -2039,7 +2022,16 @@ mod tests {
         let canonical = CanonicalTileID::new(4, 0, 0);
         let world = WorldMapping::new(Arc::new(Crs::identity()));
         let positions = ImagePositions::default();
-        binders.populate(&feature, 3, 0, &positions, None, &canonical, &world, &Value::Null);
+        binders.populate(&crate::layer::binders::PopulateContext {
+            feature: &feature,
+            length: 3,
+            index: 0,
+            pattern_positions: &positions,
+            pattern_dependencies: None,
+            canonical: &canonical,
+            world: &world,
+            formatted_section: &Value::Null,
+        });
         assert_eq!(binders.statistics_max_f32(0), Some(12.0));
 
         // Feature state update rewrites the vertex buffer for feature id 7.
@@ -2290,7 +2282,16 @@ mod tests {
         let canonical = CanonicalTileID::new(4, 0, 0);
         let world = WorldMapping::new(Arc::new(Crs::identity()));
         let positions = ImagePositions::default();
-        binders.populate(&feature, 2, 0, &positions, None, &canonical, &world, &Value::Null);
+        binders.populate(&crate::layer::binders::PopulateContext {
+            feature: &feature,
+            length: 2,
+            index: 0,
+            pattern_positions: &positions,
+            pattern_dependencies: None,
+            canonical: &canonical,
+            world: &world,
+            formatted_section: &Value::Null,
+        });
 
         // Read back the raw interleaved vertex floats for vertex 0.
         let read_floats = |b: &DynamicPaintBinders| -> Vec<f32> {

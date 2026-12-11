@@ -414,7 +414,19 @@ impl<'a, T: StyleLayerType> BuildCx<'a, T> {
         let no_patterns = ImagePositions::default();
         let positions = if patterns.is_some() { self.pattern_positions() } else { &no_patterns };
         let section = section.unwrap_or(&NO_SECTION);
-        binders.populate(feature, vertices, index, positions, patterns, self.canonical(), self.world(), section);
+        binders.populate(
+            crate::layer::binders::PopulateContext {
+                feature,
+                length: vertices,
+                index,
+                pattern_positions: positions,
+                pattern_dependencies: None,
+                canonical: self.canonical(),
+                world: self.world(),
+                formatted_section: section,
+            },
+            patterns,
+        );
     }
 
     /// Adds `geometry`, the geometry of the feature at `index`, to the

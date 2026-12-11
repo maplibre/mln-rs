@@ -578,55 +578,44 @@ impl PaintPropertyBinderBase for EnumPaintPropertyBinder {
         }
     }
 
-    fn populate(
-        &mut self,
-        buffer: &mut InterleavedVertexBuffer,
-        feature: &dyn GeometryTileFeature,
-        length: usize,
-        index: usize,
-        _pattern_positions: &ImagePositions,
-        _pattern_dependencies: Option<&PatternDependency>,
-        canonical: &CanonicalTileID,
-        world: &WorldMapping,
-        formatted_section: &Value,
-    ) {
+    fn populate(&mut self, buffer: &mut InterleavedVertexBuffer, cx: &PopulateContext<'_>) {
         let Some(vertex_offset) = self.kind.vertex_offset() else { return };
         let elements = self.binder_vertex_count(buffer);
         let inputs = EvaluationContext::default()
-            .with_formatted_section(Some(formatted_section))
-            .with_canonical_tile_id(Some(canonical))
-            .with_world(Some(world));
+            .with_formatted_section(Some(cx.formatted_section))
+            .with_canonical_tile_id(Some(cx.canonical))
+            .with_world(Some(cx.world));
         let Self { kind, variants, default_index } = self;
         let resolve =
             |label: &str| variants.iter().position(|v| v == label).map_or(*default_index, |i| i as u32) as f32;
         let (expression, feature_map) = match kind {
             PaintPropertyBinderKind::Constant { .. } => return,
             PaintPropertyBinderKind::SourceFunction { expression, default_value, feature_map, .. } => {
-                let evaluated =
-                    expression.evaluate(&EvaluationContext { feature: Some(feature), ..inputs }, default_value.clone());
+                let evaluated = expression
+                    .evaluate(&EvaluationContext { feature: Some(cx.feature), ..inputs }, default_value.clone());
                 let val = [resolve(&evaluated)];
-                buffer.fill(elements..length, vertex_offset, bytemuck::cast_slice(&val));
+                buffer.fill(elements..cx.length, vertex_offset, bytemuck::cast_slice(&val));
                 (expression, feature_map)
             }
             PaintPropertyBinderKind::CompositeFunction {
                 expression, default_value, zoom_range, feature_map, ..
             } => {
                 let at =
-                    |zoom: f32| EvaluationContext { zoom: Some(f64::from(zoom)), feature: Some(feature), ..inputs };
+                    |zoom: f32| EvaluationContext { zoom: Some(f64::from(zoom)), feature: Some(cx.feature), ..inputs };
                 let min = expression.evaluate(&at(zoom_range.min), default_value.clone());
                 let max = expression.evaluate(&at(zoom_range.max), default_value.clone());
                 let vals = [resolve(&min), resolve(&max)];
-                buffer.fill(elements..length, vertex_offset, bytemuck::cast_slice(&vals));
+                buffer.fill(elements..cx.length, vertex_offset, bytemuck::cast_slice(&vals));
                 (expression, feature_map)
             }
         };
         if expression.expression().has(Dependency::FEATURE_STATE)
-            && let Some(id_str) = feature_id_to_string(&feature.id())
+            && let Some(id_str) = feature_id_to_string(&cx.feature.id())
         {
             feature_map.entry(id_str).or_default().push(FeatureVertexRange {
-                feature_index: index,
+                feature_index: cx.index,
                 start: elements,
-                end: length,
+                end: cx.length,
             });
         }
     }
@@ -872,29 +861,27 @@ impl CrossFadedPaintPropertyBinder<Image> {
     }
 }
 
+/// Inputs for populating paint property binders for a single feature's vertices.
+#[derive(Clone, Copy)]
+pub struct PopulateContext<'a> {
+    pub feature: &'a dyn GeometryTileFeature,
+    pub length: usize,
+    pub index: usize,
+    pub pattern_positions: &'a ImagePositions,
+    pub pattern_dependencies: Option<&'a PatternDependency>,
+    pub canonical: &'a CanonicalTileID,
+    pub world: &'a WorldMapping,
+    pub formatted_section: &'a Value,
+}
+
 /// What a layer's set of binders and [`bind_paint_property`] do
 /// with either binder enum.
 pub trait PaintPropertyBinderBase {
     /// Places the binder's values in `buffer`'s interleaved vertex.
     fn set_interleaved(&mut self, buffer: &mut InterleavedVertexBuffer);
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the vertex buffer, the feature and its index range, its patterns, the tile and the formatted section that evaluate a property"
-    )]
-    /// Writes the values of `feature`, the feature at `index`, into `buffer`
-    /// for the vertices up to `length`.
-    fn populate(
-        &mut self,
-        buffer: &mut InterleavedVertexBuffer,
-        feature: &dyn GeometryTileFeature,
-        length: usize,
-        index: usize,
-        pattern_positions: &ImagePositions,
-        pattern_dependencies: Option<&PatternDependency>,
-        canonical: &CanonicalTileID,
-        world: &WorldMapping,
-        formatted_section: &Value,
-    );
+    /// Writes the values of `cx.feature`, the feature at `cx.index`, into
+    /// `buffer` for the vertices up to `cx.length`.
+    fn populate(&mut self, buffer: &mut InterleavedVertexBuffer, cx: &PopulateContext<'_>);
     /// Rewrites the vertex data that depends on feature state. The default,
     /// for the constant and cross-faded binders, does nothing.
     fn update_vectors(
@@ -920,25 +907,14 @@ impl<T: BinderValue> PaintPropertyBinderBase for PaintPropertyBinder<T> {
     fn set_interleaved(&mut self, buffer: &mut InterleavedVertexBuffer) {
         self.set_interleaved_buffer(buffer);
     }
-    /// Writes the values of `feature`, the feature at `index`, into `buffer`
-    /// for the vertices up to `length`.
-    fn populate(
-        &mut self,
-        buffer: &mut InterleavedVertexBuffer,
-        feature: &dyn GeometryTileFeature,
-        length: usize,
-        index: usize,
-        _pattern_positions: &ImagePositions,
-        _pattern_dependencies: Option<&PatternDependency>,
-        canonical: &CanonicalTileID,
-        world: &WorldMapping,
-        formatted_section: &Value,
-    ) {
+    /// Writes the values of `cx.feature`, the feature at `cx.index`, into
+    /// `buffer` for the vertices up to `cx.length`.
+    fn populate(&mut self, buffer: &mut InterleavedVertexBuffer, cx: &PopulateContext<'_>) {
         let inputs = EvaluationContext::default()
-            .with_formatted_section(Some(formatted_section))
-            .with_canonical_tile_id(Some(canonical))
-            .with_world(Some(world));
-        self.populate_vertex_vector(buffer, feature, length, index, &inputs);
+            .with_formatted_section(Some(cx.formatted_section))
+            .with_canonical_tile_id(Some(cx.canonical))
+            .with_world(Some(cx.world));
+        self.populate_vertex_vector(buffer, cx.feature, cx.length, cx.index, &inputs);
     }
     fn update_vectors(
         &mut self,
@@ -969,21 +945,10 @@ impl PaintPropertyBinderBase for CrossFadedPaintPropertyBinder<Image> {
     fn set_interleaved(&mut self, buffer: &mut InterleavedVertexBuffer) {
         self.set_interleaved_buffer(buffer);
     }
-    /// Writes the values of `feature`, the feature at `index`, into `buffer`
-    /// for the vertices up to `length`.
-    fn populate(
-        &mut self,
-        buffer: &mut InterleavedVertexBuffer,
-        _feature: &dyn GeometryTileFeature,
-        length: usize,
-        _index: usize,
-        pattern_positions: &ImagePositions,
-        pattern_dependencies: Option<&PatternDependency>,
-        _canonical: &CanonicalTileID,
-        _world: &WorldMapping,
-        _formatted_section: &Value,
-    ) {
-        self.populate_vertex_vector(buffer, length, pattern_positions, pattern_dependencies);
+    /// Writes the values of `cx.feature`, the feature at `cx.index`, into
+    /// `buffer` for the vertices up to `cx.length`.
+    fn populate(&mut self, buffer: &mut InterleavedVertexBuffer, cx: &PopulateContext<'_>) {
+        self.populate_vertex_vector(buffer, cx.length, cx.pattern_positions, cx.pattern_dependencies);
     }
     fn binder_vertex_count(&self, buffer: &InterleavedVertexBuffer) -> usize {
         self.vertex_count(buffer)
@@ -1060,22 +1025,12 @@ pub trait PaintBinders: Clone + Send + mln_wire::Wire + 'static {
     /// The values, one interleaved vertex per vertex of the bucket.
     fn vertices_mut(&mut self) -> &mut InterleavedVertexBuffer;
 
-    /// Writes the values of `feature`, the feature at `index` of the tile
-    /// `canonical` of the world square of `world`, in its text's formatted
-    /// section `section`, with the images of its patterns `pattern` among
-    /// `positions`, into the vertices up to `length`.
-    #[expect(clippy::too_many_arguments, reason = "the feature, its vertices, its tile, its section and its patterns")]
-    fn populate(
-        &mut self,
-        feature: &dyn GeometryTileFeature,
-        length: usize,
-        index: usize,
-        positions: &ImagePositions,
-        pattern: Option<&PatternDependency>,
-        canonical: &CanonicalTileID,
-        world: &WorldMapping,
-        section: &Value,
-    );
+    /// Writes the values of `cx.feature`, the feature at `cx.index` of the tile
+    /// `cx.canonical` of the world square of `cx.world`, in its text's formatted
+    /// section `cx.formatted_section`, with the images of its patterns
+    /// `cx.pattern_dependencies` among `cx.pattern_positions`, into the vertices
+    /// up to `cx.length`.
+    fn populate(&mut self, cx: &PopulateContext<'_>);
 
     /// Rewrites the values that read feature state for `states`, the states
     /// of the features of `layer`.
@@ -1146,24 +1101,13 @@ impl<P: PaintBinders> LayerBinders<P> {
         LayerBinders { layers: binders }
     }
 
-    /// Writes `feature`'s values into each layer's binders, with each
-    /// layer's of `patterns` among `positions`, as [`PaintBinders::populate`]
-    /// does.
-    #[expect(clippy::too_many_arguments, reason = "the feature, its vertices, its tile, its section and its patterns")]
-    pub fn populate(
-        &mut self,
-        feature: &dyn GeometryTileFeature,
-        length: usize,
-        index: usize,
-        positions: &ImagePositions,
-        patterns: Option<&PatternLayerMap>,
-        canonical: &CanonicalTileID,
-        world: &WorldMapping,
-        section: &Value,
-    ) {
+    /// Writes `cx.feature`'s values into each layer's binders, with each
+    /// layer's of `patterns` among `cx.pattern_positions`, as
+    /// [`PaintBinders::populate`] does.
+    pub fn populate(&mut self, cx: PopulateContext<'_>, patterns: Option<&PatternLayerMap>) {
         for (id, binders) in &mut self.layers {
-            let pattern = patterns.and_then(|patterns| patterns.get(id));
-            binders.populate(feature, length, index, positions, pattern, canonical, world, section);
+            let layer_cx = PopulateContext { pattern_dependencies: patterns.and_then(|p| p.get(id)), ..cx };
+            binders.populate(&layer_cx);
         }
     }
 }
@@ -1205,37 +1149,20 @@ macro_rules! paint_property_binders {
                 &mut self.interleaved_vertex_buffer
             }
 
-            fn populate(
-                &mut self,
-                feature: &dyn $crate::__private::mln_style::feature::GeometryTileFeature,
-                length: usize,
-                index: usize,
-                pattern_positions: &$crate::text::atlas::ImagePositions,
-                pattern_dependencies: Option<&$crate::layer::binders::PatternDependency>,
-                canonical: &$crate::__private::mln_style::tile_id::CanonicalTileID,
-                world: &$crate::__private::mln_style::crs::WorldMapping,
-                formatted_section: &$crate::__private::mln_style::expression::Value,
-            ) {
+            fn populate(&mut self, cx: &$crate::layer::binders::PopulateContext<'_>) {
                 let buffer = &mut self.interleaved_vertex_buffer;
-                let added = (length - buffer.vertex_count) * buffer.stride;
+                let added = (cx.length - buffer.vertex_count) * buffer.stride;
                 let data = buffer.shared_vertex_vector.get_mut();
                 data.resize(data.len() + added, 0);
 
                 $($crate::layer::binders::PaintPropertyBinderBase::populate(
                     &mut self.$field,
                     &mut self.interleaved_vertex_buffer,
-                    feature,
-                    length,
-                    index,
-                    pattern_positions,
-                    pattern_dependencies,
-                    canonical,
-                    world,
-                    formatted_section,
+                    cx,
                 );)+
 
                 let buffer = &mut self.interleaved_vertex_buffer;
-                buffer.vertex_count += length - buffer.vertex_count;
+                buffer.vertex_count += cx.length - buffer.vertex_count;
                 // The render thread copies the vector when it builds draws.
             }
 

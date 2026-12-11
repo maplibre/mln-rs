@@ -3,10 +3,13 @@ use std::sync::Barrier;
 use mln_builtins::conformance::{assert_checks_pass, custom_layers, foreign_ids, imported_textures};
 use mln_builtins::layers::fill_extrusion::programs::FILL_EXTRUSION_INSTANCED;
 use mln_gfx::Rgba;
-use mln_gfx::gpu::ColorAttachment;
+use mln_gfx::gfx_types::AttributeDataType;
+use mln_gfx::gpu::{ColorAttachment, VertexAttribute as GpuVertexAttribute, VertexBufferLayout};
+use objc2::runtime::NSObjectProtocol as _;
 use objc2::{msg_send, sel};
 use objc2_metal::MTLSharedEvent as _;
 
+use super::reflect::{Reflected, ReflectedKind, compile, needs_argument_fallback};
 use super::*;
 
 /// Each check passes on a backend of its own. Metal runs none of its own,

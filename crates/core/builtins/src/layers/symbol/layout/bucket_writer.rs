@@ -121,17 +121,19 @@ impl BucketWriter<'_> {
             icon.run = add(quads.icon.as_deref().unwrap_or_default(), WritingMode::None);
             icon.vertical_run = quads.vertical_icon.as_deref().map(|run_quads| add(run_quads, WritingMode::Vertical));
             let length = buffer.attribute_data.len();
+            let positions = ImagePositions::default();
+            let cx = mln_engine::layer::binders::PopulateContext {
+                feature,
+                length,
+                index: symbol.data_feature_index,
+                pattern_positions: &positions,
+                pattern_dependencies: None,
+                canonical: self.canonical,
+                world: self.world,
+                formatted_section: &Value::Null,
+            };
             for binders in self.paint_properties.values_mut() {
-                binders.icon_binders.populate(
-                    feature,
-                    length,
-                    symbol.data_feature_index,
-                    &ImagePositions::default(),
-                    None,
-                    self.canonical,
-                    self.world,
-                    &Value::Null,
-                );
+                binders.icon_binders.populate(&cx);
             }
         }
 
@@ -158,17 +160,19 @@ impl BucketWriter<'_> {
                     || Value::Object(mln_style::expression::value::ObjectType::new()),
                     section_options_to_value,
                 );
+                let positions = ImagePositions::default();
+                let cx = mln_engine::layer::binders::PopulateContext {
+                    feature,
+                    length,
+                    index: feature.index,
+                    pattern_positions: &positions,
+                    pattern_dependencies: None,
+                    canonical,
+                    world,
+                    formatted_section: &section,
+                };
                 for binders in paint_properties.values_mut() {
-                    binders.text_binders.populate(
-                        feature,
-                        length,
-                        feature.index,
-                        &ImagePositions::default(),
-                        None,
-                        canonical,
-                        world,
-                        &section,
-                    );
+                    binders.text_binders.populate(&cx);
                 }
             };
             let mut add = |run_quads: &[SymbolQuad], writing_modes| {
