@@ -31,10 +31,10 @@ mod options;
 mod recognizer;
 mod velocity;
 
-pub use camera::{GestureCamera, PendingEnd, zoom_range};
-pub use input::{DragAction, Fling, GestureEvent, Input, Modes, PointerFlags, PointerKind};
+pub use camera::{GestureCamera, PendingEnd, apply_detents, zoom_range};
+pub use input::{DragAction, Fling, GestureEvent, Input, Modes, NotchSource, PointerFlags, PointerKind};
 pub use options::{
-    Axis, AxisOptions, BoxZoomOptions, DeltaOptions, DragOptions, GestureAnchor, GestureAxes, GestureBehavior,
+    Axis, AxisOptions, BoxZoomOptions, DeltaOptions, Detent, DragOptions, GestureAnchor, GestureAxes, GestureBehavior,
     GestureMetrics, GestureOptions, InvalidGestureOptions, Notch, PanOptions, PinchOptions, TapDragOptions,
     TapZoomOptions,
 };

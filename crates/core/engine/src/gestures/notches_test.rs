@@ -33,10 +33,10 @@ impl Probe {
     /// The notch, and its kind, that moving to `to` at `now` reports.
     fn to(&mut self, to: f64, now: f64) -> Option<(f64, u32)> {
         let mut events = Vec::new();
-        self.watch.sample(&camera(self.axis, to), &self.options, now, &mut events);
+        self.watch.sample(&camera(self.axis, to), &self.options, now, NotchSource::Active, &mut events);
         assert!(events.len() <= 1, "{events:?}");
         events.first().map(|event| match *event {
-            GestureEvent::Notch { axis, value, kind } => {
+            GestureEvent::Notch { axis, value, kind, .. } => {
                 assert_eq!(axis, self.axis);
                 (value, kind)
             }

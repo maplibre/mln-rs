@@ -1,9 +1,222 @@
 //! How gestures move each part of the camera, how individual gestures behave,
 //! and the recognizer's platform and accessibility metrics.
 
+use std::f64::consts::PI;
 use std::time::Duration;
 
-use crate::camera::{InvalidMomentum, MomentumDecay, MomentumSnap};
+use crate::camera::{CameraOptions, InvalidMomentum, MomentumDecay, MomentumSnap};
+
+/// Magnetic resistance around values every `spacing` from `offset`, in the
+/// axis's unit, while a continuous gesture actively moves the axis. Bearing
+/// detents lie within one turn from `offset`, as snaps and notches do.
+///
+/// Inside `±width` of each target, movement gain dips smoothly to
+/// `1 - strength` at the target (`0.0` = pass-through, `1.0` = zero slope at
+/// the target) via a strictly monotonic, invertible Hann well with no jump on
+/// entry or exit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Detent {
+    /// Positive distance between detent targets, in the axis's unit.
+    pub spacing: f64,
+    /// Origin of the detent grid, in the axis's unit.
+    pub offset: f64,
+    /// Half-width of the magnetic well on each side of a target, in the axis's
+    /// unit. Non-negative; clamped to at most half the cell spacing when
+    /// applied. Setting `width` or `strength` to `0.0` disables the detent.
+    pub width: f64,
+    /// Resistance at the center of the well, in `[0.0, 1.0]`.
+    pub strength: f64,
+}
+
+impl Detent {
+    /// Gentle detent at whole zoom levels: `±0.15` level well at `0.5` strength.
+    pub const ZOOM: Detent = Detent { spacing: 1.0, offset: 0.0, width: 0.15, strength: 0.5 };
+    /// Gentle magnetic north detent: `±12°` well around `0°` at `0.5` strength.
+    pub const BEARING: Detent = Detent { spacing: 360.0, offset: 0.0, width: 12.0, strength: 0.5 };
+    /// Gentle flat-pitch detent: `±10°` well around `0°` at `0.5` strength.
+    pub const PITCH: Detent = Detent { spacing: 90.0, offset: 0.0, width: 10.0, strength: 0.5 };
+
+    /// Whether this detent applies any resistance.
+    #[must_use]
+    pub fn is_enabled(&self) -> bool {
+        self.spacing.is_finite()
+            && self.spacing > 0.0
+            && self.offset.is_finite()
+            && self.width.is_finite()
+            && self.width > 0.0
+            && self.strength.is_finite()
+            && self.strength > 0.0
+            && self.strength <= 1.0
+    }
+
+    pub(crate) fn is_valid(&self) -> bool {
+        self.spacing.is_finite()
+            && self.spacing > 0.0
+            && self.offset.is_finite()
+            && self.width.is_finite()
+            && self.width >= 0.0
+            && self.strength.is_finite()
+            && (0.0..=1.0).contains(&self.strength)
+    }
+
+    /// Maps a continuous raw input `delta` from `current` through the detent
+    /// well, returning the new displayed axis value.
+    #[must_use]
+    pub(crate) fn step(&self, current: f64, delta: f64, circular: bool) -> f64 {
+        if !self.is_enabled() || delta == 0.0 || !current.is_finite() || !delta.is_finite() {
+            return current + delta;
+        }
+        let s = self.strength;
+        let result = if circular {
+            self.step_circular(current, delta, s)
+        } else {
+            let cell = self.spacing;
+            let displayed_w = self.width.min(0.5 * cell);
+            let raw_w = displayed_w / (1.0 - 0.5 * s);
+            let debt = raw_w - displayed_w;
+            let raw_cell = cell + 2.0 * debt;
+            if !raw_cell.is_finite() || raw_cell <= 0.0 {
+                return current + delta;
+            }
+
+            let k = ((current - self.offset) / cell).round();
+            let target = self.offset + k * cell;
+            let r_next = inv_well(current - target, raw_w, s) + delta;
+            let cell_shift = (r_next / raw_cell).round();
+            let r_wrapped = r_next - cell_shift * raw_cell;
+            target + cell_shift * cell + eval_well(r_wrapped, raw_w, s)
+        };
+        if result.is_finite() { result } else { current + delta }
+    }
+
+    /// Circular target layout within one 360° turn: `(spacing, n, displayed_w)`.
+    fn circular_grid(&self) -> (f64, f64, f64) {
+        let spacing = self.spacing.min(360.0);
+        let count = (360.0 / spacing).ceil();
+        let n = if 360.0 - (count - 1.0) * spacing <= 1e-9 * spacing { (count - 1.0).max(1.0) } else { count };
+        let last_gap = (360.0 - (n - 1.0) * spacing).max(0.0);
+        (spacing, n, self.width.min(0.5 * spacing).min(0.5 * last_gap))
+    }
+
+    /// Circular bearing detent: targets lie within one turn from `offset`
+    /// (`0, spacing, …, (n-1)*spacing` modulo 360°), matching snaps and notches.
+    fn step_circular(&self, current: f64, delta: f64, s: f64) -> f64 {
+        let (spacing, n, displayed_w) = self.circular_grid();
+        if displayed_w <= 0.0 {
+            return current + delta;
+        }
+        let raw_w = displayed_w / (1.0 - 0.5 * s);
+        let debt = raw_w - displayed_w;
+        let raw_step = spacing + 2.0 * debt;
+        let raw_turn = 360.0 + 2.0 * n * debt;
+        if !raw_turn.is_finite() || raw_turn <= 0.0 {
+            return current + delta;
+        }
+
+        let rel = current - self.offset;
+        let turn = (rel / 360.0).floor();
+        let u = rel - turn * 360.0;
+        let (target_u, target_r) =
+            circular_target(u, spacing, 360.0, n).map_or((360.0, raw_turn), |idx| (idx * spacing, idx * raw_step));
+        let r_next = target_r + inv_well(u - target_u, raw_w, s) + delta;
+        let turn_shift = (r_next / raw_turn).floor();
+        let r_in_turn = r_next - turn_shift * raw_turn;
+        let (next_target_u, next_target_r) = circular_target(r_in_turn, raw_step, raw_turn, n)
+            .map_or((360.0, raw_turn), |idx| (idx * spacing, idx * raw_step));
+        self.offset + (turn + turn_shift) * 360.0 + next_target_u + eval_well(r_in_turn - next_target_r, raw_w, s)
+    }
+
+    /// Instantaneous movement gain `dy / dr ∈ [1 - strength, 1]` at displayed
+    /// value `current`.
+    #[must_use]
+    pub(crate) fn gain(&self, current: f64, circular: bool) -> f64 {
+        if !self.is_enabled() || !current.is_finite() {
+            return 1.0;
+        }
+        let s = self.strength;
+        let (y, displayed_w) = if circular {
+            let (spacing, n, displayed_w) = self.circular_grid();
+            let rel = current - self.offset;
+            let u = rel - (rel / 360.0).floor() * 360.0;
+            let target_u = circular_target(u, spacing, 360.0, n).map_or(360.0, |idx| idx * spacing);
+            (u - target_u, displayed_w)
+        } else {
+            let cell = self.spacing;
+            let displayed_w = self.width.min(0.5 * cell);
+            let target = self.offset + ((current - self.offset) / cell).round() * cell;
+            (current - target, displayed_w)
+        };
+        if displayed_w <= 0.0 || !y.is_finite() || y.abs() >= displayed_w {
+            return 1.0;
+        }
+        let raw_w = displayed_w / (1.0 - 0.5 * s);
+        let r = inv_well(y, raw_w, s);
+        let gain = 1.0 - 0.5 * s * (1.0 + (PI * r / raw_w).cos());
+        if gain.is_finite() { gain } else { 1.0 }
+    }
+}
+
+/// Index `0..n` of the nearest target on a periodic grid of length `total` with
+/// targets at `0, step, …, (n-1)*step`, or `None` when wrapped to `total`.
+fn circular_target(pos: f64, step: f64, total: f64, n: f64) -> Option<f64> {
+    if pos > f64::midpoint((n - 1.0) * step, total) { None } else { Some((pos / step).round().clamp(0.0, n - 1.0)) }
+}
+
+/// Forward Hann-integral magnetic well: `C^2`-smooth everywhere, strictly
+/// increasing on `(-∞, +∞)` for all `s ∈ [0, 1]`, with gain `1 - s` at `r = 0`
+/// and `1` for `|r| >= w`.
+fn eval_well(r: f64, w: f64, s: f64) -> f64 {
+    let debt = 0.5 * s * w;
+    if r >= w {
+        r - debt
+    } else if r <= -w {
+        r + debt
+    } else {
+        (1.0 - 0.5 * s) * r - (debt / PI) * (PI * r / w).sin()
+    }
+}
+
+/// Exact inverse of [`eval_well`] via closed form outside the well and
+/// bracketed Newton/bisection inside `[-w, w]`.
+fn inv_well(y: f64, w: f64, s: f64) -> f64 {
+    let debt = 0.5 * s * w;
+    let y_w = w - debt;
+    if y >= y_w {
+        return y + debt;
+    }
+    if y <= -y_w {
+        return y - debt;
+    }
+    let sign = y.signum();
+    let target = y.abs();
+    let mut lo = 0.0;
+    let mut hi = w;
+    let mut r = if y_w > 0.0 { target * (w / y_w) } else { 0.0 };
+    let tol = 1e-13 * w.max(1.0);
+    for _ in 0..56 {
+        let f = eval_well(r, w, s) - target;
+        if f == 0.0 || hi - lo <= tol {
+            break;
+        }
+        if f < 0.0 {
+            lo = r;
+        } else {
+            hi = r;
+        }
+        let df = 1.0 - 0.5 * s * (1.0 + (PI * r / w).cos());
+        let step = if df > 0.0 { f / df } else { f64::NAN };
+        let newton = r - step;
+        if newton > lo && newton < hi {
+            r = newton;
+            if step.abs() <= tol {
+                break;
+            }
+        } else {
+            r = f64::midpoint(lo, hi);
+        }
+    }
+    sign * r
+}
 
 /// Values every `spacing` from `offset`, in the part's unit, that report a
 /// [`GestureEvent::Notch`](crate::gestures::GestureEvent::Notch) as a gesture moves the
@@ -56,6 +269,8 @@ pub struct AxisOptions {
     /// Where the part settles once its glide ends, after a gesture that
     /// changed it.
     pub snap: Option<MomentumSnap>,
+    /// Magnetic well resistance while a continuous gesture moves the part.
+    pub detent: Option<Detent>,
     /// Where the part reports notches while the recognizer's gestures, their
     /// glides and their snaps move it. Several notches at one value report
     /// one event, with the kind of the first in the list.
@@ -74,6 +289,29 @@ pub enum Axis {
     Pitch,
 }
 
+impl Axis {
+    pub(crate) fn index(self) -> usize {
+        match self {
+            Axis::Zoom => 0,
+            Axis::Bearing => 1,
+            Axis::Pitch => 2,
+        }
+    }
+
+    pub(crate) fn circular(self) -> bool {
+        self == Axis::Bearing
+    }
+
+    pub(crate) fn value(self, camera: &CameraOptions) -> Option<f64> {
+        match self {
+            Axis::Zoom => camera.zoom,
+            Axis::Bearing => camera.bearing,
+            Axis::Pitch => camera.pitch,
+        }
+        .filter(|value| value.is_finite())
+    }
+}
+
 /// Camera-level rules: what each camera part is allowed to do, and how it
 /// glides, settles, and emits haptic notches regardless of which gesture moved
 /// it.
@@ -87,17 +325,20 @@ pub struct GestureAxes {
 
 impl Default for GestureAxes {
     fn default() -> Self {
-        let axis = |momentum: MomentumDecay, snap: Option<MomentumSnap>, notches: Vec<Notch>| AxisOptions {
-            enabled: true,
-            momentum: Some(momentum),
-            snap,
-            notches,
-        };
+        let axis =
+            |momentum: MomentumDecay, snap: Option<MomentumSnap>, detent: Option<Detent>, notches: Vec<Notch>| {
+                AxisOptions { enabled: true, momentum: Some(momentum), snap, detent, notches }
+            };
         GestureAxes {
             pan: PanOptions { enabled: true, momentum: Some(MomentumDecay::PAN) },
-            zoom: axis(MomentumDecay::ZOOM, None, Vec::new()),
-            bearing: axis(MomentumDecay::BEARING, Some(MomentumSnap::BEARING), vec![Notch::BEARING]),
-            pitch: axis(MomentumDecay::PITCH, None, Vec::new()),
+            zoom: axis(MomentumDecay::ZOOM, None, None, Vec::new()),
+            bearing: axis(
+                MomentumDecay::BEARING,
+                Some(MomentumSnap::BEARING),
+                Some(Detent::BEARING),
+                vec![Notch::BEARING],
+            ),
+            pitch: axis(MomentumDecay::PITCH, None, None, Vec::new()),
         }
     }
 }
@@ -316,6 +557,8 @@ pub enum InvalidGestureOptions {
     Momentum(&'static str, InvalidMomentum),
     #[error("the snap of {0}: {1}")]
     Snap(&'static str, InvalidMomentum),
+    #[error("the detent of {0} needs a positive spacing, finite offset, non-negative width, and strength in [0, 1]")]
+    Detent(&'static str),
     #[error("a notch of {0} needs a positive spacing and a finite offset")]
     Notch(&'static str),
     #[error("gesture rates and tap zoom levels must be finite")]
@@ -373,6 +616,11 @@ impl GestureOptions {
             if let Some(snap) = part.snap {
                 snap.validate().map_err(|error| InvalidGestureOptions::Snap(name, error))?;
             }
+            if let Some(detent) = part.detent
+                && !detent.is_valid()
+            {
+                return Err(InvalidGestureOptions::Detent(name));
+            }
             let valid = |notch: &Notch| notch.spacing.is_finite() && notch.spacing > 0.0 && notch.offset.is_finite();
             if !part.notches.iter().all(valid) {
                 return Err(InvalidGestureOptions::Notch(name));
@@ -422,5 +670,104 @@ impl Default for GestureOptions {
             // "gestures" in ASCII.
             transition_id: 0x6765_7374_7572_6573,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use approx::assert_abs_diff_eq;
+
+    use super::*;
+
+    #[test]
+    fn detent_zero_width_or_strength_is_identity() {
+        let zero_strength = Detent { strength: 0.0, ..Detent::BEARING };
+        let zero_width = Detent { width: 0.0, ..Detent::BEARING };
+        for detent in [zero_strength, zero_width] {
+            assert!(!detent.is_enabled());
+            assert!(detent.is_valid());
+            assert_abs_diff_eq!(detent.step(-5.0, 10.0, true), 5.0, epsilon = 1e-12);
+        }
+    }
+
+    #[test]
+    fn detent_is_step_size_invariant_and_invertible() {
+        for strength in [0.25, 0.5, 0.9, 1.0] {
+            let detent = Detent { strength, ..Detent::BEARING };
+            let start = -20.0;
+            let total = 65.0;
+            let one_step = detent.step(start, total, true);
+            let mut many_steps = start;
+            for _ in 0..150 {
+                let next = detent.step(many_steps, total / 150.0, true);
+                assert!(next > many_steps, "must stay strictly monotonic at strength {strength}");
+                many_steps = next;
+            }
+            assert_abs_diff_eq!(many_steps, one_step, epsilon = 1e-9);
+            // Total absorbed debt crossing the full displayed `±width` well once
+            // is `2 * (raw_w - width) = s * width / (1 - s / 2)`.
+            let total_debt = strength * detent.width / (1.0 - 0.5 * strength);
+            assert_abs_diff_eq!(one_step, start + total - total_debt, epsilon = 1e-9);
+            // Reversing returns to the exact starting point.
+            assert_abs_diff_eq!(detent.step(one_step, -total, true), start, epsilon = 1e-9);
+        }
+    }
+
+    #[test]
+    fn detent_gain_dips_at_center_and_matches_displayed_width() {
+        let detent = Detent::BEARING;
+        let eps = 1e-4;
+        let gain_at = |x: f64| (detent.step(x, eps, true) - x) / eps;
+        assert_abs_diff_eq!(gain_at(0.0), 1.0 - detent.strength, epsilon = 1e-4);
+
+        // Strictly below 1.0 inside the configured displayed ±12° well, including
+        // past ±9° (where a raw-space well would have ended early).
+        for deg in [-11.0, -10.0, -9.0, 9.0, 10.0, 11.0] {
+            let gain = gain_at(deg);
+            assert!(gain > 1.0 - detent.strength && gain < 1.0 - 1e-3, "gain at {deg}° was {gain}");
+            assert_abs_diff_eq!(detent.gain(deg, true), gain, epsilon = 1e-3);
+        }
+        // Smoothly reaches 1.0 at and beyond the ±12° displayed edge.
+        for deg in [-20.0, -12.0, 12.0, 20.0] {
+            assert_abs_diff_eq!(gain_at(deg), 1.0, epsilon = 1e-4);
+            assert_abs_diff_eq!(detent.gain(deg, true), 1.0, epsilon = 1e-9);
+        }
+    }
+
+    #[test]
+    fn circular_detent_with_non_divisor_spacing_matches_modulo_360() {
+        let detent = Detent { spacing: 200.0, offset: 0.0, width: 10.0, strength: 0.5 };
+        // Starting at -1° and 359° must advance by the exact same displayed delta.
+        let a = detent.step(-1.0, 20.0, true) - (-1.0);
+        let b = detent.step(359.0, 20.0, true) - 359.0;
+        assert_abs_diff_eq!(a, b, epsilon = 1e-9);
+        // Step-size invariance across the 360° seam.
+        let one = detent.step(185.0, 200.0, true);
+        let mut many = 185.0;
+        for _ in 0..200 {
+            many = detent.step(many, 1.0, true);
+        }
+        assert_abs_diff_eq!(many, one, epsilon = 1e-9);
+    }
+
+    #[test]
+    fn detent_validation_rejects_out_of_range_fields() {
+        for bad in [
+            Detent { spacing: 0.0, ..Detent::BEARING },
+            Detent { spacing: -10.0, ..Detent::BEARING },
+            Detent { offset: f64::NAN, ..Detent::BEARING },
+            Detent { width: -1.0, ..Detent::BEARING },
+            Detent { strength: -0.1, ..Detent::BEARING },
+            Detent { strength: 1.1, ..Detent::BEARING },
+            Detent { strength: f64::INFINITY, ..Detent::BEARING },
+        ] {
+            let mut options = GestureOptions::default();
+            options.axes.bearing.detent = Some(bad);
+            assert!(matches!(options.validate(), Err(InvalidGestureOptions::Detent("bearing"))), "{bad:?}");
+        }
+        // Extreme valid subnormal spacing falls back cleanly instead of producing NaN.
+        let tiny = Detent { spacing: f64::MIN_POSITIVE, offset: 0.0, width: 0.15, strength: 0.5 };
+        assert_abs_diff_eq!(tiny.step(12.0, 0.5, false), 12.5, epsilon = 1e-12);
+        assert_abs_diff_eq!(tiny.gain(12.0, false), 1.0, epsilon = 1e-12);
     }
 }

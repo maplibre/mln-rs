@@ -193,6 +193,23 @@ static void options_out_of_range_are_rejected(void) {
   MLN_TEST_OK(mln_gesture_recognizer_set_options(recognizer, &options, NULL));
 
   options = (mln_gesture_options){.size = sizeof(mln_gesture_options)};
+  options.axes.bearing.fields = MLN_GESTURE_AXIS_OPTION_DETENT;
+  options.axes.bearing.detent.fields =
+    MLN_GESTURE_DETENT_WIDTH | MLN_GESTURE_DETENT_STRENGTH;
+  options.axes.bearing.detent.width = 15.0;
+  options.axes.bearing.detent.strength = 1.5;
+  MLN_TEST_INVALID(
+    mln_gesture_recognizer_set_options(recognizer, &options, NULL)
+  );
+  options.axes.bearing.detent.strength = 0.4;
+  MLN_TEST_OK(mln_gesture_recognizer_set_options(recognizer, &options, NULL));
+
+  options = (mln_gesture_options){.size = sizeof(mln_gesture_options)};
+  options.axes.bearing.fields = MLN_GESTURE_AXIS_OPTION_DETENTS;
+  options.axes.bearing.detents = false;
+  MLN_TEST_OK(mln_gesture_recognizer_set_options(recognizer, &options, NULL));
+
+  options = (mln_gesture_options){.size = sizeof(mln_gesture_options)};
   options.gestures.pinch.fields =
     MLN_GESTURE_PINCH_OPTION_ROTATE_DURING_ZOOM |
     MLN_GESTURE_PINCH_OPTION_ZOOM_ANCHOR;

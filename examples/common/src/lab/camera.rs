@@ -1,6 +1,6 @@
-//! The Camera popover's controls, organized into three compact tabs (`Pose`,
-//! `Limits`, and `Elastic`) mirroring `CameraOptions`, `CameraLimits`, and
-//! per-axis `CameraElasticity`.
+//! The Camera popover's controls, organized into four compact tabs (`Pose`,
+//! `Limits`, `Elastic`, and `Detents`) mirroring `CameraOptions`,
+//! `CameraLimits`, per-axis `CameraElasticity`, and per-axis gesture `Detent`.
 
 use std::time::Duration;
 
@@ -9,6 +9,7 @@ use mln_engine::camera::{
     AnimationOptions, AxisElasticity, BearingLimit, BoundOptions, CameraElasticity, CameraOptions, CameraUpdate,
     CameraUpdateMode, GesturePhase, GlobePanMode, PitchLimit,
 };
+use mln_engine::gestures::Detent;
 use mln_engine::map::CameraBounds;
 use mln_style::expression::CubicBezierInterpolator;
 
@@ -24,6 +25,7 @@ enum CameraTab {
     Pose,
     Limits,
     Elastic,
+    Detents,
 }
 
 impl CameraTab {
@@ -32,6 +34,7 @@ impl CameraTab {
             Self::Pose => "pose",
             Self::Limits => "limits",
             Self::Elastic => "elastic",
+            Self::Detents => "detents",
         }
     }
 
@@ -40,7 +43,60 @@ impl CameraTab {
             "pose" => Some(Self::Pose),
             "limits" => Some(Self::Limits),
             "elastic" => Some(Self::Elastic),
+            "detents" => Some(Self::Detents),
             _ => None,
+        }
+    }
+}
+
+/// Selected axis in the `Detents` tab.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum DetentAxis {
+    #[default]
+    Bearing,
+    Zoom,
+    Pitch,
+}
+
+impl DetentAxis {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Bearing => "bearing",
+            Self::Zoom => "zoom",
+            Self::Pitch => "pitch",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "bearing" => Some(Self::Bearing),
+            "zoom" => Some(Self::Zoom),
+            "pitch" => Some(Self::Pitch),
+            _ => None,
+        }
+    }
+
+    const fn index(self) -> usize {
+        match self {
+            Self::Zoom => 0,
+            Self::Bearing => 1,
+            Self::Pitch => 2,
+        }
+    }
+
+    const fn spacing_range(self) -> (f64, f64, f64, &'static str) {
+        match self {
+            Self::Bearing => (15.0, 360.0, 15.0, "°"),
+            Self::Zoom => (0.25, 4.0, 0.25, ""),
+            Self::Pitch => (15.0, 90.0, 15.0, "°"),
+        }
+    }
+
+    const fn width_range(self) -> (f64, f64, f64, &'static str) {
+        match self {
+            Self::Bearing => (1.0, 45.0, 1.0, "°"),
+            Self::Zoom => (0.05, 0.50, 0.05, ""),
+            Self::Pitch => (1.0, 30.0, 1.0, "°"),
         }
     }
 }
@@ -99,6 +155,7 @@ impl ElasticAxis {
 pub(super) struct CameraPanelState {
     tab: CameraTab,
     elastic_axis: ElasticAxis,
+    detent_axis: DetentAxis,
     min_zoom: f64,
     max_zoom: f64,
     pitch_preset: PitchLimitPreset,
@@ -114,6 +171,10 @@ pub(super) struct CameraPanelState {
     /// Remembers each axis's last enabled elasticity parameters so toggling an
     /// axis off and back on restores the user's tuned spring settings.
     remembered_elasticity: CameraElasticity,
+    /// Active gesture detents indexed by `[zoom, bearing, pitch]`.
+    detents: [Option<Detent>; 3],
+    /// Remembers each axis's last enabled detent parameters across toggles.
+    remembered_detents: [Detent; 3],
 }
 
 impl Default for CameraPanelState {
@@ -121,6 +182,7 @@ impl Default for CameraPanelState {
         Self {
             tab: CameraTab::Pose,
             elastic_axis: ElasticAxis::Pan,
+            detent_axis: DetentAxis::Bearing,
             min_zoom: 0.0,
             max_zoom: 22.0,
             pitch_preset: PitchLimitPreset::Dynamic,
@@ -134,6 +196,8 @@ impl Default for CameraPanelState {
             globe_trackball: false,
             elasticity: CameraElasticity::DEFAULT,
             remembered_elasticity: CameraElasticity::DEFAULT,
+            detents: [None, Some(Detent::BEARING), None],
+            remembered_detents: [Detent::ZOOM, Detent::BEARING, Detent::PITCH],
         }
     }
 }
@@ -203,6 +267,7 @@ impl CameraPanelState {
                 SegmentOption::new("pose", "Pose"),
                 SegmentOption::new("limits", "Limits"),
                 SegmentOption::new("elastic", "Elastic"),
+                SegmentOption::new("detents", "Detents"),
             ],
         )];
         match self.tab {
@@ -316,6 +381,43 @@ impl CameraPanelState {
                     ]);
                 }
             }
+            CameraTab::Detents => {
+                let idx = self.detent_axis.index();
+                let current = self.detents[idx];
+                out.push(Control::segmented_compact(
+                    "detent-axis",
+                    "Axis",
+                    self.detent_axis.as_str(),
+                    vec![
+                        SegmentOption::new("bearing", "Bearing"),
+                        SegmentOption::new("zoom", "Zoom"),
+                        SegmentOption::new("pitch", "Pitch"),
+                    ],
+                ));
+                out.push(Control::switch("detent-enabled", "Enabled", current.is_some()));
+                if let Some(detent) = current {
+                    let (min_s, max_s, step_s, unit_s) = self.detent_axis.spacing_range();
+                    let (min_w, max_w, step_w, unit_w) = self.detent_axis.width_range();
+                    let spacing_slider = if self.detent_axis == DetentAxis::Zoom {
+                        Control::slider_display(
+                            "detent-spacing",
+                            "Spacing",
+                            detent.spacing,
+                            min_s,
+                            max_s,
+                            step_s,
+                            format!("{:.2}", detent.spacing),
+                        )
+                    } else {
+                        Control::slider("detent-spacing", "Spacing", detent.spacing, min_s, max_s, step_s, unit_s)
+                    };
+                    out.extend([
+                        spacing_slider,
+                        Control::slider("detent-width", "Width", detent.width, min_w, max_w, step_w, unit_w),
+                        Control::slider("detent-strength", "Strength", detent.strength, 0.05, 1.00, 0.05, ""),
+                    ]);
+                }
+            }
         }
         out
     }
@@ -338,6 +440,14 @@ impl CameraPanelState {
                 };
                 let changed = self.elastic_axis != next;
                 self.elastic_axis = next;
+                (changed, Vec::new())
+            }
+            ("detent-axis", ControlValue::String(axis)) => {
+                let Some(next) = DetentAxis::parse(&axis) else {
+                    return (false, Vec::new());
+                };
+                let changed = self.detent_axis != next;
+                self.detent_axis = next;
                 (changed, Vec::new())
             }
             // Pose sliders emit a jump effect so host follow/camera pipelines stay unified.
@@ -483,6 +593,38 @@ impl CameraPanelState {
                 self.apply_elasticity(map);
                 (true, Vec::new())
             }
+            // Per-axis gesture detent controls
+            ("detent-enabled", ControlValue::Bool(on)) => {
+                let idx = self.detent_axis.index();
+                self.detents[idx] = on.then_some(self.remembered_detents[idx]);
+                (true, vec![self.detents_effect()])
+            }
+            ("detent-spacing", ControlValue::Number(v)) => {
+                let idx = self.detent_axis.index();
+                let (min_s, max_s, _, _) = self.detent_axis.spacing_range();
+                let mut detent = self.detents[idx].unwrap_or(self.remembered_detents[idx]);
+                detent.spacing = v.clamp(min_s, max_s);
+                self.detents[idx] = Some(detent);
+                self.remembered_detents[idx] = detent;
+                (true, vec![self.detents_effect()])
+            }
+            ("detent-width", ControlValue::Number(v)) => {
+                let idx = self.detent_axis.index();
+                let (min_w, max_w, _, _) = self.detent_axis.width_range();
+                let mut detent = self.detents[idx].unwrap_or(self.remembered_detents[idx]);
+                detent.width = v.clamp(min_w, max_w);
+                self.detents[idx] = Some(detent);
+                self.remembered_detents[idx] = detent;
+                (true, vec![self.detents_effect()])
+            }
+            ("detent-strength", ControlValue::Number(v)) => {
+                let idx = self.detent_axis.index();
+                let mut detent = self.detents[idx].unwrap_or(self.remembered_detents[idx]);
+                detent.strength = v.clamp(0.05, 1.0);
+                self.detents[idx] = Some(detent);
+                self.remembered_detents[idx] = detent;
+                (true, vec![self.detents_effect()])
+            }
             _ => (false, Vec::new()),
         }
     }
@@ -526,6 +668,10 @@ impl CameraPanelState {
     fn apply_elasticity(&mut self, map: &mut Map) {
         let _ = map.set_bounds(&BoundOptions { elasticity: Some(self.elasticity), ..Default::default() });
         self.sync_bounds(&map.snapshot().bounds);
+    }
+
+    const fn detents_effect(&self) -> LabEffect {
+        LabEffect::SetDetents { zoom: self.detents[0], bearing: self.detents[1], pitch: self.detents[2] }
     }
 
     const fn selected_elastic_axis(&self) -> AxisElasticity {
@@ -663,5 +809,32 @@ mod tests {
         lab.set_camera_control("elastic-axis", ControlValue::String("zoom".to_owned()), &mut map);
         lab.set_camera_control("elastic-enabled", ControlValue::Bool(true), &mut map);
         assert_near(map.snapshot().bounds.elasticity.zoom.max_overscroll, 0.75);
+
+        // Switch to Detents tab: tune bearing, toggle off and back on to verify
+        // tuned parameters are restored, and enable zoom detent independently.
+        lab.set_camera_control("camera-tab", ControlValue::String("detents".to_owned()), &mut map);
+        let effects = lab.set_camera_control("detent-width", ControlValue::Number(18.0), &mut map);
+        let Some(crate::lab::LabEffect::SetDetents { zoom: None, bearing: Some(bearing), pitch: None }) =
+            effects.last().cloned()
+        else {
+            panic!("expected SetDetents effect, got {effects:?}");
+        };
+        assert_near(bearing.width, 18.0);
+        let effects = lab.set_camera_control("detent-enabled", ControlValue::Bool(false), &mut map);
+        assert!(matches!(
+            effects.last(),
+            Some(crate::lab::LabEffect::SetDetents { zoom: None, bearing: None, pitch: None })
+        ));
+        let effects = lab.set_camera_control("detent-enabled", ControlValue::Bool(true), &mut map);
+        let Some(crate::lab::LabEffect::SetDetents { bearing: Some(restored), .. }) = effects.last().cloned() else {
+            panic!("expected restored bearing detent, got {effects:?}");
+        };
+        assert_near(restored.width, 18.0);
+        lab.set_camera_control("detent-axis", ControlValue::String("zoom".to_owned()), &mut map);
+        let effects = lab.set_camera_control("detent-enabled", ControlValue::Bool(true), &mut map);
+        assert!(matches!(
+            effects.last(),
+            Some(crate::lab::LabEffect::SetDetents { zoom: Some(_), bearing: Some(_), pitch: None })
+        ));
     }
 }
