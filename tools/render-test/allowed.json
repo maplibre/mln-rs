@@ -119,6 +119,10 @@
     "allowed": 0.001,
     "reason": "Two pixels at a dash's end draw more opaque than GL JS's, the same on every backend. Not yet explained."
   },
+  "static/resampling/hillshade/tile-boundaries": {
+    "allowed": 0.007,
+    "reason": "The 4x-magnified slopes across the tiles' interiors, where CPU rasterizers (Mesa llvmpipe/lavapipe and SwiftShader) quantize linear RGBA8 samples back to 8 bits and igor shading amplifies each step past the 0.02 threshold: at most 0.0063 there; Apple's GPUs and D3D12 match at 0.0."
+  },
   "static/sky/atmosphere-blend/function": {
     "allowed": 0.0004,
     "reason": "The globe's limb and the atmosphere's edge, which differ from GL JS's by single pixels."
