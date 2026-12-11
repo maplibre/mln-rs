@@ -203,10 +203,6 @@ pub(super) struct MomentumState {
 }
 
 impl MomentumState {
-    pub(super) fn pan_active(&self) -> bool {
-        self.pan.active()
-    }
-
     fn anchor(&self, part: usize) -> Option<ScreenCoordinate> {
         scalar_momentum(&self.options, part).anchor
     }
@@ -611,7 +607,10 @@ impl Transform {
         if !self.view().is_globe() && !sees_plane(self.view(), &point, height) {
             return;
         }
-        if let Err(e) = self.state.move_lat_lng_at(&lat_lng, &point, height) {
+        let elastic_zoom = self.is_elastic_zoom_active();
+        let result =
+            self.state.with_elastic_zoom(elastic_zoom, |state| state.move_lat_lng_at(&lat_lng, &point, height));
+        if let Err(e) = result {
             tracing::error!(target: log_target::GENERAL, error = %e.message, "Can't hold the momentum anchor at its location");
         }
     }
@@ -657,7 +656,10 @@ impl Transform {
             };
             let mut zoom = self.state.view().zoom();
             self.state.constrain_camera_and_zoom_to_bounds(&mut camera, &mut zoom);
-            self.state.set_lat_lng_zoom(&camera.center.unwrap_or(unwrapped), zoom);
+            let elastic_zoom = self.is_elastic_zoom_active();
+            self.state.with_elastic_zoom(elastic_zoom, |state| {
+                state.set_lat_lng_zoom(&camera.center.unwrap_or(unwrapped), zoom);
+            });
         }
         self.view().center(WrapMode::Unwrapped) != before
     }
@@ -738,7 +740,8 @@ impl Transform {
         if let Some(bearing) = bearing {
             self.state.set_angle(mln_style::math::deg2rad(-bearing));
         }
-        self.state.set_lat_lng_zoom(&center, zoom);
+        let elastic_zoom = self.is_elastic_zoom_active();
+        self.state.with_elastic_zoom(elastic_zoom, |state| state.set_lat_lng_zoom(&center, zoom));
     }
 
     fn step_zoom(
@@ -798,19 +801,27 @@ impl Transform {
             if next != self.state.view().params().projection {
                 // Use `set_projection` so globe exit or world changes
                 // reconstrain the geographic center, while preserving bearing
-                // for the smooth interactive return ease below.
+                // for the smooth interactive return ease or elastic bearing
+                // spring, and preserving elastic pitch if active.
                 let angle = self.state.view().angle();
+                let pitch = self.state.view().pitch();
                 self.state.set_projection(next);
-                if matches!(self.state.limits().bearing, crate::camera::BearingLimit::LockedBelow { .. })
-                    && !self.bearing_locked
+                if self.is_elastic_pitch_active() {
+                    self.state.set_pitch(pitch);
+                }
+                if self.is_elastic_bearing_active()
+                    || (matches!(self.state.limits().bearing, crate::camera::BearingLimit::LockedBelow { .. })
+                        && !self.bearing_locked)
                 {
                     self.state.set_angle(angle);
                 }
             }
         }
-        let max_pitch = self.state.max_pitch_now();
-        if self.state.view().pitch() > max_pitch {
-            self.state.set_pitch(max_pitch);
+        if !self.is_elastic_pitch_active() {
+            let max_pitch = self.state.max_pitch_now();
+            if self.state.view().pitch() > max_pitch {
+                self.state.set_pitch(max_pitch);
+            }
         }
         // Latch lock state now (without mutating `self.transitions` during
         // `advance_momentum`); `update_transitions` starts any return ease

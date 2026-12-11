@@ -660,14 +660,15 @@ impl Transform {
         }
 
         let elastic = settle == LimitSettle::Elastic;
-        let enforce_pitch = !(elastic && (fields & PITCH != 0 || self.elastic.has_pitch_pull()));
+        let elastic_zoom = elastic || self.is_elastic_zoom_active();
+        let enforce_pitch = !(elastic && (fields & PITCH != 0 || self.is_elastic_pitch_active()));
         let enforce_bearing = !elastic && self.source == CameraChangeSource::Command;
 
         if let Some(raw) = split_pivot {
             // Apply zoom (and non-pivot fields) with the zoom-conditioned
             // anchor first, then bearing/pitch with the pivot-conditioned anchor.
             let before_pitch = self.state.view().pitch();
-            self.state.with_elastic_zoom(elastic, |state| {
+            self.state.with_elastic_zoom(elastic_zoom, |state| {
                 state.place_camera(CameraPlacement {
                     padding,
                     fov,
@@ -679,7 +680,7 @@ impl Transform {
                 });
             });
             if let Some(anchored) = anchored {
-                self.apply_anchor(anchored, globe_zoom_around, before_center, elastic);
+                self.apply_anchor(anchored, globe_zoom_around, before_center, elastic_zoom);
             }
             let pitch = if enforce_pitch {
                 mln_style::math::clamp_f64(raw_pitch, self.state.limits().min_pitch, self.state.max_pitch_now())
@@ -688,7 +689,7 @@ impl Transform {
             };
             let pivot_center = self.state.view().center(WrapMode::Unwrapped);
             let pivot_anchor = self.resolve_conditioned_anchor(raw, false, changes_bearing, changes_pitch);
-            self.state.with_elastic_zoom(elastic, |state| {
+            self.state.with_elastic_zoom(elastic_zoom, |state| {
                 state.place_camera(CameraPlacement {
                     padding: None,
                     fov: None,
@@ -700,10 +701,10 @@ impl Transform {
                 });
             });
             if let Some((anchor, lat_lng, height)) = pivot_anchor {
-                self.hold_anchor(&lat_lng, &anchor, height, pivot_center, None, elastic);
+                self.hold_anchor(&lat_lng, &anchor, height, pivot_center, None, elastic_zoom);
             }
         } else {
-            self.state.with_elastic_zoom(elastic, |state| {
+            self.state.with_elastic_zoom(elastic_zoom, |state| {
                 state.place_camera(CameraPlacement {
                     padding,
                     fov,
@@ -717,7 +718,7 @@ impl Transform {
             });
 
             if let Some(anchored) = anchored {
-                self.apply_anchor(anchored, globe_zoom_around, before_center, elastic);
+                self.apply_anchor(anchored, globe_zoom_around, before_center, elastic_zoom);
             }
         }
         self.state.clamp_orientation_now(enforce_pitch, enforce_bearing);
@@ -862,7 +863,7 @@ impl Transform {
         let elastic_pitch = active.iter().any(|transition| {
             transition.settle == LimitSettle::Elastic
                 && (transition.duration.is_zero() || !transition.has_run_out(now))
-                && (transition.fields & PITCH != 0 || (transition.duration.is_zero() && self.elastic.has_pitch_pull()))
+                && (transition.fields & PITCH != 0 || (transition.duration.is_zero() && self.is_elastic_pitch_active()))
         });
         let elastic_bearing = active.iter().any(|transition| {
             transition.settle == LimitSettle::Elastic
@@ -1009,6 +1010,12 @@ impl Transform {
     #[must_use]
     pub(super) fn has_elastic_transition(&self) -> bool {
         self.transitions.iter().any(|t| t.settle == LimitSettle::Elastic)
+    }
+
+    /// Whether an elastic transition currently owns `field`.
+    #[must_use]
+    pub(super) fn has_elastic_axis(&self, field: u16) -> bool {
+        self.transitions.iter().any(|t| t.settle == LimitSettle::Elastic && t.fields & field != 0)
     }
 
     /// Cancels any running elastic spring-back transitions.
@@ -1245,6 +1252,7 @@ impl Transform {
         }
         self.update_movement_flags();
         self.finish_transitions_with_clamp(finished, false);
+        self.seed_elastic_from_current_pose();
     }
 
     /// Cancels the commands whose [`AnimationOptions::transition_id`] equals

@@ -295,3 +295,165 @@ fn disabling_elasticity_restores_hard_walls() {
     assert_abs_diff_eq!(pitch_degrees(&transform), 60.0, epsilon = 1e-9);
     assert_abs_diff_eq!(bearing_degrees(&transform), 0.0, epsilon = 1e-9);
 }
+
+#[test]
+fn elastic_pitch_spring_survives_concurrent_bearing_spin_and_north_snap() {
+    use crate::camera::MomentumSnap;
+
+    for (name, bearing_momentum) in [
+        (
+            "spinning bearing glide",
+            AnchoredMomentum {
+                glide: Some(MomentumGlide {
+                    velocity: 60.0,
+                    decay: MomentumDecay {
+                        model: MomentumDecayModel::Friction { half_life: Duration::from_millis(200), stop_speed: 1.0 },
+                        max_distance: 90.0,
+                        ..MomentumDecay::DEFAULT
+                    },
+                }),
+                anchor: Some(sc(256.0, 256.0)),
+                snap: Some(MomentumSnap::BEARING),
+            },
+        ),
+        (
+            "timed north snap near zero bearing",
+            AnchoredMomentum { glide: None, anchor: Some(sc(256.0, 256.0)), snap: Some(MomentumSnap::BEARING) },
+        ),
+        (
+            "instant north snap near zero bearing",
+            AnchoredMomentum {
+                glide: None,
+                anchor: None,
+                snap: Some(MomentumSnap { spacing: 360.0, offset: 0.0, tolerance: 7.0, duration: Duration::ZERO }),
+            },
+        ),
+    ] {
+        let mut transform = sized(512, 512);
+        limit(&mut transform, |limits| {
+            limits.max_pitch = PitchLimit::Fixed(60.0_f64.to_radians());
+        })
+        .unwrap();
+        transform.jump_to(&CameraOptions {
+            zoom: Some(16.0),
+            pitch: Some(60.0),
+            bearing: Some(3.0),
+            ..Default::default()
+        });
+        let start = start_clock(&mut transform);
+
+        // Tilt past 60° while slightly rotating near 0° bearing so bearing is
+        // eligible to glide/snap on release.
+        transform
+            .apply_camera_delta(&CameraDelta {
+                pitch: Some(20.0),
+                bearing: Some(1.0),
+                anchor: Some(sc(256.0, 256.0)),
+                phase: GesturePhase::Begin,
+                ..Default::default()
+            })
+            .unwrap();
+        let overscrolled = pitch_degrees(&transform);
+        assert!(overscrolled > 64.0, "{name}: expected elastic pitch > 64°, got {overscrolled}");
+
+        let momentum = CameraMomentum { bearing: bearing_momentum, ..Default::default() };
+        transform
+            .apply_camera_delta(&CameraDelta {
+                phase: GesturePhase::End,
+                momentum: Some(momentum),
+                ..Default::default()
+            })
+            .unwrap();
+
+        // Early frame (30 ms): pitch must still be springing back smoothly, NOT
+        // snapped instantly to 60°.
+        run_to(&mut transform, start, 0.03);
+        let mid_pitch = pitch_degrees(&transform);
+        assert!(
+            mid_pitch > 61.5 && mid_pitch < overscrolled,
+            "{name}: expected smooth spring-back at 30ms, got {mid_pitch} (from {overscrolled})"
+        );
+
+        run_to_end(&mut transform, start);
+        assert_abs_diff_eq!(pitch_degrees(&transform), 60.0, epsilon = 1e-5);
+        assert!(!transform.in_transition());
+        assert!(!transform.is_gesture_in_progress());
+    }
+}
+
+#[test]
+fn elastic_zoom_spring_survives_concurrent_pan_momentum() {
+    let mut transform = sized(512, 512);
+    limit(&mut transform, |limits| limits.max_zoom = 10.0).unwrap();
+    transform.jump_to(&CameraOptions { center: Some(ll(0.0, 0.0)), zoom: Some(10.0), ..Default::default() });
+    let start = start_clock(&mut transform);
+
+    transform
+        .apply_camera_delta(&CameraDelta { scale: Some(4.0), phase: GesturePhase::Begin, ..Default::default() })
+        .unwrap();
+    let overscrolled = transform.view().zoom();
+    assert!(overscrolled > 10.3);
+
+    let momentum = CameraMomentum {
+        pan: Some(MomentumGlide {
+            velocity: sc(400.0, 0.0),
+            decay: MomentumDecay {
+                model: MomentumDecayModel::Friction { half_life: Duration::from_millis(200), stop_speed: 5.0 },
+                max_distance: 400.0,
+                ..MomentumDecay::DEFAULT
+            },
+        }),
+        ..Default::default()
+    };
+    transform
+        .apply_camera_delta(&CameraDelta { phase: GesturePhase::End, momentum: Some(momentum), ..Default::default() })
+        .unwrap();
+
+    // At 30ms, pan has moved center AND zoom is still smoothly springing back
+    // (not snapped to 10.0 by step_pan).
+    run_to(&mut transform, start, 0.03);
+    assert!(transform.view().zoom() > 10.1, "expected smooth zoom spring, got {}", transform.view().zoom());
+    assert!(
+        center(&transform).longitude().abs() > 0.002,
+        "expected pan momentum to keep gliding, got lon={}",
+        center(&transform).longitude()
+    );
+
+    run_to_end(&mut transform, start);
+    assert_abs_diff_eq!(transform.view().zoom(), 10.0, epsilon = 1e-5);
+}
+
+#[test]
+fn mid_bounce_pitch_catch_survives_bearing_only_drag() {
+    let mut transform = sized(512, 512);
+    limit(&mut transform, |limits| limits.max_pitch = PitchLimit::Fixed(60.0_f64.to_radians())).unwrap();
+    transform.jump_to(&CameraOptions {
+        zoom: Some(16.0),
+        pitch: Some(60.0),
+        bearing: Some(20.0),
+        ..Default::default()
+    });
+    let start = start_clock(&mut transform);
+
+    transform
+        .apply_camera_delta(&CameraDelta { pitch: Some(20.0), phase: GesturePhase::Begin, ..Default::default() })
+        .unwrap();
+    transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
+
+    run_to(&mut transform, start, 0.04);
+    let caught_pitch = pitch_degrees(&transform);
+    assert!(caught_pitch > 62.0);
+
+    // Grab mid-bounce and rotate ONLY bearing (no pitch delta): must not snap
+    // pitch back to 60°.
+    transform.frame_clock().hold(Some(start + Duration::from_millis(40)));
+    transform
+        .apply_camera_delta(&CameraDelta { bearing: Some(10.0), phase: GesturePhase::Begin, ..Default::default() })
+        .unwrap();
+    assert_abs_diff_eq!(pitch_degrees(&transform), caught_pitch, epsilon = 1e-4);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 30.0, epsilon = 1e-4);
+
+    transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
+    run_to_end(&mut transform, start + Duration::from_millis(40));
+    assert_abs_diff_eq!(pitch_degrees(&transform), 60.0, epsilon = 1e-5);
+}

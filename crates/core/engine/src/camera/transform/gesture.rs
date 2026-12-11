@@ -264,8 +264,14 @@ impl Transform {
         if has_elastic {
             self.gesture.set_gliding();
             let serial = self.gesture.serial;
-            let allow_anchor = !self.has_active_pan_momentum();
+            let allow_anchor = !self.has_active_center_momentum();
             self.start_elastic_spring(&elastic_plan, None, Some(serial), allow_anchor);
+        }
+        if releasing {
+            // Clear gesture virtual pulls only after both momentum (including
+            // any instant snaps) and elastic springs are installed so there is
+            // no gap where an overscrolled axis looks unprotected.
+            self.elastic.clear();
         }
         let post_motion = delta.momentum.is_some() || has_elastic;
         self.gesture_phase_after_delta(delta.phase, post_motion);

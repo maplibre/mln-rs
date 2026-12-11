@@ -836,7 +836,13 @@ impl Transform {
                 Some(bearing)
             }
             BearingLimit::LockedBelow { min_zoom, bearing } => {
-                let z = self.state.apparent_zoom();
+                let lat = self.view().center(WrapMode::Unwrapped).latitude();
+                let zoom = if self.is_elastic_zoom_active() {
+                    self.view().zoom().max(self.state.resting_min_zoom_at_latitude(lat))
+                } else {
+                    self.view().zoom()
+                };
+                let z = TransformState::apparent_zoom_for(zoom, lat, self.view().is_globe());
                 if !self.bearing_locked && z < min_zoom {
                     self.bearing_locked = true;
                 } else if self.bearing_locked && z >= min_zoom + BEARING_LOCK_HYSTERESIS {

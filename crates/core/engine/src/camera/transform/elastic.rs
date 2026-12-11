@@ -53,10 +53,6 @@ impl ElasticState {
         *self = Self::default();
     }
 
-    pub(super) fn has_pitch_pull(&self) -> bool {
-        self.pitch.virtual_pull != 0.0
-    }
-
     pub(super) fn has_bearing_pull(&self) -> bool {
         self.bearing.virtual_pull != 0.0
     }
@@ -570,11 +566,7 @@ impl Transform {
             }
         }
 
-        // Release clears virtual pulls; a subsequent mid-bounce grab
-        // reconstructs them from the camera's live displacement via
-        // `rubber_band_inv`.
         let _ = globe;
-        self.elastic.clear();
         plan
     }
 
@@ -738,18 +730,78 @@ impl Transform {
             return;
         }
         let bounces = std::mem::take(&mut self.pending_wall_bounces);
-        let pan_momentum_active = self
-            .transitions
-            .iter()
-            .any(|t| t.momentum.as_ref().is_some_and(super::momentum::MomentumState::pan_active));
+        let center_momentum_active = self.has_active_center_momentum();
         for bounce in bounces {
-            self.start_elastic_spring(&bounce.plan, now, bounce.gesture, !pan_momentum_active);
+            self.start_elastic_spring(&bounce.plan, now, bounce.gesture, !center_momentum_active);
         }
     }
 
-    /// Whether a running pan momentum currently owns `CENTER`.
-    pub(super) fn has_active_pan_momentum(&self) -> bool {
-        self.transitions.iter().any(|t| t.momentum.as_ref().is_some_and(super::momentum::MomentumState::pan_active))
+    /// Whether any running momentum currently owns `CENTER` (pan or an
+    /// anchored scalar glide), in which case elastic springs omit `anchor` so
+    /// they do not replace the running momentum.
+    pub(super) fn has_active_center_momentum(&self) -> bool {
+        self.transitions.iter().any(|t| t.momentum.is_some() && t.fields & CENTER != 0)
+    }
+
+    /// Whether zoom is currently in an active elastic pull or spring-back.
+    #[must_use]
+    pub(super) fn is_elastic_zoom_active(&self) -> bool {
+        self.elastic.zoom.virtual_pull != 0.0 || self.has_elastic_axis(ZOOM)
+    }
+
+    /// Whether pitch is currently in an active elastic pull or spring-back.
+    #[must_use]
+    pub(super) fn is_elastic_pitch_active(&self) -> bool {
+        self.elastic.pitch.virtual_pull != 0.0 || self.has_elastic_axis(PITCH)
+    }
+
+    /// Whether locked bearing is currently in an active elastic pull or
+    /// spring-back.
+    #[must_use]
+    pub(super) fn is_elastic_bearing_active(&self) -> bool {
+        self.elastic.bearing.virtual_pull != 0.0 || self.has_elastic_axis(BEARING)
+    }
+
+    /// Seeds `self.elastic` virtual pulls from the camera's current overscroll
+    /// (for example when a new gesture catches a mid-bounce spring on
+    /// `GesturePhase::Begin`), so subsequent gesture frames on other axes keep
+    /// the caught overscroll without snapping.
+    pub(super) fn seed_elastic_from_current_pose(&mut self) {
+        let elasticity = self.state.limits().elasticity;
+        if !elasticity.is_enabled() {
+            return;
+        }
+        let lat = self.view().center(WrapMode::Unwrapped).latitude();
+        let zoom = self.view().zoom();
+        let globe = self.view().is_globe();
+
+        let (z_min, z_max, _, _, z_d_low, z_d_high) = self.elastic_zoom_bounds(lat);
+        if zoom > z_max + 1e-9 && z_d_high > 0.0 && elasticity.zoom.resistance > 0.0 {
+            self.elastic.zoom.virtual_pull = rubber_band_inv(zoom - z_max, z_d_high, elasticity.zoom.resistance);
+        } else if zoom < z_min - 1e-9 && z_d_low > 0.0 && elasticity.zoom.resistance > 0.0 {
+            self.elastic.zoom.virtual_pull = rubber_band_inv(zoom - z_min, z_d_low, elasticity.zoom.resistance);
+        }
+
+        let (p_min, p_max, _, _, p_d_low, p_d_high) = self.elastic_pitch_bounds(zoom, lat, globe);
+        let pitch = self.view().pitch();
+        if pitch > p_max + 1e-9 && p_d_high > 0.0 && elasticity.pitch.resistance > 0.0 {
+            self.elastic.pitch.virtual_pull = rubber_band_inv(pitch - p_max, p_d_high, elasticity.pitch.resistance);
+        } else if pitch < p_min - 1e-9 && p_d_low > 0.0 && elasticity.pitch.resistance > 0.0 {
+            self.elastic.pitch.virtual_pull = rubber_band_inv(pitch - p_min, p_d_low, elasticity.pitch.resistance);
+        }
+
+        if self.bearing_locked
+            && elasticity.bearing.is_enabled()
+            && let Some(locked_deg) = self.state.limits().bearing.locked_bearing()
+        {
+            let current_deg = -mln_style::math::rad2deg(self.view().angle());
+            let offset_rad = mln_style::math::deg2rad(mln_style::math::wrap(current_deg - locked_deg, -180.0, 180.0));
+            let max_over_rad = elasticity.bearing.max_overscroll_rad();
+            if offset_rad.abs() > 1e-6 && offset_rad.abs() < max_over_rad {
+                self.elastic.bearing.virtual_pull =
+                    rubber_band_inv(offset_rad, max_over_rad, elasticity.bearing.resistance);
+            }
+        }
     }
 }
 

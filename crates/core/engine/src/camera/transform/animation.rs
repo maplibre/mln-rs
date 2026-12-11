@@ -178,12 +178,9 @@ impl Transform {
         };
         let raw_pitch = pitch;
         let target_max_pitch = self.state.max_pitch_at(limit_zoom, limit_lat, limit_globe);
-        if elastic && (camera.pitch.is_some() || self.elastic.has_pitch_pull()) {
-            pitch = mln_style::math::clamp_f64(
-                pitch,
-                crate::camera::constants::PITCH_MIN,
-                super::elastic::MAX_ELASTIC_PITCH.max(target_max_pitch),
-            );
+        if elastic && (camera.pitch.is_some() || self.is_elastic_pitch_active()) {
+            let (p_min, p_max, _, _, p_d_low, p_d_high) = self.elastic_pitch_bounds(limit_zoom, limit_lat, limit_globe);
+            pitch = mln_style::math::clamp_f64(pitch, p_min - p_d_low, p_max + p_d_high);
         } else {
             pitch = mln_style::math::clamp_f64(pitch, self.state.limits().min_pitch, target_max_pitch);
         }
