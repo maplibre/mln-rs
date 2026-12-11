@@ -606,6 +606,27 @@ impl TransformState {
         elastic.pan || (elastic.zoom && self.limits.elasticity.pan.is_enabled())
     }
 
+    /// Center-offset resting ranges `((x_min, x_max), (y_min, y_max))` for
+    /// `ConstrainMode::Screen` with `bounds` at `scale`, matching
+    /// [`constrain_camera_and_zoom_to_bounds`](Self::constrain_camera_and_zoom_to_bounds).
+    fn screen_inset_ranges(&self, bounds: &LatLngBounds, scale: f64) -> ((f64, f64), (f64, f64)) {
+        let ws = world_size(scale);
+        let half_ws = 0.5 * ws;
+        let size = self.view.size();
+        let (ne, sw) = self.bounds_corners(bounds, scale);
+        let inset = |lo: f64, hi: f64, span: f64| {
+            if hi - lo >= span {
+                let a = half_ws - (hi - 0.5 * span);
+                let b = half_ws - (lo + 0.5 * span);
+                (a.min(b), a.max(b))
+            } else {
+                let mid = half_ws - f64::midpoint(lo, hi);
+                (mid, mid)
+            }
+        };
+        (inset(sw.x, ne.x, f64::from(size.width)), inset(ne.y, sw.y, f64::from(size.height)))
+    }
+
     /// Resting and physical 2D center bounds `(x_bounds, y_bounds)` in world
     /// pixels (`ViewParams::x`, `ViewParams::y`) at `scale` for flat Mercator
     /// and registered projections.
@@ -646,19 +667,8 @@ impl TransformState {
         let (mut x_range, mut y_range) = if mode == ConstrainMode::Screen
             && let Some(bounds) = self.limits.bounds
         {
-            let (ne, sw) = self.bounds_corners(&bounds, scale);
-            let half_ws = 0.5 * ws;
-            let inset = |lo: f64, hi: f64, span: f64| {
-                if hi - lo >= span {
-                    let a = half_ws - (hi - 0.5 * span);
-                    let b = half_ws - (lo + 0.5 * span);
-                    (a.min(b), a.max(b))
-                } else {
-                    let mid = half_ws - f64::midpoint(lo, hi);
-                    (mid, mid)
-                }
-            };
-            (Some(inset(sw.x, ne.x, width)), Some(inset(ne.y, sw.y, height)))
+            let (xr, yr) = self.screen_inset_ranges(&bounds, scale);
+            (Some(xr), Some(yr))
         } else if !world.is_mercator() {
             let valid = world.valid_world_box();
             let WorldBox { min, max } = self.center_world_box;
@@ -722,13 +732,32 @@ impl TransformState {
         };
         let phys_max_lat = pole_max.unwrap_or(MAX_ELASTIC_GLOBE_LAT).max(MAX_ELASTIC_GLOBE_LAT);
 
-        let lon_bounds = self.limits.bounds.map(|b| {
-            SpatialAxisBounds::new(b.west().min(b.east()), b.west().max(b.east()), f64::NEG_INFINITY, f64::INFINITY)
+        let geo_bounds = self.limits.bounds.map(|b| {
+            if mode == ConstrainMode::Screen {
+                let scale = zoom_scale(zoom);
+                let ((x_min, x_max), (y_min, y_max)) = self.screen_inset_ranges(&b, scale);
+                let world = self.view.world();
+                let sw = world.unproject_from_center(&Point::new(-x_max, -y_min), scale, WrapMode::Unwrapped);
+                let ne = world.unproject_from_center(&Point::new(-x_min, -y_max), scale, WrapMode::Unwrapped);
+                (
+                    sw.longitude().min(ne.longitude()),
+                    sw.longitude().max(ne.longitude()),
+                    sw.latitude().min(ne.latitude()),
+                    sw.latitude().max(ne.latitude()),
+                )
+            } else {
+                (b.west().min(b.east()), b.west().max(b.east()), b.south().min(b.north()), b.south().max(b.north()))
+            }
         });
 
-        let lat_range = match (self.limits.bounds, pole_max) {
-            (Some(b), Some(max_lat)) => Some((b.south().clamp(-max_lat, max_lat), b.north().clamp(-max_lat, max_lat))),
-            (Some(b), None) => Some((b.south(), b.north())),
+        let lon_bounds =
+            geo_bounds.map(|(west, east, ..)| SpatialAxisBounds::new(west, east, f64::NEG_INFINITY, f64::INFINITY));
+
+        let lat_range = match (geo_bounds, pole_max) {
+            (Some((_, _, south, north)), Some(max_lat)) => {
+                Some((south.clamp(-max_lat, max_lat), north.clamp(-max_lat, max_lat)))
+            }
+            (Some((_, _, south, north)), None) => Some((south, north)),
             (None, Some(max_lat)) => Some((-max_lat, max_lat)),
             (None, None) => None,
         };

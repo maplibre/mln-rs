@@ -1089,3 +1089,79 @@ fn programmatic_jump_and_disabled_pan_elasticity_enforce_strict_pan_bounds() {
         .unwrap();
     assert_abs_diff_eq!(transform.view().y(), rest_max_y, epsilon = 1e-3);
 }
+
+#[test]
+fn pan_spring_preserves_in_range_anchored_scalar_momentum() {
+    let mut transform = sized(512, 512);
+    let rest_max_y = 768.0;
+    transform.jump_to(&CameraOptions { center: Some(ll(85.0, 0.0)), zoom: Some(2.0), ..Default::default() });
+    let start = start_clock(&mut transform);
+
+    // Overscroll pan north, then release with an in-range anchored zoom glide.
+    transform
+        .apply_camera_delta(&CameraDelta {
+            offset: Some(sc(0.0, 100.0)),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(transform.view().y() > rest_max_y + 15.0);
+
+    let momentum = CameraMomentum {
+        zoom: AnchoredMomentum {
+            glide: Some(MomentumGlide {
+                velocity: 3.0,
+                decay: MomentumDecay {
+                    model: MomentumDecayModel::Friction { half_life: Duration::from_millis(200), stop_speed: 0.05 },
+                    max_distance: 2.0,
+                    ..MomentumDecay::DEFAULT
+                },
+            }),
+            anchor: Some(sc(320.0, 200.0)),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    transform
+        .apply_camera_delta(&CameraDelta { phase: GesturePhase::End, momentum: Some(momentum), ..Default::default() })
+        .unwrap();
+
+    run_to_end(&mut transform, start);
+    assert!(
+        transform.view().zoom() > 2.3,
+        "expected anchored zoom glide to survive pan spring, got zoom={}",
+        transform.view().zoom()
+    );
+    assert!(!transform.in_transition());
+}
+
+#[test]
+fn globe_screen_bounds_use_inset_resting_edges() {
+    let mut transform = sized(512, 512);
+    transform.set_projection(ViewProjection::vertical_perspective());
+    let bounds = mln_style::geo::LatLngBounds::hull(ll(-10.0, -10.0), ll(10.0, 10.0));
+    limit(&mut transform, |limits| {
+        limits.constrain_mode = ConstrainMode::Screen;
+        limits.bounds = Some(bounds);
+    })
+    .unwrap();
+    transform.jump_to(&CameraOptions { center: Some(ll(0.0, 4.375)), zoom: Some(5.0), ..Default::default() });
+    let inset_east = center(&transform).longitude();
+    assert!(inset_east < 5.0, "expected Screen-inset east edge ~4.375°, got {inset_east}");
+    let start = start_clock(&mut transform);
+
+    // Drag east past the Screen-inset edge (still inside geographic 10°):
+    // must rubber-band and spring back to the Screen-inset edge on release.
+    transform
+        .apply_camera_delta(&CameraDelta {
+            offset: Some(sc(-100.0, 0.0)),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(center(&transform).longitude() > inset_east + 0.2, "expected elastic overscroll past inset edge");
+    transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
+    assert!(transform.in_transition(), "expected release spring back to Screen-inset edge");
+    run_to_end(&mut transform, start);
+    assert_abs_diff_eq!(center(&transform).longitude(), inset_east, epsilon = 0.05);
+}

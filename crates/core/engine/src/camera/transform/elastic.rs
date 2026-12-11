@@ -658,7 +658,10 @@ impl Transform {
         let rest_zoom = plan.zoom.map_or(zoom, |z| z.rest);
         let rest_globe = self.is_globe_at_zoom(rest_zoom);
         if elasticity.pan.is_enabled() {
-            let apparent = (rest_globe && plan.zoom.is_none()).then_some((cur_center.latitude(), zoom));
+            let has_zoom_momentum =
+                !cancel && momentum.as_deref().is_some_and(|m| m.zoom.glide.is_some() || m.zoom.snap.is_some());
+            let apparent =
+                (rest_globe && plan.zoom.is_none() && !has_zoom_momentum).then_some((cur_center.latitude(), zoom));
             let space = PanSpace::for_pose(rest_zoom, cur_center.latitude(), rest_globe, apparent);
             if let Some((cu, cv)) = space.coords(&self.state, &cur_center) {
                 let (ua, va) = space.axes(&self.state);
@@ -680,6 +683,12 @@ impl Transform {
                     let v = v_plan.unwrap_or_else(|| coast_axis(cv, vv, va, pan_spring, v_eps));
                     if let Some(m) = momentum.as_deref_mut() {
                         m.pan = None;
+                        // The pan spring owns `CENTER`, so clear anchors on any
+                        // surviving scalar momentums so `release_fields(CENTER)`
+                        // does not cancel their glides or snaps.
+                        m.zoom.anchor = None;
+                        m.pitch.anchor = None;
+                        m.bearing.anchor = None;
                     }
                     plan.pan = Some(PanSpringPlan { space, u, v });
                 }
@@ -733,7 +742,13 @@ impl Transform {
         let cur = self.view().center(WrapMode::Unwrapped);
         let zoom = self.view().zoom();
         let raw_checked = if globe { self.state.bounds_copy(raw_center) } else { *raw_center };
-        let space = PanSpace::for_pose(zoom, cur.latitude(), globe, globe.then_some((cur.latitude(), zoom)));
+        let zoom_momentum_active = self.transitions.iter().any(|t| t.momentum.is_some() && t.fields & ZOOM != 0);
+        let space = PanSpace::for_pose(
+            zoom,
+            cur.latitude(),
+            globe,
+            (globe && !zoom_momentum_active).then_some((cur.latitude(), zoom)),
+        );
         let (Some((cu, cv)), Some((ru, rv))) =
             (space.coords(&self.state, &cur), space.coords(&self.state, &raw_checked))
         else {
