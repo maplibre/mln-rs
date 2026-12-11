@@ -877,7 +877,10 @@ impl Map {
             mode: self.mode,
             pixel_ratio: self.pixel_ratio,
             time_point,
-            view: self.transform.state().view().clone(),
+            // The renderer's horizon, sky, fog and tile cover take the far
+            // side of the map to be up the view, which a negative pitch turns
+            // down.
+            view: self.transform.state().view().upright(),
             min_zoom: self.transform.state().min_zoom(),
             max_zoom: self.transform.state().limits().max_zoom,
             camera_moving: self.transform.is_camera_moving(),

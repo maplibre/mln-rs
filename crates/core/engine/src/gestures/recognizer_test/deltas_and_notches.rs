@@ -1,4 +1,5 @@
 use super::*;
+use crate::camera::{AxisElasticity, CameraElasticity};
 
 #[test]
 fn cancelled_deltas_dont_glide_and_a_touch_takes_over() {
@@ -494,10 +495,15 @@ fn detent_rebases_on_clamped_camera_limit_before_reversing() {
     options.axes.pitch.momentum = None;
     options.axes.pitch.snap = None;
 
-    // Queue 5 downward steps past the 0° hard pitch limit AND the +2° reversal
-    // before the async camera flushes any of them: evaluating detents in command
-    // order against the live applied pose keeps the reversal anchored at 0°.
-    let inner = TestCamera { transform: transform(), ends: HashMap::default(), changes: Vec::new(), released: None };
+    // Queue 5 downward steps past the 0° pitch limit, hard without pitch
+    // elasticity, AND the +2° reversal before the async camera flushes any of
+    // them: evaluating detents in command order against the live applied pose
+    // keeps the reversal anchored at 0°.
+    let mut camera = transform();
+    let limits = *camera.state().limits();
+    let elasticity = CameraElasticity { pitch: AxisElasticity::NONE, ..limits.elasticity };
+    camera.set_limits(CameraLimits { elasticity, ..limits }).unwrap();
+    let inner = TestCamera { transform: camera, ends: HashMap::default(), changes: Vec::new(), released: None };
     let mut recognizer = GestureRecognizer::with_options(QueuedCamera { inner, queue: Vec::new() }, options).unwrap();
     let mut now = 0.0;
     for _ in 0..5 {
@@ -551,7 +557,7 @@ fn idle_deltas_overscrolled_past_elastic_limit_report_momentum_notch_on_rebound(
     let mut rig = Rig::with(&options);
     let mut limits = *rig.input.camera().transform.state().limits();
     limits.max_zoom = 12.0;
-    limits.elasticity = crate::camera::CameraElasticity::DEFAULT;
+    limits.elasticity = CameraElasticity::DEFAULT;
     rig.input.camera_mut().transform.set_limits(limits).unwrap();
     rig.input.camera_mut().transform.jump_to(&CameraOptions { zoom: Some(12.0), ..Default::default() });
 

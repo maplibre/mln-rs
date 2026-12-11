@@ -801,7 +801,7 @@ fn projection_from_a_view_rejects_views_no_map_shows() {
     let invalid: [fn(&mut MapView); 9] = [
         |view| view.camera.zoom = f64::NAN,
         |view| view.camera.zoom = 26.0,
-        |view| view.camera.pitch = -1.0,
+        |view| view.camera.pitch = -181.0,
         |view| view.camera.fov = 170.0,
         |view| view.camera.padding.left = -1.0,
         |view| view.viewport.frustum_offset.top = f64::INFINITY,

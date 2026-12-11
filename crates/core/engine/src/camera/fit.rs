@@ -477,7 +477,9 @@ pub(crate) fn camera_for_box(
         return camera_for_box_globe(view, ground, [x0, x1, y0, y1], (vw, vh));
     }
 
-    let (sin_p, cos_p) = view.pitch().sin_cos();
+    // The far side of the map is up the view these angles roll.
+    let upright = view.upright_angles();
+    let (sin_p, cos_p) = upright.pitch.sin_cos();
     if view.params().camera_projection.is_oblique() || sin_p.abs() < 1e-9 {
         let mid = ScreenCoordinate::new(f64::midpoint(x0, x1), f64::midpoint(y0, y1));
         if !view.has_lat_lng_at(&flip_y(view, &mid), view.center_altitude()) {
@@ -490,7 +492,7 @@ pub(crate) fn camera_for_box(
 
     let d = 0.5 * f64::from(size.height) / (view.perspective_fov() / 2.0).tan();
     let padded_center = padding.center_in(size);
-    let (sin_psi, cos_psi) = (view.roll() - view.north_orientation_angle()).sin_cos();
+    let (sin_psi, cos_psi) = (upright.roll - view.north_orientation_angle()).sin_cos();
     let to_unrolled = |p: ScreenCoordinate| {
         let sx = p.x - padded_center.x;
         let sy = padded_center.y - p.y;
@@ -504,7 +506,7 @@ pub(crate) fn camera_for_box(
 
     // Clip the box polygon in unrolled screen space against the visible ground
     // below the horizon (and within `BOX_MAX_GROUND_REACH * d`).
-    let v_far = d * (max_mercator_horizon_angle() - view.pitch()).tan() * 0.95;
+    let v_far = d * (max_mercator_horizon_angle() - upright.pitch).tan() * 0.95;
     let v_reach = d * (BOX_MAX_GROUND_REACH * cos_p) / (BOX_MAX_GROUND_REACH * sin_p + 1.0);
     let v_limit = v_far.min(v_reach);
 
@@ -566,7 +568,7 @@ pub(crate) fn camera_for_box(
     let scale = view.scale();
     let world = view.world();
     let center_world = world.project(&view.center(WrapMode::Unwrapped), scale);
-    let (sin_a, cos_a) = view.angle().sin_cos();
+    let (sin_a, cos_a) = upright.angle.sin_cos();
     let (mut gx_min, mut gx_max) = (f64::INFINITY, f64::NEG_INFINITY);
     let (mut gy_min, mut gy_max) = (f64::INFINITY, f64::NEG_INFINITY);
     let mut ground_xy = Vec::with_capacity(ground_points.len());
