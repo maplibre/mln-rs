@@ -15,9 +15,8 @@ const log = (...args) => postMessage({ log: args.map(String) });
 const pkg = params.get("pkg");
 const driver = params.get("driver") ?? "core";
 
-// Counts the tile workers' Web Workers that the library starts and terminates.
+// Tracks the tile workers' Web Workers that the library starts and terminates.
 let spawned = 0;
-let terminated = 0;
 const liveWorkers = new Set();
 const NativeWorker = globalThis.Worker;
 globalThis.Worker = class extends NativeWorker {
@@ -27,7 +26,7 @@ globalThis.Worker = class extends NativeWorker {
     liveWorkers.add(this);
   }
   terminate() {
-    if (liveWorkers.delete(this)) terminated++;
+    liveWorkers.delete(this);
     return super.terminate();
   }
 };
@@ -1398,9 +1397,9 @@ try {
   }
   await show("after silent worker preemption", "preempt");
   await showPluginSourceAndLayer();
-  if (liveWorkers.size !== 0 || terminated !== spawned)
+  if (liveWorkers.size !== 0)
     throw new Error(
-      `tile workers leaked on exit: spawned=${spawned}, terminated=${terminated}, live=${liveWorkers.size}`,
+      `tile workers leaked on exit (${liveWorkers.size} still live)`,
     );
   postMessage({
     ok: true,
@@ -1408,8 +1407,7 @@ try {
     sessions: params.get("backend") === "gl" ? 9 : 5,
     frames,
     spawned,
-    terminated,
   });
 } catch (error) {
-  postMessage({ ok: false, error: String(error), frames, spawned, terminated });
+  postMessage({ ok: false, error: String(error), frames, spawned });
 }

@@ -81,3 +81,36 @@ fn a_still_image_waits_for_deferred_drops_before_finishing() {
     renderer.frame(&Arc::new(params));
     assert!(dropped.load(Ordering::SeqCst), "still image drained deferred drops before finishing");
 }
+
+#[test]
+fn clear_data_and_native_lose_context_keep_tile_workers() {
+    use mln_style::size::Size;
+
+    use super::TestRenderer;
+    use crate::RegistryBuilder;
+    use crate::worker::worker_codec::{Encoded, RemoteWorkers, WorkerInstances};
+
+    struct DropInstances {
+        _guard: OnDrop<Box<dyn FnOnce()>>,
+    }
+    impl WorkerInstances for DropInstances {
+        fn count(&self) -> usize {
+            1
+        }
+        fn post(&mut self, _: usize, _: Encoded) {}
+    }
+
+    let pool = Pool::local();
+    let mut renderer = TestRenderer::new(Size::new(64, 64), &pool);
+    let dropped = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&dropped);
+    renderer.renderer.set_tile_workers(RemoteWorkers::new(RegistryBuilder::new().build(), move |_| {
+        Box::new(DropInstances { _guard: OnDrop(Some(Box::new(move || flag.store(true, Ordering::SeqCst)))) })
+    }));
+
+    renderer.renderer.clear_data(&mut renderer.gpu);
+    assert!(!dropped.load(Ordering::SeqCst), "clear_data must keep attached tile workers");
+
+    renderer.renderer.lose_context();
+    assert!(!dropped.load(Ordering::SeqCst), "native lose_context must not block joining tile worker threads");
+}

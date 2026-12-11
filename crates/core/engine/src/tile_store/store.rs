@@ -372,8 +372,9 @@ impl TileStore {
     }
 
     /// Drops the current tile workers without scheduling replacement work, for
-    /// teardown paths where the renderer itself may be forgotten (such as an
-    /// abandoned target that keeps its GPU objects).
+    /// browser teardown paths where the renderer itself may be forgotten (such
+    /// as an abandoned target that keeps its GPU objects).
+    #[cfg(target_family = "wasm")]
     pub(crate) fn release_workers(&mut self) {
         self.ctx.jobs.set_workers(Box::new(crate::worker::tile_workers::InlineWorkers), &self.ctx.inbox);
     }

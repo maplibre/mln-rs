@@ -74,39 +74,47 @@ export function watchWorkers(options: {
   onTileWorkerReplaced: (index: number, control: MessagePort) => void;
   onTileWorkersChanged: () => void;
 }): () => void {
-  let inFlight: Promise<void> | null = null;
+  let generation = 0;
   const check = () => {
     const module = options.getModule();
     if (!options.isActive() || module === null) return;
-    inFlight ??= (async () => {
-      try {
-        const snapshot = options.tileWorkers.slice();
-        const [ownerAlive, ...tilesAlive] = await Promise.all([
-          pingWorker(options.owner),
-          ...snapshot.map((tw) => pingWorker(tw)),
-        ]);
-        if (!options.isActive()) return;
-        if (!ownerAlive) {
+    const gen = ++generation;
+    const current = () =>
+      gen === generation &&
+      options.isActive() &&
+      document.visibilityState === "visible";
+    void (async () => {
+      const snapshot = options.tileWorkers.slice();
+      const [ownerAlive, ...tilesAlive] = await Promise.all([
+        pingWorker(options.owner),
+        ...snapshot.map((tw) => pingWorker(tw)),
+      ]);
+      if (!current()) return;
+      if (!ownerAlive) {
+        // Confirm with a longer timeout before reloading/stopping in case a
+        // live owner was busy rendering a heavy frame on foreground resume.
+        const confirmed = await pingWorker(options.owner, 1500);
+        if (!current()) return;
+        if (!confirmed) {
           options.onOwnerLost();
           return;
         }
-        let replaced = false;
-        for (let i = 0; i < snapshot.length; i++) {
-          if (tilesAlive[i] || options.tileWorkers[i] !== snapshot[i]) continue;
-          snapshot[i]?.terminate();
-          const fresh = tileWorker(options.backend);
-          options.tileWorkers[i] = fresh;
-          options.onTileWorkerReplaced(i, startTileWorker(fresh, module));
-          replaced = true;
-        }
-        if (replaced) options.onTileWorkersChanged();
-      } finally {
-        inFlight = null;
       }
+      let replaced = false;
+      for (let i = 0; i < snapshot.length; i++) {
+        if (tilesAlive[i] || options.tileWorkers[i] !== snapshot[i]) continue;
+        snapshot[i]?.terminate();
+        const fresh = tileWorker(options.backend);
+        options.tileWorkers[i] = fresh;
+        options.onTileWorkerReplaced(i, startTileWorker(fresh, module));
+        replaced = true;
+      }
+      if (replaced) options.onTileWorkersChanged();
     })();
   };
   const onVisibilityChange = () => {
     if (document.visibilityState === "visible") check();
+    else generation++;
   };
   document.addEventListener("visibilitychange", onVisibilityChange);
   return () =>

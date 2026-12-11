@@ -488,6 +488,12 @@ impl RenderOrchestrator {
     pub(crate) fn leave_layers(&mut self) {
         self.layers.clear();
         self.shared.lose();
+    }
+
+    /// Drops the attached tile workers without scheduling replacement work, for
+    /// browser context loss / abandonment paths where teardown is non-blocking.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn release_tile_workers(&mut self) {
         self.tile_store.release_workers();
     }
 

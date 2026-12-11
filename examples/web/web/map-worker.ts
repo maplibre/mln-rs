@@ -386,16 +386,15 @@ async function run({
   // acknowledgements, and their panics.
   let replies = 0;
   let clockSeq = 0;
-  let pendingClockAcks = 0;
+  const pendingClockAcks = new Set<number>();
   let lastClockUnixSeconds: number | null = null;
   let clockMap: WebMap | undefined;
   const attachControl = (control: MessagePort, i: number) => {
     control.onmessage = ({ data }: MessageEvent<TileWorkerReport>) => {
       if ("fatal" in data) fatal(`tile worker ${i}`, data.fatal);
       else if ("clockAck" in data) {
-        if (data.clockAck === clockSeq && pendingClockAcks > 0) {
-          pendingClockAcks--;
-          if (pendingClockAcks === 0) {
+        if (data.clockAck === clockSeq && pendingClockAcks.delete(i)) {
+          if (pendingClockAcks.size === 0) {
             guard(() => clockMap?.lab_clock_synced());
             requestFrame();
           }
@@ -480,14 +479,15 @@ async function run({
           if (tileWorkers.length === 0) {
             map.lab_clock_synced();
           } else {
-            pendingClockAcks = tileWorkers.length;
-            for (const control of tileWorkers) {
+            pendingClockAcks.clear();
+            tileWorkers.forEach((control, i) => {
+              pendingClockAcks.add(i);
               control.postMessage({
                 type: "syncClock",
                 unixSeconds: effect.unix_seconds,
                 seq: clockSeq,
               });
-            }
+            });
           }
         } else if (effect.type === "fetchJson") {
           const { request_id, url } = effect;

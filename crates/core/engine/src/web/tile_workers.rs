@@ -386,6 +386,7 @@ struct WorkerGroup {
     spawn: js_sys::Function,
     workers: Mutex<Vec<Rc<WorkerHandle>>>,
     targets: Mutex<Vec<Weak<LossTarget>>>,
+    ensure_in_flight: Mutex<Option<js_sys::Promise>>,
     data_cache_bytes: u32,
 }
 
@@ -470,8 +471,6 @@ struct Pool {
     /// Active generation of Web Workers, held weakly so workers terminate once
     /// the last connected map drops.
     workers: Option<Weak<WorkerGroup>>,
-    /// Shared promise for an in-flight [`ensure_workers`] check.
-    ensure_in_flight: Option<js_sys::Promise>,
     /// Keeps the `document` `visibilitychange` listener alive on window scopes.
     visibility_listener: Option<(web_sys::EventTarget, Closure<dyn FnMut()>)>,
 }
@@ -513,89 +512,108 @@ pub fn configure_with_cache_bytes(count: Option<u32>, spawn: Option<js_sys::Func
 /// worker-hosted maps and `WebView` hosts can call it directly on resume.
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = mlnWebEnsureTileWorkers)]
 pub fn ensure_workers(timeout_ms: Option<u32>) -> js_sys::Promise {
-    if let Some(in_flight) = with_pool(|pool| pool.ensure_in_flight.clone()) {
-        return in_flight;
-    }
     let Some(group) = with_pool(|pool| pool.workers.as_ref().and_then(Weak::upgrade)) else {
         return js_sys::Promise::resolve(&JsValue::UNDEFINED);
     };
+    let in_flight = group.ensure_in_flight.lock().clone();
+    if let Some(in_flight) = in_flight {
+        return in_flight;
+    }
     let timeout_ms = i32::try_from(timeout_ms.unwrap_or(DEFAULT_PING_TIMEOUT_MS)).unwrap_or(i32::MAX).max(1);
-    let finished = Rc::new(Cell::new(false));
-    let done = Rc::clone(&finished);
-    let promise = wasm_bindgen_futures::future_to_promise(async move {
-        let workers = group.workers.lock().clone();
-        let checks: js_sys::Array = workers
-            .into_iter()
-            .enumerate()
-            .map(|(instance, worker)| {
-                let group = Rc::clone(&group);
-                JsValue::from(wasm_bindgen_futures::future_to_promise(async move {
-                    if !ping_worker(&worker.0, timeout_ms).await && group.is_current(instance, &worker) {
-                        let targets = group.live_targets_for(instance, &worker);
-                        if !targets.is_empty() {
-                            tracing::warn!(
+    let weak_group = Rc::downgrade(&group);
+    let checks: js_sys::Array = group
+        .workers
+        .lock()
+        .iter()
+        .enumerate()
+        .map(|(instance, worker)| {
+            let weak_group = Weak::clone(&weak_group);
+            let weak_worker = Rc::downgrade(worker);
+            let ping = start_ping(&worker.0, timeout_ms);
+            JsValue::from(wasm_bindgen_futures::future_to_promise(async move {
+                if !await_ping(ping).await
+                    && let Some(group) = weak_group.upgrade()
+                    && let Some(worker) = weak_worker.upgrade()
+                    && group.is_current(instance, &worker)
+                {
+                    let targets = group.live_targets_for(instance, &worker);
+                    if !targets.is_empty() {
+                        tracing::warn!(
+                            target: log_target::GENERAL,
+                            instance,
+                            timeout_ms,
+                            "A tile worker did not answer a liveness ping; restarting it"
+                        );
+                        if let Err(error) = group.replace_if_current(instance, &worker) {
+                            tracing::error!(
                                 target: log_target::GENERAL,
                                 instance,
-                                timeout_ms,
-                                "A tile worker did not answer a liveness ping; restarting it"
+                                error = %error,
+                                "No tile worker took a lost one's place"
                             );
-                            if let Err(error) = group.replace_if_current(instance, &worker) {
-                                tracing::error!(
-                                    target: log_target::GENERAL,
-                                    instance,
-                                    error = %error,
-                                    "No tile worker took a lost one's place"
-                                );
-                            }
-                            for (handlers, lost) in targets {
-                                handlers.lose(instance, &lost);
-                            }
+                        }
+                        for (handlers, lost) in targets {
+                            handlers.lose(instance, &lost);
                         }
                     }
-                    Ok(JsValue::UNDEFINED)
-                }))
-            })
-            .collect();
+                }
+                Ok(JsValue::UNDEFINED)
+            }))
+        })
+        .collect();
+    let promise = wasm_bindgen_futures::future_to_promise(async move {
         let _ = wasm_bindgen_futures::JsFuture::from(js_sys::Promise::all(&checks)).await;
-        done.set(true);
-        with_pool(|pool| pool.ensure_in_flight = None);
+        if let Some(group) = weak_group.upgrade() {
+            *group.ensure_in_flight.lock() = None;
+        }
         Ok(JsValue::UNDEFINED)
     });
-    if !finished.get() {
-        with_pool(|pool| pool.ensure_in_flight = Some(promise.clone()));
-    }
+    *group.ensure_in_flight.lock() = Some(promise.clone());
     promise
 }
 
-async fn ping_worker(worker: &JsValue, timeout_ms: i32) -> bool {
+enum Ping {
+    Immediate(bool),
+    Pending { port: web_sys::MessagePort, race: js_sys::Promise, timer_id: JsValue },
+}
+
+fn start_ping(worker: &JsValue, timeout_ms: i32) -> Ping {
     let Ok(channel) = web_sys::MessageChannel::new() else {
-        return true;
+        return Ping::Immediate(true);
     };
     let message = js_sys::Object::new();
     let _ = js_sys::Reflect::set(&message, &JsValue::from_str("ping"), &channel.port2());
     let Ok(post) =
         js_sys::Reflect::get(worker, &JsValue::from_str("postMessage")).and_then(JsCast::dyn_into::<js_sys::Function>)
     else {
-        return false;
+        return Ping::Immediate(false);
     };
     if post.call2(worker, &message, &js_sys::Array::of1(&channel.port2())).is_err() {
-        return false;
+        return Ping::Immediate(false);
     }
-    let port1 = channel.port1();
+    let port = channel.port1();
     let pong = js_sys::Promise::new(&mut |resolve, _| {
-        port1.set_onmessage(Some(&resolve));
+        port.set_onmessage(Some(&resolve));
     });
     let mut timer_id = JsValue::UNDEFINED;
     let timeout = js_sys::Promise::new(&mut |resolve, _| {
         timer_id = set_timeout(&resolve, timeout_ms);
     });
-    let alive = wasm_bindgen_futures::JsFuture::from(js_sys::Promise::race(&js_sys::Array::of2(&pong, &timeout)))
-        .await
-        .is_ok_and(|value| value.is_truthy());
-    clear_timeout(&timer_id);
-    port1.set_onmessage(None);
-    port1.close();
-    alive
+    let race = js_sys::Promise::race(&js_sys::Array::of2(&pong, &timeout));
+    Ping::Pending { port, race, timer_id }
+}
+
+async fn await_ping(ping: Ping) -> bool {
+    match ping {
+        Ping::Immediate(alive) => alive,
+        Ping::Pending { port, race, timer_id } => {
+            let alive = wasm_bindgen_futures::JsFuture::from(race).await.is_ok_and(|value| value.is_truthy());
+            clear_timeout(&timer_id);
+            port.set_onmessage(None);
+            port.close();
+            alive
+        }
+    }
 }
 
 fn watch_visibility() {
@@ -649,7 +667,13 @@ fn start(
         .map(|instance| Ok(Rc::new(WorkerHandle(start_one(&spawn, instance)?))))
         .collect::<Result<Vec<_>, String>>()?;
     let data_cache_bytes = data_cache_bytes.unwrap_or_else(|| ((32 << 20) / count).max(4 << 20) as u32);
-    Ok(WorkerGroup { spawn, workers: Mutex::new(workers), targets: Mutex::new(Vec::new()), data_cache_bytes })
+    Ok(WorkerGroup {
+        spawn,
+        workers: Mutex::new(workers),
+        targets: Mutex::new(Vec::new()),
+        ensure_in_flight: Mutex::new(None),
+        data_cache_bytes,
+    })
 }
 
 fn start_one(spawn: &js_sys::Function, instance: usize) -> Result<JsValue, String> {
