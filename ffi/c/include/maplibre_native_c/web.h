@@ -3,8 +3,10 @@
  * JavaScript objects, linear memory, and browser module hooks.
  *
  * In a browser, each WebAssembly instance runs on one thread with its own
- * memory. Beside the functions below, the module's JavaScript bindings export
- * two setup hooks to call before creating the first runtime:
+ * memory, and requires `OffscreenCanvas` (Safari 16.4+, Chromium, Firefox) for
+ * image decoding and local glyph rasterization. Beside the functions below, the
+ * module's JavaScript bindings export two setup hooks to call before creating
+ * the first runtime:
  *
  * - `mlnWebConfigureTileWorkers(count, spawn, dataCacheBytes)` sets how tile
  *   workers start. Each worker is created by `spawn()`. Without `spawn`, tiles
