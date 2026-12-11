@@ -292,6 +292,29 @@ impl<S> TargetPlan<S> {
         }
     }
 
+    /// In the browser, a promise that resolves once the browser restores the
+    /// lost WebGL2 context of the canvas that this plan presents to with a
+    /// context of the library's, which building the plan waits for: `None`
+    /// when there is nothing to wait for. `canvas_of` gives a surface's
+    /// canvas.
+    #[cfg(has_webgl)]
+    #[must_use]
+    pub fn web_gl_context_restored(
+        &self,
+        canvas_of: impl FnOnce(&S) -> Option<wasm_bindgen::JsValue>,
+    ) -> Option<js_sys::Promise> {
+        let PlannedKind::Surface { surface, device } = &self.kind else { return None };
+        let library_context = match device {
+            None => !cfg!(feature = "webgpu"),
+            Some(Device::WebGl { wrapped: None, .. }) => true,
+            Some(_) => false,
+        };
+        if !library_context {
+            return None;
+        }
+        mln_gl::canvas_target::context_restored(&canvas_of(surface)?)
+    }
+
     /// On `wasm32` with WebGPU enabled, installs a browser WebGPU device into
     /// a plan that requested one.
     #[cfg(has_wasm_webgpu)]
@@ -306,14 +329,16 @@ impl<S> TargetPlan<S> {
 }
 
 impl TargetPlan<Surface> {
-    /// On `wasm32`, asynchronously acquires a WebGPU device when needed.
+    /// On `wasm32`, asynchronously acquires a WebGPU device when needed, and
+    /// waits for the browser to restore the lost WebGL2 context of the
+    /// canvas that the plan presents to.
     #[cfg(target_family = "wasm")]
     #[cfg_attr(
-        not(has_wasm_webgpu),
+        not(any(has_wasm_webgpu, has_webgl)),
         expect(
             clippy::unused_async,
             clippy::unused_async_trait_impl,
-            reason = "awaits WebGPU device acquisition when webgpu is enabled"
+            reason = "awaits the browser's WebGPU device or WebGL2 context when either is enabled"
         )
     )]
     pub async fn prepare_web_gpu(&mut self) -> Result<(), Error> {
@@ -321,6 +346,10 @@ impl TargetPlan<Surface> {
         if self.needs_web_gpu_device(Surface::presents_with_web_gpu) {
             let device = Device::request_web_gpu().await?;
             self.set_web_gpu_device(device);
+        }
+        #[cfg(has_webgl)]
+        if let Some(restored) = self.web_gl_context_restored(Surface::canvas) {
+            let _ = wasm_bindgen_futures::JsFuture::from(restored).await;
         }
         Ok(())
     }

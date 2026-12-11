@@ -7,6 +7,8 @@ use mln_engine::{RendererEvent, RendererEvents};
 use mln_style::error::Error;
 
 use super::{CoreSession, RendererReporting, Worker};
+#[cfg(target_family = "wasm")]
+use crate::render::session::SessionId;
 use crate::render::session::SessionShared;
 #[cfg(has_wasm_webgpu)]
 use crate::render::target::Device;
@@ -41,7 +43,7 @@ impl Init {
 /// In the browser, whether `shared`'s pending [`Init`] needs an async WebGPU
 /// device before building.
 #[cfg(target_family = "wasm")]
-pub(crate) fn needs_web_gpu_device(shared: &Arc<SessionShared>) -> bool {
+fn needs_web_gpu_device(shared: &Arc<SessionShared>) -> bool {
     shared
         .state
         .lock()
@@ -51,14 +53,82 @@ pub(crate) fn needs_web_gpu_device(shared: &Arc<SessionShared>) -> bool {
         .is_some_and(|init| init.plan.needs_web_gpu_device(SentSurface::presents_with_web_gpu))
 }
 
-/// In the browser, makes the device that the session's build needs, if
-/// any: the browser's WebGPU makes one asynchronously. The future resolves
-/// once it is in the session's [`Init`], or its failure is.
+/// In the browser, a promise that resolves once the browser restores the
+/// lost WebGL2 context of the canvas that `shared`'s pending [`Init`]
+/// presents to, which its build waits for.
+#[cfg(all(target_family = "wasm", feature = "gl"))]
+fn web_gl_context_restored(shared: &Arc<SessionShared>) -> Option<js_sys::Promise> {
+    shared
+        .state
+        .lock()
+        .init
+        .as_ref()
+        .and_then(|init| init.downcast_ref::<Init>())
+        .and_then(|init| init.plan.web_gl_context_restored(SentSurface::canvas))
+}
+
+#[cfg(all(target_family = "wasm", feature = "gl"))]
+thread_local! {
+    /// What ends the wait of each session that waits for the browser to
+    /// restore its canvas's WebGL2 context, by session.
+    #[expect(clippy::disallowed_types, reason = "thread-local !Send JS functions on single-threaded wasm32")]
+    static CANCELS: std::cell::RefCell<mln_style::hash::HashMap<u64, js_sys::Function>> =
+        std::cell::RefCell::default();
+}
+
+/// In the browser, ends the wait of session `id` for the browser to restore
+/// its canvas's WebGL2 context, as its teardown does: its build fails
+/// instead, and its teardown runs.
 #[cfg(target_family = "wasm")]
-pub(crate) fn prepare(shared: &Arc<SessionShared>) -> impl Future<Output = ()> + 'static {
+pub(crate) fn cancel_preparing(id: SessionId) {
+    #[cfg(feature = "gl")]
+    if let Some(cancel) = CANCELS.try_with(|cancels| cancels.borrow_mut().remove(&id.0)).ok().flatten() {
+        let _ = cancel.call1(&wasm_bindgen::JsValue::UNDEFINED, &wasm_bindgen::JsValue::FALSE);
+    }
+    #[cfg(not(feature = "gl"))]
+    let _ = id;
+}
+
+/// In the browser, what the session's build waits for, unless nothing
+/// (`None`): the browser's WebGPU makes the device it needs asynchronously,
+/// and a canvas whose WebGL2 context the browser lost waits for the browser
+/// to restore it. The future resolves once the device is in the session's
+/// [`Init`], or its failure is, and the context is restored, or the session
+/// is torn down first ([`cancel_preparing`]).
+#[cfg(target_family = "wasm")]
+pub(crate) fn prepare(shared: &Arc<SessionShared>) -> Option<impl Future<Output = ()> + 'static> {
     let needs_device = needs_web_gpu_device(shared);
+    #[cfg(feature = "gl")]
+    let restored = web_gl_context_restored(shared).map(|restored| {
+        let id = shared.id.0;
+        let cancelled = js_sys::Promise::new(&mut |resolve, _reject| {
+            let _ = CANCELS.try_with(|cancels| cancels.borrow_mut().insert(id, resolve));
+        });
+        (id, js_sys::Promise::race(&js_sys::Array::of2(&restored, &cancelled)))
+    });
+    #[cfg(feature = "gl")]
+    let waits = restored.is_some();
+    #[cfg(not(feature = "gl"))]
+    let waits = false;
+    if !needs_device && !waits {
+        return None;
+    }
     let shared = Arc::clone(shared);
-    async move {
+    Some(async move {
+        #[cfg(feature = "gl")]
+        if let Some((id, restored)) = restored {
+            let outcome = wasm_bindgen_futures::JsFuture::from(restored).await;
+            let _ = CANCELS.try_with(|cancels| cancels.borrow_mut().remove(&id));
+            if outcome.is_ok_and(|outcome| outcome == wasm_bindgen::JsValue::FALSE) {
+                let mut state = shared.state.lock();
+                if let Some(init) = state.init.as_mut().and_then(|init| init.downcast_mut::<Init>()) {
+                    init.failure = Some(Error::target_lost(
+                        "the render session ended before the browser restored its WebGL2 context",
+                    ));
+                }
+                return;
+            }
+        }
         if !needs_device {
             return;
         }
@@ -76,7 +146,7 @@ pub(crate) fn prepare(shared: &Arc<SessionShared>) -> impl Future<Output = ()> +
                 Err(error) => init.failure = Some(error),
             }
         }
-    }
+    })
 }
 
 /// Builds a caller-driven session's renderer into `slot`, on the host's

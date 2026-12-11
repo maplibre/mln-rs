@@ -3,7 +3,9 @@
 // after another, each on a new OffscreenCanvas and a device of its own, that
 // render until the canvas shows the style. The sessions run on a core worker,
 // or with `?driver=caller` on this thread's services of their driver work. A
-// session that fails reports its failure. Struct
+// session that fails reports its failure. With WebGL2, a session also loses
+// its context and must fail, and a new session on its canvas must render
+// once the browser restores the context. Struct
 // offsets are wasm32's (clang's layout of the headers). Posts the outcome to
 // the page.
 
@@ -253,13 +255,33 @@ function failureOf(targetMap) {
   );
 }
 
+const MLN_STATUS_TARGET_LOST = -8;
+
+/** The status of `targetMap`'s render failure, from its render snapshot. */
+function failureStatusOf(targetMap) {
+  const snapshot = alloc(56);
+  view().setUint32(snapshot, 56, true);
+  check(
+    wasm.mln_map_get_render_snapshot(targetMap, snapshot, prepare()),
+    "mln_map_get_render_snapshot",
+  );
+  return view().getInt32(snapshot + 44, true); // failure_status
+}
+
 /**
- * Attaches a target on a device of its own to a new OffscreenCanvas, renders
- * until the canvas shows the layer, and ends the target by `end`: "detach"
- * detaches it, and "abandon" abandons it.
+ * Attaches a target on a device of its own to `canvas`, renders until the
+ * canvas shows the layer, and ends the target by `end`: "detach" detaches it,
+ * "abandon" abandons it, and "lose" loses its WebGL2 context, waits for the
+ * session to fail, and detaches it. "cancel" detaches it before its attach
+ * completes, which must not wait for the attach. `attaching` runs once the
+ * attach call returns, before the attach completes.
  */
-async function show(label, end) {
-  const canvas = new OffscreenCanvas(SIZE, SIZE);
+async function show(
+  label,
+  end,
+  canvas = new OffscreenCanvas(SIZE, SIZE),
+  attaching = () => {},
+) {
   const handle = glue.mlnWebObjectInsert(canvas);
   const target = alloc(64);
   view().setUint32(target, 64, true);
@@ -365,15 +387,56 @@ async function show(label, end) {
     ),
     `${label}: mln_map_attach_target`,
   );
-  check(await attached.done, `${label}: the attach`);
+  attaching();
+  if (end === "cancel") {
+    const detached = completion();
+    check(
+      wasm.mln_map_detach_target(map, detached.pointer, prepare()),
+      `${label}: mln_map_detach_target`,
+    );
+    check(
+      await Promise.race([detached.done, outcome]).finally(() =>
+        clearTimeout(timer),
+      ),
+      `${label}: the detach`,
+    );
+    released = true;
+    wasm.mln_web_object_release(handle);
+    log(label, "detached before its attach completed");
+    return;
+  }
+  // The session's timer also ends an attach that never completes.
+  check(await Promise.race([attached.done, outcome]), `${label}: the attach`);
   log(label, "attached");
   check(await styled.done, "the style");
   demandFrame();
   await outcome;
-  detaching = true;
   log(label, "shown; ending it with", end);
 
-  if (end === "detach") {
+  if (end === "lose") {
+    // The library's context on the canvas.
+    lostContext = canvas
+      .getContext("webgl2")
+      .getExtension("WEBGL_lose_context");
+    const failed = new Promise(
+      (resolve) => (settled = { resolve: () => {}, reject: resolve }),
+    );
+    const timer = setTimeout(
+      () =>
+        settled.reject(
+          new Error(`${label}: no failure 60 s after losing its context`),
+        ),
+      60000,
+    );
+    lostContext.loseContext();
+    demandFrame();
+    const error = await failed.finally(() => clearTimeout(timer));
+    if (failureStatusOf(map) !== MLN_STATUS_TARGET_LOST) throw error;
+    log(label, "failed with its context lost");
+  }
+  detaching = true;
+
+  if (end === "detach" || end === "lose") {
     const detached = completion();
     check(
       wasm.mln_map_detach_target(map, detached.pointer, prepare()),
@@ -389,6 +452,25 @@ async function show(label, end) {
   }
   released = true;
   wasm.mln_web_object_release(handle);
+}
+
+// The `WEBGL_lose_context` of the context that a "lose" session lost.
+let lostContext = null;
+
+/**
+ * A session whose WebGL2 context the browser loses fails. A session attached
+ * to the canvas while the context is lost detaches without waiting for it,
+ * and another renders once the browser restores it.
+ */
+async function showAfterContextLoss() {
+  const canvas = new OffscreenCanvas(SIZE, SIZE);
+  await show("the session that loses its context", "lose", canvas);
+  if (!canvas.getContext("webgl2").isContextLost())
+    throw new Error("the lost context was restored before a session asked");
+  await show("a session detached while its context is lost", "cancel", canvas);
+  await show("the session after the restore", "detach", canvas, () =>
+    setTimeout(() => lostContext.restoreContext()),
+  );
 }
 
 // Each session asks the browser for a device of its own, which must render
@@ -1246,12 +1328,15 @@ try {
   await show("the first session", "detach");
   await show("the second session", "abandon");
   await show("the third session", "detach");
-  if (params.get("backend") === "gl") await showBorrowedWebGl();
+  if (params.get("backend") === "gl") {
+    await showBorrowedWebGl();
+    await showAfterContextLoss();
+  }
   await showPluginSourceAndLayer();
   postMessage({
     ok: true,
     backend: params.get("backend"),
-    sessions: params.get("backend") === "gl" ? 5 : 4,
+    sessions: params.get("backend") === "gl" ? 8 : 4,
     frames,
     spawned,
   });

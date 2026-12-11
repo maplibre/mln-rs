@@ -561,9 +561,13 @@ impl Map {
             return Ok(FrameResult::unrendered(origin, FrameDisposition::TargetNotReady, latest_generation));
         }
 
-        if let Some(error) = self.attached.as_ref().and_then(|attached| attached.attachment.local().device().lost()) {
+        if let Some(error) = self.attached.as_ref().and_then(|attached| attached.attachment.local().lost()) {
             tracing::error!(target: log_target::RENDER, error = %error.message, "The render target's device was lost");
-            self.abandon_target();
+            // The lost device or context holds none of the target's graphics
+            // objects any more, so the abandon keeps nothing.
+            if let Some(attached) = self.attached.take() {
+                attached.attachment.abandon(false);
+            }
             if self.still_image_pending() {
                 self.handle_renderer_event(RendererEvent::ResourceError(error.clone()));
             }

@@ -91,6 +91,12 @@ impl HandedCanvas {
         self.remove()
     }
 
+    /// The canvas, which stays handed, unless this thread is ending.
+    #[cfg(feature = "gl")]
+    pub(crate) fn get(&self) -> Option<wasm_bindgen::JsValue> {
+        with_canvases(|canvases| canvases.entries.get(&self.key).cloned()).flatten()
+    }
+
     fn remove(&self) -> Option<wasm_bindgen::JsValue> {
         with_canvases(|canvases| canvases.entries.remove(&self.key)).flatten()
     }

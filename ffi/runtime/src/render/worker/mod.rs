@@ -27,7 +27,7 @@ use mln_style::error::Error;
 use self::frames::{Behind, PendingDemand, StillDemand};
 pub(crate) use self::init::{Init, build_caller, build_core};
 #[cfg(target_family = "wasm")]
-pub(crate) use self::init::{needs_web_gpu_device, prepare};
+pub(crate) use self::init::{cancel_preparing, prepare};
 use super::session::{RedrawAction, RenderSessionState, SessionId, SessionShared, WorkId};
 use super::target::BorrowedRing;
 use crate::completion::Resolver;
@@ -767,7 +767,7 @@ impl Worker {
     /// Fails the attached session when its device was lost, which it can't
     /// render on again. Returns whether it failed.
     fn fail_if_device_lost(&mut self, turn: &mut Turn<'_>) -> bool {
-        let Some(error) = self.attachment.as_ref().and_then(|a| a.local().device().lost()) else { return false };
+        let Some(error) = self.attachment.as_ref().and_then(|a| a.local().lost()) else { return false };
         tracing::error!(target: log_target::RENDER, error = %error.message, "The render session's device was lost");
         self.fail(error, turn);
         true

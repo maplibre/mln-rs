@@ -9,9 +9,11 @@ use std::cell::Cell;
 
 use mln_gfx::frame::{FrameImage, FrameTarget, Handoff};
 use mln_gfx::{Error, PowerPreference, Size};
+use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{
-    HtmlCanvasElement, OffscreenCanvas, WebGl2RenderingContext, WebGlContextAttributes, WebGlPowerPreference,
+    AddEventListenerOptions, Event, EventTarget, HtmlCanvasElement, OffscreenCanvas, WebGl2RenderingContext,
+    WebGlContextAttributes, WebGlPowerPreference,
 };
 
 use crate::frame_image::{FrameImports, default_framebuffer};
@@ -31,6 +33,18 @@ struct CanvasContext {
 /// The property of a context that holds the number of the backend that used
 /// the context last.
 const LAST_USER: &str = "mlnLastUser";
+
+/// The property of a canvas that holds how many times the browser has lost
+/// its context, once [`watch_for_loss`] counts them.
+const LOSSES: &str = "mlnLosses";
+
+/// The property of a canvas that says whether its loss listener lets the
+/// browser restore its context.
+const RESTORES: &str = "mlnRestores";
+
+/// The property of a canvas that holds the WebGL2 context that
+/// [`open_webgl2_context`] made on it.
+const MADE_CONTEXT: &str = "mlnWebGl2";
 
 impl CanvasContext {
     fn new(webgl2: WebGl2RenderingContext) -> CanvasContext {
@@ -108,10 +122,79 @@ pub(crate) fn open_webgl2_context(
         .and_then(|context| context.dyn_into::<WebGl2RenderingContext>().ok())
         .ok_or_else(|| Error::unsupported("the canvas has no WebGL2 context"))?;
     check_not_lost(&webgl2)?;
+    watch_for_loss(&webgl2, true);
+    let _ = js_sys::Reflect::set(canvas.as_js_value(), &JsValue::from_str(MADE_CONTEXT), &webgl2);
     // WebGL2 renders into float textures once this is asked for (the
     // heatmap's half-float one).
     let _ = webgl2.get_extension("EXT_color_buffer_float");
     Ok(webgl2)
+}
+
+/// Counts the browser's losses of `webgl2`, from now on, for [`losses`].
+/// When `restore`, also lets the browser restore the context after a loss,
+/// which it doesn't unless a `webglcontextlost` listener prevents the
+/// event's default; once one call asks for that, the context is restored
+/// from then on. The canvas holds the count and the listener, which holds
+/// nothing, so neither keeps the canvas alive.
+pub(crate) fn watch_for_loss(webgl2: &WebGl2RenderingContext, restore: bool) {
+    let Some(canvas) = webgl2.canvas().and_then(|canvas| canvas.dyn_into::<EventTarget>().ok()) else {
+        return;
+    };
+    if restore {
+        let _ = js_sys::Reflect::set(&canvas, &JsValue::from_str(RESTORES), &JsValue::TRUE);
+    }
+    if !count(&canvas).is_undefined() {
+        return;
+    }
+    let _ = js_sys::Reflect::set(&canvas, &JsValue::from_str(LOSSES), &JsValue::from(0));
+    let listener = Closure::<dyn FnMut(Event)>::new(|event: Event| {
+        let Some(canvas) = event.current_target() else { return };
+        if js_sys::Reflect::get(&canvas, &JsValue::from_str(RESTORES)).is_ok_and(|restores| restores.is_truthy()) {
+            event.prevent_default();
+        }
+        let losses = count(&canvas).as_f64().unwrap_or(0.0);
+        let _ = js_sys::Reflect::set(&canvas, &JsValue::from_str(LOSSES), &JsValue::from(losses + 1.0));
+    });
+    let _ = canvas.add_event_listener_with_callback("webglcontextlost", listener.as_ref().unchecked_ref());
+    // The canvas keeps the listener for as long as it lasts.
+    listener.forget();
+}
+
+/// The loss count on `canvas`, undefined until [`watch_for_loss`] counts.
+fn count(canvas: &JsValue) -> JsValue {
+    js_sys::Reflect::get(canvas, &JsValue::from_str(LOSSES)).unwrap_or(JsValue::UNDEFINED)
+}
+
+/// How many times the browser has lost `webgl2` since [`watch_for_loss`]
+/// began to count.
+pub(crate) fn losses(webgl2: &WebGl2RenderingContext) -> u32 {
+    webgl2.canvas().and_then(|canvas| count(&canvas).as_f64()).map_or(0, |losses| losses as u32)
+}
+
+/// Resolves once the browser restores the WebGL2 context that a
+/// [`CanvasTarget`] made on `canvas`, when that context is lost; `None` when
+/// the canvas has no lost context of the library's. A new backend on the
+/// canvas waits for it: until then, the browser hands back the lost context.
+/// It may never resolve, when the browser won't restore the context.
+#[must_use]
+pub fn context_restored(canvas: &JsValue) -> Option<js_sys::Promise> {
+    let webgl2 = js_sys::Reflect::get(canvas, &JsValue::from_str(MADE_CONTEXT))
+        .ok()?
+        .dyn_into::<WebGl2RenderingContext>()
+        .ok()?;
+    if !webgl2.is_context_lost() {
+        return None;
+    }
+    let target = canvas.dyn_ref::<EventTarget>()?.clone();
+    Some(js_sys::Promise::new(&mut |resolve, _reject| {
+        let options = AddEventListenerOptions::new();
+        options.set_once(true);
+        let _ = target.add_event_listener_with_callback_and_add_event_listener_options(
+            "webglcontextrestored",
+            &resolve,
+            &options,
+        );
+    }))
 }
 
 /// Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when `webgl2` is

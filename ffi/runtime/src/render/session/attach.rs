@@ -177,13 +177,13 @@ fn attach_unlocked<R>(
 }
 
 /// Binds a core-worker session directly onto the runtime's [`CoreQueue`].
-/// On `wasm32`, when the session needs an async browser WebGPU device, it
-/// registers a `Preparing` slot on `CoreQueue` and spawns the device request.
+/// On `wasm32`, when the session needs an async browser WebGPU device, or
+/// waits for the browser to restore its canvas's WebGL2 context, it
+/// registers a `Preparing` slot on `CoreQueue` and spawns the wait.
 fn bind_core(map: &Map, shared: &Arc<SessionShared>, size: mln_style::size::Size) -> Result<(), Error> {
     #[cfg(target_family = "wasm")]
-    if crate::render::worker::needs_web_gpu_device(shared) {
+    if let Some(prepared) = crate::render::worker::prepare(shared) {
         map.bind_core_session_preparing(Arc::clone(shared), size)?;
-        let prepared = crate::render::worker::prepare(shared);
         let shared = Arc::clone(shared);
         let queue = map.core_queue();
         wasm_bindgen_futures::spawn_local(async move {
@@ -196,12 +196,13 @@ fn bind_core(map: &Map, shared: &Arc<SessionShared>, size: mln_style::size::Size
 }
 
 /// In the browser, asks for the device that a caller-driven session's build
-/// needs, as a core worker does before it builds, and wakes the host to
-/// service the session once the device is there.
+/// needs, or waits for its canvas's WebGL2 context, as a core worker does
+/// before it builds, and wakes the host to service the session once it is
+/// there.
 #[cfg(target_family = "wasm")]
 fn prepare_caller_driven(shared: &Arc<SessionShared>) {
+    let Some(prepared) = crate::render::worker::prepare(shared) else { return };
     shared.preparing.store(true, Ordering::SeqCst);
-    let prepared = crate::render::worker::prepare(shared);
     let shared = Arc::downgrade(shared);
     wasm_bindgen_futures::spawn_local(async move {
         prepared.await;

@@ -754,7 +754,7 @@ impl GlGpu {
     }
 
     /// The context the `GlGpu` calls.
-    #[cfg(test)]
+    #[cfg(any(test, target_family = "wasm"))]
     pub(crate) fn context(&self) -> &GlContext {
         &self.context
     }

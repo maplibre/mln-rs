@@ -54,6 +54,9 @@ raw-window-handle.workspace = true
 js-sys.workspace = true
 wasm-bindgen.workspace = true
 web-sys = { workspace = true, features = [
+  "AddEventListenerOptions",
+  "Event",
+  "EventTarget",
   "HtmlCanvasElement",
   "ImageBitmap",
   "WebGl2RenderingContext",
