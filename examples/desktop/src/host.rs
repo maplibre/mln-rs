@@ -77,6 +77,15 @@ pub(crate) enum Message {
         input: Input,
         at: Instant,
     },
+    /// Scroll wheel or trackpad two-finger scroll zoom, in logical pixels.
+    /// Separate from `PinchGesture` so OS-synthesized scroll momentum stops at
+    /// resting zoom limits instead of pinning elastic zoom.
+    Wheel {
+        anchor: ScreenCoordinate,
+        discrete: bool,
+        zoom: f64,
+        at: Instant,
+    },
     /// A key that the controls didn't take went down (or repeats) or up.
     Key {
         code: KeyCode,
@@ -503,15 +512,7 @@ impl ApplicationHandler<UserEvent> for Host {
                     MouseScrollDelta::PixelDelta(pixels) => (false, pixels.y / open.pixel_ratio / 300.0),
                 };
                 if zoom != 0.0 && !egui_over(open.egui.egui_ctx(), open.cursor_points) {
-                    let pan = ScreenCoordinate::default();
-                    open.input(Input::Delta {
-                        anchor: Some(open.cursor),
-                        discrete,
-                        pan,
-                        zoom,
-                        bearing: 0.0,
-                        pitch: 0.0,
-                    });
+                    open.inbox.send(Message::Wheel { anchor: open.cursor, discrete, zoom, at: Instant::now() });
                 }
             }
             WindowEvent::Touch(touch) => {
