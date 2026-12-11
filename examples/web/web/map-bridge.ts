@@ -43,6 +43,9 @@ export interface BridgeState {
   customStyleDark: boolean;
   attributions: string[];
   projection: ProjectionType | null;
+  /** Whether the style can be drawn in another projection: its own puts its
+   * features on the Earth. */
+  projectionOverridable: boolean;
   camera: Camera;
   cameraFull: CameraFull;
   northDirection: NorthDirection;

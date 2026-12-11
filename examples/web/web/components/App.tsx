@@ -364,7 +364,10 @@ export function App({ bridge }: { bridge: MapBridge }) {
             type="single"
             orientation="vertical"
             aria-label="Map projection"
-            value={state.projection ?? ""}
+            // A style whose own projection puts its features nowhere on the
+            // Earth, such as a floor plan's, draws only in its own.
+            disabled={!state.projectionOverridable}
+            value={state.projectionOverridable ? (state.projection ?? "") : ""}
             onValueChange={(next) => {
               bridge.actions.setProjection(
                 next ? (next as ProjectionType) : null,
@@ -373,7 +376,8 @@ export function App({ bridge }: { bridge: MapBridge }) {
             className="survey-surface pointer-events-auto flex flex-col gap-0.5 rounded-[12px] p-1"
           >
             {PROJECTIONS.map(({ value, label, Icon }) => {
-              const selected = state.projection === value;
+              const selected =
+                state.projectionOverridable && state.projection === value;
               return (
                 <Tooltip.Root key={value}>
                   <Tooltip.Trigger asChild>
@@ -384,7 +388,7 @@ export function App({ bridge }: { bridge: MapBridge }) {
                         selected
                           ? "bg-accent text-accent-text"
                           : "text-ink-muted hover:bg-hover hover:text-ink"
-                      }`}
+                      } disabled:opacity-45 disabled:hover:bg-transparent disabled:hover:text-ink-muted`}
                     >
                       <Icon className="size-4" strokeWidth={1.75} />
                     </ToggleGroup.Item>

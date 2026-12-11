@@ -424,6 +424,7 @@ const bridge = new MapBridge(
     customStyleDark,
     attributions: [],
     projection: null,
+    projectionOverridable: true,
     camera: initialCamera,
     cameraFull: latestCameraFull,
     northDirection: { kind: "angle", degrees: -initialCamera[3] },
@@ -781,6 +782,10 @@ map.onmessage = ({ data }: MessageEvent<FromMap>) => {
       break;
     case "attribution":
       bridge.update({ attributions: sanitizeAttribution(data.attribution) });
+      break;
+    case "projectionOverridable":
+      if (data.seq !== styleSeq) break;
+      bridge.update({ projectionOverridable: data.overridable });
       break;
     case "styleName": {
       if (data.seq !== styleSeq) break;

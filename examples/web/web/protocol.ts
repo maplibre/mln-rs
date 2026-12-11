@@ -398,6 +398,9 @@ export type FromMap =
     }
   | { type: "attribution"; attribution: string[] }
   | { type: "styleName"; seq: number; name: string }
+  // Whether the loaded style can be drawn in another projection: its own puts
+  // its features on the Earth.
+  | { type: "projectionOverridable"; seq: number; overridable: boolean }
   // While the page shows its debug overlay.
   | { type: "frame"; sample: FrameSample }
   | { type: "stats"; stats: DebugStats }

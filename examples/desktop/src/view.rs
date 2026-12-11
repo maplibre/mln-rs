@@ -57,7 +57,7 @@ use mln_example_common::catalog::{self, ProjectionOverride, StyleEntry, StyleSou
 use mln_example_common::lab::{
     Lab, LabEffect, LabSnapshot, LiveCamera, QueryHit, TapEvent, gesture_options_for_follow,
 };
-use mln_example_common::style::add_terrain;
+use mln_example_common::style::{add_terrain, style_projection_is_geographic};
 use mln_example_common::{IS_OPEN_NOW_EXPRESSION, PluginHandles};
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, WrapMode};
@@ -1029,6 +1029,7 @@ impl View {
             dark: self.active_dark,
             style_name: &self.style_info.name,
             projection: self.projection,
+            projection_overridable: style_projection_is_geographic(self.map()),
             camera: live_camera,
             north_direction,
             attributions: &self.style_info.attributions,
