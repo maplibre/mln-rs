@@ -6,18 +6,16 @@
 //! - `query_rendered_features` via shared `CollisionIndex`
 //! - Style-order interleaving with built-in `symbol` layers
 
-#![expect(clippy::disallowed_types, reason = "test probe in mln-rs-plugin-c without parking_lot dev-dependency")]
+use std::sync::Arc;
 
-mod common;
-
-use std::sync::{Arc, Mutex};
-
-use common::{CMapHost, RegistryBuilder};
 use mln_plugin::{
     CollisionItem, Draws, EvaluateCx, EvaluatedLayer, Evaluation, LayerDesc, LayerInput, LayerInstance, LayerPlugin,
     OverlapMode, PlacementItemState, PlacementParams, PrepareCx, RenderPasses, Result, TerrainMode, TileBuildCx,
     TileGeometryBuilder, TileOrder,
 };
+use parking_lot::Mutex;
+
+use crate::common::{CMapHost, RegistryBuilder};
 
 #[derive(Default)]
 struct Probe {
@@ -92,7 +90,7 @@ impl LayerInstance for PlacingInstance {
     }
 
     fn prepare(&mut self, cx: &mut PrepareCx<'_, Self::TileResources>, _out: &mut Draws<'_>) {
-        let mut p = self.probe.lock().unwrap();
+        let mut p = self.probe.lock();
         p.placement_fade = Some(cx.frame().info().placement_fade);
         for i in 0..cx.tile_count() {
             let Some(tile) = cx.tile(i) else { continue };
@@ -152,7 +150,7 @@ fn phase3_c_plugin_placement_and_query() {
     host.render_still();
 
     {
-        let p = probe.lock().unwrap();
+        let p = probe.lock();
         assert_eq!(p.placement_fade, Some(1.0), "static mode placement_fade must be 1.0");
         assert!(p.placement_version >= 1, "placement_version must advance after placement");
         assert_eq!(
@@ -221,7 +219,7 @@ fn phase3_c_plugin_interleaves_with_builtin_symbol_layer() {
     host.render_still();
 
     {
-        let p = probe.lock().unwrap();
+        let p = probe.lock();
         assert_eq!(
             p.placement_states,
             vec![PlacementItemState { opacity: 0.0, placed: false }],
@@ -271,7 +269,7 @@ fn phase3_c_plugin_interleaves_with_builtin_symbol_layer() {
     host.render_still();
 
     {
-        let p = probe.lock().unwrap();
+        let p = probe.lock();
         assert_eq!(
             p.placement_states,
             vec![PlacementItemState { opacity: 1.0, placed: true }],

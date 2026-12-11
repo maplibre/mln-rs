@@ -15,9 +15,14 @@ license.workspace = true
 repository.workspace = true
 include.workspace = true
 publish = false
+autotests = false
 
 [lib]
 name = "mln_plugin_c"
+
+[[test]]
+name = "plugin_c"
+path = "tests/main.rs"
 
 [[example]]
 name = "dynamic_test_plugin"

@@ -9,19 +9,17 @@
 //!   `Resources::write_texture_region()`
 //! - `HitCx::{eval_paint_rotation_degrees, eval_layout_*}`
 
-#![expect(clippy::disallowed_types, reason = "test probe in mln-rs-plugin-c without parking_lot dev-dependency")]
+use std::sync::Arc;
 
-mod common;
-
-use std::sync::{Arc, Mutex};
-
-use common::{CMapHost, RegistryBuilder};
 use mln_plugin::{
     Alignment, Color, DrawRange, Draws, EvaluateCx, EvaluatedLayer, Evaluation, Hit, HitCx, LayerDesc, LayerInput,
     LayerInstance, LayerPlugin, LightAnchor, LightInfo, PrepareCx, PropertyDefault, PropertyDesc, RenderPasses, Result,
     SamplerState, Target, TerrainMode, Texture, TextureChannelType, TextureFormat, TileBuildCx, TileGeometryBuilder,
     TileOrder, TileTransform, Vec2,
 };
+use parking_lot::Mutex;
+
+use crate::common::{CMapHost, RegistryBuilder};
 
 const PROPS: &[PropertyDesc<'static>] = &[
     // Paint slots: 0..4
@@ -177,7 +175,7 @@ impl LayerInstance for Phase1Instance {
         let target_holds_before_draw = Some(target.holds(&res));
         let target_resize_ok = target.set_size(&mut res, 16, 16).is_ok();
 
-        let mut probe = self.probe.lock().unwrap();
+        let mut probe = self.probe.lock();
         probe.light = Some(light);
         probe.center = Some((vinfo.center.latitude, vinfo.center.longitude));
         probe.roll_rad = Some(vinfo.roll_rad);
@@ -192,7 +190,7 @@ impl LayerInstance for Phase1Instance {
     }
 
     fn hit(&self, cx: HitCx<'_>) -> Hit {
-        let mut probe = self.probe.lock().unwrap();
+        let mut probe = self.probe.lock();
         probe.hit_paint_rot = cx.eval_paint_rotation_degrees(1).ok();
         probe.hit_layout_f32 = cx.eval_layout_f32(0).ok();
         probe.hit_layout_bool = cx.eval_layout_bool(1).ok();
@@ -277,7 +275,7 @@ fn phase1_c_plugin_abi_surface() {
     let hits = host.query_point(32.0, 32.0, None);
     assert_eq!(hits.len(), 1, "expected point feature hit at map center");
 
-    let p = probe.lock().unwrap();
+    let p = probe.lock();
     let light = p.light.expect("light recorded");
     assert_eq!(light.anchor, LightAnchor::Map);
     assert!((light.intensity - 0.75).abs() < 1e-4);

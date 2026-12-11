@@ -202,6 +202,7 @@ ci:
               - tools/render-test/allowed-opengl.json
               - tools/render-test/allowed-swiftshader.json
               - tools/render-test/ignores/all.json
+              - tools/render-test/ignores/no-anisotropy.json
               - tools/render-test/ignores/android-*.json
               - tools/render-test/testdata/**
               - tools/render-test/expectations/**
@@ -367,6 +368,7 @@ ci:
               - tools/render-test/allowed-opengl.json
               - tools/render-test/allowed-ohos-*.json
               - tools/render-test/ignores/all.json
+              - tools/render-test/ignores/no-anisotropy.json
               - tools/render-test/ignores/ohos-*.json
               - tools/render-test/testdata/**
               - tools/render-test/expectations/**

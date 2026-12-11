@@ -3,12 +3,11 @@
 //! directly (`tile_worker_codec = 0`) and across the tile-worker wire codec
 //! (`tile_worker_codec = 2`).
 
-mod common;
-
 use std::path::Path;
 
-use common::RegistryBuilder;
 use mln_ngon::NgonPlugin;
+
+use crate::common::RegistryBuilder;
 
 fn run_ngon_render_suite(tile_worker_codec: usize) {
     let mut builder = RegistryBuilder::with_builtins().expect("registry builder");

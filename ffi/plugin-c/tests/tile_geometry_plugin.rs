@@ -1,14 +1,13 @@
 //! A plugin layer's `build_tile_geometry` over the C Plugin ABI: what the
 //! host makes of a tile with no geometry and of a failed build.
 
-mod common;
-
-use common::{CMapHost, RegistryBuilder};
 use mln_plugin::{
     EvaluateCx, EvaluatedLayer, Evaluation, LayerDesc, LayerInput, LayerInstance, LayerPlugin, RenderPasses, Result,
     TileBuildCx, TileGeometryBuilder,
 };
 use mln_plugin_c::abi::raw::{STATUS_NATIVE_ERROR, STATUS_OK, Status};
+
+use crate::common::{CMapHost, RegistryBuilder};
 
 /// What a build of a tile's geometry returns.
 type Build = fn() -> Result<()>;
