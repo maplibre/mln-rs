@@ -42,7 +42,7 @@ fn getElevation(coord: vec2<f32>) -> f32 {
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let epsilon = vec2<f32>(1.0, 1.0) / tileProps.dimension;
-    let tileSize = tileProps.dimension.x - 2.0;
+    let tileSize = tileProps.dimension.x - 4.0;
 
     let a = getElevation(in.tex_coord + vec2<f32>(-epsilon.x, -epsilon.y));
     let b = getElevation(in.tex_coord + vec2<f32>(0.0, -epsilon.y));
@@ -122,7 +122,9 @@ struct FragmentInput {
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let tileProps = tilePropsVector[globalIndex.value];
-    let pixel = textureSample(image, image_sampler, in.tex_coord);
+    let dim = vec2<f32>(textureDimensions(image));
+    let sample_pos = (in.tex_coord * (dim - 2.0) + 1.0) / dim;
+    let pixel = textureSample(image, image_sampler, sample_pos);
     // Without lights, the slopes as they were prepared, which the terrain's
     // surface shades.
     if (tileProps.num_lights == 0) {

@@ -39,7 +39,7 @@ float getElevation(float2 coord, texture2d<float, access::sample> image, sampler
 
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
     float2 epsilon = 1.0 / tileProps.dimension;
-    float tileSize = tileProps.dimension.x - 2.0;
+    float tileSize = tileProps.dimension.x - 4.0;
 
     // queried pixels (using Sobel operator kernel):
     // +-----------+
@@ -129,7 +129,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
     device const HillshadeTilePropsUBO& tileProps = tilePropsVector[uboIndex];
 
-    float4 pixel = image.sample(image_sampler, in.pos);
+    float2 dim = float2(image.get_width(), image.get_height());
+    float2 sample_pos = (in.pos * (dim - 2.0) + 1.0) / dim;
+    float4 pixel = image.sample(image_sampler, sample_pos);
     // Without lights, the slopes as they were prepared, which the terrain's
     // surface shades.
     if (tileProps.num_lights == 0) {

@@ -56,7 +56,7 @@ static float ground_visibility(float4 clip, float view_height, texture2d<float, 
 }
 
 /// The height rule of `crate::tile::dem`, over the DEM tile a draw reads: its
-/// RGBA8 texels behind a one-texel border, decoded by a `TerrainSurfaceUBO`.
+/// RGBA8 texels behind a two-texel border, decoded by a `TerrainSurfaceUBO`.
 /// A macro, so that `concat!` puts it in the sources of the programs that
 /// read the DEM.
 #[doc(hidden)]
@@ -84,7 +84,7 @@ static float ground_height(float2 pos, float4 dem_coords, texture2d<float, acces
     if (dim == 0.0) {
         return 0.0;
     }
-    const float2 coord = (pos / 8192.0 * dem_coords.x + dem_coords.yz) * dim + 0.5;
+    const float2 coord = (pos / 8192.0 * dem_coords.x + dem_coords.yz) * dim + 1.5;
     const float2 first = floor(coord);
     const float2 f = coord - first;
     const int2 texel = int2(first);

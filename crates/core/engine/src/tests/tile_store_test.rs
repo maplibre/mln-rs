@@ -560,8 +560,10 @@ fn dems<'a>(tiles: &'a OneTile, left: &OverscaledTileID, right: &OverscaledTileI
 fn assert_borders_match(tiles: &OneTile, left: &OverscaledTileID, right: &OverscaledTileID) {
     let [left_dem, right_dem] = dems(tiles, left, right);
     for y in 0..16 {
-        assert_eq!(left_dem.get(16, y), right_dem.get(0, y), "row {y} of the left tile's border");
-        assert_eq!(right_dem.get(-1, y), left_dem.get(15, y), "row {y} of the right tile's border");
+        assert_eq!(left_dem.get(16, y), right_dem.get(0, y), "row {y} of the left tile's inner border");
+        assert_eq!(left_dem.get(17, y), right_dem.get(1, y), "row {y} of the left tile's outer border");
+        assert_eq!(right_dem.get(-1, y), left_dem.get(15, y), "row {y} of the right tile's inner border");
+        assert_eq!(right_dem.get(-2, y), left_dem.get(14, y), "row {y} of the right tile's outer border");
     }
 }
 
