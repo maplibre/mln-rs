@@ -18,6 +18,9 @@ pub struct FrameImage {
     /// stores it: false where it is the target's own, which nothing reads
     /// after the frame, and the frame discards.
     pub keeps_depth: bool,
+    /// Whether `depth_stencil` can attach to another color texture for
+    /// offscreen layer compositing (`false` for an OpenGL default framebuffer).
+    pub depth_attachable_to_any_color: bool,
     /// Their formats, as the frame's pipelines name them.
     pub targets: TargetFormats,
 }

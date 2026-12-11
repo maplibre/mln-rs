@@ -1174,17 +1174,7 @@ impl<L: Layer> Hosted<L> {
             tiles,
             draws,
         );
-        let paint_params = parameters.own_paint_params();
-        if occluders.is_empty() {
-            let clip_tiles = tiles.iter().map(|tile| tile.draw_id().to_unwrapped());
-            draws.finish(gpu, parameters.context, paint_params.as_ref(), clip_tiles);
-        } else {
-            let mut clip_tiles: SmallVec<[UnwrappedTileID; 64]> =
-                tiles.iter().map(|tile| tile.draw_id().to_unwrapped()).chain(occluders.iter().copied()).collect();
-            clip_tiles.sort_unstable();
-            clip_tiles.dedup();
-            draws.finish(gpu, parameters.context, paint_params.as_ref(), clip_tiles);
-        }
+        finish_layer_draws(draws, gpu, parameters, tiles.iter().map(|tile| tile.draw_id().to_unwrapped()), occluders);
         if is_map {
             // Keep dirty while any tile is fading so the first frame after
             // expiry rebuilds with final opacity instead of reusing a partial fade.
@@ -1196,10 +1186,35 @@ impl<L: Layer> Hosted<L> {
     }
 }
 
-/// Lends `layer` the backend's commands of `gpu` `at` its time in the frame
-/// of `parameters`, where the frame has them to lend: in a pass, the open
-/// one. A lend that fails fails the frame.
-fn lend<L: Layer>(layer: &mut L, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>, at: LendAt) {
+/// Finalizes `draws` after a layer's `prepare` hook, attaching the frame's
+/// paint parameters and deduplicated clip tiles when `occluders` are present.
+pub(crate) fn finish_layer_draws(
+    draws: &mut Draws,
+    gpu: &mut dyn Gpu,
+    parameters: &mut PaintParameters<'_>,
+    draw_tiles: impl Iterator<Item = UnwrappedTileID>,
+    occluders: &[UnwrappedTileID],
+) {
+    let paint_params = parameters.own_paint_params();
+    if occluders.is_empty() {
+        draws.finish(gpu, parameters.context, paint_params.as_ref(), draw_tiles);
+    } else {
+        let mut clip_tiles: SmallVec<[UnwrappedTileID; 64]> = draw_tiles.chain(occluders.iter().copied()).collect();
+        clip_tiles.sort_unstable();
+        clip_tiles.dedup();
+        draws.finish(gpu, parameters.context, paint_params.as_ref(), clip_tiles);
+    }
+}
+
+/// Lends the backend's commands of `gpu` `at` its time in the frame of
+/// `parameters` to `callback`, where the frame has them to lend: in a pass,
+/// the open one. A lend that fails fails the frame.
+pub(crate) fn lend_layer_commands(
+    gpu: &mut dyn Gpu,
+    parameters: &mut PaintParameters<'_>,
+    at: LendAt,
+    callback: impl FnOnce(Lent<'_>),
+) {
     let Some(transform) = parameters.lent_transform else { return };
     let frame = parameters.frame();
     let layer_depth = match at {
@@ -1208,11 +1223,21 @@ fn lend<L: Layer>(layer: &mut L, gpu: &mut dyn Gpu, parameters: &mut PaintParame
         LendAt::Pass => return,
     };
     let after_gpu = parameters.context.after_gpu().handle();
-    let lent =
-        gpu.lend(&mut |raw| layer.lend(at, Lent { raw, frame: &frame, transform: &transform, layer_depth, after_gpu }));
+    let mut callback = Some(callback);
+    let lent = gpu.lend(&mut |raw| {
+        if let Some(callback) = callback.take() {
+            callback(Lent { raw, frame: &frame, transform: &transform, layer_depth, after_gpu });
+        }
+    });
     if let Err(error) = lent {
         parameters.context.fail(format!("Lending a layer the frame's commands failed: {error}"));
     }
+}
+
+/// Lends `layer` the backend's commands of `gpu` `at` its time in the frame
+/// of `parameters`.
+fn lend<L: Layer>(layer: &mut L, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>, at: LendAt) {
+    lend_layer_commands(gpu, parameters, at, |lent| layer.lend(at, lent));
 }
 
 /// Whether layers of `L`'s type draw from their source's tiles: false for a

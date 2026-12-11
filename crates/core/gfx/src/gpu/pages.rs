@@ -1,18 +1,18 @@
 //! Suballocated buffer pages that small buffers share.
 //!
-//! A destroyed buffer's slot stays retired until the command buffer serial that
-//! may still read it has completed. A page whose slots stay empty across a
-//! release cycle is dropped so burst allocations do not hold memory forever.
+//! A destroyed buffer's slot stays retired until the submission serial that may
+//! still read it has completed. A page whose slots stay empty across a release
+//! cycle is dropped so burst allocations do not hold memory forever.
 
 use std::collections::VecDeque;
 use std::ops::Range;
 
-use mln_gfx::gpu::GpuError;
+use super::GpuError;
 
 /// The bytes of a page that a small buffer takes.
-pub(crate) struct Slot {
+pub struct PageSlot {
     page: usize,
-    pub(crate) range: Range<usize>,
+    pub range: Range<usize>,
 }
 
 /// A backing buffer that small buffers share, and which of its bytes are free:
@@ -105,38 +105,40 @@ impl<B> Page<B> {
     }
 }
 
-/// The pages that small buffers of one storage mode share.
-pub(crate) struct Pages<B> {
+/// The pages that small buffers of one kind share.
+pub struct Pages<B> {
     page_size: usize,
     /// By index; `None` where an idle page was dropped.
     pages: Vec<Option<Page<B>>>,
     /// The page the last slot came from, tried first so buffers created
     /// together share the same backing buffer.
     current: usize,
-    /// Destroyed slots awaiting completion of command buffer `after`, pushed
-    /// in non-decreasing `after` order.
-    retired: VecDeque<(u64, Slot)>,
+    /// Destroyed slots awaiting completion of submission `after`, pushed in
+    /// non-decreasing `after` order.
+    retired: VecDeque<(u64, PageSlot)>,
 }
 
 impl<B: Clone> Pages<B> {
-    pub(crate) fn new(page_size: usize) -> Pages<B> {
+    #[must_use]
+    pub fn new(page_size: usize) -> Pages<B> {
         Pages { page_size, pages: Vec::new(), current: 0, retired: VecDeque::new() }
     }
 
-    pub(crate) fn has_retired(&self) -> bool {
+    #[must_use]
+    pub fn has_retired(&self) -> bool {
         !self.retired.is_empty()
     }
 
     /// Allocates `size` bytes at a multiple of `alignment` in a page, creating
     /// a new page via `make` when none has room.
-    pub(crate) fn allocate(
+    pub fn allocate(
         &mut self,
         size: usize,
         alignment: usize,
         make: impl FnOnce(usize) -> Result<B, GpuError>,
-    ) -> Result<(B, Slot), GpuError> {
+    ) -> Result<(B, PageSlot), GpuError> {
         let alignment = alignment.max(1);
-        let slot = |page: usize, offset: usize| Slot { page, range: offset..offset + size };
+        let slot = |page: usize, offset: usize| PageSlot { page, range: offset..offset + size };
         let tails = std::iter::once(self.current).chain(0..self.pages.len()).map(|n| (n, false));
         let holes = (0..self.pages.len()).map(|n| (n, true));
         for (n, hole) in tails.chain(holes) {
@@ -164,17 +166,23 @@ impl<B: Clone> Pages<B> {
         Ok((buffer, slot(n, offset)))
     }
 
-    /// Defers freeing `slot` until command buffer `after` has completed.
-    pub(crate) fn retire(&mut self, slot: Slot, after: u64) {
+    /// Defers freeing `slot` until submission `after` has completed.
+    pub fn retire(&mut self, slot: PageSlot, after: u64) {
         self.retired.push_back((after, slot));
     }
 
-    /// Reclaims slots whose command buffers have completed (`<= finished`),
-    /// and when `drop_idle` is set drops pages that have stayed empty since
-    /// the previous idle pass.
-    pub(crate) fn release(&mut self, finished: u64, drop_idle: bool) {
+    /// Reclaims slots whose submissions have completed (`<= finished`), and
+    /// when `drop_idle` is set drops pages that have stayed empty since the
+    /// previous idle pass.
+    pub fn release(&mut self, finished: u64, drop_idle: bool) {
+        self.release_with(finished, drop_idle, drop);
+    }
+
+    /// Like [`release`](Self::release), passing each dropped idle page's
+    /// backing buffer to `on_drop`.
+    pub fn release_with(&mut self, finished: u64, drop_idle: bool, mut on_drop: impl FnMut(B)) {
         while self.retired.front().is_some_and(|&(after, _)| after <= finished) {
-            if let Some((_, Slot { page, range })) = self.retired.pop_front()
+            if let Some((_, PageSlot { page, range })) = self.retired.pop_front()
                 && let Some(Some(page)) = self.pages.get_mut(page)
             {
                 page.give_back(range);
@@ -188,7 +196,9 @@ impl<B: Clone> Pages<B> {
                 && page.taken == 0
             {
                 if page.idle {
-                    *slot = None;
+                    if let Some(page) = slot.take() {
+                        on_drop(page.buffer);
+                    }
                 } else {
                     page.idle = true;
                 }
@@ -199,8 +209,17 @@ impl<B: Clone> Pages<B> {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn page_count(&self) -> usize {
+    /// Removes and yields every live backing buffer, e.g. for explicit backend
+    /// teardown on `Drop`.
+    pub fn drain_buffers(&mut self) -> impl Iterator<Item = B> + '_ {
+        self.retired.clear();
+        self.current = 0;
+        self.pages.drain(..).flatten().map(|page| page.buffer)
+    }
+
+    /// Number of live backing pages currently held.
+    #[must_use]
+    pub fn page_count(&self) -> usize {
         self.pages.iter().flatten().count()
     }
 }

@@ -190,9 +190,6 @@ impl Gpu for Failing<'_> {
         }
         self.gpu.begin_pass(desc)
     }
-    fn attaches_with_any_color(&self, depth_stencil: TextureId) -> bool {
-        self.gpu.attaches_with_any_color(depth_stencil)
-    }
     fn draw(&mut self, draw: &Draw) -> Result<(), GpuError> {
         if self.failing_pass {
             return failed();

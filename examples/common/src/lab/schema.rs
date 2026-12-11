@@ -2,9 +2,11 @@
 //! the web (React/Radix) and desktop (`egui`) hosts.
 
 use std::fmt::Write as _;
+use std::time::Duration;
 
 use geo_types::Geometry;
-use mln_engine::geo::ScreenCoordinate;
+use mln_engine::camera::{AnimationOptions, CameraFitOptions, CameraFitUpdate, CameraOptions, CameraUpdateMode};
+use mln_engine::geo::{EdgeInsets, ScreenCoordinate};
 use mln_engine::tile::feature::Feature;
 use mln_style::feature::{Identifier, Value};
 use mln_style::geo::LatLng;
@@ -21,6 +23,31 @@ pub struct LiveCamera {
     pub bearing: f64,
     pub roll: f64,
     pub fov: f64,
+}
+
+impl LiveCamera {
+    /// Mirrors a map camera snapshot into a [`LiveCamera`] payload.
+    #[must_use]
+    pub fn from_camera(camera: &CameraOptions) -> Self {
+        let center = camera.center.unwrap_or_default();
+        Self {
+            latitude: center.latitude(),
+            longitude: center.longitude(),
+            zoom: camera.zoom.unwrap_or_default(),
+            pitch: camera.pitch.unwrap_or_default(),
+            bearing: camera.bearing.unwrap_or_default(),
+            roll: camera.roll.unwrap_or_default(),
+            fov: camera.fov.unwrap_or(36.87),
+        }
+    }
+}
+
+/// Builds a [`CameraFitUpdate`] from a [`super::LabEffect::FitBounds`] payload.
+#[must_use]
+pub fn fit_bounds_update(padding: EdgeInsets, mode: CameraUpdateMode, duration_ms: Option<u64>) -> CameraFitUpdate {
+    let animation =
+        duration_ms.map_or_else(AnimationOptions::default, |ms| AnimationOptions::new(Duration::from_millis(ms)));
+    CameraFitUpdate { mode, fit: CameraFitOptions { margin: padding, ..CameraFitOptions::default() }, animation }
 }
 
 impl Default for LiveCamera {

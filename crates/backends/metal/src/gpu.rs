@@ -16,10 +16,11 @@ use mln_gfx::gpu::validation::{
 };
 use mln_gfx::gpu::{
     BindingsDesc, BindingsId, BufferDesc, BufferId, BufferRange, BufferUsage, BufferWindows, Caps, ClipDepthRange,
-    CompileJob, DepthState, Draw, DrawOffsets, FixedState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc,
-    PassState, PipelineDesc, PipelineId, ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StagingPages,
-    StencilClearMethod, StencilState, StoreOp, TargetFormats, TextureDesc, TextureFormat, TextureId, TextureRegion,
-    TextureUsage, VertexAttribute as GpuVertexAttribute, VertexBufferLayout, VertexStep, WindowRing,
+    CompileJob, DepthState, Draw, DrawOffsets, FixedState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PageSlot,
+    Pages, PassDesc, PassState, PipelineDesc, PipelineId, ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey,
+    SlotMap, StagingPages, StencilClearMethod, StencilState, StoreOp, TargetFormats, TextureDesc, TextureFormat,
+    TextureId, TextureRegion, TextureUsage, VertexAttribute as GpuVertexAttribute, VertexBufferLayout, VertexStep,
+    WindowRing,
 };
 use mln_gfx::prepared::Prepared;
 use mln_gfx::shaders::bindings::{BufferBinding, GLOBAL_INDEX_ID, TextureSlot};
@@ -50,7 +51,6 @@ use objc2_metal::{
 use parking_lot::{Condvar, Mutex};
 
 use crate::custom_layer::{AttachmentFormats, CustomLayerEncoder, CustomLayerPass};
-use crate::pages::{Pages, Slot as PageSlot};
 use crate::readback::{buffer_bytes, encode_region_copy};
 use crate::shaders::shader_source::{compose, first_vertex_buffer};
 use crate::{Device, Id};

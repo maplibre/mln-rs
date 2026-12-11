@@ -541,6 +541,41 @@ fn log_gpu_identifier(renderer: &str) {
     LOGGED.call_once(|| tracing::info!(target: log_target::GENERAL, renderer, "GPU identified"));
 }
 
+/// Driver-specific workarounds derived once from `GL_RENDERER` and
+/// `GL_VERSION` when a [`GlGpu`] starts.
+#[derive(Clone, Copy, Debug)]
+struct GlQuirks {
+    /// Before Mesa 25.1, `llvmpipe` picks too coarse a mip when it samples
+    /// anisotropically, which blurs even a texture drawn at its own size, so
+    /// its samplers take no anisotropy.
+    coarse_anisotropy: bool,
+    /// Whether each program link is flushed before the program draws.
+    ///
+    /// Adreno 3xx drivers (seen on an Adreno 308, Android 11) can draw a
+    /// program's instances wrong for the rest of the context's life when
+    /// the program links and draws instanced in the same submission. On
+    /// some launches but not others, most of the fill-extrusion walls go
+    /// missing. Neither GL errors nor the readable state show it, and any
+    /// flush or finish in between prevents it. See
+    /// <https://github.com/maplibre/mln-rs/issues/1754>.
+    flushes_after_link: bool,
+    /// On macOS VMs (`AppleParavirtDevice`), ANGLE's Metal backend can
+    /// return zeroed pixels when reading from a color-only readback FBO
+    /// immediately after drawing to a separate FBO without a `glFinish`.
+    finish_before_readback: bool,
+}
+
+impl GlQuirks {
+    fn from_driver(renderer: &str, vendor_info: &str) -> Self {
+        let coarse_anisotropy =
+            renderer.contains("llvmpipe") && mesa_version(vendor_info).is_some_and(|version| version < (25, 1));
+        let flushes_after_link = renderer.starts_with("Adreno (TM) 3");
+        let finish_before_readback =
+            cfg!(target_os = "macos") && (renderer.contains("ANGLE") || renderer.contains("Paravirt"));
+        Self { coarse_anisotropy, flushes_after_link, finish_before_readback }
+    }
+}
+
 /// A [`Gpu`] on an OpenGL ES 3.0, WebGL2 or desktop OpenGL 3.3 context,
 /// which it makes current inside each call.
 ///
@@ -601,16 +636,8 @@ pub struct GlGpu {
     /// Whether storage buffers pack elements into 16 KiB `std140` UBO windows
     /// (WebGL2) instead of binding one element per uniform block (native GL/GLES).
     packed_storage_windows: bool,
-    /// Whether each program link is flushed before the program draws.
-    ///
-    /// Adreno 3xx drivers (seen on an Adreno 308, Android 11) can draw a
-    /// program's instances wrong for the rest of the context's life when
-    /// the program links and draws instanced in the same submission. On
-    /// some launches but not others, most of the fill-extrusion walls go
-    /// missing. Neither GL errors nor the readable state show it, and any
-    /// flush or finish in between prevents it. See
-    /// <https://github.com/maplibre/mln-rs/issues/1754>.
-    flushes_after_link: bool,
+    /// Driver-specific workarounds detected at context creation.
+    quirks: GlQuirks,
     /// The time queries of each pass, where the context has them.
     #[cfg(feature = "bench")]
     timer: Option<crate::bench::Timer>,
@@ -632,7 +659,7 @@ impl GlGpu {
         let desktop = !gl.version().is_embedded;
         // SAFETY: the context is current, and the parameters and the
         // capability are GL ES 3.0's or desktop OpenGL 3.0's.
-        let (caps, max_anisotropy, line_widths, renderer, invalidates) = unsafe {
+        let (caps, max_anisotropy, line_widths, renderer, invalidates, quirks) = unsafe {
             if desktop {
                 // OpenGL ES encodes what it writes to an sRGB framebuffer as
                 // sRGB; desktop OpenGL only with this.
@@ -647,12 +674,8 @@ impl GlGpu {
             // Mesa's software rasterizers, also under zink, whose renderer
             // names the Vulkan device it runs on.
             let renderer = gl.get_parameter_string(glow::RENDERER);
-            // Before Mesa 25.1, llvmpipe picks too coarse a mip when it
-            // samples anisotropically, which blurs even a texture drawn at
-            // its own size, so its samplers take no anisotropy.
-            let coarse_anisotropy = renderer.contains("llvmpipe")
-                && mesa_version(&gl.version().vendor_info).is_some_and(|version| version < (25, 1));
-            let max_anisotropy = if has("EXT_texture_filter_anisotropic") && !coarse_anisotropy {
+            let quirks = GlQuirks::from_driver(&renderer, &gl.version().vendor_info);
+            let max_anisotropy = if has("EXT_texture_filter_anisotropic") && !quirks.coarse_anisotropy {
                 gl.get_parameter_f32(MAX_TEXTURE_MAX_ANISOTROPY).max(1.0)
             } else {
                 1.0
@@ -677,12 +700,11 @@ impl GlGpu {
                 binds_vertex_buffers: false,
                 shader_tile_clip: false,
             };
-            (caps, max_anisotropy, line_widths[0].min(1.0)..=max_line_width, renderer, invalidates)
+            (caps, max_anisotropy, line_widths[0].min(1.0)..=max_line_width, renderer, invalidates, quirks)
         };
         #[cfg(feature = "bench")]
         let timer = crate::bench::Timer::new(gl, caps.cpu_rasterizer);
         context.done_current();
-        let flushes_after_link = renderer.starts_with("Adreno (TM) 3");
         GlGpu {
             context,
             renderer,
@@ -707,7 +729,7 @@ impl GlGpu {
             pass: None,
             readbacks: SlotMap::with_key(),
             packed_storage_windows: cfg!(target_family = "wasm"),
-            flushes_after_link,
+            quirks,
             #[cfg(feature = "bench")]
             timer,
         }
@@ -936,7 +958,7 @@ impl GlGpu {
         let fragment_defines = if highp_fragment { "#define HIGHP_FRAGMENT\n" } else { "" };
         let alignment = self.caps.buffer_offset_alignment as usize;
         let packed = self.packed_storage_windows;
-        let flushes_after_link = self.flushes_after_link;
+        let flushes_after_link = self.quirks.flushes_after_link;
         let (gl, state) = self.context.parts();
         // Errors recorded before the build belong to other calls: they're
         // logged, so that a failed build's (`build_error`) are its own.
@@ -1903,11 +1925,6 @@ impl Gpu for GlGpu {
         Ok(())
     }
 
-    fn attaches_with_any_color(&self, depth_stencil: TextureId) -> bool {
-        let texture = self.textures.get(depth_stencil);
-        texture.is_some_and(|texture| !matches!(texture.object, Object::Framebuffer(_)))
-    }
-
     fn begin_pass(&mut self, desc: &PassDesc<'_>) -> Result<(), GpuError> {
         log_gpu_identifier(&self.renderer);
         if self.pass.is_some() {
@@ -2114,16 +2131,15 @@ impl Gpu for GlGpu {
             format => return Err(GpuError::Unsupported(format!("reading {format:?} texels back"))),
         };
         let rgba = self.current(|gpu| {
+            let finish_before_readback = gpu.quirks.finish_before_readback;
             let framebuffer = gpu.framebuffer_of(Some(texture), None, "readback")?;
             let (gl, state, bytes) = gpu.context.parts_with_bytes();
             state.bind_framebuffer(gl, framebuffer);
-            // On macOS VMs (AppleParavirtDevice), ANGLE's Metal backend can
-            // return zeroed pixels when reading from a color-only readback FBO
-            // immediately after drawing to a separate FBO without a finish.
-            #[cfg(target_os = "macos")]
-            // SAFETY: the context is current.
-            unsafe {
-                gl.finish();
+            if finish_before_readback {
+                // SAFETY: the context is current.
+                unsafe {
+                    gl.finish();
+                }
             }
             // GL records an error instead of failing a call, and a failed
             // read leaves the zeros `read_pixels` starts with, which look like

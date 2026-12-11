@@ -384,10 +384,6 @@ impl Gpu for FakeGpu {
         Ok(())
     }
 
-    fn attaches_with_any_color(&self, depth_stencil: TextureId) -> bool {
-        !self.paired.contains_key(&depth_stencil)
-    }
-
     fn draw(&mut self, draw: &Draw) -> Result<(), GpuError> {
         if !self.in_pass {
             return Err(validation::no_pass("a draw"));

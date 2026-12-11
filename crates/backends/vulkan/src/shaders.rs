@@ -1,14 +1,13 @@
 //! The Vulkan shaders: `mln_glsl`'s GLSL, which naga writes as SPIR-V when a
 //! program is first used.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
+use mln_gfx::gpu::OnceCache;
 use mln_gfx::shaders::program::Program;
 use mln_gfx::shaders::source::GlslSource;
-use mln_gfx::util_hash::HashMap;
 use mln_glsl::{Module, ResourceUse, Stage};
 use naga::back::spv;
-use parking_lot::Mutex;
 
 /// Makes a fragment stage's `texture(sampler, uv)` sample with an explicit
 /// LOD bias of 0, which picks the same level as the implicit form: Adreno 6xx
@@ -45,38 +44,13 @@ pub(crate) struct Compiled {
 /// failed compiles again.
 pub(crate) fn compile_program(stage: Stage, source: &str) -> Result<Arc<Compiled>, String> {
     /// A stage's source, and whether the stage is the vertex stage.
-    type Key = (bool, String);
-    type Slot = Arc<OnceLock<Result<Arc<Compiled>, String>>>;
-    static COMPILED: Mutex<Option<HashMap<Key, Slot>>> = Mutex::new(None);
+    static COMPILED: OnceCache<(bool, String), Compiled> = OnceCache::new();
     let key = (stage == Stage::Vertex, source.to_owned());
-    let slot = {
-        let mut stages = COMPILED.lock();
-        let stages = stages.get_or_insert_default();
-        if let Some(slot) = stages.get(&key) {
-            Arc::clone(slot)
-        } else {
-            let slot = Slot::default();
-            stages.insert(key.clone(), Arc::clone(&slot));
-            slot
-        }
-    };
-    let compiled = slot
-        .get_or_init(|| {
-            let module = Module::parse(stage, source)?;
-            let spirv = write(stage, &module, spv::WriterFlags::ADJUST_COORDINATE_SPACE)?;
-            Ok(Arc::new(Compiled { spirv, resources: module.resources()? }))
-        })
-        .clone();
-    if compiled.is_err() {
-        // A failure isn't kept: the next compile of the stage tries again.
-        let mut stages = COMPILED.lock();
-        if let Some(stages) = stages.as_mut()
-            && stages.get(&key).is_some_and(|kept| Arc::ptr_eq(kept, &slot))
-        {
-            stages.remove(&key);
-        }
-    }
-    compiled
+    COMPILED.get_or_try_init(&key, || {
+        let module = Module::parse(stage, source)?;
+        let spirv = write(stage, &module, spv::WriterFlags::ADJUST_COORDINATE_SPACE)?;
+        Ok(Compiled { spirv, resources: module.resources()? })
+    })
 }
 
 fn write(stage: Stage, module: &Module, flags: spv::WriterFlags) -> Result<Vec<u32>, String> {

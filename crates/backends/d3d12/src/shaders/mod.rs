@@ -6,15 +6,13 @@ mod dxc;
 pub(crate) mod hlsl;
 
 use std::fmt::Write as _;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use mln_gfx::disk_cache::DiskCache;
-use mln_gfx::gpu::{CompileJob, GpuError, ShaderKey};
+use mln_gfx::gpu::{CompileJob, GpuError, OnceCache, ShaderKey};
 use mln_gfx::shaders::program::Program;
 use mln_gfx::shaders::source::GlslSource;
-use mln_gfx::util_hash::HashMap;
 use mln_glsl::{Module, ResourceUse, Stage};
-use parking_lot::Mutex;
 
 use self::dxc::Dxc;
 
@@ -41,10 +39,7 @@ pub struct CompiledProgram {
     pub reads_draw_offsets: bool,
 }
 
-type ProgramSlot = Arc<OnceLock<Result<Arc<CompiledProgram>, String>>>;
-
-/// The programs compiled to DXIL in this process, shared across renderers.
-static PROGRAMS: Mutex<Option<HashMap<ShaderKey, ProgramSlot>>> = Mutex::new(None);
+static PROGRAMS: OnceCache<ShaderKey, CompiledProgram> = OnceCache::new();
 
 /// The program of `key`, which `compile` compiles once a process. A failure
 /// isn't kept: the next compile of `key` tries again, as does a caller that
@@ -53,36 +48,7 @@ fn compile_once(
     key: &ShaderKey,
     compile: impl FnOnce() -> Result<CompiledProgram, String>,
 ) -> Result<Arc<CompiledProgram>, GpuError> {
-    let mut compile = Some(compile);
-    loop {
-        let slot = {
-            let mut programs = PROGRAMS.lock();
-            let programs = programs.get_or_insert_default();
-            if let Some(slot) = programs.get(key) {
-                Arc::clone(slot)
-            } else {
-                let slot = ProgramSlot::default();
-                programs.insert(key.clone(), Arc::clone(&slot));
-                slot
-            }
-        };
-        let compiled = slot
-            .get_or_init(|| match compile.take() {
-                Some(compile) => compile().map(Arc::new),
-                None => Err("compiled before".to_owned()),
-            })
-            .clone();
-        let Err(error) = compiled else { return compiled.map_err(GpuError::Invalid) };
-        let mut programs = PROGRAMS.lock();
-        if let Some(programs) = programs.as_mut()
-            && programs.get(key).is_some_and(|kept| Arc::ptr_eq(kept, &slot))
-        {
-            programs.remove(key);
-        }
-        if compile.is_none() {
-            return Err(GpuError::Invalid(error));
-        }
-    }
+    PROGRAMS.get_or_try_init(key, compile).map_err(GpuError::Invalid)
 }
 
 impl ShaderCompiler {
@@ -108,13 +74,7 @@ impl ShaderCompiler {
     /// compile of `key` came first. `None` when `key` is already compiled in
     /// this process.
     pub(crate) fn prepare(&self, key: &ShaderKey, source: &'static GlslSource) -> Option<CompileJob> {
-        if PROGRAMS
-            .lock()
-            .as_ref()
-            .and_then(|programs| programs.get(key))
-            .and_then(|slot| slot.get())
-            .is_some_and(Result::is_ok)
-        {
+        if PROGRAMS.contains(key) {
             return None;
         }
         let key = key.clone();

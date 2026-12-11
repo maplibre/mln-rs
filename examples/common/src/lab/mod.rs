@@ -23,7 +23,7 @@ pub use self::overlays::apply_tool_overlays;
 pub use self::schema::{
     ActiveProbeSnapshot, BearingLimitPreset, CameraField, Control, ControlKind, ControlValue, HostState, LabSnapshot,
     LiveCamera, MapPopup, PitchLimitPreset, PlaceItem, ProbeListItem, ProbeMeta, QueryHit, SegmentOption, SegmentStyle,
-    TapEvent, ToolState, popup_from_hits,
+    TapEvent, ToolState, fit_bounds_update, popup_from_hits,
 };
 
 /// Host-level side effects emitted by [`Lab`] methods.
