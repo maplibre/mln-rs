@@ -156,11 +156,12 @@ impl TestRenderer {
         let Some(frame) = self.renderer.update(gpu, parameters) else {
             return (false, self.events.take());
         };
-        let image = self.target.begin_frame(gpu).expect("the frame's image");
+        let mut image = self.target.begin_frame(gpu).expect("the frame's image");
         if self.window_attachments
             && let Some(depth_stencil) = image.depth_stencil
         {
             gpu.pair_attachments(image.color, depth_stencil);
+            image.depth_attachable_to_any_color = false;
         }
         let drawn = self.renderer.render(gpu, &image, frame);
         let handoff = self.target.end_frame(gpu);

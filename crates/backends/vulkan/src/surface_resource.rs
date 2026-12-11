@@ -586,6 +586,7 @@ impl SurfaceResource {
             color,
             depth_stencil: state.depth_stencil,
             keeps_depth: false,
+            depth_attachable_to_any_color: true,
             targets,
         })
     }

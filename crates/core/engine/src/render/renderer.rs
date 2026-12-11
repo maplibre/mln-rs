@@ -637,8 +637,7 @@ impl Encoder {
                 .saturating_sub(((frustum_offset.top + frustum_offset.bottom) * pixel_ratio) as u32),
         };
 
-        let composites_with_frame_depth =
-            image.depth_stencil.is_some_and(|texture| gpu.attaches_with_any_color(texture));
+        let composites_with_frame_depth = image.depth_stencil.is_some() && image.depth_attachable_to_any_color;
         let mut parameters = PaintParameters::new(
             &mut self.context,
             &mut self.clip_masks,

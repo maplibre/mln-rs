@@ -37,8 +37,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mln_engine::camera::{
-    AnimationOptions, BearingLimit, BoundOptions, CameraFitArea, CameraFitOptions, CameraFitUpdate, CameraOptions,
-    CameraUpdate, CameraUpdateMode, GesturePhase, GlobePanMode, LogicalExtent, PitchLimit,
+    AnimationOptions, BearingLimit, BoundOptions, CameraFitArea, CameraOptions, CameraUpdate, CameraUpdateMode,
+    GesturePhase, GlobePanMode, LogicalExtent, PitchLimit,
 };
 use mln_engine::frame_pacer::{FramePacer, RefreshWaiter};
 use mln_engine::geo::ScreenCoordinate;
@@ -533,17 +533,7 @@ impl View {
     }
 
     fn live_camera(&self) -> LiveCamera {
-        let camera = CameraOptions::from(self.map().camera());
-        let center = camera.center.unwrap_or_default();
-        LiveCamera {
-            latitude: center.latitude(),
-            longitude: center.longitude(),
-            zoom: camera.zoom.unwrap_or_default(),
-            pitch: camera.pitch.unwrap_or_default(),
-            bearing: camera.bearing.unwrap_or_default(),
-            roll: camera.roll.unwrap_or_default(),
-            fov: camera.fov.unwrap_or(36.87),
-        }
+        LiveCamera::from_camera(&CameraOptions::from(self.map().camera()))
     }
 
     fn run_lab_effects(&mut self, effects: Vec<LabEffect>) {
@@ -571,13 +561,7 @@ impl View {
                     self.map_mut().update_camera(&update);
                 }
                 LabEffect::FitBounds { bounds, padding, mode, duration_ms } => {
-                    let animation = duration_ms
-                        .map_or_else(AnimationOptions::default, |ms| AnimationOptions::new(Duration::from_millis(ms)));
-                    let update = CameraFitUpdate {
-                        mode,
-                        fit: CameraFitOptions { margin: padding, ..CameraFitOptions::default() },
-                        animation,
-                    };
+                    let update = mln_example_common::lab::fit_bounds_update(padding, mode, duration_ms);
                     log_failure(self.map_mut().fit_camera(&CameraFitArea::Bounds(bounds), &update));
                 }
                 LabEffect::SetProjection(spec) => {

@@ -1248,8 +1248,9 @@ impl Map {
         self.add_source(source)
     }
 
-    /// Removes the source `id` from the style and gives it back, unless a
-    /// layer uses it, which logs a warning.
+    /// Removes the source `id` from the style, clears its feature state, and
+    /// gives the removed source back, unless a layer uses it, which logs a
+    /// warning.
     pub fn remove_source(&mut self, id: &str) -> Option<Source> {
         if self.style.layers().any(|layer| layer.source_id() == id) {
             tracing::warn!(target: log_target::GENERAL, source_id = %id, "Source is in use, cannot remove");
@@ -1257,6 +1258,7 @@ impl Map {
         }
         let source = self.style.source(id)?.clone();
         self.edit_style(|style| style.apply(Edit::RemoveSource(id.to_owned()))).ok()?;
+        self.remove_source_feature_state(id);
         Some(source)
     }
 
@@ -1345,7 +1347,6 @@ impl Map {
             return Err(Error::invalid_state(format!("source \"{source_id}\" is used by layer \"{}\"", layer.id())));
         }
         self.remove_source(source_id);
-        self.remove_source_feature_state(source_id);
         Ok(())
     }
 

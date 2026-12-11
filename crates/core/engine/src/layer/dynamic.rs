@@ -1565,17 +1565,13 @@ impl DynamicHosted {
         let mut cx =
             DynamicPrepareCx { base, values, tiles: map, picked, res, frame: &frame, images, targets, paint_resources };
         instance.prepare(&mut cx, tiles, draws);
-        let paint_params = parameters.own_paint_params();
-        if occluders.is_empty() {
-            let clip_tiles = tiles.iter().map(|tile| tile.draw_id().to_unwrapped());
-            draws.finish(gpu, parameters.context, paint_params.as_ref(), clip_tiles);
-        } else {
-            let mut clip_tiles: SmallVec<[UnwrappedTileID; 64]> =
-                tiles.iter().map(|tile| tile.draw_id().to_unwrapped()).chain(occluders.iter().copied()).collect();
-            clip_tiles.sort_unstable();
-            clip_tiles.dedup();
-            draws.finish(gpu, parameters.context, paint_params.as_ref(), clip_tiles);
-        }
+        crate::layer::render_layer::finish_layer_draws(
+            draws,
+            gpu,
+            parameters,
+            tiles.iter().map(|tile| tile.draw_id().to_unwrapped()),
+            occluders,
+        );
     }
 
     fn lend_commands(
@@ -1584,20 +1580,7 @@ impl DynamicHosted {
         parameters: &mut PaintParameters<'_>,
         at: LendAt,
     ) {
-        let Some(transform) = parameters.lent_transform else { return };
-        let frame = parameters.frame();
-        let layer_depth = match at {
-            LendAt::BeforePasses => None,
-            LendAt::Pass if parameters.pass_target().is_some() => Some(f64::from(parameters.layer_depth())),
-            LendAt::Pass => return,
-        };
-        let after_gpu = parameters.context.after_gpu().handle();
-        let lent = gpu.lend(&mut |raw| {
-            instance.lend(at, Lent { raw, frame: &frame, transform: &transform, layer_depth, after_gpu });
-        });
-        if let Err(error) = lent {
-            parameters.context.fail(format!("Lending a dynamic layer the frame's commands failed: {error}"));
-        }
+        crate::layer::render_layer::lend_layer_commands(gpu, parameters, at, |lent| instance.lend(at, lent));
     }
 }
 

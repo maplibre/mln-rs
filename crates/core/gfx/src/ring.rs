@@ -235,6 +235,7 @@ impl Imports {
             color: *self.color.get(slot)?,
             depth_stencil: self.own_depth.or_else(|| self.depth.get(slot).copied()),
             keeps_depth: self.own_depth.is_none(),
+            depth_attachable_to_any_color: true,
             targets: self.targets,
         })
     }

@@ -20,7 +20,6 @@ mod custom_layer;
 mod device;
 pub mod exported_target;
 mod gpu;
-mod pages;
 mod readback;
 mod renderer_backend;
 mod shaders;
