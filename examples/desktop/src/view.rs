@@ -37,8 +37,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mln_engine::camera::{
-    AnimationOptions, BoundOptions, CameraFitArea, CameraFitOptions, CameraFitUpdate, CameraOptions, CameraUpdate,
-    CameraUpdateMode, GesturePhase, LogicalExtent, ViewportOptions,
+    AnimationOptions, BearingLimit, BoundOptions, CameraFitArea, CameraFitOptions, CameraFitUpdate, CameraOptions,
+    CameraUpdate, CameraUpdateMode, GesturePhase, GlobePanMode, LogicalExtent, PitchLimit,
 };
 use mln_engine::frame_pacer::{FramePacer, RefreshWaiter};
 use mln_engine::geo::ScreenCoordinate;
@@ -53,7 +53,8 @@ use mln_engine::target::{DemandMode, Device, FrameDisposition};
 use mln_engine::{Context, ContextOptions, Map, MapOptions, RenderMode};
 use mln_example_common::catalog::{self, ProjectionOverride, StyleEntry, StyleSource};
 use mln_example_common::lab::{
-    Lab, LabEffect, LabSnapshot, LiveCamera, QueryHit, TapEvent, gesture_options_for_follow,
+    BearingLimitPreset, Lab, LabEffect, LabSnapshot, LiveCamera, PitchLimitPreset, QueryHit, TapEvent,
+    gesture_options_for_follow,
 };
 use mln_example_common::style::add_terrain;
 use mln_example_common::{IS_OPEN_NOW_EXPRESSION, PluginHandles};
@@ -176,7 +177,10 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
     let mut map = context.create_map(options).map_err(|e| e.message)?;
     let wake_inbox = Arc::clone(&inbox);
     map.set_waker(Some(Arc::new(move || wake_inbox.wake())));
-    log_failure(map.set_bounds(&BoundOptions { max_pitch: Some(settings.max_pitch), ..Default::default() }));
+    log_failure(map.set_bounds(&BoundOptions {
+        max_pitch: Some(PitchLimit::default_with_max(settings.max_pitch)),
+        ..Default::default()
+    }));
     let style = match args.style.clone().or_else(|| std::env::var("MLN_STYLE_URL").ok()) {
         Some(spec) => catalog::style_for(&spec),
         None => catalog::default_style(),
@@ -202,8 +206,8 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
             _ => camera,
         }
     };
+    log_failure(map.set_bounds(&free_bearing_options(settings.free_bearing)));
     map.update_camera(&CameraUpdate { camera, ..Default::default() });
-    map.set_viewport_options(&free_bearing_options(settings.free_bearing));
 
     let paint = SharedPaint::default();
     let (kind, device) = match args.backend {
@@ -227,7 +231,10 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
 
     let initial_probe = args.probe.clone();
     let mut lab = Lab::new();
-    lab.set_free_bearing(settings.free_bearing);
+    if settings.free_bearing {
+        lab.set_bearing_limit(BearingLimitPreset::Free);
+        lab.set_globe_trackball(true);
+    }
     let mut controls = Controls::default();
     if initial_probe.is_some() {
         controls.open_lab();
@@ -252,6 +259,7 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
         style_loaded: false,
         idle: false,
         gestures: GestureRecognizer::new(map),
+        max_pitch: settings.max_pitch,
         gestures_animating: false,
         gestures_deadline: None,
         center_anchored_zoom: false,
@@ -400,6 +408,7 @@ struct View {
     /// The map has become idle since the view opened.
     idle: bool,
     gestures: GestureRecognizer<Map>,
+    max_pitch: f64,
     /// The recognizer eases a scroll, and wants frames.
     gestures_animating: bool,
     /// When the recognizer next needs a tick, outside the frames it asks for.
@@ -580,9 +589,43 @@ impl View {
                     let projection = self.projection;
                     log_edit_failure(projection.apply(self.map_mut()));
                 }
-                LabEffect::SetFreeBearing(on) => {
-                    self.map_mut().set_viewport_options(&free_bearing_options(on));
-                    self.lab.set_free_bearing(on);
+                LabEffect::SetPitchLimit(preset) => {
+                    let max_pitch = match preset {
+                        PitchLimitPreset::Dynamic => PitchLimit::default_with_max(self.max_pitch),
+                        PitchLimitPreset::Fixed => PitchLimit::Fixed(self.max_pitch),
+                        PitchLimitPreset::Flat => PitchLimit::Fixed(0.0),
+                    };
+                    log_failure(self.map_mut().set_bounds(&BoundOptions {
+                        max_pitch: Some(max_pitch),
+                        animation: Some(AnimationOptions::new(Duration::from_millis(400))),
+                        ..Default::default()
+                    }));
+                    self.lab.set_pitch_limit(preset);
+                }
+                LabEffect::SetBearingLimit(preset) => {
+                    let bearing = match preset {
+                        BearingLimitPreset::Auto => BearingLimit::DEFAULT,
+                        BearingLimitPreset::Free => BearingLimit::Free,
+                        BearingLimitPreset::Locked => BearingLimit::Locked { bearing: 0.0 },
+                    };
+                    log_failure(self.map_mut().set_bounds(&BoundOptions {
+                        bearing: Some(bearing),
+                        animation: Some(AnimationOptions::new(Duration::from_millis(400))),
+                        ..Default::default()
+                    }));
+                    self.lab.set_bearing_limit(preset);
+                }
+                LabEffect::SetGlobeTrackball(trackball) => {
+                    let mut bounds = BoundOptions {
+                        globe_pan_mode: Some(if trackball { GlobePanMode::Trackball } else { GlobePanMode::Turntable }),
+                        ..Default::default()
+                    };
+                    if trackball {
+                        bounds.bearing = Some(BearingLimit::Free);
+                        self.lab.set_bearing_limit(BearingLimitPreset::Free);
+                    }
+                    log_failure(self.map_mut().set_bounds(&bounds));
+                    self.lab.set_globe_trackball(trackball);
                 }
                 LabEffect::SetCenterAnchoredZoom(on) => {
                     self.center_anchored_zoom = on;
@@ -1437,8 +1480,11 @@ fn zoom_step(levels: f64) -> Input {
     }
 }
 
-/// The viewport options that set whether drags and zooms on the globe turn
-/// the bearing, and nothing else.
-fn free_bearing_options(free_bearing: bool) -> ViewportOptions {
-    ViewportOptions { globe_free_bearing: Some(free_bearing), ..Default::default() }
+/// The bound options that toggle trackball globe panning and free bearing.
+fn free_bearing_options(free_bearing: bool) -> BoundOptions {
+    BoundOptions {
+        globe_pan_mode: Some(if free_bearing { GlobePanMode::Trackball } else { GlobePanMode::Turntable }),
+        bearing: Some(if free_bearing { BearingLimit::Free } else { BearingLimit::DEFAULT }),
+        ..Default::default()
+    }
 }

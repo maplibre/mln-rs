@@ -92,6 +92,7 @@ impl DynamicEvaluator for HostValueExpr {
 
 fn view_with_pitch(pitch_deg: f64) -> crate::camera::View {
     let mut transform = Transform::new(ConstrainMode::HeightOnly);
+    transform.set_limits(crate::camera::CameraLimits::fixed()).unwrap();
     transform.resize(Size::new(256, 256)).unwrap();
     transform.jump_to(&CameraOptions { zoom: Some(5.0), pitch: Some(pitch_deg), ..CameraOptions::default() });
     transform.view().clone()

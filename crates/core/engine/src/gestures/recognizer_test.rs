@@ -820,9 +820,12 @@ fn notches_on_the_globe_zoom_out_to_the_floor_at_the_center_latitude() {
 #[test]
 fn notches_zoom_out_to_the_floor_screen_bounds_set() {
     let mut rig = Rig::new();
-    rig.input.camera.set_constrain_mode(ConstrainMode::Screen);
     let bounds = LatLngBounds::hull(LatLng::new(52.3, 4.8).unwrap(), LatLng::new(52.4, 5.0).unwrap());
-    let limits = CameraLimits { bounds: Some(bounds), ..*rig.input.camera.state().limits() };
+    let limits = CameraLimits {
+        bounds: Some(bounds),
+        constrain_mode: ConstrainMode::Screen,
+        ..*rig.input.camera.state().limits()
+    };
     rig.input.camera.set_limits(limits).unwrap();
     rig.input.camera.jump_to(&CameraOptions {
         center: Some(LatLng::new(52.35, 4.9).unwrap()),
@@ -3292,7 +3295,7 @@ fn confirm_tap_ignores_stale_paired_or_already_confirmed_taps() {
 fn box_zoom_in_sky_at_extreme_tilt_does_not_move_camera() {
     let mut rig = Rig::new();
     let mut limits = *rig.input.camera().transform.state().limits();
-    limits.max_pitch = mln_style::math::deg2rad(85.0);
+    limits.max_pitch = crate::camera::PitchLimit::Fixed(mln_style::math::deg2rad(85.0));
     rig.input.camera_mut().transform.set_limits(limits).unwrap();
     rig.input.camera_mut().transform.jump_to(&CameraOptions { pitch: Some(85.0), ..Default::default() });
     let before = rig.input.camera().camera();

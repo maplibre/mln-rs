@@ -267,8 +267,11 @@ fn bounds_keep_the_center_inside() {
     let bounds = LatLngBounds::hull(ll(40.0, -10.0), ll(70.0, 40.0));
     for mode in [ConstrainMode::HeightOnly, ConstrainMode::WidthAndHeight, ConstrainMode::Screen] {
         let mut transform = globe(ll(56.0, 11.0), 4.0, 0.0, 0.0);
-        transform.set_constrain_mode(mode);
-        limit(&mut transform, |limits| limits.bounds = Some(bounds)).unwrap();
+        limit(&mut transform, |limits| {
+            limits.constrain_mode = mode;
+            limits.bounds = Some(bounds);
+        })
+        .unwrap();
         assert_abs_diff_eq!(56.0, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-9);
         assert_abs_diff_eq!(11.0, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-9);
         for outside in [ll(56.0, -65.0), ll(80.0, 11.0), ll(56.0, 50.0), ll(30.0, 11.0)] {
@@ -522,6 +525,7 @@ fn camera_for_bounds_fits_the_globe() {
     assert_abs_diff_eq!(34.717_077_774_070_77, fit.center.unwrap().latitude(), epsilon = 1e-9);
     assert_abs_diff_eq!(2.398_525_327_285_389, fit.zoom.unwrap(), epsilon = 1e-7);
 
+    transform.set_limits(CameraLimits::fixed()).unwrap();
     transform.jump_to(&CameraOptions { bearing: Some(45.0), ..Default::default() });
     fit = crate::camera::fit::camera_for_lat_lngs(
         &corners,
@@ -680,7 +684,7 @@ fn globe_max_pitch_scale_factor() {
         View { center: ll(0.0, 0.0), zoom: 1.0, pitch: 60.0, factor: 2.366_025_403_784_242_5 },
         View { center: ll(20.0, 30.0), zoom: 2.0, pitch: 50.0, factor: 1.659_065_925_812_257_8 },
     ] {
-        let mut transform = sized(512, 512);
+        let mut transform = fixed_sized(512, 512);
         transform.set_projection(ViewProjection::vertical_perspective());
         transform.jump_to(&CameraOptions {
             center: Some(view.center),

@@ -20,7 +20,6 @@ use crate::camera::camera_pose::CameraPose;
 use crate::camera::camera_projection::CameraProjection;
 use crate::camera::constants::{DEFAULT_FOV, MAX_ZOOM, MIN_ZOOM};
 use crate::camera::map_view::{Camera, LogicalExtent, MapView, ViewProjection, Viewport};
-use crate::camera::mode::ConstrainMode;
 use crate::camera::projection::{ProjectionData, mercator_tile_matrix};
 use crate::camera::tile_coordinate::TileCoordinate;
 use crate::camera::vertical_perspective_projection::VerticalPerspectiveProjection;
@@ -82,15 +81,9 @@ pub(crate) struct ViewParams {
     pub(crate) size: Size,
     pub(crate) frustum_offset: EdgeInsets,
     pub(crate) north_orientation: NorthOrientation,
-    /// The constrain mode of the map the view comes from, which
-    /// [`View::map_view`] reports.
-    pub(crate) constrain_mode: ConstrainMode,
     /// Whether the center of the map the view comes from stands on its
     /// terrain, which [`View::map_view`] reports.
     pub(crate) center_clamped_to_ground: bool,
-    /// Whether drags and zooms on the globe of the map the view comes from
-    /// turn the bearing, which [`View::map_view`] reports.
-    pub(crate) globe_free_bearing: bool,
     /// How the camera projects the 3D scene onto the screen.
     pub(crate) camera_projection: CameraProjection,
     /// What the view draws in: the resolved map projection at the camera's zoom.
@@ -121,14 +114,12 @@ pub(crate) struct ViewParams {
 }
 
 impl ViewParams {
-    pub(crate) fn new(constrain_mode: ConstrainMode) -> Self {
+    pub(crate) fn new() -> Self {
         ViewParams {
             size: Size::default(),
             frustum_offset: EdgeInsets::default(),
             north_orientation: NorthOrientation::Upwards,
-            constrain_mode,
             center_clamped_to_ground: true,
-            globe_free_bearing: false,
             camera_projection: CameraProjection::Perspective,
             projection: ViewProjection::mercator(),
             padding: EdgeInsets::default(),
@@ -198,7 +189,7 @@ impl PartialEq for View {
 
 impl Default for View {
     fn default() -> Self {
-        View::new(ViewParams::new(ConstrainMode::HeightOnly))
+        View::new(ViewParams::new())
     }
 }
 
@@ -410,13 +401,6 @@ impl View {
     #[must_use]
     pub(crate) fn center_clamped_to_ground(&self) -> bool {
         self.params.center_clamped_to_ground
-    }
-
-    /// Whether drags and zooms on the globe turn the bearing
-    /// ([`Viewport::globe_free_bearing`]).
-    #[must_use]
-    pub(crate) fn globe_free_bearing(&self) -> bool {
-        self.params.globe_free_bearing
     }
 
     /// The center's offset from the middle of the view that the padding
@@ -687,9 +671,7 @@ impl View {
             extent: LogicalExtent { size: self.params.size, scale_factor },
             viewport: Viewport {
                 north_orientation: self.params.north_orientation,
-                constrain_mode: self.params.constrain_mode,
                 center_clamped_to_ground: self.params.center_clamped_to_ground,
-                globe_free_bearing: self.params.globe_free_bearing,
                 frustum_offset: self.params.frustum_offset,
                 camera_projection: self.params.camera_projection,
             },

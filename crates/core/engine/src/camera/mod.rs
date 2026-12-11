@@ -23,7 +23,7 @@ pub use camera::{
     AnimationOptions, CameraDelta, CameraError, CameraFitOptions, CameraOptions, CameraUpdate, CameraUpdateMode,
     CameraVelocity, GesturePhase, TransitionEnd, TransitionOutcome,
 };
-pub use camera_limits::{CameraLimits, MAX_FIELD_OF_VIEW, MIN_FIELD_OF_VIEW};
+pub use camera_limits::{BearingLimit, CameraLimits, MAX_FIELD_OF_VIEW, MIN_FIELD_OF_VIEW, PitchLimit};
 pub use camera_momentum::{
     AnchoredMomentum, CameraMomentum, InvalidMomentum, MomentumDecay, MomentumDecayModel, MomentumEasing,
     MomentumGlide, MomentumSnap,
@@ -34,7 +34,7 @@ pub use frame_transform::{ClipDepthRange, FrameTransform};
 #[cfg(test)]
 pub(crate) use ground::GroundHit;
 pub use map_view::{Camera, LogicalExtent, MapView, ViewProjection, Viewport};
-pub use mode::ConstrainMode;
+pub use mode::{ConstrainMode, GlobePanMode};
 pub(crate) use options::fit_camera_on;
 pub use options::{CameraFitArea, CameraFitUpdate, TileOptions, ViewportOptions, camera_for};
 #[doc(hidden)]

@@ -480,7 +480,12 @@ impl Transform {
                 }
                 _ => self.step_pan(ScreenCoordinate::new(total.x * fraction, total.y * fraction)),
             };
-            if !moved {
+            if moved {
+                // Panning toward the equator on the globe can lower apparent
+                // zoom when `max_zoom` caps compensation; enforce dynamic
+                // limits immediately before any bearing momentum step.
+                self.clamp_momentum_limits();
+            } else {
                 momentum.pan.moving = false;
             }
         }
@@ -625,7 +630,7 @@ impl Transform {
     fn glide_turn(&self, anchor: Option<ScreenCoordinate>, total: &ScreenCoordinate) -> Option<GlideTurn> {
         let view = self.view();
         let length = total.x.hypot(total.y);
-        if !self.globe_on_screen() || !view.globe_free_bearing() || length.is_nan() || length <= 0.0 {
+        if !self.globe_on_screen() || !self.is_globe_trackball() || length.is_nan() || length <= 0.0 {
             return None;
         }
         let height = anchor.map_or(view.center_altitude(), |anchor| self.anchor_height(&anchor, &anchor));
@@ -671,7 +676,7 @@ impl Transform {
         let grab = ScreenCoordinate::new(view_center.x, f64::from(size.height) - view_center.y);
         let pan_delta = ScreenCoordinate::new(step.x, -step.y);
         let height = view.center_altitude();
-        let (center, bearing) = if self.state.view().globe_free_bearing() {
+        let (center, bearing) = if self.is_globe_trackball() {
             let drag = VerticalPerspectiveProjection::drag_camera(view, &grab, &pan_delta, height);
             (drag.center, Some(drag.bearing))
         } else {
@@ -713,7 +718,7 @@ impl Transform {
             // apply_transitions.
             Some((point, lat_lng, height)) if self.globe_on_screen() && self.state.view().zoom() != before => {
                 let zoom_delta = self.state.view().zoom() - before;
-                let free_bearing = self.state.view().globe_free_bearing();
+                let free_bearing = self.is_globe_trackball();
                 VerticalPerspectiveProjection::zoom_around_point(
                     &mut self.state,
                     &point,
@@ -725,10 +730,40 @@ impl Transform {
             }
             _ => self.hold_momentum_anchor(anchor),
         }
+        self.clamp_momentum_limits();
         self.state.view().zoom() != before
     }
 
+    fn clamp_momentum_limits(&mut self) {
+        if let Some(projection_for_zoom) = &self.projection_for_zoom {
+            let next = projection_for_zoom(self.state.view().zoom());
+            if next != self.state.view().params().projection {
+                // Use `set_projection` so globe exit or world changes
+                // reconstrain the geographic center, while preserving bearing
+                // for the smooth interactive return ease below.
+                let angle = self.state.view().angle();
+                self.state.set_projection(next);
+                if matches!(self.state.limits().bearing, crate::camera::BearingLimit::LockedBelow { .. })
+                    && !self.bearing_locked
+                {
+                    self.state.set_angle(angle);
+                }
+            }
+        }
+        let max_pitch = self.state.max_pitch_now();
+        if self.state.view().pitch() > max_pitch {
+            self.state.set_pitch(max_pitch);
+        }
+        // Latch lock state now (without mutating `self.transitions` during
+        // `advance_momentum`); `update_transitions` starts any return ease
+        // once all momentum states have been written back.
+        self.latch_bearing_lock();
+    }
+
     fn step_bearing(&mut self, bearing: f64, anchor: Option<ScreenCoordinate>) {
+        if self.bearing_locked {
+            return;
+        }
         let anchor = self.momentum_anchor(anchor, MOMENTUM_BEARING);
         self.state.set_angle(mln_style::math::wrap(
             self.state.view().angle() - mln_style::math::deg2rad(bearing),
@@ -736,6 +771,7 @@ impl Transform {
             PI,
         ));
         self.hold_momentum_anchor(anchor);
+        self.clamp_momentum_limits();
     }
 
     fn step_pitch(&mut self, pitch: f64, anchor: Option<ScreenCoordinate>) -> bool {
@@ -744,12 +780,13 @@ impl Transform {
         self.state.set_pitch(mln_style::math::clamp_f64(
             before + mln_style::math::deg2rad(pitch),
             self.state.limits().min_pitch,
-            self.state.limits().max_pitch,
+            self.state.max_pitch_now(),
         ));
         if self.state.view().pitch() == before {
             return false;
         }
         self.hold_momentum_anchor(anchor);
-        true
+        self.clamp_momentum_limits();
+        self.state.view().pitch() != before
     }
 }

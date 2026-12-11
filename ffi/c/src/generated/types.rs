@@ -1485,23 +1485,108 @@ pub struct mln_camera_fit_area {
     pub kind: mln_camera_fit_area_kind,
     pub data: mln_camera_fit_area_data,
 }
+/** Holds the camera's bearing fixed while panning and zooming, stopping at
+ the poles.*/
+pub const MLN_GLOBE_PAN_MODE_TURNTABLE: mln_globe_pan_mode = 0;
+/** Turns the planet freely in 3D like a trackball, turning the bearing with
+ the planet and crossing the poles when the bearing limit allows free
+ bearing at the current zoom.*/
+pub const MLN_GLOBE_PAN_MODE_TRACKBALL: mln_globe_pan_mode = 1;
+/// How pan, fling, and anchored zoom gestures move the camera on a globe.
+pub type mln_globe_pan_mode = u32;
+/// Keeps one ceiling at every zoom level.
+pub const MLN_PITCH_LIMIT_KIND_FIXED: mln_pitch_limit_kind = 0;
+/** Holds `low_pitch` at `low_zoom` and below, `high_pitch` at `high_zoom` and
+ above, and interpolates between them along `curve`.*/
+pub const MLN_PITCH_LIMIT_KIND_CURVE: mln_pitch_limit_kind = 1;
+/// How a map's maximum pitch varies with zoom.
+pub type mln_pitch_limit_kind = u32;
+/// Parameters of a zoom-curved pitch ceiling.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_pitch_limit_curve {
+    pub low_zoom: f64,
+    pub high_zoom: f64,
+    /// The pitch ceiling at `low_zoom` and below, in degrees.
+    pub low_pitch: f64,
+    /// The pitch ceiling at `high_zoom` and above, in degrees.
+    pub high_pitch: f64,
+    /// Cubic Bézier curve from (0, 0) to (1, 1) over zoom progress.
+    pub curve: mln_unit_bezier,
+}
+/// Parameters of each kind of pitch limit.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_pitch_limit_data {
+    /// The pitch ceiling at every zoom level, in degrees.
+    pub fixed: f64,
+    pub curve: mln_pitch_limit_curve,
+}
+/** Maximum pitch ceiling for a map's camera.
+
+ A zeroed value is a fixed ceiling of 0 degrees.*/
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_pitch_limit {
+    pub kind: mln_pitch_limit_kind,
+    pub data: mln_pitch_limit_data,
+}
+/// Bearing is unconstrained at every zoom level.
+pub const MLN_BEARING_LIMIT_KIND_FREE: mln_bearing_limit_kind = 0;
+/// Bearing is locked to one angle at every zoom level.
+pub const MLN_BEARING_LIMIT_KIND_LOCKED: mln_bearing_limit_kind = 1;
+/// Bearing is free at high zoom and locked below `min_zoom`.
+pub const MLN_BEARING_LIMIT_KIND_LOCKED_BELOW: mln_bearing_limit_kind = 2;
+/// How a map constrains camera bearing.
+pub type mln_bearing_limit_kind = u32;
+/// Parameters of a zoom-gated bearing lock.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_bearing_limit_locked_below {
+    /// Apparent zoom below which bearing locks to `bearing`.
+    pub min_zoom: f64,
+    /// The locked bearing, in degrees clockwise from north.
+    pub bearing: f64,
+}
+/// Parameters of each kind of bearing limit.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_bearing_limit_data {
+    /// The locked bearing, in degrees clockwise from north.
+    pub locked: f64,
+    pub locked_below: mln_bearing_limit_locked_below,
+}
+/** Bearing constraint for a map's camera.
+
+ A zeroed value is unconstrained.*/
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_bearing_limit {
+    pub kind: mln_bearing_limit_kind,
+    pub data: mln_bearing_limit_data,
+}
 /** All the limits on a map's camera.
 
  Its members mean the same as those of mln_map_options.*/
 #[repr(C)]
-#[derive(Debug, Copy, Clone)]
+#[derive(Copy, Clone)]
 pub struct mln_camera_bounds {
     /** The area that the camera's center stays within. When `unbounded` is true,
  it covers the whole world.*/
     pub bounds: mln_lat_lng_bounds,
     /// Whether no area limits the camera's center.
     pub unbounded: bool,
+    pub constrain_mode: mln_constrain_mode,
     pub min_zoom: f64,
     pub max_zoom: f64,
     /// The lowest pitch, in degrees.
     pub min_pitch: f64,
-    /// The highest pitch, in degrees.
-    pub max_pitch: f64,
+    /// The highest pitch ceiling, fixed or curved with zoom.
+    pub max_pitch: mln_pitch_limit,
+    /// Bearing constraint.
+    pub bearing: mln_bearing_limit,
+    /// How pan, fling, and anchored zoom move the camera on a globe.
+    pub globe_pan_mode: mln_globe_pan_mode,
 }
 /// The area that an offline region covers.
 #[repr(C)]
@@ -1630,10 +1715,8 @@ pub struct mln_camera_projection {
 #[derive(Copy, Clone)]
 pub struct mln_map_viewport {
     pub north_orientation: mln_north_orientation,
-    pub constrain_mode: mln_constrain_mode,
     pub frustum_offset: mln_edge_insets,
     pub center_clamped_to_ground: bool,
-    pub globe_free_bearing: bool,
     pub camera_projection: mln_camera_projection,
 }
 /** A style's evaluated map projection at one zoom: `from` turning into `to`,
@@ -1764,7 +1847,7 @@ pub const MLN_MAP_OPTION_NORTH_ORIENTATION: mln_map_option_field = 1;
 pub const MLN_MAP_OPTION_CONSTRAIN_MODE: mln_map_option_field = 2;
 pub const MLN_MAP_OPTION_FRUSTUM_OFFSET: mln_map_option_field = 4;
 pub const MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND: mln_map_option_field = 8;
-pub const MLN_MAP_OPTION_GLOBE_FREE_BEARING: mln_map_option_field = 16;
+pub const MLN_MAP_OPTION_GLOBE_PAN_MODE: mln_map_option_field = 16;
 pub const MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA: mln_map_option_field = 32;
 pub const MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE: mln_map_option_field = 64;
 pub const MLN_MAP_OPTION_LOD_ZOOM_SHIFT: mln_map_option_field = 128;
@@ -1796,6 +1879,12 @@ pub const MLN_MAP_OPTION_TRANSITION_EASING: mln_map_option_field = 65536;
 /** Removes the area that limits the camera's center. It can't be combined
  with MLN_MAP_OPTION_BOUNDS.*/
 pub const MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS: mln_map_option_field = 131072;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_BEARING_LIMIT: mln_map_option_field = 262144;
+/** Removes the area that limits the camera's center. It can't be combined
+ with MLN_MAP_OPTION_BOUNDS.*/
+pub const MLN_MAP_OPTION_BOUNDS_ANIMATION: mln_map_option_field = 524288;
 /// The fields that mln_map_options sets.
 pub type mln_map_option_field = u32;
 /// A set of mln_map_option_field bits.
@@ -1820,10 +1909,8 @@ pub struct mln_map_options {
     /** Whether the camera's center stands on the terrain, in place of the center
  altitude it's given, the style's included. On by default.*/
     pub center_clamped_to_ground: bool,
-    /** Whether drags and zooms on a globe turn the bearing to keep the planet's
- orientation, which lets a drag carry the camera over a pole. Off by
- default.*/
-    pub globe_free_bearing: bool,
+    /// How pan, fling, and anchored zoom gestures move the camera on a globe.
+    pub globe_pan_mode: mln_globe_pan_mode,
     /** How many zoom levels lower the map also loads tiles for, so it can show a
  coarse map while the current tiles load. 0 loads only the current tiles.*/
     pub prefetch_zoom_delta: u32,
@@ -1851,8 +1938,8 @@ pub struct mln_map_options {
     pub max_zoom: f64,
     /// The lowest pitch, in degrees.
     pub min_pitch: f64,
-    /// The highest pitch, in degrees.
-    pub max_pitch: f64,
+    /// The highest pitch ceiling, fixed or curved with zoom.
+    pub max_pitch: mln_pitch_limit,
     /// How the camera projects the 3D scene onto the screen.
     pub camera_projection: mln_camera_projection,
     /// The events that the map reports.
@@ -1864,6 +1951,11 @@ pub struct mln_map_options {
     pub transition_easing: mln_unit_bezier,
     /// Whether symbols fade in and out as the map places them. On by default.
     pub enable_placement_transitions: bool,
+    /// Bearing constraint.
+    pub bearing_limit: mln_bearing_limit,
+    /** Optional animation used when moving the camera inside newly tightened
+ limits.*/
+    pub bounds_animation: mln_animation_options,
 }
 /** How a map runs its style's transitions.
 

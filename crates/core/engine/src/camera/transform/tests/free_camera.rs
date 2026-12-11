@@ -75,7 +75,7 @@ fn a_height_out_of_range_lands_on_the_zoom_limits() {
 #[test]
 fn an_orientation_sets_the_angles() {
     let mut transform = sized(100, 100);
-    limit(&mut transform, |limits| limits.max_pitch = PI).unwrap();
+    limit(&mut transform, |limits| limits.max_pitch = crate::camera::PitchLimit::Fixed(PI)).unwrap();
     // Far enough in that the world's edges don't move the center.
     transform.jump_to(&CameraOptions { center: Some(ll(10.0, 20.0)), zoom: Some(10.0), ..Default::default() });
     let position = transform.view().free_camera_options().position.unwrap();
@@ -117,7 +117,7 @@ fn an_orientation_sets_the_angles() {
 #[test]
 fn a_degenerate_orientation_is_kept_or_reset() {
     let mut transform = sized(100, 100);
-    limit(&mut transform, |limits| limits.max_pitch = PI).unwrap();
+    limit(&mut transform, |limits| limits.max_pitch = crate::camera::PitchLimit::Fixed(PI)).unwrap();
     let set = |transform: &mut Transform, orientation: DQuat| {
         transform.set_free_camera_options(&FreeCameraOptions { orientation: Some(orientation), position: None });
         transform.view().free_camera_options().orientation.unwrap()
@@ -133,8 +133,8 @@ fn a_degenerate_orientation_is_kept_or_reset() {
 /// the edge of the world it may show, with the orientation it asked for.
 #[test]
 fn a_camera_off_the_map_is_pulled_back_to_its_edge() {
-    let mut transform = sized(100, 100);
-    transform.set_constrain_mode(ConstrainMode::WidthAndHeight);
+    let mut transform = fixed_sized(100, 100);
+    limit(&mut transform, |limits| limits.constrain_mode = ConstrainMode::WidthAndHeight).unwrap();
     transform.jump_to(&CameraOptions { zoom: Some(8.56), ..Default::default() });
     transform.set_free_camera_options(&FreeCameraOptions {
         position: Some(dvec3(-100.0, -10000.0, 1000.0)),

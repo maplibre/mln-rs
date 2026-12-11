@@ -12,7 +12,6 @@ use crate::camera::camera::CameraOptions;
 use crate::camera::camera_limits::{CameraLimits, MAX_FIELD_OF_VIEW, MIN_FIELD_OF_VIEW};
 use crate::camera::camera_projection::CameraProjection;
 use crate::camera::constants;
-use crate::camera::mode::ConstrainMode;
 use crate::camera::transform_state::TransformState;
 use crate::camera::view::{ViewParams, center_offset, zoom_scale};
 use crate::geo::{EdgeInsets, NorthOrientation};
@@ -94,11 +93,10 @@ impl LogicalExtent {
     }
 }
 
-/// How a map orients, constrains, and projects its view onto the screen.
+/// How a map orients and projects its view onto the screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Viewport {
     pub north_orientation: NorthOrientation,
-    pub constrain_mode: ConstrainMode,
     /// Insets that move the vanishing point off the center of the map.
     pub frustum_offset: EdgeInsets,
     /// Whether the center stands on the terrain, at its height under the
@@ -110,11 +108,6 @@ pub struct Viewport {
     /// terrain, a command's eye stays above the ground either way. Without
     /// terrain it changes nothing. On by default.
     pub center_clamped_to_ground: bool,
-    /// Whether drags and zooms around a point on the globe turn the bearing,
-    /// so the planet keeps its orientation, and a drag can carry the camera
-    /// over a pole. Off by default: they keep the bearing, as they do on
-    /// Mercator. It changes nothing while the map draws Mercator.
-    pub globe_free_bearing: bool,
     /// How the camera projects the 3D scene onto the screen.
     pub camera_projection: CameraProjection,
 }
@@ -123,10 +116,8 @@ impl Default for Viewport {
     fn default() -> Self {
         Viewport {
             north_orientation: NorthOrientation::default(),
-            constrain_mode: ConstrainMode::default(),
             frustum_offset: EdgeInsets::default(),
             center_clamped_to_ground: true,
-            globe_free_bearing: false,
             camera_projection: CameraProjection::default(),
         }
     }
@@ -329,9 +320,7 @@ impl MapView {
             size: self.extent.size,
             frustum_offset: viewport.frustum_offset,
             north_orientation: viewport.north_orientation,
-            constrain_mode: viewport.constrain_mode,
             center_clamped_to_ground: viewport.center_clamped_to_ground,
-            globe_free_bearing: viewport.globe_free_bearing,
             camera_projection: viewport.camera_projection,
             projection,
             padding: camera.padding,

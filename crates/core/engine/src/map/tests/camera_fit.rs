@@ -90,6 +90,12 @@ fn a_fit_with_padding_gives_the_camera_that_padding() {
 fn a_fit_sets_the_bearing_and_pitch_it_fits_at() {
     let run_loop = Queue::<()>::new();
     let mut map = map(&run_loop);
+    map.set_bounds(&BoundOptions {
+        max_pitch: Some(crate::camera::PitchLimit::Fixed(60.0)),
+        bearing: Some(crate::camera::BearingLimit::Free),
+        ..Default::default()
+    })
+    .unwrap();
     map.jump_to(&CameraOptions { bearing: Some(30.0), pitch: Some(10.0), ..Default::default() });
 
     let camera = map.camera_for_lat_lng_bounds(&route(), &CameraFitOptions::default()).unwrap();
@@ -129,7 +135,12 @@ fn a_fit_takes_the_pitch_within_the_maps_limits() {
     let run_loop = Queue::<()>::new();
     let mut map = map(&run_loop);
     for ((min, max), asked, limit) in [((0.0, 0.0), 45.0, 0.0), ((20.0, 60.0), 0.0, 20.0)] {
-        map.set_bounds(&BoundOptions { min_pitch: Some(min), max_pitch: Some(max), ..Default::default() }).unwrap();
+        map.set_bounds(&BoundOptions {
+            min_pitch: Some(min),
+            max_pitch: Some(crate::camera::PitchLimit::Fixed(max)),
+            ..Default::default()
+        })
+        .unwrap();
         let fit = |pitch| CameraFitOptions { pitch: Some(pitch), ..CameraFitOptions::default() };
         let camera = map.camera_for_lat_lng_bounds(&route(), &fit(asked)).unwrap();
         assert_eq!(camera.pitch, Some(limit));
@@ -180,7 +191,12 @@ fn the_globe_gives_the_area_a_camera_shows() {
 
     let run_loop = Queue::<()>::new();
     let mut map = map(&run_loop);
-    map.set_bounds(&BoundOptions { max_pitch: Some(85.0), ..Default::default() }).unwrap();
+    map.set_bounds(&BoundOptions {
+        max_pitch: Some(crate::camera::PitchLimit::Fixed(85.0)),
+        bearing: Some(crate::camera::BearingLimit::Free),
+        ..Default::default()
+    })
+    .unwrap();
     map.load_style_json(r#"{"version":8,"projection":{"type":"vertical-perspective"},"sources":{},"layers":[]}"#);
     map.process_events();
     for [lng, lat, zoom, bearing, pitch, west, south, east, north] in cases {
@@ -208,7 +224,12 @@ fn camera_for_box_handles_extreme_tilt_sky_and_globe() {
     let run_loop = Queue::<()>::new();
     let mut map = map(&run_loop);
     map.resize(LogicalExtent { size: Size::new(800, 600), scale_factor: 1.0 }).unwrap();
-    map.set_bounds(&BoundOptions { max_pitch: Some(85.0), ..Default::default() }).unwrap();
+    map.set_bounds(&BoundOptions {
+        max_pitch: Some(crate::camera::PitchLimit::Fixed(85.0)),
+        bearing: Some(crate::camera::BearingLimit::Free),
+        ..Default::default()
+    })
+    .unwrap();
     map.jump_to(&CameraOptions {
         center: Some(ll(35.0, 139.0)),
         zoom: Some(12.0),
@@ -395,4 +416,121 @@ fn camera_for_box_handles_extreme_tilt_sky_and_globe() {
         .camera_for_box(ScreenCoordinate::new(390.0, 290.0), ScreenCoordinate::new(410.0, 310.0))
         .unwrap();
     assert!(z24_zoom > 24.5, "z24_zoom={z24_zoom}");
+}
+
+/// Fitting a wide area clamps pitch and bearing to the dynamic limits at the
+/// fitted zoom, and still frames the entire area under the clamped orientation.
+#[test]
+fn camera_fit_clamps_pitch_and_bearing_at_fitted_zoom() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(&run_loop);
+    let continent = LatLngBounds::hull(ll(25.0, -125.0), ll(50.0, -65.0));
+    let options = CameraFitOptions { bearing: Some(45.0), pitch: Some(55.0), ..CameraFitOptions::default() };
+    let camera = map.camera_for_lat_lng_bounds(&continent, &options).unwrap();
+    let zoom = camera.zoom.unwrap();
+    assert!(zoom < 5.5, "continental fit should land at low zoom, got {zoom}");
+    assert_abs_diff_eq!(camera.bearing.unwrap(), 0.0, epsilon = 1e-9);
+    assert!(
+        camera.pitch.unwrap() <= crate::camera::PitchLimit::DEFAULT.at(zoom) + 1e-6,
+        "pitch {:?} exceeded ceiling at z={zoom}",
+        camera.pitch
+    );
+    assert_framed(&mut map, &camera, &continent, &EdgeInsets::default());
+
+    // A pitched north-south segment whose flattening lowers the fitted zoom
+    // still returns a pitch legal at the returned zoom, is a fixed point of
+    // fitting at its returned orientation, and isn't clamped further on jump.
+    let north_south = LatLngBounds::hull(ll(37.0, -122.0), ll(39.0, -122.0));
+    let ns_fit = map
+        .camera_for_lat_lng_bounds(&north_south, &CameraFitOptions { pitch: Some(58.0), ..CameraFitOptions::default() })
+        .unwrap();
+    let ns_zoom = ns_fit.zoom.unwrap();
+    assert!(
+        ns_fit.pitch.unwrap() <= crate::camera::PitchLimit::DEFAULT.at(ns_zoom) + 1e-6,
+        "pitch {:?} exceeded ceiling at z={ns_zoom}",
+        ns_fit.pitch
+    );
+    let refit = map
+        .camera_for_lat_lng_bounds(
+            &north_south,
+            &CameraFitOptions { pitch: ns_fit.pitch, bearing: ns_fit.bearing, ..CameraFitOptions::default() },
+        )
+        .unwrap();
+    assert_abs_diff_eq!(refit.zoom.unwrap(), ns_zoom, epsilon = 1e-6);
+    assert_abs_diff_eq!(refit.center.unwrap().latitude(), ns_fit.center.unwrap().latitude(), epsilon = 1e-6);
+    map.jump_to(&ns_fit);
+    let landed = map.snapshot().view.camera;
+    assert_abs_diff_eq!(landed.pitch, ns_fit.pitch.unwrap(), epsilon = 1e-6);
+    assert_abs_diff_eq!(landed.zoom, ns_zoom, epsilon = 1e-6);
+
+    // A steep curve where flattening a pitched north-south segment lowers the
+    // fitted zoom all the way into the flat band: the returned camera must
+    // refit at the clamped orientation so the segment projects inside the view.
+    map.set_bounds(&BoundOptions {
+        max_pitch: Some(crate::camera::PitchLimit::Curve {
+            low_zoom: 7.2,
+            high_zoom: 8.5,
+            low_pitch: 0.0,
+            high_pitch: 60.0,
+            curve: mln_style::expression::CubicBezierInterpolator::EASE_IN_OUT,
+        }),
+        ..Default::default()
+    })
+    .unwrap();
+    let steep_fit = map
+        .camera_for_lat_lng_bounds(&north_south, &CameraFitOptions { pitch: Some(58.0), ..CameraFitOptions::default() })
+        .unwrap();
+    assert_abs_diff_eq!(steep_fit.pitch.unwrap(), 0.0, epsilon = 1e-6);
+    assert_framed(&mut map, &steep_fit, &north_south, &EdgeInsets::default());
+    let landed = map.snapshot().view.camera;
+    assert_abs_diff_eq!(landed.pitch, steep_fit.pitch.unwrap(), epsilon = 1e-6);
+    assert_abs_diff_eq!(landed.zoom, steep_fit.zoom.unwrap(), epsilon = 1e-6);
+
+    // On the globe at a zoom where nonzero pitch is legal, a pitched north-
+    // south fit solves containment at the returned nonzero pitch so every
+    // corner projects inside the viewport after `jump_to`.
+    map.set_bounds(&BoundOptions { max_pitch: Some(crate::camera::PitchLimit::DEFAULT), ..Default::default() })
+        .unwrap();
+    map.load_style_json(r#"{"version":8,"projection":{"type":"vertical-perspective"},"sources":{},"layers":[]}"#);
+    map.process_events();
+    let globe_pitched = map
+        .camera_for_lat_lng_bounds(&north_south, &CameraFitOptions { pitch: Some(58.0), ..CameraFitOptions::default() })
+        .unwrap();
+    let globe_pitch = globe_pitched.pitch.unwrap();
+    assert!(globe_pitch > 1.0, "expected nonzero clamped pitch on tight globe fit, got {globe_pitch}");
+    map.jump_to(&globe_pitched);
+    let landed = map.snapshot().view.camera;
+    assert_abs_diff_eq!(landed.pitch, globe_pitch, epsilon = 1e-6);
+    assert_abs_diff_eq!(landed.zoom, globe_pitched.zoom.unwrap(), epsilon = 1e-6);
+    for corner in [north_south.northwest(), north_south.southwest()] {
+        let px = map.pixel_for_lat_lng(&corner);
+        assert!(
+            (-1e-3..=512.0 + 1e-3).contains(&px.x) && (-1e-3..=512.0 + 1e-3).contains(&px.y),
+            "globe pitched corner {corner:?} projected outside viewport: {px:?}"
+        );
+    }
+
+    // On the globe, a wide pitched north-south fit flattens and locks bearing,
+    // and projects inside the viewport after `jump_to`.
+    let wide_ns = LatLngBounds::hull(ll(0.0, -122.0), ll(60.0, -122.0));
+    let globe_ns = map
+        .camera_for_lat_lng_bounds(
+            &wide_ns,
+            &CameraFitOptions { bearing: Some(45.0), pitch: Some(58.0), ..CameraFitOptions::default() },
+        )
+        .unwrap();
+    assert_abs_diff_eq!(globe_ns.bearing.unwrap(), 0.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(globe_ns.pitch.unwrap(), 0.0, epsilon = 1e-6);
+    map.jump_to(&globe_ns);
+    let landed = map.snapshot().view.camera;
+    assert_abs_diff_eq!(landed.bearing, globe_ns.bearing.unwrap(), epsilon = 1e-6);
+    assert_abs_diff_eq!(landed.pitch, globe_ns.pitch.unwrap(), epsilon = 1e-6);
+    assert_abs_diff_eq!(landed.zoom, globe_ns.zoom.unwrap(), epsilon = 1e-6);
+    for corner in [wide_ns.northwest(), wide_ns.southwest()] {
+        let px = map.pixel_for_lat_lng(&corner);
+        assert!(
+            (-1e-3..=512.0 + 1e-3).contains(&px.x) && (-1e-3..=512.0 + 1e-3).contains(&px.y),
+            "globe corner {corner:?} projected outside viewport: {px:?}"
+        );
+    }
 }

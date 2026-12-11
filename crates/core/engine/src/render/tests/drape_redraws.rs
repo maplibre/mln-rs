@@ -536,6 +536,7 @@ fn a_rotation_draws_again_only_the_stacks_that_draw_by_the_bearing() {
     ];
     for (layers, expected) in cases {
         let (mut map, drapes) = settled(Tiles::default());
+        map.transform.set_limits(crate::camera::CameraLimits::fixed()).unwrap();
         for &(layer, before) in layers {
             map.add_layer(layer, before);
         }

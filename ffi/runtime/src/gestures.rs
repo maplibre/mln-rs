@@ -48,6 +48,7 @@ impl GestureCamera for Map {
         let bounds = snapshot.bounds;
         let limits = mln_engine::camera::CameraLimits {
             bounds: bounds.bounds,
+            constrain_mode: bounds.constrain_mode,
             min_zoom: bounds.min_zoom,
             max_zoom: bounds.max_zoom,
             ..*state.limits()

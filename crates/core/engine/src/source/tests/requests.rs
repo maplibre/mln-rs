@@ -27,6 +27,7 @@ use crate::tile_store::store::{StoreEvent, TileStore};
 #[test]
 fn tile_out_of_view_keeps_loading() {
     let mut test = SourceTest::new();
+    test.transform.set_limits(crate::camera::CameraLimits::fixed()).unwrap();
     test.transform.resize(Size::new(1024, 128)).unwrap();
     let file_source = Arc::new(PendingTileSource::default());
     let (requested, cancelled) = (Arc::clone(&file_source.requested), Arc::clone(&file_source.cancelled));

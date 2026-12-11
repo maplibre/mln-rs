@@ -8,7 +8,7 @@ use mln_style::geometry::for_each_point;
 
 use crate::camera::{
     AnimationOptions, CameraCommandId, CameraFitOptions, CameraOptions, CameraProjection, CameraUpdate,
-    CameraUpdateMode, ConstrainMode, NorthOrientation,
+    CameraUpdateMode, NorthOrientation,
 };
 use crate::geo::EdgeInsets;
 
@@ -32,17 +32,14 @@ pub struct CameraFitUpdate {
     pub animation: AnimationOptions,
 }
 
-/// How the map orients and constrains its view. A setting that is `None`
+/// How the map orients and projects its view. A setting that is `None`
 /// keeps its value.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ViewportOptions {
     pub north_orientation: Option<NorthOrientation>,
-    pub constrain_mode: Option<ConstrainMode>,
     pub frustum_offset: Option<EdgeInsets>,
     /// As [`Viewport::center_clamped_to_ground`](crate::camera::Viewport::center_clamped_to_ground).
     pub center_clamped_to_ground: Option<bool>,
-    /// As [`Viewport::globe_free_bearing`](crate::camera::Viewport::globe_free_bearing).
-    pub globe_free_bearing: Option<bool>,
     /// As [`Viewport::camera_projection`](crate::camera::Viewport::camera_projection).
     pub camera_projection: Option<CameraProjection>,
 }
@@ -120,10 +117,8 @@ pub(crate) fn fit_camera_on(
 pub fn set_viewport(map: &mut crate::map::Map, options: &ViewportOptions) {
     let mut viewport = map.snapshot().view.viewport;
     viewport.north_orientation = options.north_orientation.unwrap_or(viewport.north_orientation);
-    viewport.constrain_mode = options.constrain_mode.unwrap_or(viewport.constrain_mode);
     viewport.frustum_offset = options.frustum_offset.unwrap_or(viewport.frustum_offset);
     viewport.center_clamped_to_ground = options.center_clamped_to_ground.unwrap_or(viewport.center_clamped_to_ground);
-    viewport.globe_free_bearing = options.globe_free_bearing.unwrap_or(viewport.globe_free_bearing);
     viewport.camera_projection = options.camera_projection.unwrap_or(viewport.camera_projection);
     map.set_viewport(&viewport);
 }

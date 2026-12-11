@@ -168,7 +168,7 @@ fn numbers_out_of_range_do_not_panic() {
             let _ = s.set_limits(CameraLimits { min_pitch: v, ..*s.limits() });
         }),
         ("max pitch", |s, v| {
-            let _ = s.set_limits(CameraLimits { max_pitch: v, ..*s.limits() });
+            let _ = s.set_limits(CameraLimits { max_pitch: crate::camera::PitchLimit::Fixed(v), ..*s.limits() });
         }),
         ("center altitude", |s, v| s.set_center_altitude(v)),
         ("zoom", |s, v| s.set_lat_lng_zoom(&LatLng::new(10.0, 10.0).unwrap(), v)),
@@ -241,10 +241,10 @@ fn limits_apply_as_a_whole() {
     assert!(state.set_limits(crossed_past_the_range).is_err());
     assert_eq!(raised, *state.limits());
     // Out of the range any map allows, they are clamped to it.
-    let wide = CameraLimits { min_zoom: -3.0, max_pitch: 4.0, ..*state.limits() };
+    let wide = CameraLimits { min_zoom: -3.0, max_pitch: crate::camera::PitchLimit::Fixed(4.0), ..*state.limits() };
     state.set_limits(wide).unwrap();
     assert_eq!(0.0, state.limits().min_zoom);
-    assert_eq!(crate::camera::constants::PITCH_MAX, state.limits().max_pitch);
+    assert_eq!(crate::camera::PitchLimit::Fixed(crate::camera::constants::PITCH_MAX), state.limits().max_pitch);
 }
 
 #[test]
@@ -252,7 +252,8 @@ fn a_maximum_zoom_below_the_least_zoom_the_view_allows_changes_nothing() {
     // The world fills a 768 pixel high view at zoom log2(768 / 512).
     let mut state = pitched(0.0);
     state.set_size(Size::new(512, 768));
-    let limits = *state.limits();
+    let limits = CameraLimits { constrain_mode: crate::camera::ConstrainMode::HeightOnly, ..*state.limits() };
+    state.set_limits(limits).unwrap();
     assert!(state.set_limits(CameraLimits { max_zoom: 0.0, ..limits }).is_err());
     assert_eq!(limits, *state.limits());
     let least_zoom = 1.5f64.log2();
@@ -267,7 +268,14 @@ fn equal_zoom_limits_just_below_the_least_zoom_the_view_allows_apply() {
     let mut state = pitched(0.0);
     state.set_size(Size::new(512, 1024));
     let zoom = 0.999_999_999_9;
-    state.set_limits(CameraLimits { min_zoom: zoom, max_zoom: zoom, ..*state.limits() }).unwrap();
+    state
+        .set_limits(CameraLimits {
+            constrain_mode: crate::camera::ConstrainMode::HeightOnly,
+            min_zoom: zoom,
+            max_zoom: zoom,
+            ..*state.limits()
+        })
+        .unwrap();
 }
 
 /// A 301 by 200 view of the Alps, level or with pitch, roll, padding and a
@@ -937,7 +945,12 @@ fn raising_the_eye_keeps_its_place_and_the_center() {
     use mln_style::geo::WrapMode;
 
     let mut state = pitched(70.0);
-    state.set_limits(CameraLimits { max_pitch: crate::camera::constants::PITCH_MAX, ..*state.limits() }).unwrap();
+    state
+        .set_limits(CameraLimits {
+            max_pitch: crate::camera::PitchLimit::Fixed(crate::camera::constants::PITCH_MAX),
+            ..*state.limits()
+        })
+        .unwrap();
     state.set_angle(0.5);
     state.set_roll(0.1);
     state.set_center_altitude(1000.0);
@@ -976,7 +989,12 @@ fn raising_the_eye_keeps_its_place_and_the_center() {
 #[test]
 fn an_eye_raised_level_with_the_center_looks_level() {
     let mut state = pitched(95.0);
-    state.set_limits(CameraLimits { max_pitch: crate::camera::constants::PITCH_MAX, ..*state.limits() }).unwrap();
+    state
+        .set_limits(CameraLimits {
+            max_pitch: crate::camera::PitchLimit::Fixed(crate::camera::constants::PITCH_MAX),
+            ..*state.limits()
+        })
+        .unwrap();
     state.set_pitch(mln_style::math::deg2rad(95.0));
     let eye = state.view().eye_position();
     assert!(eye.z < 0.0, "{eye}");
@@ -1090,7 +1108,12 @@ fn on_globe(pitch: f64, bearing: f64, center_altitude: f64) -> TransformState {
     }
     .to_state()
     .unwrap();
-    state.set_limits(CameraLimits { max_pitch: crate::camera::constants::PITCH_MAX, ..*state.limits() }).unwrap();
+    state
+        .set_limits(CameraLimits {
+            max_pitch: crate::camera::PitchLimit::Fixed(crate::camera::constants::PITCH_MAX),
+            ..*state.limits()
+        })
+        .unwrap();
     assert!(state.view().is_globe());
     state
 }

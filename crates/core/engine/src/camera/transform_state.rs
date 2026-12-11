@@ -72,8 +72,8 @@ impl TransformState {
     #[must_use]
     pub(crate) fn new(constrain_mode: ConstrainMode) -> Self {
         TransformState {
-            view: View::new(ViewParams::new(constrain_mode)),
-            limits: CameraLimits::default(),
+            view: View::new(ViewParams::new()),
+            limits: CameraLimits { constrain_mode, ..CameraLimits::default() },
             center_world_box: WorldBox::FULL,
         }
     }
@@ -110,30 +110,62 @@ impl TransformState {
     // MARK: - Projection
 
     /// Sets what the view draws in: a built-in projection, as the style
-    /// evaluates it at the zoom, or a registered projection. The center keeps
-    /// its location, as far as the new projection's constraints allow.
+    /// evaluates it at the zoom, or a registered projection. The center and
+    /// orientation keep their values as far as the new projection's limits
+    /// allow.
     pub fn set_projection(&mut self, projection: ViewProjection) {
         if projection == self.view.params().projection {
             return;
         }
         let previous_transition = self.view.projection_transition();
+        let world_changed = projection.world() != self.view.world();
         // The center to keep through a change of world, found in the old one.
-        let center = (projection.world() != self.view.world()).then(|| self.view.center(WrapMode::Unwrapped));
+        let center = self.view.center(WrapMode::Unwrapped);
         let zoom = self.view.zoom();
         self.update(|p| p.projection = projection);
-        if let Some(center) = center {
+        if world_changed {
             self.center_world_box = center_world_box(self.view.world(), self.limits.bounds.as_ref());
-            self.set_lat_lng_zoom(&center, zoom);
+        }
+        // The globe allows lower zooms, latitudes past Mercator's, a center on
+        // another world copy, and higher apparent zoom away from the equator,
+        // so Mercator's positional and orientation limits apply again on exit.
+        let leaves_globe = self.view.projection_transition() == 0.0 && previous_transition > 0.0;
+        if self.view.size().is_empty() {
             return;
         }
-        // The globe allows lower zooms,
-        // latitudes past Mercator's and a center on another world copy, so
-        // Mercator's limits and its wrapped center apply again.
-        let leaves_globe = self.view.projection_transition() == 0.0 && previous_transition > 0.0;
-        if leaves_globe && !self.view.size().is_empty() {
+        if world_changed {
+            self.set_lat_lng_zoom(&center, zoom);
+        } else if leaves_globe {
             let wrap_mode = if self.limits.bounds.is_none() { WrapMode::Wrapped } else { WrapMode::Unwrapped };
             let center = self.view.center(wrap_mode);
             self.set_lat_lng_zoom(&center, zoom);
+        }
+        if world_changed || leaves_globe {
+            let landed = self.view.center(WrapMode::Unwrapped);
+            let landed_zoom = self.view.zoom();
+            let globe = self.view.is_globe();
+            let pitch = mln_style::math::clamp_f64(
+                self.view.pitch(),
+                self.limits.min_pitch,
+                self.max_pitch_at(landed_zoom, landed.latitude(), globe),
+            );
+            self.set_pitch(pitch);
+            if let Some(locked) = self.locked_angle_at(landed_zoom, landed.latitude(), globe) {
+                self.set_angle(locked);
+            }
+        }
+    }
+
+    /// Updates the projection field right before a camera placement rebuilds
+    /// the pose, without eagerly re-clamping the previous pose first.
+    pub(crate) fn set_projection_raw(&mut self, projection: ViewProjection) {
+        if projection == self.view.params().projection {
+            return;
+        }
+        let world_changed = projection.world() != self.view.world();
+        self.update(|p| p.projection = projection);
+        if world_changed {
+            self.center_world_box = center_world_box(self.view.world(), self.limits.bounds.as_ref());
         }
     }
 
@@ -143,8 +175,8 @@ impl TransformState {
         let position = camera.position;
         let DVec3 { x: dx, y: dy, z: dz } = camera.forward();
 
-        let (new_roll, mut new_pitch, new_bearing) = camera.orientation_angles();
-        new_pitch = mln_style::math::clamp_f64(new_pitch, self.limits.min_pitch, self.limits.max_pitch);
+        let (new_roll, mut new_pitch, mut new_bearing) = camera.orientation_angles();
+        new_pitch = mln_style::math::clamp_f64(new_pitch, self.limits.min_pitch, self.limits.max_pitch.max());
 
         // The zoom from the camera's altitude, and how far along its line of
         // sight the ground is.
@@ -167,9 +199,21 @@ impl TransformState {
         let zoom = f64::min(zoom, self.limits.max_zoom);
         self.set_lat_lng_zoom(&center, zoom);
 
+        let landed_center = self.view.center(WrapMode::Unwrapped);
+        let landed_zoom = self.view.zoom();
+        let globe = self.view.is_globe();
+        new_pitch = mln_style::math::clamp_f64(
+            new_pitch,
+            self.limits.min_pitch,
+            self.max_pitch_at(landed_zoom, landed_center.latitude(), globe),
+        );
+        if let Some(locked) = self.locked_angle_at(landed_zoom, landed_center.latitude(), globe) {
+            new_bearing = locked;
+        }
+
         // The meters of the center, where the limits put it.
         let world_z = position.z + dz * travel;
-        let alt_m = world_z * self.view.world().height_meters_per_world_unit(&self.view.center(WrapMode::Unwrapped));
+        let alt_m = world_z * self.view.world().height_meters_per_world_unit(&landed_center);
         self.set_center_altitude(alt_m);
         self.set_angle(new_bearing);
         self.set_pitch(new_pitch);
@@ -247,19 +291,11 @@ impl TransformState {
 
     #[must_use]
     pub(crate) fn constrain_mode(&self) -> ConstrainMode {
-        self.view.params().constrain_mode
-    }
-
-    pub(crate) fn set_constrain_mode(&mut self, mode: ConstrainMode) {
-        self.update(|p| p.constrain_mode = mode);
+        self.limits.constrain_mode
     }
 
     pub(crate) fn set_center_clamped_to_ground(&mut self, clamped: bool) {
         self.update(|p| p.center_clamped_to_ground = clamped);
-    }
-
-    pub(crate) fn set_globe_free_bearing(&mut self, free_bearing: bool) {
-        self.update(|p| p.globe_free_bearing = free_bearing);
     }
 
     #[cfg(test)]
@@ -321,10 +357,121 @@ impl TransformState {
 
     // MARK: - Limits
 
+    /// The zoom against which dynamic pitch and bearing limits are evaluated:
+    /// equator-normalized zoom on the globe, and the camera zoom on flat and
+    /// registered projections.
+    #[must_use]
+    pub(crate) fn apparent_zoom_for(zoom: f64, latitude: f64, globe: bool) -> f64 {
+        if globe { zoom + VerticalPerspectiveProjection::zoom_adjustment(latitude, 0.0) } else { zoom }
+    }
+
+    /// The camera's current apparent zoom.
+    #[must_use]
+    pub(crate) fn apparent_zoom(&self) -> f64 {
+        Self::apparent_zoom_for(
+            self.view.zoom(),
+            self.view.center(WrapMode::Unwrapped).latitude(),
+            self.view.is_globe(),
+        )
+    }
+
+    /// Resting maximum pitch (in radians) at `(zoom, latitude, globe)`.
+    #[must_use]
+    pub(crate) fn max_pitch_at(&self, zoom: f64, latitude: f64, globe: bool) -> f64 {
+        self.limits.max_pitch_at(Self::apparent_zoom_for(zoom, latitude, globe))
+    }
+
+    /// Resting maximum pitch (in radians) at the camera's current state.
+    #[must_use]
+    pub(crate) fn max_pitch_now(&self) -> f64 {
+        self.limits.max_pitch_at(self.apparent_zoom())
+    }
+
+    /// Locked bearing in degrees at `(zoom, latitude, globe)`, or `None` when
+    /// bearing is unconstrained there.
+    #[must_use]
+    pub(crate) fn locked_bearing_at(&self, zoom: f64, latitude: f64, globe: bool) -> Option<f64> {
+        self.limits.bearing.locked_bearing_at(Self::apparent_zoom_for(zoom, latitude, globe))
+    }
+
+    /// Locked bearing as a transform angle (`-bearing` in radians) at
+    /// `(zoom, latitude, globe)`, or `None` when bearing is unconstrained.
+    #[must_use]
+    pub(crate) fn locked_angle_at(&self, zoom: f64, latitude: f64, globe: bool) -> Option<f64> {
+        self.limits.bearing.locked_angle_at(Self::apparent_zoom_for(zoom, latitude, globe))
+    }
+
+    /// Whether the bearing limit locks the bearing at the camera's current
+    /// apparent zoom.
+    #[must_use]
+    pub(crate) fn is_bearing_locked_now(&self) -> bool {
+        self.limits.bearing.locked_bearing_at(self.apparent_zoom()).is_some()
+    }
+
     /// The limits the camera moves within.
     #[must_use]
     pub fn limits(&self) -> &CameraLimits {
         &self.limits
+    }
+
+    /// Validates and stores `limits` without moving the camera. Callers that
+    /// jump or animate the camera inside newly tightened limits use this so
+    /// the move runs once.
+    pub(crate) fn set_limits_deferred(&mut self, limits: CameraLimits) -> Result<(bool, bool), Error> {
+        let limits = limits.validated()?;
+        // The view can't zoom out past the zoom at which the world fills it
+        // under the new constrain mode.
+        let least_scale = self
+            .constrain_with_mode(limits.constrain_mode, zoom_scale(limits.min_zoom), self.view.x(), self.view.y())
+            .0;
+        if zoom_scale(limits.max_zoom) < least_scale {
+            return Err(Error::invalid_argument("the maximum zoom must be at least the least zoom the view allows"));
+        }
+        let bounds_changed = limits.bounds != self.limits.bounds;
+        let constrain_changed = limits.constrain_mode != self.limits.constrain_mode;
+        self.limits = limits;
+        if bounds_changed {
+            self.center_world_box = center_world_box(self.view.world(), self.limits.bounds.as_ref());
+            self.update(|_| ());
+        }
+        Ok((bounds_changed, constrain_changed))
+    }
+
+    /// Clamps pitch (and, when `enforce_bearing` is true, bearing) against the
+    /// limits at the current landed pose.
+    pub(crate) fn clamp_orientation_now(&mut self, enforce_bearing: bool) {
+        let clamped_pitch = mln_style::math::clamp_f64(self.view.pitch(), self.limits.min_pitch, self.max_pitch_now());
+        if (clamped_pitch - self.view.pitch()).abs() > 1e-12 {
+            self.set_pitch(clamped_pitch);
+        }
+        if enforce_bearing
+            && let Some(locked) = self.locked_angle_at(
+                self.view.zoom(),
+                self.view.center(WrapMode::Unwrapped).latitude(),
+                self.view.is_globe(),
+            )
+            && mln_style::math::wrap(self.view.angle() - locked, -std::f64::consts::PI, std::f64::consts::PI).abs()
+                > 1e-12
+        {
+            self.set_angle(locked);
+        }
+    }
+
+    /// Clamps the camera's current pose strictly inside `self.limits` using
+    /// the same positional, zoom, pitch, and bearing constraints as placement.
+    /// Returns whether the view changed.
+    pub(crate) fn clamp_to_limits(&mut self) -> bool {
+        let before = self.view.params().clone();
+        let mut center = self.view.center(WrapMode::Unwrapped);
+        let mut zoom = self.view.zoom();
+        let mut camera = CameraOptions { center: Some(center), ..CameraOptions::default() };
+        self.constrain_camera_and_zoom_to_bounds(&mut camera, &mut zoom);
+        if let Some(bounded) = camera.center {
+            center = bounded;
+        }
+        self.set_lat_lng_zoom(&center, zoom);
+        self.clamp_orientation_now(true);
+        *self.view.params() != before
     }
 
     /// Sets the limits the camera moves within, clamped to what any map
@@ -332,20 +479,14 @@ impl TransformState {
     /// new bounds. `Err`, changing nothing, for limits that leave the camera
     /// nowhere to go.
     pub fn set_limits(&mut self, limits: CameraLimits) -> Result<(), Error> {
-        let limits = limits.validated()?;
-        // The view can't zoom out past the zoom at which the world fills it.
-        let least_scale = self.constrain(zoom_scale(limits.min_zoom), self.view.x(), self.view.y()).0;
-        if zoom_scale(limits.max_zoom) < least_scale {
-            return Err(Error::invalid_argument("the maximum zoom must be at least the least zoom the view allows"));
-        }
-        let bounds_changed = limits.bounds != self.limits.bounds;
-        self.limits = limits;
+        let (bounds_changed, constrain_changed) = self.set_limits_deferred(limits)?;
         if bounds_changed {
-            self.center_world_box = center_world_box(self.view.world(), self.limits.bounds.as_ref());
             let lat_lng = self.view.center(WrapMode::Unwrapped);
             let zoom = self.view.zoom();
             self.set_lat_lng_zoom(&lat_lng, zoom);
             self.update(|_| ());
+        } else if constrain_changed {
+            self.constrain_position(self.view.scale());
         }
         Ok(())
     }
@@ -440,8 +581,18 @@ impl TransformState {
     /// The `(scale, x, y)` nearest the given ones that the constrain mode
     /// allows.
     #[must_use]
-    pub(crate) fn constrain(&self, mut scale: f64, mut x: f64, mut y: f64) -> (f64, f64, f64) {
-        let constrain_mode = self.constrain_mode();
+    pub(crate) fn constrain(&self, scale: f64, x: f64, y: f64) -> (f64, f64, f64) {
+        self.constrain_with_mode(self.constrain_mode(), scale, x, y)
+    }
+
+    #[must_use]
+    fn constrain_with_mode(
+        &self,
+        constrain_mode: ConstrainMode,
+        mut scale: f64,
+        mut x: f64,
+        mut y: f64,
+    ) -> (f64, f64, f64) {
         if constrain_mode == ConstrainMode::None || constrain_mode == ConstrainMode::Screen {
             return (scale, x, y);
         }
@@ -846,6 +997,31 @@ impl TransformState {
     /// matrices after each property.
     pub(crate) fn place_camera(&mut self, placement: CameraPlacement) {
         let position = placement.lat_lng_zoom.and_then(|(lat_lng, zoom)| self.lat_lng_zoom_params(&lat_lng, zoom));
+        self.apply_camera_placement(placement, position);
+    }
+
+    /// Applies `placement` clamped only to physical engine bounds (preserving
+    /// the latitude-adjusted globe zoom floor), for intermediate frames of an
+    /// animated limit tightening (`BoundOptions::animation`).
+    pub(crate) fn place_camera_settling(&mut self, placement: CameraPlacement) {
+        let position = placement.lat_lng_zoom.and_then(|(lat_lng, zoom)| {
+            if !zoom.is_finite() {
+                return None;
+            }
+            let min_zoom = if self.view.is_globe() {
+                crate::camera::constants::MIN_ZOOM
+                    + VerticalPerspectiveProjection::zoom_adjustment(0.0, lat_lng.latitude())
+            } else {
+                crate::camera::constants::MIN_ZOOM
+            };
+            let scale = zoom_scale(mln_style::math::clamp_f64(zoom, min_zoom, crate::camera::constants::MAX_ZOOM));
+            let (x, y) = center_offset(self.view.world(), &lat_lng, scale)?;
+            Some((scale, x, y))
+        });
+        self.apply_camera_placement(placement, position);
+    }
+
+    fn apply_camera_placement(&mut self, placement: CameraPlacement, position: Option<(f64, f64, f64)>) {
         self.update(|p| {
             if let Some(padding) = placement.padding {
                 p.padding = padding;
@@ -915,12 +1091,26 @@ impl TransformState {
         if raised == 0.0 {
             return false;
         }
-        let pitch = mln_style::math::clamp_f64(across.atan2(up), self.limits.min_pitch, self.limits.max_pitch);
         let zoom = view.zoom() + (distance / raised).log2();
         let center = view.center(WrapMode::Unwrapped);
+        let raw_pitch = across.atan2(up);
         let before = view.params().clone();
-        self.set_pitch(pitch);
         self.set_lat_lng_zoom(&center, zoom);
+        let landed = self.view.center(WrapMode::Unwrapped);
+        let landed_zoom = self.view.zoom();
+        let globe = self.view.is_globe();
+        let pitch = mln_style::math::clamp_f64(
+            raw_pitch,
+            self.limits.min_pitch,
+            self.max_pitch_at(landed_zoom, landed.latitude(), globe),
+        );
+        self.set_pitch(pitch);
+        if let Some(locked) = self.locked_angle_at(landed_zoom, landed.latitude(), globe)
+            && mln_style::math::wrap(self.view.angle() - locked, -std::f64::consts::PI, std::f64::consts::PI).abs()
+                > 1e-6
+        {
+            self.set_angle(locked);
+        }
         *self.view.params() != before
     }
 
@@ -968,7 +1158,15 @@ impl TransformState {
             || (landed.latitude() - center.latitude()).abs() > 1e-9
             || (landed.longitude() - center.longitude()).abs() > 1e-9
             || on_screen.center != Some(landed)
-            || screen_zoom != moved.view.zoom();
+            || screen_zoom != moved.view.zoom()
+            || moved.view.pitch() > moved.max_pitch_now() + 1e-9
+            || moved.locked_angle_at(moved.view.zoom(), landed.latitude(), moved.view.is_globe()).is_some_and(
+                |locked| {
+                    mln_style::math::wrap(moved.view.angle() - locked, -std::f64::consts::PI, std::f64::consts::PI)
+                        .abs()
+                        > 1e-6
+                },
+            );
         if refused {
             return false;
         }

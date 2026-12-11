@@ -566,6 +566,7 @@ fn the_dem_zoom_stays_within_the_dem_zoom_levels() {
 #[test]
 fn ranges_come_from_the_loaded_dem_tiles() {
     let mut load = TerrainLoad::new((0, 14), 2.0);
+    load.transform.set_limits(crate::camera::CameraLimits::fixed()).unwrap();
     load.transform.resize(Size::new(512, 512)).unwrap();
     load.transform.jump_to(&CameraOptions { zoom: Some(14.0), pitch: Some(60.0), ..Default::default() });
     let flat: Vec<OverscaledTileID> = load.frame().tiles.iter().map(|tile| tile.id).collect();

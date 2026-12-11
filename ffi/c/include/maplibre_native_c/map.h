@@ -701,6 +701,98 @@ typedef struct mln_camera_fit_area {
   mln_camera_fit_area_data data MLN_BINDING("tag=kind");
 } mln_camera_fit_area;
 
+/** How pan, fling, and anchored zoom gestures move the camera on a globe. */
+typedef enum mln_globe_pan_mode : uint32_t {
+  /**
+   * Holds the camera's bearing fixed while panning and zooming, stopping at
+   * the poles.
+   */
+  MLN_GLOBE_PAN_MODE_TURNTABLE = 0,
+  /**
+   * Turns the planet freely in 3D like a trackball, turning the bearing with
+   * the planet and crossing the poles when the bearing limit allows free
+   * bearing at the current zoom.
+   */
+  MLN_GLOBE_PAN_MODE_TRACKBALL = 1,
+} mln_globe_pan_mode;
+
+/** How a map's maximum pitch varies with zoom. */
+typedef enum mln_pitch_limit_kind : uint32_t {
+  /** Keeps one ceiling at every zoom level. */
+  MLN_PITCH_LIMIT_KIND_FIXED = 0,
+  /**
+   * Holds `low_pitch` at `low_zoom` and below, `high_pitch` at `high_zoom` and
+   * above, and interpolates between them along `curve`.
+   */
+  MLN_PITCH_LIMIT_KIND_CURVE = 1,
+} mln_pitch_limit_kind;
+
+/** Parameters of a zoom-curved pitch ceiling. */
+typedef struct mln_pitch_limit_curve {
+  double low_zoom;
+  double high_zoom;
+  /** The pitch ceiling at `low_zoom` and below, in degrees. */
+  double low_pitch;
+  /** The pitch ceiling at `high_zoom` and above, in degrees. */
+  double high_pitch;
+  /** Cubic Bézier curve from (0, 0) to (1, 1) over zoom progress. */
+  mln_unit_bezier curve;
+} mln_pitch_limit_curve;
+
+/** Parameters of each kind of pitch limit. */
+typedef union mln_pitch_limit_data {
+  /** The pitch ceiling at every zoom level, in degrees. */
+  double fixed MLN_BINDING("variant=MLN_PITCH_LIMIT_KIND_FIXED");
+  mln_pitch_limit_curve curve MLN_BINDING("variant=MLN_PITCH_LIMIT_KIND_CURVE");
+} mln_pitch_limit_data;
+
+/**
+ * Maximum pitch ceiling for a map's camera.
+ *
+ * A zeroed value is a fixed ceiling of 0 degrees.
+ */
+typedef struct mln_pitch_limit {
+  mln_pitch_limit_kind kind;
+  mln_pitch_limit_data data MLN_BINDING("tag=kind");
+} mln_pitch_limit;
+
+/** How a map constrains camera bearing. */
+typedef enum mln_bearing_limit_kind : uint32_t {
+  /** Bearing is unconstrained at every zoom level. */
+  MLN_BEARING_LIMIT_KIND_FREE = 0,
+  /** Bearing is locked to one angle at every zoom level. */
+  MLN_BEARING_LIMIT_KIND_LOCKED = 1,
+  /** Bearing is free at high zoom and locked below `min_zoom`. */
+  MLN_BEARING_LIMIT_KIND_LOCKED_BELOW = 2,
+} mln_bearing_limit_kind;
+
+/** Parameters of a zoom-gated bearing lock. */
+typedef struct mln_bearing_limit_locked_below {
+  /** Apparent zoom below which bearing locks to `bearing`. */
+  double min_zoom;
+  /** The locked bearing, in degrees clockwise from north. */
+  double bearing;
+} mln_bearing_limit_locked_below;
+
+/** Parameters of each kind of bearing limit. */
+typedef union mln_bearing_limit_data {
+  /** The locked bearing, in degrees clockwise from north. */
+  double locked MLN_BINDING("variant=MLN_BEARING_LIMIT_KIND_LOCKED");
+  mln_bearing_limit_locked_below locked_below
+    MLN_BINDING("variant=MLN_BEARING_LIMIT_KIND_LOCKED_BELOW");
+} mln_bearing_limit_data;
+
+/**
+ * Bearing constraint for a map's camera.
+ *
+ * A zeroed value is unconstrained.
+ */
+typedef struct mln_bearing_limit {
+  mln_bearing_limit_kind kind;
+  mln_bearing_limit_data data
+    MLN_BINDING("tag=kind;empty_variant=MLN_BEARING_LIMIT_KIND_FREE");
+} mln_bearing_limit;
+
 /**
  * All the limits on a map's camera.
  *
@@ -714,12 +806,17 @@ typedef struct mln_camera_bounds {
   mln_lat_lng_bounds bounds;
   /** Whether no area limits the camera's center. */
   bool unbounded;
+  mln_constrain_mode constrain_mode;
   double min_zoom;
   double max_zoom;
   /** The lowest pitch, in degrees. */
   double min_pitch;
-  /** The highest pitch, in degrees. */
-  double max_pitch;
+  /** The highest pitch ceiling, fixed or curved with zoom. */
+  mln_pitch_limit max_pitch;
+  /** Bearing constraint. */
+  mln_bearing_limit bearing;
+  /** How pan, fling, and anchored zoom move the camera on a globe. */
+  mln_globe_pan_mode globe_pan_mode;
 } mln_camera_bounds;
 
 /** The area that an offline region covers. */
@@ -1022,10 +1119,8 @@ typedef struct mln_camera_projection {
  */
 typedef struct mln_map_viewport {
   mln_north_orientation north_orientation;
-  mln_constrain_mode constrain_mode;
   mln_edge_insets frustum_offset;
   bool center_clamped_to_ground;
-  bool globe_free_bearing;
   mln_camera_projection camera_projection;
 } mln_map_viewport;
 
@@ -1174,7 +1269,7 @@ typedef enum MLN_BINDING("kind=bitmask") mln_map_option_field : uint32_t {
   MLN_MAP_OPTION_CONSTRAIN_MODE = 1U << 1U,
   MLN_MAP_OPTION_FRUSTUM_OFFSET = 1U << 2U,
   MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND = 1U << 3U,
-  MLN_MAP_OPTION_GLOBE_FREE_BEARING = 1U << 4U,
+  MLN_MAP_OPTION_GLOBE_PAN_MODE = 1U << 4U,
   MLN_MAP_OPTION_PREFETCH_ZOOM_DELTA = 1U << 5U,
   MLN_MAP_OPTION_LOD_ZOOM_TOLERANCE = 1U << 6U,
   MLN_MAP_OPTION_LOD_ZOOM_SHIFT = 1U << 7U,
@@ -1192,6 +1287,8 @@ typedef enum MLN_BINDING("kind=bitmask") mln_map_option_field : uint32_t {
   MLN_MAP_OPTION_EVENT_MASK = 1U << 15U,
   MLN_MAP_OPTION_TRANSITION_EASING = 1U << 16U,
   MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS = 1U << 17U,
+  MLN_MAP_OPTION_BEARING_LIMIT = 1U << 18U,
+  MLN_MAP_OPTION_BOUNDS_ANIMATION = 1U << 19U,
 } mln_map_option_field;
 
 /** A set of mln_map_option_field bits. */
@@ -1223,13 +1320,9 @@ typedef struct mln_map_options {
    */
   bool center_clamped_to_ground
     MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_CENTER_CLAMPED_TO_GROUND");
-  /**
-   * Whether drags and zooms on a globe turn the bearing to keep the planet's
-   * orientation, which lets a drag carry the camera over a pole. Off by
-   * default.
-   */
-  bool globe_free_bearing
-    MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_GLOBE_FREE_BEARING");
+  /** How pan, fling, and anchored zoom gestures move the camera on a globe. */
+  mln_globe_pan_mode globe_pan_mode
+    MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_GLOBE_PAN_MODE");
   /**
    * How many zoom levels lower the map also loads tiles for, so it can show a
    * coarse map while the current tiles load. 0 loads only the current tiles.
@@ -1267,8 +1360,9 @@ typedef struct mln_map_options {
   double max_zoom MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_MAX_ZOOM");
   /** The lowest pitch, in degrees. */
   double min_pitch MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_MIN_PITCH");
-  /** The highest pitch, in degrees. */
-  double max_pitch MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_MAX_PITCH");
+  /** The highest pitch ceiling, fixed or curved with zoom. */
+  mln_pitch_limit max_pitch
+    MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_MAX_PITCH");
   /** How the camera projects the 3D scene onto the screen. */
   mln_camera_projection camera_projection
     MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_CAMERA_PROJECTION");
@@ -1286,6 +1380,15 @@ typedef struct mln_map_options {
   /** Whether symbols fade in and out as the map places them. On by default. */
   bool enable_placement_transitions
     MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_ENABLE_PLACEMENT_TRANSITIONS");
+  /** Bearing constraint. */
+  mln_bearing_limit bearing_limit
+    MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_BEARING_LIMIT");
+  /**
+   * Optional animation used when moving the camera inside newly tightened
+   * limits.
+   */
+  mln_animation_options bounds_animation
+    MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_BOUNDS_ANIMATION");
 } mln_map_options;
 
 /**

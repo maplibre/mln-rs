@@ -78,7 +78,12 @@ fn zooming_out_around_a_point_at_whole_planet_scale_shrinks_the_planet_in_place(
     for free_bearing in [false, true] {
         let start = ll(20.0, 10.0);
         let mut transform = globe(start, 2.0, 0.0, 0.0);
-        transform.set_globe_free_bearing(free_bearing);
+        transform.set_globe_pan_mode(if free_bearing {
+            crate::camera::GlobePanMode::Trackball
+        } else {
+            crate::camera::GlobePanMode::Turntable
+        });
+        limit(&mut transform, |l| l.bearing = crate::camera::BearingLimit::Free).unwrap();
         let anchor = sc(400.0, 150.0);
         let mut last_zoom = transform.view().zoom();
         for step in 1..=8 {
@@ -97,7 +102,12 @@ fn zooming_out_around_a_point_at_whole_planet_scale_shrinks_the_planet_in_place(
         // Animated, with each frame drawn twice: a frame that leaves the zoom
         // as it was keeps the center too.
         let mut animated = globe(start, 2.0, 0.0, 0.0);
-        animated.set_globe_free_bearing(free_bearing);
+        animated.set_globe_pan_mode(if free_bearing {
+            crate::camera::GlobePanMode::Trackball
+        } else {
+            crate::camera::GlobePanMode::Turntable
+        });
+        limit(&mut animated, |l| l.bearing = crate::camera::BearingLimit::Free).unwrap();
         let clock = start_clock(&mut animated);
         animated
             .ease_to(&CameraOptions { zoom: Some(0.0), anchor: Some(anchor), ..Default::default() }, &linear_second());
@@ -119,7 +129,12 @@ fn zooming_out_around_a_point_at_city_scale_holds_the_location_under_it() {
     for (pitch, anchor) in [(0.0, sc(250.0, 180.0)), (60.0, sc(400.0, 100.0))] {
         for free_bearing in [false, true] {
             let mut transform = globe(ll(48.0, 10.0), 12.0, 0.0, pitch);
-            transform.set_globe_free_bearing(free_bearing);
+            transform.set_globe_pan_mode(if free_bearing {
+                crate::camera::GlobePanMode::Trackball
+            } else {
+                crate::camera::GlobePanMode::Turntable
+            });
+            limit(&mut transform, |l| l.bearing = crate::camera::BearingLimit::Free).unwrap();
             let location = transform.screen_coordinate_to_lat_lng(&anchor, WrapMode::Wrapped).unwrap();
             transform.jump_to(&CameraOptions { zoom: Some(11.0), anchor: Some(anchor), ..Default::default() });
             let after = transform.lat_lng_to_screen_coordinate(&location);
@@ -417,7 +432,7 @@ fn a_bearing_held_drag_step_moves_the_center() {
         ),
     ];
     for (name, center, zoom, bearing, pitch, point, pan_delta, expected) in steps {
-        let mut transform = sized(640, 480);
+        let mut transform = fixed_sized(640, 480);
         transform.set_projection(ViewProjection::vertical_perspective());
         transform.jump_to(&CameraOptions {
             center: Some(ll(center.0, center.1)),
@@ -579,7 +594,7 @@ fn a_free_bearing_drag_step_moves_the_center_and_the_bearing() {
         ),
     ];
     for (name, center, zoom, bearing, pitch, anchor, pan_delta, expected, expected_bearing) in steps {
-        let mut transform = sized(640, 480);
+        let mut transform = fixed_sized(640, 480);
         transform.set_projection(ViewProjection::vertical_perspective());
         transform.jump_to(&CameraOptions {
             center: Some(ll(center.0, center.1)),
@@ -616,7 +631,12 @@ fn a_free_bearing_drag_step_moves_the_center_and_the_bearing() {
 fn free_bearing_drag_keeps_the_location_under_the_cursor() {
     for free_bearing in [true, false] {
         let mut transform = globe(ll(80.0, -100.0), 1.0, 0.0, 0.0);
-        transform.set_globe_free_bearing(free_bearing);
+        transform.set_globe_pan_mode(if free_bearing {
+            crate::camera::GlobePanMode::Trackball
+        } else {
+            crate::camera::GlobePanMode::Turntable
+        });
+        limit(&mut transform, |l| l.bearing = crate::camera::BearingLimit::Free).unwrap();
         let mut cursor = sc(400.0, 220.0);
         let mut max_slip = 0.0;
         for _ in 0..40 {
@@ -674,7 +694,12 @@ fn bearing_held_drag_holds_its_location_until_the_camera_moves() {
 fn free_bearing_zoom_around_the_pole_keeps_the_views_orientation() {
     for free_bearing in [true, false] {
         let mut transform = globe(ll(89.0, 0.0), 1.0, 0.0, 0.0);
-        transform.set_globe_free_bearing(free_bearing);
+        transform.set_globe_pan_mode(if free_bearing {
+            crate::camera::GlobePanMode::Trackball
+        } else {
+            crate::camera::GlobePanMode::Turntable
+        });
+        limit(&mut transform, |l| l.bearing = crate::camera::BearingLimit::Free).unwrap();
         let anchor = sc(520.0, 220.0);
         let location = transform.screen_coordinate_to_lat_lng(&anchor, WrapMode::Wrapped).unwrap();
         let beside = transform.screen_coordinate_to_lat_lng(&sc(anchor.x + 20.0, anchor.y), WrapMode::Wrapped).unwrap();
@@ -700,7 +725,12 @@ fn free_bearing_zoom_around_the_pole_keeps_the_views_orientation() {
 fn free_bearing_fling_carries_on_over_the_pole() {
     for free_bearing in [true, false] {
         let mut transform = globe(ll(85.0, -100.0), 1.0, 0.0, 0.0);
-        transform.set_globe_free_bearing(free_bearing);
+        transform.set_globe_pan_mode(if free_bearing {
+            crate::camera::GlobePanMode::Trackball
+        } else {
+            crate::camera::GlobePanMode::Turntable
+        });
+        limit(&mut transform, |l| l.bearing = crate::camera::BearingLimit::Free).unwrap();
         let start = VerticalPerspectiveProjection::surface_vector(&transform.view().center(WrapMode::Wrapped));
         let begin = start_clock(&mut transform);
         transform.move_by(&sc(0.0, 400.0), &linear_second()).unwrap();
@@ -796,7 +826,8 @@ fn free_bearing_drag_that_returns_to_its_start_returns_the_camera() {
         },
     ] {
         let mut transform = globe(drag.center, drag.zoom, 0.0, drag.pitch);
-        transform.set_globe_free_bearing(true);
+        transform.set_globe_pan_mode(crate::camera::GlobePanMode::Trackball);
+        limit(&mut transform, |l| l.bearing = crate::camera::BearingLimit::Free).unwrap();
         let grabbed = transform.screen_coordinate_to_lat_lng(&drag.path[0], WrapMode::Wrapped).unwrap();
         let point = sc(330.0, 240.0);
         let at_point = transform.screen_coordinate_to_lat_lng(&point, WrapMode::Wrapped).unwrap();
@@ -835,7 +866,8 @@ fn free_bearing_drag_that_returns_to_its_start_returns_the_camera() {
 fn free_bearing_glide_turns_about_the_axis_of_the_drag_it_carries_on() {
     for (anchor, velocity) in [(sc(530.0, 300.0), sc(0.0, 600.0)), (sc(450.0, 250.0), sc(400.0, 300.0))] {
         let mut transform = globe(ll(20.0, 0.0), 1.0, 0.0, 0.0);
-        transform.set_globe_free_bearing(true);
+        transform.set_globe_pan_mode(crate::camera::GlobePanMode::Trackball);
+        limit(&mut transform, |l| l.bearing = crate::camera::BearingLimit::Free).unwrap();
         // The axis of a drag at the anchor, across a pixel in the glide's
         // direction, and the end of it the camera sees.
         let speed = velocity.x.hypot(velocity.y);
@@ -876,7 +908,8 @@ fn free_bearing_glide_turns_about_the_axis_of_the_drag_it_carries_on() {
 #[test]
 fn free_bearing_glide_carries_on_over_the_pole() {
     let mut transform = globe(ll(80.0, -100.0), 1.0, 0.0, 0.0);
-    transform.set_globe_free_bearing(true);
+    transform.set_globe_pan_mode(crate::camera::GlobePanMode::Trackball);
+    limit(&mut transform, |l| l.bearing = crate::camera::BearingLimit::Free).unwrap();
     let start = VerticalPerspectiveProjection::surface_vector(&transform.view().center(WrapMode::Wrapped));
     let momentum = CameraMomentum {
         pan: Some(glide(sc(0.0, 3000.0), MomentumDecay::DEFAULT)),
@@ -1050,9 +1083,17 @@ fn turning_around_a_point_facing_the_camera_keeps_it_in_place() {
 fn city_zoom_at_extreme_pitch_on_globe_bounds_horizon_zoom_and_twist() {
     let setup = |free_bearing: bool| {
         let mut transform = globe_of(800, 600, ll(48.0, 10.0), 12.0, 0.0, 0.0);
-        limit(&mut transform, |limits| limits.max_pitch = mln_style::math::deg2rad(85.0)).unwrap();
+        limit(&mut transform, |limits| {
+            limits.max_pitch = crate::camera::PitchLimit::Fixed(mln_style::math::deg2rad(85.0));
+        })
+        .unwrap();
         transform.jump_to(&CameraOptions { pitch: Some(85.0), ..Default::default() });
-        transform.set_globe_free_bearing(free_bearing);
+        transform.set_globe_pan_mode(if free_bearing {
+            crate::camera::GlobePanMode::Trackball
+        } else {
+            crate::camera::GlobePanMode::Turntable
+        });
+        limit(&mut transform, |l| l.bearing = crate::camera::BearingLimit::Free).unwrap();
         transform
     };
     let ground_moved_px = |before: &Transform, after: &Transform| {

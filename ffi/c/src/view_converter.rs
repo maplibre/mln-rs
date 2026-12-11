@@ -4,8 +4,7 @@
 use std::sync::Arc;
 
 use mln_engine::camera::{
-    Camera, CameraProjection, ConstrainMode, LogicalExtent, MapView, NorthDirection, Pole, ViewConverter,
-    ViewProjection, Viewport,
+    Camera, CameraProjection, LogicalExtent, MapView, NorthDirection, Pole, ViewConverter, ViewProjection, Viewport,
 };
 use mln_engine::geo::NorthOrientation;
 use mln_style::StyleRegistry;
@@ -18,8 +17,7 @@ use parking_lot::Mutex;
 use crate::error::Error;
 use crate::generated::abi::KNOWN_VIEW_LOCATION_INFO_FIELDS;
 use crate::generated::types::{
-    MLN_CAMERA_PROJECTION_KIND_OBLIQUE, MLN_CAMERA_PROJECTION_KIND_PERSPECTIVE, MLN_CONSTRAIN_MODE_HEIGHT_ONLY,
-    MLN_CONSTRAIN_MODE_NONE, MLN_CONSTRAIN_MODE_SCREEN, MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT, MLN_NORTH_DIRECTION_ANGLE,
+    MLN_CAMERA_PROJECTION_KIND_OBLIQUE, MLN_CAMERA_PROJECTION_KIND_PERSPECTIVE, MLN_NORTH_DIRECTION_ANGLE,
     MLN_NORTH_DIRECTION_AT_POLE, MLN_NORTH_DIRECTION_UNAVAILABLE, MLN_NORTH_ORIENTATION_DOWN,
     MLN_NORTH_ORIENTATION_LEFT, MLN_NORTH_ORIENTATION_RIGHT, MLN_NORTH_ORIENTATION_UP, MLN_POLE_NORTH, MLN_POLE_SOUTH,
     MLN_PROJECTION_NAME_CAPACITY, MLN_VIEW_LOCATION_INFO_METERS_PER_PIXEL, MLN_VIEW_LOCATION_INFO_NORTH_DIRECTION,
@@ -51,16 +49,6 @@ fn north_orientation(value: u32) -> Result<NorthOrientation, Error> {
         MLN_NORTH_ORIENTATION_DOWN => NorthOrientation::Downwards,
         MLN_NORTH_ORIENTATION_LEFT => NorthOrientation::Leftwards,
         _ => return Err(Error::invalid_argument(format!("north_orientation {value} is invalid"))),
-    })
-}
-
-fn constrain_mode(value: u32) -> Result<ConstrainMode, Error> {
-    Ok(match value {
-        MLN_CONSTRAIN_MODE_NONE => ConstrainMode::None,
-        MLN_CONSTRAIN_MODE_HEIGHT_ONLY => ConstrainMode::HeightOnly,
-        MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT => ConstrainMode::WidthAndHeight,
-        MLN_CONSTRAIN_MODE_SCREEN => ConstrainMode::Screen,
-        _ => return Err(Error::invalid_argument(format!("constrain_mode {value} is invalid"))),
     })
 }
 
@@ -161,10 +149,8 @@ fn map_view(view: &mln_map_view, registry: &StyleRegistry) -> Result<MapView, Er
         },
         viewport: Viewport {
             north_orientation: north_orientation(viewport.north_orientation)?,
-            constrain_mode: constrain_mode(viewport.constrain_mode)?,
             frustum_offset: geo::edge_insets(viewport.frustum_offset, "view frustum offset")?,
             center_clamped_to_ground: viewport.center_clamped_to_ground,
-            globe_free_bearing: viewport.globe_free_bearing,
             camera_projection: camera_projection(viewport.camera_projection)?,
         },
         projection,
@@ -190,15 +176,8 @@ pub(crate) fn from_map_view(view: &MapView) -> mln_map_view {
                 NorthOrientation::Downwards => MLN_NORTH_ORIENTATION_DOWN,
                 NorthOrientation::Leftwards => MLN_NORTH_ORIENTATION_LEFT,
             },
-            constrain_mode: match viewport.constrain_mode {
-                ConstrainMode::None => MLN_CONSTRAIN_MODE_NONE,
-                ConstrainMode::HeightOnly => MLN_CONSTRAIN_MODE_HEIGHT_ONLY,
-                ConstrainMode::WidthAndHeight => MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT,
-                ConstrainMode::Screen => MLN_CONSTRAIN_MODE_SCREEN,
-            },
             frustum_offset: geo::from_edge_insets(viewport.frustum_offset),
             center_clamped_to_ground: viewport.center_clamped_to_ground,
-            globe_free_bearing: viewport.globe_free_bearing,
             camera_projection: from_camera_projection(viewport.camera_projection),
         },
         projection: mln_projection_definition {
@@ -674,7 +653,8 @@ mod tests {
     #[test]
     fn location_info_and_bearing_for_heading_exports() {
         use crate::generated::types::{
-            MLN_CAMERA_OPTION_BEARING, MLN_CAMERA_UPDATE_MODE_JUMP, MLN_STATUS_INVALID_ARGUMENT, mln_camera_update,
+            MLN_CAMERA_OPTION_BEARING, MLN_CAMERA_OPTION_ZOOM, MLN_CAMERA_UPDATE_MODE_JUMP,
+            MLN_STATUS_INVALID_ARGUMENT, mln_camera_update,
         };
 
         let runtime = create();
@@ -685,7 +665,8 @@ mod tests {
         update.size = size_of_val(&update) as u32;
         update.mode = MLN_CAMERA_UPDATE_MODE_JUMP;
         update.camera.size = size_of_val(&update.camera) as u32;
-        update.camera.fields = MLN_CAMERA_OPTION_BEARING;
+        update.camera.fields = MLN_CAMERA_OPTION_BEARING | MLN_CAMERA_OPTION_ZOOM;
+        update.camera.zoom = 10.0;
         update.camera.bearing = 35.0;
         let moved = Waiter::new();
         // SAFETY: local arguments.

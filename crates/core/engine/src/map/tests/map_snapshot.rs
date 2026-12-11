@@ -63,7 +63,8 @@ fn snapshot_reports_every_member() {
         min_zoom: Some(1.0),
         max_zoom: Some(18.0),
         min_pitch: Some(5.0),
-        max_pitch: Some(50.0),
+        max_pitch: Some(crate::camera::PitchLimit::Fixed(50.0)),
+        ..Default::default()
     })
     .unwrap();
     map.set_tile_settings(&TileSettings { prefetch_zoom_delta: 2, lod_zoom_tolerance: 1.5, lod_zoom_shift: -0.5 });
@@ -72,7 +73,6 @@ fn snapshot_reports_every_member() {
         frustum_offset: insets(1.0, 2.0, 3.0, 4.0),
         center_clamped_to_ground: false,
         camera_projection: CameraProjection::Oblique { height_offset: DVec2::new(0.25, -0.5) },
-        ..map.snapshot().view.viewport
     });
     map.apply_camera_delta(&CameraDelta { phase: GesturePhase::Begin, ..CameraDelta::default() }).unwrap();
     let camera = CameraOptions {
@@ -107,7 +107,16 @@ fn snapshot_reports_every_member() {
 
     assert_eq!(
         snapshot.bounds,
-        CameraBounds { bounds: Some(bounds), min_zoom: 1.0, max_zoom: 18.0, min_pitch: 5.0, max_pitch: 50.0 }
+        CameraBounds {
+            bounds: Some(bounds),
+            constrain_mode: ConstrainMode::WidthAndHeight,
+            min_zoom: 1.0,
+            max_zoom: 18.0,
+            min_pitch: 5.0,
+            max_pitch: crate::camera::PitchLimit::Fixed(50.0),
+            bearing: crate::camera::BearingLimit::DEFAULT,
+            globe_pan_mode: crate::camera::GlobePanMode::Turntable,
+        }
     );
 
     let free_camera = map.transform_state().view().free_camera_options();
@@ -132,7 +141,7 @@ fn snapshot_reports_every_member() {
     assert_eq!(view.extent.scale_factor, 2.0);
     assert_eq!(view.viewport.camera_projection, CameraProjection::Oblique { height_offset: DVec2::new(0.25, -0.5) });
     assert_eq!(view.viewport.north_orientation, NorthOrientation::Rightwards);
-    assert_eq!(view.viewport.constrain_mode, ConstrainMode::WidthAndHeight);
+    assert_eq!(snapshot.bounds.constrain_mode, ConstrainMode::WidthAndHeight);
     assert_eq!(view.viewport.frustum_offset, insets(1.0, 2.0, 3.0, 4.0));
     assert!(!view.viewport.center_clamped_to_ground);
     assert!(!map.center_clamped_to_ground());
@@ -162,6 +171,452 @@ fn bounds_that_cross_the_current_limits_change_nothing() {
     let bounds = map.snapshot().bounds;
     assert_eq!((12.0, 14.0), (bounds.min_zoom, bounds.max_zoom));
     assert_abs_diff_eq!(12.0, map.snapshot().view.camera.zoom, epsilon = 1e-9);
+}
+
+/// Tightening limits with `BoundOptions.animation` eases the camera into the
+/// new limits instead of snapping immediately, while omitting `animation`
+/// clamps at once.
+#[test]
+fn set_bounds_animation_eases_into_tightened_limits() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(MapOptions { size: Size::new(512, 512), ..Default::default() }, &run_loop);
+    map.set_bounds(&BoundOptions {
+        max_pitch: Some(crate::camera::PitchLimit::Fixed(60.0)),
+        bearing: Some(crate::camera::BearingLimit::Free),
+        ..Default::default()
+    })
+    .unwrap();
+    map.jump_to(&CameraOptions { zoom: Some(14.0), pitch: Some(55.0), bearing: Some(60.0), ..Default::default() });
+
+    let start = crate::tests::hold_clock(&map.frame_clock());
+    map.set_bounds(&BoundOptions {
+        max_pitch: Some(crate::camera::PitchLimit::Fixed(20.0)),
+        bearing: Some(crate::camera::BearingLimit::NORTH_UP),
+        animation: Some(AnimationOptions {
+            duration: Some(Duration::from_millis(400)),
+            easing: Some(mln_style::unitbezier::UnitBezier::new(0.0, 0.0, 1.0, 1.0)),
+            ..Default::default()
+        }),
+        ..Default::default()
+    })
+    .unwrap();
+
+    // Immediately after calling set_bounds, limits are stored in the snapshot
+    // while the camera is still easing from its previous pose.
+    let mid_snap = map.snapshot();
+    assert_eq!(mid_snap.bounds.max_pitch, crate::camera::PitchLimit::Fixed(20.0));
+    assert_eq!(mid_snap.bounds.bearing, crate::camera::BearingLimit::NORTH_UP);
+
+    // Halfway through the 400ms linear ease, pitch and bearing are midway.
+    super::set_time(&mut map, start + Duration::from_millis(200));
+    let half = map.snapshot().view.camera;
+    assert!(half.pitch > 25.0 && half.pitch < 50.0, "expected mid-ease pitch, got {}", half.pitch);
+    assert!(half.bearing > 10.0 && half.bearing < 50.0, "expected mid-ease bearing, got {}", half.bearing);
+
+    // At the end of the ease, camera rests inside the tightened limits.
+    super::set_time(&mut map, start + Duration::from_millis(400));
+    let end = map.snapshot().view.camera;
+    assert_abs_diff_eq!(end.pitch, 20.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(end.bearing, 0.0, epsilon = 1e-6);
+
+    // An unrelated bearing-only ease started mid-way through a pitch-settling
+    // ease preserves the settling pitch animation instead of snapping it.
+    let p_start = start + Duration::from_millis(400);
+    map.set_bounds(&BoundOptions {
+        max_pitch: Some(crate::camera::PitchLimit::Fixed(60.0)),
+        bearing: Some(crate::camera::BearingLimit::Free),
+        ..Default::default()
+    })
+    .unwrap();
+    map.jump_to(&CameraOptions { zoom: Some(14.0), pitch: Some(55.0), bearing: Some(0.0), ..Default::default() });
+    map.set_bounds(&BoundOptions {
+        max_pitch: Some(crate::camera::PitchLimit::Fixed(20.0)),
+        animation: Some(AnimationOptions {
+            duration: Some(Duration::from_millis(400)),
+            easing: Some(mln_style::unitbezier::UnitBezier::new(0.0, 0.0, 1.0, 1.0)),
+            ..Default::default()
+        }),
+        ..Default::default()
+    })
+    .unwrap();
+    super::set_time(&mut map, p_start + Duration::from_millis(200));
+    map.update_camera(&CameraUpdate {
+        mode: CameraUpdateMode::Ease,
+        camera: CameraOptions { bearing: Some(30.0), ..Default::default() },
+        animation: AnimationOptions {
+            duration: Some(Duration::from_millis(200)),
+            easing: Some(mln_style::unitbezier::UnitBezier::new(0.0, 0.0, 1.0, 1.0)),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    // Pitch must not snap to 20° when the bearing ease starts.
+    let mid_p = map.snapshot().view.camera.pitch;
+    assert!(mid_p > 30.0 && mid_p < 45.0, "bearing ease snapped settling pitch to {mid_p}");
+    super::set_time(&mut map, p_start + Duration::from_millis(400));
+    assert_abs_diff_eq!(map.snapshot().view.camera.pitch, 20.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(map.snapshot().view.camera.bearing, 30.0, epsilon = 1e-6);
+
+    // Non-animated spatial tightening publishes a renderer update (via jump_to)
+    // when it moves an out-of-bounds center.
+    map.set_bounds(&BoundOptions { bounds: Some(LatLngBounds::world()), ..Default::default() }).unwrap();
+    map.jump_to(&CameraOptions { center: Some(ll(0.0, 0.0)), zoom: Some(12.0), ..Default::default() });
+    let gen_before = map.snapshot().update_generation;
+    map.set_bounds(&BoundOptions {
+        bounds: Some(LatLngBounds::hull(ll(10.0, 10.0), ll(20.0, 20.0))),
+        ..Default::default()
+    })
+    .unwrap();
+    let after_spatial = map.snapshot();
+    assert!(after_spatial.view.camera.center.latitude() >= 10.0 - 1e-6);
+    assert!(
+        after_spatial.update_generation > gen_before,
+        "immediate spatial set_bounds must publish a renderer update"
+    );
+    map.set_bounds(&BoundOptions { bounds: Some(LatLngBounds::world()), ..Default::default() }).unwrap();
+
+    // Tightening geographic bounds in default HeightOnly mode eases an
+    // out-of-bounds center smoothly instead of snapping, and cancelling an
+    // animated limit tightening settles the camera inside the stored limits.
+    let start2 = p_start + Duration::from_millis(400);
+    map.jump_to(&CameraOptions { center: Some(ll(0.0, 0.0)), zoom: Some(12.0), ..Default::default() });
+    map.set_bounds(&BoundOptions {
+        bounds: Some(LatLngBounds::hull(ll(10.0, 10.0), ll(20.0, 20.0))),
+        min_zoom: Some(14.0),
+        animation: Some(AnimationOptions {
+            duration: Some(Duration::from_millis(400)),
+            easing: Some(mln_style::unitbezier::UnitBezier::new(0.0, 0.0, 1.0, 1.0)),
+            ..Default::default()
+        }),
+        ..Default::default()
+    })
+    .unwrap();
+    super::set_time(&mut map, start2 + Duration::from_millis(200));
+    let mid_bounds = map.snapshot().view.camera;
+    assert!(
+        mid_bounds.center.latitude() > 1.0 && mid_bounds.center.latitude() < 9.5,
+        "expected mid-ease latitude, got {}",
+        mid_bounds.center.latitude()
+    );
+    assert!(mid_bounds.zoom > 12.1 && mid_bounds.zoom < 13.9, "expected mid-ease zoom, got {}", mid_bounds.zoom);
+    map.cancel_transitions();
+    let settled = map.snapshot().view.camera;
+    assert!(settled.center.latitude() >= 10.0 - 1e-6, "lat={}", settled.center.latitude());
+    assert!(settled.zoom >= 14.0 - 1e-6, "zoom={}", settled.zoom);
+
+    // Animated limit tightening cancels stale in-flight animations rather than
+    // letting them compose alongside the settling ease outside the new limits.
+    let start3 = start2 + Duration::from_millis(200);
+    map.set_bounds(&BoundOptions {
+        bounds: Some(LatLngBounds::world()),
+        min_zoom: Some(0.0),
+        max_pitch: Some(crate::camera::PitchLimit::Fixed(60.0)),
+        bearing: Some(crate::camera::BearingLimit::Free),
+        ..Default::default()
+    })
+    .unwrap();
+    map.jump_to(&CameraOptions {
+        center: Some(ll(0.0, 0.0)),
+        zoom: Some(5.0),
+        pitch: Some(40.0),
+        bearing: Some(0.0),
+        ..Default::default()
+    });
+    map.update_camera(&CameraUpdate {
+        mode: CameraUpdateMode::Ease,
+        camera: CameraOptions { zoom: Some(8.0), bearing: Some(45.0), ..Default::default() },
+        animation: AnimationOptions {
+            duration: Some(Duration::from_millis(600)),
+            easing: Some(mln_style::unitbezier::UnitBezier::new(0.0, 0.0, 1.0, 1.0)),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    map.set_bounds(&BoundOptions {
+        max_zoom: Some(5.0),
+        max_pitch: Some(crate::camera::PitchLimit::Fixed(20.0)),
+        bearing: Some(crate::camera::BearingLimit::NORTH_UP),
+        animation: Some(AnimationOptions {
+            duration: Some(Duration::from_millis(400)),
+            easing: Some(mln_style::unitbezier::UnitBezier::new(0.0, 0.0, 1.0, 1.0)),
+            ..Default::default()
+        }),
+        ..Default::default()
+    })
+    .unwrap();
+    for step in 1..=6 {
+        super::set_time(&mut map, start3 + Duration::from_millis(step * 100));
+        let cam = map.snapshot().view.camera;
+        assert!(cam.zoom <= 5.0 + 1e-6, "step {step}: stale zoom ease leaked: {}", cam.zoom);
+        assert_abs_diff_eq!(cam.bearing, 0.0, epsilon = 1e-6);
+        if step == 2 {
+            assert!(cam.pitch > 25.0 && cam.pitch < 35.0, "expected mid-ease pitch, got {}", cam.pitch);
+        }
+    }
+    assert_abs_diff_eq!(map.snapshot().view.camera.pitch, 20.0, epsilon = 1e-6);
+}
+
+/// Tightening `min_zoom` with animation across a globe-to-Mercator projection
+/// switch preserves a legal negative high-latitude globe zoom at the start
+/// instead of snapping to Mercator's z=0 floor.
+#[test]
+fn set_bounds_animation_preserves_negative_globe_zoom_across_projection_change() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(MapOptions { size: Size::new(512, 512), ..Default::default() }, &run_loop);
+    map.load_style_json(
+        r#"{"version":8,"sources":{},"layers":[],"projection":{"type":["step",["zoom"],"vertical-perspective",5,"mercator"]}}"#,
+    );
+    map.process_events();
+    map.jump_to(&CameraOptions { center: Some(ll(60.0, 0.0)), zoom: Some(-0.75), ..Default::default() });
+    assert_abs_diff_eq!(map.snapshot().view.camera.zoom, -0.75, epsilon = 1e-6);
+
+    let start = crate::tests::hold_clock(&map.frame_clock());
+    map.set_bounds(&BoundOptions {
+        min_zoom: Some(8.0),
+        animation: Some(AnimationOptions {
+            duration: Some(Duration::from_millis(400)),
+            easing: Some(mln_style::unitbezier::UnitBezier::new(0.0, 0.0, 1.0, 1.0)),
+            ..Default::default()
+        }),
+        ..Default::default()
+    })
+    .unwrap();
+
+    // Immediately after starting, zoom stays near -0.75 instead of snapping to 0.
+    assert!(map.snapshot().view.camera.zoom < -0.5, "snapped at start: {}", map.snapshot().view.camera.zoom);
+    super::set_time(&mut map, start + Duration::from_millis(20));
+    let early = map.snapshot().view.camera.zoom;
+    assert!(early < 0.0, "early settling frame snapped past 0: {early}");
+    super::set_time(&mut map, start + Duration::from_millis(200));
+    let mid = map.snapshot().view.camera.zoom;
+    assert!(mid > 1.0 && mid < 7.0, "expected mid-ease zoom, got {mid}");
+    super::set_time(&mut map, start + Duration::from_millis(400));
+    let end = map.snapshot();
+    assert!(!end.globe_rendering);
+    assert_abs_diff_eq!(end.view.camera.zoom, 8.0, epsilon = 1e-6);
+}
+
+/// Tightening `max_zoom` across a Mercator-to-globe projection switch resolves
+/// the destination projection before clamping pitch so high-latitude globe
+/// apparent zoom preserves a legal pitch (both immediately and animated).
+#[test]
+fn set_bounds_mercator_to_globe_preserves_legal_globe_pitch() {
+    for animated in [false, true] {
+        let run_loop = Queue::<()>::new();
+        let mut map = map(MapOptions { size: Size::new(512, 512), ..Default::default() }, &run_loop);
+        map.load_style_json(
+            r#"{"version":8,"sources":{},"layers":[],"projection":{"type":["step",["zoom"],"vertical-perspective",5,"mercator"]}}"#,
+        );
+        map.process_events();
+        map.set_bounds(&BoundOptions {
+            max_pitch: Some(crate::camera::PitchLimit::Curve {
+                low_zoom: 5.0,
+                high_zoom: 6.0,
+                low_pitch: 0.0,
+                high_pitch: 60.0,
+                curve: mln_style::expression::CubicBezierInterpolator::LINEAR,
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+        map.jump_to(&CameraOptions {
+            center: Some(ll(60.0, 0.0)),
+            zoom: Some(6.0),
+            pitch: Some(30.0),
+            ..Default::default()
+        });
+        assert!(!map.snapshot().globe_rendering);
+        assert_abs_diff_eq!(map.snapshot().view.camera.pitch, 30.0, epsilon = 1e-6);
+
+        let start = crate::tests::hold_clock(&map.frame_clock());
+        map.set_bounds(&BoundOptions {
+            max_zoom: Some(4.9),
+            animation: animated.then(|| AnimationOptions::new(Duration::from_millis(300))),
+            ..Default::default()
+        })
+        .unwrap();
+        if animated {
+            super::set_time(&mut map, start + Duration::from_millis(300));
+        }
+        let end = map.snapshot();
+        assert!(end.globe_rendering);
+        assert_abs_diff_eq!(end.view.camera.zoom, 4.9, epsilon = 1e-6);
+        assert_abs_diff_eq!(end.view.camera.pitch, 30.0, epsilon = 1e-6);
+    }
+}
+
+/// Tightening geographic bounds on a globe moves the center without applying
+/// latitude-compensation zoom inflation (both immediately and animated).
+#[test]
+fn set_bounds_moving_globe_center_preserves_resolved_zoom() {
+    for animated in [false, true] {
+        let run_loop = Queue::<()>::new();
+        let mut map = map(MapOptions { size: Size::new(512, 512), ..Default::default() }, &run_loop);
+        map.load_style_json(r#"{"version":8,"sources":{},"layers":[],"projection":{"type":"vertical-perspective"}}"#);
+        map.process_events();
+        map.jump_to(&CameraOptions { center: Some(ll(60.0, 0.0)), zoom: Some(5.0), ..Default::default() });
+        assert!(map.snapshot().globe_rendering);
+
+        let start = crate::tests::hold_clock(&map.frame_clock());
+        map.set_bounds(&BoundOptions {
+            bounds: Some(LatLngBounds::hull(ll(-1.0, -10.0), ll(1.0, 10.0))),
+            animation: animated.then(|| AnimationOptions::new(Duration::from_millis(300))),
+            ..Default::default()
+        })
+        .unwrap();
+        if animated {
+            super::set_time(&mut map, start + Duration::from_millis(300));
+        }
+        let end = map.snapshot();
+        assert_abs_diff_eq!(end.view.camera.center.latitude(), 1.0, epsilon = 1e-4);
+        assert_abs_diff_eq!(end.view.camera.zoom, 5.0, epsilon = 1e-5);
+    }
+}
+
+/// `Map::jump_to` crossing from globe to Mercator preserves bearing and pitch
+/// that are legal at the destination zoom instead of discarding them at the
+/// pre-jump zoom during projection installation.
+#[test]
+fn jump_to_globe_to_mercator_preserves_legal_destination_orientation() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(MapOptions { size: Size::new(512, 512), ..Default::default() }, &run_loop);
+    map.load_style_json(
+        r#"{"version":8,"sources":{},"layers":[],"projection":{"type":["step",["zoom"],"vertical-perspective",5,"mercator"]}}"#,
+    );
+    map.process_events();
+    // At lat=60°, z=4.9 on globe has apparent zoom ~5.9 (> 5.5, pitch ceiling
+    // ~6.1°), so 45° bearing and 5° pitch are legal (whereas Mercator z=4.9
+    // would lock bearing to 0° and clamp pitch to ~2.5°).
+    map.jump_to(&CameraOptions {
+        center: Some(ll(60.0, 0.0)),
+        zoom: Some(4.9),
+        bearing: Some(45.0),
+        pitch: Some(5.0),
+        ..Default::default()
+    });
+    assert!(map.snapshot().globe_rendering);
+    assert_abs_diff_eq!(map.snapshot().view.camera.bearing, 45.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(map.snapshot().view.camera.pitch, 5.0, epsilon = 1e-6);
+
+    // Jumping to Mercator z=6.0 with only `zoom` specified preserves both 45°
+    // bearing and 5° pitch (both legal at Mercator z=6.0).
+    map.jump_to(&CameraOptions { zoom: Some(6.0), ..Default::default() });
+    let after = map.snapshot();
+    assert!(!after.globe_rendering);
+    assert_abs_diff_eq!(after.view.camera.zoom, 6.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(after.view.camera.bearing, 45.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(after.view.camera.pitch, 5.0, epsilon = 1e-6);
+}
+
+/// Leaving the globe for Mercator mid-animation drops apparent zoom at high
+/// latitude; `on_update` enforces the new projection's bearing limit before
+/// publishing the Mercator frame.
+#[test]
+fn projection_switch_to_mercator_enforces_bearing_limit_on_published_frame() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(MapOptions { size: Size::new(512, 512), ..Default::default() }, &run_loop);
+    map.load_style_json(
+        r#"{"version":8,"sources":{},"layers":[],"projection":{"type":["step",["zoom"],"vertical-perspective",5,"mercator"]}}"#,
+    );
+    map.process_events();
+    // At 60° latitude, z=4.9 on the globe has apparent zoom ~5.9 (> 5.5), so
+    // 45° bearing is legal before the switch to Mercator at z=5.0.
+    map.jump_to(&CameraOptions {
+        center: Some(ll(60.0, 0.0)),
+        zoom: Some(4.9),
+        bearing: Some(45.0),
+        ..Default::default()
+    });
+    assert!(map.snapshot().globe_rendering);
+    assert_abs_diff_eq!(map.snapshot().view.camera.bearing, 45.0, epsilon = 1e-6);
+
+    let start = crate::tests::hold_clock(&map.frame_clock());
+    map.update_camera(&CameraUpdate {
+        mode: CameraUpdateMode::Ease,
+        camera: CameraOptions { zoom: Some(6.0), bearing: Some(45.0), ..Default::default() },
+        animation: AnimationOptions {
+            duration: Some(Duration::from_millis(1100)),
+            easing: Some(mln_style::unitbezier::UnitBezier::new(0.0, 0.0, 1.0, 1.0)),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let mut saw_mercator_below_lock = false;
+    for step in 1..=11 {
+        super::set_time(&mut map, start + Duration::from_millis(step * 100));
+        let snap = map.snapshot();
+        if !snap.globe_rendering && snap.view.camera.zoom < crate::camera::BearingLimit::DEFAULT_LOCKED_BELOW_ZOOM {
+            saw_mercator_below_lock = true;
+            assert_abs_diff_eq!(snap.view.camera.bearing, 0.0, epsilon = 1e-6);
+        }
+    }
+    assert!(saw_mercator_below_lock, "expected Mercator frames below z=5.5");
+    assert_abs_diff_eq!(map.snapshot().view.camera.bearing, 45.0, epsilon = 1e-6);
+
+    // An interactive ease ending right on the globe-to-Mercator switch at
+    // z=5.0 starts the 300 ms smooth return ease instead of snapping north.
+    let gest_start = start + Duration::from_millis(1200);
+    super::set_time(&mut map, gest_start);
+    map.jump_to(&CameraOptions {
+        center: Some(ll(60.0, 0.0)),
+        zoom: Some(4.9),
+        bearing: Some(45.0),
+        ..Default::default()
+    });
+    map.update_camera(&CameraUpdate {
+        mode: CameraUpdateMode::Ease,
+        camera: CameraOptions { zoom: Some(5.0), ..Default::default() },
+        animation: AnimationOptions {
+            duration: Some(Duration::from_millis(200)),
+            easing: Some(mln_style::unitbezier::UnitBezier::new(0.0, 0.0, 1.0, 1.0)),
+            ..Default::default()
+        },
+        phase: GesturePhase::Begin,
+    });
+    super::set_time(&mut map, gest_start + Duration::from_millis(200));
+    let at_switch = map.snapshot();
+    assert!(!at_switch.globe_rendering);
+    assert_abs_diff_eq!(at_switch.view.camera.bearing, 45.0, epsilon = 1e-6);
+
+    super::set_time(&mut map, gest_start + Duration::from_millis(450));
+    let mid_return = map.snapshot().view.camera.bearing;
+    assert!(mid_return > 1.0 && mid_return < 44.0, "expected smooth bearing return on Mercator, got {mid_return}");
+
+    super::set_time(&mut map, gest_start + Duration::from_millis(850));
+    assert_abs_diff_eq!(map.snapshot().view.camera.bearing, 0.0, epsilon = 1e-6);
+
+    // Reverse direction: easing interactively from Mercator z=5.6 to globe
+    // z=5.4 at latitude 60° (style switching at z=5.5) lands on globe with
+    // apparent zoom ~6.4 (> 5.5), so no northward return ease starts.
+    map.load_style_json(
+        r#"{"version":8,"sources":{},"layers":[],"projection":{"type":["step",["zoom"],"vertical-perspective",5.5,"mercator"]}}"#,
+    );
+    map.process_events();
+    let rev_start = gest_start + Duration::from_millis(900);
+    super::set_time(&mut map, rev_start);
+    map.jump_to(&CameraOptions {
+        center: Some(ll(60.0, 0.0)),
+        zoom: Some(5.6),
+        bearing: Some(45.0),
+        ..Default::default()
+    });
+    assert!(!map.snapshot().globe_rendering);
+    map.update_camera(&CameraUpdate {
+        mode: CameraUpdateMode::Ease,
+        camera: CameraOptions { zoom: Some(5.4), ..Default::default() },
+        animation: AnimationOptions {
+            duration: Some(Duration::from_millis(200)),
+            easing: Some(mln_style::unitbezier::UnitBezier::new(0.0, 0.0, 1.0, 1.0)),
+            ..Default::default()
+        },
+        phase: GesturePhase::Begin,
+    });
+    super::set_time(&mut map, rev_start + Duration::from_millis(200));
+    let landed = map.snapshot();
+    assert!(landed.globe_rendering);
+    assert_abs_diff_eq!(landed.view.camera.bearing, 45.0, epsilon = 1e-6);
+    super::set_time(&mut map, rev_start + Duration::from_millis(550));
+    assert_abs_diff_eq!(map.snapshot().view.camera.bearing, 45.0, epsilon = 1e-6);
 }
 
 /// A minimum zoom on the globe keeps a lower zoom that the center's latitude
@@ -376,11 +831,11 @@ fn projection_from_a_globe_view_matches_the_map() {
         pitch: Some(10.0),
         ..Default::default()
     });
-    map.set_globe_free_bearing(true);
+    map.set_globe_pan_mode(crate::camera::GlobePanMode::Trackball);
 
     let snapshot = map.snapshot();
     assert!(snapshot.globe_rendering);
-    assert!(snapshot.view.viewport.globe_free_bearing);
+    assert_eq!(snapshot.bounds.globe_pan_mode, crate::camera::GlobePanMode::Trackball);
     let view = snapshot.view;
     assert_eq!(view.projection, ViewProjection::vertical_perspective());
     assert!(view.camera.zoom < 0.0 && view.camera.center.latitude() > 85.0, "{:?}", view.camera);

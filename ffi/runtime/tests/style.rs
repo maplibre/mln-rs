@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use mln_engine::camera::ViewProjection;
 use mln_engine::storage::response::Reason;
 use mln_engine::storage::{ResourceError, Response};
-use mln_runtime::{ErrorKind, ImageSourceContent, Map, ResourceRequest, SourceOptions, ViewportOptions};
+use mln_runtime::{ErrorKind, ImageSourceContent, Map, ResourceRequest, SourceOptions};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::geo::LatLng;
 use mln_style::size::Size;
@@ -340,7 +340,7 @@ fn a_sky_without_properties_reads_as_an_empty_object() {
 fn root_properties_change_the_live_style_and_the_view() {
     let (_runtime, map) = styled_map();
     let snapshot = map.snapshot().unwrap();
-    assert!(!snapshot.globe_rendering && !snapshot.view.viewport.globe_free_bearing);
+    assert!(!snapshot.globe_rendering && snapshot.bounds.globe_pan_mode == mln_engine::camera::GlobePanMode::Turntable);
     assert_eq!(snapshot.view.projection, ViewProjection::mercator());
 
     wait(map.set_style_root_property("projection", r#"{"type":"globe"}"#));
@@ -349,8 +349,11 @@ fn root_properties_change_the_live_style_and_the_view() {
     assert!(snapshot.globe_rendering);
     assert_eq!(snapshot.view.projection, ViewProjection::vertical_perspective());
 
-    wait(map.set_viewport_options(ViewportOptions { globe_free_bearing: Some(true), ..Default::default() }));
-    assert!(map.snapshot().unwrap().view.viewport.globe_free_bearing);
+    wait(map.set_bounds(&mln_engine::camera::BoundOptions {
+        globe_pan_mode: Some(mln_engine::camera::GlobePanMode::Trackball),
+        ..Default::default()
+    }));
+    assert_eq!(map.snapshot().unwrap().bounds.globe_pan_mode, mln_engine::camera::GlobePanMode::Trackball);
 
     wait(map.set_style_root_property("sky", r#"{"atmosphere-blend":0.25}"#));
     assert_eq!(wait(map.style_root_property("sky")).as_deref(), Some(r#"{"atmosphere-blend":0.25}"#));

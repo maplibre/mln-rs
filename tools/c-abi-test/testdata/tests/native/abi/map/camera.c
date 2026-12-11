@@ -316,9 +316,25 @@ static void assert_camera_field(
   }
 }
 
+static void set_fixed_limits(mln_map map) {
+  mln_map_options limits = {.size = sizeof(mln_map_options)};
+  limits.fields = MLN_MAP_OPTION_MAX_PITCH | MLN_MAP_OPTION_BEARING_LIMIT;
+  limits.max_pitch = (mln_pitch_limit){
+    .kind = MLN_PITCH_LIMIT_KIND_FIXED,
+    .data.fixed = 60.0,
+  };
+  limits.bearing_limit = (mln_bearing_limit){
+    .kind = MLN_BEARING_LIMIT_KIND_FREE,
+  };
+  MLN_TEST_AWAIT_OK(
+    mln_map_set_options(map, &limits, &completion.descriptor, NULL)
+  );
+}
+
 static void every_camera_field_round_trips_through_the_snapshot(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
+  set_fixed_limits(map);
 
   for (size_t index = 0; index < sizeof(camera_rows) / sizeof(*camera_rows);
        index += 1) {
@@ -432,6 +448,7 @@ static void assert_same_coordinate(
 static void every_camera_delta_field_follows_its_convention(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = create_square_map(runtime, 256);
+  set_fixed_limits(map);
   mln_camera_options start = {.size = sizeof(mln_camera_options)};
   start.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM |
                  MLN_CAMERA_OPTION_BEARING | MLN_CAMERA_OPTION_PITCH;
@@ -547,6 +564,7 @@ static void release_snapshot_probe(void* user_data) {
 static void an_immediate_anchored_pan_keeps_the_dragged_coordinate(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = create_square_map(runtime, 256);
+  set_fixed_limits(map);
   mln_camera_options start = {.size = sizeof(mln_camera_options)};
   start.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM;
   start.center.latitude = 10.0;
@@ -715,6 +733,7 @@ static mln_lat_lng_bounds bounds_for_camera(
 static void camera_fits_round_trip_through_the_visible_bounds(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = create_square_map(runtime, 512);
+  set_fixed_limits(map);
   const mln_lat_lng_bounds region = {
     .southwest = {.latitude = 35.0, .longitude = -125.0},
     .northeast = {.latitude = 39.0, .longitude = -120.0},
@@ -927,6 +946,7 @@ static void assert_camera_matches_fit(
 static void a_fit_command_moves_the_camera_where_the_query_fits(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = create_square_map(runtime, 512);
+  set_fixed_limits(map);
   mln_camera_fit_update update = {.size = sizeof(mln_camera_fit_update)};
   update.fit.size = sizeof(mln_camera_fit_options);
   update.fit.fields = MLN_CAMERA_FIT_OPTION_PADDING |
@@ -1206,6 +1226,7 @@ static void visible_bounds_unwrap_across_the_antimeridian(void) {
 static void visible_bounds_hold_every_corner_of_a_rotated_view(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = create_square_map(runtime, 512);
+  set_fixed_limits(map);
   mln_camera_options camera = {.size = sizeof(mln_camera_options)};
   camera.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM |
                   MLN_CAMERA_OPTION_BEARING;

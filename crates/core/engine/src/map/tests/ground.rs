@@ -144,7 +144,8 @@ pub(super) fn pitchable(style: &str, run_loop: &Queue<()>) -> Map {
     let mut map = super::test_map(file_source, options);
     map.load_style_json(style);
     map.process_events();
-    map.set_bounds(&BoundOptions { max_pitch: Some(180.0), ..Default::default() }).unwrap();
+    map.set_bounds(&BoundOptions { max_pitch: Some(crate::camera::PitchLimit::Fixed(180.0)), ..Default::default() })
+        .unwrap();
     map
 }
 
@@ -680,7 +681,17 @@ fn a_raised_resting_eye_lowers_again_once_the_ground_clears_it() {
     };
     for mode in [MapMode::Continuous, MapMode::Static] {
         let new_map = || {
-            let mut map = if mode == MapMode::Static { map(mode, &run_loop) } else { pitchable(STYLE, &run_loop) };
+            let mut map = if mode == MapMode::Static {
+                let mut map = map(mode, &run_loop);
+                map.set_bounds(&BoundOptions {
+                    max_pitch: Some(crate::camera::PitchLimit::Fixed(60.0)),
+                    ..Default::default()
+                })
+                .unwrap();
+                map
+            } else {
+                pitchable(STYLE, &run_loop)
+            };
             if mode == MapMode::Static {
                 map.request_still_image().unwrap();
             }

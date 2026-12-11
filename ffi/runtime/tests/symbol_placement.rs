@@ -161,6 +161,10 @@ fn labels_and_vehicles() -> Display {
     });
     map.load_json(&style.to_string());
     wait(map.map.set_style_image(marker()));
+    wait(map.map.set_bounds(&mln_engine::camera::BoundOptions {
+        bearing: Some(mln_runtime::BearingLimit::Free),
+        ..Default::default()
+    }));
     map.jump(CameraOptions { center: Some(lat_lng(5.0, 5.0)), zoom: Some(4.0), ..CameraOptions::default() });
     map
 }

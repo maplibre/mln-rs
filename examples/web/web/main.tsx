@@ -204,6 +204,8 @@ toMap({ type: "preload", style: initialStyle, ratio, zoom: initialCamera[2] });
 const panic = parsedUrl.panic;
 const panicMessage = "panic=<map|tile> asked for this panic";
 const capDrapeMemory = parsedUrl.view.capDrapeMemory;
+const fixedLimits =
+  new URLSearchParams(location.search).get("fixedLimits") === "true";
 
 compiling.then(
   (module) => {
@@ -230,6 +232,7 @@ compiling.then(
         camera: initialCamera,
         localIdeographs,
         capDrapeMemory,
+        fixedLimits,
         panic: panic === "map" ? panicMessage : undefined,
       },
       [offscreen, ...controls],

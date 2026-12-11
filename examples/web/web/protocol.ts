@@ -264,6 +264,8 @@ export interface Start {
   localIdeographs: boolean;
   /** Whether to enable the demo's optional terrain drape GPU memory cap. */
   capDrapeMemory: boolean;
+  /** Whether to start with fixed pitch and free bearing limits (for check/check.mjs). */
+  fixedLimits: boolean;
   /** A message to panic with once the map exists, for check/check.mjs. */
   panic: string | undefined;
 }
