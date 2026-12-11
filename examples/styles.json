@@ -165,6 +165,55 @@
       "dark": false
     },
     {
+      "key": "maptoolkit-summer",
+      "name": "Summer",
+      "provider": "Maptoolkit",
+      "url": "https://styles.maptoolkit.org/summer.json",
+      "dark": false
+    },
+    {
+      "key": "maptoolkit-hiking",
+      "name": "Hiking",
+      "provider": "Maptoolkit",
+      "url": "https://styles.maptoolkit.org/hiking.json",
+      "dark": false
+    },
+    {
+      "key": "maptoolkit-cycling",
+      "name": "Cycling",
+      "provider": "Maptoolkit",
+      "url": "https://styles.maptoolkit.org/cycling.json",
+      "dark": false
+    },
+    {
+      "key": "maptoolkit-winter",
+      "name": "Winter",
+      "provider": "Maptoolkit",
+      "url": "https://styles.maptoolkit.org/winter.json",
+      "dark": false
+    },
+    {
+      "key": "maptoolkit-street",
+      "name": "Street",
+      "provider": "Maptoolkit",
+      "url": "https://styles.maptoolkit.org/street.json",
+      "dark": false
+    },
+    {
+      "key": "maptoolkit-light",
+      "name": "Light",
+      "provider": "Maptoolkit",
+      "url": "https://styles.maptoolkit.org/light.json",
+      "dark": false
+    },
+    {
+      "key": "maptoolkit-dark",
+      "name": "Dark",
+      "provider": "Maptoolkit",
+      "url": "https://styles.maptoolkit.org/dark.json",
+      "dark": true
+    },
+    {
       "key": "osm-carto",
       "name": "OpenStreetMap Carto",
       "provider": "OpenStreetMap",
