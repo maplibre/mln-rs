@@ -1165,3 +1165,54 @@ fn globe_screen_bounds_use_inset_resting_edges() {
     run_to_end(&mut transform, start);
     assert_abs_diff_eq!(center(&transform).longitude(), inset_east, epsilon = 0.05);
 }
+
+#[test]
+fn globe_pan_wall_bounce_preserves_concurrent_zoom_glide() {
+    let mut transform = sized(512, 512);
+    transform.set_projection(ViewProjection::vertical_perspective());
+    let bounds = mln_style::geo::LatLngBounds::hull(ll(-20.0, -20.0), ll(20.0, 20.0));
+    limit(&mut transform, |limits| limits.bounds = Some(bounds)).unwrap();
+    // Start inside the north bound on the globe so momentum glides into the wall.
+    transform.jump_to(&CameraOptions { center: Some(ll(18.0, 0.0)), zoom: Some(3.0), ..Default::default() });
+    let start = start_clock(&mut transform);
+
+    let momentum = CameraMomentum {
+        pan: Some(MomentumGlide {
+            velocity: sc(0.0, 800.0),
+            decay: MomentumDecay {
+                model: MomentumDecayModel::Friction { half_life: Duration::from_millis(250), stop_speed: 10.0 },
+                max_distance: 600.0,
+                ..MomentumDecay::DEFAULT
+            },
+        }),
+        zoom: AnchoredMomentum {
+            glide: Some(MomentumGlide {
+                velocity: 2.5,
+                decay: MomentumDecay {
+                    model: MomentumDecayModel::Friction { half_life: Duration::from_millis(250), stop_speed: 0.05 },
+                    max_distance: 2.0,
+                    ..MomentumDecay::DEFAULT
+                },
+            }),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    transform
+        .apply_camera_delta(&CameraDelta { phase: GesturePhase::End, momentum: Some(momentum), ..Default::default() })
+        .unwrap();
+
+    let mut max_lat = f64::NEG_INFINITY;
+    for step in 1..=50 {
+        run_to(&mut transform, start, f64::from(step) * 0.02);
+        max_lat = max_lat.max(center(&transform).latitude());
+    }
+    assert!(max_lat > 20.3, "expected globe north wall cushion, got max_lat={max_lat}");
+    run_to_end(&mut transform, start);
+    assert_abs_diff_eq!(center(&transform).latitude(), 20.0, epsilon = 0.05);
+    assert!(
+        transform.view().zoom() > 3.5,
+        "expected unanchored zoom glide to survive globe pan wall bounce, got zoom={}",
+        transform.view().zoom()
+    );
+}

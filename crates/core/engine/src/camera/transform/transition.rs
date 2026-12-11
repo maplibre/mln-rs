@@ -231,7 +231,7 @@ impl Transition {
     }
 
     /// Whether the command's time has run out at `now`.
-    fn has_run_out(&self, now: Option<Instant>) -> bool {
+    pub(super) fn has_run_out(&self, now: Option<Instant>) -> bool {
         now.is_none_or(|now| now >= self.start && self.elapsed(Some(now)) >= self.duration)
     }
 }

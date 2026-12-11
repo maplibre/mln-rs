@@ -742,13 +742,7 @@ impl Transform {
         let cur = self.view().center(WrapMode::Unwrapped);
         let zoom = self.view().zoom();
         let raw_checked = if globe { self.state.bounds_copy(raw_center) } else { *raw_center };
-        let zoom_momentum_active = self.transitions.iter().any(|t| t.momentum.is_some() && t.fields & ZOOM != 0);
-        let space = PanSpace::for_pose(
-            zoom,
-            cur.latitude(),
-            globe,
-            (globe && !zoom_momentum_active).then_some((cur.latitude(), zoom)),
-        );
+        let space = PanSpace::for_pose(zoom, cur.latitude(), globe, globe.then_some((cur.latitude(), zoom)));
         let (Some((cu, cv)), Some((ru, rv))) =
             (space.coords(&self.state, &cur), space.coords(&self.state, &raw_checked))
         else {
@@ -945,7 +939,13 @@ impl Transform {
             }
         }
         let center_momentum_active = self.has_active_center_momentum();
-        for bounce in combined {
+        let zoom_active = self.transitions.iter().any(|t| !t.has_run_out(now) && t.fields & ZOOM != 0);
+        for mut bounce in combined {
+            if zoom_active
+                && let Some(PanSpringPlan { space: PanSpace::Globe { apparent_zoom, .. }, .. }) = &mut bounce.plan.pan
+            {
+                *apparent_zoom = None;
+            }
             let allow_anchor = !center_momentum_active && bounce.plan.pan.is_none();
             self.start_elastic_spring(&bounce.plan, now, bounce.gesture, allow_anchor);
         }
