@@ -39,7 +39,7 @@ mod momentum;
 mod terrain;
 mod transition;
 
-use elastic::{ElasticState, PendingWallBounce};
+use elastic::PendingWallBounce;
 use gesture::GestureState;
 pub(crate) use terrain::{TerrainGround, lowest_ground};
 use transition::{FrameFn, JointEnd, LimitSettle, Transition};
@@ -252,7 +252,10 @@ pub struct Transform {
     /// including hysteresis above [`BearingLimit::LockedBelow::min_zoom`].
     bearing_locked: bool,
     /// Interactive rubber-band pull state for zoom, pitch, and locked bearing.
-    elastic: ElasticState,
+    /// Raw screen anchor (top-left, y down) remembered across an elastic pull
+    /// and its spring-back so mid-bounce catch/lift and `GesturePhase::Cancel`
+    /// pivot around the user's anchor without re-conditioning.
+    elastic_anchor: Option<ScreenCoordinate>,
     /// Momentum wall-cushion springs queued during `advance_momentum` and
     /// launched after momentum write-back in `update_transitions`.
     pending_wall_bounces: Vec<PendingWallBounce>,
@@ -308,7 +311,7 @@ impl Transform {
             last_frame: None,
             raised_at_rest: None,
             bearing_locked,
-            elastic: ElasticState::default(),
+            elastic_anchor: None,
             pending_wall_bounces: Vec::new(),
         }
     }
@@ -756,7 +759,6 @@ impl Transform {
     )]
     pub(crate) fn set_limits(&mut self, limits: CameraLimits) -> Result<(), Error> {
         self.state.set_limits(limits)?;
-        self.elastic.clear();
         self.cancel_elastic_transitions();
         self.sync_bearing_lock();
         Ok(())
@@ -766,7 +768,6 @@ impl Transform {
     /// (see [`TransformState::set_limits_deferred`]).
     pub(crate) fn set_limits_deferred(&mut self, limits: &CameraLimits) -> Result<(bool, bool), Error> {
         let changed = self.state.set_limits_deferred(limits)?;
-        self.elastic.clear();
         self.cancel_elastic_transitions();
         self.sync_bearing_lock();
         Ok(changed)
@@ -869,7 +870,7 @@ impl Transform {
     /// ease at `start` when provided (e.g. the frame timestamp in
     /// `update_transitions`).
     pub(super) fn update_bearing_lock_at(&mut self, start: Option<Instant>) {
-        if self.gesture.is_active() && self.elastic.has_bearing_pull() {
+        if self.is_elastic_bearing_active() {
             return;
         }
         let Some(target_bearing) = self.latch_bearing_lock() else {

@@ -1,11 +1,18 @@
 //! Interactive elastic rubber-band overscroll, spring-back on release, and
 //! velocity-preserving momentum wall-cushioning for zoom, pitch, and locked
 //! bearing limits.
+//!
+//! Overscroll is derived directly from the live camera pose relative to
+//! resting limits rather than mirrored in shadow pull state: because
+//! [`rubber_band`] is strictly invertible via [`rubber_band_inv`], each gesture
+//! step reconstructs the unresisted position from the live pose, adds its
+//! delta, and re-applies wall resistance. Only the raw screen anchor is
+//! remembered across catch/cancel transitions.
 
 use std::f64::consts::PI;
 use std::time::Duration;
 
-use mln_style::geo::{LatLng, WrapMode};
+use mln_style::geo::WrapMode;
 use mln_style::time::Instant;
 
 use super::gesture::GestureSerial;
@@ -29,55 +36,6 @@ const ZOOM_VEL_EPS: f64 = 1e-2;
 /// Settling thresholds for elastic angular springs (radians and rad/sec).
 const ANGLE_POS_EPS: f64 = 0.05 * PI / 180.0;
 const ANGLE_VEL_EPS: f64 = 0.5 * PI / 180.0;
-
-/// Anchor preserved for elastic spring-back.
-#[derive(Clone, Copy, Debug)]
-pub(super) enum ElasticAnchor {
-    /// Raw top-left screen anchor (y down) supplied by an interactive gesture.
-    Raw(ScreenCoordinate),
-    /// Already-conditioned anchor `(point_yup, lat_lng, height)` carried from
-    /// a caught spring so lifting without moving does not re-condition the
-    /// pivot.
-    Resolved { point: ScreenCoordinate, lat_lng: LatLng, height: f64 },
-}
-
-/// Interactive rubber-band tracking state for a single axis.
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) struct ElasticAxisState {
-    /// Virtual raw pull past the resting limit (`> 0` above upper limit,
-    /// `< 0` below lower limit, `0.0` inside resting limits).
-    pub(super) virtual_pull: f64,
-    /// Last gesture anchor on this axis, preserved for spring-back.
-    pub(super) anchor: Option<ElasticAnchor>,
-}
-
-/// Interactive elastic overscroll state across zoom, pitch, and locked bearing.
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) struct ElasticState {
-    pub(super) zoom: ElasticAxisState,
-    pub(super) pitch: ElasticAxisState,
-    pub(super) bearing: ElasticAxisState,
-}
-
-impl ElasticState {
-    pub(super) fn clear(&mut self) {
-        *self = Self::default();
-    }
-
-    /// Drops any carried `Resolved` anchor once a gesture actually moves the
-    /// camera (so stale world locations are not reused after a pan or turn).
-    pub(super) fn clear_resolved_anchors(&mut self) {
-        for axis in [&mut self.zoom, &mut self.pitch, &mut self.bearing] {
-            if matches!(axis.anchor, Some(ElasticAnchor::Resolved { .. })) {
-                axis.anchor = None;
-            }
-        }
-    }
-
-    pub(super) fn has_bearing_pull(&self) -> bool {
-        self.bearing.virtual_pull != 0.0
-    }
-}
 
 /// Parameters for one axis of an analytical spring-back transition.
 #[derive(Clone, Copy, Debug)]
@@ -112,7 +70,7 @@ pub(super) struct ElasticSpringPlan {
     pub(super) zoom: Option<AxisSpringPlan>,
     pub(super) pitch: Option<AxisSpringPlan>,
     pub(super) bearing: Option<AxisSpringPlan>,
-    pub(super) anchor: Option<ElasticAnchor>,
+    pub(super) anchor: Option<ScreenCoordinate>,
 }
 
 impl ElasticSpringPlan {
@@ -167,71 +125,30 @@ pub(super) struct ElasticAxisBounds {
 /// resistance past `[rest_min, rest_max]`, bounded asymptotically by
 /// `d_low` below `rest_min` and `d_high` above `rest_max`.
 ///
-/// Automatically reconstructs `state.virtual_pull` via [`rubber_band_inv`]
-/// whenever `current` does not match the stored pull (for example, catching
-/// an overscrolled camera mid-spring-back or after a terrain hard cap).
-pub(super) fn step_elastic_axis(
-    current: f64,
-    delta: f64,
-    bounds: ElasticAxisBounds,
-    state: &mut ElasticAxisState,
-) -> f64 {
+/// Reconstructs the unresisted position from `current` via [`rubber_band_inv`],
+/// so mid-bounce catches, terrain caps, and dynamic resting-limit shifts
+/// resume continuously with zero stored pull state.
+pub(super) fn step_elastic_axis(current: f64, delta: f64, bounds: ElasticAxisBounds) -> f64 {
     let ElasticAxisBounds { rest_min, rest_max, d_low, d_high, resistance } = bounds;
     let rest_min = rest_min.min(rest_max);
     let d_low = d_low.max(0.0);
     let d_high = d_high.max(0.0);
     let c = resistance.clamp(0.0, 1.0);
 
-    // Current displayed overscroll outside [rest_min, rest_max].
-    let u0 = if current > rest_max + 1e-12 {
-        current - rest_max
+    let raw_current = if current > rest_max + 1e-12 {
+        if d_high > 0.0 && c > 0.0 { rest_max + rubber_band_inv(current - rest_max, d_high, c) } else { rest_max }
     } else if current < rest_min - 1e-12 {
-        current - rest_min
+        if d_low > 0.0 && c > 0.0 { rest_min + rubber_band_inv(current - rest_min, d_low, c) } else { rest_min }
     } else {
-        0.0
-    };
-
-    // Reconstruct the unresisted position (handles mid-bounce catch with zero
-    // jump as well as dynamic resting-limit shifts), add `delta`, then apply
-    // the wall resistance once.
-    let raw_current = if u0 == 0.0 {
-        state.virtual_pull = 0.0;
         current
-    } else {
-        let (wall, d_active) = if u0 > 0.0 { (rest_max, d_high) } else { (rest_min, d_low) };
-        if d_active <= 0.0 || c <= 0.0 {
-            state.virtual_pull = 0.0;
-            wall
-        } else {
-            let expected = rubber_band(state.virtual_pull, d_active, c);
-            if (expected - u0).abs() > 1e-5 {
-                state.virtual_pull = rubber_band_inv(u0, d_active, c);
-            }
-            wall + state.virtual_pull
-        }
     };
 
     let raw_next = raw_current + delta;
     if raw_next > rest_max {
-        let pull = raw_next - rest_max;
-        if d_high > 0.0 && c > 0.0 {
-            state.virtual_pull = pull;
-            rest_max + rubber_band(pull, d_high, c)
-        } else {
-            state.virtual_pull = 0.0;
-            rest_max
-        }
+        if d_high > 0.0 && c > 0.0 { rest_max + rubber_band(raw_next - rest_max, d_high, c) } else { rest_max }
     } else if raw_next < rest_min {
-        let pull = raw_next - rest_min;
-        if d_low > 0.0 && c > 0.0 {
-            state.virtual_pull = pull;
-            rest_min + rubber_band(pull, d_low, c)
-        } else {
-            state.virtual_pull = 0.0;
-            rest_min
-        }
+        if d_low > 0.0 && c > 0.0 { rest_min + rubber_band(raw_next - rest_min, d_low, c) } else { rest_min }
     } else {
-        state.virtual_pull = 0.0;
         raw_next
     }
 }
@@ -297,52 +214,77 @@ impl Transform {
         (rest_min, rest_max, phys_min, phys_max, d_low, d_high)
     }
 
+    /// Whether zoom is currently outside its resting range with zoom elasticity
+    /// enabled.
+    #[must_use]
+    pub(super) fn has_zoom_overscroll(&self) -> bool {
+        if !self.state.limits().elasticity.zoom.is_enabled() {
+            return false;
+        }
+        let lat = self.view().center(WrapMode::Unwrapped).latitude();
+        let zoom = self.view().zoom();
+        let (rest_min, rest_max, ..) = self.elastic_zoom_bounds(lat);
+        zoom > rest_max + 1e-9 || zoom < rest_min - 1e-9
+    }
+
+    /// Whether pitch is currently outside its resting range with pitch
+    /// elasticity enabled.
+    #[must_use]
+    pub(super) fn has_pitch_overscroll(&self) -> bool {
+        if !self.state.limits().elasticity.pitch.is_enabled() {
+            return false;
+        }
+        let lat = self.view().center(WrapMode::Unwrapped).latitude();
+        let zoom = self.view().zoom();
+        let globe = self.view().is_globe();
+        let (rest_min, rest_max, ..) = self.elastic_pitch_bounds(zoom, lat, globe);
+        let pitch = self.view().pitch();
+        pitch > rest_max + 1e-9 || pitch < rest_min - 1e-9
+    }
+
+    /// Whether locked bearing is currently inside its elastic overscroll band
+    /// (and not being driven by a bearing-return ease).
+    #[must_use]
+    pub(super) fn has_bearing_overscroll(&self) -> bool {
+        let cfg = self.state.limits().elasticity.bearing;
+        if !self.bearing_locked || !cfg.is_enabled() || self.has_bearing_return_transition() {
+            return false;
+        }
+        let Some(locked_deg) = self.state.limits().bearing.locked_bearing() else {
+            return false;
+        };
+        let current_deg = -mln_style::math::rad2deg(self.view().angle());
+        let offset_rad = mln_style::math::deg2rad(mln_style::math::wrap(current_deg - locked_deg, -180.0, 180.0));
+        let max_over_rad = cfg.max_overscroll_rad();
+        offset_rad.abs() > 1e-6 && offset_rad.abs() < max_over_rad
+    }
+
     /// Maps a raw interactive zoom delta (`scale.log2()`) through zoom
     /// rubber-band elasticity.
-    pub(super) fn elastic_step_zoom(&mut self, zoom_delta: f64, anchor: Option<ScreenCoordinate>) -> f64 {
+    pub(super) fn elastic_step_zoom(&self, zoom_delta: f64) -> f64 {
         let lat = self.view().center(WrapMode::Unwrapped).latitude();
-        let current = self.view().zoom();
         let (rest_min, rest_max, _, _, d_low, d_high) = self.elastic_zoom_bounds(lat);
         let resistance = self.state.limits().elasticity.zoom.resistance;
-        let next = step_elastic_axis(
-            current,
+        step_elastic_axis(
+            self.view().zoom(),
             zoom_delta,
             ElasticAxisBounds { rest_min, rest_max, d_low, d_high, resistance },
-            &mut self.elastic.zoom,
-        );
-        if self.elastic.zoom.virtual_pull == 0.0 {
-            self.elastic.zoom.anchor = None;
-        } else if zoom_delta != 0.0 || !matches!(self.elastic.zoom.anchor, Some(ElasticAnchor::Resolved { .. })) {
-            self.elastic.zoom.anchor = anchor.map(ElasticAnchor::Raw);
-        }
-        next
+        )
     }
 
     /// Maps a raw interactive pitch delta (degrees) through pitch rubber-band
     /// elasticity evaluated at `resolved_zoom`, returning the target pitch in
     /// degrees.
-    pub(super) fn elastic_step_pitch(
-        &mut self,
-        pitch_delta_deg: f64,
-        resolved_zoom: f64,
-        anchor: Option<ScreenCoordinate>,
-    ) -> f64 {
+    pub(super) fn elastic_step_pitch(&self, pitch_delta_deg: f64, resolved_zoom: f64) -> f64 {
         let lat = self.view().center(WrapMode::Unwrapped).latitude();
         let globe = self.is_globe_at_zoom(resolved_zoom);
-        let current = self.view().pitch();
         let (rest_min, rest_max, _, _, d_low, d_high) = self.elastic_pitch_bounds(resolved_zoom, lat, globe);
         let resistance = self.state.limits().elasticity.pitch.resistance;
         let next_rad = step_elastic_axis(
-            current,
+            self.view().pitch(),
             mln_style::math::deg2rad(pitch_delta_deg),
             ElasticAxisBounds { rest_min, rest_max, d_low, d_high, resistance },
-            &mut self.elastic.pitch,
         );
-        if self.elastic.pitch.virtual_pull == 0.0 {
-            self.elastic.pitch.anchor = None;
-        } else if pitch_delta_deg != 0.0 || !matches!(self.elastic.pitch.anchor, Some(ElasticAnchor::Resolved { .. })) {
-            self.elastic.pitch.anchor = anchor.map(ElasticAnchor::Raw);
-        }
         mln_style::math::rad2deg(next_rad)
     }
 
@@ -350,16 +292,9 @@ impl Transform {
     /// through bearing rubber-band elasticity, returning the target bearing in
     /// degrees, or `None` if bearing is outside the elastic band (e.g. still
     /// returning from an unlocked zoom).
-    pub(super) fn elastic_step_bearing(
-        &mut self,
-        bearing_delta_deg: f64,
-        locked_deg: f64,
-        anchor: Option<ScreenCoordinate>,
-    ) -> Option<f64> {
+    pub(super) fn elastic_step_bearing(&self, bearing_delta_deg: f64, locked_deg: f64) -> Option<f64> {
         let cfg = self.state.limits().elasticity.bearing;
         if !cfg.is_enabled() {
-            self.elastic.bearing.virtual_pull = 0.0;
-            self.elastic.bearing.anchor = None;
             return None;
         }
         let current_deg = -mln_style::math::rad2deg(self.view().angle());
@@ -369,8 +304,6 @@ impl Transform {
         // after zooming down from an unlocked zoom), leave it to the bearing
         // return ease rather than snapping into the elastic band.
         if offset_rad.abs() >= max_over_rad {
-            self.elastic.bearing.virtual_pull = 0.0;
-            self.elastic.bearing.anchor = None;
             return None;
         }
         let next_offset_rad = step_elastic_axis(
@@ -383,38 +316,8 @@ impl Transform {
                 d_high: max_over_rad,
                 resistance: cfg.resistance,
             },
-            &mut self.elastic.bearing,
         );
-        if self.elastic.bearing.virtual_pull == 0.0 {
-            self.elastic.bearing.anchor = None;
-        } else if bearing_delta_deg != 0.0
-            || !matches!(self.elastic.bearing.anchor, Some(ElasticAnchor::Resolved { .. }))
-        {
-            self.elastic.bearing.anchor = anchor.map(ElasticAnchor::Raw);
-        }
         Some(locked_deg + mln_style::math::rad2deg(next_offset_rad))
-    }
-
-    /// Re-synchronizes pitch virtual pull after `keep_clear_of_ground` may have
-    /// lowered pitch to preserve terrain eye clearance (Envelope 1 hard cap).
-    pub(super) fn sync_elastic_pitch_after_terrain(&mut self) {
-        if self.elastic.pitch.virtual_pull == 0.0 {
-            return;
-        }
-        let lat = self.view().center(WrapMode::Unwrapped).latitude();
-        let zoom = self.view().zoom();
-        let globe = self.view().is_globe();
-        let (rest_min, rest_max, _, _, d_low, d_high) = self.elastic_pitch_bounds(zoom, lat, globe);
-        let pitch = self.view().pitch();
-        let c = self.state.limits().elasticity.pitch.resistance;
-        if pitch > rest_max + 1e-12 && d_high > 0.0 && c > 0.0 {
-            self.elastic.pitch.virtual_pull = rubber_band_inv(pitch - rest_max, d_high, c);
-        } else if pitch < rest_min - 1e-12 && d_low > 0.0 && c > 0.0 {
-            self.elastic.pitch.virtual_pull = rubber_band_inv(pitch - rest_min, d_low, c);
-        } else {
-            self.elastic.pitch.virtual_pull = 0.0;
-            self.elastic.pitch.anchor = None;
-        }
     }
 
     /// Inspects the camera on gesture release (`End` / `Cancel`) and builds an
@@ -425,14 +328,13 @@ impl Transform {
     /// rubber-band slope) from `momentum` into the spring and suppresses
     /// friction glide/snap on that axis so momentum does not fight the spring.
     pub(super) fn elastic_release_plan(
-        &mut self,
+        &self,
         mut momentum: Option<&mut CameraMomentum>,
         cancel: bool,
     ) -> ElasticSpringPlan {
         let elasticity = self.state.limits().elasticity;
         let lat = self.view().center(WrapMode::Unwrapped).latitude();
         let zoom = self.view().zoom();
-        let globe = self.view().is_globe();
 
         let mut plan = ElasticSpringPlan::default();
 
@@ -459,8 +361,7 @@ impl Transform {
                 d_side * 0.98,
             );
             let duration = spring.settling_duration(x0, v0, ZOOM_POS_EPS, ZOOM_VEL_EPS);
-            let zoom_anchor =
-                momentum.as_deref().and_then(|m| m.zoom.anchor).map(ElasticAnchor::Raw).or(self.elastic.zoom.anchor);
+            let zoom_anchor = momentum.as_deref().and_then(|m| m.zoom.anchor).or(self.elastic_anchor);
             if let Some(m) = momentum.as_deref_mut() {
                 m.zoom = AnchoredMomentum::default();
             }
@@ -500,8 +401,7 @@ impl Transform {
                 d_side * 0.98,
             );
             let duration = spring.settling_duration(x0, v0, ANGLE_POS_EPS, ANGLE_VEL_EPS);
-            let pitch_anchor =
-                momentum.as_deref().and_then(|m| m.pitch.anchor).map(ElasticAnchor::Raw).or(self.elastic.pitch.anchor);
+            let pitch_anchor = momentum.as_deref().and_then(|m| m.pitch.anchor).or(self.elastic_anchor);
             if let Some(m) = momentum.as_deref_mut() {
                 m.pitch = AnchoredMomentum::default();
             }
@@ -510,57 +410,46 @@ impl Transform {
             plan.anchor = plan.anchor.or(pitch_anchor);
         }
 
-        // Locked bearing elastic overscroll (only when actively rubber-banded
-        // during this gesture, or within the elastic band while locked).
-        if self.bearing_locked
-            && elasticity.bearing.is_enabled()
+        // Locked bearing elastic overscroll.
+        if self.has_bearing_overscroll()
             && let Some(locked_deg) = self.state.limits().bearing.locked_bearing()
         {
             let current_deg = -mln_style::math::rad2deg(self.view().angle());
             let offset_deg = mln_style::math::wrap(current_deg - locked_deg, -180.0, 180.0);
             let offset_rad = mln_style::math::deg2rad(offset_deg);
-            let max_over_rad = elasticity.bearing.max_overscroll_rad();
-            let had_bearing_pull = self.elastic.bearing.virtual_pull != 0.0;
-            if offset_rad.abs() > 1e-6 && (had_bearing_pull || offset_rad.abs() < max_over_rad) {
-                let v_raw_rad = if cancel {
-                    0.0
-                } else {
-                    momentum
-                        .as_deref()
-                        .and_then(|m| m.bearing.glide.as_ref())
-                        .map_or(0.0, |g| mln_style::math::deg2rad(g.velocity))
-                };
-                let d_side = max_over_rad;
-                let spring = elasticity.bearing.spring();
-                let v0_rad = cap_spring_velocity(
-                    offset_rad,
-                    displayed_release_velocity(v_raw_rad, offset_rad, d_side, elasticity.bearing.resistance),
-                    spring,
-                    d_side * 0.98,
-                );
-                let duration = spring.settling_duration(offset_rad, v0_rad, ANGLE_POS_EPS, ANGLE_VEL_EPS);
-                let bearing_anchor = momentum
+            let d_side = elasticity.bearing.max_overscroll_rad();
+            let v_raw_rad = if cancel {
+                0.0
+            } else {
+                momentum
                     .as_deref()
-                    .and_then(|m| m.bearing.anchor)
-                    .map(ElasticAnchor::Raw)
-                    .or(self.elastic.bearing.anchor);
-                if let Some(m) = momentum {
-                    m.bearing = AnchoredMomentum::default();
-                }
-                plan.bearing = Some(AxisSpringPlan {
-                    rest: locked_deg,
-                    x0: offset_deg,
-                    v0: mln_style::math::rad2deg(v0_rad),
-                    phys_min: locked_deg - mln_style::math::rad2deg(d_side),
-                    phys_max: locked_deg + mln_style::math::rad2deg(d_side),
-                    spring,
-                    duration,
-                });
-                plan.anchor = plan.anchor.or(bearing_anchor);
+                    .and_then(|m| m.bearing.glide.as_ref())
+                    .map_or(0.0, |g| mln_style::math::deg2rad(g.velocity))
+            };
+            let spring = elasticity.bearing.spring();
+            let v0_rad = cap_spring_velocity(
+                offset_rad,
+                displayed_release_velocity(v_raw_rad, offset_rad, d_side, elasticity.bearing.resistance),
+                spring,
+                d_side * 0.98,
+            );
+            let duration = spring.settling_duration(offset_rad, v0_rad, ANGLE_POS_EPS, ANGLE_VEL_EPS);
+            let bearing_anchor = momentum.as_deref().and_then(|m| m.bearing.anchor).or(self.elastic_anchor);
+            if let Some(m) = momentum {
+                m.bearing = AnchoredMomentum::default();
             }
+            plan.bearing = Some(AxisSpringPlan {
+                rest: locked_deg,
+                x0: offset_deg,
+                v0: mln_style::math::rad2deg(v0_rad),
+                phys_min: locked_deg - mln_style::math::rad2deg(d_side),
+                phys_max: locked_deg + mln_style::math::rad2deg(d_side),
+                spring,
+                duration,
+            });
+            plan.anchor = plan.anchor.or(bearing_anchor);
         }
 
-        let _ = globe;
         plan
     }
 
@@ -598,7 +487,7 @@ impl Transform {
                 zoom: Some(AxisSpringPlan { rest: wall, x0: 0.0, v0, phys_min, phys_max, spring, duration }),
                 pitch: None,
                 bearing: None,
-                anchor: anchor.map(ElasticAnchor::Raw),
+                anchor,
             },
             gesture,
         });
@@ -642,7 +531,7 @@ impl Transform {
                 zoom: None,
                 pitch: Some(AxisSpringPlan { rest: wall_rad, x0: 0.0, v0, phys_min, phys_max, spring, duration }),
                 bearing: None,
-                anchor: anchor.map(ElasticAnchor::Raw),
+                anchor,
             },
             gesture,
         });
@@ -650,8 +539,8 @@ impl Transform {
     }
 
     /// Starts an analytical spring-back transition (`LimitSettle::Elastic`) for
-    /// `plan`. When `allow_anchor` is false (e.g. a concurrent pan momentum
-    /// owns `CENTER`), the spring omits `anchor` so it does not cancel the pan.
+    /// `plan`. When `allow_anchor` is false (e.g. a concurrent momentum owns
+    /// `CENTER`), the spring omits `anchor` so it does not cancel the momentum.
     pub(super) fn start_elastic_spring(
         &mut self,
         plan: &ElasticSpringPlan,
@@ -666,20 +555,18 @@ impl Transform {
         let duration = plan.duration();
         let total_secs = duration.as_secs_f64();
         let parts = plan.parts();
-        let (raw_anchor, resolved_anchor) = if allow_anchor {
-            match plan.anchor {
-                Some(ElasticAnchor::Raw(a)) => (Some(a), None),
-                Some(ElasticAnchor::Resolved { point, lat_lng, height }) => (None, Some((point, lat_lng, height))),
-                None => (None, None),
-            }
-        } else {
-            (None, None)
-        };
+        let anchor = if allow_anchor { plan.anchor } else { None };
+        // Remember the raw screen anchor while this spring runs so catching
+        // mid-bounce and lifting without moving re-resolves the exact same
+        // pivot (including for momentum wall bounces).
+        if anchor.is_some() {
+            self.elastic_anchor = anchor;
+        }
         let camera = CameraOptions {
             zoom: plan.zoom.map(|z| z.rest),
             pitch: plan.pitch.map(|p| mln_style::math::rad2deg(p.rest)),
             bearing: plan.bearing.map(|b| b.rest),
-            anchor: raw_anchor,
+            anchor,
             ..CameraOptions::default()
         };
         let frame: FrameFn = Box::new(move |_state, k| {
@@ -705,7 +592,6 @@ impl Transform {
                         duration,
                         settle: LimitSettle::Elastic,
                         gesture,
-                        resolved_anchor,
                         ..TransitionSpec::default()
                     },
                 );
@@ -725,7 +611,7 @@ impl Transform {
             if plan.bearing.is_some() {
                 transition.moving_fields |= BEARING;
             }
-            if camera.anchor.is_some() || resolved_anchor.is_some() {
+            if camera.anchor.is_some() {
                 transition.moving_fields |= CENTER;
             }
         }
@@ -776,77 +662,20 @@ impl Transform {
     /// Whether zoom is currently in an active elastic pull or spring-back.
     #[must_use]
     pub(super) fn is_elastic_zoom_active(&self) -> bool {
-        self.elastic.zoom.virtual_pull != 0.0 || self.has_elastic_axis(ZOOM)
+        self.has_elastic_axis(ZOOM) || (self.gesture.is_active() && self.has_zoom_overscroll())
     }
 
     /// Whether pitch is currently in an active elastic pull or spring-back.
     #[must_use]
     pub(super) fn is_elastic_pitch_active(&self) -> bool {
-        self.elastic.pitch.virtual_pull != 0.0 || self.has_elastic_axis(PITCH)
+        self.has_elastic_axis(PITCH) || (self.gesture.is_active() && self.has_pitch_overscroll())
     }
 
     /// Whether locked bearing is currently in an active elastic pull or
     /// spring-back.
     #[must_use]
     pub(super) fn is_elastic_bearing_active(&self) -> bool {
-        self.elastic.bearing.virtual_pull != 0.0 || self.has_elastic_axis(BEARING)
-    }
-
-    /// Seeds `self.elastic` virtual pulls from the camera's current overscroll
-    /// (for example when a new gesture catches a mid-bounce spring on
-    /// `GesturePhase::Begin`), so subsequent gesture frames on other axes keep
-    /// the caught overscroll without snapping.
-    pub(super) fn seed_elastic_from_current_pose(&mut self, anchor: Option<ElasticAnchor>) {
-        let elasticity = self.state.limits().elasticity;
-        if !elasticity.is_enabled() {
-            return;
-        }
-        let lat = self.view().center(WrapMode::Unwrapped).latitude();
-        let zoom = self.view().zoom();
-        let globe = self.view().is_globe();
-
-        let (z_min, z_max, _, _, z_d_low, z_d_high) = self.elastic_zoom_bounds(lat);
-        if zoom > z_max + 1e-9 && z_d_high > 0.0 && elasticity.zoom.resistance > 0.0 {
-            self.elastic.zoom.virtual_pull = rubber_band_inv(zoom - z_max, z_d_high, elasticity.zoom.resistance);
-            if anchor.is_some() {
-                self.elastic.zoom.anchor = anchor;
-            }
-        } else if zoom < z_min - 1e-9 && z_d_low > 0.0 && elasticity.zoom.resistance > 0.0 {
-            self.elastic.zoom.virtual_pull = rubber_band_inv(zoom - z_min, z_d_low, elasticity.zoom.resistance);
-            if anchor.is_some() {
-                self.elastic.zoom.anchor = anchor;
-            }
-        }
-
-        let (p_min, p_max, _, _, p_d_low, p_d_high) = self.elastic_pitch_bounds(zoom, lat, globe);
-        let pitch = self.view().pitch();
-        if pitch > p_max + 1e-9 && p_d_high > 0.0 && elasticity.pitch.resistance > 0.0 {
-            self.elastic.pitch.virtual_pull = rubber_band_inv(pitch - p_max, p_d_high, elasticity.pitch.resistance);
-            if anchor.is_some() {
-                self.elastic.pitch.anchor = anchor;
-            }
-        } else if pitch < p_min - 1e-9 && p_d_low > 0.0 && elasticity.pitch.resistance > 0.0 {
-            self.elastic.pitch.virtual_pull = rubber_band_inv(pitch - p_min, p_d_low, elasticity.pitch.resistance);
-            if anchor.is_some() {
-                self.elastic.pitch.anchor = anchor;
-            }
-        }
-
-        if self.bearing_locked
-            && elasticity.bearing.is_enabled()
-            && let Some(locked_deg) = self.state.limits().bearing.locked_bearing()
-        {
-            let current_deg = -mln_style::math::rad2deg(self.view().angle());
-            let offset_rad = mln_style::math::deg2rad(mln_style::math::wrap(current_deg - locked_deg, -180.0, 180.0));
-            let max_over_rad = elasticity.bearing.max_overscroll_rad();
-            if offset_rad.abs() > 1e-6 && offset_rad.abs() < max_over_rad {
-                self.elastic.bearing.virtual_pull =
-                    rubber_band_inv(offset_rad, max_over_rad, elasticity.bearing.resistance);
-                if anchor.is_some() {
-                    self.elastic.bearing.anchor = anchor;
-                }
-            }
-        }
+        self.has_elastic_axis(BEARING) || (self.gesture.is_active() && self.has_bearing_overscroll())
     }
 }
 
@@ -858,49 +687,42 @@ mod tests {
 
     #[test]
     fn step_elastic_axis_is_continuous_invertible_and_catches_mid_bounce() {
-        let mut state = ElasticAxisState::default();
         let bounds = ElasticAxisBounds { rest_min: 2.0, rest_max: 22.0, d_low: 0.75, d_high: 0.75, resistance: 0.55 };
 
         // Pulling past max_zoom resists asymptotically below max_zoom + d_high.
-        let z1 = step_elastic_axis(22.0, 0.5, bounds, &mut state);
+        let z1 = step_elastic_axis(22.0, 0.5, bounds);
         assert!(z1 > 22.0 && z1 < 22.75);
         assert_abs_diff_eq!(z1 - 22.0, rubber_band(0.5, bounds.d_high, bounds.resistance), epsilon = 1e-12);
 
         // Pulling another +0.5 continues monotonically.
-        let z2 = step_elastic_axis(z1, 0.5, bounds, &mut state);
+        let z2 = step_elastic_axis(z1, 0.5, bounds);
         assert!(z2 > z1 && z2 < 22.75);
         assert_abs_diff_eq!(z2 - 22.0, rubber_band(1.0, bounds.d_high, bounds.resistance), epsilon = 1e-12);
 
         // Pulling back by -1.0 returns cleanly to exact rest_max with zero dead zone.
-        let z3 = step_elastic_axis(z2, -1.0, bounds, &mut state);
+        let z3 = step_elastic_axis(z2, -1.0, bounds);
         assert_abs_diff_eq!(z3, 22.0, epsilon = 1e-12);
-        assert_eq!(state.virtual_pull, 0.0);
 
-        // Mid-bounce catch: clear stored pull, grab while displayed at 22.35,
-        // apply delta 0.0 -> zero jump!
-        let mut caught = ElasticAxisState::default();
-        let z_catch = step_elastic_axis(22.35, 0.0, bounds, &mut caught);
+        // Mid-bounce catch at 22.35 with delta 0.0 -> zero jump, and pulling
+        // further continues smoothly.
+        let z_catch = step_elastic_axis(22.35, 0.0, bounds);
         assert_abs_diff_eq!(z_catch, 22.35, epsilon = 1e-9);
-        assert!(caught.virtual_pull > 0.0);
-
-        // Pulling further from the caught point increases smoothly without jumping.
-        let z_more = step_elastic_axis(z_catch, 0.2, bounds, &mut caught);
+        let z_more = step_elastic_axis(z_catch, 0.2, bounds);
         assert!(z_more > 22.35 && z_more < 22.75);
     }
 
     #[test]
     fn step_elastic_axis_crosses_zero_smoothly_for_locked_bearing() {
-        let mut state = ElasticAxisState::default();
         let d = 15.0_f64.to_radians();
         let c = 0.45;
         let bounds = ElasticAxisBounds { rest_min: 0.0, rest_max: 0.0, d_low: d, d_high: d, resistance: c };
 
         // Twist +10° against lock at 0°.
-        let a1 = step_elastic_axis(0.0, 10.0_f64.to_radians(), bounds, &mut state);
+        let a1 = step_elastic_axis(0.0, 10.0_f64.to_radians(), bounds);
         assert!(a1 > 0.0 && a1 < d);
 
         // Twist -20° back across 0° into negative overscroll.
-        let a2 = step_elastic_axis(a1, -20.0_f64.to_radians(), bounds, &mut state);
+        let a2 = step_elastic_axis(a1, -20.0_f64.to_radians(), bounds);
         assert!(a2 < 0.0 && a2 > -d);
         assert_abs_diff_eq!(a2, rubber_band(-10.0_f64.to_radians(), d, c), epsilon = 1e-12);
     }

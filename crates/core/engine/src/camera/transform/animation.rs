@@ -79,7 +79,6 @@ impl Transform {
         start: Option<mln_style::time::Instant>,
     ) {
         if self.source == CameraChangeSource::Command && settle == LimitSettle::None {
-            self.elastic.clear();
             self.cancel_elastic_transitions();
         }
         let mut camera = *input_camera;
@@ -417,7 +416,6 @@ impl Transform {
         linear_zoom_interpolation: bool,
     ) {
         if self.source == CameraChangeSource::Command {
-            self.elastic.clear();
             self.cancel_elastic_transitions();
         }
         let mut camera = *input_camera;

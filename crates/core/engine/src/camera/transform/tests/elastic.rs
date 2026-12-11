@@ -626,6 +626,12 @@ fn pitched_near_horizon_catch_and_lift_preserves_conditioned_pivot() {
         CameraDelta { scale: Some(1.0), anchor: Some(near_horizon), phase: GesturePhase::Begin, ..Default::default() },
         CameraDelta { scale: Some(1.0), phase: GesturePhase::Begin, ..Default::default() },
         CameraDelta { bearing: Some(15.0), phase: GesturePhase::Begin, ..Default::default() },
+        CameraDelta {
+            pitch: Some(0.0),
+            animation: AnimationOptions { duration: Some(Duration::from_millis(200)), ..Default::default() },
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        },
     ] {
         let (mut transform, start, pulled_center) = setup();
         run_to(&mut transform, start, 0.06);

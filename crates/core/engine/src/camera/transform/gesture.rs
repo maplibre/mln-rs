@@ -2,7 +2,7 @@
 
 use mln_style::geo::WrapMode;
 
-use super::elastic::{ElasticAxisState, ElasticSpringPlan};
+use super::elastic::ElasticSpringPlan;
 use super::transition::LimitSettle;
 use super::{BEARING, CameraCommandId, PITCH, Transform, TransformEvent, ZOOM};
 use crate::camera::{
@@ -185,24 +185,24 @@ impl Transform {
                     && transform.state.limits().elasticity.is_enabled();
                 let current = transform.camera_options(None);
                 let mut target = if elastic_step {
-                    let zoom = delta.scale.map(|scale| transform.elastic_step_zoom(scale.log2(), delta.anchor));
+                    let zoom = delta.scale.map(|scale| transform.elastic_step_zoom(scale.log2()));
                     let resolved_zoom = zoom.unwrap_or_else(|| transform.view().zoom());
-                    let pitch =
-                        delta.pitch.map(|pitch| transform.elastic_step_pitch(pitch, resolved_zoom, delta.anchor));
+                    let pitch = delta.pitch.map(|pitch| transform.elastic_step_pitch(pitch, resolved_zoom));
                     let lock_preview = CameraOptions { zoom, anchor: delta.anchor, ..CameraOptions::default() };
-                    let bearing =
-                        if let Some(bearing_delta) = delta.bearing {
-                            if transform.is_bearing_locked_for(&lock_preview) {
-                                transform.state.limits().bearing.locked_bearing().and_then(|locked| {
-                                    transform.elastic_step_bearing(bearing_delta, locked, delta.anchor)
-                                })
-                            } else {
-                                transform.elastic.bearing = ElasticAxisState::default();
-                                Some(current.bearing.unwrap_or(0.0) + bearing_delta)
-                            }
+                    let bearing = if let Some(bearing_delta) = delta.bearing {
+                        if transform.is_bearing_locked_for(&lock_preview) {
+                            transform
+                                .state
+                                .limits()
+                                .bearing
+                                .locked_bearing()
+                                .and_then(|locked| transform.elastic_step_bearing(bearing_delta, locked))
                         } else {
-                            None
-                        };
+                            Some(current.bearing.unwrap_or(0.0) + bearing_delta)
+                        }
+                    } else {
+                        None
+                    };
                     CameraOptions { zoom, bearing, pitch, anchor: delta.anchor, ..CameraOptions::default() }
                 } else {
                     let mut target = CameraOptions {
@@ -226,8 +226,8 @@ impl Transform {
                 });
             }
         });
-        if *self.state.view().params() != before_delta || self.moving != 0 {
-            self.elastic.clear_resolved_anchors();
+        if *self.state.view().params() != before_delta {
+            self.elastic_anchor = delta.anchor;
         }
         self.silent = false;
         self.latch_bearing_lock();
@@ -253,10 +253,13 @@ impl Transform {
                 if self.bearing_locked {
                     momentum.bearing = crate::camera::AnchoredMomentum::default();
                 }
-                // The gesture ends as its momentum starts, rather than in
-                // `gesture_phase_after`, so that a momentum with nothing to
-                // move, which ends at once, ends it too.
-                self.gesture.glide();
+                // Keep the gesture Active while `start_momentum_now` runs if
+                // an elastic spring is about to launch right after, so instant
+                // snaps on other axes do not clamp overscrolled axes or end the
+                // gesture prematurely.
+                if !has_elastic {
+                    self.gesture.glide();
+                }
                 let serial = self.gesture.serial;
                 self.with_source(CameraChangeSource::Momentum, |transform| {
                     transform.start_momentum_now(&momentum, &delta.animation, Some(serial));
@@ -271,11 +274,8 @@ impl Transform {
             let allow_anchor = !self.has_active_center_momentum();
             self.start_elastic_spring(&elastic_plan, None, Some(serial), allow_anchor);
         }
-        if releasing {
-            // Clear gesture virtual pulls only after both momentum (including
-            // any instant snaps) and elastic springs are installed so there is
-            // no gap where an overscrolled axis looks unprotected.
-            self.elastic.clear();
+        if releasing && !self.has_elastic_transition() {
+            self.elastic_anchor = None;
         }
         let post_motion = delta.momentum.is_some() || has_elastic;
         self.gesture_phase_after_delta(delta.phase, post_motion);
