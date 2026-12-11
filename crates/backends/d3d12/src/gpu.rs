@@ -388,7 +388,6 @@ impl D3d12Gpu {
             max_texture_size: MAX_TEXTURE_SIZE,
             half_float_render_targets: true,
             clip_depth: ClipDepthRange::ZeroToOne,
-            render_target_depth: None,
             // With the debug layer on (`MLN_D3D12_VALIDATION`), Qualcomm's
             // Adreno driver loses this clear, and
             // `fill-extrusion-multiple/stencil-wrap` fails. It isn't ours to

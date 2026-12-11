@@ -246,7 +246,7 @@ impl DynamicLayerHandler for PluginLayerHandler {
 impl DynamicLayerInstance for PluginLayerInstance {
     fn evaluate(&mut self, cx: &mut DynamicEvaluateCx<'_>) -> Evaluation {
         let time_point = cx.time_point();
-        let host_cx = HostEvaluateCx { evaluated: cx.evaluated, parameters: cx.parameters, time_point };
+        let host_cx = HostEvaluateCx { parameters: cx.parameters };
         let scope = CallScope::enter();
         let evaluate_cx = scope.register(BorrowedEntry::EvaluateCx(core::ptr::from_ref(&host_cx).cast()));
         let evaluated = scope.register(BorrowedEntry::EvaluatedLayer(core::ptr::from_ref(cx.evaluated)));

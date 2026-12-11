@@ -15,6 +15,17 @@
 //! (`mln_plugin_c::RegistryBuilder`).
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::print_stdout,
+        clippy::print_stderr,
+    )
+)]
 
 mod collision_boxes;
 mod font;

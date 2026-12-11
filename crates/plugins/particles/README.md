@@ -8,8 +8,8 @@ world-locked 3D lattice around the camera, crossfading across zoom levels
 without popping, hiding behind 3D terrain when terrain is enabled, and working
 on both Mercator and globe projections.
 
-An app adds it to the registry it starts its runtime with
-(`mln_rs::Runtime::with_registry`):
+An app adds it to the registry it starts its context with
+(`mln_rs::Context::with_registry`):
 
 ```rust,ignore
 let mut builder = mln_rs::mln_engine::RegistryBuilder::new();

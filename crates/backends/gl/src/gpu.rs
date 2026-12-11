@@ -671,7 +671,6 @@ impl GlGpu {
                 max_texture_size: max_texture_size.max(0) as u32,
                 half_float_render_targets,
                 clip_depth: ClipDepthRange::NegativeOneToOne,
-                render_target_depth: None,
                 stencil_clear: StencilClearMethod::Draw,
                 cpu_rasterizer: renderer.contains("llvmpipe") || renderer.contains("softpipe"),
                 max_line_width,

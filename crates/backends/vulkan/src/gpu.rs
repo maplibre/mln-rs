@@ -523,7 +523,6 @@ impl VulkanGpu {
             max_texture_size: limits.max_image_dimension2_d,
             half_float_render_targets: true,
             clip_depth: ClipDepthRange::ZeroToOne,
-            render_target_depth: None,
             stencil_clear: StencilClearMethod::Command,
             cpu_rasterizer: properties.device_type == vk::PhysicalDeviceType::CPU,
             max_line_width: line_widths.map_or(1.0, |(_, max)| max),

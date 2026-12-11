@@ -39,16 +39,18 @@ impl GeometryCollection {
     #[must_use]
     pub fn triangles(&self) -> &[u32] {
         match &self.triangles {
-            Some((owner, range)) => &owner[range.clone()],
+            Some((owner, range)) => owner.get(range.clone()).unwrap_or(&[]),
             None => &[],
         }
     }
 
-    /// Sets the triangles to `owner[range]`. Panics if `range` is out of
-    /// bounds.
+    /// Sets the triangles to `owner[range]`, ignoring out-of-bounds ranges.
     pub fn set_triangles(&mut self, owner: Arc<[u32]>, range: Range<usize>) {
-        assert!(range.start <= range.end && range.end <= owner.len());
-        self.triangles = Some((owner, range));
+        if range.start <= range.end && range.end <= owner.len() {
+            self.triangles = Some((owner, range));
+        } else {
+            self.triangles = None;
+        }
     }
 }
 

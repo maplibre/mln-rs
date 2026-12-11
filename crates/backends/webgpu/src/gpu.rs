@@ -485,7 +485,6 @@ impl WebGpu {
             max_texture_size: limits.max_texture_dimension_2d,
             half_float_render_targets: true,
             clip_depth: ClipDepthRange::ZeroToOne,
-            render_target_depth: Some(TextureFormat::Depth32Float),
             stencil_clear: StencilClearMethod::Draw,
             cpu_rasterizer: device.adapter_info().device_type == wgpu::DeviceType::Cpu,
             max_line_width: 1.0,

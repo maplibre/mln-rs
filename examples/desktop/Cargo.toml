@@ -81,7 +81,7 @@ mln_gl.workspace = true
 # Loads the OpenFreeMap Liberty style over HTTPS through a runtime's map, as
 # the app does, and parses it, then sets the projections that the controls
 # offer, and adds the catalog's terrain to VersaTiles' Satellite
-# (src/styles.rs). Needs network access, so it is ignored by default:
+# (examples/common/src/style.rs). Needs network access, so it is ignored by default:
 # `cargo test -p mln-rs-desktop -- --ignored`.
 [[test]]
 name = "liberty_style_test"

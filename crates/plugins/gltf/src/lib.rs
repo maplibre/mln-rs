@@ -1,4 +1,15 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::print_stdout,
+        clippy::print_stderr,
+    )
+)]
 //! The `org.maplibre.gltf` layer plugin for `mln-rs`.
 //!
 //! Renders binary glTF 2.0 (`.glb`) 3D models at point features of a geometry
