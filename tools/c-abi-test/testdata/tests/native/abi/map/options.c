@@ -339,6 +339,9 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
   TEST_ASSERT_DOUBLE_WITHIN(
     1e-9, 15.0, snapshot.bounds.elasticity.bearing.max_overscroll
   );
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-9, 120.0, snapshot.bounds.elasticity.pan.max_overscroll
+  );
   bounds.fields = MLN_MAP_OPTION_ELASTICITY;
   bounds.elasticity = (mln_camera_elasticity){
     .zoom =
@@ -352,6 +355,11 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
        .response_ms = 350,
        .damping_ratio = 1.0},
     .bearing = {0},
+    .pan =
+      {.max_overscroll = 90.0,
+       .resistance = 0.5,
+       .response_ms = 300,
+       .damping_ratio = 1.0},
   };
   COMMIT(
     "custom elasticity",
@@ -372,6 +380,9 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
   );
   TEST_ASSERT_DOUBLE_WITHIN(
     1e-9, 0.0, snapshot.bounds.elasticity.bearing.max_overscroll
+  );
+  TEST_ASSERT_DOUBLE_WITHIN(
+    1e-9, 90.0, snapshot.bounds.elasticity.pan.max_overscroll
   );
   bounds.fields = MLN_MAP_OPTION_BOUNDS;
   bounds.bounds = (mln_lat_lng_bounds){{-45.0, -120.0}, {45.0, 120.0}};

@@ -645,3 +645,447 @@ fn pitched_near_horizon_catch_and_lift_preserves_conditioned_pivot() {
         assert_abs_diff_eq!(center(&transform).longitude(), expected_center.longitude(), epsilon = 1e-4);
     }
 }
+
+#[test]
+fn pan_height_only_rubber_bands_north_and_south_catches_and_springs_back() {
+    let mut transform = sized(512, 512);
+    // At zoom 2, world_size = 2048, viewport height = 512 -> rest_max_y = 768 px.
+    let rest_max_y = 768.0;
+    transform.jump_to(&CameraOptions { center: Some(ll(85.0, 0.0)), zoom: Some(2.0), ..Default::default() });
+    assert_abs_diff_eq!(transform.view().y(), rest_max_y, epsilon = 1e-3);
+    let start = start_clock(&mut transform);
+
+    // Drag down (offset.y > 0) pulls center north past the top edge.
+    transform
+        .apply_camera_delta(&CameraDelta {
+            offset: Some(sc(0.0, 100.0)),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+    let pulled = transform.view().y();
+    assert!(pulled > rest_max_y + 20.0 && pulled < rest_max_y + 120.0, "expected elastic north pull, got y={pulled}");
+    assert!(transform.view().map_view(1.0).to_state().is_ok());
+
+    // Dragging back partially returns smoothly without a dead zone.
+    transform
+        .apply_camera_delta(&CameraDelta {
+            offset: Some(sc(0.0, -40.0)),
+            phase: GesturePhase::Update,
+            ..Default::default()
+        })
+        .unwrap();
+    let pulled_back = transform.view().y();
+    assert!(
+        pulled_back > rest_max_y && pulled_back < pulled,
+        "expected smooth pullback, got {pulled_back} vs {pulled}"
+    );
+
+    // Release -> springs back smoothly; catching mid-bounce has zero jump.
+    transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
+    assert!(transform.in_transition());
+    assert!(transform.is_gesture_in_progress());
+
+    run_to(&mut transform, start, 0.06);
+    let caught = transform.view().y();
+    assert!(caught > rest_max_y + 2.0 && caught < pulled_back, "expected mid-spring y, got {caught}");
+    let t_catch = start + Duration::from_millis(60);
+    transform.frame_clock().hold(Some(t_catch));
+    transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::Begin, ..Default::default() }).unwrap();
+    assert_abs_diff_eq!(transform.view().y(), caught, epsilon = 1e-4);
+
+    // Pull further from the caught pose, then release to settle at rest_max_y.
+    transform
+        .apply_camera_delta(&CameraDelta {
+            offset: Some(sc(0.0, 80.0)),
+            phase: GesturePhase::Update,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(transform.view().y() > caught && transform.view().y() < rest_max_y + 120.0);
+    transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
+    run_to_end(&mut transform, t_catch);
+    assert_abs_diff_eq!(transform.view().y(), rest_max_y, epsilon = 0.5);
+    assert!(!transform.in_transition());
+    assert!(!transform.is_gesture_in_progress());
+
+    // South edge + Cancel also springs cleanly back to -rest_max_y.
+    transform.jump_to(&CameraOptions { center: Some(ll(-85.0, 0.0)), zoom: Some(2.0), ..Default::default() });
+    let south_start = start_clock(&mut transform);
+    transform
+        .apply_camera_delta(&CameraDelta {
+            offset: Some(sc(0.0, -120.0)),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+    let south_pulled = transform.view().y();
+    assert!(
+        south_pulled < -rest_max_y - 20.0 && south_pulled > -rest_max_y - 120.0,
+        "expected elastic south pull, got y={south_pulled}"
+    );
+    transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::Cancel, ..Default::default() }).unwrap();
+    run_to_end(&mut transform, south_start);
+    assert_abs_diff_eq!(transform.view().y(), -rest_max_y, epsilon = 0.5);
+}
+
+#[test]
+fn pan_width_and_height_corner_rubber_bands_without_antimeridian_wrap() {
+    let mut transform = sized(512, 512);
+    limit(&mut transform, |limits| limits.constrain_mode = ConstrainMode::WidthAndHeight).unwrap();
+    // At zoom 2, world_size = 2048, viewport = 512x512 -> rest_max_x = rest_max_y = 768 px.
+    let rest_max = 768.0;
+    transform.jump_to(&CameraOptions { center: Some(ll(85.0, -180.0)), zoom: Some(2.0), ..Default::default() });
+    assert_abs_diff_eq!(transform.view().x(), rest_max, epsilon = 1e-3);
+    assert_abs_diff_eq!(transform.view().y(), rest_max, epsilon = 1e-3);
+    let start = start_clock(&mut transform);
+
+    // Drag right+down pulls center past both west and north edges.
+    transform
+        .apply_camera_delta(&CameraDelta {
+            offset: Some(sc(140.0, 140.0)),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+    let x = transform.view().x();
+    let y = transform.view().y();
+    assert!(x > rest_max + 25.0 && x < rest_max + 120.0, "expected west overscroll without wrap, got x={x}");
+    assert!(y > rest_max + 25.0 && y < rest_max + 120.0, "expected north overscroll, got y={y}");
+    assert!(transform.view().map_view(1.0).to_state().is_ok());
+
+    transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
+    run_to_end(&mut transform, start);
+    assert_abs_diff_eq!(transform.view().x(), rest_max, epsilon = 0.5);
+    assert_abs_diff_eq!(transform.view().y(), rest_max, epsilon = 0.5);
+    assert!(!transform.in_transition());
+}
+
+#[test]
+fn pan_screen_bounds_rubber_bands_and_cushions_momentum_wall_hit() {
+    let mut transform = sized(512, 512);
+    let bounds = mln_style::geo::LatLngBounds::hull(ll(35.0, -125.0), ll(40.0, -120.0));
+    limit(&mut transform, |limits| {
+        limits.constrain_mode = ConstrainMode::Screen;
+        limits.bounds = Some(bounds);
+    })
+    .unwrap();
+    transform.jump_to(&CameraOptions { center: Some(ll(39.5, -120.5)), zoom: Some(8.0), ..Default::default() });
+    let resting_ne_x = transform.view().x();
+    let resting_ne_y = transform.view().y();
+    let start = start_clock(&mut transform);
+
+    // Drag further northeast (content left+down -> center east+north -> x decreases, y increases).
+    transform
+        .apply_camera_delta(&CameraDelta {
+            offset: Some(sc(-120.0, 120.0)),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(transform.view().x() < resting_ne_x - 20.0, "expected east elastic overscroll");
+    assert!(transform.view().y() > resting_ne_y + 20.0, "expected north elastic overscroll");
+    transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
+    run_to_end(&mut transform, start);
+    assert_abs_diff_eq!(transform.view().x(), resting_ne_x, epsilon = 0.5);
+    assert_abs_diff_eq!(transform.view().y(), resting_ne_y, epsilon = 0.5);
+
+    // Fling momentum into the east bound from just inside it -> cushions past
+    // resting_ne_x and springs back to rest.
+    transform.jump_to(&CameraOptions { center: Some(ll(37.5, -120.8)), zoom: Some(8.0), ..Default::default() });
+    let fling_start = start_clock(&mut transform);
+    let momentum = CameraMomentum {
+        pan: Some(MomentumGlide {
+            velocity: sc(-1400.0, 0.0),
+            decay: MomentumDecay {
+                model: MomentumDecayModel::Friction { half_life: Duration::from_millis(250), stop_speed: 10.0 },
+                max_distance: 800.0,
+                ..MomentumDecay::DEFAULT
+            },
+        }),
+        ..Default::default()
+    };
+    transform
+        .apply_camera_delta(&CameraDelta { phase: GesturePhase::End, momentum: Some(momentum), ..Default::default() })
+        .unwrap();
+
+    let mut min_x = f64::INFINITY;
+    for step in 1..=45 {
+        run_to(&mut transform, fling_start, f64::from(step) * 0.02);
+        min_x = min_x.min(transform.view().x());
+        assert!(transform.view().map_view(1.0).to_state().is_ok());
+    }
+    assert!(
+        min_x < resting_ne_x - 3.0 && min_x > resting_ne_x - 120.0,
+        "expected east momentum wall cushion past {resting_ne_x}, got min_x={min_x}"
+    );
+    run_to_end(&mut transform, fling_start);
+    assert_abs_diff_eq!(transform.view().x(), resting_ne_x, epsilon = 0.5);
+    assert!(!transform.in_transition());
+}
+
+#[test]
+fn pan_rotated_map_slides_freely_along_unconstrained_axis_while_rubber_banding_north() {
+    let mut transform = sized(512, 512);
+    limit(&mut transform, |limits| limits.bearing = BearingLimit::Free).unwrap();
+    let rest_max_y = 768.0;
+    transform.jump_to(&CameraOptions {
+        center: Some(ll(85.0, 0.0)),
+        zoom: Some(2.0),
+        bearing: Some(45.0),
+        ..Default::default()
+    });
+    assert_abs_diff_eq!(transform.view().y(), rest_max_y, epsilon = 1e-3);
+    let start_x = transform.view().x();
+    let start = start_clock(&mut transform);
+
+    // At 45° bearing, dragging straight down on screen moves both north (constrained)
+    // and west/east (unconstrained).
+    transform
+        .apply_camera_delta(&CameraDelta {
+            offset: Some(sc(0.0, 120.0)),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+    let pulled_x = transform.view().x();
+    let pulled_y = transform.view().y();
+    assert!(pulled_y > rest_max_y + 15.0 && pulled_y < rest_max_y + 120.0, "expected north overscroll, got {pulled_y}");
+    assert!(
+        (pulled_x - start_x).abs() > 50.0,
+        "expected free movement along unconstrained axis, dx={}",
+        pulled_x - start_x
+    );
+
+    // Release with horizontal screen velocity (at 45° bearing, screen +X has
+    // both unconstrained world-X and northward world-Y components): Y springs
+    // back to rest_max_y while X coasts smoothly rather than stopping dead.
+    let momentum = CameraMomentum {
+        pan: Some(MomentumGlide { velocity: sc(600.0, 0.0), decay: MomentumDecay::DEFAULT }),
+        ..Default::default()
+    };
+    transform
+        .apply_camera_delta(&CameraDelta { phase: GesturePhase::End, momentum: Some(momentum), ..Default::default() })
+        .unwrap();
+    run_to_end(&mut transform, start);
+    assert_abs_diff_eq!(transform.view().y(), rest_max_y, epsilon = 0.5);
+    assert!((transform.view().x() - pulled_x).abs() > 10.0, "expected unconstrained axis to coast on release");
+}
+
+#[test]
+fn pan_globe_poles_rubber_band_at_high_zoom_and_stay_free_at_low_zoom() {
+    let mut transform = sized(512, 512);
+    transform.set_projection(ViewProjection::vertical_perspective());
+    // At zoom 5, globe max_latitude is ~85.051°.
+    transform.jump_to(&CameraOptions { center: Some(ll(85.0, 0.0)), zoom: Some(5.0), ..Default::default() });
+    let max_lat = VerticalPerspectiveProjection::max_latitude(transform.view(), 5.0);
+    assert!(max_lat < 86.0, "expected Mercator-capped globe pole limit at z5, got {max_lat}");
+    let start = start_clock(&mut transform);
+
+    // Drag north past the pole limit -> rubber-bands into (max_lat, 89.9°) and
+    // springs back cleanly to max_lat.
+    transform
+        .apply_camera_delta(&CameraDelta {
+            offset: Some(sc(0.0, 120.0)),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+    let pulled_lat = center(&transform).latitude();
+    assert!(
+        pulled_lat > max_lat + 0.05 && pulled_lat < 89.9,
+        "expected elastic globe pole overscroll in ({max_lat}, 89.9), got {pulled_lat}"
+    );
+    assert!(transform.view().map_view(1.0).to_state().is_ok());
+
+    transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
+    assert!(transform.in_transition());
+    run_to_end(&mut transform, start);
+    assert_abs_diff_eq!(center(&transform).latitude(), max_lat, epsilon = 0.05);
+    assert!(!transform.in_transition());
+
+    // At low zoom (z1 <= 1.5), globe max_latitude is 90° (no pole wall -> no spring).
+    transform.jump_to(&CameraOptions { center: Some(ll(88.0, 0.0)), zoom: Some(1.0), ..Default::default() });
+    let _low_start = start_clock(&mut transform);
+    transform
+        .apply_camera_delta(&CameraDelta {
+            offset: Some(sc(0.0, 80.0)),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+    transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
+    assert!(!transform.in_transition(), "low-zoom globe pole should stay free without spring-back");
+
+    // Globe with geographic bounds: dragging past east+north rubber-bands both
+    // longitude and latitude and springs back inside bounds.
+    let bounds = mln_style::geo::LatLngBounds::hull(ll(20.0, -10.0), ll(40.0, 10.0));
+    limit(&mut transform, |limits| limits.bounds = Some(bounds)).unwrap();
+    transform.jump_to(&CameraOptions { center: Some(ll(40.0, 10.0)), zoom: Some(4.0), ..Default::default() });
+    let bounded_start = start_clock(&mut transform);
+    transform
+        .apply_camera_delta(&CameraDelta {
+            offset: Some(sc(-100.0, 100.0)),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(center(&transform).latitude() > 40.5, "expected globe north bound overscroll");
+    assert!(center(&transform).longitude() > 10.5, "expected globe east bound overscroll");
+    transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
+    run_to_end(&mut transform, bounded_start);
+    assert_abs_diff_eq!(center(&transform).latitude(), 40.0, epsilon = 0.05);
+    assert_abs_diff_eq!(center(&transform).longitude(), 10.0, epsilon = 0.05);
+}
+
+#[test]
+fn pan_momentum_wall_hit_cushions_diagonally_and_slides_along_wall() {
+    let mut transform = sized(512, 512);
+    // At zoom 2, rest_max_y = 768 px. Start 20 px below the north wall.
+    let rest_max_y = 768.0;
+    let near_north = transform.view().world().unproject_from_center(
+        &mln_style::geometry::Point::new(0.0, -(rest_max_y - 20.0)),
+        4.0,
+        WrapMode::Unwrapped,
+    );
+    transform.jump_to(&CameraOptions { center: Some(near_north), zoom: Some(2.0), ..Default::default() });
+    let start = start_clock(&mut transform);
+    let start_x = transform.view().x();
+
+    // Diagonal fling into the north wall: cushions Y past rest_max_y while
+    // smoothly coasting X.
+    let momentum = CameraMomentum {
+        pan: Some(MomentumGlide {
+            velocity: sc(800.0, 1200.0),
+            decay: MomentumDecay {
+                model: MomentumDecayModel::Friction { half_life: Duration::from_millis(250), stop_speed: 10.0 },
+                max_distance: 800.0,
+                ..MomentumDecay::DEFAULT
+            },
+        }),
+        ..Default::default()
+    };
+    transform
+        .apply_camera_delta(&CameraDelta { phase: GesturePhase::End, momentum: Some(momentum), ..Default::default() })
+        .unwrap();
+
+    let mut max_y = f64::NEG_INFINITY;
+    for step in 1..=45 {
+        run_to(&mut transform, start, f64::from(step) * 0.02);
+        max_y = max_y.max(transform.view().y());
+    }
+    assert!(max_y > rest_max_y + 5.0 && max_y < rest_max_y + 120.0, "expected north wall cushion, got max_y={max_y}");
+    run_to_end(&mut transform, start);
+    assert_abs_diff_eq!(transform.view().y(), rest_max_y, epsilon = 0.5);
+    assert!(transform.view().x() > start_x + 30.0, "expected diagonal fling to coast along X");
+
+    // Near-parallel slide along the north wall (vy <= PAN_VEL_EPS) continues
+    // gliding horizontally without prematurely stopping.
+    transform.jump_to(&CameraOptions { center: Some(ll(85.0, 0.0)), zoom: Some(2.0), ..Default::default() });
+    let slide_start = start_clock(&mut transform);
+    let slide_x0 = transform.view().x();
+    let slide_momentum = CameraMomentum {
+        pan: Some(MomentumGlide {
+            velocity: sc(900.0, 5.0),
+            decay: MomentumDecay {
+                model: MomentumDecayModel::Friction { half_life: Duration::from_millis(250), stop_speed: 10.0 },
+                max_distance: 800.0,
+                ..MomentumDecay::DEFAULT
+            },
+        }),
+        ..Default::default()
+    };
+    transform
+        .apply_camera_delta(&CameraDelta {
+            phase: GesturePhase::End,
+            momentum: Some(slide_momentum),
+            ..Default::default()
+        })
+        .unwrap();
+    run_to_end(&mut transform, slide_start);
+    assert_abs_diff_eq!(transform.view().y(), rest_max_y, epsilon = 0.5);
+    assert!(transform.view().x() > slide_x0 + 150.0, "expected wall slide to glide freely along X");
+}
+
+#[test]
+fn simultaneous_zoom_and_pan_overscroll_lands_in_mutually_legal_pose() {
+    let mut transform = sized(512, 512);
+    let bounds = mln_style::geo::LatLngBounds::hull(ll(35.0, -125.0), ll(40.0, -120.0));
+    limit(&mut transform, |limits| {
+        limits.constrain_mode = ConstrainMode::Screen;
+        limits.bounds = Some(bounds);
+    })
+    .unwrap();
+    let min_screen_zoom = transform.state.min_zoom_for_screen_bounds().unwrap();
+    transform.jump_to(&CameraOptions {
+        center: Some(ll(37.5, -122.5)),
+        zoom: Some(min_screen_zoom),
+        ..Default::default()
+    });
+    let start = start_clock(&mut transform);
+
+    // Zoom out below screen-bounds min zoom AND pan past the bounds in one gesture.
+    transform
+        .apply_camera_delta(&CameraDelta {
+            offset: Some(sc(120.0, 120.0)),
+            scale: Some(0.5),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(transform.view().zoom() < min_screen_zoom - 0.1, "expected zoom overscroll below screen min");
+    assert!(transform.view().map_view(1.0).to_state().is_ok());
+
+    transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
+    run_to_end(&mut transform, start);
+
+    // Final resting pose must satisfy both zoom and screen-bounds constraints.
+    assert!(transform.view().zoom() >= min_screen_zoom - 1e-4);
+    let mut check_cam = transform.camera_options(None);
+    let mut check_zoom = transform.view().zoom();
+    let landed_center = check_cam.center.unwrap();
+    transform.state.constrain_camera_and_zoom_to_bounds(&mut check_cam, &mut check_zoom);
+    assert_abs_diff_eq!(check_zoom, transform.view().zoom(), epsilon = 1e-4);
+    assert_abs_diff_eq!(check_cam.center.unwrap().latitude(), landed_center.latitude(), epsilon = 1e-3);
+    assert_abs_diff_eq!(check_cam.center.unwrap().longitude(), landed_center.longitude(), epsilon = 1e-3);
+}
+
+#[test]
+fn programmatic_jump_and_disabled_pan_elasticity_enforce_strict_pan_bounds() {
+    let mut transform = sized(512, 512);
+    let rest_max_y = 768.0;
+    transform.jump_to(&CameraOptions { center: Some(ll(85.0, 0.0)), zoom: Some(2.0), ..Default::default() });
+    let start = start_clock(&mut transform);
+
+    // Overscroll north, release, and interrupt mid-spring with jump_to.
+    transform
+        .apply_camera_delta(&CameraDelta {
+            offset: Some(sc(0.0, 120.0)),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+    transform.apply_camera_delta(&CameraDelta { phase: GesturePhase::End, ..Default::default() }).unwrap();
+    run_to(&mut transform, start, 0.03);
+    assert!(transform.view().y() > rest_max_y + 1.0);
+
+    transform.jump_to(&CameraOptions { center: Some(ll(89.0, 0.0)), zoom: Some(2.0), ..Default::default() });
+    assert_abs_diff_eq!(transform.view().y(), rest_max_y, epsilon = 1e-3);
+    assert!(!transform.in_transition());
+
+    // Disabling pan elasticity alone restores hard pan walls while zoom stays elastic.
+    limit(&mut transform, |limits| {
+        limits.max_zoom = 10.0;
+        limits.elasticity.pan = crate::camera::AxisElasticity::NONE;
+    })
+    .unwrap();
+    transform.jump_to(&CameraOptions { center: Some(ll(85.0, 0.0)), zoom: Some(2.0), ..Default::default() });
+    transform
+        .apply_camera_delta(&CameraDelta {
+            offset: Some(sc(0.0, 120.0)),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_abs_diff_eq!(transform.view().y(), rest_max_y, epsilon = 1e-3);
+}

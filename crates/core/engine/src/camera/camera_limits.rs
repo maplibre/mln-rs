@@ -318,6 +318,15 @@ impl AxisElasticity {
         damping_ratio: Spring::DEFAULT.damping_ratio,
     };
 
+    /// Default 2D pan/bounds elasticity in logical pixels (`120 px`, `0.55`
+    /// resistance, critically damped 320 ms spring).
+    pub const DEFAULT_PAN: Self = Self {
+        max_overscroll: 120.0,
+        resistance: 0.55,
+        response: Spring::DEFAULT.response,
+        damping_ratio: Spring::DEFAULT.damping_ratio,
+    };
+
     /// Whether rubber-band overscroll is active on this axis.
     #[must_use]
     pub fn is_enabled(self) -> bool {
@@ -359,37 +368,45 @@ impl AxisElasticity {
     }
 }
 
-/// Interactive rubber-band and spring-back configuration for zoom, pitch, and
-/// locked bearing limits (zoom in zoom levels; pitch and bearing in degrees).
+/// Interactive rubber-band and spring-back configuration for zoom, pitch,
+/// locked bearing, and 2D pan/bounds limits (zoom in zoom levels; pitch and
+/// bearing in degrees; pan in logical pixels).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CameraElasticity {
     pub zoom: AxisElasticity,
     pub pitch: AxisElasticity,
     pub bearing: AxisElasticity,
+    pub pan: AxisElasticity,
 }
 
 impl CameraElasticity {
     /// Elasticity disabled on all axes.
-    pub const NONE: Self =
-        Self { zoom: AxisElasticity::NONE, pitch: AxisElasticity::NONE, bearing: AxisElasticity::NONE };
+    pub const NONE: Self = Self {
+        zoom: AxisElasticity::NONE,
+        pitch: AxisElasticity::NONE,
+        bearing: AxisElasticity::NONE,
+        pan: AxisElasticity::NONE,
+    };
 
     /// Default elasticity.
     pub const DEFAULT: Self = Self {
         zoom: AxisElasticity::DEFAULT_ZOOM,
         pitch: AxisElasticity::DEFAULT_PITCH,
         bearing: AxisElasticity::DEFAULT_BEARING,
+        pan: AxisElasticity::DEFAULT_PAN,
     };
 
     /// Whether any axis has elasticity enabled.
     #[must_use]
     pub fn is_enabled(self) -> bool {
-        self.zoom.is_enabled() || self.pitch.is_enabled() || self.bearing.is_enabled()
+        self.zoom.is_enabled() || self.pitch.is_enabled() || self.bearing.is_enabled() || self.pan.is_enabled()
     }
 
     pub(crate) fn validate(self) -> Result<(), Error> {
         self.zoom.validate()?;
         self.pitch.validate()?;
         self.bearing.validate()?;
+        self.pan.validate()?;
         Ok(())
     }
 }

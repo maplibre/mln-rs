@@ -13,6 +13,7 @@ use super::gesture::GestureSerial;
 use super::transition::Transition;
 use super::{BEARING, CENTER, PITCH, Transform, TransformEvent, ZOOM, flip_y, nanos_from_secs};
 use crate::camera::vertical_perspective_projection::GlobeTurn;
+use crate::camera::view::center_offset;
 use crate::camera::{
     AnchoredMomentum, AnimationOptions, CameraMomentum, CameraOptions, CameraVelocity, MomentumDecay,
     MomentumDecayModel, MomentumEasing, MomentumGlide, MomentumSnap, TransformState, TransitionOutcome,
@@ -287,9 +288,9 @@ fn momentum_value(state: &TransformState, part: usize) -> f64 {
     }
 }
 
-/// Outcome of a single scalar momentum glide step.
+/// Outcome of a single momentum glide step (pan or scalar).
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ScalarStep {
+enum MomentumStep {
     Moved,
     Stopped,
     Bounced,
@@ -459,8 +460,8 @@ impl Transform {
     /// wall-cushioning does not apply).
     fn step_scalar(&mut self, part: usize, amount: f64, anchor: Option<ScreenCoordinate>) -> bool {
         match self.step_scalar_glide(part, amount, 0.0, anchor, None) {
-            ScalarStep::Moved => true,
-            ScalarStep::Stopped | ScalarStep::Bounced => false,
+            MomentumStep::Moved => true,
+            MomentumStep::Stopped | MomentumStep::Bounced => false,
         }
     }
 
@@ -474,12 +475,12 @@ impl Transform {
         velocity: f64,
         anchor: Option<ScreenCoordinate>,
         gesture: Option<GestureSerial>,
-    ) -> ScalarStep {
+    ) -> MomentumStep {
         match part {
             MOMENTUM_ZOOM => self.step_zoom(amount, velocity, anchor, gesture),
             MOMENTUM_BEARING => {
                 self.step_bearing(amount, anchor);
-                ScalarStep::Moved
+                MomentumStep::Moved
             }
             _ => self.step_pitch(amount, velocity, anchor, gesture),
         }
@@ -507,23 +508,40 @@ impl Transform {
             }
             fraction
         };
-        // A part that bounds or limits hold in place stops.
+        // A part that bounds or limits hold in place stops (or cushions into a
+        // wall bounce when pan elasticity is enabled).
+        let pan_velocity = if momentum.pan.moving {
+            let speed = momentum.pan.glide.speed(elapsed);
+            ScreenCoordinate::new(momentum.pan_total.x * speed, momentum.pan_total.y * speed)
+        } else {
+            ScreenCoordinate::new(0.0, 0.0)
+        };
         let fraction = advance(&mut momentum.pan);
         if fraction != 0.0 {
             let total = momentum.pan_total;
-            let moved = match momentum.pan_turn {
+            let step = match momentum.pan_turn {
                 Some(turn) if self.globe_on_screen() => {
-                    self.step_glide_turn(&turn, momentum.pan.glide.distance * fraction)
+                    self.step_glide_turn(&turn, momentum.pan.glide.distance * fraction, pan_velocity, gesture)
                 }
-                _ => self.step_pan(ScreenCoordinate::new(total.x * fraction, total.y * fraction)),
+                _ => {
+                    self.step_pan(ScreenCoordinate::new(total.x * fraction, total.y * fraction), pan_velocity, gesture)
+                }
             };
-            if moved {
-                // Panning toward the equator on the globe can lower apparent
-                // zoom when `max_zoom` caps compensation; enforce dynamic
-                // limits immediately before any bearing momentum step.
-                self.clamp_momentum_limits();
-            } else {
-                momentum.pan.moving = false;
+            match step {
+                MomentumStep::Moved => {
+                    // Panning toward the equator on the globe can lower
+                    // apparent zoom when `max_zoom` caps compensation; enforce
+                    // dynamic limits immediately before any bearing momentum
+                    // step.
+                    self.clamp_momentum_limits();
+                }
+                MomentumStep::Stopped => {
+                    momentum.pan.moving = false;
+                }
+                MomentumStep::Bounced => {
+                    self.clamp_momentum_limits();
+                    momentum.pan.moving = false;
+                }
             }
         }
         for i in 0..momentum.scalars.len() {
@@ -534,9 +552,9 @@ impl Transform {
             let fraction = advance(part);
             if fraction != 0.0 {
                 match self.step_scalar_glide(i, total * fraction, velocity, anchor, gesture) {
-                    ScalarStep::Moved => {}
-                    ScalarStep::Stopped => part.moving = false,
-                    ScalarStep::Bounced => {
+                    MomentumStep::Moved => {}
+                    MomentumStep::Stopped => part.moving = false,
+                    MomentumStep::Bounced => {
                         part.moving = false;
                         part.snap_pending = false;
                         part.snap_delta = None;
@@ -618,17 +636,23 @@ impl Transform {
             return;
         }
         let elastic_zoom = self.is_elastic_zoom_active();
+        let elastic_pan = self.is_elastic_pan_active();
         let result =
-            self.state.with_elastic_zoom(elastic_zoom, |state| state.move_lat_lng_at(&lat_lng, &point, height));
+            self.state.with_elastic(elastic_zoom, elastic_pan, |state| state.move_lat_lng_at(&lat_lng, &point, height));
         if let Err(e) = result {
             tracing::error!(target: log_target::GENERAL, error = %e.message, "Can't hold the momentum anchor at its location");
         }
     }
 
     // Momentum steps, applied to the state as it stands. Each returns whether
-    // it moved the camera, which bounds and limits can prevent.
+    // it moved, stopped at a wall, or cushioned into an elastic wall bounce.
 
-    fn step_pan(&mut self, offset: ScreenCoordinate) -> bool {
+    fn step_pan(
+        &mut self,
+        offset: ScreenCoordinate,
+        velocity: ScreenCoordinate,
+        gesture: Option<GestureSerial>,
+    ) -> MomentumStep {
         // Each step moves the content no farther than a drag moves it in one
         // event, so the travel on screen stays even at high pitch. A frame
         // that would need more steps than a frame can afford takes longer
@@ -637,7 +661,7 @@ impl Transform {
         const MAX_STEPS: f64 = 100.0;
         let distance = offset.x.hypot(offset.y);
         if distance.is_nan() || distance <= 0.0 {
-            return true;
+            return MomentumStep::Moved;
         }
         let before = self.view().center(WrapMode::Unwrapped);
         let steps = f64::min((distance / MAX_STEP).ceil(), MAX_STEPS);
@@ -645,7 +669,9 @@ impl Transform {
         let bounded = self.state.limits().bounds.is_some();
         for _ in 0..steps as u32 {
             if self.globe_on_screen() {
-                self.step_globe_pan(&step);
+                if self.step_globe_pan(&step, velocity, gesture) {
+                    return MomentumStep::Bounced;
+                }
                 continue;
             }
             let size = self.state.view().size();
@@ -660,6 +686,14 @@ impl Transform {
                     break;
                 }
             };
+            let scale = self.view().scale();
+            let (x_bounds, y_bounds) = self.state.flat_center_bounds_at_scale(scale);
+            let (hit_x, hit_y) =
+                center_offset(self.view().world(), &unwrapped, scale).map_or((false, false), |(rx, ry)| {
+                    let hx = x_bounds.is_some_and(|b| rx < b.rest_min - 1e-4 || rx > b.rest_max + 1e-4);
+                    let hy = y_bounds.is_some_and(|b| ry < b.rest_min - 1e-4 || ry > b.rest_max + 1e-4);
+                    (hx, hy)
+                });
             let mut camera = CameraOptions {
                 center: Some(if bounded { unwrapped } else { self.view().world().wrap(unwrapped) }),
                 ..Default::default()
@@ -667,11 +701,14 @@ impl Transform {
             let mut zoom = self.state.view().zoom();
             self.state.constrain_camera_and_zoom_to_bounds(&mut camera, &mut zoom);
             let elastic_zoom = self.is_elastic_zoom_active();
-            self.state.with_elastic_zoom(elastic_zoom, |state| {
+            self.state.with_elastic(elastic_zoom, false, |state| {
                 state.set_lat_lng_zoom(&camera.center.unwrap_or(unwrapped), zoom);
             });
+            if (hit_x || hit_y) && self.queue_flat_pan_wall_bounce(hit_x, hit_y, velocity, gesture) {
+                return MomentumStep::Bounced;
+            }
         }
-        self.view().center(WrapMode::Unwrapped) != before
+        if self.view().center(WrapMode::Unwrapped) == before { MomentumStep::Stopped } else { MomentumStep::Moved }
     }
 
     /// The turn a pan glide of `total` pixels takes on the globe with the
@@ -706,22 +743,39 @@ impl Transform {
     /// Turns the planet by `turn` for `pixels` of a pan glide. A zoom
     /// alongside changes the planet's size on screen, and the turn's rate
     /// with it, so the surface keeps its speed on screen.
-    fn step_glide_turn(&mut self, turn: &GlideTurn, pixels: f64) -> bool {
+    fn step_glide_turn(
+        &mut self,
+        turn: &GlideTurn,
+        pixels: f64,
+        velocity: ScreenCoordinate,
+        gesture: Option<GestureSerial>,
+    ) -> MomentumStep {
         let angle = pixels * turn.turn.radians_per_pixel * turn.radius / self.globe_radius_pixels();
         if !angle.is_finite() {
-            return false;
+            return MomentumStep::Stopped;
         }
         let before = (self.view().center(WrapMode::Unwrapped), self.view().angle());
         let camera = VerticalPerspectiveProjection::turn_camera(self.state.view(), &turn.turn, angle);
-        self.set_globe_center_and_bearing(&camera.center, Some(camera.bearing));
-        (self.view().center(WrapMode::Unwrapped), self.view().angle()) != before
+        if self.apply_globe_pan_step(&camera.center, Some(camera.bearing), velocity, gesture) {
+            return MomentumStep::Bounced;
+        }
+        if (self.view().center(WrapMode::Unwrapped), self.view().angle()) == before {
+            MomentumStep::Stopped
+        } else {
+            MomentumStep::Moved
+        }
     }
 
     /// One pan step on the globe, as a drag around the view center
     /// ([`Self::move_by_with_anchor`] without an anchor) makes it: the
     /// planet turns, on the sphere at the center's altitude, the bearing too
-    /// when it is free.
-    fn step_globe_pan(&mut self, step: &ScreenCoordinate) {
+    /// when it is free. Returns `true` if a wall bounce was queued.
+    fn step_globe_pan(
+        &mut self,
+        step: &ScreenCoordinate,
+        velocity: ScreenCoordinate,
+        gesture: Option<GestureSerial>,
+    ) -> bool {
         let view = self.state.view();
         let size = view.size();
         let view_center = view.padding().center_in(size);
@@ -734,7 +788,26 @@ impl Transform {
         } else {
             (VerticalPerspectiveProjection::drag_center(view, &grab, &pan_delta, height), None)
         };
-        self.set_globe_center_and_bearing(&center, bearing);
+        self.apply_globe_pan_step(&center, bearing, velocity, gesture)
+    }
+
+    /// Places a globe momentum pan step within resting limits and queues an
+    /// elastic wall bounce if it hits a pole limit or geographic bound.
+    fn apply_globe_pan_step(
+        &mut self,
+        raw_center: &LatLng,
+        bearing: Option<f64>,
+        velocity: ScreenCoordinate,
+        gesture: Option<GestureSerial>,
+    ) -> bool {
+        let checked = self.state.bounds_copy(raw_center);
+        let (lon_bounds, lat_bounds) = self.state.globe_center_bounds_at(self.view().zoom(), checked.latitude());
+        let hit_lon = lon_bounds
+            .is_some_and(|b| checked.longitude() < b.rest_min - 1e-6 || checked.longitude() > b.rest_max + 1e-6);
+        let hit_lat = lat_bounds
+            .is_some_and(|b| checked.latitude() < b.rest_min - 1e-6 || checked.latitude() > b.rest_max + 1e-6);
+        self.set_globe_center_and_bearing(raw_center, bearing);
+        (hit_lon || hit_lat) && self.queue_globe_pan_wall_bounce(hit_lon, hit_lat, velocity, gesture)
     }
 
     /// Moves the globe's center to `center`, as far as the limits let it, and
@@ -751,7 +824,7 @@ impl Transform {
             self.state.set_angle(mln_style::math::deg2rad(-bearing));
         }
         let elastic_zoom = self.is_elastic_zoom_active();
-        self.state.with_elastic_zoom(elastic_zoom, |state| state.set_lat_lng_zoom(&center, zoom));
+        self.state.with_elastic(elastic_zoom, false, |state| state.set_lat_lng_zoom(&center, zoom));
     }
 
     fn step_zoom(
@@ -760,7 +833,7 @@ impl Transform {
         velocity: f64,
         anchor_screen: Option<ScreenCoordinate>,
         gesture: Option<GestureSerial>,
-    ) -> ScalarStep {
+    ) -> MomentumStep {
         let before = self.state.view().zoom();
         let anchor = self.momentum_anchor(anchor_screen, MOMENTUM_ZOOM);
         let center = self.view().center(WrapMode::Unwrapped);
@@ -775,9 +848,16 @@ impl Transform {
             None
         };
         let mut target = mln_style::math::clamp_f64(raw, self.state.min_zoom_at_latitude(center.latitude()), rest_max);
+        let elastic_pan = self.is_elastic_pan_active();
         let mut camera = CameraOptions { center: Some(center), ..Default::default() };
-        self.state.constrain_camera_and_zoom_to_bounds(&mut camera, &mut target);
-        self.state.set_lat_lng_zoom(&camera.center.unwrap_or(center), target);
+        if !elastic_pan {
+            self.state.constrain_camera_and_zoom_to_bounds(&mut camera, &mut target);
+        } else if let Some(min_screen_zoom) = self.state.min_zoom_for_screen_bounds() {
+            target = target.max(min_screen_zoom.min(rest_max));
+        }
+        self.state.with_elastic(false, elastic_pan, |state| {
+            state.set_lat_lng_zoom(&camera.center.unwrap_or(center), target);
+        });
         match anchor {
             // On the globe the zoom around the anchor is the globe's, as in
             // apply_transitions.
@@ -800,9 +880,9 @@ impl Transform {
             && velocity != 0.0
             && self.queue_zoom_wall_bounce(wall, velocity, anchor_screen, gesture)
         {
-            return ScalarStep::Bounced;
+            return MomentumStep::Bounced;
         }
-        if self.state.view().zoom() == before { ScalarStep::Stopped } else { ScalarStep::Moved }
+        if self.state.view().zoom() == before { MomentumStep::Stopped } else { MomentumStep::Moved }
     }
 
     fn clamp_momentum_limits(&mut self) {
@@ -859,7 +939,7 @@ impl Transform {
         velocity_deg: f64,
         anchor_screen: Option<ScreenCoordinate>,
         gesture: Option<GestureSerial>,
-    ) -> ScalarStep {
+    ) -> MomentumStep {
         let anchor = self.momentum_anchor(anchor_screen, MOMENTUM_PITCH);
         let before = self.state.view().pitch();
         let min_pitch = self.state.limits().min_pitch;
@@ -881,8 +961,8 @@ impl Transform {
             && velocity_deg != 0.0
             && self.queue_pitch_wall_bounce(wall, velocity_deg, anchor_screen, gesture)
         {
-            return ScalarStep::Bounced;
+            return MomentumStep::Bounced;
         }
-        if self.state.view().pitch() == before { ScalarStep::Stopped } else { ScalarStep::Moved }
+        if self.state.view().pitch() == before { MomentumStep::Stopped } else { MomentumStep::Moved }
     }
 }

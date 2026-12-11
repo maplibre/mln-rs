@@ -294,21 +294,34 @@ impl ImmediateTarget {
     }
 }
 
+/// Which limit-relaxation flags apply while placing a composed frame.
+#[derive(Clone, Copy)]
+struct PlacePolicy {
+    settling_limits: bool,
+    elastic_zoom: bool,
+    elastic_pan: bool,
+    enforce_pitch: bool,
+    enforce_bearing: bool,
+}
+
+impl PlacePolicy {
+    const STRICT: Self = Self {
+        settling_limits: false,
+        elastic_zoom: false,
+        elastic_pan: false,
+        enforce_pitch: true,
+        enforce_bearing: true,
+    };
+}
+
 /// Puts `camera`, composed over `current`, the camera of `state`, on
 /// `state` within its limits. In particular, center and zoom jointly
 /// determine the geographic bounds, which constrain `camera`.
 ///
 /// The angles no command changed stay as they are, so that converting
 /// them to degrees and back doesn't move them.
-fn place(
-    state: &mut TransformState,
-    current: &CameraOptions,
-    camera: &mut CameraOptions,
-    settling_limits: bool,
-    elastic_zoom: bool,
-    enforce_pitch: bool,
-    enforce_bearing: bool,
-) {
+fn place(state: &mut TransformState, current: &CameraOptions, camera: &mut CameraOptions, policy: PlacePolicy) {
+    let PlacePolicy { settling_limits, elastic_zoom, elastic_pan, enforce_pitch, enforce_bearing } = policy;
     let padding = camera.padding.unwrap_or_default();
     let fov = camera.fov.filter(|_| camera.fov != current.fov).map(mln_style::math::deg2rad);
     let angle =
@@ -320,7 +333,9 @@ fn place(
     };
     let center_altitude = camera.center_altitude.unwrap_or_default();
     let mut zoom = camera.zoom.unwrap_or_default();
-    if !settling_limits {
+    let skip_screen_bounds =
+        settling_limits || elastic_pan || (elastic_zoom && state.limits().elasticity.pan.is_enabled());
+    if !skip_screen_bounds {
         state.constrain_camera_and_zoom_to_bounds(camera, &mut zoom);
     }
     let center = camera.center.unwrap_or_default();
@@ -340,7 +355,7 @@ fn place(
     if settling_limits {
         state.place_camera_settling(placement);
     } else {
-        state.with_elastic_zoom(elastic_zoom, |state| state.place_camera(placement));
+        state.with_elastic(elastic_zoom, elastic_pan, |state| state.place_camera(placement));
         state.clamp_orientation_now(enforce_pitch, enforce_bearing);
     }
 }
@@ -367,7 +382,7 @@ fn anchored_end(
     let mut state = state.clone();
     let current = state.camera_options(None);
     let altitude = current.center_altitude;
-    place(&mut state, &current, &mut CameraOptions { center_altitude: altitude, ..*camera }, false, false, true, true);
+    place(&mut state, &current, &mut CameraOptions { center_altitude: altitude, ..*camera }, PlacePolicy::STRICT);
     if state.view().is_globe() || !sees_plane(state.view(), anchor, height) {
         return state.view().center(WrapMode::Wrapped);
     }
@@ -518,14 +533,15 @@ impl Transform {
         anchored: (ScreenCoordinate, LatLng, f64, Option<usize>),
         globe_zoom_around: Option<(LatLng, f64)>,
         before_center: LatLng,
-        elastic: bool,
+        elastic_zoom: bool,
+        elastic_pan: bool,
     ) {
         let (anchor, anchor_lat_lng, height, index) = anchored;
         match globe_zoom_around {
             Some((location, zoom_before)) if !same_zoom(self.state.view().zoom(), zoom_before) => {
                 let zoom_delta = self.state.view().zoom() - zoom_before;
                 let free_bearing = self.is_globe_trackball();
-                self.state.with_elastic_zoom(elastic, |state| {
+                self.state.with_elastic(elastic_zoom, elastic_pan, |state| {
                     VerticalPerspectiveProjection::zoom_around_point(
                         state,
                         &anchor,
@@ -546,7 +562,7 @@ impl Transform {
                     self.transitions[index].anchor_lat_lng = now_under;
                 }
             }
-            _ => self.hold_anchor(&anchor_lat_lng, &anchor, height, before_center, index, elastic),
+            _ => self.hold_anchor(&anchor_lat_lng, &anchor, height, before_center, index, (elastic_zoom, elastic_pan)),
         }
     }
 
@@ -652,7 +668,20 @@ impl Transform {
         }
         let globe_zoom_around = anchored.and_then(|(a, ll, h, _)| self.globe_anchor_zoom_start(a, ll, h));
 
-        if self.state.constrain_mode() == ConstrainMode::Screen && self.state.limits().bounds.is_some() {
+        let elastic = settle == LimitSettle::Elastic;
+        let interactive = self.source != CameraChangeSource::Command;
+        let elastic_zoom = (elastic && self.state.limits().elasticity.zoom.is_enabled() && fields & ZOOM != 0)
+            || (interactive && self.is_elastic_zoom_active());
+        let elastic_pan = (elastic && self.state.limits().elasticity.pan.is_enabled() && camera.center.is_some())
+            || (interactive && self.is_elastic_pan_active());
+        let enforce_pitch = !(elastic && (fields & PITCH != 0 || self.is_elastic_pitch_active()));
+        let enforce_bearing = !elastic && self.source == CameraChangeSource::Command;
+
+        let skip_screen_bounds = elastic_pan || (elastic_zoom && self.state.limits().elasticity.pan.is_enabled());
+        if !skip_screen_bounds
+            && self.state.constrain_mode() == ConstrainMode::Screen
+            && self.state.limits().bounds.is_some()
+        {
             let mut bounded = CameraOptions { center: Some(center), ..Default::default() };
             self.state.constrain_camera_and_zoom_to_bounds(&mut bounded, &mut zoom);
             if let Some(bounded_center) = bounded.center {
@@ -660,16 +689,11 @@ impl Transform {
             }
         }
 
-        let elastic = settle == LimitSettle::Elastic;
-        let elastic_zoom = elastic || self.is_elastic_zoom_active();
-        let enforce_pitch = !(elastic && (fields & PITCH != 0 || self.is_elastic_pitch_active()));
-        let enforce_bearing = !elastic && self.source == CameraChangeSource::Command;
-
         if let Some(raw) = split_pivot {
             // Apply zoom (and non-pivot fields) with the zoom-conditioned
             // anchor first, then bearing/pitch with the pivot-conditioned anchor.
             let before_pitch = self.state.view().pitch();
-            self.state.with_elastic_zoom(elastic_zoom, |state| {
+            self.state.with_elastic(elastic_zoom, elastic_pan, |state| {
                 state.place_camera(CameraPlacement {
                     padding,
                     fov,
@@ -681,7 +705,7 @@ impl Transform {
                 });
             });
             if let Some(anchored) = anchored {
-                self.apply_anchor(anchored, globe_zoom_around, before_center, elastic_zoom);
+                self.apply_anchor(anchored, globe_zoom_around, before_center, elastic_zoom, elastic_pan);
             }
             let pitch = if enforce_pitch {
                 mln_style::math::clamp_f64(raw_pitch, self.state.limits().min_pitch, self.state.max_pitch_now())
@@ -690,7 +714,7 @@ impl Transform {
             };
             let pivot_center = self.state.view().center(WrapMode::Unwrapped);
             let pivot_anchor = self.resolve_conditioned_anchor(raw, false, changes_bearing, changes_pitch);
-            self.state.with_elastic_zoom(elastic_zoom, |state| {
+            self.state.with_elastic(elastic_zoom, elastic_pan, |state| {
                 state.place_camera(CameraPlacement {
                     padding: None,
                     fov: None,
@@ -702,10 +726,10 @@ impl Transform {
                 });
             });
             if let Some((anchor, lat_lng, height)) = pivot_anchor {
-                self.hold_anchor(&lat_lng, &anchor, height, pivot_center, None, elastic_zoom);
+                self.hold_anchor(&lat_lng, &anchor, height, pivot_center, None, (elastic_zoom, elastic_pan));
             }
         } else {
-            self.state.with_elastic_zoom(elastic_zoom, |state| {
+            self.state.with_elastic(elastic_zoom, elastic_pan, |state| {
                 state.place_camera(CameraPlacement {
                     padding,
                     fov,
@@ -719,7 +743,7 @@ impl Transform {
             });
 
             if let Some(anchored) = anchored {
-                self.apply_anchor(anchored, globe_zoom_around, before_center, elastic_zoom);
+                self.apply_anchor(anchored, globe_zoom_around, before_center, elastic_zoom, elastic_pan);
             }
         }
         self.state.clamp_orientation_now(enforce_pitch, enforce_bearing);
@@ -863,6 +887,11 @@ impl Transform {
             })
         };
         let elastic_zoom = elastic_field(ZOOM) || (self.gesture.is_active() && self.has_zoom_overscroll());
+        let elastic_pan = active.iter().any(|transition| {
+            transition.settle == LimitSettle::Elastic
+                && transition.parts.pan
+                && (transition.duration.is_zero() || !transition.has_run_out(now))
+        }) || (self.gesture.is_active() && self.has_pan_overscroll());
         let elastic_pitch = elastic_field(PITCH) || (self.gesture.is_active() && self.has_pitch_overscroll());
         let elastic_bearing = elastic_field(BEARING) || (self.gesture.is_active() && self.has_bearing_overscroll());
         // When an interactive zoom crosses below a zoom-gated bearing lock,
@@ -921,9 +950,20 @@ impl Transform {
 
         // The altitude is set before the anchor holds its location, so that it
         // holds at the frame's altitude (see `place`).
-        place(&mut self.state, &current, &mut camera, settling_limits, elastic_zoom, enforce_pitch, enforce_bearing);
+        place(
+            &mut self.state,
+            &current,
+            &mut camera,
+            PlacePolicy { settling_limits, elastic_zoom, elastic_pan, enforce_pitch, enforce_bearing },
+        );
         if let Some(anchored) = anchored {
-            self.apply_anchor(anchored, globe_zoom_around, current.center.unwrap_or_default(), elastic_zoom);
+            self.apply_anchor(
+                anchored,
+                globe_zoom_around,
+                current.center.unwrap_or_default(),
+                elastic_zoom,
+                elastic_pan,
+            );
             if !settling_limits {
                 self.state.clamp_orientation_now(enforce_pitch, enforce_bearing);
             }
@@ -952,11 +992,11 @@ impl Transform {
         height: f64,
         before_center: LatLng,
         index: Option<usize>,
-        elastic: bool,
+        (elastic_zoom, elastic_pan): (bool, bool),
     ) {
         if !self.view().is_globe() && !sees_plane(self.view(), anchor, height) {
             let zoom = self.view().zoom();
-            self.state.with_elastic_zoom(elastic, |state| state.set_lat_lng_zoom(&before_center, zoom));
+            self.state.with_elastic(elastic_zoom, elastic_pan, |state| state.set_lat_lng_zoom(&before_center, zoom));
             if let Some(index) = index {
                 let transition = &mut self.transitions[index];
                 transition.anchor = None;
@@ -964,7 +1004,8 @@ impl Transform {
             }
             return;
         }
-        let result = self.state.with_elastic_zoom(elastic, |state| state.move_lat_lng_at(location, anchor, height));
+        let result =
+            self.state.with_elastic(elastic_zoom, elastic_pan, |state| state.move_lat_lng_at(location, anchor, height));
         if let Err(e) = result {
             tracing::error!(target: log_target::GENERAL, error = %e.message, "Can't hold the anchor at its location");
         }
@@ -1030,6 +1071,13 @@ impl Transform {
     #[must_use]
     pub(super) fn has_elastic_axis(&self, field: u16) -> bool {
         self.transitions.iter().any(|t| t.settle == LimitSettle::Elastic && t.fields & field != 0)
+    }
+
+    /// Whether an elastic pan/bounds spring-back transition is currently
+    /// running.
+    #[must_use]
+    pub(super) fn has_elastic_pan_transition(&self) -> bool {
+        self.transitions.iter().any(|t| t.settle == LimitSettle::Elastic && t.parts.pan)
     }
 
     /// Whether a bearing-return ease (`LimitSettle::BearingReturn`) is

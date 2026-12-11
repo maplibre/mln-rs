@@ -821,8 +821,9 @@ typedef struct mln_axis_elasticity {
 } mln_axis_elasticity;
 
 /**
- * Interactive rubber-band and spring-back configuration for zoom, pitch, and
- * locked bearing limits.
+ * Interactive rubber-band and spring-back configuration for zoom, pitch,
+ * locked bearing, and 2D pan/bounds limits (zoom in zoom levels; pitch and
+ * bearing in degrees; pan in logical pixels).
  *
  * A zeroed value disables elasticity on every axis.
  */
@@ -830,6 +831,7 @@ typedef struct mln_camera_elasticity {
   mln_axis_elasticity zoom;
   mln_axis_elasticity pitch;
   mln_axis_elasticity bearing;
+  mln_axis_elasticity pan;
 } mln_camera_elasticity;
 
 /**

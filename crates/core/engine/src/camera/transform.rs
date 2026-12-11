@@ -650,21 +650,29 @@ impl Transform {
                     height,
                 )
             };
-            center = self.state.constrained_center(&center, self.view().zoom());
+            let interactive_elastic = self.source != CameraChangeSource::Command
+                && self.gesture.is_active()
+                && animation.duration.is_none_or(|d| d.is_zero());
+            let elastic_pan_step = interactive_elastic && self.state.limits().elasticity.pan.is_enabled();
+            center = if elastic_pan_step {
+                self.elastic_step_pan_globe(center, self.view().zoom())
+            } else {
+                self.state.constrained_center(&center, self.view().zoom())
+            };
             let mut zoom = self.view().zoom()
                 + VerticalPerspectiveProjection::zoom_adjustment(
                     self.view().center(WrapMode::Wrapped).latitude(),
                     center.latitude(),
                 );
-            let interactive_elastic = self.source != CameraChangeSource::Command
-                && self.gesture.is_active()
-                && animation.duration.is_none_or(|d| d.is_zero());
             if !interactive_elastic || !self.is_elastic_zoom_active() {
                 let (rest_min, rest_max, ..) = self.elastic_zoom_bounds(center.latitude());
                 zoom = mln_style::math::clamp_f64(zoom, rest_min, rest_max);
             }
             let settle = if interactive_elastic
-                && (self.is_elastic_zoom_active() || self.is_elastic_pitch_active() || self.is_elastic_bearing_active())
+                && (elastic_pan_step
+                    || self.is_elastic_zoom_active()
+                    || self.is_elastic_pitch_active()
+                    || self.is_elastic_bearing_active())
             {
                 LimitSettle::Elastic
             } else {
@@ -672,10 +680,17 @@ impl Transform {
             };
             let target = CameraOptions { center: Some(center), zoom: Some(zoom), ..camera };
             self.command(|transform| transform.ease_with(&target, animation, settle, None));
-            self.globe_drag_hold = hold
-                .map(|(grip, cursor, _)| (grip, cursor))
-                .or(trackball)
-                .map(|(grip, cursor)| GlobeDragHold { grip, height, cursor, camera: self.camera_options(None), size });
+            self.globe_drag_hold = if self.has_pan_overscroll() {
+                None
+            } else {
+                hold.map(|(grip, cursor, _)| (grip, cursor)).or(trackball).map(|(grip, cursor)| GlobeDragHold {
+                    grip,
+                    height,
+                    cursor,
+                    camera: self.camera_options(None),
+                    size,
+                })
+            };
             return Ok(());
         }
 
@@ -734,10 +749,19 @@ impl Transform {
             self.gesture.set_pan_hold(None);
             (point_on_screen, center, self.view().center_altitude())
         };
-        let center = self.center_panning_on_plane(&from, &to, height)?;
-        let settle = if self.gesture.is_active()
-            && animation.duration.is_none_or(|d| d.is_zero())
-            && self.state.limits().elasticity.is_enabled()
+        let interactive_elastic = self.source != CameraChangeSource::Command
+            && self.gesture.is_active()
+            && animation.duration.is_none_or(|d| d.is_zero());
+        let elastic_pan_step = interactive_elastic && self.state.limits().elasticity.pan.is_enabled();
+        let mut center = self.center_panning_on_plane(&from, &to, height)?;
+        if elastic_pan_step {
+            center = self.elastic_step_pan_flat(center);
+        }
+        let settle = if interactive_elastic
+            && (elastic_pan_step
+                || self.is_elastic_zoom_active()
+                || self.is_elastic_pitch_active()
+                || self.is_elastic_bearing_active())
         {
             LimitSettle::Elastic
         } else {
