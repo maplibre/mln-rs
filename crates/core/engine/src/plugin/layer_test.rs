@@ -1,4 +1,8 @@
-use super::*;
+use mln_plugin::TileId;
+use mln_style::tile_id::CanonicalTileID;
+
+use super::convert::{overscaled_tile_id, unwrapped_tile_id};
+use crate::tile::{OverscaledTileID, UnwrappedTileID};
 
 #[test]
 fn tile_ids_that_are_not_tiles_are_rejected() {
@@ -44,7 +48,9 @@ fn tile_ids_that_are_tiles_are_accepted() {
 
 #[test]
 fn validate_layer_desc_rejects_invalid_resource_properties() {
-    use mln_plugin::{LayerDesc, PropertyDesc, ResourceUse};
+    use mln_plugin::{LayerDesc, LayerInput, PropertyDefault, PropertyDesc, ResourceUse};
+
+    use crate::plugin::validate_layer_desc;
 
     let resource_default =
         |usage| PropertyDefault::Resource { default_url: "https://example.invalid/a", usage, kind: 0 };

@@ -55,15 +55,20 @@ fn data_driven_fill_bucket(fill_color: &serde_json::Value) -> FillBucket {
     let canonical = CanonicalTileID::new(0, 0, 0);
     bucket.add_geometry(&polygon, &canonical, &mut Tessellator::default());
     let length = bucket.vertices.len();
+    let positions = ImagePositions::default();
+    let world = WorldMapping::default();
     bucket.paint_property_binders.populate(
-        &feature,
-        length,
-        0,
-        &ImagePositions::default(),
+        mln_engine::layer::binders::PopulateContext {
+            feature: &feature,
+            length,
+            index: 0,
+            pattern_positions: &positions,
+            pattern_dependencies: None,
+            canonical: &canonical,
+            world: &world,
+            formatted_section: &mln_style::expression::Value::Null,
+        },
         None,
-        &canonical,
-        &WorldMapping::default(),
-        &mln_style::expression::Value::Null,
     );
     bucket
 }

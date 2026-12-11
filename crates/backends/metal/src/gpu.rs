@@ -1,5 +1,8 @@
 //! The [`Gpu`] interface on Metal.
 
+mod conv;
+mod reflect;
+
 use std::any::Any;
 use std::collections::VecDeque;
 use std::ptr::NonNull;
@@ -9,7 +12,7 @@ use block2::RcBlock;
 use mln_gfx::Size;
 use mln_gfx::color_mode::{BlendFunction, Mask};
 use mln_gfx::cull_face_mode::CullFaceMode;
-use mln_gfx::gfx_types::{AttributeDataType, DrawModeType};
+use mln_gfx::gfx_types::DrawModeType;
 use mln_gfx::gpu::validation::{
     self, BindingsTags, BufferInfo, Dependents, GeometryTags, LayoutTags, Lookup, PipelineTags, ShaderBinding,
     TextureInfo, no_pass, open_pass,
@@ -18,41 +21,44 @@ use mln_gfx::gpu::{
     BindingsDesc, BindingsId, BufferDesc, BufferId, BufferRange, BufferUsage, BufferWindows, Caps, ClipDepthRange,
     CompileJob, DepthState, Draw, DrawOffsets, FixedState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PageSlot,
     Pages, PassDesc, PassState, PipelineDesc, PipelineId, ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey,
-    SlotMap, StagingPages, StencilClearMethod, StencilState, StoreOp, TargetFormats, TextureDesc, TextureFormat,
-    TextureId, TextureRegion, TextureUsage, VertexAttribute as GpuVertexAttribute, VertexBufferLayout, VertexStep,
-    WindowRing,
+    SlotMap, StagingPages, StencilClearMethod, StencilState, TargetFormats, TextureDesc, TextureFormat, TextureId,
+    TextureRegion, TextureUsage, VertexStep, WindowRing,
 };
 use mln_gfx::prepared::Prepared;
-use mln_gfx::shaders::bindings::{BufferBinding, GLOBAL_INDEX_ID, TextureSlot};
+use mln_gfx::shaders::bindings::{BufferBinding, TextureSlot};
 use mln_gfx::shaders::program::Program;
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::texture2d::SamplerState;
-use mln_gfx::types::{
-    ColorBlendEquationType, ColorBlendFactorType, CompareFunction, CullFaceSideType, CullFaceWindingType,
-    StencilOpType, TextureFilterType, TextureWrapType,
-};
+use mln_gfx::types::{CompareFunction, TextureFilterType, TextureWrapType};
 use mln_gfx::util_hash::HashMap;
+use objc2::Message;
 use objc2::rc::{Retained, autoreleasepool};
-use objc2::runtime::{NSObject, NSObjectProtocol as _, ProtocolObject};
-use objc2::{Message, sel};
-use objc2_foundation::{NSDictionary, NSError, NSString};
+use objc2::runtime::ProtocolObject;
+use objc2_foundation::{NSError, NSString};
 use objc2_metal::{
-    MTLBinding, MTLBindingType, MTLBlendFactor, MTLBlendOperation, MTLBlitCommandEncoder, MTLBuffer, MTLBufferBinding,
-    MTLClearColor, MTLColorWriteMask, MTLCommandBuffer, MTLCommandBufferError, MTLCommandBufferErrorDomain,
-    MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue, MTLCompareFunction, MTLCompileOptions, MTLCullMode,
+    MTLBlitCommandEncoder, MTLBuffer, MTLClearColor, MTLCommandBuffer, MTLCommandBufferError,
+    MTLCommandBufferErrorDomain, MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue, MTLCullMode,
     MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLDrawable, MTLEvent, MTLFunction, MTLGPUFamily,
-    MTLIndexType, MTLLanguageVersion, MTLLibrary, MTLLoadAction, MTLOrigin, MTLPipelineOption, MTLPixelFormat,
-    MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor,
-    MTLRenderPipelineReflection, MTLRenderPipelineState, MTLResource, MTLResourceOptions, MTLSamplerAddressMode,
-    MTLSamplerDescriptor, MTLSamplerMinMagFilter, MTLSamplerMipFilter, MTLSamplerState, MTLScissorRect, MTLSize,
-    MTLStencilDescriptor, MTLStencilOperation, MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor,
-    MTLTextureUsage, MTLVertexDescriptor, MTLVertexFormat, MTLVertexStepFunction, MTLViewport, MTLWinding,
+    MTLIndexType, MTLLoadAction, MTLOrigin, MTLPipelineOption, MTLPixelFormat, MTLPrimitiveType,
+    MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResource,
+    MTLResourceOptions, MTLSamplerAddressMode, MTLSamplerDescriptor, MTLSamplerMinMagFilter, MTLSamplerMipFilter,
+    MTLSamplerState, MTLScissorRect, MTLSize, MTLStencilDescriptor, MTLStorageMode, MTLStoreAction, MTLTexture,
+    MTLTextureUsage, MTLViewport, MTLWinding,
 };
 use parking_lot::{Condvar, Mutex};
 
+use self::conv::{has_stencil, pixel_format, store_action};
+pub(crate) use self::conv::{
+    map_compare_func, map_cull_mode, map_operation, map_winding_mode, primitive_type, set_color_target,
+    texture_descriptor, texture_format,
+};
+#[cfg(test)]
+use self::reflect::reflected_arguments;
+use self::reflect::{
+    Functions, active_attributes, compile_shader, reflected, reflection_layouts, shader_bindings, vertex_descriptor,
+};
 use crate::custom_layer::{AttachmentFormats, CustomLayerEncoder, CustomLayerPass};
 use crate::readback::{buffer_bytes, encode_region_copy};
-use crate::shaders::shader_source::{compose, first_vertex_buffer};
 use crate::{Device, Id};
 
 /// The entries of a stage's buffer argument table.
@@ -1039,543 +1045,6 @@ impl MetalGpu {
         encoder.setLabel(Some(&NSString::from_str(pass.label)));
         Ok(encoder)
     }
-}
-
-/// The vertex descriptor of `layouts` for the attributes of `program` that
-/// `active` marks by index, and the buffer index each layout's slot binds
-/// at, `None` for a slot without such attributes.
-///
-/// A shader variant that takes a property as a uniform doesn't declare its
-/// attribute, which the layouts still hold. Metal rejects a layout that no
-/// attribute reads, so such a slot gets no layout and binds no buffer.
-///
-/// The slots bind in order from the program's first vertex buffer index
-/// ([`first_vertex_buffer`]), which is past the indexes of the shader's own
-/// buffers. Which attributes a slot holds is the layouts' choice, not the
-/// tables' grouping of them.
-fn vertex_descriptor<'a>(
-    program: &Program,
-    active: u32,
-    layouts: impl ExactSizeIterator<Item = &'a VertexBufferLayout>,
-) -> Result<(Retained<MTLVertexDescriptor>, Vec<Option<usize>>), GpuError> {
-    let descriptor = MTLVertexDescriptor::vertexDescriptor();
-    let name = program.name;
-    let first = first_vertex_buffer(program);
-    let mut buffer_indices: Vec<Option<usize>> = Vec::with_capacity(layouts.len());
-    for (slot, layout) in layouts.enumerate() {
-        let mut attributes = Vec::with_capacity(layout.attributes.len());
-        for attribute in &layout.attributes {
-            let location = attribute.location as usize;
-            if program.attribute_at(location).is_none_or(|(step, _)| step != layout.step) {
-                return Err(GpuError::Invalid(format!("{name} has no {:?} attribute at {location}", layout.step)));
-            }
-            if active & (1 << location) != 0 {
-                attributes.push((attribute, location));
-            }
-        }
-        if attributes.is_empty() {
-            buffer_indices.push(None);
-            continue;
-        }
-        let buffer_index = first.map(|first| first + slot).filter(|&index| index < MAX_BUFFERS).ok_or_else(|| {
-            GpuError::Unsupported(format!("{name}: vertex buffer slot {slot} past Metal's buffer indexes"))
-        })?;
-        for (attribute, location) in attributes {
-            let format = vertex_format(attribute.format);
-            // SAFETY: the shaders' attribute indexes are below Metal's 31,
-            // and the buffer index below MAX_BUFFERS.
-            unsafe {
-                let descriptor = descriptor.attributes().objectAtIndexedSubscript(location);
-                descriptor.setFormat(format);
-                descriptor.setOffset(attribute.offset as usize);
-                descriptor.setBufferIndex(buffer_index);
-            }
-        }
-        // SAFETY: as above.
-        unsafe {
-            let descriptor = descriptor.layouts().objectAtIndexedSubscript(buffer_index);
-            descriptor.setStride(layout.stride as usize);
-            descriptor.setStepFunction(match layout.step {
-                VertexStep::Vertex => MTLVertexStepFunction::PerVertex,
-                VertexStep::Instance => MTLVertexStepFunction::PerInstance,
-            });
-            descriptor.setStepRate(1);
-        }
-        buffer_indices.push(Some(buffer_index));
-    }
-    Ok((descriptor, buffer_indices))
-}
-
-/// The layouts of the pipeline that [`MetalGpu::reflect`] reflects: each
-/// attribute of `program` in a buffer of its own. A stride is a multiple of
-/// 4 bytes, which pre-`Apple5` GPUs (`Apple1`–`Apple4`, A7–A11) require of a
-/// pipeline: they reject the 2 bytes of a `Byte2` attribute, such as the
-/// line programs' `offset_normal`.
-fn reflection_layouts(program: &Program) -> Vec<VertexBufferLayout> {
-    program
-        .locations()
-        .map(|(location, step, attribute)| VertexBufferLayout {
-            stride: attribute.format.stride().next_multiple_of(4) as u32,
-            step,
-            attributes: vec![GpuVertexAttribute { location: location as u32, format: attribute.format, offset: 0 }],
-        })
-        .collect()
-}
-
-/// The attribute indexes that `function`, a vertex function, reads, by bit.
-fn active_attributes(function: &ProtocolObject<dyn MTLFunction>) -> u32 {
-    function.vertexAttributes().map_or(0, |attributes| {
-        attributes
-            .iter()
-            .filter(|attribute| attribute.isActive())
-            .fold(0, |active, attribute| active | 1 << attribute.attributeIndex())
-    })
-}
-
-/// A resource that a pipeline's vertex or fragment function takes, as Metal
-/// reflects it.
-#[derive(Debug, PartialEq, Eq)]
-struct Reflected {
-    vertex: bool,
-    /// Whether the function reads it.
-    used: bool,
-    /// Whether it is an argument of the function, not a buffer of the vertex
-    /// descriptor that its `[[stage_in]]` reads.
-    argument: bool,
-    index: usize,
-    kind: ReflectedKind,
-    /// The size of a buffer's data, 0 for another resource.
-    buffer_size: usize,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ReflectedKind {
-    Buffer,
-    Texture,
-    Sampler,
-    Other,
-}
-
-/// What the functions of the pipeline of `reflection` take. Metal reflects
-/// them as `MTLBinding`s from macOS 13 and iOS 16, and before that as the
-/// `MTLArgument`s those replace.
-///
-/// On iOS 16 (outside Xcode's Queue Debugging), `MTLBinding.isUsed` returns
-/// `false` for every binding of every pipeline while `MTLArgument.isActive`
-/// reports the actual usage. When `MTLBinding`s report nothing used, fall
-/// back to `MTLArgument`s rather than binding nothing and faulting the GPU.
-fn reflected(reflection: &MTLRenderPipelineReflection) -> Vec<Reflected> {
-    if !reflection.respondsToSelector(sel!(vertexBindings)) {
-        return reflected_arguments(reflection);
-    }
-    let mut reflected = Vec::new();
-    for (vertex, stage) in [(true, reflection.vertexBindings()), (false, reflection.fragmentBindings())] {
-        for binding in stage.to_vec() {
-            let kind = match binding.r#type() {
-                MTLBindingType::Buffer => ReflectedKind::Buffer,
-                MTLBindingType::Texture => ReflectedKind::Texture,
-                MTLBindingType::Sampler => ReflectedKind::Sampler,
-                _ => ReflectedKind::Other,
-            };
-            let buffer_size = if kind == ReflectedKind::Buffer {
-                // SAFETY: Metal reflects a buffer binding as an
-                // MTLBufferBinding, which ProtocolObject wraps alike.
-                let buffer = unsafe { &*std::ptr::from_ref(&*binding).cast::<ProtocolObject<dyn MTLBufferBinding>>() };
-                buffer.bufferDataSize()
-            } else {
-                0
-            };
-            reflected.push(Reflected {
-                vertex,
-                used: binding.isUsed(),
-                argument: binding.isArgument(),
-                index: binding.index(),
-                kind,
-                buffer_size,
-            });
-        }
-    }
-    if needs_argument_fallback(&reflected) && reflection.respondsToSelector(sel!(vertexArguments)) {
-        return reflected_arguments(reflection);
-    }
-    reflected
-}
-
-/// Whether `reflected` hits the iOS 16 `MTLBinding.isUsed` bug, which marks
-/// every binding unused.
-fn needs_argument_fallback(reflected: &[Reflected]) -> bool {
-    !reflected.is_empty() && reflected.iter().all(|binding| !binding.used)
-}
-
-/// [`reflected`] from the `MTLArgument`s of `reflection`.
-#[expect(deprecated, reason = "MTLBinding needs iOS 16 and its isUsed is broken on iOS 16")]
-fn reflected_arguments(reflection: &MTLRenderPipelineReflection) -> Vec<Reflected> {
-    use objc2_metal::MTLArgumentType;
-
-    let mut reflected = Vec::new();
-    for (vertex, stage) in [(true, reflection.vertexArguments()), (false, reflection.fragmentArguments())] {
-        for argument in stage.iter().flat_map(|arguments| arguments.to_vec()) {
-            let kind = match argument.r#type() {
-                MTLArgumentType::Buffer => ReflectedKind::Buffer,
-                MTLArgumentType::Texture => ReflectedKind::Texture,
-                MTLArgumentType::Sampler => ReflectedKind::Sampler,
-                _ => ReflectedKind::Other,
-            };
-            reflected.push(Reflected {
-                vertex,
-                used: argument.isActive(),
-                // Metal names a buffer of the vertex descriptor
-                // `vertexBuffer.N`, which no MSL identifier can be.
-                argument: !argument.name().to_string().starts_with("vertexBuffer."),
-                index: argument.index(),
-                kind,
-                buffer_size: if kind == ReflectedKind::Buffer { argument.bufferDataSize() } else { 0 },
-            });
-        }
-    }
-    reflected
-}
-
-/// What a pipeline reads by its `reflected` resources, besides its vertex
-/// buffers at `vertex_buffer_indices`: where in its argument tables, and by
-/// the shaders' ids, as the shared checks read it.
-///
-/// Fails for a vertex function that reads a buffer from the indexes the
-/// vertex buffers bind at other than through its attributes: which slot's
-/// buffer it would read depends on the layouts, and no check bounds it.
-fn shader_bindings(
-    reflected: &[Reflected],
-    program: &Program,
-    vertex_buffer_indices: &[Option<usize>],
-) -> Result<(Vec<Binding>, Vec<ShaderBinding>), GpuError> {
-    let name = program.name;
-    let first_vertex_buffer = first_vertex_buffer(program);
-    let mut bindings: Vec<Binding> = Vec::new();
-    let mut reads: Vec<ShaderBinding> = Vec::new();
-    for &Reflected { vertex, used, argument, index, kind, buffer_size } in reflected {
-        if !used {
-            continue;
-        }
-        let texture_id = || match (program.textures.get(index), TextureSlot::try_from(index as u32)) {
-            (Some(texture), Ok(slot)) if !texture.is_unused() => Ok(slot),
-            _ => Err(GpuError::Invalid(format!("{name} reads texture {index}, which it doesn't declare"))),
-        };
-        let resource = match kind {
-            // An argument of the vertex function, not its `[[stage_in]]`.
-            ReflectedKind::Buffer if vertex && argument && first_vertex_buffer.is_some_and(|first| index >= first) => {
-                return Err(GpuError::Invalid(format!(
-                    "{name} reads buffer {index}, where the vertex buffers bind, other than as attributes"
-                )));
-            }
-            ReflectedKind::Buffer if vertex && vertex_buffer_indices.contains(&Some(index)) => continue,
-            ReflectedKind::Buffer if index == GLOBAL_INDEX_ID.index() => Resource::GlobalIndex,
-            ReflectedKind::Buffer => Resource::Buffer(
-                BufferBinding::new(index)
-                    .ok_or_else(|| GpuError::Invalid(format!("{name} reads buffer {index}, which is no buffer id")))?,
-            ),
-            ReflectedKind::Texture => Resource::Texture(texture_id()?),
-            ReflectedKind::Sampler => Resource::Sampler(texture_id()?),
-            ReflectedKind::Other => continue,
-        };
-        let read = match resource {
-            Resource::GlobalIndex => None,
-            Resource::Buffer(id) => Some(ShaderBinding::Buffer { id, min_size: buffer_size as u64 }),
-            Resource::Texture(slot) | Resource::Sampler(slot) => Some(ShaderBinding::Texture { slot }),
-        };
-        if let Some(read) = read {
-            ShaderBinding::merge(&mut reads, read);
-        }
-        match bindings.iter_mut().find(|binding| binding.resource == resource && binding.index == index) {
-            Some(binding) if vertex => binding.vertex = true,
-            Some(binding) => binding.fragment = true,
-            None => bindings.push(Binding { resource, index, vertex, fragment: !vertex }),
-        }
-    }
-    Ok((bindings, reads))
-}
-
-/// A shader's vertex function, and its fragment function, if it has one.
-type Functions = (Id<dyn MTLFunction>, Option<Id<dyn MTLFunction>>);
-
-/// Compiles the MSL of `key`'s program with its defines, in an autorelease
-/// pool of its own. Fails with [`GpuError::Unsupported`] for a program
-/// without MSL.
-fn compile_shader(device: &ProtocolObject<dyn MTLDevice>, key: &ShaderKey) -> Result<Functions, GpuError> {
-    let program = key.program();
-    let source = program.sources.msl.ok_or_else(|| GpuError::Unsupported(format!("{} has no MSL", program.name)))?;
-    let text = compose(source, program)?;
-    autoreleasepool(|_| {
-        compile(
-            device,
-            program.name,
-            &text,
-            source.vertex_main_function,
-            source.fragment_main_function,
-            key.define_values(),
-            source.fast_math,
-        )
-    })
-}
-
-/// Compiles `source`, with `defines` as preprocessor macros and with fast
-/// math if `fast_math`, and finds its `vertex` function and its `fragment`
-/// one, if named.
-pub(crate) fn compile<'a>(
-    device: &ProtocolObject<dyn MTLDevice>,
-    name: &str,
-    source: &str,
-    vertex: &str,
-    fragment: &str,
-    defines: impl IntoIterator<Item = (&'a str, &'a str)>,
-    fast_math: bool,
-) -> Result<Functions, GpuError> {
-    let (keys, values): (Vec<_>, Vec<_>) = defines
-        .into_iter()
-        .map(|(key, value)| (NSString::from_str(key), Retained::into_super(NSString::from_str(value))))
-        .unzip();
-    let keys: Vec<&NSString> = keys.iter().map(|key| &**key).collect();
-    let defines: Retained<NSDictionary<NSString, NSObject>> = NSDictionary::from_retained_objects(&keys, &values);
-    let options = MTLCompileOptions::new();
-    // SAFETY: the dictionary maps strings to strings, as Metal expects.
-    unsafe { options.setPreprocessorMacros(Some(&defines)) };
-    // Fast math is Metal's default.
-    if !fast_math {
-        #[expect(deprecated, reason = "its replacement, mathMode, needs macOS 15 and iOS 18")]
-        options.setFastMathEnabled(false);
-    }
-    options.setLanguageVersion(MTLLanguageVersion::Version2_4);
-    // Lets the position outputs marked [[invariant]] be computed the same
-    // way in every shader.
-    options.setPreserveInvariance(true);
-
-    let library = device
-        .newLibraryWithSource_options_error(&NSString::from_str(source), Some(&options))
-        .map_err(|error| GpuError::Invalid(format!("{name}: {}", error.localizedDescription())))?;
-    let function = |function: &str| {
-        library
-            .newFunctionWithName(&NSString::from_str(function))
-            .ok_or_else(|| GpuError::Invalid(format!("{name} has no function {function}")))
-    };
-    let vertex = function(vertex)?;
-    let fragment = if fragment.is_empty() { None } else { Some(function(fragment)?) };
-    Ok((vertex, fragment))
-}
-
-/// Sets the color attachment of `descriptor` to `format`, blending with
-/// `blend` (none for [`BlendFunction::Replace`]) and writing the channels of
-/// `mask`.
-pub(crate) fn set_color_target(
-    descriptor: &MTLRenderPipelineDescriptor,
-    format: MTLPixelFormat,
-    blend: BlendFunction,
-    mask: Mask,
-) {
-    // SAFETY: index 0 is in the attachment array's bounds.
-    let color = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
-    let blending = blend != BlendFunction::Replace;
-    let (operation, src_factor, dst_factor) = if blending {
-        (blend_operation(blend.equation()), blend_factor(blend.src_factor()), blend_factor(blend.dst_factor()))
-    } else {
-        (MTLBlendOperation::Add, MTLBlendFactor::One, MTLBlendFactor::One)
-    };
-    color.setPixelFormat(format);
-    color.setBlendingEnabled(blending);
-    color.setRgbBlendOperation(operation);
-    color.setAlphaBlendOperation(operation);
-    color.setSourceRGBBlendFactor(src_factor);
-    color.setSourceAlphaBlendFactor(src_factor);
-    color.setDestinationRGBBlendFactor(dst_factor);
-    color.setDestinationAlphaBlendFactor(dst_factor);
-    let mut write_mask = MTLColorWriteMask::None;
-    for (enabled, bit) in [
-        (mask.r, MTLColorWriteMask::Red),
-        (mask.g, MTLColorWriteMask::Green),
-        (mask.b, MTLColorWriteMask::Blue),
-        (mask.a, MTLColorWriteMask::Alpha),
-    ] {
-        if enabled {
-            write_mask |= bit;
-        }
-    }
-    color.setWriteMask(write_mask);
-}
-
-fn blend_operation(equation: ColorBlendEquationType) -> MTLBlendOperation {
-    match equation {
-        ColorBlendEquationType::Add => MTLBlendOperation::Add,
-        ColorBlendEquationType::Subtract => MTLBlendOperation::Subtract,
-        ColorBlendEquationType::ReverseSubtract => MTLBlendOperation::ReverseSubtract,
-        ColorBlendEquationType::Max => MTLBlendOperation::Max,
-    }
-}
-
-fn blend_factor(factor: ColorBlendFactorType) -> MTLBlendFactor {
-    match factor {
-        ColorBlendFactorType::Zero => MTLBlendFactor::Zero,
-        ColorBlendFactorType::One => MTLBlendFactor::One,
-        ColorBlendFactorType::SrcColor => MTLBlendFactor::SourceColor,
-        ColorBlendFactorType::OneMinusSrcColor => MTLBlendFactor::OneMinusSourceColor,
-        ColorBlendFactorType::SrcAlpha => MTLBlendFactor::SourceAlpha,
-        ColorBlendFactorType::OneMinusSrcAlpha => MTLBlendFactor::OneMinusSourceAlpha,
-        ColorBlendFactorType::DstAlpha => MTLBlendFactor::DestinationAlpha,
-        ColorBlendFactorType::OneMinusDstAlpha => MTLBlendFactor::OneMinusDestinationAlpha,
-        ColorBlendFactorType::DstColor => MTLBlendFactor::DestinationColor,
-        ColorBlendFactorType::OneMinusDstColor => MTLBlendFactor::OneMinusDestinationColor,
-        ColorBlendFactorType::SrcAlphaSaturate => MTLBlendFactor::SourceAlphaSaturated,
-        ColorBlendFactorType::ConstantColor => MTLBlendFactor::BlendColor,
-        ColorBlendFactorType::OneMinusConstantColor => MTLBlendFactor::OneMinusBlendColor,
-        ColorBlendFactorType::ConstantAlpha => MTLBlendFactor::BlendAlpha,
-        ColorBlendFactorType::OneMinusConstantAlpha => MTLBlendFactor::OneMinusBlendAlpha,
-    }
-}
-
-pub(crate) fn map_compare_func(func: CompareFunction) -> MTLCompareFunction {
-    match func {
-        CompareFunction::Never => MTLCompareFunction::Never,
-        CompareFunction::Less => MTLCompareFunction::Less,
-        CompareFunction::Equal => MTLCompareFunction::Equal,
-        CompareFunction::LessEqual => MTLCompareFunction::LessEqual,
-        CompareFunction::Greater => MTLCompareFunction::Greater,
-        CompareFunction::NotEqual => MTLCompareFunction::NotEqual,
-        CompareFunction::GreaterEqual => MTLCompareFunction::GreaterEqual,
-        CompareFunction::Always => MTLCompareFunction::Always,
-    }
-}
-
-pub(crate) fn map_operation(op: StencilOpType) -> MTLStencilOperation {
-    match op {
-        StencilOpType::Zero => MTLStencilOperation::Zero,
-        StencilOpType::Keep => MTLStencilOperation::Keep,
-        StencilOpType::Replace => MTLStencilOperation::Replace,
-        StencilOpType::Increment => MTLStencilOperation::IncrementClamp,
-        StencilOpType::Decrement => MTLStencilOperation::DecrementClamp,
-        StencilOpType::Invert => MTLStencilOperation::Invert,
-        StencilOpType::IncrementWrap => MTLStencilOperation::IncrementWrap,
-        StencilOpType::DecrementWrap => MTLStencilOperation::DecrementWrap,
-    }
-}
-
-pub(crate) fn map_cull_mode(side: CullFaceSideType) -> MTLCullMode {
-    match side {
-        CullFaceSideType::Front => MTLCullMode::Front,
-        CullFaceSideType::Back => MTLCullMode::Back,
-        CullFaceSideType::FrontAndBack => MTLCullMode::None,
-    }
-}
-
-pub(crate) fn map_winding_mode(winding: CullFaceWindingType) -> MTLWinding {
-    match winding {
-        CullFaceWindingType::Clockwise => MTLWinding::Clockwise,
-        CullFaceWindingType::CounterClockwise => MTLWinding::CounterClockwise,
-    }
-}
-
-/// The primitive of `mode`; `None` for the fans and loops Metal lacks.
-pub(crate) fn primitive_type(mode: DrawModeType) -> Option<MTLPrimitiveType> {
-    match mode {
-        DrawModeType::Points => Some(MTLPrimitiveType::Point),
-        DrawModeType::Lines => Some(MTLPrimitiveType::Line),
-        DrawModeType::LineStrip => Some(MTLPrimitiveType::LineStrip),
-        DrawModeType::Triangles => Some(MTLPrimitiveType::Triangle),
-        DrawModeType::TriangleStrip => Some(MTLPrimitiveType::TriangleStrip),
-        DrawModeType::LineLoop | DrawModeType::TriangleFan => None,
-    }
-}
-
-pub(crate) fn vertex_format(kind: AttributeDataType) -> MTLVertexFormat {
-    use AttributeDataType as A;
-    use MTLVertexFormat as F;
-    match kind {
-        A::Byte => F::Char,
-        A::Byte2 => F::Char2,
-        A::Byte3 => F::Char3,
-        A::Byte4 => F::Char4,
-        A::UByte => F::UChar,
-        A::UByte2 => F::UChar2,
-        A::UByte3 => F::UChar3,
-        A::UByte4 => F::UChar4,
-        A::UByte4Normalized => F::UChar4Normalized,
-        A::Short => F::Short,
-        A::Short2 => F::Short2,
-        A::Short3 => F::Short3,
-        A::Short4 => F::Short4,
-        A::UShort => F::UShort,
-        A::UShort2 => F::UShort2,
-        A::UShort3 => F::UShort3,
-        A::UShort4 => F::UShort4,
-        A::Int => F::Int,
-        A::Int2 => F::Int2,
-        A::Int3 => F::Int3,
-        A::Int4 => F::Int4,
-        A::UInt => F::UInt,
-        A::UInt2 => F::UInt2,
-        A::UInt3 => F::UInt3,
-        A::UInt4 => F::UInt4,
-        A::Float => F::Float,
-        A::Float2 => F::Float2,
-        A::Float3 => F::Float3,
-        A::Float4 => F::Float4,
-    }
-}
-
-/// The format of textures of `pixel_format`, `None` for a format the
-/// interface has no name for.
-pub(crate) fn texture_format(pixel_format: MTLPixelFormat) -> Option<TextureFormat> {
-    TextureFormat::ALL.into_iter().find(|&format| self::pixel_format(format) == pixel_format)
-}
-
-/// A descriptor of a 2D texture of `size` pixels, neither of them zero. It's
-/// made with `new`: the factory methods would leave it in the caller's
-/// autorelease pool.
-pub(crate) fn texture_descriptor(format: MTLPixelFormat, size: Size) -> Retained<MTLTextureDescriptor> {
-    let descriptor = MTLTextureDescriptor::new();
-    descriptor.setPixelFormat(format);
-    // SAFETY: the size isn't zero, and a texture past the device's limits
-    // fails to be made.
-    unsafe {
-        descriptor.setWidth(size.width as usize);
-        descriptor.setHeight(size.height as usize);
-    }
-    descriptor
-}
-
-fn pixel_format(format: TextureFormat) -> MTLPixelFormat {
-    match format {
-        TextureFormat::R8Unorm => MTLPixelFormat::R8Unorm,
-        TextureFormat::A8Unorm => MTLPixelFormat::A8Unorm,
-        TextureFormat::R16Float => MTLPixelFormat::R16Float,
-        TextureFormat::R32Float => MTLPixelFormat::R32Float,
-        TextureFormat::Rgba8Unorm => MTLPixelFormat::RGBA8Unorm,
-        TextureFormat::Rgba8UnormSrgb => MTLPixelFormat::RGBA8Unorm_sRGB,
-        TextureFormat::Bgra8Unorm => MTLPixelFormat::BGRA8Unorm,
-        TextureFormat::Bgra8UnormSrgb => MTLPixelFormat::BGRA8Unorm_sRGB,
-        TextureFormat::Rgb10a2Unorm => MTLPixelFormat::RGB10A2Unorm,
-        TextureFormat::Rgba16Float => MTLPixelFormat::RGBA16Float,
-        TextureFormat::Rgba32Float => MTLPixelFormat::RGBA32Float,
-        TextureFormat::Depth32Float => MTLPixelFormat::Depth32Float,
-        // Apple GPUs have no 24-bit depth format.
-        TextureFormat::Depth24PlusStencil8 | TextureFormat::Depth32FloatStencil8 => {
-            MTLPixelFormat::Depth32Float_Stencil8
-        }
-    }
-}
-
-fn store_action(store: StoreOp) -> MTLStoreAction {
-    match store {
-        StoreOp::Store => MTLStoreAction::Store,
-        StoreOp::Discard => MTLStoreAction::DontCare,
-    }
-}
-
-fn has_stencil(format: MTLPixelFormat) -> bool {
-    matches!(
-        format,
-        MTLPixelFormat::Depth32Float_Stencil8
-            | MTLPixelFormat::Depth24Unorm_Stencil8
-            | MTLPixelFormat::Stencil8
-            | MTLPixelFormat::X32_Stencil8
-            | MTLPixelFormat::X24_Stencil8
-    )
 }
 
 impl Gpu for MetalGpu {
