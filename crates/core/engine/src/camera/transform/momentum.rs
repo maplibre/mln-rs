@@ -12,8 +12,8 @@ use super::anchor::sees_plane;
 use super::gesture::GestureSerial;
 use super::transition::Transition;
 use super::{BEARING, CENTER, PITCH, Transform, TransformEvent, ZOOM, flip_y, nanos_from_secs};
+use crate::camera::transform_state::ElasticAxes;
 use crate::camera::vertical_perspective_projection::GlobeTurn;
-use crate::camera::view::center_offset;
 use crate::camera::{
     AnchoredMomentum, AnimationOptions, CameraMomentum, CameraOptions, CameraVelocity, MomentumDecay,
     MomentumDecayModel, MomentumEasing, MomentumGlide, MomentumSnap, TransformState, TransitionOutcome,
@@ -635,10 +635,8 @@ impl Transform {
         if !self.view().is_globe() && !sees_plane(self.view(), &point, height) {
             return;
         }
-        let elastic_zoom = self.is_elastic_zoom_active();
-        let elastic_pan = self.is_elastic_pan_active();
-        let result =
-            self.state.with_elastic(elastic_zoom, elastic_pan, |state| state.move_lat_lng_at(&lat_lng, &point, height));
+        let elastic = self.active_elastic_axes();
+        let result = self.state.with_elastic(elastic, |state| state.move_lat_lng_at(&lat_lng, &point, height));
         if let Err(e) = result {
             tracing::error!(target: log_target::GENERAL, error = %e.message, "Can't hold the momentum anchor at its location");
         }
@@ -686,25 +684,17 @@ impl Transform {
                     break;
                 }
             };
-            let scale = self.view().scale();
-            let (x_bounds, y_bounds) = self.state.flat_center_bounds_at_scale(scale);
-            let (hit_x, hit_y) =
-                center_offset(self.view().world(), &unwrapped, scale).map_or((false, false), |(rx, ry)| {
-                    let hx = x_bounds.is_some_and(|b| rx < b.rest_min - 1e-4 || rx > b.rest_max + 1e-4);
-                    let hy = y_bounds.is_some_and(|b| ry < b.rest_min - 1e-4 || ry > b.rest_max + 1e-4);
-                    (hx, hy)
-                });
             let mut camera = CameraOptions {
                 center: Some(if bounded { unwrapped } else { self.view().world().wrap(unwrapped) }),
                 ..Default::default()
             };
             let mut zoom = self.state.view().zoom();
             self.state.constrain_camera_and_zoom_to_bounds(&mut camera, &mut zoom);
-            let elastic_zoom = self.is_elastic_zoom_active();
-            self.state.with_elastic(elastic_zoom, false, |state| {
+            let elastic = ElasticAxes { zoom: self.is_elastic_zoom_active(), pan: false };
+            self.state.with_elastic(elastic, |state| {
                 state.set_lat_lng_zoom(&camera.center.unwrap_or(unwrapped), zoom);
             });
-            if (hit_x || hit_y) && self.queue_flat_pan_wall_bounce(hit_x, hit_y, velocity, gesture) {
+            if self.queue_pan_wall_bounce(&unwrapped, velocity, gesture) {
                 return MomentumStep::Bounced;
             }
         }
@@ -756,7 +746,8 @@ impl Transform {
         }
         let before = (self.view().center(WrapMode::Unwrapped), self.view().angle());
         let camera = VerticalPerspectiveProjection::turn_camera(self.state.view(), &turn.turn, angle);
-        if self.apply_globe_pan_step(&camera.center, Some(camera.bearing), velocity, gesture) {
+        self.set_globe_center_and_bearing(&camera.center, Some(camera.bearing));
+        if self.queue_pan_wall_bounce(&camera.center, velocity, gesture) {
             return MomentumStep::Bounced;
         }
         if (self.view().center(WrapMode::Unwrapped), self.view().angle()) == before {
@@ -788,26 +779,8 @@ impl Transform {
         } else {
             (VerticalPerspectiveProjection::drag_center(view, &grab, &pan_delta, height), None)
         };
-        self.apply_globe_pan_step(&center, bearing, velocity, gesture)
-    }
-
-    /// Places a globe momentum pan step within resting limits and queues an
-    /// elastic wall bounce if it hits a pole limit or geographic bound.
-    fn apply_globe_pan_step(
-        &mut self,
-        raw_center: &LatLng,
-        bearing: Option<f64>,
-        velocity: ScreenCoordinate,
-        gesture: Option<GestureSerial>,
-    ) -> bool {
-        let checked = self.state.bounds_copy(raw_center);
-        let (lon_bounds, lat_bounds) = self.state.globe_center_bounds_at(self.view().zoom(), checked.latitude());
-        let hit_lon = lon_bounds
-            .is_some_and(|b| checked.longitude() < b.rest_min - 1e-6 || checked.longitude() > b.rest_max + 1e-6);
-        let hit_lat = lat_bounds
-            .is_some_and(|b| checked.latitude() < b.rest_min - 1e-6 || checked.latitude() > b.rest_max + 1e-6);
-        self.set_globe_center_and_bearing(raw_center, bearing);
-        (hit_lon || hit_lat) && self.queue_globe_pan_wall_bounce(hit_lon, hit_lat, velocity, gesture)
+        self.set_globe_center_and_bearing(&center, bearing);
+        self.queue_pan_wall_bounce(&center, velocity, gesture)
     }
 
     /// Moves the globe's center to `center`, as far as the limits let it, and
@@ -823,8 +796,8 @@ impl Transform {
         if let Some(bearing) = bearing {
             self.state.set_angle(mln_style::math::deg2rad(-bearing));
         }
-        let elastic_zoom = self.is_elastic_zoom_active();
-        self.state.with_elastic(elastic_zoom, false, |state| state.set_lat_lng_zoom(&center, zoom));
+        let elastic = ElasticAxes { zoom: self.is_elastic_zoom_active(), pan: false };
+        self.state.with_elastic(elastic, |state| state.set_lat_lng_zoom(&center, zoom));
     }
 
     fn step_zoom(
@@ -837,16 +810,8 @@ impl Transform {
         let before = self.state.view().zoom();
         let anchor = self.momentum_anchor(anchor_screen, MOMENTUM_ZOOM);
         let center = self.view().center(WrapMode::Unwrapped);
-        let rest_min = self.state.resting_min_zoom_at_latitude(center.latitude());
         let rest_max = self.state.limits().max_zoom;
         let raw = before + zoom;
-        let hit_wall = if zoom > 0.0 && raw > rest_max + 1e-12 {
-            Some(rest_max)
-        } else if zoom < 0.0 && raw < rest_min - 1e-12 {
-            Some(rest_min)
-        } else {
-            None
-        };
         let mut target = mln_style::math::clamp_f64(raw, self.state.min_zoom_at_latitude(center.latitude()), rest_max);
         let elastic_pan = self.is_elastic_pan_active();
         let mut camera = CameraOptions { center: Some(center), ..Default::default() };
@@ -855,7 +820,7 @@ impl Transform {
         } else if let Some(min_screen_zoom) = self.state.min_zoom_for_screen_bounds() {
             target = target.max(min_screen_zoom.min(rest_max));
         }
-        self.state.with_elastic(false, elastic_pan, |state| {
+        self.state.with_elastic(ElasticAxes { zoom: false, pan: elastic_pan }, |state| {
             state.set_lat_lng_zoom(&camera.center.unwrap_or(center), target);
         });
         match anchor {
@@ -876,10 +841,7 @@ impl Transform {
             _ => self.hold_momentum_anchor(anchor),
         }
         self.clamp_momentum_limits();
-        if let Some(wall) = hit_wall
-            && velocity != 0.0
-            && self.queue_zoom_wall_bounce(wall, velocity, anchor_screen, gesture)
-        {
+        if self.queue_zoom_wall_bounce(raw, velocity, anchor_screen, gesture) {
             return MomentumStep::Bounced;
         }
         if self.state.view().zoom() == before { MomentumStep::Stopped } else { MomentumStep::Moved }
@@ -945,22 +907,12 @@ impl Transform {
         let min_pitch = self.state.limits().min_pitch;
         let max_pitch = self.state.max_pitch_now();
         let raw = before + mln_style::math::deg2rad(pitch);
-        let hit_wall = if pitch > 0.0 && raw > max_pitch + 1e-12 {
-            Some(max_pitch)
-        } else if pitch < 0.0 && raw < min_pitch - 1e-12 {
-            Some(min_pitch)
-        } else {
-            None
-        };
         self.state.set_pitch(mln_style::math::clamp_f64(raw, min_pitch, max_pitch));
         if self.state.view().pitch() != before {
             self.hold_momentum_anchor(anchor);
             self.clamp_momentum_limits();
         }
-        if let Some(wall) = hit_wall
-            && velocity_deg != 0.0
-            && self.queue_pitch_wall_bounce(wall, velocity_deg, anchor_screen, gesture)
-        {
+        if self.queue_pitch_wall_bounce(raw, velocity_deg, anchor_screen, gesture) {
             return MomentumStep::Bounced;
         }
         if self.state.view().pitch() == before { MomentumStep::Stopped } else { MomentumStep::Moved }

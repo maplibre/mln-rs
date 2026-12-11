@@ -655,7 +655,7 @@ impl Transform {
                 && animation.duration.is_none_or(|d| d.is_zero());
             let elastic_pan_step = interactive_elastic && self.state.limits().elasticity.pan.is_enabled();
             center = if elastic_pan_step {
-                self.elastic_step_pan_globe(center, self.view().zoom())
+                self.elastic_step_pan(center)
             } else {
                 self.state.constrained_center(&center, self.view().zoom())
             };
@@ -665,15 +665,9 @@ impl Transform {
                     center.latitude(),
                 );
             if !interactive_elastic || !self.is_elastic_zoom_active() {
-                let (rest_min, rest_max, ..) = self.elastic_zoom_bounds(center.latitude());
-                zoom = mln_style::math::clamp_f64(zoom, rest_min, rest_max);
+                zoom = self.elastic_zoom_axis(center.latitude()).clamp_resting(zoom);
             }
-            let settle = if interactive_elastic
-                && (elastic_pan_step
-                    || self.is_elastic_zoom_active()
-                    || self.is_elastic_pitch_active()
-                    || self.is_elastic_bearing_active())
-            {
+            let settle = if interactive_elastic && (elastic_pan_step || self.has_any_elastic_active()) {
                 LimitSettle::Elastic
             } else {
                 LimitSettle::None
@@ -755,14 +749,9 @@ impl Transform {
         let elastic_pan_step = interactive_elastic && self.state.limits().elasticity.pan.is_enabled();
         let mut center = self.center_panning_on_plane(&from, &to, height)?;
         if elastic_pan_step {
-            center = self.elastic_step_pan_flat(center);
+            center = self.elastic_step_pan(center);
         }
-        let settle = if interactive_elastic
-            && (elastic_pan_step
-                || self.is_elastic_zoom_active()
-                || self.is_elastic_pitch_active()
-                || self.is_elastic_bearing_active())
-        {
+        let settle = if interactive_elastic && (elastic_pan_step || self.has_any_elastic_active()) {
             LimitSettle::Elastic
         } else {
             LimitSettle::None
