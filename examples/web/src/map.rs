@@ -34,7 +34,7 @@ use mln_engine::web::{pump, shaper};
 use mln_engine::{Context, ContextOptions, Map, MapOptions, MapTarget};
 use mln_example_common::lab::{
     BearingLimitPreset, ControlValue, Lab, LabEffect, LiveCamera, PitchLimitPreset, QueryHit, TapEvent,
-    gesture_options_for_follow,
+    apply_follow_anchors,
 };
 use mln_example_common::style::{Terrain, add_terrain, set_projection, style_projection_is_geographic};
 use mln_example_common::{IS_OPEN_NOW_EXPRESSION, PluginHandles};
@@ -1095,7 +1095,16 @@ impl WebMap {
                 }
                 LabEffect::SetCenterAnchoredZoom(on) => {
                     self.center_anchored_zoom = on;
-                    let _ = self.gestures.set_options(gesture_options_for_follow(on));
+                    let mut options = self.gestures.options().clone();
+                    apply_follow_anchors(&mut options, on);
+                    let _ = self.gestures.set_options(options);
+                }
+                LabEffect::SetDetents { zoom, bearing, pitch } => {
+                    let mut options = self.gestures.options().clone();
+                    options.axes.zoom.detent = zoom;
+                    options.axes.bearing.detent = bearing;
+                    options.axes.pitch.detent = pitch;
+                    let _ = self.gestures.set_options(options);
                 }
                 LabEffect::SyncOpeningHoursClock(unix_seconds) => {
                     self.handles.set_opening_hours_unix_seconds(unix_seconds);

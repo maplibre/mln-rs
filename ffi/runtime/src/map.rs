@@ -1009,6 +1009,21 @@ impl Map {
         )
     }
 
+    /// Applies a gesture delta after filtering continuous axes through
+    /// `detents` (`[zoom, bearing, pitch]`) against the map's live pose in
+    /// command order.
+    pub(crate) fn apply_gesture_delta(
+        &self,
+        delta: CameraDelta,
+        detents: [Option<mln_engine::gestures::Detent>; 3],
+    ) -> Result<Completion<Applied>, Error> {
+        self.camera_command(move |map| {
+            let camera = CameraOptions::from(map.camera());
+            let filtered = mln_engine::gestures::apply_detents(&camera, &delta, detents);
+            map.apply_camera_delta(&filtered).map_err(|error| Error::invalid_argument(error.to_string()))
+        })
+    }
+
     /// The camera that fits `area` in the map's view, after the commands
     /// sent before, as [`mln_engine::map::Map::camera_for_lat_lngs`] fits
     /// it. Its zoom stays within the map's zoom limits.

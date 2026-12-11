@@ -13,9 +13,9 @@ use crate::camera::{
 };
 use crate::geo::ScreenCoordinate;
 use crate::gestures::camera::{GestureCamera, PendingEnd};
-use crate::gestures::input::{DragAction, Fling, GestureEvent, Input, Modes, PointerFlags, PointerKind};
+use crate::gestures::input::{DragAction, Fling, GestureEvent, Input, Modes, NotchSource, PointerFlags, PointerKind};
 use crate::gestures::notches::NotchWatch;
-use crate::gestures::options::{AxisOptions, GestureAnchor, GestureOptions, InvalidGestureOptions};
+use crate::gestures::options::{Axis, AxisOptions, Detent, GestureAnchor, GestureOptions, InvalidGestureOptions};
 use crate::gestures::velocity::VelocityTracker;
 
 /// The control points of the recognizer's eases: a curve that starts
@@ -473,9 +473,13 @@ pub struct GestureRecognizer<C> {
     /// The modes that held keys select.
     modes: Modes,
     deltas: Option<DeltaGesture>,
-    /// The notches of the gesture under way, until it, its glide and its
-    /// snap end.
+    /// The notches of the gesture under way, until it, its glide, its snap,
+    /// and any elastic rebound end.
     notch_watch: Option<NotchWatch>,
+    /// The end handle of the latest release command (even when it carries no
+    /// explicit momentum, e.g. an elastic rebound on `GesturePhase::End`), so
+    /// `notch_watch` stops once that command finishes.
+    watch_end: Option<PendingEnd>,
     /// `(timestamp, position)` samples buffered while [`Mode::PendingDrag`]
     /// waits for [`Input::DragDecision`], starting with `(down_at, down)`.
     pending_moves: Vec<(f64, DVec2)>,
@@ -509,6 +513,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             modes: Modes::default(),
             deltas: None,
             notch_watch: None,
+            watch_end: None,
             pending_moves: Vec::new(),
             events: Vec::new(),
         }
@@ -678,6 +683,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         // whose notches end: host commands report none.
         if !self.begun {
             self.notch_watch = None;
+            self.watch_end = None;
         }
         if let Some(watch) = &mut self.notch_watch {
             // A command can repeat a value it doesn't change.
@@ -703,11 +709,13 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         self.long_press(now);
         self.delta_frame(now);
         if let Some(watch) = &mut self.notch_watch {
-            watch.sample(&self.camera.camera(), &self.options, now, &mut self.events);
-            // The gesture ended, and so did its glide and snap: its command
-            // has ended (a gesture cancelled outright has none).
-            if !self.begun && self.release_end.as_ref().is_none_or(PendingEnd::has_ended) {
+            let source = if self.begun { NotchSource::Active } else { NotchSource::Momentum };
+            watch.sample(&self.camera.camera(), &self.options, now, source, &mut self.events);
+            // The gesture ended, and so did its glide, snap, and any elastic
+            // rebound: its release command has ended.
+            if !self.begun && self.watch_end.as_ref().is_none_or(PendingEnd::has_ended) {
                 self.notch_watch = None;
+                self.watch_end = None;
             }
         }
         self.next_tick()
@@ -804,12 +812,12 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                     pending[j].0 = 0.0;
                 }
             }
-            self.move_by(group, anchor);
+            self.move_by(group, anchor, true);
         }
         if gesture.eases.iter().all(Option::is_none) && now >= gesture.idle_until {
             self.deltas = None;
             if matches!(self.mode, Mode::Idle) {
-                self.end_phase(None);
+                self.end_phase(None, now);
             }
             return false;
         }
@@ -872,6 +880,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             .iter()
             .any(|part| part.enabled && !part.notches.is_empty());
         self.notch_watch = notches.then(|| NotchWatch::new(&self.camera.camera(), &self.options));
+        self.watch_end = None;
         let phase = if self.options.interrupt_animations {
             GesturePhase::Begin
         } else {
@@ -881,35 +890,66 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         self.camera.apply_camera_delta(&CameraDelta { phase, ..CameraDelta::default() });
     }
 
-    /// One step of the gesture, at once.
+    /// Configured per-axis detents (`[zoom, bearing, pitch]`) for continuous
+    /// active-gesture updates.
+    fn active_detents(&self) -> [Option<Detent>; 3] {
+        [self.options.axes.zoom.detent, self.options.axes.bearing.detent, self.options.axes.pitch.detent]
+    }
+
+    /// One continuous step of the gesture, applying configured detents in
+    /// command order against the live camera pose.
     fn update(&mut self, delta: &CameraDelta) {
+        self.update_with_detents(delta, self.active_detents());
+    }
+
+    /// One step of the gesture, at once.
+    fn update_with_detents(&mut self, delta: &CameraDelta, detents: [Option<Detent>; 3]) {
         self.begin();
         if let Some(watch) = &mut self.notch_watch {
             watch.drive(delta.scale.is_some(), delta.bearing.is_some(), delta.pitch.is_some());
         }
-        self.camera.apply_camera_delta(&CameraDelta { phase: GesturePhase::Update, ..*delta });
+        let delta = CameraDelta { phase: GesturePhase::Update, ..delta.clone() };
+        let has_detent = (delta.scale.is_some() && detents[0].is_some_and(|d| d.is_enabled()))
+            || (delta.bearing.is_some() && detents[1].is_some_and(|d| d.is_enabled()))
+            || (delta.pitch.is_some() && detents[2].is_some_and(|d| d.is_enabled()));
+        if has_detent {
+            self.camera.apply_camera_delta_with_detents(&delta, detents);
+        } else {
+            self.camera.apply_camera_delta(&delta);
+        }
     }
 
     /// Ends the gesture, with the momentum it continues with: the gesture
     /// stays in progress until the momentum ends.
-    fn end_phase(&mut self, momentum: Option<&CameraMomentum>) {
+    fn end_phase(&mut self, momentum: Option<&CameraMomentum>, now: f64) {
         if !std::mem::replace(&mut self.begun, false) {
             return;
         }
-        // A glide can move an axis the gesture's steps didn't, as a fling
-        // the platform measured does; a snap settles only what they moved.
-        if let (Some(watch), Some(momentum)) = (&mut self.notch_watch, momentum) {
-            watch.drive(
-                momentum.zoom.glide.is_some(),
-                momentum.bearing.glide.is_some(),
-                momentum.pitch.glide.is_some(),
-            );
+        if let Some(watch) = &mut self.notch_watch {
+            // Sample active motion already reflected in the camera before
+            // switching to `Momentum` for post-release glide, snap, or rebound.
+            watch.sample(&self.camera.camera(), &self.options, now, NotchSource::Active, &mut self.events);
+            // A glide can move an axis the gesture's steps didn't, as a fling
+            // the platform measured does; a snap settles only what they moved.
+            if let Some(momentum) = momentum {
+                watch.drive(
+                    momentum.zoom.glide.is_some(),
+                    momentum.bearing.glide.is_some(),
+                    momentum.pitch.glide.is_some(),
+                );
+            }
         }
         let animation =
             AnimationOptions { transition_id: Some(self.options.transition_id), ..AnimationOptions::default() };
         let phase = GesturePhase::End;
         let delta = CameraDelta { momentum: momentum.copied(), animation, phase, ..CameraDelta::default() };
         let end = self.camera.release(&delta);
+        if self.notch_watch.as_ref().is_some_and(|watch| watch.watches_any(&self.options)) {
+            self.watch_end = Some(end.clone());
+        } else {
+            self.notch_watch = None;
+            self.watch_end = None;
+        }
         // The end of a release that may glide, which a press may catch; a
         // gesture that ends without momentum leaves the last one's.
         if momentum.is_some() {
@@ -922,6 +962,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
     /// `interrupt_animations`).
     fn cancel_phase(&mut self) {
         self.notch_watch = None;
+        self.watch_end = None;
         if !std::mem::replace(&mut self.begun, false) {
             return;
         }
@@ -1586,20 +1627,32 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             Finish::Stop => {
                 self.mode = Mode::Idle;
                 self.caught_glide = None;
-                self.end_phase(None);
+                self.end_phase(None, now);
             }
-            Finish::Settle => self.release(Release::default()),
+            Finish::Settle => self.release(Release::default(), false, now),
             Finish::Glide => {
                 let release = self.tracking.release(now);
-                self.release(release);
+                self.release(release, true, now);
             }
         }
     }
 
     /// Ends the gesture with `release`, which glides on, and settles what the
-    /// gesture changed.
-    fn release(&mut self, release: Release) {
+    /// gesture changed. When `inferred` is true, scales each detented axis's
+    /// speed by its detent gain at the current pose before thresholding.
+    fn release(&mut self, mut release: Release, inferred: bool, now: f64) {
         self.mode = Mode::Idle;
+        if inferred {
+            let camera = self.camera.camera();
+            let scale = |velocity: &mut Option<f64>, axis: Axis, detent: Option<Detent>| {
+                if let (Some(v), Some(detent), Some(cur)) = (velocity.as_mut(), detent, axis.value(&camera)) {
+                    *v *= detent.gain(cur, axis.circular());
+                }
+            };
+            scale(&mut release.zoom, Axis::Zoom, self.options.axes.zoom.detent);
+            scale(&mut release.bearing, Axis::Bearing, self.options.axes.bearing.detent);
+            scale(&mut release.pitch, Axis::Pitch, self.options.axes.pitch.detent);
+        }
         let caught_glide = self
             .caught_glide
             .take()
@@ -1607,7 +1660,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             .filter(|end| self.options.carry_caught_glide && end.outcome == TransitionOutcome::Cancelled)
             .map(|end| end.velocity);
         let momentum = release.into_momentum(caught_glide, &self.options);
-        self.end_phase(Some(&momentum));
+        self.end_phase(Some(&momentum), now);
     }
 
     /// Whether a press of `kind` at `position` is the second of a double tap.
@@ -1697,7 +1750,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             } else {
                 amounts[DELTA_ZOOM] = amounts[DELTA_ZOOM].clamp(-max_zoom, max_zoom);
             }
-            self.move_by(amounts, anchor);
+            self.move_by(amounts, anchor, discrete);
             // A pointer gesture that the deltas joined releases at the
             // pointers' speed; immediate discrete deltas don't glide.
             if !discrete && matches!(self.mode, Mode::Idle) {
@@ -1727,6 +1780,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             return false;
         }
         let under_way = self.begun && self.deltas.is_some();
+        let inferred = fling.is_none();
         let release = match fling {
             Some(fling) => self.fling_release(fling),
             None if under_way => self.tracking.release(now),
@@ -1742,7 +1796,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         if self.deltas.is_some_and(|deltas| deltas.eases.iter().all(Option::is_none)) {
             self.deltas = None;
         }
-        self.release(release);
+        self.release(release, inferred, now);
         true
     }
 
@@ -1776,7 +1830,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
 
     /// Moves each part by its amount per [`DELTA_PARTS`] at once, holding
     /// the ground under `anchor` (or the padded camera center when `None`).
-    fn move_by(&mut self, amounts: [f64; DELTA_PARTS], anchor: Option<DVec2>) {
+    fn move_by(&mut self, amounts: [f64; DELTA_PARTS], anchor: Option<DVec2>, discrete: bool) {
         let [x, y, zoom, bearing, pitch] = amounts;
         if amounts.iter().all(|amount| *amount == 0.0) {
             return;
@@ -1789,7 +1843,11 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             anchor: anchor.map(to_screen),
             ..CameraDelta::default()
         };
-        self.update(&delta);
+        if discrete {
+            self.update_with_detents(&delta, [None; 3]);
+        } else {
+            self.update(&delta);
+        }
     }
 }
 

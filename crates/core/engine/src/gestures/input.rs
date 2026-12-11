@@ -187,6 +187,16 @@ pub struct Fling {
     pub pitch: f64,
 }
 
+/// What moved the camera when a [`GestureEvent::Notch`] fired.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NotchSource {
+    /// The gesture itself is active (pointers down or deltas under way).
+    Active,
+    /// Post-release momentum (a glide, elastic spring, or snap) moved the axis
+    /// after the gesture ended.
+    Momentum,
+}
+
 /// What a gesture means beyond moving the camera. Double taps and two-finger
 /// taps also zoom, as the options say.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -209,10 +219,12 @@ pub enum GestureEvent {
     TwoFingerTap { position: ScreenCoordinate },
     /// A gesture, its glide or its snap moved `axis` to or across the
     /// [`Notch`](crate::gestures::Notch) of `kind` at `value`, in the axis's unit, a
-    /// bearing in [0°, 360°): the host plays its feedback. A gesture that
-    /// starts at a notch reports it only once it leaves and comes back, an
-    /// axis reports at most one notch every 50 ms, and box zooms report none.
-    Notch { axis: Axis, value: f64, kind: u32 },
+    /// bearing in [0°, 360°): the host plays its feedback. `source` tells
+    /// whether the active gesture or post-release momentum reached the notch.
+    /// A gesture that starts at a notch reports it only once it leaves and
+    /// comes back, an axis reports at most one notch every 50 ms, and box
+    /// zooms report none.
+    Notch { axis: Axis, value: f64, kind: u32, source: NotchSource },
     /// The pointer `id` went down with [`DragAction::Defer`] at `origin` and
     /// crossed its slop at `position`. The recognizer holds the drag until the
     /// host sends [`Input::DragDecision`], a second finger starts a pinch, or

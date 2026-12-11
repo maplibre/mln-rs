@@ -21,8 +21,9 @@ fn pinching_zooms_and_twisting_rotates_around_the_fingers() {
     // The first 0.1 levels of spread only arm the zoom.
     assert_abs_diff_eq!(rig.zoom(), zoom + 0.93, epsilon = 0.02);
     // Clockwise fingers turn the map clockwise: the bearing decreases, by
-    // all but the 14 degrees (25 px of arc) that arm the rotation.
-    assert_abs_diff_eq!(rig.bearing(), -76.5, epsilon = 1.0);
+    // all but the 14 degrees (25 px of arc) that arm the rotation and the 4°
+    // absorbed leaving the default ±12°/0.5 displayed north detent.
+    assert_abs_diff_eq!(rig.bearing(), -72.5, epsilon = 1.0);
     let under = rig.project(ground);
     assert!(distance(under, p(400.0, 300.0)) < 1.0, "{under:?}");
 }
@@ -36,9 +37,10 @@ fn platform_pinches_zoom_turn_and_glide_when_they_end() {
         rig.pinch(2f64.powf(0.05), -2.0);
     }
     assert!(rig.input.is_active() && rig.input.camera.is_gesture_in_progress());
-    // Half a level in, and 20 degrees counterclockwise: the bearing rises.
+    // Half a level in, and 20° counterclockwise minus the 4° absorbed leaving
+    // the default displayed ±12°/0.5 north detent.
     assert_abs_diff_eq!(rig.zoom(), 12.5, epsilon = 1e-9);
-    assert_abs_diff_eq!(rig.bearing(), 20.0, epsilon = 1e-9);
+    assert_abs_diff_eq!(rig.bearing(), 16.0, epsilon = 1e-9);
     let under = rig.project(ground);
     assert!(distance(under, p(200.0, 200.0)) < 1e-5, "{under:?}");
     assert!(rig.delta_end(None));
@@ -58,14 +60,14 @@ fn a_platform_pinch_held_still_before_it_ends_doesnt_glide() {
     let mut rig = Rig::new();
     for _ in 0..10 {
         rig.now += 16.0;
-        rig.pinch(2f64.powf(0.05), 1.0);
+        rig.pinch(2f64.powf(0.05), 1.5);
     }
     rig.now += 100.0;
     assert!(rig.delta_end(None));
     let (zoom, bearing) = (rig.zoom(), rig.bearing());
     rig.settle();
     assert_abs_diff_eq!(rig.zoom(), zoom, epsilon = 1e-9);
-    // Only the bearing snap could move it, and -10 degrees is past its 7.
+    // Only the bearing snap could move it, and ~-11 degrees is past its 7.
     assert_abs_diff_eq!(rig.bearing(), bearing, epsilon = 1e-9);
 }
 

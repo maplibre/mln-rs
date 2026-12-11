@@ -54,9 +54,7 @@ use mln_engine::storage::{FileSourceExt, OnlineFileSource, Request, Resource};
 use mln_engine::target::{DemandMode, Device, FrameDisposition};
 use mln_engine::{Context, ContextOptions, Map, MapOptions, RenderMode};
 use mln_example_common::catalog::{self, ProjectionOverride, StyleEntry, StyleSource};
-use mln_example_common::lab::{
-    Lab, LabEffect, LabSnapshot, LiveCamera, QueryHit, TapEvent, gesture_options_for_follow,
-};
+use mln_example_common::lab::{Lab, LabEffect, LabSnapshot, LiveCamera, QueryHit, TapEvent, apply_follow_anchors};
 use mln_example_common::style::{add_terrain, style_projection_is_geographic};
 use mln_example_common::{IS_OPEN_NOW_EXPRESSION, PluginHandles};
 use mln_style::error::Error;
@@ -572,7 +570,16 @@ impl View {
                 LabEffect::SetGlobeTrackball(_) => {}
                 LabEffect::SetCenterAnchoredZoom(on) => {
                     self.center_anchored_zoom = on;
-                    let _ = self.gestures.set_options(gesture_options_for_follow(on));
+                    let mut options = self.gestures.options().clone();
+                    apply_follow_anchors(&mut options, on);
+                    let _ = self.gestures.set_options(options);
+                }
+                LabEffect::SetDetents { zoom, bearing, pitch } => {
+                    let mut options = self.gestures.options().clone();
+                    options.axes.zoom.detent = zoom;
+                    options.axes.bearing.detent = bearing;
+                    options.axes.pitch.detent = pitch;
+                    let _ = self.gestures.set_options(options);
                 }
                 LabEffect::SyncOpeningHoursClock(unix_seconds) => {
                     self.plugin_handles.set_opening_hours_unix_seconds(unix_seconds);

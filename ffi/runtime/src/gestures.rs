@@ -4,7 +4,7 @@
 
 use mln_engine::camera::{CameraDelta, CameraOptions, CameraUpdate};
 use mln_engine::geo::ScreenCoordinate;
-use mln_engine::gestures::{GestureCamera, PendingEnd};
+use mln_engine::gestures::{Detent, GestureCamera, PendingEnd};
 use mln_engine::map::MapSnapshot;
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::range::Range;
@@ -71,6 +71,10 @@ impl GestureCamera for Map {
 
     fn apply_camera_delta(&mut self, delta: &CameraDelta) {
         sent(Map::apply_camera_delta(self, delta.clone()));
+    }
+
+    fn apply_camera_delta_with_detents(&mut self, delta: &CameraDelta, detents: [Option<Detent>; 3]) {
+        sent(self.apply_gesture_delta(delta.clone(), detents));
     }
 
     fn release(&mut self, delta: &CameraDelta) -> PendingEnd {

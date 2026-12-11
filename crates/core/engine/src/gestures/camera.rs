@@ -10,6 +10,31 @@ use parking_lot::Mutex;
 
 use crate::camera::{CameraDelta, CameraOptions, CameraUpdate, TransformState, TransitionEnd};
 use crate::geo::ScreenCoordinate;
+use crate::gestures::options::{Axis, Detent};
+
+/// Filters continuous axis deltas in `delta` against the live `camera` pose
+/// using `detents` (`[zoom, bearing, pitch]`), returning the adjusted delta.
+#[must_use]
+pub fn apply_detents(camera: &CameraOptions, delta: &CameraDelta, detents: [Option<Detent>; 3]) -> CameraDelta {
+    let mut out = delta.clone();
+    if let (Some(scale), Some(detent)) = (out.scale.filter(|s| *s > 0.0), detents[Axis::Zoom.index()])
+        && let Some(cur) = Axis::Zoom.value(camera)
+    {
+        let dz = detent.step(cur, scale.log2(), false) - cur;
+        out.scale = Some(dz.exp2());
+    }
+    if let (Some(bearing), Some(detent)) = (out.bearing, detents[Axis::Bearing.index()])
+        && let Some(cur) = Axis::Bearing.value(camera)
+    {
+        out.bearing = Some(detent.step(cur, bearing, true) - cur);
+    }
+    if let (Some(pitch), Some(detent)) = (out.pitch, detents[Axis::Pitch.index()])
+        && let Some(cur) = Axis::Pitch.value(camera)
+    {
+        out.pitch = Some(detent.step(cur, pitch, false) - cur);
+    }
+    out
+}
 
 /// What the recognizer needs from a camera: to read it, and
 /// the map's two camera calls, which carry each change's gesture
@@ -42,6 +67,13 @@ pub trait GestureCamera {
     /// Applies a delta as [`Map::apply_camera_delta`](crate::map::Map::apply_camera_delta)
     /// does. The recognizer only sends valid deltas.
     fn apply_camera_delta(&mut self, delta: &CameraDelta);
+    /// Applies a delta after filtering continuous axes through `detents`
+    /// (`[zoom, bearing, pitch]`) against the camera's live pose in command
+    /// order. Synchronous cameras inherit the default.
+    fn apply_camera_delta_with_detents(&mut self, delta: &CameraDelta, detents: [Option<Detent>; 3]) {
+        let filtered = apply_detents(&self.camera(), delta, detents);
+        self.apply_camera_delta(&filtered);
+    }
     /// Applies a gesture's last delta, as `apply_camera_delta` does, and
     /// returns how its command ends: the end of the momentum it starts,
     /// whose speed a press that stops it can carry.
@@ -51,8 +83,7 @@ pub trait GestureCamera {
 }
 
 /// Where a camera command's end arrives: the camera keeps a clone and sets
-/// it when the command ends, and the recognizer takes it. A command that
-/// fails leaves it empty.
+/// it when the command ends, and the recognizer takes it.
 #[derive(Clone, Debug, Default)]
 pub struct PendingEnd(Arc<Mutex<Option<TransitionEnd>>>);
 
@@ -67,7 +98,6 @@ impl PendingEnd {
         self.0.lock().take()
     }
 
-    /// Whether the command's end has come and not been taken.
     #[must_use]
     pub(crate) fn has_ended(&self) -> bool {
         self.0.lock().is_some()

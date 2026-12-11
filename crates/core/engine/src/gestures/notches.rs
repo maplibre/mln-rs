@@ -3,7 +3,7 @@
 //! axis.
 
 use crate::camera::CameraOptions;
-use crate::gestures::input::GestureEvent;
+use crate::gestures::input::{GestureEvent, NotchSource};
 use crate::gestures::options::{Axis, GestureOptions, Notch};
 
 const AXES: [Axis; 3] = [Axis::Zoom, Axis::Bearing, Axis::Pitch];
@@ -24,19 +24,6 @@ impl Axis {
             Axis::Zoom => (0.02, 0.04),
             Axis::Bearing | Axis::Pitch => (1.0, 2.0),
         }
-    }
-
-    fn circular(self) -> bool {
-        self == Axis::Bearing
-    }
-
-    fn value(self, camera: &CameraOptions) -> Option<f64> {
-        match self {
-            Axis::Zoom => camera.zoom,
-            Axis::Bearing => camera.bearing,
-            Axis::Pitch => camera.pitch,
-        }
-        .filter(|value| value.is_finite())
     }
 }
 
@@ -88,13 +75,23 @@ impl NotchWatch {
         }
     }
 
-    /// Samples the camera at `now`, and pushes an event for each driven axis
-    /// that reached an armed notch since the last sample.
+    /// Whether any enabled axis with configured notches has been driven by the
+    /// gesture.
+    pub(crate) fn watches_any(&self, options: &GestureOptions) -> bool {
+        AXES.into_iter().zip(&self.axes).any(|(axis, state)| {
+            let axis_options = options.axis(axis);
+            state.driven && axis_options.enabled && !axis_options.notches.is_empty()
+        })
+    }
+
+    /// Samples the camera at `now`, and pushes an event with `source` for each
+    /// driven axis that reached an armed notch since the last sample.
     pub(crate) fn sample(
         &mut self,
         camera: &CameraOptions,
         options: &GestureOptions,
         now: f64,
+        source: NotchSource,
         events: &mut Vec<GestureEvent>,
     ) {
         for (axis, state) in AXES.into_iter().zip(&mut self.axes) {
@@ -135,7 +132,7 @@ impl NotchWatch {
             }
             state.last_event = Some(now);
             let notch = notches[index];
-            events.push(GestureEvent::Notch { axis, value: notch_value(axis, &notch, step), kind: notch.kind });
+            events.push(GestureEvent::Notch { axis, value: notch_value(axis, &notch, step), kind: notch.kind, source });
         }
     }
 }

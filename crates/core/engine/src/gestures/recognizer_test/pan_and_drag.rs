@@ -710,6 +710,7 @@ fn zero_step_and_box_durations_apply_immediately_and_metrics_control_slop_and_ti
 #[test]
 fn drag_rotate_anchor_and_rates_apply() {
     let mut options = GestureOptions::default();
+    options.axes.bearing.detent = None;
     options.gestures.drag.rotate_anchor = GestureAnchor::FocalPoint;
     options.gestures.drag.rotate_bearing_per_px = 1.0;
     options.gestures.drag.rotate_pitch_per_px = 0.5;

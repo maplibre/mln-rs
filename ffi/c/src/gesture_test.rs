@@ -244,13 +244,18 @@ fn options_change_only_what_their_bits_set() {
     next.axes.pan.momentum.fields = MLN_MOMENTUM_DECAY_MODEL | MLN_MOMENTUM_DECAY_MIN_SPEED;
     next.axes.pan.momentum.model = MLN_MOMENTUM_DECAY_MODEL_CURVE;
     next.axes.pan.momentum.min_speed = 40.0;
-    next.axes.zoom.fields = MLN_GESTURE_AXIS_OPTION_SNAPS;
+    next.axes.zoom.fields = MLN_GESTURE_AXIS_OPTION_SNAPS | MLN_GESTURE_AXIS_OPTION_DETENTS;
     next.axes.zoom.snaps = true;
+    next.axes.zoom.detents = true;
     let notches = [mln_gesture_notch { spacing: 90.0, offset: 0.0, kind: 3 }];
-    next.axes.bearing.fields = MLN_GESTURE_AXIS_OPTION_NOTCHES | MLN_GESTURE_AXIS_OPTION_GLIDES;
+    next.axes.bearing.fields =
+        MLN_GESTURE_AXIS_OPTION_NOTCHES | MLN_GESTURE_AXIS_OPTION_GLIDES | MLN_GESTURE_AXIS_OPTION_DETENT;
     next.axes.bearing.notches = notches.as_ptr();
     next.axes.bearing.notch_count = notches.len();
     next.axes.bearing.glides = false;
+    next.axes.bearing.detent.fields = MLN_GESTURE_DETENT_WIDTH | MLN_GESTURE_DETENT_STRENGTH;
+    next.axes.bearing.detent.width = 18.0;
+    next.axes.bearing.detent.strength = 0.75;
 
     next.gestures.drag.fields = MLN_GESTURE_DRAG_OPTION_ROTATE_BEARING_PER_PX
         | MLN_GESTURE_DRAG_OPTION_ROTATE_PITCH_PER_PX
@@ -294,9 +299,11 @@ fn options_change_only_what_their_bits_set() {
     let held = held(recognizer);
     assert_eq!(held.axes.pan.momentum, Some(MomentumDecay { min_speed: 40.0, ..MomentumDecay::ANDROID_FLING }));
     assert_eq!(held.axes.zoom.snap, Some(MomentumSnap::ZOOM));
+    assert_eq!(held.axes.zoom.detent, Some(Detent::ZOOM));
     assert_eq!(held.axes.bearing.notches, [Notch { spacing: 90.0, offset: 0.0, kind: 3 }]);
     assert_eq!(held.axes.bearing.momentum, None);
     assert_eq!(held.axes.bearing.snap, Some(MomentumSnap::BEARING));
+    assert_eq!(held.axes.bearing.detent, Some(Detent { width: 18.0, strength: 0.75, ..Detent::BEARING }));
     assert_eq!(held.axes.pitch, GestureOptions::default().axes.pitch);
     assert_eq!(
         held.gestures.drag,
@@ -358,6 +365,12 @@ fn options_change_only_what_their_bits_set() {
     assert!(create_recognizer(map, Some(&bad)).unwrap_err().contains("metrics.long_press_ms"));
 
     let mut bad = options();
+    bad.axes.bearing.fields = MLN_GESTURE_AXIS_OPTION_DETENT;
+    bad.axes.bearing.detent.fields = MLN_GESTURE_DETENT_STRENGTH;
+    bad.axes.bearing.detent.strength = 1.5;
+    assert!(create_recognizer(map, Some(&bad)).unwrap_err().contains("detent of bearing"));
+
+    let mut bad = options();
     let zero = [mln_gesture_notch { spacing: 0.0, offset: 0.0, kind: 0 }];
     bad.axes.zoom.fields = MLN_GESTURE_AXIS_OPTION_NOTCHES;
     bad.axes.zoom.notches = zero.as_ptr();
@@ -370,9 +383,47 @@ fn options_change_only_what_their_bits_set() {
     );
     assert_eq!(self::held(recognizer), held);
 
+    // Turning detents off clears the configured detent.
+    let mut off = options();
+    off.axes.bearing.fields = MLN_GESTURE_AXIS_OPTION_DETENTS;
+    off.axes.bearing.detents = false;
+    // SAFETY: local arguments.
+    assert_eq!(unsafe { mln_gesture_recognizer_set_options(recognizer, &raw const off, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+    assert_eq!(self::held(recognizer).axes.bearing.detent, None);
+
     crate::base::tests::dispose(recognizer);
     release_map(map);
     release(runtime);
+}
+
+#[test]
+fn notch_event_maps_active_and_momentum_sources() {
+    let active = event(GestureEvent::Notch {
+        axis: mln_engine::gestures::Axis::Bearing,
+        value: 0.0,
+        kind: 2,
+        source: NotchSource::Active,
+    });
+    assert_eq!(active.type_, MLN_GESTURE_EVENT_NOTCH);
+    // SAFETY: `MLN_GESTURE_EVENT_NOTCH` activates `data.notch`.
+    let active_notch = unsafe { active.data.notch };
+    assert_eq!(
+        (active_notch.axis, active_notch.kind, active_notch.source),
+        (MLN_GESTURE_AXIS_BEARING, 2, MLN_GESTURE_NOTCH_SOURCE_ACTIVE)
+    );
+
+    let momentum = event(GestureEvent::Notch {
+        axis: mln_engine::gestures::Axis::Zoom,
+        value: 12.0,
+        kind: 7,
+        source: NotchSource::Momentum,
+    });
+    // SAFETY: `MLN_GESTURE_EVENT_NOTCH` activates `data.notch`.
+    let momentum_notch = unsafe { momentum.data.notch };
+    assert_eq!(
+        (momentum_notch.axis, momentum_notch.kind, momentum_notch.source),
+        (MLN_GESTURE_AXIS_ZOOM, 7, MLN_GESTURE_NOTCH_SOURCE_MOMENTUM)
+    );
 }
 
 fn drag_decision(id: u32, drag_action: u32) -> mln_gesture_input {

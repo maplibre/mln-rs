@@ -13,7 +13,7 @@ mod schema;
 use mln_engine::Map;
 use mln_engine::camera::{CameraUpdate, CameraUpdateMode};
 use mln_engine::geo::{EdgeInsets, ScreenCoordinate};
-use mln_engine::gestures::{GestureAnchor, GestureOptions};
+use mln_engine::gestures::{Detent, GestureAnchor, GestureOptions};
 use mln_engine::map::{CameraBounds, CameraChange};
 use mln_style::error::Error;
 use mln_style::geo::LatLngBounds;
@@ -46,6 +46,8 @@ pub enum LabEffect {
     SetGlobeTrackball(bool),
     /// Toggle center-anchored zoom/rotation gestures (used while following a live puck).
     SetCenterAnchoredZoom(bool),
+    /// Update per-axis magnetic detents on the host's gesture recognizer.
+    SetDetents { zoom: Option<Detent>, bearing: Option<Detent>, pitch: Option<Detent> },
     /// Sync `OpeningHoursClock` across map + tile workers and invalidate `org.maplibre.is-open-now`.
     SyncOpeningHoursClock(i64),
     /// Run `Map::query_rendered_features` and feed results back to [`Lab::on_query_result`].
@@ -620,13 +622,11 @@ impl Lab {
     }
 }
 
-/// Builds [`GestureOptions`] for normal browsing (`center_anchored = false`)
-/// or live-location following (`center_anchored = true`), where zoom and
-/// rotation gestures hold the padded camera center instead of the cursor or
-/// pinch midpoint.
-#[must_use]
-pub fn gesture_options_for_follow(center_anchored: bool) -> GestureOptions {
-    let mut options = GestureOptions::default();
+/// Updates gesture anchor options for normal browsing (`center_anchored = false`)
+/// or live-location following (`center_anchored = true`), preserving any other
+/// recognizer settings (such as configured detents).
+pub fn apply_follow_anchors(options: &mut GestureOptions, center_anchored: bool) {
+    let defaults = GestureOptions::default();
     if center_anchored {
         options.gestures.pinch.zoom_anchor = GestureAnchor::CameraCenter;
         options.gestures.pinch.rotate_anchor = GestureAnchor::CameraCenter;
@@ -634,6 +634,21 @@ pub fn gesture_options_for_follow(center_anchored: bool) -> GestureOptions {
         options.gestures.two_finger_tap.anchor = GestureAnchor::CameraCenter;
         options.gestures.tap_drag.anchor = GestureAnchor::CameraCenter;
         options.gestures.drag.rotate_anchor = GestureAnchor::CameraCenter;
+    } else {
+        options.gestures.pinch.zoom_anchor = defaults.gestures.pinch.zoom_anchor;
+        options.gestures.pinch.rotate_anchor = defaults.gestures.pinch.rotate_anchor;
+        options.gestures.double_tap.anchor = defaults.gestures.double_tap.anchor;
+        options.gestures.two_finger_tap.anchor = defaults.gestures.two_finger_tap.anchor;
+        options.gestures.tap_drag.anchor = defaults.gestures.tap_drag.anchor;
+        options.gestures.drag.rotate_anchor = defaults.gestures.drag.rotate_anchor;
     }
+}
+
+/// Builds [`GestureOptions`] for normal browsing (`center_anchored = false`)
+/// or live-location following (`center_anchored = true`).
+#[must_use]
+pub fn gesture_options_for_follow(center_anchored: bool) -> GestureOptions {
+    let mut options = GestureOptions::default();
+    apply_follow_anchors(&mut options, center_anchored);
     options
 }
