@@ -251,6 +251,8 @@ impl Pages {
                 && page.taken == 0
             {
                 if page.idle {
+                    #[cfg(target_family = "wasm")]
+                    page.buffer.destroy();
                     *slot = None;
                 } else {
                     page.idle = true;
@@ -263,8 +265,21 @@ impl Pages {
     }
 }
 
+#[cfg(target_family = "wasm")]
+impl Drop for Pages {
+    fn drop(&mut self) {
+        for page in self.pages.drain(..).flatten() {
+            page.buffer.destroy();
+        }
+    }
+}
+
 struct Texture {
     texture: wgpu::Texture,
+    /// Whether this backend created the texture (so it owns its GPU storage,
+    /// unlike imported host or surface textures).
+    #[cfg(target_family = "wasm")]
+    owned: bool,
     /// The view of every level, which shaders sample.
     view: wgpu::TextureView,
     /// Of a texture with mips, a view of each level, which passes draw into
@@ -449,6 +464,12 @@ pub struct WebGpu {
     pending_draws: Vec<BundleDraw>,
     /// Cached `wgpu::RenderBundle`s for steady-state draw runs.
     bundles: BundleCache,
+    /// Owned buffers and textures retired since the last submit, explicitly
+    /// destroyed once any commands referencing them have been submitted.
+    #[cfg(target_family = "wasm")]
+    retired_buffers: Vec<wgpu::Buffer>,
+    #[cfg(target_family = "wasm")]
+    retired_textures: Vec<wgpu::Texture>,
     /// The first error reported asynchronously by a browser submit error
     /// scope, drained on the next flush.
     #[cfg(target_family = "wasm")]
@@ -529,6 +550,10 @@ impl WebGpu {
             pending_draws: Vec::new(),
             bundles: BundleCache::default(),
             #[cfg(target_family = "wasm")]
+            retired_buffers: Vec::new(),
+            #[cfg(target_family = "wasm")]
+            retired_textures: Vec::new(),
+            #[cfg(target_family = "wasm")]
             pending_error: Arc::default(),
         }
     }
@@ -548,7 +573,41 @@ impl WebGpu {
     /// reference.
     pub fn import_texture(&mut self, texture: &wgpu::Texture) -> TextureId {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        self.textures.insert(Texture { texture: texture.clone(), view, levels: Vec::new(), mip_groups: Vec::new() })
+        self.textures.insert(Texture {
+            texture: texture.clone(),
+            #[cfg(target_family = "wasm")]
+            owned: false,
+            view,
+            levels: Vec::new(),
+            mip_groups: Vec::new(),
+        })
+    }
+
+    /// Retires an owned texture (such as `SurfaceTarget`'s depth-stencil
+    /// texture): destroys it immediately when no unsubmitted commands or writes
+    /// are pending, or queues it until after the next submission.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn retire_texture(&mut self, texture: wgpu::Texture) {
+        if self.pass.is_none() && self.encoder.is_none() && self.writes.is_empty() {
+            texture.destroy();
+        } else {
+            self.retired_textures.push(texture);
+        }
+    }
+
+    /// Explicitly destroys retired owned buffers and textures on the web,
+    /// where wgpu's `Drop` does not release GPU memory until JS GC runs.
+    /// Must be called only when no unsubmitted commands or writes reference
+    /// them.
+    #[cfg(target_family = "wasm")]
+    fn destroy_retired(&mut self) {
+        for buffer in self.retired_buffers.drain(..) {
+            buffer.destroy();
+        }
+        for texture in self.retired_textures.drain(..) {
+            texture.destroy();
+        }
+        self.index_table.destroy_retired();
     }
 
     /// The wgpu texture of `texture`.
@@ -632,6 +691,8 @@ impl WebGpu {
         self.uniform_pages.release();
         self.storage_pages.release();
         self.geometry_pages.release();
+        #[cfg(target_family = "wasm")]
+        self.destroy_retired();
         #[cfg(feature = "bench")]
         if let Some(measured) = measured {
             crate::bench::Queries::read_back(measured);
@@ -1350,7 +1411,14 @@ impl Gpu for WebGpu {
         } else {
             Vec::new()
         };
-        Ok(self.textures.insert(Texture { texture, view, levels, mip_groups: Vec::new() }))
+        Ok(self.textures.insert(Texture {
+            texture,
+            #[cfg(target_family = "wasm")]
+            owned: true,
+            view,
+            levels,
+            mip_groups: Vec::new(),
+        }))
     }
 
     fn write_texture(&mut self, texture: TextureId, region: TextureRegion, data: &[u8]) -> Result<(), GpuError> {
@@ -1644,21 +1712,42 @@ impl Gpu for WebGpu {
         self.bundles.evict_resource(resource);
         match resource {
             ResourceId::Buffer(id) => {
-                if let Some(Buffer { slot: Some((kind, slot)), .. }) = self.buffers.remove(id) {
-                    match kind {
-                        PageKind::Uniform => self.uniform_pages.retired.push(slot),
-                        PageKind::Storage => self.storage_pages.retired.push(slot),
-                        PageKind::Geometry => self.geometry_pages.retired.push(slot),
+                if let Some(buffer) = self.buffers.remove(id) {
+                    if let Some((kind, slot)) = buffer.slot {
+                        match kind {
+                            PageKind::Uniform => self.uniform_pages.retired.push(slot),
+                            PageKind::Storage => self.storage_pages.retired.push(slot),
+                            PageKind::Geometry => self.geometry_pages.retired.push(slot),
+                        }
+                    } else {
+                        #[cfg(target_family = "wasm")]
+                        self.retired_buffers.push(buffer.buffer);
                     }
                 }
             }
-            ResourceId::Texture(id) => drop(self.textures.remove(id)),
+            ResourceId::Texture(id) => {
+                if let Some(texture) = self.textures.remove(id) {
+                    #[cfg(target_family = "wasm")]
+                    if texture.owned {
+                        self.retired_textures.push(texture.texture);
+                    }
+                    #[cfg(not(target_family = "wasm"))]
+                    drop(texture);
+                }
+            }
             ResourceId::Sampler(id) => drop(self.samplers.remove(id)),
             ResourceId::Shader(id) => drop(self.shaders.remove(id)),
             ResourceId::Pipeline(id) => drop(self.pipelines.remove(id)),
             ResourceId::Bindings(id) => drop(self.bindings.remove(id)),
             ResourceId::Geometry(id) => drop(self.geometries.remove(id)),
-            ResourceId::Readback(id) => drop(self.readbacks.remove(id)),
+            ResourceId::Readback(id) => {
+                if let Some(readback) = self.readbacks.remove(id) {
+                    #[cfg(target_family = "wasm")]
+                    self.retired_buffers.push(readback.buffer);
+                    #[cfg(not(target_family = "wasm"))]
+                    drop(readback);
+                }
+            }
         }
         Ok(())
     }
@@ -1785,6 +1874,8 @@ impl Gpu for WebGpu {
             self.uniform_pages.release();
             self.storage_pages.release();
             self.geometry_pages.release();
+            #[cfg(target_family = "wasm")]
+            self.destroy_retired();
             return self.take_error();
         }
         let submission = self.submit(|_| {})?;
@@ -1810,14 +1901,22 @@ impl Gpu for WebGpu {
         let size = (padded_bytes_per_row * rows as usize) as u64;
         let buffer = match self.spare_readback.take() {
             Some(buffer) if buffer.size() == size => buffer,
-            _ => self.validated("readback", |device| {
-                device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("readback"),
-                    size,
-                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                    mapped_at_creation: false,
-                })
-            })?,
+            other => {
+                #[cfg(target_family = "wasm")]
+                if let Some(stale) = other {
+                    self.retired_buffers.push(stale);
+                }
+                #[cfg(not(target_family = "wasm"))]
+                drop(other);
+                self.validated("readback", |device| {
+                    device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("readback"),
+                        size,
+                        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                        mapped_at_creation: false,
+                    })
+                })?
+            }
         };
         let submission = self.submit(|encoder| {
             encoder.copy_texture_to_buffer(
@@ -1877,12 +1976,19 @@ impl Gpu for WebGpu {
         let Readback { buffer, padded_bytes_per_row, bytes_per_row, rows, .. } =
             self.readbacks.remove(readback).ok_or(GpuError::UnknownId("readback"))?;
         if let Err(error) = mapped {
+            #[cfg(target_family = "wasm")]
+            self.retired_buffers.push(buffer);
             return Err(GpuError::Invalid(format!("mapping a readback: {error}")));
         }
         let texels = {
-            let range = buffer
-                .get_mapped_range(..)
-                .map_err(|error| GpuError::Invalid(format!("a readback's range: {error}")))?;
+            let range = match buffer.get_mapped_range(..) {
+                Ok(range) => range,
+                Err(error) => {
+                    #[cfg(target_family = "wasm")]
+                    self.retired_buffers.push(buffer);
+                    return Err(GpuError::Invalid(format!("a readback's range: {error}")));
+                }
+            };
             if padded_bytes_per_row == bytes_per_row {
                 range[..bytes_per_row * rows].to_vec()
             } else {
@@ -1894,7 +2000,38 @@ impl Gpu for WebGpu {
             }
         };
         buffer.unmap();
-        self.spare_readback = Some(buffer);
+        if let Some(replaced) = self.spare_readback.replace(buffer) {
+            #[cfg(target_family = "wasm")]
+            self.retired_buffers.push(replaced);
+            #[cfg(not(target_family = "wasm"))]
+            drop(replaced);
+        }
         Ok(Some(texels))
+    }
+}
+
+#[cfg(target_family = "wasm")]
+impl Drop for WebGpu {
+    fn drop(&mut self) {
+        // Release any unsubmitted pass and encoder before destroying GPU resources.
+        self.pass = None;
+        self.encoder = None;
+        self.destroy_retired();
+        for (_, buffer) in self.buffers.drain() {
+            if buffer.slot.is_none() {
+                buffer.buffer.destroy();
+            }
+        }
+        for (_, texture) in self.textures.drain() {
+            if texture.owned {
+                texture.texture.destroy();
+            }
+        }
+        for (_, readback) in self.readbacks.drain() {
+            readback.buffer.destroy();
+        }
+        if let Some(buffer) = self.spare_readback.take() {
+            buffer.destroy();
+        }
     }
 }

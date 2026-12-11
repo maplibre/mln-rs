@@ -16,7 +16,7 @@ use web_sys::{
     WebGlContextAttributes, WebGlPowerPreference,
 };
 
-use crate::frame_image::{FrameImports, default_framebuffer};
+use crate::frame_image::{FrameImports, clamp_size_to_limits, default_framebuffer};
 use crate::gpu::GlGpu;
 use crate::renderer_backend::{PlatformContext, RendererBackend};
 
@@ -272,12 +272,51 @@ fn preserves_drawing_buffer(webgl2: &WebGl2RenderingContext) -> bool {
     webgl2.get_context_attributes().and_then(|attrs| attrs.get_preserve_drawing_buffer()).unwrap_or(false)
 }
 
+/// The maximum drawing buffer width and height `webgl2` reports, bounded by
+/// both `MAX_TEXTURE_SIZE` and `MAX_VIEWPORT_DIMS`.
+fn max_drawing_buffer_dims(webgl2: &WebGl2RenderingContext) -> (u32, u32) {
+    let max_tex = webgl2
+        .get_parameter(WebGl2RenderingContext::MAX_TEXTURE_SIZE)
+        .ok()
+        .and_then(|value| value.as_f64())
+        .filter(|&value| value.is_finite() && value >= 1.0)
+        .map(|value| value.min(f64::from(u32::MAX)) as u32);
+    let max_viewport = webgl2
+        .get_parameter(WebGl2RenderingContext::MAX_VIEWPORT_DIMS)
+        .ok()
+        .and_then(|value| value.dyn_into::<js_sys::Int32Array>().ok())
+        .filter(|array| array.length() >= 2)
+        .and_then(|array| {
+            let width = u32::try_from(array.get_index(0)).ok().filter(|&v| v > 0)?;
+            let height = u32::try_from(array.get_index(1)).ok().filter(|&v| v > 0)?;
+            Some((width, height))
+        });
+    match (max_tex, max_viewport) {
+        (Some(tex), Some((vw, vh))) => (tex.min(vw), tex.min(vh)),
+        (Some(tex), None) => (tex, tex),
+        (None, Some(viewport)) => viewport,
+        (None, None) => (u32::MAX, u32::MAX),
+    }
+}
+
+/// The actual size of `webgl2`'s drawing buffer, or `None` when either
+/// dimension is zero or negative (for example, a 0-sized canvas or a lost
+/// context).
+fn drawing_buffer_size(webgl2: &WebGl2RenderingContext) -> Option<Size> {
+    let width = u32::try_from(webgl2.drawing_buffer_width()).ok().filter(|&w| w > 0)?;
+    let height = u32::try_from(webgl2.drawing_buffer_height()).ok().filter(|&h| h > 0)?;
+    Some(Size::new(width, height))
+}
+
 /// Frames drawn into a canvas, which the browser presents.
 pub struct CanvasTarget {
     canvas: WebCanvas,
-    /// The size of the next frame.
+    webgl2: WebGl2RenderingContext,
+    /// Maximum drawing buffer dimensions (`min(MAX_TEXTURE_SIZE, MAX_VIEWPORT_DIMS)`).
+    max_size: (u32, u32),
+    /// The requested size of the next frame.
     size: Size,
-    /// The size of the canvas's drawing buffer.
+    /// The clamped size last written to the canvas.
     canvas_size: Size,
     /// Whether the context preserves its drawing buffer across frames.
     keeps_depth: bool,
@@ -311,12 +350,17 @@ impl CanvasTarget {
         power_preference: PowerPreference,
     ) -> Result<(RendererBackend, CanvasTarget), Error> {
         let canvas = canvas.into();
-        canvas.set_size(size);
         let webgl2 = open_webgl2_context(&canvas, power_preference)?;
+        let max_size = max_drawing_buffer_dims(&webgl2);
+        let canvas_size = clamp_size_to_limits(size, max_size.0, max_size.1);
+        canvas.set_size(canvas_size);
         let keeps_depth = preserves_drawing_buffer(&webgl2);
         let platform = CanvasContext::new(webgl2.clone());
-        let backend = RendererBackend::from_parts(webgl2, Box::new(platform));
-        Ok((backend, CanvasTarget { canvas, size, canvas_size: size, keeps_depth, image: FrameImports::default() }))
+        let backend = RendererBackend::from_parts(webgl2.clone(), Box::new(platform));
+        Ok((
+            backend,
+            CanvasTarget { canvas, webgl2, max_size, size, canvas_size, keeps_depth, image: FrameImports::default() },
+        ))
     }
 
     /// A backend on the host's wrapped WebGL2 context `device`, and a target
@@ -336,10 +380,16 @@ impl CanvasTarget {
                 "a web canvas target on a wrapped WebGL2 device must use that context's canvas",
             ));
         }
-        canvas.set_size(size);
-        let keeps_depth = preserves_drawing_buffer(device.context());
+        let webgl2 = device.context().clone();
         let backend = RendererBackend::from_web_gl(device)?;
-        Ok((backend, CanvasTarget { canvas, size, canvas_size: size, keeps_depth, image: FrameImports::default() }))
+        let max_size = max_drawing_buffer_dims(&webgl2);
+        let canvas_size = clamp_size_to_limits(size, max_size.0, max_size.1);
+        canvas.set_size(canvas_size);
+        let keeps_depth = preserves_drawing_buffer(&webgl2);
+        Ok((
+            backend,
+            CanvasTarget { canvas, webgl2, max_size, size, canvas_size, keeps_depth, image: FrameImports::default() },
+        ))
     }
 }
 
@@ -355,13 +405,17 @@ impl FrameTarget for CanvasTarget {
     }
 
     fn begin_frame(&mut self, gpu: &mut GlGpu) -> Option<FrameImage> {
-        let size = self.size;
-        if size != std::mem::replace(&mut self.canvas_size, size) {
-            self.canvas.set_size(size);
+        if let Some(image) = self.image.get() {
+            return Some(image);
         }
+        let clamped = clamp_size_to_limits(self.size, self.max_size.0, self.max_size.1);
+        if clamped != std::mem::replace(&mut self.canvas_size, clamped) {
+            self.canvas.set_size(clamped);
+        }
+        let actual_size = drawing_buffer_size(&self.webgl2)?;
         let keeps_depth = self.keeps_depth;
         self.image.get_or_import(|| {
-            let (mut image, imported) = default_framebuffer(gpu, size)?;
+            let (mut image, imported) = default_framebuffer(gpu, actual_size)?;
             image.keeps_depth = keeps_depth;
             Some((image, imported))
         })
