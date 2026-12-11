@@ -762,11 +762,15 @@ impl Transform {
         fields |= coupled_fields;
 
         let target = frame(&self.state, 1.0);
-        let changes_zoom = target.zoom.is_some_and(|zoom| !same_zoom(zoom, self.view().zoom()));
+        let elastic = settle == LimitSettle::Elastic;
+        let changes_zoom =
+            (elastic && fields & ZOOM != 0) || target.zoom.is_some_and(|zoom| !same_zoom(zoom, self.view().zoom()));
         let changes_bearing = fields & BEARING != 0
-            && target.bearing.is_some_and(|b| (mln_style::math::deg2rad(-b) - self.view().angle()).abs() > 1e-12);
+            && (elastic
+                || target.bearing.is_some_and(|b| (mln_style::math::deg2rad(-b) - self.view().angle()).abs() > 1e-12));
         let changes_pitch = fields & PITCH != 0
-            && target.pitch.is_some_and(|p| (mln_style::math::deg2rad(p) - self.view().pitch()).abs() > 1e-12);
+            && (elastic
+                || target.pitch.is_some_and(|p| (mln_style::math::deg2rad(p) - self.view().pitch()).abs() > 1e-12));
         let (anchor, anchor_lat_lng, anchor_height) =
             match self.resolve_anchor(camera, changes_zoom, changes_bearing, changes_pitch) {
                 Some((anchor, lat_lng, height)) => {

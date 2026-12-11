@@ -184,6 +184,7 @@ impl Transform {
             pitch = mln_style::math::clamp_f64(pitch, self.state.limits().min_pitch, target_max_pitch);
         }
         let pitch_clamped = !elastic
+            && settle != LimitSettle::BearingReturn
             && (pitch - raw_pitch).abs() > 1e-12
             && (camera.pitch.is_some() || owns_zoom || camera.center.is_some() || !self.is_settling_limits());
 
