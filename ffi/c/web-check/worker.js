@@ -15,13 +15,20 @@ const log = (...args) => postMessage({ log: args.map(String) });
 const pkg = params.get("pkg");
 const driver = params.get("driver") ?? "core";
 
-// Counts the tile workers' Web Workers that the library starts.
+// Counts the tile workers' Web Workers that the library starts and terminates.
 let spawned = 0;
+let terminated = 0;
+const liveWorkers = new Set();
 const NativeWorker = globalThis.Worker;
 globalThis.Worker = class extends NativeWorker {
   constructor(...args) {
     super(...args);
     spawned++;
+    liveWorkers.add(this);
+  }
+  terminate() {
+    if (liveWorkers.delete(this)) terminated++;
+    return super.terminate();
   }
 };
 
@@ -292,6 +299,7 @@ async function show(
 
   let detaching = false;
   let released = false;
+  let isShown = (r, g, b) => b > 200 && r < 50 && showsLabel();
   const demandFrame = () => {
     if (!released && !detaching)
       check(
@@ -345,9 +353,8 @@ async function show(
       scratch.clearRect(0, 0, SIZE, SIZE);
       scratch.drawImage(canvas, 0, 0);
       const [r, g, b] = scratch.getImageData(SIZE / 2, SIZE / 2, 1, 1).data;
-      const labelled = showsLabel();
-      if (b > 200 && r < 50 && labelled) settled.resolve();
-      seen = `the center ${[r, g, b]}, ${labelled ? "with" : "without"} the label`;
+      if (isShown(r, g, b)) settled.resolve();
+      seen = `the center ${[r, g, b]}`;
     }),
     true,
   );
@@ -434,9 +441,57 @@ async function show(
     if (failureStatusOf(map) !== MLN_STATUS_TARGET_LOST) throw error;
     log(label, "failed with its context lost");
   }
+  if (end === "preempt") {
+    const preempted = [...liveWorkers];
+    if (preempted.length === 0)
+      throw new Error(`${label}: expected live tile workers`);
+    const spawnedBefore = spawned;
+    for (const w of preempted) NativeWorker.prototype.terminate.call(w);
+    isShown = (r, g, b) => g > 200 && r < 50 && b < 50;
+    const recovered = new Promise(
+      (resolve, reject) => (settled = { resolve, reject }),
+    );
+    const recoveryTimer = setTimeout(
+      () => settled.reject(new Error(`${label}: after 60 s, ${seen}`)),
+      60000,
+    );
+    const greenStyle = {
+      ...style,
+      sources: { recovered: style.sources.shape },
+      layers: [
+        {
+          id: "recovered",
+          type: "fill",
+          source: "recovered",
+          paint: { "fill-color": "#00ff00" },
+        },
+      ],
+    };
+    const restyled = completion();
+    check(
+      wasm.mln_map_set_style(
+        map,
+        jsonText(JSON.stringify(greenStyle)),
+        restyled.pointer,
+        prepare(),
+      ),
+      `${label}: set green style`,
+    );
+    check(await restyled.done, `${label}: green style`);
+    demandFrame();
+    await glue.mlnWebEnsureTileWorkers(150);
+    await recovered.finally(() => clearTimeout(recoveryTimer));
+    if (spawned <= spawnedBefore)
+      throw new Error(
+        `${label}: expected replacement workers (${spawnedBefore} -> ${spawned})`,
+      );
+    if (preempted.some((w) => liveWorkers.has(w)))
+      throw new Error(`${label}: preempted worker was not terminated`);
+    log(label, "recovered after silent tile worker termination");
+  }
   detaching = true;
 
-  if (end === "detach" || end === "lose") {
+  if (end === "detach" || end === "lose" || end === "preempt") {
     const detached = completion();
     check(
       wasm.mln_map_detach_target(map, detached.pointer, prepare()),
@@ -1326,20 +1381,35 @@ async function showPluginSourceAndLayer() {
 
 try {
   await show("the first session", "detach");
+  if (liveWorkers.size !== 0)
+    throw new Error(`tile workers leaked after detach (${liveWorkers.size})`);
+  const spawnedAfterFirst = spawned;
   await show("the second session", "abandon");
+  if (spawned <= spawnedAfterFirst)
+    throw new Error("expected fresh tile workers after pool drained");
   await show("the third session", "detach");
+  if (liveWorkers.size !== 0)
+    throw new Error(
+      `tile workers leaked after abandon+detach (${liveWorkers.size})`,
+    );
   if (params.get("backend") === "gl") {
     await showBorrowedWebGl();
     await showAfterContextLoss();
   }
+  await show("after silent worker preemption", "preempt");
   await showPluginSourceAndLayer();
+  if (liveWorkers.size !== 0 || terminated !== spawned)
+    throw new Error(
+      `tile workers leaked on exit: spawned=${spawned}, terminated=${terminated}, live=${liveWorkers.size}`,
+    );
   postMessage({
     ok: true,
     backend: params.get("backend"),
-    sessions: params.get("backend") === "gl" ? 8 : 4,
+    sessions: params.get("backend") === "gl" ? 9 : 5,
     frames,
     spawned,
+    terminated,
   });
 } catch (error) {
-  postMessage({ ok: false, error: String(error), frames, spawned });
+  postMessage({ ok: false, error: String(error), frames, spawned, terminated });
 }

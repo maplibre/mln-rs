@@ -31,3 +31,84 @@ export function startTileWorker(
   worker.postMessage(start, [channel.port2]);
   return channel.port1;
 }
+
+/**
+ * Pings a Web Worker over a one-shot MessageChannel and resolves `false` only
+ * on silence (e.g., after iOS Safari preempts background workers).
+ */
+export function pingWorker(worker: Worker, timeoutMs = 500): Promise<boolean> {
+  const { port1, port2 } = new MessageChannel();
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (alive: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      port1.onmessage = null;
+      port1.close();
+      resolve(alive);
+    };
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    port1.onmessage = () => finish(true);
+    try {
+      worker.postMessage({ type: "ping", ping: port2 }, [port2]);
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+/**
+ * Watches `document` `visibilitychange` for an owner Web Worker and its
+ * page-owned tile workers, replacing silent tile workers in place and invoking
+ * `onOwnerLost` if the owner worker itself was terminated. Returns an
+ * unsubscribe function.
+ */
+export function watchWorkers(options: {
+  backend: Backend;
+  owner: Worker;
+  tileWorkers: Worker[];
+  getModule: () => WebAssembly.Module | null;
+  isActive: () => boolean;
+  onOwnerLost: () => void;
+  onTileWorkerReplaced: (index: number, control: MessagePort) => void;
+  onTileWorkersChanged: () => void;
+}): () => void {
+  let inFlight: Promise<void> | null = null;
+  const check = () => {
+    const module = options.getModule();
+    if (!options.isActive() || module === null) return;
+    inFlight ??= (async () => {
+      try {
+        const snapshot = options.tileWorkers.slice();
+        const [ownerAlive, ...tilesAlive] = await Promise.all([
+          pingWorker(options.owner),
+          ...snapshot.map((tw) => pingWorker(tw)),
+        ]);
+        if (!options.isActive()) return;
+        if (!ownerAlive) {
+          options.onOwnerLost();
+          return;
+        }
+        let replaced = false;
+        for (let i = 0; i < snapshot.length; i++) {
+          if (tilesAlive[i] || options.tileWorkers[i] !== snapshot[i]) continue;
+          snapshot[i]?.terminate();
+          const fresh = tileWorker(options.backend);
+          options.tileWorkers[i] = fresh;
+          options.onTileWorkerReplaced(i, startTileWorker(fresh, module));
+          replaced = true;
+        }
+        if (replaced) options.onTileWorkersChanged();
+      } finally {
+        inFlight = null;
+      }
+    })();
+  };
+  const onVisibilityChange = () => {
+    if (document.visibilityState === "visible") check();
+  };
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  return () =>
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+}

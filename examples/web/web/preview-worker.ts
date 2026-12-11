@@ -25,7 +25,12 @@ import type {
 const webgl2 = self.name === "webgl2";
 
 const bindings: Promise<
-  Bindings<"WebMap" | "mlnWebStopPump" | "mlnWebConfigureTileWorkers">
+  Bindings<
+    | "WebMap"
+    | "mlnWebStopPump"
+    | "mlnWebConfigureTileWorkers"
+    | "mlnWebEnsureTileWorkers"
+  >
 > = webgl2 ? import("./pkg/webgl/mln_web.js") : import("./pkg/mln_web.js");
 
 let stopped = false;
@@ -97,11 +102,22 @@ const sameCamera = (a: Camera, b: Camera) =>
 let createPreview:
   | ((preview: Preview, slot: PreviewSlot) => Promise<void>)
   | null = null;
+let tileWorkers: MessagePort[] = [];
+let ensureTileWorkers: (() => Promise<void>) | null = null;
 // Messages arriving before wasm initialization completes.
 let early: ToPreviews[] | null = [];
 
+function attachTileWorkerControl(control: MessagePort) {
+  control.onmessage = ({ data }: MessageEvent<TileWorkerReport>) => {
+    if ("fatal" in data) fatal(data.fatal);
+  };
+}
+
 onmessage = ({ data }: MessageEvent<ToPreviews>) => {
-  if (data.type === "start") {
+  if (data.type === "ping") {
+    data.ping.postMessage(null);
+    data.ping.close();
+  } else if (data.type === "start") {
     run(data).catch(fatal);
   } else if (early) {
     early.push(data);
@@ -171,6 +187,20 @@ function handle(data: ToPreviews) {
         slot.entry.map.set_pixel_ratio(data.ratio);
       }
       break;
+    case "replaceTileWorker": {
+      const prev = tileWorkers[data.index];
+      if (prev) {
+        prev.onmessage = null;
+        prev.close();
+      }
+      tileWorkers[data.index] = data.control;
+      attachTileWorkerControl(data.control);
+      break;
+    }
+    case "ensureTileWorkers":
+      void ensureTileWorkers?.();
+      break;
+    case "ping":
     case "start":
       break;
   }
@@ -182,21 +212,21 @@ async function run(start: StartPreviews) {
     WebMap,
     mlnWebStopPump,
     mlnWebConfigureTileWorkers,
+    mlnWebEnsureTileWorkers,
   } = await bindings;
   await init({ module_or_path: start.module });
   stopPump = mlnWebStopPump;
+  ensureTileWorkers = () => mlnWebEnsureTileWorkers();
 
   // The maps' render sessions connect to the tile workers' Web Workers over
   // their control ports, which report their panics.
-  for (const control of start.tileWorkers) {
-    control.onmessage = ({ data }: MessageEvent<TileWorkerReport>) => {
-      if ("fatal" in data) fatal(data.fatal);
-    };
+  tileWorkers = start.tileWorkers;
+  for (const control of tileWorkers) {
+    attachTileWorkerControl(control);
   }
-  let spawned = 0;
   mlnWebConfigureTileWorkers(
-    start.tileWorkers.length,
-    () => start.tileWorkers[spawned++],
+    tileWorkers.length,
+    (i: number) => tileWorkers[i],
     1 << 20, // Each preview has its own cache in each shared worker.
   );
 

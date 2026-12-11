@@ -11,7 +11,7 @@ import type {
   ToPreviews,
 } from "./protocol.ts";
 import { type Style, styleId } from "./styles.ts";
-import { startTileWorker, tileWorker } from "./workers.ts";
+import { startTileWorker, tileWorker, watchWorkers } from "./workers.ts";
 
 export interface PreviewSessionOptions {
   backend: Backend;
@@ -103,13 +103,28 @@ export function startPreviewSession(
     if (!stopped) worker.postMessage(message, transfer);
   };
 
+  let compiledModule: WebAssembly.Module | null = null;
+
   const stop = () => {
     if (stopped) return;
     stopped = true;
+    unwatch();
     attached.clear();
     worker.terminate();
     for (const tw of tileWorkers) tw.terminate();
   };
+
+  const unwatch = watchWorkers({
+    backend,
+    owner: worker,
+    tileWorkers,
+    getModule: () => compiledModule,
+    isActive: () => !stopped,
+    onOwnerLost: stop,
+    onTileWorkerReplaced: (index, control) =>
+      post({ type: "replaceTileWorker", index, control }, [control]),
+    onTileWorkersChanged: () => post({ type: "ensureTileWorkers" }),
+  });
 
   const cameraFor = (style: Style) =>
     previewCameraFor(style, camera, currentStyleId, mapSize, width, height);
@@ -122,6 +137,7 @@ export function startPreviewSession(
   void options.module.then(
     (module) => {
       if (stopped) return;
+      compiledModule = module;
       const controls = tileWorkers.map((tw) => startTileWorker(tw, module));
       post(
         {

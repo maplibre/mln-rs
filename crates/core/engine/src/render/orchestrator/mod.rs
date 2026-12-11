@@ -488,6 +488,7 @@ impl RenderOrchestrator {
     pub(crate) fn leave_layers(&mut self) {
         self.layers.clear();
         self.shared.lose();
+        self.tile_store.release_workers();
     }
 
     /// Takes in what arrived for the tiles, and starts the jobs that it

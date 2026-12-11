@@ -274,6 +274,9 @@ export interface Start {
 export type ToMap =
   | { type: "preload"; style: StyleSource; ratio: number; zoom: number }
   | Start
+  | { type: "ping"; ping: MessagePort }
+  | { type: "replaceTileWorker"; index: number; control: MessagePort }
+  | { type: "ensureTileWorkers" }
   | { type: "readPixels" }
   // Run mln_engine's conformance cases of writes from JS arrays, and of
   // writes while the instance's memory grows, on a GPU of the map's backend
@@ -448,6 +451,9 @@ export interface StartPreviews {
 /** From the page to the previews' Web Worker. */
 export type ToPreviews =
   | StartPreviews
+  | { type: "ping"; ping: MessagePort }
+  | { type: "replaceTileWorker"; index: number; control: MessagePort }
+  | { type: "ensureTileWorkers" }
   | { type: "add"; preview: Preview }
   | { type: "remove"; id: string }
   | { type: "visibility"; id: string; visible: boolean }
@@ -475,12 +481,18 @@ export interface StartTileWorker {
   panic: string | undefined;
 }
 
+/** Messages from the page to a tile workers' Web Worker. */
+export type ToTileWorker =
+  | StartTileWorker
+  | { type: "ping"; ping: MessagePort };
+
 /**
  * From the map's runtime (or Lab clock sync) to a tile workers' Web Worker
  * over its control port.
  */
 export type TileWorkerConnect =
   | { module: WebAssembly.Module; port: MessagePort; dataCacheBytes: number }
+  | { ping: MessagePort }
   | { type: "syncClock"; unixSeconds: number; seq: number };
 
 /**

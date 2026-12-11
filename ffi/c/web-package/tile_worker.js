@@ -125,6 +125,11 @@ function buildCustomRegistry(wasm, steps) {
 }
 
 onmessage = ({ data }) => {
+  if (data?.ping) {
+    data.ping.postMessage(null);
+    data.ping.close();
+    return;
+  }
   if (dead) {
     data.port.postMessage({ fatal: self.mlnPanic ?? "tile worker died" });
     data.port.close();

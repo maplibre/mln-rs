@@ -371,6 +371,13 @@ impl TileStore {
         }
     }
 
+    /// Drops the current tile workers without scheduling replacement work, for
+    /// teardown paths where the renderer itself may be forgotten (such as an
+    /// abandoned target that keeps its GPU objects).
+    pub(crate) fn release_workers(&mut self) {
+        self.ctx.jobs.set_workers(Box::new(crate::worker::tile_workers::InlineWorkers), &self.ctx.inbox);
+    }
+
     /// Adds a source after the others in the style's order, whose tiles get
     /// their data from `origin`.
     pub(crate) fn add_source(&mut self, id: String, origin: Box<dyn ErasedOrigin>) -> SourceKey {
