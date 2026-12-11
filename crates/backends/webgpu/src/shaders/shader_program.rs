@@ -586,8 +586,15 @@ pub(crate) fn compile(
     let vertex_input = &declaration.vertex_input;
     let vertex = format!("{PRELUDE}\n{declarations}{vertex_input}{shader_prelude}{}", source.vertex.unwrap_or(""));
     let fragment = format!("{PRELUDE}\n{declarations}{shader_prelude}{}", source.fragment.unwrap_or(""));
-    // WGSL's preprocessor reads only whether a name is defined.
-    let defines: HashMap<String, bool> = key.define_values().map(|(name, _)| (name.to_owned(), true)).collect();
+    // WGSL's preprocessor supports only flag defines (`#ifdef NAME`), not
+    // macro value substitution.
+    let mut defines = HashMap::default();
+    for (name, value) in key.define_values() {
+        if !value.is_empty() {
+            return Err(GpuError::Unsupported(format!("WGSL shaders do not support valued define `{name}={value}`")));
+        }
+        defines.insert(name.to_owned(), true);
+    }
     let vertex_source = preprocess_wgsl(&vertex, &defines);
     let fragment_source = preprocess_wgsl(&fragment, &defines);
     ShaderProgram::new(device, index_layout, &vertex_source, &fragment_source, key.program(), declaration)

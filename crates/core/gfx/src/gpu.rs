@@ -85,9 +85,6 @@ pub struct Caps {
     /// Whether passes draw into textures of `Rgba16Float`.
     pub half_float_render_targets: bool,
     pub clip_depth: ClipDepthRange,
-    /// The format of the depth attachment of the passes that draw into a
-    /// render target's texture, `None` for passes without one.
-    pub render_target_depth: Option<TextureFormat>,
     /// How the renderer clears the stencil inside a pass.
     pub stencil_clear: StencilClearMethod,
     /// Whether the device rasterizes on the CPU, as Mesa's llvmpipe and

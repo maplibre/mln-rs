@@ -129,7 +129,19 @@ impl BufferMemory {
     /// No GPU work that runs during the call reads those bytes, and nothing
     /// else writes them.
     pub(crate) unsafe fn write(&self, at: usize, data: &[u8]) {
-        assert!(!self.mapped.is_null() && at + data.len() <= self.size as usize, "a write past upload memory");
+        let in_bounds =
+            !self.mapped.is_null() && at.checked_add(data.len()).is_some_and(|end| end <= self.size as usize);
+        debug_assert!(in_bounds, "a write past upload memory");
+        if !in_bounds {
+            tracing::error!(
+                target: log_target::RENDER,
+                at,
+                len = data.len(),
+                size = self.size,
+                "upload memory write out of bounds"
+            );
+            return;
+        }
         // SAFETY: the bytes are inside the mapping, which lives as long as
         // the memory, and the caller keeps them from the GPU.
         unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), self.mapped.add(at), data.len()) };

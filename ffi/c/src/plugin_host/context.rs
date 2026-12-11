@@ -52,7 +52,6 @@ use mln_style::property::evaluated::Evaluated;
 use mln_style::property::value::PropertyValue;
 use mln_style::range::Range;
 use mln_style::tile_id::CanonicalTileID;
-use mln_style::time::Instant;
 use mln_style::types::LightAnchorType;
 
 use crate::error::Error;
@@ -69,11 +68,7 @@ use crate::plugin_host::{
 // ---------------------------------------------------------------------------
 
 pub(crate) struct HostEvaluateCx<'a> {
-    #[expect(dead_code, reason = "carried alongside parameters for evaluate scope clarity")]
-    pub(crate) evaluated: &'a DynamicEvaluatedLayer,
     pub(crate) parameters: &'a PropertyEvaluationParameters,
-    #[expect(dead_code, reason = "time_point is passed directly in LayerEvaluateReqPod")]
-    pub(crate) time_point: Option<Instant>,
 }
 
 pub(crate) struct HostTile<'a> {

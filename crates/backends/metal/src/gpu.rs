@@ -525,7 +525,6 @@ impl MetalGpu {
             max_texture_size: if modern { 16384 } else { 8192 },
             half_float_render_targets: true,
             clip_depth: ClipDepthRange::ZeroToOne,
-            render_target_depth: None,
             stencil_clear: StencilClearMethod::Draw,
             cpu_rasterizer: false,
             max_line_width: 1.0,

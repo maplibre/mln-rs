@@ -72,8 +72,6 @@ impl<T: StyleLayerType> EvaluatedLayer<T> {
     }
 }
 
-impl<T: StyleLayerType> EvaluatedLayer<T> {}
-
 #[cfg(test)]
 impl<T: StyleLayerType> EvaluatedLayer<T> {
     /// [`new`](Self::new), of the layer type of the style half `T` that the

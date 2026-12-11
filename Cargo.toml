@@ -1,5 +1,5 @@
 # mln-rs and its crates.io release (RELEASING.md). Each library under
-# crates/ and ffi/ is the package mln-rs-<name> (library name unchanged, so
+# crates/ is the package mln-rs-<name> (library name unchanged, so
 # the code still says `mln_engine::`), and the package here, mln-rs, re-exports
 # the core libraries. Users depend on mln-rs only.
 [workspace]
@@ -73,7 +73,6 @@ mln_opening_hours = { package = "mln-rs-opening-hours", path = "crates/plugins/o
 mln_particles = { package = "mln-rs-particles", path = "crates/plugins/particles", version = "=0.0.26" }
 mln_plugin = { package = "mln-rs-plugin", path = "crates/plugin-sdk", version = "=0.0.26" }
 mln_plugin_abi = { package = "mln-rs-plugin-abi", path = "ffi/plugin-abi" }
-mln_plugin_c = { package = "mln-rs-plugin-c", path = "ffi/plugin-c" }
 mln_projections = { package = "mln-rs-projections", path = "crates/plugins/projections", version = "=0.0.26" }
 mln_regex = { package = "mln-rs-regex", path = "crates/plugins/regex", version = "=0.0.26" }
 # Without its backends (its default features) unless a package asks for
@@ -199,6 +198,12 @@ opening-hours = { version = "2.1.6", default-features = false }
 approx = { version = "0.5.1" }
 # The property tests that decode malformed tiles (mln_engine).
 proptest = { version = "1.12.0" }
+# Proc macros (style-derive, wire-derive) and Rust code generators (style-codegen, c-abi-gen).
+prettyplease = "0.2.37"
+proc-macro-crate = "3.5.0"
+proc-macro2 = "1.0.107"
+quote = "1.0.47"
+syn = { version = "2.0.119", features = ["full"] }
 # The windows of window targets (mln_gfx::Window), as winit and others hand them out.
 # `alloc`: an `Arc` of a window is one too.
 raw-window-handle = { version = "0.6.2", features = ["alloc"] }

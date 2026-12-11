@@ -872,7 +872,6 @@ mod tests {
                 max_texture_size: 4096,
                 half_float_render_targets: false,
                 clip_depth: ClipDepthRange::ZeroToOne,
-                render_target_depth: None,
                 stencil_clear: StencilClearMethod::Draw,
                 cpu_rasterizer: false,
                 max_line_width: 1.0,

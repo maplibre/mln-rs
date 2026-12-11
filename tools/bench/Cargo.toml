@@ -76,7 +76,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = [
   "std",
   "tracing-log",
 ] }
-# The latency file source's held answers (support/latency.rs), and the
+# The simulated network's held answers (support/network.rs), and the
 # waits for the runtime (support/map.rs).
 parking_lot = "0.12"
 # The paths of the simulated server's files (support/network.rs).

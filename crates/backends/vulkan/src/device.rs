@@ -192,32 +192,34 @@ unsafe extern "system" fn debug_utils_callback(
     callback_data: *const vk::DebugUtilsMessengerCallbackDataEXT<'_>,
     user_data: *mut c_void,
 ) -> vk::Bool32 {
-    // SAFETY: the layer passes a valid callback data struct, whose message
-    // is a NUL-terminated string or null.
-    let message = unsafe {
-        callback_data
-            .as_ref()
-            .and_then(|data| data.message_as_c_str())
-            .map(|message| message.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    };
-    let is_error = severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::ERROR);
-    if is_error && !user_data.is_null() {
-        // Written to the stream itself: the test harness captures what
-        // `eprintln!` prints, and drops it when the process aborts.
-        let backtrace = std::backtrace::Backtrace::force_capture();
-        let _ = writeln!(std::io::stderr(), "Vulkan validation error: {message}\n{backtrace}");
-        std::process::abort();
-    }
-    if is_error {
-        tracing::error!(target: log_target::RENDER, detail = %message, "Vulkan validation message");
-    } else if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::WARNING) {
-        tracing::warn!(target: log_target::RENDER, detail = %message, "Vulkan validation message");
-    } else if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::INFO) {
-        tracing::info!(target: log_target::RENDER, detail = %message, "Vulkan validation message");
-    } else {
-        tracing::debug!(target: log_target::RENDER, detail = %message, "Vulkan validation message");
-    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // SAFETY: the layer passes a valid callback data struct, whose message
+        // is a NUL-terminated string or null.
+        let message = unsafe {
+            callback_data
+                .as_ref()
+                .and_then(|data| data.message_as_c_str())
+                .map(|message| message.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let is_error = severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::ERROR);
+        if is_error && !user_data.is_null() {
+            // Written to the stream itself: the test harness captures what
+            // `eprintln!` prints, and drops it when the process aborts.
+            let backtrace = std::backtrace::Backtrace::force_capture();
+            let _ = writeln!(std::io::stderr(), "Vulkan validation error: {message}\n{backtrace}");
+            std::process::abort();
+        }
+        if is_error {
+            tracing::error!(target: log_target::RENDER, detail = %message, "Vulkan validation message");
+        } else if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::WARNING) {
+            tracing::warn!(target: log_target::RENDER, detail = %message, "Vulkan validation message");
+        } else if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::INFO) {
+            tracing::info!(target: log_target::RENDER, detail = %message, "Vulkan validation message");
+        } else {
+            tracing::debug!(target: log_target::RENDER, detail = %message, "Vulkan validation message");
+        }
+    }));
     vk::FALSE
 }
 
@@ -1157,9 +1159,7 @@ impl Device {
             timeline_semaphores,
             export_sync_fd: export_sync_fd && device_lookup(c"vkGetSemaphoreFdKHR"),
             import_sync_fd: import_sync_fd && device_lookup(c"vkImportSemaphoreFdKHR"),
-            // The host may not have enabled VK_EXT_queue_family_foreign, and
-            // Vulkan offers no way to ask.
-            foreign_queue_family: false,
+            foreign_queue_family: enabled(ash::ext::queue_family_foreign::NAME),
             external_memory_fd,
             dma_buf,
             android_hardware_buffer,

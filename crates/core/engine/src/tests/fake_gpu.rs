@@ -35,14 +35,13 @@ use mln_gfx::gpu::{
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::util_hash::{HashMap, HashSet};
 
-/// The fake's capabilities: a WebGPU device's, which draws into render
-/// targets with a depth attachment and clears the stencil by drawing.
+/// The fake's capabilities: a WebGPU device's, which clears the stencil by
+/// drawing.
 const CAPS: Caps = Caps {
     buffer_offset_alignment: 256,
     max_texture_size: 8192,
     half_float_render_targets: true,
     clip_depth: ClipDepthRange::ZeroToOne,
-    render_target_depth: Some(TextureFormat::Depth32Float),
     stencil_clear: StencilClearMethod::Draw,
     cpu_rasterizer: false,
     max_line_width: 1.0,

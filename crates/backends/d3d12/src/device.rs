@@ -393,21 +393,23 @@ fn log_messages(device: &ID3D12Device, abort: bool) {
         description: PCSTR,
         abort: *mut c_void,
     ) {
-        // SAFETY: the debug layer passes a string, valid during the call.
-        let text = unsafe { description.to_string() }.unwrap_or_default();
-        let error = matches!(severity, D3D12_MESSAGE_SEVERITY_CORRUPTION | D3D12_MESSAGE_SEVERITY_ERROR);
-        match severity {
-            D3D12_MESSAGE_SEVERITY_CORRUPTION | D3D12_MESSAGE_SEVERITY_ERROR => {
-                tracing::error!(target: log_target::RENDER, detail = %text, "D3D12 debug layer message");
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // SAFETY: the debug layer passes a string, valid during the call.
+            let text = unsafe { description.to_string() }.unwrap_or_default();
+            let error = matches!(severity, D3D12_MESSAGE_SEVERITY_CORRUPTION | D3D12_MESSAGE_SEVERITY_ERROR);
+            match severity {
+                D3D12_MESSAGE_SEVERITY_CORRUPTION | D3D12_MESSAGE_SEVERITY_ERROR => {
+                    tracing::error!(target: log_target::RENDER, detail = %text, "D3D12 debug layer message");
+                }
+                D3D12_MESSAGE_SEVERITY_WARNING => {
+                    tracing::warn!(target: log_target::RENDER, detail = %text, "D3D12 debug layer message");
+                }
+                _ => tracing::info!(target: log_target::RENDER, detail = %text, "D3D12 debug layer message"),
             }
-            D3D12_MESSAGE_SEVERITY_WARNING => {
-                tracing::warn!(target: log_target::RENDER, detail = %text, "D3D12 debug layer message");
+            if error && !abort.is_null() {
+                std::process::abort();
             }
-            _ => tracing::info!(target: log_target::RENDER, detail = %text, "D3D12 debug layer message"),
-        }
-        if error && !abort.is_null() {
-            std::process::abort();
-        }
+        }));
     }
     let context = if abort { std::ptr::NonNull::<c_void>::dangling().as_ptr() } else { std::ptr::null_mut() };
     // SAFETY: the callback takes the arguments the debug layer passes, and

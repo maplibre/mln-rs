@@ -14,7 +14,7 @@ use mln_gfx::Size;
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::gpu::{
     BufferId, BufferUsage, Caps, CompileJob, Gpu, GpuError, PipelineId, PipelineKey, ResourceId, SamplerId, ShaderId,
-    ShaderKey, TextureFormat, TextureId,
+    ShaderKey, TextureId,
 };
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::rendering_stats::RenderingStats;
@@ -155,12 +155,6 @@ impl Context {
         } else {
             kind
         }
-    }
-
-    /// The format of a render target's depth texture, `None` for render
-    /// targets without one, where every depth test passes.
-    pub(crate) fn render_target_depth(&self) -> Option<TextureFormat> {
-        self.caps.render_target_depth
     }
 
     /// Bindings or geometry `id` of the context's `Gpu`, made of `held`,

@@ -72,7 +72,7 @@ past the map's default of 60°, to look across terrain.
 
 ```
 page (main thread, no wasm)
- ├─ map worker:    WebMap: a runtime, its map and a render session on the canvas
+ ├─ map worker:    WebMap: a context, its map and canvas target
  │   └─ shaper module, loaded on demand
  ├─ tile worker 0: TileWorkerHost: parses, lays out and decodes tiles
  ├─ tile worker 1
@@ -87,18 +87,17 @@ page (main thread, no wasm)
   worker as an OffscreenCanvas, and forwards pointer, wheel, keyboard and focus
   events to it. The map worker's gesture recognizer (mln_engine::gestures) turns
   them into camera moves.
-- The map worker drives the map through mln_runtime, as any host does: a
-  `Runtime` and its `Map`, and a `RenderSession` that presents to the canvas.
-  The runtime's and the session's work runs in short tasks as it arrives, and
-  each animation frame demands a frame when the map has something new to draw.
+- The map worker drives the map directly through `mln_engine`: a `Context`, its
+  `Map`, and a canvas render target. Work runs in short tasks as it arrives, and
+  each animation frame renders when the map has something new to draw.
 - Each worker runs its queues and pool tasks in a pump in place of threads, and
   finished fetches, tile replies and tasks are handled as they arrive, and
   retries and revalidations once they're due
-  ([ffi/runtime/src/web](../../ffi/runtime/src/web)).
-- The render session sends work to the tile workers as serialized messages over
-  MessageChannels, which the runtime connects through a control port that the
-  page gives the map worker for each tile worker. Large arrays, such as pixels
-  and vertices, are transferred rather than copied.
+  ([crates/core/engine/src/web/pump.rs](../../crates/core/engine/src/web/pump.rs)).
+- The map sends work to the tile workers as serialized messages over
+  MessageChannels, which the page connects through a control port given to the
+  map worker for each tile worker. Large arrays, such as pixels and vertices,
+  are transferred rather than copied.
 - The style picker's previews are maps like the page's, one per style, in a Web
   Worker of their own (web/preview-worker.ts). The page starts it and its tile
   workers when the picker opens and terminates them when it closes, so the map's

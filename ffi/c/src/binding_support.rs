@@ -110,16 +110,26 @@ impl DartPort {
 
 /// The wake's callback: posts 0.
 unsafe extern "C" fn dart_wake(user_data: *mut c_void) {
-    // SAFETY: the wake's user data, a live `DartPort` until its release.
-    unsafe { &*user_data.cast::<DartPort>() }.notify(0);
+    crate::export::catch_and_log(|| {
+        if user_data.is_null() {
+            return;
+        }
+        // SAFETY: the wake's user data, a live `DartPort` until its release.
+        unsafe { &*user_data.cast::<DartPort>() }.notify(0);
+    });
 }
 
 /// The wake's release: posts 1, then frees the user data.
 unsafe extern "C" fn dart_wake_release(user_data: *mut c_void) {
-    // SAFETY: the wake's user data, which `mln_binding_dart_wake_create`
-    // made with `Box::into_raw` and which the library releases once.
-    let port = unsafe { Box::from_raw(user_data.cast::<DartPort>()) };
-    port.notify(1);
+    crate::export::catch_and_log(|| {
+        if user_data.is_null() {
+            return;
+        }
+        // SAFETY: the wake's user data, which `mln_binding_dart_wake_create`
+        // made with `Box::into_raw` and which the library releases once.
+        let port = unsafe { Box::from_raw(user_data.cast::<DartPort>()) };
+        port.notify(1);
+    });
 }
 
 /// `mln_binding_dart_wake_create()`.

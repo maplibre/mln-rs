@@ -814,8 +814,15 @@ impl OfflineDownload {
                 }
 
                 // On error 404, we skip this request and go further.
-                assert!(self.status.required_resource_count > 0);
-                self.status.required_resource_count -= 1;
+                if self.status.required_resource_count == 0 {
+                    tracing::warn!(
+                        target: crate::log_target::DATABASE,
+                        url = %resource.url,
+                        "offline required resource count underflow on 404"
+                    );
+                } else {
+                    self.status.required_resource_count -= 1;
+                }
                 if resource.kind == Kind::Source
                     && self.required_source_urls.remove(&resource.url)
                     && self.required_source_urls.is_empty()
