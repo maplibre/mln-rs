@@ -62,7 +62,7 @@ fn stub_glyph(glyph_id: GlyphID) -> Glyph {
 struct CjkRasterizer;
 
 impl LocalGlyphRasterizer for CjkRasterizer {
-    fn rasterize_glyph(&self, _font_stack: &FontStack, glyph_id: GlyphID) -> Option<Glyph> {
+    fn rasterize_glyph(&self, _font_stack: &FontStack, glyph_id: GlyphID, _language: Option<&str>) -> Option<Glyph> {
         glyph_id.char().is_some_and(i18n::allows_fixed_width_glyph_generation).then(|| stub_glyph(glyph_id))
     }
 }
@@ -71,7 +71,7 @@ impl LocalGlyphRasterizer for CjkRasterizer {
 struct KatakanaRasterizer;
 
 impl LocalGlyphRasterizer for KatakanaRasterizer {
-    fn rasterize_glyph(&self, _font_stack: &FontStack, glyph_id: GlyphID) -> Option<Glyph> {
+    fn rasterize_glyph(&self, _font_stack: &FontStack, glyph_id: GlyphID, _language: Option<&str>) -> Option<Glyph> {
         (glyph_id.code == 'テ' as u16).then(|| stub_glyph(glyph_id))
     }
 }
@@ -84,7 +84,7 @@ struct EveryRasterizer {
 }
 
 impl LocalGlyphRasterizer for EveryRasterizer {
-    fn rasterize_glyph(&self, _font_stack: &FontStack, glyph_id: GlyphID) -> Option<Glyph> {
+    fn rasterize_glyph(&self, _font_stack: &FontStack, glyph_id: GlyphID, _language: Option<&str>) -> Option<Glyph> {
         let glyph = stub_glyph(glyph_id);
         let metrics =
             GlyphMetrics { advance: self.advance, is_double_resolution: self.double_resolution, ..glyph.metrics };
@@ -619,7 +619,7 @@ fn a_response_to_an_evicted_range_is_dropped() {
 fn local_cjk_glyphs_are_drawn_as_sdfs_without_a_request() {
     for (double_resolution, radius) in [(false, 8.0), (true, 16.0)] {
         let rasterizer = EveryRasterizer { advance: 24, double_resolution };
-        let raster = rasterizer.rasterize_glyph(&test_stack(), gid('中')).unwrap();
+        let raster = rasterizer.rasterize_glyph(&test_stack(), gid('中'), None).unwrap();
         let fixture = Fixture::new(local(rasterizer), ResponseType::Asynchronous);
         fixture.respond(|resource| panic!("requested {}", resource.url));
         fixture.glyphs().set_url(GLYPHS);
@@ -1347,11 +1347,21 @@ fn local_rasterization_defers_while_waiting_and_batches_when_ready() {
         batches: Mutex<Vec<Vec<GlyphID>>>,
     }
     impl LocalGlyphRasterizer for BatchRecorder {
-        fn rasterize_glyph(&self, _font_stack: &FontStack, glyph_id: GlyphID) -> Option<Glyph> {
+        fn rasterize_glyph(
+            &self,
+            _font_stack: &FontStack,
+            glyph_id: GlyphID,
+            _language: Option<&str>,
+        ) -> Option<Glyph> {
             self.batches.lock().push(vec![glyph_id]);
             Some(stub_glyph(glyph_id))
         }
-        fn rasterize_glyphs(&self, _font_stack: &FontStack, glyph_ids: &[GlyphID]) -> Vec<Option<Glyph>> {
+        fn rasterize_glyphs(
+            &self,
+            _font_stack: &FontStack,
+            glyph_ids: &[GlyphID],
+            _language: Option<&str>,
+        ) -> Vec<Option<Glyph>> {
             self.batches.lock().push(glyph_ids.to_vec());
             glyph_ids.iter().map(|&id| Some(stub_glyph(id))).collect()
         }
@@ -1445,7 +1455,12 @@ fn failed_fallback_face_and_missing_local_glyph_falls_back_to_pbf() {
         calls: AtomicUsize,
     }
     impl LocalGlyphRasterizer for EmptyRasterizer {
-        fn rasterize_glyph(&self, _font_stack: &FontStack, _glyph_id: GlyphID) -> Option<Glyph> {
+        fn rasterize_glyph(
+            &self,
+            _font_stack: &FontStack,
+            _glyph_id: GlyphID,
+            _language: Option<&str>,
+        ) -> Option<Glyph> {
             self.calls.fetch_add(1, Ordering::Relaxed);
             None
         }
@@ -1568,4 +1583,99 @@ fn replacing_font_faces_reloads_shapers_for_retained_stacks() {
         second.shaping[&test_stack()][&(font_face(), TextOrientation::Horizontal)][&FACE_TEXT.to_vec()].glyphs,
         []
     );
+}
+
+/// Varies each glyph's advance by language so tests can distinguish glyphs
+/// rasterized under different tags.
+struct LanguageRasterizer;
+
+impl LanguageRasterizer {
+    fn advance_for(language: Option<&str>) -> u32 {
+        match language {
+            None => 24,
+            Some("ja") => 25,
+            Some("zh-Hant") => 26,
+            Some(_) => 27,
+        }
+    }
+}
+
+impl LocalGlyphRasterizer for LanguageRasterizer {
+    fn rasterize_glyph(&self, _font_stack: &FontStack, glyph_id: GlyphID, language: Option<&str>) -> Option<Glyph> {
+        let mut glyph = stub_glyph(glyph_id);
+        glyph.metrics.advance = Self::advance_for(language);
+        Some(glyph)
+    }
+}
+
+/// Changing the store's language invalidates locally rasterized glyphs so they
+/// re-rasterize under the new language, while keeping loaded PBF glyphs intact.
+#[test]
+fn changing_language_re_rasterizes_local_glyphs_and_preserves_pbf_glyphs() {
+    let local_glyphs = LocalGlyphs { ideographs: true, chooser: None, rasterizer: Some(Arc::new(LanguageRasterizer)) };
+    let fixture = Fixture::new(local_glyphs, ResponseType::Asynchronous);
+    fixture.respond(serve(GLYPHS));
+    fixture.glyphs().set_url(GLYPHS);
+
+    let initial = fixture.answered(dependencies(&['a', '中']));
+    let pbf_a = glyph(&initial, 'a').expect("PBF 'a'");
+    let local_cjk = glyph(&initial, '中').expect("local '中'");
+    assert_eq!(local_cjk.metrics.advance, 24);
+    assert_eq!(fixture.requests(), 1);
+
+    // Setting the same language keeps cached local glyphs.
+    fixture.glyphs().set_language(None);
+    let same = fixture.answered(dependencies(&['a', '中']));
+    assert!(Arc::ptr_eq(&local_cjk, &glyph(&same, '中').expect("cached local '中'")));
+
+    // Changing language re-rasterizes local glyphs without re-fetching PBFs.
+    for (language, expected_advance) in [(Some("ja"), 25), (Some("zh-Hant"), 26), (None, 24)] {
+        fixture.glyphs().set_language(language);
+        let answer = fixture.answered(dependencies(&['a', '中']));
+        assert!(Arc::ptr_eq(&pbf_a, &glyph(&answer, 'a').expect("PBF 'a' preserved")));
+        assert_eq!(glyph(&answer, '中').expect("re-rasterized '中'").metrics.advance, expected_advance);
+        assert_eq!(fixture.requests(), 1, "PBF range must not be re-requested");
+    }
+}
+
+/// Changing the store's language keeps cached fallback-face glyphs while
+/// retrying glyphs the rasterizer previously lacked.
+#[test]
+fn changing_language_preserves_fallback_face_glyphs_and_retries_missing_local_glyphs() {
+    struct JapaneseOnlyKatakana {
+        calls: Mutex<Vec<(GlyphID, Option<String>)>>,
+    }
+    impl LocalGlyphRasterizer for JapaneseOnlyKatakana {
+        fn rasterize_glyph(&self, _font_stack: &FontStack, glyph_id: GlyphID, language: Option<&str>) -> Option<Glyph> {
+            self.calls.lock().push((glyph_id, language.map(str::to_owned)));
+            (glyph_id.code == 'テ' as u16 && language == Some("ja")).then(|| {
+                let mut glyph = stub_glyph(glyph_id);
+                glyph.metrics.advance = 25;
+                glyph
+            })
+        }
+    }
+
+    let rasterizer = Arc::new(JapaneseOnlyKatakana { calls: Mutex::default() });
+    let local_glyphs = LocalGlyphs {
+        ideographs: true,
+        chooser: None,
+        rasterizer: Some(Arc::<JapaneseOnlyKatakana>::clone(&rasterizer)),
+    };
+    let fixture =
+        Fixture::with_all(local_glyphs, ResponseType::Synchronous, Arc::default(), Arc::new(LetterEngine::default()));
+    let face = FontFace { font: font_face(), ..FontFace::new("", "app://face.ttf", vec![(0x4E2D, 0x4E2D)]) }
+        .with_data(FontData::from(b"font".to_vec()));
+    fixture.glyphs().set_font_faces(Some(Arc::new(vec![face])));
+    fixture.glyphs().set_url("");
+
+    let first = fixture.answered(dependencies(&['中', 'テ']));
+    let face_glyph = glyph(&first, '中').expect("fallback face '中'");
+    assert!(glyph(&first, 'テ').is_none());
+
+    fixture.glyphs().set_language(Some("ja"));
+    let second = fixture.answered(dependencies(&['中', 'テ']));
+    assert!(Arc::ptr_eq(&face_glyph, &glyph(&second, '中').expect("fallback face '中' preserved")));
+    assert_eq!(glyph(&second, 'テ').expect("rasterized 'テ' under ja").metrics.advance, 25);
+    assert_eq!(*rasterizer.calls.lock(), vec![(gid('テ'), None), (gid('テ'), Some("ja".to_owned()))]);
 }
