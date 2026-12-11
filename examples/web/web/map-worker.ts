@@ -551,6 +551,7 @@ async function run({
   let reported = 0;
   let attribution = "";
   let styleName = "";
+  let projectionOverridable: boolean | null = null;
   let styleSeq = 0;
   // Whether the page shows its debug overlay.
   let debug = false;
@@ -598,6 +599,11 @@ async function run({
       if (name !== styleName) {
         styleName = name;
         post({ type: "styleName", seq: styleSeq, name });
+      }
+      const overridable = map.projection_overridable();
+      if (overridable !== projectionOverridable) {
+        projectionOverridable = overridable;
+        post({ type: "projectionOverridable", seq: styleSeq, overridable });
       }
     }
     if (debug) {
@@ -768,6 +774,7 @@ async function run({
           // when the new style's are the same.
           attribution = "";
           styleName = "";
+          projectionOverridable = null;
           report(true);
           break;
         case "jumpTo":

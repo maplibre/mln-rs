@@ -82,6 +82,9 @@ pub(crate) struct Shown<'a> {
     /// The loaded style's own name, for a custom URL or showcase style.
     pub style_name: &'a str,
     pub projection: ProjectionOverride,
+    /// Whether the style can be drawn in another projection: its own puts
+    /// its features on the Earth.
+    pub projection_overridable: bool,
     pub camera: LiveCamera,
     pub north_direction: mln_engine::camera::NorthDirection,
     /// The sources' attributions, as HTML.
@@ -823,16 +826,23 @@ impl Controls {
         palette.shell_frame().inner_margin(Margin::same(4)).show(ui, |ui| {
             ui.set_width(TOOL_BTN);
             ui.spacing_mut().item_spacing.y = 2.0;
-            for (override_kind, tip, icon) in [
-                (ProjectionOverride::Flat, "Flat map", ProjIcon::Flat),
-                (ProjectionOverride::Globe, "Globe", ProjIcon::Globe),
-            ] {
-                let selected = shown.projection == override_kind;
-                if projection_button(ui, icon, selected, palette).on_hover_text(tip).clicked() {
-                    let next = if selected { ProjectionOverride::Style } else { override_kind };
-                    actions.push(Action::SetProjection(next));
+            // A style whose own projection puts its features nowhere on the
+            // Earth, such as a floor plan's, draws only in its own.
+            ui.add_enabled_ui(shown.projection_overridable, |ui| {
+                for (override_kind, tip, icon) in [
+                    (ProjectionOverride::Flat, "Flat map", ProjIcon::Flat),
+                    (ProjectionOverride::Globe, "Globe", ProjIcon::Globe),
+                ] {
+                    let selected = shown.projection_overridable && shown.projection == override_kind;
+                    let button = projection_button(ui, icon, selected, palette)
+                        .on_hover_text(tip)
+                        .on_disabled_hover_text("This style's projection isn't of the Earth");
+                    if button.clicked() {
+                        let next = if selected { ProjectionOverride::Style } else { override_kind };
+                        actions.push(Action::SetProjection(next));
+                    }
                 }
-            }
+            });
         });
 
         // Tools, Camera and Level of detail buttons (an accent dot when any of
@@ -1217,6 +1227,7 @@ mod tests {
             dark: false,
             style_name: "Liberty",
             projection: ProjectionOverride::Style,
+            projection_overridable: true,
             camera: LiveCamera::default(),
             north_direction: mln_engine::camera::NorthDirection::Angle(0.0),
             attributions: &attributions,

@@ -36,7 +36,7 @@ use mln_example_common::lab::{
     BearingLimitPreset, ControlValue, Lab, LabEffect, LiveCamera, PitchLimitPreset, QueryHit, TapEvent,
     gesture_options_for_follow,
 };
-use mln_example_common::style::{Terrain, add_terrain, set_projection};
+use mln_example_common::style::{Terrain, add_terrain, set_projection, style_projection_is_geographic};
 use mln_example_common::{IS_OPEN_NOW_EXPRESSION, PluginHandles};
 use mln_style::error::{Error, ErrorKind};
 use mln_style::geo::{LatLng, WrapMode};
@@ -301,6 +301,14 @@ impl WebMap {
         if let Err(error) = set_projection(self.gestures.camera_mut(), self.projection.as_deref()) {
             log_refused(&error);
         }
+    }
+
+    /// Whether `set_projection` can draw the loaded style in another
+    /// projection: its own projection puts its features on the Earth
+    /// ([`style_projection_is_geographic`]).
+    #[must_use]
+    pub fn projection_overridable(&self) -> bool {
+        style_projection_is_geographic(self.gestures.camera())
     }
 
     /// Moves the camera.
