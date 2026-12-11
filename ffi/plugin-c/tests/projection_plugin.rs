@@ -3,13 +3,10 @@
 //! lifecycle/drop, panic isolation, and `SourcePlugin` tile-fetch projection
 //! metadata (`TileFetchInfo.projection_name` and `tile_bounds`).
 
-mod common;
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use approx::assert_relative_eq;
-use common::RegistryBuilder;
 use mln_plugin::{
     CrsBounds, CrsPoint, GeometrySourceOptions, LatLng, ProjectionDesc, ProjectionPlugin, SourceKindOptions,
     SourcePlugin, SourceTypeOptions, Status, TileFetchInfo, TileMatrixSet, TileRequest, TileResponse, TileTimes,
@@ -18,6 +15,8 @@ use mln_projections::{EPSG_3413_NAME, EPSG_4326_NAME, Epsg3413Plugin, Epsg4326Pl
 use mln_style::crs::CrsLatLng;
 use mln_style::geo::LatLng as StyleLatLng;
 use parking_lot::Mutex;
+
+use crate::common::RegistryBuilder;
 
 struct TrackedIdentity {
     dropped: Arc<AtomicBool>,
@@ -173,7 +172,7 @@ fn source_plugin_receives_registered_projection_name_and_tile_bounds() {
     builder.register_source(RecordingSource { fetches: Arc::clone(&fetches) }).expect("source");
     let registry = builder.build().expect("build");
 
-    let host = common::CMapHost::new(&registry, 256, 256);
+    let host = crate::common::CMapHost::new(&registry, 256, 256);
     let style = r#"{
         "version": 8,
         "center": [0, 0],

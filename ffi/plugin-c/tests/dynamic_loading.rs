@@ -5,17 +5,16 @@
 //!   symbols), exercises its layer, expressions, projection, and JSON `config`
 //!   propagation, and checks missing-path / missing-symbol error statuses.
 
-mod common;
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use approx::assert_relative_eq;
-use common::{CMapHost, RegistryBuilder};
 use mln_plugin::Status;
 use mln_style::conversion::Convertible;
 use mln_style::expression::{EvaluationContext, ParsingContext, Value};
 use mln_style::geo::LatLng as StyleLatLng;
+
+use crate::common::{CMapHost, RegistryBuilder};
 
 fn dynamic_lib_filename(name: &str) -> String {
     if cfg!(target_os = "macos") {

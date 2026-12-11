@@ -2,11 +2,9 @@
 //! (`mln_plugin_c`), running `crates/plugins/image-process/render-tests/manifest.json`
 //! through `mln_image_process::register`.
 
-mod common;
-
 use std::path::Path;
 
-use common::RegistryBuilder;
+use crate::common::RegistryBuilder;
 
 #[test]
 #[cfg_attr(

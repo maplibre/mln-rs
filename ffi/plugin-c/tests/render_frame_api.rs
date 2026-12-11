@@ -7,18 +7,16 @@
 //! - `PrepareCx::tile_resources_mut` errors for a tile id the host rejects
 //! - `mln_plugin_c::clock_now_ns()`
 
-#![expect(clippy::disallowed_types, reason = "test probe in mln-rs-plugin-c without parking_lot dev-dependency")]
+use std::sync::Arc;
 
-mod common;
-
-use std::sync::{Arc, Mutex};
-
-use common::{CMapHost, RegistryBuilder};
 use mln_plugin::{
     DrawRange, Draws, EvaluateCx, EvaluatedLayer, Evaluation, FeatureId, LayerDesc, LayerInput, LayerInstance,
     LayerPlugin, PrepareCx, RenderPasses, Result, StyleImageInfo, TILE_EXTENT, TerrainMode, TileBuildCx,
     TileGeometryBuilder, TileId, TileOrder,
 };
+use parking_lot::Mutex;
+
+use crate::common::{CMapHost, RegistryBuilder};
 
 #[derive(Default)]
 struct Probe {
@@ -78,7 +76,7 @@ impl LayerPlugin for Phase2Plugin {
             out.add_indexes(&idx)?;
             out.add_draw_range(DrawRange::indexes(idx.len() as u32))?;
         }
-        let mut p = self.probe.lock().unwrap();
+        let mut p = self.probe.lock();
         p.build_count += 1;
         p.feature_ids = ids;
         Ok(())
@@ -105,7 +103,7 @@ impl LayerInstance for Phase2Instance {
         let invalid_tile = TileId { overscaled_z: 0, wrap: 0, canonical_z: 1, canonical_x: 0, canonical_y: 0 };
         let invalid_tile_lookup_failed = cx.tile_resources_mut(invalid_tile).is_err();
 
-        let mut p = self.probe.lock().unwrap();
+        let mut p = self.probe.lock();
         p.seen_versions.push(version);
         if info.is_some() {
             p.seen_info = info;
@@ -189,7 +187,7 @@ fn phase2_c_plugin_abi_surface() {
     host.render_still();
 
     let (v1, builds_v1) = {
-        let p = probe.lock().unwrap();
+        let p = probe.lock();
         assert_eq!(
             p.feature_ids,
             vec![Some(FeatureId::U64(42)), Some(FeatureId::I64(-7)), Some(FeatureId::String("alpha".to_owned())), None,],
@@ -211,7 +209,7 @@ fn phase2_c_plugin_abi_surface() {
     host.set_style_image("anim-icon", 1, 1, &pixels_v2, 1.0, false);
     host.render_still();
 
-    let p = probe.lock().unwrap();
+    let p = probe.lock();
     let v2 = *p.seen_versions.last().expect("prepare after update");
     assert!(v2 > v1, "style_image_version must increment on image update ({v1} -> {v2})");
     assert!(p.build_count > builds_v1, "changing depended-on image dimensions must trigger relayout");

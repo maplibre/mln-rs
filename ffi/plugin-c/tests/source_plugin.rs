@@ -2,19 +2,18 @@
 //! map invalidation, and `mln_delivery_queue` built purely on the C Plugin ABI
 //! (`mln_plugin` and `libmaplibre_native_c`).
 
-mod common;
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::{self, ThreadId};
 
-use common::{CDeliveryQueue, CMapHost, RegistryBuilder};
 use mln_plugin::{
     CanonicalTileId, LatLng, LatLngBounds, SourcePlugin, SourceTypeOptions, Status, TileCancelInfo, TileFetchInfo,
     TileRequest, TileResponse, TileTimes,
 };
 use mln_plugin_c::abi::raw::STATUS_NATIVE_ERROR as MLN_STATUS_NATIVE_ERROR;
+
+use crate::common::{CDeliveryQueue, CMapHost, RegistryBuilder};
 
 const FULL_TILE_GEOJSON_TEMPLATE: &str = r#"{
   "type": "FeatureCollection",

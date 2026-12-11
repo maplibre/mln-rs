@@ -1816,5 +1816,5 @@ fn angle(a: DVec2, b: DVec2) -> f64 {
 }
 
 #[cfg(test)]
-#[path = "recognizer_test.rs"]
+#[path = "recognizer_test/mod.rs"]
 mod recognizer_test;
