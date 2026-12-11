@@ -610,16 +610,16 @@ impl View {
 
     /// The pitch and roll of the same camera with a pitch of at least 0: a
     /// negative pitch is its opposite rolled half a turn, which puts the far
-    /// side of the map up the view, where the horizon and far plane expect it.
-    fn upright_pitch_and_roll(&self) -> (f64, f64) {
+    /// side of the map, its horizon and its far plane, up the view.
+    pub(crate) fn upright_pitch_and_roll(&self) -> (f64, f64) {
         let ViewParams { pitch, roll, .. } = self.params;
         if pitch < 0.0 { (-pitch, mln_style::math::wrap(roll + PI, -PI, PI)) } else { (pitch, roll) }
     }
 
-    /// The same camera with a pitch of at least 0, which flat-map math that
-    /// takes the far side of the map to be up the view, and the renderer,
-    /// work on: a negative pitch becomes its opposite, with the map turned
-    /// and the view rolled half a turn. Both show the same.
+    /// The same camera with a pitch of at least 0, for flat-map math that
+    /// takes the far side of the map to be up the view: a negative pitch
+    /// becomes its opposite, with the map turned and the view rolled half a
+    /// turn. Both show the same, though their bearings differ.
     #[must_use]
     pub(crate) fn upright(&self) -> Cow<'_, View> {
         if self.params.pitch >= 0.0 {

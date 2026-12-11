@@ -765,7 +765,7 @@ mod globe {
         );
         let min_cos_incidence = mln_style::math::deg2rad(MAX_MERCATOR_HORIZON_ANGLE_DEGREES).cos();
         let culling_elevation = elevation_for_tile_culling(
-            transform.pitch() * 180.0 / PI,
+            transform.upright_pitch_and_roll().0 * 180.0 / PI,
             fov_degrees,
             center_altitude,
             state.max_content_elevation,
@@ -1002,7 +1002,7 @@ fn mercator_tile_cover(
     // so a building near the camera is kept while its roof is on screen.
     let min_content = transform.params().min_content_elevation.min(0.0);
     let culling_elevation = elevation_for_tile_culling(
-        transform.pitch().to_degrees(),
+        transform.upright_pitch_and_roll().0.to_degrees(),
         transform.fov().to_degrees(),
         transform.center_altitude(),
         state.max_content_elevation,

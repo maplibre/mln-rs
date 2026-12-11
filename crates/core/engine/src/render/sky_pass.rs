@@ -128,7 +128,8 @@ impl SkyPass {
             fullscreen_draw(context, shader, "pos", depth)
         });
         let horizon_distance = state.mercator_horizon() * f64::from(pixel_ratio);
-        let roll = state.roll();
+        // The horizon is toward the far side of the map.
+        let (_, roll) = state.upright_pitch_and_roll();
         let normal = [(-roll.sin()) as f32, roll.cos() as f32];
         let horizon = [
             (f64::from(viewport_size.width) * 0.5 + f64::from(normal[0]) * horizon_distance) as f32,
