@@ -21,9 +21,9 @@ import type {
   Bindings,
   CheckBindings,
   FromTileWorker,
-  StartTileWorker,
   TileWorkerConnect,
   TileWorkerReport,
+  ToTileWorker,
 } from "./protocol.ts";
 
 /** Runs tile workers in this Web Worker, on a build of the module. */
@@ -35,7 +35,7 @@ export function serve({
 }: Bindings<"mlnWebServeTileWorker" | "mlnWebSetOpeningHoursClock"> &
   CheckBindings) {
   let control: MessagePort | null = null;
-  const ports: MessagePort[] = [];
+  const ports = new Set<MessagePort>();
   // Once the instance panicked, the panic's message.
   let dead: string | null = null;
 
@@ -48,6 +48,7 @@ export function serve({
     dead = self.mlnPanic ?? String(error);
     report({ fatal: dead });
     for (const port of ports) tell(port, dead);
+    ports.clear();
   }
 
   function call(f: () => void) {
@@ -70,7 +71,14 @@ export function serve({
       tell(port, dead);
       return;
     }
-    ports.push(port);
+    ports.add(port);
+    const onPortMessage = (event: MessageEvent<unknown>) => {
+      if (event.data === null) {
+        ports.delete(port);
+        port.removeEventListener("message", onPortMessage);
+      }
+    };
+    port.addEventListener("message", onPortMessage);
     const post = port.postMessage.bind(port);
     port.postMessage = ((message: unknown, transfer: Transferable[]) => {
       if (Array.isArray(message)) report({ replies: message.length });
@@ -79,7 +87,12 @@ export function serve({
     call(() => mlnWebServeTileWorker(port, dataCacheBytes));
   }
 
-  onmessage = async ({ data }: MessageEvent<StartTileWorker>) => {
+  onmessage = async ({ data }: MessageEvent<ToTileWorker>) => {
+    if ("type" in data) {
+      data.ping.postMessage(null);
+      data.ping.close();
+      return;
+    }
     control = data.control;
     await init({ module_or_path: data.module });
     if (data.panic) {
@@ -94,7 +107,10 @@ export function serve({
     // The control port keeps the connections that arrive before the
     // instance starts.
     data.control.onmessage = ({ data }: MessageEvent<TileWorkerConnect>) => {
-      if ("type" in data) {
+      if ("ping" in data) {
+        data.ping.postMessage(null);
+        data.ping.close();
+      } else if ("type" in data) {
         call(() => mlnWebSetOpeningHoursClock(data.unixSeconds));
         report({ clockAck: data.seq });
       } else {

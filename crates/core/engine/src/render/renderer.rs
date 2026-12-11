@@ -514,6 +514,8 @@ impl Renderer {
     pub fn lose_context(&mut self) {
         self.compiles.cancel_queued();
         self.orchestrator.leave_layers();
+        #[cfg(target_family = "wasm")]
+        self.orchestrator.release_tile_workers();
         self.encoder.context.after_gpu().lose();
     }
 

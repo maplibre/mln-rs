@@ -91,7 +91,11 @@ const webgl2 = self.name === "webgl2";
 // wait for it.
 const bindings: Promise<
   Bindings<
-    "WebMap" | "set_preloads" | "mlnWebStopPump" | "mlnWebConfigureTileWorkers"
+    | "WebMap"
+    | "set_preloads"
+    | "mlnWebStopPump"
+    | "mlnWebConfigureTileWorkers"
+    | "mlnWebEnsureTileWorkers"
   > &
     CheckBindings
 > = webgl2 ? import("./pkg/webgl/mln_web.js") : import("./pkg/mln_web.js");
@@ -108,7 +112,11 @@ const REPORT_MS = 250;
 let start: Promise<Handle | undefined> | null = null;
 const early: ToMap[] = []; // messages before the map exists
 onmessage = ({ data }: MessageEvent<ToMap>) => {
-  if (data.type === "preload") preloadStyle(data.style, data.ratio, data.zoom);
+  if (data.type === "ping") {
+    data.ping.postMessage(null);
+    data.ping.close();
+  } else if (data.type === "preload")
+    preloadStyle(data.style, data.ratio, data.zoom);
   else if (data.type === "fetches")
     post({ type: "fetches", fetches: Object.fromEntries(fetches) });
   else if (data.type === "start")
@@ -365,6 +373,7 @@ async function run({
     panic_for_check,
     mlnWebStopPump,
     mlnWebConfigureTileWorkers,
+    mlnWebEnsureTileWorkers,
   } = await bindings;
   const exports = (await init({ module_or_path: module })) as {
     memory?: WebAssembly.Memory;
@@ -377,15 +386,15 @@ async function run({
   // acknowledgements, and their panics.
   let replies = 0;
   let clockSeq = 0;
-  let pendingClockAcks = 0;
+  const pendingClockAcks = new Set<number>();
+  let lastClockUnixSeconds: number | null = null;
   let clockMap: WebMap | undefined;
-  tileWorkers.forEach((control, i) => {
+  const attachControl = (control: MessagePort, i: number) => {
     control.onmessage = ({ data }: MessageEvent<TileWorkerReport>) => {
       if ("fatal" in data) fatal(`tile worker ${i}`, data.fatal);
       else if ("clockAck" in data) {
-        if (data.clockAck === clockSeq && pendingClockAcks > 0) {
-          pendingClockAcks--;
-          if (pendingClockAcks === 0) {
+        if (data.clockAck === clockSeq && pendingClockAcks.delete(i)) {
+          if (pendingClockAcks.size === 0) {
             guard(() => clockMap?.lab_clock_synced());
             requestFrame();
           }
@@ -394,9 +403,9 @@ async function run({
         replies += data.replies;
       }
     };
-  });
-  let spawned = 0;
-  mlnWebConfigureTileWorkers(tileWorkers.length, () => tileWorkers[spawned++]);
+  };
+  tileWorkers.forEach((control, i) => attachControl(control, i));
+  mlnWebConfigureTileWorkers(tileWorkers.length, (i: number) => tileWorkers[i]);
 
   // The map's work (finished fetches, worker replies, queued tasks, its
   // frames) runs as soon as the map asks for it, in a task of its own
@@ -466,17 +475,19 @@ async function run({
       for (const effect of effects) {
         if (effect.type === "syncClock") {
           clockSeq++;
+          lastClockUnixSeconds = effect.unix_seconds;
           if (tileWorkers.length === 0) {
             map.lab_clock_synced();
           } else {
-            pendingClockAcks = tileWorkers.length;
-            for (const control of tileWorkers) {
+            pendingClockAcks.clear();
+            tileWorkers.forEach((control, i) => {
+              pendingClockAcks.add(i);
               control.postMessage({
                 type: "syncClock",
                 unixSeconds: effect.unix_seconds,
                 seq: clockSeq,
               });
-            }
+            });
           }
         } else if (effect.type === "fetchJson") {
           const { request_id, url } = effect;
@@ -853,6 +864,27 @@ async function run({
           map.lab_clear_popup();
           syncLab();
           break;
+        case "replaceTileWorker": {
+          const prev = tileWorkers[data.index];
+          if (prev) {
+            prev.onmessage = null;
+            prev.close();
+          }
+          tileWorkers[data.index] = data.control;
+          attachControl(data.control, data.index);
+          if (lastClockUnixSeconds !== null) {
+            data.control.postMessage({
+              type: "syncClock",
+              unixSeconds: lastClockUnixSeconds,
+              seq: clockSeq,
+            });
+          }
+          break;
+        }
+        case "ensureTileWorkers":
+          void mlnWebEnsureTileWorkers();
+          break;
+        case "ping":
         case "preload":
         case "start":
         case "fetches":

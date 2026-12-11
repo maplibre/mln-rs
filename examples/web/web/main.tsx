@@ -50,7 +50,7 @@ import {
   parseUrl,
 } from "./url-state.ts";
 import { wheelDelta } from "./wheel.ts";
-import { startTileWorker, tileWorker } from "./workers.ts";
+import { startTileWorker, tileWorker, watchWorkers } from "./workers.ts";
 
 declare global {
   interface Window {
@@ -207,8 +207,11 @@ const capDrapeMemory = parsedUrl.view.capDrapeMemory;
 const fixedLimits =
   new URLSearchParams(location.search).get("fixedLimits") === "true";
 
+let compiledModule: WebAssembly.Module | null = null;
+
 compiling.then(
   (module) => {
+    compiledModule = module;
     const controls = tileWorkers.map((worker, i) =>
       startTileWorker(
         worker,
@@ -937,6 +940,33 @@ if (parsedUrl.ratio === null) {
   };
   watchRatio(ratio);
 }
+
+const WORKER_LOST_KEY = "mln-lost-worker";
+const WORKER_LOST_AGAIN_MS = 10_000;
+watchWorkers({
+  backend,
+  owner: map,
+  tileWorkers,
+  getModule: () => compiledModule,
+  isActive: () => fatal === null,
+  onOwnerLost: () => {
+    urlState.flush();
+    try {
+      const last = Number(sessionStorage.getItem(WORKER_LOST_KEY));
+      if (Date.now() - last >= WORKER_LOST_AGAIN_MS) {
+        sessionStorage.setItem(WORKER_LOST_KEY, String(Date.now()));
+        location.reload();
+        return;
+      }
+    } catch {
+      // ignore storage failures
+    }
+    stop("the map worker stopped responding");
+  },
+  onTileWorkerReplaced: (index, control) =>
+    toMap({ type: "replaceTileWorker", index, control }, [control]),
+  onTileWorkersChanged: () => toMap({ type: "ensureTileWorkers" }),
+});
 
 window.addEventListener("hashchange", () => {
   if (urlState.isOwnHash(location.hash)) return;
