@@ -13,7 +13,7 @@ use mln_style::geo::{LatLng, WrapMode};
 use mln_style::geometry::Point;
 
 use super::{Transform, flip_y};
-use crate::camera::view::{UprightAngles, max_mercator_horizon_angle};
+use crate::camera::view::max_mercator_horizon_angle;
 use crate::camera::{VerticalPerspectiveProjection, View};
 use crate::geo::ScreenCoordinate;
 
@@ -95,14 +95,10 @@ pub(crate) fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
 }
 
 /// Unrolled camera screen frame about the padded view center for flat-map
-/// horizon math (`u` right along the horizon, `v` up toward the horizon),
-/// from the view's upright pitch and roll, so the horizon is up `v` whichever
-/// way the camera leans.
+/// horizon math (`u` right along the horizon, `v` up toward the horizon), of
+/// an upright view ([`View::upright`]).
 struct FlatCameraFrame {
     center: ScreenCoordinate,
-    /// The map's rotation that turns the frame's ground basis.
-    angle: f64,
-    pitch: f64,
     d: f64,
     sin_psi: f64,
     cos_psi: f64,
@@ -115,10 +111,9 @@ impl FlatCameraFrame {
         let size = view.size();
         let center = view.padding().center_in(size);
         let d = 0.5 * f64::from(size.height) / (view.perspective_fov() / 2.0).tan();
-        let UprightAngles { angle, pitch, roll } = view.upright_angles();
-        let (sin_psi, cos_psi) = (roll - view.north_orientation_angle()).sin_cos();
-        let (sin_p, cos_p) = pitch.sin_cos();
-        Self { center, angle, pitch, d, sin_psi, cos_psi, sin_p, cos_p }
+        let (sin_psi, cos_psi) = (view.roll() - view.north_orientation_angle()).sin_cos();
+        let (sin_p, cos_p) = view.pitch().sin_cos();
+        Self { center, d, sin_psi, cos_psi, sin_p, cos_p }
     }
 
     fn to_unrolled(&self, p: &ScreenCoordinate) -> (f64, f64) {
@@ -218,7 +213,8 @@ impl Transform {
         to: &ScreenCoordinate,
         height: f64,
     ) -> Result<LatLng, Error> {
-        let view = self.view();
+        let upright = self.view().upright();
+        let view = &*upright;
         let size = view.size();
         if !from.x.is_finite()
             || !from.y.is_finite()
@@ -298,7 +294,7 @@ impl Transform {
 
         // Shift the center by `-(dx_ground, dy_ground)` in the camera's ground
         // basis (world pixels: x east, y south).
-        let (sin_a, cos_a) = frame.angle.sin_cos();
+        let (sin_a, cos_a) = view.angle().sin_cos();
         let world_dx = -dx_ground * cos_a + dy_ground * sin_a;
         let world_dy = dx_ground * sin_a + dy_ground * cos_a;
 
@@ -323,7 +319,8 @@ impl Transform {
         anchor: &ScreenCoordinate,
         height: f64,
     ) -> Option<(ScreenCoordinate, f64)> {
-        let view = self.view();
+        let upright = self.view().upright();
+        let view = &*upright;
         let size = view.size();
         let anchor_yup = flip_y(view, anchor);
         if !anchor.x.is_finite()
@@ -351,7 +348,7 @@ impl Transform {
         // forward component (`tilde_y <= r_far`) before the exact/saturated
         // split so crossing `r_exact` stays continuous even past 88.2° pitch,
         // without restricting foreground (`v <= 0`) anchors.
-        let max_v = frame.d * (max_mercator_horizon_angle() - frame.pitch).tan() * 0.95;
+        let max_v = frame.d * (max_mercator_horizon_angle() - view.pitch()).tan() * 0.95;
         let (r_exact, r_max) = if v > 0.0 {
             if max_v <= 0.0 {
                 return None;
@@ -441,7 +438,8 @@ impl Transform {
         changes_bearing: bool,
         changes_pitch: bool,
     ) -> Option<ScreenCoordinate> {
-        let view = self.view();
+        let upright = self.view().upright();
+        let view = &*upright;
         let size = view.size();
         let anchor_yup = flip_y(view, anchor);
         if !anchor.x.is_finite()

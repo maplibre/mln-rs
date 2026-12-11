@@ -1,6 +1,7 @@
 //! One view of a map: what its camera sees, with the matrices that draw it
 //! and convert between the screen and the map.
 
+use std::borrow::Cow;
 use std::f64::consts::PI;
 
 use glam::dcamera::rh::proj::opengl::perspective;
@@ -136,16 +137,6 @@ impl ViewParams {
             min_content_elevation: 0.0,
         }
     }
-}
-
-/// A camera's angles in radians, with a pitch of at least 0
-/// ([`View::upright_angles`]).
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct UprightAngles {
-    /// The map's rotation, counterclockwise: the negated bearing.
-    pub(crate) angle: f64,
-    pub(crate) pitch: f64,
-    pub(crate) roll: f64,
 }
 
 /// The matrices of a view, zero while its size is empty or its projection
@@ -617,28 +608,26 @@ impl View {
         self.params.pitch
     }
 
-    /// The angles of the same camera with a pitch of at least 0: a negative
-    /// pitch is its opposite, with the map turned and the view rolled half a
-    /// turn. The horizon and the far plane follow these, as the far side of
-    /// the map is up the view they roll.
-    pub(crate) fn upright_angles(&self) -> UprightAngles {
-        let ViewParams { angle, pitch, roll, .. } = self.params;
-        if pitch >= 0.0 {
-            return UprightAngles { angle, pitch, roll };
-        }
-        let turn = |a: f64| mln_style::math::wrap(a + PI, -PI, PI);
-        UprightAngles { angle: turn(angle), pitch: -pitch, roll: turn(roll) }
+    /// The pitch and roll of the same camera with a pitch of at least 0: a
+    /// negative pitch is its opposite rolled half a turn, which puts the far
+    /// side of the map up the view, where the horizon and far plane expect it.
+    fn upright_pitch_and_roll(&self) -> (f64, f64) {
+        let ViewParams { pitch, roll, .. } = self.params;
+        if pitch < 0.0 { (-pitch, mln_style::math::wrap(roll + PI, -PI, PI)) } else { (pitch, roll) }
     }
 
-    /// This view with the same camera described by a pitch of at least 0
-    /// ([`upright_angles`](Self::upright_angles)), which the renderer draws.
+    /// The same camera with a pitch of at least 0, which flat-map math that
+    /// takes the far side of the map to be up the view, and the renderer,
+    /// work on: a negative pitch becomes its opposite, with the map turned
+    /// and the view rolled half a turn. Both show the same.
     #[must_use]
-    pub(crate) fn upright(&self) -> View {
+    pub(crate) fn upright(&self) -> Cow<'_, View> {
         if self.params.pitch >= 0.0 {
-            return self.clone();
+            return Cow::Borrowed(self);
         }
-        let UprightAngles { angle, pitch, roll } = self.upright_angles();
-        View::new(ViewParams { angle, pitch, roll, ..self.params.clone() })
+        let (pitch, roll) = self.upright_pitch_and_roll();
+        let angle = mln_style::math::wrap(self.params.angle + PI, -PI, PI);
+        Cow::Owned(View::new(ViewParams { angle, pitch, roll, ..self.params.clone() }))
     }
 
     #[must_use]
@@ -674,7 +663,7 @@ impl View {
     /// is negative.
     #[must_use]
     pub(crate) fn mercator_horizon(&self) -> f64 {
-        let pitch = self.upright_angles().pitch;
+        let pitch = self.upright_pitch_and_roll().0;
         self.camera_to_center_distance()
             * f64::min((PI / 2.0 - pitch).tan() * 0.85, (max_mercator_horizon_angle() - pitch).tan())
     }
@@ -921,7 +910,7 @@ impl View {
     #[must_use]
     pub(crate) fn camera_to_sea_level_distance(&self) -> f64 {
         let camera_to_center_distance = self.camera_to_center_distance();
-        let limited_pitch = self.upright_angles().pitch.min(max_mercator_horizon_angle());
+        let limited_pitch = self.upright_pitch_and_roll().0.min(max_mercator_horizon_angle());
         f64::max(
             camera_to_center_distance / 2.0,
             camera_to_center_distance + self.center_altitude_pixels() / limited_pitch.cos(),
@@ -956,7 +945,7 @@ impl View {
         // Heights in pixels at the zoom.
         let ground = (params.terrain_min_elevation.unwrap_or(0.0) + min_content_elevation.min(0.0)) * pixels_per_meter;
         let center_altitude = self.center_altitude_pixels();
-        let pitch = self.upright_angles().pitch;
+        let pitch = self.upright_pitch_and_roll().0;
         let limited_pitch = pitch.min(max_mercator_horizon_angle());
         let camera_to_sea_level_distance = self.camera_to_sea_level_distance();
         let camera_altitude = pitch.cos() * camera_to_center_distance + center_altitude;
@@ -1024,7 +1013,7 @@ impl View {
         }
         let offset = self.center_offset();
         let offset_up = DVec2::new(-offset.x, offset.y).dot(self.up_the_map());
-        let farthest = camera_to_center * (max_mercator_horizon_angle() - self.upright_angles().pitch).tan();
+        let farthest = camera_to_center * (max_mercator_horizon_angle() - self.upright_pitch_and_roll().0).tan();
         (mln_style::math::clamp_f64(horizon + offset_up, 0.0, farthest) / camera_to_center).atan()
     }
 
@@ -1033,7 +1022,7 @@ impl View {
     /// of 90 degrees turns the left edge up, and a negative pitch the bottom
     /// edge.
     fn up_the_map(&self) -> DVec2 {
-        let (sin, cos) = self.upright_angles().roll.sin_cos();
+        let (sin, cos) = self.upright_pitch_and_roll().1.sin_cos();
         DVec2::from_angle(-self.north_orientation_angle()).rotate(DVec2::new(-sin, cos))
     }
 

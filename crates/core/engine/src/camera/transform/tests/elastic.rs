@@ -219,6 +219,33 @@ fn pitch_stretches_past_a_flat_map_as_far_as_past_its_maximum() {
     assert_abs_diff_eq!(flat_rest, 0.0, epsilon = 1e-5);
 }
 
+/// While a drag stretches the pitch past a flat map, a pinch holds the
+/// ground under the pointer, on either side of the center.
+#[rstest::rstest]
+fn pinch_holds_its_anchor_while_pitch_stretches_past_a_flat_map(#[values(100.0, 412.0)] row: f64) {
+    let mut transform = sized(512, 512);
+    transform.jump_to(&CameraOptions { center: Some(ll(0.0, 0.0)), zoom: Some(10.0), ..Default::default() });
+    transform
+        .apply_camera_delta(&CameraDelta { pitch: Some(-20.0), phase: GesturePhase::Begin, ..Default::default() })
+        .unwrap();
+    assert!(pitch_degrees(&transform) < -1.0);
+    let anchor = sc(300.0, row);
+    let anchor_y_up = sc(anchor.x, 512.0 - anchor.y);
+    let grabbed = transform.view().screen_coordinate_to_lat_lng(&anchor_y_up, WrapMode::Unwrapped).unwrap();
+
+    transform
+        .apply_camera_delta(&CameraDelta {
+            scale: Some(1.5),
+            anchor: Some(anchor),
+            phase: GesturePhase::Update,
+            ..Default::default()
+        })
+        .unwrap();
+    let held = transform.view().screen_coordinate_to_lat_lng(&anchor_y_up, WrapMode::Unwrapped).unwrap();
+    assert_abs_diff_eq!(held.latitude(), grabbed.latitude(), epsilon = 1e-6);
+    assert_abs_diff_eq!(held.longitude(), grabbed.longitude(), epsilon = 1e-6);
+}
+
 #[test]
 fn locked_bearing_rubber_bands_and_springs_back_to_lock() {
     let mut transform = sized(512, 512);
