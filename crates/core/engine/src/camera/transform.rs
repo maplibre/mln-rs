@@ -39,7 +39,6 @@ mod momentum;
 mod terrain;
 mod transition;
 
-use elastic::PendingWallBounce;
 use gesture::GestureState;
 pub(crate) use terrain::{TerrainGround, lowest_ground};
 use transition::{FrameFn, JointEnd, LimitSettle, Transition};
@@ -251,14 +250,10 @@ pub struct Transform {
     /// Whether interactive bearing is currently locked by [`BearingLimit`],
     /// including hysteresis above [`BearingLimit::LockedBelow::min_zoom`].
     bearing_locked: bool,
-    /// Interactive rubber-band pull state for zoom, pitch, and locked bearing.
     /// Raw screen anchor (top-left, y down) remembered across an elastic pull
     /// and its spring-back so mid-bounce catch/lift and `GesturePhase::Cancel`
-    /// pivot around the user's anchor without re-conditioning.
+    /// pivot around the user's anchor.
     elastic_anchor: Option<ScreenCoordinate>,
-    /// Momentum wall-cushion springs queued during `advance_momentum` and
-    /// launched after momentum write-back in `update_transitions`.
-    pending_wall_bounces: Vec<PendingWallBounce>,
 }
 
 /// What a drag on the globe holds under the cursor, from the step that
@@ -312,7 +307,6 @@ impl Transform {
             raised_at_rest: None,
             bearing_locked,
             elastic_anchor: None,
-            pending_wall_bounces: Vec::new(),
         }
     }
 
@@ -920,7 +914,7 @@ impl Transform {
 
     /// Sets what the view draws in (see [`TransformState::set_projection`]).
     pub(crate) fn set_projection(&mut self, projection: ViewProjection) {
-        if self.is_settling_limits() || self.has_elastic_transition() {
+        if self.is_settling_limits() || self.has_elastic_spring() {
             self.state.set_projection_raw(projection);
         } else {
             self.state.set_projection(projection);

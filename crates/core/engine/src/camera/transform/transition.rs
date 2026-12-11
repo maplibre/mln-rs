@@ -199,10 +199,10 @@ impl Transition {
     }
 
     /// The progress at `now` through the command's easing, which its camera
-    /// is at: 1 at its end. Elastic springs sample linear elapsed time.
+    /// is at: 1 at its end.
     fn eased_progress(&self, now: Option<Instant>) -> f64 {
         let t = self.progress(now);
-        if t == 1.0 || self.settle == LimitSettle::Elastic {
+        if t == 1.0 {
             return t;
         }
         let ease = self.animation.easing.unwrap_or(DEFAULT_TRANSITION_EASE);
@@ -231,7 +231,7 @@ impl Transition {
     }
 
     /// Whether the command's time has run out at `now`.
-    pub(super) fn has_run_out(&self, now: Option<Instant>) -> bool {
+    fn has_run_out(&self, now: Option<Instant>) -> bool {
         now.is_none_or(|now| now >= self.start && self.elapsed(Some(now)) >= self.duration)
     }
 }
@@ -416,7 +416,6 @@ pub(super) struct TransitionSpec {
     pub(super) flight: bool,
     pub(super) implicit_zoom_fields: u16,
     pub(super) settle: LimitSettle,
-    pub(super) gesture: Option<GestureSerial>,
 }
 
 impl Transform {
@@ -770,7 +769,7 @@ impl Transform {
         frame: FrameFn,
         spec: TransitionSpec,
     ) {
-        let TransitionSpec { start, along, duration, flight, implicit_zoom_fields, settle, gesture } = spec;
+        let TransitionSpec { start, along, duration, flight, implicit_zoom_fields, settle } = spec;
         let mut fields = camera_fields(camera);
         if self.clamped() {
             fields &= !ALTITUDE;
@@ -779,15 +778,11 @@ impl Transform {
         fields |= coupled_fields;
 
         let target = frame(&self.state, 1.0);
-        let elastic = settle == LimitSettle::Elastic;
-        let changes_zoom =
-            (elastic && fields & ZOOM != 0) || target.zoom.is_some_and(|zoom| !same_zoom(zoom, self.view().zoom()));
+        let changes_zoom = target.zoom.is_some_and(|zoom| !same_zoom(zoom, self.view().zoom()));
         let changes_bearing = fields & BEARING != 0
-            && (elastic
-                || target.bearing.is_some_and(|b| (mln_style::math::deg2rad(-b) - self.view().angle()).abs() > 1e-12));
+            && target.bearing.is_some_and(|b| (mln_style::math::deg2rad(-b) - self.view().angle()).abs() > 1e-12);
         let changes_pitch = fields & PITCH != 0
-            && (elastic
-                || target.pitch.is_some_and(|p| (mln_style::math::deg2rad(p) - self.view().pitch()).abs() > 1e-12));
+            && target.pitch.is_some_and(|p| (mln_style::math::deg2rad(p) - self.view().pitch()).abs() > 1e-12);
         let (anchor, anchor_lat_lng, anchor_height) =
             match self.resolve_anchor(camera, changes_zoom, changes_bearing, changes_pitch) {
                 Some((anchor, lat_lng, height)) => {
@@ -819,7 +814,6 @@ impl Transform {
             anchor,
             anchor_lat_lng,
             anchor_height,
-            gesture,
             command: self.reporting(),
             parts: self.parts,
             ..Transition::new(fields, moving_fields, start, duration, animation, frame, self.source)
@@ -872,23 +866,16 @@ impl Transform {
         }
         let settling_limits =
             active.iter().any(|transition| transition.settle == LimitSettle::Limits && !transition.has_run_out(now));
-        let elastic_field = |field: u16| {
-            active.iter().any(|transition| {
-                transition.settle == LimitSettle::Elastic
-                    && (transition.duration.is_zero() || !transition.has_run_out(now))
-                    && transition.fields & field != 0
-            })
+        let elastic_step = |field: u16| {
+            active.iter().any(|transition| transition.settle == LimitSettle::Elastic && transition.fields & field != 0)
         };
         let elastic = ElasticAxes {
-            zoom: elastic_field(ZOOM) || (self.gesture.is_active() && self.has_zoom_overscroll()),
-            pan: active.iter().any(|transition| {
-                transition.settle == LimitSettle::Elastic
-                    && transition.parts.pan
-                    && (transition.duration.is_zero() || !transition.has_run_out(now))
-            }) || (self.gesture.is_active() && self.has_pan_overscroll()),
+            zoom: elastic_step(ZOOM) || self.is_elastic_zoom_active(),
+            pan: active.iter().any(|transition| transition.settle == LimitSettle::Elastic && transition.parts.pan)
+                || self.is_elastic_pan_active(),
         };
-        let elastic_pitch = elastic_field(PITCH) || (self.gesture.is_active() && self.has_pitch_overscroll());
-        let elastic_bearing = elastic_field(BEARING) || (self.gesture.is_active() && self.has_bearing_overscroll());
+        let elastic_pitch = elastic_step(PITCH) || self.is_elastic_pitch_active();
+        let elastic_bearing = elastic_step(BEARING) || self.is_elastic_bearing_active();
         // When an interactive zoom crosses below a zoom-gated bearing lock,
         // hold the current bearing through placement so `update_bearing_lock`
         // starts the smooth return ease instead of snapping on the crossing
@@ -1014,17 +1001,17 @@ impl Transform {
     fn finish_transitions_with_clamp(&mut self, finished: Vec<Transition>, clamp_elastic: bool) {
         let interrupted_settle = finished.iter().any(|t| {
             t.stopped.is_some()
-                && match t.settle {
-                    LimitSettle::None => false,
-                    LimitSettle::Limits | LimitSettle::BearingReturn => true,
-                    LimitSettle::Elastic => clamp_elastic,
-                }
+                && (matches!(t.settle, LimitSettle::Limits | LimitSettle::BearingReturn)
+                    || (clamp_elastic && t.momentum.as_ref().is_some_and(MomentumState::has_any_spring)))
         });
-        if interrupted_settle && !self.transitions.iter().any(|t| t.settle != LimitSettle::None) {
+        if interrupted_settle
+            && !self.transitions.iter().any(|t| t.settle != LimitSettle::None)
+            && !self.has_elastic_spring()
+        {
             self.state.clamp_to_limits();
             self.sync_bearing_lock();
         }
-        if clamp_elastic && !self.has_elastic_transition() && !self.gesture.is_active() {
+        if clamp_elastic && !self.has_elastic_spring() && !self.gesture.is_active() {
             self.elastic_anchor = None;
         }
         for transition in &finished {
@@ -1049,25 +1036,6 @@ impl Transform {
         self.transitions.iter().any(|t| t.settle == LimitSettle::Limits)
     }
 
-    /// Whether an elastic spring-back transition is currently running.
-    #[must_use]
-    pub(super) fn has_elastic_transition(&self) -> bool {
-        self.transitions.iter().any(|t| t.settle == LimitSettle::Elastic)
-    }
-
-    /// Whether an elastic transition currently owns `field`.
-    #[must_use]
-    pub(super) fn has_elastic_axis(&self, field: u16) -> bool {
-        self.transitions.iter().any(|t| t.settle == LimitSettle::Elastic && t.fields & field != 0)
-    }
-
-    /// Whether an elastic pan/bounds spring-back transition is currently
-    /// running.
-    #[must_use]
-    pub(super) fn has_elastic_pan_transition(&self) -> bool {
-        self.transitions.iter().any(|t| t.settle == LimitSettle::Elastic && t.parts.pan)
-    }
-
     /// Whether a bearing-return ease (`LimitSettle::BearingReturn`) is
     /// currently running.
     #[must_use]
@@ -1075,14 +1043,23 @@ impl Transform {
         self.transitions.iter().any(|t| t.settle == LimitSettle::BearingReturn)
     }
 
-    /// Cancels any running elastic spring-back transitions.
+    /// Cancels any running elastic spring-back motions inside momentum
+    /// transitions while preserving non-spring glides and snaps.
     pub(super) fn cancel_elastic_transitions(&mut self) {
         self.elastic_anchor = None;
-        let mut finished: Vec<_> = self.transitions.extract_if(.., |t| t.settle == LimitSettle::Elastic).collect();
-        if !finished.is_empty() {
-            for transition in &mut finished {
-                transition.ended_by(TransitionOutcome::Cancelled);
+        for transition in &mut self.transitions {
+            if let Some(momentum) = &mut transition.momentum
+                && momentum.has_any_spring()
+            {
+                momentum.clear_springs();
+                transition.fields = momentum.retain(transition.fields);
+                if transition.fields == 0 {
+                    transition.ended_by(TransitionOutcome::Cancelled);
+                }
             }
+        }
+        let finished: Vec<_> = self.transitions.extract_if(.., |t| t.fields == 0).collect();
+        if !finished.is_empty() {
             self.update_movement_flags();
             self.finish_transitions_with_clamp(finished, false);
         }
@@ -1189,7 +1166,6 @@ impl Transform {
         if self.transitions.iter().any(|t| t.momentum.is_some()) {
             self.keep_clear_of_ground();
         }
-        self.flush_pending_wall_bounces(now);
 
         let finished: Vec<_> = self.transitions.extract_if(.., |t| t.has_run_out(now) || t.fields == 0).collect();
         self.update_movement_flags();
@@ -1301,9 +1277,17 @@ impl Transform {
     }
 
     /// Cancels running transitions when a new interactive gesture starts,
-    /// preserving any current elastic overscroll so the gesture catches the
-    /// camera mid-bounce without snapping.
+    /// preserving any current elastic overscroll and scalar spring anchor so
+    /// the gesture catches the camera mid-bounce without snapping.
     pub(super) fn cancel_transitions_for_gesture_begin(&mut self) {
+        if let Some(anchor) = self
+            .transitions
+            .iter()
+            .rev()
+            .find_map(|t| t.momentum.as_ref().and_then(MomentumState::active_scalar_anchor))
+        {
+            self.elastic_anchor = Some(anchor);
+        }
         let mut finished = std::mem::take(&mut self.transitions);
         for transition in &mut finished {
             transition.ended_by(TransitionOutcome::Cancelled);

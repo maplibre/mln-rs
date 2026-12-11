@@ -2,7 +2,7 @@
 
 use mln_style::geo::WrapMode;
 
-use super::elastic::ElasticSpringPlan;
+use super::elastic::ReleaseSprings;
 use super::transition::LimitSettle;
 use super::{BEARING, CameraCommandId, PITCH, Transform, TransformEvent, ZOOM};
 use crate::camera::{
@@ -103,10 +103,6 @@ impl GestureState {
         if self.is_active() {
             self.stage = GestureStage::Gliding;
         }
-    }
-
-    fn set_gliding(&mut self) {
-        self.stage = GestureStage::Gliding;
     }
 
     /// Records the fields a gesture's change moves.
@@ -235,50 +231,41 @@ impl Transform {
         let releasing = matches!(delta.phase, GesturePhase::End | GesturePhase::Cancel);
         if delta.phase == GesturePhase::Cancel {
             // Stop any running gesture/momentum transitions without snapping
-            // elastic overscroll so the spring-back below starts cleanly from
-            // the camera's live position.
+            // elastic overscroll so spring-back starts from the live pose.
             self.cancel_transitions_for_gesture_begin();
         }
-        let mut momentum = delta.momentum;
-        let elastic_plan = if releasing {
-            self.elastic_release_plan(momentum.as_mut(), delta.phase == GesturePhase::Cancel)
+        let springs = if releasing {
+            self.elastic_release_springs(delta.momentum.as_ref(), delta.phase == GesturePhase::Cancel)
         } else {
-            ElasticSpringPlan::default()
+            ReleaseSprings::default()
         };
-        let has_elastic = !elastic_plan.is_empty();
-
-        match momentum {
-            Some(mut momentum) => {
+        let has_post_motion = delta.momentum.is_some() || !springs.is_empty();
+        if has_post_motion {
+            let mut momentum = delta.momentum.unwrap_or_default();
+            if delta.momentum.is_some() {
                 self.gesture.mask_snaps(&mut momentum);
                 if self.bearing_locked {
                     momentum.bearing = crate::camera::AnchoredMomentum::default();
                 }
-                // Keep the gesture Active while `start_momentum_now` runs if
-                // an elastic spring is about to launch right after, so instant
-                // snaps on other axes do not clamp overscrolled axes or end the
-                // gesture prematurely.
-                if !has_elastic {
-                    self.gesture.glide();
-                }
-                let serial = self.gesture.serial;
-                self.with_source(CameraChangeSource::Momentum, |transform| {
-                    transform.start_momentum_now(&momentum, &delta.animation, Some(serial));
-                });
             }
-            None if !pans && !eases => self.end_unstarted(&delta.animation, TransitionOutcome::Completed),
-            None => {}
-        }
-        if has_elastic {
-            self.gesture.set_gliding();
+            self.gesture.glide();
             let serial = self.gesture.serial;
-            let allow_anchor = !self.has_active_center_momentum();
-            self.start_elastic_spring(&elastic_plan, None, Some(serial), allow_anchor);
+            // When `delta.momentum` is `None` and the delta already reported
+            // its immediate pan/ease end, keep the release spring silent so
+            // the command still reports `CommandEnded` once.
+            let prev_silent = self.silent;
+            self.silent = delta.momentum.is_none() && (pans || eases);
+            self.with_source(CameraChangeSource::Momentum, |transform| {
+                transform.start_momentum_now(&momentum, &springs, &delta.animation, Some(serial));
+            });
+            self.silent = prev_silent;
+        } else if !pans && !eases {
+            self.end_unstarted(&delta.animation, TransitionOutcome::Completed);
         }
-        if releasing && !self.has_elastic_transition() {
+        if releasing && !self.has_elastic_spring() {
             self.elastic_anchor = None;
         }
-        let post_motion = delta.momentum.is_some() || has_elastic;
-        self.gesture_phase_after_delta(delta.phase, post_motion);
+        self.gesture_phase_after_delta(delta.phase, has_post_motion);
         self.update_bearing_lock();
     }
 

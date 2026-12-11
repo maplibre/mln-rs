@@ -1,6 +1,6 @@
-//! Interactive elastic rubber-band overscroll, spring-back on release, and
-//! velocity-preserving momentum wall-cushioning for pan/bounds, zoom, pitch,
-//! and locked bearing limits.
+//! Stateless interactive elastic physics: rubber-band overscroll during active
+//! gestures and spring-back / wall-cushion plan construction for
+//! [`MomentumState`](super::momentum::MomentumState).
 //!
 //! All five elastic coordinates (zoom, pitch, locked bearing, and 2D pan on
 //! flat or globe projections) share one stateless [`ElasticAxis`] primitive.
@@ -13,25 +13,19 @@ use std::time::Duration;
 
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::geometry::Point;
-use mln_style::time::Instant;
 
-use super::gesture::GestureSerial;
-use super::transition::{FrameFn, LimitSettle, TransitionSpec};
-use super::{BEARING, CENTER, PITCH, Transform, ZOOM};
+use super::Transform;
+use super::momentum::{MOMENTUM_BEARING, MOMENTUM_PITCH, MOMENTUM_ZOOM};
 use crate::camera::constants::{MAX_ZOOM, PITCH_MIN};
-use crate::camera::transform_state::{ElasticAxes, SpatialAxisBounds};
+use crate::camera::transform_state::SpatialAxisBounds;
 use crate::camera::vertical_perspective_projection::VerticalPerspectiveProjection;
 use crate::camera::view::center_offset;
-use crate::camera::{
-    AnchoredMomentum, AnimationOptions, CameraMomentum, CameraOptions, Spring, TransformState, rubber_band,
-    rubber_band_inv, zoom_scale,
-};
+use crate::camera::{CameraMomentum, Spring, TransformState, View, rubber_band, rubber_band_inv, zoom_scale};
 use crate::geo::{ScreenCoordinate, world_size};
-use crate::map::events::{CameraChangeSource, CameraParts};
 
 /// Maximum pitch allowed during interactive elastic overscroll, strictly below
 /// `view.rs`'s `89.25°` horizon cap.
-pub(crate) const MAX_ELASTIC_PITCH: f64 = 88.0 * PI / 180.0;
+const MAX_ELASTIC_PITCH: f64 = 88.0 * PI / 180.0;
 
 const ZOOM_EPS: AxisTolerances = AxisTolerances { pos: 1e-3, vel: 1e-2, over: 1e-9, wall: 1e-3 };
 const ANGLE_EPS: AxisTolerances =
@@ -179,7 +173,7 @@ impl ElasticAxis {
     }
 }
 
-/// Parameters for one axis of an analytical spring-back transition.
+/// Parameters for one axis of an analytical spring-back motion.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct AxisSpringPlan {
     pub(super) rest: f64,
@@ -204,7 +198,7 @@ impl AxisSpringPlan {
         }
     }
 
-    fn sample(&self, elapsed_secs: f64, finished: bool) -> f64 {
+    pub(super) fn sample(&self, elapsed_secs: f64, finished: bool) -> f64 {
         if finished || self.duration.is_zero() || elapsed_secs >= self.duration.as_secs_f64() {
             return self.rest;
         }
@@ -261,27 +255,17 @@ fn coast_axis(cur: f64, v0: f64, axis: Option<ElasticAxis>, spring: Spring, eps:
 /// flat/registered projections or `(lon, lat)` degrees on the globe.
 #[derive(Clone, Copy, Debug)]
 enum PanSpace {
-    Flat {
-        scale: f64,
-    },
-    Globe {
-        zoom: f64,
-        lat: f64,
-        lon_dpp: f64,
-        lat_dpp: f64,
-        /// Optional `(base_lat, base_zoom)` preserving apparent globe size
-        /// while latitude springs back without an independent zoom spring.
-        apparent_zoom: Option<(f64, f64)>,
-    },
+    Flat { scale: f64 },
+    Globe { zoom: f64, lat: f64, lon_dpp: f64, lat_dpp: f64 },
 }
 
 impl PanSpace {
-    fn for_pose(zoom: f64, lat: f64, globe: bool, apparent_zoom: Option<(f64, f64)>) -> Self {
+    fn for_pose(zoom: f64, lat: f64, globe: bool) -> Self {
         if globe {
             let radius_px = VerticalPerspectiveProjection::globe_radius_pixels(world_size(zoom_scale(zoom)), lat);
             let lat_dpp = if !radius_px.is_finite() || radius_px <= 1e-6 { 0.0 } else { (180.0 / PI) / radius_px };
             let lon_dpp = lat_dpp / mln_style::math::deg2rad(lat).cos().max(0.05);
-            Self::Globe { zoom, lat, lon_dpp, lat_dpp, apparent_zoom }
+            Self::Globe { zoom, lat, lon_dpp, lat_dpp }
         } else {
             Self::Flat { scale: zoom_scale(zoom) }
         }
@@ -294,19 +278,12 @@ impl PanSpace {
         }
     }
 
-    fn unproject(self, state: &TransformState, u: f64, v: f64) -> (LatLng, Option<f64>) {
+    fn unproject(self, state: &TransformState, u: f64, v: f64) -> LatLng {
         match self {
             Self::Flat { scale } => {
-                (state.view().world().unproject_from_center(&Point::new(-u, -v), scale, WrapMode::Unwrapped), None)
+                state.view().world().unproject_from_center(&Point::new(-u, -v), scale, WrapMode::Unwrapped)
             }
-            Self::Globe { apparent_zoom, .. } => {
-                let center = LatLng::saturating(v, u, WrapMode::Unwrapped);
-                let zoom = apparent_zoom.map(|(base_lat, base_zoom)| {
-                    let adjusted = base_zoom + VerticalPerspectiveProjection::zoom_adjustment(base_lat, v);
-                    mln_style::math::clamp_f64(adjusted, state.resting_min_zoom_at_latitude(v), state.limits().max_zoom)
-                });
-                (center, zoom)
-            }
+            Self::Globe { .. } => LatLng::saturating(v, u, WrapMode::Unwrapped),
         }
     }
 
@@ -327,13 +304,14 @@ impl PanSpace {
 
     /// Converts screen-space pan velocity (logical px/s) into `(vu, vv)` in
     /// this space's coordinate units.
-    fn velocity(self, angle: f64, cur_scale: f64, v_screen: ScreenCoordinate) -> (f64, f64) {
-        let (sin, cos) = angle.sin_cos();
+    fn velocity(self, view: &View, v_screen: ScreenCoordinate) -> (f64, f64) {
+        let theta = view.angle() + view.north_orientation_angle() - view.roll();
+        let (sin, cos) = theta.sin_cos();
         let vx_world = v_screen.x * cos + v_screen.y * sin;
         let vy_world = -v_screen.x * sin + v_screen.y * cos;
         match self {
             Self::Flat { scale } => {
-                let ratio = scale / cur_scale.max(1e-9);
+                let ratio = scale / view.scale().max(1e-9);
                 (vx_world * ratio, vy_world * ratio)
             }
             Self::Globe { lon_dpp, lat_dpp, .. } => (-vx_world * lon_dpp, vy_world * lat_dpp),
@@ -352,7 +330,7 @@ impl PanSpace {
                     yb.map(|b| ElasticAxis::from_spatial(b, max_over, cfg.resistance, v_eps)),
                 )
             }
-            Self::Globe { zoom, lat, lon_dpp, lat_dpp, .. } => {
+            Self::Globe { zoom, lat, lon_dpp, lat_dpp } => {
                 let (lon_over, lat_over) = if cfg.is_enabled() {
                     (cfg.max_overscroll * lon_dpp, cfg.max_overscroll * lat_dpp)
                 } else {
@@ -368,7 +346,7 @@ impl PanSpace {
     }
 }
 
-/// 2D pan/bounds spring-back plan in a [`PanSpace`].
+/// 2D pan/bounds spring-back plan in a [`PanSpace`]. Moves only the center.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PanSpringPlan {
     space: PanSpace,
@@ -377,67 +355,42 @@ pub(super) struct PanSpringPlan {
 }
 
 impl PanSpringPlan {
-    fn duration(&self) -> Duration {
+    pub(super) fn duration(&self) -> Duration {
         self.u.duration.max(self.v.duration)
     }
 
-    fn sample(&self, state: &TransformState, elapsed_secs: f64, finished: bool) -> (LatLng, Option<f64>) {
+    pub(super) fn sample(&self, state: &TransformState, elapsed_secs: f64, finished: bool) -> LatLng {
         self.space.unproject(state, self.u.sample(elapsed_secs, finished), self.v.sample(elapsed_secs, finished))
     }
 
-    fn rest_pose(&self, state: &TransformState) -> (LatLng, Option<f64>) {
+    pub(super) fn rest_center(&self, state: &TransformState) -> LatLng {
         self.sample(state, 0.0, true)
     }
-
-    fn drives_apparent_zoom(&self) -> bool {
-        matches!(self.space, PanSpace::Globe { apparent_zoom: Some(_), .. })
-    }
 }
 
-/// Combined spring-back plan for one or more overscrolled axes.
+/// Spring-back plans built on gesture release for any overscrolled axes.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct ElasticSpringPlan {
+pub(super) struct ReleaseSprings {
     pub(super) pan: Option<PanSpringPlan>,
     pub(super) zoom: Option<AxisSpringPlan>,
+    /// Bearing angle in radians around the locked angle.
+    pub(super) bearing: Option<AxisSpringPlan>,
+    /// Pitch angle in radians.
     pub(super) pitch: Option<AxisSpringPlan>,
-    /// `(locked_bearing_deg, offset_radians_spring)`.
-    pub(super) bearing: Option<(f64, AxisSpringPlan)>,
-    pub(super) anchor: Option<ScreenCoordinate>,
 }
 
-impl ElasticSpringPlan {
+impl ReleaseSprings {
     pub(super) fn is_empty(&self) -> bool {
-        self.pan.is_none() && self.zoom.is_none() && self.pitch.is_none() && self.bearing.is_none()
+        self.pan.is_none() && self.zoom.is_none() && self.bearing.is_none() && self.pitch.is_none()
     }
 
-    pub(super) fn duration(&self) -> Duration {
-        [
-            self.pan.map(|p| p.duration()),
-            self.zoom.map(|z| z.duration),
-            self.pitch.map(|p| p.duration),
-            self.bearing.map(|(_, b)| b.duration),
-        ]
-        .into_iter()
-        .flatten()
-        .fold(Duration::ZERO, Duration::max)
-    }
-
-    pub(super) fn parts(&self) -> CameraParts {
-        CameraParts {
-            pan: self.pan.is_some(),
-            zoom: self.zoom.is_some(),
-            pitch: self.pitch.is_some(),
-            bearing: self.bearing.is_some(),
+    pub(super) fn scalar(&self, part: usize) -> Option<AxisSpringPlan> {
+        match part {
+            MOMENTUM_ZOOM => self.zoom,
+            MOMENTUM_BEARING => self.bearing,
+            _ => self.pitch,
         }
     }
-}
-
-/// A momentum wall-hit spring queued during `advance_momentum` and started
-/// cleanly once momentum write-back completes in `update_transitions`.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct PendingWallBounce {
-    pub(super) plan: ElasticSpringPlan,
-    pub(super) gesture: Option<GestureSerial>,
 }
 
 /// Caps spring entry velocity `v0` so that the spring excursion starting from
@@ -504,7 +457,7 @@ impl Transform {
             return false;
         }
         let center = self.view().center(WrapMode::Unwrapped);
-        let space = PanSpace::for_pose(self.view().zoom(), center.latitude(), self.view().is_globe(), None);
+        let space = PanSpace::for_pose(self.view().zoom(), center.latitude(), self.view().is_globe());
         let Some((u, v)) = space.coords(&self.state, &center) else {
             return false;
         };
@@ -563,7 +516,7 @@ impl Transform {
         }
         let cur = self.view().center(WrapMode::Unwrapped);
         let globe = self.view().is_globe();
-        let space = PanSpace::for_pose(self.view().zoom(), cur.latitude(), globe, None);
+        let space = PanSpace::for_pose(self.view().zoom(), cur.latitude(), globe);
         let (Some((cu, cv)), Some((ru, rv))) =
             (space.coords(&self.state, &cur), space.coords(&self.state, &raw_center))
         else {
@@ -574,7 +527,7 @@ impl Transform {
         let (ua, va) = space.axes(&self.state);
         let next_u = ua.map_or(cu + du, |a| a.step(cu, du));
         let next_v = va.map_or(cv + dv, |a| a.step(cv, dv));
-        space.unproject(&self.state, next_u, next_v).0
+        space.unproject(&self.state, next_u, next_v)
     }
 
     pub(super) fn elastic_step_zoom(&self, zoom_delta: f64) -> f64 {
@@ -606,378 +559,170 @@ impl Transform {
         Some(locked_deg + mln_style::math::rad2deg(next_offset))
     }
 
-    /// Inspects the camera on gesture release (`End` / `Cancel`) and builds a
-    /// combined [`ElasticSpringPlan`] for all overscrolled axes, transferring
-    /// release velocities from `momentum` and clearing superseded momentum parts.
-    pub(super) fn elastic_release_plan(
-        &self,
-        mut momentum: Option<&mut CameraMomentum>,
-        cancel: bool,
-    ) -> ElasticSpringPlan {
+    /// Inspects the live camera on gesture release (`End` / `Cancel`) and
+    /// builds spring-back plans for all overscrolled axes.
+    pub(super) fn elastic_release_springs(&self, momentum: Option<&CameraMomentum>, cancel: bool) -> ReleaseSprings {
         let elasticity = self.state.limits().elasticity;
         let cur_center = self.view().center(WrapMode::Unwrapped);
         let zoom = self.view().zoom();
-        let mut plan = ElasticSpringPlan::default();
-
-        // Extracts release velocity and clears superseded scalar momentum for
-        // any overscrolled scalar axis.
-        let plan_scalar = |axis: ElasticAxis,
-                           current: f64,
-                           spring: Spring,
-                           vel_scale: f64,
-                           slot: Option<&mut AnchoredMomentum>,
-                           anchor_out: &mut Option<ScreenCoordinate>|
-         -> Option<AxisSpringPlan> {
-            let v_raw = if cancel {
-                0.0
-            } else {
-                slot.as_deref().and_then(|s| s.glide.as_ref()).map_or(0.0, |g| g.velocity * vel_scale)
-            };
-            let axis_plan = axis.spring_from_release(current, v_raw, spring)?;
-            let anchor = slot.as_deref().and_then(|s| s.anchor).or(self.elastic_anchor);
-            if let Some(s) = slot {
-                *s = AnchoredMomentum::default();
-            }
-            *anchor_out = anchor_out.or(anchor);
-            Some(axis_plan)
-        };
+        let mut springs = ReleaseSprings::default();
 
         // 1. Zoom overscroll.
         if elasticity.zoom.is_enabled() {
-            plan.zoom = plan_scalar(
-                self.elastic_zoom_axis(cur_center.latitude()),
+            let v_raw =
+                if cancel { 0.0 } else { momentum.and_then(|m| m.zoom.glide.as_ref()).map_or(0.0, |g| g.velocity) };
+            springs.zoom = self.elastic_zoom_axis(cur_center.latitude()).spring_from_release(
                 zoom,
+                v_raw,
                 elasticity.zoom.spring(),
-                1.0,
-                momentum.as_deref_mut().map(|m| &mut m.zoom),
-                &mut plan.anchor,
             );
         }
 
         // 2. 2D pan/bounds overscroll (at `rest_zoom` for a mutually legal rest).
-        let rest_zoom = plan.zoom.map_or(zoom, |z| z.rest);
+        let rest_zoom = springs.zoom.map_or(zoom, |z| z.rest);
         let rest_globe = self.is_globe_at_zoom(rest_zoom);
         if elasticity.pan.is_enabled() {
-            let has_zoom_momentum =
-                !cancel && momentum.as_deref().is_some_and(|m| m.zoom.glide.is_some() || m.zoom.snap.is_some());
-            let apparent =
-                (rest_globe && plan.zoom.is_none() && !has_zoom_momentum).then_some((cur_center.latitude(), zoom));
-            let space = PanSpace::for_pose(rest_zoom, cur_center.latitude(), rest_globe, apparent);
+            let space = PanSpace::for_pose(rest_zoom, cur_center.latitude(), rest_globe);
             if let Some((cu, cv)) = space.coords(&self.state, &cur_center) {
                 let (ua, va) = space.axes(&self.state);
                 let (u_eps, v_eps) = space.eps();
                 let v_screen = if cancel {
                     ScreenCoordinate::new(0.0, 0.0)
                 } else {
-                    momentum
-                        .as_deref()
-                        .and_then(|m| m.pan.as_ref())
-                        .map_or(ScreenCoordinate::new(0.0, 0.0), |g| g.velocity)
+                    momentum.and_then(|m| m.pan.as_ref()).map_or(ScreenCoordinate::new(0.0, 0.0), |g| g.velocity)
                 };
-                let (vu, vv) = space.velocity(self.view().angle(), self.view().scale(), v_screen);
+                let (vu, vv) = space.velocity(self.view(), v_screen);
                 let pan_spring = elasticity.pan.spring();
                 let u_plan = ua.and_then(|a| a.spring_from_release(cu, vu, pan_spring));
                 let v_plan = va.and_then(|a| a.spring_from_release(cv, vv, pan_spring));
                 if u_plan.is_some() || v_plan.is_some() {
                     let u = u_plan.unwrap_or_else(|| coast_axis(cu, vu, ua, pan_spring, u_eps));
                     let v = v_plan.unwrap_or_else(|| coast_axis(cv, vv, va, pan_spring, v_eps));
-                    if let Some(m) = momentum.as_deref_mut() {
-                        m.pan = None;
-                        // The pan spring owns `CENTER`, so clear anchors on any
-                        // surviving scalar momentums so `release_fields(CENTER)`
-                        // does not cancel their glides or snaps.
-                        m.zoom.anchor = None;
-                        m.pitch.anchor = None;
-                        m.bearing.anchor = None;
-                    }
-                    plan.pan = Some(PanSpringPlan { space, u, v });
+                    springs.pan = Some(PanSpringPlan { space, u, v });
                 }
             }
         }
 
         // 3. Pitch overscroll (at landed resting zoom and latitude).
-        let rest_lat = plan.pan.map_or(cur_center.latitude(), |p| p.rest_pose(&self.state).0.latitude());
+        let rest_lat = springs.pan.map_or(cur_center.latitude(), |p| p.rest_center(&self.state).latitude());
         if elasticity.pitch.is_enabled() {
-            plan.pitch = plan_scalar(
-                self.elastic_pitch_axis(rest_zoom, rest_lat, rest_globe),
+            let v_raw = if cancel {
+                0.0
+            } else {
+                momentum.and_then(|m| m.pitch.glide.as_ref()).map_or(0.0, |g| g.velocity * PI / 180.0)
+            };
+            springs.pitch = self.elastic_pitch_axis(rest_zoom, rest_lat, rest_globe).spring_from_release(
                 self.view().pitch(),
+                v_raw,
                 elasticity.pitch.spring(),
-                PI / 180.0,
-                momentum.as_deref_mut().map(|m| &mut m.pitch),
-                &mut plan.anchor,
             );
         }
 
-        // 4. Locked bearing elastic overscroll.
-        if self.has_bearing_overscroll()
+        // 4. Locked-bearing overscroll (in angle radians around locked_angle).
+        if elasticity.bearing.is_enabled()
+            && self.bearing_locked
+            && !self.has_bearing_return_transition()
             && let Some(locked_deg) = self.state.limits().bearing.locked_bearing()
-            && let Some(b_plan) = plan_scalar(
-                self.elastic_bearing_axis(),
-                self.locked_bearing_offset_rad(locked_deg),
-                elasticity.bearing.spring(),
-                PI / 180.0,
-                momentum.map(|m| &mut m.bearing),
-                &mut plan.anchor,
-            )
         {
-            plan.bearing = Some((locked_deg, b_plan));
+            let locked_angle = mln_style::math::deg2rad(-locked_deg);
+            let offset = mln_style::math::wrap(self.view().angle() - locked_angle, -PI, PI);
+            if offset.abs() < elasticity.bearing.max_overscroll_rad() {
+                let v_raw = if cancel {
+                    0.0
+                } else {
+                    momentum.and_then(|m| m.bearing.glide.as_ref()).map_or(0.0, |g| -g.velocity * PI / 180.0)
+                };
+                if let Some(mut plan) =
+                    self.elastic_bearing_axis().spring_from_release(offset, v_raw, elasticity.bearing.spring())
+                {
+                    plan.rest += locked_angle;
+                    plan.phys_min += locked_angle;
+                    plan.phys_max += locked_angle;
+                    springs.bearing = Some(plan);
+                }
+            }
         }
 
-        plan
+        springs
     }
 
-    /// Queues a velocity-preserving 2D pan wall-cushion spring if a momentum
+    /// Builds a velocity-preserving 2D pan wall-cushion spring if a momentum
     /// step targeting `raw_center` hit a resting spatial bound (flat or globe).
-    pub(super) fn queue_pan_wall_bounce(
-        &mut self,
+    pub(super) fn pan_wall_spring(
+        &self,
         raw_center: &LatLng,
         velocity_screen: ScreenCoordinate,
-        gesture: Option<GestureSerial>,
-    ) -> bool {
+    ) -> Option<PanSpringPlan> {
         let cfg = self.state.limits().elasticity.pan;
         if !cfg.is_enabled() {
-            return false;
+            return None;
         }
         let globe = self.view().is_globe();
         let cur = self.view().center(WrapMode::Unwrapped);
         let zoom = self.view().zoom();
         let raw_checked = if globe { self.state.bounds_copy(raw_center) } else { *raw_center };
-        let space = PanSpace::for_pose(zoom, cur.latitude(), globe, globe.then_some((cur.latitude(), zoom)));
-        let (Some((cu, cv)), Some((ru, rv))) =
-            (space.coords(&self.state, &cur), space.coords(&self.state, &raw_checked))
-        else {
-            return false;
-        };
+        let space = PanSpace::for_pose(zoom, cur.latitude(), globe);
+        let (cu, cv) = space.coords(&self.state, &cur)?;
+        let (ru, rv) = space.coords(&self.state, &raw_checked)?;
         let (ua, va) = space.axes(&self.state);
-        let (vu, vv) = space.velocity(self.view().angle(), self.view().scale(), velocity_screen);
+        let (vu, vv) = space.velocity(self.view(), velocity_screen);
         let spring = cfg.spring();
         let u_wall = ua.and_then(|a| a.spring_from_wall_hit(ru, cu, vu, spring));
         let v_wall = va.and_then(|a| a.spring_from_wall_hit(rv, cv, vv, spring));
         if u_wall.is_none() && v_wall.is_none() {
-            return false;
+            return None;
         }
         let (u_eps, v_eps) = space.eps();
         let u = u_wall.unwrap_or_else(|| coast_axis(cu, vu, ua, spring, u_eps));
         let v = v_wall.unwrap_or_else(|| coast_axis(cv, vv, va, spring, v_eps));
-        self.pending_wall_bounces.push(PendingWallBounce {
-            plan: ElasticSpringPlan { pan: Some(PanSpringPlan { space, u, v }), ..Default::default() },
-            gesture,
-        });
-        true
+        Some(PanSpringPlan { space, u, v })
     }
 
-    /// Queues a zoom wall-cushion spring if a momentum glide targeting
+    /// Builds a zoom wall-cushion spring if a momentum glide targeting
     /// `raw_zoom` hit a resting zoom limit.
-    pub(super) fn queue_zoom_wall_bounce(
-        &mut self,
-        raw_zoom: f64,
-        velocity: f64,
-        anchor: Option<ScreenCoordinate>,
-        gesture: Option<GestureSerial>,
-    ) -> bool {
+    pub(super) fn zoom_wall_spring(&self, raw_zoom: f64, velocity: f64) -> Option<AxisSpringPlan> {
         let cfg = self.state.limits().elasticity.zoom;
         if !cfg.is_enabled() {
-            return false;
+            return None;
         }
         let lat = self.view().center(WrapMode::Unwrapped).latitude();
-        let Some(plan) =
-            self.elastic_zoom_axis(lat).spring_from_wall_hit(raw_zoom, self.view().zoom(), velocity, cfg.spring())
-        else {
-            return false;
-        };
-        self.pending_wall_bounces.push(PendingWallBounce {
-            plan: ElasticSpringPlan { zoom: Some(plan), anchor, ..Default::default() },
-            gesture,
-        });
-        true
+        self.elastic_zoom_axis(lat).spring_from_wall_hit(raw_zoom, self.view().zoom(), velocity, cfg.spring())
     }
 
-    /// Queues a pitch wall-cushion spring if a momentum glide targeting
+    /// Builds a pitch wall-cushion spring if a momentum glide targeting
     /// `raw_pitch_rad` hit a resting pitch limit.
-    pub(super) fn queue_pitch_wall_bounce(
-        &mut self,
-        raw_pitch_rad: f64,
-        velocity_deg: f64,
-        anchor: Option<ScreenCoordinate>,
-        gesture: Option<GestureSerial>,
-    ) -> bool {
+    pub(super) fn pitch_wall_spring(&self, raw_pitch_rad: f64, velocity_deg: f64) -> Option<AxisSpringPlan> {
         let cfg = self.state.limits().elasticity.pitch;
         if !cfg.is_enabled() {
-            return false;
+            return None;
         }
         let lat = self.view().center(WrapMode::Unwrapped).latitude();
-        let Some(plan) = self.elastic_pitch_axis(self.view().zoom(), lat, self.view().is_globe()).spring_from_wall_hit(
+        self.elastic_pitch_axis(self.view().zoom(), lat, self.view().is_globe()).spring_from_wall_hit(
             raw_pitch_rad,
             self.view().pitch(),
             mln_style::math::deg2rad(velocity_deg),
             cfg.spring(),
-        ) else {
-            return false;
-        };
-        self.pending_wall_bounces.push(PendingWallBounce {
-            plan: ElasticSpringPlan { pitch: Some(plan), anchor, ..Default::default() },
-            gesture,
-        });
-        true
-    }
-
-    /// Starts an analytical spring-back transition (`LimitSettle::Elastic`) for
-    /// `plan`. Omits `anchor` when `allow_anchor` is false or `plan.pan` drives
-    /// `CENTER` directly.
-    pub(super) fn start_elastic_spring(
-        &mut self,
-        plan: &ElasticSpringPlan,
-        start: Option<Instant>,
-        gesture: Option<GestureSerial>,
-        allow_anchor: bool,
-    ) {
-        if plan.is_empty() {
-            return;
-        }
-        let plan = *plan;
-        let duration = plan.duration();
-        let total_secs = duration.as_secs_f64();
-        let parts = plan.parts();
-        let anchor = if allow_anchor && plan.pan.is_none() { plan.anchor } else { None };
-        if anchor.is_some() {
-            self.elastic_anchor = anchor;
-        } else if plan.pan.is_some() {
-            self.elastic_anchor = None;
-        }
-        let (rest_center, rest_pan_zoom) = match plan.pan {
-            Some(pan) => {
-                let (c, z) = pan.rest_pose(&self.state);
-                (Some(c), z)
-            }
-            None => (None, None),
-        };
-        let camera = CameraOptions {
-            center: rest_center,
-            zoom: plan.zoom.map(|z| z.rest).or(rest_pan_zoom),
-            pitch: plan.pitch.map(|p| mln_style::math::rad2deg(p.rest)),
-            bearing: plan.bearing.map(|(locked, _)| locked),
-            anchor,
-            ..CameraOptions::default()
-        };
-        let frame: FrameFn = Box::new(move |state, k| {
-            let finished = k >= 1.0;
-            let elapsed_secs = k * total_secs;
-            let (center, pan_zoom) = match plan.pan {
-                Some(pan) => {
-                    let (c, z) = pan.sample(state, elapsed_secs, finished);
-                    (Some(c), z)
-                }
-                None => (None, None),
-            };
-            CameraOptions {
-                center,
-                zoom: plan.zoom.map(|z| z.sample(elapsed_secs, finished)).or(pan_zoom),
-                pitch: plan.pitch.map(|p| mln_style::math::rad2deg(p.sample(elapsed_secs, finished))),
-                bearing: plan
-                    .bearing
-                    .map(|(locked, b)| locked + mln_style::math::rad2deg(b.sample(elapsed_secs, finished))),
-                ..CameraOptions::default()
-            }
-        });
-        let prev_silent = self.silent;
-        self.silent = true;
-        self.with_source(CameraChangeSource::Momentum, |transform| {
-            transform.with_parts(parts, |transform| {
-                transform.start_transition(
-                    &camera,
-                    &AnimationOptions { duration: Some(duration), ..AnimationOptions::default() },
-                    frame,
-                    TransitionSpec {
-                        start,
-                        duration,
-                        settle: LimitSettle::Elastic,
-                        gesture,
-                        ..TransitionSpec::default()
-                    },
-                );
-            });
-        });
-        self.silent = prev_silent;
-        if let Some(transition) = self.transitions.last_mut()
-            && transition.settle == LimitSettle::Elastic
-            && transition.gesture == gesture
-        {
-            if plan.pan.is_some() || camera.anchor.is_some() {
-                transition.moving_fields |= CENTER;
-            }
-            if plan.zoom.is_some() || plan.pan.is_some_and(|p| p.drives_apparent_zoom()) {
-                transition.moving_fields |= ZOOM;
-            }
-            if plan.pitch.is_some() {
-                transition.moving_fields |= PITCH;
-            }
-            if plan.bearing.is_some() {
-                transition.moving_fields |= BEARING;
-            }
-        }
-        self.update_movement_flags();
-    }
-
-    /// Launches any momentum wall-cushion springs queued during
-    /// `advance_momentum`, merging simultaneous hits from the same gesture so
-    /// anchored axes do not steal `CENTER` from each other.
-    pub(super) fn flush_pending_wall_bounces(&mut self, now: Option<Instant>) {
-        if self.pending_wall_bounces.is_empty() {
-            return;
-        }
-        let bounces = std::mem::take(&mut self.pending_wall_bounces);
-        let mut combined: Vec<PendingWallBounce> = Vec::with_capacity(bounces.len());
-        for bounce in bounces {
-            if let Some(existing) = combined.iter_mut().find(|c| c.gesture == bounce.gesture) {
-                existing.plan.pan = bounce.plan.pan.or(existing.plan.pan);
-                existing.plan.zoom = bounce.plan.zoom.or(existing.plan.zoom);
-                existing.plan.pitch = bounce.plan.pitch.or(existing.plan.pitch);
-                existing.plan.bearing = bounce.plan.bearing.or(existing.plan.bearing);
-                existing.plan.anchor = existing.plan.anchor.or(bounce.plan.anchor);
-            } else {
-                combined.push(bounce);
-            }
-        }
-        let center_momentum_active = self.has_active_center_momentum();
-        let zoom_active = self.transitions.iter().any(|t| !t.has_run_out(now) && t.fields & ZOOM != 0);
-        for mut bounce in combined {
-            if zoom_active
-                && let Some(PanSpringPlan { space: PanSpace::Globe { apparent_zoom, .. }, .. }) = &mut bounce.plan.pan
-            {
-                *apparent_zoom = None;
-            }
-            let allow_anchor = !center_momentum_active && bounce.plan.pan.is_none();
-            self.start_elastic_spring(&bounce.plan, now, bounce.gesture, allow_anchor);
-        }
-    }
-
-    pub(super) fn has_active_center_momentum(&self) -> bool {
-        self.transitions.iter().any(|t| t.momentum.is_some() && t.fields & CENTER != 0)
-    }
-
-    #[must_use]
-    pub(super) fn active_elastic_axes(&self) -> ElasticAxes {
-        ElasticAxes { zoom: self.is_elastic_zoom_active(), pan: self.is_elastic_pan_active() }
+        )
     }
 
     #[must_use]
     pub(super) fn is_elastic_pan_active(&self) -> bool {
-        self.has_elastic_pan_transition() || (self.gesture.is_active() && self.has_pan_overscroll())
+        self.has_elastic_pan_spring() || (self.gesture.is_active() && self.has_pan_overscroll())
     }
 
     #[must_use]
     pub(super) fn is_elastic_zoom_active(&self) -> bool {
-        self.has_elastic_axis(ZOOM) || (self.gesture.is_active() && self.has_zoom_overscroll())
+        self.has_elastic_scalar_spring(MOMENTUM_ZOOM) || (self.gesture.is_active() && self.has_zoom_overscroll())
     }
 
     #[must_use]
     pub(super) fn is_elastic_pitch_active(&self) -> bool {
-        self.has_elastic_axis(PITCH) || (self.gesture.is_active() && self.has_pitch_overscroll())
+        self.has_elastic_scalar_spring(MOMENTUM_PITCH) || (self.gesture.is_active() && self.has_pitch_overscroll())
     }
 
     #[must_use]
     pub(super) fn is_elastic_bearing_active(&self) -> bool {
-        self.has_elastic_axis(BEARING) || (self.gesture.is_active() && self.has_bearing_overscroll())
+        self.has_elastic_scalar_spring(MOMENTUM_BEARING) || (self.gesture.is_active() && self.has_bearing_overscroll())
     }
 
     #[must_use]
@@ -1013,7 +758,7 @@ mod tests {
         let z_catch = axis.step(22.35, 0.0);
         assert_abs_diff_eq!(z_catch, 22.35, epsilon = 1e-9);
         let z_more = axis.step(z_catch, 0.2);
-        assert!(z_more > 22.35 && z_more < 22.75);
+        assert!(z_more > z_catch && z_more < 22.75);
     }
 
     #[test]

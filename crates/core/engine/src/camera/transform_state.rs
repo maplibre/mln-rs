@@ -643,7 +643,7 @@ impl TransformState {
         let size = self.view.size();
         let (width, height) = (f64::from(size.width), f64::from(size.height));
         let mode = self.constrain_mode();
-        if !world.is_mercator() && mode == ConstrainMode::None {
+        if !world.is_mercator() && mode == ConstrainMode::None && !(world.wraps() && self.limits.bounds.is_some()) {
             return (None, None);
         }
 
