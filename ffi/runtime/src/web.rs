@@ -1,7 +1,7 @@
 //! The browser build: what a wasm instance needs to run mln-rs in a
 //! browser, on the model of examples/web: wasm32-unknown-unknown without
 //! atomics, one instance per Web Worker, each with its own memory and one
-//! thread.
+//! thread. Requires `OffscreenCanvas` (Safari 16.4+, Chromium, Firefox).
 //!
 //! - [`pump`]: the instance's work on its own event loop. Its queues and
 //!   pools wake it, and it runs them in slices of a few milliseconds, each a

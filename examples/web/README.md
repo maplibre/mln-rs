@@ -2,7 +2,8 @@
 
 A demo page that runs mln-rs compiled to `wasm32-unknown-unknown`, with Web
 Workers in place of threads. The build uses no atomics or shared memory, so it
-needs no COOP/COEP headers.
+needs no COOP/COEP headers. Browsers need `OffscreenCanvas` (Safari 16.4+,
+Chromium, Firefox).
 
 ## Build and run
 
